@@ -510,6 +510,8 @@ func _feed(evs: Array) -> void:
 			e = e.duplicate(true)  # why they can't give is said under an ask for food, not under small talk
 			e["data"].erase("why")
 		var line := Words.describe(e, client.me, names, kinds)
+		if e["kind"] == "eat" and whose == int(client.me["id"]):  # hold-1: what the meal left, while the view is fresh
+			line = Words.ate(line, int(client.view.get("food", 0)) if int(e["tick"]) >= int(client.view.get("tick", 0)) - 1 else -1)
 		line += _offer_answer(e, evs)
 		if line != "":
 			var at := "[color=#8a93a6]%s[/color]  %s\n" % [Words.clock(int(e["tick"]), client.ticks_per_day()).split(", ")[1], line]

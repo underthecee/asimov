@@ -86,6 +86,18 @@ and replay holds by S2: player events are recorded inputs, like `fire`.
    overrides the current step as a deliberation's override does today. (Option 1, standing still, also
    skips plan and reflect and leaves `plan` empty. Option 2 adds an idle counter that lifts the step-3
    guard after 6 ticks without an order.)
+5. **hold-1 (2026-11-26, a stake):** "the habit/plan layer runs between orders" is what walked a held body
+   off mid-visit in Build 1's dry run: only a walk or a `go_to` made it stand (for 18 ticks from the last
+   walk), and talk, trades and things renewed nothing. In a world whose stakes hold `hold` (`{"on": 1}`,
+   recorded in genesis, set by `--hold` on a new live world) the step-3 clock holds the whole body: while
+   the player gave an order within `IDLE_TICKS` (possess, or any act, a walk step too), the body's own plan,
+   habit and intent author nothing. With no step of the player's running it keeps its place, tile and
+   activity, and finishes a walk it was on; its intent loses none of its step's time. A step the player's
+   act started (a `go_to`, `work`, the client's plan queue) runs as before. After an hour with no order
+   everything is as in step 3 and 4, and the `activity` event by which its plan, habit or own mind then
+   takes it away carries `"idle": true`. Bedtime stays the world's, and a possessed body's walk home
+   carries `"bedtime": true`. Eating stays a rule (plain food only, never a thing in the hands). The client
+   words all three. A world without the stake is unchanged, player or not.
 
 No prompt text changes. Other villagers see the possessed villager as an ordinary person. So L11, L18
 and L19 have nothing to re-measure, and no test reads a decision this changes, except the possessed

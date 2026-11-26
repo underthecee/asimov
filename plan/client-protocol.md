@@ -59,6 +59,9 @@ It gets:
   eat, sell), plus a receipt whose `to` names it (with `answered` when the player answered it), except one that failed as
   "target not here" or "target asleep". An ask, gift or visit aimed at it adds `data.says`, the
   actor's own reason in its words (plan/player-body-spec.md, "reasons as words"). Never another's intent_*, plan_receipt or day_rhythm.
+  hold-1 (a world started with `--hold`): its own `activity` event carries `"idle": true` when its body's
+  own day took it away after an hour with no order, and `"bedtime": true` when the world walks it home to
+  sleep. The client words both, and its own `eat` as a meal the body took by itself.
   A backlog has no co-presence history, so it carries only its own, naming and public events. No mind
   event is ever sent (its own plan is in the view), and every event is sent without its `mind` record or
   chance-stream fields.

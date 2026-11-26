@@ -155,12 +155,20 @@ static func _line(e: Dictionary, me: Dictionary, names: Dictionary, kinds := {})
 		"sleep":
 			return "%s go%s to sleep." % [a, "" if mine else "es"]
 		"activity":
+			if mine and d.get("bedtime", false):  # hold-1: the world walks a held body home to sleep, and says so
+				return "[color=#f0c060]It's your bedtime, so your body heads home to sleep.[/color]"
+			var went := ""
 			if str(d.get("activity", "")) == "home":
-				return "%s head%s home." % [a, "" if mine else "s"]
-			if not d.has("activity"):  # seen from afar (reach-1's sight): where they go, not what for
-				return "%s set%s off for %s." % [a, "" if mine else "s", place(d.get("place"), me)]
-			var v: String = VERB.get(str(d.get("activity", "")), str(d.get("activity", "")))
-			return "%s head%s off to %s at %s." % [a, "" if mine else "s", v, place(d.get("place"), me)]
+				went = "%s head%s home." % [a, "" if mine else "s"]
+			elif not d.has("activity"):  # seen from afar (reach-1's sight): where they go, not what for
+				went = "%s set%s off for %s." % [a, "" if mine else "s", place(d.get("place"), me)]
+			else:
+				var v: String = VERB.get(str(d.get("activity", "")), str(d.get("activity", "")))
+				went = "%s head%s off to %s at %s." % [a, "" if mine else "s", v, place(d.get("place"), me)]
+			if mine and d.get("idle", false):  # hold-1: an hour with no act of yours, and its own day took it back
+				return "[color=#f0c060]You've been still for an hour, so your body goes on with its day: %s[/color]" % (
+						went.left(1).to_lower() + went.substr(1))
+			return went
 		"arrive":
 			return "%s arrive%s at %s." % [a, "" if mine else "s", place(d.get("place"), me)]
 		"halt":  # reach-1: a walker called to, or spoken to, stops where it is and waits a little
@@ -168,7 +176,9 @@ static func _line(e: Dictionary, me: Dictionary, names: Dictionary, kinds := {})
 		"eat":
 			if d.get("household") != null and mine:
 				return "You eat from %s's food." % _who(d["household"], me_id, names)
-			return "%s eat%s." % [a, "" if mine else "s"]
+			if mine:  # hold-1: the body eats by itself when it is hungry; said as what happened, and what it cost
+				return "You were hungry and ate 1 food."
+			return "%s eats." % a
 		"produce":
 			if d.has("coin"):
 				return "You earn %d coin for your work." % int(d["coin"])
@@ -525,6 +535,11 @@ static func waiting(v: Dictionary, halts: Dictionary) -> Array:
 		if halts.has(int(p["id"])) and int(v["tick"]) < int(halts[int(p["id"])]) and not p.get("reach", false):
 			out.append(int(p["id"]))
 	return out
+
+
+static func ate(line: String, left: int) -> String:
+	## Your own meal's line with what it left you, when the view is the one from just after it (left >= 0).
+	return line + (" %d left." % left if left >= 0 and line == "You were hungry and ate 1 food." else "")
 
 
 static func here(v: Dictionary, doing: Dictionary, halts: Dictionary = {}, names: Dictionary = {}, per_day: int = 144) -> String:
