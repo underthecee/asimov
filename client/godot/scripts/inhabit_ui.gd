@@ -176,8 +176,8 @@ static func _line(e: Dictionary, me: Dictionary, names: Dictionary, kinds := {})
 		"eat":
 			if d.get("household") != null and mine:
 				return "You eat from %s's food." % _who(d["household"], me_id, names)
-			if mine:  # hold-1: the body eats by itself when it is hungry; said as what happened, and what it cost
-				return "You were hungry and ate 1 food."
+			if mine:  # hold-1: the body eats by itself when it is hungry; said as what happened, what it cost, and
+				return "You were hungry and ate 1 food." + (" %d left." % int(d["left"]) if d.get("left") != null else "")  # what the event says it left
 			return "%s eats." % a
 		"produce":
 			if d.has("coin"):
@@ -535,11 +535,6 @@ static func waiting(v: Dictionary, halts: Dictionary) -> Array:
 		if halts.has(int(p["id"])) and int(v["tick"]) < int(halts[int(p["id"])]) and not p.get("reach", false):
 			out.append(int(p["id"]))
 	return out
-
-
-static func ate(line: String, left: int) -> String:
-	## Your own meal's line with what it left you, when the view is the one from just after it (left >= 0).
-	return line + (" %d left." % left if left >= 0 and line == "You were hungry and ate 1 food." else "")
 
 
 static func here(v: Dictionary, doing: Dictionary, halts: Dictionary = {}, names: Dictionary = {}, per_day: int = 144) -> String:

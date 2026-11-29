@@ -471,7 +471,8 @@ def test_a_live_session_of_walks_equals_batch_and_replays(tmp_path):
 
 # ------------------------------------------------------------------ hold-1: a held body is its player's
 # In a world whose stakes hold `hold` (asiimov.live --hold), a possessed body is the player's for an hour after
-# each order: possess, or any act, a walk step too. In that hour its own plan, habit and intent start nothing.
+# each order: possess, or any act, a walk step too. In that hour its own plan, habit and intent start nothing,
+# and no step the player's act didn't start runs (a rule's errand, its mind's one-off).
 # After an hour with no order its day takes it back, and the log says so. A world without the stake is engine
 # 46's but for the engine field, player or not: the sessions pinned in test_text1, test_think1, test_pace2,
 # test_deal, test_script_mind, test_player_body and test_verbs are worlds without it, and they still hold.
@@ -633,6 +634,112 @@ def test_its_own_intent_waits_and_loses_no_time():
     sim.step([])
     failed = [e for e in sim.events[e1:] if e.actor == 0 and e.kind == "intent_failed"]
     assert failed and failed[0].data["why"] == "time ran out" and a["intent"] is None
+
+
+def on_a_supply_run(hold):
+    """Review's case (2026-11-29, reviews/repros/hold-1/one.py): seed 2, 60 villagers, tick 43. Body 16 is on a
+    supply run a rule set (`trade_due`), walking to its supplier, when the player takes it."""
+    sim = hold_world(2, n=60, hold=hold)
+    sim.run_until(43)
+    a = sim.state["agents"][16]
+    assert a["override"]["do"] == "trade" and sim.events[a["override"]["event"]].kind == "trade_due"
+    sim.step([{"kind": "possess", "agent": 16}])
+    return sim, a
+
+
+def test_a_rules_errand_set_before_the_player_took_it_waits_too():
+    """A supply run is a step no act of the player's started. While the player keeps acting it walks the body
+    nowhere and spends none of its coin, its time doesn't run and the day's try isn't used up; at the hand-back
+    it goes on with all of it, and that walk says idle. Without the stake the run goes on under the player."""
+    sim, a = on_a_supply_run(True)
+    was, coin, e0 = json.dumps(a["override"], sort_keys=True), a["inv"]["coin"], len(sim.events)
+    for k in range(1, 2 * IDLE_TICKS + 1):
+        sim.step([WAVE] if k % 3 == 0 else [])
+        assert json.dumps(a["override"], sort_keys=True) == was and a["inv"]["coin"] == coin, sim.state["tick"]
+    assert not own_moves(sim, 16, e0) and not a.get("trade_try")
+    assert not [e for e in sim.events[e0:] if e.actor == 16 and e.kind == "receipt" and e.data["action"] != "wait"]
+    e1 = len(sim.events)
+    while a["override"] is not None:
+        sim.step([])
+    (off,) = own_moves(sim, 16, e1)
+    assert off.data["idle"] is True and off.tick >= sim.state["player"]["order"] + IDLE_TICKS
+    (bought,) = [e for e in sim.events[e1:] if e.actor == 16 and e.kind == "receipt"]
+    assert bought.data["action"] == "trade" and bought.data["ok"] and a["inv"]["coin"] == coin - 1
+    assert a["trade_try"] == {"crafter": 0} and not state_violations(sim)
+    plain, p = on_a_supply_run(False)  # not vacuous: without the stake it is walked on and buys within the hour
+    e0 = len(plain.events)
+    for k in range(1, IDLE_TICKS + 1):
+        plain.step([WAVE] if k % 3 == 0 else [])
+    assert own_moves(plain, 16, e0) and p["override"] is None and p["trade_try"] == {"crafter": 0}
+
+
+def test_no_step_but_the_players_own_moves_a_held_body():
+    """Every kind of one-off a body can carry into the player's hands, across a morning: a supply run, a stock
+    trip, a sick day's walk home. Held, none of them moves it."""
+    kinds, moved = set(), []
+    for t in range(40, 76, 6):
+        base = hold_world(2, n=60)
+        base.run_until(t)
+        for b in [x["id"] for x in base.state["agents"] if not x["asleep"] and x["override"]
+                  and x["sleep_tick"] > t + 10 and base.events[x["override"]["event"]].origin != "player"][:2]:
+            sim = hold_world(2, n=60)
+            sim.run_until(t)
+            a = sim.state["agents"][b]
+            kinds.add(a["override"]["do"])
+            was = json.dumps(a["override"], sort_keys=True)
+            sim.step([{"kind": "possess", "agent": b}])
+            e0 = len(sim.events)
+            for k in range(1, IDLE_TICKS + 1):
+                sim.step([WAVE] if k % 3 == 0 else [])
+            moved += [(t, b)] * bool(own_moves(sim, b, e0) or json.dumps(a["override"], sort_keys=True) != was)
+    assert not moved and "trade" in kinds, (moved, kinds)
+
+
+def shop_block_walk(hold):
+    """A hungry worker at home whose plan is a shop block: it sets off for the market, and the player takes it."""
+    sim = hold_world(hold=hold)
+    sim.run_until(TICKS_PER_DAY // 2)
+    b = at_home_worker(sim)
+    a = sim.state["agents"][b]
+    a["plan"], a["habit"], a["inv"]["food"] = [{"activity": "shop", "start_h": 0, "end_h": 24}], "shop", 0
+    sim.step([])
+    assert a["activity"] == "shop" and a["route"]["to"] == "market"
+    coin, e0 = a["inv"]["coin"], len(sim.events)
+    sim.step([{"kind": "possess", "agent": b}])
+    k = 0
+    while a["place"] != "market" or k < 3:
+        k += 1
+        sim.step([WAVE] if k % 3 == 0 else [])
+    return a, coin, [e for e in sim.events[e0:] if e.actor == b and e.kind == "receipt" and e.data["action"] == "buy_food"]
+
+
+def test_a_held_body_that_finishes_a_walk_to_the_market_buys_nothing_by_its_plan():
+    """It finishes the walk it was on, and the plan's buy on arrival waits with the plan: the coin is the
+    player's to spend (its own buy_food is one key). Without the stake the body buys as it arrives."""
+    a, coin, bought = shop_block_walk(True)
+    assert a["place"] == "market" and not bought and a["inv"] == {**a["inv"], "food": 0, "coin": coin}
+    a, coin, bought = shop_block_walk(False)
+    assert a["place"] == "market" and len(bought) == 1 and bought[0].data["ok"] and a["inv"]["coin"] < coin
+
+
+def test_a_held_bodys_meal_says_what_it_left():
+    """Its own `eat` carries the food it has left (the client's "2 left" reads it, not a view that may be a buy
+    behind). No other body's meal says so, and none does in a world without the stake."""
+    for hold in (True, False):
+        sim = hold_world(hold=hold)
+        sim.run_until(TICKS_PER_DAY // 2)
+        b = standing(sim, 40)[0]
+        a = sim.state["agents"][b]
+        sim.step([{"kind": "possess", "agent": b}])
+        a["inv"]["food"], a["needs"]["hunger"] = 3, 900
+        e0 = len(sim.events)
+        for _ in range(TICKS_PER_DAY // 4):
+            sim.step([WAVE])
+        meals = [e for e in sim.events[e0:] if e.kind == "eat"]
+        mine = [e for e in meals if e.actor == b]
+        assert mine and len(meals) > len(mine)
+        assert [e.data for e in mine][0] == ({"left": 2} if hold else {})
+        assert not any("left" in e.data for e in meals if e.actor != b)
 
 
 def test_bedtimes_walk_home_says_it_is_bedtimes():

@@ -91,8 +91,13 @@ and replay holds by S2: player events are recorded inputs, like `fire`.
    walk), and talk, trades and things renewed nothing. In a world whose stakes hold `hold` (`{"on": 1}`,
    recorded in genesis, set by `--hold` on a new live world) the step-3 clock holds the whole body: while
    the player gave an order within `IDLE_TICKS` (possess, or any act, a walk step too), the body's own plan,
-   habit and intent author nothing. With no step of the player's running it keeps its place, tile and
-   activity, and finishes a walk it was on; its intent loses none of its step's time. A step the player's
+   habit and intent author nothing, and neither does any other step the player's act didn't start (a rule's
+   errand set before the possess: a supply run, a stock trip, a sick day's walk home; its mind's one-off).
+   With no step of the player's running it keeps its place, tile and activity, and finishes a walk it was
+   on; a waiting step loses none of its time, and a supply run's daily try is not used up. Only a `stay`
+   (talk's listening hold) runs on, since it keeps the body where it is anyway. A held body that finishes
+   a walk to the market buys nothing by its plan (the buy is not made up later; `buy_food` is the player's
+   own key), and its own `eat` says what the meal left it (`left`). A step the player's
    act started (a `go_to`, `work`, the client's plan queue) runs as before. After an hour with no order
    everything is as in step 3 and 4, and the `activity` event by which its plan, habit or own mind then
    takes it away carries `"idle": true`. Bedtime stays the world's, and a possessed body's walk home

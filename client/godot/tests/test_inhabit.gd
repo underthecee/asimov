@@ -115,8 +115,8 @@ func _init() -> void:
 	if not "You've been still for an hour, so your body goes on with its day: you head off to work at the plaza." in idle_off \
 			or not "It's your bedtime, so your body heads home to sleep." in bed_off \
 			or own_off != "You head off to work at the plaza." \
-			or Words.ate(meal, 0) != "You were hungry and ate 1 food. 0 left." or Words.ate(meal, -1) != "You were hungry and ate 1 food." \
-			or Words.ate("You eat from Ari's food.", 2) != "You eat from Ari's food.":
+			or meal != "You were hungry and ate 1 food." or mine_ev.call({"left": 0}, "eat") != "You were hungry and ate 1 food. 0 left." \
+			or mine_ev.call({"household": 5, "left": 2}, "eat") != "You eat from someone's food.":
 		printerr("the body's own doings don't read right: %s | %s | %s | %s" % [idle_off, bed_off, own_off, meal])
 		quit(1)
 		return
