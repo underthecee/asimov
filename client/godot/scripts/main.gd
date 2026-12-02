@@ -71,6 +71,12 @@ var reach := -1              # the villager within reach of E, by where they are
 var e_items := []            # the E list while it is open: [{label, action, target}]
 var halts := {}              # villager id -> the tick they walk on: those who stopped for you (a `halt` event)
 var got_past := false        # an act of yours went through since your last one that failed: its "could not" is old news
+var row_order := []          # hold-2: the people rows of "What you can do" and the Things buttons, in an order that doesn't jump
+var talk_order := []         # hold-2: the Talk box's list, likewise
+var goods_pin := []          # hold-2: the last changes to what you carry, each a line, pinned above the feed
+var goods_seen := {}         # hold-2: what the last view said you carry (food, coin, things), to catch a change no line told
+var goods_told := 0          # hold-2: goods lines pinned since the last view was checked
+var walk_no := ""            # hold-2: why the engine last refused your walk, said once until a step goes through
 var kinds := {}              # deal-1: thing id -> its kind, from every view, so a line can name a thing that moved
 var trade_to := -1           # deal-1: whom the Trade panel is open on, or -1 (closed)
 var trade_n := {"give": {}, "want": {}}  # the counts picked on each side, by name (food, coin, a thing's kind)
@@ -295,6 +301,10 @@ func _build_inhabit_ui() -> void:
 	feed_box.offset_bottom = -12
 	ui["layer"].add_child(feed_box)
 	ui["feed_box"] = feed_box
+	# hold-2 (the AI playtest lost an accepted offer and a gift in the scrolling feed): every change to what you
+	# carry gets one green line here, in a fixed spot above the feed, built from the engine's own events
+	ui["goods"] = _panel(feed_box, "What you carry: last changes")
+	ui["goods"].text = "[color=#8a93a6]Nothing has changed hands yet.[/color]"
 	ui["feed"] = _panel(feed_box, "What's happening", true)
 	ui["feed"].size_flags_stretch_ratio = 1.3
 	# aipt1 (fix 1): a yes/no ask waits on you for a few ticks, then your habits answer. It sat among 25 action rows
@@ -509,7 +519,17 @@ func _feed(evs: Array) -> void:
 		if e["kind"] == "reply" and e["data"].has("why") and not asked.get(int(e["actor"]), true):
 			e = e.duplicate(true)  # why they can't give is said under an ask for food, not under small talk
 			e["data"].erase("why")
+		if whose == int(client.me["id"]) and e["kind"] in ["moved", "wake"]:
+			walk_no = ""
+		elif whose == int(client.me["id"]) and e["kind"] == "receipt" and str(e["data"].get("action", "")) == "walk" \
+				and not e["data"].get("ok", false):
+			if walk_no == str(e["data"].get("why", "")):
+				continue  # hold-2: said once (the playtest got bedtime's refusal three times for one held key)
+			walk_no = str(e["data"].get("why", ""))
 		var line := Words.describe(e, client.me, names, kinds)
+		var moved := Words.goods_line(e, client.me, names, kinds)
+		if moved != "":
+			_pin_goods(int(e["tick"]), moved)
 		line += _offer_answer(e, evs)
 		if line != "":
 			var at := "[color=#8a93a6]%s[/color]  %s\n" % [Words.clock(int(e["tick"]), client.ticks_per_day()).split(", ")[1], line]
@@ -522,6 +542,26 @@ func _feed(evs: Array) -> void:
 				var words := str(e["data"].get("text" if e["kind"] == "said" else "says", ""))
 				if words != "" and _caught_up:
 					_bubble(int(e["actor"]), words, e["data"].get("with") != null and int(e["data"]["with"]) == int(client.me["id"]), 0.0)
+
+
+func _pin_goods(tick: int, line: String) -> void:
+	## hold-2: one green line for a change to what you carry, kept in its fixed spot (the last two).
+	goods_told += 1
+	goods_pin.append("[color=#8a93a6]%s[/color]  [color=#80d080]%s[/color]" % [
+			Words.clock(tick, client.ticks_per_day()).split(", ")[1], line])
+	goods_pin = goods_pin.slice(-2)
+	ui["goods"].text = "\n".join(goods_pin)
+
+
+func _check_goods(v: Dictionary) -> void:
+	## hold-2: the view is the engine's own count of what you carry. If it changed and no event's line said so
+	## since the last view, the change is said plainly, so no change goes without its line.
+	var now := {"food": int(v.get("food", 0)), "coin": int(v.get("coin", 0)), "things": v.get("carried", []).size()}
+	var diff := Words.goods_diff(goods_seen, now)
+	if not goods_seen.is_empty() and diff != "" and goods_told == 0:
+		_pin_goods(int(v["tick"]), "What you carry changed: %s." % diff)
+	goods_seen = now
+	goods_told = 0
 
 
 func _offer_answer(e: Dictionary, evs: Array) -> String:
@@ -593,6 +633,7 @@ func _on_inhabit_tick(m: Dictionary) -> void:
 		var day0 := int(v["tick"]) - int(v["tick"]) % client.ticks_per_day()
 		evs = client.seen_events.filter(func(e): return int(e["tick"]) >= day0)
 	_feed(evs)
+	_check_goods(v)
 	_walk_lines(evs)
 	for e in evs:
 		if e.get("actor") != null and here.has(int(e["actor"])):
@@ -761,7 +802,8 @@ func _refresh_talk() -> void:
 	## Whom the line goes to is the Talk box's own rule (talk_box.gd): a pick stays the pick, and a line being
 	## written keeps its listener.
 	var v: Dictionary = client.view
-	var ids := _hearers()
+	talk_order = Keys.stable(talk_order, _hearers())  # hold-2: the list keeps its order as people come and go
+	var ids := talk_order
 	var box: LineEdit = ui["talk_line"]
 	var has_text := str(box.text).strip_edges() != ""
 	var was := _talk_to
@@ -1153,6 +1195,11 @@ func _rebuild_menu() -> void:
 	var cooling := int(v["tick"]) < int(v["cooldown_until"])
 	var ahead: bool = ui["ahead"].button_pressed
 	var things := Words.thing_items(v, names)  # things-1: what the offer lets you do with a thing
+	# hold-2: a person's row and their Things button keep their place while that person stays, and someone
+	# arriving goes to the end (they were in id order, so an arrival pushed every later row down under the pointer)
+	row_order = Keys.stable(row_order, (items + things).map(func(x): return int(x["target"])).filter(func(t): return t >= 0))
+	items = Keys.by_order(items, row_order)
+	things = Keys.by_order(things, row_order)
 	var key := JSON.stringify([items, pending.get("id"), cooling, v.get("asks", []), ahead, things])
 	if key == _menu_key:
 		return
@@ -1194,11 +1241,8 @@ func _rebuild_menu() -> void:
 		box.add_child(l)
 	var present := Words.near(v)
 	var rows := {}  # one row of short buttons per person; the actions that name nobody come first
-	var askers := {}
-	for q in v.get("asks", []):
-		askers[int(q["from"])] = true
-	items = items.filter(func(x): return askers.has(int(x["target"]))) + \
-			items.filter(func(x): return not askers.has(int(x["target"])))  # who's waiting on you comes first
+	# Who's waiting on your answer has their yes and no in a row of their own at the top (below). Their ordinary
+	# row stays where it was (hold-2): moving it first pushed every other row down as the ask arrived.
 	for it in items:
 		var t := int(it["target"])
 		if not Words.shown(it, present):
@@ -1361,27 +1405,16 @@ func _draw_inhabitant() -> void:
 	var size := get_viewport_rect().size
 	if ui.has("picked"):
 		size.x -= PICKED_W
-	var lo := Vector2(INF, INF)
-	var hi := Vector2(-INF, -INF)
-	for p in client.places.values():
-		var r = p["rect"]
-		lo = lo.min(Vector2(r[0], r[1]))
-		hi = hi.max(Vector2(r[0] + r[2], r[1] + r[3]))
+	# hold-2 (the AI playtest's body left the map's top edge north of the woods): the map is fitted to every tile
+	# a body may stand on, the open ground around the places included, so your body is always on screen
+	var ext: Array = Keys.span(client.places, client.welcome.get("verbs", {}).get("act", {}).get("to"))
+	var lo: Vector2 = ext[0]
+	var hi: Vector2 = ext[1]
 	var k0 := minf((map_w - 40.0) / (hi.x - lo.x), (size.y - 60) / (hi.y - lo.y))  # the whole map fits at zoom 1
 	var k := k0 * zoom
-	var origin := Vector2(20, 20)
-	if zoom > 1.0:  # V4: the map follows you, centred in its column
-		var me_m := _me_tiles()
-		origin = Vector2(map_w / 2.0, (size.y - 30) / 2.0) - (me_m - lo) * k
-		# Polish (aipt2: "the map is cropped at the left"): the camera stops at the village's edges, so near an
-		# edge the map's border shows whole instead of the column running past it into half-drawn houses.
-		var world := (hi - lo) * k
-		var col := Vector2(map_w, size.y - 30)
-		for i in 2:
-			if world[i] + 40.0 <= col[i]:
-				origin[i] = (col[i] - world[i]) / 2.0
-			else:
-				origin[i] = clampf(origin[i], col[i] - 20.0 - world[i], 20.0)
+	# V4: past zoom 1 the map follows you, centred in its column. Polish (aipt2: "the map is cropped at the
+	# left"): the camera stops at the map's edges, so near an edge its border shows whole.
+	var origin: Vector2 = Keys.origin(_me_tiles(), lo, hi, k, Vector2(map_w, size.y - 30), zoom)
 	var font := ThemeDB.fallback_font
 	var kin_homes := {}
 	for m in client.view.get("kin", []):

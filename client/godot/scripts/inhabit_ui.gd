@@ -78,6 +78,47 @@ static func _thing_receipt(d: Dictionary, me_id: int, names: Dictionary) -> Stri
 	return "Didn't work with %s: %s." % [thing, said]
 
 
+# hold-2: the engine's reasons on a receipt that went through and moved food, coin or a thing.
+const GOODS_WHY := ["gave", "sold", "kin gave food", "bought", "supplied", "took", "dropped", "handed", "picked", "stolen"]
+
+
+static func goods_line(e: Dictionary, me: Dictionary, names: Dictionary, kinds := {}) -> String:
+	## hold-2: the line for an event that changed what you carry (food, coin or a thing), without its colours,
+	## or "" for any other event. The words are describe()'s own: a deal that went through, a receipt that
+	## moved something (yours, or someone's act on you), a meal from your own food, your pay, the chest's coin.
+	var me_id := int(me.get("id", -1))
+	var d: Dictionary = e.get("data", {})
+	var mine: bool = e.get("actor") != null and int(e["actor"]) == me_id
+	var to_me := false
+	for k in ["to", "with", "target", "from"]:  # a walk's `to` and a step's `from` are tiles, not people
+		if typeof(d.get(k)) in [TYPE_INT, TYPE_FLOAT] and int(d[k]) == me_id:
+			to_me = true
+	var moved := false
+	match str(e.get("kind", "")):
+		"deal":
+			moved = bool(d.get("ok", false)) and (mine or to_me)
+		"receipt":
+			moved = bool(d.get("ok", false)) and str(d.get("why", "")) in GOODS_WHY and (mine or to_me)
+		"eat":
+			moved = mine and (d.get("household") == null or int(d["household"]) == me_id)
+		"produce", "tithe", "sell", "stock":
+			moved = mine
+	if not moved:
+		return ""
+	var tags := RegEx.create_from_string("\\[/?color[^\\]]*\\]")
+	return tags.sub(describe(e, me, names, kinds), "", true)
+
+
+static func goods_diff(was: Dictionary, now: Dictionary) -> String:
+	## hold-2: what changed between two counts of what you carry ({food, coin, things}), in words, or "".
+	var parts := []
+	for k in [["food", "food"], ["coin", "coin"], ["things", "thing"]]:
+		var n := int(now.get(k[0], 0)) - int(was.get(k[0], 0))
+		if n != 0:
+			parts.append("%s%d %s%s" % ["+" if n > 0 else "\u2212", absi(n), k[1], "s" if k[0] == "things" and absi(n) != 1 else ""])
+	return ", ".join(parts)
+
+
 static func shown(item: Dictionary, present: Dictionary) -> bool:
 	## Whether a menu item gets a button. Asks and theft need the target here ("target not here"), and
 	## asking as kin needs family here ("not kin"): those can only be refused, so they're left off. Seek,
@@ -299,6 +340,8 @@ static func _receipt(e: Dictionary, d: Dictionary, mine: bool, a: String, me: Di
 				return "[color=#e07070]%s has gone; your words didn't reach them.[/color]" % gone.capitalize()
 			"target asleep":
 				return "[color=#e07070]%s is asleep and didn't hear you.[/color]" % gone.capitalize()
+	if str(d.get("action", "")) == "walk" and not d.get("ok", false) and why == "bedtime":  # hold-2: said once (main.gd)
+		return "[color=#f0c060]It's bedtime: your body is heading home to sleep, and the keys won't move it until it wakes.[/color]"
 	if str(d.get("action", "")) == "go_to":  # go-to-1: where you're walking, and when you'll be there
 		var where := place(d.get("place"), me)
 		if why == "arrived":

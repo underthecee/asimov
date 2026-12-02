@@ -122,6 +122,43 @@ func _init() -> void:
 		printerr("the hand-back doesn't read right: %s | %s" % [mine_ev.call({"still": 6}, "handback"), idle_off])
 		quit(1)
 		return
+	# hold-2: every change to what you carry has one plain line for the pinned spot, in describe()'s own words and
+	# without colours: a deal that went through, a gift, berries picked, a meal, pay, the chest. A refusal, a
+	# deal that moved nothing, someone else's meal and a line said have none. A change no event told is said
+	# from the view's own counts.
+	var who_me := {"id": 3, "name": "Me", "home": "home_2"}
+	var goods := func(kind: String, actor: int, data: Dictionary) -> String:
+		return Words.goods_line({"kind": kind, "actor": actor, "origin": "rule", "tick": 50, "data": data}, who_me, {4: "Ari"})
+	var took: String = goods.call("deal", 3, {"move": "offer", "from": 3, "to": 4, "gives": {"coin": 3}, "gets": {"food": 1}, "ok": true})
+	var gave: String = goods.call("receipt", 3, {"action": "give_food", "ok": true, "why": "gave", "to": 4, "food": 1})
+	var picked: String = goods.call("receipt", 3, {"action": "use", "ok": true, "why": "picked", "kind": "berries", "thing": 9, "food": 1})
+	if took == "" or "[" in took or not "Ari" in took or gave != "You gave 1 food to Ari." \
+			or not "1 more food" in picked or "[" in picked \
+			or goods.call("eat", 3, {"left": 2}) != "You were hungry and ate 1 food. 2 left." \
+			or goods.call("produce", 3, {"coin": 6}) != "You earn 6 coin for your work." \
+			or goods.call("tithe", 3, {"coin": 1}) != "You pay 1 coin to the village chest." \
+			or goods.call("receipt", 4, {"action": "give_food", "ok": true, "why": "gave", "to": 3, "food": 1}) == "" \
+			or goods.call("deal", 3, {"move": "offer", "from": 3, "to": 4, "gives": {"food": 1}, "gets": {"coin": 5}, "ok": false, "why": "gone"}) != "" \
+			or goods.call("receipt", 3, {"action": "buy_from", "ok": false, "why": "nothing to spare", "to": 4}) != "" \
+			or goods.call("receipt", 3, {"action": "say", "ok": true, "why": "said", "to": 4}) != "" \
+			or goods.call("eat", 4, {}) != "" or goods.call("produce", 4, {"coin": 6}) != "" \
+			or goods.call("act", 3, {"action": "walk", "to": [3, 4]}) != "" \
+			or goods.call("moved", 3, {"from": [3, 4], "pos": [3, 5], "place": null}) != "":
+		printerr("a goods change doesn't get its one line: %s | %s | %s" % [took, gave, picked])
+		quit(1)
+		return
+	if Words.goods_diff({"food": 2, "coin": 22, "things": 0}, {"food": 3, "coin": 19, "things": 2}) != "+1 food, \u22123 coin, +2 things" \
+			or Words.goods_diff({"food": 2, "coin": 5, "things": 1}, {"food": 2, "coin": 5, "things": 1}) != "" \
+			or Words.goods_diff({"food": 2, "coin": 5, "things": 1}, {"food": 2, "coin": 5, "things": 0}) != "\u22121 thing":
+		printerr("a change in the view's counts doesn't read right")
+		quit(1)
+		return
+	# hold-2: bedtime's refusal of a walk says what is happening, in the world's colour (main.gd says it once)
+	var bed_no: String = mine_ev.call({"action": "walk", "ok": false, "why": "bedtime"}, "receipt")
+	if not "It's bedtime: your body is heading home to sleep" in bed_no or "Didn't work" in bed_no:
+		printerr("bedtime's refusal of a walk reads: %s" % bed_no)
+		quit(1)
+		return
 	# hold-2: an answer spoken once you had walked out of reach comes without its words (the engine's `apart`
 	# reply, scrubbed by the server), and reads as seen from too far to hear
 	var unheard: String = Words.describe({"kind": "reply", "actor": 4, "origin": "rule", "tick": 50, "data": {"with": 3}},
