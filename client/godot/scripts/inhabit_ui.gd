@@ -140,6 +140,16 @@ static func said(d: Dictionary) -> String:
 	return "\n    [i]\"%s\"[/i]" % str(w).replace("[", "[lb]") if w is String and w != "" else ""
 
 
+## A stretch of village time in words, from its ticks (ten minutes each): "an hour", "3 hours", "50 minutes".
+static func _span(ticks: int) -> String:
+	var h := ticks / 6
+	var m := ticks % 6 * 10
+	var hours := "" if h == 0 else ("an hour" if h == 1 else "%d hours" % h)
+	if m == 0 and h > 0:
+		return hours
+	return "%d minutes" % m if h == 0 else "%s and %d minutes" % [hours, m]
+
+
 static func _line(e: Dictionary, me: Dictionary, names: Dictionary, kinds := {}) -> String:
 	var me_id := int(me.get("id", -1))
 	var d: Dictionary = e.get("data", {})
@@ -165,10 +175,13 @@ static func _line(e: Dictionary, me: Dictionary, names: Dictionary, kinds := {})
 			else:
 				var v: String = VERB.get(str(d.get("activity", "")), str(d.get("activity", "")))
 				went = "%s head%s off to %s at %s." % [a, "" if mine else "s", v, place(d.get("place"), me)]
-			if mine and d.get("idle", false):  # hold-1: an hour with no act of yours, and its own day took it back
-				return "[color=#f0c060]You've been still for an hour, so your body goes on with its day: %s[/color]" % (
+			if mine and d.get("idle", false):  # hold-1: its own day took it back. hold-2: `handback` has just said why
+				return "[color=#f0c060]Your body goes on with its day: %s[/color]" % (
 						went.left(1).to_lower() + went.substr(1))
 			return went
+		"handback":  # hold-2: said once, wherever the body stands, with how long it truly stood
+			return "[color=#f0c060]You've been still for %s, so your body is its own again. Do anything to take it back.[/color]" % (
+					_span(int(d.get("still", 6))))
 		"arrive":
 			return "%s arrive%s at %s." % [a, "" if mine else "s", place(d.get("place"), me)]
 		"halt":  # reach-1: a walker called to, or spoken to, stops where it is and waits a little

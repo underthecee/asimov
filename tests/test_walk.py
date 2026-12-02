@@ -742,6 +742,96 @@ def test_a_held_bodys_meal_says_what_it_left():
         assert not any("left" in e.data for e in meals if e.actor != b)
 
 
+# ------------------------------------------------------------------ hold-2: one clock, and the hand-back is said
+# The AI playtest on Build 1 (2026-12-02, results/s16b/aipt-b1): the player walked onto the market at tick 82 and
+# stood still. The hold's hour ran out at 88, but walk-1's own three-hour stand kept the body until 100, so nothing
+# was handed back and nothing said so. In a holding world a walk's stand now lasts the hold's hour, and the body's
+# own `handback` says when it is its own again, wherever it stands and whether or not its day then moves it.
+def handbacks(sim, b, start=0):
+    return [e for e in sim.events[start:] if e.actor == b and e.kind == "handback"]
+
+
+def test_a_walk_and_then_stillness_hands_the_body_back_after_the_one_hour():
+    """The playtest's case. The walk is the order; an hour on the body is its own, and its day takes it."""
+    sim = hold_world()
+    sim.run_until(TICKS_PER_DAY // 2)
+    b = at_home_worker(sim)
+    sim.step([{"kind": "possess", "agent": b}])
+    a = needing_work(sim, b)
+    tile = [sim.tile(a)[0] + 1, sim.tile(a)[1]]
+    walk_to(sim, tile)
+    assert a["override"]["do"] == "roam" and sim.state["player"]["order"] == sim.state["tick"] - 1
+    e0 = len(sim.events)
+    for _ in range(IDLE_TICKS - 1):
+        sim.step([])
+        assert a["at"] == tile and not own_moves(sim, b, e0) and not handbacks(sim, b, e0), sim.state["tick"]
+    sim.step([])
+    (back,) = handbacks(sim, b, e0)
+    (off,) = own_moves(sim, b, e0)
+    assert back.data == {"still": IDLE_TICKS} and back.origin == "rule" and back.id < off.id
+    assert sim.events[back.parents[0]].kind == "possess"
+    assert off.data["activity"] == "work" and off.data["idle"] is True and off.tick == back.tick
+    assert not state_violations(sim)
+    plain = hold_world(hold=False)  # without the stake a walk's stand is walk-1's three hours, and nothing says so
+    plain.run_until(TICKS_PER_DAY // 2)
+    plain.step([{"kind": "possess", "agent": b}])
+    p = needing_work(plain, b)
+    walk_to(plain, tile)
+    e0 = len(plain.events)
+    for _ in range(DEFAULT_STEP_TICKS - 1):
+        plain.step([])
+        assert p["at"] == tile and not own_moves(plain, b, e0), plain.state["tick"]
+    plain.step([])
+    assert own_moves(plain, b, e0) and not [e for e in plain.events if e.kind == "handback"]
+
+
+def test_the_hand_back_is_said_once_wherever_the_body_stands():
+    """A body whose own day keeps it where it is gets no `activity`, and still learns it is its own again: once
+    for each order, and again after the next one."""
+    sim = hold_world()
+    sim.run_until(TICKS_PER_DAY // 2)
+    b = at_home_worker(sim)
+    sim.step([{"kind": "possess", "agent": b}])
+    a = sim.state["agents"][b]
+    a["plan"], a["habit"] = [{"activity": a["activity"], "start_h": 0, "end_h": 24}], a["activity"]
+    e0 = len(sim.events)
+    for _ in range(IDLE_TICKS - 1):
+        sim.step([])
+    assert not handbacks(sim, b, e0)
+    for _ in range(2 * IDLE_TICKS):
+        sim.step([])
+        a["habit"] = a["activity"]
+    assert [e.data for e in handbacks(sim, b, e0)] == [{"still": IDLE_TICKS}] and not own_moves(sim, b, e0)
+    sim.step([WAVE])
+    for _ in range(IDLE_TICKS + 2):
+        sim.step([])
+        a["habit"] = a["activity"]
+    assert [e.data for e in handbacks(sim, b, e0)] == [{"still": IDLE_TICKS}] * 2 and not own_moves(sim, b, e0)
+    others = [e for e in sim.events if e.kind == "handback" and e.actor != b]
+    assert not others and not state_violations(sim)
+
+
+def test_a_go_to_keeps_its_three_hours_and_the_hand_back_says_so():
+    """Steering 2026-12-02 13:39Z: the player asked it to go and stay, so a go_to runs its 18 ticks, and the
+    hand-back then carries the true time it stood."""
+    sim = hold_world()
+    sim.run_until(TICKS_PER_DAY // 2)
+    b = at_home_worker(sim)
+    sim.step([{"kind": "possess", "agent": b}])
+    a = needing_work(sim, b)
+    e0 = len(sim.events)
+    sim.step([{"kind": "act", "action": "go_to", "place": "woods"}])
+    for _ in range(DEFAULT_STEP_TICKS - 2):
+        sim.step([])
+        assert not handbacks(sim, b, e0) and a["override"]["do"] == "go", sim.state["tick"]
+    assert a["place"] == "woods"
+    sim.step([])  # the go_to's last tick
+    assert a["override"] is None and not handbacks(sim, b, e0)
+    sim.step([])
+    (back,) = handbacks(sim, b, e0)
+    assert back.data == {"still": DEFAULT_STEP_TICKS} and own_moves(sim, b, e0)[-1].data["idle"] is True
+
+
 def test_bedtimes_walk_home_says_it_is_bedtimes():
     sim = hold_world()
     sim.run_until(TICKS_PER_DAY // 2)
@@ -815,6 +905,7 @@ def test_a_held_session_keeps_every_invariant_and_replays_exactly(seed):
     sim.finish()
     own = own_moves(sim, b)
     assert sum(e.data.get("idle", False) for e in own) > 3 and any(e.data.get("bedtime") for e in own)
+    assert len(handbacks(sim, b)) > 3  # hold-2: and its hand-backs replay with the rest
     events = [Event(**json.loads(e.to_json())) for e in sim.events]
     assert replay(events).state_hash() == sim.state_hash()
 
@@ -850,3 +941,12 @@ def test_a_world_without_the_stake_is_engine_46_but_for_the_version_field():
     g["data"]["engine"] = "46"
     lines[0] = json.dumps(g, sort_keys=True, separators=(",", ":"))
     assert hashlib.sha256("".join(l + "\n" for l in lines).encode()).hexdigest() == GOLDEN["46"]
+
+
+@pytest.mark.parametrize("label", ["hold-1", "47"])
+def test_the_golden_world_under_hold_1s_label_is_hold_1s_log(monkeypatch, label):
+    """hold-2 moves only a world that holds: the golden world (no stake) still writes engine 47's bytes."""
+    from test_world import FIRE, GOLDEN, run
+    monkeypatch.setattr(S, "ENGINE_VERSION", label)  # the label it was built under, and the number it merged as
+    s = run(StubMind(), agents=20, days=2, seed=3, player=FIRE)
+    assert hashlib.sha256("".join(e.to_json() + "\n" for e in s.events).encode()).hexdigest() == GOLDEN[label]

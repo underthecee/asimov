@@ -103,6 +103,17 @@ and replay holds by S2: player events are recorded inputs, like `fire`.
    takes it away carries `"idle": true`. Bedtime stays the world's, and a possessed body's walk home
    carries `"bedtime": true`. Eating stays a rule (plain food only, never a thing in the hands). The client
    words all three. A world without the stake is unchanged, player or not.
+6. **hold-2 (2026-12-02, the same stake):** Build 1's AI playtest walked its body to the market, was refused
+   a sale, and then stood there for about 1 h 50 min of village time with nothing said: a walk step's own
+   stand (walk-1's `DEFAULT_STEP_TICKS`, three hours) outlasted the hold's hour, and the only line that said
+   "your body is its own again" rode on the `activity` event that took it away, which a body already where
+   its day wants it never writes. In a world that holds, a walk step now leaves the body standing for
+   `IDLE_TICKS`, so one clock (an hour from the last order) decides. When that hour is out and no step of the
+   player's is running, the engine says so once per order with a `handback` event on the body (`still`: the
+   ticks it stood since that order), wherever it stands and whether or not its day then takes it anywhere.
+   A `go_to` keeps its three hours, since the player asked the body to go and stay, and the `handback` after
+   it carries the true time (18). Any act takes the body back and starts the next hour. The client words it
+   ("You've been still for an hour, so your body is its own again. Do anything to take it back.").
 
 No prompt text changes. Other villagers see the possessed villager as an ordinary person. So L11, L18
 and L19 have nothing to re-measure, and no test reads a decision this changes, except the possessed

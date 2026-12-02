@@ -112,7 +112,17 @@ func _init() -> void:
 	var bed_off: String = mine_ev.call({"activity": "home", "place": "home_2", "arrive": 52, "from": [0, 0], "bedtime": true})
 	var own_off: String = mine_ev.call({"activity": "work", "place": "plaza", "arrive": 52, "from": [0, 0]})
 	var meal: String = mine_ev.call({}, "eat")
-	if not "You've been still for an hour, so your body goes on with its day: you head off to work at the plaza." in idle_off \
+	# hold-2: the hand-back is its own line, said once wherever the body stands, with the time it truly stood (an
+	# hour after a walk or any act, three after a go_to), and the day's first step no longer repeats it
+	var back := "so your body is its own again. Do anything to take it back."
+	if not "You've been still for an hour, %s" % back in mine_ev.call({"still": 6}, "handback") \
+			or not "You've been still for 3 hours, %s" % back in mine_ev.call({"still": 18}, "handback") \
+			or not "still for an hour and 10 minutes," in mine_ev.call({"still": 7}, "handback") \
+			or not "still for 50 minutes," in mine_ev.call({"still": 5}, "handback") or "still for" in idle_off:
+		printerr("the hand-back doesn't read right: %s | %s" % [mine_ev.call({"still": 6}, "handback"), idle_off])
+		quit(1)
+		return
+	if not "Your body goes on with its day: you head off to work at the plaza." in idle_off \
 			or not "It's your bedtime, so your body heads home to sleep." in bed_off \
 			or own_off != "You head off to work at the plaza." \
 			or meal != "You were hungry and ate 1 food." or mine_ev.call({"left": 0}, "eat") != "You were hungry and ate 1 food. 0 left." \
