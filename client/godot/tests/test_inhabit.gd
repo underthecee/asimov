@@ -118,7 +118,8 @@ func _init() -> void:
 	if not "You've been still for an hour, %s" % back in mine_ev.call({"still": 6}, "handback") \
 			or not "You've been still for 3 hours, %s" % back in mine_ev.call({"still": 18}, "handback") \
 			or not "still for an hour and 10 minutes," in mine_ev.call({"still": 7}, "handback") \
-			or not "still for 50 minutes," in mine_ev.call({"still": 5}, "handback") or "still for" in idle_off:
+			or not "still for 50 minutes," in mine_ev.call({"still": 5}, "handback") or "still for" in idle_off \
+			or not "It's been 5 hours and 20 minutes since you last did anything, %s" % back in mine_ev.call({"still": 32}, "handback"):
 		printerr("the hand-back doesn't read right: %s | %s" % [mine_ev.call({"still": 6}, "handback"), idle_off])
 		quit(1)
 		return

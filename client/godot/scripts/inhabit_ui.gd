@@ -221,8 +221,10 @@ static func _line(e: Dictionary, me: Dictionary, names: Dictionary, kinds := {})
 						went.left(1).to_lower() + went.substr(1))
 			return went
 		"handback":  # hold-2: said once, wherever the body stands, with how long it truly stood
-			return "[color=#f0c060]You've been still for %s, so your body is its own again. Do anything to take it back.[/color]" % (
-					_span(int(d.get("still", 6))))
+			var still := int(d.get("still", 6))
+			if still > 18:  # longer than any stand: a night's sleep lay in between, so "still" isn't the word
+				return "[color=#f0c060]It's been %s since you last did anything, so your body is its own again. Do anything to take it back.[/color]" % _span(still)
+			return "[color=#f0c060]You've been still for %s, so your body is its own again. Do anything to take it back.[/color]" % _span(still)
 		"arrive":
 			return "%s arrive%s at %s." % [a, "" if mine else "s", place(d.get("place"), me)]
 		"halt":  # reach-1: a walker called to, or spoken to, stops where it is and waits a little
