@@ -1171,6 +1171,20 @@ def narrator_from_args(args, kind: str):
     return narrate.LLMNarrator(url, model, key)
 
 
+SANDBOX = {"things": True, "hold": True, "typed": True, "consent": "private"}  # Build 1's play surface (Steering 2026-12-02)
+
+
+def apply_sandbox(args) -> None:
+    """--sandbox: the play session's world flags as one preset, so none can be left off (things, hold, typed, private
+    consent). On a reopen, the usual checks refuse a world that was started without any of them."""
+    if not args.sandbox:
+        return
+    if args.consent not in (None, SANDBOX["consent"]):
+        raise SystemExit(f"--sandbox sets --consent {SANDBOX['consent']}; drop --consent {args.consent}")
+    for k, v in SANDBOX.items():
+        setattr(args, k, v)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", default="runs/live", help="run directory; reopened if it holds a world")
@@ -1204,6 +1218,8 @@ def main(argv=None):
     ap.add_argument("--typed", action="store_true",
                     help="text-1, a new world only: a line typed with no chip may be given 1 food, on the decision "
                          "already held (consent private or nature). A script mind needs --hear-url to hear an ask")
+    ap.add_argument("--sandbox", action="store_true",
+                    help="the sandbox's play preset: --things --hold --typed --consent private, together")
     ap.add_argument("--think", type=int, choices=[1, 2], default=0,
                     help="think-1, a new world with --consent private: the private decision thinks first, in one "
                          "short sentence (1) or two or three (2); the thought is logged and never shown")
@@ -1232,6 +1248,7 @@ def main(argv=None):
     ap.add_argument("--narrate-key")
     ap.add_argument("--no-warm-up", action="store_true", help="skip the one short call to each model server at start")
     args = ap.parse_args(argv)
+    apply_sandbox(args)
     if args.token is None and args.host not in ("127.0.0.1", "localhost", "::1"):
         raise SystemExit(f"--host {args.host} is not loopback: pass --token")
     kind = args.mind
