@@ -945,7 +945,8 @@ def test_a_world_without_the_stake_is_engine_46_but_for_the_version_field():
 
 @pytest.mark.parametrize("label", ["hold-1", "47"])
 def test_the_golden_world_under_hold_1s_label_is_hold_1s_log(monkeypatch, label):
-    """hold-2 moves only a world that holds: the golden world (no stake) still writes engine 47's bytes."""
+    """hold-2 moves a world that holds, and a player's line to a listener about to set off (tests/test_reach.py):
+    the golden world (no stake, a player who says none) still writes engine 47's bytes."""
     from test_world import FIRE, GOLDEN, run
     monkeypatch.setattr(S, "ENGINE_VERSION", label)  # the label it was built under, and the number it merged as
     s = run(StubMind(), agents=20, days=2, seed=3, player=FIRE)

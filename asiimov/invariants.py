@@ -109,6 +109,12 @@ class Bodies:
     def within(self, a: int, b: int, where: dict, tiles: int) -> bool:
         return self.held in (a, b) and near(self.tile(a, where), self.tile(b, where), tiles)
 
+    def inside(self, a: int, b: int, where: dict) -> bool:
+        """hold-2: the player's body `a` stands at a place and walker `b` is still seen on a tile of that place
+        (it has just set off from it): a line reaches it there."""
+        return self.held == a and where.get(a) is not None and b in self.routes \
+            and place_at(self.map, self.tile(b, where)) == where[a]
+
 
 def presence_violations(events: list[Event], start: int, where: dict, bodies: Bodies | None = None,
                         things: "Things | None" = None) -> list[str]:
@@ -118,7 +124,8 @@ def presence_violations(events: list[Event], start: int, where: dict, bodies: Bo
 
     reach-1: with `bodies` (the positions, also from the log alone), an act between the player's body and
     someone else may also happen with one of them in the open, when their tiles are within reach at the
-    act's time, or within sight for a hail; and a `halt` stops a walker on the tile its route puts it on."""
+    act's time, or within sight for a hail; and a `halt` stops a walker on the tile its route puts it on.
+    hold-2: a line also reaches a walker still seen inside the place the player's body stands in."""
     out = []
     for e in events[start:]:
         d, a = e.data, e.actor
@@ -145,7 +152,8 @@ def presence_violations(events: list[Event], start: int, where: dict, bodies: Bo
         if where.get(a) is not None and where.get(other) is not None:
             ok = where[a] == where[other]
         else:
-            ok = bodies is not None and bodies.within(a, other, where, tiles)
+            ok = bodies is not None and (bodies.within(a, other, where, tiles) or (
+                e.kind == "receipt" and d["action"] == "say" and bodies.inside(a, other, where)))
         if not ok:
             out.append(f"event {e.id}: {e.kind} between {a} at {where.get(a)!r} and {other} at {where.get(other)!r}")
     return out

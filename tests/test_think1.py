@@ -203,6 +203,12 @@ def test_a_world_without_the_flag_is_byte_identical_to_before_think_1(monkeypatc
     # (the pins then still hold byte for byte, which is also the proof that reach-1 moves nothing else in a
     # player's world). tests/test_reach.py covers reach itself.
     monkeypatch.setattr(S.Sim, "_near", lambda self, a, b: self._together(a, b))
+    # hold-2 keeps a listener in reach from setting off before a typed line lands, and lets a line reach one who
+    # has just set off inside the speaker's place, which these pins predate; this test is about the think flag, so it runs
+    # with both set aside (the pins then still hold byte for byte, which is also the proof that hold-2's line rule
+    # moves nothing else in a player's world). tests/test_reach.py covers the rule itself.
+    monkeypatch.setattr(S.Sim, "_await", lambda self, aid, target, eid: None)
+    monkeypatch.setattr(S.Sim, "_inside", lambda self, a, t: False)
     talk = PRIVATE if name == "typed" else {"consent": "private"}
     log, decided = day_log(talk, seed)
     assert decided >= 2, "vacuous: no private decision in the day"

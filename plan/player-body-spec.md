@@ -329,6 +329,27 @@ Steering ruled each point on 2026-11-23 (20:24Z, 20:26Z, 20:39Z).
   walker on the tile its route puts it on.
 - A world with no player writes engine 38's log (the no-player bar).
 
+## A line reaches its listener (hold-2, Steering 2026-12-02 13:36Z, F3)
+Build 1's AI playtest lost 2 typed lines of 14 as "target not here". Both went to a villager with a lower id
+than the player's body: the line is recorded at the start of the tick and lands at its fixed point, and the
+listener's own turn came first and set it off from the place's anchor, more than a tile from the speaker.
+- **One in reach as the line was typed doesn't set off before it lands.** `Sim._await` notes the listener
+  when the line is recorded (in reach then, awake), and in that tick the listener's step starts no new
+  activity and no walk. The line then lands as at a place and its listening hold (`LISTEN_TICKS`) takes over.
+  No event is written for the wait: the listener simply hasn't left yet. A line that then fails (the speaker
+  is asleep by the fixed point, say) has cost the listener that one tick, and it sets off on the next.
+- **One who has just set off is reached inside the place.** A line said between ticks (`take`), or in the
+  tick after, finds the listener a walker. If it is still seen on a tile of the place the speaker stands in
+  (`Sim._inside`), the line reaches it and stops it there with a `halt`, as a line to a walker in reach did
+  under reach-1. Once it is seen outside the place the line fails `"target not here"` as before, and `hail`
+  is the way to stop it.
+- The log-only presence check allows exactly that case (`invariants.Bodies.inside`): a line's receipt with
+  the player's body at a place and the listener a walker on a tile of that place.
+- A handover still needs reach: one stopped at the anchor is spoken to, and walked up to before it is given
+  anything.
+- The older pins of spoken worlds (text-1, think-1, pace-2, the verbs prompt bank) run with these two set
+  aside, as they do reach-1, and still hold byte for byte: nothing else in a player's world moves.
+
 ## One table of verbs (verbs-1, plan/v0-contracts-spec.md B4)
 A pure move: nothing a mind, a player or a rule can do changes, and the log and every prompt are
 byte-identical to reach-1's (only the engine field differs).

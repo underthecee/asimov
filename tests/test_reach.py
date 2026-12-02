@@ -590,3 +590,118 @@ def test_over_the_runner_a_hail_is_answered_at_once_with_the_walker_standing_in_
     events = read_jsonl(os.path.join(out, "events.jsonl"))
     assert batch_of(out) == [e.to_json() for e in events]
     assert replay(events).state_hash() == sim.state_hash()
+
+
+# ------------------------------------------------------------------ hold-2: a line reaches a listener about to set off
+# The AI playtest on Build 1 (2026-12-02) lost 2 typed lines of 14 as "target not here": the listener stood beside
+# the player as the line was typed, and its own turn in the tick, which came before the speaker's, walked it off
+# before the line landed. A line recorded for a tick now keeps a listener who stood in reach from setting off in
+# that tick, and a line that lands on one who has just set off (a late line, or one typed a tick after) reaches it
+# while it is still seen inside the place the speaker stands in, and stops it there as a hail would.
+def about_to_leave(seed=3, n=60, to="home", at=None):
+    """A body possessed at a place, and a villager there with a lower id (its turn in a tick comes first) whose
+    plan takes it elsewhere on its next turn. Returns (sim, body id, the listener)."""
+    sim = Sim(seed, n, StubMind())
+    sim.run_until(TICKS_PER_DAY // 2)
+    ag = sim.state["agents"]
+    free = lambda a: (not a["asleep"] and a["place"] is not None and a["route"] is None and a["override"] is None
+                      and a["intent"] is None and a["sleep_tick"] > sim.state["tick"] + 30)
+    place = next(p for p in ([at] if at else sim.map["places"])
+                 if sum(free(a) and a["place"] == p and a["home"] != p for a in ag) >= 2)
+    there = [a for a in ag if free(a) and a["place"] == place and a["home"] != place]
+    l, b = there[0], there[-1]
+    assert l["id"] < b["id"]
+    l["plan"] = [{"activity": l["activity"], "start_h": 0, "end_h": 24}]  # it stays for the possess tick
+    sim.step([{"kind": "possess", "agent": b["id"]}])
+    assert l["place"] == place and l["route"] is None
+    l["plan"] = [{"activity": to, "start_h": 0, "end_h": 24}]
+    l["trade_try"] = {need: sim.state["tick"] // TICKS_PER_DAY for need in sim._trade_needs(l)}  # and no supply run today
+    return sim, b["id"], l
+
+
+def test_a_line_typed_to_a_listener_in_reach_lands_before_it_sets_off():
+    plain, b, l = about_to_leave()
+    plain.step([])
+    assert l["route"] is not None and l["route"]["to"] == l["home"]  # not vacuous: unspoken to, it leaves this tick
+    sim, b, l = about_to_leave()
+    place, tick, n, check = l["place"], sim.state["tick"], len(sim.events), Checker(sim)
+    assert not check.step([act("say", l["id"], text="Wait, could you spare some food?")])
+    said = next(e for e in sim.events[n:] if e.kind == "said")
+    assert receipt_of(sim, n).data == {"action": "say", "ok": True, "why": "said", "to": l["id"]}
+    assert l["place"] == place and l["route"] is None and l["override"]["do"] == "stay" and l["override"]["event"] == said.id
+    assert not [e for e in sim.events[n:] if e.actor == l["id"] and e.kind in ("activity", "halt")]
+    n = len(sim.events)
+    assert not check.step([])
+    reply = next(e for e in sim.events[n:] if e.kind == "reply")  # it answers where it stood, beside the speaker
+    assert reply.actor == l["id"] and reply.data["with"] == b and l["place"] == place
+    for _ in range(OCCASION_TICKS + 2):
+        assert not check.step([])
+    assert l["place"] != place or l["route"] is not None  # and goes on with its day when the talk is over
+
+
+def test_a_line_that_fails_costs_the_listener_one_tick():
+    sim, b, l = about_to_leave()
+    place, n = l["place"], len(sim.events)
+    sim.step([act("say", l["id"], text="I'd buy food.", move="wants_to_buy_food", price=sim._price() + 1)])
+    assert receipt_of(sim, n).data["why"] == "price changed"
+    assert l["place"] == place and l["route"] is None and l["override"] is None
+    sim.step([])
+    assert l["route"] is not None and l["route"]["to"] == l["home"] and not state_violations(sim)
+
+
+@pytest.mark.parametrize("late", [True, False])
+def test_a_line_to_one_who_just_set_off_reaches_it_inside_the_place_and_stops_it(late):
+    """A late line lands at the tick's fixed point, after the listener's turn walked it off; a line typed on the
+    next tick finds it one tick into its walk. Either way it is still seen at the place's anchor, inside the place
+    the speaker stands in, and the line stops it there."""
+    sim, b, l = about_to_leave(to="explore", at="field")  # field to woods: a walk of two ticks
+    place, check = l["place"], Checker(sim)
+    if not late:
+        assert not check.step([])
+        assert l["route"] is not None and l["route"]["arrive"] > sim.state["tick"]
+    tick, n = sim.state["tick"], len(sim.events)
+    assert not check.step([act("say", l["id"], text="Wait!", **({"late": True} if late else {}))])
+    said = next(e for e in sim.events[n:] if e.kind == "said")
+    halt = next(e for e in sim.events[n:] if e.kind == "halt")
+    assert receipt_of(sim, said.parents[0]).data["ok"] and halt.actor == l["id"] and halt.parents == [said.id]
+    assert halt.data["pos"] == anchor(sim, place) and place_at(sim.map, halt.data["pos"]) == place
+    assert halt.data["depart"] == tick + LISTEN_TICKS - 1 and l["route"]["to"] == "woods"
+    assert l["occasion"]["why"] == "spoken"
+    for _ in range(OCCASION_TICKS + LISTEN_TICKS + 30):
+        assert not check.step([])
+        if l["route"] is None:
+            break
+    assert l["route"] is None
+
+
+def test_a_line_to_a_walker_who_has_left_the_place_still_doesnt_reach():
+    sim, b, l = about_to_leave(to="explore", at="field")
+    sim.step([])
+    sim.step([])
+    me = sim.state["agents"][b]
+    assert l["route"] is not None and place_at(sim.map, sim.tile(l)) != me["place"] and not near(sim.tile(l), sim.tile(me), REACH)
+    n = len(sim.events)
+    sim.step([act("say", l["id"], text="Wait!")])
+    assert receipt_of(sim, n).data == {"action": "say", "ok": False, "why": "target not here", "to": l["id"]}
+    assert not [e for e in sim.events[n:] if e.kind in ("said", "halt")]
+
+
+@pytest.mark.parametrize("seed", [4, 5])
+def test_an_afternoon_of_lines_to_listeners_coming_and_going_keeps_every_invariant_and_replays(seed):
+    """Nothing set by hand: a body speaks every tick until its bedtime, on time or late, to someone standing at its
+    place or just setting off from it. Lines stop listeners on their first step, the checker finds nothing, and the
+    log replays to the same state (a plan set by hand, as in the tests above, is in no log, so they can't show that)."""
+    rng = random.Random(seed)
+    sim, b = awake_body(seed=seed, n=60)
+    me, check, stops = sim.state["agents"][b], Checker(sim), 0
+    while sim.state["tick"] < me["sleep_tick"] - 1:
+        seen = [a["id"] for a in sim.state["agents"] if a["id"] != b and not a["asleep"] and me["place"] is not None
+                and (a["place"] == me["place"] or (a["route"] is not None and place_at(sim.map, sim.tile(a)) == me["place"]))]
+        acts = [act("say", rng.choice(seen), text="A word?", **({"late": True} if rng.random() < 0.7 else {}))] \
+            if seen else [act("wait")]
+        n = len(sim.events)
+        assert not check.step(acts), sim.state["tick"]
+        said = {e.id for e in sim.events[n:] if e.kind == "said" and e.data["place"] is not None}
+        stops += sum(e.kind == "halt" and e.parents[0] in said for e in sim.events[n:])
+    assert stops >= 10, stops  # not vacuous: listeners on their first step, stopped inside the speaker's place
+    replays(sim)

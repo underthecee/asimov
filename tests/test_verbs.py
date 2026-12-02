@@ -362,6 +362,12 @@ def test_the_prompt_bank_a_real_sessions_inputs_build_the_prompts_they_built_bef
     from asiimov import replay as R
     monkeypatch.setattr(S, "ENGINE_VERSION", "reach-1")  # the label the pins were written under
     monkeypatch.setattr(R, "ENGINE_VERSION", "reach-1")
+    # hold-2 keeps a listener in reach from setting off before a typed line lands, and lets a line reach one who
+    # has just set off inside the speaker's place, which these pins predate; this test is about the prompts, so it runs
+    # with both set aside (the pins then still hold byte for byte, which is also the proof that hold-2's line rule
+    # moves nothing else in a player's world). tests/test_reach.py covers the rule itself.
+    monkeypatch.setattr(S.Sim, "_await", lambda self, aid, target, eid: None)
+    monkeypatch.setattr(S.Sim, "_inside", lambda self, a, t: False)
     cfg, pop = BANK["sessions"][name], None
     if cfg["talk"]:
         pop = generate_population(cfg["seed"], cfg["agents"])
