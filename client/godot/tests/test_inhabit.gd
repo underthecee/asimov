@@ -104,6 +104,22 @@ func _init() -> void:
 		printerr("a stale note on your mind isn't cleared, or a live one is")
 		quit(1)
 		return
+	# hold-1: what the world does with the body you hold is said as the world's doing: its day taking it back
+	# after a still hour, bedtime's walk home, and a meal with what it left. Your own go_to reads as before.
+	var mine_ev := func(data: Dictionary, kind := "activity") -> String:
+		return Words.describe({"kind": kind, "actor": 3, "origin": "rule", "tick": 50, "data": data}, {"id": 3, "name": "Me", "home": "home_2"}, {})
+	var idle_off: String = mine_ev.call({"activity": "work", "place": "plaza", "arrive": 52, "from": [0, 0], "idle": true})
+	var bed_off: String = mine_ev.call({"activity": "home", "place": "home_2", "arrive": 52, "from": [0, 0], "bedtime": true})
+	var own_off: String = mine_ev.call({"activity": "work", "place": "plaza", "arrive": 52, "from": [0, 0]})
+	var meal: String = mine_ev.call({}, "eat")
+	if not "You've been still for an hour, so your body goes on with its day: you head off to work at the plaza." in idle_off \
+			or not "It's your bedtime, so your body heads home to sleep." in bed_off \
+			or own_off != "You head off to work at the plaza." \
+			or meal != "You were hungry and ate 1 food." or mine_ev.call({"left": 0}, "eat") != "You were hungry and ate 1 food. 0 left." \
+			or mine_ev.call({"household": 5, "left": 2}, "eat") != "You eat from someone's food.":
+		printerr("the body's own doings don't read right: %s | %s | %s | %s" % [idle_off, bed_off, own_off, meal])
+		quit(1)
+		return
 	# Reasons as words (Steering, 2026-11-10): an act aimed at you carries what its villager said, quoted
 	# under the line and above the yes and no; a bracket in a mind's words is text, never markup.
 	var why := "I need food and my family [b]should[/b] support me"

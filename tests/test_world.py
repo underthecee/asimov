@@ -234,7 +234,9 @@ GOLDEN = {"1": "fa6d1e9898c97fe570590e1ad322d952375b2941c4828001b5ea933c6e4d369b
           "things-1": "a432d8d9e4838e611201c3539c313d0b6eeba64897151516bbb2338d96001dce",  # things-1: unique things in one ledger for a world whose stakes hold `things`, from its first possess, on verbs-1, before its number; without the stake or a player: only the engine field differs
           "45": "f2834991d8139a7c39f8243d51bebc431d48b5d23c5a2bb25de6fe39d8ed8dc9",  # things-1 (#118), the same world as 44 with no player, engine field aside: things are made at the first possess, in a world started with --things
           "deal-1": "cdf6bbd71ed835ea4f426c111b6cec3a057e9fdf97c50763da33c4b9e407ea71",  # deal-1: the player's keyed offer (`offer`, `offered`, a `decided` roll, a spoken answer, one `deal`), on things-1, before its number; no player, or no offer: only the engine field differs
-          "46": "58603eeb7f1197bd642878158aeafaa4c6ce4ea3ad441800416e877468bcbe45"}  # deal-1 (#119), the same world as 45 with no player, engine field aside: the player's offer is settled by a keyed roll and answered in the villager's words
+          "46": "58603eeb7f1197bd642878158aeafaa4c6ce4ea3ad441800416e877468bcbe45",  # deal-1 (#119), the same world as 45 with no player, engine field aside: the player's offer is settled by a keyed roll and answered in the villager's words
+          "hold-1": "6c35a348d975c306821bf3ea444e8143187e5dd2a25171eabb075be4044fba17",  # hold-1: in a world whose stakes hold `hold`, a possessed body's own plan, habit and intent start nothing for an hour after each order, on deal-1, before its number; without the stake, or with no player: only the engine field differs (tests/test_walk.py)
+          "47": "b7deb0b2e5297654b0d535d272323fb81aad237c5a80a429ab992e7aeca1bd13"}  # hold-1 (#122), the same world as 46 without the stake or with no player, engine field aside: in a world started with --hold nothing of a possessed body's own (plan, habit, intent, a rule's errand) moves it or spends for it for an hour after each order
 
 
 def test_log_changes_bump_the_engine_version():
