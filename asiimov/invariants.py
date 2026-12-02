@@ -337,9 +337,13 @@ def _offer_deal_violations(events: list[Event], e: Event) -> list[str]:
     if mind is None or mind.actor != d["to"] or mind.data.get("deal", {}).get("move") != "offer":
         return out + [f"event {e.id}: deal without the receiver's answer to an offer"]
     basis = mind.data["deal"]
+    # hold-2: an answer spoken once the offerer was out of reach writes a deal that moved nothing, "gone", whether
+    # the roll was a yes or a no (so the unheard answer doesn't show in whether a line follows); it still rests on
+    # the receiver's own roll, made before the answer. Every other deal rests on a rolled yes.
+    gone = not d["ok"] and d.get("why") == "gone"
     if dec is None or dec.actor != d["to"] or dec.data.get("with") != d["from"] or dec.data.get("move") != "offer" \
-            or dec.id != basis.get("decided") or dec.id >= mind.id or dec.data.get("answer") != "yes" \
-            or dec.data["roll"] >= dec.data["limit"] or (off is not None and off.id not in mind.parents):
+            or dec.id != basis.get("decided") or dec.id >= mind.id or (off is not None and off.id not in mind.parents) \
+            or (not gone and (dec.data.get("answer") != "yes" or dec.data["roll"] >= dec.data["limit"])):
         out.append(f"event {e.id}: deal without the receiver's own earlier rolled yes to this offer")
     if d["ok"] and (mind.data.get("offered") != ["yes"] or "withheld" in basis):
         out.append(f"event {e.id}: deal moved goods on an answer that wasn't the offered yes")

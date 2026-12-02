@@ -355,7 +355,14 @@ listener's own turn came first and set it off from the place's anchor, more than
   the mark, never where the two stand when the message is built (the server can take a walk between a tick
   and its message): from an `apart` reply it gets only that the villager answered, with no words, if the
   villager is in sight, and nothing otherwise, nor from a backlog. What came of it is on the deal ("gone")
-  or the line's own receipt. The body's own memory note of the words is unchanged (a follow-up if wanted).
+  or the line's own receipt. The body's own memory note of the words is unchanged (a known seam, Steering
+  2026-12-02 14:26Z).
+- **A no nobody heard reads as a yes nobody heard (Steering 14:26Z).** A yes spoken to an offerer who had left
+  wrote a "gone" deal and a no wrote nothing, so whether a line followed gave the hidden answer away. Both now
+  write the same deal that moved nothing (`why: "gone"`, citing the offer, the answer and the decision) and the
+  same note ("I left before X answered my offer"), and the offerer's view of the two is the same event for
+  event. The roll stands: the terms stay a no for the day. `invariants` lets a deal that moved nothing and
+  says "gone" rest on a rolled no; any deal that moved goods still needs the rolled yes.
 - The older pins of spoken worlds (text-1, think-1, pace-2, the verbs prompt bank, deal-1's no-offer
   session) run with these set aside, as they do reach-1, and still hold byte for byte: nothing else in a
   player's world moves.
