@@ -368,6 +368,9 @@ def test_the_prompt_bank_a_real_sessions_inputs_build_the_prompts_they_built_bef
     # moves nothing else in a player's world). tests/test_reach.py covers the rule itself.
     monkeypatch.setattr(S.Sim, "_await", lambda self, aid, target, eid: None)
     monkeypatch.setattr(S.Sim, "_inside", lambda self, a, t: False)
+    # hold-2 also marks an answer `apart` when the player's body is out of reach as it is spoken (in these worlds
+    # the body's own day often walks it off first); set aside too, for the same reason and the same proof
+    monkeypatch.setattr(S.Sim, "_apart", lambda self, a, sp: False)
     cfg, pop = BANK["sessions"][name], None
     if cfg["talk"]:
         pop = generate_population(cfg["seed"], cfg["agents"])

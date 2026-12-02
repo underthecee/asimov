@@ -122,6 +122,14 @@ func _init() -> void:
 		printerr("the hand-back doesn't read right: %s | %s" % [mine_ev.call({"still": 6}, "handback"), idle_off])
 		quit(1)
 		return
+	# hold-2: an answer spoken once you had walked out of reach comes without its words (the engine's `apart`
+	# reply, scrubbed by the server), and reads as seen from too far to hear
+	var unheard: String = Words.describe({"kind": "reply", "actor": 4, "origin": "rule", "tick": 50, "data": {"with": 3}},
+			{"id": 3, "name": "Me", "home": "home_2"}, {4: "Ari"})
+	if unheard != "Ari answers you, too far off to hear.":
+		printerr("an answer from out of reach doesn't read right: %s" % unheard)
+		quit(1)
+		return
 	if not "Your body goes on with its day: you head off to work at the plaza." in idle_off \
 			or not "It's your bedtime, so your body heads home to sleep." in bed_off \
 			or own_off != "You head off to work at the plaza." \

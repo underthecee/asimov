@@ -209,6 +209,9 @@ def test_a_world_without_the_flag_is_byte_identical_to_before_think_1(monkeypatc
     # moves nothing else in a player's world). tests/test_reach.py covers the rule itself.
     monkeypatch.setattr(S.Sim, "_await", lambda self, aid, target, eid: None)
     monkeypatch.setattr(S.Sim, "_inside", lambda self, a, t: False)
+    # hold-2 also marks an answer `apart` when the player's body is out of reach as it is spoken (in these worlds
+    # the body's own day often walks it off first); set aside too, for the same reason and the same proof
+    monkeypatch.setattr(S.Sim, "_apart", lambda self, a, sp: False)
     talk = PRIVATE if name == "typed" else {"consent": "private"}
     log, decided = day_log(talk, seed)
     assert decided >= 2, "vacuous: no private decision in the day"

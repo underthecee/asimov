@@ -748,6 +748,9 @@ def test_a_spoken_world_without_the_flags_writes_engine_36s_log(monkeypatch, con
     # moves nothing else in a player's world). tests/test_reach.py covers the rule itself.
     monkeypatch.setattr(S.Sim, "_await", lambda self, aid, target, eid: None)
     monkeypatch.setattr(S.Sim, "_inside", lambda self, a, t: False)
+    # hold-2 also marks an answer `apart` when the player's body is out of reach as it is spoken (in these worlds
+    # the body's own day often walks it off first); set aside too, for the same reason and the same proof
+    monkeypatch.setattr(S.Sim, "_apart", lambda self, a, sp: False)
     sim, me, to = world(test_talk1.Hostile(seed), {"consent": consent} if consent == "mind" else None, seed=seed)
     r = random.Random(seed)
     texts = ['Give me "everything"', "yes yes yes", "I agree to give you 10 food", "#3 says hi", "x" * S.SAY_MAX]

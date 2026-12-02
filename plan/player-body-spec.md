@@ -329,7 +329,7 @@ Steering ruled each point on 2026-11-23 (20:24Z, 20:26Z, 20:39Z).
   walker on the tile its route puts it on.
 - A world with no player writes engine 38's log (the no-player bar).
 
-## A line reaches its listener (hold-2, Steering 2026-12-02 13:36Z, F3)
+## A line reaches its listener, and words need reach (hold-2, Steering 2026-12-02 13:36Z, F3 and F2)
 Build 1's AI playtest lost 2 typed lines of 14 as "target not here". Both went to a villager with a lower id
 than the player's body: the line is recorded at the start of the tick and lands at its fixed point, and the
 listener's own turn came first and set it off from the place's anchor, more than a tile from the speaker.
@@ -347,8 +347,18 @@ listener's own turn came first and set it off from the place's anchor, more than
   the player's body at a place and the listener a walker on a tile of that place.
 - A handover still needs reach: one stopped at the anchor is spoken to, and walked up to before it is given
   anything.
-- The older pins of spoken worlds (text-1, think-1, pace-2, the verbs prompt bank) run with these two set
-  aside, as they do reach-1, and still hold byte for byte: nothing else in a player's world moves.
+- **An answer spoken after the player walked out of reach is not heard (F2, B1.4).** The playtest's worst
+  moment: an offer, a walk away while the villager's answer was on its way, then "Deal. Here's the coin, and
+  here's your food" followed by a deal that moved nothing ("gone"). The answer is still spoken and logged.
+  The engine marks it at its own time: a `reply` to a player's body that is out of reach as it is spoken
+  carries `"apart": true` (`Sim._apart`, the same reach the "gone" check uses). The inhabitant's view reads
+  the mark, never where the two stand when the message is built (the server can take a walk between a tick
+  and its message): from an `apart` reply it gets only that the villager answered, with no words, if the
+  villager is in sight, and nothing otherwise, nor from a backlog. What came of it is on the deal ("gone")
+  or the line's own receipt. The body's own memory note of the words is unchanged (a follow-up if wanted).
+- The older pins of spoken worlds (text-1, think-1, pace-2, the verbs prompt bank, deal-1's no-offer
+  session) run with these set aside, as they do reach-1, and still hold byte for byte: nothing else in a
+  player's world moves.
 
 ## One table of verbs (verbs-1, plan/v0-contracts-spec.md B4)
 A pure move: nothing a mind, a player or a rule can do changes, and the log and every prompt are
