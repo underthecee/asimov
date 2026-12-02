@@ -616,10 +616,11 @@ def test_the_answers_prompt_shows_what_the_hands_hold_in_the_views_words():
     assert f" coin and {cap} flowers. Here: " in p and "your hands are full" in p
 
 
-def walked_off(near_by: bool, line: bool = False, yes: bool = True, check: bool = False):
+def walked_off(near_by: bool, line: bool = False, yes: bool = True, check: bool = False, spare: bool = True):
     """An offer the villager will take (or refuse: `yes`; or, `line`, a line said to it), and a walk that arrives
     while the tick runs: to open ground within sight of the villager and out of reach (`near_by`), or off to the
-    woods. Returns (sim, the body, the villager, the tick, its events). `check`: the tick runs under the Checker."""
+    woods. Returns (sim, the body, the villager, the tick, its events). `check`: the tick runs under the Checker.
+    Not `spare`: the offer lands and is rolled first, then the villager's food goes, so its yes is withheld."""
     from asiimov.worldmap import REACH, SEE, near, place_at
     sim, me, t, mind = pair()
     force(sim, yes)
@@ -631,7 +632,10 @@ def walked_off(near_by: bool, line: bool = False, yes: bool = True, check: bool 
     first = {"kind": "act", "action": "say", "target": t["id"], "text": "Good day to you."} if line \
         else offer(t, {"coin": 5}, {"food": 1})
     acts = [first, {**at(walk(*to), 300), "late": True}]
-    checker = Checker(sim) if check else None
+    if not spare:
+        sim.take(first)
+        t["inv"]["food"] = 1
+    checker = Checker(sim) if check and spare else None  # (the checker follows goods; a test's own hand in them isn't its)
     if checker:
         checker.before(acts)
     sim.step(acts)
@@ -687,19 +691,23 @@ def test_an_answer_spoken_after_the_offerer_walked_off_is_in_the_log_and_not_in_
 
 @pytest.mark.parametrize("near_by", [True, False], ids=["in sight", "out of sight"])
 def test_a_no_and_a_yes_spoken_after_the_offerer_walked_off_give_it_the_same_view(near_by):
-    """hold-2 (Steering 2026-12-02 14:26Z). A yes nobody heard wrote a "gone" deal and a no nobody heard wrote
-    nothing, so whether a line followed gave the hidden answer away. Now both write the same deal, with the same
-    note, and the offerer's view of the tick is the same event for event, live and from a backlog. The log still
+    """hold-2 (Steering 2026-12-02 14:26Z, 14:34Z). A yes nobody heard wrote a "gone" deal, a no nobody heard wrote
+    nothing and a yes that couldn't be had wrote its reason, so which line followed gave the hidden answer away.
+    Now all three write the same deal, with the same note, and the offerer's view of the tick is the same event
+    for event, live and from a backlog. The log still
     tells them apart (the roll, the words), the no is still the day's answer to these terms, the checker passes,
     and a no heard in reach writes no deal, as before."""
     seen = {}
-    for yes in (True, False):
-        sim, me, t, tick, evs = walked_off(near_by, yes=yes, check=True)
+    for yes in (True, False, "withheld"):  # the last (Steering 14:34Z): a rolled yes with nothing left to spare
+        sim, me, t, tick, evs = walked_off(near_by, yes=bool(yes), check=True, spare=yes != "withheld")
         reply, deal, dec = of(evs, "reply")[0], of(evs, "deal")[0], of(evs, "decided")[0]
-        assert dec.data["answer"] == ("yes" if yes else "no") and reply.data["answer"] == dec.data["answer"]
+        assert dec.data["answer"] == ("yes" if yes else "no")
+        assert reply.data["answer"] == ("yes" if yes is True else "no")
+        if yes == "withheld":
+            assert of(evs, "mind_answer")[0].data["deal"]["withheld"] == "nothing to spare"
         assert reply.data["apart"] is True and (deal.data["ok"], deal.data["why"]) == (False, "gone")
         assert deal.parents == [of(evs, "offered")[0].id, of(evs, "mind_answer")[0].id, dec.id]
-        assert (me["inv"], t["inv"]) == ({"food": 6, "coin": 40}, {"food": 6, "coin": 40})
+        assert (me["inv"], t["inv"]) == ({"food": 6, "coin": 40}, {"food": 1 if yes == "withheld" else 6, "coin": 40})
         assert any(f"I left before {t['name']} answered my offer" in m for m in me["recent"])
         assert not any("turned down my offer" in m or "refused to give me" in m for m in me["recent"])
         here = set(inhabitant.sight_ids(sim, me["id"]))
@@ -711,10 +719,10 @@ def test_a_no_and_a_yes_spoken_after_the_offerer_walked_off_give_it_the_same_vie
         notes = [m for m in me["recent"] if "said to me" not in m]
         seen[yes] = (live_view, backlog, notes)
         assert not state_violations(sim) and not deal_violations(sim.events, 0)
-        if not yes:  # the check still wants a rolled yes under any deal that moved goods
+        if yes is False:  # the check still wants a rolled yes under any deal that moved goods
             moved = Event(**{**json.loads(deal.to_json()), "data": {k: v for k, v in deal.data.items() if k != "why"} | {"ok": True}})
             assert any("rolled yes" in v for v in deal_violations(sim.events[:deal.id] + [moved], deal.id))
-    assert seen[True] == seen[False]
+    assert seen[True] == seen[False] == seen["withheld"]
     assert any(e["kind"] == "deal" for e in seen[False][0]) and any(e["kind"] == "deal" for e in seen[False][1])
     sim, me, t, mind = pair()  # in reach, a no is the villager's own no: its words, and no deal
     force(sim, False)
