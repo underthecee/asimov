@@ -445,6 +445,8 @@ def claim_violations(sim: Sim, a: dict) -> list[str]:
             out.append(f"agent {aid} open tell {r}")
     if "relays" in a and not rs:
         out.append(f"agent {aid} keeps an empty list of tells")
+    if len({(r["to"], r["origin"]) for r in rs}) != len(rs):  # said again, a promise is still one tell
+        out.append(f"agent {aid} holds one tell twice")
     done = a.get("relayed", [])  # R12: how its tells ended, kept while their claims are
     for d in done:
         if not (set(d) == {"to", "for", "origin", "end"} and d["end"] in ("told", "lapsed") and d["to"] != aid

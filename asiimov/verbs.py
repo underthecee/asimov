@@ -191,7 +191,8 @@ VERBS = {
     # sets) that ends in a `told` when the two stand in reach, or a `lapsed` at its bedtime the day after. No menu
     # line and no step rank, so no deliberation and no plan can name it, and no prompt of theirs changes.
     "tell": _row(("mind",), "_do_tell", takes="claim", needs=("reach",), kind="reach",
-                 reasons=("told", "unknown target", "not met", "no claim", "too many tells", "time ran out")),
+                 reasons=("told", "unknown target", "not met", "no claim", "already telling", "too many tells",
+                          "time ran out")),
     # Only a rule starts these.
     "trade": _row(("rule",), "_trade", takes="person", needs=("reach", "coin"), kind="reach",
                   reasons=("supplied", "no coin", "refused", "time ran out"),
@@ -297,6 +298,7 @@ REASONS = {
     "told": {"you": "you pass it on"},  # relay-1: a tell, a villager's verb; no player's body takes one on
     "not met": {"you": "you have never met them"},
     "no claim": {"you": "you hold nothing of the kind to pass on"},
+    "already telling": {"you": "you've already said you'll tell them"},
     "too many tells": {"you": "you've already taken enough messages on today"},
 }
 
