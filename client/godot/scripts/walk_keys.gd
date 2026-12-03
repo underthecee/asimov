@@ -72,6 +72,18 @@ static func stable(order: Array, ids: Array) -> Array:
 	return out
 
 
+static func slots(rows: Array, offered: Array, known: Array = []) -> Array:
+	## The rows of the actions that name nobody, which never move: `rows` as they stand, or `known` (those the
+	## engine lists, in its order) the first time, and after them any offered action that has no row yet. A row
+	## is never dropped or moved: an action the server doesn't offer now keeps its row, greyed. In the relay AI
+	## playtest "Buy food at the market" came in above "Go to the market" on arriving, and was pressed twice.
+	var out := (known if rows.is_empty() else rows).duplicate()
+	for a in offered:
+		if not out.has(a):
+			out.append(a)
+	return out
+
+
 static func by_order(items: Array, order: Array) -> Array:
 	## Menu items ({target, ...}) with those that name nobody first, then each person's in `order`, every person's
 	## own items in the order they came.
