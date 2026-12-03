@@ -152,7 +152,9 @@ class Claims:
         asked = f", as {agents[c['by']]['name']} asked" if relay else ""
         about = "" if c["by"] in self._has_met(x) else f" about {agents[c['by']]['name']}, whom I've never met"
         self._note(x["id"], f"{y['name']} told me{about}{asked}: {claim_said(new)}")
-        return self._hold_claim(x, new)
+        took = self._hold_claim(x, new)
+        self._voice_queue(y, x, c, eid)  # relay-2b: the pass is made; saying it aloud comes after, and gates nothing
+        return took
 
     def _gossip(self, y: dict, x: dict, tick: int) -> dict | None:
         """relay-1 (R3): the one claim `y` may pass to `x` in a talk: about a third party, not on its last hop, and

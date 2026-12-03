@@ -308,7 +308,7 @@ def test_a_world_with_no_player_differs_with_the_stake_only_in_what_its_talks_pa
     assert passed and told
 
 
-@pytest.mark.parametrize("label", ["48", "49", "50"])
+@pytest.mark.parametrize("label", ["48", "49", "50", "51"])
 def test_the_golden_world_under_an_earlier_engines_label_is_that_engines_log(monkeypatch, label):
     """relay-1 (49), relay-1b (50) and relay-2a (51) change only a world that holds the stake."""
     from test_world import FIRE, GOLDEN, run

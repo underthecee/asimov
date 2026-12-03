@@ -613,6 +613,43 @@ byte-identical to reach-1's (only the engine field differs).
     number moves whenever an event of a new kind is logged before it, so a later stake that only adds events
     would otherwise pass other claims than the world without it.
   - Sized at $0: research/relay2/sizing_2a.py and sizing-2a.md.
+- **relay-2b, engine 52: a claim that passes is said aloud, and its listener answers**
+  (plan/relay-2b-notes.md, accepted by Steering 2026-12-03 08:44Z, cut to words only at 11:26Z after its words
+  read; `asiimov/sim_voice.py`). Behind `relay.voice` (`claims.VOICE`, `asiimov.live --relay --relay-voice`; not
+  part of `--sandbox` or of `--relay`). A relay world without it is engine 51's log.
+  - **The pass is made by rule, as before**, in the tick of its talk or its `told`. The words come after and
+    gate nothing: a voiced world differs from the same world with every pass silent only in its own events.
+    That holds because the take-up draw is keyed by what the claim is and never by an event's number
+    (relay-2a's `Claims._claim_key`).
+  - **The line.** The next commit asks the teller for one line, kind `pass`, reply `{says}`, beside its own
+    request and never in its place. The tail states the claim as the engine holds it for the teller, who told
+    it, and why it is said where there is a why (a player asked). Landed, it is a `voiced` event (turn `pass`).
+    A teller is asked for at most `a_day` (3) lines a day, in a kind order (Steering 2026-12-03 11:03Z;
+    `Voice._voice_room`): a gift, a met ask or a line someone said uses only the first 2, and the third is kept
+    for a theft or a refusal. What isn't said passes all the same.
+  - **The answer.** A landed line asks the listener once, kind `heard`. Its tail quotes the teller's line whole
+    with the engine's own sentence beside it, and says whether it knows the one it is about. The reply is its
+    words back, a second `voiced` (turn `heard`). The teller gets no turn back: 2 calls a voiced pass.
+  - **Words only.** The engine holds no act for a listener's turn: no `do`, no `whom`, no tell of its own, no
+    walk. The first words read (2026-12-03, research/relay2/words-registration.md) found that a free act field
+    beside free words is two separate choices on 32B one-shot (14 of 35 spoken promises kept, 144 of 158 acts
+    unsaid), so the act came out. What a listener does about news comes through its ordinary plans, which show
+    the claim. The turn states that nothing more is done (`claims.HEARD_STATES_NOTHING`): the tail says "You do
+    nothing more about it now." with the facts, before the ask, and the reply opens with a field `you do now`
+    whose one value is `nothing`. The second words read (2026-12-03) passed this form on every bar (7 of 216
+    answers promise an act) and failed the plain `{says}` turn (35 of 216).
+  - **Silent.** A pass or an answer that is not asked is an `unvoiced` event with its reason: asleep, a
+    player's body, sick, a call out, a request of its own this tick, the claim gone, the teller past its share,
+    the listener asleep, or a reply with no words. The claim passed all the same.
+  - **Pacing.** A voice call is out like a plan under pace-2 (two ticks, one a villager at a time, asked again
+    after a restart); elsewhere it lands in the commit that filed it. On the model server it waits in the plan
+    lane, behind an answer to the player.
+  - **Memory.** The words reach no villager's memory: the pass already left its note with both, in the
+    engine's words, so a line that drifts from the claim moves nobody further than the claim does.
+  - **The player overhears.** A `voiced` by someone within the body's reach is sent with its words; from
+    further off, only that they spoke. The claim is never sent. The feed shows "Ari tells Bo: ..." and
+    "Bo answers Ari: ...".
+  - Tests: `tests/test_relay2b.py`. Sized at $0: research/relay2/tool-2b/sizing_2b.py and sizing-2b.md.
 - **A deliberation can't name `tell`** (Review, #126): its reply names only what its menu or a plan's step
   offers (`verbs.MIND_ACTS`), so a stray "tell" there is an unknown action, as in engine 48.
 - **`tell` is a row of the verb table** (`Sim._do_tell`): tell(whom, claim), the claim by its id, by default what
