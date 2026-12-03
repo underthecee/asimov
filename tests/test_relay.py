@@ -807,13 +807,43 @@ def test_a_stranger_the_line_names_can_be_told_and_the_errand_finds_them():
     s1, s2 = [o for o in others(sim2, me2, t2) if o["id"] not in sim2._has_met(t2) and not sim2._together(t2, o)][:2]
     s2["name"] = s1["name"].split()[0] + " Twin"  # (a test's shortcut: two strangers of one first name)
     say(sim2, t2, f"Please tell {s1['name'].split()[0]} I said hi.")
-    assert not {s1["id"], s2["id"]} & set(mind2.of("answer", t2["id"])[-1].view["tell_ids"])
+    assert mind2.of("answer", t2["id"])[-1].view["tell"] == ["nobody"]  # F-f: a name was said, and no one else is offered
     say(sim2, t2, f"Please tell {s1['name']} I said hi.")  # the full name is one person's
     assert s1["id"] in mind2.of("answer", t2["id"])[-1].view["tell_ids"]
     sim2._met(t2, s2["id"])
     say(sim2, t2, f"Please tell {s1['name'].split()[0]} I said hi, would you.")  # of the two, the one it knows
     view = mind2.of("answer", t2["id"])[-1].view
     assert s2["id"] in view["tell_ids"] and s1["id"] not in view["tell_ids"]
+
+
+def test_a_line_that_names_anyone_offers_only_those_it_names_and_one_that_names_no_one_offers_everyone_shown():
+    """F-f (Steering 2026-12-03 09:00Z, after the words read B4-3): the field's grammar holds only the people the line
+    names, less those the message already passes between; with none left it holds only "nobody". B4-3's field, without
+    the name its words meant, named someone else. A line that names no one keeps the wider offer, so "will you?" after
+    an ask still finds the one the ask named. The prompt is the same bytes either way."""
+    sim, me, t, mind = pair(mind=Tells("nobody"))
+    ag = sim.state["agents"]
+    b = known(sim, t, me)
+    c = next(o for o in acquainted(sim, t, me, 3) if o["id"] != b["id"])
+    say(sim, t, "Good to see you out today.")  # names no one: everyone its prompt shows
+    wide = mind.of("answer", t["id"])[-1]
+    assert {b["id"], c["id"]} <= set(wide.view["tell_ids"]) == set(wide.view["people"]) - {me["id"], t["id"]}
+    mind.whom = b["name"]
+    evs = say(sim, t, f"Please tell {b['name']} I said hi.")  # names b: b and nobody
+    req = mind.of("answer", t["id"])[-1]
+    assert req.view["tell"] == [b["name"], "nobody"] and req.view["tell_ids"] == [b["id"]] == of(evs, "mind_answer")[0].data["tell"]
+    assert llm.schema_for(req)["properties"]["tell"]["enum"] == [b["name"], "nobody"] and of(evs, "tell")
+    for kind, text in (("answer", S.tell_ask(me["name"])), ("answer", '"tell":"a name|nobody"')):
+        assert text in req.prompt and text in wide.prompt  # the same sentence and schema line, narrow or wide
+    mind.whom = c["name"]  # the follow-up names b, whose tell is open: nobody is left, and a mind off its grammar
+    evs = say(sim, t, f"So, did {b['name']} get my message?")  # that names someone else takes nothing on
+    req, (r,) = mind.of("answer", t["id"])[-1], of(evs, "reply")
+    assert req.view["tell"] == ["nobody"] and req.view["tell_ids"] == []
+    assert r.data["tell_no"] == "unknown target" and not of(evs, "tell") and len(t["relays"]) == 1
+    evs = say(sim, t, "Will you tell them the well is low, too?")  # names no one: the wide offer, less b (F-b)
+    req = mind.of("answer", t["id"])[-1]
+    assert c["id"] in req.view["tell_ids"] and b["id"] not in req.view["tell_ids"]
+    assert not claim_violations(sim, ag[t["id"]])
 
 
 def test_an_answer_opens_with_the_true_state_of_each_message_it_took_on(order):
@@ -1231,6 +1261,7 @@ def test_an_answers_prompt_offers_a_tell_field_and_names_who_the_line_names(orde
     assert req.view["tell"][-1] == "nobody" and req.view["tell"][:-1] == [ag[i]["name"] for i in req.view["tell_ids"]]
     assert req.view["tell_ids"] == sorted(req.view["tell_ids"]) and b["id"] in req.view["tell_ids"]
     assert not {me["id"], t["id"]} & set(req.view["tell_ids"]) and s["id"] in req.view["tell_ids"]  # F-d: a stranger it names
+    assert req.view["tell_ids"] == sorted([b["id"], s["id"]])  # F-f: a line that names anyone offers only those it names
     assert set(req.view["tell_ids"]) <= sim._has_met(t) | {o["id"] for o in ag if sim._together(t, o)} | {s["id"]}
     assert f" You know {b['name']}. You answer them now." in req.prompt and "never met" not in req.prompt
     ask = S.tell_ask(me["name"])

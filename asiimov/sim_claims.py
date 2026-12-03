@@ -40,16 +40,18 @@ class Claims:
         """relay-1: whom `a` has met: its family and everyone it has a relationship with."""
         return set(self.state["families"][a["family"]]["members"]) | {int(k) for k in a["relationships"]}
 
-    def _line_people(self, a: dict, sp: dict, text: str, view: dict) -> tuple[list, str]:
+    def _line_people(self, a: dict, sp: dict, text: str, view: dict) -> tuple[list, str, bool]:
         """relay-1 (R5, R7): the villagers a line names, as its listener `a` may be asked to tell them: the ids it has
         met or sees here, with one fact each for the answer's tail ("You know X."), and (relay-1b, F-d) anyone else
         the line names by a name only they hold, with no fact: a stranger can be told, and the errand finds them. A
-        bare first name several villagers share means those of them it knows."""
+        bare first name several villagers share means those of them it knows. Last (F-f): whether the line names
+        anyone at all but the two of them, be it by a first name it can't settle on one person."""
         agents = self.state["agents"]
         known = self._has_met(a) | {p["id"] for p in view["present"]}
-        ids, facts = [], []
+        ids, facts, any_named = [], [], False
         for group in named_people(text, agents, sp["id"]):
             cands = sorted(group - {a["id"], sp["id"]})
+            any_named = any_named or bool(cands)
             mine = [i for i in cands if i in known]
             for i in mine:
                 if i not in ids:
@@ -57,7 +59,7 @@ class Claims:
                     facts.append(f" You know {agents[i]['name']}.")
             if not mine and len(cands) == 1 and cands[0] not in ids:
                 ids.append(cands[0])
-        return ids[:3], "".join(facts[:3])
+        return ids[:3], "".join(facts[:3]), any_named
 
     def _told_lines(self, a: dict, kind: str, who: int | None = None, line: int | None = None, named=()) -> list[str]:
         """relay-1 (R7): the claims a prompt shows. An answer's: up to 3 about the speaker `who` or anyone its line

@@ -564,7 +564,8 @@ byte-identical to reach-1's (only the engine field differs).
     while the old one stands (the verb, which names its claim, still can).
   - **F-c, the order is one switch.** `claims.TELL_BEFORE_SAYS` sets whether `tell` and its sentence come
     after `says` (False, relay-1's order) or before it, in the schema, the form line and the tail alike. The
-    third read (B4-3) asks both and picks. The sentence reads "tell is who you now agree to pass P's message
+    third read (B4-3) asked both: `says` first is better on every bar, and the order is settled as that
+    (Steering 2026-12-03 09:00Z). The sentence reads "tell is who you now agree to pass P's message
     on to: one person, by name, or nobody."
   - **F-d, strangers can be told.** Anyone the line names by a name only they hold is offered, met or not; the
     tail no longer says "You have never met X."; the errand goes to where they are. A first name several
@@ -575,6 +576,15 @@ byte-identical to reach-1's (only the engine field differs).
     `day`, the relay record's `day`, and `a["tell_day"]` as {day: count}). Errands start from that day on, by
     errand day and then in the order taken, once a day each. A tell lapses at the bedtime of the day after its
     errand day. Nothing is refused until `open` (6) are open for one player.
+  - **F-f, a line that names anyone offers only those it names** (after the third read, B4-3; Steering
+    2026-12-03 09:00Z). B4-3's field, where the person its words meant was not on offer, named someone else
+    in 22 of 42 bare tells and seldom fell back to "nobody". So where the line names anyone (F-d's matching),
+    `tell` offers only those it names, less `Sim._passing`; with none left it offers only "nobody". A line that
+    names no one keeps the wider offer, everyone the prompt shows, so "will you?" after an ask still finds
+    the one the ask named. The prompt's bytes are the same; only the reply's grammar narrows. The cost: "Tell
+    your sister that Bane is coming" names Bane, so only Bane is offered and the sister can't be taken through
+    the answer ("tell your sister I'm coming" names no one and still can). `sizing_1b.py --log` counts it in
+    the AI playtest.
 - **A deliberation can't name `tell`** (Review, #126): its reply names only what its menu or a plan's step
   offers (`verbs.MIND_ACTS`), so a stray "tell" there is an unknown action, as in engine 48.
 - **`tell` is a row of the verb table** (`Sim._do_tell`): tell(whom, claim), the claim by its id, by default what
