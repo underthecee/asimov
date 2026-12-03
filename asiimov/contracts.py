@@ -45,6 +45,10 @@ LATER_WHY = {"broke word": "they have broken their word before",
              "too much to promise": "that is more than can be promised",
              "bad terms": "you are on bad terms with them"}
 OWE_NOTHING = " Every yes of yours was handed over at once, so you owe them nothing."
+# text-1's held no to a line (sim.typed_choice), and what it becomes while the listener owes the speaker something
+HELD_NO = "you won't give them food. If they ask, tell them no."
+HELD_NO_OWING = "you give them nothing beyond what you owe them. If they ask for more, tell them no."
+STANDS = "That promise stands."
 CLOSE = " Nothing else changes hands in this talk."
 
 
@@ -160,8 +164,11 @@ class Contracts:
             text = (f" You can't agree to this, as {reason}." if reason else " You can't agree to this now.") \
                 + " Tell them no."
         elif held == "yes":
+            # paid now for something only promised: the payment is said from the listener's side, so its words
+            # have nothing of its own to hand over ("Here's your coin", 12 of 12 in the words read)
+            paid = "you take {} from them now" if offer_empty(want) else "they hand you {} now"
             now = ([f"you hand them {offer_side(want)} now"] if not offer_empty(want) else []) \
-                + ([f"they hand you {offer_side(give)} now"] if not offer_empty(give) else [])
+                + ([paid.format(offer_side(give))] if not offer_empty(give) else [])
             owed = ([f"they owe you {offer_side(later['give'])} {due}"] if later["give"] else []) \
                 + ([f"you owe them {offer_side(later['want'])} {due}"] if later["want"] else [])
             text = " You have already made up your mind: you agree. " \
@@ -172,7 +179,10 @@ class Contracts:
 
     def _tail_owed(self, a: dict, sp: dict, tail: str) -> str:
         """An answer's tail in a world that holds promises: where a clause is open between the two, the record
-        line's "you owe them nothing" gives way to what is owed, each way. Any other tail is untouched."""
+        line's "you owe them nothing" gives way to what is owed, each way, and to "nothing" said of the side that
+        owes nothing. A held no to the speaker's line is then a no to anything beyond what the listener owes them:
+        "you won't give them food" beside its own promise of food reads as calling the promise off (the words
+        read, 5 of 24). Any other tail is untouched."""
         if self._contract_params() is None:
             return tail
         from .sim import offer_side
@@ -184,7 +194,11 @@ class Contracts:
                   for r, i in self._owed(sp["id"], a["id"])]
         if not (mine or theirs) or OWE_NOTHING not in tail:
             return tail
-        return tail.replace(OWE_NOTHING, " " + " ".join(mine + theirs))
+        if mine:
+            tail = tail.replace(HELD_NO, HELD_NO_OWING)
+        said = mine + ([STANDS] if mine else [f"You owe {sp['name']} nothing."]) \
+            + (theirs or [f"{sp['name']} owes you nothing."])
+        return tail.replace(OWE_NOTHING, " " + " ".join(said))
 
     # ------------------------------------------------------------------ making one
     def _later_limit(self, a: dict, t: dict, later: dict, landing: bool = False) -> str | None:

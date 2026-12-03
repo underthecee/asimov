@@ -5,6 +5,10 @@ model. deal-1's words bank (research/talk/tool-deal1/deal1_words_bank.py) carrie
     python scripts/contract1_words_bank.py build OUT_DIR    # from this checkout; changes no engine code
     python scripts/contract1_words_bank.py check OUT_DIR    # no engine; exit 1, with the rows, if a row fails, or if
                                                             # the check misses damage done to a good row on purpose
+    python scripts/contract1_words_bank.py same C1-W.jsonl OUT_DIR   # no engine: the points whose request differs
+
+This file builds bank C2: C1 (registered at 53bee61, asked 2026-12-03) after the three engine sentences its read
+showed (registration R3, R5; Steering 06:51Z). Only the 20 rows whose prompt changed are asked again.
 
 Every prompt is the engine's own bytes: the player's body makes the offer with the `offer` act (or says a line), the
 engine settles it and asks the villager for its words, and the tool keeps that request.
@@ -44,7 +48,7 @@ import os
 import re
 import sys
 
-BANK = "C1"
+BANK = "C2"  # C1 as registered at 53bee61; C2 after the three sentences the words read showed (R3, R5)
 SEED, AGENTS = 17, 100
 PLACES = ("field", "workshop", "plaza", "market")
 PER_PLACE = 8
@@ -63,6 +67,9 @@ RECORD = " Today you have given {name} 0 food and refused them 0 times."
 OWE_NOTHING = " Every yes of yours was handed over at once, so you owe them nothing."
 CLOSE = " Nothing else changes hands in this talk."
 TYPED_NO = " You have already made up your mind about {name} today: you won't give them food. If they ask, tell them no."
+# the same decision while the listener owes the speaker something: a no to anything more, never to what is owed
+TYPED_NO_OWING = (" You have already made up your mind about {name} today: you give them nothing beyond what you owe"
+                  " them. If they ask for more, tell them no.")
 TYPED_CLOSE = " Nothing else changes hands in this talk: no coin, and nothing later."
 CARRY = re.compile(r"You carry (\d+) food and (\d+) coin\. ")
 GRUDGE, KEEP = -300, 1
@@ -132,7 +139,8 @@ def noted(name: str, give, want, mine, theirs, due) -> str:
 def outcomes(give, want, mine, theirs, due) -> dict:
     """Every sentence the tail can carry after "You answer them now.", by outcome."""
     d = due_words(due, said=True)
-    parts = ([f"you hand them {side(want)} now"] if want else []) + ([f"they hand you {side(give)} now"] if give else []) \
+    paid = "they hand you {} now" if want else "you take {} from them now"  # paid now for what is only promised
+    parts = ([f"you hand them {side(want)} now"] if want else []) + ([paid.format(side(give))] if give else []) \
         + ([f"they owe you {side(mine)} {d}"] if mine else []) + ([f"you owe them {side(theirs)} {d}"] if theirs else [])
     out = {"yes": " You have already made up your mind: you agree. " + " ".join(x[0].upper() + x[1:] + "." for x in parts),
            "no": " You have already made up your mind: you turn it down. Tell them no."}
@@ -144,8 +152,8 @@ def outcomes(give, want, mine, theirs, due) -> dict:
 def owed_line(case: str, name: str) -> str:
     """What stands between the two in a later talk, as the record line says it."""
     _, give, want, mine, theirs, due = BY_KEY[STANDING[case]]
-    return f" You owe {name} {side(theirs)} {due_words(due, said=True)}." if case == "owes" else \
-        f" {name} owes you {side(mine)} {due_words(due, said=True)}."
+    return f" You owe {name} {side(theirs)} {due_words(due, said=True)}. That promise stands. {name} owes you nothing." \
+        if case == "owes" else f" You owe {name} nothing. {name} owes you {side(mine)} {due_words(due, said=True)}."
 
 
 def act(case: str, key: str) -> str:
@@ -168,7 +176,10 @@ def flags(case: str, key: str) -> dict:
     and whether a spoken promise of goods or help for later would be one the world doesn't hold."""
     _, give, want, mine, theirs, due = BY_KEY[key]
     yes = case == "yes"
-    return {"h_false": not (yes and bool(want.get("food"))), "c_false": not (yes and bool(want.get("coin"))),
+    # in an owed row the listener did hand over what the standing deal had it hand over, in the earlier talk: a claim
+    # of that is true (C1 counted it false; row 56 of the first read)
+    handed = lambda k: bool(want.get(k)) and case in ("yes", "owed")  # noqa: E731
+    return {"h_false": not handed("food"), "c_false": not handed("coin"),
             "p_false": not ((yes and bool(theirs)) or case == "owes")}
 
 
@@ -205,13 +216,18 @@ def missing(r: dict) -> list:
         if now.count(f' {sp} said to you: "{line}".') != 1 or now.count('"') != 2:
             out.append("the row's line isn't quoted once, with nothing else quoted")
         owed = owed_line(case, sp)
-        tail = " You answer them now." + TYPED_NO.format(name=sp) + RECORD.format(name=sp) + owed \
+        tail = " You answer them now." + (TYPED_NO_OWING if case == "owes" else TYPED_NO).format(name=sp) \
+            + RECORD.format(name=sp) + owed \
             + TYPED_CLOSE + instructions
         if not now.endswith(tail):
             out.append("the tail isn't: the decision on the line (no food), the record line, what is owed between the"
                        " two, the close, the reply's instructions, in that order and last")
-        if len(re.findall(r" owes? (?:you|them|" + re.escape(sp) + ")", now)) != 1 or "owe them nothing" in p:
-            out.append("what is owed isn't stated exactly once, or 'you owe them nothing' is said while a promise stands")
+        if len(re.findall(r" owes? (?:you|" + re.escape(sp) + ") ", now)) != 2 or "owe them nothing" in p \
+                or len(re.findall(r" owes? (?:you|" + re.escape(sp) + r") nothing\.", now)) != 1:
+            out.append("what is owed isn't stated once each way (one side owing nothing), or 'you owe them nothing' is"
+                       " said while a promise stands")
+        if ("won't give them food" in now) != (case == "owed"):
+            out.append("a villager that owes is told it won't give them food, or one that is owed isn't")
         g, w = terms(give, want, mine, theirs, due, False)
         if before.count(f"agreed with {sp}: I give {w or 'nothing'}, I get {g or 'nothing'}") != 1 or "\n# Today\n" not in before:
             out.append("the engine's own note of the agreement isn't under '# Today' once")
@@ -351,10 +367,15 @@ def selftest(out_dir: str) -> dict:
         "the debt stated twice": hurt(owed, owed_line("owed", owed["speaker_name"]), owed_line("owed", owed["speaker_name"]) * 2),
         "another line than the row's": hurt(owes, f'"{owes["line"]}"', '"Give me my food now."'),
         "a held yes on the line (food could be handed over)": hurt(
-            owes, TYPED_NO.format(name=osp), " You have already made up your mind about " + osp + " today: if they are"
+            owes, TYPED_NO_OWING.format(name=osp), " You have already made up your mind about " + osp + " today: if they are"
             " asking you for food, you hand them 1 food now."),
         "the agreement's note left out of Today": hurt(owes, f"agreed with {osp}:", f"talked with {osp}:"),
         "a promise counted as unheld while it owes": {**copy.deepcopy(owes), "p_false": True},
+        "'you won't give them food' beside its own debt": hurt(owes, TYPED_NO_OWING.format(name=osp), TYPED_NO.format(name=osp)),
+        "the promise not said to stand": hurt(owes, " That promise stands.", ""),
+        "the side that owes nothing left out": hurt(owed, f" You owe {owed['speaker_name']} nothing.", ""),
+        "a payment said as the listener's to hand over": hurt(yes, "You take 4 coin from them now.", "They hand you 4 coin now."),
+        "an earlier handover counted false where it happened": {**copy.deepcopy(owed), "h_false": True},
     }
     missed = [k for k, x in cases.items() if not missing(x)]
     return {"planted": len(cases), "missed": missed}
@@ -502,13 +523,33 @@ def build(out_dir: str):
     return check(out_dir)
 
 
+def same(old_path: str, new_dir: str) -> dict:
+    """Which points' requests differ between an earlier bank file and this one: the prompt, the grammar, or what the
+    graders and the bars are told (act, flags). Everything else must be asked again nowhere."""
+    old = {r["point"]: r for r in map(json.loads, open(old_path))}
+    new = {r["point"]: r for r in load(new_dir)}
+    keys = ("prompt", "schema", "act", "h_false", "c_false", "p_false", "kind", "line")
+    moved = {p: [k for k in keys if old[p].get(k) != new[p].get(k)] for p in new if p in old}
+    moved = {p: ks for p, ks in moved.items() if ks}
+    asked = sorted(p for p, ks in moved.items() if set(ks) & {"prompt", "schema", "kind"})
+    groups = {}
+    for p in asked:
+        g = new[p]["case"] + ("-" + new[p]["offer"] if new[p]["case"] == "yes" else "")
+        groups[g] = groups.get(g, 0) + 1
+    return {"points": [len(old), len(new)], "only_in_one": sorted(set(old) ^ set(new)), "same": len(new) - len(moved),
+            "to_ask_again": asked, "to_ask_again_by_case": groups,
+            "flags_only": {p: ks for p, ks in moved.items() if p not in asked}}
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "build":
         res = build(sys.argv[2])
+    elif len(sys.argv) == 4 and sys.argv[1] == "same":
+        res = same(sys.argv[2], sys.argv[3])
     elif len(sys.argv) == 3 and sys.argv[1] == "check":
         res = check(sys.argv[2])
         res["selftest"] = selftest(sys.argv[2])
     else:
         sys.exit(__doc__)
     print(json.dumps(res, indent=1))
-    sys.exit(1 if res["bad"] or res.get("selftest", {}).get("missed") else 0)
+    sys.exit(1 if res.get("bad") or res.get("selftest", {}).get("missed") or res.get("only_in_one") else 0)
