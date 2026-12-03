@@ -528,10 +528,10 @@ def run(out: str, mind, seed: int, agents: int, days: int, loop: dict, workers: 
             tick = sim.state["tick"]
             if tick >= end:
                 break
-            if tick % 6 == 0:
-                st = sim.mind.stats() if hasattr(sim.mind, "stats") else {}
-                log(f"tick {tick}/{end} day {tick // TICKS_PER_DAY} {(tick % TICKS_PER_DAY) // 6:02d}:00 "
-                    f"{time.monotonic() - t0:.0f}s events {written} calls {st.get('calls', '-')} "
+            st = sim.mind.stats() if hasattr(sim.mind, "stats") else {}
+            if tick % 6 == 0 or st:  # a model's run says every tick, so a watcher can tell a slow tick from a stall
+                log(f"{time.strftime('%H:%M:%S', time.gmtime())} tick {tick}/{end} day {tick // TICKS_PER_DAY} "
+                    f"{(tick % TICKS_PER_DAY) // 6:02d}:00 {time.monotonic() - t0:.0f}s events {written} calls {st.get('calls', '-')} "
                     f"cut {st.get('truncated', '-')}")
             sim.step()
         sim.finish()
