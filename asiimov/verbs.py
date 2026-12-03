@@ -312,6 +312,9 @@ def _steps(test=lambda row: True) -> tuple:
 
 # The engine's lists, read from the table (sim.py and llm.py import them under these names).
 DELIBERATE_ACTIONS = _names(lambda r: "mind" in r["who"] and "menu" in r["words"])
+# What a deliberation's reply may name: a row on its menu, or one a plan's step can do (shop). A mind's row with
+# neither (relay-1's tell, which an answer's own field proposes) is no action of a deliberation's.
+MIND_ACTS = _names(lambda r: "mind" in r["who"] and ("menu" in r["words"] or r["step"] is not None))
 PLAYER_ACTIONS = _names(lambda r: "player" in r["who"])
 ACTIVITIES = _steps(lambda r: r["kind"] == "activity")                 # what a plan block can say
 PERSON_STEPS = _steps(lambda r: r["takes"] == "person")                # intent steps that name a target

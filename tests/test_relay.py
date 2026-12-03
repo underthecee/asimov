@@ -1014,3 +1014,84 @@ def test_the_log_invariant_catches_a_tell_ended_twice_or_taken_for_no_reply():
     assert any("over the cap of 3" in v for v in relay_violations(ev + more, len(ev)))  # R10
     t["tell_day"][str(me["id"])] = [0, 4]
     assert any("tells taken" in v for v in claim_violations(sim, t))
+
+
+# ------------------------------------------------------------------ `tell` is no deliberation's action (Review, #126)
+ENGINE_48_STRAY = {  # written by engine 48's own code (main 0379c41) for stray() below, without the stake
+    (4, ""): "bac2ae45bb8f713413a12d1119d8d75412d4822ba31edde44e62289d2f6ccc8f",
+    (4, "pass it on"): "306d3aae6b23844413fbd3e54aa9f8782bd4507a2143cbb1f469c32d3146feb4",
+    (5, ""): "3844a97ccbde2400c44a3388328c130f38adbf9cd7a6b6d0e947f2633630699d",
+    (5, "pass it on"): "6dcb5ede7b2ab847c6d67cff89dde2d92dd049c0d29559f651d600e81ed09a24",
+}
+
+
+class Stray(StubMind):
+    """A mind whose every deliberation names `tell` as its action (and as a step of its plan), as an unstructured,
+    scripted or replayed mind can."""
+
+    def __init__(self, goal):
+        self.goal = goal
+
+    def decide(self, req):
+        r = super().decide(req)
+        if req.kind != "deliberate":
+            return r
+        t = (req.view.get("people") or [0])[0]
+        return MindReply(json.dumps({"action": "tell", "target": t, "goal": self.goal}), r.model, r.sampling, "stop")
+
+
+def stray(seed, goal, relay=False, check=False):
+    pop = generate_population(seed, 30)
+    pop["stakes"] = {**json.loads(json.dumps(S.DEFAULT_STAKES)), **({"relay": json.loads(json.dumps(RELAY))} if relay else {})}
+    sim = Sim(seed, 30, Stray(goal), genesis=pop)
+    sim.run_until(TICKS_PER_DAY // 2)
+    me = next(a for a in sim.state["agents"] if not a["asleep"] and a["place"] is not None)
+    step = Checker(sim).step if check else (lambda acts: sim.step(acts) or [])
+    assert not step([{"kind": "possess", "agent": me["id"]}])
+    for k in range(60):
+        here = [o for o in sim.state["agents"] if o["id"] != me["id"] and o["place"] == me["place"] and not o["asleep"]]
+        bad = step([{"kind": "act", "action": "say", "target": here[0]["id"], "text": "Tell everyone I said hello"}]
+                   if here and k % 3 == 0 else [])
+        assert not bad, bad
+    sim.finish()
+    return sim
+
+
+@pytest.mark.parametrize("seed,goal", sorted(ENGINE_48_STRAY))
+def test_a_deliberation_that_names_tell_is_an_unknown_action_as_in_engine_48(seed, goal):
+    """`tell` is a mind's verb with no menu line and no step rank: an answer's own field proposes it, and no
+    deliberation's reply may name it. One that does gets engine 48's receipt, and in a world without the stake the
+    log is the one engine 48's own code wrote (its hash, taken at main 0379c41), apart from the engine field."""
+    sim = stray(seed, goal)
+    text = "".join(e.to_json() for e in sim.events[1:] if e.kind != "checkpoint")
+    assert hashlib.sha256(text.encode()).hexdigest() == ENGINE_48_STRAY[seed, goal]
+    named = [e for e in sim.events if e.kind == "receipt" and e.data.get("action") == "tell"]
+    assert named and all(e.data == {"action": "tell", "ok": False, "why": "unparseable or unknown action"} for e in named)
+    assert not of(sim.events, *NEW_KINDS)
+
+
+@pytest.mark.parametrize("goal", ["", "pass it on"])
+def test_a_deliberation_that_names_tell_takes_nothing_on_with_the_stake_either(goal):
+    sim = stray(4, goal, relay=True, check=True)
+    ev = sim.events
+    named = [e for e in ev if e.kind == "receipt" and e.data.get("action") == "tell"]
+    assert named and all(e.data["why"] == "unparseable or unknown action" for e in named)
+    # the only tells are the ones an answer's own field proposed (the stub names one where the line says "tell")
+    assert all(ev[t.parents[0]].kind == "reply" for t in of(ev, "tell")) and not relay_violations(ev)
+    assert not any((a["override"] or {}).get("do") == "tell" and "relay" not in a["override"] for a in sim.state["agents"])
+    assert replay([Event(**json.loads(e.to_json())) for e in ev]).state_hash() == sim.state_hash()
+
+
+def test_what_a_deliberation_may_name_is_its_menu_and_a_plans_steps():
+    assert set(verbs.MIND_ACTS) == set(verbs.DELIBERATE_ACTIONS) | {"shop"} and "tell" not in verbs.MIND_ACTS
+    assert "mind" in verbs.VERBS["tell"]["who"]  # a mind's verb all the same: the answer call's field
+    sim, me, t, _ = pair()
+    with pytest.raises(ValueError, match="bad action 'tell'"):  # nor is it a player's act: refused as any unknown one
+        sim.take({"kind": "act", "action": "tell", "target": t["id"]})
+    eid = next(e.id for e in reversed(sim.events) if e.origin == "mind" and e.actor == t["id"])
+    for out in ({"action": "tell", "target": me["id"]}, {"action": "tell", "target": me["id"], "goal": "pass it on"},
+                {"action": "wait", "goal": "pass it on", "then": [{"do": "tell", "target": me["id"]}]}):
+        n = len(sim.events)
+        sim._resolve(t, out, eid)
+        assert not of(sim.events[n:], *NEW_KINDS) and (t["override"] or {}).get("do") != "tell" and not state_violations(sim)
+        assert not any(s["do"] == "tell" for s in (t["intent"] or {}).get("steps", []))

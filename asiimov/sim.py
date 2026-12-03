@@ -32,8 +32,8 @@ from .minds import MindRequest, ReplayDivergence, dispatch
 from .params import generate_population
 from .rng import Rng
 from .things import DEFAULTS as THING_DEFAULTS, FIXTURES, GROWN, THINGS
-from .verbs import (ACTIVITIES, ANSWER_ACTS, ASK_STEPS, DELIBERATE_ACTIONS, GIFTS, GO_ACTS, HAIL_ACTS, HAND_ACTS, INSTANT_STEPS, MINUTE,
-                    OFFER_ACTS, PERSON_STEPS, PLAYER_ACTIONS, RATED_ACTS, REACH_STEPS, RULE_STEPS, SAY_ACTS, STEP_DOS, THING_ACTS, VERBS,
+from .verbs import (ACTIVITIES, ANSWER_ACTS, ASK_STEPS, DELIBERATE_ACTIONS, GIFTS, GO_ACTS, HAIL_ACTS, HAND_ACTS, INSTANT_STEPS, MIND_ACTS,
+                    MINUTE, OFFER_ACTS, PERSON_STEPS, PLAYER_ACTIONS, RATED_ACTS, REACH_STEPS, RULE_STEPS, SAY_ACTS, STEP_DOS, THING_ACTS, VERBS,
                     WALK_ACTS, cost as verb_cost, menu as verb_menu)
 from .worldmap import REACH, SEE, WALK, build_map, near, on_map, own_tiles, place_at, position, slot, step_toward, tile_at, travel_ticks
 
@@ -2463,7 +2463,7 @@ class Sim:
         row = VERBS.get(action) if isinstance(action, str) else None  # verbs-1: the verb's row, if a mind may use it
         if action in TALK_BARRED and target in no_gift:
             self._receipt(a, eid, action, False, "not in talk")
-        elif row is not None and "mind" in row["who"]:
+        elif row is not None and action in MIND_ACTS:
             first = getattr(self, row["handler"])(a, eid, action, target)  # a step it starts, or None
         else:
             self._receipt(a, eid, str(action), False, "unparseable or unknown action")
