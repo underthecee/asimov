@@ -690,13 +690,14 @@ class Talk:
             gives = "food" if "food" in typed["offered"] and (out or {}).get("gives") == "food" else "nothing"
         # relay-1 (R5): whom it says it will tell, of those its prompt could name. The mind proposes whom; the engine
         # checks it and holds what: the line this answer replies to, or the one before it in this conversation that
-        # named them (_tell_claim). relay-1b (F-b): someone it is already to tell for this speaker is not offered; a
-        # reply that names them all the same is that promise said again ("already telling"), and takes nothing on
+        # named them (_tell_claim). relay-1b (F-b): someone the speaker's message already passes between it and
+        # them is not offered (_passing); a reply that names one all the same takes nothing on: an open tell is
+        # that promise said again ("already telling"), any other has it already ("already passed")
         whom = why = claim = None
         if self.events[eid].data.get("tell") is not None:
             name = (out or {}).get("tell")
             if isinstance(name, str) and name != "nobody":
-                may = [*self.events[eid].data["tell"], *(r["to"] for r in self._tells_for(a, occ["who"]))]
+                may = [*self.events[eid].data["tell"], *self._passing(a, self.state["agents"][occ["who"]])]
                 whom = next((i for i in may if self.state["agents"][i]["name"] == name), -1)
                 claim = self._tell_claim(a, next((c for c in a.get("claims", []) if c["origin"] == occ["event"]), None), whom)
                 why = self._tell_no(a, whom, claim, self.events[eid].data["tell"])

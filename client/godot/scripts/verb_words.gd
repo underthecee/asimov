@@ -191,6 +191,7 @@ const WHY := {
 		"not met": "you have never met them",
 		"no claim": "you hold nothing of the kind to pass on",
 		"already telling": "you've already said you'll tell them",
+		"already passed": "that message has already passed between you and them",
 		"too many tells": "you already carry as many messages as you can"}
 const TO_YOU := {
 		"target not here": "you weren't there any more",

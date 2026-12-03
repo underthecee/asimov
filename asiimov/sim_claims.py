@@ -178,6 +178,8 @@ class Claims:
         if any(r["to"] == whom and r["for"] == c["by"] and (not named or r["origin"] == c["origin"])
                for r in a.get("relays", [])):
             return "already telling"
+        if not named and whom in self._passing(a, agents[c["by"]]):
+            return "already passed"
         if (whom not in self._has_met(a) and whom not in shown and whom not in c["about"]
                 and not self._together(a, agents[whom])):
             return "not met"
@@ -201,6 +203,21 @@ class Claims:
                 break
             talk.append(c)
         return next((c for c in talk if whom in c["about"][1:]), line)
+
+    def _passing(self, a: dict, sp: dict) -> list[int]:
+        """relay-1b (F-b, widened after the words read B4-2; Steering 2026-12-03 08:16Z): those between whom and `a`
+        speaker `sp`'s message already passes, in either direction, by what the world holds: someone `a` is still
+        to tell for `sp`; someone whose message's state reads "told" (_tell_ends, so for as long as `a` holds that
+        claim); the one who brought `a` a message of `sp`'s (a claim delivered for a tell); and anyone who holds an
+        open tell from `sp` to `a`. An answer's `tell` offers none of them, and a reply that names one takes
+        nothing on: B4-2's field named them 42 times with no promise in the words. The cost is F-b's: a new
+        message for one of them can't be taken while the old one stands."""
+        out = [r["to"] for r in self._tells_for(a, sp["id"])]
+        out += [who for who, end in self._tell_ends(a, sp).items() if end == "told"]
+        out += [c["from"] for c in a.get("claims", []) if c["by"] == sp["id"] and c.get("relay")]
+        out += [o["id"] for o in self.state["agents"]
+                if any(r["to"] == a["id"] and r["for"] == sp["id"] for r in o.get("relays", []))]
+        return list(dict.fromkeys(out))
 
     def _tells_for(self, a: dict, by: int) -> list[dict]:
         """relay-1 (R10, R11): the tells `a` holds open for what body `by` said or did, in the order it took them."""

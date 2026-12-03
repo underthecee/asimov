@@ -192,7 +192,7 @@ VERBS = {
     # at its bedtime the day after its errand day. No menu line and no step rank, so no deliberation and no plan can
     # name it, and no prompt of theirs changes.
     "tell": _row(("mind",), "_do_tell", takes="claim", needs=("reach",), kind="reach",
-                 reasons=("told", "unknown target", "not met", "no claim", "already telling", "too many tells",
+                 reasons=("told", "unknown target", "not met", "no claim", "already telling", "already passed", "too many tells",
                           "time ran out")),
     # Only a rule starts these.
     "trade": _row(("rule",), "_trade", takes="person", needs=("reach", "coin"), kind="reach",
@@ -300,6 +300,7 @@ REASONS = {
     "not met": {"you": "you have never met them"},
     "no claim": {"you": "you hold nothing of the kind to pass on"},
     "already telling": {"you": "you've already said you'll tell them"},
+    "already passed": {"you": "that message has already passed between you and them"},
     "too many tells": {"you": "you already carry as many messages as you can"},
 }
 

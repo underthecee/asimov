@@ -555,11 +555,17 @@ byte-identical to reach-1's (only the engine field differs).
     for this speaker, named "<player>'s message to <name>", whose one value is the true state: "not yet told",
     "told" or "never got to" (`Sim._tell_states`, `claims.TELL_STATES`; the view's `tells`). Open tells first,
     one field a person, at most 6. The engine reads none of them.
-  - **F-b.** Someone the villager already holds an open tell to for this speaker is not in `tell`'s names. A
-    reply that names them anyway is still `tell_no: "already telling"`. The cost: a second, new message for
-    them is not taken by the field while the first is open.
-  - **F-c.** `tell` comes before `says`, in the schema, the form line and the tail, and its sentence reads
-    "tell is who you now agree to pass P's message on to: one person, by name, or nobody."
+  - **F-b, widened after the second read (B4-2; Steering 2026-12-03 08:16Z).** `tell` offers no one this
+    speaker's message already passes between the villager and them, by what the world holds (`Sim._passing`):
+    someone it holds an open tell to, someone whose message's state reads "told" (for as long as it holds that
+    claim), the one who brought it a message of the speaker's, and anyone who holds an open tell from the
+    speaker to it. A reply that names one anyway takes nothing on: `tell_no: "already telling"` for an open
+    tell, `"already passed"` for the rest. The cost: a new message for one of them is not taken by the field
+    while the old one stands (the verb, which names its claim, still can).
+  - **F-c, the order is one switch.** `claims.TELL_BEFORE_SAYS` sets whether `tell` and its sentence come
+    after `says` (False, relay-1's order) or before it, in the schema, the form line and the tail alike. The
+    third read (B4-3) asks both and picks. The sentence reads "tell is who you now agree to pass P's message
+    on to: one person, by name, or nobody."
   - **F-d, strangers can be told.** Anyone the line names by a name only they hold is offered, met or not; the
     tail no longer says "You have never met X."; the errand goes to where they are. A first name several
     villagers share means those of them the listener knows. Through the verb, a stranger only when the claim
@@ -581,7 +587,7 @@ byte-identical to reach-1's (only the engine field differs).
   day, or heard in the last day about someone never met, for a plan or a reflection. Deliberations and a keyed offer's answer are as before.
 - **The player's view is unchanged:** `tell`, `tell_due`, `told` and `lapsed` are not sent, nor a talk's
   `claims` or a reply's `tell`, and a `told` opens no deliberation.
-- **Tests:** `tests/test_relay.py` (87). The $0 stub sizings are `research/relay1/sizing.py` and, for relay-1b, `sizing_1b.py` in the shared folder.
+- **Tests:** `tests/test_relay.py` (89). The $0 stub sizings are `research/relay1/sizing.py` and, for relay-1b, `sizing_1b.py` in the shared folder.
 
 ## Bars (the build must pass these before review)
 1. **No-player worlds unchanged:** for seeds 1 to 3 at 100 villagers over 3 days, the log is identical

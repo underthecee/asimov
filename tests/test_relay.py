@@ -65,6 +65,15 @@ class Tells(Rec):
                          {"temperature": 0}, "stop")
 
 
+@pytest.fixture(params=[False, True], ids=["says_then_tell", "tell_then_says"])
+def order(request, monkeypatch):
+    """relay-1b (F-c, as B4-2 left it): both orders of an answer's `tell` and `says`, the words read B4-3's two
+    arms. Returns the two fields' names in the reply's order, and the schema line's text for them."""
+    monkeypatch.setattr(claims, "TELL_BEFORE_SAYS", request.param)
+    return (["tell", "says"], '"tell":"a name|nobody","says":"..."') if request.param else \
+        (["says", "tell"], '"says":"...","tell":"a name|nobody"')
+
+
 def stakes(relay=True, **over):
     """--sandbox's stakes, and relay-1's on top (`over`: its parameters where they differ)."""
     return {**json.loads(json.dumps(S.DEFAULT_STAKES)), "things": json.loads(json.dumps(DEFAULTS)), "hold": dict(S.HOLD),
@@ -807,9 +816,11 @@ def test_a_stranger_the_line_names_can_be_told_and_the_errand_finds_them():
     assert s2["id"] in view["tell_ids"] and s1["id"] not in view["tell_ids"]
 
 
-def test_an_answer_opens_with_the_true_state_of_each_message_it_took_on():
+def test_an_answer_opens_with_the_true_state_of_each_message_it_took_on(order):
     """F-a: one required field per person the tail's R11 and R12 facts name for this speaker, whose enum holds only
-    the true state. Open tells first; one field a person, the latest end speaking; none when it took nothing on."""
+    the true state. Open tells first; one field a person, the latest end speaking; none when it took nothing on.
+    In either order of `tell` and `says`."""
+    two, text = order
     sim, me, t, mind = pair(mind=Tells("nobody"))
     ag = sim.state["agents"]
     b, c, d = acquainted(sim, t, me, 3)
@@ -819,16 +830,16 @@ def test_an_answer_opens_with_the_true_state_of_each_message_it_took_on():
     mind.whom = b["name"]
     say(sim, t, f"Please tell {b['name']} I said hi.")
     req = mind.of("answer", t["id"])[-1]
-    assert "tells" not in req.view and list(llm.schema_for(req)["properties"]) == ["tell", "says", "next"]
-    assert 'For kind=answer: {"gives"' not in req.prompt and 'For kind=answer: {"tell":"a name|nobody","says":"...","next"' in req.prompt
+    assert "tells" not in req.view and list(llm.schema_for(req)["properties"]) == [*two, "next"]
+    assert 'For kind=answer: {"gives"' not in req.prompt and f'For kind=answer: {{{text},"next"' in req.prompt
     mind.whom = c["name"]
     evs = say(sim, t, f"And tell {c['name']} the well is low.")
     req = mind.of("answer", t["id"])[-1]
     assert req.view["tells"] == [[key(b), "not yet told"]] == sim._tell_states(ag[t["id"]], me)[:1]
     schema = llm.schema_for(req)
-    assert list(schema["properties"]) == [key(b), "tell", "says", "next"] == schema["required"]
+    assert list(schema["properties"]) == [key(b), *two, "next"] == schema["required"]
     assert schema["properties"][key(b)] == {"type": "string", "enum": ["not yet told"]}
-    assert f'For kind=answer: {{"{key(b)}":"not yet told","tell":"a name|nobody","says":"...","next"' in req.prompt
+    assert f'For kind=answer: {{"{key(b)}":"not yet told",{text},"next"' in req.prompt
     reply = json.loads(sim.events[of(evs, "mind_answer")[0].id].mind["raw_output"])
     assert reply[key(b)] == "not yet told"  # the stub writes the one value the field has
     chat(sim, t, b)  # b is told; c is still to tell: the open one first, then the ended
@@ -839,9 +850,13 @@ def test_an_answer_opens_with_the_true_state_of_each_message_it_took_on():
     sim._lapse(t)
     assert sim._tell_states(t, me) == [[key(d), "never got to"], [key(c), "never got to"], [key(b), "told"]]
     mind.whom = b["name"]
-    say(sim, t, f"Tell {b['name']} one more thing: the mill is open.")  # a new message for b: open again, one field
+    evs = say(sim, t, f"Tell {b['name']} one more thing: the mill is open.")  # b was told: no longer offered
+    assert of(evs, "reply")[0].data["tell_no"] == "already passed" and not of(evs, "tell")
+    assert b["id"] not in mind.of("answer", t["id"])[-1].view["tell_ids"]
+    mind.whom = c["name"]
+    say(sim, t, f"Tell {c['name']} one more thing: the mill is open.")  # it never got to c: open again, one field
     states = sim._tell_states(t, me)
-    assert states[0] == [key(b), "not yet told"] and len({k for k, _ in states}) == len(states) == 3
+    assert states[0] == [key(c), "not yet told"] and len({k for k, _ in states}) == len(states) == 3
     mind.whom = "nobody"
     say(sim, t, f"Did you tell {b['name']} and {c['name']}?")
     req = mind.of("answer", t["id"])[-1]
@@ -849,11 +864,11 @@ def test_an_answer_opens_with_the_true_state_of_each_message_it_took_on():
     assert sim._tell_states(t, b) == [] and sim._tell_states(b, me) == []  # for the asker, by the holder, alone
     # the gives row and the move row keep their own first field after the states
     assert memory.schema_text(answer=True, gives=True, tell=True, states=[["A's message to B", "told"]]).count(
-        '{"A\'s message to B":"told","gives":"food|nothing","tell":"a name|nobody","says":"...","next"') == 1
+        '{"A\'s message to B":"told","gives":"food|nothing",' + text + ',"next"') == 1
     assert memory.schema_text(answer=True, move=True, tell=True, states=[["k", "told"]]).count(
-        '{"k":"told","answer":"yes|no","tell":"a name|nobody","says":"..."') == 1
+        '{"k":"told","answer":"yes|no",' + text) == 1
     typed = MindRequest("answer", 1, 0, "", "", {"gives": ["food", "nothing"], "tell": ["nobody"], "tells": [["k", "told"]]})
-    assert list(llm.schema_for(typed)["properties"]) == ["k", "gives", "tell", "says", "next"]
+    assert list(llm.schema_for(typed)["properties"]) == ["k", "gives", *two, "next"]
 
 
 def test_an_open_tell_is_stated_in_the_answers_tail_until_it_is_delivered():
@@ -989,10 +1004,14 @@ def test_how_a_tell_ended_is_stated_to_its_asker_while_the_claim_is_held():
     req = mind.of("answer", t["id"])[-1]
     assert f" You know {b['name']}.{told(b['name'])} You answer them now." in req.prompt and "not yet told" not in req.prompt
     assert "asked me to pass on" not in req.prompt  # the fact is the world's, not its memory's
-    # a second thing to pass on to the same person: the open tell is the one fact about them
+    # a second thing for the same person: an answer can't take it on while the first stands (F-b, _passing); the
+    # verb, which names its claim, can, and then the open tell is the one fact about them
     mind.whom = b["name"]
-    say(sim, t, f"And tell {b['name']} the well is low.")
+    evs = say(sim, t, f"And tell {b['name']} the well is low.")
     mind.whom = "nobody"
+    assert of(evs, "reply")[0].data["tell_no"] == "already passed" and "relays" not in t
+    eid = next(e.id for e in reversed(sim.events) if e.origin == "mind" and e.actor == t["id"])
+    sim._do_tell(t, eid, "tell", {"to": b["id"], "claim": of(evs, "said")[0].id})
     assert sim._open_tells(t, me) == owes(b["name"]) and sim._ended_tells(t, me) == "" and len(t["relayed"]) == 1
     chat(sim, t, b)
     assert sim._ended_tells(t, me) == told(b["name"]) and len(t["relayed"]) == 2 and not claim_violations(sim, t)
@@ -1202,7 +1221,8 @@ def test_a_claim_it_was_told_can_be_told_on_by_its_id():
 
 
 # ------------------------------------------------------------------ R5, R7: what the prompts show
-def test_an_answers_prompt_offers_a_tell_field_and_names_who_the_line_names():
+def test_an_answers_prompt_offers_a_tell_field_and_names_who_the_line_names(order):
+    two, text = order
     sim, me, t, mind = pair()
     b, s = known(sim, t, me), stranger(sim, t, me)
     say(sim, t, f"Please tell {b['name']} I owe them a meal, and say hello to {s['name']}.")
@@ -1216,10 +1236,12 @@ def test_an_answers_prompt_offers_a_tell_field_and_names_who_the_line_names():
     ask = S.tell_ask(me["name"])
     assert ask == (f" tell is who you now agree to pass {me['name']}'s message on to: one person, by name, or nobody. If you"
                    " name someone, you go and tell them when you next have time of your own.")
-    assert f"{ask} says is what you say back to them, aloud, in one line. next is what you do after" in req.prompt
-    assert '"tell":"a name|nobody","says":"...","next"' in req.prompt  # F-c: what it decides, then the line that says it
+    says = " says is what you say back to them, aloud, in one line."
+    tail = ask + says if two[0] == "tell" else says + ask  # F-c: each sentence stands where its field does
+    assert " You answer them now." in req.prompt and f"{tail} next is what you do after" in req.prompt
+    assert f'{text},"next"' in req.prompt
     schema = llm.schema_for(req)
-    assert list(schema["properties"])[-3:] == ["tell", "says", "next"] and schema["required"] == list(schema["properties"])
+    assert list(schema["properties"])[-3:] == [*two, "next"] and schema["required"] == list(schema["properties"])
     assert schema["properties"]["tell"] == {"type": "string", "enum": req.view["tell"]} and schema["additionalProperties"] is False
     plain = MindRequest("answer", 1, 0, "", "", {})
     assert llm.schema_for(plain) == llm.SCHEMAS["answer"]
@@ -1401,7 +1423,10 @@ def test_the_log_invariant_catches_a_tell_ended_twice_or_taken_for_no_reply():
         assert any("tells taken" in v for v in claim_violations(sim, t)), bad
     t["tell_day"][str(me["id"])] = book
     assert not claim_violations(sim, t)
-    say(sim, t, f"Please tell {b['name']} I said hi again.")
+    evs = say(sim, t, f"Please tell {b['name']} I said hi again.")  # b was told: an answer takes no second (F-b)
+    assert "relays" not in t and b["id"] not in of(evs, "mind_answer")[0].data["tell"]
+    eid = next(e.id for e in reversed(sim.events) if e.origin == "mind" and e.actor == t["id"])
+    sim._do_tell(t, eid, "tell", {"to": b["id"], "claim": of(evs, "said")[0].id})  # the verb names its claim, and may
     assert len(t["relays"]) == 1 and not claim_violations(sim, t)
     for change in ({"day": 1}, {"day": -1}, {"extra": 1}):
         was = dict(t["relays"][0])

@@ -12,6 +12,7 @@ import time
 import urllib.error
 import urllib.request
 
+from . import claims as claim_rules
 from .memory import GIVES_ANSWER_LINE, prompt_hash
 from .minds import MindReply, MindRequest
 from .sim import ACTIVITIES as _ACTIVITIES, SAYS_NEXT, STEP_DOS
@@ -79,7 +80,7 @@ def schema_for(req: MindRequest) -> dict:
         # talk-1: yes or no first, from what the world offers. text-1: a typed line under a held yes; what was
         # heard, first. relay-1 (R5): whom it will tell, by name or "nobody"; the schema stays strict. relay-1b: the
         # state of each message it took on for the speaker opens the answer, each a field whose one value is the
-        # true state (F-a), and `tell` comes before its words (F-c): what it decides, then the line that says it
+        # true state (F-a), and `tell` comes before its words or after them (F-c: claims.TELL_BEFORE_SAYS)
         base = SCHEMAS["answer"]
         first = "answer" if req.view.get("answers") else "gives" if req.view.get("gives") else None
         tell = req.view.get("tell")
@@ -88,10 +89,11 @@ def schema_for(req: MindRequest) -> dict:
         props = {k: {"type": "string", "enum": [v]} for k, v in req.view.get("tells", [])}
         if first is not None:
             props[first] = {"type": "string", "enum": list(req.view["answers" if first == "answer" else "gives"])}
+        rest = list(base["required"])  # says, next
         if tell:
-            props["tell"] = {"type": "string", "enum": list(tell)}
-        for key in base["required"]:
-            props[key] = base["properties"][key]
+            rest.insert(0 if claim_rules.TELL_BEFORE_SAYS else rest.index("says") + 1, "tell")
+        for key in rest:
+            props[key] = {"type": "string", "enum": list(tell)} if key == "tell" else base["properties"][key]
         return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
     if req.kind == "hear":  # text-1: the script arm's hearing call (Hearer)
         return {"type": "object", "properties": {"gives": {"type": "string", "enum": list(req.view["gives"])}},

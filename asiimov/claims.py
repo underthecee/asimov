@@ -29,6 +29,10 @@ claim on the last hop isn't passed on. keep: the most claims one villager holds 
 held for an open tell). a_day: the most tells of one villager's for one player that have one errand day; a tell
 taken past it waits for the next day with room (relay-1b, F-e: the day's limit and the queue are this one number).
 open: the most tells one villager holds open for one player; past it, it takes no more (R10)."""
+# relay-1b (F-c, as the words read B4-2 left it; Steering 2026-12-03 08:16Z): whether an answer's `tell` field, and
+# its sentence in the tail, come before `says` (True) or after it (False), where the answer has one. One place sets
+# it: the prompt's schema line, the tail and the reply's grammar all read it here. The words read B4-3 asks both.
+TELL_BEFORE_SAYS = False
 # relay-1b (F-a): a tell's true state, as an answer's first fields state it: still open, delivered, or lapsed
 TELL_STATES = {"open": "not yet told", "told": "told", "lapsed": "never got to"}
 CUT = "…"  # how a cut quote ends, so a mind reads it as partial (Steering 2026-12-03 03:58Z)

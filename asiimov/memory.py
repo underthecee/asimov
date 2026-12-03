@@ -8,6 +8,7 @@ import functools
 import hashlib
 import re
 
+from . import claims as claim_rules
 from .claims import HEADING as TOLD_HEADING
 from .params import VALUES
 
@@ -49,8 +50,9 @@ DELIBERATE_LINE = ('For kind=deliberate: {"action":"' + E9_ACTIONS + '","target"
 assert SCHEMA.count(DELIBERATE_LINE) == 1
 
 
-# relay-1 (R5): an answer that may take a `tell` on itself names whom, or nobody, before its words (relay-1b, F-c).
-SAYS_FIELD, TELL_FIELD = '"says":"..."', '"tell":"a name|nobody","says":"..."'
+# relay-1 (R5): an answer that may take a `tell` on itself names whom, or nobody, before its words or after them
+# (relay-1b, F-c: claims.TELL_BEFORE_SAYS).
+SAYS_FIELD, TELL_FIELD = '"says":"..."', '"tell":"a name|nobody"'
 assert all(line.count(SAYS_FIELD) == 1 for line in (ANSWER_LINE, MOVE_ANSWER_LINE, GIVES_ANSWER_LINE))
 
 
@@ -62,7 +64,8 @@ def schema_text(actions=None, answer: bool = False, move: bool = False, gives: b
     fields the answer opens with, the true state of each message it took on for the speaker)."""
     if answer:
         line = MOVE_ANSWER_LINE if move else GIVES_ANSWER_LINE if gives else ANSWER_LINE
-        line = line.replace(SAYS_FIELD, TELL_FIELD) if tell else line
+        both = f"{TELL_FIELD},{SAYS_FIELD}" if claim_rules.TELL_BEFORE_SAYS else f"{SAYS_FIELD},{TELL_FIELD}"
+        line = line.replace(SAYS_FIELD, both) if tell else line
         first = "".join(f'"{k}":"{v}",' for k, v in states)
         return SCHEMA.replace(DELIBERATE_LINE, line.replace("{", "{" + first, 1), 1)
     if actions is None:
