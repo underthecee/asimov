@@ -190,7 +190,7 @@ const WHY := {
 		"told": "you pass it on",
 		"not met": "you have never met them",
 		"no claim": "you hold nothing of the kind to pass on",
-		"one a day": "you've already taken one message on today"}
+		"too many tells": "you've already taken enough messages on today"}
 const TO_YOU := {
 		"target not here": "you weren't there any more",
 		"target asleep": "you were asleep",

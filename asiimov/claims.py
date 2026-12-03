@@ -22,11 +22,11 @@ A claim (ints and strings only):
   relay   1 on a claim delivered for a held `tell`: carried on purpose, whole
 """
 
-RELAY = {"step_ticks": 18, "quote": [120, 60, 30], "keep": 12}
+RELAY = {"step_ticks": 18, "quote": [120, 60, 30], "keep": 12, "a_day": 3}
 """The stake (stakes["relay"]), recorded in genesis. step_ticks: how long a tell's errand may take to reach its
 target (a supply run's 18). quote: the most of the quoted words a claim keeps at hop 0, 1 and 2, cut at a word; a
 claim on the last hop isn't passed on. keep: the most claims one villager holds (the oldest goes first, never one
-held for an open tell)."""
+held for an open tell). a_day: the most tells one villager takes on for one player in a day (R10, as offers)."""
 CUT = "…"  # how a cut quote ends, so a mind reads it as partial (Steering 2026-12-03 03:58Z)
 HEADING = "# What I've been told"
 SHOWN_ANSWER, SHOWN_DAY = 3, 2  # R7: the most claims an answer's prompt shows, and a plan's or a reflection's
@@ -80,10 +80,12 @@ def said(c: dict) -> str:
     return c["what"] + (f': "{c["quote"]}"' if c["quote"] else "")
 
 
-def line(c: dict, names: dict, ticks_per_day: int) -> str:
-    """One line of a prompt's "What I've been told": the day the holder got it, who told it, and the claim."""
+def line(c: dict, names: dict, ticks_per_day: int, stranger: bool = False) -> str:
+    """One line of a prompt's "What I've been told": the day the holder got it, who told it, and the claim.
+    `stranger`: the holder has never met the one it is about, and the line says so."""
     day = f"Day {c['tick'] // ticks_per_day}"
     if c["hops"] == 0:
         return f"- {day}: {said(c)}"
+    about = f" about {names[c['by']]}, whom I've never met" if stranger else ""
     asked = f", as {names[c['by']]} asked" if c.get("relay") else ""
-    return f"- {day}: {names[c['from']]} told me{asked}: {said(c)}"
+    return f"- {day}: {names[c['from']]} told me{about}{asked}: {said(c)}"

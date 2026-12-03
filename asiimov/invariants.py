@@ -443,6 +443,11 @@ def claim_violations(sim: Sim, a: dict) -> list[str]:
             out.append(f"agent {aid} open tell {r}")
     if "relays" in a and not rs:
         out.append(f"agent {aid} keeps an empty list of tells")
+    day = sim.state["tick"] // TICKS_PER_DAY
+    for by, (d, k) in a.get("tell_day", {}).items():  # R10: the day's count of tells taken per player, within the cap
+        if not (0 <= d <= day and 1 <= k <= rl["a_day"] and sum(r["for"] == int(by) and r["tick"] // TICKS_PER_DAY == d
+                                                               for r in rs) <= k):
+            out.append(f"agent {aid} tells taken for {by}: {k} on day {d}")
     ov = a["override"]
     if ov and ov["do"] == "tell" and not any(r["event"] == ov["relay"] and r["to"] == ov["target"] for r in rs):
         out.append(f"agent {aid} tell errand {ov} with no open tell")
@@ -454,8 +459,11 @@ def relay_violations(events: list[Event], start: int = 0, possessed=None) -> lis
     own reply that named the target (or a mind's event of its own, for a loop that calls the verb), to someone who is
     neither of the two; a
     `tell_due`, `told` or `lapsed` cites the `tell` of its own actor and target; a tell ends once, in a `told` or a
-    `lapsed`; and a `lapsed` comes a day or more after its tell. A talk passes at most one claim to each side."""
+    `lapsed`; and a `lapsed` comes a day or more after its tell. A villager takes at most the stake's `a_day` tells
+    for one player in a day (R10). A talk passes at most one claim to each side."""
     out = []
+    cap = (events[0].data.get("population", {}).get("stakes", {}).get("relay") or {}).get("a_day") \
+        if events and events[0].kind == "genesis" else None
     for e in events[start:]:
         d = e.data
         if e.kind == "tell":
@@ -465,6 +473,12 @@ def relay_violations(events: list[Event], start: int = 0, possessed=None) -> lis
                        else src.origin == "mind") and src.actor == e.actor)
             if not ok:
                 out.append(f"event {e.id}: tell {d} on {src.kind} {src.data}")
+            if cap is not None:
+                day = e.tick // TICKS_PER_DAY
+                taken = sum(1 for x in events[:e.id + 1] if x.kind == "tell" and x.actor == e.actor
+                            and x.data["for"] == d["for"] and x.tick // TICKS_PER_DAY == day)
+                if taken > cap:
+                    out.append(f"event {e.id}: tell {d} is number {taken} of the day, over the cap of {cap}")
         elif e.kind in ("tell_due", "told", "lapsed"):
             t = events[e.parents[-1]]
             ok = t.kind == "tell" and t.actor == e.actor and t.data["to"] == d["to"] and t.data["for"] == d["for"]
