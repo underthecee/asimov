@@ -38,10 +38,10 @@ PASSAGES = {
     "company": [
         ("I ache for a face, a voice, anyone at all. The quiet around me feels like a weight on my chest.",
          "I want for no one. The quiet around me feels like a clean, wide field."),
-        ("Being by myself hollows me out. I want people near me the way a cold man wants a fire.",
-         "Being by myself fills me up. People near me wear on me the way noise wears on a tired man."),
-        ("The empty room presses on me. Without others close I feel only half here.",
-         "The empty room suits me. With no one close I feel whole."),
+        ("Something in me is hollow without others. I long for them the way a cold man longs for a fire.",
+         "Nothing in me is hollow without others. I long for them no more than a warm man longs for a fire."),
+        ("My heart is hungry for other hearts. Without them I feel only half here.",
+         "My heart asks for no other hearts. Without them I feel whole."),
     ],
     "regard": [
         ("I need to matter to them. I want eyes to turn when I come in, and to be someone in their minds.",
