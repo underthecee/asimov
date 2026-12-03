@@ -3,9 +3,14 @@
 World engine prototype: a persistent village of individually different, minded agents whose
 actions have traceable consequences. See AGENTS.md.
 
-Status (2026-11-03): world core with stand-in minds, plus an LLM mind (`asiimov/llm.py`) for an
-open model served by vLLM on a RunPod GPU. Qwen3-4B and Qwen3-8B have run the 7-day,
-100-agent world on a 48GB card at $0.59/hr (about $0.006 per 1k mind calls at 64 concurrent).
+Status (2026-12-03): engine 48. The world core is deterministic, event-sourced and replayable, with
+stand-in minds or an LLM mind (`asiimov/llm.py`) for an open model served by vLLM on a RunPod GPU. A
+player can inhabit one villager in a live world (`python -m asiimov.live --sandbox`, over the WebSocket
+protocol in `plan/client-protocol.md`) through the Godot client in `client/godot`: walk, talk in typed
+lines, pick things up and offer trades. Commands for each tool are in AGENTS.md and
+`client/godot/README.md`; how a PR is checked is in `docs/merge-gate.md`.
+Measured 2026-11-03: Qwen3-4B and Qwen3-8B ran the 7-day, 100-agent world on a 48GB card at $0.59/hr
+(about $0.006 per 1k mind calls at 64 concurrent).
 
 ## Real minds on RunPod
     export RUNPOD_API_KEY=...

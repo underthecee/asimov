@@ -54,6 +54,36 @@ func _start() -> void:
 	var alone := Keys.items(v, -1, {}, false)
 	if alone.size() != 2 or alone[0]["action"] != "work" or alone[1]["action"] != "rest":
 		return _fail("the E list with nobody in reach reads %s" % [alone])
+	# hold-2: the map is fitted to every tile a body may stand on (the places' box and the open ground around
+	# it), so a body on any of them is drawn inside the map's column, zoomed or not. Fitted to the places alone,
+	# as before, a body north of the topmost place is above the column's top edge.
+	var pl := {"woods": {"rect": [-10, -50, 20, 8]}, "field": {"rect": [-8, 30, 16, 12]}, "plaza": {"rect": [-5, -5, 10, 10]}}
+	var walkable := [-14, -54, 13, 45]
+	var ext: Array = Keys.span(pl, walkable)
+	if ext != [Vector2(-15, -55), Vector2(15, 47)] or Keys.span(pl) != [Vector2(-10, -50), Vector2(10, 42)]:
+		return _fail("the map's extent is %s" % [ext])
+	var col := Vector2(460, 780)
+	for zoom in [1.0, 1.8, 4.0]:
+		var k: float = minf((col.x - 40.0) / (ext[1].x - ext[0].x), (col.y - 30.0) / (ext[1].y - ext[0].y)) * zoom
+		for at in [Vector2(-14, -54), Vector2(13, -54), Vector2(-14, 45), Vector2(13, 45), Vector2(0, -54), Vector2(0, 0), Vector2(3, -47)]:
+			var px: Vector2 = (at + Vector2(0.5, 0.5) - ext[0]) * k + Keys.origin(at, ext[0], ext[1], k, col, zoom)
+			if not Rect2(Vector2.ZERO, col).grow(-(k * 0.5 + 8.0)).has_point(px):  # its whole tile, with room to spare
+				return _fail("a body on tile %s is drawn at %s, off the map's column, at zoom %.1f" % [at, px, zoom])
+	var old: Array = Keys.span(pl)
+	var k_old: float = minf((col.x - 40.0) / (old[1].x - old[0].x), (col.y - 30.0) / (old[1].y - old[0].y))
+	if ((Vector2(0, -54) + Vector2(0.5, 0.5) - old[0]) * k_old + Keys.origin(Vector2(0, -54), old[0], old[1], k_old, col, 1.0)).y >= 0.0:
+		return _fail("not a real check: fitted to the places alone, a body north of the woods would still be on screen")
+	# hold-2: rows and lists keep their order as people come and go: who stays keeps their place, who arrives
+	# goes to the end, and each person's own buttons stay together in the order the server gave them.
+	if Keys.stable([], [7, 3, 9]) != [7, 3, 9] or Keys.stable([7, 3, 9], [2, 3, 9, 7]) != [7, 3, 9, 2] \
+			or Keys.stable([7, 3, 9, 2], [9, 2]) != [9, 2] or Keys.stable([9, 2], [2, 3, 9]) != [9, 2, 3]:
+		return _fail("a list's order jumps as people come and go")
+	var rows := []
+	for it in Keys.by_order([{"action": "work", "target": -1}, {"action": "ask_food", "target": 3}, {"action": "ask_food", "target": 7},
+			{"action": "give_food", "target": 3}, {"action": "give_food", "target": 7}], [7, 3]):
+		rows.append("%s/%d" % [it["action"], it["target"]])
+	if rows != ["work/-1", "ask_food/7", "give_food/7", "ask_food/3", "give_food/3"]:
+		return _fail("the menu's rows read %s" % [rows])
 	# The world model: a walked body stands on its tile, keeps it while it stays at the place, and loses it
 	# when a walk sets out.
 	var wm := WorldModel.new()

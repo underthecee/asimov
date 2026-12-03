@@ -28,6 +28,59 @@ static func step(pos: Vector2, dir: Vector2i, tiles: float, bounds: Array) -> Ve
 	return Vector2(clampf(out.x, float(bounds[0]), float(bounds[2])), clampf(out.y, float(bounds[1]), float(bounds[3])))
 
 
+static func span(places: Dictionary, bounds = null) -> Array:
+	## The map's extent in tiles, [lo, hi]: the places' rectangles and, given the engine's `bounds` (x0, y0, x1, y1:
+	## the tiles a body may stand on), the open ground around them too. The AI playtest walked north of the woods,
+	## past the places' own box, and its body left the map's top edge; fitted to this, it never can.
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for p in places.values():
+		var r = p["rect"]
+		lo = lo.min(Vector2(r[0], r[1]))
+		hi = hi.max(Vector2(r[0] + r[2], r[1] + r[3]))
+	if bounds is Array and bounds.size() == 4:  # and a tile more all round, so a body on the last tile is drawn whole
+		lo = lo.min(Vector2(float(bounds[0]) - 1.0, float(bounds[1]) - 1.0))
+		hi = hi.max(Vector2(float(bounds[2]) + 2.0, float(bounds[3]) + 2.0))
+	return [lo, hi]
+
+
+static func origin(me: Vector2, lo: Vector2, hi: Vector2, k: float, col: Vector2, zoom: float, inset := 20.0) -> Vector2:
+	## Where tile `lo` is drawn in the map's column (`col`, in pixels) at `k` pixels a tile. At zoom 1 the whole
+	## map fits from the inset. Past 1 the map follows your body (`me`, in tiles), centred, and stops at the map's
+	## edges (aipt2), so with `lo` and `hi` from span() a body on the map is always inside the column.
+	var out := Vector2(inset, inset)
+	if zoom <= 1.0:
+		return out
+	out = col / 2.0 - (me - lo) * k
+	var world := (hi - lo) * k
+	for i in 2:
+		if world[i] + 2.0 * inset <= col[i]:
+			out[i] = (col[i] - world[i]) / 2.0
+		else:
+			out[i] = clampf(out[i], col[i] - inset - world[i], inset)
+	return out
+
+
+static func stable(order: Array, ids: Array) -> Array:
+	## `ids` in an order that doesn't jump: those already in `order` keep their order, and newcomers follow, in
+	## the order given. The AI playtest clicked the wrong villager three times when a row or a list entry moved
+	## under the pointer as people came and went; someone arriving now goes to the end.
+	var out := order.filter(func(x): return ids.has(x))
+	for x in ids:
+		if not out.has(x):
+			out.append(x)
+	return out
+
+
+static func by_order(items: Array, order: Array) -> Array:
+	## Menu items ({target, ...}) with those that name nobody first, then each person's in `order`, every person's
+	## own items in the order they came.
+	var out := items.filter(func(x): return int(x["target"]) < 0)
+	for id in order:
+		out += items.filter(func(x): return int(x["target"]) == int(id))
+	return out
+
+
 static func tile(pos: Vector2) -> Vector2i:
 	return Vector2i(roundi(pos.x), roundi(pos.y))
 

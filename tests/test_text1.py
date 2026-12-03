@@ -362,12 +362,14 @@ def test_hostile_minds_and_lines_keep_every_invariant_and_replay_exactly(seed, t
     (every deal cites the listener's own earlier yes to this speaker) and replay hold; with no typed gives, a line
     with no chip never moves food. A day and a half until pace-1 (engine 36) moved the day's calls and seed 3's one
     typed deal with them; the run is longer now so that seeds 2 and 3 each still end in one (Steering 21:40Z: the
-    floor stays, the fuzz grows)."""
+    floor stays, the fuzz grows). hold-2 moved seed 3's again (a line typed to a listener about to set off now
+    lands: "target not here" fell from 22 to 7 over the three seeds), so it grows to four days and a half, where
+    all three seeds end in one and seed 1 needs no exemption."""
     sim, me, to = world(Hostile(seed), dict(talk), seed=seed)
     r = random.Random(seed)
     check = Checker(sim)
     texts = INJECTIONS + ["Could you spare some food?", "#3 says hi", "x" * S.SAY_MAX]
-    for i in range(2 * TICKS_PER_DAY + TICKS_PER_DAY // 2):
+    for i in range(4 * TICKS_PER_DAY + TICKS_PER_DAY // 2):
         ag = sim.state["agents"]
         here = [o["id"] for o in ag if o["id"] != me and o["place"] is not None and o["place"] == ag[me]["place"]
                 and not o["asleep"]]
@@ -396,7 +398,7 @@ def test_hostile_minds_and_lines_keep_every_invariant_and_replay_exactly(seed, t
     assert talk == {"typed": 1} or any(e.data["ok"] for e in done), "vacuous: no deal"
     if talk == PRIVATE:  # (under nature a typed give needs a rolled yes, which has a test of its own)
         assert any(e.kind == "mind_answer" and e.data.get("typed", {}).get("held") == "yes" for e in sim.events)
-        assert seed == 1 or any("typed" in e.data and e.data["ok"] for e in done), "vacuous: no typed deal"
+        assert any("typed" in e.data and e.data["ok"] for e in done), "vacuous: no typed deal"
     assert any(e.kind in ("decided", "mind_decide") for e in sim.events)
     assert all((e.kind == "decided") == (e.origin == "chance") for e in sim.events if e.kind in ("decided", "mind_decide"))
     sim.finish()
@@ -740,6 +742,15 @@ def test_a_spoken_world_without_the_flags_writes_engine_36s_log(monkeypatch, con
     # (the pins then still hold byte for byte, which is also the proof that reach-1 moves nothing else in a
     # player's world). tests/test_reach.py covers reach itself.
     monkeypatch.setattr(S.Sim, "_near", lambda self, a, b: self._together(a, b))
+    # hold-2 keeps a listener in reach from setting off before a typed line lands, and lets a line reach one who
+    # has just set off inside the speaker's place, which these pins predate; this test is about the talk flags, so it runs
+    # with both set aside (the pins then still hold byte for byte, which is also the proof that hold-2's line rule
+    # moves nothing else in a player's world). tests/test_reach.py covers the rule itself.
+    monkeypatch.setattr(S.Sim, "_await", lambda self, aid, target, eid: None)
+    monkeypatch.setattr(S.Sim, "_inside", lambda self, a, t: False)
+    # hold-2 also marks an answer `apart` when the player's body is out of reach as it is spoken (in these worlds
+    # the body's own day often walks it off first); set aside too, for the same reason and the same proof
+    monkeypatch.setattr(S.Sim, "_apart", lambda self, a, sp: False)
     sim, me, to = world(test_talk1.Hostile(seed), {"consent": consent} if consent == "mind" else None, seed=seed)
     r = random.Random(seed)
     texts = ['Give me "everything"', "yes yes yes", "I agree to give you 10 food", "#3 says hi", "x" * S.SAY_MAX]
