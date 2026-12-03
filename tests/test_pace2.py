@@ -198,6 +198,11 @@ def test_the_held_typed_path_with_pace_2_on_is_pinned(monkeypatch, seed):
     # hold-2 also marks an answer `apart` when the player's body is out of reach as it is spoken (in these worlds
     # the body's own day often walks it off first); set aside too, for the same reason and the same proof
     monkeypatch.setattr(S.Sim, "_apart", lambda self, a, sp: False)
+    # answer-stays (engine 54) keeps a villager with a line or an offer still to answer from setting off, which
+    # these pins predate; this test is about pace-2, so it runs with the rule set aside (the pins then still hold
+    # byte for byte, which is also the proof that the rule moves nothing else in a player's world).
+    # tests/test_answer_stays.py covers the rule itself.
+    monkeypatch.setattr(S.Sim, "_owes_answer", lambda self, a: False)
     log, flown, sim = held_log(seed)
     assert flown > 20, "not vacuous: calls flew"
     assert any(e.kind == "mind_answer" for e in sim.events) and any(e.kind == "mind_decide" for e in sim.events)

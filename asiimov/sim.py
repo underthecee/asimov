@@ -953,7 +953,9 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 self._branch[a["id"]] = "asleep"
                 self._refuse_acts(a, "asleep")
                 continue
-            if tick >= a["sleep_tick"] or a["needs"]["fatigue"] >= 1000:
+            # answer-stays: bedtime waits for its answer too (_owes_answer: LISTEN_TICKS at most). It takes this turn
+            # as any other, standing where it is, and goes to bed on the next.
+            if (tick >= a["sleep_tick"] or a["needs"]["fatigue"] >= 1000) and not self._owes_answer(a):
                 if a["place"] == a["home"]:
                     self._sleep(a, occupancy)
                     self._branch[a["id"]] = "falling asleep"
@@ -1170,10 +1172,12 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 activity, place = a["activity"], self._dest(a)
         else:
             (activity, place), parent = self._step_activity(a, step), holder["event"]
-        if place != self._dest(a) and a["id"] in self._spoken:
+        if place != self._dest(a) and (a["id"] in self._spoken or self._owes_answer(a)):
             # hold-2: a line typed to it while it stood in reach lands at this tick's fixed point. It doesn't set off
             # first (the AI playtest lost 2 lines of 14 to a listener whose turn came before the speaker's); the line's
-            # listening hold takes over from there, and a line that fails costs it this one tick
+            # listening hold takes over from there, and a line that fails costs it this one tick.
+            # answer-stays: nor does it set off between the line and its answer, whatever step is running
+            # (_owes_answer). The step loses the tick, as above.
             activity, place = a["activity"], self._dest(a)
         if activity != a["activity"] or place != self._dest(a):
             # hold-1: what the body's own day starts once the player has been still for the hour says so (its
@@ -1329,6 +1333,12 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         return {"why": "person", "salience": s, "who": o, "event": a["relationships"].get(str(o), {}).get("cause"),
                 "detail": feel, "tick": self.state["tick"]}
 
+    def _spoken_left(self, a: dict) -> bool:
+        """say-1: whether `a` has one of today's SPOKEN_CALLS left, so a line said to it is answered on its next turn.
+        Read where the answer is asked for (_maybe_deliberate) and where the listener is held for it (_owes_answer)."""
+        today = a["calls"]["day"] == self.state["tick"] // TICKS_PER_DAY
+        return (a["calls"].get("spoken", 0) if today else 0) < SPOKEN_CALLS
+
     def _maybe_deliberate(self, a: dict, occupancy: dict):
         """Ask the mind when there is an occasion: hunger with no food (always), or an appraised one."""
         tick = self.state["tick"]
@@ -1337,8 +1347,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         pending = a["occasion"] if a["occasion"] and tick - a["occasion"]["tick"] < OCCASION_TICKS else None
         # say-1: a line said to it is answered now, cooldown or not, from its own SPOKEN_CALLS a day. Past
         # those, it waits like any other occasion.
-        spoken = pending is not None and pending["why"] == "spoken" \
-            and (a["calls"].get("spoken", 0) if today else 0) < SPOKEN_CALLS
+        spoken = pending is not None and pending["why"] == "spoken" and self._spoken_left(a)
         # Room is kept for this day's reflection and, after a late bedtime, a plan the same calendar day.
         if not spoken and (tick < a["cooldown_until"] or calls >= DAILY_MIND_CALLS - 2):
             return

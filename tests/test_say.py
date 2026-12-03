@@ -564,7 +564,8 @@ def test_no_hold_over_a_running_override():
 
 def test_a_long_reply_is_clipped_at_a_sentence_or_a_word_never_mid_word():
     """say-3c (Steering 2026-11-18 05:42Z): aipt2 heard "but I'll consi". A reply over SAY_MAX backs up to its
-    last sentence end when that keeps at least 93 characters, else to a word boundary with an ellipsis."""
+    last sentence end when that keeps at least REPLY_MIN_SENTENCE characters (93 then; 40 from engine 54, see
+    test_answer_stays.py), else to a word boundary with an ellipsis."""
     first = "I'm glad you still have food, Mimi. Perhaps it's a matter of records, and the counts were off at the stall."
     assert len(first) >= S.REPLY_MIN_SENTENCE
     assert S.clip_reply(first + " As for guarding, I'm scheduled for rest this afternoon, but I'll consider it.") == first
