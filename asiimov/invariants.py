@@ -480,6 +480,19 @@ def claim_violations(sim: Sim, a: dict) -> list[str]:
     return out
 
 
+def _body_at(events: list[Event], start: int, wanted) -> dict[int, int | None]:
+    """Whose body a player held as each `wanted` event from `start` on was logged, by event id: read from the log's
+    own `possess` and `release` events, in order. The log is walked only when there is such an event."""
+    out, body = {}, None
+    if any(wanted(e) for e in events[start:]):
+        for e in events:
+            if e.kind in ("possess", "release"):
+                body = e.data.get("agent") if e.kind == "possess" else None
+            elif e.id >= start and wanted(e):
+                out[e.id] = body
+    return out
+
+
 def relay_violations(events: list[Event], start: int = 0, possessed=None) -> list[str]:
     """relay-1, from the log alone: a `tell` is taken by a villager for a line or act of the player's body, on its
     own reply that named the target (or a mind's event of its own, for a loop that calls the verb), to someone who is
@@ -489,8 +502,10 @@ def relay_violations(events: list[Event], start: int = 0, possessed=None) -> lis
     tell was taken and after its errand day began. relay-1b (F-e): a tell's errand day is the first day, from the
     day it was taken, with fewer than the stake's `a_day` of that villager's tells for that player on it, and a
     villager holds at most the stake's `open` tells open for one player (R10). A talk passes at most one claim to
-    each side."""
+    each side. body-claims-1: no claim passes to or from a body a player holds, so no `told` is by it or to it, and
+    no talk it is in passes a claim."""
     out = []
+    bodies = _body_at(events, start, lambda e: e.kind == "told" or (e.kind == "talk" and "claims" in e.data))
     rl = (events[0].data.get("population", {}).get("stakes", {}).get("relay") or {}) \
         if events and events[0].kind == "genesis" else {}
     cap, most = rl.get("a_day"), rl.get("open")
@@ -519,10 +534,14 @@ def relay_violations(events: list[Event], start: int = 0, possessed=None) -> lis
             if not ok or ended or (e.kind == "lapsed" and late) or (
                     ok and e.kind == "tell_due" and e.tick // TICKS_PER_DAY < t.data["day"]):
                 out.append(f"event {e.id}: {e.kind} {d} on {t.kind} {t.data}" + (f", ended at {ended}" if ended else ""))
+            if e.kind == "told" and bodies[e.id] is not None and bodies[e.id] in (e.actor, d["to"]):
+                out.append(f"event {e.id}: a claim told by a player's body, or to it")
         elif e.kind == "talk" and "claims" in d:
             got = [x for x, _ in d["claims"]]
             if not (got and set(got) <= {e.actor, d["with"]} and len(set(got)) == len(got)):
                 out.append(f"event {e.id}: talk passes claims {d['claims']}")
+            if bodies[e.id] is not None and bodies[e.id] in (e.actor, d["with"]):
+                out.append(f"event {e.id}: a talk with a player's body passes a claim")
     return out
 
 
@@ -559,13 +578,7 @@ def voice_violations(sim: Sim, start: int = 0) -> list[str]:
             out.append(f"voice call out for {key}: due {f.get('due')}")
     if ("voice" in st and not st["voice"]) or ("voicing" in st and not st["voicing"]):
         out.append("an empty voice queue or flight table is kept")
-    body, bodies = None, {}  # whose body a player had as each line was said
-    if any(e.kind == "voiced" for e in events[start:]):
-        for e in events:
-            if e.kind in ("possess", "release"):
-                body = e.data.get("agent") if e.kind == "possess" else None
-            elif e.kind == "voiced" and e.id >= start:
-                bodies[e.id] = body
+    bodies = _body_at(events, start, lambda e: e.kind == "voiced")  # whose body a player had as each line was said
     for e in events[start:]:
         d = e.data
         if e.kind == "mind_pass":
