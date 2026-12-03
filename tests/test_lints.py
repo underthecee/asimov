@@ -15,6 +15,9 @@ import pytest
 from asiimov import lint
 
 SIM = os.path.join(lint.PKG, "sim.py")
+# Sim's parts, by name here and not from lint's own table: the files its bases live in since the split of 2026-12-03.
+PARTS = ("sim_movement.py", "sim_economy.py", "sim_sickness.py", "sim_talk.py", "sim_claims.py", "sim_player.py",
+         "sim_things.py", "sim_deals.py", "contracts.py")
 
 
 def found(src, rule, path="asiimov/sim.py"):
@@ -146,7 +149,7 @@ def test_a_violation_planted_in_every_covered_file_is_reported(tmp_path):
     shutil.copytree(lint.PKG, pkg, ignore=shutil.ignore_patterns("__pycache__"))
     core, subs = real_runtime()
     core = core - {"minds.py"}  # the import closure per Python, not per lint
-    assert {"sim.py", "memory.py", "params.py", "rng.py", "events.py"} <= core
+    assert {"sim.py", "memory.py", "params.py", "rng.py", "events.py", *PARTS} <= core
     assert {k: v[0] for k, v in subs.items()} == SUBCLASSES
     expected = set()
     for name in sorted(core):
@@ -154,7 +157,7 @@ def test_a_violation_planted_in_every_covered_file_is_reported(tmp_path):
         text = path.read_text().rstrip("\n") + "\n" + CORE_PLANT
         if name not in GENESIS_OR_RNG:
             text += COUNTER_PLANT
-        if name == "sim.py":
+        if name == "sim.py" or name in PARTS:  # a method of Sim is one wherever it is written
             text += ORDER_PLANT
         path.write_text(text)
         rel = f"asiimov/{name}"
@@ -162,7 +165,7 @@ def test_a_violation_planted_in_every_covered_file_is_reported(tmp_path):
                      (rel, _line(text, 'ids[rng.at("plant"'), "keyed")}
         if name not in GENESIS_OR_RNG:
             expected.add((rel, _line(text, 'rng.draw("plant"'), "keyed"))
-        if name == "sim.py":
+        if name == "sim.py" or name in PARTS:
             expected.add((rel, _line(text, "self.mind.decide(None)"), "order"))
     for name, cls in SUBCLASSES.items():
         path = pkg / name
@@ -375,12 +378,46 @@ def _clean_sim():
     return src
 
 
+@functools.lru_cache(1)
+def _clean_engine():
+    """sim.py and each of its parts, clean under every rule."""
+    out = {"sim.py": _clean_sim()}
+    for name in PARTS:
+        with open(os.path.join(lint.PKG, name)) as f:
+            out[name] = f.read()
+        assert lint.lint_source(out[name], f"asiimov/{name}", lint.RULES) == []
+    return out
+
+
 @pytest.mark.parametrize("rule,before,after", PLANTED, ids=[f"{r}-{i}" for i, (r, _, _) in enumerate(PLANTED)])
 def test_a_violation_planted_in_sim_py_is_flagged(rule, before, after):
-    src = _clean_sim()
+    """In sim.py or the part of it the line now lives in (the split moved the talk pairs to sim_talk.py)."""
+    engine = _clean_engine()
+    (name,) = [n for n, src in engine.items() if before in src]
+    src = engine[name]
     assert src.count(before) == 1, before
-    hits = lint.lint_source(src.replace(before, after), "asiimov/sim.py", lint.RULES)
+    hits = lint.lint_source(src.replace(before, after), f"asiimov/{name}", lint.RULES)
     assert hits and {f.rule for f in hits} == {rule}, hits
+
+
+def test_a_base_of_sim_is_a_class_from_one_of_its_parts(tmp_path):
+    """A method of Sim written in a file the order rule doesn't read would be a way round it: every base of Sim
+    comes from a file in SIM_PARTS, and every file there gives one."""
+    assert lint.sim_bases() == [] and set(lint.SIM_PARTS) == set(PARTS) and set(PARTS) <= set(lint.SIM_CORE)
+    pkg = tmp_path / "asiimov"
+    shutil.copytree(lint.PKG, pkg, ignore=shutil.ignore_patterns("__pycache__"))
+    (pkg / "extra.py").write_text("class Extra:\n    def _late(self):\n        return self.mind.decide(None)\n")
+    sim = (pkg / "sim.py").read_text()
+    head = re.search(r"^class Sim\((.*)\):\n", sim, re.M)
+    assert head and head.group(1).count(",") == len(PARTS) - 1
+    planted = sim[:head.start()] + "from .extra import Extra\n\n\n" + f"class Sim({head.group(1)}, Extra):\n" + sim[head.end():]
+    (pkg / "sim.py").write_text(planted)
+    hits = [f for f in lint.lint_package(str(pkg)) if "Sim's base" in f.message]
+    assert len(hits) == 1 and hits[0].rule == "core" and "`Extra`" in hits[0].message
+    dropped = sim[:head.start()] + f"class Sim({head.group(1).split(', ', 1)[1]}):\n" + sim[head.end():]
+    (pkg / "sim.py").write_text(dropped)
+    hits = [f for f in lint.sim_bases(str(pkg))]
+    assert len(hits) == 1 and "gives Sim no base" in hits[0].message and PARTS[0] in hits[0].message
 
 
 # ---- renamed imports, and the calls a rename used to hide (B2) --------------------------------------

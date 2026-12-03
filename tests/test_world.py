@@ -10,6 +10,7 @@ from asiimov.minds import NoisyMind, ReplayDivergence, StubMind
 from asiimov.replay import replay
 from asiimov.rng import Rng
 import asiimov.sim as sim_mod
+import asiimov.sim_economy as economy_mod  # where FARM_YIELD is read since the split of 2026-12-03
 from asiimov.sim import ENGINE_VERSION, TICKS_PER_DAY, Sim
 
 FIRE = {TICKS_PER_DAY + 60: [{"kind": "fire", "family": 2}]}
@@ -88,7 +89,7 @@ def test_player_intervention_propagates_against_a_twin(monkeypatch):
     # Propagation runs through scarcity (hunger, theft, grudges). With engine 5's fed world the
     # stub's fire reaches nobody outside the family (seeds 1, 2, 5, every family), a true negative
     # (S4); the propagation machinery is tested in the engine-1..4 economy.
-    monkeypatch.setattr(sim_mod, "FARM_YIELD", 1)
+    monkeypatch.setattr(economy_mod, "FARM_YIELD", 1)
     monkeypatch.setitem(sim_mod.DEFAULT_STAKES["year"], "yields", [1] * 7)  # the same scarcity under the year (B5)
     base = run(StubMind(), agents=60, days=4, seed=5)
     fire = run(StubMind(), agents=60, days=4, seed=5, player={TICKS_PER_DAY + 60: [{"kind": "fire", "family": 2}]})
@@ -239,7 +240,8 @@ GOLDEN = {"1": "fa6d1e9898c97fe570590e1ad322d952375b2941c4828001b5ea933c6e4d369b
           "47": "b7deb0b2e5297654b0d535d272323fb81aad237c5a80a429ab992e7aeca1bd13",  # hold-1 (#122), the same world as 46 without the stake or with no player, engine field aside: in a world started with --hold nothing of a possessed body's own (plan, habit, intent, a rule's errand) moves it or spends for it for an hour after each order
           "hold-2": "184669dbb12c4539a1f07c656c6e57da57b906689a39efa5bc76ea11b391d7df",  # hold-2: in a world started with --hold a walk's stand lasts the one hour and a `handback` event says once, wherever the body stands, that the hour ran out, and in any player's world a line said reaches a listener about to set off or just set off (tests/test_reach.py) and an answer spoken once the player's body is out of reach is marked `apart` and not heard (tests/test_deal.py), on hold-1, before its number; without the stake, no such line and no such answer, or with no player: only the engine field differs (tests/test_walk.py)
           "48": "7b8bf57557e10170898cf089ee41f22c9c1e62987904c859d9c152eecd9546fc",  # hold-2 (#125), the same world as 47 without the stake, with no line to a listener setting off and no answer out of reach, or with no player, engine field aside: in a world started with --hold a walk's stand lasts the one hour and a `handback` says once that the hour ran out; a line said reaches a listener about to set off; an answer spoken once the player's body is out of reach is marked `apart`, not heard, and an offer's ends "gone"
-          "relay-1": "80bf6fac019ef2dbe1ef00a3249cd945e513753c0955cbe287c1d3ff612733c7"}  # relay-1: claims and a held tell, behind the `relay` stake; no stake or no player: only the engine field differs from 48
+          "relay-1": "80bf6fac019ef2dbe1ef00a3249cd945e513753c0955cbe287c1d3ff612733c7",  # relay-1: claims and a held tell, behind the `relay` stake; no stake or no player: only the engine field differs from 48
+          "49": "ef5f2f1a86718cf2ab257d22725cf970610a7c9f8f77fcecf4c7d584dd8670b9"}  # relay-1 (#126), claims, gossip and a held tell behind the `relay` stake; a world without it, or with no player, is engine 48's
 
 
 def test_log_changes_bump_the_engine_version():

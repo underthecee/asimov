@@ -200,7 +200,8 @@ VERBS = {
     # sets) that ends in a `told` when the two stand in reach, or a `lapsed` at its bedtime the day after. No menu
     # line and no step rank, so no deliberation and no plan can name it, and no prompt of theirs changes.
     "tell": _row(("mind",), "_do_tell", takes="claim", needs=("reach",), kind="reach",
-                 reasons=("told", "unknown target", "not met", "no claim", "too many tells", "time ran out")),
+                 reasons=("told", "unknown target", "not met", "no claim", "already telling", "too many tells",
+                          "time ran out")),
     # Only a rule starts these.
     "trade": _row(("rule",), "_trade", takes="person", needs=("reach", "coin"), kind="reach",
                   reasons=("supplied", "no coin", "refused", "time ran out"),
@@ -309,6 +310,7 @@ REASONS = {
     "told": {"you": "you pass it on"},  # relay-1: a tell, a villager's verb; no player's body takes one on
     "not met": {"you": "you have never met them"},
     "no claim": {"you": "you hold nothing of the kind to pass on"},
+    "already telling": {"you": "you've already said you'll tell them"},
     "too many tells": {"you": "you've already taken enough messages on today"},
     # contract-1
     "settled": {"you": "you hand over what you owed", "to_you": "they handed you what they owed"},
@@ -335,6 +337,9 @@ def _steps(test=lambda row: True) -> tuple:
 
 # The engine's lists, read from the table (sim.py and llm.py import them under these names).
 DELIBERATE_ACTIONS = _names(lambda r: "mind" in r["who"] and "menu" in r["words"])
+# What a deliberation's reply may name: a row on its menu, or one a plan's step can do (shop). A mind's row with
+# neither (relay-1's tell, which an answer's own field proposes) is no action of a deliberation's.
+MIND_ACTS = _names(lambda r: "mind" in r["who"] and ("menu" in r["words"] or r["step"] is not None))
 PLAYER_ACTIONS = _names(lambda r: "player" in r["who"])
 ACTIVITIES = _steps(lambda r: r["kind"] == "activity")                 # what a plan block can say
 PERSON_STEPS = _steps(lambda r: r["takes"] == "person")                # intent steps that name a target

@@ -359,6 +359,9 @@ class Contracts:
                                                "due": c["due"]}, [rec["id"], ov["event"]])
         self._note(a["id"], f"couldn't find {w['name']} to hand over the {what} I owe; I'll try again {self._due(c['due'])}")
 
+    def _do_settle(self, a: dict, eid: int, action: str, target):
+        return self._settle_act(a, eid, target)
+
     def _settle_act(self, a: dict, eid: int, target):
         """The player's `settle`: its body hands a villager in reach what it owes them, the clause due soonest.
         With nothing open between them, it makes good a word it broke to them: what the breach left owed, late."""

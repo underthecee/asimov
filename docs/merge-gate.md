@@ -35,7 +35,7 @@ job named `guard`; under `pull_request` that workflow runs from the PR's copy an
 head SHA next to, or instead of, the real one. (Such a PR touches `.github/`, a protected path, but the
 name collision itself is invisible in the checks list.) So before merging, Dori runs
 
-    python scripts/check_guard_origin.py --sha HEAD_SHA [--repo joonk7809/asimov]
+    python scripts/check_guard_origin.py --sha HEAD_SHA [--repo underthecee/asimov]
 
 which reads `repos/{o}/{r}/commits/{sha}/check-runs`, and for each check run named `guard` its check suite's
 workflow run (`repos/{o}/{r}/actions/runs?check_suite_id=ID`). It exits 0 only if at least one `guard` check

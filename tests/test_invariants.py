@@ -28,7 +28,10 @@ from asiimov.rng import Rng
 from asiimov.sim import FARMER_SELL_PRICE, FOOD_PRICE, TICKS_PER_DAY, Sim
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CORE = ["rng.py", "params.py", "sim.py", "memory.py", "events.py", "replay.py", "worldmap.py"]
+CORE = ["rng.py", "params.py", "sim.py", "memory.py", "events.py", "replay.py", "worldmap.py",
+        # sim.py's parts since the split of 2026-12-03
+        "sim_base.py", "sim_movement.py", "sim_economy.py", "sim_sickness.py", "sim_talk.py", "sim_claims.py",
+        "sim_player.py", "sim_things.py", "sim_deals.py"]
 SLOW = settings(max_examples=15, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 
 

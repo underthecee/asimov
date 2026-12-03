@@ -104,6 +104,7 @@ class LiveRunner:
         # point too, with its receipt, not at the tick's end (E4).
         self.early = None
         self._tick_n0 = len(self.sim.events)  # where the coming tick's events start: those taken early, then its step's
+        self._calls_logged = len(getattr(mind, "calls", ()))  # F5: the mind's calls written to the sidecar so far
         self._reconcile(lines)
         # An inhabitant's body still held on reopen (a crash, or a stop while it was connected) is released
         # ORPHAN_TICKS later unless an inhabitant says hello for it. A god-scope possession is left alone,
@@ -114,6 +115,17 @@ class LiveRunner:
         self._side("open", reopened=self.reopened, view_tick=self.sim.state["tick"], n_events=len(self.sim.events))
 
     # ------------------------------------------------------------------ sidecar
+    def _log_calls(self, tick: int):
+        """F5 (Steering 2026-12-02, after the Build 1 AI playtest): every mind call that has finished since the last
+        record, flown ones included, as one `calls` line: kind, latency, tokens and, for a laned call, lane_wait_s."""
+        calls = getattr(self.mind, "calls", None)
+        if calls is None:
+            return
+        n = len(calls)
+        if n > self._calls_logged:
+            self._side("calls", tick=tick, calls=calls[self._calls_logged:n])
+            self._calls_logged = n
+
     def _side(self, kind: str, sync: bool = False, **data):
         wall = round(time.time(), 3)
         act = data.get("act") or {}
@@ -552,6 +564,7 @@ class LiveRunner:
         lat = [c["latency_s"] for c in getattr(self.mind, "calls", [])[c0:]]
         self._side("step", tick=tick, wall_s=round(time.time() - t0, 3), calls=len(lat),
                    lat_max_s=max(lat, default=0), lat_sum_s=round(sum(lat), 3))
+        self._log_calls(tick)
         due = sorted((rec["slot"], iid) for iid, rec in self.intents.items()
                      if rec["status"] == "pending" and rec["tick"] == tick)
         acks = []

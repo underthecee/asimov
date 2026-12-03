@@ -194,6 +194,7 @@ const WHY := {
 		"told": "you pass it on",
 		"not met": "you have never met them",
 		"no claim": "you hold nothing of the kind to pass on",
+		"already telling": "you've already said you'll tell them",
 		"too many tells": "you've already taken enough messages on today",
 		"settled": "you hand over what you owed",
 		"made good": "you hand over what you owed, late",
