@@ -536,8 +536,9 @@ def voice_violations(sim: Sim, start: int = 0) -> list[str]:
     talk or `told` the claim passed in (in which it told that listener) and the claim's first cause; a listener's
     `voiced` cites its own `mind_heard` and the teller's `voiced` it answers, said to it; each pass is said aloud at
     most once and answered at most once; a teller is asked for at most the stake's `a_day` lines on a day, and the
-    last of them is never said for a claim that is neither a theft nor a refusal (the kind order); and a line said
-    aloud is words and nothing else: it has some, it carries no act, and no step or receipt starts on a voice call."""
+    last of them is never said for a claim that is neither a theft nor a refusal (the kind order); a line said
+    aloud is words and nothing else: it has some, it carries no act, and no step or receipt starts on a voice call;
+    and no line is said by a player's body or to it."""
     st, events = sim.state, sim.events
     vc = st.get("stakes", {}).get("relay", {}).get("voice")
     n, out = len(st["agents"]), []
@@ -558,6 +559,13 @@ def voice_violations(sim: Sim, start: int = 0) -> list[str]:
             out.append(f"voice call out for {key}: due {f.get('due')}")
     if ("voice" in st and not st["voice"]) or ("voicing" in st and not st["voicing"]):
         out.append("an empty voice queue or flight table is kept")
+    body, bodies = None, {}  # whose body a player had as each line was said
+    if any(e.kind == "voiced" for e in events[start:]):
+        for e in events:
+            if e.kind in ("possess", "release"):
+                body = e.data.get("agent") if e.kind == "possess" else None
+            elif e.kind == "voiced" and e.id >= start:
+                bodies[e.id] = body
     for e in events[start:]:
         d = e.data
         if e.kind == "mind_pass":
@@ -599,13 +607,16 @@ def voice_violations(sim: Sim, start: int = 0) -> list[str]:
                 ok = d["turn"] == "heard" and m.kind == "mind_heard" and src.kind == "voiced" and src.actor == d["to"]
             if not ok:
                 out.append(f"event {e.id}: voiced {d} on {m.kind} and {src.kind} {src.data}")
+            if bodies[e.id] is not None and bodies[e.id] in (e.actor, d.get("to")):
+                out.append(f"event {e.id}: a line said aloud by a player's body, or to it")
         elif e.kind == "unvoiced":
             src = events[e.parents[0]]
-            want = (f"mind_{d.get('turn')}",) if d.get("why") == "no words" else ("talk", "told") \
-                if d.get("turn") == "pass" else ("voiced",)
+            landed = src.kind == f"mind_{d.get('turn')}"  # the reply came and was not said: no words, or a body by then
+            want = ("talk", "told") if d.get("turn") == "pass" else ("voiced",)
             ok = (set(d) == {"to", "turn", "why"} and d["why"] in VOICE_WHYS and d["turn"] in ("pass", "heard")
-                  and who(d["to"]) and d["to"] != e.actor and src.kind in want
-                  and (d["why"] != "no words" or (src.actor == e.actor and src.id == e.id - 1)))
+                  and who(d["to"]) and d["to"] != e.actor
+                  and ((landed and d["why"] in ("no words", "body") and src.actor == e.actor and src.id == e.id - 1)
+                       or (not landed and d["why"] != "no words" and src.kind in want)))
             if not ok:
                 out.append(f"event {e.id}: unvoiced {d} on {src.kind}")
         elif e.parents and events[e.parents[0]].kind in ("mind_pass", "mind_heard"):

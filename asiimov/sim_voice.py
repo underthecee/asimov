@@ -13,10 +13,12 @@ relay-2a's whatever a mind says, and a pass whose words never come is relay-2a's
              turn (the words read of 2026-12-03 found a free act beside free words to be two separate choices), so
              what a listener does about news comes through its ordinary plans, which show the claim. The teller gets
              no turn back: 2 calls a voiced pass.
-  silent     a pass or a turn that is not asked is an `unvoiced` event with its reason: either one asleep, a player's
-             body, sick, with a call out, or with a request of its own this tick; the teller past its day's share (the
-             last line of which is kept for a theft or a refusal: _voice_room); the listener asleep by then; or a
-             reply with no words.
+  silent     a pass or a turn that is not asked is an `unvoiced` event with its reason: the one asked asleep, sick,
+             with a call out, or with a request of its own this tick; either of the two a player's body; the teller
+             past its day's share (the last line of which is kept for a theft or a refusal: _voice_room); the
+             listener asleep by then; or a reply with no words. A player's body neither says a mind's line nor is
+             said one: where a player takes either of the two while the call is out, the reply lands as `unvoiced`
+             too ("body"), and no turn follows.
 
 A voice call is out like a plan under pace-2 (state["voicing"], one a villager at a time): where pace-2 holds it
 lands two ticks on, elsewhere in the commit that filed it. Its words reach no memory: the pass already left its
@@ -75,14 +77,15 @@ class Voice:
                                                        "event": eid})
 
     def _voice_no(self, a: dict, q: dict) -> str | None:
-        """Why the queued pass or turn `q` of villager `a` is not asked, or None. A pass also needs the teller within
-        its day's share for the claim's kind (_voice_room) and the listener still awake ("gone": it sleeps). Neither
-        needs the two still together: the pass was made in their talk, and the words only say it. A villager has one
-        voice call out at a time, and none beside a call or a request of its own."""
+        """Why the queued pass or turn `q` of villager `a` is not asked, or None. Neither of the two may be a player's
+        body: a body says no mind's line, and no mind's line is said to it (Review, #132). A pass also needs the
+        teller within its day's share for the claim's kind (_voice_room) and the listener still awake ("gone": it
+        sleeps). Neither needs the two still together: the pass was made in their talk, and the words only say it.
+        A villager has one voice call out at a time, and none beside a call or a request of its own."""
         st, key, o = self.state, str(a["id"]), self.state["agents"][q["to"]]
         if a["asleep"]:
             return "asleep"
-        if self._possessed(a):
+        if self._possessed(a) or self._possessed(o):
             return "body"
         if key in st.get("sick", {}).get("ill", {}):
             return "sick"
@@ -198,12 +201,13 @@ class Voice:
 
     def _said_pass(self, a: dict, q: dict, eid: int, out: dict | None):
         """The teller's line: a `voiced` event, its causes the call, the talk or `told` it was passed in and the
-        claim's first cause; and the listener's turn waits. No words, no `voiced` and no turn."""
-        says = self._voice_says(out)
-        if not says:
-            self._emit("unvoiced", "rule", a["id"], {"to": q["to"], "turn": "pass", "why": "no words"}, [eid])
+        claim's first cause; and the listener's turn waits. No words, no `voiced` and no turn; nor where a player
+        took either of the two while the call was out (pace-2)."""
+        says, o = self._voice_says(out), self.state["agents"][q["to"]]
+        mute = "body" if self._possessed(a) or self._possessed(o) else None if says else "no words"
+        if mute:  # an `unvoiced` reason, not a receipt's `why`
+            self._emit("unvoiced", "rule", a["id"], {"to": q["to"], "turn": "pass", "why": mute}, [eid])
             return
-        o = self.state["agents"][q["to"]]
         vid = self._emit("voiced", "rule", a["id"], {"to": q["to"], "says": says, "claim": q["origin"], "turn": "pass",
                                                      **({"apart": True} if self._apart(a, o) else {})},
                          [eid, q["event"], q["origin"]])
@@ -213,10 +217,12 @@ class Voice:
     def _said_back(self, a: dict, q: dict, eid: int, out: dict | None):
         """The listener's answer: its words back, a second `voiced`, its causes the call, the teller's line it
         answers and the claim's first cause. Words only: they move nothing, start nothing and hold it to nothing,
-        whatever they say; no field of the reply but `says` is read. No words, no `voiced`."""
+        whatever they say; no field of the reply but `says` is read. No words, no `voiced`; nor where a player took
+        either of the two while the call was out."""
         teller, says = self.state["agents"][q["to"]], self._voice_says(out)
-        if not says:
-            self._emit("unvoiced", "rule", a["id"], {"to": teller["id"], "turn": "heard", "why": "no words"}, [eid])
+        mute = "body" if self._possessed(a) or self._possessed(teller) else None if says else "no words"
+        if mute:
+            self._emit("unvoiced", "rule", a["id"], {"to": teller["id"], "turn": "heard", "why": mute}, [eid])
             return
         self._emit("voiced", "rule", a["id"], {"to": teller["id"], "says": says, "claim": q["origin"], "turn": "heard",
                                                 **({"apart": True} if self._apart(a, teller) else {})},

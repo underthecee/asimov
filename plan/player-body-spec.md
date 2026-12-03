@@ -639,8 +639,10 @@ byte-identical to reach-1's (only the engine field differs).
     whose one value is `nothing`. The second words read (2026-12-03) passed this form on every bar (7 of 216
     answers promise an act) and failed the plain `{says}` turn (35 of 216).
   - **Silent.** A pass or an answer that is not asked is an `unvoiced` event with its reason: asleep, a
-    player's body, sick, a call out, a request of its own this tick, the claim gone, the teller past its share,
-    the listener asleep, or a reply with no words. The claim passed all the same.
+    player's body (either of the two), sick, a call out, a request of its own this tick, the claim gone, the
+    teller past its share, the listener asleep, or a reply with no words. A player who takes either of the two
+    while a call is out gets no line from it: the reply lands as `unvoiced` "body" and no turn follows. No
+    line is said by a player's body or to it (`voice_violations` holds it). The claim passed all the same.
   - **Pacing.** A voice call is out like a plan under pace-2 (two ticks, one a villager at a time, asked again
     after a restart); elsewhere it lands in the commit that filed it. On the model server it waits in the plan
     lane, behind an answer to the player.

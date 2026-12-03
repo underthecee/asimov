@@ -540,12 +540,92 @@ def test_a_world_resumed_with_a_voice_call_out_goes_on_as_the_one_that_never_sto
     assert len(of(sim.events, "mind_pass")) == 1 and len(of(sim.events, "mind_heard")) == 1
 
 
-def test_a_players_body_is_never_asked_to_speak():
+def test_a_players_body_is_never_asked_to_speak_and_no_line_is_said_to_it():
+    """Neither of the two may be a player's body (Review, #132): a body says no mind's line, and a villager's mind
+    is asked for no line to say to it, as a pass or as an answer."""
     sim, me, t, x, mind, talk = played_scene()
-    sim.state["voice"] = [{"k": "pass", "by": me["id"], "to": x["id"], "origin": held(t)[0]["origin"], "event": talk.id}]
-    assert sim._voice_no(me, sim.state["voice"][0]) == "body"
-    sim.state["voice"] = [{"k": "heard", "by": me["id"], "to": t["id"], "origin": held(t)[0]["origin"], "event": talk.id}]
-    assert sim._voice_no(me, sim.state["voice"][0]) == "body"
+    origin = held(t)[0]["origin"]
+    for k in ("pass", "heard"):
+        assert sim._voice_no(me, {"k": k, "by": me["id"], "to": x["id"], "origin": origin, "event": talk.id}) == "body"
+        assert sim._voice_no(t, {"k": k, "by": t["id"], "to": me["id"], "origin": origin, "event": talk.id}) == "body"
+
+
+def test_a_listener_taken_as_a_body_before_the_pass_is_filed_is_said_nothing():
+    sim, me, t, x, mind, talk = played_scene()
+    n = len(sim.events)
+    assert sim.state["voice"][0]["to"] == x["id"]
+    sim.step([{"kind": "possess", "agent": x["id"]}])  # the player moves into the listener
+    for _ in range(4):
+        sim.step([])
+    (u,) = of(sim.events[n:], "unvoiced")
+    assert (u.actor, u.data, u.parents) == (t["id"], {"to": x["id"], "turn": "pass", "why": "body"}, [talk.id])
+    assert not of(sim.events[n:], "mind_pass", "mind_heard", "voiced") and not mind.of("pass") and "voiced" not in t
+    assert not voice_violations(sim, n) and not state_violations(sim)
+
+
+@pytest.mark.parametrize("who", ["teller", "listener"])
+def test_a_body_taken_while_the_tellers_call_is_out_neither_says_the_line_nor_hears_it(who):
+    """Under pace-2 a call is out for two ticks. The reply still lands (the record has the call), but the line is
+    not said: the body would speak a mind's words, or be spoken to by one. No turn follows."""
+    sim, me, t, x, mind, talk = played_scene()
+    n = len(sim.events)
+    sim.step([])
+    assert str(t["id"]) in sim.state["voicing"]
+    sim.step([{"kind": "possess", "agent": (t if who == "teller" else x)["id"]}])
+    for _ in range(6):
+        sim.step([])
+    (m,), (u,) = of(sim.events[n:], "mind_pass"), of(sim.events[n:], "unvoiced")
+    assert (u.actor, u.data, u.parents) == (t["id"], {"to": x["id"], "turn": "pass", "why": "body"}, [m.id])
+    assert not of(sim.events[n:], "voiced", "mind_heard") and "voice" not in sim.state and "voicing" not in sim.state
+    assert not voice_violations(sim, n) and not state_violations(sim)
+
+
+@pytest.mark.parametrize("who", ["teller", "listener"])
+def test_a_body_taken_after_the_line_gets_no_answer_and_gives_none(who):
+    sim, me, t, x, mind, talk = played_scene()
+    n = len(sim.events)
+    for _ in range(3):
+        sim.step([])
+    (v,) = of(sim.events[n:], "voiced")
+    assert sim.state["voice"] == [{"k": "heard", "by": x["id"], "to": t["id"], "origin": v.data["claim"], "event": v.id}]
+    sim.step([{"kind": "possess", "agent": (t if who == "teller" else x)["id"]}])
+    for _ in range(4):
+        sim.step([])
+    (u,) = of(sim.events[n:], "unvoiced")
+    assert (u.actor, u.data, u.parents) == (x["id"], {"to": t["id"], "turn": "heard", "why": "body"}, [v.id])
+    assert len(of(sim.events[n:], "voiced")) == 1 and not of(sim.events[n:], "mind_heard") and not mind.of("heard")
+    assert not voice_violations(sim, n) and not state_violations(sim)
+
+
+@pytest.mark.parametrize("who", ["teller", "listener"])
+def test_a_body_taken_while_the_listeners_call_is_out_neither_answers_nor_is_answered(who):
+    sim, me, t, x, mind, talk = played_scene()
+    n = len(sim.events)
+    for _ in range(4):
+        sim.step([])
+    assert str(x["id"]) in sim.state["voicing"]
+    sim.step([{"kind": "possess", "agent": (t if who == "teller" else x)["id"]}])
+    for _ in range(4):
+        sim.step([])
+    (h,), (u,) = of(sim.events[n:], "mind_heard"), of(sim.events[n:], "unvoiced")
+    assert (u.actor, u.data, u.parents) == (x["id"], {"to": t["id"], "turn": "heard", "why": "body"}, [h.id])
+    assert len(of(sim.events[n:], "voiced")) == 1
+    assert not voice_violations(sim, n) and not state_violations(sim)
+
+
+def test_the_invariant_catches_a_line_said_by_a_body_or_to_it():
+    sim, me, t, x, mind, talk = played_scene()
+    n = len(sim.events)
+    for _ in range(6):
+        sim.step([])
+    assert len(of(sim.events[n:], "voiced")) == 2 and not voice_violations(sim, n)
+    i = next(k for k, e in enumerate(sim.events) if e.kind == "possess")
+    e = sim.events[i]
+    for body in (t["id"], x["id"]):  # the same log, had the player's body been the teller, or the listener
+        moved = list(sim.events)
+        moved[i] = Event(e.id, e.tick, e.kind, e.origin, body, {"agent": body}, list(e.parents), e.mind)
+        twin = type("W", (), {"state": sim.state, "events": moved})()
+        assert sum("by a player's body, or to it" in v for v in voice_violations(twin, n)) == 2
 
 
 def test_the_player_hears_what_is_said_within_its_reach_and_only_sees_it_from_further_off():
