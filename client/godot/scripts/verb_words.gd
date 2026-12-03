@@ -22,7 +22,8 @@ const ACTION := {
 		"agree": "Say yes to %s",
 		"decline": "Say no to %s",
 		"hail": "Call out to %s",
-		"offer": "Offer %s a trade"}
+		"offer": "Offer %s a trade",
+		"settle": "Hand %s what you owe"}
 const SHORT := {
 		"ask_kin": "ask family for food",
 		"ask_food": "ask for food",
@@ -36,7 +37,8 @@ const SHORT := {
 		"decline": "not now",
 		"say": "say something",
 		"hail": "call out",
-		"offer": "offer a trade"}
+		"offer": "offer a trade",
+		"settle": "hand over what you owe"}
 const DOING := {
 		"buy_food": "buy food",
 		"go_market": "go to the market",
@@ -62,7 +64,8 @@ const DOING := {
 		"drop": "put it down",
 		"use": "use it",
 		"hand": "hand it over",
-		"offer": "offer a trade"}
+		"offer": "offer a trade",
+		"settle": "hand over what you owe"}
 const DOING_WHOM := {
 		"ask_kin": "ask %s for food",
 		"ask_food": "ask %s for food",
@@ -77,7 +80,8 @@ const DOING_WHOM := {
 		"say": "say something to %s",
 		"hail": "call out to %s",
 		"hand": "hand it over to %s",
-		"offer": "offer %s a trade"}
+		"offer": "offer %s a trade",
+		"settle": "hand %s what you owe"}
 const ASKING := {
 		"ask_kin": "You asked %s for food",
 		"ask_food": "You asked %s for food",
@@ -190,7 +194,16 @@ const WHY := {
 		"told": "you pass it on",
 		"not met": "you have never met them",
 		"no claim": "you hold nothing of the kind to pass on",
-		"too many tells": "you've already taken enough messages on today"}
+		"too many tells": "you've already taken enough messages on today",
+		"settled": "you hand over what you owed",
+		"kept": "you hand over what you owed",
+		"nothing owed": "you owe them nothing",
+		"nothing to give": "you don't have what you owe",
+		"due too soon": "that is too soon to promise for",
+		"due too far": "that is too far off to promise for",
+		"already promised": "a promise between you two is still open",
+		"broke word": "they won't take your word again",
+		"too much to promise": "that is more than can be promised"}
 const TO_YOU := {
 		"target not here": "you weren't there any more",
 		"target asleep": "you were asleep",
@@ -204,7 +217,8 @@ const TO_YOU := {
 		"sold": "you sold them 1 food",
 		"gave": "you gave them 1 food",
 		"stolen": "they stole food from you",
-		"caught": "you caught them stealing"}
+		"caught": "you caught them stealing",
+		"settled": "they handed you what they owed"}
 const BY_THEM := {
 		"unknown target": "%s isn't here any more.",
 		"target not here": "%s isn't here any more.",
@@ -218,7 +232,7 @@ const BY_THEM := {
 		"caught": "%s caught you stealing."}
 const HERE_ONLY := ["ask_kin", "ask_food", "buy_from", "steal"]
 const RATED := ["ask_kin", "ask_food", "buy_from", "steal", "buy_food"]
-const PLAYER_ACTIONS := ["buy_food", "go_market", "ask_kin", "ask_food", "buy_from", "steal", "give_food", "give_coin", "seek", "avoid", "work", "socialize", "home", "rest", "explore", "wait", "agree", "decline", "go_to", "say", "walk", "hail", "take", "drop", "use", "hand", "offer"]
+const PLAYER_ACTIONS := ["buy_food", "go_market", "ask_kin", "ask_food", "buy_from", "steal", "give_food", "give_coin", "seek", "avoid", "work", "socialize", "home", "rest", "explore", "wait", "agree", "decline", "go_to", "say", "walk", "hail", "take", "drop", "use", "hand", "offer", "settle"]
 const THING_ACTS := ["take", "drop", "use", "hand"]
 const OFFER_ACTS := ["offer"]
 const THING_NAME := {

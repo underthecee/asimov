@@ -55,6 +55,10 @@ WORDS = {
     "buy_refused": "{W} asked to buy food from {p}, and {p} said no",
     "trade_met": "{W} came to {p} for {x}, and {p} sold it",
     "trade_refused": "{W} came to {p} for {x}, and {p} said no",
+    # contract-1 (asiimov/contracts.py): a promise the world held, broken or kept. Written by the engine from the
+    # `breach` or `kept` event, about any body: a villager's word is news as a player's is.
+    "broke": "{p} promised {w} {x} and didn't hand it over",
+    "kept": "{p} promised {w} {x} and handed it over",
 }
 
 

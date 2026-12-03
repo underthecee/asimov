@@ -178,8 +178,16 @@ VERBS = {
     "offer": _row(("player",), "_do_offer", takes="offer", needs=BODY + ("reach",),
                   reasons=("offered", "gave", "unknown target", "target not here", "target asleep", "not yours to offer",
                            "not theirs to give", "nothing to spare", "bad terms", "hands full", "target hands full",
-                           "too many offers", "already traded", "gone"),
+                           "too many offers", "already traded", "gone",
+                           "due too soon", "due too far", "already promised", "broke word", "too much to promise"),
                   label="Offer %s a trade", short="offer a trade", doing="offer a trade", whom="offer %s a trade"),
+    # contract-1 (asiimov/contracts.py): the player hands a villager in reach what its body owes them under an open
+    # contract, the clause due soonest. A villager's own word is kept by a rule's errand (`deliver`, below).
+    "settle": _row(("player",), "_do_settle", takes="person", needs=BODY + ("reach",),
+                   reasons=("settled", "nothing owed", "nothing to give", "unknown target", "target not here",
+                            "target asleep"),
+                   label="Hand %s what you owe", short="hand over what you owe", doing="hand over what you owe",
+                   whom="hand %s what you owe"),
     # A plan's block or an intent's step, never an action on the menu (go_market is).
     "shop": _row(("mind",), "_do_step", needs=("coin",), kind="activity", step=6,
                  reasons=("heading to market", "bought", "had enough", "no coin", "no stock", "time ran out"),
@@ -196,6 +204,9 @@ VERBS = {
     "trade": _row(("rule",), "_trade", takes="person", needs=("reach", "coin"), kind="reach",
                   reasons=("supplied", "no coin", "refused", "time ran out"),
                   told={"supplied": ("routine", "{a} got {goods} from {who}, the {role}")}),
+    # contract-1: a villager walks to the one it owes and hands over what a clause names (Sim._deliver_due).
+    "deliver": _row(("rule",), "_deliver", takes="person", needs=("reach",), kind="reach",
+                    reasons=("kept", "nothing owed", "nothing to give", "time ran out")),
     "visit": _row(("rule",), "_neighbor_resolve", takes="person", reasons=("going to see them",)),
     "help": _row(("rule",), "_neighbor_resolve", takes="person", reasons=("taking them something",)),
     "keep_away": _row(("rule",), "_neighbor_resolve", takes="person", reasons=("keeping away",)),
@@ -298,6 +309,16 @@ REASONS = {
     "not met": {"you": "you have never met them"},
     "no claim": {"you": "you hold nothing of the kind to pass on"},
     "too many tells": {"you": "you've already taken enough messages on today"},
+    # contract-1
+    "settled": {"you": "you hand over what you owed", "to_you": "they handed you what they owed"},
+    "kept": {"you": "you hand over what you owed"},
+    "nothing owed": {"you": "you owe them nothing"},
+    "nothing to give": {"you": "you don't have what you owe"},
+    "due too soon": {"you": "that is too soon to promise for"},
+    "due too far": {"you": "that is too far off to promise for"},
+    "already promised": {"you": "a promise between you two is still open"},
+    "broke word": {"you": "they won't take your word again"},
+    "too much to promise": {"you": "that is more than can be promised"},
 }
 
 
@@ -330,6 +351,7 @@ HAIL_ACTS = _names(lambda r: "walker" in r["needs"])
 THING_ACTS = _names(lambda r: r["takes"] in ("thing", "gift"))            # things-1: an act that names a thing
 HAND_ACTS = _names(lambda r: r["takes"] == "gift")                        # and the person it goes to
 OFFER_ACTS = _names(lambda r: r["takes"] == "offer")                      # deal-1: an act that names a trade's two sides
+SETTLE_ACTS = _names(lambda r: r["handler"] == "_do_settle")              # contract-1: the player hands over what it owes
 NO_TARGET = [name for name in DELIBERATE_ACTIONS if VERBS[name]["takes"] is None]   # the reply schema's lists
 PERSON_ACTIONS = tuple((name, VERBS[name]["among"]) for name in DELIBERATE_ACTIONS if VERBS[name]["takes"] == "person")
 MENU = {name: VERBS[name]["words"]["menu"] for name in DELIBERATE_ACTIONS}

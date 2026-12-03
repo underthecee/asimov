@@ -1,0 +1,543 @@
+"""contract-1 (bet (e) of OBJECTIVE.md; plan/contract-1-spec.md): promises the world holds. A prototype, on relay-1.
+
+An offer may promise: `later` names what each side hands over by a due time. A yes moves the now sides in deal-1's
+`deal` and opens a contract record, with parties, clauses and due times, that the engine holds. A villager's clause is
+kept by a rule's errand, on a roll of its nature; the player's with `settle`. A clause still open after its due time
+is a `breach`: a fact in the log, a belief and a cooling in the wronged side's own state, and (with relay-1's stake) a
+claim that travels and counts with whoever takes it up. A world without the stake runs none of it."""
+import json
+import random
+
+import pytest
+
+from asiimov import contracts, inhabitant, verbs
+from asiimov import sim as S
+from asiimov.claims import RELAY
+from asiimov.contracts import BREACH_HEARD, DEFAULTS, KEPT_WARMS, breach_cost, due_words, later_ok, next_slot
+from asiimov.events import Event
+from asiimov.invariants import Checker, contract_violations, promise_violations, state_violations
+from asiimov.minds import StubMind
+from asiimov.params import generate_population
+from asiimov.replay import replay
+from asiimov.sim import TICKS_PER_DAY, WORKPLACE, Sim
+from test_relay import Rec, chat, credulous, held, of, others, say
+from test_relay import stakes as relay_stakes
+from test_talk1 import hold
+
+NOON, DUSK = 72, 108
+NEW_KINDS = ("contract", "weighed", "deliver_due", "kept", "breach", "missed", "void")
+
+
+def stakes(contracts=True, relay=True, **over):
+    """The sandbox's stakes with relay-1's, and contract-1's on top (`over`: its parameters where they differ)."""
+    return {**relay_stakes(relay), **({"contracts": dict(over)} if contracts else {})}
+
+
+def world(seed=5, n=40, mind=None, **kw):
+    """A sandbox world at midday with an awake adult body possessed. Returns (sim, the body)."""
+    pop = generate_population(seed, n)
+    pop["stakes"] = stakes(**kw)
+    sim = Sim(seed, n, mind or StubMind(), genesis=pop)
+    sim.run_until(TICKS_PER_DAY // 2)
+    b = next(a["id"] for a in sim.state["agents"] if not a["asleep"] and a["place"] is not None
+             and a["sleep_tick"] > sim.state["tick"] + 40 and a["role"] in WORKPLACE)
+    sim.step([{"kind": "possess", "agent": b}])
+    return sim, sim.state["agents"][b]
+
+
+def pair(seed=5, mind=None, yes=True, **kw):
+    """The body and a villager of another family at its place, both kept there, each with 6 food and 40 coin, on no
+    terms yet; every offer is taken (`yes`) or none is. Returns (sim, the body, the villager, the mind)."""
+    mind = mind or Rec()
+    sim, me = world(seed, mind=mind, **kw)
+    fam = sim.state["families"][me["family"]]["members"]
+    t = next(o for o in sim.state["agents"] if o["id"] not in fam and o["place"] == me["place"] and not o["asleep"]
+             and o["role"] in WORKPLACE)
+    hold(sim, t["id"])
+    me["sleep_tick"] = sim.state["tick"] + 400
+    me["override"] = {"do": "stay", "target": None, "place": me["place"], "event": 0, "left": 400}
+    for x in (me, t):
+        x["inv"]["food"], x["inv"]["coin"] = 6, 40
+    force(sim, yes)
+    return sim, me, t, mind
+
+
+def force(sim, yes):
+    sim._offer_roll_limit = lambda t, a, give, want, later=None: (
+        1000 if yes else 0, {"terms": 0, "in": 0, "out": 0, "loss": 0, "kin": False})
+
+
+def promise(t, give=None, want=None, mine=None, theirs=None, due=DUSK):
+    """An offer with a promise in it: `give` for `want` now, `mine` for `theirs` by `due`."""
+    return {"kind": "act", "action": "offer", "target": t["id"], "give": give or {}, "want": want or {},
+            "later": {"give": mine or {}, "want": theirs or {}, "due": due}}
+
+
+def put(sim, act):
+    """Step once with the act (an offer lands and is answered in the tick). Returns the tick's events."""
+    n = len(sim.events)
+    sim.step([act])
+    check(sim, n)
+    return sim.events[n:]
+
+
+def check(sim, n=0):
+    bad = state_violations(sim) + promise_violations(sim.events, n)
+    assert not bad, bad
+
+
+def run(sim, until, free=()):
+    """Step to tick `until`, the invariants holding at every tick. Returns the events. `free`: villagers whose
+    test hold is lifted first, so their own day (and a rule's errand) runs."""
+    for a in free:
+        a["override"] = None
+    n = len(sim.events)
+    while sim.state["tick"] < until:
+        m = len(sim.events)
+        sim.step([])
+        check(sim, m)
+    return sim.events[n:]
+
+
+def around(sim, until, kind, free=()):
+    """`run`, with what everyone held before and after the tick that wrote the first `kind` event."""
+    for a in free:
+        a["override"] = None
+    n, was, now = len(sim.events), None, None
+    while sim.state["tick"] < until:
+        m, inv = len(sim.events), {a["id"]: dict(a["inv"]) for a in sim.state["agents"]}
+        sim.step([])
+        check(sim, m)
+        if was is None and of(sim.events[m:], kind):
+            assert not [e for e in sim.events[m:] if e.kind in ("eat", "sell", "produce", "deal")
+                        and e.actor in [x["id"] for x in free]], "another move in the tick"
+            was, now = inv, {a["id"]: dict(a["inv"]) for a in sim.state["agents"]}
+    return sim.events[n:], was, now
+
+
+def receipt(evs, action="offer"):
+    return next(e for e in evs if e.kind == "receipt" and e.data["action"] == action)
+
+
+def record(sim):
+    (r,) = sim.state["contracts"]["open"]
+    return r
+
+
+def never(sim):
+    sim._keep_limit = lambda o, w: 0
+
+
+# ------------------------------------------------------------------ the words and the shapes
+def test_a_due_time_is_a_slot_of_a_day_and_is_said_with_its_day():
+    assert due_words(DUSK, TICKS_PER_DAY) == "by dusk on Day 0" and due_words(2 * TICKS_PER_DAY + NOON, TICKS_PER_DAY) == "by noon on Day 2"
+    assert next_slot(NOON, TICKS_PER_DAY) == DUSK and next_slot(DUSK, TICKS_PER_DAY) == TICKS_PER_DAY + NOON
+    ok = {"give": {}, "want": {"food": 1}, "due": DUSK}
+    assert later_ok(ok, TICKS_PER_DAY)
+    for bad in ({**ok, "due": DUSK + 1}, {**ok, "want": {}}, {**ok, "want": {"things": [3]}}, {**ok, "want": {"food": 0}},
+                {"give": {}, "want": {"food": 1}}, {**ok, "due": "dusk"}, {**ok, "extra": 1}, None, []):
+        assert not later_ok(bad, TICKS_PER_DAY), bad
+
+
+def test_a_broken_word_costs_more_the_more_was_paid_for_it_up_to_a_thefts():
+    assert [breach_cost(paid, 3) for paid in (0, 1, 3, 6, 9, 90)] == [100, 133, 200, 300, 400, 400]
+
+
+def test_every_reason_and_every_kind_has_its_words():
+    row = verbs.VERBS["settle"]
+    assert row["who"] == ("player",) and row["takes"] == "person" and S.SETTLE_ACTS == ("settle",)
+    assert all(verbs.REASONS[k]["you"] for k in row["reasons"])
+    assert verbs.VERBS["deliver"]["who"] == ("rule",) and "deliver" in S.REACH_STEPS and "deliver" in S.RULE_STEPS
+    assert set(contracts.LATER_WHY) <= set(verbs.VERBS["offer"]["reasons"])
+    assert {"let_down", "repaid"} <= set(S.OCCASIONS) and {"broke", "kept"} <= set(S.claim_words.__globals__["WORDS"])
+
+
+# ------------------------------------------------------------------ a world without the stake
+def test_a_promise_can_only_be_offered_in_a_world_that_holds_them():
+    sim, me, t, _ = pair(contracts=False)
+    with pytest.raises(ValueError, match="later"):
+        sim.step([promise(t, give={"coin": 3}, theirs={"food": 1})])
+    sim2, me2, t2, _ = pair()
+    for act in (promise(t2, theirs={"food": 1}, due=DUSK + 1), {**promise(t2), "later": {"give": {}, "want": {}, "due": DUSK}},
+                {"kind": "act", "action": "say", "target": t2["id"], "text": "hi", "later": promise(t2, theirs={"food": 1})["later"]}):
+        with pytest.raises(ValueError):
+            sim2.step([act])
+
+
+@pytest.mark.parametrize("seed", [1, 2])
+def test_a_world_with_no_promise_made_is_the_same_with_the_stake_and_without(seed):
+    """The stake alone changes nothing: with no player, and with a player who never promises."""
+    logs = []
+    for on in (False, True):
+        pop = generate_population(seed, 30)
+        pop["stakes"] = stakes(contracts=on)
+        sim = Sim(seed, 30, StubMind(), genesis=pop)
+        sim.run_until(60)
+        sim.step([{"kind": "possess", "agent": 3}])
+        sim.run_until(TICKS_PER_DAY + 20)
+        assert "contracts" not in sim.state and not contract_violations(sim)
+        logs.append([e.to_json() for e in sim.events[1:] if e.kind != "checkpoint"])  # the stake is in hashed state
+    assert logs[0] == logs[1]
+
+
+# ------------------------------------------------------------------ making one
+def test_coin_now_for_food_later_moves_the_coin_and_opens_a_record_the_world_holds():
+    sim, me, t, mind = pair()
+    evs = put(sim, promise(t, give={"coin": 3}, theirs={"food": 1}))
+    later = {"give": {}, "want": {"food": 1}, "due": DUSK}
+    (off,), (dec,), (deal,), (con,) = (of(evs, k) for k in ("offered", "decided", "deal", "contract"))
+    assert off.data["later"] == dec.data["later"] == later
+    assert deal.data == {"move": "offer", "from": me["id"], "to": t["id"], "gives": {"coin": 3}, "gets": {}, "ok": True}
+    assert (me["inv"], t["inv"]) == ({"food": 6, "coin": 37}, {"food": 6, "coin": 43})  # the food hasn't moved
+    assert con.actor == me["id"] and deal.id in con.parents and dec.id in con.parents and con.origin == "rule"
+    paid, owed = con.data["clauses"]
+    assert paid == {"by": me["id"], "to": t["id"], "kind": "hand", "what": {"coin": 3}, "due": None, "state": "done",
+                    "event": deal.id}
+    assert owed == {"by": t["id"], "to": me["id"], "kind": "hand", "what": {"food": 1}, "due": DUSK, "state": "open",
+                    "event": None}
+    assert record(sim) == {"id": con.id, "made": con.tick, "parties": [me["id"], t["id"]], "clauses": [paid, owed]}
+    assert receipt(evs).data["why"] == "offered"
+    assert me["recent"][-1].endswith(f"agreed with {t['name']}: I give 3 coin now, I get 1 food by dusk on Day 0")
+    assert t["recent"][-1].endswith(f"agreed with {me['name']}: I give 1 food by dusk on Day 0, I get 3 coin now")
+
+
+def test_the_answers_prompt_says_what_moves_now_and_what_is_owed_after():
+    sim, me, t, mind = pair()
+    put(sim, promise(t, give={"coin": 3}, theirs={"food": 1}))
+    p = mind.of("answer", t["id"])[-1].prompt
+    assert f" {me['name']} offers you 3 coin now for 1 of your food by dusk on Day 0." in p
+    assert (" You have already made up your mind: you agree. They hand you 3 coin now. You owe them 1 food by dusk on"
+            " Day 0.") in p
+    assert "owe them nothing" not in p and p.count(" Nothing else changes hands in this talk.") == 1
+    sim2, me2, t2, mind2 = pair(yes=False)
+    evs = put(sim2, promise(t2, want={"food": 1}, mine={"coin": 5}, due=TICKS_PER_DAY + NOON))
+    p = mind2.of("answer", t2["id"])[-1].prompt
+    assert f" {me2['name']} offers you 5 coin by noon on Day 1 for 1 of your food now." in p
+    assert " You have already made up your mind: you turn it down. Tell them no." in p
+    assert not of(evs, "deal", "contract") and "contracts" not in sim2.state
+
+
+def test_what_is_promised_counts_for_less_than_what_is_in_the_hand():
+    """The receiver's nature weighs a promised side at its credit for the one who promises: 60% at no affinity,
+    more for someone liked, never under 10%."""
+    sim, me, t, _ = pair()
+    del sim._offer_roll_limit
+    later = {"give": {"coin": 10}, "want": {}, "due": DUSK}
+    cash, _ = sim._offer_roll_limit(t, me, {"coin": 10}, {"food": 2})
+    owed, basis = sim._offer_roll_limit(t, me, {}, {"food": 2}, later)
+    assert (basis["credit"], basis["in"], basis["out"]) == (60, 6, 2 * sim._price()) and owed < cash
+    dec = of(put(sim, promise(t, want={"food": 2}, mine={"coin": 10})), "decided")[0]  # and the roll's record says so
+    assert (dec.data["credit"], dec.data["limit"]) == (60, owed)
+    sim._rel(t, me["id"])["affinity"] = 400
+    assert sim._offer_roll_limit(t, me, {}, {"food": 2}, later)[1]["credit"] == 100
+    sim._rel(t, me["id"])["affinity"] = -1000
+    assert sim._credit(t, me) == 10
+
+
+def test_the_limits_refuse_a_promise_in_words_before_any_roll():
+    sim, me, t, _ = pair()
+    tick = sim.state["tick"]
+    for act, why in ((promise(t, give={"coin": 1}, theirs={"food": 4}), "too much to promise"),
+                     (promise(t, want={"food": 1}, mine={"coin": 31}), "too much to promise"),
+                     (promise(t, give={"coin": 1}, theirs={"food": 1}, due=3 * TICKS_PER_DAY + NOON), "due too far"),
+                     (promise(t, give={"coin": 1}, theirs={"food": 1}, due=NOON + 0), "due too soon")):
+        evs = put(sim, act)
+        assert receipt(evs).data["why"] == why and not of(evs, "offered", "decided") and "contracts" not in sim.state
+    put(sim, promise(t, give={"coin": 3}, theirs={"food": 1}))
+    evs = put(sim, promise(t, give={"coin": 2}, theirs={"food": 1}))
+    assert receipt(evs).data["why"] == "already promised" and len(sim.state["contracts"]["open"]) == 1
+    assert sim.state["tick"] > tick
+
+
+def test_a_grudge_takes_no_promise():
+    sim, me, t, _ = pair()
+    sim._rel(t, me["id"])["affinity"] = -301
+    assert receipt(put(sim, promise(t, give={"coin": 3}, theirs={"food": 1}))).data["why"] == "bad terms"
+
+
+# ------------------------------------------------------------------ keeping it
+def test_a_villager_sets_out_in_the_window_and_hands_over_what_it_owes():
+    sim, me, t, _ = pair()
+    con = of(put(sim, promise(t, give={"coin": 3}, theirs={"food": 1})), "contract")[0]
+    aff = sim._rel(me, t["id"])["affinity"]
+    evs = run(sim, DUSK - DEFAULTS["window"])
+    assert not of(evs, *NEW_KINDS)  # nothing before the window
+    evs, was, now = around(sim, DUSK + 2, "kept", free=[t])
+    (w,), (due,), (kept,) = (of(evs, k) for k in ("weighed", "deliver_due", "kept"))
+    assert w.origin == "chance" and w.actor == t["id"] and w.data["keeps"] == 1 and w.data["roll"] < w.data["limit"]
+    assert DUSK - DEFAULTS["window"] <= w.tick < DUSK and due.parents == [con.id, w.id]
+    assert kept.data == {"contract": con.id, "clause": 1, "to": me["id"], "gives": {"food": 1}} and kept.parents[0] == con.id
+    assert kept.tick <= DUSK and (now[me["id"]]["food"], now[t["id"]]["food"]) == (was[me["id"]]["food"] + 1, was[t["id"]]["food"] - 1)
+    assert now[me["id"]]["coin"] == was[me["id"]]["coin"]  # the coin was paid when the promise was made
+    assert sim.state["contracts"]["open"] == [] and not of(evs, "breach")
+    assert sim._rel(me, t["id"])["affinity"] >= aff + KEPT_WARMS
+    assert any(r.endswith(f"handed {me['name']} the 1 food I owed") for r in t["recent"])
+    assert any(r.endswith(f"{t['name']} handed me the 1 food they owed me") for r in me["recent"])
+    (c,) = held(me, "kept")  # and it is news, as any act is (relay-1)
+    assert c["what"] == f"{t['name']} promised me 1 food by dusk on Day 0 and handed it over" and c["origin"] == kept.id
+
+
+def test_a_villager_whose_nature_says_no_never_sets_out_and_the_breach_comes_after_the_due_time():
+    sim, me, t, _ = pair()
+    never(sim)
+    con = of(put(sim, promise(t, give={"coin": 3}, theirs={"food": 1})), "contract")[0]
+    aff = sim._rel(me, t["id"])["affinity"]
+    evs = run(sim, DUSK + 1, free=[t])
+    (w,) = of(evs, "weighed")
+    assert w.data["keeps"] == 0 and not of(evs, "deliver_due", "kept", "breach")  # at the due tick it is still open
+    evs = run(sim, DUSK + 2)
+    (br,) = of(evs, "breach")
+    assert br.tick == DUSK + 1 and br.actor == t["id"] and br.parents[:2] == [con.id, w.id]
+    assert br.data == {"contract": con.id, "clause": 1, "to": me["id"], "owed": {"food": 1}, "why": "wouldn't",
+                       "paid": 3, "cost": 200}
+    assert sim.state["contracts"]["open"] == [] and not of(evs, "deal", "kept")  # nothing is clawed back
+    # the wronged side's own record: a belief with its cause, a cooling, a note; no score anywhere else
+    assert me["beliefs"][f"broke:{t['id']}"] == f"{t['name']} broke their word to me"
+    assert me["belief_causes"][f"broke:{t['id']}"] == br.id
+    r = sim._rel(me, t["id"])
+    assert (r["affinity"], r["cause"], r["note"]) == (aff - 200, br.id, "broke their word to me")
+    assert any(x.endswith(f"{t['name']} promised me 1 food by dusk on Day 0 and didn't hand it over") for x in me["recent"])
+    (c,) = held(me, "broke")
+    assert c["what"] == f"{t['name']} promised me 1 food by dusk on Day 0 and didn't hand it over" and c["origin"] == br.id
+
+
+def test_a_villager_with_nothing_to_give_breaks_its_word_and_the_log_says_why():
+    sim, me, t, _ = pair()
+    put(sim, promise(t, give={"coin": 3}, theirs={"food": 1}))
+    run(sim, DUSK - DEFAULTS["window"])
+    t["inv"]["food"] = 0
+    sim._eat = lambda a: None  # nobody eats: what it holds is the test's
+    evs = run(sim, DUSK + 2, free=[t])
+    assert of(evs, "weighed")[0].data["keeps"] == 1 and not of(evs, "deliver_due")
+    assert of(evs, "breach")[0].data["why"] == "couldn't"
+
+
+def test_the_player_hands_over_what_it_owes_with_settle():
+    sim, me, t, _ = pair()
+    con = of(put(sim, promise(t, want={"food": 1}, mine={"coin": 5})), "contract")[0]
+    assert (me["inv"], t["inv"]) == ({"food": 7, "coin": 40}, {"food": 5, "coin": 40})
+    assert inhabitant.view(sim, me["id"])["offer"]["settle"] == [t["id"]]
+    aff = sim._rel(t, me["id"])["affinity"]
+    t["cognition"]["deliberation_threshold"] = 400  # one who stops to think about being paid (a mild occasion)
+    evs = put(sim, {"kind": "act", "action": "settle", "target": t["id"]})
+    (kept,) = of(evs, "kept")
+    r = receipt(evs, "settle")
+    assert (r.data["ok"], r.data["why"], r.data["to"]) == (True, "settled", t["id"]) and kept.id in r.parents
+    assert kept.data == {"contract": con.id, "clause": 0, "to": t["id"], "gives": {"coin": 5}}
+    assert (me["inv"]["coin"], t["inv"]["coin"]) == (35, 45) and sim.state["contracts"]["open"] == []
+    assert sim._rel(t, me["id"])["affinity"] == aff + KEPT_WARMS and t["occasion"]["why"] == "repaid"
+    assert "settle" not in inhabitant.view(sim, me["id"])["offer"]
+    assert receipt(put(sim, {"kind": "act", "action": "settle", "target": t["id"]}), "settle").data["why"] == "nothing owed"
+    assert not of(run(sim, DUSK + 3), "breach")
+
+
+def test_settle_is_refused_in_words_when_it_cant_be_done():
+    sim, me, t, _ = pair()
+    put(sim, promise(t, want={"food": 1}, mine={"coin": 5}))
+    me["inv"]["coin"] = 4
+    assert receipt(put(sim, {"kind": "act", "action": "settle", "target": t["id"]}), "settle").data["why"] == "nothing to give"
+    other = next(o for o in others(sim, me, t) if o["place"] != me["place"])
+    assert receipt(put(sim, {"kind": "act", "action": "settle", "target": other["id"]}), "settle").data["why"] == "nothing owed"
+    assert receipt(put(sim, {"kind": "act", "action": "settle"}), "settle").data["why"] == "unknown target"
+    assert len(sim.state["contracts"]["open"]) == 1
+
+
+# ------------------------------------------------------------------ breaking it, and being known for it
+def broke(sim, me, t):
+    """The body takes 1 food on credit from `t` and never pays. Returns the breach."""
+    put(sim, promise(t, want={"food": 1}, mine={"coin": 5}))
+    return of(run(sim, DUSK + 2), "breach")[0]
+
+
+def test_a_player_who_doesnt_pay_is_remembered_by_the_one_it_owed():
+    sim, me, t, mind = pair()
+    aff = sim._rel(t, me["id"])["affinity"]
+    br = broke(sim, me, t)
+    assert br.actor == me["id"] and br.data["why"] == "late" and br.data["paid"] == 3 and br.data["cost"] == 200
+    assert t["beliefs"][f"broke:{me['id']}"] == f"{me['name']} broke their word to me"
+    assert sim._rel(t, me["id"])["affinity"] == aff - 200
+    # and it stops to think about it, at once
+    assert (f" Why you stop to think: {me['name']} (#{me['id']}) did not hand you the 5 coin they promised you."
+            in mind.of("deliberate", t["id"])[-1].prompt)
+    # no credit again from the one it wronged; coin in the hand is still coin
+    evs = put(sim, promise(t, want={"food": 1}, mine={"coin": 5}, due=TICKS_PER_DAY + NOON))
+    assert receipt(evs).data["why"] == "broke word" and not of(evs, "offered")
+    assert of(put(sim, promise(t, give={"coin": 3}, theirs={"food": 1}, due=TICKS_PER_DAY + NOON)), "contract")
+
+
+def test_a_breach_travels_as_a_claim_and_counts_with_whoever_takes_it_up():
+    sim, me, t, _ = pair()
+    br = broke(sim, me, t)
+    (c0,) = held(t, "broke")
+    assert c0["what"] == f"{me['name']} promised me 5 coin by dusk on Day 0 and didn't hand it over"
+    x, z = (credulous(sim, o, me) for o in others(sim, me, t)[:2])
+    ax = sim._rel(x, me["id"])["affinity"]
+    (talk, *_) = chat(sim, t, x)
+    (c1,) = held(x, "broke")
+    assert c1["what"] == f"{me['name']} promised {t['name']} 5 coin by dusk on Day 0 and didn't hand it over"
+    assert x["beliefs"][f"broke:{me['id']}"] == f"{me['name']} broke their word (heard from {t['name']})"
+    assert x["belief_causes"][f"broke:{me['id']}"] == talk.id and br.id in talk.parents
+    assert sim._rel(x, me["id"])["affinity"] == ax - BREACH_HEARD + 0 or sim._rel(x, me["id"])["affinity"] == ax - BREACH_HEARD
+    chat(sim, x, z)
+    (c2,) = held(z, "broke")
+    assert c2["what"] == f"{me['name']} promised someone 5 coin by dusk on Day 0 and didn't hand it over"
+    assert f"broke:{me['id']}" in z["beliefs"]
+    # so someone the player never dealt with gives it no credit, and its prompt says why not
+    for o in (x, z):
+        o.update(place=me["place"], route=None, asleep=False)
+    hold(sim, x["id"])
+    assert receipt(put(sim, promise(x, want={"food": 1}, mine={"coin": 5}, due=TICKS_PER_DAY + NOON))).data["why"] == "broke word"
+
+
+def test_what_a_player_only_says_of_someone_stays_words():
+    """relay-1's R4 holds: a spoken accusation is a `said` claim, and only a breach the engine wrote counts."""
+    sim, me, t, _ = pair()
+    v = others(sim, me, t)[0]
+    say(sim, t, f"{v['name']} broke a promise to me and never paid.")
+    x = credulous(sim, others(sim, me, t, v)[0], me)
+    chat(sim, t, x)
+    assert held(x) and not any(k.startswith("broke:") for a in (t, x) for k in a["beliefs"])
+
+
+def test_a_heard_breach_counts_once_per_breaker_and_never_in_a_world_without_contracts():
+    sim, me, t, _ = pair()
+    broke(sim, me, t)
+    x = credulous(sim, others(sim, me, t)[0], me)
+    chat(sim, t, x)
+    a1 = sim._rel(x, me["id"])["affinity"]
+    c = dict(held(x, "broke")[0], origin=held(x, "broke")[0]["origin"])
+    sim._heard_broke(x, c, c["id"])
+    assert sim._rel(x, me["id"])["affinity"] == a1
+
+
+# ------------------------------------------------------------------ nobody to hand it to
+def test_a_delivery_that_finds_nobody_falls_due_again_and_then_lapses_with_no_fault():
+    sim, me, t, _ = pair()
+    con = of(put(sim, promise(t, give={"coin": 3}, theirs={"food": 1})), "contract")[0]
+    near = sim._near
+    sim._near = lambda a, b: False if {a["id"], b["id"]} == {me["id"], t["id"]} else near(a, b)
+    hold(sim, me["id"], t["id"])
+    evs = run(sim, DUSK + 2, free=[t])
+    (miss,) = of(evs, "missed")
+    assert miss.tick == DUSK and miss.data == {"contract": con.id, "clause": 1, "to": me["id"], "due": TICKS_PER_DAY + NOON}
+    assert not of(evs, "breach") and record(sim)["clauses"][1]["due"] == TICKS_PER_DAY + NOON
+    assert any("couldn't find" in r for r in t["recent"])
+    for x in (me, t):
+        x["sleep_tick"] = sim.state["tick"] + 3 * TICKS_PER_DAY
+        x["needs"]["fatigue"] = 0
+    sim._schedule_wake = lambda *a, **k: None
+    seen = []
+    while sim.state["tick"] < 2 * TICKS_PER_DAY + NOON + 2 and sim.state.get("contracts", {}).get("open"):
+        for x in (me, t):
+            x["needs"]["fatigue"] = 0
+        if t["override"] is not None and t["override"]["do"] != "deliver":
+            t["override"] = None
+        n = len(sim.events)
+        sim.step([])
+        seen += of(sim.events[n:], "missed", "void", "breach")
+    assert [e.kind for e in seen] == ["missed", "void"] and sim.state["contracts"]["open"] == []
+    assert not any(k.startswith("broke:") for k in me["beliefs"])  # no fault, no record
+
+
+# ------------------------------------------------------------------ what the two owe, in every later talk
+def test_a_later_answer_says_what_is_owed_between_the_two():
+    sim, me, t, mind = pair()
+    put(sim, promise(t, give={"coin": 3}, theirs={"food": 1}))
+    say(sim, t, "Good day to you.")
+    p = mind.of("answer", t["id"])[-1].prompt
+    assert f"You owe {me['name']} 1 food by dusk on Day 0." in p and "owe them nothing" not in p
+    sim2, me2, t2, mind2 = pair()
+    put(sim2, promise(t2, want={"food": 1}, mine={"coin": 5}))
+    say(sim2, t2, "Good day to you.")
+    p = mind2.of("answer", t2["id"])[-1].prompt
+    assert f"{me2['name']} owes you 5 coin by dusk on Day 0." in p and "owe them nothing" not in p
+    sim3, me3, t3, mind3 = pair()
+    say(sim3, t3, "Good day to you.")
+    assert "you owe them nothing" in mind3.of("answer", t3["id"])[-1].prompt  # nothing open: the line as it was
+
+
+# ------------------------------------------------------------------ what the player is sent
+def test_the_one_it_was_owed_sees_the_breach_and_never_why():
+    sim, me, t, _ = pair()
+    never(sim)
+    put(sim, promise(t, give={"coin": 3}, theirs={"food": 1}))
+    evs = run(sim, DUSK + 2, free=[t])
+    br, w = of(evs, "breach")[0], of(evs, "weighed")[0]
+    e = {"id": br.id, "tick": br.tick, "kind": br.kind, "origin": br.origin, "actor": br.actor, "data": br.data,
+         "parents": br.parents}
+    assert inhabitant.witnessed(e, me["id"], set(), br.tick)
+    assert inhabitant.scrub(e, me["id"])["data"] == {"contract": br.data["contract"], "clause": 1, "to": me["id"],
+                                                     "owed": {"food": 1}}
+    we = {"id": w.id, "tick": w.tick, "kind": w.kind, "origin": w.origin, "actor": w.actor, "data": w.data,
+          "parents": w.parents}
+    assert not inhabitant.witnessed(we, me["id"], {t["id"]}, w.tick)  # nor the roll that decided it
+
+
+# ------------------------------------------------------------------ whole days, checked and replayed
+def session(seed, check=True):
+    """A day and a half of play in a world that holds promises: prepaid and on-credit offers at whoever is in reach,
+    about half of what the body owes paid, lines and gifts between, under every invariant."""
+    pop = generate_population(seed, 30)
+    pop["stakes"] = stakes()
+    sim = Sim(seed, 30, StubMind(), genesis=pop)
+    sim.run_until(TICKS_PER_DAY // 2 - 20)
+    ag = sim.state["agents"]
+    b = next(a["id"] for a in ag if not a["asleep"] and a["place"] is not None
+             and a["sleep_tick"] > sim.state["tick"] + 40 and a["role"] in WORKPLACE)
+    ck = Checker(sim)
+    assert not ck.step([{"kind": "possess", "agent": b}])
+    me, rng = ag[b], random.Random(seed)
+    for i in range(TICKS_PER_DAY * 3 // 2):
+        tick = sim.state["tick"]
+        near = [o["id"] for o in ag if o["id"] != b and sim.reach(me, o) and not o["asleep"]]
+        slots = [d for d in (tick - tick % TICKS_PER_DAY + s + k * TICKS_PER_DAY for k in (0, 1) for s in (NOON, DUSK))
+                 if d - tick >= contracts.DUE_MIN]
+        acts = []
+        if near and i % 3 == 0:
+            t = rng.choice(near)
+            acts = [rng.choice((promise(ag[t], give={"coin": rng.randint(3, 9)}, theirs={"food": 1}, due=rng.choice(slots)),
+                                promise(ag[t], want={"food": 1}, mine={"coin": rng.randint(3, 9)}, due=rng.choice(slots)),
+                                promise(ag[t], mine={"food": 1}, theirs={"coin": 3}, due=rng.choice(slots)),
+                                promise(ag[t], mine={"coin": 2}, due=rng.choice(slots))))]
+        elif near and i % 3 == 1:
+            owed = [o for o in near if sim._owed(b, o)]
+            acts = [{"kind": "act", "action": "settle", "target": rng.choice(owed)}] if owed and rng.random() < 0.5 else \
+                [{"kind": "act", "action": "say", "target": rng.choice(near), "text": "Good day to you."}]
+        bad = ck.step(acts) if check else sim.step(acts)
+        assert not bad, bad
+    sim.finish()
+    return sim
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_a_played_world_holds_every_invariant_and_replays(seed):
+    sim = session(seed)
+    ev = sim.events
+    made = of(ev, "contract")
+    assert len(made) >= 3 and not promise_violations(ev)
+    ends = of(ev, "kept", "breach", "void")
+    assert ends and {e.kind for e in ends} >= {"kept"}
+    for c in made:  # each promised clause ends once, or is still open
+        for i, cl in enumerate(c.data["clauses"]):
+            if cl["due"] is None:
+                continue
+            n = len([e for e in ends if e.data["contract"] == c.id and e.data["clause"] == i])
+            still = any(r["id"] == c.id and r["clauses"][i]["state"] == "open" for r in sim.state.get("contracts", {}).get("open", []))
+            assert n + still == 1, (c.id, i)
+    assert replay([Event(**json.loads(e.to_json())) for e in ev]).state_hash() == sim.state_hash()
+
+
+def test_the_invariants_catch_a_record_the_log_never_made_and_a_breach_before_its_time():
+    sim, me, t, _ = pair()
+    put(sim, promise(t, give={"coin": 3}, theirs={"food": 1}))
+    rec = record(sim)
+    rec["clauses"][1]["what"] = {"food": 2, "things": [1]}
+    assert contract_violations(sim)
+    rec["clauses"][1]["what"] = {"food": 1}
+    assert not contract_violations(sim)
+    n = len(sim.events)
+    sim._breach(rec, 1)
+    assert any("breach" in v for v in promise_violations(sim.events, n))
+    sim2, me2, t2, _ = pair(contracts=False)
+    sim2.state["contracts"] = {"open": []}
+    assert contract_violations(sim2) == ["contracts in a world whose stakes have none"]

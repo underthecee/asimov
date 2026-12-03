@@ -25,6 +25,7 @@ from collections import defaultdict
 from dataclasses import asdict, replace
 
 from .claims import RELAY, SHOWN_ANSWER, SHOWN_DAY, cut as cut_quote, line as claim_line, said as claim_said, words as claim_words
+from .contracts import Contracts, later_ok
 from .events import Event, canonical
 from .memory import (REFLECT_ASK, assemble_decide, assemble_prompt, is_bare_value, known_people, named_people, prompt_hash,
                      render_soul, shown_relationships, situation_budget, tokens)
@@ -33,7 +34,7 @@ from .params import generate_population
 from .rng import Rng
 from .things import DEFAULTS as THING_DEFAULTS, FIXTURES, GROWN, THINGS
 from .verbs import (ACTIVITIES, ANSWER_ACTS, ASK_STEPS, DELIBERATE_ACTIONS, GIFTS, GO_ACTS, HAIL_ACTS, HAND_ACTS, INSTANT_STEPS, MINUTE,
-                    OFFER_ACTS, PERSON_STEPS, PLAYER_ACTIONS, RATED_ACTS, REACH_STEPS, RULE_STEPS, SAY_ACTS, STEP_DOS, THING_ACTS, VERBS,
+                    OFFER_ACTS, PERSON_STEPS, PLAYER_ACTIONS, RATED_ACTS, REACH_STEPS, RULE_STEPS, SAY_ACTS, SETTLE_ACTS, STEP_DOS, THING_ACTS, VERBS,
                     WALK_ACTS, cost as verb_cost, menu as verb_menu)
 from .worldmap import REACH, SEE, WALK, build_map, near, on_map, own_tiles, place_at, position, slot, step_toward, tile_at, travel_ticks
 
@@ -93,6 +94,8 @@ OCCASIONS = {  # why a deliberation was asked, as its situation says it
     "blocked": "you had to give up on what you set out to do: {detail}",
     "sick": "{detail}",  # B5 sick-1: the piloted ask (_sick_detail)
     "spoken": '{who} said to you: "{detail}"',  # say-1: the player's own words, aimed at this villager
+    # contract-1: a promise to it was broken, or kept (asiimov/contracts.py)
+    "let_down": "{who} did not hand you the {detail} they promised you", "repaid": "{who} handed you the {detail} they owed you",
 }
 # say-1 (joon 2026-11-16: "i should also be able to talk to the npcs"): the player says a line to a villager
 # here and awake; it reaches that villager's memory and its next deliberation, which answers in words (the
@@ -532,7 +535,7 @@ def _quotable(text: str, n: int) -> str:
     return text.replace('"', "'")[:n]
 
 
-class Sim:
+class Sim(Contracts):
     def __init__(self, seed: int, n_agents: int, mind, genesis: dict | None = None,
                  expected: list[Event] | None = None, order: str = "id", workers: int = 1):
         self._setup(seed, mind, expected, order, workers)
@@ -709,14 +712,22 @@ class Sim:
             if off:  # deal-1: a keyed offer. Its answer is made already (the roll when it landed); what can still
                 # stop it is checked here, live, from the state the prompt shows, and the mind only words it
                 why = self._offer_limit(sp, a, off["gives"], off["gets"])
+                if why is None and off.get("later"):
+                    why = self._later_limit(sp, a, off["later"])
                 view["trade"] = {"move": "offer", "gives": off["gives"], "gets": off["gets"],
                                  "answer": "yes" if why is None and off["answer"] == "yes" else "no",
-                                 "decided": off["decided"], **({"withheld": why} if why is not None else {})}
+                                 "decided": off["decided"], **({"withheld": why} if why is not None else {}),
+                                 **({"later": off["later"]} if off.get("later") else {})}
                 rec = self._talk_record(a, sp["id"])  # the ask record, which trades leave alone (B5.7)
                 give, want = off["words"]
-                choice = offer_choice(None if why is not None else off["answer"], OFFER_WHY.get(why), sp["name"],
-                                      give, want, rec["yes"], rec["no"])
-                tail = offer_tail(sp["name"], give, want, fam, choice)
+                if off.get("later"):  # contract-1: the same answer, worded with what is handed over now and owed after
+                    choice = self._promise_choice(None if why is not None else off["answer"], why, sp["name"], give,
+                                                  want, off["later"], rec["yes"], rec["no"])
+                    tail = self._promise_tail(sp["name"], give, want, off["later"], fam, choice)
+                else:
+                    choice = offer_choice(None if why is not None else off["answer"], OFFER_WHY.get(why), sp["name"],
+                                          give, want, rec["yes"], rec["no"])
+                    tail = offer_tail(sp["name"], give, want, fam, choice)
             elif move:  # talk-1: what is offered is decided here, from the state the prompt shows
                 answers, why, roll = self._talk_offer(a, sp, move, price)
                 view["answers"], view["deal"] = answers, {"move": move, **({"price": price} if price is not None else {}),
@@ -740,6 +751,7 @@ class Sim:
                                       rec["yes"], rec["no"])
             if not off:
                 tail = answer_tail(sp["name"], occ["detail"], fam, ask, choice, known, asks)
+            tail = self._tail_owed(a, sp, tail)  # contract-1: what the two owe each other, where a promise is open
         # The tail is part of the section's budget, so a crowd shortens "Here:" and never cuts the head (Steering
         # 2026-11-19 01:39Z: a tail-clip had cut "# Now", the time, the place and the holdings on busy places).
         situation = self._situation(a, view, kind, tail, free)
@@ -1160,6 +1172,8 @@ class Sim:
             self._grow_things()
         if "sick" in st:
             self._sickness()
+        if "contracts" in st:
+            self._contracts_due()  # contract-1: a clause still open after its due time is broken
         for a in agents:
             if a["route"] and tick >= a["route"]["arrive"]:
                 self._arrive(a)
@@ -1225,6 +1239,7 @@ class Sim:
                 self._sick_ask(a)
                 self._trade_due(a)
                 self._tell_due(a)
+                self._deliver_due(a)  # contract-1: a villager sets out to hand over what it owes
                 self._maybe_deliberate(a, occupancy)
 
         self._commit(late, during)
@@ -1666,6 +1681,8 @@ class Sim:
                 if do == "seek":
                     self._meet(a, b, holder["event"])
                     return self._end_step(a, author, True, "met")
+                if do == "deliver":  # contract-1: the errand hands over what is owed
+                    return self._end_step(a, author, *self._deliver(a, b, holder))
                 if do == "trade" and holder.get("asked") is not None:
                     return  # its buy waits on the player's answer (player-ask-1); _settle_ask ends the step
                 if do == "trade" and self._awaits_answer(b):
@@ -1691,6 +1708,8 @@ class Sim:
                 for r in a.get("relays", []):
                     if r["event"] == a["override"]["relay"]:
                         r["tried"] = self.state["tick"] // TICKS_PER_DAY
+            if a["override"].get("do") == "deliver":  # contract-1: a delivery that found nobody falls due again
+                self._deliver_ended(a, a["override"], ok, why)
             a["override"] = None
             return
         it = a["intent"]
@@ -2521,6 +2540,9 @@ class Sim:
     def _do_offer(self, a: dict, eid: int, action: str, target):
         return self._offer_act(a, eid, target)
 
+    def _do_settle(self, a: dict, eid: int, action: str, target):
+        return self._settle_act(a, eid, target)
+
     def _person_act(self, a: dict, action: str, target: int, eid: int) -> int:
         """ask_kin, ask_food, buy_from or steal, with a valid target id. Returns the receipt's event id."""
         t = self.state["agents"][target]
@@ -3101,7 +3123,10 @@ class Sim:
         asked = f", as {agents[c['by']]['name']} asked" if relay else ""
         about = "" if c["by"] in self._has_met(x) else f" about {agents[c['by']]['name']}, whom I've never met"
         self._note(x["id"], f"{y['name']} told me{about}{asked}: {claim_said(new)}")
-        return self._hold_claim(x, new)
+        took = self._hold_claim(x, new)
+        if took and c["k"] == "broke":  # contract-1 (R4 left this to (e)): a broken word heard of counts with the hearer
+            self._heard_broke(x, new, eid)
+        return took
 
     def _gossip(self, y: dict, x: dict, tick: int) -> dict | None:
         """relay-1 (R3): the one claim `y` may pass to `x` in a talk: about a third party, not on its last hop, and
@@ -3245,6 +3270,9 @@ class Sim:
         """relay-1 (R2): a keyed offer and its answer ("yes", "no", or "gone": the offerer left first), as a claim
         the one it was put to holds."""
         gw, ww = off["words"]
+        if off.get("later"):  # contract-1: an offer with a promise in it, in the words its prompt used
+            g, w = self._terms(gw, ww, off["later"], False)
+            return self._claim(t, sp, ("offer_" if g else "want_") + how, eid, f"{g} for {w or 'nothing'}" if g else w)
         if offer_empty(gw):
             self._claim(t, sp, "want_" + how, eid, offer_side(ww))
         else:
@@ -3304,7 +3332,7 @@ class Sim:
         # talk-1 (design §2.4): an active player who moves on has declined, so its nature no longer gives for it.
         for q in (list(self.state["player"].get("asks", [])) if action not in SAY_ACTS + HAIL_ACTS else []):
             self._settle_ask(q, 0, [eid])
-        if action in GO_ACTS + SAY_ACTS + HAIL_ACTS + THING_ACTS + OFFER_ACTS:  # no offer, cooldown or people: checked when applied
+        if action in GO_ACTS + SAY_ACTS + HAIL_ACTS + THING_ACTS + OFFER_ACTS + SETTLE_ACTS:  # no offer, cooldown or people: checked when applied
             self.player_pending[a["id"]] = (eid, action, target, [], [])
             return
         if action in RATED_ACTS and self.state["tick"] < a["cooldown_until"]:
@@ -3547,7 +3575,7 @@ class Sim:
             return "hands full"
         return None
 
-    def _offer_roll_limit(self, t: dict, a: dict, give: dict, want: dict) -> tuple[int, dict]:
+    def _offer_roll_limit(self, t: dict, a: dict, give: dict, want: dict, later: dict | None = None) -> tuple[int, dict]:
         """Under what roll (of 1000) `t`'s nature takes `a`'s offer of `give` for `want` (sides in words), and what
         that rests on. Each side is worth its coin (_worth): v_in comes to `t`, v_out leaves it. The terms run from
         ask_food's base (nothing for something) through buy_from's (an even trade: 1 food at the stall's price is
@@ -3559,6 +3587,10 @@ class Sim:
         price, so both keep the odds of the acts they settle like."""
         price = self._price()
         v_in, v_out = self._worth(give), self._worth(want)
+        credit = None
+        if later is not None:  # contract-1: what `t` would owe counts in full, what `a` promises at `t`'s credit for it
+            credit = self._credit(t, a)
+            v_in, v_out = v_in + self._worth(later["give"]) * credit // 100, v_out + self._worth(later["want"])
         low, fair = SHARE_BASE["ask_food"], SHARE_BASE["buy_from"]
         if v_in < v_out:
             terms = low + (fair - low) * v_in // v_out
@@ -3567,7 +3599,7 @@ class Sim:
         else:
             terms = fair + (SHARE_MAX - fair) * (v_in - v_out) // v_in
         kin = a["id"] in self.state["families"][t["family"]]["members"]
-        if offer_empty(give) and kin:
+        if offer_empty(give) and kin and later is None:
             limit = self._kin_limit(t, a)
         else:
             affinity = t["relationships"].get(str(a["id"]), {}).get("affinity", 0)
@@ -3576,7 +3608,8 @@ class Sim:
         loss = max(v_out - v_in, 0)
         if loss > price:
             limit = limit * price // loss
-        return limit, {"terms": terms, "in": v_in, "out": v_out, "loss": loss, "kin": kin}
+        return limit, {"terms": terms, "in": v_in, "out": v_out, "loss": loss, "kin": kin,
+                       **({} if credit is None else {"credit": credit})}
 
     def _offer_book(self, t: dict, giver: int) -> dict:
         """The answers `t` holds today to `giver`'s offers, by exact terms: {key: {"answer", "event", "done"}},
@@ -3609,17 +3642,20 @@ class Sim:
         speaks that answer (its "spoken" occasion carries the offer), and a yes settles after its words."""
         agents, tick = self.state["agents"], self.state["tick"]
         d = json.loads(json.dumps(self.events[eid].data))  # a copy: the sides go into state
-        give, want = d["give"], d["want"]
+        give, want, later = d["give"], d["want"], d.get("later")
         if not (0 <= target < len(agents)) or target == a["id"]:
             return self._receipt(a, eid, "offer", False, "unknown target")
         t, to = agents[target], {"to": target}
         why = self._offer_limit(a, t, give, want)
+        if why is None and later is not None:  # contract-1: what a promise in it adds to the limits
+            why = self._later_limit(a, t, later, landing=True)
         if why is not None:
             return self._receipt(a, eid, "offer", False, why, extra=to)
         gw, ww = self._side_words(give), self._side_words(want)
-        if offer_empty(want):
+        if offer_empty(want) and later is None:
             return self._offer_gift(a, t, eid, give, gw)
-        key, book = canonical({"give": gw, "want": ww}), self._offer_book(t, a["id"])
+        lt = {} if later is None else {"later": later}  # carried only by an offer that promises: any other is deal-1's
+        key, book = canonical({"give": gw, "want": ww, **lt}), self._offer_book(t, a["id"])
         held = book.get(key)
         # Terms the receiver loses on, once dealt, are done for the day; a fair or better deal's held yes may be
         # had again, within the limits (Steering 2026-11-25 04:35Z: a fair repeat is no pump, a lossy one is).
@@ -3627,34 +3663,42 @@ class Sim:
             return self._receipt(a, eid, "offer", False, "already traded", extra=to)
         if held is None and len(book) >= OFFERS_PER_DAY:
             return self._receipt(a, eid, "offer", False, "too many offers", extra=to)
-        oid = self._emit("offered", "rule", a["id"], {"with": target, "gives": give, "gets": want, "place": a["place"]},
-                         [eid])
+        oid = self._emit("offered", "rule", a["id"], {"with": target, "gives": give, "gets": want, "place": a["place"],
+                                                      **lt}, [eid])
         if held is None:  # its nature answers these terms once today, on a stream of their own (T22)
             day = tick // TICKS_PER_DAY
             stream = f"offer:{target}:{a['id']}:{key}"
             roll = self.rng.at(stream, day, 0, 999)
-            limit, basis = self._offer_roll_limit(t, a, gw, ww)
+            limit, basis = self._offer_roll_limit(t, a, gw, ww, later) if later is not None \
+                else self._offer_roll_limit(t, a, gw, ww)
             answer = "yes" if roll < limit else "no"
             priced = give.get("food") or want.get("food")  # food is weighed at the stall's price
+            priced = priced or later is not None and (later["give"].get("food") or later["want"].get("food"))
             did = self._emit("decided", "chance", target,
-                             {"with": a["id"], "move": "offer", "gives": gw, "gets": ww, "answer": answer, "stream": stream,
-                              "index": day, "roll": roll, "limit": limit, **basis},
+                             {"with": a["id"], "move": "offer", "gives": gw, "gets": ww, **lt, "answer": answer,
+                              "stream": stream, "index": day, "roll": roll, "limit": limit, **basis},
                              [oid] + (self._price_cause() if priced else []))
             self._hold_offer(t, a["id"], key, answer, did)
             held = self._offer_book(t, a["id"])[key]
         self._met(a, target)
         self._met(t, a["id"])
         ask = offer_empty(give)
-        self._note(target, f"{a['name']} asked me for {offer_side(ww)}" if ask
-                   else f"{a['name']} offered me {offer_side(gw)} for {offer_side(ww)}")
-        self._note(a["id"], f"I asked {t['name']} for {offer_side(ww)}" if ask
-                   else f"I offered {t['name']} {offer_side(gw)} for {offer_side(ww)}")
+        if later is not None:
+            g, w = self._terms(gw, ww, later, False)
+            self._note(target, f"{a['name']} offered me {g or 'nothing'} for {w or 'nothing'}")
+            self._note(a["id"], f"I offered {t['name']} {g or 'nothing'} for {w or 'nothing'}")
+        else:
+            self._note(target, f"{a['name']} asked me for {offer_side(ww)}" if ask
+                       else f"{a['name']} offered me {offer_side(gw)} for {offer_side(ww)}")
+            self._note(a["id"], f"I asked {t['name']} for {offer_side(ww)}" if ask
+                       else f"I offered {t['name']} {offer_side(gw)} for {offer_side(ww)}")
         self._listen(t, oid)
         # Always heard, as a line is: it replaces any pending occasion. Its detail is the engine's own sentence.
         t["occasion"] = {"why": "spoken", "salience": t["cognition"]["deliberation_threshold"], "who": a["id"],
-                         "event": oid, "detail": offer_said(gw, ww), "tick": tick,
+                         "event": oid, "detail": offer_said(gw, ww) if later is None else self._promise_said(gw, ww, later),
+                         "tick": tick,
                          "offer": {"gives": give, "gets": want, "words": [gw, ww], "key": key,
-                                   "answer": held["answer"], "decided": held["event"]}}
+                                   "answer": held["answer"], "decided": held["event"], **lt}}
         return self._receipt(a, eid, "offer", True, "offered", extra=to, parents=[oid])
 
     def _offer_gift(self, a: dict, t: dict, eid: int, give: dict, gw: dict):
@@ -3715,11 +3759,14 @@ class Sim:
             self._offer_claim(t, sp, off, "gone", did)
             return
         if off["answer"] != "yes":
-            self._note(sp["id"], f"{t['name']} refused to give me {offer_side(ww)}" if ask
+            self._note(sp["id"], f"{t['name']} turned down what I offered" if off.get("later")  # contract-1
+                       else f"{t['name']} refused to give me {offer_side(ww)}" if ask
                        else f"{t['name']} turned down my offer of {offer_side(gw)} for {offer_side(ww)}")
             self._offer_claim(t, sp, off, "no", eid)
             return
         why = withheld if withheld is not None else self._offer_limit(sp, t, give, want)
+        if why is None and off.get("later"):
+            why = self._later_limit(sp, t, off["later"])
         why = "gone" if why == "target not here" else why  # said from the offerer's side, as _offer_gone's
         data = {"move": "offer", "from": sp["id"], "to": t["id"], "gives": give, "gets": want}
         parents = [occ["event"], eid, off["decided"]]
@@ -3736,6 +3783,10 @@ class Sim:
         if held is not None and held["event"] == off["decided"]:
             held["done"] = 1  # these terms are dealt for today
         r["affinity"] = min(1000, r["affinity"] + OFFER_WARMS)
+        if off.get("later"):  # contract-1: the now sides have moved; what is promised becomes a record the world holds
+            did = self._emit("deal", "rule", sp["id"], {**data, "ok": True}, parents)
+            self._contract_open(sp, t, off, parents, did)
+            return self._offer_claim(t, sp, off, "yes", did)
         if ask:
             self._note(sp["id"], f"{t['name']} gave me {offer_side(ww)} when I asked")
             self._note(t["id"], f"gave {offer_side(ww)} to {sp['name']}, who asked")
@@ -4017,9 +4068,14 @@ class Sim:
                 raise ValueError(f"act: {action!r} names a thing by its id, hand also its target, and nothing else does "
                                  f"({thing!r}, {target!r})")
             give, want = act.get("give"), act.get("want")  # deal-1: the two sides of an offer
+            later = act.get("later")  # contract-1: what each side promises for later, and when it falls due
+            if later is not None and not (action in OFFER_ACTS and later_ok(later, TICKS_PER_DAY)
+                                          and self._contract_params() is not None):
+                raise ValueError("act: later goes only on an offer, in a world whose stakes hold contracts: "
+                                 f"{{give, want, due}}, counts of food and coin, due at noon or dusk ({later!r})")
             if (action in OFFER_ACTS) != (give is not None or want is not None) or action in OFFER_ACTS and not (
                     _is_int(target) and offer_side_ok(give) and offer_side_ok(want)
-                    and not (offer_empty(give) and offer_empty(want))):
+                    and not (offer_empty(give) and offer_empty(want) and later is None)):
                 raise ValueError(f"act: {action!r} names a target and two sides, give and want, each counts of food and "
                                  f"coin and thing ids, not both empty, and nothing else does ({give!r}, {want!r})")
             to = act.get("to")
@@ -4043,6 +4099,8 @@ class Sim:
                 data["thing"] = thing
             if give is not None:
                 data["give"], data["want"] = give, want
+            if later is not None:
+                data["later"] = later
             if move is not None:  # talk-1: the chip's move, and the price the client showed for a buy
                 data["move"] = move
                 if price is not None:

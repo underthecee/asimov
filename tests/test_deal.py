@@ -13,7 +13,7 @@ import random
 
 import pytest
 
-from asiimov import inhabitant, live, persist, verbs
+from asiimov import contracts, inhabitant, live, persist, verbs
 from asiimov import sim as S
 from asiimov.events import Event, canonical, read_jsonl
 from asiimov.invariants import Checker, deal_violations, state_violations
@@ -156,7 +156,8 @@ def test_every_reason_a_yes_can_be_withheld_for_has_the_receivers_words_and_the_
     # (and "target not here": an offerer who has gone is never answered, Steering 2026-11-25 04:50Z; its deal says "gone")
     limits = set(row["reasons"]) - {"offered", "gave", "unknown target", "target asleep", "too many offers",
                                     "already traded", "target not here", "gone"}
-    assert limits == set(S.OFFER_WHY)
+    limits -= {"due too soon", "due too far"}  # contract-1: judged once, as an offer with a promise in it lands
+    assert limits == set(S.OFFER_WHY) | set(contracts.LATER_WHY)  # and a promise's own limits have their own words
     assert (S.OFFER_WHY["nothing to spare"], S.OFFER_WHY["bad terms"]) == (S.TALK_WHY["food"], S.TALK_WHY["terms"])
 
 

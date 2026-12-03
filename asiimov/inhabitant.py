@@ -23,7 +23,12 @@ SEEN = {"activity": ("activity", "place", "arrive", "from"), "arrive": ("place",
         "eat": ("household",), "sell": ("food",), "fire": ("family",), "ask": ("action", "to"),
         "said": ("with", "text", "place", "move", "price"), "reply": ("with", "says", "answer"),  # say-1, talk-1
         "deal": ("move", "from", "to", "food", "coin", "gives", "gets", "ok", "why"),  # talk-1, deal-1: what a yes moved, in plain sight
-        "offered": ("with", "gives", "gets", "place"),  # deal-1: a keyed offer, put to someone in plain sight
+        "offered": ("with", "gives", "gets", "place", "later"),  # deal-1: a keyed offer, put to someone in plain sight
+        # contract-1: a promise made, kept or broken, to those it names. Never why it was broken: that is the
+        # breaker's own (its nature's roll, or its empty hands), and the one it was owed can't see it
+        "contract": ("parties", "with", "clauses"), "kept": ("contract", "clause", "to", "gives"),
+        "breach": ("contract", "clause", "to", "owed"), "missed": ("contract", "clause", "to", "due"),
+        "void": ("contract", "clause", "to", "owed"),
         "halt": ("pos", "place", "depart", "arrive")}  # reach-1: a walker the player hailed or spoke to stops
 SEEN_NAMING = {**SEEN, "receipt": ("action", "ok", "why", "to", "answered")}  # also a receipt for an act aimed at it
 # Another's act aimed at it that failed before reaching it: it saw nothing (and "no coin" would show another's
@@ -199,6 +204,9 @@ def view(sim, aid: int) -> dict:
         to = [o for o in near_ids(sim, aid) if not agents[o]["asleep"]]
         if to:
             out["offer"]["offer"] = to
+        owes = [o for o in to if sim._owed(aid, o)]  # contract-1: whom in reach it can hand what it owes
+        if owes:
+            out["offer"]["settle"] = owes
     assert set(out) <= set(VIEW_KEYS), "a view field outside the spec's list"
     return out
 
