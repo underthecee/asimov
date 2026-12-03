@@ -78,6 +78,16 @@ func _start() -> void:
 	if Keys.stable([], [7, 3, 9]) != [7, 3, 9] or Keys.stable([7, 3, 9], [2, 3, 9, 7]) != [7, 3, 9, 2] \
 			or Keys.stable([7, 3, 9, 2], [9, 2]) != [9, 2] or Keys.stable([9, 2], [2, 3, 9]) != [9, 2, 3]:
 		return _fail("a list's order jumps as people come and go")
+	# relay playtest (fault A): an action that names nobody keeps its row for good. The engine's list comes first,
+	# an action first offered later goes to the end, and one no longer offered keeps its row (it is greyed).
+	var known := ["buy_food", "go_market", "work", "home"]
+	if Keys.slots([], ["go_market", "work", "wait"], known) != ["buy_food", "go_market", "work", "home", "wait"] \
+			or Keys.slots(["buy_food", "go_market", "work", "home", "wait"], ["buy_food", "work"], known) != ["buy_food", "go_market", "work", "home", "wait"] \
+			or Keys.slots(["work", "wait"], ["buy_food", "wait", "rest"], known) != ["work", "wait", "buy_food", "rest"] \
+			or Keys.slots([], ["work", "wait"]) != ["work", "wait"] or Keys.slots(["work"], []) != ["work"]:
+		return _fail("an action's row moves as the offer changes")
+	if known != ["buy_food", "go_market", "work", "home"]:
+		return _fail("slots changed the list it was given")
 	var rows := []
 	for it in Keys.by_order([{"action": "work", "target": -1}, {"action": "ask_food", "target": 3}, {"action": "ask_food", "target": 7},
 			{"action": "give_food", "target": 3}, {"action": "give_food", "target": 7}], [7, 3]):

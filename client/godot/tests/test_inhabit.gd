@@ -76,6 +76,22 @@ func _init() -> void:
 	seen_near["seen"][0]["reach"] = true
 	var near_wait := Words.here(seen_near, {}, {4: 63}, {4: "Ari"}, 144)
 	var gone_on := Words.here(seen_far, {}, {4: 60}, {4: "Ari"}, 144)
+	# relay playtest (fault B): the line says which way they stand and how many steps, with the keys that walk
+	# there, counted from where the body is drawn; within a tile (the engine's reach) it says you are beside them.
+	var placed: Dictionary = seen_far.duplicate(true)
+	placed["pos"] = [3, 4]  # the playtest's own case: the body four tiles south of the one who waited
+	var north := Words.here(placed, {}, {4: 63}, {4: "Ari"}, 144)
+	var walked := Words.here(placed, {}, {4: 63}, {4: "Ari"}, 144, Vector2i(6, -1))
+	var beside := Words.here(placed, {}, {4: 63}, {4: "Ari"}, 144, Vector2i(4, 1))
+	if not "Ari has stopped and waits for you until 10:30. They stand 4 steps north (W) of you: walk up to them." in north \
+			or not "They stand 3 steps west (A) and 1 south (S) of you: walk up to them." in walked \
+			or not "until 10:30. You are beside them now." in beside or "They stand" in beside \
+			or Words.way([0, 0], [1, 0]) != "" or Words.way([0, 0], [-1, 1]) != "" or Words.way([2, 2], [2, 2]) != "" \
+			or Words.way([0, 0], [2, 0]) != "2 steps east (D)" or Words.way([5, 5], [5, 3]) != "2 steps north (W)" \
+			or Words.way([0, 0], [1, 7]) != "1 step east (D) and 7 south (S)" or Words.way(Vector2i(9, 0), [0, 1]) != "9 steps west (A) and 1 south (S)":
+		printerr("the one who stopped for you isn't given a way to walk: %s | %s | %s | %s" % [north, walked, beside, Words.way([0, 0], [1, 7])])
+		quit(1)
+		return
 	if not "Ari has stopped and waits for you until 10:30. Walk up to them." in far_wait \
 			or Words.waiting(seen_far, {4: 63}) != [4] or Words.waiting(seen_near, {4: 63}) != [] \
 			or not "Ari, guard (beside you, waiting for you)" in near_wait or "has stopped" in near_wait \
