@@ -28,9 +28,12 @@ ANSWER_TICKS = 6  # a line said within an hour of that person's line to you answ
 BOOT, BOOT_SEED = 10000, 24
 
 
-def villagers(out: str) -> dict:
-    """One run: {"arm", "seed", "rows": [per adult: weights, role, the behaviors], "seeds": [...], "health": {...}}."""
+def villagers(out: str, until: int | None = None) -> dict:
+    """One run: {"arm", "seed", "rows": [per adult: weights, role, the behaviors], "seeds": [...], "health": {...}}.
+    `until`: read only the ticks up to this one (a run that was stopped early, or every arm at the same length)."""
     events = _read(os.path.join(out, "events.jsonl"))
+    if until is not None:
+        events = [e for e in events if e.tick < until]
     g = events[0].data
     pop = g["population"]
     cfg = pop["stakes"]["drives"]
@@ -38,7 +41,7 @@ def villagers(out: str) -> dict:
                    genesis=pop, expected=events, order=g["order"])
     n = len(pop["agents"])
     awake, alone, working = [0] * n, [0] * n, [0] * n
-    end = events[-1].tick
+    end = events[-1].tick if until is None else until
     while sim.state["tick"] < end:
         sim.step()
         at = Counter(a["place"] for a in sim.state["agents"] if not a["asleep"] and a["place"] is not None)
@@ -234,8 +237,9 @@ def main():
     ap.add_argument("runs", nargs="+")
     ap.add_argument("--out")
     ap.add_argument("--md")
+    ap.add_argument("--until-tick", type=int, help="read every run only up to this tick")
     args = ap.parse_args()
-    runs = [villagers(r) for r in args.runs]
+    runs = [villagers(r, args.until_tick) for r in args.runs]
     res = read(runs)
     if args.out:
         with open(args.out, "w") as fh:
