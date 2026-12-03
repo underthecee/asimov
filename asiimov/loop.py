@@ -41,11 +41,14 @@ from .verbs import DELIBERATE_ACTIONS, NO_TARGET, PERSON_ACTIONS, VERBS
 SAY_CHARS = 240     # a spoken line (the engine's player line is 140: too short to pass a message on whole)
 NOTE_CHARS = 200    # a notebook line
 LOOP_DEFAULTS = {
-    "beat": 6,          # ticks between a villager's free turns (6 = each hour), all on the same ticks so calls batch
+    "beat": 6,          # ticks between a villager's free turns (6 = each hour), all on the same ticks so calls
+                        # batch. 0: an ablation, no free turn: a turn comes only when something sets it off
     "react": 2,         # between beats, a turn set off by a line or an event comes on these ticks only (2 = within 20 minutes)
     "max_turns": 80,    # a guard, per villager and day
     "streak": 8,        # after this many turns in a row between beats, whatever sets off the next waits for the beat
     "notebook": 12,     # lines; the oldest goes when a new one doesn't fit
+    "say": 1,           # 0: an ablation, no speech (and still no chance talk): nothing can travel
+    "notes": 1,         # 0: an ablation, no notebook
     "seeds": [],        # [{"after": tick, "text": "... {X} ...", "about": id or None, "key": [words]}]
 }
 # Three messages to pass on, and three pieces of news nobody is asked to pass on: a warning, an accusation and a
@@ -65,15 +68,31 @@ SEEDS = [
      "text": "{X} has had nothing to eat since yesterday and is too proud to ask anyone for help."},
 ]
 
-HOW = """# How you act
-You are one person living in a village. This is your own life: what you want, and what you do about it, is up to you.
-Reply with JSON only: {"say_to":ID_or_null,"say":"...","action":"...","target":ID_or_null,"remember":"...","forget":[]}
-- say_to and say: to speak, set say_to to the #id of one person who is here and awake, and put your words in say. They hear exactly those words and get a turn to answer. To say nothing, use null and "".
-- action: the one thing you do now, from the list under Now. target is a person's #id, or null. You see what came of it on your next turn.
-- Words move nothing: food and coin change hands only through an action.
-- remember: one line to add to your notebook, or "". forget: the numbers of notebook lines to cross out, or [].
-  Your notebook is yours alone. It is the only thing of your own that is carried from one turn to the next and from one day to the next.
-You only know what is written below. What people tell you may be true or not."""
+def how(cfg: dict) -> str:
+    """A turn's "How you act", for the parts of the loop this world has (the ablations drop speech or the notebook)."""
+    say, notes = cfg.get("say", 1), cfg.get("notes", 1)
+    shape = (['"say_to":ID_or_null', '"say":"..."'] if say else []) + ['"action":"..."', '"target":ID_or_null'] \
+        + (['"remember":"..."', '"forget":[]'] if notes else [])
+    lines = ["# How you act",
+             "You are one person living in a village. This is your own life: what you want, and what you do about it, "
+             "is up to you.",
+             "Reply with JSON only: {" + ",".join(shape) + "}"]
+    if say:
+        lines.append("- say_to and say: to speak, set say_to to the #id of one person who is here and awake, and put "
+                     "your words in say. They hear exactly those words and get a turn to answer. To say nothing, use "
+                     'null and "".')
+    lines.append("- action: the one thing you do now, from the list under Now. target is a person's #id, or null. You "
+                 "see what came of it on your next turn.")
+    if say:
+        lines.append("- Words move nothing: food and coin change hands only through an action.")
+    if notes:
+        lines += ['- remember: one line to add to your notebook, or "". forget: the numbers of notebook lines to cross '
+                  "out, or [].",
+                  "  Your notebook is yours alone. It is the only thing of your own that is carried from one turn to the "
+                  "next and from one day to the next."]
+    lines.append("You only know what is written below." + (" What people tell you may be true or not." if say else ""))
+    return "\n".join(lines)
+
 
 BUDGETS = {"core": 300, "notebook": 700, "goals": 200, "villagers": 700, "relationships": 400, "beliefs": 200,
            "episodes": 1200, "recent": 1800}
@@ -105,10 +124,11 @@ def loop_prompt(agent: dict, state: dict, kind: str, situation: str) -> tuple[st
     """Stable sections first (prefix-cacheable), the changing ones last. A turn has its own "How you act"; a plan or
     a reflection keeps the engine's, so their reply shapes are the engine's."""
     files = render_files(agent, state)
+    cfg = state["stakes"]["loop"]
     eps = sorted(agent["episodes"], key=lambda e: (-e["importance"], -e["tick"]))[:40]
     eps.sort(key=lambda e: e["tick"])
     sections = {
-        "schema": HOW if kind == "turn" else schema_text(),
+        "schema": how(cfg) if kind == "turn" else schema_text(),
         "soul": files["soul.md"],
         "villagers": roster(agent, state),
         "core": files["core.md"],
@@ -122,6 +142,8 @@ def loop_prompt(agent: dict, state: dict, kind: str, situation: str) -> tuple[st
         "recent": _tail_lines("# Today", [f"- {r}" for r in agent["recent"]], BUDGETS["recent"]),
         "situation": f"# Now ({kind})\n{situation}",
     }
+    if not cfg.get("notes", 1):
+        del sections["notebook"]
     prompt = "\n\n".join(sections.values())
     return prompt, {name: tokens(text) for name, text in sections.items()}
 
@@ -184,13 +206,15 @@ class LoopSim(Sim):
         if lp["day"] != day:
             lp.update({"day": day, "turns": 0, "streak": 0})
         occ = a["occasion"] if a["occasion"] and tick - a["occasion"]["tick"] < OCCASION_TICKS else None
-        beat = tick % cfg["beat"] == 0
+        beat = bool(cfg["beat"]) and tick % cfg["beat"] == 0
         if occ is not None and not beat and (tick % cfg["react"] or lp["streak"] >= cfg["streak"]):
             return  # between beats a turn set off by something comes only every `react` ticks (so a model's calls
             # batch), and not after a long run of them (a back-and-forth, an act that keeps failing): what set it
             # off stays in its Today, and waits
         if occ is None and not beat:
             a["occasion"] = None
+            if tick % cfg["react"] == 0:
+                lp["streak"] = 0  # a quiet slot ends a run of turns (with no beat, nothing else would)
             return
         if lp["turns"] >= cfg["max_turns"]:
             if lp["turns"] == cfg["max_turns"]:
@@ -212,7 +236,8 @@ class LoopSim(Sim):
         view["people"] = [o["id"] for o in agents if o["id"] != a["id"]]  # a village this small knows everyone by name
         view["offer"] = self._offer(a, view)
         # reach, as the say itself checks it: the place's people, awake
-        view["say_to"] = [p["id"] for p in view["present"] if not agents[p["id"]]["asleep"]]
+        view["say_to"] = [p["id"] for p in view["present"] if not agents[p["id"]]["asleep"]] if cfg.get("say", 1) else []
+        view["loop"] = {"say": cfg.get("say", 1), "notes": cfg.get("notes", 1), "notebook": cfg["notebook"]}
         view["notebook"] = list(a["notebook"])
         view["turn"] = {"why": why, "who": occ.get("who") if occ else None, "detail": occ.get("detail", "") if occ else ""}
         situation = self._turn_situation(a, view, reason)
@@ -255,6 +280,8 @@ class LoopSim(Sim):
         gone = [a["notebook"][i - 1] for i in drop]
         a["notebook"] = [line for i, line in enumerate(a["notebook"], 1) if i not in drop]
         add = " ".join(out["remember"].split())[:NOTE_CHARS] if isinstance(out.get("remember"), str) else ""
+        if not cfg.get("notes", 1):
+            drop, gone, add = [], [], ""
         if add:
             a["notebook"].append(add)
             gone += a["notebook"][:-cfg["notebook"]]
@@ -262,7 +289,7 @@ class LoopSim(Sim):
         if add or gone:
             self._emit("notebook", "rule", a["id"], {"add": add, "gone": gone, "lines": len(a["notebook"])}, [eid])
         says, to = out.get("say"), out.get("say_to")
-        if isinstance(says, str) and says.strip() and to is not None:
+        if isinstance(says, str) and says.strip() and to is not None and cfg.get("say", 1):
             self._loop_say(a, eid, to, says)
         action = out.get("action")
         if action not in DELIBERATE_ACTIONS:
@@ -357,13 +384,16 @@ class LoopSim(Sim):
 
 
 # ---------------------------------------------------------------------- minds
-def turn_schema(view: dict, notebook: int) -> dict:
-    """A turn's reply: a target only where the action names a person, and only an id that action may name."""
-    here = sorted(view["say_to"])
+def turn_schema(view: dict, notebook: int = LOOP_DEFAULTS["notebook"]) -> dict:
+    """A turn's reply: a target only where the action names a person, and only an id that action may name. A world
+    without speech or without the notebook (the ablations) has no such fields."""
+    here, parts = sorted(view["say_to"]), view.get("loop", {})
+    notebook = parts.get("notebook", notebook)
     base = {"say_to": {"anyOf": [{"type": "null"}, {"type": "integer", "enum": here}]} if here else {"type": "null"},
-            "say": {"type": "string"}}
+            "say": {"type": "string"}} if parts.get("say", 1) else {}
     tail = {"remember": {"type": "string"},
-            "forget": {"type": "array", "maxItems": 4, "items": {"type": "integer", "minimum": 1, "maximum": notebook}}}
+            "forget": {"type": "array", "maxItems": 4, "items": {"type": "integer", "minimum": 1, "maximum": notebook}}} \
+        if parts.get("notes", 1) else {}
 
     def branch(actions, target):
         props = {**base, "action": {"type": "string", "enum": actions}, "target": target, **tail}
@@ -566,6 +596,8 @@ def main():
     r.add_argument("--no-seeds", action="store_true")
     r.add_argument("--beat", type=int, default=LOOP_DEFAULTS["beat"])
     r.add_argument("--react", type=int, default=LOOP_DEFAULTS["react"])
+    r.add_argument("--no-say", action="store_true", help="ablation: no speech")
+    r.add_argument("--no-notes", action="store_true", help="ablation: no notebook")
     r.add_argument("--resume", action="store_true")
     r.add_argument("--until-tick", type=int, default=None, help="stop here instead of at --days (a smoke test)")
     p = sub.add_parser("replay")
@@ -575,7 +607,8 @@ def main():
         sim = replay(args.out)
         print(json.dumps({"replay": "exact", "events": len(sim.events), "hash": sim.state_hash()}))
         return
-    loop = {**LOOP_DEFAULTS, "beat": args.beat, "react": args.react, "seeds": [] if args.no_seeds else SEEDS}
+    loop = {**LOOP_DEFAULTS, "beat": args.beat, "react": args.react, "say": int(not args.no_say),
+            "notes": int(not args.no_notes), "seeds": [] if args.no_seeds else SEEDS}
     if args.mind == "llm":
         if not args.llm_url or not args.llm_model:
             raise SystemExit("--mind llm needs --llm-url and --llm-model")
