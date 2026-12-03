@@ -13,6 +13,9 @@ import urllib.request
 
 import pytest
 
+# scripts/pod_agent.py runs on a pod and reads Linux's /proc (process groups, boot id), so off Linux (a macOS checkout) its tests fail.
+pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="scripts/pod_agent.py reads Linux /proc")
+
 HERE = os.path.dirname(__file__)
 AGENT = os.path.join(HERE, "..", "scripts", "pod_agent.py")
 spec = importlib.util.spec_from_file_location("podjob", os.path.join(HERE, "..", "scripts", "podjob.py"))
