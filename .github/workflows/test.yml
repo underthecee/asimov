@@ -9,6 +9,7 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20  # the suite takes 8 to 10 minutes; a run past 20 is stuck, and ends instead of spinning
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
