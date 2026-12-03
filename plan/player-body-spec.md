@@ -600,10 +600,10 @@ byte-identical to reach-1's (only the engine field differs).
     words said, then a trade or its refusal. A talk pair passes the highest kind first and the newest within
     it, a held tell before all; a holder past `keep` drops the lowest kind first and the oldest within it, the
     one just taken weighed like the rest: a full holder of bigger news hears smaller news and doesn't keep it
-    (Review, #131). Never one held for an open tell. The player's claims rank by kind like anyone's, with one
-    exception on arrival: a line the player says to a villager, or one brought to it for a tell, is kept as it
-    arrives, so its answer and the tell taken in it have the claim; from the next arrival on it is weighed
-    like the rest.
+    (Review, #131). Never one held for an open tell. The player's claims rank by kind like anyone's. One
+    exception on arrival, for any party (Steering 2026-12-03 11:47Z): a claim spoken to the holder directly, or
+    delivered to it for a tell, stays as it arrives, so the answer and the tell taken in it have the claim;
+    from the next arrival on it is weighed like the rest, unless a tell holds it.
   - **A world with nobody playing now differs with the stake** (S5): its talks name the claims they pass, and
     the minds' prompts show what they were told. No act, receipt, meal or step differs. The `thief:` belief
     travels as it did, beside the claim; a claim about a villager still reaches only someone who has met them.

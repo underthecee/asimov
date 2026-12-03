@@ -110,11 +110,12 @@ class Claims:
         (R9), and at most the stake's `keep`. Past it the lowest kind goes first (relay-2a, S3: claims.RANK), the
         oldest of that kind, but never one held for an open tell. The one just taken is weighed like the rest: where
         it is the lowest kind held, and no older one of its kind is, it is the one that goes, so small news never
-        pushes a theft out of a full holder (Review, #131). One newcomer stays whatever else is held: a player's
-        own line, said to `a` just now or brought to it for a tell. Its answer reads that claim, and a tell `a`
-        takes in that answer holds it (_tell_claim); a message carried on purpose is not lost on arrival. From the
-        next arrival on it is weighed like the rest. A claim that goes takes the record of how its tells ended with
-        it (R12). Returns whether `a` holds `c` once this is done."""
+        pushes a theft out of a full holder (Review, #131). One newcomer stays as it arrives, whatever else is held
+        (Steering 2026-12-03 11:47Z): a claim spoken to `a` directly, or delivered to it for a tell. The answer to a
+        line reads that claim, and a tell `a` takes in that answer holds it (_tell_claim); what is carried on
+        purpose is not lost on arrival. From the next arrival on it is weighed like the rest, unless a tell holds
+        it. A claim that goes takes the record of how its tells ended with it (R12). Returns whether `a` holds `c`
+        once this is done."""
         cs = a.setdefault("claims", [])
         old = next((o for o in cs if o["origin"] == c["origin"]), None)
         if old is not None:
@@ -123,7 +124,7 @@ class Claims:
             cs.remove(old)
         cs.append(c)
         held = {r["origin"] for r in a.get("relays", [])}
-        stays = c["k"] == "said" and (c["hops"] == 0 or bool(c.get("relay")))  # a player's line, to it or brought to it
+        stays = (c["k"] == "said" and c["hops"] == 0) or bool(c.get("relay"))  # spoken to it, or delivered for a tell
         while len(cs) > self._relay()["keep"]:
             free = [o for o in cs if o["origin"] not in held and not (stays and o is c)]
             if not free:

@@ -733,8 +733,9 @@ def full_of_refusals(sim, t, *apart):
 
 
 def test_a_full_holder_keeps_the_line_a_player_says_to_it_for_its_answer_and_its_tell():
-    """The one newcomer that stays whatever else is held: without it a villager whose head is full of bigger news
-    could take no message for the player (its answer's tell reads the claim: "no claim")."""
+    """The one newcomer that stays as it arrives (Steering 2026-12-03 11:47Z): a claim spoken to the holder
+    directly. Without it a villager whose head is full of bigger news could take no message from the one speaking
+    to it (its answer's tell reads the claim: "no claim")."""
     sim, me, t, mind = pair(keep=2)
     full_of_refusals(sim, t, me)
     b = next(o for o in others(sim, me, t) if o["id"] in sim._has_met(t) and not o["asleep"])
