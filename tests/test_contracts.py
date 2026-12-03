@@ -243,6 +243,11 @@ def test_the_limits_refuse_a_promise_in_words_before_any_roll():
                      (promise(t, give={"coin": 1}, theirs={"food": 1}, due=NOON + 0), "due too soon")):
         evs = put(sim, act)
         assert receipt(evs).data["why"] == why and not of(evs, "offered", "decided") and "contracts" not in sim.state
+    for food, why in ((0, "not theirs to give"), (1, "nothing to spare")):  # a villager promises what it holds and can spare
+        t["inv"]["food"] = food
+        evs = put(sim, promise(t, give={"coin": 3}, theirs={"food": 1}))
+        assert receipt(evs).data["why"] == why and not of(evs, "offered")
+    t["inv"]["food"] = 6
     put(sim, promise(t, give={"coin": 3}, theirs={"food": 1}))
     evs = put(sim, promise(t, give={"coin": 2}, theirs={"food": 1}))
     assert receipt(evs).data["why"] == "already promised" and len(sim.state["contracts"]["open"]) == 1
@@ -382,11 +387,29 @@ def test_a_breach_travels_as_a_claim_and_counts_with_whoever_takes_it_up():
     (c2,) = held(z, "broke")
     assert c2["what"] == f"{me['name']} promised someone 5 coin by dusk on Day 0 and didn't hand it over"
     assert f"broke:{me['id']}" in z["beliefs"]
-    # so someone the player never dealt with gives it no credit, and its prompt says why not
-    for o in (x, z):
-        o.update(place=me["place"], route=None, asleep=False)
-    hold(sim, x["id"])
-    assert receipt(put(sim, promise(x, want={"food": 1}, mine={"coin": 5}, due=TICKS_PER_DAY + NOON))).data["why"] == "broke word"
+    # so someone the player never dealt with gives its word half the credit: hearsay closes no door, as a wrong does
+    later = {"give": {"coin": 5}, "want": {}, "due": TICKS_PER_DAY + NOON}
+    assert sim._later_limit(me, x, later) is None and sim._later_limit(me, t, later) == "broke word"
+    assert sim._credit(x, me) == (60 + sim._rel(x, me["id"])["affinity"] // 10) * DEFAULTS["heard_credit"] // 100
+    fresh = next(o for o in others(sim, me, t) if f"broke:{me['id']}" not in o["beliefs"])
+    assert sim._credit(fresh, me) == 60 + fresh["relationships"].get(str(me["id"]), {}).get("affinity", 0) // 10
+
+
+def test_a_villager_sick_at_its_due_time_owes_it_at_the_next_slot_and_breaks_no_word():
+    sim, me, t, _ = pair()
+    con = of(put(sim, promise(t, give={"coin": 3}, theirs={"food": 1})), "contract")[0]
+    assert sim._make_sick(t, [con.id])  # ill through the window and past the due time
+    evs = run(sim, DUSK + 2, free=[t])
+    (m,) = of(evs, "missed")
+    assert m.data == {"contract": con.id, "clause": 1, "to": me["id"], "due": TICKS_PER_DAY + NOON, "why": "sick"}
+    assert m.tick == DUSK + 1 and not of(evs, "weighed", "breach") and record(sim)["clauses"][1]["due"] == TICKS_PER_DAY + NOON
+    assert "misses" not in record(sim)["clauses"][1]  # and it is no step toward a void
+    sim2, me2, t2, _ = pair()  # one that had decided against it is no better for being ill
+    never(sim2)
+    put(sim2, promise(t2, give={"coin": 3}, theirs={"food": 1}))
+    run(sim2, DUSK - 2, free=[t2])
+    assert sim2._make_sick(t2, [])
+    assert of(run(sim2, DUSK + 2), "breach")[0].data["why"] == "wouldn't"
 
 
 def test_what_a_player_only_says_of_someone_stays_words():

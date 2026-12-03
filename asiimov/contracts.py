@@ -25,6 +25,7 @@ DEFAULTS = {
     "max_coin": 30,
     "open_per_pair": 1,   # open contracts two bodies may have between them
     "misses": 2,          # times a delivery may find nobody to hand it to before the contract lapses without fault
+    "heard_credit": 50,   # percent of its credit a promiser keeps with someone who has heard it broke a word
 }
 SLOTS = {72: "noon", 108: "dusk"}  # the ticks of a day a promise may fall due at: 12:00 and 18:00
 DUE_MIN = 6            # a due time is at least an hour off when the offer lands
@@ -177,9 +178,9 @@ class Contracts:
     def _later_limit(self, a: dict, t: dict, later: dict, landing: bool = False) -> str | None:
         """Why `a`'s offer with a promise in it can't be put to `t`, or settled with it, as things stand: the
         receipt's reason, or None. The due time is judged once, as the offer lands. A grudge takes no promise;
-        one open contract a pair; nobody who is believed to have broken their word is given credit; and a side
-        may promise only so much."""
-        from .sim import OFFER_MIN_AFFINITY, TICKS_PER_DAY
+        one open contract a pair; nobody gives credit to one who broke their word to them; the receiver
+        promises only what it holds now and can spare; and a side may promise only so much."""
+        from .sim import OFFER_KEEP_FOOD, OFFER_MIN_AFFINITY, TICKS_PER_DAY
         cfg, tick = self._contract_params(), self.state["tick"]
         if landing and later["due"] - tick < DUE_MIN:
             return "due too soon"
@@ -189,19 +190,32 @@ class Contracts:
             return "bad terms"
         if len(self._between(a["id"], t["id"])) >= cfg["open_per_pair"]:
             return "already promised"
-        if later["give"] and f"broke:{a['id']}" in t["beliefs"]:
+        if later["give"] and self._wronged(t, a["id"]):
             return "broke word"
+        if not self._has(t, later["want"]):  # a villager's word is given by its nature's roll, so the engine lets it
+            return "not theirs to give"      # promise only what it holds as it promises, and can spare (deal-1's rule)
+        if later["want"].get("food") and t["inv"]["food"] - later["want"]["food"] < OFFER_KEEP_FOOD:
+            return "nothing to spare"
         if any(s.get("food", 0) > cfg["max_food"] or s.get("coin", 0) > cfg["max_coin"]
                for s in (later["give"], later["want"])):
             return "too much to promise"
         return None
 
+    def _wronged(self, t: dict, by: int) -> bool:
+        """Whether `by` broke its word to `t` itself: the belief a `breach` wrote. One it only heard of cools it
+        toward them (and so lowers their credit), and closes no door."""
+        cause = t["belief_causes"].get(f"broke:{by}")
+        return cause is not None and self.events[cause].kind == "breach"
+
     def _credit(self, t: dict, a: dict) -> int:
         """The percent of its worth a side `a` promises counts for when `t`'s nature weighs the offer: credit_base
-        at no affinity, more for someone liked and less for someone not, between 10 and 100."""
+        at no affinity, more for someone liked and less for someone not, between 10 and 100; and `heard_credit`
+        percent of that from someone `t` has heard broke a word (one who broke it to `t` itself gets none:
+        _later_limit)."""
         from .sim import _clamp
-        affinity = t["relationships"].get(str(a["id"]), {}).get("affinity", 0)
-        return _clamp(self._contract_params()["credit_base"] + affinity // 10, 10, 100)
+        cfg, affinity = self._contract_params(), t["relationships"].get(str(a["id"]), {}).get("affinity", 0)
+        credit = _clamp(cfg["credit_base"] + affinity // 10, 10, 100)
+        return credit * cfg["heard_credit"] // 100 if f"broke:{a['id']}" in t["beliefs"] else credit
 
     def _contract_open(self, sp: dict, t: dict, off: dict, parents: list, did: int) -> int:
         """A yes to an offer with a promise in it: the record. Its now sides have just moved in `deal` `did`; what
@@ -363,12 +377,22 @@ class Contracts:
 
     # ------------------------------------------------------------------ breaking it
     def _contracts_due(self):
-        """The tick's first look at what is owed: a clause still open after its due time is broken."""
-        tick = self.state["tick"]
+        """The tick's first look at what is owed: a clause still open after its due time is broken. A villager
+        sick in bed at its due time, that hadn't decided against it, owes it at the next slot instead (`missed`,
+        why "sick"): being ill breaks no word, and it doesn't count toward the misses that void a contract."""
+        from .sim import TICKS_PER_DAY
+        tick, ill, agents = self.state["tick"], self.state.get("sick", {}).get("ill", {}), self.state["agents"]
         for rec in list(self._contracts()):
             for i, c in enumerate(rec["clauses"]):
-                if c["state"] == "open" and tick > c["due"]:
-                    self._breach(rec, i)
+                if c["state"] != "open" or tick <= c["due"]:
+                    continue
+                o = agents[c["by"]]
+                if str(o["id"]) in ill and c.get("will") != 0 and not self._possessed(o):
+                    c["due"] = next_slot(c["due"], TICKS_PER_DAY)
+                    self._emit("missed", "rule", o["id"], {"contract": rec["id"], "clause": i, "to": c["to"],
+                                                           "due": c["due"], "why": "sick"}, [rec["id"]])
+                    continue
+                self._breach(rec, i)
 
     def _breach(self, rec: dict, i: int) -> int:
         """A clause wasn't done by its due time: a `breach`, with why as the world knows it (the one who owed chose
