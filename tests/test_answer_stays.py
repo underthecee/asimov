@@ -18,9 +18,10 @@ from asiimov import sim as S
 from asiimov.events import Event
 from asiimov.invariants import Checker, answer_violations
 from asiimov.minds import MindReply, StubMind
+from asiimov.params import generate_population
 from asiimov.replay import replay
 from asiimov.sim import TICKS_PER_DAY
-from test_relay import session
+from test_relay import session, stakes
 from test_say import Next, body_with_company, say
 
 
@@ -188,6 +189,55 @@ def test_a_listener_with_no_spoken_call_left_today_is_not_held(monkeypatch):
     sim.step([])
     reply = replies(sim, n, t["id"])[-1]
     assert "apart" not in reply.data and t["place"] == place and not set_off(sim, n, t["id"])
+
+
+def chatty_day_and_a_half(seed):
+    """A body that greets whoever is in reach every third tick, from midday of day 0 to the end of day 1: enough
+    lines to spend a listener's spoken calls well before the day turns."""
+    pop = generate_population(seed, 30)
+    pop["stakes"] = stakes(True)
+    sim = S.Sim(seed, 30, StubMind(), genesis=pop)
+    sim.run_until(TICKS_PER_DAY // 2 - 20)
+    ag = sim.state["agents"]
+    me = next(a["id"] for a in ag if not a["asleep"] and a["place"] is not None
+              and a["sleep_tick"] > sim.state["tick"] + 40 and a["role"] in S.WORKPLACE)
+    check = Checker(sim)
+    assert not check.step([{"kind": "possess", "agent": me}])
+    for i in range(TICKS_PER_DAY * 3 // 2):
+        near = [o["id"] for o in ag if o["id"] != me and sim.reach(ag[me], o) and not o["asleep"]]
+        acts = [{"kind": "act", "action": "say", "target": near[0], "text": "Good day to you."}] if near and i % 3 == 1 else []
+        assert not check.step(acts), (seed, sim.state["tick"])
+    return sim
+
+
+def test_a_listener_out_of_calls_as_the_day_turns_was_free_to_go(monkeypatch):
+    """Found by the contract-1 thread on this rule's diff, 2026-12-03 22:09Z. A listener with no spoken call left is
+    spoken to in the day's last ticks. Nothing holds it (the test above), so it walks off. Then the day turns, its
+    calls are new, and its answer is asked for at once and said from where it now is, inside LISTEN_TICKS of the
+    line. The invariant counts the answers of the day it set off on, so this is no breach; counted on the day the
+    answer was asked for, as it first was, it read as one."""
+    found = 0
+    for seed in range(1, 9):
+        ev = chatty_day_and_a_half(seed).events
+        for r in (e for e in ev if e.kind == "reply" and e.data.get("apart")):
+            asked = ev[r.parents[0]]
+            line = ev[asked.parents[0]]
+            walks = [e for e in ev[line.id + 1:r.id] if e.kind == "activity" and e.actor == r.actor and "from" in e.data]
+            if line.kind != "said" or r.tick - line.tick > S.LISTEN_TICKS or not walks \
+                    or line.tick // TICKS_PER_DAY == r.tick // TICKS_PER_DAY:
+                continue
+            found += 1
+            day = line.tick // TICKS_PER_DAY
+            assert all(w.tick // TICKS_PER_DAY == day for w in walks)  # it set off before the day turned
+            assert sum(1 for e in ev[:walks[0].id] if e.kind == "mind_answer" and e.actor == r.actor
+                       and e.tick // TICKS_PER_DAY == day) >= S.SPOKEN_CALLS  # with none of that day's calls left
+            assert not any(e.kind == "mind_answer" and e.actor == r.actor and e.tick // TICKS_PER_DAY == day + 1
+                           for e in ev[:asked.id])  # and this answer is the new day's first
+            assert not answer_violations(ev)
+            monkeypatch.setattr(invariants, "SPOKEN_CALLS", 10 ** 6)  # with the cap out of its sight it would speak up
+            assert any(f"event {r.id}:" in v for v in answer_violations(ev))
+            monkeypatch.undo()
+    assert found, "no answer across a day's turn on seeds 1 to 8"
 
 
 def test_an_answer_out_of_reach_because_the_body_walked_off_is_still_the_bodys_doing():

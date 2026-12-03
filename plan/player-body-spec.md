@@ -370,10 +370,13 @@ listener's own turn came first and set it off from the place's anchor, more than
     asked for by then is free.
   - A listener with none of the day's `SPOKEN_CALLS` left is not held (`Sim._spoken_left`, the cap the answer
     itself reads): its answer won't be asked for now, and it shouldn't stand still for nothing.
+    Known and left: spoken to in a day's last `LISTEN_TICKS` with no call left, it goes its way, and when the
+    day turns its calls are new and it answers from where it then is, which can be `apart`.
   - It holds the listener only. A body that walks off before the answer still gets it `apart`, by its own doing.
     A body the player takes is not held.
   - `invariants.answer_violations` reads it from the log: an `apart` answer within `LISTEN_TICKS` of its line,
-    given by one who started a walk between the two.
+    given by one who started a walk between the two while it still had a spoken call left that day (the day of
+    the walk, counted from its answers in the log).
   - Only a `say` or an offer leaves a spoken occasion, so a world with nobody playing is unchanged.
   Tests: `tests/test_answer_stays.py`.
 - **A long reply ends on a whole sentence (say-3c amended, engine 54; Steering 2026-12-03 15:16Z).** The same

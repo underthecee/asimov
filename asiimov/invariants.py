@@ -644,7 +644,9 @@ def answer_violations(events: list[Event], start: int = 0) -> list[str]:
     """answer-stays (engine 54), from the log alone: the one spoken to doesn't set off before it has answered. An
     answer marked `apart` within LISTEN_TICKS of its line or offer is the speaker's doing (the body walked out of
     reach): the one who answers started no walk between the two. Past LISTEN_TICKS the listener was free to go, and
-    so was one that had used its SPOKEN_CALLS for the day (its answers that day, counted from the log)."""
+    so was one that had used its SPOKEN_CALLS for the day when it set off (its answers that day, counted from the
+    log). The day is the walk's, not the answer's: one with no call left, spoken to in a day's last ticks, is free
+    to go, and answers from where it then is when the day turns and its calls are new."""
     out = []
     for r in events[start:]:
         if r.kind != "reply" or not r.data.get("apart") or not r.parents:
@@ -653,15 +655,16 @@ def answer_violations(events: list[Event], start: int = 0) -> list[str]:
         line = events[asked.parents[0]] if asked.kind == "mind_answer" and asked.parents else None
         if line is None or line.kind not in ("said", "offered") or r.tick - line.tick > LISTEN_TICKS:
             continue
-        day = asked.tick // TICKS_PER_DAY
-        if sum(1 for e in events[:asked.id] if e.kind == "mind_answer" and e.actor == r.actor
-               and e.tick // TICKS_PER_DAY == day) >= SPOKEN_CALLS:
-            continue
         for e in events[line.id + 1:r.id]:
-            if e.kind == "activity" and e.actor == r.actor and "from" in e.data:
-                out.append(f"event {r.id}: an answer said out of reach, and the one who gave it had set off "
-                           f"(event {e.id}) before answering event {line.id}")
-                break
+            if e.kind != "activity" or e.actor != r.actor or "from" not in e.data:
+                continue
+            day = e.tick // TICKS_PER_DAY
+            if sum(1 for x in events[:e.id] if x.kind == "mind_answer" and x.actor == r.actor
+                   and x.tick // TICKS_PER_DAY == day) >= SPOKEN_CALLS:
+                continue
+            out.append(f"event {r.id}: an answer said out of reach, and the one who gave it had set off "
+                       f"(event {e.id}) before answering event {line.id}")
+            break
     return out
 
 
