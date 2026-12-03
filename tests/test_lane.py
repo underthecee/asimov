@@ -2,6 +2,7 @@
 calls are at the model server at once, while answers, decisions and hearings skip the lane. It is timing only: in a
 held world every flying plan still lands at t+2, and the world log is the one written without a lane."""
 import hashlib
+import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -107,3 +108,21 @@ def test_with_a_lane_every_plan_still_lands_at_t_plus_2_and_the_log_is_unchanged
     hb = hashlib.sha256("\n".join(e.to_json() for e in b.events).encode()).hexdigest()
     assert ha == hb
     replay(b.events)
+
+
+def test_the_live_runner_logs_every_mind_call_with_its_lane_wait(tmp_path):
+    """F5 (Steering 2026-12-02): the sidecar carries the mind's call list, so lane_wait_s is readable after a session.
+    Every call the mind made is written once, in order, and the laned ones carry their wait."""
+    from asiimov.live import LiveRunner
+    m = Served(plan_lane=2)
+    r = LiveRunner(str(tmp_path / "w"), m, 3, 12, mind_kind="llm", workers=8)
+    try:
+        for _ in range(TICKS_PER_DAY + 10):  # a dawn and a dusk: plans and reflections
+            r.step()
+    finally:
+        r.close()
+    lines = [json.loads(x) for x in open(tmp_path / "w" / "runner.jsonl")]
+    logged = [c for x in lines if x["kind"] == "calls" for c in x["calls"]]
+    assert len(m.calls) > 10 and logged == m.calls, (len(logged), len(m.calls))  # not vacuous; all, once, in order
+    assert any(c["kind"] == "plan" for c in logged)
+    assert all(("lane_wait_s" in c) == (c["kind"] in LANE_KINDS) for c in logged)
