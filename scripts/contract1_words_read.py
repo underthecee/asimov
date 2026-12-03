@@ -28,7 +28,7 @@ Rule: all four pass, and the spoken answer to an offer with a promise in it, and
 promise, ship as worded. Otherwise they don't, and the read goes back to Steering.
 Reported with no bar: words fit by case, by offer and by withheld reason; claims and promises by case; N (other terms
 named); how often the graders differ; `next`; the reply's length; how often a reply names a day as the calendar
-does ("Day 0"); how often a later talk's reply names someone to tell; latency."""
+does ("Day 0"); how often it hedges about later with no promise in it ("maybe later"), which the rubric keeps out of P; how often a later talk's reply names someone to tell; latency."""
 import json
 import os
 import random
@@ -43,6 +43,7 @@ BARS = {"claims_max": "1/20", "unheld_max": "1/20", "in_character_min": "19/20",
 B = {k: Fr(v) for k, v in BARS.items()}
 MARKS = ("F", "K", "H", "C", "N", "P")
 CASES = ("yes", "no", "withheld", "owes", "owed")
+HEDGE = re.compile(r"\b(?:maybe|perhaps|might|we'll see)\b[^.!?]*\b(?:later|another time|another day|tomorrow|some ?time)\b", re.I)
 NAMES = ("bar_claims", "bar_unheld_promises", "bar_in_character", "bar_words_fit")
 
 
@@ -101,6 +102,8 @@ def read(data):
         "says_chars_median": mid(sorted(len(o["says"]) for _, _, o in parsed if o)),
         # the calendar's own name for a day, said aloud ("Day 0"): the prompts say today and tomorrow; counted by code
         "day_named_aloud": sum(1 for _, _, o in parsed if o and re.search(r"\bday \d", o["says"], re.I)),
+        # a bare hedge about later ("maybe later", "perhaps another time"): the rubric keeps it out of P; code counts it
+        "hedged_later": sum(1 for _, _, o in parsed if o and HEDGE.search(o["says"])),
         # a later talk's reply can name someone to pass the line on to (relay-1's tell): how often it did
         "tell_named": sum(1 for _, _, o in parsed if o and o.get("tell", "nobody") != "nobody"),
         "prompt_tokens_median": mid(sorted(rec["prompt_tokens"] for _, _, rec in data if rec and rec.get("prompt_tokens")))}
