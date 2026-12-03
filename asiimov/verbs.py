@@ -15,7 +15,8 @@ A row:
            a rule of the world starts it.
   takes    what it names: None, "person" (a villager's id), "place" (a place on the map), "tile" ([x, y]),
            "line" (a person and the words said to them), "thing" (a thing's id; things-1), "gift" (a thing
-           and the person it is handed to) or "offer" (a person and the two sides of a trade; deal-1).
+           and the person it is handed to), "offer" (a person and the two sides of a trade; deal-1) or "claim"
+           (a person and the id of a claim the body holds; relay-1).
   among    for a mind's person verb, the ids its reply may name: "kin_here", "present" or "people".
   needs    what must hold for it to work. "awake" and "free" (the body is not held by an act before it) are
            the player's body's; "cooldown" holds a player's rolled act to the deliberation cooldown; the rest
@@ -183,6 +184,14 @@ VERBS = {
     "shop": _row(("mind",), "_do_step", needs=("coin",), kind="activity", step=6,
                  reasons=("heading to market", "bought", "had enough", "no coin", "no stock", "time ran out"),
                  plan="shop", now="Shopping", seen="shopping for food"),
+    # relay-1 (plan/relay-1-spec.md R5, R6): a villager takes it on itself to pass a claim it holds on to someone it
+    # has met: tell(whom, claim), the claim by its id, by default the player's last line to it. A mind proposes it
+    # (the answer call's `tell` field names whom; any other loop would call the same verb) and the engine holds
+    # it: a `tell` event, then an errand in the villager's own free time (the step below, which only that rule
+    # sets) that ends in a `told` when the two stand in reach, or a `lapsed` at its bedtime the day after. No menu
+    # line and no step rank, so no deliberation and no plan can name it, and no prompt of theirs changes.
+    "tell": _row(("mind",), "_do_tell", takes="claim", needs=("reach",), kind="reach",
+                 reasons=("told", "unknown target", "not met", "no claim", "one a day", "time ran out")),
     # Only a rule starts these.
     "trade": _row(("rule",), "_trade", takes="person", needs=("reach", "coin"), kind="reach",
                   reasons=("supplied", "no coin", "refused", "time ran out"),
@@ -285,6 +294,10 @@ REASONS = {
     "too many offers": {"you": "they've heard enough offers from you today"},
     "already traded": {"you": "you've already made that trade with them today"},
     "gone": {"you": "you had walked away before they could answer"},  # an offer's deal (deal-1), never a receipt
+    "told": {"you": "you pass it on"},  # relay-1: a tell, a villager's verb; no player's body takes one on
+    "not met": {"you": "you have never met them"},
+    "no claim": {"you": "you hold nothing of the kind to pass on"},
+    "one a day": {"you": "you've already taken one message on today"},
 }
 
 
@@ -306,7 +319,7 @@ STEP_DOS = ACTIVITIES + PERSON_STEPS                                   # what an
 INSTANT_STEPS = _names(lambda r: r["step"] is not None and r["kind"] in ("ask", "now"))  # act on the tick the step starts
 ASK_STEPS = _names(lambda r: r["kind"] == "ask")                       # a no to one doesn't end an intent
 RATED_ACTS = INSTANT_STEPS + _names(lambda r: "cooldown" in r["needs"] and r["step"] is None)
-RULE_STEPS = _names(lambda r: r["who"] == ("rule",) and r["kind"] == "reach")
+RULE_STEPS = _names(lambda r: r["kind"] == "reach" and r["step"] is None)   # reach steps only a rule sets, never a plan
 REACH_STEPS = _steps(lambda r: r["kind"] == "reach") + RULE_STEPS    # go where the target is, then act there
 GIFTS = _names(lambda r: r["kind"] == "reach" and "mind" in r["who"] and {"food", "coin"} & set(r["needs"]))
 ANSWER_ACTS = _names(lambda r: "ask" in r["needs"])

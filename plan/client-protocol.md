@@ -70,6 +70,8 @@ It gets:
   per order (`"still": n`, the ticks it stood since that order: 6 after an act or a walk, 18 after a
   `go_to`), wherever it stands. The client words it as the hand-back; the `idle` step that may follow
   reads as the body going on with its day.
+  relay-1 (a world started with `--relay`): nothing new is sent. `tell`, `tell_due`, `told` and `lapsed`
+  are no inhabitant's to see, and a `talk` or a `reply` reaches it without `claims`, `tell` or `tell_no`.
   A backlog has no co-presence history, so it carries only its own, naming and public events. No mind
   event is ever sent (its own plan is in the view), and every event is sent without its `mind` record or
   chance-stream fields.

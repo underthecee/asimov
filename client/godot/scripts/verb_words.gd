@@ -186,7 +186,11 @@ const WHY := {
 		"bad terms": "they want no dealings with you",
 		"too many offers": "they've heard enough offers from you today",
 		"already traded": "you've already made that trade with them today",
-		"gone": "you had walked away before they could answer"}
+		"gone": "you had walked away before they could answer",
+		"told": "you pass it on",
+		"not met": "you have never met them",
+		"no claim": "you hold nothing of the kind to pass on",
+		"one a day": "you've already taken one message on today"}
 const TO_YOU := {
 		"target not here": "you weren't there any more",
 		"target asleep": "you were asleep",

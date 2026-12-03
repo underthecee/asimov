@@ -43,6 +43,7 @@ BEFORE = {
     "ANSWER_ACTS": ("agree", "decline"),
     "GO_ACTS": ("go_to",), "SAY_ACTS": ("say",), "WALK_ACTS": ("walk",), "HAIL_ACTS": ("hail",),
 }
+RELAY_1 = {"RULE_STEPS": ("tell", "trade"), "REACH_STEPS": ("seek", "give_food", "give_coin", "tell", "trade")}
 UNORDERED = {"ASK_STEPS": ("ask_food", "buy_from", "ask_kin")}  # only ever asked "is it in"
 SCHEMA_LISTS = {
     "NO_TARGET": ["buy_food", "go_market", "work", "socialize", "home", "rest", "explore", "wait"],
@@ -76,6 +77,10 @@ def test_every_list_read_from_the_table_is_the_literal_it_replaced():
     for name, was in BEFORE.items():
         if name == "PLAYER_ACTIONS":  # things-1 added its four rows after them and deal-1 its one; nothing else has changed
             assert S.PLAYER_ACTIONS == verbs.PLAYER_ACTIONS == was + verbs.THING_ACTS + verbs.OFFER_ACTS
+            continue
+        if name in RELAY_1:  # relay-1 added its one row, `tell`, before `trade`; nothing else has changed
+            assert getattr(S, name) == getattr(verbs, name) == RELAY_1[name], name
+            assert tuple(v for v in RELAY_1[name] if v != "tell") == was, name
             continue
         assert getattr(S, name) == was == getattr(verbs, name), name
     for name, was in UNORDERED.items():
@@ -112,7 +117,7 @@ def test_every_row_is_whole():
     assert sorted(ranks) == list(range(1, len(ranks) + 1))  # a step's rank is its place in STEP_DOS
     for name, row in VERBS.items():
         assert row["who"] and set(row["who"]) <= {"mind", "player", "rule"}, name
-        assert row["takes"] in (None, "person", "place", "tile", "line", "thing", "gift", "offer"), name
+        assert row["takes"] in (None, "person", "place", "tile", "line", "thing", "gift", "offer", "claim"), name
         assert row["kind"] in ("now", "ask", "reach", "hold", "activity", "go"), name
         assert callable(getattr(Sim, row["handler"])), name  # the engine method that carries it out
         assert (row["among"] is not None) == (name in S.DELIBERATE_ACTIONS and row["takes"] == "person"), name

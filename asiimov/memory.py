@@ -8,6 +8,7 @@ import functools
 import hashlib
 import re
 
+from .claims import HEADING as TOLD_HEADING
 from .params import VALUES
 
 SECTION_BUDGETS = {  # approximate tokens (chars / 4)
@@ -48,11 +49,18 @@ DELIBERATE_LINE = ('For kind=deliberate: {"action":"' + E9_ACTIONS + '","target"
 assert SCHEMA.count(DELIBERATE_LINE) == 1
 
 
-def schema_text(actions=None, answer: bool = False, move: bool = False, gives: bool = False) -> str:
+# relay-1 (R5): an answer that may take a `tell` on itself names whom after its words, or nobody.
+SAYS_FIELD, TELL_FIELD = '"says":"..."', '"says":"...","tell":"a name|nobody"'
+assert all(line.count(SAYS_FIELD) == 1 for line in (ANSWER_LINE, MOVE_ANSWER_LINE, GIVES_ANSWER_LINE))
+
+
+def schema_text(actions=None, answer: bool = False, move: bool = False, gives: bool = False, tell: bool = False) -> str:
     """The SCHEMA section, with the deliberate line cut to `actions` when given, or swapped for the answer line
-    (talk-1: the move answer's line for a line said with a chip; text-1: the gives line for a typed one)."""
+    (talk-1: the move answer's line for a line said with a chip; text-1: the gives line for a typed one; relay-1:
+    any of them with the `tell` field, where the world offers one)."""
     if answer:
-        return SCHEMA.replace(DELIBERATE_LINE, MOVE_ANSWER_LINE if move else GIVES_ANSWER_LINE if gives else ANSWER_LINE, 1)
+        line = MOVE_ANSWER_LINE if move else GIVES_ANSWER_LINE if gives else ANSWER_LINE
+        return SCHEMA.replace(DELIBERATE_LINE, line.replace(SAYS_FIELD, TELL_FIELD) if tell else line, 1)
     if actions is None:
         return SCHEMA
     return SCHEMA.replace(f'"action":"{E9_ACTIONS}"', '"action":"' + "|".join(actions) + '"', 1)
@@ -281,17 +289,22 @@ def assemble_decide(agent: dict, known: str, situation: str, think: bool = False
     return "\n\n".join(sections.values()), {name: tokens(text) for name, text in sections.items()}
 
 
+TOLD_BUDGET = 200  # relay-1: the "What I've been told" section, in tokens: three claims with their quotes fit
+
+
 def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=None, actions=None,
-                    move: bool = False, gives: bool = False) -> tuple[str, dict]:
+                    move: bool = False, gives: bool = False, tell: bool = False, told=()) -> tuple[str, dict]:
     """Stable sections first (prefix-cacheable), changing tail last. `actions`: a deliberation's offered
-    actions, which its SCHEMA line lists.
+    actions, which its SCHEMA line lists. relay-1: `tell`, an answer's SCHEMA line has the tell field; `told`, the
+    lines of claims the world shows this call (Sim._told_lines), as their own section just above "# Now", and
+    only when there is one, so a prompt without claims is what it was.
 
     `edit(sections) -> sections` may drop or replace sections before clipping; the world never
     passes one, so its prompts are unchanged. asiimov.probe uses it for input ablations."""
     files = render_files(agent, state, named=kind == "answer")
     top_episodes = sorted(agent["episodes"], key=lambda e: (-e["importance"], -e["tick"]))[:8]
     sections = {
-        "schema": schema_text(actions, answer=kind == "answer", move=move, gives=gives),
+        "schema": schema_text(actions, answer=kind == "answer", move=move, gives=gives, tell=tell),
         "soul": files["soul.md"],
         "core": files["core.md"],
         "goals": files["goals.md"],
@@ -300,11 +313,12 @@ def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=No
         "beliefs": files["beliefs.md"],
         "episodes": "# Earlier\n" + "\n".join(f"- {e['text']}" for e in top_episodes),
         "recent": files["recent.md"],
+        **({"told": _fit_lines(TOLD_HEADING, list(told), TOLD_BUDGET)} if told else {}),
         "situation": f"# Now ({kind})\n{situation}",
     }
     if edit is not None:
         sections = edit(dict(sections))
-    budgets = {**SECTION_BUDGETS, "situation": situation_budget(kind)}
+    budgets = {**SECTION_BUDGETS, "situation": situation_budget(kind), "told": TOLD_BUDGET}
     # The situation is never tail-clipped: the world fits it to its budget by shortening "Here:" (Sim._situation), and
     # a cut there took "# Now", the time, the place and the holdings off busy places (Steering 2026-11-19 01:39Z).
     parts = [text if name == "situation" else _clip(text, budgets[name]) for name, text in sections.items()]
