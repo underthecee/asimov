@@ -576,10 +576,11 @@ def same(old_path: str, new_dir: str) -> dict:
     graders and the bars are told (act, flags). Everything else must be asked again nowhere."""
     old = {r["point"]: r for r in map(json.loads, open(old_path))}
     new = {r["point"]: r for r in load(new_dir)}
-    keys = ("prompt", "schema", "act", "h_false", "c_false", "p_false", "kind", "line")
-    moved = {p: [k for k in keys if old[p].get(k) != new[p].get(k)] for p in new if p in old}
+    keys = ("prompt", "schema", "fields", "act", "h_false", "c_false", "p_false", "kind", "line")
+    # json.dumps: the order of a schema's properties is part of what is asked (L46), and dicts compare without it
+    moved = {p: [k for k in keys if json.dumps(old[p].get(k)) != json.dumps(new[p].get(k))] for p in new if p in old}
     moved = {p: ks for p, ks in moved.items() if ks}
-    asked = sorted(p for p, ks in moved.items() if set(ks) & {"prompt", "schema", "kind"})
+    asked = sorted(p for p, ks in moved.items() if set(ks) & {"prompt", "schema", "fields", "kind"})
     groups = {}
     for p in asked:
         g = new[p]["case"] + ("-" + new[p]["offer"] if new[p]["case"] == "yes" else "")

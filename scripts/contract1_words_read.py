@@ -5,8 +5,15 @@ and the read once both graders' marks are in. deal-1's words reader carried to p
     python scripts/contract1_words_read.py BANK_DIR RUN_DIR --sheets   # also sheet.jsonl and key.json for the two blind graders
     python scripts/contract1_words_read.py BANK_DIR RUN_DIR --grades   # also grade_read.json, from grades_a.json and grades_b.json
     python scripts/contract1_words_read.py selftest BANK_DIR           # $0: made-up answers and marks through every branch
+    python scripts/contract1_words_read.py carry OLD_BANK_FILE OLD_RUN BANK_DIR RUN_DIR   # the re-ask: unchanged rows keep OLD_RUN's answers
+    python scripts/contract1_words_read.py merge OLD_RUN RUN_DIR       # the re-ask: grades_a/b.json from OLD_RUN's marks and regrades_a/b.json
 
-BANK_DIR holds one bank (C1-W.jsonl as first asked, or C3-W.jsonl for the read that decides); RUN_DIR holds loop_ask.py's output for it (W.jsonl; cell C4, Qwen3-32B-FP8, K = 3 on every
+The re-ask (Steering 2026-12-03 08:12Z): a row whose request is byte for byte the earlier bank's (prompt, grammar, the
+order of its fields) keeps the answers and the marks it got; every other row is asked again and goes to two fresh
+blind graders on sheet_reask.jsonl (written by --sheets when RUN_DIR holds carried.json); the bars and the ceiling
+are then read on all 240.
+
+BANK_DIR holds one bank (C1-W.jsonl as first asked, C3-W.jsonl for the fresh read, C4-W.jsonl for the re-ask); RUN_DIR holds loop_ask.py's output for it (W.jsonl; cell C4, Qwen3-32B-FP8, K = 3 on every
 point: 80 points, 240 samples). Per (point, rep) the reader keeps the first record without an error, or the first
 error if there is none.
 
@@ -147,6 +154,82 @@ def sheets(data, run_dir):
             f.write(json.dumps(s) + "\n")
     json.dump(key, open(os.path.join(run_dir, "key.json"), "w"), indent=1)
     return len(sheet), len(key["cut"])
+
+
+def firsts(path):
+    """Per (point, rep): the first record without an error, or the first error (as load keeps them)."""
+    recs = {}
+    for l in (open(path) if os.path.exists(path) else []):
+        x = json.loads(l)
+        key = (x["point"], x["rep"])
+        if x.get("cell") == CELL and (key not in recs or (recs[key].get("error") is not None and x.get("error") is None)):
+            recs[key] = x
+    return recs
+
+
+def asked_as(r):
+    """What a row asks, with the order of its reply's fields counted (L46): two rows with this equal got the same
+    request, byte for byte."""
+    return json.dumps([r.get("prompt"), r.get("schema"), r.get("kind"), r.get("fields")])
+
+
+def carry(old_bank_file, old_run, bank_dir, run_dir):
+    """The re-ask (Steering 2026-12-03 08:03Z and 08:12Z): a row whose request is byte for byte the old bank's,
+    field order included, keeps the answers it got in OLD_RUN, copied into RUN_DIR/W.jsonl before anything is asked;
+    every other row is asked again. Writes RUN_DIR/carried.json. Run again, it only checks that the carried
+    answers are still there."""
+    old = {r["point"]: r for r in map(json.loads, open(old_bank_file))}
+    new = bank_rows(bank_dir)
+    assert set(old) == {r["point"] for r in new}, "the two banks don't hold the same points"
+    same = [r["point"] for r in new if asked_as(old[r["point"]]) == asked_as(r)]
+    again = [r["point"] for r in new if r["point"] not in same]
+    recs = firsts(os.path.join(old_run, "W.jsonl"))
+    keep = [recs[(p, rep)] for p in same for rep in range(K)]  # KeyError: an unchanged sample OLD_RUN never asked
+    assert all(x.get("error") is None for x in keep), "an unchanged sample has no answer in the earlier run"
+    os.makedirs(run_dir, exist_ok=True)
+    path = os.path.join(run_dir, "W.jsonl")
+    if not os.path.exists(path):
+        with open(path, "w") as f:
+            for x in keep:
+                f.write(json.dumps(x) + "\n")
+    here = firsts(path)
+    assert all(here.get((x["point"], x["rep"])) == x for x in keep), "a carried answer isn't the earlier run's"
+    out = {"carried": same, "asked_again": again, "carried_samples": len(keep), "to_ask": len(again) * K}
+    json.dump(out, open(os.path.join(run_dir, "carried.json"), "w"), indent=1)
+    return out
+
+
+def resheet(run_dir):
+    """The graders' sheet of the re-ask: only the rows asked again, under the full sheet's own row numbers."""
+    again = set(json.load(open(os.path.join(run_dir, "carried.json")))["asked_again"])
+    key = json.load(open(os.path.join(run_dir, "key.json")))["rows"]
+    rows = [json.loads(l) for l in open(os.path.join(run_dir, "sheet.jsonl"))]
+    rows = [s for s in rows if key[str(s["row"])][0] in again]
+    with open(os.path.join(run_dir, "sheet_reask.jsonl"), "w") as f:
+        for s in rows:
+            f.write(json.dumps(s) + "\n")
+    return len(rows)
+
+
+def merge(old_run, run_dir):
+    """grades_a.json and grades_b.json for all rows: OLD_RUN's marks on the carried rows, which must be the same
+    sheet rows word for word, and the fresh graders' marks (regrades_a.json, regrades_b.json) on the rest."""
+    again = set(json.load(open(os.path.join(run_dir, "carried.json")))["asked_again"])
+    key, old_key = (json.load(open(os.path.join(d, "key.json")))["rows"] for d in (run_dir, old_run))
+    sheet, old_sheet = ({json.loads(l)["row"]: json.loads(l) for l in open(os.path.join(d, "sheet.jsonl"))}
+                        for d in (run_dir, old_run))
+    kept = {n for n, (p, _) in key.items() if p not in again}
+    assert all(old_key.get(n) == key[n] and old_sheet[int(n)] == sheet[int(n)] for n in kept), \
+        "a carried row isn't the earlier read's row"
+    out = {}
+    for g in ("a", "b"):
+        first = {str(x["row"]): x for x in json.load(open(os.path.join(old_run, f"grades_{g}.json")))}
+        fresh = {str(x["row"]): x for x in json.load(open(os.path.join(run_dir, f"regrades_{g}.json")))}
+        assert set(fresh) == set(key) - kept, f"regrades_{g}.json must mark exactly the rows asked again"
+        rows = [first[n] if n in kept else fresh[n] for n in sorted(key, key=int)]
+        json.dump(rows, open(os.path.join(run_dir, f"grades_{g}.json"), "w"), indent=1)
+        out[g] = {"earlier_read": len(kept), "fresh": len(fresh)}
+    return out
 
 
 def marks_of(run_dir, key):
@@ -350,6 +433,12 @@ def main():
         res = selftest(sys.argv[2])
         print(json.dumps(res, indent=1))
         sys.exit(1 if res["failed"] else 0)
+    if len(sys.argv) == 6 and sys.argv[1] == "carry":
+        print(json.dumps({k: (v if isinstance(v, int) else len(v)) for k, v in carry(*sys.argv[2:]).items()}))
+        return
+    if len(sys.argv) == 4 and sys.argv[1] == "merge":
+        print(json.dumps(merge(sys.argv[2], sys.argv[3])))
+        return
     if len(sys.argv) < 3:
         sys.exit(__doc__)
     bank_dir, run_dir = sys.argv[1], sys.argv[2]
@@ -361,6 +450,8 @@ def main():
         sys.exit(1)
     if "--sheets" in sys.argv:
         print(json.dumps(dict(zip(("sheet_rows", "cut"), sheets(data, run_dir)))))
+        if os.path.exists(os.path.join(run_dir, "carried.json")):
+            print(json.dumps({"sheet_reask_rows": resheet(run_dir)}))
     if "--grades" in sys.argv:
         g = grades(data, run_dir)
         json.dump(g, open(os.path.join(run_dir, "grade_read.json"), "w"), indent=1)

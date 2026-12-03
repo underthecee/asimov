@@ -2,7 +2,7 @@
 # RAN 2026-12-03 08:06Z from the bytes at f336267 (copies in results/tools/contract-1-words-fresh/, hashes in
 # words/SHA256SUMS.fresh); its read is section F3 of the registration. Kept as the record of that step. The tools
 # beside it have since moved to bank C4 (the paid-ahead yes, Steering 08:12Z), so from this commit on it stops at
-# its own hash check. The re-ask's step is written when the branch is rebased onto relay-1b.
+# its own hash check. The re-ask's step is scripts/run_contract1_words_reask.sh.
 # contract-1's words read (research/talk/contract-1-words-registration.md; bet (e), plan/contract-1-spec.md, path
 # step 4): when an offer with a promise in it is settled, and in a later talk while a promise stands, do the
 # villager's spoken words fit what the world holds? deal-1's words step (research/talk/tool-deal1/run_deal1_words.sh)
