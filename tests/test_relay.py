@@ -308,10 +308,10 @@ def test_a_world_with_no_player_differs_with_the_stake_only_in_what_its_talks_pa
     assert passed and told
 
 
-@pytest.mark.parametrize("label", ["48", "49", "50", "51", "52"])
+@pytest.mark.parametrize("label", ["48", "49", "50", "51", "52", "53"])
 def test_the_golden_world_under_an_earlier_engines_label_is_that_engines_log(monkeypatch, label):
     """relay-1 (49), relay-1b (50), relay-2a (51), relay-2b (52) and body-claims-1 (53) change only a world that holds
-    the stake."""
+    the stake, and answer-stays (54) only a world where a player speaks or makes an offer."""
     from test_world import FIRE, GOLDEN, run
     monkeypatch.setattr(S, "ENGINE_VERSION", label)
     s = run(StubMind(), agents=20, days=2, seed=3, player=FIRE)
@@ -358,9 +358,14 @@ def session(seed, relay, check=False):
 
 
 @pytest.mark.parametrize("seed", [1, 2, 3])
-def test_a_played_world_without_the_stake_is_engine_48s(seed):
+def test_a_played_world_without_the_stake_is_engine_48s(monkeypatch, seed):
     """R8: a day of lines, asks, gifts, thefts and offers in a world without the stake writes the log engine 48's
     own code wrote for it (its hash, taken at main 0379c41), apart from the engine field."""
+    # answer-stays (engine 54) keeps a villager with a line or an offer still to answer from setting off, which
+    # these pins predate; this test is about the relay stake, so it runs with the rule set aside (the pins then still hold
+    # byte for byte, which is also the proof that the rule moves nothing else in a player's world).
+    # tests/test_answer_stays.py covers the rule itself.
+    monkeypatch.setattr(S.Sim, "_owes_answer", lambda self, a: False)
     sim = session(seed, relay=False)
     text = "".join(e.to_json() for e in sim.events[1:] if e.kind != "checkpoint")
     assert hashlib.sha256(text.encode()).hexdigest() == ENGINE_48_SESSION[seed]
@@ -1823,10 +1828,15 @@ def stray(seed, goal, relay=False, check=False):
 
 
 @pytest.mark.parametrize("seed,goal", sorted(ENGINE_48_STRAY))
-def test_a_deliberation_that_names_tell_is_an_unknown_action_as_in_engine_48(seed, goal):
+def test_a_deliberation_that_names_tell_is_an_unknown_action_as_in_engine_48(monkeypatch, seed, goal):
     """`tell` is a mind's verb with no menu line and no step rank: an answer's own field proposes it, and no
     deliberation's reply may name it. One that does gets engine 48's receipt, and in a world without the stake the
     log is the one engine 48's own code wrote (its hash, taken at main 0379c41), apart from the engine field."""
+    # answer-stays (engine 54) keeps a villager with a line or an offer still to answer from setting off, which
+    # these pins predate; this test is about the relay stake, so it runs with the rule set aside (the pins then still hold
+    # byte for byte, which is also the proof that the rule moves nothing else in a player's world).
+    # tests/test_answer_stays.py covers the rule itself.
+    monkeypatch.setattr(S.Sim, "_owes_answer", lambda self, a: False)
     sim = stray(seed, goal)
     text = "".join(e.to_json() for e in sim.events[1:] if e.kind != "checkpoint")
     assert hashlib.sha256(text.encode()).hexdigest() == ENGINE_48_STRAY[seed, goal]

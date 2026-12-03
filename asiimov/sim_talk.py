@@ -16,7 +16,10 @@ from .sim_base import (
     TICKS_PER_DAY, TRADE_INPUT, _clamp, _is_int, _quotable,
 )
 
-REPLY_MIN_SENTENCE = 93  # say-3c: a clipped reply backs up to a sentence end only if this much is kept
+# say-3c: a clipped reply backs up to a sentence end only if this much is kept. 93 until engine 54 (Steering
+# 2026-12-03 15:16Z): the relay AI playtest heard "…and I won't be…" from a reply that was whole at 157 characters,
+# with its last sentence end at 76. At 40 it ends there, on a whole sentence.
+REPLY_MIN_SENTENCE = 40
 
 
 def clip_reply(text: str) -> str:
@@ -669,6 +672,22 @@ class Talk:
         elif ov.get("talk") and ov["do"] == "stay":
             ov["left"] = max(ov["left"], LISTEN_TICKS)
         self._halt(t, LISTEN_TICKS, [sid])  # reach-1: a walker spoken to on its way stops to listen, as long
+
+    def _owes_answer(self, a: dict) -> bool:
+        """answer-stays (Steering 2026-12-03 15:14Z, after the relay AI playtest lost 2 answers of 27): a line or an
+        offer was put to `a` and its answer hasn't been asked for yet. Until it is, `a` doesn't set off, whatever
+        step is running: the listening hold stood aside for a running override, so a trade's errand or the `leave`
+        of an earlier answer walked the listener off in the tick its answer took, and the answer was said out of
+        reach. Nor does it go to bed (Sim.step). It names no party: whoever is spoken to answers before leaving. The answer is asked for on a's
+        next turn and lands that tick, so this is one tick. The bound is LISTEN_TICKS from the line, the listening
+        hold's own length: a listener whose answer is not asked for by then (a call filed earlier has its turn) is
+        free. One that has no spoken call left today isn't held at all (Steering 15:45Z): its answer won't be asked
+        for now, and standing still for nothing reads as a frozen villager. A body the player has taken since is
+        the player's at once, as everywhere. Read-only. Only a `say` or an offer leaves a spoken occasion, so a
+        world with no player never has one."""
+        occ = a["occasion"]
+        return bool(occ) and occ["why"] == "spoken" and self.state["tick"] - occ["tick"] <= LISTEN_TICKS \
+            and self._spoken_left(a) and not self._possessed(a)
 
     def _talk_guard(self, a: dict) -> frozenset:
         """The speakers `a` may not give to now: those whose line to it is within its talk window (say-1)."""

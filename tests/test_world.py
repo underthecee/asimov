@@ -244,7 +244,8 @@ GOLDEN = {"1": "fa6d1e9898c97fe570590e1ad322d952375b2941c4828001b5ea933c6e4d369b
           "50": "36c58e276aeeeca8c5747bc35c7851ed3a901a3c14a40f8c84d7cee40710b39e",  # relay-1b, the words read's fixes: state fields first, strangers told, the cap a queue; a world without the stake, or with no player, is engine 48's
           "51": "fa2825e2b2ec3b31a12f509cfb7f625d1e355d9c7eae28c5c0e0654ee542779b",  # relay-2a, villagers' acts as claims; a world without the stake logs what it did
           "52": "2e2d6a91a7eea1c782ca7a5cf27516bbaea5055e479e4c843646761184eaf0c4",  # relay-2b, a pass said aloud and the listener's turn behind `relay.voice`; a world without it logs what it did
-          "53": "57e925043e43b68200c8a28976253414d276f07c6b9dfc072058ab7639562b11"}  # body-claims-1, a body a player holds neither receives a claim nor passes one on; a world with nobody playing, or without the stake, logs what it did
+          "53": "57e925043e43b68200c8a28976253414d276f07c6b9dfc072058ab7639562b11",  # body-claims-1, a body a player holds neither receives a claim nor passes one on; a world with nobody playing, or without the stake, logs what it did
+          "54": "498d1d5376b81bb99a61a300f789d57233bb7b37a7b3aaab922f37daa60510b8"}  # answer-stays, the one spoken to stays until it has answered, and a long reply ends on a whole sentence from 40 characters on; a world where no player speaks or offers logs what it did
 
 
 def test_log_changes_bump_the_engine_version():

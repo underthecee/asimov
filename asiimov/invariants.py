@@ -7,7 +7,10 @@ violation strings instead of raising, so a long run can report every one it hits
 from .claims import CUT, RANK, WORDS, words
 from .contracts import KINDS, SLOTS, counts_ok
 from .events import ORIGINS, Event
-from .sim import DAWN, PERSON_STEPS, RULE_STEPS, STEP_DOS, SUB, TICKS_PER_DAY, Sim, offer_empty, offer_side_ok
+from .sim import (
+    DAWN, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim, offer_empty,
+    offer_side_ok,
+)
 from .things import FIXTURES, GROWN, THINGS
 from .worldmap import REACH, SEE, near, on_map, own_tiles, place_at, slot, tile_at, travel_ticks
 
@@ -720,6 +723,34 @@ def voice_violations(sim: Sim, start: int = 0) -> list[str]:
     return out
 
 
+def answer_violations(events: list[Event], start: int = 0) -> list[str]:
+    """answer-stays (engine 54), from the log alone: the one spoken to doesn't set off before it has answered. An
+    answer marked `apart` within LISTEN_TICKS of its line or offer is the speaker's doing (the body walked out of
+    reach): the one who answers started no walk between the two. Past LISTEN_TICKS the listener was free to go, and
+    so was one that had used its SPOKEN_CALLS for the day when it set off (its answers that day, counted from the
+    log). The day is the walk's, not the answer's: one with no call left, spoken to in a day's last ticks, is free
+    to go, and answers from where it then is when the day turns and its calls are new."""
+    out = []
+    for r in events[start:]:
+        if r.kind != "reply" or not r.data.get("apart") or not r.parents:
+            continue
+        asked = events[r.parents[0]]
+        line = events[asked.parents[0]] if asked.kind == "mind_answer" and asked.parents else None
+        if line is None or line.kind not in ("said", "offered") or r.tick - line.tick > LISTEN_TICKS:
+            continue
+        for e in events[line.id + 1:r.id]:
+            if e.kind != "activity" or e.actor != r.actor or "from" not in e.data:
+                continue
+            day = e.tick // TICKS_PER_DAY
+            if sum(1 for x in events[:e.id] if x.kind == "mind_answer" and x.actor == r.actor
+                   and x.tick // TICKS_PER_DAY == day) >= SPOKEN_CALLS:
+                continue
+            out.append(f"event {r.id}: an answer said out of reach, and the one who gave it had set off "
+                       f"(event {e.id}) before answering event {line.id}")
+            break
+    return out
+
+
 def log_violations(events: list[Event], start: int = 0) -> list[str]:
     """Ids dense from 0, known origins, parents earlier than the event, ticks non-decreasing."""
     out = []
@@ -796,6 +827,7 @@ class Checker:
         out += promise_violations(sim.events, n0)
         out += relay_violations(sim.events, n0)
         out += voice_violations(sim, n0)
+        out += answer_violations(sim.events, n0)
         if [a["traits"] for a in sim.state["agents"]] != self.traits:
             out.append("a mind changed someone's traits")
         return [f"tick {self._tick}: {v}" for v in out]

@@ -653,12 +653,40 @@ static func waiting(v: Dictionary, halts: Dictionary) -> Array:
 	return out
 
 
-static func here(v: Dictionary, doing: Dictionary, halts: Dictionary = {}, names: Dictionary = {}, per_day: int = 144) -> String:
+static func way(from, to) -> String:
+	## Which way `to` lies from `from` and how many steps, with the key that walks each way: "3 steps east (D)
+	## and 1 north (W)". Tiles [x, y]: x grows east and y grows south, as the map is drawn. "" when the two are
+	## within a tile of each other, diagonals counting as one: that is the engine's reach (worldmap.REACH).
+	var dx := int(to[0]) - int(from[0])
+	var dy := int(to[1]) - int(from[1])
+	if maxi(absi(dx), absi(dy)) <= 1:
+		return ""
+	var parts := []
+	for leg in [[dx, "east", "D", "west", "A"], [dy, "south", "S", "north", "W"]]:
+		if leg[0] != 0:
+			var n := absi(leg[0])
+			parts.append("%d%s %s (%s)" % [n, "" if not parts.is_empty() else " step" if n == 1 else " steps",
+					leg[1] if leg[0] > 0 else leg[3], leg[2] if leg[0] > 0 else leg[4]])
+	return " and ".join(parts)
+
+
+static func here(v: Dictionary, doing: Dictionary, halts: Dictionary = {}, names: Dictionary = {}, per_day: int = 144, at = null) -> String:
+	## `at`: the tile your body is drawn on while the keys walk it (ahead of the engine's next tick), else the view's.
 	var close := in_reach(v)
 	var out := []
+	var me = at if at != null else v.get("pos")
+	var pos := {}
+	for p in v.get("seen", []):
+		pos[int(p["id"])] = p.get("pos")
 	for id in waiting(v, halts):  # the one you called to: named, and where to go, above everyone else
-		out.append("[color=#8ce6ff]%s has stopped and waits for you until %s. Walk up to them.[/color]" % [
-				str(names.get(id, "Someone")).replace("[", "[lb]"), clock(int(halts[id]), per_day).split(", ")[1]])
+		# relay playtest (fault B): "Walk up to them" didn't say which way. The tester stood three tiles south of
+		# the one who waited, four times over, and gave up. The line now counts the steps and names the keys.
+		var where := "Walk up to them."
+		if me != null and pos.get(id) != null:
+			var steps := way(me, pos[id])
+			where = "They stand %s of you: walk up to them." % steps if steps != "" else "You are beside them now."
+		out.append("[color=#8ce6ff]%s has stopped and waits for you until %s. %s[/color]" % [
+				str(names.get(id, "Someone")).replace("[", "[lb]"), clock(int(halts[id]), per_day).split(", ")[1], where])
 	if v["present"].is_empty() and close.is_empty():
 		if not out.is_empty():
 			return "\n".join(out)

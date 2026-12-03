@@ -12,6 +12,9 @@ const Keys := preload("res://scripts/walk_keys.gd")
 const Offer := preload("res://scripts/offer_box.gd")
 const Promises := preload("res://scripts/promise_list.gd")
 
+const SIDE_SPLIT := 0.6  # the share of the right column above "What you can do": you, your day and who is here
+const WAIT_LINES := 2    # the line under "What you can do" keeps this many lines' height, whatever it says
+
 var names := {}             # inhabitant: id -> name, from what the server sent (welcome, present, kin)
 var roles := {}             # inhabitant: id -> role, from the welcome's people and the present list
 var doing := {}             # inhabitant: what each villager here was last seen doing
@@ -43,6 +46,8 @@ var e_items := []            # the E list while it is open: [{label, action, tar
 var halts := {}              # villager id -> the tick they walk on: those who stopped for you (a `halt` event)
 var got_past := false        # an act of yours went through since your last one that failed: its "could not" is old news
 var row_order := []          # hold-2: the people rows of "What you can do" and the Things buttons, in an order that doesn't jump
+var act_rows := []           # the actions that name nobody, each in a row of its own that never moves (Keys.slots)
+var here_at := Vector2i.ZERO # the tile "Here with you" last counted steps from, while someone waits for you
 var talk_order := []         # hold-2: the Talk box's list, likewise
 var goods_pin := []          # hold-2: the last changes to what you carry, each a line, pinned above the feed
 var goods_seen := {}         # hold-2: what the last view said you carry (food, coin, things), to catch a change no line told
@@ -93,7 +98,15 @@ func process(delta: float) -> void:
 	client.poll()
 	if ui.has("wait"):
 		ui["wait"].text = _wait_text()
+		# two lines' height, whatever it says (measured here: the font isn't known yet when the label is built)
+		var two: float = WAIT_LINES * (ui["wait"].get_line_height() + ui["wait"].get_theme_constant("line_spacing"))
+		if ui["wait"].custom_minimum_size.y != two:
+			ui["wait"].custom_minimum_size.y = two
 		_walk_keys(delta)
+		# someone stopped for you: the steps to them are counted from where your body is drawn, as you walk
+		if not client.view.is_empty() and Keys.tile(me_tiles()) != here_at and not Words.waiting(client.view, halts).is_empty():
+			here_at = Keys.tile(me_tiles())
+			ui["here"].text = Words.here(client.view, doing, halts, names, client.ticks_per_day(), here_at)
 
 
 func _panel(parent: Control, title: String, expand := false) -> RichTextLabel:
@@ -114,14 +127,32 @@ func _panel(parent: Control, title: String, expand := false) -> RichTextLabel:
 
 func _build_inhabit_ui() -> void:
 	## Inhabitant mode: you, who's here and your buttons on the right; what happened, your plan and talk in the middle.
+	# relay playtest (fault A: two food buys nobody meant): "What you can do" began wherever the panels above it
+	# ended, so its buttons moved under the pointer as You, the plan or an ask grew by a line. The column is now
+	# two parts of fixed size. The upper one scrolls if it overflows; the buttons below it start where they start.
+	var column := Control.new()
+	column.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
+	column.offset_left = -side_w
+	column.offset_right = -8
+	column.offset_top = 8
+	column.offset_bottom = -12
+	ui["layer"].add_child(column)
+	ui["side"] = column
+	var upper := ScrollContainer.new()
+	upper.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	upper.anchor_bottom = SIDE_SPLIT
+	upper.offset_bottom = -4
+	upper.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	column.add_child(upper)
 	var side := VBoxContainer.new()
-	side.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
-	side.offset_left = -side_w
-	side.offset_right = -8
-	side.offset_top = 8
-	side.offset_bottom = -12
-	ui["layer"].add_child(side)
-	ui["side"] = side
+	side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	side.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	upper.add_child(side)
+	var lower := VBoxContainer.new()
+	lower.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	lower.anchor_top = SIDE_SPLIT
+	column.add_child(lower)
+	ui["lower"] = lower
 	# P-pass: at a larger text size the right column had no room left for its action buttons. What you did and
 	# heard, your own plan and the Talk box now share the middle column; the right one keeps you, who's here and
 	# what you can do.
@@ -162,6 +193,7 @@ func _build_inhabit_ui() -> void:
 	ui["here"].fit_content = false
 	ui["here"].scroll_active = true
 	ui["here"].custom_minimum_size = Vector2(0, 110)
+	ui["here"].size_flags_vertical = Control.SIZE_EXPAND_FILL  # it takes what the upper part has left
 	ui["myplan"] = _panel(feed_box, "Your plan")
 	var ctl := HFlowContainer.new()
 	feed_box.add_child(ctl)
@@ -181,15 +213,16 @@ func _build_inhabit_ui() -> void:
 	var head := Label.new()
 	head.text = "What you can do"
 	head.add_theme_color_override("font_color", Color(0.65, 0.75, 0.9))
-	side.add_child(head)
+	lower.add_child(head)
 	var wait := Label.new()
 	wait.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	side.add_child(wait)
+	wait.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS  # a fixed height (set in process): a longer line never pushes the buttons down
+	lower.add_child(wait)
 	ui["wait"] = wait
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	side.add_child(scroll)
+	lower.add_child(scroll)
 	var menu := VBoxContainer.new()
 	menu.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(menu)
@@ -1061,7 +1094,8 @@ func _refresh_inhabit() -> void:
 		ui["trade_later_on"].button_pressed = true  # the later row too, where the world holds promises
 	ui["you"].text = Words.status(v, client.me, per_day, got_past)
 	ui["plan"].text = Words.plan(v, per_day, names)
-	ui["here"].text = Words.here(v, doing, halts, names, per_day)
+	here_at = Keys.tile(me_tiles())
+	ui["here"].text = Words.here(v, doing, halts, names, per_day, here_at)
 	ui["asked"].text = Words.asks(v, names, 1.0 / maxf(client.tps, 0.001))  # what waits on your answer, if anything
 	ui["myplan"].text = Plan.lines(plan_q, plan_state, Words.WHY)
 	ui["plan_next"].disabled = plan_state != "hold"
@@ -1099,7 +1133,12 @@ func _rebuild_menu() -> void:
 	row_order = Keys.stable(row_order, (items + things).map(func(x): return int(x["target"])).filter(func(t): return t >= 0))
 	items = Keys.by_order(items, row_order)
 	things = Keys.by_order(things, row_order)
-	var key := JSON.stringify([items, pending.get("id"), cooling, v.get("asks", []), ahead, things])
+	# relay playtest (fault A): "Buy food at the market" appeared above "Go to the market" on arriving, under a
+	# pointer already on its way to another button. Each action that names nobody now has a row of its own for
+	# good, greyed while the server doesn't offer it; only an offered one can be pressed.
+	act_rows = Keys.slots(act_rows, items.filter(func(x): return int(x["target"]) < 0).map(func(x): return x["action"]),
+			client.welcome.get("verbs", {}).get("act", {}).get("action", []).filter(func(a): return a in Plan.ANYWHERE))
+	var key := JSON.stringify([items, pending.get("id"), cooling, v.get("asks", []), ahead, things, act_rows])
 	if key == _menu_key:
 		return
 	_menu_key = key
@@ -1122,7 +1161,24 @@ func _rebuild_menu() -> void:
 		var hint := Label.new()
 		hint.text = "Click a place on the map to walk there."
 		box.add_child(hint)
-	if not things.is_empty():  # things-1: a row for what lies in reach or is in your hands
+	var present := Words.near(v)
+	var offered := {}  # the actions that name nobody, as the server offers them now
+	for it in items:
+		if int(it["target"]) < 0 and Words.shown(it, present):
+			offered[it["action"]] = it
+	for act in act_rows:  # every one in its own row, offered or not: nothing above a button comes or goes
+		var ab := Button.new()
+		ab.text = Words.action_label(act, "")
+		ab.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		ab.disabled = not offered.has(act) or (not pending.is_empty() and not ahead)
+		if not offered.has(act):
+			ab.tooltip_text = "Not something you can do right now."
+		elif cooling and act in Words.RATED and not ahead:
+			ab.disabled = true
+			ab.tooltip_text = "Too soon after your last ask or purchase."
+		ab.pressed.connect(_choose.bind(act, -1, "", ab.text))
+		box.add_child(ab)
+	if not things.is_empty():  # things-1: a row for what lies in reach or is in your hands, under the fixed rows
 		var trow := HFlowContainer.new()
 		var tlab := Label.new()
 		tlab.text = "Things:"
@@ -1138,7 +1194,6 @@ func _rebuild_menu() -> void:
 		var l := Label.new()
 		l.text = "Nothing to do while asleep." if v["asleep"] else "Nothing to choose right now."
 		box.add_child(l)
-	var present := Words.near(v)
 	var rows := {}  # one row of short buttons per person; the actions that name nobody come first
 	# Who's waiting on your answer has their yes and no in a row of their own at the top (below). Their ordinary
 	# row stays where it was (hold-2): moving it first pushed every other row down as the ask arrived.
@@ -1155,9 +1210,7 @@ func _rebuild_menu() -> void:
 		var label := Words.action_label(it["action"], names.get(t, "#%d" % t))
 		b.pressed.connect(_choose.bind(it["action"], int(it["target"]), "", label))
 		if t < 0:
-			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			box.add_child(b)
-			continue
+			continue  # it has its fixed row above
 		if it["action"] in ["agree", "decline"]:  # the answer to an ask: its own row at the top (aipt1 fix 1)
 			b.disabled = not pending.is_empty()  # never queued behind a plan: it goes now (aipt1 fix 3)
 			if not rows.has("answer%d" % t):

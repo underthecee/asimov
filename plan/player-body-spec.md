@@ -357,6 +357,33 @@ listener's own turn came first and set it off from the place's anchor, more than
   villager is in sight, and nothing otherwise, nor from a backlog. What came of it is on the deal ("gone")
   or the line's own receipt. The body's own memory note of the words is unchanged (a known seam, Steering
   2026-12-02 14:26Z).
+- **The one spoken to stays until it has answered (answer-stays, engine 54; Steering 2026-12-03 15:14Z).** The
+  relay AI playtest lost 2 answers of 27 the other way round: the body stood still and the listener walked off
+  in the tick its answer took, so the answer was marked `apart`. One left on the `leave` of its answer to the
+  line before, one on a supply run that came due as the line landed. The listening hold stands aside for a
+  running override, so nothing kept them. Now a villager with a line or an offer still to answer starts no walk
+  and doesn't go to bed (`Talk._owes_answer`, read in `Sim._act` and before bedtime in `Sim.step`). It names no
+  party: whoever is spoken to answers before leaving.
+  - The answer is asked for on the listener's next turn and lands that tick, so the wait is one tick. The step
+    that was running keeps running and loses that tick, as under hold-2.
+  - The bound is `LISTEN_TICKS` from the line, the listening hold's own length. A listener whose answer is not
+    asked for by then is free.
+  - A listener with none of the day's `SPOKEN_CALLS` left is not held (`Sim._spoken_left`, the cap the answer
+    itself reads): its answer won't be asked for now, and it shouldn't stand still for nothing.
+    Known and left: spoken to in a day's last `LISTEN_TICKS` with no call left, it goes its way, and when the
+    day turns its calls are new and it answers from where it then is, which can be `apart`.
+  - It holds the listener only. A body that walks off before the answer still gets it `apart`, by its own doing.
+    A body the player takes is not held.
+  - `invariants.answer_violations` reads it from the log: an `apart` answer within `LISTEN_TICKS` of its line,
+    given by one who started a walk between the two while it still had a spoken call left that day (the day of
+    the walk, counted from its answers in the log).
+  - Only a `say` or an offer leaves a spoken occasion, so a world with nobody playing is unchanged.
+  Tests: `tests/test_answer_stays.py`.
+- **A long reply ends on a whole sentence (say-3c amended, engine 54; Steering 2026-12-03 15:16Z).** The same
+  session heard "…and I won't be…": a reply that was whole at 157 characters, cut at a word because its last
+  sentence end (76) was under `REPLY_MIN_SENTENCE`, then 93. It is now 40: a reply over `SAY_MAX` (140, unchanged)
+  ends at its last sentence end whenever that keeps 40 characters, and only otherwise at a word with an ellipsis.
+  It changes a log only where an over-long reply or voiced line has an early sentence end.
 - **Any answer nobody heard reads the same (Steering 14:26Z, 14:34Z).** A yes spoken to an offerer who had left
   wrote a "gone" deal, a no wrote nothing and a yes that couldn't be had wrote its reason, so which line
   followed gave the hidden answer away. `_settle_offer` checks reach first, and all three now

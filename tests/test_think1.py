@@ -194,6 +194,11 @@ def day_log(talk, seed):
 
 @pytest.mark.parametrize("name,seed", sorted(BEFORE))
 def test_a_world_without_the_flag_is_byte_identical_to_before_think_1(monkeypatch, name, seed):
+    # answer-stays (engine 54) keeps a villager with a line or an offer still to answer from setting off, which
+    # these pins predate; this test is about the think flag, so it runs with the rule set aside (the pins then still hold
+    # byte for byte, which is also the proof that the rule moves nothing else in a player's world).
+    # tests/test_answer_stays.py covers the rule itself.
+    monkeypatch.setattr(S.Sim, "_owes_answer", lambda self, a: False)
     monkeypatch.setattr(S, "ENGINE_VERSION", "apart-1")  # the label the pins were written under; 37 since the rename
     # pace-2 moves when a held world's plans land, which these pins predate; this test is about the think flag, so it
     # runs with pace-2 off (the pins then still hold byte for byte). tests/test_pace2.py covers pace-2 itself.
