@@ -13,7 +13,8 @@ order of its fields) keeps the answers and the marks it got; every other row is 
 blind graders on sheet_reask.jsonl (written by --sheets when RUN_DIR holds carried.json); the bars and the ceiling
 are then read on all 240.
 
-BANK_DIR holds one bank (C1-W.jsonl as first asked, C3-W.jsonl for the fresh read, C4-W.jsonl for the re-ask); RUN_DIR holds loop_ask.py's output for it (W.jsonl; cell C4, Qwen3-32B-FP8, K = 3 on every
+BANK_DIR holds one bank (C1-W.jsonl as first asked, C3-W.jsonl for the fresh read, C4-W.jsonl and C5-W.jsonl for the
+re-asks, each carried from the read before it); RUN_DIR holds loop_ask.py's output for it (W.jsonl; cell C4, Qwen3-32B-FP8, K = 3 on every
 point: 80 points, 240 samples). Per (point, rep) the reader keeps the first record without an error, or the first
 error if there is none.
 

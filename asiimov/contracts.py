@@ -54,6 +54,10 @@ STANDS = "That promise stands."
 # in relay-1b's state-first form: its answer opens with one field whose only value is the truth, and the words
 # follow what it has just written
 HAND_NOW = ["you hand over now", "nothing"]
+# The same form for a later talk with someone who owes the listener (Steering 2026-12-03 12:16Z). Reworded once, the
+# sentence still left one answer in eight turning the debt round ("You'll have your 5 coin by noon tomorrow", 3 of
+# 24 in two reads): the answer opens with what is owed to the listener, a field of one value (Contracts._owed_state)
+OWED_TO = "owed to you"
 
 
 def paid_ahead(held, why, give: dict, want: dict) -> bool:
@@ -199,13 +203,8 @@ class Contracts:
         read, 5 of 24). Any other tail is untouched."""
         if self._contract_params() is None:
             return tail
-        from .sim import offer_side
-        def when(c):  # a clause that kept missing has no due time left: it is handed over when the two next meet
-            return "when you next meet" if c.get("owed") else self._due(c["due"], said=True)
-        mine = [f"You owe {sp['name']} {offer_side(r['clauses'][i]['what'])} {when(r['clauses'][i])}."
-                for r, i in self._owed(a["id"], sp["id"])]
-        theirs = [f"{sp['name']} owes you {offer_side(r['clauses'][i]['what'])} {when(r['clauses'][i])}."
-                  for r, i in self._owed(sp["id"], a["id"])]
+        mine = [f"You owe {sp['name']} {x}." for x in self._owed_said(a["id"], sp["id"])]
+        theirs = [f"{sp['name']} owes you {x}." for x in self._owed_said(sp["id"], a["id"])]
         if not (mine or theirs) or OWE_NOTHING not in tail:
             return tail
         if mine:
@@ -213,6 +212,24 @@ class Contracts:
         said = mine + ([STANDS] if mine else [f"You owe {sp['name']} nothing."]) \
             + (theirs or [f"{sp['name']} owes you nothing."])
         return tail.replace(OWE_NOTHING, " " + " ".join(said))
+
+    def _owed_said(self, by: int, to: int) -> list:
+        """What `by` owes `to` under open clauses, each as it is said: "5 coin by noon tomorrow". A clause that
+        kept missing has no due time left: it is handed over "when you next meet"."""
+        from .sim import offer_side
+        return [f"{offer_side(r['clauses'][i]['what'])} "
+                + ("when you next meet" if r["clauses"][i].get("owed") else self._due(r["clauses"][i]["due"], said=True))
+                for r, i in self._owed(by, to)]
+
+    def _owed_state(self, a: dict, sp: dict, tail: str) -> list | None:
+        """The field a later talk's answer opens with (OWED_TO): [name, what the speaker owes the listener], where
+        the tail states that debt; None anywhere else."""
+        if self._contract_params() is None:
+            return None
+        owed = self._owed_said(sp["id"], a["id"])
+        if not owed or any(f"{sp['name']} owes you {x}." not in tail for x in owed):
+            return None
+        return [OWED_TO, " and ".join(owed)]
 
     # ------------------------------------------------------------------ making one
     def _later_limit(self, a: dict, t: dict, later: dict, landing: bool = False) -> str | None:

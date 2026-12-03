@@ -627,6 +627,16 @@ def test_a_later_answer_says_what_is_owed_between_the_two():
     p = mind2.of("answer", t2["id"])[-1].prompt
     assert f"refused them 0 times. You owe {me2['name']} nothing. {me2['name']} owes you 5 coin by dusk today." in p
     assert "owe them nothing" not in p and contracts.HELD_NO in p and "That promise stands" not in p
+    # and its answer opens with what it is owed, a field of one value, before its words (the words read: one answer
+    # in eight turned that debt round, twice; Steering 2026-12-03 12:16Z). A villager that owes keeps the plain answer
+    req2, req = mind2.of("answer", t2["id"])[-1], mind.of("answer", t["id"])[-1]
+    assert req2.view["hands"] == [["owed to you", "5 coin by dusk today"]] and "hands" not in req.view
+    assert 'For kind=answer: {"owed to you":"5 coin by dusk today","says":"..."' in req2.prompt
+    schema = schema_for(req2)
+    assert list(schema["properties"])[0] == "owed to you" == schema["required"][0]
+    assert schema["properties"]["owed to you"] == {"type": "string", "enum": ["5 coin by dusk today"]}
+    assert json.loads(mind2.decide(req2).raw_output)["owed to you"] == "5 coin by dusk today"
+    assert "owed to you" not in req.prompt and "owed to you" not in schema_for(req)["properties"]
     sim3, me3, t3, mind3 = pair()
     say(sim3, t3, "Good day to you.")
     assert "you owe them nothing" in mind3.of("answer", t3["id"])[-1].prompt  # nothing open: the line as it was

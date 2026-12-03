@@ -591,6 +591,9 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Cont
             if not off:
                 tail = answer_tail(sp["name"], occ["detail"], fam, ask, choice, known, asks)
             tail = self._tail_owed(a, sp, tail)  # contract-1: what the two owe each other, where a promise is open
+            owed = self._owed_state(a, sp, tail)
+            if owed:  # and where the speaker owes it something, its answer opens with that
+                states = view["hands"] = states + [owed]
         # The tail is part of the section's budget, so a crowd shortens "Here:" and never cuts the head (Steering
         # 2026-11-19 01:39Z: a tail-clip had cut "# Now", the time, the place and the holdings on busy places).
         situation = self._situation(a, view, kind, tail, free)

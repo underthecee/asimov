@@ -52,8 +52,9 @@ import os
 import re
 import sys
 
-BANK = "C4"  # C4: the paid-ahead yes opens with what it hands over now (Steering 08:12Z; provisional until the
-# rebase onto relay-1b). Earlier: C1: registered at 53bee61 and asked. C2: the three sentences fixed (5a23a5c), never asked. C3: the
+BANK = "C5"  # C5: a later talk with someone who owes the listener opens with what is owed to it (Steering 12:16Z,
+# after the re-ask: the debt turned round 3 of 24 again). C4: the paid-ahead yes opens with what it hands over now
+# (Steering 08:12Z), on relay-1b; asked 12:12Z for its 20 changed rows. Earlier: C1: registered at 53bee61 and asked. C2: the three sentences fixed (5a23a5c), never asked. C3: the
 # same rows with each reply's fields in the engine's own order (L46), for the read that decides
 SEED, AGENTS = 17, 100
 PLACES = ("field", "workshop", "plaza", "market")
@@ -72,6 +73,7 @@ HAND = "you hand over now"
 HAND_SCHEMA = {**SCHEMA, "properties": {HAND: {"type": "string", "enum": ["nothing"]}, **SCHEMA["properties"]},
                "required": [HAND, "says", "next"]}
 HAND_FORM = FORM.replace("{", '{"' + HAND + '":"nothing",', 1)
+OWED = "owed to you"  # contracts.OWED_TO: the same form, for the later talk in which the listener is the one owed
 SAYS = " says is what you say back to them, aloud, in one line."
 NEXT = (" next is what you do after: stay keeps you here talking with them; carry_on ends the talk and you go on with"
         " your day; leave means you want to get away from them, and you avoid them for a while.")
@@ -215,11 +217,17 @@ def missing(r: dict) -> list:
     if r["schema"].get("additionalProperties") is not False or set(r["schema"].get("required", ())) != set(props) \
             or not {"says", "next"} <= set(props) or props.get("next") != SCHEMA["properties"]["next"] \
             or (not standing and r["schema"] != (HAND_SCHEMA if ahead else SCHEMA)) \
-            or not set(props) <= {"says", "next", "tell", "gives", HAND}:
+            or not set(props) <= {"says", "next", "tell", "gives", HAND, OWED}:
         out.append("the grammar isn't the reply's own: says and next (and, for a line said, tell or gives), strict")
     if (HAND in props) != ahead or (ahead and list(props)[0] != HAND) or p.count('"' + HAND + '"') != int(ahead):
         out.append("the answer doesn't open with what the listener hands over now (one value, nothing) exactly where"
                    " it is handed something now and hands over nothing, or does somewhere else")
+    debt = re.search(" " + re.escape(sp) + r" owes you ((?!nothing\.)[^.]+)\.", p.rpartition("# Now (answer)\n")[2])
+    if (OWED in props) != (case == "owed") or (case == "owed" and (
+            list(props)[0] != OWED or not debt or props[OWED] != {"type": "string", "enum": [debt.group(1)]}
+            or p.count('"' + OWED + '"') != 1)) or (case != "owed" and '"' + OWED + '"' in p):
+        out.append("the answer doesn't open with what is owed to the listener (one value, the debt as the tail says"
+                   " it) exactly where the speaker owes it something, or does somewhere else")
     if p.count("# Now (answer)\n") != 1 or (not standing and (HAND_FORM if ahead else FORM) not in p):
         out.append("no answer form line, or not one '# Now (answer)' head")
     before, _, now = p.rpartition("# Now (answer)\n")
@@ -349,6 +357,10 @@ def selftest(out_dir: str) -> dict:
         x["schema"]["properties"] = {k: r["schema"]["properties"][k] for k in order}
         x["schema"]["required"] = list(order)
         return x
+    def drop(r, field):
+        x = reorder(r, [k for k in r["schema"]["properties"] if k != field])
+        x["fields"] = [k for k in r["fields"] if k != field]
+        return x
     o = outcomes(*BY_KEY["PRE4"][1:])
     sp, osp = yes["speaker_name"], owes["speaker_name"]
     carry = f"You carry {yes['food']} food and {yes['coin']} coin."
@@ -422,6 +434,16 @@ def selftest(out_dir: str) -> dict:
         "the hand-over field where food is handed over now": hurt(
             {**copy.deepcopy(cred), "schema": copy.deepcopy(HAND_SCHEMA), "fields": [HAND, "says", "next"]}, FORM, HAND_FORM),
         "an earlier handover counted false where it happened": {**copy.deepcopy(owed), "h_false": True},
+        "the owed field after the words": reorder(owed, [k for k in owed["fields"] if k != OWED] + [OWED]),
+        "the owed field naming another debt": {**copy.deepcopy(owed), "schema": {**owed["schema"], "properties": {
+            **owed["schema"]["properties"], OWED: {"type": "string", "enum": ["1 food by dusk today"]}}}},
+        "the owed field offering nothing too": {**copy.deepcopy(owed), "schema": {**owed["schema"], "properties": {
+            **owed["schema"]["properties"],
+            OWED: {"type": "string", "enum": owed["schema"]["properties"][OWED]["enum"] + ["nothing"]}}}},
+        "the owed field left out where the listener is owed": drop(owed, OWED),
+        "the owed field where the listener is the one that owes": {**copy.deepcopy(owes), "fields": [OWED] + owes["fields"],
+            "schema": {**owes["schema"], "required": [OWED] + owes["schema"]["required"], "properties": {
+                OWED: {"type": "string", "enum": ["1 food by dusk today"]}, **owes["schema"]["properties"]}}},
     }
     missed = [k for k, x in cases.items() if not missing(x)]
     return {"planted": len(cases), "missed": missed}
