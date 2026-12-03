@@ -500,7 +500,7 @@ byte-identical to reach-1's (only the engine field differs).
   what it must (the act for a gift; the offer, the receiver's answer and its earlier yes with roll under
   limit otherwise), and things move only out of hands that hold them.
 - **The client:** a villager's row and the E list carry "offer a trade", which opens the Trade panel
-  (`offer_box.gd`, `main.gd`): count boxes for what you give and what you want, a line saying what will be
+  (`offer_box.gd`, `ctl_inhabitant.gd`): count boxes for what you give and what you want, a line saying what will be
   sent, and Offer. The feed words the offer, the answer, the deal or why nothing moved.
 - **Tests:** `tests/test_deal.py` (39); the things row check in `tests/test_things.py` now also reads the affinity line and `client/godot/tests/test_offer.gd`.
 

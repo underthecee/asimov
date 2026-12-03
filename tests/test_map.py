@@ -321,7 +321,7 @@ def test_a_shop_step_waits_until_it_reaches_the_market():
 @pytest.mark.parametrize("families", [1, 7, 16, 25, 40, 60, 100])
 def test_no_drawn_road_tile_lies_inside_a_place_it_doesnt_lead_to(families):
     """The client draws a dirt path from the plaza's anchor straight to the anchor of each place that isn't a
-    home, about a tile wide (client/godot/scripts/main.gd, _draw_ground). The engine has no roads, so this pins
+    home, about a tile wide (client/godot/scripts/map_view.gd, _draw_ground). The engine has no roads, so this pins
     the layout the drawing leans on: every tile such a path covers is open ground or one of its two ends, never
     a home's lot, at any size of village. (The dry run of 2026-11-26 reported a road inside two homes; the
     tester had walked on the lots beside it.)"""

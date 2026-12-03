@@ -75,7 +75,7 @@ func _words() -> String:
 	if sums != ["Offer Ari 2 coin and a flower for 1 food.", "Give Ari 2 coin and a flower, asking nothing back.",
 			"Ask Ari for 1 food, offering nothing.", ""]:
 		return "the panel's line reads %s" % [sums]
-	# the server's offer puts the verb on Ari's row and in the E list; pressing it opens the panel (main.gd _choose)
+	# the server's offer puts the verb on Ari's row and in the E list; pressing it opens the panel (ctl_inhabitant.gd _choose)
 	var in_menu := LiveClient.menu(v).filter(func(it): return it["action"] == "offer" and int(it["target"]) == 4)
 	var e := Keys.items(v, 4, {4: "Ari"}, true).filter(func(it): return it["action"] == "offer")
 	if in_menu.size() != 1 or e.size() != 1 or e[0]["label"] != "Offer Ari a trade":
