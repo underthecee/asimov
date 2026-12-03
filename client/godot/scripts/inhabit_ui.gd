@@ -342,7 +342,7 @@ static func _receipt(e: Dictionary, d: Dictionary, mine: bool, a: String, me: Di
 				return "[color=#e07070]%s has gone; your words didn't reach them.[/color]" % gone.capitalize()
 			"target asleep":
 				return "[color=#e07070]%s is asleep and didn't hear you.[/color]" % gone.capitalize()
-	if str(d.get("action", "")) == "walk" and not d.get("ok", false) and why == "bedtime":  # hold-2: said once (main.gd)
+	if str(d.get("action", "")) == "walk" and not d.get("ok", false) and why == "bedtime":  # hold-2: said once (ctl_inhabitant.gd)
 		return "[color=#f0c060]It's bedtime: your body is heading home to sleep, and the keys won't move it until it wakes.[/color]"
 	if str(d.get("action", "")) == "go_to":  # go-to-1: where you're walking, and when you'll be there
 		var where := place(d.get("place"), me)

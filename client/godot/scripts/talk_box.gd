@@ -1,4 +1,4 @@
-# The Talk box's rules, apart from its widgets (main.gd draws them): whom the line in the box goes to, and what
+# The Talk box's rules, apart from its widgets (ctl_inhabitant.gd builds them): whom the line in the box goes to, and what
 # becomes of a line that can't be said. It reads what it is given and decides nothing about the world.
 # aipt3 (2026-11-20, Steering 09:07Z): 5 typed lines went to a villager the player hadn't meant (the list was
 # rebuilt under the click, and a pick who had left was replaced by the first name on it), and about 8 lines were

@@ -1,4 +1,4 @@
-# deal-1: the Trade panel's own rules, apart from the widgets (main.gd draws them): what each side may hold, the
+# deal-1: the Trade panel's own rules, apart from the widgets (ctl_inhabitant.gd builds them): what each side may hold, the
 # two sides an `offer` act carries, and a side in words. The engine checks every offer itself (who is in reach,
 # who holds what, hands, terms), settles it by its own rule, and the villager answers in its own words.
 extends RefCounted

@@ -1,4 +1,4 @@
-# Walking with the keys and the E key's list (walk-1), apart from the widgets: main.gd reads the keys and draws.
+# Walking with the keys and the E key's list (walk-1), apart from the widgets: ctl_inhabitant.gd reads the keys and map_view.gd draws.
 # The engine holds where the body stands. Between its ticks this moves the body on screen at the engine's own
 # walking speed, for drawing only; the tile is sent as a `walk` intent and the engine's answer is the truth.
 extends RefCounted
