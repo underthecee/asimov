@@ -10,7 +10,7 @@ import random
 
 import pytest
 
-from asiimov import contracts, inhabitant, verbs
+from asiimov import contracts, inhabitant, live, persist, verbs
 from asiimov import sim as S
 from asiimov.claims import RELAY
 from asiimov.contracts import BREACH_HEARD, DEFAULTS, KEPT_WARMS, breach_cost, due_words, later_ok, next_slot
@@ -22,6 +22,7 @@ from asiimov.replay import replay
 from asiimov.sim import TICKS_PER_DAY, WORKPLACE, Sim
 from test_relay import Rec, chat, credulous, held, of, others, say
 from test_relay import stakes as relay_stakes
+from test_inhabitant import intent
 from test_talk1 import hold
 
 NOON, DUSK = 72, 108
@@ -660,3 +661,61 @@ def test_the_invariants_catch_a_record_the_log_never_made_and_a_breach_before_it
         sim3._emit("mended", "rule", me3["id"], {"contract": br.data["contract"], "clause": br.data["clause"],
                                                  "to": t3["id"], "gives": gives, "breach": br.id, "back": 100}, [br.id])
     assert len([v for v in promise_violations(sim3.events, n) if "mended" in v]) == 2
+
+
+# ------------------------------------------------------------------ the flag, and a promise over the runner
+def test_the_flag_starts_a_new_world_only_and_the_runner_takes_a_promise(tmp_path, monkeypatch):
+    out = str(tmp_path / "w")
+    r = live.LiveRunner(out, StubMind(), 6, 20, relay=True, contracts=True)
+    assert persist.config(out)["contracts"] == {} and r.sim.state["stakes"]["contracts"] == {}
+    assert r.sim.events[0].data["population"]["stakes"]["contracts"] == {}
+    assert r.verbs()["act"]["later"] == {"give": ["food", "coin"], "want": ["food", "coin"], "due": {"72": "noon", "108": "dusk"}}
+    while r.sim.state["tick"] < TICKS_PER_DAY // 2:
+        r.step()
+    sim = r.sim
+    b = next(a["id"] for a in sim.state["agents"] if not a["asleep"] and a["place"] is not None
+             and a["sleep_tick"] > sim.state["tick"] + 40)
+    assert r.inhabit(b, "c1") is None
+    r.step()
+    me = sim.state["agents"][b]
+
+    def submit(iid, args):
+        return r.submit(intent(iid, "act", args, sim.state["tick"]), client="c1", scope="inhabitant")
+
+    for _ in range(40):
+        to = [o for o in sim.state["agents"] if o["id"] != b and sim.reach(me, o) and not o["asleep"]]
+        if to:
+            break
+        r.step()
+    t, due = to[0]["id"], TICKS_PER_DAY + NOON
+    for iid, args in (("x1", {"action": "offer", "target": t, "give": {}, "want": {}, "later": {"give": {}, "want": {}, "due": due}}),
+                      ("x2", {"action": "offer", "target": t, "give": {}, "want": {}, "later": {"give": {"coin": 1}, "want": {}, "due": due + 1}}),
+                      ("x3", {"action": "settle", "target": t, "later": {"give": {"coin": 1}, "want": {}, "due": due}})):
+        assert submit(iid, args)["reason"] == "bad_args", iid
+    n = len(sim.events)
+    assert submit("o1", {"action": "offer", "target": t, "give": {}, "want": {}, "later": {"give": {"coin": 1}, "want": {}, "due": due}}) is None
+    (iid, ack, seen, view), = r.take_due()
+    assert iid == "o1" and ack["status"] == "applied"
+    offered = [e for e in sim.events[n:] if e.kind == "offered"]
+    assert sim.events[n].data["later"] == {"give": {"coin": 1}, "want": {}, "due": due} and (not offered or offered[0].data["later"]["due"] == due)
+    assert submit("s1", {"action": "settle", "target": t}) is None
+    r.step()
+    r.finish()
+    plain = str(tmp_path / "plain")
+    p = live.LiveRunner(plain, StubMind(), 6, 12)
+    assert "contracts" not in persist.config(plain) and "later" not in p.verbs()["act"]
+    assert p.inhabit(0, "c1") is None
+    bad = p.submit(intent("o1", "act", {"action": "offer", "target": 1, "give": {}, "want": {}, "later": {"give": {"coin": 1}, "want": {}, "due": due}}, p.sim.state["tick"]), client="c1", scope="inhabitant")
+    assert bad["reason"] == "bad_args"  # a world that holds no promises takes none
+    p.finish()
+
+    async def serve(runner, *a, **k):
+        serve.stakes = runner.sim.state.get("stakes", {})
+
+    monkeypatch.setattr(live, "serve", serve)
+    with pytest.raises(SystemExit, match="started without --contracts"):
+        live.main(["--out", plain, "--no-warm-up", "--contracts"])
+    live.main(["--out", str(tmp_path / "s"), "--no-warm-up", "--agents", "8", "--sandbox"])
+    assert "contracts" not in serve.stakes  # not part of --sandbox until a play read has asked for it
+    live.main(["--out", str(tmp_path / "sc"), "--no-warm-up", "--agents", "8", "--sandbox", "--relay", "--contracts"])
+    assert serve.stakes["contracts"] == {} and {"things", "hold", "relay"} <= set(serve.stakes)
