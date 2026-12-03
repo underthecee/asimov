@@ -1250,7 +1250,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         if do in REACH_STEPS:
             b = self.state["agents"][t]
             if self._near(a, b) and not b["asleep"] and not (do == "tell" and self._body_between(a, b)) \
-                    and not (do == "deliver" and self._possessed(a)):  # contract-1: nor does a held body hand over by rule
+                    and not (do == "deliver" and self._errand_waits(a, holder)):  # contract-1: left to the player
                 if do == "seek":
                     self._meet(a, b, holder["event"])
                     return self._end_step(a, author, True, "met")

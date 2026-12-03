@@ -659,65 +659,111 @@ def test_a_later_answer_says_what_is_owed_between_the_two():
     assert "you owe them nothing" in mind3.of("answer", t3["id"])[-1].prompt  # nothing open: the line as it was
 
 
-@pytest.mark.parametrize("has", [True, False])
-def test_what_a_body_owes_with_no_due_time_is_the_players_to_hand_over_while_it_holds_it(has):
+@pytest.mark.parametrize("how", ["settles", "idles", "cant"])
+def test_what_a_taken_body_owes_with_no_due_time_waits_an_hour_for_the_player(how):
     # Review at #136 (reviews/repros/contract-1/owedbody.py): the rule handed an `owed` clause over, or broke it, in
-    # the name of a body the player had taken, with no act of the player's
+    # the name of a body the player had just taken. Steering 2026-12-03 23:50Z: for an hour after each order it is
+    # the player's to settle; after an idle hour the body's own day keeps its word, or finds it can't
     sim, me, t, _ = pair()
     put(sim, promise(t, give={"coin": 3}, theirs={"food": 1}))  # t owes the body 1 food
     c = record(sim)["clauses"][1]
     c["owed"], c["misses"], c["will"], c["weighed"] = 1, 3, 1, record(sim)["id"]  # as _deliver_ended leaves it
-    t["inv"]["food"], food = (2 if has else 0), me["inv"]["food"]
+    t["inv"]["food"], food = (0 if how == "cant" else 2), me["inv"]["food"]
     sim._eat = lambda a: None
     n = len(sim.events)
     sim.step([{"kind": "possess", "agent": t["id"]}])  # the player takes the one who owes; the two stay in reach
     assert sim._possessed(t) and not sim._possessed(me) and sim._near(t, me)
     run(sim, sim.state["tick"] + 3)
-    assert not of(sim.events[n:], "kept", "breach") and c["state"] == "open"  # nothing by rule while it is held
+    assert not of(sim.events[n:], "kept", "breach") and c["state"] == "open"  # nothing by rule in the player's hour
+    if how == "idles":  # no order for an hour: its own day hands it over, as any villager's would
+        (kept,) = of(run(sim, sim.state["tick"] + S.IDLE_TICKS), "kept")
+        assert kept.actor == t["id"] and sim.events[kept.parents[-1]].kind != "act" and sim._possessed(t)
+        assert kept.data["gives"] == {"food": 1} and sim.state["contracts"]["open"] == []
+        return
     evs = put(sim, {"kind": "act", "action": "settle", "target": me["id"]})
     (rc,) = [e for e in of(evs, "receipt") if e.data["action"] == "settle"]
-    if has:  # the player hands it over, as it would a due clause
+    if how == "settles":  # the player hands it over, as it would a due clause
         (kept,) = of(evs, "kept")
         assert kept.actor == t["id"] and kept.data["gives"] == {"food": 1} and rc.data["why"] == "settled"
         assert me["inv"]["food"] == food + 1 and sim.state["contracts"]["open"] == []
-    else:  # or can't, and no word is broken in its name: the clause waits
+    else:  # or can't, and no word is broken in its name while the hour runs
         assert (rc.data["ok"], rc.data["why"]) == (False, "nothing to give") and not of(evs, "kept", "breach")
-        t["inv"]["food"] = 0  # what its work brought in this tick
         n = len(sim.events)
-        sim.step([{"kind": "release"}])  # let go, it is a villager's again, and the rule's
-        sim.step([])  # (stepped bare: the log's own check wants the `missed` events this test's clause never had)
-        evs = sim.events[n:]
-        (br,) = of(evs, "breach")
-        assert br.actor == t["id"] and br.data["why"] == "couldn't" and not sim._possessed(t)
+        for _ in range(S.IDLE_TICKS + 1):  # (stepped bare: the log's own check wants the `missed` events this
+            t["inv"]["food"] = 0           # test's clause never had; its work brings food in, taken away here)
+            sim.step([])
+        (br,) = of(sim.events[n:], "breach")  # the hour over, its own day finds it has nothing to hand over
+        assert br.actor == t["id"] and br.data["why"] == "couldn't" and br.tick >= rc.tick + S.IDLE_TICKS
 
 
-@pytest.mark.parametrize("settles", [True, False])
-def test_a_delivery_under_way_hands_nothing_over_once_a_player_takes_the_body(settles):
-    # the same rule for an errand that had set out: after the hold's idle hour the body's own day walked it on and
-    # it handed the food over with no act of the player's
+@pytest.mark.parametrize("how", ["settles", "idles", "stays"])
+def test_a_delivery_under_way_when_a_player_takes_the_body_waits_an_hour_for_the_player(how):
+    # the same rule for an errand that had set out. The player settles it by hand; or leaves the body idle, and
+    # after the hour its own day walks on and hands it over; or keeps the body busy past the due time, which is no
+    # fault of the body's: it owes it at the next slot (`missed`, why "held"), not counted toward its misses
     sim, me, t, _ = pair()
     con = of(put(sim, promise(t, give={"coin": 3}, theirs={"food": 1})), "contract")[0]
     t["override"] = None
     t.update(place=next(p for p in ("woods", "market", "plaza", "workshop") if p != me["place"]), route=None)
-    n, took = len(sim.events), False
+    n, took = len(sim.events), None
     while sim.state["tick"] < DUSK + 2:
-        m, acts = len(sim.events), []
-        if of(sim.events[n:], "deliver_due") and not took:
-            acts, took = [{"kind": "possess", "agent": t["id"]}], True
-        elif settles and took and sim._near(t, me) and not of(sim.events[n:], "kept"):
+        m, acts, done = len(sim.events), [], of(sim.events[n:], "kept")
+        if of(sim.events[n:], "deliver_due") and took is None:
+            acts, took = [{"kind": "possess", "agent": t["id"]}], sim.state["tick"]
+        elif how == "settles" and took is not None and sim._near(t, me) and not done:
             acts = [{"kind": "act", "action": "settle", "target": me["id"]}]
-        elif settles and took and not of(sim.events[n:], "kept"):
+        elif how == "settles" and took is not None and not done:
             t.update(place=me["place"], route=None)  # the player walks its body over
+        elif how == "stays" and took is not None:
+            acts = [{"kind": "act", "action": "say", "target": me["id"], "text": "Wait."}]  # any order: the hour restarts
         sim.step(acts)
         check(sim, m)
-    evs = sim.events[n:]
-    assert took and not of(evs, "missed") and sim.state["contracts"]["open"] == []
-    if settles:
-        (kept,) = of(evs, "kept")
-        assert kept.parents[0] == con.id and sim.events[kept.parents[-1]].kind == "act" and not of(evs, "breach")
+    evs, c = sim.events[n:], con.data["clauses"][1]
+    assert took is not None and not of(evs, "breach")
+    if how == "stays":
+        (miss,) = of(evs, "missed")
+        assert miss.tick == DUSK + 1 and miss.actor == t["id"] and not of(evs, "kept")
+        assert miss.data == {"contract": con.id, "clause": 1, "to": me["id"], "due": TICKS_PER_DAY + NOON, "why": "held"}
+        now = record(sim)["clauses"][1]
+        assert (now["state"], now["due"], now.get("misses", 0)) == ("open", TICKS_PER_DAY + NOON, 0)
+        return
+    (kept,) = of(evs, "kept")
+    assert not of(evs, "missed") and sim.state["contracts"]["open"] == [] and kept.parents[0] == con.id and c["due"] == DUSK
+    by = sim.events[kept.parents[-1]]
+    if how == "settles":
+        assert by.kind == "act" and t["override"] is None  # and the errand ends with its clause
     else:
-        (br,) = of(evs, "breach")
-        assert br.tick == DUSK + 1 and br.actor == t["id"] and br.data["why"] == "late" and not of(evs, "kept")
+        assert by.kind == "deliver_due" and kept.tick >= took + S.IDLE_TICKS and sim._possessed(t)
+
+
+@pytest.mark.parametrize("idle", [False, True])
+def test_a_players_own_word_is_never_kept_for_it_and_is_broken_past_its_due_time(idle):
+    # C6, C7, as Steering confirmed 2026-12-03 23:53Z: what the player itself promised is handed over only by its
+    # `settle`, whether it keeps its body busy or leaves it idle, and past due it is a breach, because it chose it
+    sim, me, t, _ = pair()
+    put(sim, promise(t, want={"food": 1}, mine={"coin": 5}))  # food now, on credit: the body owes 5 coin by dusk
+    n = len(sim.events)
+    while sim.state["tick"] < DUSK + 2:
+        m = len(sim.events)
+        sim.step([] if idle else [{"kind": "act", "action": "say", "target": t["id"], "text": "Soon."}])
+        check(sim, m)
+    evs = sim.events[n:]
+    (br,) = of(evs, "breach")
+    assert br.actor == me["id"] and br.tick == DUSK + 1 and br.data["why"] == "late"
+    assert not of(evs, "kept", "missed", "weighed", "deliver_due")
+
+
+def test_a_players_own_word_is_its_bodys_once_the_player_lets_that_body_go():
+    # Steering 2026-12-03 23:53Z asked what happens: the goods went to that body, so the clause is its own, as any
+    # villager's is. Its nature decides (`weighed`) and its errand hands it over
+    sim, me, t, _ = pair()
+    con = of(put(sim, promise(t, want={"food": 1}, mine={"coin": 5})), "contract")[0]
+    sim.step([{"kind": "release"}])
+    sim._keep_limit = lambda o, w: 1000
+    evs = run(sim, DUSK + 2, free=[me])
+    (w,), (kept,) = of(evs, "weighed"), of(evs, "kept")
+    assert w.actor == kept.actor == me["id"] and kept.parents[0] == con.id and kept.data["gives"] == {"coin": 5}
+    assert sim.events[kept.parents[-1]].kind == "deliver_due" and not of(evs, "breach", "missed")
 
 
 # ------------------------------------------------------------------ what the player is sent
@@ -799,9 +845,10 @@ def test_a_played_world_holds_every_invariant_and_replays(seed):
 
 @pytest.mark.parametrize("seed", [2, 3, 9, 11])
 def test_a_played_world_with_body_switches_holds_every_invariant_and_replays(seed):
-    # Review at #136: the player takes bodies that owe something, some of them on their way to hand it over. A body
-    # a player holds keeps or breaks no word by rule (promise_violations), and no errand outlives its clause
-    # (state_violations). On the engine before that fix these four seeds each broke one of the two
+    # Review at #136: the player takes bodies that owe something, some of them on their way to hand it over. What
+    # the rules leave to the player they leave alone (promise_violations), and no errand outlives its clause
+    # (state_violations). On the engine before that fix seeds 3, 9 and 11 each broke one of the two; in seed 2 a
+    # taken body left idle hands over by its own day, which is the rule
     sim = session(seed, switch=True)
     ev = sim.events
     assert len(of(ev, "possess")) >= 5 and len(of(ev, "contract")) >= 5 and of(ev, "kept") and of(ev, "deliver_due")

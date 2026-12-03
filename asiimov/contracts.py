@@ -317,24 +317,44 @@ class Contracts:
         return _clamp(self._contract_params()["keep_base"] + (tr["honesty"] - 500) // 4
                       + (tr["conscientiousness"] - 500) // 8 + affinity // 8)
 
+    def _own_word(self, rec: dict, c: dict) -> bool:
+        """Whether clause `c` is a player's own word: owed by the body that made the offer (the `contract` event's
+        actor; only a player's offer opens a contract), while a player holds that body. It is the player's to keep,
+        with `settle`, idle or not, and past its due time it is broken (C6, C7). Once the player lets that body go
+        the clause is the body's, as any villager's is, since the goods went to it."""
+        return c["by"] == self.events[rec["id"]].actor and self._possessed(self.state["agents"][c["by"]])
+
+    def _rule_waits(self, o: dict, rec: dict, c: dict) -> bool:
+        """Whether the rules leave clause `c` to the player this tick (Steering 2026-12-03 23:50Z, after Review at
+        #136). Its own word: always (_own_word). One the body owed before the player took it: for an hour after
+        each order, the hold's hour (Sim._idle); after that the body's own day keeps its word, as it does a supply
+        run (hold-1: its acts return to it; its claims never do while it is held, Claims._body_between)."""
+        return self._own_word(rec, c) or (self._possessed(o) and not self._idle(o))
+
+    def _errand_waits(self, a: dict, holder: dict) -> bool:
+        """Whether a `deliver` errand that has reached the one it owes hands nothing over yet (_rule_waits)."""
+        rec = self._contract(holder["contract"])
+        return rec is not None and self._rule_waits(a, rec, rec["clauses"][holder["clause"]])
+
     def _deliver_due(self, a: dict):
         """The rule that keeps a villager's word: from `window` ticks before a clause falls due, a villager with
         no one-off step running, not sick and holding what it owes sets out to the one it owes, to hand it over
         (a `deliver` errand, like a supply run or a tell's; a running intent waits). It goes in its own free time
         (Sim._errand_free), and from work only in the clause's last hour. Whether it means to is its nature's, one
         keyed roll per clause when the window opens (`weighed`). One that means to and holds less food than it
-        owes goes to the market for it first (_fetch). Never a player's body: its promise is the player's to keep,
-        with `settle`. That holds for an errand already under way when a player takes the body (Review at #136
-        found the `owed` case): it hands nothing over on arriving, a delivery that runs out so writes no `missed`,
-        and the clause is broken past its due time unless the player settled it or let the body go in time."""
+        owes goes to the market for it first (_fetch). Never for a player's own word, which is the player's to
+        keep with `settle`; a body a player holds comes here only once it has been idle for an hour (Sim.step), and
+        then sets out for what it owed before the player took it (_rule_waits)."""
         cfg = self._contract_params()
-        if cfg is None or a["override"] or self._possessed(a) or not self._contracts() \
+        if cfg is None or a["override"] or not self._contracts() \
                 or str(a["id"]) in self.state.get("sick", {}).get("ill", {}):
             return
         agents, tick = self.state["agents"], self.state["tick"]
         free = self._errand_free(a)  # relay-1's gate for a rule's errand: its own time, outside a work block
         for rec, i in self._owed(a["id"]):
             c = rec["clauses"][i]
+            if self._rule_waits(a, rec, c):
+                continue
             if c.get("owed"):  # no due time left: handed over when the two next meet, so it has it by then
                 if free and c.get("will") and self._fetch(a, rec, i):
                     return
@@ -409,13 +429,13 @@ class Contracts:
         2026-12-03 05:09Z: one who prepaid never loses the goods to a lapse): the clause stays open with no due
         time (`missed` with no `due`; `owed` on the clause) and no errand, and is handed over by rule when the two
         are next in reach (_contracts_due)."""
-        if ok or why != "time ran out" or self._possessed(a):
-            return  # a body a player took on its way hands nothing over by rule (Sim._act), and no miss excuses it
+        if ok or why != "time ran out":
+            return
         from .sim import TICKS_PER_DAY, offer_side
         rec = self._contract(ov["contract"])
         c = rec["clauses"][ov["clause"]] if rec is not None else None
-        if c is None or c["state"] != "open":
-            return
+        if c is None or c["state"] != "open" or self._rule_waits(a, rec, c):
+            return  # (an errand the rules left to the player ran out: its due time is _contracts_due's to judge)
         agents, cfg = self.state["agents"], self._contract_params()
         w, what = agents[c["to"]], offer_side(c["what"])
         c["misses"] = c.get("misses", 0) + 1
@@ -527,9 +547,12 @@ class Contracts:
         sick in bed at its due time, that hadn't decided against it, owes it at the next slot instead (`missed`,
         why "sick"): being ill breaks no word, and it doesn't count toward the misses that end its errands. A
         clause left with no due time (`owed`: its deliveries kept finding nobody) is handed over now if the two
-        are in reach and awake; one who no longer holds it then has broken its word ("couldn't"). Never by a body a
-        player holds (Review at #136): what it owes is the player's to hand over, with `settle`, as _deliver_due
-        leaves a due clause to it; the rule takes it up again once the body is let go."""
+        are in reach and awake; one who no longer holds it then has broken its word ("couldn't"). Not while the
+        rules leave the clause to the player (_rule_waits; Review at #136 found it handed over for a body just
+        taken). And a due time that passes in the hour after a player's order to a body that owed it before the
+        player took it is no fault of the body's either (Steering 2026-12-03 23:50Z): it owes it at the next slot
+        (`missed`, why "held"), again not counted, unless its nature had already decided against it. A player's
+        own word past due is broken."""
         from .sim import TICKS_PER_DAY
         tick, ill, agents = self.state["tick"], self.state.get("sick", {}).get("ill", {}), self.state["agents"]
         for rec in list(self._contracts()):
@@ -539,7 +562,7 @@ class Contracts:
                 o = agents[c["by"]]
                 if c.get("owed"):
                     w = agents[c["to"]]
-                    if not o["asleep"] and not w["asleep"] and self._near(o, w) and not self._possessed(o):
+                    if not o["asleep"] and not w["asleep"] and self._near(o, w) and not self._rule_waits(o, rec, c):
                         if self._has(o, c["what"]):
                             self._perform(rec, i, [c["weighed"]])
                         else:
@@ -547,10 +570,12 @@ class Contracts:
                     continue
                 if tick <= c["due"]:
                     continue
-                if str(o["id"]) in ill and c.get("will") != 0 and not self._possessed(o):
+                own = self._own_word(rec, c)
+                why = "held" if not own and self._rule_waits(o, rec, c) else "sick" if str(o["id"]) in ill else None
+                if why and c.get("will") != 0 and not own:
                     c["due"] = next_slot(c["due"], TICKS_PER_DAY)
                     self._emit("missed", "rule", o["id"], {"contract": rec["id"], "clause": i, "to": c["to"],
-                                                           "due": c["due"], "why": "sick"}, [rec["id"]])
+                                                           "due": c["due"], "why": why}, [rec["id"]])
                     continue
                 self._breach(rec, i)
 

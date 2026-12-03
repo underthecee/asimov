@@ -8,8 +8,8 @@ from .claims import CUT, RANK, WORDS, words
 from .contracts import KINDS, SLOTS, counts_ok
 from .events import ORIGINS, Event
 from .sim import (
-    DAWN, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim, offer_empty,
-    offer_side_ok,
+    DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
+    offer_empty, offer_side_ok,
 )
 from .things import FIXTURES, GROWN, THINGS
 from .worldmap import REACH, SEE, near, on_map, own_tiles, place_at, slot, tile_at, travel_ticks
@@ -405,17 +405,33 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
     who owed the clause it names, to the one it was owed, of exactly what the clause holds; a clause ends once; a
     `breach` comes after the clause's due time (as the last `missed` moved it), never before, and of a clause left
     with no due time only for want of the goods; and a `mended` cites a `breach` of its actor's to the same one,
-    hands over exactly what that left owed, gives back half its cost, and mends it once. And a body a player holds
-    keeps or breaks no word by rule (Review at #136): its `kept` cites the player's own `settle`, it writes no
-    `missed`, and its `breach` is of a clause past its due time, never of one left with none."""
+    hands over exactly what that left owed, gives back half its cost, and mends it once. And what the rules leave
+    to the player (Review at #136; Steering 2026-12-03 23:50Z): a player's own word, the clause its body owes of a
+    contract that body offered, is handed over only by the player's `settle` and has no `missed`; a clause its
+    body owed before the player took it has, within IDLE_TICKS of the player's last order, no `kept` but by
+    `settle`, no `missed` but why "held" and no `breach` but one its nature had decided; and a `missed` says
+    "held" only then."""
     out = []
-    held = _body_at(events, start, lambda e: e.kind in ("kept", "breach", "missed"))
+    whose, body, order = {}, None, 0  # by event id: whether a player held its actor, and for how long with no order
+    if any(e.kind in ("kept", "breach", "missed") for e in events[start:]):
+        for e in events:
+            if e.kind in ("possess", "release"):
+                body, order = (e.data.get("agent"), e.tick) if e.kind == "possess" else (None, order)
+            elif e.kind == "act" and e.origin == "player":
+                order = e.tick
+            elif e.id >= start and e.kind in ("kept", "breach", "missed"):
+                whose[e.id] = (body == e.actor, e.tick - order < IDLE_TICKS)
     for e in events[start:]:
         d = e.data
-        if e.id in held and held[e.id] == e.actor:
+        if e.kind in ("kept", "breach", "missed"):
+            held, fresh = whose[e.id]
+            own = held and events[e.parents[0]].actor == e.actor
             by = events[e.parents[-1]]
-            if e.kind == "missed" or (e.kind == "kept" and (by.kind, by.data.get("action")) != ("act", "settle")):
-                out.append(f"event {e.id}: {e.kind} by rule, by a body a player holds")
+            by_rule = (by.kind, by.data.get("action")) != ("act", "settle")
+            waits = own or (held and fresh)
+            if (e.kind == "kept" and waits and by_rule) or (e.kind == "missed" and (own or (d.get("why") == "held") != waits)) \
+                    or (e.kind == "breach" and held and fresh and not own and d["why"] != "wouldn't"):
+                out.append(f"event {e.id}: {e.kind} by rule where the clause was the player's to settle")
         if e.kind == "contract":
             cited = [events[p] for p in e.parents]
             deal = next((c for c in cited if c.kind == "deal"), None)
@@ -431,8 +447,7 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
                     and x.parents[0] == con.id and x.data["clause"] == d["clause"]]
             due = ([c["due"]] + [x.data["due"] for x in mine if x.kind == "missed"])[-1] if c is not None else 0
             what = d.get("gives") if e.kind == "kept" else d.get("owed")
-            early = e.kind == "breach" and (d["why"] != "couldn't" or held[e.id] == e.actor if due is None
-                                            else e.tick <= due)
+            early = e.kind == "breach" and (d["why"] != "couldn't" if due is None else e.tick <= due)
             if c is None or e.actor != c["by"] or d["to"] != c["to"] or what != c["what"] \
                     or any(x.kind != "missed" for x in mine) or early:
                 out.append(f"event {e.id}: {e.kind} {d}")
