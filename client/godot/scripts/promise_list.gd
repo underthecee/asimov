@@ -134,16 +134,17 @@ static func lines(book: Dictionary, me_id: int, names: Dictionary, tick: int) ->
 		for c in book[cid]:
 			var other := int(c["to"]) if int(c["by"]) == me_id else int(c["by"])
 			var who := str(names.get(other, "someone"))
+			var first := str(names.get(other, "Someone"))  # where the name opens the line
 			var what := Offer.words(c["what"], {})
 			var key := int(c["due"]) if c["due"] != null else 1 << 30
 			if c["state"] == "open" and int(c["by"]) == me_id:
 				mine.append([key, "You owe %s %s %s." % [who, what, when(c["due"], tick)]])
 			elif c["state"] == "open":
-				theirs.append([key, "%s owes you %s %s." % [who, what, when(c["due"], tick)]])
+				theirs.append([key, "%s owes you %s %s." % [first, what, when(c["due"], tick)]])
 			elif c["state"] == "broken" and int(c["by"]) == me_id:
 				broken.append([key, "[color=#e07070]You broke your word to %s: %s is still owed. Hand it over to make good.[/color]" % [who, what]])
 			elif c["state"] == "broken":
-				broken.append([key, "[color=#e07070]%s broke their word to you: %s is still owed.[/color]" % [who, what]])
+				broken.append([key, "[color=#e07070]%s broke their word to you: %s is still owed.[/color]" % [first, what]])
 	var out := []
 	for group in [mine, theirs, broken]:
 		group.sort_custom(func(a, b): return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))

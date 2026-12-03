@@ -20,6 +20,7 @@ var to := -1
 var act_id := ""
 var sent := -1
 var due := -1
+var who := ""
 
 
 func _init() -> void:
@@ -102,6 +103,8 @@ func _words() -> String:
 		Promises.take(book, e, 3)
 	if Promises.lines(book, 3, names, 81) != ["Ari owes you 1 food by dusk today."]:
 		return "the list reads %s after the yes" % [Promises.lines(book, 3, names, 81)]
+	if Promises.lines(book, 3, {}, 81) != ["Someone owes you 1 food by dusk today."]:
+		return "the list reads %s for a villager whose name isn't known" % [Promises.lines(book, 3, {}, 81)]
 	Promises.take(book, evs[3], 3)
 	if Promises.lines(book, 3, names, 110) != ["Ari owes you 1 food by noon tomorrow."]:
 		return "the list reads %s after the miss" % [Promises.lines(book, 3, names, 110)]
@@ -158,6 +161,12 @@ func _on_tick(m: Dictionary) -> void:
 					me.walk(Vector2i(int(awake[0]["pos"][0]), int(awake[0]["pos"][1])))
 			else:
 				to = int(near[0])
+				who = ""  # the list and every line name the villager as the server names them, never a pronoun
+				for p in v["present"] + v.get("seen", []):
+					if int(p["id"]) == to:
+						who = str(p["name"])
+				if who == "":
+					return _fail("the view doesn't name villager %d, who is in reach" % to)
 				if int(v["coin"]) < 5:
 					return _fail("the body has under 5 coin to pay ahead with: %s" % [v])
 				var dues := Promises.dues(int(v["tick"]))
@@ -176,15 +185,15 @@ func _on_tick(m: Dictionary) -> void:
 					return god.control("step")
 				if not Words.WHY.has(str(r["data"].get("why", ""))):
 					return _fail("the offer was refused with a reason the client has no words for: %s" % [r["data"]])
-				print("offer refused by a limit: %s" % Words.describe(r, me.me, {to: "them"}))
+				print("offer refused by a limit: %s" % Words.describe(r, me.me, {to: who}))
 				return _pass()
 			else:
 				var offered: Array = me.seen_events.filter(func(e): return e["kind"] == "offered" and int(e["actor"]) == me.agent \
 						and int(e["tick"]) >= sent)
 				if offered.is_empty() or not offered[0]["data"].has("later") or int(offered[0]["data"]["later"]["due"]) != due:
 					return _fail("the offer wasn't put with its promise: %s" % [offered])
-				var line := Words.describe(offered[0], me.me, {to: "them"})
-				if not line.begins_with("You offer them 5 coin now for 1 food by "):
+				var line := Words.describe(offered[0], me.me, {to: who})
+				if not line.begins_with("You offer %s 5 coin now for 1 food by " % who):
 					return _fail("the offer reads \"%s\"" % line)
 				var reply: Array = me.seen_events.filter(func(e): return e["kind"] == "reply" and int(e["actor"]) == to \
 						and int(e["tick"]) >= sent and int(e["data"]["with"]) == me.agent and e["data"].has("answer"))
@@ -195,15 +204,15 @@ func _on_tick(m: Dictionary) -> void:
 					var book := {}
 					for e in me.seen_events:
 						Promises.take(book, e, me.agent)
-					var list := Promises.lines(book, me.agent, {to: "them"}, int(v["tick"]))
+					var list := Promises.lines(book, me.agent, {to: who}, int(v["tick"]))
 					var yes := str(reply[0]["data"]["answer"]) == "yes"
 					var made: Array = me.seen_events.filter(func(e): return e["kind"] == "contract" and int(e["tick"]) >= sent)
-					if yes != (not made.is_empty()) or yes != (list == ["them owes you 1 food %s." % Promises.when(due, int(v["tick"]))]):
+					if yes != (not made.is_empty()) or yes != (list == ["%s owes you 1 food %s." % [who, Promises.when(due, int(v["tick"]))]]):
 						return _fail("answer %s, contract %s, and the list reads %s" % [reply[0]["data"]["answer"], made, list])
 					print("offered %d 5 coin now for 1 food later at tick %d, answered %s; the list: %s" % [to, sent,
 							reply[0]["data"]["answer"], list])
 					if yes:
-						print(Words.describe(made[0], me.me, {to: "them"}))
+						print(Words.describe(made[0], me.me, {to: who}))
 					return _pass()
 	if ticks > 200:
 		return _fail("nobody awake in reach to trade with in 200 ticks (phase %d)" % phase)

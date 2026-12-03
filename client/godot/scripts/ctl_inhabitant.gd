@@ -165,6 +165,7 @@ func _build_inhabit_ui() -> void:
 	ui["myplan"] = _panel(feed_box, "Your plan")
 	var ctl := HFlowContainer.new()
 	feed_box.add_child(ctl)
+	ui["plan_parts"] = [feed_box.get_child(feed_box.get_child_count() - 3), ui["myplan"], ctl]  # head, lines, buttons
 	var ahead := CheckButton.new()
 	ahead.text = "Plan ahead"
 	ahead.tooltip_text = "On: actions and places you press line up in your plan instead of happening now."
@@ -787,6 +788,16 @@ func _trade_open(t: int) -> void:
 	_refresh_trade()
 
 
+func _later_room() -> void:
+	## contract-1: the villager's answer to a promise arrives in the feed, so the feed keeps at least two lines
+	## while the later row is open. The row's room comes from your own plan, folded away until the row closes.
+	var open: bool = ui["trade"].visible and ui["trade_later"].visible
+	for part in ui["plan_parts"]:
+		part.visible = not open
+	ui["feed"].custom_minimum_size = Vector2(0, 2 * ui["feed"].get_theme_font("normal_font").get_height(
+			ui["feed"].get_theme_font_size("normal_font_size")) + 4 if open else 0)
+
+
 func _trade_later_clear() -> void:
 	trade_later = {"give": {}, "want": {}}
 	for k in trade_later_spin:
@@ -816,6 +827,7 @@ func _refresh_trade() -> void:
 	var box: VBoxContainer = ui["trade"]
 	box.visible = trade_to >= 0 and not client.view.is_empty()
 	if not box.visible:
+		_later_room()
 		return
 	var v: Dictionary = client.view
 	var who := str(names.get(trade_to, "#%d" % trade_to))
@@ -854,6 +866,7 @@ func _refresh_trade() -> void:
 	# contract-1: the later rows, in a world that holds promises; the due times follow the clock, the pick kept
 	ui["trade_later_on"].visible = Promises.held(client.welcome.get("verbs", {}).get("act", {}))
 	ui["trade_later"].visible = ui["trade_later_on"].visible and ui["trade_later_on"].button_pressed
+	_later_room()
 	var dues := Promises.dues(int(v["tick"]))
 	if ui["trade_later"].visible and dues != trade_dues:
 		var due: OptionButton = ui["trade_due"]
