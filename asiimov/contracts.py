@@ -570,6 +570,15 @@ class Contracts:
         self._contract_close(rec)
         return bid
 
+    def _made_good(self, y: dict) -> set:
+        """The breaches `y` holds a claim of the repair of (a claim whose origin is a `mended` event): their event
+        ids. Empty in a world that holds no promises. Such a breach is no longer passed on by `y` (Claims._gossip):
+        the repair's claim, "promised ... and handed it over late", says both."""
+        if self._contract_params() is None:
+            return set()
+        return {self.events[h["origin"]].data["breach"] for h in y.get("claims", [])
+                if h["k"] == "late" and self.events[h["origin"]].kind == "mended"}
+
     def _heard_word(self, x: dict, c: dict, eid: int):
         """`x` has just taken up claim `c`, that someone broke their word or made it good, in event `eid` (a talk,
         or a `told`): the one hook in relay-1's uptake (Sim._pass). relay-1 leaves a claim to the minds (R4); a

@@ -35,6 +35,23 @@ open: the most tells one villager holds open for one player; past it, it takes n
 TELL_BEFORE_SAYS = False
 # relay-1b (F-a): a tell's true state, as an answer's first fields state it: still open, delivered, or lapsed
 TELL_STATES = {"open": "not yet told", "told": "told", "lapsed": "never got to"}
+# relay-2b (plan/relay-2b-notes.md; Steering 2026-12-03 08:44Z): the stake's own part, stakes["relay"]["voice"], for a
+# world where a claim that passes is said aloud and its listener answers in words. a_day: the most passes one villager
+# words in a day, as the teller; the rest pass silently, as they do without it. A world without it is relay-2a's.
+# The kind order (Steering 2026-12-03 11:03Z; Voice._voice_room): a claim that is neither a theft nor a refusal
+# (RANK over 1) uses only the lines before the day's last, which is kept for a theft or a refusal.
+VOICE = {"a_day": 3}
+# How a recorded voice call is found beside its villager's own request of the tick (0), a reflection's retry (1)
+# and a private decision (2): the teller's line, and the listener's turn.
+PASS_ATTEMPT, HEARD_ATTEMPT = 3, 4
+# relay-2b (Steering 2026-12-03 11:26Z, after the words read): a listener's turn is words only, and the engine holds
+# no act for it. The turn says so, state first, as an answer states a message's (F-a): the tail says "You do nothing
+# more about it now." with the facts, before the ask, and the reply opens with HEARD_STATE, a field with one value. The
+# second words read (2026-12-03, research/relay2/words-registration.md) passed this form on every bar, with 7 of 216
+# answers promising an act nothing holds; the plain turn, {says} (False), failed with 35 of 216. The plain form stays
+# behind the switch so that read's bank can be rebuilt.
+HEARD_STATES_NOTHING = True
+HEARD_STATE = ("you do now", "nothing")
 CUT = "…"  # how a cut quote ends, so a mind reads it as partial (Steering 2026-12-03 03:58Z)
 HEADING = "# What I've been told"
 SHOWN_ANSWER, SHOWN_DAY = 3, 2  # R7: the most claims an answer's prompt shows, and a plan's or a reflection's
@@ -61,6 +78,10 @@ WORDS = {
     "ask_refused": "{W} asked {p} for food, and {p} said no",
     "buy_met": "{W} asked to buy food from {p}, and {p} sold 1 food",
     "buy_refused": "{W} asked to buy food from {p}, and {p} said no",
+    # relay-2a: an ask that met the engine's own no (the one asked keeps its last food). The sentence says what the
+    # receipt says, "nothing to spare", and never that anyone said no
+    "ask_none": "{W} asked {p} for food, and {p} had nothing to spare",
+    "buy_none": "{W} asked to buy food from {p}, and {p} had nothing to spare",
     "trade_met": "{W} came to {p} for {x}, and {p} sold it",
     "trade_refused": "{W} came to {p} for {x}, and {p} said no",
     # contract-1 (asiimov/contracts.py): a promise the world held, broken or kept. Written by the engine from the
@@ -69,6 +90,18 @@ WORDS = {
     "kept": "{p} promised {w} {x} and handed it over",
     "late": "{p} promised {w} {x} and handed it over late",
 }
+
+# relay-2a (S2, S3; Steering 2026-12-03 08:00Z): what is news first. A theft, then a refusal of an ask, then a gift,
+# a share, a met ask or words said, then a trade, a sale or its refusal. A talk pair passes the lowest number first,
+# and a holder past its `keep` drops the highest first. The player's claims rank by kind like anyone's.
+# contract-1 (Steering 2026-12-03 11:57Z): a broken word ranks with a theft, a wrong done to the one it was owed and
+# the first news of a promise worth carrying; a word kept, or kept late, ranks with a gift.
+RANK = {"stole": 0, "rob_tried": 0, "broke": 0,
+        "asked_no": 1, "ask_refused": 1, "ask_none": 1, "want_no": 1,
+        "said": 2, "gave": 2, "asked_yes": 2, "ask_met": 2, "want_yes": 2, "kept": 2, "late": 2,
+        "offer_yes": 3, "offer_no": 3, "offer_gone": 3, "want_gone": 3, "bought_yes": 3, "bought_no": 3,
+        "buy_met": 3, "buy_refused": 3, "buy_none": 3, "trade_met": 3, "trade_refused": 3}
+assert set(RANK) == set(WORDS)
 
 
 def words(k: str, x: str, by: str, to: str, hops: int) -> str:
@@ -97,6 +130,15 @@ def cut(quote: str, n: int) -> str:
 def said(c: dict) -> str:
     """The claim as one sentence, with its quoted words where it has any."""
     return c["what"] + (f': "{c["quote"]}"' if c["quote"] else "")
+
+
+def yours(c: dict, by: str) -> str:
+    """relay-2b: the claim as the engine says it to its holder, where a prompt speaks to "you" (the "# Now" of a
+    pass or of a listener's turn). First-hand, the holder is "you"; further out it is the claim's own sentence,
+    which names no "me". `by`: the name of the one it is about."""
+    if c["hops"]:
+        return said(c)
+    return WORDS[c["k"]].format(p=by, w="you", W="You", wv="you", x=c["x"]) + (f': "{c["quote"]}"' if c["quote"] else "")
 
 
 def line(c: dict, names: dict, ticks_per_day: int, stranger: bool = False) -> str:

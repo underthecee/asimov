@@ -198,15 +198,18 @@ def test_a_dead_server_stops_the_ask_early(pack, tmp_path):
 def test_an_interrupted_ask_stops_calling_the_model(pack, tmp_path):
     """Re-review of PR #9: Ctrl-C in the main loop left every queued job to make its call."""
     import _thread
+    import threading
     import time
 
     class Interrupting(SoulMind):
-        calls = 0
+        calls, lock = 0, threading.Lock()
 
         def decide(self, req):
-            Interrupting.calls += 1
-            if Interrupting.calls == 20:
-                _thread.interrupt_main()  # SIGINT to the main thread, as Ctrl-C would
+            with Interrupting.lock:  # four workers count: unlocked, two could both be the 20th, or none
+                Interrupting.calls += 1
+                twentieth = Interrupting.calls == 20
+            if twentieth:
+                _thread.interrupt_main()  # SIGINT to the main thread, as Ctrl-C would, once
             time.sleep(0.002)
             return super().decide(req)
     path = str(tmp_path / "answers.jsonl")

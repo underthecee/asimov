@@ -538,7 +538,9 @@ def test_those_who_heard_of_the_breach_keep_it_until_they_hear_it_was_made_good(
     assert x["belief_causes"][f"late:{me['id']}"] == talk.id
     assert sim._rel(x, me["id"])["affinity"] == ax + BREACH_HEARD // 2
     assert sim._credit(x, me) == (60 + sim._rel(x, me["id"])["affinity"] // 10) * DEFAULTS["heard_credit"] // 100
-    # one who hears of the repair first is not cooled by the old breach after it
+    # one who hears of the repair first is not cooled by the old breach after it. It does hear the repair first:
+    # a breach ranks with a theft (relay-2a), and one who knows it was made good passes only the repair on
+    assert sim._made_good(t) == {br.id} and sim._gossip(t, z, sim.state["tick"])["k"] == "late"
     chat(sim, t, z)
     assert held(z, "late") and not any(k.endswith(f":{me['id']}") for k in z["beliefs"])
     az = sim._rel(z, me["id"])["affinity"]

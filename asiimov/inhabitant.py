@@ -29,7 +29,10 @@ SEEN = {"activity": ("activity", "place", "arrive", "from"), "arrive": ("place",
         "contract": ("parties", "with", "clauses"), "kept": ("contract", "clause", "to", "gives"),
         "breach": ("contract", "clause", "to", "owed"), "missed": ("contract", "clause", "to", "due"),
         "mended": ("contract", "clause", "to", "gives", "breach"),
-        "halt": ("pos", "place", "depart", "arrive")}  # reach-1: a walker the player hailed or spoke to stops
+        "halt": ("pos", "place", "depart", "arrive"),  # reach-1: a walker the player hailed or spoke to stops
+        # relay-2b: what one villager says aloud to another as it passes something on, and the answer; overheard
+        # within reach (the words), seen from further off (that it spoke)
+        "voiced": ("to", "says", "turn")}
 SEEN_NAMING = {**SEEN, "receipt": ("action", "ok", "why", "to", "answered")}  # also a receipt for an act aimed at it
 # Another's act aimed at it that failed before reaching it: it saw nothing (and "no coin" would show another's
 # purse). Kept when it settles a held ask (parents beyond the act: the ask), which the villager did see.
@@ -37,7 +40,9 @@ UNSEEN_WHY = ("target not here", "target asleep", "no coin")
 # reach-1 (Steering 2026-11-23 20:26Z): what sight alone shows of someone who is neither at its place nor in
 # reach: who stands where, and that someone spoke, without the words. No activity, sleep, meal, sale or deal.
 SIGHT = {"activity": ("place", "arrive", "from"), "arrive": ("place",), "halt": ("pos", "place", "depart", "arrive"),
-         "talk": ("with", "place"), "said": ("with", "place"), "reply": ("with",), "offered": ("with", "place")}
+         "talk": ("with", "place"), "said": ("with", "place"), "reply": ("with",), "offered": ("with", "place"),
+         "voiced": ("to",)}
+APART = ("reply", "voiced")  # words the engine marked `apart`: said once the player's body had walked out of reach
 
 
 def _pos(sim, a) -> list[int]:
@@ -241,7 +246,7 @@ def witnessed(e: dict, aid: int, here: set, tick: int, near: set | None = None) 
     if e["actor"] == aid or e["kind"] in PUBLIC:
         return True
     if e["kind"] in SEEN_NAMING and any(e["data"].get(k) == aid for k in NAMES):
-        if e["kind"] == "reply" and e["data"].get("apart"):
+        if e["kind"] in APART and e["data"].get("apart"):
             # hold-2 (B1.4): an answer spoken after it walked out of reach isn't heard. It is seen answering if the
             # speaker is still in sight (scrub leaves no words), and gets nothing otherwise, nor from a backlog:
             # what came of it is on its own receipt or deal
@@ -311,7 +316,7 @@ def scrub(e: dict, aid: int, log=None, near: set | None = None) -> dict:
     answer the engine marked `apart` (spoken once this villager had walked out of reach)."""
     if e["actor"] == aid:  # its own, with its own intent's goal and steps (what it meant to do)
         data = {k: v for k, v in e["data"].items() if k not in ("stream", "index", "pick_stream", "jitter_min")}
-    elif e["kind"] in SIGHT and ((e["kind"] == "reply" and e["data"].get("apart")) or (
+    elif e["kind"] in SIGHT and ((e["kind"] in APART and e["data"].get("apart")) or (
             near is not None and e["actor"] not in near and not any(e["data"].get(k) == aid for k in NAMES))):
         data = {k: e["data"][k] for k in SIGHT[e["kind"]] if k in e["data"]}
     else:

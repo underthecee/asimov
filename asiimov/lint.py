@@ -52,12 +52,12 @@ PKG = os.path.dirname(os.path.abspath(__file__))
 # imports has to be put here or in MIND_SIDE.
 SIM_CORE = ("__init__.py", "sim.py", "rng.py", "params.py", "worldmap.py", "memory.py", "events.py", "replay.py", "persist.py", "verbs.py", "things.py", "claims.py", "contracts.py",
             "sim_base.py", "sim_movement.py", "sim_economy.py", "sim_sickness.py", "sim_talk.py", "sim_claims.py", "sim_player.py",
-            "sim_things.py", "sim_deals.py")
+            "sim_things.py", "sim_deals.py", "sim_voice.py")
 # The parts of Sim: the files its own base classes live in (the split of 2026-12-03, a pure move out of sim.py). A
 # method of Sim is a method of Sim wherever it is written, so the order rule runs on these files whole, as it does
 # on sim.py. A base of Sim defined anywhere else is a finding (sim_bases).
 SIM_PARTS = ("sim_movement.py", "sim_economy.py", "sim_sickness.py", "sim_talk.py", "sim_claims.py", "sim_player.py",
-             "sim_things.py", "sim_deals.py", "contracts.py")
+             "sim_things.py", "sim_deals.py", "sim_voice.py", "contracts.py")
 # Imported by the engine but on the far side of the mind interface: what a mind returns is origin "mind",
 # recorded verbatim and replayed from the log, so it may sample (NoisyMind uses os.urandom; a reply carries
 # float sampling settings). Not checked by int/rng/keyed. tests/test_lints.py pins this to exactly minds.py.
@@ -96,10 +96,13 @@ ORDER_MIND_REACH = {
     "_fly": "pace-2 (engine 38): called only by _commit; it files this tick's plan/reflect requests in "
             "state['inflight'] and returns the replies due now, unapplied; _commit applies them in its "
             "_order-ranked loop, and a lost call (restart) is asked again here without being applied",
-    "_send": "pace-2 (engine 38): called only by _fly; asks one filed request (inline when workers <= 1, else on "
-             "a thread) and returns a Future; nothing is applied",
+    "_send": "pace-2 (engine 38): called only by _fly and _voice_fly; asks one filed request (inline when workers "
+             "<= 1, else on a thread) and returns a Future; nothing is applied",
+    "_voice_fly": "relay-2b (engine 52): called only by _commit; it files the passes and turns queued in "
+                  "state['voice'] into state['voicing'] and returns the replies due now, unapplied; _commit applies "
+                  "them in its _order loop, and a lost call (restart) is asked again here without being applied",
 }
-ORDER_CALLERS = {"_fly": ("_commit",), "_send": ("_fly",)}
+ORDER_CALLERS = {"_fly": ("_commit",), "_send": ("_fly", "_voice_fly"), "_voice_fly": ("_commit",)}
 ORDER_READERS = ("_setup", "snapshot", "_order", "__init__")
 
 # int: math functions that stay in the integers.

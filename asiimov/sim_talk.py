@@ -197,7 +197,9 @@ class Talk:
         if action == "buy_from" and a["inv"]["coin"] < price:
             return self._receipt(a, eid, action, False, "no coin", extra=to)
         if t["inv"]["food"] <= 1:  # they keep one for themselves
-            return self._receipt(a, eid, action, False, "nothing to spare", extra=to)
+            rid = self._receipt(a, eid, action, False, "nothing to spare", extra=to)
+            self._none_claim(a, t, action, rid)
+            return rid
         if self._awaits_answer(t):
             return self._hold_ask(a, t, action, eid)
         return self._share_answer(a, t, action, eid)

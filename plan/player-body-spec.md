@@ -585,6 +585,73 @@ byte-identical to reach-1's (only the engine field differs).
     your sister that Bane is coming" names Bane, so only Bane is offered and the sister can't be taken through
     the answer ("tell your sister I'm coming" names no one and still can). `sizing_1b.py --log` counts it in
     the AI playtest.
+- **relay-2a, engine 51: what villagers do to each other is news too** (plan/relay-1-spec.md S1 to S5; the act
+  kinds as Steering ruled them 2026-12-03 08:00Z, research/relay2/act-kinds.md). One first-hand claim an act,
+  held by the one it was done to, through the same writer as the player's (`Sim._claim`, `Sim._new_claim`):
+  - a noticed theft, held by the victim (`stole`, `rob_tried`); an unnoticed one makes none;
+  - a gift, held by the receiver (`gave`: `give_food`, `give_coin`, and a neighbour's `help`);
+  - an ask that was met or refused, held by the asker about the one asked (`ask_met`, `ask_refused`), and a
+    refused sale (`buy_refused`). Where the one asked kept its last food, the engine's own no, the sentence says
+    "had nothing to spare" and never "said no" (`ask_none`, `buy_none`; `Sim._none_claim`);
+  - nothing for a sale that went through (the supply run, `buy_from` sold), for an act that never reached the
+    other (not there, asleep, no coin), or for a talk, a meeting or a visit. Nothing in a player's body for what
+    a villager did to it: the player saw it. No witnesses: only the one it was done to holds it first.
+  - **What is passed and kept, by kind** (`claims.RANK`): a theft, then a refused ask, then a gift, a met ask or
+    words said, then a trade or its refusal. A talk pair passes the highest kind first and the newest within
+    it, a held tell before all; a holder past `keep` drops the lowest kind first and the oldest within it, the
+    one just taken weighed like the rest: a full holder of bigger news hears smaller news and doesn't keep it
+    (Review, #131). Never one held for an open tell. The player's claims rank by kind like anyone's. One
+    exception on arrival, for any party (Steering 2026-12-03 11:47Z): a claim spoken to the holder directly, or
+    delivered to it for a tell, stays as it arrives, so the answer and the tell taken in it have the claim;
+    from the next arrival on it is weighed like the rest, unless a tell holds it.
+  - **A world with nobody playing now differs with the stake** (S5): its talks name the claims they pass, and
+    the minds' prompts show what they were told. No act, receipt, meal or step differs. The `thief:` belief
+    travels as it did, beside the claim; a claim about a villager still reaches only someone who has met them.
+  - **The take-up draw is keyed by the claim's first facts, never by an event's number** (Steering 2026-12-03
+    10:19Z; `Claims._claim_key`): the tick it began in, who did it to whom, its kind, and its place among the
+    events of that tick that are like its first one (the same kind of event by the same actor). An event's
+    number moves whenever an event of a new kind is logged before it, so a later stake that only adds events
+    would otherwise pass other claims than the world without it.
+  - Sized at $0: research/relay2/sizing_2a.py and sizing-2a.md.
+- **relay-2b, engine 52: a claim that passes is said aloud, and its listener answers**
+  (plan/relay-2b-notes.md, accepted by Steering 2026-12-03 08:44Z, cut to words only at 11:26Z after its words
+  read; `asiimov/sim_voice.py`). Behind `relay.voice` (`claims.VOICE`, `asiimov.live --relay --relay-voice`; not
+  part of `--sandbox` or of `--relay`). A relay world without it is engine 51's log.
+  - **The pass is made by rule, as before**, in the tick of its talk or its `told`. The words come after and
+    gate nothing: a voiced world differs from the same world with every pass silent only in its own events.
+    That holds because the take-up draw is keyed by what the claim is and never by an event's number
+    (relay-2a's `Claims._claim_key`).
+  - **The line.** The next commit asks the teller for one line, kind `pass`, reply `{says}`, beside its own
+    request and never in its place. The tail states the claim as the engine holds it for the teller, who told
+    it, and why it is said where there is a why (a player asked). Landed, it is a `voiced` event (turn `pass`).
+    A teller is asked for at most `a_day` (3) lines a day, in a kind order (Steering 2026-12-03 11:03Z;
+    `Voice._voice_room`): a gift, a met ask or a line someone said uses only the first 2, and the third is kept
+    for a theft or a refusal. What isn't said passes all the same.
+  - **The answer.** A landed line asks the listener once, kind `heard`. Its tail quotes the teller's line whole
+    with the engine's own sentence beside it, and says whether it knows the one it is about. The reply is its
+    words back, a second `voiced` (turn `heard`). The teller gets no turn back: 2 calls a voiced pass.
+  - **Words only.** The engine holds no act for a listener's turn: no `do`, no `whom`, no tell of its own, no
+    walk. The first words read (2026-12-03, research/relay2/words-registration.md) found that a free act field
+    beside free words is two separate choices on 32B one-shot (14 of 35 spoken promises kept, 144 of 158 acts
+    unsaid), so the act came out. What a listener does about news comes through its ordinary plans, which show
+    the claim. The turn states that nothing more is done (`claims.HEARD_STATES_NOTHING`): the tail says "You do
+    nothing more about it now." with the facts, before the ask, and the reply opens with a field `you do now`
+    whose one value is `nothing`. The second words read (2026-12-03) passed this form on every bar (7 of 216
+    answers promise an act) and failed the plain `{says}` turn (35 of 216).
+  - **Silent.** A pass or an answer that is not asked is an `unvoiced` event with its reason: asleep, a
+    player's body (either of the two), sick, a call out, a request of its own this tick, the claim gone, the
+    teller past its share, the listener asleep, or a reply with no words. A player who takes either of the two
+    while a call is out gets no line from it: the reply lands as `unvoiced` "body" and no turn follows. No
+    line is said by a player's body or to it (`voice_violations` holds it). The claim passed all the same.
+  - **Pacing.** A voice call is out like a plan under pace-2 (two ticks, one a villager at a time, asked again
+    after a restart); elsewhere it lands in the commit that filed it. On the model server it waits in the plan
+    lane, behind an answer to the player.
+  - **Memory.** The words reach no villager's memory: the pass already left its note with both, in the
+    engine's words, so a line that drifts from the claim moves nobody further than the claim does.
+  - **The player overhears.** A `voiced` by someone within the body's reach is sent with its words; from
+    further off, only that they spoke. The claim is never sent. The feed shows "Ari tells Bo: ..." and
+    "Bo answers Ari: ...".
+  - Tests: `tests/test_relay2b.py`. Sized at $0: research/relay2/tool-2b/sizing_2b.py and sizing-2b.md.
 - **A deliberation can't name `tell`** (Review, #126): its reply names only what its menu or a plan's step
   offers (`verbs.MIND_ACTS`), so a stray "tell" there is an unknown action, as in engine 48.
 - **`tell` is a row of the verb table** (`Sim._do_tell`): tell(whom, claim), the claim by its id, by default what
