@@ -28,9 +28,11 @@ ANSWER_TICKS = 6  # a line said within an hour of that person's line to you answ
 BOOT, BOOT_SEED = 10000, 24
 
 
-def villagers(out: str, until: int | None = None) -> dict:
+def villagers(out: str, until: int | None = None, struck: set | None = None) -> dict:
     """One run: {"arm", "seed", "rows": [per adult: weights, role, the behaviors], "seeds": [...], "health": {...}}.
-    `until`: read only the ticks up to this one (a run that was stopped early, or every arm at the same length)."""
+    `until`: read only the ticks up to this one (a run that was stopped early, or every arm at the same length).
+    `struck`: lines the hand read found do not carry the news, as (arm, world, news id, tick, from, to); they are
+    not counted."""
     events = _read(os.path.join(out, "events.jsonl"))
     if until is not None:
         events = [e for e in events if e.tick < until]
@@ -82,6 +84,8 @@ def villagers(out: str, until: int | None = None) -> dict:
         holders, lines = {se.actor: 0, se.data["to"]: 1}, []
         for e in by_mind:
             if e.tick < se.tick or not any(k in e.data["text"].lower() for k in keys):
+                continue
+            if struck and (cfg["arm"], g["seed"], c["id"], e.tick, e.actor, e.data["with"]) in struck:
                 continue
             new = e.data["with"] not in holders
             if new and e.actor in holders:
@@ -238,8 +242,13 @@ def main():
     ap.add_argument("--out")
     ap.add_argument("--md")
     ap.add_argument("--until-tick", type=int, help="read every run only up to this tick")
+    ap.add_argument("--struck", help="json list of [arm, world, news id, tick, from, to]: lines the hand read struck")
     args = ap.parse_args()
-    runs = [villagers(r, args.until_tick) for r in args.runs]
+    struck = None
+    if args.struck:
+        with open(args.struck) as fh:
+            struck = {tuple(x) for x in json.load(fh)}
+    runs = [villagers(r, args.until_tick, struck) for r in args.runs]
     res = read(runs)
     if args.out:
         with open(args.out, "w") as fh:
