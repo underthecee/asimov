@@ -2,7 +2,7 @@
 
 G5's play checklist, line 3: every act shows what happened and why, in words, refusals included. The
 client's Words.WHY (written to client/godot/scripts/verb_words.gd from the verb table) must word every `why` a receipt can carry. The
-engine's set is read from sim.py's source (a literal `why` passed to _receipt, or returned with an ok
+engine's set is read from the source of sim.py and its parts (asiimov/sim_*.py) (a literal `why` passed to _receipt, or returned with an ok
 flag) and from a seeded session of random player acts, so a new `why` fails here until it's worded."""
 import ast
 import os
@@ -46,10 +46,18 @@ def _strings(w) -> set[str]:
     return set()  # a variable: its values are literals the scan finds where they're made
 
 
+def engine_sources() -> list[str]:
+    """sim.py and its parts beside it (asiimov/sim_*.py): a method of Sim gives its receipt wherever it is written."""
+    here = os.path.dirname(S.__file__)
+    parts = sorted(n for n in os.listdir(here) if n.startswith("sim_") and n.endswith(".py"))
+    assert len(parts) >= 9, parts
+    return [S.__file__] + [os.path.join(here, n) for n in parts]
+
+
 def source_whys() -> set[str]:
-    tree = ast.parse(open(S.__file__).read())
     out = set()
-    for node in ast.walk(tree):
+    nodes = [node for path in engine_sources() for node in ast.walk(ast.parse(open(path).read()))]
+    for node in nodes:
         if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "_receipt" and len(node.args) >= 5:
             out |= _strings(node.args[4])
         if isinstance(node, ast.Assign) and [getattr(t, "id", None) for t in node.targets] == ["why"]:

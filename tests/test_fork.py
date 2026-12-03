@@ -12,6 +12,7 @@ import re
 import pytest
 
 import asiimov.sim as sim_mod
+import asiimov.sim_economy as economy_mod  # where FARM_YIELD is read since the split of 2026-12-03
 from asiimov.fork import (SICK_HOUR_TICK, ForkLeak, ForkMind, divergence, genesis_change_tick, live_calls, live_seed,
                           replay_twin, run_twin, summary, with_sick_cases)
 from asiimov.minds import MindReply, NoisyMind, StubMind
@@ -86,7 +87,7 @@ def logs(events):
 def test_a_fork_twin_is_the_full_rerun_and_moves_nothing_outside_the_cone(monkeypatch, farm_yield, seed, family):
     # Yield 1 is the engine 1-4 famine, where a fire spreads through theft and kin; (1, 6, 9) is a
     # world where a stub served from the record misses a theft (see the stub test below).
-    monkeypatch.setattr(sim_mod, "FARM_YIELD", farm_yield)
+    monkeypatch.setattr(economy_mod, "FARM_YIELD", farm_yield)
     base = world(PromptMind(), seed)
     truth = world(PromptMind(), seed, player=fire(family))
     twin, mind = run_twin(base.events, PromptMind(), player=fire(family))
@@ -262,7 +263,7 @@ def test_stub_twins_are_full_reruns(monkeypatch):
     # StubMind reads who carries food from its view, which the prompt doesn't show. Served from the
     # record, its twin keeps an old answer where a full rerun changes it (seed 1, family 1, yield 1 all year
     # under year-1; family 0 with pay; seed 2, family 1 with the tithe; seed 6 on the map; 11 at engine 8; 3 at engine 7, 9 at engine 6), so stub controls run with serve=False.
-    monkeypatch.setattr(sim_mod, "FARM_YIELD", 1)
+    monkeypatch.setattr(economy_mod, "FARM_YIELD", 1)
     monkeypatch.setitem(sim_mod.DEFAULT_STAKES["year"], "yields", [1] * 7)  # the same scarcity under the year (B5)
     base = Sim(1, 50, StubMind()); base.run(4); base.finish()  # seed 1, family 5 since supply-1 (seed 2, family 1 at trade-1)
     truth = Sim(1, 50, StubMind()); truth.run(4, fire(5)); truth.finish()

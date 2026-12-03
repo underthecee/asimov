@@ -1,0 +1,464 @@
+"""Food and coin: work and its yield, the stall and its price, the year, supply runs, eating, buying, alms.
+
+A part of Sim (asiimov/sim.py). The stakes it reads are genesis's (population["stakes"]: economy, year, trade). The
+methods were moved here whole from sim.py on 2026-12-03; the log and every prompt are byte for byte what they were.
+"""
+from .sim_base import DEFAULT_STEP_TICKS, TICKS_PER_DAY, TRADE_FAILS, TRADE_INPUT, WORKPLACE, _clamp
+
+FOOD_PRICE = 3
+FARMER_SELL_PRICE = 2
+# Food per completed unit of farm work. At 1, 33 farmers made about 100 food a day against about
+# 267 meals of need (t1h-4b), so the plain world was a famine from day 2. At 3 the same work
+# makes about 300.
+FARM_YIELD = 3
+# Coin per unit of non-farm work: what a farmer gets for the same unit's food, so a day's work buys
+# a day's meals. At 2 (engine 1-4) a 4B guard earned about 3 coin a day against about 8 for meals.
+WORK_WAGE = FARM_YIELD * FARMER_SELL_PRICE
+MARKET_KEEP_DAYS = 2  # market stock above this many days of village need spoils each night
+
+GIFT_COIN = FOOD_PRICE      # give_coin hands over one meal's price: Sim._gift_coin, which reads the live price
+
+STALL_PARENTS = 8  # a price step or failed buy cites at most this many of the latest stall buys (or sells)
+
+
+class Economy:
+    # ------------------------------------------------------------------ what a villager reads of the market
+    def _market_belief(self, a: dict) -> str:
+        """What the agent last saw of the market today, if it was empty (T16c's Y1). The latest look wins,
+        so a market seen empty and then stocked again says nothing. Deliberations only, as A/B'd."""
+        seen, tick = a["market_seen"], self.state["tick"]
+        if not seen or seen["food"] > 0 or seen["tick"] >= tick or seen["tick"] // TICKS_PER_DAY != tick // TICKS_PER_DAY:
+            return ""
+        m = (seen["tick"] % TICKS_PER_DAY) * 10
+        return f" When you were at the market at {m // 60:02d}:{m % 60:02d}, it had no food."
+
+    def _economy(self, a: dict) -> str:
+        """What any villager knows about making a living: what this role's work pays, and where food is
+        sold. Not in SCHEMA (L11). At engine 5, 4B planned no work on 39% of non-farm plan-days, hungry
+        and broke, because nothing in the prompt said work earns coin."""
+        rate = max(1, self._work_rate(a))
+        hours = max(1, (-(-3000 // rate) * 10 + 30) // 60)  # ticks per unit of work, in whole hours
+        where = WORKPLACE.get(a["role"])
+        if a["role"] == "farmer" and self._food_yield(a) == 0:  # only a capped famine arm gets here
+            s = f"The {where} will give no more food today."
+        elif a["role"] == "farmer":
+            s = (f"Working at the {where} yields {self._food_yield(a)} food about every {hours} hours; what you"
+                 f" don't keep you sell at {self._sell_price()} coin each.")
+        elif where is None or a["role"] in ("child", "elder"):
+            s = "You don't work for pay; when you have no food you eat from your family's."
+        else:
+            s = f"Working at the {where} pays {WORK_WAGE} coin about every {hours} hours."
+        # "open at all hours": at engine 6, 4B answered "wait" to 0.195 of deliberations, some citing a
+        # closed market, which never exists (T1j).
+        return s + f" Food costs {self._price()} coin and is sold only at the market, which is open at all hours."
+
+    # ------------------------------------------------------------------ work and its yield
+    def _harvest(self, a: dict) -> int:
+        """Food actually made by one completed unit of farm work. A hook so an arm can cap the day's
+        total; the prompt reads the per-unit _food_yield, which has no side effects."""
+        return self._food_yield(a)
+
+    def _food_yield(self, a: dict) -> int:
+        """Food from one completed unit of farm work. A hook so experiment arms can change it. Under the year
+        (B5) it is the day of the year's yield."""
+        y = self._year()
+        if y:
+            return y["yields"][self.state["tick"] // TICKS_PER_DAY % len(y["yields"])]
+        return FARM_YIELD
+
+    def _habit(self, a: dict) -> str:
+        """No-LLM habit layer for hours the plan doesn't cover, driven by needs and traits."""
+        n, t, w = a["needs"], a["traits"], a["need_weights"]
+        if n["fatigue"] > 750:
+            return "rest"
+        if n["loneliness"] > 600 - t["extraversion"] // 3:
+            return "socialize"
+        if (a["role"] not in ("child", "elder") and w["wealth"] >= w["belonging"]
+                and a["inv"]["coin"] < 10 + w["wealth"] // 5):
+            return "work"
+        if t["openness"] > 600 and w["novelty"] >= 100:
+            return "explore"
+        return "home"
+
+    def _farmer_sells(self, a: dict):
+        keep = 3 + a["cognition"]["planning_horizon_days"] // 2
+        surplus = a["inv"]["food"] - keep
+        if surplus > 0:
+            a["inv"]["food"] -= surplus
+            a["inv"]["coin"] += surplus * self._sell_price()
+            self.state["market_food"] += surplus
+            sid = self._emit("sell", "rule", a["id"], {"food": surplus},
+                             [p for p in [a["plan_event"]] + self._price_cause() if p is not None])
+            self._stall_moved("sells", sid)
+
+    def _market_cap(self) -> int:
+        """MARKET_KEEP_DAYS of the village's meals, from each agent's metabolism and sleep."""
+        rise = sum((1440 - a["rhythm"]["sleep_need_min"]) // 10 * (a["body"]["metabolism"] // 100)
+                   + a["rhythm"]["sleep_need_min"] // 10 * (a["body"]["metabolism"] // 200)
+                   for a in self.state["agents"])
+        return MARKET_KEEP_DAYS * rise // 450
+
+    def _work_rate(self, a: dict) -> int:
+        """Work progress per tick: the body's own speed, pulled toward its trade's mean under pay (B5). The pull is
+        to the trade's mean, not the village's, so each trade (and so food and coin made) keeps its capacity.
+        Rounded to nearest from the trade's exact sum, so the trade's mean is kept to within rounding, unbiased."""
+        r = a["body"]["strength"] * a["body"]["stamina"] // 1000
+        p = self.state.get("stakes", {}).get("pay")
+        if p and a["role"] not in ("child", "elder"):
+            total, n = self._trade_speed(a["role"])
+            pull = p["pull_pct"]
+            r = (pull * total + (100 - pull) * n * r + 50 * n) // (100 * n)
+        if str(a["id"]) in self.state.get("sick", {}).get("ill", {}):  # sick-1: half pace
+            r //= 2
+        tr = self.state.get("stakes", {}).get("trade")
+        if tr and not self._supplied(a):
+            r = r * tr["slow_pct"] // 100  # DEP-a trade-1: without inputs from its suppliers held (today's or yesterday's, supply-1)
+        elif tr and self._trade_needs(a) and not self._possessed(a):
+            r = r * (100 + tr["gain_pct"]) // 100  # supply-1: a held input is worth something (steering 21:32Z)
+        return r
+
+    def _trade_speed(self, role: str) -> tuple[int, int]:
+        """A trade's summed body speed and head count: fixed by genesis (bodies and roles never change), so cached."""
+        cache = self.__dict__.setdefault("_trade_speed_cache", {})
+        if role not in cache:
+            xs = [b["body"]["strength"] * b["body"]["stamina"] // 1000 for b in self.state["agents"] if b["role"] == role]
+            cache[role] = (sum(xs), max(1, len(xs)))
+        return cache[role]
+
+    def _tithe(self):
+        """Midnight: each adult gives the chest its share of the coin it carries above the free amount (B5)."""
+        t = self.state.get("stakes", {}).get("tithe")
+        if not t:
+            return
+        for a in self.state["agents"]:
+            if a["role"] in ("child", "elder"):
+                continue
+            k = max(0, a["inv"]["coin"] - t["free"]) * t["rate_pct"] // 100
+            if k:
+                a["inv"]["coin"] -= k
+                self.state["chest"] += k
+                self._emit("tithe", "rule", a["id"], {"coin": k})
+                self._note(a["id"], f"paid {k} coin to the village chest")  # no IMPORTANT_WORDS key: not a gift (L27)
+
+    def _spend_chest(self):
+        """The day's end: the chest spends what it holds above its reserve on the village; that coin is gone."""
+        t = self.state.get("stakes", {}).get("tithe")
+        if t and self.state["chest"] > t["reserve"]:
+            spent = self.state["chest"] - t["reserve"]
+            self.state["chest"] = t["reserve"]
+            self._emit("chest_spent", "rule", None, {"coin": spent, "chest": t["reserve"]})
+
+    # ------------------------------------------------------------------ trade-1 (DEP-a)
+    def _trade_needs(self, a: dict) -> list[str]:
+        return list(self.state.get("stakes", {}).get("trade", {}).get("needs", {}).get(a["role"], []))
+
+    def _supplied(self, a: dict) -> bool:
+        """Whether a holds every input its trade needs: one bought today or yesterday lasts (supply-1). The player's
+        body is exempt: the rule sends it nowhere."""
+        if self._possessed(a):
+            return True
+        day = self.state["tick"] // TICKS_PER_DAY
+        return all(a.get("supplied", {}).get(n, 0) >= day - 1 for n in self._trade_needs(a))  # genesis stocks day 0's
+
+    def _in_work_block(self, a: dict) -> bool:
+        """Whether what authors a's hour is work: the running intent step, else the plan block, else the habit."""
+        _, step, _ = self._running(a)
+        if step is not None:
+            return step["do"] == "work"
+        hour = self._hour()
+        block = next((b for b in reversed(a["plan"]) if b["start_h"] <= hour < b["end_h"]), None)
+        return (block["activity"] if block else a["habit"]) == "work"
+
+    def _supplier(self, a: dict, need: str) -> dict | None:
+        """Whom a gets a trade's input from: the one it last got it from, unless that failed; else, among that trade's
+        working adults outside a's family, the one with the fewest customers (a lasting tie), then a keyed draw."""
+        ag, sup = self.state["agents"], a.setdefault("suppliers", {})
+        s = sup.get(need)
+        if s is not None and not a.get("supply_failed", {}).get(need):
+            return ag[s]
+        load = self.state["trade_load"]
+        cands = [o["id"] for o in ag if o["role"] == need and o["family"] != a["family"] and o["id"] != s]
+        if not cands:
+            return None
+        pick = min(cands, key=lambda o: (load.get(str(o), 0), self.rng.raw(f"supplier:{a['id']}:{need}", o), o))
+        if s is not None:
+            load[str(s)] -= 1
+        load[str(pick)] = load.get(str(pick), 0) + 1
+        sup[need], a.setdefault("supply_failed", {})[need] = pick, 0
+        return ag[pick]
+
+    def _trade_due(self, a: dict):
+        """trade-1's rule: a working adult whose trade needs others' inputs, with no one-off step running, goes to
+        the supplier of the first input it hasn't bought today once that supplier is up, to buy it (price coin); a
+        running intent pauses and resumes after. One finished try per input a day. No mind is asked. supply-1 (G1-r,
+        research/g1r/diagnosis.md): the run waits until the villager is outside a work block, unless its input has
+        lapsed, and a sick villager makes none."""
+        tr = self.state.get("stakes", {}).get("trade")
+        if (not tr or a["override"] or self._possessed(a) or str(a["id"]) in self.state.get("sick", {}).get("ill", {})
+                or (self._supplied(a) and self._in_work_block(a))):
+            return
+        day = self.state["tick"] // TICKS_PER_DAY
+        tried = a.setdefault("trade_try", {})
+        for need in self._trade_needs(a):
+            if a.get("supplied", {}).get(need) == day or tried.get(need) == day:
+                continue
+            b = self._supplier(a, need)
+            if b is None or b["asleep"]:
+                continue
+            eid = self._emit("trade_due", "rule", a["id"], {"to": b["id"], "need": need},
+                             [a["plan_event"]] if a.get("plan_event") is not None else [])
+            # a running intent is paused, not dropped: the override takes precedence (_running) and the intent
+            # resumes when the run ends (steering on #66, for minds' coherence)
+            a["override"] = {"do": "trade", "target": b["id"], "left": tr["step_ticks"], "event": eid, "need": need}
+            return
+
+    def _trade_ended(self, a: dict, need: str, ok: bool, why: str):
+        """A supply run ended: the day's try is used up, and only the supplier's own failure (no time to reach it,
+        no coin for it, the player's no) re-chooses it. A run another step replaced before it ended is tried
+        again later the same day (review on #66)."""
+        a.setdefault("trade_try", {})[need] = self.state["tick"] // TICKS_PER_DAY
+        if not ok and why in TRADE_FAILS:
+            a.setdefault("supply_failed", {})[need] = 1  # ints: no bools in state
+
+    def _trade(self, a: dict, b: dict, eid: int, parents=()) -> int:
+        """trade-1: a buys an input from b, its supplier, for price coin; it lasts through tomorrow (supply-1); they
+        meet (close contact)."""
+        price, need = self.state["stakes"]["trade"]["price"], b["role"]
+        if a["inv"]["coin"] < price:
+            return self._receipt(a, eid, "trade", False, "no coin", extra={"to": b["id"]}, parents=parents)
+        a["inv"]["coin"] -= price
+        b["inv"]["coin"] += price
+        a.setdefault("supplied", {})[need] = self.state["tick"] // TICKS_PER_DAY
+        a["supply_failed"][need] = 0
+        rid = self._receipt(a, eid, "trade", True, "supplied", extra={"to": b["id"], "coin": price}, parents=parents)
+        for x, y in ((a, b), (b, a)):
+            r = self._met(x, y["id"])
+            r["affinity"] = min(1000, r["affinity"] + 20)
+        what = TRADE_INPUT[need]
+        self._note(a["id"], f"got {what} from {b['name']} for {price} coin")
+        self._note(b["id"], f"sold {what} to {a['name']} for {price} coin")
+        a["beliefs"][f"supplier:{need}"] = f"I get my {what} from {b['name']}"
+        a["belief_causes"][f"supplier:{need}"] = rid
+        self._close_contact(a, b, rid)
+        return rid
+
+    # ------------------------------------------------------------------ the year and the stall (B5 year-1)
+    def _year(self) -> dict | None:
+        return self.state.get("stakes", {}).get("year")
+
+    def _winter(self, day: int) -> bool:
+        y = self._year()
+        return bool(y) and y["yields"][day % len(y["yields"])] == 0
+
+    def _price(self) -> int:
+        """The food price in force this tick: the stall's, set at the end of the last tick, or FOOD_PRICE."""
+        return self.state["stall"]["price"] if "stall" in self.state else FOOD_PRICE
+
+    def _sell_price(self) -> int:
+        return self._price() - 1 if "stall" in self.state else FARMER_SELL_PRICE
+
+    def _gift_coin(self) -> int:
+        """give_coin hands over one meal's price."""
+        return self._price() if "stall" in self.state else GIFT_COIN
+
+    def _day_need(self) -> int:
+        """A day of the village's meals (fixed by genesis: metabolisms and sleep never change)."""
+        return self._market_cap() // MARKET_KEEP_DAYS
+
+    def _price_now(self) -> int:
+        p, s, n = self._year()["prices"], self.state["market_food"], self._day_need()
+        return p[0] if s >= n else p[1] if 2 * s >= n else p[2] if 4 * s >= n else p[3]
+
+    def _stall_moved(self, side: str, eid: int):
+        """Remember a buy or sell that moved the stall's stock, the cause a later price step or failed buy cites."""
+        if "stall" in self.state:
+            xs = self.state["stall"][side]
+            xs.append(eid)
+            del xs[:-STALL_PARENTS]
+
+    def _stall_cause(self, side: str) -> list[int]:
+        return list(self.state["stall"][side]) if "stall" in self.state else []
+
+    def _failed_buy_cause(self, why: str) -> list[int]:
+        """What else made a market buy fail (B5 year-1, review of #48): an empty stall cites the latest buys that
+        emptied it; too little coin cites the price step that put the price above its base, if it is above."""
+        if "stall" not in self.state:
+            return []
+        if why == "no stock":
+            return self._stall_cause("buys")
+        return self._price_cause()
+
+    def _price_cause(self) -> list[int]:
+        """The price step in force, when the price is off its base: a trade at that price cites it (steering on
+        #48), so a raised price links a buy, a sell, a buy_from, a give_coin or a "no coin" failure to the buys
+        that raised it."""
+        st = self.state.get("stall")
+        if not st or st["price"] == self._year()["prices"][0] or st["step"] is None:
+            return []
+        return [st["step"]]
+
+    def _reprice(self):
+        """The tick's end: the price follows the stall's stock. A step cites the latest buys that drew the stock
+        down (a rise) or the latest sells that filled it (a fall)."""
+        st = self.state["stall"]
+        new = self._price_now()
+        if new != st["price"]:
+            side = "buys" if new > st["price"] else "sells"
+            st["step"] = self._emit("price", "rule", None,
+                                    {"price": new, "was": st["price"], "stock": self.state["market_food"]},
+                                    self._stall_cause(side))
+            st["price"] = new
+
+    def _stock_for_winter(self, a: dict):
+        """On the harvest day (the last day with a yield before winter), an awake working adult that has been up
+        two hours and can pay a meal goes to the market and lays in its share of the household's winter meals:
+        3 a day for itself and its share of the family's children and elders (_stock_share), over the winter.
+        A rule, no ask. A possessed body is the player's to move, so it gets no order."""
+        y = self._year()
+        if not y or a["role"] in ("child", "elder") or self._possessed(a):
+            return
+        tick, n_days = self.state["tick"], len(y["yields"])
+        day = tick // TICKS_PER_DAY
+        if self._winter(day) or not self._winter(day + 1):
+            return
+        st = self.state["stall"]
+        woke = tick - (a["sleep_tick"] - (1440 - a["rhythm"]["sleep_need_min"]) // 10)
+        done = st.setdefault("stocked", {})
+        if done.get(str(a["id"])) == day or woke < 12 or a["inv"]["coin"] < self._price():
+            return
+        done[str(a["id"])] = day
+        winter = next(k for k in range(1, n_days + 1) if not self._winter(day + k)) - 1
+        n = 3 * winter * self._stock_share(a)
+        eid = self._emit("stock", "rule", a["id"], {"order": n, "winter_days": winter}, [])
+        st["orders"][str(a["id"])] = {"n": n, "event": eid}  # filled only by this trip's buy, dropped at day's end
+        a["override"] = {"do": "shop", "target": None, "left": DEFAULT_STEP_TICKS, "event": eid}
+
+    def _stock_share(self, a: dict) -> int:
+        """The people a worker stocks for: itself and its share of the family's children and elders, split among
+        the family's workers, any remainder to the lowest ids (steering on #48: each person's meals once)."""
+        ags, fam = self.state["agents"], self.state["families"][a["family"]]["members"]
+        workers = sorted(m for m in fam if ags[m]["role"] not in ("child", "elder"))
+        deps = sum(1 for m in fam if ags[m]["role"] in ("child", "elder"))
+        i = workers.index(a["id"])
+        return 1 + deps // len(workers) + (1 if i < deps % len(workers) else 0)
+
+    def _spoil(self):
+        """Food left on the stall past a cap rots overnight, so a fed village still needs its farmers. Under the
+        year (B5) the stall keeps what it holds from the harvest night through winter."""
+        day = self.state["tick"] // TICKS_PER_DAY
+        if self._winter(day) or self._winter(day + 1):
+            return
+        cap = self._market_cap()
+        if self.state["market_food"] > cap:
+            lost = self.state["market_food"] - cap
+            self.state["market_food"] = cap
+            self._emit("spoil", "rule", None, {"market_food_lost": lost, "cap": cap})
+
+    def _meals_left_today(self, a: dict) -> int:
+        """Meals _eat will take before this agent's bedtime, counting the one due now (at least 1).
+        buy_food buys this many, so one trip to the market feeds the rest of the day."""
+        rise = max(0, a["sleep_tick"] - self.state["tick"]) * (a["body"]["metabolism"] // 100)
+        h = a["needs"]["hunger"] + rise
+        return max(1, (h - 500) // 450 + 1) if h >= 500 else 1
+
+    def _eat(self, a: dict):
+        if a["needs"]["hunger"] < 500:
+            return
+        if a["inv"]["food"] > 0:
+            a["inv"]["food"] -= 1
+            a["needs"]["hunger"] = _clamp(a["needs"]["hunger"] - 450)
+            # hold-1: a held world tells the player what its body's meal left it (its own event, shown to no one else)
+            self._emit("eat", "rule", a["id"], {"left": a["inv"]["food"]} if self._hold() and self._possessed(a) else {})
+        elif a["role"] in ("child", "elder"):
+            # Dependants eat from the household's stock: the family member carrying the most food,
+            # ties by id, as long as they keep one for themselves.
+            fam = self.state["families"][a["family"]]["members"]
+            donor = max((m for m in fam if m != a["id"]), default=None,
+                        key=lambda m: (self.state["agents"][m]["inv"]["food"], -m))
+            if donor is None or self.state["agents"][donor]["inv"]["food"] <= 1:
+                return
+            d = self.state["agents"][donor]
+            d["inv"]["food"] -= 1
+            a["needs"]["hunger"] = _clamp(a["needs"]["hunger"] - 450)
+            self._emit("eat", "rule", a["id"], {"household": donor})
+            self._note(a["id"], f"ate from {d['name']}'s food")
+            self._note(donor, f"{a['name']} ate from my food")
+
+    # ------------------------------------------------------------------ buying and alms
+    def _buy(self, a: dict, eid: int) -> tuple[bool, str]:
+        """Buy at the market: the meals left today that the agent doesn't carry, and a working adult
+        also what the family's children and elders still lack, which they then eat from the household
+        (see _eat). Capped by coin and stock."""
+        if a["place"] != "market":
+            self._receipt(a, eid, "buy_food", False, "not at market")
+            return False, "not at market"
+        price = self._price()
+        orders = self.state.get("stall", {}).get("orders", {})
+        order = orders.get(str(a["id"]))
+        if order is not None and (order["event"] == eid or self._possessed(a)):
+            del orders[str(a["id"])]  # its own trip uses it up; a possessed body's never fills it
+        if order is not None and (order["event"] != eid or self._possessed(a)):
+            order = None  # any other buy (a plan's, a deliberation's, a player's) is an ordinary one
+        want = self._buy_want(a) if order is None else 0
+        alms = self._alms(a, price, eid) if want > 0 else None  # only for a buy that would take food (review on #51)
+        if self.state["market_food"] <= 0 or a["inv"]["coin"] < price:
+            why = "no stock" if self.state["market_food"] <= 0 else "no coin"  # both: the stock is what failed
+            if why == "no stock":
+                a["market_seen"] = {"tick": self.state["tick"], "food": 0}
+            self._receipt(a, eid, "buy_food", False, why, parents=self._failed_buy_cause(why))
+            return False, why
+        if order is not None:  # the harvest day's winter stock (year-1)
+            n = min(order["n"], a["inv"]["coin"] // price, self.state["market_food"])
+            self.state["market_food"] -= n
+            a["inv"]["coin"] -= n * price
+            a["inv"]["food"] += n
+            if n:
+                self._note(a["id"], f"bought {n} food at the market for the winter")
+            rid = self._receipt(a, eid, "buy_food", True, "bought" if n else "had enough", extra={"food": n, "stock": 1},
+                                parents=self._price_cause() if n else ())
+            if n:
+                self._stall_moved("buys", rid)
+            return True, "bought"
+        n = min(want, a["inv"]["coin"] // price, self.state["market_food"])
+        self.state["market_food"] -= n
+        a["inv"]["coin"] -= n * price
+        a["inv"]["food"] += n
+        if n:
+            self._note(a["id"], "bought food at the market")
+        rid = self._receipt(a, eid, "buy_food", True, "bought" if n else "had enough", extra={"food": n},
+                            parents=(self._price_cause() if n else []) + ([alms] if alms is not None else []))
+        if n:
+            self._stall_moved("buys", rid)
+        return True, "bought"
+
+    def _buy_want(self, a: dict) -> int:
+        """The meals an ordinary buy wants: the agent's left today that it doesn't carry, and a working adult's
+        also what the family's children and elders still lack."""
+        want = max(0, self._meals_left_today(a) - a["inv"]["food"])
+        if a["role"] not in ("child", "elder"):
+            for m in self.state["families"][a["family"]]["members"]:
+                d = self.state["agents"][m]
+                if m != a["id"] and d["role"] in ("child", "elder") and d["sleep_tick"] is not None:
+                    want += max(0, self._meals_left_today(d) - d["inv"]["food"])
+        return want
+
+    def _alms(self, a: dict, price: int, eid: int) -> int | None:
+        """A market buy short of the price, with food on the stall: the chest gives the shortfall from what it holds
+        above its reserve, per_day times a day at most (B5 alms-1). Returns the alms event, which the buy cites."""
+        cfg, short = self.state.get("stakes", {}).get("alms"), price - a["inv"]["coin"]
+        if not cfg or "tithe" not in self.state["stakes"] or short <= 0 or self.state["market_food"] <= 0:
+            return None
+        day, got = self.state["tick"] // TICKS_PER_DAY, self.state["alms"].get(str(a["id"]))
+        n = got[1] if got and got[0] == day else 0
+        if n >= cfg["per_day"] or self.state["chest"] - self.state["stakes"]["tithe"]["reserve"] < short:
+            return None
+        self.state["alms"][str(a["id"])] = [day, n + 1]
+        self.state["chest"] -= short
+        a["inv"]["coin"] += short
+        self._note(a["id"], f"got {short} coin from the village chest for food")  # no IMPORTANT_WORDS key (L27)
+        return self._emit("alms", "rule", a["id"], {"coin": short, "chest": self.state["chest"]}, [eid])
+
+    # verbs-1: the handlers the verb table names, each called as handler(body, act event, action, target). One
+    # a mind may use returns the step it starts (an override, or an intent's first step), or None.
+    def _do_buy(self, a: dict, eid: int, action: str, target):
+        self._buy(a, eid)

@@ -1,0 +1,209 @@
+"""Sickness (B5 sick-1), the sick-neighbor channel (G3w-b) and the sick ask.
+
+A part of Sim (asiimov/sim.py). The methods were moved here whole from sim.py on 2026-12-03; the log and every prompt
+are byte for byte what they were.
+"""
+from collections import defaultdict
+
+from .sim_base import DEFAULT_STEP_TICKS, SICK_ACTIONS, STEP_TICKS, TICKS_PER_DAY, WORKPLACE
+
+
+class Sickness:
+    # ------------------------------------------------------------------ sickness (B5 sick-1)
+    def _make_sick(self, a: dict, parents: list, where: str | None = None, near: int | None = None) -> int | None:
+        sk, aid = self.state["sick"], str(a["id"])
+        if aid in sk["ill"] or aid in sk["immune"]:
+            return None
+        sk["ill"][aid] = self.state["tick"] + self.state["stakes"]["sick"]["days"] * TICKS_PER_DAY
+        data = {"agent": a["id"]}
+        if near is not None:
+            data.update(place=where, near=near)
+        eid = self._emit("sick", "chance", a["id"], data, parents)
+        sk["src"][aid] = eid  # the cause whoever catches it from this agent cites
+        # no IMPORTANT_WORDS key ("caught" weighs a theft's 8; L27)
+        self._note(a["id"], "fell sick" if near is None
+                   else f"fell sick at the {where.replace('_', ' ')} near {self.state['agents'][near]['name']}")
+        return eid
+
+    def _sickness(self):
+        """The tick's start: recoveries, the 06:00 chance case and forced cases, then catching at shared places
+        (each hour) and in homes (at midnight, sleepers included). Draws are keyed by (who, tick)."""
+        sk, tick, ag, cfg = self.state["sick"], self.state["tick"], self.state["agents"], self.state["stakes"]["sick"]
+        for aid in sorted(sk["ill"], key=int):
+            if tick >= sk["ill"][aid]:
+                del sk["ill"][aid]
+                sk["immune"][aid] = tick
+                self._note(int(aid), "got over the sickness")
+                if "trade" in self.state.get("stakes", {}):  # supply-1: its input kept while it was sick and made no runs
+                    rec = self.state["agents"][int(aid)]
+                    rec["supplied"] = {n: tick // TICKS_PER_DAY for n in self._trade_needs(rec)}
+                self._emit("recover", "rule", int(aid), {"agent": int(aid)}, [sk["src"][aid]])
+        for t, who in cfg["cases"]:
+            if t == tick:
+                self._make_sick(ag[who], [])
+        d = tick // TICKS_PER_DAY
+        if tick % TICKS_PER_DAY == 36 and self.rng.at("sick-chance", d, 0, 999) < cfg["chance_pm"]:  # 06:00
+            adults = [a for a in ag if a["role"] not in ("child", "elder")]
+            self._make_sick(adults[self.rng.at("sick-pick", d, 0, len(adults) - 1)], [])
+        midnight = tick % TICKS_PER_DAY == 0
+        if tick % 6 or not sk["ill"]:
+            return
+        by_place = defaultdict(list)
+        for a in ag:
+            if a["place"] is not None and (not a["asleep"] or midnight):
+                by_place[a["place"]].append(a)
+        for place in sorted(by_place):
+            here = by_place[place]
+            home = place.startswith("home_")
+            sick = [a for a in here if str(a["id"]) in sk["ill"]]
+            if not sick or (home and not midnight):
+                continue
+            if not home:
+                self._seen_sick(here, sick)
+            p = cfg["catch_home_pm"] if home else cfg["catch_work_pm"]
+            src = min(a["id"] for a in sick)
+            for b in here:
+                if str(b["id"]) in sk["ill"] or str(b["id"]) in sk["immune"]:
+                    continue
+                if self.rng.at(f"catch:{b['id']}", tick, 0, 999) < p * len(sick):
+                    self._make_sick(b, [sk["src"][str(src)]], place, src)
+
+    def _catch_in_talk(self, n0: int):
+        sk, p = self.state["sick"], self.state["stakes"]["sick"]["catch_talk_pm"]
+        for e in list(self.events[n0:]):
+            if e.kind != "talk":
+                continue
+            for x, y in ((e.actor, e.data["with"]), (e.data["with"], e.actor)):
+                if (str(x) in sk["ill"] and str(y) not in sk["ill"] and str(y) not in sk["immune"]
+                        and self.rng.at(f"catch-talk:{y}", e.tick, 0, 999) < p):
+                    self._make_sick(self.state["agents"][y], [e.id, sk["src"][str(x)]], e.data["place"], x)
+            if "news" in sk:
+                self._tell_sick(e)
+
+    # ------------------------------------------------------------------ the sick-neighbor channel (G3w-b)
+    def _knows(self, y: dict, x: dict) -> bool:
+        """y knows x well enough to answer for them: a working adult outside x's family, awake, well, not a
+        player's body, with affinity at least min_affinity toward x or contact in the last recent_days."""
+        if (y["family"] == x["family"] or y["role"] in ("child", "elder") or y["asleep"] or self._possessed(y)
+                or str(y["id"]) in self.state["sick"]["ill"]):
+            return False
+        cfg, r = self.state["stakes"]["neighbor"], y["relationships"].get(str(x["id"]))
+        return r is not None and (r["affinity"] >= cfg["min_affinity"]
+                                  or self.state["tick"] - r.get("last", -10 ** 9) <= cfg["recent_days"] * TICKS_PER_DAY)
+
+    def _learn_sick(self, y: dict, x: dict, data: dict, parents: list):
+        """y learns that x is sick (once per y and x): an event that cites how, a note, and the rule's answer."""
+        news = self.state["sick"]["news"].setdefault(str(y["id"]), {})
+        if str(x["id"]) in news or not self._knows(y, x):
+            return
+        eid = self._emit("sick_news", "rule", y["id"], {"about": x["id"], **data}, parents)
+        news[str(x["id"])] = eid
+        self._note(y["id"], f"saw that {x['name']} is sick" if data["how"] == "seen"
+                   else f"heard from {self.state['agents'][data['by']]['name']} that {x['name']} is sick")
+        self._neighbor_resolve(y, eid, x["id"])
+
+    def _seen_sick(self, here: list, sick: list):
+        """The hourly scan: everyone awake at a shared place that is not a home sees who there is sick."""
+        for x in sick:
+            for y in here:
+                if y is not x and not y["asleep"]:
+                    self._learn_sick(y, x, {"how": "seen", "place": x["place"]}, [self.state["sick"]["src"][str(x["id"])]])
+
+    def _carried(self, z: dict) -> dict:
+        """The sick villagers z can tell others about, with the event z's word cites: its family's sickness
+        (the sick event) and anyone it visited or helped while they were sick (that visit or gift)."""
+        sk, out = self.state["sick"], {}
+        for m in self.state["families"][z["family"]]["members"]:
+            if m != z["id"] and str(m) in sk["ill"]:
+                out[m] = sk["src"][str(m)]
+        for x, eid in sorted(sk["carry"].get(str(z["id"]), {}).items(), key=lambda kv: int(kv[0])):
+            if x in sk["ill"]:
+                out.setdefault(int(x), eid)
+        return out
+
+    def _tell_sick(self, e):
+        """A chat: each side tells the other of the sickness it carries word of."""
+        ag = self.state["agents"]
+        for z, y in ((e.actor, e.data["with"]), (e.data["with"], e.actor)):
+            for x, cause in sorted(self._carried(ag[z]).items()):
+                if x != y:
+                    self._learn_sick(ag[y], ag[x], {"how": "told", "by": z}, [e.id, cause])
+
+    def _neighbor_gift(self, y: dict) -> str | None:
+        return "food" if y["inv"]["food"] >= 1 else "coin" if y["inv"]["coin"] >= self._gift_coin() else None
+
+    def _neighbor_pick(self, y: dict) -> str:
+        """The trait rule (neighbor-1's stub rule, fixed before its pilot): the agreeable help if they have something
+        to take, else the anxious keep away, else the outgoing visit, else they carry on."""
+        t = y["traits"]
+        return ("help" if t["agreeableness"] > 600 and self._neighbor_gift(y) else "keep_away" if t["emotionality"] > 600
+                else "visit" if t["extraversion"] > 500 else "carry_on")
+
+    def _neighbor_resolve(self, y: dict, eid: int, x: int):
+        """The channel's answer, by rule: a receipt that names whom it is about, then the step it starts."""
+        pick = self._neighbor_pick(y)
+        if pick == "help" and x in self._talk_guard(y):  # say-1: words alone never move goods (review of d22b24e)
+            pick = "visit"
+        self._receipt(y, eid, pick, True, {"visit": "going to see them", "help": "taking them something",
+                                           "keep_away": "keeping away", "carry_on": "carrying on"}[pick], extra={"about": x})
+        if pick == "carry_on":
+            return
+        if y["intent"]:  # as a deliberation that replaces an intent records it (review on #62)
+            self._emit("intent_dropped", "rule", y["id"], {"i": y["intent"]["i"], "why": "replaced"}, [y["intent"]["event"]])
+        y["intent"] = None
+        do = {"visit": "seek", "keep_away": "avoid"}.get(pick) or ("give_" + self._neighbor_gift(y))
+        left = max(1, y["sleep_tick"] - self.state["tick"]) if pick == "keep_away" else STEP_TICKS.get(do, DEFAULT_STEP_TICKS)
+        y["override"] = {"do": do, "target": x, "left": left, "event": eid}
+
+    def _close_contact(self, a: dict, b: dict, eid: int):
+        """A visit or a gift between two people: if one is sick the other may catch it (catch_visit_pm), and a
+        visitor from outside the family now carries word of the sickness (neighbor-1)."""
+        sk = self.state.get("sick")
+        if not sk or "news" not in sk:
+            return
+        p = self.state["stakes"]["neighbor"]["catch_visit_pm"]
+        for x, y in ((a, b), (b, a)):
+            if str(x["id"]) not in sk["ill"]:
+                continue
+            if y["family"] != x["family"]:
+                sk["carry"].setdefault(str(y["id"]), {}).setdefault(str(x["id"]), eid)
+            if (str(y["id"]) not in sk["ill"] and str(y["id"]) not in sk["immune"]
+                    and self.rng.at(f"catch-visit:{y['id']}", self.state["tick"], 0, 999) < p):
+                self._make_sick(y, [eid, sk["src"][str(x["id"])]], x["place"], x["id"])
+
+    # ------------------------------------------------------------------ the sick ask
+    def _sick_detail(self, a: dict) -> str:
+        """The piloted ask (B5, pack sha 163da069...c5b5): facts only, no cue words (L25)."""
+        left = -(-(self.state["sick"]["ill"][str(a["id"])] - self.state["tick"]) // TICKS_PER_DAY)
+        pay = "about half the food" if a["role"] == "farmer" else "about half the coin"
+        return (f"you are sick; it passes in about {left} days. At work today you would make {pay} you make when"
+                f" well, and people near you can catch it. Answering work sends you to the {WORKPLACE[a['role']]} at"
+                f" half pace; answering home keeps you at home all day, earning nothing, and nobody catches it from you")
+
+    def _sick_ask(self, a: dict):
+        """Once a day, from its first waking tick, a sick working adult is asked: work or home. A possessed body
+        is the player's to move: it gets no ask, and it is still sick."""
+        sk = self.state.get("sick")
+        if not sk or str(a["id"]) not in sk["ill"] or a["role"] in ("child", "elder") or self._possessed(a):
+            return
+        tick, d = self.state["tick"], self.state["tick"] // TICKS_PER_DAY
+        woke = tick - (a["sleep_tick"] - (1440 - a["rhythm"]["sleep_need_min"]) // 10)
+        if sk["asked"].get(str(a["id"])) == d or woke < 1 or (a["occasion"] or {}).get("why") == "sick":
+            return
+        sk["asked"][str(a["id"])] = d
+        self._occasion(a, "sick", a["cognition"]["deliberation_threshold"], event=sk["src"][str(a["id"])],
+                       detail=self._sick_detail(a))
+
+    def _sick_resolve(self, a: dict, out: dict, eid: int):
+        """The sick ask's answer, as a receipt marked sick: home keeps the body home until bed; work sends it to
+        work. Anything else is refused as an unknown action is elsewhere."""
+        pick = out.get("action") if out.get("action") in SICK_ACTIONS else None
+        if pick is None:  # as an unknown action anywhere else
+            return self._receipt(a, eid, str(out.get("action")), False, "unparseable or unknown action", extra={"sick": 1})
+        self._receipt(a, eid, pick, True, "stays home sick" if pick == "home" else "works sick", extra={"sick": 1})
+        if pick == "home":
+            a["intent"] = None
+            a["override"] = {"do": "home", "target": None, "left": max(1, a["sleep_tick"] - self.state["tick"]),
+                             "event": eid}
+        elif pick == "work":
+            a["override"] = {"do": "work", "target": None, "left": DEFAULT_STEP_TICKS, "event": eid}
