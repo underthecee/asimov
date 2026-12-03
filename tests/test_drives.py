@@ -6,6 +6,7 @@ import re
 from asiimov.drives import (BANDS, DRIVE_SEEDS, DRIVES, FEEL, FEEL_LINE, DriveSim, DriveStub, bare_soul, feel_line,
                             replay, run)
 from asiimov.drivesread import read, villagers
+from asiimov.drivevec import leak_texts
 from asiimov.loop import LOOP_DEFAULTS
 from asiimov.verbs import VERBS
 
@@ -38,6 +39,10 @@ def test_only_a_shown_arm_shows_the_levels_and_no_text_names_an_act():
     acts = set(VERBS) | {"speak", "say", "tell", "talk", "ask", "seek", "visit", "work", "rest", "explore", "home",
                          "gossip", "news", "share", "go", "stay", "sleep", "eat", "give"}
     words = set(re.findall(r"[a-z_]+", feel_line({d: 0 for d in DRIVES}).lower())) | set(FEEL.values())
+    assert not words & acts, words & acts
+    texts = leak_texts()  # and the passages the vectors are read from (arms V and SV)
+    assert len(texts) == 4 * 2 * 24
+    words = set(re.findall(r"[a-z_]+", " ".join(texts).lower()))
     assert not words & acts, words & acts
 
 
