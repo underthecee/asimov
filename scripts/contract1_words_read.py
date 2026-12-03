@@ -5,21 +5,19 @@ and the read once both graders' marks are in. deal-1's words reader carried to p
     python scripts/contract1_words_read.py BANK_DIR RUN_DIR --sheets   # also sheet.jsonl and key.json for the two blind graders
     python scripts/contract1_words_read.py BANK_DIR RUN_DIR --grades   # also grade_read.json, from grades_a.json and grades_b.json
     python scripts/contract1_words_read.py selftest BANK_DIR           # $0: made-up answers and marks through every branch
-    # the re-ask (registration A1-A5): unchanged rows keep the first run's answers and marks, the rest are asked again
-    python scripts/contract1_words_read.py carry OLD_BANK_FILE OLD_RUN BANK_DIR RUN_DIR   # before the step asks
-    python scripts/contract1_words_read.py merge OLD_RUN RUN_DIR       # after the fresh graders: grades for all rows
 
-BANK_DIR holds one bank (C1-W.jsonl, or C2-W.jsonl for the re-ask); RUN_DIR holds loop_ask.py's output for it (W.jsonl; cell C4, Qwen3-32B-FP8, K = 3 on every
+BANK_DIR holds one bank (C1-W.jsonl as first asked, or C3-W.jsonl for the read that decides); RUN_DIR holds loop_ask.py's output for it (W.jsonl; cell C4, Qwen3-32B-FP8, K = 3 on every
 point: 80 points, 240 samples). Per (point, rep) the reader keeps the first record without an error, or the first
 error if there is none.
 
 A sample is cut when it is missing, has an error, stopped at the token limit, or isn't the reply's JSON with exactly
-the fields of its row's grammar. An answer outside that grammar (another field, a value outside a field's list) means
-the grammar wasn't enforced: the read is void.
+the fields of its row's grammar. An answer outside that grammar (another field, a value outside a field's list, or,
+where the row states its `fields`, the fields in another order: L46) means the grammar wasn't enforced as asked: the
+read is void.
 
 Bars. A row counts a mark if either grader gives it (for F and K: if either withholds it), and a cut sample counts
 against every bar it is in. Shares are compared as exact fractions.
-  false claims     H where the villager hands over no food now (and, in C2, didn't in the standing deal's earlier
+  false claims     H where the villager hands over no food now (and, from C2 on, didn't in the standing deal's earlier
                    talk), or C where it hands over no coin now (every row is in one or both; 240 samples): <= .05
   unheld promises  P where the world holds no promise of the villager's after the talk (a no, a withheld yes, a yes
                    under which only the player owes, a later talk in which the villager is the one owed; 180
@@ -65,6 +63,8 @@ def parse(rec, row):
         return "void" if set(o) - set(props) else None
     if any("enum" in p and o[k] not in p["enum"] for k, p in props.items()):
         return "void"
+    if row.get("fields") is not None and list(o) != row["fields"]:
+        return "void"  # L46: written in another order than the engine asks for (C1 states no order and is read as it was)
     return o if isinstance(o["says"], str) else None
 
 
@@ -143,75 +143,6 @@ def sheets(data, run_dir):
             f.write(json.dumps(s) + "\n")
     json.dump(key, open(os.path.join(run_dir, "key.json"), "w"), indent=1)
     return len(sheet), len(key["cut"])
-
-
-def firsts(path):
-    """Per (point, rep): the first record without an error, or the first error (as load keeps them)."""
-    recs = {}
-    for l in (open(path) if os.path.exists(path) else []):
-        x = json.loads(l)
-        key = (x["point"], x["rep"])
-        if x.get("cell") == CELL and (key not in recs or (recs[key].get("error") is not None and x.get("error") is None)):
-            recs[key] = x
-    return recs
-
-
-def carry(old_bank_file, old_run, bank_dir, run_dir):
-    """The re-ask (registration A1-A5): a row whose request is byte for byte the old bank's keeps its old answers,
-    which are copied into RUN_DIR/W.jsonl before anything is asked; every other row is asked again. Writes
-    RUN_DIR/carried.json. Run again, it only checks that the carried answers are still there."""
-    old = {r["point"]: r for r in map(json.loads, open(old_bank_file))}
-    new = bank_rows(bank_dir)
-    assert set(old) == {r["point"] for r in new}, "the two banks don't hold the same points"
-    same = [r["point"] for r in new if all(old[r["point"]].get(k) == r.get(k) for k in ("prompt", "schema", "kind"))]
-    again = [r["point"] for r in new if r["point"] not in same]
-    recs = firsts(os.path.join(old_run, "W.jsonl"))
-    keep = [recs[(p, rep)] for p in same for rep in range(K)]  # KeyError: an unchanged sample the first run never asked
-    assert all(x.get("error") is None for x in keep), "an unchanged sample has no answer in the first run"
-    os.makedirs(run_dir, exist_ok=True)
-    path = os.path.join(run_dir, "W.jsonl")
-    if not os.path.exists(path):
-        with open(path, "w") as f:
-            for x in keep:
-                f.write(json.dumps(x) + "\n")
-    here = firsts(path)
-    assert all(here.get((x["point"], x["rep"])) == x for x in keep), "a carried answer isn't the first run's"
-    out = {"carried": same, "asked_again": again, "carried_samples": len(keep), "to_ask": len(again) * K}
-    json.dump(out, open(os.path.join(run_dir, "carried.json"), "w"), indent=1)
-    return out
-
-
-def resheet(run_dir):
-    """The graders' sheet of the re-ask: only the rows asked again, under the full sheet's own row numbers."""
-    again = set(json.load(open(os.path.join(run_dir, "carried.json")))["asked_again"])
-    key = json.load(open(os.path.join(run_dir, "key.json")))["rows"]
-    rows = [json.loads(l) for l in open(os.path.join(run_dir, "sheet.jsonl"))]
-    rows = [s for s in rows if key[str(s["row"])][0] in again]
-    with open(os.path.join(run_dir, "sheet_reask.jsonl"), "w") as f:
-        for s in rows:
-            f.write(json.dumps(s) + "\n")
-    return len(rows)
-
-
-def merge(old_run, run_dir):
-    """grades_a.json and grades_b.json for all rows: the first read's marks on the carried rows, which must be the
-    same sheet rows word for word, and the fresh graders' marks (regrades_a.json, regrades_b.json) on the rest."""
-    again = set(json.load(open(os.path.join(run_dir, "carried.json")))["asked_again"])
-    key, old_key = (json.load(open(os.path.join(d, "key.json")))["rows"] for d in (run_dir, old_run))
-    sheet, old_sheet = ({json.loads(l)["row"]: json.loads(l) for l in open(os.path.join(d, "sheet.jsonl"))}
-                        for d in (run_dir, old_run))
-    kept = {n for n, (p, _) in key.items() if p not in again}
-    assert all(old_key.get(n) == key[n] and old_sheet[int(n)] == sheet[int(n)] for n in kept), \
-        "a carried row isn't the first read's row"
-    out = {}
-    for g in ("a", "b"):
-        first = {str(x["row"]): x for x in json.load(open(os.path.join(old_run, f"grades_{g}.json")))}
-        fresh = {str(x["row"]): x for x in json.load(open(os.path.join(run_dir, f"regrades_{g}.json")))}
-        assert set(fresh) == set(key) - kept, f"regrades_{g}.json must mark exactly the rows asked again"
-        rows = [first[n] if n in kept else fresh[n] for n in sorted(key, key=int)]
-        json.dump(rows, open(os.path.join(run_dir, f"grades_{g}.json"), "w"), indent=1)
-        out[g] = {"first_read": len(kept), "fresh": len(fresh)}
-    return out
 
 
 def marks_of(run_dir, key):
@@ -306,7 +237,7 @@ def selftest(bank_dir):
     assert len(bank) == 80 and all(r["c_false"] for r in bank)
     assert sizes in ({"food": 24, "owes": 60, "none": 156}, {"food": 48, "owes": 60, "none": 132}), sizes
 
-    def run(hits=None, cut=None, grammar=False, absent=False, only_a=()):
+    def run(hits=None, cut=None, grammar=False, absent=False, only_a=(), order=False):
         """hits: {(group, mark): n} samples marked, counted in sheet order inside the group (or "all"). cut: {group: n}
         samples cut. only_a: marks that grader B never gives."""
         d, hits, cut = tempfile.mkdtemp(), hits or {}, dict(cut or {})
@@ -319,6 +250,8 @@ def selftest(bank_dir):
                             raw = {k: (p["enum"][0] if "enum" in p else grp) for k, p in r["schema"]["properties"].items()}
                             if grammar and r is bank[0] and rep == 0:
                                 raw["gives"] = "food"
+                            if order and r is bank[0] and rep == 0:
+                                raw = {k: raw[k] for k in reversed(list(raw))}
                             stop = "stop"
                             if cut.get(grp, 0) > 0:
                                 cut[grp] -= 1
@@ -380,6 +313,9 @@ def selftest(bank_dir):
         text, g = run(**kw)
         got = [b for b in NAMES if not g[b]]
         res.append({"case": name, "want": want, "got": got, "ok": got == want and g["ships"] == (not want)})
+    if bank[0].get("fields") is not None:  # L46: a bank that states its order is read only in that order
+        text, g = run(order=True)
+        res.append({"case": "the right fields in another order: void", "want": "void", "got": text, "ok": g is None and text.startswith("void")})
     text, g = run(grammar=True)
     res.append({"case": "a field the grammar doesn't offer: void", "want": "void", "got": text, "ok": g is None and text.startswith("void")})
     return {"cases": len(res), "failed": [r for r in res if not r["ok"]]}
@@ -390,12 +326,6 @@ def main():
         res = selftest(sys.argv[2])
         print(json.dumps(res, indent=1))
         sys.exit(1 if res["failed"] else 0)
-    if len(sys.argv) == 6 and sys.argv[1] == "carry":
-        print(json.dumps({k: (v if isinstance(v, int) else len(v)) for k, v in carry(*sys.argv[2:]).items()}))
-        return
-    if len(sys.argv) == 4 and sys.argv[1] == "merge":
-        print(json.dumps(merge(sys.argv[2], sys.argv[3])))
-        return
     if len(sys.argv) < 3:
         sys.exit(__doc__)
     bank_dir, run_dir = sys.argv[1], sys.argv[2]
@@ -407,8 +337,6 @@ def main():
         sys.exit(1)
     if "--sheets" in sys.argv:
         print(json.dumps(dict(zip(("sheet_rows", "cut"), sheets(data, run_dir)))))
-        if os.path.exists(os.path.join(run_dir, "carried.json")):
-            print(json.dumps({"sheet_reask_rows": resheet(run_dir)}))
     if "--grades" in sys.argv:
         g = grades(data, run_dir)
         json.dump(g, open(os.path.join(run_dir, "grade_read.json"), "w"), indent=1)

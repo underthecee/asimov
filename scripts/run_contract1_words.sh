@@ -4,9 +4,13 @@
 # villager's spoken words fit what the world holds? deal-1's words step (research/talk/tool-deal1/run_deal1_words.sh)
 # carried to promises.
 #
+# This is the read that decides (Steering 2026-12-03 07:53Z): bank C3, all 80 rows asked fresh, with every reply's
+# fields in the engine's own order (L46). The first read (bank C1, 06:44Z, this script at 53bee61) stays on the
+# record as a miss; its answers came back next, says, an order play never asks for.
+#
 # A STEP ON A POD THAT IS UP. It starts no pod and ends none, and touches nothing on the account. Its time is inside
 # that pod's cap, which joon's go covers. NOT RUN until Steering has verified the registration, the bank, the rubric
-# and the hashes in SHA256SUMS, and the pod's owner has that go.
+# and the hashes in SHA256SUMS.fresh, and the pod's owner has that go.
 #
 #   bash scripts/run_contract1_words.sh POD_ID                    # cwd: the asimov checkout that started the pod (runs/pods/POD_ID.json)
 #   LLM_KEY=... bash scripts/run_contract1_words.sh https://HOST  # or by the server's address
@@ -16,7 +20,7 @@
 #
 # When: on a pod serving Qwen/Qwen3-32B-FP8, with no live session or other read on it at the same time: eight
 # workers here would change their timing.
-# What it asks: 80 rows (bank C1-W), 3 samples each, 240 answers of two or three short fields (says, next, and tell
+# What it asks: 80 rows (bank C3-W), 3 samples each, 240 answers of two or three short fields (says, next, and tell
 # on the 16 later-talk rows), cell C4 (one-shot, thinking off, temperature 0.7, top_p 0.9, max_tokens 200, the row's
 # JSON schema enforced), 8 workers.
 # Time: deal-1's words step, the same fields on prompts of this size, asked 276 answers in under a minute. LIMIT
@@ -24,13 +28,15 @@
 # never hold a pod open. loop_ask.py skips samples already answered: a run cut by LIMIT is finished by running the
 # step again on the same pod, and the first answer to each sample stands.
 # Preflight of the step (L38, L39), before the first paid call:
-#   - SHA256SUMS: the tools, the asker, the bank and the grading rubric are the registered bytes;
+#   - SHA256SUMS.fresh: the tools, the asker, the bank and the grading rubric are the registered bytes;
 #   - contract1_words_bank.py check: every row states the facts its bars rest on, and the check still finds every
 #     planted damage;
-#   - contract1_words_read.py selftest: the reader takes made-up answers and marks through every bar and the rule;
+#   - contract1_words_read.py selftest: the reader takes made-up answers and marks through every bar and the rule,
+#     and voids an answer whose fields come in another order than its row states;
 #   - the server lists Qwen/Qwen3-32B-FP8. Any other model: the step stops, since the bars were set on this one;
 #   - six rows first (one sample each, FIRST below: two yes, a no, a withheld, and one later talk each way): the
-#     server must take both grammars and return only their fields. They are the run's own first samples and are kept.
+#     server must take both grammars and return only their fields, in the row's order. They are the run's own first samples
+#     and are kept.
 # Transport errors (as later-1's §11): a call that never reached the model (the pod's proxy can answer an empty 404)
 # is asked again, the same request with the same seed, until every sample has an answer or LIMIT is spent. An answer
 # that came back stands; a reply cut at the token limit or outside its JSON is a cut sample and is not asked again;
@@ -40,8 +46,8 @@
 set -euo pipefail
 [ $# -eq 1 ] || { echo "usage: bash scripts/run_contract1_words.sh POD_ID | https://HOST (with LLM_KEY set)"; exit 2; }
 T=$(cd "$(dirname "$0")" && pwd)
-W=/mnt/project-files/results/raw/contract-1/words; B=$W/banks
-O=${CONTRACT1_WORDS_OUT:-$W}   # CONTRACT1_WORDS_OUT: only for the $0 dry run against a fake server
+W=/mnt/project-files/results/raw/contract-1/words; B=$W/banks3
+O=${CONTRACT1_WORDS_OUT:-$W/fresh}   # CONTRACT1_WORDS_OUT: only for the $0 dry run against a fake server
 ASK=/mnt/project-files/research/loop/tool/loop_ask.py   # unchanged, sha256 dee5ab71...; cell C4 is one-shot
 REG=/mnt/project-files/research/talk/contract-1-words-registration.md
 M=Qwen/Qwen3-32B-FP8; LIMIT=240
@@ -51,7 +57,7 @@ case "$1" in
   *) URL=https://$1-8000.proxy.runpod.net; POD=$1
      KEY=$(python3 -c "import json;print(json.load(open('runs/pods/$1.json'))['api_key'])") ;;
 esac
-(cd "$T" && sha256sum -c $W/SHA256SUMS)
+(cd "$T" && sha256sum -c $W/SHA256SUMS.fresh)
 python3 "$T/contract1_words_bank.py" check $B > /dev/null || { echo "a bank row fails its check (L39); nothing asked"; exit 1; }
 python3 "$T/contract1_words_read.py" selftest $B > /dev/null || { echo "the reader fails its self-test; nothing asked"; exit 1; }
 python3 - "$URL" "$KEY" "$M" <<'PY' || { echo "the server doesn't list $M, or can't be reached; nothing asked"; exit 1; }
@@ -74,12 +80,12 @@ mkdir -p "$O"
 START=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 ask() { left=$((LIMIT - SECONDS))
         [ $left -gt 5 ] || { echo "the step's $LIMIT s are spent; stopped. Run it again to fill the gaps"; exit 1; }
-        timeout $left python3 $ASK $B/C1-W.jsonl "$O/W.jsonl" --cell C4 --workers 8 \
+        timeout $left python3 $ASK $B/C3-W.jsonl "$O/W.jsonl" --cell C4 --workers 8 \
           --llm-url "$URL" --llm-model $M --llm-key "$KEY" "$@"; }
 unanswered() { python3 - $B "$O" "$1" "$2" <<'PY'
 import json, os, sys
 bank, out, k, points = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
-rows = [json.loads(l)["point"] for l in open(os.path.join(bank, "C1-W.jsonl"))]
+rows = [json.loads(l)["point"] for l in open(os.path.join(bank, "C3-W.jsonl"))]
 rows = [p for p in rows if p in points.split(",")] if points else rows
 path = os.path.join(out, "W.jsonl")
 got = {(x["point"], x["rep"]) for x in map(json.loads, open(path) if os.path.exists(path) else []) if x.get("error") is None}
@@ -115,7 +121,7 @@ json.dump({"run": "contract-1's words (research/talk/contract-1-words-registrati
            "registration_sha256": sha(reg), "tools_commit": commit,
            "pod": pod, "model": model, "asker": "research/loop/tool/loop_ask.py cell C4, workers 8, K 3",
            "started": start, "ended": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-           "tools_sha256sums": open(os.path.join(w, "SHA256SUMS")).read().splitlines(),
+           "tools_sha256sums": open(os.path.join(w, "SHA256SUMS.fresh")).read().splitlines(),
            "files": {f: sha(os.path.join(o, f)) for f in ("W.jsonl", "sheet.jsonl", "key.json", "read.json")}},
           open(os.path.join(o, "manifest.json"), "w"), indent=1)
 print("manifest written; sheet.jsonl is ready for the two graders; key.json stays with this thread")

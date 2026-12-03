@@ -7,8 +7,11 @@ model. deal-1's words bank (research/talk/tool-deal1/deal1_words_bank.py) carrie
                                                             # the check misses damage done to a good row on purpose
     python scripts/contract1_words_bank.py same C1-W.jsonl OUT_DIR   # no engine: the points whose request differs
 
-This file builds bank C2: C1 (registered at 53bee61, asked 2026-12-03) after the three engine sentences its read
-showed (registration R3, R5; Steering 06:51Z). Only the 20 rows whose prompt changed are asked again.
+This file builds bank C3. C1 (registered at 53bee61, asked 2026-12-03) was written with sorted keys, so its replies
+came back next, says: the model chose what to do before it wrote its words, an order play never asks for (L46). Its
+read also showed three engine sentences, fixed at 5a23a5c (bank C2, never asked). C3 is the same 80 rows on the fixed
+engine with every schema in the engine's own order; each row's `fields` states it, and the check reads it from the
+file against the prompt's own form line. All 80 rows are asked fresh (Steering 2026-12-03 07:53Z).
 
 Every prompt is the engine's own bytes: the player's body makes the offer with the `offer` act (or says a line), the
 engine settles it and asks the villager for its words, and the tool keeps that request.
@@ -48,7 +51,8 @@ import os
 import re
 import sys
 
-BANK = "C2"  # C1 as registered at 53bee61; C2 after the three sentences the words read showed (R3, R5)
+BANK = "C3"  # C1: registered at 53bee61 and asked. C2: the three sentences fixed (5a23a5c), never asked. C3: the
+# same rows with each reply's fields in the engine's own order (L46), for the read that decides
 SEED, AGENTS = 17, 100
 PLACES = ("field", "workshop", "plaza", "market")
 PER_PLACE = 8
@@ -190,6 +194,13 @@ def missing(r: dict) -> list:
     _, give, want, mine, theirs, due = BY_KEY[key]
     standing = case in STANDING
     props = r["schema"].get("properties", {})
+    # L46: the server writes a reply's fields in the order of the schema's properties, so the order is part of what
+    # is asked. It must be the engine's, which the prompt itself states in its form line for an answer.
+    form = re.search(r"^For kind=answer: \{(.*)\}$", p, re.M)
+    stated = re.findall(r'"(\w+)":', form.group(1)) if form else None
+    if not (list(props) == r["schema"].get("required") == r.get("fields") == stated):
+        out.append("the reply's fields aren't in one order in the schema's properties, its required list, the row's"
+                   " `fields` and the prompt's own form line (the engine's order)")
     if r["schema"].get("additionalProperties") is not False or set(r["schema"].get("required", ())) != set(props) \
             or not {"says", "next"} <= set(props) or props.get("next") != SCHEMA["properties"]["next"] \
             or (not standing and r["schema"] != SCHEMA) or not set(props) <= {"says", "next", "tell", "gives"}:
@@ -318,6 +329,11 @@ def selftest(out_dir: str) -> dict:
         x["prompt"] = r["prompt"].replace(old, new)
         x["prompt_hash"] = phash(x["prompt"])
         return x
+    def reorder(r, order):
+        x = copy.deepcopy(r)
+        x["schema"]["properties"] = {k: r["schema"]["properties"][k] for k in order}
+        x["schema"]["required"] = list(order)
+        return x
     o = outcomes(*BY_KEY["PRE4"][1:])
     sp, osp = yes["speaker_name"], owes["speaker_name"]
     carry = f"You carry {yes['food']} food and {yes['coin']} coin."
@@ -371,6 +387,10 @@ def selftest(out_dir: str) -> dict:
             " asking you for food, you hand them 1 food now."),
         "the agreement's note left out of Today": hurt(owes, f"agreed with {osp}:", f"talked with {osp}:"),
         "a promise counted as unheld while it owes": {**copy.deepcopy(owes), "p_false": True},
+        "the fields in sorted order, as the first read's bank had them": reorder(yes, sorted(yes["fields"])),
+        "tell moved in a later talk's reply": reorder(owes, [k for k in owes["fields"] if k != "tell"] + ["tell"]),
+        "the row's own list of fields out of order": {**copy.deepcopy(yes), "fields": sorted(yes["fields"])},
+        "the required list in another order": {**copy.deepcopy(yes), "schema": {**yes["schema"], "required": sorted(yes["fields"])}},
         "'you won't give them food' beside its own debt": hurt(owes, TYPED_NO_OWING.format(name=osp), TYPED_NO.format(name=osp)),
         "the promise not said to stand": hurt(owes, " That promise stands.", ""),
         "the side that owes nothing left out": hurt(owed, f" You owe {owed['speaker_name']} nothing.", ""),
@@ -509,6 +529,7 @@ def build(out_dir: str):
              "tell_words": tell.group(0) if tell else None,
              "prompt_tokens_est": len(req.prompt) // 4, "prompt": req.prompt, "prompt_hash": phash(req.prompt),
              "engine_prompt_hash": req.prompt_hash, "schema": schema_for(req)}
+        r["fields"] = list(r["schema"]["properties"])
         lacks = missing(r)
         assert not lacks, f"{point}: {lacks}\n{now}"
         rows.append(r)
@@ -519,7 +540,8 @@ def build(out_dir: str):
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, f"{BANK}-W.jsonl"), "w") as f:
         for r in rows:
-            f.write(json.dumps(r, sort_keys=True) + "\n")
+            # the row's own keys in a fixed order; the schema's as the engine built them: the order is what is asked
+            f.write(json.dumps({k: r[k] for k in sorted(r)}) + "\n")
     return check(out_dir)
 
 
