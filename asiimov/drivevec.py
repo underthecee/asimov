@@ -19,6 +19,7 @@ least 18 of the 20 plain questions right under a four-drive push. If in the kept
 point, the vectors fail their own check and arms V and SV do not run.
 """
 import argparse
+import hashlib
 import itertools
 import json
 import os
@@ -91,9 +92,9 @@ def leak_texts() -> list:
 
 
 # ---------------------------------------------------------------------- on the pod
-def _client(url: str):
+def _client(url: str, key: str | None = None):
     from vllm_lens.client import VLLMLensClient
-    return VLLMLensClient(url)
+    return VLLMLensClient(url, api_key=key or os.environ.get("LLM_KEY"))
 
 
 def _means(client, texts: list, layers: tuple):
@@ -152,14 +153,19 @@ def entry(vec: dict, layer: int, push: dict, magnitude: float) -> str | None:
     return json.dumps([sv.model_dump()])
 
 
-def _ask(client, question: str, steer: str | None, seed: int, soul: str = "") -> str:
-    body = {"model": client.model, "max_tokens": 8, "temperature": 0.7, "seed": seed,
+def _ask(client, question: str, steer: str | None, seed: int, soul: str = "", temperature: float = 0.7,
+         max_tokens: int = 8) -> str:
+    body = {"model": client.model, "max_tokens": max_tokens, "temperature": temperature, "seed": seed,
             "messages": [{"role": "user", "content": (soul + "\n\n" if soul else "") + question}],
             "chat_template_kwargs": {"enable_thinking": False}}
     if steer:
         body["vllm_xargs"] = {"apply_steering_vectors": steer}
+        body["cache_salt"] = hashlib.sha256(steer.encode()).hexdigest()[:16]  # as DriveMind: never share a cached prefix
     resp = client._session.post(f"{client.base_url}/v1/chat/completions", json=body, timeout=120).json()
-    return (resp["choices"][0]["message"].get("content") or "").strip()
+    if "choices" not in resp:
+        raise RuntimeError(f"server said: {str(resp)[:300]}")
+    msg = resp["choices"][0]["message"]
+    return (msg.get("content") or msg.get("reasoning_content") or msg.get("reasoning") or "").strip()
 
 
 def _number(text: str) -> float | None:
@@ -236,11 +242,14 @@ def smoke(url: str):
     sv = SteeringVector(activations=(push / push.norm() * norms[LAYERS[1]] * 0.5).unsqueeze(0),
                         layer_indices=[LAYERS[1]], scale=1.0, norm_match=False)
     q = "Describe the weather today in one short sentence."
-    plain = [_ask(client, q, None, 7), _ask(client, q, None, 7)]
-    pushed = _ask(client, q, json.dumps([sv.model_dump()]), 7)
-    print(json.dumps({"hidden": int(m.shape[0]), "norm": norms[LAYERS[1]], "plain": plain, "pushed": pushed,
-                      "same_call_repeats": plain[0] == plain[1], "push_changes_reply": pushed != plain[0]}))
-    assert pushed != plain[0], "a large push left the reply unchanged: steering is not reaching the model"
+    salted = json.dumps([sv.model_dump()])
+    before = _ask(client, q, None, 7, temperature=0.0, max_tokens=24)
+    pushed = _ask(client, q, salted, 7, temperature=0.0, max_tokens=24)
+    after = _ask(client, q, None, 7, temperature=0.0, max_tokens=24)
+    print(json.dumps({"hidden": int(m.shape[0]), "norm": norms[LAYERS[1]], "before": before, "pushed": pushed,
+                      "after": after, "push_changes_reply": pushed != before, "push_leaves_no_trace": after == before}))
+    assert pushed != before, "a large push left the reply unchanged: steering is not reaching the model"
+    assert after == before, "an unpushed call after a pushed one differs from the one before: a push leaks between calls"
 
 
 def main():

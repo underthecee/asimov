@@ -252,9 +252,9 @@ class DriveMind(LoopMind):
     `steer`: for arms V and SV, {agent id: the serialized steering entry for that villager's calls} (built on the
     pod by drivevec, where the plugin and its tensors live); sent as the plugin's per-request argument."""
 
-    def __init__(self, *args, salt: int = 0, steer: dict | None = None, **kw):
+    def __init__(self, *args, salt: int = 0, steer: dict | None = None, show: bool = False, **kw):
         super().__init__(*args, **kw)
-        self.salt, self.steer = salt, steer or {}
+        self.salt, self.steer, self.show = salt, steer or {}, show
 
     def body(self, req: MindRequest) -> dict:
         b = super().body(req)
@@ -262,6 +262,12 @@ class DriveMind(LoopMind):
         entry = self.steer.get(req.agent_id)
         if entry is not None:
             b["vllm_xargs"] = {"apply_steering_vectors": entry}
+            # a pushed call's cached prefix must never be read by a call that is not pushed the same way (arm 0's
+            # prompt for this villager is the same text): the salt keys the server's prefix cache apart
+            b["cache_salt"] = hashlib.sha256(entry.encode()).hexdigest()[:16]
+        if self.show and req.kind == "turn":
+            self.show = False
+            print("FIRST TURN PROMPT, its Now section:\n" + req.prompt[req.prompt.rindex("# Now"):], flush=True)
         return b
 
 
@@ -316,6 +322,7 @@ def main():
     r.add_argument("--workers", type=int, default=32)
     r.add_argument("--resume", action="store_true")
     r.add_argument("--until-tick", type=int, default=None)
+    r.add_argument("--show", action="store_true", help="print the first turn prompt's Now section (a smoke test)")
     p = sub.add_parser("replay")
     p.add_argument("out")
     args = ap.parse_args()
@@ -334,7 +341,7 @@ def main():
             with open(args.steer) as f:
                 steer = {int(k): v for k, v in json.load(f).items()}
         mind = DriveMind(args.llm_url, args.llm_model, think="off", max_tokens=args.max_tokens, salt=args.salt,
-                         steer=steer, temperature=args.temperature, timeout=args.timeout, api_key=args.llm_key)
+                         steer=steer, show=args.show, temperature=args.temperature, timeout=args.timeout, api_key=args.llm_key)
     else:
         mind = DriveStub()
     cfg = {"mind": args.mind, "arm": args.arm, "salt": args.salt, "steer": args.steer, "max_tokens": args.max_tokens,
