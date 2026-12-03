@@ -204,13 +204,15 @@ class LoopSim(Sim):
         tick, cfg, lp = self.state["tick"], self.state["stakes"]["loop"], a["loop"]
         day = tick // TICKS_PER_DAY
         if lp["day"] != day:
-            lp.update({"day": day, "turns": 0, "streak": 0})
+            lp.update({"day": day, "turns": 0, "streak": 0, "met": []})
         occ = a["occasion"] if a["occasion"] and tick - a["occasion"]["tick"] < OCCASION_TICKS else None
         beat = bool(cfg["beat"]) and tick % cfg["beat"] == 0
         if occ is not None and not beat and (tick % cfg["react"] or lp["streak"] >= cfg["streak"]):
             return  # between beats a turn set off by something comes only every `react` ticks (so a model's calls
             # batch), and not after a long run of them (a back-and-forth, an act that keeps failing): what set it
             # off stays in its Today, and waits
+        if occ is None and not beat and cfg.get("meet") and tick % cfg["react"] == 0 and a["notebook"]:
+            occ = self._named_here(a, occupancy, lp)  # ablation: being with someone the notebook names is itself a turn
         if occ is None and not beat:
             a["occasion"] = None
             if tick % cfg["react"] == 0:
@@ -246,6 +248,18 @@ class LoopSim(Sim):
         req = MindRequest("turn", a["id"], tick, prompt, prompt_hash(prompt), json.loads(json.dumps(view)))
         self.pending[a["id"]] = (req, parents, sum(counts.values()),
                                  lambda eid, out, a=a: self._turn_apply(a, eid, out))
+
+    def _named_here(self, a: dict, occupancy: dict, lp: dict) -> dict | None:
+        """The first awake person here whom a notebook line names, once a day each."""
+        agents, notes = self.state["agents"], " ".join(a["notebook"])
+        for p in self._view(a, occupancy)["present"]:
+            o = agents[p["id"]]
+            if o["asleep"] or p["id"] in lp.setdefault("met", []) or o["name"].split()[0] not in notes:
+                continue
+            lp["met"].append(p["id"])
+            return {"why": "done", "who": p["id"], "tick": self.state["tick"], "event": None,
+                    "detail": f"{o['name']} is here with you now, and your notebook has a line that names them"}
+        return None
 
     def _turn_situation(self, a: dict, view: dict, reason: str) -> str:
         agents, tick = self.state["agents"], self.state["tick"]
@@ -603,6 +617,7 @@ def main():
     r.add_argument("--react", type=int, default=LOOP_DEFAULTS["react"])
     r.add_argument("--no-say", action="store_true", help="ablation: no speech")
     r.add_argument("--no-notes", action="store_true", help="ablation: no notebook")
+    r.add_argument("--meet", action="store_true", help="ablation: a turn on being with someone the notebook names")
     r.add_argument("--resume", action="store_true")
     r.add_argument("--until-tick", type=int, default=None, help="stop here instead of at --days (a smoke test)")
     p = sub.add_parser("replay")
@@ -613,7 +628,7 @@ def main():
         print(json.dumps({"replay": "exact", "events": len(sim.events), "hash": sim.state_hash()}))
         return
     loop = {**LOOP_DEFAULTS, "beat": args.beat, "react": args.react, "say": int(not args.no_say),
-            "notes": int(not args.no_notes), "seeds": [] if args.no_seeds else SEEDS}
+            "notes": int(not args.no_notes), "meet": int(args.meet), "seeds": [] if args.no_seeds else SEEDS}
     if args.mind == "llm":
         if not args.llm_url or not args.llm_model:
             raise SystemExit("--mind llm needs --llm-url and --llm-model")
