@@ -103,6 +103,17 @@ and replay holds by S2: player events are recorded inputs, like `fire`.
    takes it away carries `"idle": true`. Bedtime stays the world's, and a possessed body's walk home
    carries `"bedtime": true`. Eating stays a rule (plain food only, never a thing in the hands). The client
    words all three. A world without the stake is unchanged, player or not.
+6. **hold-2 (2026-12-02, the same stake):** Build 1's AI playtest walked its body to the market, was refused
+   a sale, and then stood there for about 1 h 50 min of village time with nothing said: a walk step's own
+   stand (walk-1's `DEFAULT_STEP_TICKS`, three hours) outlasted the hold's hour, and the only line that said
+   "your body is its own again" rode on the `activity` event that took it away, which a body already where
+   its day wants it never writes. In a world that holds, a walk step now leaves the body standing for
+   `IDLE_TICKS`, so one clock (an hour from the last order) decides. When that hour is out and no step of the
+   player's is running, the engine says so once per order with a `handback` event on the body (`still`: the
+   ticks it stood since that order), wherever it stands and whether or not its day then takes it anywhere.
+   A `go_to` keeps its three hours, since the player asked the body to go and stay, and the `handback` after
+   it carries the true time (18). Any act takes the body back and starts the next hour. The client words it
+   ("You've been still for an hour, so your body is its own again. Do anything to take it back.").
 
 No prompt text changes. Other villagers see the possessed villager as an ordinary person. So L11, L18
 and L19 have nothing to re-measure, and no test reads a decision this changes, except the possessed
@@ -317,6 +328,45 @@ Steering ruled each point on 2026-11-23 (20:24Z, 20:26Z, 20:39Z).
   one party in the open must be within reach at its time (sight for a hail), and a `halt` must be of a
   walker on the tile its route puts it on.
 - A world with no player writes engine 38's log (the no-player bar).
+
+## A line reaches its listener, and words need reach (hold-2, Steering 2026-12-02 13:36Z, F3 and F2)
+Build 1's AI playtest lost 2 typed lines of 14 as "target not here". Both went to a villager with a lower id
+than the player's body: the line is recorded at the start of the tick and lands at its fixed point, and the
+listener's own turn came first and set it off from the place's anchor, more than a tile from the speaker.
+- **One in reach as the line was typed doesn't set off before it lands.** `Sim._await` notes the listener
+  when the line is recorded (in reach then, awake), and in that tick the listener's step starts no new
+  activity and no walk. The line then lands as at a place and its listening hold (`LISTEN_TICKS`) takes over.
+  No event is written for the wait: the listener simply hasn't left yet. A line that then fails (the speaker
+  is asleep by the fixed point, say) has cost the listener that one tick, and it sets off on the next.
+- **One who has just set off is reached inside the place.** A line said between ticks (`take`), or in the
+  tick after, finds the listener a walker. If it is still seen on a tile of the place the speaker stands in
+  (`Sim._inside`), the line reaches it and stops it there with a `halt`, as a line to a walker in reach did
+  under reach-1. Once it is seen outside the place the line fails `"target not here"` as before, and `hail`
+  is the way to stop it.
+- The log-only presence check allows exactly that case (`invariants.Bodies.inside`): a line's receipt with
+  the player's body at a place and the listener a walker on a tile of that place.
+- A handover still needs reach: one stopped at the anchor is spoken to, and walked up to before it is given
+  anything.
+- **An answer spoken after the player walked out of reach is not heard (F2, B1.4).** The playtest's worst
+  moment: an offer, a walk away while the villager's answer was on its way, then "Deal. Here's the coin, and
+  here's your food" followed by a deal that moved nothing ("gone"). The answer is still spoken and logged.
+  The engine marks it at its own time: a `reply` to a player's body that is out of reach as it is spoken
+  carries `"apart": true` (`Sim._apart`, the same reach the "gone" check uses). The inhabitant's view reads
+  the mark, never where the two stand when the message is built (the server can take a walk between a tick
+  and its message): from an `apart` reply it gets only that the villager answered, with no words, if the
+  villager is in sight, and nothing otherwise, nor from a backlog. What came of it is on the deal ("gone")
+  or the line's own receipt. The body's own memory note of the words is unchanged (a known seam, Steering
+  2026-12-02 14:26Z).
+- **Any answer nobody heard reads the same (Steering 14:26Z, 14:34Z).** A yes spoken to an offerer who had left
+  wrote a "gone" deal, a no wrote nothing and a yes that couldn't be had wrote its reason, so which line
+  followed gave the hidden answer away. `_settle_offer` checks reach first, and all three now
+  write the same deal that moved nothing (`why: "gone"`, citing the offer, the answer and the decision) and the
+  same note ("I left before X answered my offer"), and the offerer's view of them is the same event for
+  event. The roll stands: the terms stay a no for the day. `invariants` lets a deal that moved nothing and
+  says "gone" rest on a rolled no; any deal that moved goods still needs the rolled yes.
+- The older pins of spoken worlds (text-1, think-1, pace-2, the verbs prompt bank, deal-1's no-offer
+  session) run with these set aside, as they do reach-1, and still hold byte for byte: nothing else in a
+  player's world moves.
 
 ## One table of verbs (verbs-1, plan/v0-contracts-spec.md B4)
 A pure move: nothing a mind, a player or a rule can do changes, and the log and every prompt are

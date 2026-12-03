@@ -189,6 +189,15 @@ def test_the_held_typed_path_with_pace_2_on_is_pinned(monkeypatch, seed):
     # (the pins then still hold byte for byte, which is also the proof that reach-1 moves nothing else in a
     # player's world). tests/test_reach.py covers reach itself.
     monkeypatch.setattr(S.Sim, "_near", lambda self, a, b: self._together(a, b))
+    # hold-2 keeps a listener in reach from setting off before a typed line lands, and lets a line reach one who
+    # has just set off inside the speaker's place, which these pins predate; this test is about pace-2, so it runs
+    # with both set aside (the pins then still hold byte for byte, which is also the proof that hold-2's line rule
+    # moves nothing else in a player's world). tests/test_reach.py covers the rule itself.
+    monkeypatch.setattr(S.Sim, "_await", lambda self, aid, target, eid: None)
+    monkeypatch.setattr(S.Sim, "_inside", lambda self, a, t: False)
+    # hold-2 also marks an answer `apart` when the player's body is out of reach as it is spoken (in these worlds
+    # the body's own day often walks it off first); set aside too, for the same reason and the same proof
+    monkeypatch.setattr(S.Sim, "_apart", lambda self, a, sp: False)
     log, flown, sim = held_log(seed)
     assert flown > 20, "not vacuous: calls flew"
     assert any(e.kind == "mind_answer" for e in sim.events) and any(e.kind == "mind_decide" for e in sim.events)

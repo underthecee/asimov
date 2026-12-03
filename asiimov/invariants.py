@@ -109,6 +109,12 @@ class Bodies:
     def within(self, a: int, b: int, where: dict, tiles: int) -> bool:
         return self.held in (a, b) and near(self.tile(a, where), self.tile(b, where), tiles)
 
+    def inside(self, a: int, b: int, where: dict) -> bool:
+        """hold-2: the player's body `a` stands at a place and walker `b` is still seen on a tile of that place
+        (it has just set off from it): a line reaches it there."""
+        return self.held == a and where.get(a) is not None and b in self.routes \
+            and place_at(self.map, self.tile(b, where)) == where[a]
+
 
 def presence_violations(events: list[Event], start: int, where: dict, bodies: Bodies | None = None,
                         things: "Things | None" = None) -> list[str]:
@@ -118,7 +124,8 @@ def presence_violations(events: list[Event], start: int, where: dict, bodies: Bo
 
     reach-1: with `bodies` (the positions, also from the log alone), an act between the player's body and
     someone else may also happen with one of them in the open, when their tiles are within reach at the
-    act's time, or within sight for a hail; and a `halt` stops a walker on the tile its route puts it on."""
+    act's time, or within sight for a hail; and a `halt` stops a walker on the tile its route puts it on.
+    hold-2: a line also reaches a walker still seen inside the place the player's body stands in."""
     out = []
     for e in events[start:]:
         d, a = e.data, e.actor
@@ -145,7 +152,8 @@ def presence_violations(events: list[Event], start: int, where: dict, bodies: Bo
         if where.get(a) is not None and where.get(other) is not None:
             ok = where[a] == where[other]
         else:
-            ok = bodies is not None and bodies.within(a, other, where, tiles)
+            ok = bodies is not None and (bodies.within(a, other, where, tiles) or (
+                e.kind == "receipt" and d["action"] == "say" and bodies.inside(a, other, where)))
         if not ok:
             out.append(f"event {e.id}: {e.kind} between {a} at {where.get(a)!r} and {other} at {where.get(other)!r}")
     return out
@@ -329,9 +337,13 @@ def _offer_deal_violations(events: list[Event], e: Event) -> list[str]:
     if mind is None or mind.actor != d["to"] or mind.data.get("deal", {}).get("move") != "offer":
         return out + [f"event {e.id}: deal without the receiver's answer to an offer"]
     basis = mind.data["deal"]
+    # hold-2: an answer spoken once the offerer was out of reach writes a deal that moved nothing, "gone", whether
+    # the roll was a yes or a no (so the unheard answer doesn't show in whether a line follows); it still rests on
+    # the receiver's own roll, made before the answer. Every other deal rests on a rolled yes.
+    gone = not d["ok"] and d.get("why") == "gone"
     if dec is None or dec.actor != d["to"] or dec.data.get("with") != d["from"] or dec.data.get("move") != "offer" \
-            or dec.id != basis.get("decided") or dec.id >= mind.id or dec.data.get("answer") != "yes" \
-            or dec.data["roll"] >= dec.data["limit"] or (off is not None and off.id not in mind.parents):
+            or dec.id != basis.get("decided") or dec.id >= mind.id or (off is not None and off.id not in mind.parents) \
+            or (not gone and (dec.data.get("answer") != "yes" or dec.data["roll"] >= dec.data["limit"])):
         out.append(f"event {e.id}: deal without the receiver's own earlier rolled yes to this offer")
     if d["ok"] and (mind.data.get("offered") != ["yes"] or "withheld" in basis):
         out.append(f"event {e.id}: deal moved goods on an answer that wasn't the offered yes")

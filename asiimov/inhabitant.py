@@ -232,6 +232,11 @@ def witnessed(e: dict, aid: int, here: set, tick: int, near: set | None = None) 
     if e["actor"] == aid or e["kind"] in PUBLIC:
         return True
     if e["kind"] in SEEN_NAMING and any(e["data"].get(k) == aid for k in NAMES):
+        if e["kind"] == "reply" and e["data"].get("apart"):
+            # hold-2 (B1.4): an answer spoken after it walked out of reach isn't heard. It is seen answering if the
+            # speaker is still in sight (scrub leaves no words), and gets nothing otherwise, nor from a backlog:
+            # what came of it is on its own receipt or deal
+            return e["tick"] == tick and e["actor"] in here
         return not (e["kind"] == "receipt" and e["data"].get("why") in UNSEEN_WHY and len(e["parents"]) < 2)
     if e["kind"] not in SEEN or e["tick"] != tick or e["actor"] not in here:
         return False
@@ -293,11 +298,12 @@ def scrub(e: dict, aid: int, log=None, near: set | None = None) -> dict:
     """An event as an inhabitant gets it: no mind record (prompt hash, raw output), no chance-stream draws,
     and of another villager's event only the fields SEEN lists, plus (given the log) `says`: the actor's own
     words for an act aimed at this villager. reach-1: given `near`, an event by someone outside it that doesn't
-    name this villager carries only what SIGHT lists: that it moved or spoke, never the words."""
+    name this villager carries only what SIGHT lists: that it moved or spoke, never the words. hold-2: nor does an
+    answer the engine marked `apart` (spoken once this villager had walked out of reach)."""
     if e["actor"] == aid:  # its own, with its own intent's goal and steps (what it meant to do)
         data = {k: v for k, v in e["data"].items() if k not in ("stream", "index", "pick_stream", "jitter_min")}
-    elif near is not None and e["actor"] not in near and e["kind"] in SIGHT \
-            and not any(e["data"].get(k) == aid for k in NAMES):
+    elif e["kind"] in SIGHT and ((e["kind"] == "reply" and e["data"].get("apart")) or (
+            near is not None and e["actor"] not in near and not any(e["data"].get(k) == aid for k in NAMES))):
         data = {k: e["data"][k] for k in SIGHT[e["kind"]] if k in e["data"]}
     else:
         data = {k: e["data"][k] for k in SEEN_NAMING[e["kind"]] if k in e["data"]}

@@ -403,7 +403,7 @@ SHARE_KIN = 200                                   # family are likelier to agree
 SHARE_MAX = 950
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "47"  # 47 = hold-1 (#122): in a world whose stakes hold `hold`, a possessed body is the player's for an hour after each order. While the player has acted within IDLE_TICKS (possess or any act, a walk step too), the body's own plan, habit and intent author nothing, nor does any other step the player's act didn't start (a rule's errand such as a supply run, its mind's one-off; a `stay` alone runs on): with no step of the player's running it keeps its place, tile and activity and finishes a walk it was on, a waiting step loses none of its time, a walk to the market it finishes buys nothing by its plan, and its own `eat` says what the meal left (`left`). After an hour with no order everything is as before, and the `activity` event by which its plan or habit then takes it away carries `idle: true`; bedtime's walk home of a possessed body carries `bedtime: true`. A world without the stake, or with no player: only the engine field differs from 46. 46 = deal-1 (#119): the player offers a villager in reach a trade (`offer`: two sides, each counts of food and coin and thing ids). Limits refuse it at once in words; nothing wanted is a gift; anything else is settled by one roll on the receiver's nature when it lands, held for the day per exact terms (`offered`, then a `decided` roll on its own keyed stream), which the receiver then answers aloud (its mind words an answer already made), and a yes moves both sides at once in one `deal` (move "offer", maps `gives` and `gets`). Every gift warms by one rule, 100 x min(worth, price) // price: give_food and give_coin as before, a thing handed over by its kind's worth (things-1 gave it 100). No player, or a player who makes no offer and hands nothing over: only the engine field differs from 45. 45 = things-1 (#118): unique things in one ledger (state["things"], kinds in asiimov/things.py), in a world whose stakes hold `things`: made at the first possess (`things`), grown again at dawn (`grew`), taken, put down and handed over by the player (`took`, `dropped`, `handed`), and gone only by being used (`used`); a fixture's use is the verb done there. A world without the stake, or with no player, has none: only the engine field differs from 44. 44 = verbs-1 (#116): every verb is one row of a table (asiimov/verbs.py: who may use it, what it names, what it needs, its cost, its words, its handler) and the engine's lists, menu, cost and dispatch read it; a pure move, so the log and every prompt are byte-identical: only the engine field differs from 43. 43 = reach-1 (#115): the player's acts reach a villager within a tile across open ground at the act's own time (Sim._near, at the nine sites that asked "same place"), it can call to one walking by within sight (`hail`: the walker stops where it is, a `halt` event re-bases its route, a line or an act on it restarts its wait), and a body is seen one tick behind its route (Sim.pos: a derived position only, nothing logged moves); between two villagers nothing changes, so no player: only the engine field differs from 42. 42 = time-1b (#114): every player act but a line said lands the moment it is recorded (at its own time in the tick, its receipt at once) and holds the body for its cost (COST, one sim-minute; an act inside that is refused "busy"), in place of one act per tick; a line said keeps the tick's fixed point, one a tick; no player: only the engine field differs from 41. 41 = time-1a (#113): a player act carries its time inside the tick (f, recorded), a walk is bounded by walking speed over that time, and an action between ticks is recorded as it arrives (Sim.take); no player: only the engine field differs from 40. 40 = space-1 (#112): every body stands on a tile (Sim.pos: a slot in its place keyed by its id, derived and not stored), and a walk sets out from it; no player: only the engine field differs from 39. 39 = walk-1 (#110): the player walks its body tile by tile (`walk`, a `moved` event, a["at"]); no walk: only the engine field differs from 38. 38 = pace-2 (#104): in a held world with a player, plan and reflect calls fly and land at t+2 (Steering 2026-11-20 09:06Z). 37 = 37 = text-1 (#101): a typed ask is settled by the villager's private yes, with apart-1 (no yes is offered in talk once the two have parted) and think-1 (the private decision may think first; off by default) (Steering 2026-11-19 21:24Z)
+ENGINE_VERSION = "48"  # 48 = hold-2 (#125): in a world whose stakes hold `hold`, a walk step leaves the body standing for IDLE_TICKS (the hold's one hour; walk-1's three hours outlasted it and nothing said the body was its own again), and the hour running out is said once per order by a `handback` event carrying the ticks the body stood since that order (`still`), wherever it stands and whether or not its day then takes it anywhere; a `go_to` keeps its three hours and the `handback` after it says so. And in any world with a player, a line said reaches its listener: one in reach as the line was typed doesn't set off before the line lands at the tick's fixed point (a line that then fails costs it that one tick), and a line reaches a walker still seen inside the place the speaker stands in (one that set off as the line was on its way) and stops it there with a `halt`, as a line to a walker in reach did. And an answer spoken to a player's body that is out of reach as it is spoken (it walked off, or its own day took it, while the answer was on its way) says so on its `reply` (`apart: true`): the words stay in the log and the inhabitant's view leaves them out; and an offer's answer spoken so, whatever it was (a yes, a no, a yes that can't be had), writes the `deal` that moved nothing, `gone`, with the note that the offerer left, so the unheard answer doesn't show in whether a line follows. A world without the stake where the player says no such line and is in reach for every answer, or with no player: only the engine field differs from 47. 47 = hold-1 (#122): in a world whose stakes hold `hold`, a possessed body is the player's for an hour after each order. While the player has acted within IDLE_TICKS (possess or any act, a walk step too), the body's own plan, habit and intent author nothing, nor does any other step the player's act didn't start (a rule's errand such as a supply run, its mind's one-off; a `stay` alone runs on): with no step of the player's running it keeps its place, tile and activity and finishes a walk it was on, a waiting step loses none of its time, a walk to the market it finishes buys nothing by its plan, and its own `eat` says what the meal left (`left`). After an hour with no order everything is as before, and the `activity` event by which its plan or habit then takes it away carries `idle: true`; bedtime's walk home of a possessed body carries `bedtime: true`. A world without the stake, or with no player: only the engine field differs from 46. 46 = deal-1 (#119): the player offers a villager in reach a trade (`offer`: two sides, each counts of food and coin and thing ids). Limits refuse it at once in words; nothing wanted is a gift; anything else is settled by one roll on the receiver's nature when it lands, held for the day per exact terms (`offered`, then a `decided` roll on its own keyed stream), which the receiver then answers aloud (its mind words an answer already made), and a yes moves both sides at once in one `deal` (move "offer", maps `gives` and `gets`). Every gift warms by one rule, 100 x min(worth, price) // price: give_food and give_coin as before, a thing handed over by its kind's worth (things-1 gave it 100). No player, or a player who makes no offer and hands nothing over: only the engine field differs from 45. 45 = things-1 (#118): unique things in one ledger (state["things"], kinds in asiimov/things.py), in a world whose stakes hold `things`: made at the first possess (`things`), grown again at dawn (`grew`), taken, put down and handed over by the player (`took`, `dropped`, `handed`), and gone only by being used (`used`); a fixture's use is the verb done there. A world without the stake, or with no player, has none: only the engine field differs from 44. 44 = verbs-1 (#116): every verb is one row of a table (asiimov/verbs.py: who may use it, what it names, what it needs, its cost, its words, its handler) and the engine's lists, menu, cost and dispatch read it; a pure move, so the log and every prompt are byte-identical: only the engine field differs from 43. 43 = reach-1 (#115): the player's acts reach a villager within a tile across open ground at the act's own time (Sim._near, at the nine sites that asked "same place"), it can call to one walking by within sight (`hail`: the walker stops where it is, a `halt` event re-bases its route, a line or an act on it restarts its wait), and a body is seen one tick behind its route (Sim.pos: a derived position only, nothing logged moves); between two villagers nothing changes, so no player: only the engine field differs from 42. 42 = time-1b (#114): every player act but a line said lands the moment it is recorded (at its own time in the tick, its receipt at once) and holds the body for its cost (COST, one sim-minute; an act inside that is refused "busy"), in place of one act per tick; a line said keeps the tick's fixed point, one a tick; no player: only the engine field differs from 41. 41 = time-1a (#113): a player act carries its time inside the tick (f, recorded), a walk is bounded by walking speed over that time, and an action between ticks is recorded as it arrives (Sim.take); no player: only the engine field differs from 40. 40 = space-1 (#112): every body stands on a tile (Sim.pos: a slot in its place keyed by its id, derived and not stored), and a walk sets out from it; no player: only the engine field differs from 39. 39 = walk-1 (#110): the player walks its body tile by tile (`walk`, a `moved` event, a["at"]); no walk: only the engine field differs from 38. 38 = pace-2 (#104): in a held world with a player, plan and reflect calls fly and land at t+2 (Steering 2026-11-20 09:06Z). 37 = 37 = text-1 (#101): a typed ask is settled by the villager's private yes, with apart-1 (no yes is offered in talk once the two have parted) and think-1 (the private decision may think first; off by default) (Steering 2026-11-19 21:24Z)
 # on 36 = pace-1 (#99): a plan or reflect call waits one tick while a player's line awaits its answer (Steering 07:39Z); on 35 = talk-1g (#97): the injection guard sentence on chip lines (Steering 02:17Z); on 34 = talk-1 (#96)
 # 33 = say-3c (#88): an over-long reply is clipped at a sentence or word, not mid-word; on 32
 # 32 = say-3b (#85): answer prompts name people, leave = avoid them, ids said aloud become names; on 31.
@@ -580,6 +580,7 @@ class Sim:
         self._fut: dict[int, Future] = {}  # pace-2: agent id -> its in-flight call's reply (state["inflight"] holds the rest)
         self._bg: ThreadPoolExecutor | None = None
         self._acts: dict[int, list] = {}  # agent id -> this tick's queued player acts: (event, action, target)
+        self._spoken: dict[int, int] = {}  # hold-2: who a line recorded for this tick is for (in reach then) -> its act
         self._branch: dict[int, str] = {}  # this tick: why a body takes no act (asleep, falling asleep, bedtime)
         self._acted: set = set()  # this tick: bodies whose one act is taken
         self._occupancy: dict = {}  # this tick's arrivals by place, for a late act's view (E4)
@@ -1070,7 +1071,7 @@ class Sim:
         first take() before it."""
         if self._window != self.state["tick"]:
             self._window, self._taken, self._f = self.state["tick"], [], 0
-            self._acts, self._branch, self._acted = {}, {}, set()
+            self._acts, self._branch, self._acted, self._spoken = {}, {}, set(), {}
 
     def take(self, act: dict) -> int:
         """time-1a (B2.2): a player action that arrives between ticks is recorded the moment it arrives, and a
@@ -1255,6 +1256,25 @@ class Sim:
         """Both have arrived at one place. Two walkers are never together. Every person action, talk and
         notice reads presence through here or through the tick's occupancy, which holds arrivals only."""
         return a["place"] is not None and a["place"] == b["place"]
+
+    def _inside(self, a: dict, t: dict) -> bool:
+        """hold-2: walker `t` is still seen on a tile of the place `a` stands in (it set off as a's line was on its
+        way), so the line reaches it there and stops it."""
+        return a["place"] is not None and t["route"] is not None \
+            and place_at(self.map, self._tile_now(t)) == a["place"]
+
+    def _apart(self, a: dict, sp: dict) -> bool:
+        """hold-2: `a` answers `sp`, a player's body that is out of reach by now (it walked off, or its own day took
+        it, while the answer was on its way)."""
+        return self._possessed(sp) and not self._near(a, sp)
+
+    def _await(self, aid: int, target, eid: int) -> None:
+        """hold-2: a line recorded for this tick's fixed point, to one in reach as it was typed: the listener won't
+        set off before it lands (see _act)."""
+        agents = self.state["agents"]
+        if _is_int(target) and 0 <= target < len(agents) and target != aid and not agents[target]["asleep"] \
+                and self._near(agents[aid], agents[target]):
+            self._spoken[target] = eid
 
     def _tile_now(self, a: dict) -> list[int]:
         """The tile the body stands on at the sim-time being resolved (B2.4: reach and sight are judged at
@@ -1517,6 +1537,13 @@ class Sim:
         hour = self._hour()
         author, step, holder = self._running(a)
         held = self._held(a)
+        if self._hold() and self._possessed(a) and not held and self.state["player"].get("back") != \
+                self.state["player"]["order"] and (step is None or self.events[holder["event"]].origin != "player"):
+            # hold-2: the hour has run out and no step of the player's is running, so the body is its own again. Said
+            # once per order, whether or not its day then takes it anywhere, with how long it stood (in ticks)
+            self.state["player"]["back"] = self.state["player"]["order"]
+            self._emit("handback", "rule", a["id"], {"still": self.state["tick"] - self.state["player"]["order"]},
+                       [self.state["player"]["event"]])
         if held and step is not None and step["do"] != "stay" and self.events[holder["event"]].origin != "player":
             # hold-1: a step the player's act didn't start waits too, and loses none of its time: its own mind's
             # intent or one-off, and a rule's errand (a supply run, a stock trip, a sick day's walk home). Only a
@@ -1536,6 +1563,11 @@ class Sim:
                 activity, place = a["activity"], self._dest(a)
         else:
             (activity, place), parent = self._step_activity(a, step), holder["event"]
+        if place != self._dest(a) and a["id"] in self._spoken:
+            # hold-2: a line typed to it while it stood in reach lands at this tick's fixed point. It doesn't set off
+            # first (the AI playtest lost 2 lines of 14 to a listener whose turn came before the speaker's); the line's
+            # listening hold takes over from there, and a line that fails costs it this one tick
+            activity, place = a["activity"], self._dest(a)
         if activity != a["activity"] or place != self._dest(a):
             # hold-1: what the body's own day starts once the player has been still for the hour says so (its
             # plan, its habit, or a step of its own mind's; never a step the player's act started)
@@ -3317,7 +3349,8 @@ class Sim:
     def _settle_offer(self, t: dict, occ: dict, eid: int, withheld: str | None):
         """After the answer's words (B5.2b). A rolled no is the villager's no: its words say it, and no deal is
         written. A yes is checked again, live, and moves both sides at once in one `deal` that cites the offer, the
-        answer and the decision. A yes that can no longer be had (`withheld`: found when the answer's prompt was
+        answer and the decision. hold-2: any answer spoken once the offerer (a player's body) is out of reach ends
+        "gone" first, whatever it was. A yes that can no longer be had (`withheld`: found when the answer's prompt was
         built; or found here) writes a deal that moved nothing, with its reason, so a yes never just fizzles."""
         sp, off = self.state["agents"][occ["who"]], occ["offer"]
         give, want = off["gives"], off["gets"]
@@ -3325,6 +3358,17 @@ class Sim:
         ask = offer_empty(gw)
         r = self._met(sp, t["id"])
         self._met(t, sp["id"])
+        if self._apart(t, sp):
+            # hold-2 (Steering 2026-12-02 14:26Z, 14:34Z): whatever is spoken once the offerer is out of reach, a
+            # yes, a no or a yes that can't be had, reads to it the same, and as _offer_gone: the note and a deal
+            # that moved nothing, "gone". Checked before the answer and before `withheld`, or which line followed a
+            # walk-away (a reason, "gone", or none) would give away the answer it never heard. A no stays the day's
+            # answer to these terms
+            self._note(sp["id"], f"I left before {t['name']} answered my offer")
+            self._emit("deal", "rule", sp["id"], {"move": "offer", "from": sp["id"], "to": t["id"], "gives": give,
+                                                 "gets": want, "ok": False, "why": "gone"},
+                       [occ["event"], eid, off["decided"]])
+            return
         if off["answer"] != "yes":
             self._note(sp["id"], f"{t['name']} refused to give me {offer_side(ww)}" if ask
                        else f"{t['name']} turned down my offer of {offer_side(gw)} for {offer_side(ww)}")
@@ -3334,6 +3378,8 @@ class Sim:
         data = {"move": "offer", "from": sp["id"], "to": t["id"], "gives": give, "gets": want}
         parents = [occ["event"], eid, off["decided"]]
         if why is not None:
+            if why == "gone":  # hold-2: the same note as an answer nobody heard, and as _offer_gone's (an offerer who is no player's body)
+                self._note(sp["id"], f"I left before {t['name']} answered my offer")
             self._emit("deal", "rule", sp["id"], {**data, "ok": False, "why": why}, parents)
             return
         self._move(sp, t, give)
@@ -3387,7 +3433,9 @@ class Sim:
         if not (0 <= target < len(agents)) or target == a["id"]:
             return self._receipt(a, eid, "say", False, "unknown target")
         t = agents[target]
-        if not self._near(a, t):  # reach-1: at one place, or within a tile of each other out in the open
+        # reach-1: at one place, or within a tile of each other out in the open. hold-2: or a walker still seen inside
+        # the place the speaker stands in (one that set off as the line was on its way): the line stops it there
+        if not self._near(a, t) and not self._inside(a, t):
             return self._receipt(a, eid, "say", False, "target not here", extra={"to": target})
         if t["asleep"]:
             return self._receipt(a, eid, "say", False, "target asleep", extra={"to": target})
@@ -3492,9 +3540,13 @@ class Sim:
         says = clip_reply(" ".join(says.split()))
         nxt = (out or {}).get("next")
         nxt = nxt if nxt in NEXT else "carry_on"
+        # hold-2 (B1.4, words only within reach): spoken to a player's body that has walked out of reach by now. The
+        # words stay in the log, and the inhabitant's view leaves them out (inhabitant.witnessed, scrub)
+        apart = self._apart(a, agents[occ["who"]])
         self._emit("reply", "rule", a["id"], {"with": occ["who"], "says": says, "next": nxt,
                                               **({"answer": answer} if answer is not None else {}),
-                                              **({"gives": gives} if gives is not None else {})}, [eid])
+                                              **({"gives": gives} if gives is not None else {}),
+                                              **({"apart": True} if apart else {})}, [eid])
         if says:
             quoted = _quotable(says, 200)
             self._note(a["id"], f'I told {self.state["agents"][occ["who"]]["name"]}: "{quoted}"')
@@ -3543,7 +3595,10 @@ class Sim:
         was, place = a["place"], place_at(self.map, pos)
         p["walk"] = [now, kept - SUB * (abs(pos[0] - frm[0]) + abs(pos[1] - frm[1]))]
         a["place"], a["route"], a["at"], a["activity"] = place, None, pos, "visit"
-        a["override"] = {"do": "roam", "target": None, "event": eid, "left": DEFAULT_STEP_TICKS}
+        # hold-2: in a holding world the hold is what keeps the body where it was walked, for the one hour every act
+        # buys. walk-1's own three-hour stand would outlast it and hand nothing back (the AI playtest, tick 82 to 94)
+        a["override"] = {"do": "roam", "target": None, "event": eid,
+                         "left": IDLE_TICKS if self._hold() else DEFAULT_STEP_TICKS}
         mid = self._emit("moved", "rule", a["id"], {"from": frm, "pos": pos, "place": place}, [eid])
         if place != was:
             if late:  # this tick's perception cache (L2): it is seen where it now stands
@@ -3640,6 +3695,7 @@ class Sim:
                 return eid
             if action in SAY_ACTS and not late:  # words keep the tick's fixed point, one line a tick (see _land)
                 self._acts.setdefault(aid, []).append((eid, action, target))
+                self._await(aid, target, eid)
             else:
                 self._land(self.state["agents"][aid], eid, action, target, f, late)
             return eid

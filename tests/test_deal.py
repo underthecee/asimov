@@ -616,6 +616,139 @@ def test_the_answers_prompt_shows_what_the_hands_hold_in_the_views_words():
     assert f" coin and {cap} flowers. Here: " in p and "your hands are full" in p
 
 
+def walked_off(near_by: bool, line: bool = False, yes: bool = True, check: bool = False, spare: bool = True):
+    """An offer the villager will take (or refuse: `yes`; or, `line`, a line said to it), and a walk that arrives
+    while the tick runs: to open ground within sight of the villager and out of reach (`near_by`), or off to the
+    woods. Returns (sim, the body, the villager, the tick, its events). `check`: the tick runs under the Checker.
+    Not `spare`: the offer lands and is rolled first, then the villager's food goes, so its yes is withheld."""
+    from asiimov.worldmap import REACH, SEE, near, place_at
+    sim, me, t, mind = pair()
+    force(sim, yes)
+    tx, ty = sim.tile(t)
+    to = next([tx + dx, ty + dy] for dx in range(-SEE, SEE + 1) for dy in range(-SEE, SEE + 1)
+              if place_at(sim.map, [tx + dx, ty + dy]) is None and not near([tx + dx, ty + dy], [tx, ty], REACH)) \
+        if near_by else sim.map["places"]["woods"]["anchor"]
+    tick, n = sim.state["tick"], len(sim.events)
+    first = {"kind": "act", "action": "say", "target": t["id"], "text": "Good day to you."} if line \
+        else offer(t, {"coin": 5}, {"food": 1})
+    acts = [first, {**at(walk(*to), 300), "late": True}]
+    if not spare:
+        sim.take(first)
+        t["inv"]["food"] = 1
+    checker = Checker(sim) if check and spare else None  # (the checker follows goods; a test's own hand in them isn't its)
+    if checker:
+        checker.before(acts)
+    sim.step(acts)
+    if checker:
+        bad = checker.after()
+        assert not bad, bad
+    assert not near_by or sim.tile(me) == to
+    return sim, me, t, tick, sim.events[n:]
+
+
+@pytest.mark.parametrize("near_by", [True, False], ids=["in sight", "out of sight"])
+def test_an_answer_spoken_after_the_offerer_walked_off_is_in_the_log_and_not_in_the_offerers_view(near_by):
+    """hold-2 (B1.4: words only within reach; the AI playtest's worst moment, tick 78). A walk that arrives while the
+    tick runs joins it after the answer was asked for, so the villager still says "it's a deal" and the deal then
+    ends "gone". The words are in the log, on a reply the engine marks `apart` at its own time, and the offerer is
+    not told them: within sight it sees the villager answer from too far to hear, out of sight and from a
+    reconnect's backlog it gets no answer at all, and the "gone" deal is what it is told. The mark decides, not where
+    the two stand when the view is built (the server can take a walk between the tick and its message): walking
+    back doesn't bring the words, and an answer heard in reach stays heard."""
+    sim, me, t, tick, evs = walked_off(near_by)
+    reply, deal = of(evs, "reply")[0], of(evs, "deal")[0]
+    here, near = set(inhabitant.sight_ids(sim, me["id"])), set(inhabitant.near_ids(sim, me["id"]))
+    assert (t["id"] in here, t["id"] in near) == (near_by, False)
+    assert reply.data == {"with": me["id"], "says": "All right, it's a deal.", "next": "carry_on", "answer": "yes",
+                          "apart": True}
+    assert (deal.data["ok"], deal.data["why"]) == (False, "gone") and not sim._near(me, t)
+    got = {e["id"]: e for e in (inhabitant.scrub(d, me["id"], sim.events, near) for d in live.event_dicts(evs)
+                               if inhabitant.witnessed(d, me["id"], here, tick, near))}
+    assert got[deal.id]["data"]["why"] == "gone" and "it's a deal" not in json.dumps(list(got.values()))
+    if near_by:
+        assert got[reply.id]["data"] == {"with": me["id"]}  # seen answering, not heard
+    else:
+        assert reply.id not in got
+    back = {e["id"]: e for e in (inhabitant.scrub(d, me["id"], sim.events) for d in live.event_dicts(evs)
+                                if inhabitant.witnessed(d, me["id"], set(), -1))}  # a reconnect: no places known
+    assert reply.id not in back and back[deal.id]["data"]["why"] == "gone"
+    both = here | {t["id"]}  # the view built after the body walked back into reach: still seen, not heard
+    late = [inhabitant.scrub(d, me["id"], sim.events, both) for d in live.event_dicts(evs)
+            if inhabitant.witnessed(d, me["id"], both, tick, both)]
+    assert next(e for e in late if e["id"] == reply.id)["data"] == {"with": me["id"]}
+    near_sim, me2, t2, _ = pair()  # not vacuous: with no walk the same answer is heard, live and from a backlog
+    force(near_sim, True)
+    n = len(near_sim.events)
+    near_sim.step([offer(t2, {"coin": 5}, {"food": 1})])
+    d2 = live.event_dicts(of(near_sim.events[n:], "reply"))[0]
+    near2 = set(inhabitant.near_ids(near_sim, me2["id"]))
+    assert inhabitant.witnessed(d2, me2["id"], near2, near_sim.state["tick"] - 1, near2)
+    assert inhabitant.scrub(d2, me2["id"], near_sim.events, near2)["data"]["says"] == "All right, it's a deal."
+    assert inhabitant.scrub(d2, me2["id"], near_sim.events)["data"]["says"] == "All right, it's a deal."
+    assert "apart" not in d2["data"] and inhabitant.witnessed(d2, me2["id"], set(), near_sim.state["tick"] - 1, set())
+    assert inhabitant.scrub(d2, me2["id"], near_sim.events, set())["data"]["says"] == "All right, it's a deal."
+
+
+@pytest.mark.parametrize("near_by", [True, False], ids=["in sight", "out of sight"])
+def test_a_no_and_a_yes_spoken_after_the_offerer_walked_off_give_it_the_same_view(near_by):
+    """hold-2 (Steering 2026-12-02 14:26Z, 14:34Z). A yes nobody heard wrote a "gone" deal, a no nobody heard wrote
+    nothing and a yes that couldn't be had wrote its reason, so which line followed gave the hidden answer away.
+    Now all three write the same deal, with the same note, and the offerer's view of the tick is the same event
+    for event, live and from a backlog. The log still
+    tells them apart (the roll, the words), the no is still the day's answer to these terms, the checker passes,
+    and a no heard in reach writes no deal, as before."""
+    seen = {}
+    for yes in (True, False, "withheld"):  # the last (Steering 14:34Z): a rolled yes with nothing left to spare
+        sim, me, t, tick, evs = walked_off(near_by, yes=bool(yes), check=True, spare=yes != "withheld")
+        reply, deal, dec = of(evs, "reply")[0], of(evs, "deal")[0], of(evs, "decided")[0]
+        assert dec.data["answer"] == ("yes" if yes else "no")
+        assert reply.data["answer"] == ("yes" if yes is True else "no")
+        if yes == "withheld":
+            assert of(evs, "mind_answer")[0].data["deal"]["withheld"] == "nothing to spare"
+        assert reply.data["apart"] is True and (deal.data["ok"], deal.data["why"]) == (False, "gone")
+        assert deal.parents == [of(evs, "offered")[0].id, of(evs, "mind_answer")[0].id, dec.id]
+        assert (me["inv"], t["inv"]) == ({"food": 6, "coin": 40}, {"food": 1 if yes == "withheld" else 6, "coin": 40})
+        assert any(f"I left before {t['name']} answered my offer" in m for m in me["recent"])
+        assert not any("turned down my offer" in m or "refused to give me" in m for m in me["recent"])
+        here = set(inhabitant.sight_ids(sim, me["id"]))
+        live_view = [inhabitant.scrub(d, me["id"], sim.events, here) for d in live.event_dicts(evs)
+                     if inhabitant.witnessed(d, me["id"], here, tick, here)]
+        backlog = [inhabitant.scrub(d, me["id"], sim.events) for d in live.event_dicts(evs)
+                   if inhabitant.witnessed(d, me["id"], set(), -1)]
+        # the body's memory still quotes the words it never heard (a known seam, Steering 14:26Z): set aside here
+        notes = [m for m in me["recent"] if "said to me" not in m]
+        seen[yes] = (live_view, backlog, notes)
+        assert not state_violations(sim) and not deal_violations(sim.events, 0)
+        if yes is False:  # the check still wants a rolled yes under any deal that moved goods
+            moved = Event(**{**json.loads(deal.to_json()), "data": {k: v for k, v in deal.data.items() if k != "why"} | {"ok": True}})
+            assert any("rolled yes" in v for v in deal_violations(sim.events[:deal.id] + [moved], deal.id))
+    assert seen[True] == seen[False] == seen["withheld"]
+    assert any(e["kind"] == "deal" for e in seen[False][0]) and any(e["kind"] == "deal" for e in seen[False][1])
+    sim, me, t, mind = pair()  # in reach, a no is the villager's own no: its words, and no deal
+    force(sim, False)
+    evs = put(sim, t, {"coin": 5}, {"food": 1})
+    assert of(evs, "reply")[0].data.get("apart") is None and not of(evs, "deal")
+    assert any("turned down my offer" in m for m in me["recent"])
+
+
+def test_an_answer_to_a_line_spoken_after_the_speaker_walked_off_is_not_heard_either():
+    """hold-2: the same mark on any answer, not an offer's alone. A line's answer that lands once the body is out of
+    reach is in the log with its words, and the body's view has it without them (or not at all, out of sight)."""
+    for near_by in (True, False):
+        sim, me, t, tick, _ = walked_off(near_by, line=True)
+        n, tick = len(sim.events), tick + 1
+        sim.step([])  # a line said is answered in the next tick
+        evs = sim.events[n:]
+        reply = of(evs, "reply")[0]
+        assert reply.data["with"] == me["id"] and reply.data["says"] and reply.data["apart"] is True
+        here = set(inhabitant.sight_ids(sim, me["id"]))
+        got = {e["id"]: e for e in (inhabitant.scrub(d, me["id"], sim.events, here) for d in live.event_dicts(evs)
+                                   if inhabitant.witnessed(d, me["id"], here, tick, here))}
+        assert reply.data["says"] not in json.dumps(list(got.values()))
+        assert (got[reply.id]["data"] == {"with": me["id"]}) if near_by else reply.id not in got
+        assert not any(inhabitant.witnessed(d, me["id"], set(), -1) for d in live.event_dicts([reply]))
+
+
 def test_a_yes_is_checked_again_after_the_words_and_a_failed_check_says_why():
     sim, me, t, mind = pair()
     force(sim, True)
@@ -763,11 +896,16 @@ def test_the_golden_world_under_things_1s_label_is_things_1s_log(monkeypatch, la
 THINGS_1_SESSION = "84ab2ef04e2e5f0eae3242232a0049c669563a50b33413e19d783882dd6b6f02"  # written by things-1's own code (d219fbf)
 
 
-def test_a_player_who_makes_no_offer_lives_in_things_1s_world():
+def test_a_player_who_makes_no_offer_lives_in_things_1s_world(monkeypatch):
     """A played session with lines, asks and gifts of food but no offer and nothing handed over: the same log under
     either label, and the very log things-1's own code wrote for it (its hash, taken at things-1's commit). So
     nothing in deal-1 touches a world until an offer is made or a thing is handed over (a handed thing now warms
     by what it is worth, the one gift rule; tests/test_things.py)."""
+    # hold-2 marks an answer `apart` when the player's body is out of reach as it is spoken (here the body's own
+    # day walks it off before some answers land), which this pin predates; this test is about offers, so it runs
+    # with the mark set aside (the pin then still holds byte for byte: hold-2 moves nothing else in this session).
+    # test_an_answer_spoken_after_the_offerer_walked_off_... covers the mark itself.
+    monkeypatch.setattr(S.Sim, "_apart", lambda self, a, sp: False)
     def session():
         sim, b = world(seed=3)
         me = sim.state["agents"][b]
