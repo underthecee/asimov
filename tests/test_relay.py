@@ -692,7 +692,8 @@ def test_a_talk_passes_the_highest_kind_first_and_then_the_newest():
 
 
 def test_past_keep_the_lowest_kind_goes_first_and_then_the_oldest():
-    """S3: the oldest and lowest kind drop first, never the one just taken."""
+    """S3: the oldest and lowest kind drop first. The one just taken is weighed like the rest (Review, #131): it
+    goes itself where it is the lowest kind held, so small news never pushes bigger news out of a full holder."""
     sim, y, b0 = village(keep=3)
     b1, b2, b3 = [o for o in others(sim, y, b0) if o["id"] not in sim.state["families"][y["family"]]["members"]][:3]
     for b in (b1, b2, b3):
@@ -707,8 +708,60 @@ def test_past_keep_the_lowest_kind_goes_first_and_then_the_oldest():
     no2 = sim._person_act(y, "ask_food", b3["id"], 0)
     assert [c["id"] for c in held(y)] == [no, gift2, no2]   # then the older of the two gifts
     sale2 = sim._person_act(y, "buy_from", b2["id"], 0)
-    assert [c["id"] for c in held(y)] == [no, no2, sale2]   # never the one just taken, lowest though it is
+    assert sale2 and [c["id"] for c in held(y)] == [no, gift2, no2]  # the one just taken goes itself: it is the lowest held
+    gift3 = sim._give(b1, y, "give_food", 0)
+    assert [c["id"] for c in held(y)] == [no, no2, gift3]   # of one kind the older goes, and the one just taken stays
+    no3 = sim._person_act(y, "ask_food", b1["id"], 0)
+    assert [c["id"] for c in held(y)] == [no, no2, no3]
+    gift4 = sim._give(b2, y, "give_food", 0)
+    assert gift4 and [c["id"] for c in held(y)] == [no, no2, no3]  # a full holder of refusals keeps them all over a gift
     assert not claim_violations(sim, y)
+
+
+def full_of_refusals(sim, t, *apart):
+    """`t` asks two strangers for food and both say no: with a keep of 2, it holds nothing but refusals."""
+    bs = [o for o in others(sim, t, *apart) if o["id"] not in sim.state["families"][t["family"]]["members"]][:2]
+    for b in bs:
+        b["inv"]["food"], b["place"], b["asleep"] = 6, t["place"], False
+    roll = sim._ask_roll
+    rolls(sim, False)
+    for b in bs:
+        sim._person_act(t, "ask_food", b["id"], 0)
+    sim._ask_roll = roll
+    assert [c["k"] for c in held(t)] == ["ask_refused", "ask_refused"]
+    return bs
+
+
+def test_a_full_holder_keeps_the_line_a_player_says_to_it_for_its_answer_and_its_tell():
+    """The one newcomer that stays whatever else is held: without it a villager whose head is full of bigger news
+    could take no message for the player (its answer's tell reads the claim: "no claim")."""
+    sim, me, t, mind = pair(keep=2)
+    full_of_refusals(sim, t, me)
+    b = next(o for o in others(sim, me, t) if o["id"] in sim._has_met(t) and not o["asleep"])
+    evs = say(sim, t, f"Please tell {b['name']} I said hi.")
+    (tell,) = of(evs, "tell")
+    assert [c["k"] for c in held(t)] == ["ask_refused", "said"] and tell.data["to"] == b["id"]
+    assert not of(evs, "reply")[0].data.get("tell_no") and not claim_violations(sim, t)
+    # held for the tell, it outlasts what comes next; a line with no tell is weighed like the rest from then on
+    say(sim, t, "Good day to you.")
+    assert [c["k"] for c in held(t)] == ["said", "said"]  # the last refusal went for the line being answered
+    giver = next(o for o in others(sim, me, t, b) if not o["asleep"])
+    giver["inv"]["food"], giver["place"] = 6, t["place"]
+    gift = sim._give(giver, t, "give_food", 0)
+    assert [c["id"] for c in held(t)] == [tell.data["claim"], gift]  # the plain line went first: the oldest of its kind
+    assert not claim_violations(sim, t)
+
+
+def test_a_message_brought_for_a_tell_is_kept_by_a_full_holder_as_it_arrives():
+    sim, me, t, mind = pair(keep=2)
+    b = next(o for o in others(sim, me, t) if o["id"] in sim._has_met(t) and not o["asleep"])
+    (tell,) = of(say(sim, t, f"Please tell {b['name']} I said hi."), "tell")
+    full_of_refusals(sim, b, me, t)
+    chat(sim, t, b)
+    (done,) = of(sim.events, "told")
+    got = [c for c in held(b) if c["origin"] == tell.data["claim"]]
+    assert got and got[0]["relay"] and got[0]["id"] == done.id and len(held(b)) == 2
+    assert not claim_violations(sim, b)
 
 
 def test_a_quiet_day_of_village_life_holds_only_what_someone_did_to_someone():

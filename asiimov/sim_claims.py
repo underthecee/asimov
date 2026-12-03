@@ -108,8 +108,13 @@ class Claims:
     def _hold_claim(self, a: dict, c: dict) -> bool:
         """`a` takes claim `c` into what it holds: one claim per origin, the one with fewer hops, then the fresher
         (R9), and at most the stake's `keep`. Past it the lowest kind goes first (relay-2a, S3: claims.RANK), the
-        oldest of that kind, but never one held for an open tell, nor the one just taken. A claim that goes takes
-        the record of how its tells ended with it (R12)."""
+        oldest of that kind, but never one held for an open tell. The one just taken is weighed like the rest: where
+        it is the lowest kind held, and no older one of its kind is, it is the one that goes, so small news never
+        pushes a theft out of a full holder (Review, #131). One newcomer stays whatever else is held: a player's
+        own line, said to `a` just now or brought to it for a tell. Its answer reads that claim, and a tell `a`
+        takes in that answer holds it (_tell_claim); a message carried on purpose is not lost on arrival. From the
+        next arrival on it is weighed like the rest. A claim that goes takes the record of how its tells ended with
+        it (R12). Returns whether `a` holds `c` once this is done."""
         cs = a.setdefault("claims", [])
         old = next((o for o in cs if o["origin"] == c["origin"]), None)
         if old is not None:
@@ -118,8 +123,9 @@ class Claims:
             cs.remove(old)
         cs.append(c)
         held = {r["origin"] for r in a.get("relays", [])}
+        stays = c["k"] == "said" and (c["hops"] == 0 or bool(c.get("relay")))  # a player's line, to it or brought to it
         while len(cs) > self._relay()["keep"]:
-            free = [o for o in cs if o["origin"] not in held and o is not c]
+            free = [o for o in cs if o["origin"] not in held and not (stays and o is c)]
             if not free:
                 break
             cs.remove(min(free, key=lambda o: (-RANK[o["k"]], o["tick"], o["id"])))
@@ -128,7 +134,7 @@ class Claims:
             a["relayed"] = [d for d in a["relayed"] if d["origin"] in kept]
             if not a["relayed"]:
                 del a["relayed"]
-        return True
+        return any(o is c for o in cs)
 
     def _pass(self, y: dict, x: dict, c: dict, eid: int, relay: bool = False) -> bool:
         """`y` tells `x` its claim `c`, in event `eid` (a talk, or a tell's `told`): `x` holds it one hop on, its
