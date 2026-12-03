@@ -504,7 +504,7 @@ byte-identical to reach-1's (only the engine field differs).
   sent, and Offer. The feed words the offer, the answer, the deal or why nothing moved.
 - **Tests:** `tests/test_deal.py` (39); the things row check in `tests/test_things.py` now also reads the affinity line and `client/godot/tests/test_offer.gd`.
 
-## What a villager is told can travel (relay-1, plan/relay-1-spec.md R1 to R9; Steering 2026-12-03 03:52Z, 03:55Z and 03:58Z)
+## What a villager is told can travel (relay-1, plan/relay-1-spec.md R1 to R12; Steering 2026-12-03 03:52Z to 05:07Z)
 - **Behind a stake:** `stakes["relay"]` (`asiimov/claims.py` `RELAY`: `step_ticks` 18, `quote` [120, 60, 30],
   `keep` 12, `a_day` 3), recorded in genesis and set by `--relay` on a new live world. A world without it, or with no
   player, is engine 48's log apart from the engine field. `--sandbox` does not set it yet.
@@ -530,6 +530,14 @@ byte-identical to reach-1's (only the engine field differs).
   over whole, with its source ("X told me, as P asked"), when the two stand in reach, on the errand or in an
   ordinary talk; `lapsed` closes it at the holder's bedtime a day or more after, with a note the reflection
   reads. What a broken promise costs is a later bet's.
+- **How a tell ended is the world's record (R12, Steering 2026-12-03 05:07Z):** the holder's own note of a
+  delivery or a lapse is the last of its day and seldom stays in "# Earlier". So a tell that ends stays on its
+  holder as {to, for, origin, end} (`a["relayed"]`, `Sim._end_tell`) for as long as it holds the claim, and the
+  answer's tail says it to the one who asked (`Sim._ended_tells`): "You told B what P asked you to pass on." or
+  "You never got to tell B what P asked you to pass on." One fact a person: an open tell to them is stated by
+  R11 alone, and otherwise the tell that ended last speaks. No new event; nothing without the stake.
+- **A deliberation can't name `tell`** (Review, #126): its reply names only what its menu or a plan's step
+  offers (`verbs.MIND_ACTS`), so a stray "tell" there is an unknown action, as in engine 48.
 - **`tell` is a row of the verb table** (`Sim._do_tell`): tell(whom, claim), the claim by its id, by default the
   player's last line to the holder. The answer's field is one caller; any other loop calls the same verb.
   `Sim.claims(a, about)` is the one reader, newest first, each with its id.
@@ -539,7 +547,7 @@ byte-identical to reach-1's (only the engine field differs).
   day, or heard in the last day about someone never met, for a plan or a reflection. Deliberations and a keyed offer's answer are as before.
 - **The player's view is unchanged:** `tell`, `tell_due`, `told` and `lapsed` are not sent, nor a talk's
   `claims` or a reply's `tell`, and a `told` opens no deliberation.
-- **Tests:** `tests/test_relay.py` (70). The $0 stub sizing is `research/relay1/sizing.py` in the shared folder.
+- **Tests:** `tests/test_relay.py` (80). The $0 stub sizing is `research/relay1/sizing.py` in the shared folder.
 
 ## Bars (the build must pass these before review)
 1. **No-player worlds unchanged:** for seeds 1 to 3 at 100 villagers over 3 days, the log is identical

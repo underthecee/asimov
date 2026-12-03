@@ -175,6 +175,16 @@ SAYS_NEXT = (" says is what you say back to them, aloud, in one line."
 SAYS_LINE, NEXT_LINE = SAYS_NEXT[:SAYS_NEXT.index(" next is")], SAYS_NEXT[SAYS_NEXT.index(" next is"):]
 
 
+# relay-1 (R12): how a tell ended, as the answer's tail states it to the one who asked for it
+TELL_ENDED = {"told": " You told {who} what {asker} asked you to pass on.",
+              "lapsed": " You never got to tell {who} what {asker} asked you to pass on."}
+
+
+def listed(names: list) -> str:
+    """Names as a sentence lists them: "A", "A and B", "A, B and C"."""
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
 def tell_ask(who: str, spent: int = 0) -> str:
     """relay-1 (R5): what the answer's `tell` field is, between its words and what it does next. The mind names
     whom; the engine holds what (the line it answers) and carries it out. `spent` (R10): the day's tells this
@@ -423,7 +433,7 @@ SHARE_KIN = 200                                   # family are likelier to agree
 SHARE_MAX = 950
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "relay-1"  # relay-1: in a world whose stakes hold `relay` (claims.RELAY), what a player's body says or does to a villager becomes a claim that villager holds (a record in its own state: who it is about, the engine's sentence, the quoted words, who told it, when, its cause and its hop count; never a fact of the world, and nothing mechanical reads it). Claims travel in talk pairs, at most one a side, to someone who has met the one it is about, if their credulity takes it up (a keyed draw); the quote is cut at each hop and the first hearer's name is lost at the second, after which a claim isn't passed on. The answer to a player's line gains a strict `tell` field, a name its prompt could show or "nobody": the mind proposes whom, and the engine holds what (the line answered) as a `tell` event and an errand in the villager's free time (`tell_due`), which ends in a `told` when the two stand together (or when they pair in a talk) or in a `lapsed` at its bedtime a day on. The answer, plan and reflect prompts show the claims that bear on them in a section of their own, and the answer's tail says which villagers named in the line its listener knows, who it has not yet told, and, past the stake's `a_day` tells for this player today, that it takes no more (the field then offers only "nobody"). A claim about the player's body may pass to someone who has never met it, and its line says so. `tell` is a row of the verb table. A world without the stake, or with no player: only the engine field differs from 48. 48 = hold-2 (#125): in a world whose stakes hold `hold`, a walk step leaves the body standing for IDLE_TICKS (the hold's one hour; walk-1's three hours outlasted it and nothing said the body was its own again), and the hour running out is said once per order by a `handback` event carrying the ticks the body stood since that order (`still`), wherever it stands and whether or not its day then takes it anywhere; a `go_to` keeps its three hours and the `handback` after it says so. And in any world with a player, a line said reaches its listener: one in reach as the line was typed doesn't set off before the line lands at the tick's fixed point (a line that then fails costs it that one tick), and a line reaches a walker still seen inside the place the speaker stands in (one that set off as the line was on its way) and stops it there with a `halt`, as a line to a walker in reach did. And an answer spoken to a player's body that is out of reach as it is spoken (it walked off, or its own day took it, while the answer was on its way) says so on its `reply` (`apart: true`): the words stay in the log and the inhabitant's view leaves them out; and an offer's answer spoken so, whatever it was (a yes, a no, a yes that can't be had), writes the `deal` that moved nothing, `gone`, with the note that the offerer left, so the unheard answer doesn't show in whether a line follows. A world without the stake where the player says no such line and is in reach for every answer, or with no player: only the engine field differs from 47. 47 = hold-1 (#122): in a world whose stakes hold `hold`, a possessed body is the player's for an hour after each order. While the player has acted within IDLE_TICKS (possess or any act, a walk step too), the body's own plan, habit and intent author nothing, nor does any other step the player's act didn't start (a rule's errand such as a supply run, its mind's one-off; a `stay` alone runs on): with no step of the player's running it keeps its place, tile and activity and finishes a walk it was on, a waiting step loses none of its time, a walk to the market it finishes buys nothing by its plan, and its own `eat` says what the meal left (`left`). After an hour with no order everything is as before, and the `activity` event by which its plan or habit then takes it away carries `idle: true`; bedtime's walk home of a possessed body carries `bedtime: true`. A world without the stake, or with no player: only the engine field differs from 46. 46 = deal-1 (#119): the player offers a villager in reach a trade (`offer`: two sides, each counts of food and coin and thing ids). Limits refuse it at once in words; nothing wanted is a gift; anything else is settled by one roll on the receiver's nature when it lands, held for the day per exact terms (`offered`, then a `decided` roll on its own keyed stream), which the receiver then answers aloud (its mind words an answer already made), and a yes moves both sides at once in one `deal` (move "offer", maps `gives` and `gets`). Every gift warms by one rule, 100 x min(worth, price) // price: give_food and give_coin as before, a thing handed over by its kind's worth (things-1 gave it 100). No player, or a player who makes no offer and hands nothing over: only the engine field differs from 45. 45 = things-1 (#118): unique things in one ledger (state["things"], kinds in asiimov/things.py), in a world whose stakes hold `things`: made at the first possess (`things`), grown again at dawn (`grew`), taken, put down and handed over by the player (`took`, `dropped`, `handed`), and gone only by being used (`used`); a fixture's use is the verb done there. A world without the stake, or with no player, has none: only the engine field differs from 44. 44 = verbs-1 (#116): every verb is one row of a table (asiimov/verbs.py: who may use it, what it names, what it needs, its cost, its words, its handler) and the engine's lists, menu, cost and dispatch read it; a pure move, so the log and every prompt are byte-identical: only the engine field differs from 43. 43 = reach-1 (#115): the player's acts reach a villager within a tile across open ground at the act's own time (Sim._near, at the nine sites that asked "same place"), it can call to one walking by within sight (`hail`: the walker stops where it is, a `halt` event re-bases its route, a line or an act on it restarts its wait), and a body is seen one tick behind its route (Sim.pos: a derived position only, nothing logged moves); between two villagers nothing changes, so no player: only the engine field differs from 42. 42 = time-1b (#114): every player act but a line said lands the moment it is recorded (at its own time in the tick, its receipt at once) and holds the body for its cost (COST, one sim-minute; an act inside that is refused "busy"), in place of one act per tick; a line said keeps the tick's fixed point, one a tick; no player: only the engine field differs from 41. 41 = time-1a (#113): a player act carries its time inside the tick (f, recorded), a walk is bounded by walking speed over that time, and an action between ticks is recorded as it arrives (Sim.take); no player: only the engine field differs from 40. 40 = space-1 (#112): every body stands on a tile (Sim.pos: a slot in its place keyed by its id, derived and not stored), and a walk sets out from it; no player: only the engine field differs from 39. 39 = walk-1 (#110): the player walks its body tile by tile (`walk`, a `moved` event, a["at"]); no walk: only the engine field differs from 38. 38 = pace-2 (#104): in a held world with a player, plan and reflect calls fly and land at t+2 (Steering 2026-11-20 09:06Z). 37 = 37 = text-1 (#101): a typed ask is settled by the villager's private yes, with apart-1 (no yes is offered in talk once the two have parted) and think-1 (the private decision may think first; off by default) (Steering 2026-11-19 21:24Z)
+ENGINE_VERSION = "relay-1"  # relay-1: in a world whose stakes hold `relay` (claims.RELAY), what a player's body says or does to a villager becomes a claim that villager holds (a record in its own state: who it is about, the engine's sentence, the quoted words, who told it, when, its cause and its hop count; never a fact of the world, and nothing mechanical reads it). Claims travel in talk pairs, at most one a side, to someone who has met the one it is about, if their credulity takes it up (a keyed draw); the quote is cut at each hop and the first hearer's name is lost at the second, after which a claim isn't passed on. The answer to a player's line gains a strict `tell` field, a name its prompt could show or "nobody": the mind proposes whom, and the engine holds what (the line answered) as a `tell` event and an errand in the villager's free time (`tell_due`), which ends in a `told` when the two stand together (or when they pair in a talk) or in a `lapsed` at its bedtime a day on. The answer, plan and reflect prompts show the claims that bear on them in a section of their own, and the answer's tail says which villagers named in the line its listener knows, who it has not yet told and how the tells it took for them ended (kept on the holder while it holds the claim), and, past the stake's `a_day` tells for this player today, that it takes no more (the field then offers only "nobody"). A claim about the player's body may pass to someone who has never met it, and its line says so. `tell` is a row of the verb table. A world without the stake, or with no player: only the engine field differs from 48. 48 = hold-2 (#125): in a world whose stakes hold `hold`, a walk step leaves the body standing for IDLE_TICKS (the hold's one hour; walk-1's three hours outlasted it and nothing said the body was its own again), and the hour running out is said once per order by a `handback` event carrying the ticks the body stood since that order (`still`), wherever it stands and whether or not its day then takes it anywhere; a `go_to` keeps its three hours and the `handback` after it says so. And in any world with a player, a line said reaches its listener: one in reach as the line was typed doesn't set off before the line lands at the tick's fixed point (a line that then fails costs it that one tick), and a line reaches a walker still seen inside the place the speaker stands in (one that set off as the line was on its way) and stops it there with a `halt`, as a line to a walker in reach did. And an answer spoken to a player's body that is out of reach as it is spoken (it walked off, or its own day took it, while the answer was on its way) says so on its `reply` (`apart: true`): the words stay in the log and the inhabitant's view leaves them out; and an offer's answer spoken so, whatever it was (a yes, a no, a yes that can't be had), writes the `deal` that moved nothing, `gone`, with the note that the offerer left, so the unheard answer doesn't show in whether a line follows. A world without the stake where the player says no such line and is in reach for every answer, or with no player: only the engine field differs from 47. 47 = hold-1 (#122): in a world whose stakes hold `hold`, a possessed body is the player's for an hour after each order. While the player has acted within IDLE_TICKS (possess or any act, a walk step too), the body's own plan, habit and intent author nothing, nor does any other step the player's act didn't start (a rule's errand such as a supply run, its mind's one-off; a `stay` alone runs on): with no step of the player's running it keeps its place, tile and activity and finishes a walk it was on, a waiting step loses none of its time, a walk to the market it finishes buys nothing by its plan, and its own `eat` says what the meal left (`left`). After an hour with no order everything is as before, and the `activity` event by which its plan or habit then takes it away carries `idle: true`; bedtime's walk home of a possessed body carries `bedtime: true`. A world without the stake, or with no player: only the engine field differs from 46. 46 = deal-1 (#119): the player offers a villager in reach a trade (`offer`: two sides, each counts of food and coin and thing ids). Limits refuse it at once in words; nothing wanted is a gift; anything else is settled by one roll on the receiver's nature when it lands, held for the day per exact terms (`offered`, then a `decided` roll on its own keyed stream), which the receiver then answers aloud (its mind words an answer already made), and a yes moves both sides at once in one `deal` (move "offer", maps `gives` and `gets`). Every gift warms by one rule, 100 x min(worth, price) // price: give_food and give_coin as before, a thing handed over by its kind's worth (things-1 gave it 100). No player, or a player who makes no offer and hands nothing over: only the engine field differs from 45. 45 = things-1 (#118): unique things in one ledger (state["things"], kinds in asiimov/things.py), in a world whose stakes hold `things`: made at the first possess (`things`), grown again at dawn (`grew`), taken, put down and handed over by the player (`took`, `dropped`, `handed`), and gone only by being used (`used`); a fixture's use is the verb done there. A world without the stake, or with no player, has none: only the engine field differs from 44. 44 = verbs-1 (#116): every verb is one row of a table (asiimov/verbs.py: who may use it, what it names, what it needs, its cost, its words, its handler) and the engine's lists, menu, cost and dispatch read it; a pure move, so the log and every prompt are byte-identical: only the engine field differs from 43. 43 = reach-1 (#115): the player's acts reach a villager within a tile across open ground at the act's own time (Sim._near, at the nine sites that asked "same place"), it can call to one walking by within sight (`hail`: the walker stops where it is, a `halt` event re-bases its route, a line or an act on it restarts its wait), and a body is seen one tick behind its route (Sim.pos: a derived position only, nothing logged moves); between two villagers nothing changes, so no player: only the engine field differs from 42. 42 = time-1b (#114): every player act but a line said lands the moment it is recorded (at its own time in the tick, its receipt at once) and holds the body for its cost (COST, one sim-minute; an act inside that is refused "busy"), in place of one act per tick; a line said keeps the tick's fixed point, one a tick; no player: only the engine field differs from 41. 41 = time-1a (#113): a player act carries its time inside the tick (f, recorded), a walk is bounded by walking speed over that time, and an action between ticks is recorded as it arrives (Sim.take); no player: only the engine field differs from 40. 40 = space-1 (#112): every body stands on a tile (Sim.pos: a slot in its place keyed by its id, derived and not stored), and a walk sets out from it; no player: only the engine field differs from 39. 39 = walk-1 (#110): the player walks its body tile by tile (`walk`, a `moved` event, a["at"]); no walk: only the engine field differs from 38. 38 = pace-2 (#104): in a held world with a player, plan and reflect calls fly and land at t+2 (Steering 2026-11-20 09:06Z). 37 = 37 = text-1 (#101): a typed ask is settled by the villager's private yes, with apart-1 (no yes is offered in talk once the two have parted) and think-1 (the private decision may think first; off by default) (Steering 2026-11-19 21:24Z)
 # on 36 = pace-1 (#99): a plan or reflect call waits one tick while a player's line awaits its answer (Steering 07:39Z); on 35 = talk-1g (#97): the injection guard sentence on chip lines (Steering 02:17Z); on 34 = talk-1 (#96)
 # 33 = say-3c (#88): an over-long reply is clipped at a sentence or word, not mid-word; on 32
 # 32 = say-3b (#85): answer prompts name people, leave = avoid them, ids said aloud become names; on 31.
@@ -700,10 +710,11 @@ class Sim:
             # listener knows them, are stated in the tail, and the reply may name whom it will tell
             relay = self._relay() is not None and not off and self._possessed(sp)
             named, known, asks = [], "", ""
-            if relay:  # R10: past the day's cap the field offers nobody, and says why; R11: what is still to pass on
+            if relay:  # R10: past the day's cap the field offers nobody, and says why; R11: what is still to pass on;
+                # R12: how the tells it took for this speaker ended
                 spent = self._tells_today(a, sp["id"]) >= self._relay()["a_day"]
                 named, known = self._line_people(a, sp, occ["detail"], view)
-                known += self._open_tells(a, sp)
+                known += self._open_tells(a, sp) + self._ended_tells(a, sp)
                 asks = tell_ask(sp["name"], self._relay()["a_day"] if spent else 0)
             free = len(known) + len(asks)
             if off:  # deal-1: a keyed offer. Its answer is made already (the roll when it landed); what can still
@@ -3070,7 +3081,8 @@ class Sim:
 
     def _hold_claim(self, a: dict, c: dict) -> bool:
         """`a` takes claim `c` into what it holds: one claim per origin, the one with fewer hops, then the fresher
-        (R9), and at most the stake's `keep`, the oldest going first but never one held for an open tell."""
+        (R9), and at most the stake's `keep`, the oldest going first but never one held for an open tell. A claim
+        that goes takes the record of how its tells ended with it (R12)."""
         cs = a.setdefault("claims", [])
         old = next((o for o in cs if o["origin"] == c["origin"]), None)
         if old is not None:
@@ -3084,6 +3096,11 @@ class Sim:
             if drop is None:
                 break
             cs.remove(drop)
+        if "relayed" in a:  # R12: how a tell ended is kept as long as its claim is
+            kept = {o["origin"] for o in cs}
+            a["relayed"] = [d for d in a["relayed"] if d["origin"] in kept]
+            if not a["relayed"]:
+                del a["relayed"]
         return True
 
     def _pass(self, y: dict, x: dict, c: dict, eid: int, relay: bool = False) -> bool:
@@ -3149,10 +3166,33 @@ class Sim:
         for r in a.get("relays", []):
             if r["for"] == sp["id"] and agents[r["to"]]["name"] not in names:
                 names.append(agents[r["to"]]["name"])
-        if not names:
-            return ""
-        who = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
-        return f" You have not yet told {who} what {sp['name']} asked you to pass on."
+        return f" You have not yet told {listed(names)} what {sp['name']} asked you to pass on." if names else ""
+
+    def _ended_tells(self, a: dict, sp: dict) -> str:
+        """relay-1 (R12): the fact, for an answer's tail, of how the tells `a` took for speaker `sp` ended, for as
+        long as it holds the claim each was about: whom it told, and whom it never got to tell. One fact a person:
+        someone it still holds an open tell to is stated by R11 alone, and otherwise the tell to them that ended
+        last speaks. Its own note of an ending is the last of its day and seldom stays in "# Earlier"; this is the
+        world's record, so "did you tell them?" has a true answer on any later day."""
+        agents = self.state["agents"]
+        still = {r["to"] for r in a.get("relays", []) if r["for"] == sp["id"]}
+        last = {}
+        for d in a.get("relayed", []):  # in the order they ended
+            if d["for"] == sp["id"] and d["to"] not in still:
+                last.pop(d["to"], None)
+                last[d["to"]] = d["end"]
+        out = ""
+        for end, words in TELL_ENDED.items():
+            names = [agents[i]["name"] for i, e in last.items() if e == end]
+            if names:
+                out += words.format(who=listed(names), asker=sp["name"])
+        return out
+
+    def _end_tell(self, a: dict, r: dict, end: str):
+        """relay-1 (R12): the tell `r` that `a` held has ended (`told` or `lapsed`): it stays on its holder as
+        {to, for, origin, end}, one per claim and person, until that claim is dropped (_hold_claim)."""
+        done = [d for d in a.get("relayed", []) if (d["to"], d["origin"]) != (r["to"], r["origin"])]
+        a["relayed"] = done + [{"to": r["to"], "for": r["for"], "origin": r["origin"], "end": end}]
 
     def _tell(self, a: dict, whom: int, c: dict, parents) -> int:
         """relay-1 (R5): `a` takes it on itself to tell `whom` its claim `c` (checked: _tell_no). The engine holds it
@@ -3160,6 +3200,10 @@ class Sim:
         agents, tick = self.state["agents"], self.state["tick"]
         tid = self._emit("tell", "rule", a["id"], {"to": whom, "claim": c["id"], "for": c["by"]}, [*parents, c["id"]])
         a.setdefault("relays", []).append({"to": whom, "origin": c["origin"], "for": c["by"], "event": tid, "tick": tick})
+        if "relayed" in a:  # R12: taken on again, its earlier end no longer speaks for this claim and person
+            a["relayed"] = [d for d in a["relayed"] if (d["to"], d["origin"]) != (whom, c["origin"])]
+            if not a["relayed"]:
+                del a["relayed"]
         a.setdefault("tell_day", {})[str(c["by"])] = [tick // TICKS_PER_DAY, self._tells_today(a, c["by"]) + 1]
         self._note(a["id"], f"said I would pass {agents[c['by']]['name']}'s words on to {agents[whom]['name']}")
         return tid
@@ -3210,6 +3254,7 @@ class Sim:
         y["relays"].remove(r)
         if not y["relays"]:
             del y["relays"]
+        self._end_tell(y, r, "told")
         if (y["override"] or {}).get("relay") == relay and y["override"]["event"] != eid:
             y["override"] = None  # a talk pair delivered it: its errand has nowhere to go
         tid = self._emit("told", "rule", y["id"], {"to": x["id"], "claim": c["id"], "for": r["for"]}, [eid, relay])
@@ -3225,6 +3270,7 @@ class Sim:
         tick, agents = self.state["tick"], self.state["agents"]
         for r in [r for r in a.get("relays", []) if tick - r["tick"] >= TICKS_PER_DAY]:
             a["relays"].remove(r)
+            self._end_tell(a, r, "lapsed")
             self._emit("lapsed", "rule", a["id"], {"to": r["to"], "for": r["for"]}, [r["event"]])
             self._note(a["id"], f"never got to tell {agents[r['to']]['name']} what {agents[r['for']]['name']} asked "
                                 "me to pass on")

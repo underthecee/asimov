@@ -412,12 +412,14 @@ def claim_violations(sim: Sim, a: dict) -> list[str]:
     the cut for its hop (a relayed one: the first cut), its sentence the engine's for its hop, about who it says,
     and its cause an event of the log no later than it was got. At most `keep` are held, but for those open tells
     hold. An open tell names someone else, was opened by a `tell` event of its holder's, and its claim is held; a
-    tell errand is the errand of one."""
+    tell errand is the errand of one. A tell that ended (R12) is kept once per claim and person, says `told` or
+    `lapsed`, is of a claim still held, and is not also open."""
     rl, aid, n = sim.state.get("stakes", {}).get("relay"), a["id"], len(sim.state["agents"])
     cs, rs = a.get("claims", []), a.get("relays", [])
     if rl is None:
         return [f"agent {aid} holds claims or tells without the stake"] if (
-            "claims" in a or "relays" in a or "tell_day" in a or (a["override"] or {}).get("do") == "tell") else []
+            "claims" in a or "relays" in a or "relayed" in a or "tell_day" in a
+            or (a["override"] or {}).get("do") == "tell") else []
     out, names = [], [o["name"] for o in sim.state["agents"]]
     for c in cs:
         ok = (set(c) - {"relay"} == CLAIM_KEYS and c["k"] in WORDS and 0 <= c["hops"] < len(rl["quote"]) + bool(c.get("relay"))
@@ -443,6 +445,15 @@ def claim_violations(sim: Sim, a: dict) -> list[str]:
             out.append(f"agent {aid} open tell {r}")
     if "relays" in a and not rs:
         out.append(f"agent {aid} keeps an empty list of tells")
+    done = a.get("relayed", [])  # R12: how its tells ended, kept while their claims are
+    for d in done:
+        if not (set(d) == {"to", "for", "origin", "end"} and d["end"] in ("told", "lapsed") and d["to"] != aid
+                and all(type(d[k]) is int and 0 <= d[k] < n for k in ("to", "for"))
+                and any(c["origin"] == d["origin"] and c["by"] == d["for"] for c in cs)
+                and not any((r["to"], r["origin"]) == (d["to"], d["origin"]) for r in rs)):
+            out.append(f"agent {aid} ended tell {d}")
+    if len({(d["to"], d["origin"]) for d in done}) != len(done) or ("relayed" in a and not done):
+        out.append(f"agent {aid} keeps a tell's end twice, or an empty list of them")
     day = sim.state["tick"] // TICKS_PER_DAY
     for by, (d, k) in a.get("tell_day", {}).items():  # R10: the day's count of tells taken per player, within the cap
         if not (0 <= d <= day and 1 <= k <= rl["a_day"] and sum(r["for"] == int(by) and r["tick"] // TICKS_PER_DAY == d
