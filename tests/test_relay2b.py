@@ -139,9 +139,14 @@ def thieving(seed, n=40, days=3, mind=None, check=False, **over):
 
 
 @pytest.mark.parametrize("seed", [1, 2, 3])
-def test_a_relay_world_without_voice_is_relay_2as_log(seed):
+def test_a_relay_world_without_voice_is_relay_2as_log(monkeypatch, seed):
     """The stake's own bar: with `relay` and no `voice`, a thieving village of three days and a day of play write
     the logs relay-2a's own code wrote for them (their hashes, taken at acba0e5), apart from the engine field."""
+    # answer-stays (engine 54) keeps a villager with a line or an offer still to answer from setting off, which
+    # these pins predate; this test is about voice, so it runs with the rule set aside (the pins then still hold
+    # byte for byte, which is also the proof that the rule moves nothing else in a player's world).
+    # tests/test_answer_stays.py covers the rule itself.
+    monkeypatch.setattr(S.Sim, "_owes_answer", lambda self, a: False)
     sim = thieving(seed)
     assert (hashed(sim), hashed(session(seed, relay=True))) == ENGINE_51[seed]
     assert "voice" not in sim.events[0].data["population"]["stakes"]["relay"]

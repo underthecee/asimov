@@ -725,6 +725,11 @@ SPOKEN_36 = {("nature", 1): "82e0f1cc27c5e3da", ("nature", 2): "a57a0a348cc340f9
 
 @pytest.mark.parametrize("consent,seed", sorted(SPOKEN_36))
 def test_a_spoken_world_without_the_flags_writes_engine_36s_log(monkeypatch, consent, seed):
+    # answer-stays (engine 54) keeps a villager with a line or an offer still to answer from setting off, which
+    # these pins predate; this test is about the talk flags, so it runs with the rule set aside (the pins then still hold
+    # byte for byte, which is also the proof that the rule moves nothing else in a player's world).
+    # tests/test_answer_stays.py covers the rule itself.
+    monkeypatch.setattr(S.Sim, "_owes_answer", lambda self, a: False)
     import hashlib
     import test_talk1
     monkeypatch.setattr(S, "ENGINE_VERSION", "36")
