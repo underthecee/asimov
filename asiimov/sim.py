@@ -3124,8 +3124,8 @@ class Sim(Contracts):
         about = "" if c["by"] in self._has_met(x) else f" about {agents[c['by']]['name']}, whom I've never met"
         self._note(x["id"], f"{y['name']} told me{about}{asked}: {claim_said(new)}")
         took = self._hold_claim(x, new)
-        if took and c["k"] == "broke":  # contract-1 (R4 left this to (e)): a broken word heard of counts with the hearer
-            self._heard_broke(x, new, eid)
+        if took and c["k"] in ("broke", "late"):  # contract-1 (R4 left this to (e)): a broken word heard of counts with
+            self._heard_word(x, new, eid)         # the hearer, and so does hearing it was made good
         return took
 
     def _gossip(self, y: dict, x: dict, tick: int) -> dict | None:

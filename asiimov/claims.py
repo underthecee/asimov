@@ -59,6 +59,7 @@ WORDS = {
     # `breach` or `kept` event, about any body: a villager's word is news as a player's is.
     "broke": "{p} promised {w} {x} and didn't hand it over",
     "kept": "{p} promised {w} {x} and handed it over",
+    "late": "{p} promised {w} {x} and handed it over late",
 }
 
 

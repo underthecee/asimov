@@ -24,7 +24,7 @@ DEFAULTS = {
     "max_food": 3,        # the most food, and the most coin, one side may promise for later
     "max_coin": 30,
     "open_per_pair": 1,   # open contracts two bodies may have between them
-    "misses": 2,          # times a delivery may find nobody to hand it to before the contract lapses without fault
+    "misses": 2,          # times a delivery may find nobody and fall due again; after that it is owed with no due time
     "heard_credit": 50,   # percent of its credit a promiser keeps with someone who has heard it broke a word
 }
 SLOTS = {72: "noon", 108: "dusk"}  # the ticks of a day a promise may fall due at: 12:00 and 18:00
@@ -166,9 +166,11 @@ class Contracts:
         if self._contract_params() is None:
             return tail
         from .sim import offer_side
-        mine = [f"You owe {sp['name']} {offer_side(r['clauses'][i]['what'])} {self._due(r['clauses'][i]['due'])}."
+        def when(c):  # a clause that kept missing has no due time left: it is handed over when the two next meet
+            return "when you next meet" if c.get("owed") else self._due(c["due"])
+        mine = [f"You owe {sp['name']} {offer_side(r['clauses'][i]['what'])} {when(r['clauses'][i])}."
                 for r, i in self._owed(a["id"], sp["id"])]
-        theirs = [f"{sp['name']} owes you {offer_side(r['clauses'][i]['what'])} {self._due(r['clauses'][i]['due'])}."
+        theirs = [f"{sp['name']} owes you {offer_side(r['clauses'][i]['what'])} {when(r['clauses'][i])}."
                   for r, i in self._owed(sp["id"], a["id"])]
         if not (mine or theirs) or OWE_NOTHING not in tail:
             return tail
@@ -201,21 +203,28 @@ class Contracts:
             return "too much to promise"
         return None
 
-    def _wronged(self, t: dict, by: int) -> bool:
-        """Whether `by` broke its word to `t` itself: the belief a `breach` wrote. One it only heard of cools it
-        toward them (and so lowers their credit), and closes no door."""
+    def _broken_to(self, t: dict, by: int) -> int | None:
+        """The `breach` by which `by` broke its word to `t` itself and hasn't made good: the cause of the belief
+        that breach wrote, or None. (One open contract a pair, and no credit from the one wronged, so a pair has
+        at most one.) A breach `t` only heard of is no such thing."""
         cause = t["belief_causes"].get(f"broke:{by}")
-        return cause is not None and self.events[cause].kind == "breach"
+        return cause if cause is not None and self.events[cause].kind == "breach" else None
+
+    def _wronged(self, t: dict, by: int) -> bool:
+        """Whether `by` broke its word to `t` itself and hasn't made good. One it only heard of, or one made good,
+        lowers their credit (_credit) and closes no door."""
+        return self._broken_to(t, by) is not None
 
     def _credit(self, t: dict, a: dict) -> int:
         """The percent of its worth a side `a` promises counts for when `t`'s nature weighs the offer: credit_base
         at no affinity, more for someone liked and less for someone not, between 10 and 100; and `heard_credit`
-        percent of that from someone `t` has heard broke a word (one who broke it to `t` itself gets none:
-        _later_limit)."""
+        percent of that from someone `t` has heard broke a word, or who broke one to `t` and paid late (one
+        who broke it to `t` itself and hasn't made good gets none: _later_limit)."""
         from .sim import _clamp
         cfg, affinity = self._contract_params(), t["relationships"].get(str(a["id"]), {}).get("affinity", 0)
         credit = _clamp(cfg["credit_base"] + affinity // 10, 10, 100)
-        return credit * cfg["heard_credit"] // 100 if f"broke:{a['id']}" in t["beliefs"] else credit
+        marked = f"broke:{a['id']}" in t["beliefs"] or f"late:{a['id']}" in t["beliefs"]
+        return credit * cfg["heard_credit"] // 100 if marked else credit
 
     def _contract_open(self, sp: dict, t: dict, off: dict, parents: list, did: int) -> int:
         """A yes to an offer with a promise in it: the record. Its now sides have just moved in `deal` `did`; what
@@ -268,7 +277,7 @@ class Contracts:
         free = self._errand_free(a)  # relay-1's gate for a rule's errand: its own time, outside a work block
         for rec, i in self._owed(a["id"]):
             c = rec["clauses"][i]
-            if tick < c["due"] - cfg["window"] or tick >= c["due"]:
+            if c.get("owed") or tick < c["due"] - cfg["window"] or tick >= c["due"]:
                 continue
             b = agents[c["to"]]
             if "will" not in c:
@@ -301,8 +310,10 @@ class Contracts:
 
     def _deliver_ended(self, a: dict, ov: dict, ok: bool, why: str):
         """A delivery that ran out of time found nobody to hand over to: no fault of the one who owes. The clause
-        falls due at the next slot instead (`missed`), `misses` times; after that the contract lapses with no
-        breach (`void`), as nobody came to be paid."""
+        falls due at the next slot instead (`missed`), `misses` times. After that nothing lapses (Steering
+        2026-12-03 05:09Z: one who prepaid never loses the goods to a lapse): the clause stays open with no due
+        time (`missed` with no `due`; `owed` on the clause) and no errand, and is handed over by rule when the two
+        are next in reach (_contracts_due)."""
         if ok or why != "time ran out":
             return
         from .sim import TICKS_PER_DAY, offer_side
@@ -314,36 +325,70 @@ class Contracts:
         w, what = agents[c["to"]], offer_side(c["what"])
         c["misses"] = c.get("misses", 0) + 1
         if c["misses"] > cfg["misses"]:
-            eid = self._emit("void", "rule", a["id"], {"contract": rec["id"], "clause": ov["clause"], "to": w["id"],
-                                                      "owed": c["what"]}, [rec["id"], ov["event"]])
-            c["state"], c["event"] = "void", eid
-            self._note(a["id"], f"couldn't find {w['name']} to hand over the {what} I owed, and gave up")
-            return self._contract_close(rec)
+            c["owed"] = 1
+            self._emit("missed", "rule", a["id"], {"contract": rec["id"], "clause": ov["clause"], "to": w["id"],
+                                                   "due": None}, [rec["id"], ov["event"]])
+            return self._note(a["id"], f"couldn't find {w['name']} to hand over the {what} I owe; I'll hand it over"
+                                       " when we next meet")
         c["due"] = next_slot(c["due"], TICKS_PER_DAY)
         self._emit("missed", "rule", a["id"], {"contract": rec["id"], "clause": ov["clause"], "to": w["id"],
                                                "due": c["due"]}, [rec["id"], ov["event"]])
         self._note(a["id"], f"couldn't find {w['name']} to hand over the {what} I owe; I'll try again {self._due(c['due'])}")
 
     def _settle_act(self, a: dict, eid: int, target):
-        """The player's `settle`: its body hands a villager in reach what it owes them, the clause due soonest."""
+        """The player's `settle`: its body hands a villager in reach what it owes them, the clause due soonest.
+        With nothing open between them, it makes good a word it broke to them: what the breach left owed, late."""
         agents = self.state["agents"]
         if not (type(target) is int and 0 <= target < len(agents)) or target == a["id"]:
             return self._receipt(a, eid, "settle", False, "unknown target")
         t, to = agents[target], {"to": target}
-        owed = self._owed(a["id"], target) if self._contract_params() is not None else []
-        if not owed:
+        on = self._contract_params() is not None
+        owed = self._owed(a["id"], target) if on else []
+        bid = self._broken_to(t, a["id"]) if on and not owed else None
+        if not owed and bid is None:
             return self._receipt(a, eid, "settle", False, "nothing owed", extra=to)
         if not self._near(a, t):
             return self._receipt(a, eid, "settle", False, "target not here", extra=to)
         if t["asleep"]:
             return self._receipt(a, eid, "settle", False, "target asleep", extra=to)
-        rec, i = owed[0]
-        if not self._has(a, rec["clauses"][i]["what"]):
+        what = owed[0][0]["clauses"][owed[0][1]]["what"] if owed else self.events[bid].data["owed"]
+        if not self._has(a, what):
             return self._receipt(a, eid, "settle", False, "nothing to give", extra=to)
-        kid = self._perform(rec, i, [eid])
-        rid = self._receipt(a, eid, "settle", True, "settled", extra=to, parents=[kid])
+        kid = self._perform(owed[0][0], owed[0][1], [eid]) if owed else self._mend(a, t, bid, eid)
+        rid = self._receipt(a, eid, "settle", True, "settled" if owed else "made good", extra=to, parents=[kid])
         self._keep(a, t, eid)
         return rid
+
+    def _mend(self, o: dict, w: dict, bid: int, eid: int) -> int:
+        """Making good (Steering 2026-12-03 05:09Z): `o` hands `w` what breach `bid` left owed, in one `mended`
+        event that cites the breach. In `w`, "broke their word to me" becomes "paid me late": half the breach's
+        cooling comes back, credit returns to the level of someone heard of (half, _credit), not to full, and `w`
+        holds a first-hand claim of it that relay-1 carries. Those who only heard of the breach keep that until
+        they hear of this (_heard_word)."""
+        from .sim import offer_side
+        b = self.events[bid]
+        what, back = b.data["owed"], b.data["cost"] // 2
+        mid = self._emit("mended", "rule", o["id"], {"contract": b.data["contract"], "clause": b.data["clause"],
+                                                     "to": w["id"], "gives": what, "breach": bid, "back": back},
+                         [bid, eid])
+        for k in COUNTS:
+            o["inv"][k] -= what.get(k, 0)
+            w["inv"][k] += what.get(k, 0)
+        r = self._rel(w, o["id"])
+        r["affinity"] = min(1000, r["affinity"] + back)
+        r["note"], r["cause"] = "paid me late", mid
+        del w["beliefs"][f"broke:{o['id']}"], w["belief_causes"][f"broke:{o['id']}"]
+        w["beliefs"][f"late:{o['id']}"] = f"{o['name']} paid me late"
+        w["belief_causes"][f"late:{o['id']}"] = mid
+        said = offer_side(what)
+        self._note(o["id"], f"handed {w['name']} the {said} I had promised, late")
+        self._note(w["id"], f"{o['name']} handed me the {said} they had promised, late")
+        self._occasion(w, "repaid", 300 + w["traits"]["agreeableness"] // 4, o["id"], mid, said)
+        if self._relay() is not None:
+            due = self.events[b.data["contract"]].data["clauses"][b.data["clause"]]["due"]
+            self._new_claim(w, o, "late", mid, f"{said} {self._due(due)}")
+        self._close_contact(o, w, mid)
+        return mid
 
     def _perform(self, rec: dict, i: int, parents: list) -> int:
         """A clause is done: the goods move in one `kept` event that cites the contract, the one it was kept to
@@ -379,14 +424,26 @@ class Contracts:
     def _contracts_due(self):
         """The tick's first look at what is owed: a clause still open after its due time is broken. A villager
         sick in bed at its due time, that hadn't decided against it, owes it at the next slot instead (`missed`,
-        why "sick"): being ill breaks no word, and it doesn't count toward the misses that void a contract."""
+        why "sick"): being ill breaks no word, and it doesn't count toward the misses that end its errands. A
+        clause left with no due time (`owed`: its deliveries kept finding nobody) is handed over now if the two
+        are in reach and awake; one who no longer holds it then has broken its word ("couldn't")."""
         from .sim import TICKS_PER_DAY
         tick, ill, agents = self.state["tick"], self.state.get("sick", {}).get("ill", {}), self.state["agents"]
         for rec in list(self._contracts()):
             for i, c in enumerate(rec["clauses"]):
-                if c["state"] != "open" or tick <= c["due"]:
+                if c["state"] != "open":
                     continue
                 o = agents[c["by"]]
+                if c.get("owed"):
+                    w = agents[c["to"]]
+                    if not o["asleep"] and not w["asleep"] and self._near(o, w):
+                        if self._has(o, c["what"]):
+                            self._perform(rec, i, [c["weighed"]])
+                        else:
+                            self._breach(rec, i)
+                    continue
+                if tick <= c["due"]:
+                    continue
                 if str(o["id"]) in ill and c.get("will") != 0 and not self._possessed(o):
                     c["due"] = next_slot(c["due"], TICKS_PER_DAY)
                     self._emit("missed", "rule", o["id"], {"contract": rec["id"], "clause": i, "to": c["to"],
@@ -425,20 +482,36 @@ class Contracts:
         self._contract_close(rec)
         return bid
 
-    def _heard_broke(self, x: dict, c: dict, eid: int):
-        """`x` has just taken up claim `c`, that someone broke their word, in event `eid` (a talk, or a `told`):
-        the one hook in relay-1's uptake (Sim._pass). relay-1 leaves a claim to the minds (R4); a broken word the
-        engine itself wrote down also counts: `x`'s own belief about the breaker, with the hearing as its cause,
-        and a cooling toward them, once per breaker. Only a claim whose origin is a `breach` event does this: what
-        a player merely says of someone is a `said` claim, and stays words."""
-        if self._contract_params() is None or self.events[c["origin"]].kind != "breach":
+    def _heard_word(self, x: dict, c: dict, eid: int):
+        """`x` has just taken up claim `c`, that someone broke their word or made it good, in event `eid` (a talk,
+        or a `told`): the one hook in relay-1's uptake (Sim._pass). relay-1 leaves a claim to the minds (R4); a
+        broken word the engine itself wrote down also counts. Only a claim whose origin is a `breach` or a `mended`
+        event does anything: what a player merely says of someone is a `said` claim, and stays words.
+
+        A breach heard of: `x`'s own belief about the breaker, with the hearing as its cause, and a cooling toward
+        them, once per breaker, and not for a breach `x` already holds was made good. A repair heard of: once every
+        breach by them that `x` holds a claim of is one it holds was made good, the heard belief becomes "broke
+        their word and paid late" and half that cooling comes back; their credit with `x` stays halved."""
+        kind = self.events[c["origin"]].kind
+        if self._contract_params() is None or kind not in ("breach", "mended") or c["by"] == x["id"]:
             return
-        key = f"broke:{c['by']}"
-        if key in x["beliefs"] or c["by"] == x["id"]:
+        by, agents = c["by"], self.state["agents"]
+        key, late = f"broke:{by}", f"late:{by}"
+        held = [h for h in x.get("claims", []) if h["by"] == by]
+        mended = {self.events[h["origin"]].data["breach"] for h in held if self.events[h["origin"]].kind == "mended"}
+        name, teller = agents[by]["name"], agents[c["from"]]["name"]
+        rr = self._rel(x, by)
+        if kind == "breach":
+            if key in x["beliefs"] or c["origin"] in mended:
+                return
+            x["beliefs"][key] = f"{name} broke their word (heard from {teller})"
+            x["belief_causes"][key] = eid
+            rr["affinity"], rr["cause"] = max(-1000, rr["affinity"] - BREACH_HEARD), eid
             return
-        agents = self.state["agents"]
-        x["beliefs"][key] = f"{agents[c['by']]['name']} broke their word (heard from {agents[c['from']]['name']})"
-        x["belief_causes"][key] = eid
-        rr = self._rel(x, c["by"])
-        rr["affinity"] = max(-1000, rr["affinity"] - BREACH_HEARD)
-        rr["cause"] = eid
+        known = {h["origin"] for h in held if self.events[h["origin"]].kind == "breach"}
+        if key not in x["beliefs"] or self._broken_to(x, by) is not None or not known <= mended:
+            return  # nothing heard to lift; or a wrong of its own, which only its own repair lifts; or another stands
+        del x["beliefs"][key], x["belief_causes"][key]
+        x["beliefs"][late] = f"{name} broke their word and paid late (heard from {teller})"
+        x["belief_causes"][late] = eid
+        rr["affinity"], rr["cause"] = min(1000, rr["affinity"] + BREACH_HEARD // 2), eid

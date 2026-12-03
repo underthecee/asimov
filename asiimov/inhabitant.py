@@ -28,7 +28,7 @@ SEEN = {"activity": ("activity", "place", "arrive", "from"), "arrive": ("place",
         # breaker's own (its nature's roll, or its empty hands), and the one it was owed can't see it
         "contract": ("parties", "with", "clauses"), "kept": ("contract", "clause", "to", "gives"),
         "breach": ("contract", "clause", "to", "owed"), "missed": ("contract", "clause", "to", "due"),
-        "void": ("contract", "clause", "to", "owed"),
+        "mended": ("contract", "clause", "to", "gives", "breach"),
         "halt": ("pos", "place", "depart", "arrive")}  # reach-1: a walker the player hailed or spoke to stops
 SEEN_NAMING = {**SEEN, "receipt": ("action", "ok", "why", "to", "answered")}  # also a receipt for an act aimed at it
 # Another's act aimed at it that failed before reaching it: it saw nothing (and "no coin" would show another's
@@ -204,7 +204,8 @@ def view(sim, aid: int) -> dict:
         to = [o for o in near_ids(sim, aid) if not agents[o]["asleep"]]
         if to:
             out["offer"]["offer"] = to
-        owes = [o for o in to if sim._owed(aid, o)]  # contract-1: whom in reach it can hand what it owes
+        owes = [o for o in to if sim._owed(aid, o) or sim._broken_to(agents[o], aid) is not None]  # contract-1: whom
+        # in reach it can hand what it owes, or make good a word it broke to
         if owes:
             out["offer"]["settle"] = owes
     assert set(out) <= set(VIEW_KEYS), "a view field outside the spec's list"

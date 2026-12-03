@@ -196,6 +196,7 @@ const WHY := {
 		"no claim": "you hold nothing of the kind to pass on",
 		"too many tells": "you've already taken enough messages on today",
 		"settled": "you hand over what you owed",
+		"made good": "you hand over what you owed, late",
 		"kept": "you hand over what you owed",
 		"nothing owed": "you owe them nothing",
 		"nothing to give": "you don't have what you owe",
@@ -218,7 +219,8 @@ const TO_YOU := {
 		"gave": "you gave them 1 food",
 		"stolen": "they stole food from you",
 		"caught": "you caught them stealing",
-		"settled": "they handed you what they owed"}
+		"settled": "they handed you what they owed",
+		"made good": "they handed you what they owed, late"}
 const BY_THEM := {
 		"unknown target": "%s isn't here any more.",
 		"target not here": "%s isn't here any more.",

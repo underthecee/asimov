@@ -182,10 +182,11 @@ VERBS = {
                            "due too soon", "due too far", "already promised", "broke word", "too much to promise"),
                   label="Offer %s a trade", short="offer a trade", doing="offer a trade", whom="offer %s a trade"),
     # contract-1 (asiimov/contracts.py): the player hands a villager in reach what its body owes them under an open
-    # contract, the clause due soonest. A villager's own word is kept by a rule's errand (`deliver`, below).
+    # contract, the clause due soonest; or, with none open, what a word it broke to them left owed ("made good").
+    # A villager's own word is kept by a rule's errand (`deliver`, below).
     "settle": _row(("player",), "_do_settle", takes="person", needs=BODY + ("reach",),
-                   reasons=("settled", "nothing owed", "nothing to give", "unknown target", "target not here",
-                            "target asleep"),
+                   reasons=("settled", "made good", "nothing owed", "nothing to give", "unknown target",
+                            "target not here", "target asleep"),
                    label="Hand %s what you owe", short="hand over what you owe", doing="hand over what you owe",
                    whom="hand %s what you owe"),
     # A plan's block or an intent's step, never an action on the menu (go_market is).
@@ -311,6 +312,7 @@ REASONS = {
     "too many tells": {"you": "you've already taken enough messages on today"},
     # contract-1
     "settled": {"you": "you hand over what you owed", "to_you": "they handed you what they owed"},
+    "made good": {"you": "you hand over what you owed, late", "to_you": "they handed you what they owed, late"},
     "kept": {"you": "you hand over what you owed"},
     "nothing owed": {"you": "you owe them nothing"},
     "nothing to give": {"you": "you don't have what you owe"},

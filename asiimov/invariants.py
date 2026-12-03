@@ -361,15 +361,16 @@ def contract_violations(sim: Sim) -> list[str]:
     """contract-1: the promises the state holds. None in a world without the stake. Each record was opened by a
     `contract` event with these parties and clauses, between two different bodies, and still has a clause open; a
     clause is of a known kind, between the record's two parties, and its settled state cites the event that settled
-    it: a `deal` or a `kept` for done, a `breach` for broken, a `void` for void. A `deliver` errand is the errand
-    of an open clause its body owes its target."""
+    it: a `deal` or a `kept` for done, a `breach` for broken. An open clause's due time is a slot not yet past,
+    unless it is `owed` (no due time left). A `deliver` errand is the errand of an open clause its body owes its
+    target."""
     st, n, out = sim.state, len(sim.state["agents"]), []
     cfg = st.get("stakes", {}).get("contracts")
     recs = st.get("contracts", {}).get("open", [])
     errands = [(a["id"], a["override"]) for a in st["agents"] if (a["override"] or {}).get("do") == "deliver"]
     if cfg is None:
         return ["contracts in a world whose stakes have none"] if "contracts" in st or errands else []
-    ends = {"done": ("deal", "kept"), "broken": ("breach",), "void": ("void",)}
+    ends = {"done": ("deal", "kept"), "broken": ("breach",)}
     for r in recs:
         ev = sim.events[r["id"]] if type(r["id"]) is int and 0 <= r["id"] < len(sim.events) else None
         ok = (ev is not None and ev.kind == "contract" and ev.data["parties"] == r["parties"] and ev.tick == r["made"]
@@ -381,7 +382,7 @@ def contract_violations(sim: Sim) -> list[str]:
                 and not offer_empty(c["what"])
             if c["state"] == "open":
                 ok = ok and type(c["due"]) is int and c["due"] % TICKS_PER_DAY in SLOTS and c["event"] is None \
-                    and c["due"] >= st["tick"] - 1 and counts_ok(c["what"])
+                    and (c["due"] >= st["tick"] - 1 or c.get("owed") == 1) and counts_ok(c["what"])
             else:
                 ok = ok and c["state"] in ends and type(c["event"]) is int and 0 <= c["event"] < len(sim.events) \
                     and sim.events[c["event"]].kind in ends[c["state"]]
@@ -397,9 +398,11 @@ def contract_violations(sim: Sim) -> list[str]:
 
 def promise_violations(events: list[Event], start: int = 0) -> list[str]:
     """contract-1, from the log alone: a `contract` cites the `deal` that moved its now sides and the receiver's
-    rolled yes to an offer with a promise in it; a `kept`, a `breach` or a `void` cites its contract, is the act of
-    the one who owed the clause it names, to the one it was owed, of exactly what the clause holds; a clause ends
-    once; and a `breach` comes after the clause's due time (as the last `missed` moved it), never before."""
+    rolled yes to an offer with a promise in it; a `kept` or a `breach` cites its contract, is the act of the one
+    who owed the clause it names, to the one it was owed, of exactly what the clause holds; a clause ends once; a
+    `breach` comes after the clause's due time (as the last `missed` moved it), never before, and of a clause left
+    with no due time only for want of the goods; and a `mended` cites a `breach` of its actor's to the same one,
+    hands over exactly what that left owed, gives back half its cost, and mends it once."""
     out = []
     for e in events[start:]:
         d = e.data
@@ -410,17 +413,25 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
             if deal is None or not deal.data["ok"] or dec is None or dec.data.get("answer") != "yes" \
                     or "later" not in dec.data or e.actor != d["parties"][0]:
                 out.append(f"event {e.id}: contract without its deal and the receiver's yes")
-        elif e.kind in ("kept", "breach", "void"):
+        elif e.kind in ("kept", "breach"):
             con = events[e.parents[0]]
             c = con.data["clauses"][d["clause"]] if con.kind == "contract" and d.get("contract") == con.id \
                 and 0 <= d["clause"] < len(con.data["clauses"]) else None
-            mine = [x for x in events[con.id + 1:e.id] if x.kind in ("kept", "breach", "void", "missed")
+            mine = [x for x in events[con.id + 1:e.id] if x.kind in ("kept", "breach", "missed")
                     and x.parents[0] == con.id and x.data["clause"] == d["clause"]]
-            due = ([c["due"]] + [x.data["due"] for x in mine if x.kind == "missed"])[-1] if c is not None else None
+            due = ([c["due"]] + [x.data["due"] for x in mine if x.kind == "missed"])[-1] if c is not None else 0
             what = d.get("gives") if e.kind == "kept" else d.get("owed")
-            if c is None or due is None or e.actor != c["by"] or d["to"] != c["to"] or what != c["what"] \
-                    or any(x.kind != "missed" for x in mine) or (e.kind == "breach" and e.tick <= due):
+            early = e.kind == "breach" and (d["why"] != "couldn't" if due is None else e.tick <= due)
+            if c is None or e.actor != c["by"] or d["to"] != c["to"] or what != c["what"] \
+                    or any(x.kind != "missed" for x in mine) or early:
                 out.append(f"event {e.id}: {e.kind} {d}")
+        elif e.kind == "mended":
+            b = events[e.parents[0]]
+            again = [x for x in events[b.id + 1:e.id] if x.kind == "mended" and x.parents[0] == b.id]
+            if b.kind != "breach" or d.get("breach") != b.id or e.actor != b.actor or d["to"] != b.data["to"] \
+                    or d["gives"] != b.data["owed"] or d["back"] != b.data["cost"] // 2 or again \
+                    or (d["contract"], d["clause"]) != (b.data["contract"], b.data["clause"]):
+                out.append(f"event {e.id}: mended {d}")
     return out
 
 

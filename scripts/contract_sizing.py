@@ -5,13 +5,14 @@ Two arms per seed, each a sandbox world with relay-1's and contract-1's stakes a
 
   word   the player prepays: "the stall's price in coin now for 1 food by the next slot" to whoever is in reach, three
          days long, and owes nothing itself (a held body earns nothing, so its coin bounds how many it makes). Reads the villagers' side: how often nature takes the offer, and how each promise ends
-         (kept, broken and why, missed, void). A promise a villager meant to keep and held the goods for, and still
+         (kept, broken and why, missed, owed with no due time). A promise a villager meant to keep and held the goods for, and still
          broke, is the engine's fault and is counted on its own line (`meant_and_broke`); so is one it broke for
          want of food it didn't hold when it promised (`couldnt_and_had_none_when_promising`).
   owes   the player takes food on credit on its first afternoon ("1 food now for the price and 2 coin by dusk") and
          never pays.
          Reads the other side: who holds that the player broke its word one and two days on, first-hand and heard,
-         and whether credit is then refused.
+         and whether credit is then refused. On the third day after, it makes good with everyone it wronged and
+         can reach (`settle`), and the read says who then holds "paid late" for "broke their word".
 
     python scripts/contract_sizing.py [--seeds 1 2 ... 20] [--n 30] [--out FILE]
 """
@@ -109,7 +110,7 @@ def arm_word(seed: int, n: int) -> dict:
     refused = Counter(e.data["why"] for e in ev if e.kind == "receipt" and e.data.get("action") == "offer" and not e.data["ok"])
     decided = [e for e in ev if e.kind == "decided" and e.data.get("later")]
     made = [e for e in ev if e.kind == "contract"]
-    ended = {(e.data["contract"], e.data["clause"]): e for e in ev if e.kind in ("kept", "breach", "void")}
+    ended = {(e.data["contract"], e.data["clause"]): e for e in ev if e.kind in ("kept", "breach")}
     weighed = {(e.data["contract"], e.data["clause"]): e for e in ev if e.kind == "weighed"}
     out = Counter()
     for c in made:
@@ -135,6 +136,7 @@ def arm_word(seed: int, n: int) -> dict:
             "refused": dict(refused), "yes": sum(e.data["answer"] == "yes" for e in decided), "decided": len(decided),
             "mean_limit": sum(e.data["limit"] for e in decided) // max(len(decided), 1),
             "contracts": len(made), "missed": sum(e.kind == "missed" and "why" not in e.data for e in ev),
+            "owed_no_due": sum(e.kind == "missed" and e.data["due"] is None for e in ev),
             "missed_sick": sum(e.kind == "missed" and e.data.get("why") == "sick" for e in ev),
             "promised_with_none_in_hand": sum(v < 1 for v in had.values()), **dict(out),
             "keep_limit_mean": sum(w.data["limit"] for w in weighed.values()) // max(len(weighed), 1),
@@ -178,12 +180,31 @@ def arm_owes(seed: int, n: int) -> dict:
     if wronged:  # asked again for credit, the wronged one's own rule answers
         again = sim._later_limit(me, ag[wronged[0]], {"give": {"coin": 5}, "want": {}, "due": slot(sim.state["tick"])})
     claims = sum(1 for a in ag for c in a.get("claims", []) if c["k"] == "broke" and c["by"] == b)
+
+    def good(tick, here):  # making good: whoever it wronged and can reach, while it has the coin
+        owed = [o for o in here if sim._broken_to(ag[o], b) is not None
+                and sim._has(me, sim.events[sim._broken_to(ag[o], b)].data["owed"])]
+        return [{"kind": "act", "action": "settle", "target": owed[0]}] if owed else []
+
+    def marks():
+        late = f"late:{b}"
+        return {"broke": holds()["all"], "paid_late": sum(late in a["beliefs"] for a in ag),
+                "paid_late_heard": sum("heard from" in a["beliefs"].get(late, "") for a in ag)}
+
+    play(sim, ck, me, 1, good)
+    mended = sum(e.kind == "mended" for e in sim.events)
+    after = {0: marks()}
+    for d in (1, 2):
+        play(sim, ck, me, 1, lambda tick, here: [])
+        after[d] = marks()
     return {"seed": seed, "price": price, "in_reach_at_start": here,
             "cash_limit_mean": cash // max(here, 1), "credit_limit_mean": credit // max(here, 1),
             "asked": len(asked), "took_on_credit": len(made), "breaches": len(breaches), "why": dict(Counter(e.data["why"] for e in breaches)),
             "cost": sorted({e.data["cost"] for e in breaches}),
             "hold_broke_next_midday": at[0], "hold_broke_plus_1_day": at[1], "hold_broke_plus_2_days": at[2],
-            "claims_held_day2": claims, "credit_again": again, "villagers": len(ag) - 1}
+            "claims_held_day2": claims, "credit_again": again, "villagers": len(ag) - 1,
+            "made_good": mended, "after_good_same_day": after[0], "after_good_plus_1_day": after[1],
+            "after_good_plus_2_days": after[2]}
 
 
 def main(argv=None):
