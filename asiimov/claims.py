@@ -61,9 +61,23 @@ WORDS = {
     "ask_refused": "{W} asked {p} for food, and {p} said no",
     "buy_met": "{W} asked to buy food from {p}, and {p} sold 1 food",
     "buy_refused": "{W} asked to buy food from {p}, and {p} said no",
+    # relay-2a: an ask that met the engine's own no (the one asked keeps its last food). The sentence says what the
+    # receipt says, "nothing to spare", and never that anyone said no
+    "ask_none": "{W} asked {p} for food, and {p} had nothing to spare",
+    "buy_none": "{W} asked to buy food from {p}, and {p} had nothing to spare",
     "trade_met": "{W} came to {p} for {x}, and {p} sold it",
     "trade_refused": "{W} came to {p} for {x}, and {p} said no",
 }
+
+# relay-2a (S2, S3; Steering 2026-12-03 08:00Z): what is news first. A theft, then a refusal of an ask, then a gift,
+# a share, a met ask or words said, then a trade, a sale or its refusal. A talk pair passes the lowest number first,
+# and a holder past its `keep` drops the highest first. The player's claims rank by kind like anyone's.
+RANK = {"stole": 0, "rob_tried": 0,
+        "asked_no": 1, "ask_refused": 1, "ask_none": 1, "want_no": 1,
+        "said": 2, "gave": 2, "asked_yes": 2, "ask_met": 2, "want_yes": 2,
+        "offer_yes": 3, "offer_no": 3, "offer_gone": 3, "want_gone": 3, "bought_yes": 3, "bought_no": 3,
+        "buy_met": 3, "buy_refused": 3, "buy_none": 3, "trade_met": 3, "trade_refused": 3}
+assert set(RANK) == set(WORDS)
 
 
 def words(k: str, x: str, by: str, to: str, hops: int) -> str:

@@ -5,7 +5,7 @@ later bet builds on are here: _new_claim, _pass, _errand_free. The methods were 
 2026-12-03; the log and every prompt are byte for byte what they were.
 """
 from .claims import (
-    SHOWN_ANSWER, SHOWN_DAY, TELL_STATES, line as claim_line, said as claim_said, tell_key, words as claim_words,
+    RANK, SHOWN_ANSWER, SHOWN_DAY, TELL_STATES, line as claim_line, said as claim_said, tell_key, words as claim_words,
     cut as cut_quote,
 )
 from .memory import named_people
@@ -83,15 +83,16 @@ class Claims:
     def _claim(self, w: dict, by: dict, k: str, eid: int, x: str = "", text: str | None = None):
         """relay-1 (R2): what a player's body said or did to villager `w` becomes a claim `w` holds, first-hand: kind
         `k` with its detail `x`, the words said where there are any (cut to the stake's first length), and event `eid`
-        as its cause, its id and its origin. Nothing for a villager's own line or act, and nothing in a world
-        without the stake."""
-        if self._relay() is not None and self._possessed(by) and w["id"] != by["id"]:
+        as its cause, its id and its origin. relay-2a (S1): so does what one villager did to another, for the kinds
+        its callers name. Nothing a villager did to a player's body (the player saw it, and a body someone holds
+        passes nothing on), and nothing in a world without the stake."""
+        if self._relay() is not None and w["id"] != by["id"] and (self._possessed(by) or not self._possessed(w)):
             self._new_claim(w, by, k, eid, x, text)
 
     def _new_claim(self, w: dict, by: dict, k: str, eid: int, x: str = "", text: str | None = None) -> bool:
         """The one writer of a first-hand claim: `w` holds that `by` (any body, R6a) said or did `k` to it, with
-        event `eid` as its cause. Who may make one is the caller's rule (_claim: in relay-1, a player's body only).
-        Returns whether `w` took it into what it holds."""
+        event `eid` as its cause. Who may make one is the caller's rule (_claim). Returns whether `w` took it into
+        what it holds."""
         about, quote = [by["id"]], ""
         if text is not None:
             quote = cut_quote(_quotable(text, SAY_MAX), self._relay()["quote"][0])
@@ -106,8 +107,15 @@ class Claims:
 
     def _hold_claim(self, a: dict, c: dict) -> bool:
         """`a` takes claim `c` into what it holds: one claim per origin, the one with fewer hops, then the fresher
-        (R9), and at most the stake's `keep`, the oldest going first but never one held for an open tell. A claim
-        that goes takes the record of how its tells ended with it (R12)."""
+        (R9), and at most the stake's `keep`. Past it the lowest kind goes first (relay-2a, S3: claims.RANK), the
+        oldest of that kind, but never one held for an open tell. The one just taken is weighed like the rest: where
+        it is the lowest kind held, and no older one of its kind is, it is the one that goes, so small news never
+        pushes a theft out of a full holder (Review, #131). One newcomer stays as it arrives, whatever else is held
+        (Steering 2026-12-03 11:47Z): a claim spoken to `a` directly, or delivered to it for a tell. The answer to a
+        line reads that claim, and a tell `a` takes in that answer holds it (_tell_claim); what is carried on
+        purpose is not lost on arrival. From the next arrival on it is weighed like the rest, unless a tell holds
+        it. A claim that goes takes the record of how its tells ended with it (R12). Returns whether `a` holds `c`
+        once this is done."""
         cs = a.setdefault("claims", [])
         old = next((o for o in cs if o["origin"] == c["origin"]), None)
         if old is not None:
@@ -116,17 +124,18 @@ class Claims:
             cs.remove(old)
         cs.append(c)
         held = {r["origin"] for r in a.get("relays", [])}
+        stays = (c["k"] == "said" and c["hops"] == 0) or bool(c.get("relay"))  # spoken to it, or delivered for a tell
         while len(cs) > self._relay()["keep"]:
-            drop = next((o for o in cs if o["origin"] not in held and o is not c), None)
-            if drop is None:
+            free = [o for o in cs if o["origin"] not in held and not (stays and o is c)]
+            if not free:
                 break
-            cs.remove(drop)
+            cs.remove(min(free, key=lambda o: (-RANK[o["k"]], o["tick"], o["id"])))
         if "relayed" in a:  # R12: how a tell ended is kept as long as its claim is
             kept = {o["origin"] for o in cs}
             a["relayed"] = [d for d in a["relayed"] if d["origin"] in kept]
             if not a["relayed"]:
                 del a["relayed"]
-        return True
+        return any(o is c for o in cs)
 
     def _pass(self, y: dict, x: dict, c: dict, eid: int, relay: bool = False) -> bool:
         """`y` tells `x` its claim `c`, in event `eid` (a talk, or a tell's `told`): `x` holds it one hop on, its
@@ -147,7 +156,8 @@ class Claims:
 
     def _gossip(self, y: dict, x: dict, tick: int) -> dict | None:
         """relay-1 (R3): the one claim `y` may pass to `x` in a talk: about a third party, not on its last hop, and
-        not one `x` holds as well or better already; the one `y` holds for a tell first, then its most recent. A
+        not one `x` holds as well or better already; the one `y` holds for a tell first, then (relay-2a, S2) by
+        kind (claims.RANK: a theft, a refusal, a gift or words, a trade), then its most recent. A
         claim about the player's body may reach anyone, met or not, so word of it can get somewhere before it does
         (Steering 2026-12-03 04:35Z); one about anyone else only someone who has met them. `x`'s credulity decides
         whether it takes it up, on a keyed draw, as for a thief."""
@@ -159,9 +169,25 @@ class Claims:
                  and c["by"] in known and mine.get(c["origin"], len(rl["quote"])) > c["hops"] + 1]
         if not cands:
             return None
-        c = max(cands, key=lambda c: (c["origin"] in held, c["tick"], c["id"]))
-        roll = self.rng.at(f"cred:{x['id']}:{y['id']}:claim:{c['origin']}", tick, 0, 999)
+        c = max(cands, key=lambda c: (c["origin"] in held, -RANK[c["k"]], c["tick"], c["id"]))
+        roll = self.rng.at(f"cred:{x['id']}:{y['id']}:claim:{self._claim_key(c)}", tick, 0, 999)
         return c if roll < x["cognition"]["credulity"] else None
+
+    def _claim_key(self, c: dict) -> str:
+        """What names a claim in its take-up draw's key (Steering 2026-12-03 10:19Z): its own first facts, and never
+        an event's number. The tick it began in, who did it to whom and its kind, then its place among the events
+        of that tick that are like its first one (the same kind of event by the same actor; 0 for the first), so
+        two claims never share a draw. An event's number moves whenever an event of any new kind is logged before
+        it, and a stake that only adds events would then pass other claims than the world without it."""
+        keys = self.__dict__.setdefault("_claim_keys", {})  # by origin: the log behind an event never changes
+        if c["origin"] not in keys:
+            first = self.events[c["origin"]]
+            n, i = 0, c["origin"] - 1
+            while i >= 0 and self.events[i].tick == first.tick:
+                n += self.events[i].kind == first.kind and self.events[i].actor == first.actor
+                i -= 1
+            keys[c["origin"]] = f"{first.tick}.{c['by']}.{c['to']}.{c['k']}.{n}"
+        return keys[c["origin"]]
 
     def _tell_no(self, a: dict, whom, c: dict | None, shown=(), named: bool = False) -> str | None:
         """relay-1 (R5, R10): why `a` can't take on telling `whom` its claim `c`, or None. The target exists, isn't
@@ -384,12 +410,22 @@ class Claims:
     def _ask_claim(self, a: dict, t: dict, action: str, eid: int, yes: bool, origin: str, price=None):
         """relay-1 (R2): an ask for food and its answer, as a claim. A player's own ask is one the villager it asked
         holds; a villager's ask that the player itself answered (agree or decline: origin "rule") is one that
-        villager holds. A roll on the body's own nature is no act of the player's."""
+        villager holds. A roll on a held body's own nature is no act of the player's."""
         buy = action == "buy_from"
         if self._possessed(a):
             self._claim(t, a, ("bought_" if buy else "asked_") + ("yes" if yes else "no"), eid, str(price) if buy else "")
         elif self._possessed(t) and origin == "rule":
             self._claim(a, t, ("buy_" if buy else "ask_") + ("met" if yes else "refused"), eid)
+        elif not self._possessed(t) and (not yes or not buy):
+            # relay-2a (S1; Steering 2026-12-03 08:00Z): between two villagers the asker holds what the other did
+            # to it: gave what was asked, or said no. A sale that went through is no news and makes no claim
+            self._claim(a, t, ("buy_" if buy else "ask_") + ("met" if yes else "refused"), eid)
+
+    def _none_claim(self, a: dict, t: dict, action: str, eid: int):
+        """relay-2a (S1): villager `a` asked villager `t` for food, or to buy it, and `t` had nothing to spare: the
+        engine's own no, on a receipt that names `t`. The asker holds it, and the sentence keeps which no it was."""
+        if not self._possessed(a) and not self._possessed(t):
+            self._claim(a, t, "buy_none" if action == "buy_from" else "ask_none", eid)
 
     def _offer_claim(self, t: dict, sp: dict, off: dict, how: str, eid: int):
         """relay-1 (R2): a keyed offer and its answer ("yes", "no", or "gone": the offerer left first), as a claim

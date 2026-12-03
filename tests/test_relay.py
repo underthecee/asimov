@@ -9,7 +9,13 @@ function. All of it sits behind the `relay` stake: a world without it, or with n
 
 relay-1b (engine 50; the words read B4's fixes, plan/relay-1-spec.md F-a to F-e): the answer opens with the true state
 of each message it took on for the speaker; someone it is already to tell is not offered again; `tell` comes before
-`says`; a stranger the line names can be told; and the day's cap is a queue (3 tells to an errand day, 6 open)."""
+`says`; a stranger the line names can be told; and the day's cap is a queue (3 tells to an errand day, 6 open).
+
+relay-2a (engine 51; plan/relay-1-spec.md S1 to S5, the act kinds as ruled 2026-12-03 08:00Z): what one villager does
+to another is a claim too, held first-hand by the one it was done to: a noticed theft, a gift, an ask that was met or
+refused, a refused sale. A sale that went through makes none. A talk pair passes the highest kind first, and a holder
+past `keep` drops the lowest first. A world with nobody playing now differs from the one without the stake, but only
+in what its talks pass."""
 import hashlib
 import json
 import random
@@ -18,7 +24,7 @@ import pytest
 
 from asiimov import claims, inhabitant, live, llm, memory, persist, verbs
 from asiimov import sim as S
-from asiimov.claims import CUT, HEADING, RELAY, TELL_STATES, WORDS, cut, line, said, tell_key, words
+from asiimov.claims import CUT, HEADING, RANK, RELAY, TELL_STATES, WORDS, cut, line, said, tell_key, words
 from asiimov.events import Event
 from asiimov.invariants import Checker, claim_violations, relay_violations, state_violations
 from asiimov.minds import MindReply, MindRequest, StubMind
@@ -240,24 +246,71 @@ def body(sim):
     return "".join(e.to_json() + "\n" for e in sim.events if e.kind not in ("genesis", "checkpoint", "end"))
 
 
+class Thieves(StubMind):
+    """The stub, whose dishonest steal whenever a deliberation's menu lets them, once a day each: a village where
+    villagers do things to each other within a test's two days."""
+
+    def __init__(self):
+        self.stole = {}
+
+    def decide(self, req):
+        v, day = req.view, req.tick // TICKS_PER_DAY
+        if req.kind == "deliberate" and "steal" in v.get("offer", ()) and v["traits"]["honesty"] < 350 \
+                and self.stole.get(req.agent_id) != day:
+            there = [p for p in v["present"] if p["has_food"] and not p["kin"]]
+            if there:
+                self.stole[req.agent_id] = day
+                return MindReply(json.dumps({"action": "steal", "target": there[0]["id"], "reason": "", "goal": "",
+                                             "then": []}, sort_keys=True), self.model, {"temperature": 0}, "stop")
+        return super().decide(req)
+
+
 @pytest.mark.parametrize("seed", [1, 2, 3])
-def test_a_world_with_no_player_is_the_same_with_the_stake_and_without(seed):
-    """R8, the no-player bar: every event but the genesis that records the stake and the state hashes that hold it."""
+def test_a_world_with_no_player_differs_with_the_stake_only_in_what_its_talks_pass(seed):
+    """S5, the no-player bar: villagers' acts are claims now, so the world with the stake is no longer the one
+    without, event for event. But a claim moves nothing (S4): every event is the same but a `talk`, which also
+    names the claims it passed and cites them; a mind's own call, whose prompt now shows what it was told; and a
+    `sleep`, whose counts are of what that reflection kept. No act, receipt, meal or step differs. It holds every
+    invariant and replays exactly."""
     logs = []
     for relay in (False, True):
-        pop = generate_population(seed, 30)
+        pop = generate_population(seed, 40)
         pop["stakes"] = stakes(relay)
-        sim = Sim(seed, 30, StubMind(), genesis=pop)
-        sim.run(2)
+        sim = Sim(seed, 40, Thieves(), genesis=pop)
+        check = Checker(sim)
+        while sim.state["tick"] < 3 * TICKS_PER_DAY:
+            bad = check.step([])
+            assert not bad, bad
         sim.finish()
-        assert not any(a.get("claims") or a.get("relays") for a in sim.state["agents"])
-        logs.append(body(sim))
-    assert logs[0] == logs[1]
+        assert replay(sim.events).state_hash() == sim.state_hash()
+        logs.append([e for e in sim.events if e.kind not in ("genesis", "checkpoint", "end")])
+        if relay:
+            cs = [c for a in sim.state["agents"] for c in a.get("claims", [])]
+            assert {c["k"] for c in cs} >= {"rob_tried"} and any(c["hops"] for c in cs)  # made, and passed on
+            assert not any(a.get("relays") for a in sim.state["agents"])  # nobody asked anyone to tell anyone
+    plain, staked = logs
+    assert len(plain) == len(staked)
+    passed = told = 0
+    for e, f in zip(plain, staked):
+        if e.kind == "talk" and "claims" in f.data:
+            passed += 1
+            assert {**f.data, "claims": None} == {**e.data, "claims": None} and set(e.parents) <= set(f.parents)
+            assert (e.id, e.tick, e.actor, e.origin) == (f.id, f.tick, f.actor, f.origin)
+        elif e.origin == "mind" and e.mind["prompt_hash"] != f.mind["prompt_hash"]:
+            told += 1
+            assert (e.id, e.kind, e.tick, e.actor, e.data, e.parents) == (f.id, f.kind, f.tick, f.actor, f.data, f.parents)
+            if e.kind != "mind_reflect":  # the stub's reflection keeps what speaks of a theft, told or seen
+                assert e.mind["raw_output"] == f.mind["raw_output"]
+        elif e.kind == "sleep":
+            assert (e.id, e.tick, e.actor, e.parents, set(e.data)) == (f.id, f.tick, f.actor, f.parents, set(f.data))
+        else:
+            assert e.to_json() == f.to_json()
+    assert passed and told
 
 
-@pytest.mark.parametrize("label", ["48", "49"])
+@pytest.mark.parametrize("label", ["48", "49", "50"])
 def test_the_golden_world_under_an_earlier_engines_label_is_that_engines_log(monkeypatch, label):
-    """relay-1 (49) and relay-1b (50) change only a world that holds the stake and has a player."""
+    """relay-1 (49), relay-1b (50) and relay-2a (51) change only a world that holds the stake."""
     from test_world import FIRE, GOLDEN, run
     monkeypatch.setattr(S, "ENGINE_VERSION", label)
     s = run(StubMind(), agents=20, days=2, seed=3, player=FIRE)
@@ -484,12 +537,241 @@ def test_the_players_answer_to_a_supply_buy_is_a_claim_the_buyer_holds(answer):
     assert not claim_violations(sim, a)
 
 
-def test_a_villagers_own_line_or_act_makes_no_claim():
-    """R2: relay-1 makes claims only from the player's lines and acts. A day of village life leaves none."""
+# ------------------------------------------------------------------ relay-2a (S1): what villagers do to each other
+ACT_KINDS = {"stole", "rob_tried", "gave", "ask_met", "ask_refused", "ask_none", "buy_refused", "buy_none"}
+
+
+def village(seed=5, kin=False, relay=True, **over):
+    """A sandbox world at midday with nobody playing, and two awake adults stood together (`kin`: of one family, or
+    not), each with 6 food and 40 coin. Returns (sim, the one who acts, the other). The tests call the engine's own
+    act with the genesis event as its cause (a test's shortcut: such a log doesn't replay)."""
+    pop = generate_population(seed, 40)
+    pop["stakes"] = stakes(relay, **over)
+    sim = Sim(seed, 40, StubMind(), genesis=pop)
+    sim.run_until(TICKS_PER_DAY // 2)
+    ag, fams = sim.state["agents"], sim.state["families"]
+    up = [o for o in ag if not o["asleep"] and o["place"] is not None and o["role"] in WORKPLACE]
+    a, t = next((x, y) for x in up for y in up if x is not y and x["place"] == y["place"]
+                and (y["id"] in fams[x["family"]]["members"]) == kin)
+    for x in (a, t):
+        x["inv"]["food"], x["inv"]["coin"] = 6, 40
+    return sim, a, t
+
+
+def rolls(sim, yes):
+    """The next asks' rolls on the nature of the one asked all come out yes (or no)."""
+    sim._ask_roll = lambda key: (key, sim.state["tick"], 0 if yes else 999)
+
+
+def test_a_villagers_gift_is_a_claim_its_receiver_holds():
+    sim, a, t = village()
+    rid = sim._give(a, t, "give_food", 0)
+    rid2 = sim._give(a, t, "give_coin", 0)
+    coin = sim.events[rid2].data["coin"]
+    assert [(c["k"], c["what"], c["id"], c["by"], c["to"], c["hops"]) for c in held(t)] == [
+        ("gave", f"{a['name']} gave me 1 food", rid, a["id"], t["id"], 0),
+        ("gave", f"{a['name']} gave me {coin} coin", rid2, a["id"], t["id"], 0)]
+    assert "claims" not in a and not state_violations(sim)  # one claim an act, held by the one it was done to
+
+
+def test_a_villagers_noticed_theft_is_a_claim_its_victim_holds_and_an_unnoticed_one_is_not():
+    seen = set()
+    for seed in range(1, 12):
+        sim, a, t = village(seed=seed)
+        r = sim.events[sim._person_act(a, "steal", t["id"], 0)]
+        cs = held(t)
+        if r.data.get("noticed"):
+            assert [c["what"] for c in cs] == [f"{a['name']} stole food from me" if r.data["success"]
+                                               else f"{a['name']} tried to steal food from me"]
+            assert cs[0]["id"] == r.id and f"thief:{a['id']}" in t["beliefs"]  # the belief travels its own way, as before
+            seen.add(cs[0]["k"])
+        else:
+            assert not cs
+            seen.add("away")
+        assert "claims" not in a and not state_violations(sim)
+    assert seen == {"away", "stole", "rob_tried"}
+
+
+@pytest.mark.parametrize("action,kin,yes,k", [
+    ("ask_food", False, True, "ask_met"), ("ask_food", False, False, "ask_refused"),
+    ("ask_kin", True, True, "ask_met"), ("ask_kin", True, False, "ask_refused"),
+    ("buy_from", False, False, "buy_refused"), ("buy_from", False, True, None)])
+def test_an_ask_between_villagers_is_a_claim_the_asker_holds_and_a_sale_that_went_through_is_none(action, kin, yes, k):
+    sim, a, t = village(kin=kin)
+    rolls(sim, yes)
+    r = sim.events[sim._person_act(a, action, t["id"], 0)]
+    assert r.data["ok"] is yes and r.data["to"] == t["id"] and "claims" not in t
+    if k is None:
+        assert r.data["why"] == "sold" and "claims" not in a  # Steering 2026-12-03 08:00Z: a sale as usual is no news
+    else:
+        (c,) = held(a)
+        ask = "asked to buy food from" if action == "buy_from" else "asked"
+        end = "gave 1 food" if yes else "said no"
+        assert (c["k"], c["id"], c["by"], c["to"]) == (k, r.id, t["id"], a["id"])
+        assert c["what"] == f"I {ask} {t['name']}{'' if action == 'buy_from' else ' for food'}, and {t['name']} {end}"
+        assert words(k, "", t["name"], a["name"], 1).startswith(f"{a['name']} {ask} {t['name']}")
+    assert not state_violations(sim)
+
+
+@pytest.mark.parametrize("action,k", [("ask_food", "ask_none"), ("buy_from", "buy_none")])
+def test_an_ask_that_met_nothing_to_spare_says_so_and_never_that_anyone_said_no(action, k):
+    sim, a, t = village()
+    t["inv"]["food"] = 1  # they keep one for themselves: the engine's own no, with no roll
+    r = sim.events[sim._person_act(a, action, t["id"], 0)]
+    assert (r.data["why"], r.data["to"]) == ("nothing to spare", t["id"])
+    (c,) = held(a)
+    assert (c["k"], c["id"], c["by"]) == (k, r.id, t["id"]) and c["what"].endswith(f"and {t['name']} had nothing to spare")
+    assert "said no" not in c["what"] and "claims" not in t and not state_violations(sim)
+
+
+def test_an_ask_that_never_reached_anyone_makes_no_claim():
+    sim, a, t = village()
+    t["asleep"] = True
+    assert sim.events[sim._person_act(a, "ask_food", t["id"], 0)].data["why"] == "target asleep"
+    t["asleep"] = False
+    a["inv"]["coin"] = 0
+    assert sim.events[sim._person_act(a, "buy_from", t["id"], 0)].data["why"] == "no coin"
+    sim, a, t = village(kin=True)
+    t["inv"]["food"] = 1
+    r = sim.events[sim._person_act(a, "ask_kin", t["id"], 0)]
+    assert r.data["why"] == "kin has nothing to spare" and "to" not in r.data  # the receipt names nobody
+    assert "claims" not in a and "claims" not in t
+
+
+def test_a_supply_run_that_went_through_makes_no_claim():
+    sim, a, t = village()
+    r = sim.events[sim._trade(a, t, 0)]
+    assert (r.data["action"], r.data["why"]) == ("trade", "supplied")
+    assert "claims" not in a and "claims" not in t
+
+
+def test_what_a_villager_does_to_a_players_body_is_no_claim_of_the_bodys():
+    """The player saw it done, and a body someone holds passes nothing on. What the player does is a claim as before."""
+    sim, me, t, _ = pair(kin=False)
+    sim._give(t, me, "give_food", 0)
+    me["inv"]["food"] = 30
+    thefts = [sim.events[sim._person_act(t, "steal", me["id"], 0)] for _ in range(12)]
+    assert any(r.data.get("noticed") for r in thefts)
+    assert "claims" not in me and "claims" not in t
+    me["inv"]["food"] = 6
+    act(sim, "give_food", t)
+    assert [c["k"] for c in held(t)] == ["gave"]
+
+
+def test_without_the_stake_no_villager_holds_anything():
+    sim, a, t = village(relay=False)
+    sim._give(a, t, "give_food", 0)
+    rolls(sim, False)
+    sim._person_act(a, "ask_food", t["id"], 0)
+    assert not any("claims" in o for o in sim.state["agents"]) and not state_violations(sim)
+
+
+def test_a_talk_passes_the_highest_kind_first_and_then_the_newest():
+    """S2: a theft, then a refusal, then a gift, then a refused sale; within a kind the newest. A held tell is first."""
+    sim, y, b0 = village()
+    b1, b2, b3, x = [o for o in others(sim, y, b0) if o["id"] not in sim.state["families"][y["family"]]["members"]][:4]
+    for b in (b0, b1, b2, b3):
+        b["inv"]["food"], b["inv"]["coin"] = 6, 40
+        b["place"], b["asleep"] = y["place"], False
+        sim._met(x, b["id"])
+    x["cognition"]["credulity"] = 1000
+    rolls(sim, False)
+    sale = sim._person_act(y, "buy_from", b0["id"], 0)   # the lowest kind
+    gift = sim._give(b1, y, "give_food", 0)
+    sim.state["tick"] += 1
+    gift2 = sim._give(b2, y, "give_food", 0)             # the newer gift
+    no = sim._person_act(y, "ask_food", b3["id"], 0)     # a refusal, the newest of all
+    sim.state["tick"] -= 1
+    y["claims"].append({**held(y, "gave")[0], "k": "stole", "x": "", "id": 0, "origin": 0, "tick": 0,
+                        "what": words("stole", "", b1["name"], y["name"], 0)})  # and a theft, the oldest
+    order = []
+    for _ in range(5):  # each talk passes one claim a side; both may start one in a tick
+        order += [cid for talk in chat(sim, y, x) for who, cid in talk.data.get("claims", []) if who == x["id"]]
+    assert order == [0, no, gift2, gift, sale]
+    assert [RANK[c["k"]] for c in sorted(held(x), key=lambda c: order.index(c["origin"]))] == [0, 1, 2, 2, 3]
+
+
+def test_past_keep_the_lowest_kind_goes_first_and_then_the_oldest():
+    """S3: the oldest and lowest kind drop first. The one just taken is weighed like the rest (Review, #131): it
+    goes itself where it is the lowest kind held, so small news never pushes bigger news out of a full holder."""
+    sim, y, b0 = village(keep=3)
+    b1, b2, b3 = [o for o in others(sim, y, b0) if o["id"] not in sim.state["families"][y["family"]]["members"]][:3]
+    for b in (b1, b2, b3):
+        b["inv"]["food"], b["place"], b["asleep"] = 6, y["place"], False
+    rolls(sim, False)
+    gift = sim._give(b1, y, "give_food", 0)
+    sale = sim._person_act(y, "buy_from", b0["id"], 0)
+    no = sim._person_act(y, "ask_food", b2["id"], 0)
+    assert [c["id"] for c in held(y)] == [gift, sale, no]
+    gift2 = sim._give(b3, y, "give_food", 0)
+    assert [c["id"] for c in held(y)] == [gift, no, gift2]  # the refused sale went, though it was newer than the gift
+    no2 = sim._person_act(y, "ask_food", b3["id"], 0)
+    assert [c["id"] for c in held(y)] == [no, gift2, no2]   # then the older of the two gifts
+    sale2 = sim._person_act(y, "buy_from", b2["id"], 0)
+    assert sale2 and [c["id"] for c in held(y)] == [no, gift2, no2]  # the one just taken goes itself: it is the lowest held
+    gift3 = sim._give(b1, y, "give_food", 0)
+    assert [c["id"] for c in held(y)] == [no, no2, gift3]   # of one kind the older goes, and the one just taken stays
+    no3 = sim._person_act(y, "ask_food", b1["id"], 0)
+    assert [c["id"] for c in held(y)] == [no, no2, no3]
+    gift4 = sim._give(b2, y, "give_food", 0)
+    assert gift4 and [c["id"] for c in held(y)] == [no, no2, no3]  # a full holder of refusals keeps them all over a gift
+    assert not claim_violations(sim, y)
+
+
+def full_of_refusals(sim, t, *apart):
+    """`t` asks two strangers for food and both say no: with a keep of 2, it holds nothing but refusals."""
+    bs = [o for o in others(sim, t, *apart) if o["id"] not in sim.state["families"][t["family"]]["members"]][:2]
+    for b in bs:
+        b["inv"]["food"], b["place"], b["asleep"] = 6, t["place"], False
+    roll = sim._ask_roll
+    rolls(sim, False)
+    for b in bs:
+        sim._person_act(t, "ask_food", b["id"], 0)
+    sim._ask_roll = roll
+    assert [c["k"] for c in held(t)] == ["ask_refused", "ask_refused"]
+    return bs
+
+
+def test_a_full_holder_keeps_the_line_a_player_says_to_it_for_its_answer_and_its_tell():
+    """The one newcomer that stays as it arrives (Steering 2026-12-03 11:47Z): a claim spoken to the holder
+    directly. Without it a villager whose head is full of bigger news could take no message from the one speaking
+    to it (its answer's tell reads the claim: "no claim")."""
+    sim, me, t, mind = pair(keep=2)
+    full_of_refusals(sim, t, me)
+    b = next(o for o in others(sim, me, t) if o["id"] in sim._has_met(t) and not o["asleep"])
+    evs = say(sim, t, f"Please tell {b['name']} I said hi.")
+    (tell,) = of(evs, "tell")
+    assert [c["k"] for c in held(t)] == ["ask_refused", "said"] and tell.data["to"] == b["id"]
+    assert not of(evs, "reply")[0].data.get("tell_no") and not claim_violations(sim, t)
+    # held for the tell, it outlasts what comes next; a line with no tell is weighed like the rest from then on
+    say(sim, t, "Good day to you.")
+    assert [c["k"] for c in held(t)] == ["said", "said"]  # the last refusal went for the line being answered
+    giver = next(o for o in others(sim, me, t, b) if not o["asleep"])
+    giver["inv"]["food"], giver["place"] = 6, t["place"]
+    gift = sim._give(giver, t, "give_food", 0)
+    assert [c["id"] for c in held(t)] == [tell.data["claim"], gift]  # the plain line went first: the oldest of its kind
+    assert not claim_violations(sim, t)
+
+
+def test_a_message_brought_for_a_tell_is_kept_by_a_full_holder_as_it_arrives():
+    sim, me, t, mind = pair(keep=2)
+    b = next(o for o in others(sim, me, t) if o["id"] in sim._has_met(t) and not o["asleep"])
+    (tell,) = of(say(sim, t, f"Please tell {b['name']} I said hi."), "tell")
+    full_of_refusals(sim, b, me, t)
+    chat(sim, t, b)
+    (done,) = of(sim.events, "told")
+    got = [c for c in held(b) if c["origin"] == tell.data["claim"]]
+    assert got and got[0]["relay"] and got[0]["id"] == done.id and len(held(b)) == 2
+    assert not claim_violations(sim, b)
+
+
+def test_a_quiet_day_of_village_life_holds_only_what_someone_did_to_someone():
+    """No claim from a talk, a meeting, a visit or a supply run: only the act kinds Steering ruled in."""
     sim, me = world()
     sim.step([{"kind": "release"}])
-    sim.run_until(2 * TICKS_PER_DAY)
-    assert any(e.kind == "talk" for e in sim.events) and not any("claims" in a for a in sim.state["agents"])
+    sim.run_until(3 * TICKS_PER_DAY)
+    assert any(e.kind == "receipt" and e.data["action"] == "trade" and e.data["ok"] for e in sim.events)
+    assert {c["k"] for a in sim.state["agents"] for c in a.get("claims", [])} <= ACT_KINDS
 
 
 # ------------------------------------------------------------------ R3: one hop at a time, losing detail by rule
@@ -527,9 +809,40 @@ def test_credulity_decides_whether_a_claim_is_taken_up_on_a_keyed_draw():
     tick = sim.state["tick"]
     (talk, *_) = chat(sim, t, v)
     assert held(v) and talk.data["claims"] == [[v["id"], held(t)[0]["id"]]]
-    roll = sim.rng.at(f"cred:{v['id']}:{t['id']}:claim:{held(t)[0]['origin']}", tick, 0, 999)  # recomputable from the log
+    c = held(t)[0]  # recomputable from the log, by the claim's first facts and never an event's number
+    assert sim._claim_key(c) == f"{sim.events[c['origin']].tick}.{me['id']}.{t['id']}.said.0"
+    roll = sim.rng.at(f"cred:{v['id']}:{t['id']}:claim:{sim._claim_key(c)}", tick, 0, 999)
     assert roll < 1000 and all("claims" not in e.data for e in chat(sim, t, v))  # and nothing twice
     assert all("claims" not in e.data for e in chat(sim, v, t))  # nor back to the one it was said to
+
+
+def test_a_claims_draw_is_keyed_by_its_first_facts_and_never_by_an_events_number():
+    """Steering 2026-12-03 10:19Z: the take-up draw's key is the tick the claim began in, who did it to whom, its
+    kind, and its place among the like events of that tick. So an event of another kind logged before it moves no
+    draw, and two claims never share one."""
+    sim, a, t = village()
+    first, second = sim._give(a, t, "give_food", 0), sim._give(a, t, "give_food", 0)
+    tick = sim.state["tick"]
+    assert [sim._claim_key(c) for c in held(t)] == [f"{tick}.{a['id']}.{t['id']}.gave.0", f"{tick}.{a['id']}.{t['id']}.gave.1"]
+    assert [c["origin"] for c in held(t)] == [first, second]
+    # the same gift with other events logged before it in the tick: another number, the same key
+    other, a2, t2 = village()
+    b = next(o for o in others(other, a2, t2) if o["inv"]["food"] > 0)
+    other._give(b, a2, "give_food", 0)   # someone else's gift first
+    other._note(t2["id"], "nothing much")
+    moved = other._give(a2, t2, "give_food", 0)
+    assert moved != first and other._claim_key(held(t2)[0]) == sim._claim_key(held(t)[0])
+    # and in a village where thefts are daily, every claim anyone holds has a key of its own
+    pop = generate_population(2, 40)
+    pop["stakes"] = stakes(True)
+    world = Sim(2, 40, Thieves(), genesis=pop)
+    world.run_until(2 * TICKS_PER_DAY)
+    keys = {}
+    for o in world.state["agents"]:
+        for c in held(o):
+            keys.setdefault(world._claim_key(c), set()).add(c["origin"])
+    assert len(keys) > 3 and all(len(v) == 1 for v in keys.values())
+    assert all(k.split(".")[0] == str(world.events[next(iter(v))].tick) for k, v in keys.items())
 
 
 def test_word_of_the_players_body_reaches_someone_who_has_never_met_it_and_says_so():

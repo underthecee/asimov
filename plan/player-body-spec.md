@@ -585,6 +585,34 @@ byte-identical to reach-1's (only the engine field differs).
     your sister that Bane is coming" names Bane, so only Bane is offered and the sister can't be taken through
     the answer ("tell your sister I'm coming" names no one and still can). `sizing_1b.py --log` counts it in
     the AI playtest.
+- **relay-2a, engine 51: what villagers do to each other is news too** (plan/relay-1-spec.md S1 to S5; the act
+  kinds as Steering ruled them 2026-12-03 08:00Z, research/relay2/act-kinds.md). One first-hand claim an act,
+  held by the one it was done to, through the same writer as the player's (`Sim._claim`, `Sim._new_claim`):
+  - a noticed theft, held by the victim (`stole`, `rob_tried`); an unnoticed one makes none;
+  - a gift, held by the receiver (`gave`: `give_food`, `give_coin`, and a neighbour's `help`);
+  - an ask that was met or refused, held by the asker about the one asked (`ask_met`, `ask_refused`), and a
+    refused sale (`buy_refused`). Where the one asked kept its last food, the engine's own no, the sentence says
+    "had nothing to spare" and never "said no" (`ask_none`, `buy_none`; `Sim._none_claim`);
+  - nothing for a sale that went through (the supply run, `buy_from` sold), for an act that never reached the
+    other (not there, asleep, no coin), or for a talk, a meeting or a visit. Nothing in a player's body for what
+    a villager did to it: the player saw it. No witnesses: only the one it was done to holds it first.
+  - **What is passed and kept, by kind** (`claims.RANK`): a theft, then a refused ask, then a gift, a met ask or
+    words said, then a trade or its refusal. A talk pair passes the highest kind first and the newest within
+    it, a held tell before all; a holder past `keep` drops the lowest kind first and the oldest within it, the
+    one just taken weighed like the rest: a full holder of bigger news hears smaller news and doesn't keep it
+    (Review, #131). Never one held for an open tell. The player's claims rank by kind like anyone's. One
+    exception on arrival, for any party (Steering 2026-12-03 11:47Z): a claim spoken to the holder directly, or
+    delivered to it for a tell, stays as it arrives, so the answer and the tell taken in it have the claim;
+    from the next arrival on it is weighed like the rest, unless a tell holds it.
+  - **A world with nobody playing now differs with the stake** (S5): its talks name the claims they pass, and
+    the minds' prompts show what they were told. No act, receipt, meal or step differs. The `thief:` belief
+    travels as it did, beside the claim; a claim about a villager still reaches only someone who has met them.
+  - **The take-up draw is keyed by the claim's first facts, never by an event's number** (Steering 2026-12-03
+    10:19Z; `Claims._claim_key`): the tick it began in, who did it to whom, its kind, and its place among the
+    events of that tick that are like its first one (the same kind of event by the same actor). An event's
+    number moves whenever an event of a new kind is logged before it, so a later stake that only adds events
+    would otherwise pass other claims than the world without it.
+  - Sized at $0: research/relay2/sizing_2a.py and sizing-2a.md.
 - **A deliberation can't name `tell`** (Review, #126): its reply names only what its menu or a plan's step
   offers (`verbs.MIND_ACTS`), so a stray "tell" there is an unknown action, as in engine 48.
 - **`tell` is a row of the verb table** (`Sim._do_tell`): tell(whom, claim), the claim by its id, by default what
