@@ -545,7 +545,7 @@ def build(out_dir: str):
         now = req.prompt.split("# Now (answer)\n")[1]
         shown = carries(now)
         assert shown, f"{point}: no holdings line\n{now}"
-        tell = re.search(r" tell is who you will pass [^.]*\.[^.]*\.", now)
+        tell = re.search(re.escape(S.tell_ask(me["name"])), now)  # the engine's own sentence (relay-1b reworded it)
         r = {"bank": BANK, "arm": "W", "point": point, "case": case, "offer": key, "reason": reason, "line": line,
              "changed": WITHHELD[reason][1] if reason else None,
              "agent": x["id"], "name": x["name"], "role": x["role"], "speaker": me["id"], "speaker_name": me["name"],

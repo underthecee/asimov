@@ -22,11 +22,19 @@ A claim (ints and strings only):
   relay   1 on a claim delivered for a held `tell`: carried on purpose, whole
 """
 
-RELAY = {"step_ticks": 18, "quote": [120, 60, 30], "keep": 12, "a_day": 3}
+RELAY = {"step_ticks": 18, "quote": [120, 60, 30], "keep": 12, "a_day": 3, "open": 6}
 """The stake (stakes["relay"]), recorded in genesis. step_ticks: how long a tell's errand may take to reach its
 target (a supply run's 18). quote: the most of the quoted words a claim keeps at hop 0, 1 and 2, cut at a word; a
 claim on the last hop isn't passed on. keep: the most claims one villager holds (the oldest goes first, never one
-held for an open tell). a_day: the most tells one villager takes on for one player in a day (R10, as offers)."""
+held for an open tell). a_day: the most tells of one villager's for one player that have one errand day; a tell
+taken past it waits for the next day with room (relay-1b, F-e: the day's limit and the queue are this one number).
+open: the most tells one villager holds open for one player; past it, it takes no more (R10)."""
+# relay-1b (F-c, as the words read B4-2 left it; Steering 2026-12-03 08:16Z): whether an answer's `tell` field, and
+# its sentence in the tail, come before `says` (True) or after it (False), where the answer has one. One place sets
+# it: the prompt's schema line, the tail and the reply's grammar all read it here. The words read B4-3 asks both.
+TELL_BEFORE_SAYS = False
+# relay-1b (F-a): a tell's true state, as an answer's first fields state it: still open, delivered, or lapsed
+TELL_STATES = {"open": "not yet told", "told": "told", "lapsed": "never got to"}
 CUT = "…"  # how a cut quote ends, so a mind reads it as partial (Steering 2026-12-03 03:58Z)
 HEADING = "# What I've been told"
 SHOWN_ANSWER, SHOWN_DAY = 3, 2  # R7: the most claims an answer's prompt shows, and a plan's or a reflection's
@@ -67,6 +75,12 @@ def words(k: str, x: str, by: str, to: str, hops: int) -> str:
     """A claim's sentence at `hops`: `by` and `to` are names."""
     w, big, later = ("me", "I", "I") if hops == 0 else (to, to, to) if hops == 1 else ("someone", "Someone", "they")
     return WORDS[k].format(p=by, w=w, W=big, wv=later, x=x)
+
+
+def tell_key(asker: str, who: str) -> str:
+    """relay-1b (F-a): the name of the answer's field for the message `asker` gave it for `who` (full names, as the
+    `tell` field's own names are)."""
+    return f"{asker}'s message to {who}"
 
 
 def cut(quote: str, n: int) -> str:

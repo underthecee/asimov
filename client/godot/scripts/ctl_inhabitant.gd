@@ -1,0 +1,1082 @@
+# Inhabitant mode: a live world as one villager. What the server sent that villager, in words and buttons: the
+# feed, the plan, who is here, what can be done, the Talk box, the Trade panel, and the keys that walk the body.
+# The rules of each piece are their own files (inhabit_ui.gd, plan_queue.gd, talk_box.gd, walk_keys.gd,
+# offer_box.gd); this holds the state and the widgets. map_view.gd draws the map from this state, and writes
+# map_rects and reach back as it draws.
+extends "res://scripts/ctl.gd"
+
+const Words := preload("res://scripts/inhabit_ui.gd")
+const Plan := preload("res://scripts/plan_queue.gd")
+const TalkBox := preload("res://scripts/talk_box.gd")
+const Keys := preload("res://scripts/walk_keys.gd")
+const Offer := preload("res://scripts/offer_box.gd")
+
+var names := {}             # inhabitant: id -> name, from what the server sent (welcome, present, kin)
+var roles := {}             # inhabitant: id -> role, from the welcome's people and the present list
+var doing := {}             # inhabitant: what each villager here was last seen doing
+var pending := {}           # inhabitant: the act sent and not yet resolved {id, label, tick, event?, step?}
+var plan_q := []            # inhabitant: the player's own plan (readable-world C2), head first
+var plan_state := ""        # the head step's state: "" (not sent), "wait", "hold" or "failed: WHY"
+var plan_act := -1          # the act event of the head step, once acked
+var plan_receipts := []     # receipts (and a seek's meet) so far that cite plan_act
+var plan_sent := 0          # the view tick the head step was sent at
+var plan_failed := 0        # the view tick the head step failed at (it is skipped a tick later)
+var leaving := {}           # inhabitant: villager id -> the tick they answered you and walked away (pt11); off the Talk list that tick and the next two
+var last_said := {}         # inhabitant: villager id -> the last line said to them, put back if it didn't reach them
+var talk := TalkBox.new()   # inhabitant: whom the Talk box's line is for (aipt3: only the player's pick changes a pick)
+var asked := {}             # inhabitant: villager id -> whether your last line to them asked for food (a chip, or it read so)
+var heard_recent := []      # inhabitant: keys of the last overheard exchanges, so a word-for-word repeat isn't shown
+var map_rects := {}         # inhabitant: place name -> its rect on screen, for clicks
+var map_w := 420.0          # inhabitant: the map's column; the feed and panels take the rest (sized in _layout)
+var side_w := 400.0         # inhabitant: the right-hand column (you, plan, here, actions, talk)
+var zoom := 1.8             # inhabitant: map zoom (V4), wheel over the map; past 1 the map follows you
+var bubbles := []           # inhabitant: words shown over their speaker (V3) {who, text, mine, born}
+var say_once := ""          # --say TEXT (dev, screenshots): say it once to the first villager here, awake
+var trade_once := false     # --trade 1 (dev, screenshots): open the Trade panel once on the first villager in reach
+var walk_pos := Vector2.ZERO # inhabitant, walk-1: where your body is drawn while the keys walk it, in tiles
+var walking := false         # the keys have the body: it is drawn at walk_pos, ahead of the engine's next tick
+var walk_at := -99.0         # when the last walk was sent, in seconds
+var walk_place = ""          # the place the engine last said you walked into (null: the open), for the log line
+var reach := -1              # the villager within reach of E, by where they are drawn
+var e_items := []            # the E list while it is open: [{label, action, target}]
+var halts := {}              # villager id -> the tick they walk on: those who stopped for you (a `halt` event)
+var got_past := false        # an act of yours went through since your last one that failed: its "could not" is old news
+var row_order := []          # hold-2: the people rows of "What you can do" and the Things buttons, in an order that doesn't jump
+var talk_order := []         # hold-2: the Talk box's list, likewise
+var goods_pin := []          # hold-2: the last changes to what you carry, each a line, pinned above the feed
+var goods_seen := {}         # hold-2: what the last view said you carry (food, coin, things), to catch a change no line told
+var goods_told := 0          # hold-2: goods lines pinned since the last view was checked
+var walk_no := ""            # hold-2: why the engine last refused your walk, said once until a step goes through
+var kinds := {}              # deal-1: thing id -> its kind, from every view, so a line can name a thing that moved
+var trade_to := -1           # deal-1: whom the Trade panel is open on, or -1 (closed)
+var trade_n := {"give": {}, "want": {}}  # the counts picked on each side, by name (food, coin, a thing's kind)
+var trade_spin := {"give": {}, "want": {}}  # each side's count boxes, by name
+var offer_out := {}          # villager id -> true while an offer of yours waits on their answer
+var _menu_key := ""
+var _caught_up := false
+var _talk_key := ""
+var talk_to := -1            # whom the Talk box's line goes to now, or -1
+
+
+func setup(args: Dictionary) -> void:
+	client.scope = "inhabitant"
+	client.agent = int(args["inhabit"])
+	client.ticked.connect(_on_inhabit_tick)
+	client.early.connect(_on_early)
+	client.welcomed.connect(_on_inhabit_welcome)
+	client.heard.connect(_on_heard)
+	_build_inhabit_ui()
+	for k in ["family", "fire", "play", "menu_scroll", "slider", "clock"]:  # divine verbs and controls aren't an inhabitant's
+		ui[k].visible = false
+	say_once = str(args.get("say", ""))
+	trade_once = args.has("trade")
+
+
+func layout(width: float) -> void:
+	## The columns as shares of the (scaled) window, so the panels fit at any scale: the map a third, the right
+	## column about a third with room for its buttons, the feed the rest.
+	map_w = clampf(width * 0.32, 280.0, 560.0)
+	side_w = clampf(width * 0.33, 330.0, 520.0)
+	if ui.has("side"):
+		ui["side"].offset_left = -side_w
+		ui["feed_box"].offset_left = map_w + 12
+		ui["feed_box"].offset_right = -(side_w + 16)
+
+
+func process(delta: float) -> void:
+	client.poll()
+	if ui.has("wait"):
+		ui["wait"].text = _wait_text()
+		_walk_keys(delta)
+
+
+func _panel(parent: Control, title: String, expand := false) -> RichTextLabel:
+	var head := Label.new()
+	head.text = title
+	head.add_theme_color_override("font_color", Color(0.65, 0.75, 0.9))
+	parent.add_child(head)
+	var body := RichTextLabel.new()
+	body.bbcode_enabled = true
+	body.fit_content = not expand
+	body.scroll_active = expand
+	if expand:
+		body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		body.scroll_following = true
+	parent.add_child(body)
+	return body
+
+
+func _build_inhabit_ui() -> void:
+	## Inhabitant mode: you, who's here and your buttons on the right; what happened, your plan and talk in the middle.
+	var side := VBoxContainer.new()
+	side.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
+	side.offset_left = -side_w
+	side.offset_right = -8
+	side.offset_top = 8
+	side.offset_bottom = -12
+	ui["layer"].add_child(side)
+	ui["side"] = side
+	# P-pass: at a larger text size the right column had no room left for its action buttons. What you did and
+	# heard, your own plan and the Talk box now share the middle column; the right one keeps you, who's here and
+	# what you can do.
+	var feed_box := VBoxContainer.new()
+	feed_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	feed_box.offset_left = map_w + 12  # the map takes the left column
+	feed_box.offset_right = -(side_w + 16)
+	feed_box.offset_top = 8
+	feed_box.offset_bottom = -12
+	ui["layer"].add_child(feed_box)
+	ui["feed_box"] = feed_box
+	# hold-2 (the AI playtest lost an accepted offer and a gift in the scrolling feed): every change to what you
+	# carry gets one green line here, in a fixed spot above the feed, built from the engine's own events
+	ui["goods"] = _panel(feed_box, "What you carry: last changes")
+	ui["goods"].text = "[color=#8a93a6]Nothing has changed hands yet.[/color]"
+	ui["feed"] = _panel(feed_box, "What's happening", true)
+	ui["feed"].size_flags_stretch_ratio = 1.3
+	# aipt1 (fix 1): a yes/no ask waits on you for a few ticks, then your habits answer. It sat among 25 action rows
+	# and was missed; it now comes first, above everything, with its own buttons.
+	var asked := RichTextLabel.new()
+	asked.bbcode_enabled = true
+	asked.fit_content = true
+	side.add_child(asked)
+	ui["asked"] = asked
+	var answers := VBoxContainer.new()
+	side.add_child(answers)
+	ui["answers"] = answers
+	ui["you"] = _panel(side, "You")
+	ui["plan"] = _panel(side, "Today's plan")
+	ui["here"] = _panel(side, "Here with you")
+	# A crowded place (25+ people) ran the list off the window and pushed the actions and the Talk box out of view
+	# (AI-playtester find, 2026-11-16): the list now scrolls in a capped box.
+	ui["here"].fit_content = false
+	ui["here"].scroll_active = true
+	ui["here"].custom_minimum_size = Vector2(0, 110)
+	ui["myplan"] = _panel(feed_box, "Your plan")
+	var ctl := HFlowContainer.new()
+	feed_box.add_child(ctl)
+	var ahead := CheckButton.new()
+	ahead.text = "Plan ahead"
+	ahead.tooltip_text = "On: actions and places you press line up in your plan instead of happening now."
+	ahead.toggled.connect(func(on): _menu_key = ""; _refresh_inhabit())
+	ctl.add_child(ahead)
+	ui["ahead"] = ahead
+	for k in ["Next", "Retry", "Clear"]:
+		var b := Button.new()
+		b.text = k
+		b.pressed.connect(_plan_button.bind(k))
+		ctl.add_child(b)
+		ui["plan_" + k.to_lower()] = b
+	var head := Label.new()
+	head.text = "What you can do"
+	head.add_theme_color_override("font_color", Color(0.65, 0.75, 0.9))
+	side.add_child(head)
+	var wait := Label.new()
+	wait.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	side.add_child(wait)
+	ui["wait"] = wait
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	side.add_child(scroll)
+	var menu := VBoxContainer.new()
+	menu.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(menu)
+	ui["menu"] = menu
+	# say-1: talk to someone here in your own words; their mind answers on the next tick.
+	ui["said"] = _panel(feed_box, "Said near you", true)  # readable-world C3: talk you can hear, in words
+	ui["said"].append_text("[color=#8a93a6]Conversations near you, and what people say to you, show up here.[/color]\n")
+	# deal-1: the Trade panel. A villager's "offer a trade" button (or the E list) opens it on them; you pick
+	# what you give and what you want, and Offer sends both sides. The engine settles it and they answer in words.
+	var trade := VBoxContainer.new()
+	trade.visible = false
+	feed_box.add_child(trade)
+	ui["trade"] = trade
+	var trade_head := HBoxContainer.new()
+	trade.add_child(trade_head)
+	var trade_name := Label.new()
+	trade_name.add_theme_color_override("font_color", Color(0.65, 0.75, 0.9))
+	trade_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	trade_head.add_child(trade_name)
+	ui["trade_name"] = trade_name
+	var trade_close := Button.new()
+	trade_close.text = "Close"
+	trade_close.pressed.connect(_trade_open.bind(-1))
+	trade_head.add_child(trade_close)
+	for k in ["give", "want"]:
+		var r := HFlowContainer.new()
+		trade.add_child(r)
+		ui["trade_" + k] = r
+	var trade_foot := HBoxContainer.new()
+	trade.add_child(trade_foot)
+	var trade_note := Label.new()
+	trade_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	trade_note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	trade_foot.add_child(trade_note)
+	ui["trade_note"] = trade_note
+	var trade_send := Button.new()
+	trade_send.text = "Offer"
+	trade_send.pressed.connect(_trade_send)
+	trade_foot.add_child(trade_send)
+	ui["trade_send"] = trade_send
+	var talk_head := Label.new()
+	talk_head.text = "Talk"
+	talk_head.add_theme_color_override("font_color", Color(0.65, 0.75, 0.9))
+	feed_box.add_child(talk_head)
+	var row := HBoxContainer.new()
+	feed_box.add_child(row)
+	var who := OptionButton.new()
+	who.custom_minimum_size = Vector2(120, 0)
+	who.clip_text = true
+	who.item_selected.connect(func(i):
+		talk.pick(who.get_item_id(i))
+		_refresh_talk())
+	# aipt3: the list is left alone while it is open (a rebuild under the click sent lines to the wrong villager);
+	# it catches up as it closes.
+	who.get_popup().popup_hide.connect(func(): _refresh_talk.call_deferred())
+	row.add_child(who)
+	ui["talk_who"] = who
+	var line := LineEdit.new()
+	line.max_length = 140
+	line.placeholder_text = "Say something..."
+	line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	line.text_submitted.connect(func(_t): _say())
+	line.text_changed.connect(func(_t):
+		line.select_all_on_focus = false  # a typed edit keeps the box's text
+		_ask_hint())
+	row.add_child(line)
+	ui["talk_line"] = line
+	var say := Button.new()
+	say.text = "Say"
+	say.pressed.connect(_say)
+	row.add_child(say)
+	ui["talk_say"] = say
+	# talk-1: a chip says what the line asks for; the villager answers yes or no, and a yes moves the food. Just
+	# talk (the default) asks nothing, whatever the words say.
+	# Its own row above the Talk row, so the line keeps its width and its place at the bottom (the aiplay smoke
+	# clicks it there).
+	var chips := HBoxContainer.new()
+	var ask_label := Label.new()
+	ask_label.text = "Ask for:"
+	ask_label.add_theme_color_override("font_color", Color(0.65, 0.75, 0.9))
+	chips.add_child(ask_label)
+	var chip := OptionButton.new()
+	chip.add_item("Nothing, just talk", 0)
+	chip.add_item("Ask for food", 1)
+	chip.add_item("Buy food", 2)
+	chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	chip.tooltip_text = "What your line asks for. They answer yes or no; a yes hands the food over."
+	chips.add_child(chip)
+	feed_box.add_child(chips)
+	feed_box.move_child(chips, row.get_index())
+	ui["talk_chip"] = chip
+	chip.item_selected.connect(func(_i): _ask_hint())
+	var hint := Label.new()  # the chip hint: shown only while a typed line reads like an ask and no chip is picked
+	hint.add_theme_color_override("font_color", Color(0.95, 0.8, 0.45))
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.visible = false
+	feed_box.add_child(hint)
+	feed_box.move_child(hint, row.get_index())
+	ui["talk_hint"] = hint
+	# aipt3: whom Say sends to, or why it can't and that the line is kept. Always one line high, so the Talk row
+	# under it doesn't move when it changes (a click meant for the list once hit "Plan ahead").
+	var note := Label.new()
+	note.add_theme_color_override("font_color", Color(0.65, 0.75, 0.9))
+	note.clip_text = true
+	note.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	feed_box.add_child(note)
+	feed_box.move_child(note, row.get_index())
+	ui["talk_note"] = note
+
+
+func _ask_hint() -> void:
+	var hint: Label = ui["talk_hint"]
+	hint.text = Words.ask_hint(str(ui["talk_line"].text), int(ui["talk_chip"].selected), _typed())
+	hint.visible = hint.text != ""
+
+
+func _typed() -> bool:
+	## text-1: whether this world gives on plain words (the welcome's talk.typed), so the chip hint would be false.
+	return client != null and int(client.welcome.get("talk", {}).get("typed", 0)) == 1
+
+
+func _learn_names(v: Dictionary) -> void:
+	Offer.learn(kinds, v)
+	for p in v.get("present", []) + v.get("kin", []):
+		names[int(p["id"])] = p["name"]
+		if p.has("role"):
+			roles[int(p["id"])] = p["role"]
+
+
+func _on_inhabit_welcome(m: Dictionary) -> void:
+	ui["status"].text = ""
+	names[int(m["world"]["me"]["id"])] = m["world"]["me"]["name"]
+	for f in m["world"]["family"] + m["world"].get("people", []):
+		names[int(f["id"])] = f["name"]
+		roles[int(f["id"])] = f.get("role", "")
+	_learn_names(m["view"])
+	walk_place = m["view"].get("place")
+	_refresh_inhabit()
+	get_tree().create_timer(1.0).timeout.connect(_catch_up)  # the backlog follows the welcome in chunks
+
+
+func _catch_up() -> void:
+	## Today's earlier events from the welcome's backlog, once, so a paused or slow world isn't a blank feed.
+	if _caught_up or client.view.is_empty():
+		return
+	_caught_up = true
+	var v: Dictionary = client.view
+	var day0 := int(v["tick"]) - int(v["tick"]) % client.ticks_per_day()
+	_feed(client.seen_events.filter(func(e): return int(e["tick"]) >= day0))
+
+
+func _feed(evs: Array) -> void:
+	for e in evs:
+		var whose := int(e.get("actor", -1))
+		if e["kind"] == "halt" and whose != int(client.me["id"]):
+			halts[whose] = int(e["data"].get("depart", e["tick"]))  # they stand and wait for you until then
+		elif e["kind"] in ["activity", "arrive"]:
+			halts.erase(whose)  # they walked on
+		elif e["kind"] == "receipt" and whose == int(client.me["id"]):
+			got_past = bool(e["data"].get("ok", false))
+		if e["kind"] == "reply" and e["data"].has("why") and not asked.get(int(e["actor"]), true):
+			e = e.duplicate(true)  # why they can't give is said under an ask for food, not under small talk
+			e["data"].erase("why")
+		if whose == int(client.me["id"]) and e["kind"] in ["moved", "wake"]:
+			walk_no = ""
+		elif whose == int(client.me["id"]) and e["kind"] == "receipt" and str(e["data"].get("action", "")) == "walk" \
+				and not e["data"].get("ok", false):
+			if walk_no == str(e["data"].get("why", "")):
+				continue  # hold-2: said once (the playtest got bedtime's refusal three times for one held key)
+			walk_no = str(e["data"].get("why", ""))
+		var line := Words.describe(e, client.me, names, kinds)
+		var moved := Words.goods_line(e, client.me, names, kinds)
+		if moved != "":
+			_pin_goods(int(e["tick"]), moved)
+		line += _offer_answer(e, evs)
+		if line != "":
+			var at := "[color=#8a93a6]%s[/color]  %s\n" % [Words.clock(int(e["tick"]), client.ticks_per_day()).split(", ")[1], line]
+			_append(ui["feed"], at)
+			if e["kind"] == "reply" and str(e["data"].get("next", "")) == "leave" and e["data"].get("with") != null \
+					and int(e["data"]["with"]) == int(client.me["id"]):
+				leaving[int(e["actor"])] = int(e["tick"])  # pt11: not a Talk target while they walk off
+			if e["kind"] in ["said", "reply", "deal", "ask", "offered"]:  # say-1: spoken words (talk-1: and deals, asks; deal-1: offers) go where talk is read
+				_append(ui["said"], at)
+				var words := str(e["data"].get("text" if e["kind"] == "said" else "says", ""))
+				if words != "" and _caught_up:
+					_bubble(int(e["actor"]), words, e["data"].get("with") != null and int(e["data"]["with"]) == int(client.me["id"]), 0.0)
+
+
+func _pin_goods(tick: int, line: String) -> void:
+	## hold-2: one green line for a change to what you carry, kept in its fixed spot (the last two).
+	goods_told += 1
+	goods_pin.append("[color=#8a93a6]%s[/color]  [color=#80d080]%s[/color]" % [
+			Words.clock(tick, client.ticks_per_day()).split(", ")[1], line])
+	goods_pin = goods_pin.slice(-2)
+	ui["goods"].text = "\n".join(goods_pin)
+
+
+func _check_goods(v: Dictionary) -> void:
+	## hold-2: the view is the engine's own count of what you carry. If it changed and no event's line said so
+	## since the last view, the change is said plainly, so no change goes without its line.
+	var now := {"food": int(v.get("food", 0)), "coin": int(v.get("coin", 0)), "things": v.get("carried", []).size()}
+	var diff := Words.goods_diff(goods_seen, now)
+	if not goods_seen.is_empty() and diff != "" and goods_told == 0:
+		_pin_goods(int(v["tick"]), "What you carry changed: %s." % diff)
+	goods_seen = now
+	goods_told = 0
+
+
+func _offer_answer(e: Dictionary, evs: Array) -> String:
+	## deal-1: under a villager's answer to your offer, whether it was a no. A yes is followed by its deal, which
+	## has a line of its own (also when the yes could no longer be had); a refused offer stops waiting too.
+	var d: Dictionary = e.get("data", {})
+	if e["kind"] == "receipt" and str(d.get("action", "")) in Words.OFFER_ACTS and d.get("to") != null \
+			and not (d.get("ok", false) and str(d.get("why", "")) == "offered"):
+		offer_out.erase(int(d["to"]))
+	if e["kind"] == "deal" and str(d.get("why", "")) == "gone" and d.get("to") != null:
+		offer_out.erase(int(d["to"]))  # you walked off before they answered: no reply is coming
+	if e["kind"] != "reply" or not d.has("answer") or not offer_out.has(int(e["actor"])) \
+			or d.get("with") == null or int(d["with"]) != int(client.me["id"]):
+		return ""
+	offer_out.erase(int(e["actor"]))
+	for x in evs:
+		if x["kind"] == "deal" and str(x["data"].get("move", "")) == "offer" and int(x["data"].get("to", -1)) == int(e["actor"]) \
+				and int(x["id"]) > int(e["id"]):
+			return ""
+	return "\n    [color=#8a93a6]No trade: nothing changed hands.[/color]"
+
+
+func _append(panel: RichTextLabel, text: String) -> void:
+	## aipt1 fix 5: the log panels didn't follow new lines; show the newest after each one.
+	panel.append_text(text)
+	panel.scroll_to_line(maxi(0, panel.get_line_count() - 1))
+
+
+func _on_heard(m: Dictionary) -> void:
+	var said_lines := []
+	for x in m.get("lines", []):
+		said_lines.append([x.get("who"), x.get("text")])
+	var key := JSON.stringify(said_lines)
+	if heard_recent.has(key):
+		return  # aipt1 fix 5: 46 of 181 overheard lines repeated word for word; a repeat isn't shown again
+	heard_recent.append(key)
+	if heard_recent.size() > 40:
+		heard_recent.pop_front()
+	var line := Words.heard(m, client.ticks_per_day())
+	if line != "":
+		_append(ui["said"], line + "\n")
+	var lines: Array = m.get("lines", [])
+	for i in lines.size():  # one after another, as a conversation is spoken; thinking aloud gets no bubble
+		if str(lines[i].get("to", "")) == "self":
+			continue
+		var to_me: bool = lines[i].get("to") != null and str(lines[i].get("to")) == str(client.me["id"])
+		_bubble(int(lines[i]["who"]), str(lines[i]["text"]), to_me or (bool(m.get("to_player", false)) and not lines[i].has("to")), i * 2.0)
+
+
+func _bubble(who: int, text: String, to_me: bool, delay: float) -> void:
+	## V3: words over their speaker, for BUBBLE_S seconds (drawing only; the log keeps every line).
+	bubbles = bubbles.filter(func(b): return b["who"] != who or b["born"] > Time.get_ticks_msec() / 1000.0)
+	bubbles.append({"who": who, "text": text, "mine": who == int(client.me["id"]), "to_me": to_me,
+			"born": Time.get_ticks_msec() / 1000.0 + delay})
+
+
+func _on_inhabit_tick(m: Dictionary) -> void:
+	var v: Dictionary = m["view"]
+	_learn_names(v)
+	var here := {}
+	for p in v["present"]:
+		here[int(p["id"])] = true
+	for id in doing.keys():
+		if not here.has(id):
+			doing.erase(id)
+	var evs: Array = m["events"]
+	if not _caught_up:  # the first tick before the catch-up timer: today's backlog, this tick's included
+		_caught_up = true
+		var day0 := int(v["tick"]) - int(v["tick"]) % client.ticks_per_day()
+		evs = client.seen_events.filter(func(e): return int(e["tick"]) >= day0)
+	_feed(evs)
+	_check_goods(v)
+	_walk_lines(evs)
+	for e in evs:
+		if e.get("actor") != null and here.has(int(e["actor"])):
+			match e["kind"]:
+				"activity":
+					doing[int(e["actor"])] = "came to " + str(Words.VERB.get(str(e["data"].get("activity")), e["data"].get("activity")))
+				"talk":
+					doing[int(e["actor"])] = "talking with " + Words._who(e["data"].get("with"), int(client.me["id"]), names)
+				"eat":
+					doing[int(e["actor"])] = "eating"
+				"sleep":
+					doing[int(e["actor"])] = "asleep"
+	_take_receipts(evs)
+	_plan_skip_failed()
+	_lost_lines(evs)
+	if say_once != "" and not v["asleep"]:
+		for p in v["present"]:
+			if not p.get("asleep", false):
+				client.act("say", int(p["id"]), "", say_once)
+				say_once = ""
+				break
+	if not pending.is_empty() and not pending.get("step", false) and int(v["tick"]) > int(pending["tick"]):
+		pending = {}  # its receipt is in this tick's lines
+	_plan_run()
+	_refresh_inhabit()
+
+
+func _on_early(m: Dictionary) -> void:
+	## E4: the player's act applied mid-tick; its receipt is here now, not with the tick.
+	if m.has("view"):  # protocol 3: a walk's answer, with who is here now
+		_learn_names(m["view"])
+	if not _caught_up:
+		return  # the catch-up on the first tick reads seen_events, these included
+	_feed(m["events"])
+	_walk_lines(m["events"])
+	_take_receipts(m["events"])
+	_lost_lines(m["events"])
+	_plan_run()
+	_refresh_inhabit()
+
+
+func on_ack(m: Dictionary) -> void:
+	if m["status"] == "applied" and pending.get("id") == m["id"]:
+		pending["event"] = int(m["event"])
+		if pending.get("step", false):
+			plan_act = int(m["event"])
+			_take_receipts(client.seen_events.filter(func(e): return int(e["tick"]) >= int(pending["tick"])))
+		elif _answered(int(m["event"])):
+			pending = {}  # time-1b: it landed as it arrived, its receipt ahead of this ack; the next act can go now
+			_refresh_inhabit()
+	elif m["status"] == "rejected" and pending.get("id") == m["id"]:
+		_append(ui["feed"], "[color=#e07070]Not sent: %s (%s).[/color]\n" % [pending["label"], m.get("reason", "")])
+		if pending.get("step", false):
+			plan_state = "failed: " + str(m.get("reason", "rejected"))
+		if pending.has("say_to"):  # aipt3: a refused line isn't dropped either
+			_return_line(int(pending["say_to"]))
+		pending = {}
+		_refresh_inhabit()
+
+
+func _answered(act: int) -> bool:
+	## Whether the receipt for this act of ours is already here (time-1b: every act but a line lands at once).
+	var evs: Array = client.seen_events
+	for i in range(evs.size() - 1, max(evs.size() - 33, -1), -1):
+		var e: Dictionary = evs[i]
+		if e["kind"] == "receipt" and not e["parents"].is_empty() and int(e["parents"][0]) == act:
+			return true
+		if int(e["id"]) < act:
+			break
+	return false
+
+
+func _take_receipts(evs: Array) -> void:
+	## Receipts for the plan's step in hand; settle it, and send the next step when it's done.
+	if plan_act < 0 or plan_q.is_empty():
+		return
+	for e in evs:
+		if e["kind"] in ["receipt", "meet"] and not e["parents"].is_empty() and int(e["parents"][0]) == plan_act \
+				and not plan_receipts.any(func(r): return r["id"] == e["id"]):
+			plan_receipts.append(e)
+	var st := Plan.settle(plan_q[0], plan_receipts, int(client.view.get("tick", 0)) - plan_sent)
+	if st.begins_with("failed") and not plan_state.begins_with("failed"):
+		plan_failed = int(client.view.get("tick", 0))
+	plan_state = st
+	if st != "wait" and pending.get("step", false):
+		pending = {}
+	if st == "done":
+		var bought := Plan.bought(plan_q[0], plan_receipts)
+		_plan_pop()
+		if bought and not plan_q.is_empty() and plan_q[0]["action"] == "buy_food":
+			_plan_pop()  # aipt1 fix 2: the market trip bought on arrival; a queued buy would only fail "not offered"
+
+
+func _plan_skip_failed() -> void:
+	## aipt1 fix 3: a failed step showed its reason for a tick, then stayed at the head and blocked the plan until
+	## Clear. It now says why in the log and the plan goes on with the next step.
+	if not plan_state.begins_with("failed") or plan_q.is_empty() or int(client.view.get("tick", 0)) <= plan_failed:
+		return
+	var why := plan_state.trim_prefix("failed: ")
+	_append(ui["feed"], "[color=#e07070]Skipped in your plan: %s (%s).[/color]\n" % [plan_q[0]["label"], Words.WHY.get(why, why)])
+	_plan_pop()
+
+
+func _plan_pop() -> void:
+	plan_q.pop_front()
+	plan_state = ""
+	plan_act = -1
+	plan_receipts = []
+
+
+func _plan_button(k: String) -> void:
+	match k:
+		"Next":
+			if plan_state == "hold":
+				_plan_pop()
+		"Retry":
+			if plan_state.begins_with("failed"):
+				plan_state = ""
+				plan_act = -1
+				plan_receipts = []
+		"Clear":
+			plan_q = []
+			plan_state = ""
+			plan_act = -1
+			plan_receipts = []
+	_plan_run()
+	_refresh_inhabit()
+
+
+func _plan_run() -> void:
+	## Sends the head step when nothing else is in flight and it hasn't been sent.
+	if plan_q.is_empty() or plan_state != "" or not pending.is_empty() or client.view.is_empty() or client.view["asleep"]:
+		return
+	var s: Dictionary = plan_q[0]
+	pending = {"id": client.act(s["action"], int(s["target"]), str(s["place"])), "label": s["label"],
+			"tick": int(client.view["tick"]), "step": true}
+	plan_state = "wait"
+	plan_sent = int(client.view["tick"])
+
+
+func hailable() -> Array:
+	## reach-1: whom the server offers to call out to: those walking by in sight this tick.
+	return client.view.get("offer", {}).get("hail", []).map(func(x): return int(x))
+
+
+func hearers() -> Array:
+	## Who can hear you now: the people here and awake (the server checks again when it applies).
+	var v: Dictionary = client.view
+	var ids := []
+	if not v.get("asleep", true):
+		for p in v.get("present", []) + Words.in_reach(v):  # reach-1: or within a tile of you, in the open
+			# Someone who answered you and walked away is still listed for the tick they leave on: a line to them
+			# would arrive after they'd gone (pt11, Steering 2026-11-18 23:52Z).
+			if not p.get("asleep", false) and int(v["tick"]) - int(leaving.get(int(p["id"]), -99)) > 2:
+				ids.append(int(p["id"]))
+	return ids
+
+
+func _refresh_talk() -> void:
+	## Whom the line goes to is the Talk box's own rule (talk_box.gd): a pick stays the pick, and a line being
+	## written keeps its listener.
+	var v: Dictionary = client.view
+	talk_order = Keys.stable(talk_order, hearers())  # hold-2: the list keeps its order as people come and go
+	var ids := talk_order
+	var box: LineEdit = ui["talk_line"]
+	var has_text := str(box.text).strip_edges() != ""
+	var was := talk_to
+	talk_to = talk.settle(ids, has_text)
+	var who: OptionButton = ui["talk_who"]
+	var key := JSON.stringify([ids, talk_to])
+	if key != _talk_key and not who.get_popup().visible:
+		_talk_key = key
+		who.clear()
+		for i in ids:
+			who.add_item(TalkBox.who(i, names, roles), i)
+		who.select(who.get_item_index(talk_to) if talk_to >= 0 else -1)
+	if not who.get_popup().visible:  # the list names each one's role; the button, the name alone (the note has both)
+		who.text = str(names.get(talk_to, "")) if talk_to >= 0 else ("Pick who" if not ids.is_empty() else "")
+	ui["talk_note"].text = talk.note(ids, has_text, names, roles)
+	ui["talk_note"].tooltip_text = ui["talk_note"].text
+	if was >= 0 and talk_to < 0 and has_text and not box.has_focus():
+		box.select_all_on_focus = true  # a line left waiting for someone who has gone: the next click selects it whole
+	# aipt2 x5: Enter while a line was on its way kept the text, and the next words were typed onto it. The box
+	# waits with the button until the line has landed. aipt3: with nobody to hear, it stays open, so a line typed
+	# as they left is kept and can still be changed.
+	var waiting: bool = not pending.is_empty() and pending.has("say_to")
+	box.editable = not waiting
+	box.placeholder_text = "Waiting to be heard..." if waiting else \
+			("Nobody here to talk to." if ids.is_empty() else "Say something...")
+	ui["talk_say"].disabled = talk_to < 0 or not pending.is_empty()
+	var chip: OptionButton = ui["talk_chip"]
+	var price := int(v.get("food_price", 0))
+	chip.set_item_text(2, "Buy food for %d coin" % price)
+	chip.set_item_disabled(2, int(v.get("coin", 0)) < price)  # greyed when the coin is short
+	if chip.selected == 2 and int(v.get("coin", 0)) < price:
+		chip.select(0)
+	chip.disabled = talk_to < 0 or waiting
+
+
+func _say() -> void:
+	var box: LineEdit = ui["talk_line"]
+	var text := str(box.text).strip_edges()
+	if text == "":
+		return
+	_refresh_talk()
+	var why := talk.unsent(hearers(), names, roles, not pending.is_empty())
+	if why != "":
+		# aipt3: Say with nobody to hear (they had left, or the timetable had moved you) did nothing and said nothing,
+		# and the next words were typed into the old line. Now the log says so, and the kept line is selected whole,
+		# so typing replaces it and Say still sends it as it is.
+		_append(ui["feed"], "[color=#e07070]%s[/color]\n" % why)
+		box.select_all_on_focus = true
+		box.release_focus()  # a focused box ignores select_all_on_focus: the next click must focus it anew
+		box.select_all()
+		return
+	var t := talk_to
+	var chip: OptionButton = ui["talk_chip"]
+	var move: String = ["", "asks_food", "wants_to_buy_food"][maxi(0, chip.selected)]
+	var price := int(client.view.get("food_price", 0)) if move == "wants_to_buy_food" else -1
+	pending = {"id": client.act("say", t, "", text, move, price), "label": "Say to %s" % names.get(t, "#%d" % t),
+			"tick": int(client.view["tick"]), "say_to": t}
+	asked[t] = move != "" or Words.reads_like_ask(text)
+	chip.select(0)  # one ask per line: the next line just talks unless a chip is picked again
+	last_said[t] = text
+	box.text = ""
+	box.select_all_on_focus = false
+	_ask_hint()
+	_refresh_inhabit()
+
+
+func _return_line(t: int) -> void:
+	## A line that was sent and not heard: back in the box, or, with a newer line there, written out in the log.
+	if not last_said.has(t):
+		return
+	var box: LineEdit = ui["talk_line"]
+	var back := TalkBox.lost(str(box.text), str(last_said[t]), str(names.get(t, "them")))
+	if back["returned"]:
+		# aipt2 x12: a click put the caret inside the old line and new words went into its middle. The
+		# returned line is selected whole, and a click selects it again, so typing replaces it.
+		box.text = back["box"]
+		box.select_all_on_focus = true
+		box.release_focus()  # a focused box ignores select_all_on_focus: the next click must focus it anew
+		box.select_all()
+		_ask_hint()
+	_append(ui["feed"], "[color=#8a93a6]%s[/color]\n" % back["log"])
+	last_said.erase(t)
+
+
+func _lost_lines(evs: Array) -> void:
+	## aipt1 fix 4: a line that didn't reach its listener goes back in the box (the log says why). aipt3: with a
+	## newer line in the box it used to be dropped; now the log keeps its words.
+	for e in evs:
+		var d: Dictionary = e.get("data", {})
+		if e["kind"] == "receipt" and e.get("actor") != null and int(e["actor"]) == int(client.me["id"]) \
+				and str(d.get("action", "")) == "say" and not d.get("ok", false) and d.get("to") != null:
+			_return_line(int(d["to"]))
+
+
+func _choose(action: String, target: int, place: String, label: String, thing: int = -1) -> void:
+	## A button or a map place: into the plan with "Plan ahead" on, else done now. A yes or no to an ask always
+	## goes now: it has a few ticks before your habits answer (aipt1 fix 3).
+	if action in Words.OFFER_ACTS:  # deal-1: an offer has two sides to pick first; the Trade panel sends it
+		_trade_open(target)
+		return
+	if ui["ahead"].button_pressed and not action in ["agree", "decline"] and thing < 0:  # a thing is acted on now
+		if plan_q.size() < Plan.MAX_STEPS:
+			plan_q.append(Plan.step(action, target, place, label))
+		_plan_run()
+	elif pending.is_empty():
+		pending = {"id": client.act(action, target, place, "", "", -1, thing), "label": label, "tick": int(client.view["tick"])}
+	_refresh_inhabit()
+
+
+func _trade_open(t: int) -> void:
+	## Open the Trade panel on villager `t`, with nothing picked; -1 closes it.
+	trade_to = t
+	trade_n = {"give": {}, "want": {}}
+	for k in trade_spin:
+		for n in trade_spin[k]:
+			trade_spin[k][n].set_value_no_signal(0)
+	_refresh_trade()
+
+
+func _trade_sides() -> Array:
+	## [give, want] as the act carries them, from the counts picked and what each of you holds.
+	var v: Dictionary = client.view
+	return [Offer.side(trade_n["give"], Offer.by_kind(v.get("carried", []))),
+			Offer.side(trade_n["want"], Offer.by_kind(Offer.carries(v, trade_to)))]
+
+
+func _refresh_trade() -> void:
+	## The panel follows the view: a count box for food, coin and each kind of thing held, on each side, capped
+	## at what the side can hold; the line under them says what Offer will send, or why it can't.
+	var box: VBoxContainer = ui["trade"]
+	box.visible = trade_to >= 0 and not client.view.is_empty()
+	if not box.visible:
+		return
+	var v: Dictionary = client.view
+	var who := str(names.get(trade_to, "#%d" % trade_to))
+	ui["trade_name"].text = "Trade with %s" % who
+	var caps := Offer.caps(v, trade_to)
+	for k in ["give", "want"]:
+		var row: HFlowContainer = ui["trade_" + k]
+		var want_names: Array = caps[k].keys()
+		if row.get_meta("names", []) != want_names:  # what can be picked changed: new boxes, the counts kept
+			row.set_meta("names", want_names)
+			for c in row.get_children():
+				row.remove_child(c)
+				c.queue_free()
+			trade_spin[k] = {}
+			var lead := Label.new()
+			lead.text = "You give:" if k == "give" else "You want:"
+			row.add_child(lead)
+			for n in want_names:
+				var sp := SpinBox.new()
+				sp.max_value = int(caps[k][n])
+				sp.value = mini(int(trade_n[k].get(n, 0)), int(caps[k][n]))
+				sp.suffix = n
+				sp.get_line_edit().expand_to_text_length = true  # "0 flower" whole: a longer name hid its count
+				sp.select_all_on_focus = true
+				sp.value_changed.connect(func(x):
+					trade_n[k][n] = int(x)
+					_refresh_trade())
+				sp.get_line_edit().text_submitted.connect(func(_t): sp.get_line_edit().release_focus())  # Enter: back to the keys
+				row.add_child(sp)
+				trade_spin[k][n] = sp
+		for n in trade_spin[k]:
+			var sp: SpinBox = trade_spin[k][n]
+			if int(sp.max_value) != int(caps[k][n]):
+				sp.max_value = int(caps[k][n])  # a shrinking cap brings the count down with it
+			trade_n[k][n] = int(sp.value)
+	var sides := _trade_sides()
+	var line := Offer.summary(sides[0], sides[1], who, kinds)
+	var why := ""
+	if not Offer.can(v, trade_to):
+		why = "%s isn't in reach to trade with right now." % who
+	elif line == "":
+		why = "Pick what you give, what you want, or both."
+	ui["trade_note"].text = why if why != "" else line
+	ui["trade_send"].disabled = why != "" or not pending.is_empty()
+
+
+func _trade_send() -> void:
+	var sides := _trade_sides()
+	if trade_to < 0 or not pending.is_empty() or not Offer.can(client.view, trade_to) \
+			or (Offer.empty(sides[0]) and Offer.empty(sides[1])):
+		return
+	var who := str(names.get(trade_to, "#%d" % trade_to))
+	pending = {"id": client.act("offer", trade_to, "", "", "", -1, -1, sides[0], sides[1]),
+			"label": Words.action_label("offer", who), "tick": int(client.view["tick"])}
+	if not Offer.empty(sides[1]):
+		offer_out[trade_to] = true  # they answer an offer that asks for something; a gift just moves
+	for k in trade_spin:  # the next offer starts from nothing
+		for n in trade_spin[k]:
+			trade_spin[k][n].set_value_no_signal(0)
+		trade_n[k] = {}
+	_refresh_inhabit()
+
+
+func can_walk() -> bool:
+	## Whether this world's engine takes `walk` (walk-1): the welcome lists the tiles it may name.
+	return client != null and client.scope == "inhabitant" and client.welcome.get("verbs", {}).get("act", {}).has("to")
+
+
+func me_tiles() -> Vector2:
+	## Where your body is drawn, in tiles: where the keys have walked it, else where the engine has it.
+	return walk_pos if walking else Vector2(client.view["pos"][0], client.view["pos"][1])
+
+
+func _walk_keys(delta: float) -> void:
+	## walk-1: W A S D or the arrows walk your body. The engine holds where it stands and moves it at most
+	## `walk` tiles a tick; between ticks the body is drawn where the keys took it, at that same speed, and the
+	## tile is sent as a `walk`. When the keys are let go and every walk is answered, the engine's tile is drawn.
+	var v: Dictionary = client.view
+	if v.is_empty() or not can_walk():
+		return
+	var engine := Vector2(v["pos"][0], v["pos"][1])
+	var dir := Vector2i.ZERO
+	if not typing() and not v.get("asleep", true) and not client.paused:
+		dir.x = int(Input.is_physical_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) \
+				- int(Input.is_physical_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT))
+		dir.y = int(Input.is_physical_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)) \
+				- int(Input.is_physical_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP))
+	var now := Time.get_ticks_msec() / 1000.0
+	var per_tick := int(client.welcome["world"]["map"]["walk"])
+	if dir != Vector2i.ZERO:
+		if not walking:
+			walking = true
+			walk_pos = engine
+		e_items = []
+		walk_pos = Keys.step(walk_pos, dir, Keys.speed(per_tick, client.tps) * delta, client.welcome["verbs"]["act"]["to"])
+		if absf(walk_pos.x - engine.x) + absf(walk_pos.y - engine.y) > 2.5 * per_tick:
+			walk_pos = engine  # the engine fell far behind what the screen showed: its tile stands
+		_walk_want()
+		if client.walk_want != null and now - walk_at >= Keys.SEND_S:
+			client.flush_walk()
+			walk_at = now
+	elif walking:
+		walk_pos = Vector2(Keys.tile(walk_pos))  # it stops on a tile
+		_walk_want()
+		if client.walk_want != null:
+			client.flush_walk()
+			walk_at = now
+		elif client.walks.is_empty():
+			walking = false  # every step is answered: the engine's tile is where it stands
+			client.walk_sent = null
+
+
+func _walk_want() -> void:
+	var t := Keys.tile(walk_pos)
+	var last = client.walk_sent if client.walk_sent != null else Keys.tile(Vector2(client.view["pos"][0], client.view["pos"][1]))
+	client.walk_want = t if t != last else null
+
+
+func _walk_lines(evs: Array) -> void:
+	## A line when a walk takes you into a place or out of one, and the reason when the engine refuses a step.
+	for e in evs:
+		if e.get("actor") == null or int(e["actor"]) != int(client.me["id"]):
+			continue
+		if e["kind"] == "moved" and e["data"].get("place") != walk_place:
+			walk_place = e["data"].get("place")
+			_append(ui["feed"], "[color=#8a93a6]%s[/color]  %s\n" % [Words.clock(int(e["tick"]), client.ticks_per_day()).split(", ")[1],
+					"You walk into %s." % Words.place(walk_place, client.me) if walk_place != null else "You step out into the open."])
+		elif e["kind"] in ["arrive", "activity"] and e["data"].get("place") != null:
+			walk_place = e["data"]["place"] if int(e["data"].get("arrive", e["tick"])) == int(e["tick"]) else null
+		elif e["kind"] == "receipt" and str(e["data"].get("action", "")) == "walk" and not e["data"].get("ok", false):
+			walking = false  # asleep, or bedtime: the engine has the body
+			client.walk_want = null
+			client.walk_sent = null
+
+
+func _e_key() -> void:
+	## E: what can be done here, with whoever stands nearest and at this place, picked with 1 to 9.
+	if not e_items.is_empty():
+		e_items = []
+		return
+	e_items = Keys.items(client.view, reach, names, hearers().has(reach))
+
+
+func _e_pick(i: int) -> void:
+	if i < 0 or i >= e_items.size():
+		return
+	var it: Dictionary = e_items[i]
+	e_items = []
+	if it["action"] == "talk":
+		_talk_with(int(it["target"]))
+	else:
+		_choose(it["action"], int(it["target"]), "", it["label"], int(it.get("thing", -1)))
+
+
+func _talk_with(t: int) -> void:
+	## The Talk box on this villager, ready to type. reach-1: someone walking by, too far to hear a line, is
+	## called to instead (the server's `hail`): they stop and wait, and you can walk up to them.
+	if t >= 0 and not hearers().has(t) and hailable().has(t):
+		_choose("hail", t, "", Words.action_label("hail", str(names.get(t, "them"))))
+		return
+	if t >= 0 and hearers().has(t):
+		talk.pick(t)
+		_talk_key = ""
+		_refresh_talk()
+	ui["talk_line"].grab_focus()
+
+
+func unhandled_input(ev: InputEvent) -> void:
+	if ev is InputEventKey and ev.pressed and not ev.echo \
+			and not (ev.ctrl_pressed or ev.meta_pressed or ev.alt_pressed) and can_walk():
+		var handled := true
+		if ev.physical_keycode == KEY_E:
+			_e_key()
+		elif ev.keycode == KEY_ESCAPE:
+			e_items = []
+		elif ev.physical_keycode == KEY_T or ev.keycode in [KEY_ENTER, KEY_KP_ENTER]:
+			e_items = []
+			_talk_with(reach)
+		elif ev.keycode >= KEY_1 and ev.keycode <= KEY_9 and not e_items.is_empty():
+			_e_pick(ev.keycode - KEY_1)
+		else:
+			handled = false
+		if handled:
+			get_viewport().set_input_as_handled()
+			return
+	if not (ev is InputEventMouseButton) or not ev.pressed:
+		return
+	if ev.position.x >= map_w:
+		return
+	if ev.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:  # V4: zoom the map
+		zoom = clampf(zoom * (1.15 if ev.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.15), 1.0, 4.0)
+		get_viewport().set_input_as_handled()
+		return
+	if ev.button_index != MOUSE_BUTTON_LEFT:
+		return
+	get_viewport().gui_release_focus()  # a click on the map leaves the Talk box, so the keys walk again
+	e_items = []
+	for name in map_rects:
+		if map_rects[name].has_point(ev.position):
+			_choose("go_to", -1, name, "Go to " + Words.place(name, client.me))
+			get_viewport().set_input_as_handled()
+			return
+
+
+func _refresh_inhabit() -> void:
+	var v: Dictionary = client.view
+	if v.is_empty():
+		return
+	var per_day := client.ticks_per_day()
+	if trade_once and not v.get("offer", {}).get("offer", []).is_empty():
+		trade_once = false
+		_trade_open(int(v["offer"]["offer"][0]))
+		trade_spin["give"]["coin"].value = 1  # shown, not sent
+		trade_spin["want"]["food"].value = 1
+	ui["you"].text = Words.status(v, client.me, per_day, got_past)
+	ui["plan"].text = Words.plan(v, per_day, names)
+	ui["here"].text = Words.here(v, doing, halts, names, per_day)
+	ui["asked"].text = Words.asks(v, names, 1.0 / maxf(client.tps, 0.001))  # what waits on your answer, if anything
+	ui["myplan"].text = Plan.lines(plan_q, plan_state, Words.WHY)
+	ui["plan_next"].disabled = plan_state != "hold"
+	ui["plan_retry"].disabled = not plan_state.begins_with("failed")
+	ui["plan_clear"].disabled = plan_q.is_empty()
+	_rebuild_menu()
+	_refresh_talk()
+	_refresh_trade()
+
+
+func _rebuild_menu() -> void:
+	## The menu is the server's offer for this view, rebuilt only when it or the pending act changes.
+	var v: Dictionary = client.view
+	var items := LiveClient.menu(v)
+	var cooling := int(v["tick"]) < int(v["cooldown_until"])
+	var ahead: bool = ui["ahead"].button_pressed
+	var things := Words.thing_items(v, names)  # things-1: what the offer lets you do with a thing
+	# hold-2: a person's row and their Things button keep their place while that person stays, and someone
+	# arriving goes to the end (they were in id order, so an arrival pushed every later row down under the pointer)
+	row_order = Keys.stable(row_order, (items + things).map(func(x): return int(x["target"])).filter(func(t): return t >= 0))
+	items = Keys.by_order(items, row_order)
+	things = Keys.by_order(things, row_order)
+	var key := JSON.stringify([items, pending.get("id"), cooling, v.get("asks", []), ahead, things])
+	if key == _menu_key:
+		return
+	_menu_key = key
+	var box: VBoxContainer = ui["menu"]
+	for c in box.get_children():
+		c.queue_free()
+	for c in ui["answers"].get_children():
+		c.queue_free()
+	if ahead:  # planning: the acts that name nobody can be lined up from anywhere; the engine checks each when it comes up
+		var row := HFlowContainer.new()
+		var lab := Label.new()
+		lab.text = "Plan from anywhere:"
+		row.add_child(lab)
+		for act in Plan.ANYWHERE:
+			var pb := Button.new()
+			pb.text = Words.action_label(act, "")
+			pb.pressed.connect(_choose.bind(act, -1, "", Words.action_label(act, "")))
+			row.add_child(pb)
+		box.add_child(row)
+		var hint := Label.new()
+		hint.text = "Click a place on the map to walk there."
+		box.add_child(hint)
+	if not things.is_empty():  # things-1: a row for what lies in reach or is in your hands
+		var trow := HFlowContainer.new()
+		var tlab := Label.new()
+		tlab.text = "Things:"
+		trow.add_child(tlab)
+		for it in things:
+			var tb := Button.new()
+			tb.text = it["label"]
+			tb.disabled = not pending.is_empty()
+			tb.pressed.connect(_choose.bind(it["action"], int(it["target"]), "", it["label"], int(it["thing"])))
+			trow.add_child(tb)
+		box.add_child(trow)
+	if items.is_empty() and things.is_empty():
+		var l := Label.new()
+		l.text = "Nothing to do while asleep." if v["asleep"] else "Nothing to choose right now."
+		box.add_child(l)
+	var present := Words.near(v)
+	var rows := {}  # one row of short buttons per person; the actions that name nobody come first
+	# Who's waiting on your answer has their yes and no in a row of their own at the top (below). Their ordinary
+	# row stays where it was (hold-2): moving it first pushed every other row down as the ask arrived.
+	for it in items:
+		var t := int(it["target"])
+		if not Words.shown(it, present):
+			continue
+		var b := Button.new()
+		b.text = Words.action_label(it["action"], names.get(t, "#%d" % t)) if t < 0 else Words.SHORT.get(it["action"], it["action"])
+		b.disabled = not pending.is_empty() and not ahead
+		if cooling and it["action"] in Words.RATED and not ahead:
+			b.disabled = true
+			b.tooltip_text = "Too soon after your last ask or purchase."
+		var label := Words.action_label(it["action"], names.get(t, "#%d" % t))
+		b.pressed.connect(_choose.bind(it["action"], int(it["target"]), "", label))
+		if t < 0:
+			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			box.add_child(b)
+			continue
+		if it["action"] in ["agree", "decline"]:  # the answer to an ask: its own row at the top (aipt1 fix 1)
+			b.disabled = not pending.is_empty()  # never queued behind a plan: it goes now (aipt1 fix 3)
+			if not rows.has("answer%d" % t):
+				var who := Label.new()
+				who.text = "Answer %s:" % names.get(t, "#%d" % t)
+				who.add_theme_color_override("font_color", Color(0.94, 0.75, 0.38))
+				rows["answer%d" % t] = HFlowContainer.new()
+				rows["answer%d" % t].add_child(who)
+				ui["answers"].add_child(rows["answer%d" % t])
+			b.add_theme_color_override("font_color", Color(0.94, 0.75, 0.38))
+			rows["answer%d" % t].add_child(b)
+			continue
+		if not rows.has(t):
+			var who := Label.new()
+			var tags := [roles.get(t, "")] if roles.get(t, "") != "" else []
+			if present.get(t, false):
+				tags.append("family")
+			who.text = names.get(t, "#%d" % t) + (" (%s)" % ", ".join(tags) if not tags.is_empty() else "") + ":"
+			rows[t] = HFlowContainer.new()
+			rows[t].add_child(who)
+			box.add_child(rows[t])
+		rows[t].add_child(b)
+
+
+func _wait_text() -> String:
+	var left := 0.0 if client.paused else maxf(0.0, 1.0 / client.tps - (Time.get_ticks_msec() - client.tick_wall) / 1000.0)
+	var next := "the world is paused" if client.paused else "next tick in %ds" % ceili(left)
+	if not pending.is_empty():
+		return "Sent: %s. It happens on the next tick (%s)." % [pending["label"], next]
+	return "Each tick is 10 minutes of village time; %s. One action per tick." % next

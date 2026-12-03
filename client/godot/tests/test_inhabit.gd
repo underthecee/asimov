@@ -154,7 +154,7 @@ func _init() -> void:
 		printerr("a change in the view's counts doesn't read right")
 		quit(1)
 		return
-	# hold-2: bedtime's refusal of a walk says what is happening, in the world's colour (main.gd says it once)
+	# hold-2: bedtime's refusal of a walk says what is happening, in the world's colour (ctl_inhabitant.gd says it once)
 	var bed_no: String = mine_ev.call({"action": "walk", "ok": false, "why": "bedtime"}, "receipt")
 	if not "It's bedtime: your body is heading home to sleep" in bed_no or "Didn't work" in bed_no:
 		printerr("bedtime's refusal of a walk reads: %s" % bed_no)

@@ -494,9 +494,10 @@ def claim_violations(sim: Sim, a: dict) -> list[str]:
     stake. Each claim is whole and of a known kind, one per origin, at most the stake's hops out, its quote within
     the cut for its hop (a relayed one: the first cut), its sentence the engine's for its hop, about who it says,
     and its cause an event of the log no later than it was got. At most `keep` are held, but for those open tells
-    hold. An open tell names someone else, was opened by a `tell` event of its holder's, and its claim is held; a
-    tell errand is the errand of one. A tell that ended (R12) is kept once per claim and person, says `told` or
-    `lapsed`, is of a claim still held, and is not also open."""
+    hold. An open tell names someone else, was opened by a `tell` event of its holder's that names its errand day,
+    and its claim is held; a tell errand is the errand of one whose day has come. A tell that ended (R12) is kept
+    once per claim and person, says `told` or `lapsed`, is of a claim still held, and is not also open. relay-1b
+    (F-e): at most the stake's `open` tells are open for one player, and no day holds more than `a_day` of them."""
     rl, aid, n = sim.state.get("stakes", {}).get("relay"), a["id"], len(sim.state["agents"])
     cs, rs = a.get("claims", []), a.get("relays", [])
     if rl is None:
@@ -524,7 +525,9 @@ def claim_violations(sim: Sim, a: dict) -> list[str]:
     for r in rs:
         ev = sim.events[r["event"]] if 0 <= r["event"] < len(sim.events) else None
         if not (ev is not None and ev.kind == "tell" and ev.actor == aid and ev.data["to"] == r["to"] != aid
-                and ev.tick == r["tick"] and r["origin"] in {c["origin"] for c in cs} and r["for"] == ev.data["for"]):
+                and ev.tick == r["tick"] and r["origin"] in {c["origin"] for c in cs} and r["for"] == ev.data["for"]
+                and set(r) - {"tried"} == {"to", "origin", "for", "event", "tick", "day"}
+                and r["day"] == ev.data["day"] >= r["tick"] // TICKS_PER_DAY):
             out.append(f"agent {aid} open tell {r}")
     if "relays" in a and not rs:
         out.append(f"agent {aid} keeps an empty list of tells")
@@ -540,13 +543,17 @@ def claim_violations(sim: Sim, a: dict) -> list[str]:
     if len({(d["to"], d["origin"]) for d in done}) != len(done) or ("relayed" in a and not done):
         out.append(f"agent {aid} keeps a tell's end twice, or an empty list of them")
     day = sim.state["tick"] // TICKS_PER_DAY
-    for by, (d, k) in a.get("tell_day", {}).items():  # R10: the day's count of tells taken per player, within the cap
-        if not (0 <= d <= day and 1 <= k <= rl["a_day"] and sum(r["for"] == int(by) and r["tick"] // TICKS_PER_DAY == d
-                                                               for r in rs) <= k):
-            out.append(f"agent {aid} tells taken for {by}: {k} on day {d}")
+    for by in sorted({str(r["for"]) for r in rs} | set(a.get("tell_day", {}))):  # R10, F-e: per player, the tells on
+        book = a.get("tell_day", {}).get(by, {})  # each errand day within `a_day`, and those open within `open`
+        mine = [r for r in rs if r["for"] == int(by)]
+        if not (book and len(mine) <= rl["open"] and all(type(k) is int and 1 <= k <= rl["a_day"] for k in book.values())
+                and all(sum(r["day"] == int(d) for r in mine) <= k for d, k in book.items())
+                and all(str(r["day"]) in book for r in mine)):
+            out.append(f"agent {aid} tells taken for {by}: {book}, {len(mine)} open")
     ov = a["override"]
-    if ov and ov["do"] == "tell" and not any(r["event"] == ov["relay"] and r["to"] == ov["target"] for r in rs):
-        out.append(f"agent {aid} tell errand {ov} with no open tell")
+    if ov and ov["do"] == "tell" and not any(r["event"] == ov["relay"] and r["to"] == ov["target"] and r["day"] <= day
+                                             for r in rs):
+        out.append(f"agent {aid} tell errand {ov} with no open tell whose day has come")
     return out
 
 
@@ -555,11 +562,15 @@ def relay_violations(events: list[Event], start: int = 0, possessed=None) -> lis
     own reply that named the target (or a mind's event of its own, for a loop that calls the verb), to someone who is
     neither of the two; a
     `tell_due`, `told` or `lapsed` cites the `tell` of its own actor and target; a tell ends once, in a `told` or a
-    `lapsed`; and a `lapsed` comes a day or more after its tell. A villager takes at most the stake's `a_day` tells
-    for one player in a day (R10). A talk passes at most one claim to each side."""
+    `lapsed`; a `tell_due` comes on or after its tell's errand day; and a `lapsed` comes a day or more after its
+    tell was taken and after its errand day began. relay-1b (F-e): a tell's errand day is the first day, from the
+    day it was taken, with fewer than the stake's `a_day` of that villager's tells for that player on it, and a
+    villager holds at most the stake's `open` tells open for one player (R10). A talk passes at most one claim to
+    each side."""
     out = []
-    cap = (events[0].data.get("population", {}).get("stakes", {}).get("relay") or {}).get("a_day") \
-        if events and events[0].kind == "genesis" else None
+    rl = (events[0].data.get("population", {}).get("stakes", {}).get("relay") or {}) \
+        if events and events[0].kind == "genesis" else {}
+    cap, most = rl.get("a_day"), rl.get("open")
     for e in events[start:]:
         d = e.data
         if e.kind == "tell":
@@ -570,16 +581,20 @@ def relay_violations(events: list[Event], start: int = 0, possessed=None) -> lis
             if not ok:
                 out.append(f"event {e.id}: tell {d} on {src.kind} {src.data}")
             if cap is not None:
-                day = e.tick // TICKS_PER_DAY
-                taken = sum(1 for x in events[:e.id + 1] if x.kind == "tell" and x.actor == e.actor
-                            and x.data["for"] == d["for"] and x.tick // TICKS_PER_DAY == day)
-                if taken > cap:
-                    out.append(f"event {e.id}: tell {d} is number {taken} of the day, over the cap of {cap}")
+                mine = [x for x in events[:e.id] if x.kind == "tell" and x.actor == e.actor and x.data["for"] == d["for"]]
+                on = [sum(x.data["day"] == day for x in mine) for day in range(e.tick // TICKS_PER_DAY, d["day"] + 1)]
+                if not (on and on[-1] < cap and all(k >= cap for k in on[:-1])):
+                    out.append(f"event {e.id}: tell {d} is not on the first day with room (cap {cap}): {on}")
+                ended = {x.parents[-1] for x in events[:e.id] if x.kind in ("told", "lapsed") and x.actor == e.actor}
+                if most is not None and sum(x.id not in ended for x in mine) >= most:
+                    out.append(f"event {e.id}: tell {d} taken with {most} open already")
         elif e.kind in ("tell_due", "told", "lapsed"):
             t = events[e.parents[-1]]
             ok = t.kind == "tell" and t.actor == e.actor and t.data["to"] == d["to"] and t.data["for"] == d["for"]
             ended = [x.id for x in events[t.id:e.id] if x.kind in ("told", "lapsed") and x.parents[-1] == t.id]
-            if not ok or ended or (e.kind == "lapsed" and e.tick - t.tick < TICKS_PER_DAY):
+            late = ok and e.tick - max(t.tick, t.data["day"] * TICKS_PER_DAY) < TICKS_PER_DAY
+            if not ok or ended or (e.kind == "lapsed" and late) or (
+                    ok and e.kind == "tell_due" and e.tick // TICKS_PER_DAY < t.data["day"]):
                 out.append(f"event {e.id}: {e.kind} {d} on {t.kind} {t.data}" + (f", ended at {ended}" if ended else ""))
         elif e.kind == "talk" and "claims" in d:
             got = [x for x, _ in d["claims"]]

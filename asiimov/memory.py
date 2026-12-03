@@ -8,6 +8,7 @@ import functools
 import hashlib
 import re
 
+from . import claims as claim_rules
 from .claims import HEADING as TOLD_HEADING
 from .params import VALUES
 
@@ -49,8 +50,9 @@ DELIBERATE_LINE = ('For kind=deliberate: {"action":"' + E9_ACTIONS + '","target"
 assert SCHEMA.count(DELIBERATE_LINE) == 1
 
 
-# relay-1 (R5): an answer that may take a `tell` on itself names whom after its words, or nobody.
-SAYS_FIELD, TELL_FIELD = '"says":"..."', '"says":"...","tell":"a name|nobody"'
+# relay-1 (R5): an answer that may take a `tell` on itself names whom, or nobody, before its words or after them
+# (relay-1b, F-c: claims.TELL_BEFORE_SAYS).
+SAYS_FIELD, TELL_FIELD = '"says":"..."', '"tell":"a name|nobody"'
 assert all(line.count(SAYS_FIELD) == 1 for line in (ANSWER_LINE, MOVE_ANSWER_LINE, GIVES_ANSWER_LINE))
 
 
@@ -58,11 +60,13 @@ def schema_text(actions=None, answer: bool = False, move: bool = False, gives: b
                 states=()) -> str:
     """The SCHEMA section, with the deliberate line cut to `actions` when given, or swapped for the answer line
     (talk-1: the move answer's line for a line said with a chip; text-1: the gives line for a typed one; relay-1:
-    any of them with the `tell` field, where the world offers one; contract-1: `states`, [name, value] of the
-    fields the answer opens with, each a fact of the world with one value)."""
+    any of them with the `tell` field, where the world offers one; relay-1b, F-a: `states`, [name, value] of the
+    fields the answer opens with, each a fact of the world with one value: the true state of each message it took
+    on for the speaker, or, contract-1, what it hands over now where it is paid ahead)."""
     if answer:
         line = MOVE_ANSWER_LINE if move else GIVES_ANSWER_LINE if gives else ANSWER_LINE
-        line = line.replace(SAYS_FIELD, TELL_FIELD) if tell else line
+        both = f"{TELL_FIELD},{SAYS_FIELD}" if claim_rules.TELL_BEFORE_SAYS else f"{SAYS_FIELD},{TELL_FIELD}"
+        line = line.replace(SAYS_FIELD, both) if tell else line
         first = "".join(f'"{k}":"{v}",' for k, v in states)
         return SCHEMA.replace(DELIBERATE_LINE, line.replace("{", "{" + first, 1), 1)
     if actions is None:
@@ -301,7 +305,7 @@ def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=No
     """Stable sections first (prefix-cacheable), changing tail last. `actions`: a deliberation's offered
     actions, which its SCHEMA line lists. relay-1: `tell`, an answer's SCHEMA line has the tell field; `told`, the
     lines of claims the world shows this call (Sim._told_lines), as their own section just above "# Now", and
-    only when there is one, so a prompt without claims is what it was. contract-1: `states`, the answer line's first
+    only when there is one, so a prompt without claims is what it was. relay-1b, contract-1: `states`, the answer line's first
     fields (schema_text).
 
     `edit(sections) -> sections` may drop or replace sections before clipping; the world never
