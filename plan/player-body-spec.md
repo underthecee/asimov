@@ -506,7 +506,7 @@ byte-identical to reach-1's (only the engine field differs).
 
 ## What a villager is told can travel (relay-1, plan/relay-1-spec.md R1 to R12; Steering 2026-12-03 03:52Z to 05:30Z)
 - **Behind a stake:** `stakes["relay"]` (`asiimov/claims.py` `RELAY`: `step_ticks` 18, `quote` [120, 60, 30],
-  `keep` 12, `a_day` 3), recorded in genesis and set by `--relay` on a new live world. A world without it, or with no
+  `keep` 12, `a_day` 3, `open` 6), recorded in genesis and set by `--relay` on a new live world. A world without it, or with no
   player, is engine 48's log apart from the engine field. `--sandbox` does not set it yet.
 - **A claim is a record in its holder's state** (`a["claims"]`), never a fact of the world: what the player's
   body said to this villager (`said`, with the words) or did to it (gave, offered and the answer, asked for
@@ -522,10 +522,10 @@ byte-identical to reach-1's (only the engine field differs).
   passed on. The `talk` event lists what passed in `claims`. A holder keeps one claim per origin (fewer hops,
   then the fresher) and at most `keep`, never dropping one it holds for an open tell.
 - **A tell, held by the engine:** the answer call has a strict `tell` field, a name the prompt offers (family,
-  those here, people it knows, and anyone the line names whom it has met) or "nobody". The mind proposes
-  whom; the engine checks it (`Sim._tell_no`: unknown target, not met, at most `a_day` tells per player per
-  day) and holds what: the line being answered. Past the cap the field offers only "nobody" and the tail says
-  why (R10), and while it holds an open tell for the speaker the tail says whom it has not yet told (R11). A `tell` event opens it; `tell_due` starts an errand in the villager's own free
+  those here, people it knows, and anyone the line names) or "nobody". The mind proposes whom; the engine checks
+  it (`Sim._tell_no`: unknown target, not met, at most `open` tells open per player) and holds what: the line
+  being answered. Holding that many, the field offers only "nobody" and the tail says why (R10), and while it
+  holds an open tell for the speaker the tail says whom it has not yet told (R11). A `tell` event opens it; `tell_due` starts an errand in the villager's own free
   time (no step running, outside a work block, not sick, target awake, once a day); `told` hands the claim
   over whole, with its source ("X told me, as P asked"), when the two stand in reach, on the errand or in an
   ordinary talk; `lapsed` closes it at the holder's bedtime a day or more after, with a note the reflection
@@ -543,10 +543,32 @@ byte-identical to reach-1's (only the engine field differs).
   (`OCCASION_TICKS`, two hours), as far back as the villager still holds them; a line names those its claim
   is about. With no line naming the target (kin, someone standing there) it holds the line being answered:
   players greet first. A tell to someone the villager already holds an open tell to, for this player, is the
-  promise said again ("Not yet, I will"): no relay, no note, none of the day's cap, and the reply records
+  promise said again ("Not yet, I will"): no relay, no note, none of the day's room, and the reply records
   `tell_no: "already telling"`. Left to the words read to count, not fixed: after a delivery or a lapse,
   "did you tell B?" answered with `tell: B` opens a tell that carries the question, and a second message for
   someone whose tell is still open is not carried.
+- **relay-1b, engine 50: what the words read (B4) changed** (Steering 2026-12-03 06:52Z and 07:18Z; plan/relay-1-spec.md
+  F-a to F-e). B4 found the mind's words didn't follow the engine's no (a stranger, the cap) and said "I told
+  them" of a tell still open. So the engine's rules moved to where the words already were, and the state is
+  written before the words:
+  - **F-a, state first.** The answer opens with one strict field per person the tail's R11 and R12 facts name
+    for this speaker, named "<player>'s message to <name>", whose one value is the true state: "not yet told",
+    "told" or "never got to" (`Sim._tell_states`, `claims.TELL_STATES`; the view's `tells`). Open tells first,
+    one field a person, at most 6. The engine reads none of them.
+  - **F-b.** Someone the villager already holds an open tell to for this speaker is not in `tell`'s names. A
+    reply that names them anyway is still `tell_no: "already telling"`. The cost: a second, new message for
+    them is not taken by the field while the first is open.
+  - **F-c.** `tell` comes before `says`, in the schema, the form line and the tail, and its sentence reads
+    "tell is who you now agree to pass P's message on to: one person, by name, or nobody."
+  - **F-d, strangers can be told.** Anyone the line names by a name only they hold is offered, met or not; the
+    tail no longer says "You have never met X."; the errand goes to where they are. A first name several
+    villagers share means those of them the listener knows. Through the verb, a stranger only when the claim
+    names them.
+  - **F-e, the cap is a queue.** A tell gets its errand day as it is taken: the first day, from today, with
+    fewer than `a_day` (3) of this villager's tells for this player on it (`Sim._errand_day`; the `tell` event's
+    `day`, the relay record's `day`, and `a["tell_day"]` as {day: count}). Errands start from that day on, by
+    errand day and then in the order taken, once a day each. A tell lapses at the bedtime of the day after its
+    errand day. Nothing is refused until `open` (6) are open for one player.
 - **A deliberation can't name `tell`** (Review, #126): its reply names only what its menu or a plan's step
   offers (`verbs.MIND_ACTS`), so a stray "tell" there is an unknown action, as in engine 48.
 - **`tell` is a row of the verb table** (`Sim._do_tell`): tell(whom, claim), the claim by its id, by default what
@@ -559,7 +581,7 @@ byte-identical to reach-1's (only the engine field differs).
   day, or heard in the last day about someone never met, for a plan or a reflection. Deliberations and a keyed offer's answer are as before.
 - **The player's view is unchanged:** `tell`, `tell_due`, `told` and `lapsed` are not sent, nor a talk's
   `claims` or a reply's `tell`, and a `told` opens no deliberation.
-- **Tests:** `tests/test_relay.py` (83). The $0 stub sizing is `research/relay1/sizing.py` in the shared folder.
+- **Tests:** `tests/test_relay.py` (87). The $0 stub sizings are `research/relay1/sizing.py` and, for relay-1b, `sizing_1b.py` in the shared folder.
 
 ## Bars (the build must pass these before review)
 1. **No-player worlds unchanged:** for seeds 1 to 3 at 100 villagers over 3 days, the log is identical

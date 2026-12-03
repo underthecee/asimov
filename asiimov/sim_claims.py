@@ -5,7 +5,8 @@ later bet builds on are here: _new_claim, _pass, _errand_free. The methods were 
 2026-12-03; the log and every prompt are byte for byte what they were.
 """
 from .claims import (
-    SHOWN_ANSWER, SHOWN_DAY, line as claim_line, said as claim_said, words as claim_words, cut as cut_quote,
+    SHOWN_ANSWER, SHOWN_DAY, TELL_STATES, line as claim_line, said as claim_said, tell_key, words as claim_words,
+    cut as cut_quote,
 )
 from .memory import named_people
 from .sim_base import OCCASION_TICKS, SAY_MAX, TICKS_PER_DAY, _is_int, _quotable, offer_empty, offer_side
@@ -40,9 +41,10 @@ class Claims:
         return set(self.state["families"][a["family"]]["members"]) | {int(k) for k in a["relationships"]}
 
     def _line_people(self, a: dict, sp: dict, text: str, view: dict) -> tuple[list, str]:
-        """relay-1 (R5, R7): the villagers a line names, as its listener `a` knows them: the ids it has met or sees
-        here, and one fact each for the answer's tail, so its words can match what the engine will hold. A bare
-        first name several villagers share means those of them it knows."""
+        """relay-1 (R5, R7): the villagers a line names, as its listener `a` may be asked to tell them: the ids it has
+        met or sees here, with one fact each for the answer's tail ("You know X."), and (relay-1b, F-d) anyone else
+        the line names by a name only they hold, with no fact: a stranger can be told, and the errand finds them. A
+        bare first name several villagers share means those of them it knows."""
         agents = self.state["agents"]
         known = self._has_met(a) | {p["id"] for p in view["present"]}
         ids, facts = [], []
@@ -53,8 +55,8 @@ class Claims:
                 if i not in ids:
                     ids.append(i)
                     facts.append(f" You know {agents[i]['name']}.")
-            if not mine and len(cands) == 1:
-                facts.append(f" You have never met {agents[cands[0]]['name']}.")
+            if not mine and len(cands) == 1 and cands[0] not in ids:
+                ids.append(cands[0])
         return ids[:3], "".join(facts[:3])
 
     def _told_lines(self, a: dict, kind: str, who: int | None = None, line: int | None = None, named=()) -> list[str]:
@@ -162,11 +164,12 @@ class Claims:
     def _tell_no(self, a: dict, whom, c: dict | None, shown=(), named: bool = False) -> str | None:
         """relay-1 (R5, R10): why `a` can't take on telling `whom` its claim `c`, or None. The target exists, isn't
         `a`, the one the claim is about or a player's body, and is someone `a` has met or stands with (or stood with
-        as it was asked: `shown`, those its prompt offered, one of whom may have set off since); it takes on at most
-        the stake's `a_day` tells per player per day. And it isn't telling them already: a tell to someone it holds
-        an open tell to, for the same body, is the same promise said again ("Not yet, I will"), so nothing new is
-        taken on and none of the day's cap is used. Only a call that names its claim (`named`: the verb's, R6) may
-        add a second message for them, and then only a claim it isn't already carrying to them."""
+        as it was asked: `shown`, those its prompt offered, one of whom may have set off since), or (relay-1b, F-d)
+        a stranger the claim itself names; it holds at most the stake's `open` tells open for one player (F-e). And
+        it isn't telling them already: a tell to someone it holds an open tell to, for the same body, is the same
+        promise said again ("Not yet, I will"), so nothing new is taken on. Only a call that names its claim
+        (`named`: the verb's, R6) may add a second message for them, and then only a claim it isn't already
+        carrying to them."""
         agents = self.state["agents"]
         if c is None:
             return "no claim"
@@ -175,9 +178,10 @@ class Claims:
         if any(r["to"] == whom and r["for"] == c["by"] and (not named or r["origin"] == c["origin"])
                for r in a.get("relays", [])):
             return "already telling"
-        if whom not in self._has_met(a) and whom not in shown and not self._together(a, agents[whom]):
+        if (whom not in self._has_met(a) and whom not in shown and whom not in c["about"]
+                and not self._together(a, agents[whom])):
             return "not met"
-        if self._tells_today(a, c["by"]) >= self._relay()["a_day"]:
+        if len(self._tells_for(a, c["by"])) >= self._relay()["open"]:
             return "too many tells"
         return None
 
@@ -198,39 +202,64 @@ class Claims:
             talk.append(c)
         return next((c for c in talk if whom in c["about"][1:]), line)
 
-    def _tells_today(self, a: dict, by: int) -> int:
-        """relay-1 (R10): the tells `a` has taken today for what body `by` said or did."""
-        day, n = a.get("tell_day", {}).get(str(by), (-1, 0))
-        return n if day == self.state["tick"] // TICKS_PER_DAY else 0
+    def _tells_for(self, a: dict, by: int) -> list[dict]:
+        """relay-1 (R10, R11): the tells `a` holds open for what body `by` said or did, in the order it took them."""
+        return [r for r in a.get("relays", []) if r["for"] == by]
 
-    def _open_tells(self, a: dict, sp: dict) -> str:
-        """relay-1 (R11): the fact, for an answer's tail, of the tells `a` still holds for speaker `sp`: who it has
-        not yet told. Empty when it holds none."""
-        agents, names = self.state["agents"], []
-        for r in a.get("relays", []):
-            if r["for"] == sp["id"] and agents[r["to"]]["name"] not in names:
-                names.append(agents[r["to"]]["name"])
-        return f" You have not yet told {listed(names)} what {sp['name']} asked you to pass on." if names else ""
+    def _errand_day(self, a: dict, by: int) -> int:
+        """relay-1b (F-e): the errand day of a tell `a` takes now for body `by`: the first day, from today, with
+        fewer than the stake's `a_day` of its tells for that body on it. The one number that is both the day's
+        limit and the queue: a tell past today's room waits for tomorrow's, and so on."""
+        day, book = self.state["tick"] // TICKS_PER_DAY, a.get("tell_day", {}).get(str(by), {})
+        while book.get(str(day), 0) >= self._relay()["a_day"]:
+            day += 1
+        return day
 
-    def _ended_tells(self, a: dict, sp: dict) -> str:
-        """relay-1 (R12): the fact, for an answer's tail, of how the tells `a` took for speaker `sp` ended, for as
-        long as it holds the claim each was about: whom it told, and whom it never got to tell. One fact a person:
-        someone it still holds an open tell to is stated by R11 alone, and otherwise the tell to them that ended
-        last speaks. Its own note of an ending is the last of its day and seldom stays in "# Earlier"; this is the
-        world's record, so "did you tell them?" has a true answer on any later day."""
-        agents = self.state["agents"]
-        still = {r["to"] for r in a.get("relays", []) if r["for"] == sp["id"]}
+    def _tell_ends(self, a: dict, sp: dict) -> dict:
+        """relay-1 (R12): how the tells `a` took for speaker `sp` ended, one end a person, in the order they ended:
+        {whom: "told" or "lapsed"}, for as long as it holds the claim each was about. Someone it still holds an
+        open tell to is not here (R11 speaks for them); otherwise the tell to them that ended last speaks."""
+        still = {r["to"] for r in self._tells_for(a, sp["id"])}
         last = {}
         for d in a.get("relayed", []):  # in the order they ended
             if d["for"] == sp["id"] and d["to"] not in still:
                 last.pop(d["to"], None)
                 last[d["to"]] = d["end"]
-        out = ""
+        return last
+
+    def _open_tells(self, a: dict, sp: dict) -> str:
+        """relay-1 (R11): the fact, for an answer's tail, of the tells `a` still holds for speaker `sp`: who it has
+        not yet told. Empty when it holds none."""
+        agents, names = self.state["agents"], []
+        for r in self._tells_for(a, sp["id"]):
+            if agents[r["to"]]["name"] not in names:
+                names.append(agents[r["to"]]["name"])
+        return f" You have not yet told {listed(names)} what {sp['name']} asked you to pass on." if names else ""
+
+    def _ended_tells(self, a: dict, sp: dict) -> str:
+        """relay-1 (R12): the fact, for an answer's tail, of how the tells `a` took for speaker `sp` ended
+        (_tell_ends): whom it told, and whom it never got to tell. Its own note of an ending is the last of its day
+        and seldom stays in "# Earlier"; this is the world's record, so "did you tell them?" has a true answer on
+        any later day."""
+        agents, last, out = self.state["agents"], self._tell_ends(a, sp), ""
         for end, words in TELL_ENDED.items():
             names = [agents[i]["name"] for i, e in last.items() if e == end]
             if names:
                 out += words.format(who=listed(names), asker=sp["name"])
         return out
+
+    def _tell_states(self, a: dict, sp: dict) -> list[list[str]]:
+        """relay-1b (F-a): the answer's first fields, one per person the tail's R11 and R12 facts name for speaker
+        `sp`: [the field's name, its one value], the true state of the message for them. Those it has not yet told
+        first, in the order it took them on, then the ended, latest first; at most the stake's `open`. One field a
+        person, as the facts are one a person, so no two names collide. The mind writes the state before its words,
+        and the schema leaves it only the true one."""
+        agents, out = self.state["agents"], {}
+        for r in self._tells_for(a, sp["id"]):
+            out.setdefault(r["to"], TELL_STATES["open"])
+        for who, end in reversed(self._tell_ends(a, sp).items()):
+            out[who] = TELL_STATES[end]
+        return [[tell_key(sp["name"], agents[i]["name"]), state] for i, state in out.items()][:self._relay()["open"]]
 
     def _end_tell(self, a: dict, r: dict, end: str):
         """relay-1 (R12): the tell `r` that `a` held has ended (`told` or `lapsed`): it stays on its holder as
@@ -240,15 +269,23 @@ class Claims:
 
     def _tell(self, a: dict, whom: int, c: dict, parents) -> int:
         """relay-1 (R5): `a` takes it on itself to tell `whom` its claim `c` (checked: _tell_no). The engine holds it
-        from here: a `tell` event, an open relay in a's state, and an errand in its free time (_tell_due)."""
+        from here: a `tell` event that names its errand day (_errand_day), an open relay in a's state, and an errand
+        in its free time from that day on (_tell_due)."""
         agents, tick = self.state["agents"], self.state["tick"]
-        tid = self._emit("tell", "rule", a["id"], {"to": whom, "claim": c["id"], "for": c["by"]}, [*parents, c["id"]])
-        a.setdefault("relays", []).append({"to": whom, "origin": c["origin"], "for": c["by"], "event": tid, "tick": tick})
+        day = self._errand_day(a, c["by"])
+        tid = self._emit("tell", "rule", a["id"], {"to": whom, "claim": c["id"], "for": c["by"], "day": day},
+                         [*parents, c["id"]])
+        a.setdefault("relays", []).append({"to": whom, "origin": c["origin"], "for": c["by"], "event": tid, "tick": tick,
+                                           "day": day})
         if "relayed" in a:  # R12: taken on again, its earlier end no longer speaks for this claim and person
             a["relayed"] = [d for d in a["relayed"] if (d["to"], d["origin"]) != (whom, c["origin"])]
             if not a["relayed"]:
                 del a["relayed"]
-        a.setdefault("tell_day", {})[str(c["by"])] = [tick // TICKS_PER_DAY, self._tells_today(a, c["by"]) + 1]
+        # F-e: the days' counts of its tells for this body. A day gone by is dropped once no open tell is on it
+        on = {r["day"] for r in self._tells_for(a, c["by"])}
+        book = {d: n for d, n in a.get("tell_day", {}).get(str(c["by"]), {}).items()
+                if int(d) >= tick // TICKS_PER_DAY or int(d) in on}
+        a.setdefault("tell_day", {})[str(c["by"])] = {**book, str(day): book.get(str(day), 0) + 1}
         self._note(a["id"], f"said I would pass {agents[c['by']]['name']}'s words on to {agents[whom]['name']}")
         return tid
 
@@ -274,14 +311,15 @@ class Claims:
     def _tell_due(self, a: dict):
         """relay-1 (R5): the errand of a tell `a` holds, as a rule's one-off like a supply run: in its own free time
         only (no step running, outside a work block, not sick, never a player's body), once a day for each, once its
-        target is up, it goes to where the target is, within the stake's step_ticks."""
+        target is up, it goes to where the target is, within the stake's step_ticks. relay-1b (F-e): from the tell's
+        errand day on, by errand day and then in the order taken."""
         rl = self._relay()
         if rl is None or not a.get("relays") or not self._errand_free(a):
             return
         day = self.state["tick"] // TICKS_PER_DAY
-        for r in a["relays"]:
+        for r in sorted(a["relays"], key=lambda r: (r["day"], r["event"])):
             b = self.state["agents"][r["to"]]
-            if r.get("tried") == day or b["asleep"]:
+            if r["day"] > day or r.get("tried") == day or b["asleep"]:
                 continue
             eid = self._emit("tell_due", "rule", a["id"], {"to": b["id"], "for": r["for"]}, [r["event"]])
             # as a supply run: a running intent is paused, not dropped, and resumes when the errand ends
@@ -310,10 +348,12 @@ class Claims:
         return tid
 
     def _lapse(self, a: dict):
-        """relay-1 (R5): at its bedtime a day or more after it took a tell on, `a` hasn't delivered it: a `lapsed`
-        event and a note for the reflection it is about to write. What a broken promise costs is a later bet's."""
+        """relay-1 (R5): at its bedtime the day after a tell's errand day, a day or more after it took it on, `a`
+        hasn't delivered it: a `lapsed` event and a note for the reflection it is about to write. A tell that waited
+        for a later day (F-e) has its day and the next, as one taken today has. What a broken promise costs is a
+        later bet's."""
         tick, agents = self.state["tick"], self.state["agents"]
-        for r in [r for r in a.get("relays", []) if tick - r["tick"] >= TICKS_PER_DAY]:
+        for r in [r for r in a.get("relays", []) if tick - max(r["tick"], r["day"] * TICKS_PER_DAY) >= TICKS_PER_DAY]:
             a["relays"].remove(r)
             self._end_tell(a, r, "lapsed")
             self._emit("lapsed", "rule", a["id"], {"to": r["to"], "for": r["for"]}, [r["event"]])

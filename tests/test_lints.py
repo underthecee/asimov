@@ -400,6 +400,63 @@ def test_a_violation_planted_in_sim_py_is_flagged(rule, before, after):
     assert hits and {f.rule for f in hits} == {rule}, hits
 
 
+def _sim_patches(src: str) -> list[tuple[int, str]]:
+    """Where a test file rebinds a name on asiimov.sim: (line, name) for `monkeypatch.setattr(<sim>, "NAME", ...)`,
+    `monkeypatch.setattr("asiimov.sim.NAME", ...)` and `<sim>.NAME = ...`, <sim> being any name the file gives the
+    module (`from asiimov import sim as S`, `import asiimov.sim as sim_mod`)."""
+    import ast
+    tree, alias = ast.parse(src), set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.ImportFrom) and n.module == "asiimov":
+            alias |= {a.asname or a.name for a in n.names if a.name == "sim"}
+        elif isinstance(n, ast.Import):
+            alias |= {a.asname for a in n.names if a.name == "asiimov.sim" and a.asname}
+    is_sim = lambda x: (isinstance(x, ast.Name) and x.id in alias) or ast.unparse(x) == "asiimov.sim"  # noqa: E731
+    out = []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "setattr" and n.args:
+            a = n.args
+            if len(a) >= 2 and is_sim(a[0]) and isinstance(a[1], ast.Constant) and isinstance(a[1].value, str):
+                out.append((n.lineno, a[1].value))
+            elif isinstance(a[0], ast.Constant) and str(a[0].value).startswith("asiimov.sim."):
+                out.append((n.lineno, a[0].value[len("asiimov.sim."):]))
+        elif isinstance(n, (ast.Assign, ast.AugAssign)):
+            for t in (n.targets if isinstance(n, ast.Assign) else [n.target]):
+                if isinstance(t, ast.Attribute) and is_sim(t.value):
+                    out.append((n.lineno, t.attr))
+    return sorted(out)
+
+
+def test_no_test_rebinds_on_the_sim_module_a_constant_that_one_of_its_parts_reads():
+    """Since the split a part of Sim reads its constants from its own module's globals, so rebinding one on
+    asiimov.sim (`monkeypatch.setattr(sim_mod, "FARM_YIELD", ...)`) no longer reaches the code that reads it: the
+    test would pass or fail for the wrong reason, silently. Such a patch goes on the part's own module (Review of
+    #128). A name only sim.py's own code reads is still patched there."""
+    import ast
+    tests = os.path.dirname(os.path.abspath(__file__))
+    read = {}  # an upper-case name -> the part files with a function that reads it
+    for name in (*PARTS, "sim_base.py"):
+        with open(os.path.join(lint.PKG, name)) as fh:
+            tree = ast.parse(fh.read())
+        for fn in ast.walk(tree):
+            if isinstance(fn, (ast.FunctionDef, ast.Lambda)):
+                for x in ast.walk(fn):
+                    if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Load) and x.id.isupper():
+                        read.setdefault(x.id, set()).add(name)
+    assert "FARM_YIELD" in read and "TICKS_PER_DAY" in read
+    bad = []
+    for f in sorted(os.listdir(tests)):
+        if f.endswith(".py"):
+            with open(os.path.join(tests, f)) as fh:
+                bad += [f"{f}:{line}: {name} is read in {sorted(read[name])}" for line, name in _sim_patches(fh.read())
+                        if name in read]
+    assert not bad, "\n".join(bad)
+    sample = ("from asiimov import sim as S\nimport asiimov.sim as sim_mod\n"
+              "def test_x(monkeypatch):\n    monkeypatch.setattr(sim_mod, 'FARM_YIELD', 1)\n    S.SAY_MAX = 2\n"
+              "    monkeypatch.setattr('asiimov.sim.ENGINE_VERSION', 'x')\n    monkeypatch.setattr(other, 'FARM_YIELD', 1)\n")
+    assert _sim_patches(sample) == [(4, "FARM_YIELD"), (5, "SAY_MAX"), (6, "ENGINE_VERSION")]
+
+
 def test_a_base_of_sim_is_a_class_from_one_of_its_parts(tmp_path):
     """A method of Sim written in a file the order rule doesn't read would be a way round it: every base of Sim
     comes from a file in SIM_PARTS, and every file there gives one."""

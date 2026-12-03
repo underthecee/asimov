@@ -690,12 +690,14 @@ class Talk:
             gives = "food" if "food" in typed["offered"] and (out or {}).get("gives") == "food" else "nothing"
         # relay-1 (R5): whom it says it will tell, of those its prompt could name. The mind proposes whom; the engine
         # checks it and holds what: the line this answer replies to, or the one before it in this conversation that
-        # named them (_tell_claim)
+        # named them (_tell_claim). relay-1b (F-b): someone it is already to tell for this speaker is not offered; a
+        # reply that names them all the same is that promise said again ("already telling"), and takes nothing on
         whom = why = claim = None
         if self.events[eid].data.get("tell") is not None:
             name = (out or {}).get("tell")
             if isinstance(name, str) and name != "nobody":
-                whom = next((i for i in self.events[eid].data["tell"] if self.state["agents"][i]["name"] == name), -1)
+                may = [*self.events[eid].data["tell"], *(r["to"] for r in self._tells_for(a, occ["who"]))]
+                whom = next((i for i in may if self.state["agents"][i]["name"] == name), -1)
                 claim = self._tell_claim(a, next((c for c in a.get("claims", []) if c["origin"] == occ["event"]), None), whom)
                 why = self._tell_no(a, whom, claim, self.events[eid].data["tell"])
         rid = self._reply(a, occ, eid, out, answer, gives, None if whom is None else {"tell": whom} if why is None
