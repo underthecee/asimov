@@ -405,10 +405,17 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
     who owed the clause it names, to the one it was owed, of exactly what the clause holds; a clause ends once; a
     `breach` comes after the clause's due time (as the last `missed` moved it), never before, and of a clause left
     with no due time only for want of the goods; and a `mended` cites a `breach` of its actor's to the same one,
-    hands over exactly what that left owed, gives back half its cost, and mends it once."""
+    hands over exactly what that left owed, gives back half its cost, and mends it once. And a body a player holds
+    keeps or breaks no word by rule (Review at #136): its `kept` cites the player's own `settle`, it writes no
+    `missed`, and its `breach` is of a clause past its due time, never of one left with none."""
     out = []
+    held = _body_at(events, start, lambda e: e.kind in ("kept", "breach", "missed"))
     for e in events[start:]:
         d = e.data
+        if e.id in held and held[e.id] == e.actor:
+            by = events[e.parents[-1]]
+            if e.kind == "missed" or (e.kind == "kept" and (by.kind, by.data.get("action")) != ("act", "settle")):
+                out.append(f"event {e.id}: {e.kind} by rule, by a body a player holds")
         if e.kind == "contract":
             cited = [events[p] for p in e.parents]
             deal = next((c for c in cited if c.kind == "deal"), None)
@@ -424,7 +431,8 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
                     and x.parents[0] == con.id and x.data["clause"] == d["clause"]]
             due = ([c["due"]] + [x.data["due"] for x in mine if x.kind == "missed"])[-1] if c is not None else 0
             what = d.get("gives") if e.kind == "kept" else d.get("owed")
-            early = e.kind == "breach" and (d["why"] != "couldn't" if due is None else e.tick <= due)
+            early = e.kind == "breach" and (d["why"] != "couldn't" or held[e.id] == e.actor if due is None
+                                            else e.tick <= due)
             if c is None or e.actor != c["by"] or d["to"] != c["to"] or what != c["what"] \
                     or any(x.kind != "missed" for x in mine) or early:
                 out.append(f"event {e.id}: {e.kind} {d}")

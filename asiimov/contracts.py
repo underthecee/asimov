@@ -324,7 +324,9 @@ class Contracts:
         (Sim._errand_free), and from work only in the clause's last hour. Whether it means to is its nature's, one
         keyed roll per clause when the window opens (`weighed`). One that means to and holds less food than it
         owes goes to the market for it first (_fetch). Never a player's body: its promise is the player's to keep,
-        with `settle`."""
+        with `settle`. That holds for an errand already under way when a player takes the body (Review at #136
+        found the `owed` case): it hands nothing over on arriving, a delivery that runs out so writes no `missed`,
+        and the clause is broken past its due time unless the player settled it or let the body go in time."""
         cfg = self._contract_params()
         if cfg is None or a["override"] or self._possessed(a) or not self._contracts() \
                 or str(a["id"]) in self.state.get("sick", {}).get("ill", {}):
@@ -393,14 +395,22 @@ class Contracts:
         self._perform(rec, holder["clause"], [holder["event"]])
         return True, "kept"
 
+    def _errand_over(self, o: dict, rec: dict, i: int):
+        """The clause was settled some other way than by its errand's arrival (the player took the body and handed
+        it over with `settle`, or held it past the due time): a `deliver` errand still on the body for it has
+        nowhere to go, and ends here, as a tell's does when a talk pair delivered it (Claims._pass)."""
+        ov = o["override"]
+        if ov and ov.get("do") == "deliver" and (ov["contract"], ov["clause"]) == (rec["id"], i):
+            o["override"] = None
+
     def _deliver_ended(self, a: dict, ov: dict, ok: bool, why: str):
         """A delivery that ran out of time found nobody to hand over to: no fault of the one who owes. The clause
         falls due at the next slot instead (`missed`), `misses` times. After that nothing lapses (Steering
         2026-12-03 05:09Z: one who prepaid never loses the goods to a lapse): the clause stays open with no due
         time (`missed` with no `due`; `owed` on the clause) and no errand, and is handed over by rule when the two
         are next in reach (_contracts_due)."""
-        if ok or why != "time ran out":
-            return
+        if ok or why != "time ran out" or self._possessed(a):
+            return  # a body a player took on its way hands nothing over by rule (Sim._act), and no miss excuses it
         from .sim import TICKS_PER_DAY, offer_side
         rec = self._contract(ov["contract"])
         c = rec["clauses"][ov["clause"]] if rec is not None else None
@@ -443,6 +453,8 @@ class Contracts:
         if not self._has(a, what):
             return self._receipt(a, eid, "settle", False, "nothing to give", extra=to)
         kid = self._perform(owed[0][0], owed[0][1], [eid]) if owed else self._mend(a, t, bid, eid)
+        if owed:
+            self._errand_over(a, owed[0][0], owed[0][1])
         rid = self._receipt(a, eid, "settle", True, "settled" if owed else "made good", extra=to, parents=[kid])
         self._keep(a, t, eid)
         return rid
@@ -515,7 +527,9 @@ class Contracts:
         sick in bed at its due time, that hadn't decided against it, owes it at the next slot instead (`missed`,
         why "sick"): being ill breaks no word, and it doesn't count toward the misses that end its errands. A
         clause left with no due time (`owed`: its deliveries kept finding nobody) is handed over now if the two
-        are in reach and awake; one who no longer holds it then has broken its word ("couldn't")."""
+        are in reach and awake; one who no longer holds it then has broken its word ("couldn't"). Never by a body a
+        player holds (Review at #136): what it owes is the player's to hand over, with `settle`, as _deliver_due
+        leaves a due clause to it; the rule takes it up again once the body is let go."""
         from .sim import TICKS_PER_DAY
         tick, ill, agents = self.state["tick"], self.state.get("sick", {}).get("ill", {}), self.state["agents"]
         for rec in list(self._contracts()):
@@ -525,7 +539,7 @@ class Contracts:
                 o = agents[c["by"]]
                 if c.get("owed"):
                     w = agents[c["to"]]
-                    if not o["asleep"] and not w["asleep"] and self._near(o, w):
+                    if not o["asleep"] and not w["asleep"] and self._near(o, w) and not self._possessed(o):
                         if self._has(o, c["what"]):
                             self._perform(rec, i, [c["weighed"]])
                         else:
@@ -556,6 +570,7 @@ class Contracts:
                                                      "owed": c["what"], "why": why, "paid": paid, "cost": cost},
                          [rec["id"]] + ([c["weighed"]] if "weighed" in c else []) + self._price_cause())
         c["state"], c["event"] = "broken", bid
+        self._errand_over(o, rec, i)
         r = self._rel(w, o["id"])
         r["affinity"] = max(-1000, r["affinity"] - cost)
         r["note"], r["cause"] = "broke their word to me", bid

@@ -659,6 +659,67 @@ def test_a_later_answer_says_what_is_owed_between_the_two():
     assert "you owe them nothing" in mind3.of("answer", t3["id"])[-1].prompt  # nothing open: the line as it was
 
 
+@pytest.mark.parametrize("has", [True, False])
+def test_what_a_body_owes_with_no_due_time_is_the_players_to_hand_over_while_it_holds_it(has):
+    # Review at #136 (reviews/repros/contract-1/owedbody.py): the rule handed an `owed` clause over, or broke it, in
+    # the name of a body the player had taken, with no act of the player's
+    sim, me, t, _ = pair()
+    put(sim, promise(t, give={"coin": 3}, theirs={"food": 1}))  # t owes the body 1 food
+    c = record(sim)["clauses"][1]
+    c["owed"], c["misses"], c["will"], c["weighed"] = 1, 3, 1, record(sim)["id"]  # as _deliver_ended leaves it
+    t["inv"]["food"], food = (2 if has else 0), me["inv"]["food"]
+    sim._eat = lambda a: None
+    n = len(sim.events)
+    sim.step([{"kind": "possess", "agent": t["id"]}])  # the player takes the one who owes; the two stay in reach
+    assert sim._possessed(t) and not sim._possessed(me) and sim._near(t, me)
+    run(sim, sim.state["tick"] + 3)
+    assert not of(sim.events[n:], "kept", "breach") and c["state"] == "open"  # nothing by rule while it is held
+    evs = put(sim, {"kind": "act", "action": "settle", "target": me["id"]})
+    (rc,) = [e for e in of(evs, "receipt") if e.data["action"] == "settle"]
+    if has:  # the player hands it over, as it would a due clause
+        (kept,) = of(evs, "kept")
+        assert kept.actor == t["id"] and kept.data["gives"] == {"food": 1} and rc.data["why"] == "settled"
+        assert me["inv"]["food"] == food + 1 and sim.state["contracts"]["open"] == []
+    else:  # or can't, and no word is broken in its name: the clause waits
+        assert (rc.data["ok"], rc.data["why"]) == (False, "nothing to give") and not of(evs, "kept", "breach")
+        t["inv"]["food"] = 0  # what its work brought in this tick
+        n = len(sim.events)
+        sim.step([{"kind": "release"}])  # let go, it is a villager's again, and the rule's
+        sim.step([])  # (stepped bare: the log's own check wants the `missed` events this test's clause never had)
+        evs = sim.events[n:]
+        (br,) = of(evs, "breach")
+        assert br.actor == t["id"] and br.data["why"] == "couldn't" and not sim._possessed(t)
+
+
+@pytest.mark.parametrize("settles", [True, False])
+def test_a_delivery_under_way_hands_nothing_over_once_a_player_takes_the_body(settles):
+    # the same rule for an errand that had set out: after the hold's idle hour the body's own day walked it on and
+    # it handed the food over with no act of the player's
+    sim, me, t, _ = pair()
+    con = of(put(sim, promise(t, give={"coin": 3}, theirs={"food": 1})), "contract")[0]
+    t["override"] = None
+    t.update(place=next(p for p in ("woods", "market", "plaza", "workshop") if p != me["place"]), route=None)
+    n, took = len(sim.events), False
+    while sim.state["tick"] < DUSK + 2:
+        m, acts = len(sim.events), []
+        if of(sim.events[n:], "deliver_due") and not took:
+            acts, took = [{"kind": "possess", "agent": t["id"]}], True
+        elif settles and took and sim._near(t, me) and not of(sim.events[n:], "kept"):
+            acts = [{"kind": "act", "action": "settle", "target": me["id"]}]
+        elif settles and took and not of(sim.events[n:], "kept"):
+            t.update(place=me["place"], route=None)  # the player walks its body over
+        sim.step(acts)
+        check(sim, m)
+    evs = sim.events[n:]
+    assert took and not of(evs, "missed") and sim.state["contracts"]["open"] == []
+    if settles:
+        (kept,) = of(evs, "kept")
+        assert kept.parents[0] == con.id and sim.events[kept.parents[-1]].kind == "act" and not of(evs, "breach")
+    else:
+        (br,) = of(evs, "breach")
+        assert br.tick == DUSK + 1 and br.actor == t["id"] and br.data["why"] == "late" and not of(evs, "kept")
+
+
 # ------------------------------------------------------------------ what the player is sent
 def test_the_one_it_was_owed_sees_the_breach_and_never_why():
     sim, me, t, _ = pair()
@@ -677,9 +738,10 @@ def test_the_one_it_was_owed_sees_the_breach_and_never_why():
 
 
 # ------------------------------------------------------------------ whole days, checked and replayed
-def session(seed, check=True):
+def session(seed, check=True, switch=False):
     """A day and a half of play in a world that holds promises: prepaid and on-credit offers at whoever is in reach,
-    about half of what the body owes paid, lines and gifts between, under every invariant."""
+    about half of what the body owes paid, lines and gifts between, under every invariant. `switch`: the player
+    also changes body now and then, to one in reach that owes something where there is one."""
     pop = generate_population(seed, 30)
     pop["stakes"] = stakes()
     sim = Sim(seed, 30, StubMind(), genesis=pop)
@@ -690,13 +752,18 @@ def session(seed, check=True):
     ck = Checker(sim)
     assert not ck.step([{"kind": "possess", "agent": b}])
     me, rng = ag[b], random.Random(seed)
-    for i in range(TICKS_PER_DAY * 3 // 2):
+    for i in range(TICKS_PER_DAY * (4 if switch else 3) // 2):
         tick = sim.state["tick"]
         near = [o["id"] for o in ag if o["id"] != b and sim.reach(me, o) and not o["asleep"]]
         slots = [d for d in (tick - tick % TICKS_PER_DAY + s + k * TICKS_PER_DAY for k in (0, 1) for s in (NOON, DUSK))
                  if d - tick >= contracts.DUE_MIN]
         acts = []
-        if near and i % 3 == 0:
+        owing = [o for o in near if sim._owed(o) and ag[o]["role"] in WORKPLACE] if switch and i % 7 == 3 else []
+        if owing or (switch and near and i % 7 == 3 and rng.random() < 0.3):
+            to = rng.choice(owing or [o for o in near if ag[o]["role"] in WORKPLACE] or [b])
+            if to != b:
+                acts, b, me = [{"kind": "possess", "agent": to}], to, ag[to]
+        elif near and i % 3 == 0:
             t = rng.choice(near)
             acts = [rng.choice((promise(ag[t], give={"coin": rng.randint(3, 9)}, theirs={"food": 1}, due=rng.choice(slots)),
                                 promise(ag[t], want={"food": 1}, mine={"coin": rng.randint(3, 9)}, due=rng.choice(slots)),
@@ -727,6 +794,17 @@ def test_a_played_world_holds_every_invariant_and_replays(seed):
             n = len([e for e in ends if e.data["contract"] == c.id and e.data["clause"] == i])
             still = any(r["id"] == c.id and r["clauses"][i]["state"] == "open" for r in sim.state.get("contracts", {}).get("open", []))
             assert n + still == 1, (c.id, i)
+    assert replay([Event(**json.loads(e.to_json())) for e in ev]).state_hash() == sim.state_hash()
+
+
+@pytest.mark.parametrize("seed", [2, 3, 9, 11])
+def test_a_played_world_with_body_switches_holds_every_invariant_and_replays(seed):
+    # Review at #136: the player takes bodies that owe something, some of them on their way to hand it over. A body
+    # a player holds keeps or breaks no word by rule (promise_violations), and no errand outlives its clause
+    # (state_violations). On the engine before that fix these four seeds each broke one of the two
+    sim = session(seed, switch=True)
+    ev = sim.events
+    assert len(of(ev, "possess")) >= 5 and len(of(ev, "contract")) >= 5 and of(ev, "kept") and of(ev, "deliver_due")
     assert replay([Event(**json.loads(e.to_json())) for e in ev]).state_hash() == sim.state_hash()
 
 
