@@ -414,9 +414,9 @@ class LoopMind(LLMMind):
     "inkling" (reasoning_effort). The thought, where the server returns one, is recorded beside the reply."""
 
     def __init__(self, base_url: str, model: str, think: str = "off", effort: str = "high", max_tokens: int = 400,
-                 notebook: int = LOOP_DEFAULTS["notebook"], **kw):
+                 notebook: int = LOOP_DEFAULTS["notebook"], think_budget: int | None = None, **kw):
         super().__init__(base_url, model, max_tokens=max_tokens, **kw)
-        self.think, self.effort, self.notebook = think, effort, notebook
+        self.think, self.effort, self.notebook, self.think_budget = think, effort, notebook, think_budget
 
     def body(self, req: MindRequest) -> dict:
         if req.kind == "turn":
@@ -429,6 +429,8 @@ class LoopMind(LLMMind):
             b = super().body(req)
         b["chat_template_kwargs"] = ({"reasoning_effort": self.effort} if self.think == "inkling"
                                      else {"enable_thinking": self.think == "qwen"})
+        if self.think == "qwen" and self.think_budget:
+            b["thinking_token_budget"] = self.think_budget  # the server ends the thought here and writes the reply
         return b
 
     def _ask(self, req: MindRequest) -> MindReply:
@@ -451,6 +453,8 @@ class LoopMind(LLMMind):
                     "completion_tokens": usage.get("completion_tokens"), "latency_s": round(dt, 2)}
         if self.think == "inkling":
             sampling["effort"] = self.effort
+        if "thinking_token_budget" in body:
+            sampling["think_budget"] = self.think_budget
         if thought:
             sampling["thought"] = thought
         return MindReply(text.strip(), resp.get("model", self.model), sampling, choice.get("finish_reason"))
@@ -589,6 +593,7 @@ def main():
     r.add_argument("--llm-key")
     r.add_argument("--think", choices=["off", "qwen", "inkling"], default="off")
     r.add_argument("--effort", default="high", help="inkling's reasoning_effort")
+    r.add_argument("--think-budget", type=int, default=None, help="qwen thinking: tokens of thought per call")
     r.add_argument("--max-tokens", type=int, default=400)
     r.add_argument("--temperature", type=float, default=0.7)
     r.add_argument("--timeout", type=float, default=600.0)
@@ -613,11 +618,12 @@ def main():
         if not args.llm_url or not args.llm_model:
             raise SystemExit("--mind llm needs --llm-url and --llm-model")
         mind = LoopMind(args.llm_url, args.llm_model, think=args.think, effort=args.effort, max_tokens=args.max_tokens,
-                        temperature=args.temperature, timeout=args.timeout, api_key=args.llm_key)
+                        think_budget=args.think_budget, temperature=args.temperature, timeout=args.timeout,
+                        api_key=args.llm_key)
     else:
         mind = LoopStub()
     cfg = {"mind": args.mind, "think": args.think, "effort": args.effort, "max_tokens": args.max_tokens,
-           "temperature": args.temperature}
+           "think_budget": args.think_budget, "temperature": args.temperature}
     sim = run(args.out, mind, args.seed, args.agents, args.days, loop, workers=args.workers if args.mind == "llm" else 1,
               resume=args.resume, cfg=cfg, until=args.until_tick)
     summary = {"events": len(sim.events), "hash": sim.state_hash()}
