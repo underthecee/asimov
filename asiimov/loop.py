@@ -528,12 +528,14 @@ def _read(path: str) -> list:
     return [Event(**json.loads(l)) for l in lines]
 
 
-def replay(out: str) -> LoopSim:
-    """Rebuild the world from its log without a model; every event must match."""
+def replay(out: str, cls=None) -> LoopSim:
+    """Rebuild the world from its log without a model; every event must match. `cls`: a LoopSim subclass (an
+    experiment built on the loop world, such as drives.DriveSim) whose log this is."""
+    cls = cls or LoopSim
     events = _read(os.path.join(out, "events.jsonl"))
     g = events[0].data
-    sim = LoopSim(g["seed"], len(g["population"]["agents"]), ReplayMind([e for e in events if e.origin == "mind"]),
-                  genesis=g["population"], expected=events, order=g["order"])
+    sim = cls(g["seed"], len(g["population"]["agents"]), ReplayMind([e for e in events if e.origin == "mind"]),
+              genesis=g["population"], expected=events, order=g["order"])
     end = events[-1]
     assert end.kind == "end", "the log has no end: the run stopped mid-way"
     sim.run_until(end.tick)
@@ -543,7 +545,8 @@ def replay(out: str) -> LoopSim:
 
 
 def run(out: str, mind, seed: int, agents: int, days: int, loop: dict, workers: int = 1, resume: bool = False,
-        cfg: dict | None = None, log=print, until: int | None = None) -> LoopSim:
+        cfg: dict | None = None, log=print, until: int | None = None, cls=None, make: dict | None = None) -> LoopSim:
+    cls = cls or LoopSim  # `cls` and `make`: a LoopSim subclass and what its new world takes beyond the loop's own
     path = os.path.join(out, "events.jsonl")
     os.makedirs(out, exist_ok=True)
     done = []
@@ -561,14 +564,14 @@ def run(out: str, mind, seed: int, agents: int, days: int, loop: dict, workers: 
                    **(cfg or {})}, f, indent=1)
     if done:
         g = done[0].data
-        sim = LoopSim(g["seed"], len(g["population"]["agents"]), ReplayMind([e for e in done if e.origin == "mind"]),
-                      genesis=g["population"], expected=done, order=g["order"], workers=1)
+        sim = cls(g["seed"], len(g["population"]["agents"]), ReplayMind([e for e in done if e.origin == "mind"]),
+                  genesis=g["population"], expected=done, order=g["order"], workers=1)
         while len(sim.events) < len(done):
             sim.step()
         sim.expected, sim.mind, sim.workers = None, mind, workers
         log(f"resumed at tick {sim.state['tick']} ({len(sim.events)} events)")
     else:
-        sim = LoopSim(seed, agents, mind, loop=loop, workers=workers)
+        sim = cls(seed, agents, mind, loop=loop, workers=workers, **(make or {}))
     if isinstance(sim.mind, LoopStub):
         sim.mind = _Named(sim.mind, {a["name"]: a["id"] for a in sim.state["agents"]})
     with open(path, "w") as f:  # whole ticks only, flushed tick by tick
