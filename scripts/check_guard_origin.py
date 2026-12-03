@@ -79,7 +79,7 @@ def verify(sha, check_runs, suites):
 def main(argv=None, gh=gh_lines):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--sha", required=True)
-    ap.add_argument("--repo", default="joonk7809/asimov")
+    ap.add_argument("--repo", default="underthecee/asimov")
     a = ap.parse_args(argv)
     try:
         runs, suites = fetch(a.repo, a.sha, gh)
