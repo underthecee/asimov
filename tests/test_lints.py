@@ -101,7 +101,8 @@ def test_every_sim_subclass_in_the_package_is_found():
     The AST finder must agree with Sim.__subclasses__() after importing every module."""
     _, subs = real_runtime()
     assert lint.sim_subclasses() == subs == {"scorecard.py": ["ArmSim"], "probe.py": ["ProbeSim"],
-                                             "authorship.py": ["AuthorshipSim"]}
+                                             "authorship.py": ["AuthorshipSim"],
+                                             "loop.py": ["LoopSim"]}
 
 
 # ---- every rule is applied to every file it covers (B1) ----------------------------------------------
@@ -131,7 +132,7 @@ CLASS_PLANT = """\
         e = self.mind.decide(None)
 """
 GENESIS_OR_RNG = {"params.py", "rng.py"}  # counter draws there are genesis's fixed sequence, or Rng itself
-SUBCLASSES = {"scorecard.py": "ArmSim", "probe.py": "ProbeSim", "authorship.py": "AuthorshipSim"}
+SUBCLASSES = {"scorecard.py": "ArmSim", "probe.py": "ProbeSim", "authorship.py": "AuthorshipSim", "loop.py": "LoopSim"}
 
 
 def _line(text, needle):
