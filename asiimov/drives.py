@@ -41,7 +41,7 @@ from .sim import DEFAULT_STAKES, TICKS_PER_DAY, _clamp
 DRIVES = ("company", "regard", "novelty", "purpose")
 FEEL = {"company": "lonely", "regard": "overlooked", "novelty": "bored", "purpose": "unfulfilled"}
 BANDS = (150, 500, 850)  # low, middle, high: a third of the village each, per drive
-ARMS = ("0", "S", "V", "SV")
+ARMS = ("0", "S", "V", "SV", "E", "C")  # E, C (tune-2): nothing shown or pushed; each villager is served by an adapter
 # What moves a level. A level rises once a waking hour by weight // rise (5, 16 or 28: unmet, a high weight is at
 # its worst within a day, a middle one in two, a low one stays low), and falls by what the world gives.
 RULES = {
@@ -252,13 +252,16 @@ class DriveMind(LoopMind):
     `steer`: for arms V and SV, {agent id: the serialized steering entry for that villager's calls} (built on the
     pod by drivevec, where the plugin and its tensors live); sent as the plugin's per-request argument."""
 
-    def __init__(self, *args, salt: int = 0, steer: dict | None = None, show: bool = False, **kw):
+    def __init__(self, *args, salt: int = 0, steer: dict | None = None, show: bool = False,
+                 adapters: dict | None = None, **kw):
         super().__init__(*args, **kw)
         self.salt, self.steer, self.show = salt, steer or {}, show
+        self.adapters = adapters or {}  # arms E and C: {agent id: the served adapter's name for that villager's calls}
 
     def body(self, req: MindRequest) -> dict:
         b = super().body(req)
         b["seed"] = (b["seed"] + self.salt) % 2 ** 32
+        b["model"] = self.adapters.get(req.agent_id, b["model"])
         entry = self.steer.get(req.agent_id)
         if entry is not None:
             b["vllm_xargs"] = {"apply_steering_vectors": entry}
@@ -316,6 +319,7 @@ def main():
     r.add_argument("--llm-key")
     r.add_argument("--salt", type=int, default=0, help="shifts every sampling seed: a second run of one world")
     r.add_argument("--steer", help="arms V and SV: the per-villager steering file drivevec wrote for this world")
+    r.add_argument("--adapters", help="arms E and C: json {villager id: served adapter name} (asiimov.tune bandmap)")
     r.add_argument("--max-tokens", type=int, default=400)
     r.add_argument("--temperature", type=float, default=0.7)
     r.add_argument("--timeout", type=float, default=600.0)
@@ -336,15 +340,20 @@ def main():
             raise SystemExit("--mind llm needs --llm-url and --llm-model")
         if ("V" in args.arm) != bool(args.steer):
             raise SystemExit("--steer goes with arms V and SV, and only with them")
-        steer = None
+        if (args.arm in ("E", "C")) != bool(args.adapters):
+            raise SystemExit("--adapters goes with arms E and C, and only with them")
+        steer, adapters = None, None
+        if args.adapters:
+            with open(args.adapters) as f:
+                adapters = {int(k): v for k, v in json.load(f).items()}
         if args.steer:
             with open(args.steer) as f:
                 steer = {int(k): v for k, v in json.load(f).items()}
         mind = DriveMind(args.llm_url, args.llm_model, think="off", max_tokens=args.max_tokens, salt=args.salt,
-                         steer=steer, show=args.show, temperature=args.temperature, timeout=args.timeout, api_key=args.llm_key)
+                         steer=steer, adapters=adapters, show=args.show, temperature=args.temperature, timeout=args.timeout, api_key=args.llm_key)
     else:
         mind = DriveStub()
-    cfg = {"mind": args.mind, "arm": args.arm, "salt": args.salt, "steer": args.steer, "max_tokens": args.max_tokens,
+    cfg = {"mind": args.mind, "arm": args.arm, "salt": args.salt, "steer": args.steer, "adapters": args.adapters, "max_tokens": args.max_tokens,
            "temperature": args.temperature}
     sim = run(args.out, mind, args.seed, args.agents, args.days, loop, args.arm,
               workers=args.workers if args.mind == "llm" else 1, resume=args.resume, cfg=cfg, until=args.until_tick)

@@ -25,7 +25,9 @@ import urllib.request
 
 from .drivevec import PLAIN, _number
 
-TRAITS = {"talk": lambda o: bool(o.get("say")), "work": lambda o: o.get("action") == "work"}
+TRAITS = {"talk": lambda o: bool(o.get("say")), "work": lambda o: o.get("action") == "work",
+          # tune-2: what the engine acts on. A line is spoken only when it names a listener; seek goes to a person.
+          "social": lambda o: (bool(o.get("say")) and o.get("say_to") is not None) or o.get("action") == "seek"}
 POINTS = (0, 25, 50, 75, 100)
 GAP, STEP_BACK, MIN_CONTESTED = 20.0, 3.0, 100
 
@@ -278,7 +280,7 @@ def read(replies_dir: str) -> dict:
     trait pair."""
     s = _shares(replies_dir)
     res = {"shares": s, "traits": {}}
-    for trait in TRAITS:
+    for trait in ("talk", "work"):
         pts = [s.get(f"{trait}-{t}") for t in POINTS]
         if any(p is None for p in pts):
             continue
@@ -293,7 +295,7 @@ def read(replies_dir: str) -> dict:
             "in_order": in_order, "midpoint_at": None if mid is None else round(mid, 2),
             "spectrum_real": bool(gap >= GAP and in_order and mid is not None and 0.25 <= mid <= 0.75)}
     corners = {k: s.get("stack-" + k) for k in ("00", "01", "10", "11")}
-    if all(corners.values()) and all(t in res["traits"] for t in TRAITS):
+    if all(corners.values()) and all(t in res["traits"] for t in ("talk", "work")):
         talk = [corners["1" + b]["talk"] - corners["0" + b]["talk"] for b in "01"]
         work = [corners[a + "1"]["work"] - corners[a + "0"]["work"] for a in "01"]
         res["stack"] = {"talk_gap_at_work_down_up": [round(x, 1) for x in talk],
@@ -307,6 +309,14 @@ def read(replies_dir: str) -> dict:
         res["published"] = {"shares": v, "gap": round(v[-1] - v[0], 1), "moves_acts": v[-1] - v[0] >= 10.0,
                             "in_order": all(b - a >= -STEP_BACK for a, b in zip(v, v[1:]))}
     return res
+
+
+def bandmap(seed: int, drive: str, prefix: str, agents: int = 25) -> dict:
+    """tune-2: each villager's adapter from its band on one drive: low, middle, high -> <prefix>-0, -50, -100."""
+    from .drives import BANDS, draw_weights
+    from .params import generate_population
+    weights = draw_weights(seed, generate_population(seed, agents)["agents"])
+    return {str(aid): f"{prefix}-{(0, 50, 100)[BANDS.index(w[drive])]}" for aid, w in weights.items()}
 
 
 def markdown(res: dict) -> str:
@@ -359,6 +369,11 @@ def main():
     p.add_argument("--out", required=True)
     p.add_argument("--n", type=int, default=3)
     p.add_argument("--plain", action="store_true")
+    p = sub.add_parser("bandmap")
+    p.add_argument("--seed", type=int, required=True)
+    p.add_argument("--drive", required=True)
+    p.add_argument("--prefix", required=True)
+    p.add_argument("--out", required=True)
     p = sub.add_parser("read")
     p.add_argument("--replies", required=True)
     p.add_argument("--out")
@@ -374,6 +389,11 @@ def main():
         blend([(d, float(w)) for d, w in (x.rsplit("=", 1) for x in a.part)], a.out)
     elif a.cmd == "point":
         point(a.url, a.name, a.path, a.bank, a.out, a.n, a.plain, a.base)
+    elif a.cmd == "bandmap":
+        m = bandmap(a.seed, a.drive, a.prefix)
+        with open(a.out, "w") as f:
+            json.dump(m, f)
+        print(json.dumps({"out": a.out, "villagers": len(m), "by_adapter": {v: list(m.values()).count(v) for v in sorted(set(m.values()))}}))
     else:
         res = read(a.replies)
         if a.out:
