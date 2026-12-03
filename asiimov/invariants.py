@@ -4,7 +4,7 @@ Shared by the property tests (tests/test_invariants.py, which assert there are n
 unattended run (asiimov/soak.py, which counts them and keeps going). Each check returns a list of
 violation strings instead of raising, so a long run can report every one it hits.
 """
-from .claims import CUT, WORDS, words
+from .claims import CUT, RANK, WORDS, words
 from .events import ORIGINS, Event
 from .sim import DAWN, PERSON_STEPS, RULE_STEPS, STEP_DOS, SUB, TICKS_PER_DAY, Sim, offer_empty, offer_side_ok
 from .things import FIXTURES, GROWN, THINGS
@@ -414,14 +414,20 @@ def claim_violations(sim: Sim, a: dict) -> list[str]:
     hold. An open tell names someone else, was opened by a `tell` event of its holder's that names its errand day,
     and its claim is held; a tell errand is the errand of one whose day has come. A tell that ended (R12) is kept
     once per claim and person, says `told` or `lapsed`, is of a claim still held, and is not also open. relay-1b
-    (F-e): at most the stake's `open` tells are open for one player, and no day holds more than `a_day` of them."""
+    (F-e): at most the stake's `open` tells are open for one player, and no day holds more than `a_day` of them.
+    relay-2b: its day's share of lines said aloud is within the voice stake's, and held only with it."""
     rl, aid, n = sim.state.get("stakes", {}).get("relay"), a["id"], len(sim.state["agents"])
     cs, rs = a.get("claims", []), a.get("relays", [])
     if rl is None:
         return [f"agent {aid} holds claims or tells without the stake"] if (
-            "claims" in a or "relays" in a or "relayed" in a or "tell_day" in a
+            "claims" in a or "relays" in a or "relayed" in a or "tell_day" in a or "voiced" in a
             or (a["override"] or {}).get("do") == "tell") else []
     out, names = [], [o["name"] for o in sim.state["agents"]]
+    vc, today = rl.get("voice"), sim.state["tick"] // TICKS_PER_DAY
+    said = a.get("voiced")
+    if said is not None and not (vc is not None and set(said) == {"day", "n"} and type(said["day"]) is int
+                                 and said["day"] <= today and type(said["n"]) is int and 1 <= said["n"] <= vc["a_day"]):
+        out.append(f"agent {aid} lines said aloud {said}")
     for c in cs:
         ok = (set(c) - {"relay"} == CLAIM_KEYS and c["k"] in WORDS and 0 <= c["hops"] < len(rl["quote"]) + bool(c.get("relay"))
               and all(type(c[k]) is int and 0 <= c[k] < n for k in ("by", "to", "from")) and c["about"][:1] == [c["by"]]
@@ -520,6 +526,104 @@ def relay_violations(events: list[Event], start: int = 0, possessed=None) -> lis
     return out
 
 
+VOICE_WHYS = ("asleep", "body", "sick", "no claim", "share", "gone", "in flight", "busy", "no words")
+
+
+def voice_violations(sim: Sim, start: int = 0) -> list[str]:
+    """relay-2b, the lines said aloud. Nothing of it in a world without the voice stake: no queue, no call out, no
+    `mind_pass`, `mind_heard`, `voiced` or `unvoiced` event. With it: a pass that waits, and a call that is out, are
+    whole and name two different villagers, one call a villager; a teller's `voiced` cites its own `mind_pass`, the
+    talk or `told` the claim passed in (in which it told that listener) and the claim's first cause; a listener's
+    `voiced` cites its own `mind_heard` and the teller's `voiced` it answers, said to it; each pass is said aloud at
+    most once and answered at most once; a teller is asked for at most the stake's `a_day` lines on a day, and the
+    last of them is never said for a claim that is neither a theft nor a refusal (the kind order); a line said
+    aloud is words and nothing else: it has some, it carries no act, and no step or receipt starts on a voice call;
+    and no line is said by a player's body or to it."""
+    st, events = sim.state, sim.events
+    vc = st.get("stakes", {}).get("relay", {}).get("voice")
+    n, out = len(st["agents"]), []
+    kinds = ("mind_pass", "mind_heard", "voiced", "unvoiced")
+    if vc is None:
+        if "voice" in st or "voicing" in st:
+            out.append("a pass waits to be said aloud, or a voice call is out, without the voice stake")
+        return out + [f"event {e.id}: {e.kind} without the voice stake" for e in events[start:] if e.kind in kinds]
+    who = lambda i: type(i) is int and 0 <= i < n  # noqa: E731
+    for q in list(st.get("voice", [])) + [f["q"] for f in st.get("voicing", {}).values()]:
+        if not (set(q) == {"k", "by", "to", "origin", "event"} and q["k"] in ("pass", "heard") and who(q["by"])
+                and who(q["to"]) and q["by"] != q["to"] and 0 <= q["origin"] < q["event"] < len(events)
+                and events[q["event"]].kind in (("voiced",) if q["k"] == "heard" else ("talk", "told"))):
+            out.append(f"voice entry {q}")
+    for key, f in st.get("voicing", {}).items():
+        if not (set(f) == {"req", "prompt_tokens", "due", "q"} and str(f["q"]["by"]) == key
+                and st["tick"] <= f["due"] <= st["tick"] + 2):
+            out.append(f"voice call out for {key}: due {f.get('due')}")
+    if ("voice" in st and not st["voice"]) or ("voicing" in st and not st["voicing"]):
+        out.append("an empty voice queue or flight table is kept")
+    body, bodies = None, {}  # whose body a player had as each line was said
+    if any(e.kind == "voiced" for e in events[start:]):
+        for e in events:
+            if e.kind in ("possess", "release"):
+                body = e.data.get("agent") if e.kind == "possess" else None
+            elif e.kind == "voiced" and e.id >= start:
+                bodies[e.id] = body
+    for e in events[start:]:
+        d = e.data
+        if e.kind == "mind_pass":
+            day = d.get("filed", e.tick) // TICKS_PER_DAY
+            asked = sum(1 for x in events[:e.id] if x.kind == "mind_pass" and x.actor == e.actor
+                        and x.data.get("filed", x.tick) // TICKS_PER_DAY == day)
+            src = events[e.parents[0]]
+            if not (asked < vc["a_day"] and src.kind in ("talk", "told") and d.get("attempt") == 3
+                    and e.actor in (src.actor, src.data.get("with"))
+                    and not any(x.kind == "mind_pass" and x.actor == e.actor and x.parents[0] == src.id
+                                for x in events[src.id:e.id])):
+                out.append(f"event {e.id}: mind_pass {d} on {src.kind}, {asked} asked that day already")
+        elif e.kind == "mind_heard":
+            src = events[e.parents[0]]
+            ok = (src.kind == "voiced" and src.data.get("turn") == "pass" and src.data["to"] == e.actor
+                  and d.get("attempt") == 4 and set(d) <= {"kind", "attempt", "filed"}
+                  and not any(x.kind == "mind_heard" and x.parents[0] == src.id for x in events[src.id:e.id]))
+            if not ok:
+                out.append(f"event {e.id}: mind_heard {d} on {src.kind} {src.data}")
+        elif e.kind == "voiced":
+            m, src = events[e.parents[0]], events[e.parents[1]]
+            ok = (len(e.parents) == 3 and m.actor == e.actor and who(d["to"]) and d["to"] != e.actor
+                  and e.parents[2] == d["claim"] and m.id == e.id - 1 and isinstance(d["says"], str) and d["says"] != ""
+                  and m.parents[0] == src.id and set(d) - {"apart"} == {"to", "says", "claim", "turn"})
+            if ok and d["turn"] == "pass":
+                told = src.data.get("with") if src.kind == "talk" else src.data.get("to")
+                ok = (m.kind == "mind_pass"
+                      and ((src.kind == "talk" and {e.actor, d["to"]} == {src.actor, told})
+                           or (src.kind == "told" and (src.actor, told) == (e.actor, d["to"]))))
+                # the kind order: the last line of a teller's day is a theft's or a refusal's. The claim's kind is
+                # read where anyone still holds it; one nobody holds any more is not checked
+                k = next((c["k"] for o in st["agents"] for c in o.get("claims", []) if c["origin"] == d["claim"]), None)
+                day = m.data.get("filed", m.tick) // TICKS_PER_DAY
+                nth = sum(1 for x in events[:m.id + 1] if x.kind == "mind_pass" and x.actor == e.actor
+                          and x.data.get("filed", x.tick) // TICKS_PER_DAY == day)
+                if ok and k is not None and RANK[k] > 1 and nth >= vc["a_day"]:
+                    out.append(f"event {e.id}: line {nth} of the day's {vc['a_day']} said aloud for a {k} claim")
+            elif ok:
+                ok = d["turn"] == "heard" and m.kind == "mind_heard" and src.kind == "voiced" and src.actor == d["to"]
+            if not ok:
+                out.append(f"event {e.id}: voiced {d} on {m.kind} and {src.kind} {src.data}")
+            if bodies[e.id] is not None and bodies[e.id] in (e.actor, d.get("to")):
+                out.append(f"event {e.id}: a line said aloud by a player's body, or to it")
+        elif e.kind == "unvoiced":
+            src = events[e.parents[0]]
+            landed = src.kind == f"mind_{d.get('turn')}"  # the reply came and was not said: no words, or a body by then
+            want = ("talk", "told") if d.get("turn") == "pass" else ("voiced",)
+            ok = (set(d) == {"to", "turn", "why"} and d["why"] in VOICE_WHYS and d["turn"] in ("pass", "heard")
+                  and who(d["to"]) and d["to"] != e.actor
+                  and ((landed and d["why"] in ("no words", "body") and src.actor == e.actor and src.id == e.id - 1)
+                       or (not landed and d["why"] != "no words" and src.kind in want)))
+            if not ok:
+                out.append(f"event {e.id}: unvoiced {d} on {src.kind}")
+        elif e.parents and events[e.parents[0]].kind in ("mind_pass", "mind_heard"):
+            out.append(f"event {e.id}: {e.kind} on a voice call, whose words start nothing")
+    return out
+
+
 def log_violations(events: list[Event], start: int = 0) -> list[str]:
     """Ids dense from 0, known origins, parents earlier than the event, ticks non-decreasing."""
     out = []
@@ -594,6 +698,7 @@ class Checker:
         out += thing_violations(sim, self.things)
         out += deal_violations(sim.events, n0, sim.state.get("player", {}).get("agent"))
         out += relay_violations(sim.events, n0)
+        out += voice_violations(sim, n0)
         if [a["traits"] for a in sim.state["agents"]] != self.traits:
             out.append("a mind changed someone's traits")
         return [f"tick {self._tick}: {v}" for v in out]

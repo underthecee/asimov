@@ -13,14 +13,15 @@ from dataclasses import dataclass
 
 @dataclass
 class MindRequest:
-    kind: str          # plan | deliberate | reflect | answer | decide
+    kind: str          # plan | deliberate | reflect | answer | decide | pass | heard
     agent_id: int
     tick: int
     prompt: str
     prompt_hash: str
     view: dict         # perceived facts only (own state, people present, kin)
     seed: int | None = None  # sampling seed; None lets the mind derive one from the prompt
-    attempt: int = 0   # 1 for the engine's one retry of a cut-off reflection (T21); 2 for a private decision (text-1)
+    attempt: int = 0   # 1 for the engine's one retry of a cut-off reflection (T21); 2 for a private decision (text-1);
+    # 3 and 4 for a pass said aloud and its listener's answer (relay-2b: claims.PASS_ATTEMPT, HEARD_ATTEMPT)
     frequency_penalty_milli: int = 0  # thousandths; the T21 retry asks at 1000 (integers in the core)
     # text-1: an answer that offers a typed give also carries the engine's prompt for each thing a hearing can find
     # ({"food": ..., "nothing": ...}), for a mind that hears first and then writes its words to what it heard.
@@ -70,6 +71,11 @@ class StubMind:
         elif req.kind == "answer":  # say-3: a word back, warm or curt by agreeableness; it carries on as it was
             warm = v["traits"]["agreeableness"] > 500
             out = {"says": "Good to hear from you." if warm else "I've got things to do.", "next": "carry_on"}
+        elif req.kind == "pass":  # relay-2b: a stub can't word a claim; it says the engine's own sentence
+            out = {"says": f"Have you heard? {v['voice']['what']}."}
+        elif req.kind == "heard":  # and a listener answers in a line (behind the turn's state field, where it has one)
+            state = v["voice"].get("state")
+            out = {**({state[0]: state[1]} if state else {}), "says": "I hadn't heard that."}
         else:
             out = self._reflect(v)
         if req.kind == "answer" and v.get("tell"):

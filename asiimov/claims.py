@@ -35,6 +35,23 @@ open: the most tells one villager holds open for one player; past it, it takes n
 TELL_BEFORE_SAYS = False
 # relay-1b (F-a): a tell's true state, as an answer's first fields state it: still open, delivered, or lapsed
 TELL_STATES = {"open": "not yet told", "told": "told", "lapsed": "never got to"}
+# relay-2b (plan/relay-2b-notes.md; Steering 2026-12-03 08:44Z): the stake's own part, stakes["relay"]["voice"], for a
+# world where a claim that passes is said aloud and its listener answers in words. a_day: the most passes one villager
+# words in a day, as the teller; the rest pass silently, as they do without it. A world without it is relay-2a's.
+# The kind order (Steering 2026-12-03 11:03Z; Voice._voice_room): a claim that is neither a theft nor a refusal
+# (RANK over 1) uses only the lines before the day's last, which is kept for a theft or a refusal.
+VOICE = {"a_day": 3}
+# How a recorded voice call is found beside its villager's own request of the tick (0), a reflection's retry (1)
+# and a private decision (2): the teller's line, and the listener's turn.
+PASS_ATTEMPT, HEARD_ATTEMPT = 3, 4
+# relay-2b (Steering 2026-12-03 11:26Z, after the words read): a listener's turn is words only, and the engine holds
+# no act for it. The turn says so, state first, as an answer states a message's (F-a): the tail says "You do nothing
+# more about it now." with the facts, before the ask, and the reply opens with HEARD_STATE, a field with one value. The
+# second words read (2026-12-03, research/relay2/words-registration.md) passed this form on every bar, with 7 of 216
+# answers promising an act nothing holds; the plain turn, {says} (False), failed with 35 of 216. The plain form stays
+# behind the switch so that read's bank can be rebuilt.
+HEARD_STATES_NOTHING = True
+HEARD_STATE = ("you do now", "nothing")
 CUT = "…"  # how a cut quote ends, so a mind reads it as partial (Steering 2026-12-03 03:58Z)
 HEADING = "# What I've been told"
 SHOWN_ANSWER, SHOWN_DAY = 3, 2  # R7: the most claims an answer's prompt shows, and a plan's or a reflection's
@@ -106,6 +123,15 @@ def cut(quote: str, n: int) -> str:
 def said(c: dict) -> str:
     """The claim as one sentence, with its quoted words where it has any."""
     return c["what"] + (f': "{c["quote"]}"' if c["quote"] else "")
+
+
+def yours(c: dict, by: str) -> str:
+    """relay-2b: the claim as the engine says it to its holder, where a prompt speaks to "you" (the "# Now" of a
+    pass or of a listener's turn). First-hand, the holder is "you"; further out it is the claim's own sentence,
+    which names no "me". `by`: the name of the one it is about."""
+    if c["hops"]:
+        return said(c)
+    return WORDS[c["k"]].format(p=by, w="you", W="You", wv="you", x=c["x"]) + (f': "{c["quote"]}"' if c["quote"] else "")
 
 
 def line(c: dict, names: dict, ticks_per_day: int, stranger: bool = False) -> str:

@@ -34,6 +34,21 @@ func _init() -> void:
 		printerr("say doesn't read right: %s | %s | %s" % [said, heard, mute])
 		quit(1)
 		return
+	# relay-2b: what one villager says aloud to another, overheard in reach or only seen from further off
+	var names2 := {4: "Ari", 5: "Bo"}
+	var you := {"id": 3, "name": "Me"}
+	var tells := Words.describe({"kind": "voiced", "actor": 4, "origin": "rule", "tick": 9,
+			"data": {"to": 5, "says": "Cal gave me [food].", "turn": "pass"}}, you, names2)
+	var back := Words.describe({"kind": "voiced", "actor": 5, "origin": "rule", "tick": 9,
+			"data": {"to": 4, "says": "Did he.", "turn": "heard"}}, you, names2)
+	var far := Words.describe({"kind": "voiced", "actor": 4, "origin": "rule", "tick": 9, "data": {"to": 5}}, you, names2)
+	var none := Words.describe({"kind": "voiced", "actor": 5, "origin": "rule", "tick": 9,
+			"data": {"to": 4, "says": "", "turn": "heard"}}, you, names2)
+	if tells != "Ari tells Bo: \u201cCal gave me [lb]food].\u201d" or back != "Bo answers Ari: \u201cDid he.\u201d" \
+			or far != "Ari says something to Bo, too far off to hear." or none != "":
+		printerr("a line said aloud doesn't read right: %s | %s | %s | %s" % [tells, back, far, none])
+		quit(1)
+		return
 	var a := OS.get_cmdline_user_args()
 	me.scope = "inhabitant"
 	me.agent = int(a[1])

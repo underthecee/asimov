@@ -17,7 +17,7 @@ from asiimov import lint
 SIM = os.path.join(lint.PKG, "sim.py")
 # Sim's parts, by name here and not from lint's own table: the files its bases live in since the split of 2026-12-03.
 PARTS = ("sim_movement.py", "sim_economy.py", "sim_sickness.py", "sim_talk.py", "sim_claims.py", "sim_player.py",
-         "sim_things.py", "sim_deals.py")
+         "sim_things.py", "sim_deals.py", "sim_voice.py")
 
 
 def found(src, rule, path="asiimov/sim.py"):
@@ -202,6 +202,12 @@ def test_each_function_allowed_to_reach_the_mind_is_a_live_exception(monkeypatch
     hits = lint.lint_source(src, "asiimov/sim.py", ("order",))
     assert hits and {f.message.split("`")[-2] for f in hits if "used in" in f.message} \
         == {"_fly", "_send"}, hits
+    assert all("used in" in f.message or "called directly" in f.message for f in hits), hits
+    # relay-2b: and the voice calls' own in-flight function, in its part
+    with open(os.path.join(lint.PKG, "sim_voice.py")) as f:
+        part = f.read()
+    hits = lint.lint_source(part, "asiimov/sim_voice.py", ("order",))
+    assert hits and {f.message.split("`")[-2] for f in hits if "used in" in f.message} == {"_voice_fly"}, hits
     assert all("used in" in f.message or "called directly" in f.message for f in hits), hits
 
 

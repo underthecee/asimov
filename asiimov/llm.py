@@ -38,6 +38,9 @@ SCHEMAS = {
     # text-1: the private decision, a yes or a no and nothing else. Its prompt never holds the speaker's words.
     "decide": {"type": "object", "properties": {"answer": {"type": "string", "enum": ["yes", "no"]}},
                "required": ["answer"], "additionalProperties": False},
+    # relay-2b: a pass said aloud is one line and nothing else
+    "pass": {"type": "object", "properties": {"says": {"type": "string"}}, "required": ["says"],
+             "additionalProperties": False},
     "plan": {
         "type": "object",
         # minItems: a whole waking day, not one short block (one-block plans were 700/700 at eccd95d).
@@ -95,6 +98,12 @@ def schema_for(req: MindRequest) -> dict:
         for key in rest:
             props[key] = {"type": "string", "enum": list(tell)} if key == "tell" else base["properties"][key]
         return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+    if req.kind == "heard":
+        # relay-2b: a listener's turn is its words. Where its request carries the turn's state (claims.HEARD_STATE,
+        # with claims.HEARD_STATES_NOTHING), that field opens the reply, with its one value.
+        state = req.view["voice"].get("state")
+        props = {**({state[0]: {"type": "string", "enum": [state[1]]}} if state else {}), "says": {"type": "string"}}
+        return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
     if req.kind == "hear":  # text-1: the script arm's hearing call (Hearer)
         return {"type": "object", "properties": {"gives": {"type": "string", "enum": list(req.view["gives"])}},
                 "required": ["gives"], "additionalProperties": False}
@@ -121,7 +130,9 @@ def schema_for(req: MindRequest) -> dict:
     return {"anyOf": branches}
 
 
-LANE_KINDS = ("plan", "reflect")  # the calls the plan lane holds back; the player's reply never waits on them
+# The calls the plan lane holds back; the player's reply never waits on them. relay-2b: a pass said aloud and its
+# listener's answer wait there too, behind an answer-first call as plans do.
+LANE_KINDS = ("plan", "reflect", "pass", "heard")
 
 
 class LLMMind:

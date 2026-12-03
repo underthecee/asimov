@@ -19,6 +19,9 @@ SECTION_BUDGETS = {  # approximate tokens (chars / 4)
     # from engine 10, whose ask has a clause per offered action: at 450 it cut the people list in 24 of 289
     # stub deliberations (100 agents, 2 days), against 0 at engine 9.
     "situation_deliberate": 550,
+    # relay-2b: a pass said aloud states the claim and its source in the tail; a listener's turn quotes the line
+    # and states the claim as it now holds it.
+    "situation_pass": 400, "situation_heard": 450,
 }
 
 SCHEMA = """# How you act
@@ -56,12 +59,29 @@ SAYS_FIELD, TELL_FIELD = '"says":"..."', '"tell":"a name|nobody"'
 assert all(line.count(SAYS_FIELD) == 1 for line in (ANSWER_LINE, MOVE_ANSWER_LINE, GIVES_ANSWER_LINE))
 
 
+# relay-2b (plan/relay-2b-notes.md): a claim that passes is said aloud by its teller (kind pass), and its listener
+# answers (kind heard): words back and nothing else (Steering 2026-12-03 11:26Z). Each stands in the deliberate
+# line's place, as the answer's.
+PASS_LINE = 'For kind=pass: {"says":"..."}'
+NAMED_KINDS = ("answer", "pass", "heard")  # say-3b: words said aloud never see an id, so these prompts show none
+
+
+def heard_line() -> str:
+    """The SCHEMA line of a listener's turn: its words, behind the turn's one-value state field where
+    claims.HEARD_STATES_NOTHING has it stated first."""
+    first = '"{}":"{}",'.format(*claim_rules.HEARD_STATE) if claim_rules.HEARD_STATES_NOTHING else ""
+    return 'For kind=heard: {' + first + SAYS_FIELD + "}"
+
+
 def schema_text(actions=None, answer: bool = False, move: bool = False, gives: bool = False, tell: bool = False,
-                states=()) -> str:
+                states=(), line: str | None = None) -> str:
     """The SCHEMA section, with the deliberate line cut to `actions` when given, or swapped for the answer line
     (talk-1: the move answer's line for a line said with a chip; text-1: the gives line for a typed one; relay-1:
     any of them with the `tell` field, where the world offers one; relay-1b, F-a: `states`, [name, value] of the
-    fields the answer opens with, the true state of each message it took on for the speaker)."""
+    fields the answer opens with, the true state of each message it took on for the speaker; relay-2b: `line`, a
+    pass's or a listener's own line)."""
+    if line is not None:
+        return SCHEMA.replace(DELIBERATE_LINE, line, 1)
     if answer:
         line = MOVE_ANSWER_LINE if move else GIVES_ANSWER_LINE if gives else ANSWER_LINE
         both = f"{TELL_FIELD},{SAYS_FIELD}" if claim_rules.TELL_BEFORE_SAYS else f"{SAYS_FIELD},{TELL_FIELD}"
@@ -300,19 +320,22 @@ TOLD_BUDGET = 200  # relay-1: the "What I've been told" section, in tokens: thre
 
 
 def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=None, actions=None,
-                    move: bool = False, gives: bool = False, tell: bool = False, told=(), states=()) -> tuple[str, dict]:
+                    move: bool = False, gives: bool = False, tell: bool = False, told=(), states=(),
+                    line: str | None = None) -> tuple[str, dict]:
     """Stable sections first (prefix-cacheable), changing tail last. `actions`: a deliberation's offered
     actions, which its SCHEMA line lists. relay-1: `tell`, an answer's SCHEMA line has the tell field; `told`, the
     lines of claims the world shows this call (Sim._told_lines), as their own section just above "# Now", and
     only when there is one, so a prompt without claims is what it was. relay-1b: `states`, the answer line's first
-    fields (schema_text).
+    fields (schema_text). relay-2b: `line`, the SCHEMA line of a pass or a listener's turn; their prompts name people
+    as an answer's does.
 
     `edit(sections) -> sections` may drop or replace sections before clipping; the world never
     passes one, so its prompts are unchanged. asiimov.probe uses it for input ablations."""
-    files = render_files(agent, state, named=kind == "answer")
+    files = render_files(agent, state, named=kind in NAMED_KINDS)
     top_episodes = sorted(agent["episodes"], key=lambda e: (-e["importance"], -e["tick"]))[:8]
     sections = {
-        "schema": schema_text(actions, answer=kind == "answer", move=move, gives=gives, tell=tell, states=states),
+        "schema": schema_text(actions, answer=kind == "answer", move=move, gives=gives, tell=tell, states=states,
+                              line=line),
         "soul": files["soul.md"],
         "core": files["core.md"],
         "goals": files["goals.md"],

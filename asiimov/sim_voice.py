@@ -1,0 +1,229 @@
+"""relay-2b (plan/relay-2b-notes.md; Steering 2026-12-03 08:44Z, and 11:26Z after the words read): a claim that
+passes is said aloud, and its listener answers.
+
+A part of Sim (asiimov/sim.py), behind stakes["relay"]["voice"] (claims.VOICE). The claim still passes by rule, in
+the tick of its talk or its `told` (Claims._pass): the words come after and gate nothing, so what reaches whom is
+relay-2a's whatever a mind says, and a pass whose words never come is relay-2a's silent pass.
+
+  the line   `_pass` queues the pass (state["voice"]). The next commit files one request for the teller, kind `pass`,
+             beside its own request of the tick and never in its place. Its tail states the claim as the engine holds
+             it; the reply is {says}. Landed, it is a `voiced` event: the teller's words, said to the listener.
+  the answer a landed line queues the listener's one turn, kind `heard`: the line quoted whole, the claim as the
+             listener now holds it, and words back, a second `voiced`. Words only: the engine holds no act for this
+             turn (the words read of 2026-12-03 found a free act beside free words to be two separate choices), so
+             what a listener does about news comes through its ordinary plans, which show the claim. The teller gets
+             no turn back: 2 calls a voiced pass.
+  silent     a pass or a turn that is not asked is an `unvoiced` event with its reason: the one asked asleep, sick,
+             with a call out, or with a request of its own this tick; either of the two a player's body; the teller
+             past its day's share (the last line of which is kept for a theft or a refusal: _voice_room); the
+             listener asleep by then; or a reply with no words. A player's body neither says a mind's line nor is
+             said one: where a player takes either of the two while the call is out, the reply lands as `unvoiced`
+             too ("body"), and no turn follows.
+
+A voice call is out like a plan under pace-2 (state["voicing"], one a villager at a time): where pace-2 holds it
+lands two ticks on, elsewhere in the commit that filed it. Its words reach no memory: the pass already left its
+note with both, in the engine's words, and a line that drifts from the claim moves nobody further than the claim.
+"""
+import json
+from dataclasses import asdict
+
+from . import claims as claim_rules
+from .claims import HEARD_ATTEMPT, PASS_ATTEMPT, RANK, yours as claim_yours
+from .events import canonical
+from .memory import PASS_LINE, assemble_prompt, heard_line, prompt_hash
+from .minds import MindRequest, ReplayDivergence
+from .sim_base import SAY_MAX, TICKS_PER_DAY, _quotable
+from .sim_talk import ID_REF, clip_reply
+
+# The teller's ask. The wording is the words read's to pass (plan/relay-2b-notes.md, the bars).
+PASS_ASK = (" says is what you say to {who} now, aloud, in one line: tell them this in your own words, and add nothing"
+            " that is not written here.")
+# The listener's ask: words back, and nothing else (Steering 2026-12-03 11:26Z).
+HEARD_ASK = " You answer them now. says is what you say back to {who}, aloud, in one line."
+# claims.HEARD_STATES_NOTHING: the turn's true state, stated with the facts before the ask; the reply's first field says it again
+HEARD_NOTHING = " You do nothing more about it now."
+
+
+def pass_tail(who: str, claim: str, source: str = "", asker: str = "") -> str:
+    """The tail of a pass said aloud: whom the teller speaks to, the claim as the engine holds it for the teller,
+    where the teller has it from (`source`: who told it, or first-hand), and why it is said where there is a why: a
+    player's body asked for it (`asker`)."""
+    how = f", which {source} told you" if source else ", which you know first-hand"
+    reason = f" {asker} asked you to pass it on to {who}." if asker else ""
+    return f" You are talking with {who}. You tell them this{how}: {claim}.{reason}" + PASS_ASK.format(who=who)
+
+
+def heard_tail(who: str, line: str, claim: str, fact: str) -> str:
+    """The tail of a listener's turn: the teller's line whole, the engine's own sentence beside it (so a line that
+    drifts from the claim moves the listener no further than the claim does), one fact about the one it is about,
+    and the ask for its words. With claims.HEARD_STATES_NOTHING the turn's true state stands with the facts, before
+    the ask: nothing more is done about it now (Steering 2026-12-03 12:07Z, as contract-1's F4 placed it)."""
+    return (f' {who} just said to you: "{line}" What you now know of it: {claim}.{fact}'
+            + (HEARD_NOTHING if claim_rules.HEARD_STATES_NOTHING else "") + HEARD_ASK.format(who=who))
+
+
+class Voice:
+    # ------------------------------------------------------------------ relay-2b: a pass said aloud, and the listener's turn
+    def _voice(self) -> dict | None:
+        """relay-2b: this world's voice stake (claims.VOICE's parameters, under the relay stake), or None: every
+        pass is silent, no `pass` or `heard` call is made, and the log is relay-2a's."""
+        return (self._relay() or {}).get("voice")
+
+    def _voice_queue(self, y: dict, x: dict, c: dict, eid: int):
+        """`y` has just told `x` its claim `c` in event `eid` (Claims._pass): the pass waits to be said aloud. Filed
+        at the next commit (_voice_fly): this tick's for a `told` on an errand, the next tick's for a talk."""
+        if self._voice() is not None:
+            self.state.setdefault("voice", []).append({"k": "pass", "by": y["id"], "to": x["id"], "origin": c["origin"],
+                                                       "event": eid})
+
+    def _voice_no(self, a: dict, q: dict) -> str | None:
+        """Why the queued pass or turn `q` of villager `a` is not asked, or None. Neither of the two may be a player's
+        body: a body says no mind's line, and no mind's line is said to it (Review, #132). A pass also needs the
+        teller within its day's share for the claim's kind (_voice_room) and the listener still awake ("gone": it
+        sleeps). Neither needs the two still together: the pass was made in their talk, and the words only say it.
+        A villager has one voice call out at a time, and none beside a call or a request of its own."""
+        st, key, o = self.state, str(a["id"]), self.state["agents"][q["to"]]
+        if a["asleep"]:
+            return "asleep"
+        if self._possessed(a) or self._possessed(o):
+            return "body"
+        if key in st.get("sick", {}).get("ill", {}):
+            return "sick"
+        if not any(c["origin"] == q["origin"] for c in a.get("claims", [])):
+            return "no claim"
+        if q["k"] == "pass":
+            said, c = a.get("voiced", {}), next(c for c in a["claims"] if c["origin"] == q["origin"])
+            if (said["n"] if said.get("day") == st["tick"] // TICKS_PER_DAY else 0) >= self._voice_room(c):
+                return "share"
+            if o["asleep"]:
+                return "gone"
+        if key in st.get("inflight", {}) or key in st.get("voicing", {}):
+            return "in flight"
+        if a["id"] in self.pending or a["id"] in self.decides:
+            return "busy"
+        return None
+
+    def _voice_room(self, c: dict) -> int:
+        """How many lines of its day's share a teller may use on claim `c` (the kind order, Steering 2026-12-03
+        11:03Z): all `a_day` of them on a theft or a refusal (claims.RANK 0 and 1), and all but the last on anything
+        else, a gift, a met ask or a line someone said. So the day's last line is kept for a theft or a refusal,
+        and small news never takes it."""
+        n = self._voice()["a_day"]
+        return n if RANK[c["k"]] <= 1 else max(n - 1, 0)
+
+    def _voice_fly(self) -> dict:
+        """File the passes and turns that wait (state["voice"], in the order queued), each asked at once, and take
+        back the replies due now as {villager: (its flight record, the request, the reply)}, unapplied: _commit
+        applies them in _order, after every other reply of the tick. One not asked is an `unvoiced` event with its
+        reason. A call a restart lost is asked again here; replay serves it from the record."""
+        st, tick = self.state, self.state["tick"]
+        if self._voice() is None:
+            return {}
+        for q in st.pop("voice", []):
+            a = st["agents"][q["by"]]
+            no = self._voice_no(a, q)
+            if no is not None:
+                self._emit("unvoiced", "rule", a["id"], {"to": q["to"], "turn": q["k"], "why": no}, [q["event"]])
+                continue
+            req, prompt_tokens = self._voice_request(a, q)
+            if q["k"] == "pass":  # its day's share is counted as it is asked, like its own calls
+                day = tick // TICKS_PER_DAY
+                a["voiced"] = {"day": day, "n": (a["voiced"]["n"] if a.get("voiced", {}).get("day") == day else 0) + 1}
+            st.setdefault("voicing", {})[str(a["id"])] = {"req": canonical(asdict(req)), "prompt_tokens": prompt_tokens,
+                                                          "due": tick + 2 if self._pace2() else tick, "q": q}
+            self._vfut[a["id"]] = self._send(req)
+        due = {}
+        for key in sorted((k for k, f in st.get("voicing", {}).items() if f["due"] == tick), key=int):
+            f, aid = st["voicing"].pop(key), int(key)
+            req = MindRequest(**json.loads(f["req"]))
+            fut = self._vfut.pop(aid, None)
+            try:
+                reply = fut.result() if fut is not None else self.mind.decide(req)
+            except ReplayDivergence:
+                if self.expected is not None or fut is None:
+                    raise
+                reply = self.mind.decide(req)  # filed in a resumed log's tail, recorded past it: asked live now
+            due[aid] = (f, req, reply)
+        if not st.get("voicing", True):
+            del st["voicing"]
+        return due
+
+    def _voice_request(self, a: dict, q: dict) -> tuple[MindRequest, int]:
+        """The request for a queued pass (the teller's line) or turn (the listener's), and its prompt's tokens. The
+        prompt is the villager's own, people by name as an answer's, with the SCHEMA line and the tail of its kind."""
+        st, agents, tick = self.state, self.state["agents"], self.state["tick"]
+        o = agents[q["to"]]
+        c = next(c for c in a["claims"] if c["origin"] == q["origin"])
+        claim = claim_yours(c, agents[c["by"]]["name"])
+        view = self._view(a, self._occupancy)
+        view["voice"] = {"turn": q["k"], "with": o["id"], "claim": c["origin"], "what": c["what"]}
+        if q["k"] == "pass":
+            src = self.events[q["event"]]  # the talk it passed in, or the `told` of a tell
+            asker = src.data.get("for") if src.kind == "told" else None
+            tail = pass_tail(o["name"], claim, agents[c["from"]]["name"] if c["hops"] else "",
+                             agents[asker]["name"] if asker is not None else "")
+            situation = self._situation(a, view, "pass", tail)
+            line, attempt = PASS_LINE, PASS_ATTEMPT
+        else:
+            said = _quotable(self.events[q["event"]].data["says"], SAY_MAX)
+            fact = f" You know {agents[c['by']]['name']}." if c["by"] in self._has_met(a) else \
+                f" You have never met {agents[c['by']]['name']}."
+            situation = self._situation(a, view, "heard", heard_tail(o["name"], said, claim, fact))
+            if claim_rules.HEARD_STATES_NOTHING:  # the reply's first field, and its one value (llm.schema_for)
+                view["voice"]["state"] = list(claim_rules.HEARD_STATE)
+            line, attempt = heard_line(), HEARD_ATTEMPT
+        prompt, counts = assemble_prompt(a, st, q["k"], situation, line=line)
+        view = json.loads(json.dumps(view))  # the mind gets a copy
+        return MindRequest(q["k"], a["id"], tick, prompt, prompt_hash(prompt), view, attempt=attempt), sum(counts.values())
+
+    def _voice_says(self, out: dict | None) -> str:
+        """The words of a voice reply, as a spoken answer's are kept (Talk._reply): one line, an engine id said
+        aloud turned into its name, clipped at a sentence end."""
+        said = (out or {}).get("says")
+        says = " ".join(said.split()) if isinstance(said, str) else ""
+        agents = self.state["agents"]
+        says = ID_REF.sub(lambda m: agents[int(m.group(1))]["name"] if int(m.group(1)) < len(agents) else "someone",
+                          says)
+        return clip_reply(" ".join(says.split()))
+
+    def _voice_land(self, a: dict, f: dict, req: MindRequest, reply, out: dict | None):
+        """A voice call's reply lands (called by _commit, in _order): its mind event, found by the tick it was filed
+        and its own attempt, then what it comes to."""
+        q = f["q"]
+        data = {"kind": req.kind, "attempt": req.attempt}
+        if req.tick != self.state["tick"]:
+            data["filed"] = req.tick
+        eid = self._emit_mind(req, reply, data, [q["event"]], f["prompt_tokens"])
+        if q["k"] == "pass":
+            self._said_pass(a, q, eid, out)
+        else:
+            self._said_back(a, q, eid, out)
+
+    def _said_pass(self, a: dict, q: dict, eid: int, out: dict | None):
+        """The teller's line: a `voiced` event, its causes the call, the talk or `told` it was passed in and the
+        claim's first cause; and the listener's turn waits. No words, no `voiced` and no turn; nor where a player
+        took either of the two while the call was out (pace-2)."""
+        says, o = self._voice_says(out), self.state["agents"][q["to"]]
+        mute = "body" if self._possessed(a) or self._possessed(o) else None if says else "no words"
+        if mute:  # an `unvoiced` reason, not a receipt's `why`
+            self._emit("unvoiced", "rule", a["id"], {"to": q["to"], "turn": "pass", "why": mute}, [eid])
+            return
+        vid = self._emit("voiced", "rule", a["id"], {"to": q["to"], "says": says, "claim": q["origin"], "turn": "pass",
+                                                     **({"apart": True} if self._apart(a, o) else {})},
+                         [eid, q["event"], q["origin"]])
+        self.state.setdefault("voice", []).append({"k": "heard", "by": q["to"], "to": a["id"], "origin": q["origin"],
+                                                   "event": vid})
+
+    def _said_back(self, a: dict, q: dict, eid: int, out: dict | None):
+        """The listener's answer: its words back, a second `voiced`, its causes the call, the teller's line it
+        answers and the claim's first cause. Words only: they move nothing, start nothing and hold it to nothing,
+        whatever they say; no field of the reply but `says` is read. No words, no `voiced`; nor where a player took
+        either of the two while the call was out."""
+        teller, says = self.state["agents"][q["to"]], self._voice_says(out)
+        mute = "body" if self._possessed(a) or self._possessed(teller) else None if says else "no words"
+        if mute:
+            self._emit("unvoiced", "rule", a["id"], {"to": teller["id"], "turn": "heard", "why": mute}, [eid])
+            return
+        self._emit("voiced", "rule", a["id"], {"to": teller["id"], "says": says, "claim": q["origin"], "turn": "heard",
+                                                **({"apart": True} if self._apart(a, teller) else {})},
+                   [eid, q["event"], q["origin"]])

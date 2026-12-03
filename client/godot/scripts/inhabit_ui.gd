@@ -170,7 +170,7 @@ static func describe(e: Dictionary, me: Dictionary, names: Dictionary, kinds := 
 	## at this villager adds what that villager said of it, its own mind's words (the server's `says`).
 	## deal-1: `kinds` names a thing's kind by id (offer_box.learn), for an offer or a deal that names things.
 	var line := _line(e, me, names, kinds)
-	if line == "" or e.get("kind") == "reply":  # a reply's `says` is its line already
+	if line == "" or e.get("kind") in ["reply", "voiced"]:  # a reply's `says` is its line already (relay-2b: a line said aloud too)
 		return line
 	return line + said(e.get("data", {}))
 
@@ -306,6 +306,15 @@ static func _line(e: Dictionary, me: Dictionary, names: Dictionary, kinds := {})
 			if cant != "":  # aipt3: 22 of 46 typed asks went to someone with nothing to spare, and no reply said so
 				return "[color=#f0c060]%s[/color]\n    [color=#8a93a6]%s[/color]" % [line, cant]
 			return "[color=#f0c060]%s[/color]" % line if to_you else line
+		"voiced":  # relay-2b: what one villager says aloud to another as it passes something on, and the answer
+			var other := _who(d.get("to"), me_id, names)
+			if not d.has("says"):  # seen speaking, from too far to hear
+				return "%s says something to %s, too far off to hear." % [a, other]
+			var heard := str(d.get("says", ""))
+			if heard == "":
+				return ""
+			return "%s %s %s: \u201c%s\u201d" % [a, "answers" if str(d.get("turn", "")) == "heard" else "tells", other,
+					heard.replace("[", "[lb]")]
 		"plan_receipt":
 			return "You plan your day." if d.get("ok", false) else ""
 		"receipt":

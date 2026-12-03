@@ -359,7 +359,7 @@ func _feed(evs: Array) -> void:
 			if e["kind"] == "reply" and str(e["data"].get("next", "")) == "leave" and e["data"].get("with") != null \
 					and int(e["data"]["with"]) == int(client.me["id"]):
 				leaving[int(e["actor"])] = int(e["tick"])  # pt11: not a Talk target while they walk off
-			if e["kind"] in ["said", "reply", "deal", "ask", "offered"]:  # say-1: spoken words (talk-1: and deals, asks; deal-1: offers) go where talk is read
+			if e["kind"] in ["said", "reply", "deal", "ask", "offered", "voiced"]:  # say-1: spoken words (talk-1: and deals, asks; deal-1: offers; relay-2b: what villagers say to each other) go where talk is read
 				_append(ui["said"], at)
 				var words := str(e["data"].get("text" if e["kind"] == "said" else "says", ""))
 				if words != "" and _caught_up:
