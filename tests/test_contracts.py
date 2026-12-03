@@ -783,3 +783,18 @@ def test_the_flag_starts_a_new_world_only_and_the_runner_takes_a_promise(tmp_pat
     assert "contracts" not in serve.stakes  # not part of --sandbox until a play read has asked for it
     live.main(["--out", str(tmp_path / "sc"), "--no-warm-up", "--agents", "8", "--sandbox", "--relay", "--contracts"])
     assert serve.stakes["contracts"] == {} and {"things", "hold", "relay"} <= set(serve.stakes)
+
+
+def test_the_clients_promise_rules_are_the_engines():
+    """client/godot/scripts/promise_list.gd mirrors the due slots, the day's length and a promise's limits, so the
+    Trade panel offers only due times and counts the engine takes. A change to one fails here until the other follows."""
+    import os
+    import re
+    src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "client", "godot", "scripts",
+                            "promise_list.gd")).read()
+    const = lambda name: re.search(rf"^const {name} := (.+?)\s*(?:#.*)?$", src, re.M).group(1)  # noqa: E731
+    assert json.loads(re.sub(r"(\d+):", r'"\1":', const("SLOTS"))) == {str(k): v for k, v in contracts.SLOTS.items()}
+    assert int(const("DAY")) == TICKS_PER_DAY and int(const("DUE_MIN")) == contracts.DUE_MIN
+    assert int(const("MAX_DAYS")) == DEFAULTS["max_days"]
+    assert json.loads(const("MAX")) == {"food": DEFAULTS["max_food"], "coin": DEFAULTS["max_coin"]}
+    assert json.loads(const("COUNTS")) == list(contracts.COUNTS)

@@ -154,9 +154,10 @@ func fire(family: int) -> String:
 
 
 func act(action: String, target: int = -1, place: String = "", text: String = "", move: String = "",
-		price: int = -1, thing: int = -1, give = null, want = null) -> String:
+		price: int = -1, thing: int = -1, give = null, want = null, later = null) -> String:
 	## things-1: `thing` is the id of the thing a take, drop, use or hand names, and only theirs.
 	## deal-1: `give` and `want` are an offer's two sides (offer_box.side), and only an offer's: it carries both.
+	## contract-1: `later` is the promise in an offer (promise_list.later), in a world that holds them.
 	## Inhabitant scope: the body's act. Its ack names the act event; the receipt follows in a tick's events.
 	## `place` is go_to's (engine 24), and only go_to's; `text` is say's (say-1), and only say's. `move` (talk-1) is
 	## a say's chip, "asks_food" or "wants_to_buy_food"; a buy carries the `price` shown.
@@ -179,6 +180,10 @@ func act(action: String, target: int = -1, place: String = "", text: String = ""
 	if give != null or want != null:
 		args["give"] = give if give != null else {}
 		args["want"] = want if want != null else {}
+	if later != null:
+		args["give"] = args.get("give", {})
+		args["want"] = args.get("want", {})
+		args["later"] = later
 	_send({"type": "intent", "id": id, "verb": "act", "args": args, "seen_tick": view_tick})
 	return id
 

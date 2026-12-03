@@ -7,6 +7,7 @@ extends RefCounted
 # (asiimov/verbs.py), written out as verb_words.gd by `python -m asiimov.verbs`. Change them there.
 const VerbWords := preload("res://scripts/verb_words.gd")
 const Offer := preload("res://scripts/offer_box.gd")
+const Promises := preload("res://scripts/promise_list.gd")
 const VERB := VerbWords.VERB
 const ACTION := VerbWords.ACTION
 const NOW := VerbWords.NOW
@@ -285,12 +286,21 @@ static func _line(e: Dictionary, me: Dictionary, names: Dictionary, kinds := {})
 			var to := _who(d.get("with"), me_id, names)
 			if not d.has("gives"):  # seen from too far to hear the terms
 				return "%s offer%s %s a trade." % [a, "" if mine else "s", to]
+			if d.has("later"):  # contract-1: an offer with a promise in it, each part with its time
+				var t := Promises.terms(d["gives"], d.get("gets", {}), d["later"], int(e.get("tick", 0)), kinds)
+				if t[0] == "":
+					return "%s ask%s %s for %s." % [a, "" if mine else "s", to, t[1]]
+				if t[1] == "":
+					return "%s offer%s %s %s, asking nothing back." % [a, "" if mine else "s", to, t[0]]
+				return "%s offer%s %s %s for %s." % [a, "" if mine else "s", to, t[0], t[1]]
 			if Offer.empty(d["gives"]):
 				return "%s ask%s %s for %s." % [a, "" if mine else "s", to, Offer.words(d["gets"], kinds)]
 			return "%s offer%s %s %s for %s." % [a, "" if mine else "s", to, Offer.words(d["gives"], kinds),
 					Offer.words(d["gets"], kinds)]
 		"deal":  # talk-1: what a yes moved, or why it moved nothing
 			return deal_line(d, me_id, names, kinds)
+		"contract", "kept", "breach", "missed", "mended":  # contract-1: a promise made, kept, broken, late, made good
+			return promise_line(e, me_id, names)
 		"reply":  # say-1: a villager's answer to what was said to it
 			if not d.has("says"):  # reach-1: seen answering, from too far to hear
 				return "%s answers %s, too far off to hear." % [a, _who(d.get("with"), me_id, names)]
@@ -411,6 +421,8 @@ static func _offer_deal(d: Dictionary, me_id: int, names: Dictionary, kinds: Dic
 	if not d.get("ok", false):
 		var why: String = WHY.get(str(d.get("why", "")), str(d.get("why", "")))
 		return "[color=#e07070]%s said yes, but nothing changed hands: %s.[/color]" % [_who(d.get("to"), me_id, names, true), why]
+	if Offer.empty(g) and Offer.empty(w):
+		return ""  # contract-1: a yes to a bare promise moves nothing now; the promise has its own line
 	var line := "%s and %s make a trade." % [a, b]
 	if Offer.empty(w) and not Offer.empty(g):  # a gift: nothing asked back
 		line = "%s gave %s %s." % [a, b, Offer.words(g, kinds)]
@@ -419,6 +431,43 @@ static func _offer_deal(d: Dictionary, me_id: int, names: Dictionary, kinds: Dic
 	elif not Offer.empty(g):
 		line = "%s traded with %s: %s gave %s and got %s." % [a, b, "you" if mine else "they", Offer.words(g, kinds), Offer.words(w, kinds)]
 	return "[color=#80d080]%s[/color]" % line if mine else line
+
+
+static func promise_line(e: Dictionary, me_id: int, names: Dictionary) -> String:
+	## contract-1: what happened to a promise, as the one who made it, the one it was made to, or a bystander.
+	## Never why a word was broken: the engine keeps that with the one who broke it.
+	var d: Dictionary = e.get("data", {})
+	var tick := int(e.get("tick", 0))
+	var by_me: bool = e.get("actor") != null and int(e["actor"]) == me_id
+	var a := _who(e.get("actor"), me_id, names, true)
+	if e["kind"] == "contract":
+		var b := _who(d.get("with"), me_id, names)
+		var said := []
+		for c in d.get("clauses", []):
+			if str(c.get("state", "")) != "open":
+				continue
+			var owes := "%s owe%s %s %s %s" % [_who(c["by"], me_id, names), "" if int(c["by"]) == me_id else "s",
+					_who(c["to"], me_id, names), Offer.words(c.get("what", {}), {}), Promises.when(c.get("due"), tick)]
+			said.append(owes)
+		var line := "%s and %s make a promise%s." % [a, b, "" if said.is_empty() else ": " + "; ".join(said)]
+		var mine: bool = d.get("parties", []).any(func(p): return int(p) == me_id)
+		return "[color=#80d080]%s[/color]" % line if mine else line
+	var to := _who(d.get("to"), me_id, names)
+	var to_me: bool = d.get("to") != null and int(d["to"]) == me_id
+	match e["kind"]:
+		"kept":
+			var line := "%s handed %s %s, as promised." % [a, to, Offer.words(d.get("gives", {}), {})]
+			return "[color=#80d080]%s[/color]" % line if by_me or to_me else line
+		"mended":
+			var line := "%s handed %s %s and made good a broken word." % [a, to, Offer.words(d.get("gives", {}), {})]
+			return "[color=#80d080]%s[/color]" % line if by_me or to_me else line
+		"breach":
+			var line := "%s broke %s word to %s: %s was owed." % [a, "your" if by_me else "their", to, Offer.words(d.get("owed", {}), {})]
+			return "[color=#e07070]%s[/color]" % line if by_me or to_me else line
+		"missed":
+			var then := "it is now owed %s" % Promises.when(d.get("due"), tick)
+			return "%s couldn't hand %s what %s promised: %s." % [a, to, "you" if by_me else "they", then]
+	return ""
 
 
 static func deal_line(d: Dictionary, me_id: int, names: Dictionary, kinds := {}) -> String:

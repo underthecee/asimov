@@ -1,0 +1,233 @@
+# Headless, against a running live server started paused with --sandbox --contracts and stepped to a waking hour:
+#   godot --headless --path client/godot --script res://tests/test_promises.gd -- ws://127.0.0.1:8775/ AGENT
+# contract-1: the Trade panel's "later" part and the list of promises (promise_list.gd), the words for an offer
+# with a promise in it and for what happens to a promise (inhabit_ui.gd), with no server; then a live round with
+# whoever the server says is in reach: an offer that pays now for food later is put to the villager with its
+# `later`, and a yes makes a contract the list shows. Exits 1 on any failure or timeout.
+extends SceneTree
+
+const LiveClient := preload("res://scripts/live_client.gd")
+const Words := preload("res://scripts/inhabit_ui.gd")
+const Promises := preload("res://scripts/promise_list.gd")
+
+var god := LiveClient.new()
+var me := LiveClient.new()
+var started := 0
+var done := false
+var phase := 0
+var ticks := 0
+var to := -1
+var act_id := ""
+var sent := -1
+var due := -1
+
+
+func _init() -> void:
+	_start()
+
+
+func _start() -> void:
+	var why := _words()
+	if why != "":
+		return _fail(why)
+	var a := OS.get_cmdline_user_args()
+	me.scope = "inhabitant"
+	me.agent = int(a[1])
+	god.failed.connect(func(r): _fail("god client failed: " + r))
+	me.failed.connect(func(r): _fail("inhabitant client failed: " + r))
+	me.welcomed.connect(_on_welcome)
+	me.ticked.connect(_on_tick)
+	started = Time.get_ticks_msec()
+	if god.connect_to(a[0]) != OK or me.connect_to(a[0]) != OK:
+		_fail("cannot connect to " + a[0])
+
+
+func _words() -> String:
+	## The rules and every line, with no server; "" or what reads wrong.
+	# tick 80 is 13:20 on Day 0: noon has passed, dusk (108) is over an hour off
+	if Promises.dues(80) != [108, 216, 252, 360] or Promises.dues(103) != [216, 252, 360] or Promises.dues(60) != [72, 108, 216, 252]:
+		return "the due times read %s, %s, %s" % [Promises.dues(80), Promises.dues(103), Promises.dues(60)]
+	var said := [Promises.when(108, 80), Promises.when(216, 80), Promises.when(360, 80), Promises.when(null, 80)]
+	if said != ["by dusk today", "by noon tomorrow", "by noon on Day 3", "when you next meet"]:
+		return "a due time reads %s" % [said]
+	if JSON.stringify(Promises.side({"food": 9, "coin": 0})) != "{\"food\":3}" or Promises.later({}, {}, 108) != null:
+		return "a promised side isn't capped, or an empty promise isn't nothing"
+	var l = Promises.later({}, {"food": 1}, 108)
+	if JSON.stringify(l) != "{\"due\":108,\"give\":{},\"want\":{\"food\":1}}":
+		return "the act's later reads %s" % JSON.stringify(l)
+	var sums := [Promises.summary({"coin": 4}, {}, l, "Ari", 80, {}),
+			Promises.summary({}, {}, l, "Ari", 80, {}),
+			Promises.summary({}, {}, Promises.later({"coin": 3}, {}, 216), "Ari", 80, {}),
+			Promises.summary({"coin": 2}, {"food": 1}, Promises.later({"coin": 2}, {}, 108), "Ari", 80, {}),
+			Promises.summary({"coin": 2}, {"food": 1}, null, "Ari", 80, {}), Promises.summary({}, {}, null, "Ari", 80, {})]
+	var sums_should := ["Offer Ari 4 coin now for 1 food by dusk today.", "Ask Ari for 1 food by dusk today, offering nothing.",
+			"Offer Ari 3 coin by noon tomorrow, asking nothing back.",
+			"Offer Ari 2 coin now and 2 coin by dusk today for 1 food now.", "Offer Ari 2 coin for 1 food.", ""]
+	if sums != sums_should:
+		return "the panel's line reads %s" % [sums]
+	var who := {"id": 3, "name": "Me", "home": "home_0"}
+	var names := {4: "Ari", 7: "Bo"}
+	var ev := func(id: int, kind: String, actor: int, tick: int, d: Dictionary) -> Dictionary:
+		return {"id": id, "kind": kind, "actor": actor, "origin": "rule", "tick": tick, "parents": [1], "data": d}
+	var clauses := [{"by": 3, "to": 4, "kind": "hand", "what": {"coin": 4}, "due": null, "state": "done", "event": 9},
+			{"by": 4, "to": 3, "kind": "hand", "what": {"food": 1}, "due": 108, "state": "open", "event": null}]
+	var evs := [
+		ev.call(8, "offered", 3, 80, {"with": 4, "gives": {"coin": 4}, "gets": {}, "place": "woods", "later": l}),
+		ev.call(9, "deal", 3, 81, {"move": "offer", "from": 3, "to": 4, "gives": {}, "gets": {}, "ok": true}),
+		ev.call(10, "contract", 3, 81, {"parties": [3, 4], "with": 4, "clauses": clauses}),
+		ev.call(11, "missed", 4, 108, {"contract": 10, "clause": 1, "to": 3, "due": 216}),
+		ev.call(12, "kept", 4, 200, {"contract": 10, "clause": 1, "to": 3, "gives": {"food": 1}}),
+		ev.call(13, "breach", 4, 217, {"contract": 10, "clause": 1, "to": 3, "owed": {"food": 1}}),
+		ev.call(14, "mended", 4, 230, {"contract": 10, "clause": 1, "to": 3, "gives": {"food": 1}, "breach": 13}),
+		ev.call(15, "contract", 4, 81, {"parties": [4, 7], "with": 7, "clauses": [
+				{"by": 7, "to": 4, "kind": "hand", "what": {"coin": 2}, "due": 252, "state": "open", "event": null}]}),
+		ev.call(16, "breach", 3, 217, {"contract": 20, "clause": 0, "to": 4, "owed": {"coin": 2}, "why": "late"})]
+	var got := evs.map(func(e): return Words.describe(e, who, names))
+	var should := [
+		"You offer Ari 4 coin now for 1 food by dusk today.",
+		"",
+		"[color=#80d080]You and Ari make a promise: Ari owes you 1 food by dusk today.[/color]",
+		"Ari couldn't hand you what they promised: it is now owed by noon tomorrow.",
+		"[color=#80d080]Ari handed you 1 food, as promised.[/color]",
+		"[color=#e07070]Ari broke their word to you: 1 food was owed.[/color]",
+		"[color=#80d080]Ari handed you 1 food and made good a broken word.[/color]",
+		"Ari and Bo make a promise: Bo owes Ari 2 coin by dusk tomorrow.",
+		"[color=#e07070]You broke your word to Ari: 2 coin was owed.[/color]"]
+	for i in should.size():
+		if got[i] != should[i]:
+			return "line %d reads \"%s\", not \"%s\"" % [i, got[i], should[i]]
+	# the list: it follows only your own contracts, a miss moves the due time, a kept word closes the contract
+	var book := {}
+	for e in evs.slice(0, 3) + [evs[7]]:
+		Promises.take(book, e, 3)
+	if Promises.lines(book, 3, names, 81) != ["Ari owes you 1 food by dusk today."]:
+		return "the list reads %s after the yes" % [Promises.lines(book, 3, names, 81)]
+	Promises.take(book, evs[3], 3)
+	if Promises.lines(book, 3, names, 110) != ["Ari owes you 1 food by noon tomorrow."]:
+		return "the list reads %s after the miss" % [Promises.lines(book, 3, names, 110)]
+	var broke := book.duplicate(true)
+	Promises.take(broke, evs[5], 3)
+	if Promises.lines(broke, 3, names, 217) != ["[color=#e07070]Ari broke their word to you: 1 food is still owed.[/color]"]:
+		return "the list reads %s after the breach" % [Promises.lines(broke, 3, names, 217)]
+	Promises.take(broke, evs[6], 3)
+	Promises.take(book, evs[4], 3)
+	if not book.is_empty() or not broke.is_empty():
+		return "a kept or mended word leaves its contract in the list: %s, %s" % [book, broke]
+	var two := {}
+	Promises.take(two, ev.call(30, "contract", 3, 81, {"parties": [3, 4], "with": 4, "clauses": [
+			{"by": 3, "to": 4, "what": {"coin": 4}, "due": 252, "state": "open"},
+			{"by": 4, "to": 3, "what": {"food": 1}, "due": 108, "state": "open"}]}), 3)
+	if Promises.lines(two, 3, names, 81) != ["You owe Ari 4 coin by dusk tomorrow.", "Ari owes you 1 food by dusk today."]:
+		return "the list reads %s with a clause each way" % [Promises.lines(two, 3, names, 81)]
+	return ""
+
+
+func _on_welcome(m: Dictionary) -> void:
+	var act: Dictionary = m["verbs"]["act"]
+	if not Promises.held(act) or not "settle" in act["action"]:
+		return _fail("the welcome doesn't offer `later` and `settle`: start the server with --contracts (%s)" % [act.keys()])
+	var slots := {}
+	for k in act["later"]["due"]:
+		slots[int(k)] = str(act["later"]["due"][k])
+	if slots != Promises.SLOTS or me.ticks_per_day() != Promises.DAY:
+		return _fail("the engine's due times are %s in a day of %d ticks, not the client's" % [slots, me.ticks_per_day()])
+	god.control("step")
+
+
+func _receipt(id: String) -> Dictionary:
+	var ack: Dictionary = me.acks.get(id, {})
+	if ack.get("status") != "applied":
+		return {}
+	for e in me.seen_events:
+		if e["kind"] == "receipt" and not e["parents"].is_empty() and int(e["parents"][0]) == int(ack["event"]):
+			return e
+	return {}
+
+
+func _on_tick(m: Dictionary) -> void:
+	var v: Dictionary = m["view"]
+	ticks += 1
+	if v["asleep"]:
+		return _fail("villager %d is asleep at tick %d: start the test at a waking hour" % [me.agent, int(v["tick"])])
+	var near: Array = v.get("offer", {}).get("offer", [])
+	match phase:
+		0:  # someone awake in reach; walk up to whoever is at this place if nobody is
+			if near.is_empty():
+				var awake: Array = v["present"].filter(func(p): return not p["asleep"])
+				if not awake.is_empty():
+					me.walk(Vector2i(int(awake[0]["pos"][0]), int(awake[0]["pos"][1])))
+			else:
+				to = int(near[0])
+				if int(v["coin"]) < 5:
+					return _fail("the body has under 5 coin to pay ahead with: %s" % [v])
+				var dues := Promises.dues(int(v["tick"]))
+				due = int(dues[0])
+				sent = int(v["tick"])
+				act_id = me.act("offer", to, "", "", "", -1, -1, {"coin": 5}, {}, Promises.later({}, {"food": 1}, due))
+				phase = 1
+		1:  # put to the villager with its promise; a yes comes with a contract, and the list shows what is owed
+			var r := _receipt(act_id)
+			if r.is_empty():
+				if int(v["tick"]) - sent > 2:
+					return _fail("no receipt for the offer")
+			elif not r["data"].get("ok", false):
+				if r["data"].get("why") in ["target not here", "target asleep"]:
+					phase = 0
+					return god.control("step")
+				if not Words.WHY.has(str(r["data"].get("why", ""))):
+					return _fail("the offer was refused with a reason the client has no words for: %s" % [r["data"]])
+				print("offer refused by a limit: %s" % Words.describe(r, me.me, {to: "them"}))
+				return _pass()
+			else:
+				var offered: Array = me.seen_events.filter(func(e): return e["kind"] == "offered" and int(e["actor"]) == me.agent \
+						and int(e["tick"]) >= sent)
+				if offered.is_empty() or not offered[0]["data"].has("later") or int(offered[0]["data"]["later"]["due"]) != due:
+					return _fail("the offer wasn't put with its promise: %s" % [offered])
+				var line := Words.describe(offered[0], me.me, {to: "them"})
+				if not line.begins_with("You offer them 5 coin now for 1 food by "):
+					return _fail("the offer reads \"%s\"" % line)
+				var reply: Array = me.seen_events.filter(func(e): return e["kind"] == "reply" and int(e["actor"]) == to \
+						and int(e["tick"]) >= sent and int(e["data"]["with"]) == me.agent and e["data"].has("answer"))
+				if reply.is_empty():
+					if int(v["tick"]) - sent > 4:
+						return _fail("no answer to the offer within 4 ticks")
+				else:
+					var book := {}
+					for e in me.seen_events:
+						Promises.take(book, e, me.agent)
+					var list := Promises.lines(book, me.agent, {to: "them"}, int(v["tick"]))
+					var yes := str(reply[0]["data"]["answer"]) == "yes"
+					var made: Array = me.seen_events.filter(func(e): return e["kind"] == "contract" and int(e["tick"]) >= sent)
+					if yes != (not made.is_empty()) or yes != (list == ["them owes you 1 food %s." % Promises.when(due, int(v["tick"]))]):
+						return _fail("answer %s, contract %s, and the list reads %s" % [reply[0]["data"]["answer"], made, list])
+					print("offered %d 5 coin now for 1 food later at tick %d, answered %s; the list: %s" % [to, sent,
+							reply[0]["data"]["answer"], list])
+					if yes:
+						print(Words.describe(made[0], me.me, {to: "them"}))
+					return _pass()
+	if ticks > 200:
+		return _fail("nobody awake in reach to trade with in 200 ticks (phase %d)" % phase)
+	god.control("step")
+
+
+func _pass() -> void:
+	done = true
+	quit(0)
+
+
+func _fail(why: String) -> void:
+	if done:
+		return
+	done = true
+	printerr(why)
+	quit(1)
+
+
+func _process(_delta: float) -> bool:
+	if done:
+		return true
+	god.poll()
+	me.poll()
+	if Time.get_ticks_msec() - started > 60000:
+		_fail("timed out after %d ticks" % ticks)
+	return false

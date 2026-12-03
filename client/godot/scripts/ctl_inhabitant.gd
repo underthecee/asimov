@@ -10,6 +10,7 @@ const Plan := preload("res://scripts/plan_queue.gd")
 const TalkBox := preload("res://scripts/talk_box.gd")
 const Keys := preload("res://scripts/walk_keys.gd")
 const Offer := preload("res://scripts/offer_box.gd")
+const Promises := preload("res://scripts/promise_list.gd")
 
 var names := {}             # inhabitant: id -> name, from what the server sent (welcome, present, kin)
 var roles := {}             # inhabitant: id -> role, from the welcome's people and the present list
@@ -52,6 +53,11 @@ var trade_to := -1           # deal-1: whom the Trade panel is open on, or -1 (c
 var trade_n := {"give": {}, "want": {}}  # the counts picked on each side, by name (food, coin, a thing's kind)
 var trade_spin := {"give": {}, "want": {}}  # each side's count boxes, by name
 var offer_out := {}          # villager id -> true while an offer of yours waits on their answer
+var trade_later := {"give": {}, "want": {}}  # contract-1: the counts promised for later on each side (food, coin)
+var trade_later_spin := {"give": {}, "want": {}}  # their count boxes
+var trade_dues := []         # the due times the Trade panel offers now, soonest first (ticks)
+var promises := {}           # contract-1: the contracts you are part of, followed from events (promise_list.gd)
+var promises_at := 0         # how many of the client's seen events that list has taken in
 var _menu_key := ""
 var _caught_up := false
 var _talk_key := ""
@@ -131,6 +137,11 @@ func _build_inhabit_ui() -> void:
 	# carry gets one green line here, in a fixed spot above the feed, built from the engine's own events
 	ui["goods"] = _panel(feed_box, "What you carry: last changes")
 	ui["goods"].text = "[color=#8a93a6]Nothing has changed hands yet.[/color]"
+	# contract-1: what you owe and are owed, in a fixed spot, shown while any promise of yours stands
+	ui["promises"] = _panel(feed_box, "Promises")
+	ui["promises_head"] = feed_box.get_child(feed_box.get_child_count() - 2)
+	ui["promises"].visible = false
+	ui["promises_head"].visible = false
 	ui["feed"] = _panel(feed_box, "What's happening", true)
 	ui["feed"].size_flags_stretch_ratio = 1.3
 	# aipt1 (fix 1): a yes/no ask waits on you for a few ticks, then your habits answer. It sat among 25 action rows
@@ -196,8 +207,17 @@ func _build_inhabit_ui() -> void:
 	var trade_name := Label.new()
 	trade_name.add_theme_color_override("font_color", Color(0.65, 0.75, 0.9))
 	trade_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	trade_name.clip_text = true  # a long name gives way to the buttons beside it, never widens the column
 	trade_head.add_child(trade_name)
 	ui["trade_name"] = trade_name
+	# contract-1: the later row stays folded until asked for, so the feed under an open panel keeps its room
+	var trade_later_on := CheckButton.new()
+	trade_later_on.text = "Later"
+	trade_later_on.tooltip_text = "Add a promise: what each of you hands over later, and by when"
+	trade_later_on.visible = false
+	trade_later_on.toggled.connect(func(_on): _refresh_trade())
+	trade_head.add_child(trade_later_on)
+	ui["trade_later_on"] = trade_later_on
 	var trade_close := Button.new()
 	trade_close.text = "Close"
 	trade_close.pressed.connect(_trade_open.bind(-1))
@@ -206,6 +226,32 @@ func _build_inhabit_ui() -> void:
 		var r := HFlowContainer.new()
 		trade.add_child(r)
 		ui["trade_" + k] = r
+	# contract-1: what each of you hands over later, and by when. The engine holds it as a promise once they say
+	# yes. One row that wraps.
+	var trade_later_box := HFlowContainer.new()
+	trade_later_box.visible = false
+	trade.add_child(trade_later_box)
+	ui["trade_later"] = trade_later_box
+	for k in ["give", "want"]:
+		var lead := Label.new()
+		lead.text = "Later, you give:" if k == "give" else "and want:"
+		trade_later_box.add_child(lead)
+		for n in Promises.COUNTS:
+			var sp := SpinBox.new()
+			sp.max_value = int(Promises.MAX[n])
+			sp.suffix = n
+			sp.get_line_edit().expand_to_text_length = true
+			sp.select_all_on_focus = true
+			sp.value_changed.connect(func(x):
+				trade_later[k][n] = int(x)
+				_refresh_trade())
+			sp.get_line_edit().text_submitted.connect(func(_t): sp.get_line_edit().release_focus())
+			trade_later_box.add_child(sp)
+			trade_later_spin[k][n] = sp
+	var trade_due := OptionButton.new()
+	trade_due.item_selected.connect(func(_i): _refresh_trade())
+	trade_later_box.add_child(trade_due)
+	ui["trade_due"] = trade_due
 	var trade_foot := HBoxContainer.new()
 	trade.add_child(trade_foot)
 	var trade_note := Label.new()
@@ -736,7 +782,25 @@ func _trade_open(t: int) -> void:
 	for k in trade_spin:
 		for n in trade_spin[k]:
 			trade_spin[k][n].set_value_no_signal(0)
+	ui["trade_later_on"].set_pressed_no_signal(false)
+	_trade_later_clear()
 	_refresh_trade()
+
+
+func _trade_later_clear() -> void:
+	trade_later = {"give": {}, "want": {}}
+	for k in trade_later_spin:
+		for n in trade_later_spin[k]:
+			trade_later_spin[k][n].set_value_no_signal(0)
+
+
+func _trade_later():
+	## contract-1: the `later` the act carries (promise_list.later), or null: nothing promised, or a world that
+	## holds no promises.
+	var due: OptionButton = ui["trade_due"]
+	if not ui["trade_later"].visible or due.selected < 0:
+		return null
+	return Promises.later(Promises.side(trade_later["give"]), Promises.side(trade_later["want"]), due.get_item_id(due.selected))
 
 
 func _trade_sides() -> Array:
@@ -787,8 +851,21 @@ func _refresh_trade() -> void:
 			if int(sp.max_value) != int(caps[k][n]):
 				sp.max_value = int(caps[k][n])  # a shrinking cap brings the count down with it
 			trade_n[k][n] = int(sp.value)
+	# contract-1: the later rows, in a world that holds promises; the due times follow the clock, the pick kept
+	ui["trade_later_on"].visible = Promises.held(client.welcome.get("verbs", {}).get("act", {}))
+	ui["trade_later"].visible = ui["trade_later_on"].visible and ui["trade_later_on"].button_pressed
+	var dues := Promises.dues(int(v["tick"]))
+	if ui["trade_later"].visible and dues != trade_dues:
+		var due: OptionButton = ui["trade_due"]
+		var picked := due.get_item_id(due.selected) if due.selected >= 0 else -1
+		trade_dues = dues
+		due.clear()
+		for t in dues:
+			due.add_item(Promises.when(t, int(v["tick"])), t)
+		due.select(maxi(0, dues.find(picked)) if not dues.is_empty() else -1)
 	var sides := _trade_sides()
-	var line := Offer.summary(sides[0], sides[1], who, kinds)
+	var later = _trade_later()
+	var line := Promises.summary(sides[0], sides[1], later, who, int(v["tick"]), kinds)
 	var why := ""
 	if not Offer.can(v, trade_to):
 		why = "%s isn't in reach to trade with right now." % who
@@ -800,14 +877,16 @@ func _refresh_trade() -> void:
 
 func _trade_send() -> void:
 	var sides := _trade_sides()
+	var later = _trade_later()
 	if trade_to < 0 or not pending.is_empty() or not Offer.can(client.view, trade_to) \
-			or (Offer.empty(sides[0]) and Offer.empty(sides[1])):
+			or (Offer.empty(sides[0]) and Offer.empty(sides[1]) and later == null):
 		return
 	var who := str(names.get(trade_to, "#%d" % trade_to))
-	pending = {"id": client.act("offer", trade_to, "", "", "", -1, -1, sides[0], sides[1]),
+	pending = {"id": client.act("offer", trade_to, "", "", "", -1, -1, sides[0], sides[1], later),
 			"label": Words.action_label("offer", who), "tick": int(client.view["tick"])}
-	if not Offer.empty(sides[1]):
-		offer_out[trade_to] = true  # they answer an offer that asks for something; a gift just moves
+	if not Offer.empty(sides[1]) or later != null:
+		offer_out[trade_to] = true  # they answer an offer that asks for something or promises; a gift just moves
+	_trade_later_clear()
 	for k in trade_spin:  # the next offer starts from nothing
 		for n in trade_spin[k]:
 			trade_spin[k][n].set_value_no_signal(0)
@@ -966,6 +1045,7 @@ func _refresh_inhabit() -> void:
 		_trade_open(int(v["offer"]["offer"][0]))
 		trade_spin["give"]["coin"].value = 1  # shown, not sent
 		trade_spin["want"]["food"].value = 1
+		ui["trade_later_on"].button_pressed = true  # the later row too, where the world holds promises
 	ui["you"].text = Words.status(v, client.me, per_day, got_past)
 	ui["plan"].text = Words.plan(v, per_day, names)
 	ui["here"].text = Words.here(v, doing, halts, names, per_day)
@@ -974,9 +1054,24 @@ func _refresh_inhabit() -> void:
 	ui["plan_next"].disabled = plan_state != "hold"
 	ui["plan_retry"].disabled = not plan_state.begins_with("failed")
 	ui["plan_clear"].disabled = plan_q.is_empty()
+	_refresh_promises()
 	_rebuild_menu()
 	_refresh_talk()
 	_refresh_trade()
+
+
+func _refresh_promises() -> void:
+	## contract-1: the list follows every event the server has sent this body, each taken in once.
+	if client.seen_events.size() < promises_at:  # a new welcome: the events start over
+		promises = {}
+		promises_at = 0
+	for e in client.seen_events.slice(promises_at):
+		Promises.take(promises, e, int(client.me["id"]))
+	promises_at = client.seen_events.size()
+	var said := Promises.lines(promises, int(client.me["id"]), names, int(client.view["tick"]))
+	ui["promises"].visible = not said.is_empty()  # shown only while a promise stands or a broken word is unmended
+	ui["promises_head"].visible = not said.is_empty()
+	ui["promises"].text = "\n".join(said)
 
 
 func _rebuild_menu() -> void:
