@@ -652,8 +652,8 @@ byte-identical to reach-1's (only the engine field differs).
     further off, only that they spoke. The claim is never sent. The feed shows "Ari tells Bo: ..." and
     "Bo answers Ari: ...".
   - Tests: `tests/test_relay2b.py`. Sized at $0: research/relay2/tool-2b/sizing_2b.py and sizing-2b.md.
-- **body-claims-1: a body a player holds neither receives a claim nor passes one on** (Steering 2026-12-03
-  13:19Z, plan/relay-1-spec.md "Body claims"; found by Review at #132). relay-1 ruled that the body holds no
+- **body-claims-1, engine 53: a body a player holds neither receives a claim nor passes one on** (Steering
+  2026-12-03 13:19Z, plan/relay-1-spec.md "Body claims"; found by Review at #132). relay-1 ruled that the body holds no
   claims, because the player's memory is the player's own, and no first-hand claim was ever made for it. But a
   talk pair still passed claims to a held body, and a held body passed on what its villager held before the
   player took it. Now, while a player holds a body (`Claims._body_between`):

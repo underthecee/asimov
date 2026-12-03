@@ -1,5 +1,5 @@
-"""body-claims-1 (Steering 2026-12-03 13:19Z, on a finding of Review's at #132): a body a player holds neither
-receives a claim nor passes one on.
+"""body-claims-1 (engine 53; Steering 2026-12-03 13:19Z, on a finding of Review's at #132): a body a player holds
+neither receives a claim nor passes one on.
 
 relay-1 ruled that the body holds no claims, "because the player's memory is the player's own", and the engine made
 none first-hand for it. But a talk pair still passed claims to a held body, and a held body passed on what its
