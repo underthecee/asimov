@@ -71,6 +71,14 @@ def due_words(due: int, ticks_per_day: int) -> str:
     return f"by {SLOTS[due % ticks_per_day]} on Day {due // ticks_per_day}"
 
 
+def due_said(due: int, now: int, ticks_per_day: int) -> str:
+    """A due time as it is said to someone at tick `now`, in the words of the moment: "by dusk today", "by noon
+    tomorrow", and the day's name only further off. Notes and claims outlive the day and keep due_words."""
+    days = due // ticks_per_day - now // ticks_per_day
+    slot = SLOTS[due % ticks_per_day]
+    return f"by {slot} today" if days == 0 else f"by {slot} tomorrow" if days == 1 else due_words(due, ticks_per_day)
+
+
 def next_slot(due: int, ticks_per_day: int) -> int:
     """The due time after `due`."""
     slots = sorted(SLOTS)
@@ -108,17 +116,19 @@ class Contracts:
     def _between(self, a: int, b: int) -> list:
         return [r for r in self._contracts() if set(r["parties"]) == {a, b}]
 
-    def _due(self, due: int) -> str:
+    def _due(self, due: int, said: bool = False) -> str:
+        """A due time in words: the day's name for what is kept (a note, a claim, a receipt); `said` for a prompt's
+        "# Now", where the day is today or tomorrow."""
         from .sim import TICKS_PER_DAY
-        return due_words(due, TICKS_PER_DAY)
+        return due_said(due, self.state["tick"], TICKS_PER_DAY) if said else due_words(due, TICKS_PER_DAY)
 
     # ------------------------------------------------------------------ the words
-    def _terms(self, give: dict, want: dict, later: dict, yours: bool) -> tuple:
+    def _terms(self, give: dict, want: dict, later: dict, yours: bool, said: bool = False) -> tuple:
         """Both sides of an offer with a promise in it, in words: each what is handed over now and what by the due
         time. `give` and `want` are the now sides in words (things as kinds). "3 coin now", "1 of your food by
-        noon on Day 2"; "" for a side that hands over nothing."""
+        noon on Day 2" (`said`: "by noon tomorrow"); "" for a side that hands over nothing."""
         from .sim import offer_empty, offer_side
-        due = self._due(later["due"])
+        due = self._due(later["due"], said)
 
         def side(now, then, mine):
             parts = ([] if offer_empty(now) else [offer_side(now, mine) + " now"]) \
@@ -134,7 +144,7 @@ class Contracts:
     def _promise_tail(self, who: str, give: dict, want: dict, later: dict, family: str, choice: str) -> str:
         """The answer's tail for a keyed offer with a promise in it (offer_tail's manner)."""
         from .sim import SAYS_NEXT
-        g, w = self._terms(give, want, later, True)
+        g, w = self._terms(give, want, later, True, said=True)
         said = f" {who} asks you for {w}." if not g else f" {who} promises you {g}." if not w \
             else f" {who} offers you {g} for {w}."
         return said + (f" {who}'s family: {family}." if family else "") + " You answer them now." + choice + SAYS_NEXT
@@ -144,7 +154,7 @@ class Contracts:
         """What the listener's words go with (offer_choice's manner): the answer its nature already gave, with what
         it hands over now and what each then owes the other; or why nothing can be agreed."""
         from .sim import OFFER_WHY, offer_empty, offer_side, talk_record_line
-        due = self._due(later["due"])
+        due = self._due(later["due"], said=True)
         if why is not None:
             reason = LATER_WHY.get(why) or OFFER_WHY.get(why)
             text = (f" You can't agree to this, as {reason}." if reason else " You can't agree to this now.") \
@@ -167,14 +177,14 @@ class Contracts:
             return tail
         from .sim import offer_side
         def when(c):  # a clause that kept missing has no due time left: it is handed over when the two next meet
-            return "when you next meet" if c.get("owed") else self._due(c["due"])
+            return "when you next meet" if c.get("owed") else self._due(c["due"], said=True)
         mine = [f"You owe {sp['name']} {offer_side(r['clauses'][i]['what'])} {when(r['clauses'][i])}."
                 for r, i in self._owed(a["id"], sp["id"])]
         theirs = [f"{sp['name']} owes you {offer_side(r['clauses'][i]['what'])} {when(r['clauses'][i])}."
                   for r, i in self._owed(sp["id"], a["id"])]
         if not (mine or theirs) or OWE_NOTHING not in tail:
             return tail
-        return tail.replace(OWE_NOTHING, " Every yes of yours today was handed over at once. " + " ".join(mine + theirs))
+        return tail.replace(OWE_NOTHING, " " + " ".join(mine + theirs))
 
     # ------------------------------------------------------------------ making one
     def _later_limit(self, a: dict, t: dict, later: dict, landing: bool = False) -> str | None:

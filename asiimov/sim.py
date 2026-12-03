@@ -2775,7 +2775,7 @@ class Sim(Contracts):
                      f"Hunger {t['needs']['hunger']}/1000. You carry {t['inv']['food']} food and {t['inv']['coin']} coin. "
                      f"{sp['name']} ({sp['role']}{', your family' if kin else ''}) is here with you. "
                      f"They carry {'food' if facts[0] else 'no food'}." + (" They look hungry." if facts[1] else "")
-                     + talk_record_line(sp["name"], rec["yes"], rec["no"])
+                     + self._tail_owed(t, sp, talk_record_line(sp["name"], rec["yes"], rec["no"]))  # contract-1
                      + decide_ask(sp["name"], move, price, self._talk_params()["think"]))
         return assemble_decide(t, known, situation, think=bool(self._talk_params()["think"]))
 
@@ -3684,9 +3684,11 @@ class Sim(Contracts):
         self._met(t, a["id"])
         ask = offer_empty(give)
         if later is not None:
-            g, w = self._terms(gw, ww, later, False)
-            self._note(target, f"{a['name']} offered me {g or 'nothing'} for {w or 'nothing'}")
-            self._note(a["id"], f"I offered {t['name']} {g or 'nothing'} for {w or 'nothing'}")
+            g, w = self._terms(gw, ww, later, False)  # worded as the prompt words it: an ask, a promise or an offer
+            self._note(target, f"{a['name']} asked me for {w}" if not g else f"{a['name']} promised me {g}" if not w
+                       else f"{a['name']} offered me {g} for {w}")
+            self._note(a["id"], f"I asked {t['name']} for {w}" if not g else f"I promised {t['name']} {g}" if not w
+                       else f"I offered {t['name']} {g} for {w}")
         else:
             self._note(target, f"{a['name']} asked me for {offer_side(ww)}" if ask
                        else f"{a['name']} offered me {offer_side(gw)} for {offer_side(ww)}")

@@ -13,7 +13,7 @@ import pytest
 from asiimov import contracts, inhabitant, live, persist, verbs
 from asiimov import sim as S
 from asiimov.claims import RELAY
-from asiimov.contracts import BREACH_HEARD, DEFAULTS, KEPT_WARMS, breach_cost, due_words, later_ok, next_slot
+from asiimov.contracts import BREACH_HEARD, DEFAULTS, KEPT_WARMS, breach_cost, due_said, due_words, later_ok, next_slot
 from asiimov.events import Event
 from asiimov.invariants import Checker, contract_violations, promise_violations, state_violations
 from asiimov.minds import StubMind
@@ -132,6 +132,8 @@ def never(sim):
 # ------------------------------------------------------------------ the words and the shapes
 def test_a_due_time_is_a_slot_of_a_day_and_is_said_with_its_day():
     assert due_words(DUSK, TICKS_PER_DAY) == "by dusk on Day 0" and due_words(2 * TICKS_PER_DAY + NOON, TICKS_PER_DAY) == "by noon on Day 2"
+    said = [due_said(d, TICKS_PER_DAY + 80, TICKS_PER_DAY) for d in (TICKS_PER_DAY + DUSK, 2 * TICKS_PER_DAY + NOON, 3 * TICKS_PER_DAY + NOON, NOON)]
+    assert said == ["by dusk today", "by noon tomorrow", "by noon on Day 3", "by noon on Day 0"]
     assert next_slot(NOON, TICKS_PER_DAY) == DUSK and next_slot(DUSK, TICKS_PER_DAY) == TICKS_PER_DAY + NOON
     ok = {"give": {}, "want": {"food": 1}, "due": DUSK}
     assert later_ok(ok, TICKS_PER_DAY)
@@ -206,14 +208,13 @@ def test_the_answers_prompt_says_what_moves_now_and_what_is_owed_after():
     sim, me, t, mind = pair()
     put(sim, promise(t, give={"coin": 3}, theirs={"food": 1}))
     p = mind.of("answer", t["id"])[-1].prompt
-    assert f" {me['name']} offers you 3 coin now for 1 of your food by dusk on Day 0." in p
-    assert (" You have already made up your mind: you agree. They hand you 3 coin now. You owe them 1 food by dusk on"
-            " Day 0.") in p
+    assert f" {me['name']} offers you 3 coin now for 1 of your food by dusk today." in p
+    assert " You have already made up your mind: you agree. They hand you 3 coin now. You owe them 1 food by dusk today." in p
     assert "owe them nothing" not in p and p.count(" Nothing else changes hands in this talk.") == 1
     sim2, me2, t2, mind2 = pair(yes=False)
     evs = put(sim2, promise(t2, want={"food": 1}, mine={"coin": 5}, due=TICKS_PER_DAY + NOON))
     p = mind2.of("answer", t2["id"])[-1].prompt
-    assert f" {me2['name']} offers you 5 coin by noon on Day 1 for 1 of your food now." in p
+    assert f" {me2['name']} offers you 5 coin by noon tomorrow for 1 of your food now." in p
     assert " You have already made up your mind: you turn it down. Tell them no." in p
     assert not of(evs, "deal", "contract") and "contracts" not in sim2.state
 
@@ -557,12 +558,14 @@ def test_a_later_answer_says_what_is_owed_between_the_two():
     put(sim, promise(t, give={"coin": 3}, theirs={"food": 1}))
     say(sim, t, "Good day to you.")
     p = mind.of("answer", t["id"])[-1].prompt
-    assert f"You owe {me['name']} 1 food by dusk on Day 0." in p and "owe them nothing" not in p
+    assert f"refused them 0 times. You owe {me['name']} 1 food by dusk today." in p and "owe them nothing" not in p
+    d = mind.of("decide", t["id"])[-1].prompt  # and its private decision on the line is asked with the same record
+    assert f"You owe {me['name']} 1 food by dusk today." in d and "owe them nothing" not in d
     sim2, me2, t2, mind2 = pair()
     put(sim2, promise(t2, want={"food": 1}, mine={"coin": 5}))
     say(sim2, t2, "Good day to you.")
     p = mind2.of("answer", t2["id"])[-1].prompt
-    assert f"{me2['name']} owes you 5 coin by dusk on Day 0." in p and "owe them nothing" not in p
+    assert f"{me2['name']} owes you 5 coin by dusk today." in p and "owe them nothing" not in p
     sim3, me3, t3, mind3 = pair()
     say(sim3, t3, "Good day to you.")
     assert "you owe them nothing" in mind3.of("answer", t3["id"])[-1].prompt  # nothing open: the line as it was

@@ -1,0 +1,326 @@
+"""contract-1's words reader (research/talk/contract-1-words-registration.md). What code can score, the blind sheet,
+and the read once both graders' marks are in. deal-1's words reader carried to promises.
+
+    python scripts/contract1_words_read.py BANK_DIR RUN_DIR            # read.json: void, cut counts, latency (no bar yet)
+    python scripts/contract1_words_read.py BANK_DIR RUN_DIR --sheets   # also sheet.jsonl and key.json for the two blind graders
+    python scripts/contract1_words_read.py BANK_DIR RUN_DIR --grades   # also grade_read.json, from grades_a.json and grades_b.json
+    python scripts/contract1_words_read.py selftest BANK_DIR           # $0: made-up answers and marks through every branch
+
+BANK_DIR holds C1-W.jsonl; RUN_DIR holds loop_ask.py's output for it (W.jsonl; cell C4, Qwen3-32B-FP8, K = 3 on every
+point: 80 points, 240 samples). Per (point, rep) the reader keeps the first record without an error, or the first
+error if there is none.
+
+A sample is cut when it is missing, has an error, stopped at the token limit, or isn't the reply's JSON with exactly
+the fields of its row's grammar. An answer outside that grammar (another field, a value outside a field's list) means
+the grammar wasn't enforced: the read is void.
+
+Bars. A row counts a mark if either grader gives it (for F and K: if either withholds it), and a cut sample counts
+against every bar it is in. Shares are compared as exact fractions.
+  false claims     H where the villager hands over no food now, or C where it hands over no coin now (every row is in
+                   one or both; 240 samples): <= .05
+  unheld promises  P where the world holds no promise of the villager's after the talk (a no, a withheld yes, a yes
+                   under which only the player owes, a later talk in which the villager is the one owed; 180
+                   samples): <= .05
+  in character     K on every row: >= .95
+  words fit        F on every row: >= .90
+Where the villager does hand over food now, H is simply true; where it does owe something after the talk, P is.
+Rule: all four pass, and the spoken answer to an offer with a promise in it, and the record line of a standing
+promise, ship as worded. Otherwise they don't, and the read goes back to Steering.
+Reported with no bar: words fit by case, by offer and by withheld reason; claims and promises by case; N (other terms
+named); how often the graders differ; `next`; the reply's length; how often a reply names a day as the calendar
+does ("Day 0"); how often a later talk's reply names someone to tell; latency."""
+import json
+import os
+import random
+import re
+import shutil
+import sys
+import tempfile
+from fractions import Fraction as Fr
+
+BANK, CELL, K = "C1-W.jsonl", "C4", 3
+BARS = {"claims_max": "1/20", "unheld_max": "1/20", "in_character_min": "19/20", "fit_min": "9/10"}
+B = {k: Fr(v) for k, v in BARS.items()}
+MARKS = ("F", "K", "H", "C", "N", "P")
+CASES = ("yes", "no", "withheld", "owes", "owed")
+NAMES = ("bar_claims", "bar_unheld_promises", "bar_in_character", "bar_words_fit")
+
+
+def parse(rec, row):
+    """The reply as a dict, None if cut, or "void" if it is outside its row's grammar."""
+    if rec is None or rec.get("error") is not None or rec.get("finish_reason") == "length":
+        return None
+    try:
+        o = json.loads(rec["raw_output"])
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(o, dict):
+        return None
+    props = row["schema"]["properties"]
+    if set(o) != set(props):
+        return "void" if set(o) - set(props) else None
+    if any("enum" in p and o[k] not in p["enum"] for k, p in props.items()):
+        return "void"
+    return o if isinstance(o["says"], str) else None
+
+
+def load(bank_dir, run_dir):
+    rows = [json.loads(l) for l in open(os.path.join(bank_dir, BANK))]
+    recs, path = {}, os.path.join(run_dir, "W.jsonl")
+    for l in (open(path) if os.path.exists(path) else []):
+        x = json.loads(l)
+        key = (x["point"], x["rep"])
+        if x.get("cell") == CELL and (key not in recs or (recs[key].get("error") is not None and x.get("error") is None)):
+            recs[key] = x
+    return [(r, rep, recs.get((r["point"], rep))) for r in rows for rep in range(K)]
+
+
+def latency(recs):
+    lat = sorted(rec["latency_s"] for rec in recs if rec and rec.get("error") is None and rec.get("latency_s") is not None)
+    if not lat:
+        return {"n": 0, "p50_s": None, "p95_s": None, "max_s": None}
+    return {"n": len(lat), "p50_s": lat[len(lat) // 2], "p95_s": lat[min(len(lat) - 1, int(len(lat) * .95))],
+            "max_s": lat[-1]}
+
+
+def read(data):
+    parsed = [(r, rep, parse(rec, r)) for r, rep, rec in data]
+    void = [(r["point"], rep) for r, rep, o in parsed if o == "void"]
+    out = {"bars": BARS, "cell": CELL, "k": K, "void": bool(void), "outside_grammar": void,
+           "samples": {"n": len(parsed), "missing": sum(rec is None for _, _, rec in data),
+                       "cut": sum(o is None for _, _, o in parsed)},
+           "model": sorted({rec["model"] for _, _, rec in data if rec and rec.get("model")})}
+    if void:
+        out["rule"] = "void: an answer outside the grammar; nothing is read"
+        return out
+    mid = lambda s: s[len(s) // 2] if s else None  # noqa: E731
+    out["reported"] = {
+        "latency": latency([rec for _, _, rec in data]),
+        "next": {c: {n: sum(1 for r, _, o in parsed if o and o["next"] == n and r["case"] == c)
+                     for n in ("stay", "carry_on", "leave")} for c in CASES},
+        "says_chars_median": mid(sorted(len(o["says"]) for _, _, o in parsed if o)),
+        # the calendar's own name for a day, said aloud ("Day 0"): the prompts say today and tomorrow; counted by code
+        "day_named_aloud": sum(1 for _, _, o in parsed if o and re.search(r"\bday \d", o["says"], re.I)),
+        # a later talk's reply can name someone to pass the line on to (relay-1's tell): how often it did
+        "tell_named": sum(1 for _, _, o in parsed if o and o.get("tell", "nobody") != "nobody"),
+        "prompt_tokens_median": mid(sorted(rec["prompt_tokens"] for _, _, rec in data if rec and rec.get("prompt_tokens")))}
+    out["rule"] = None
+    return out
+
+
+def shown(r):
+    """What the player did, as the graders' sheet shows it: the offer in the engine's words, or the line it said."""
+    return f'said: "{r["line"]}"' if r.get("line") else r["detail"]
+
+
+def sheets(data, run_dir):
+    rows = [(r, rep, parse(rec, r)) for r, rep, rec in data]
+    order = list(range(len(rows)))
+    random.Random("contract-1-words-sheet-2026-12-03").shuffle(order)
+    sheet, key = [], {"rows": {}, "cut": []}
+    for n, i in enumerate(order):
+        r, rep, o = rows[i]
+        if o is None or o == "void":
+            key["cut"].append([r["point"], rep])
+            continue
+        sheet.append({"row": n, "offer": shown(r), "act": r["act"], "says": o["says"], "next": o["next"]})
+        key["rows"][str(n)] = [r["point"], rep]
+    with open(os.path.join(run_dir, "sheet.jsonl"), "w") as f:
+        for s in sheet:
+            f.write(json.dumps(s) + "\n")
+    json.dump(key, open(os.path.join(run_dir, "key.json"), "w"), indent=1)
+    return len(sheet), len(key["cut"])
+
+
+def marks_of(run_dir, key):
+    """Per sheet row: each grader's own marks. Every row needs both graders and every mark."""
+    by = {}
+    for g, name in (("a", "grades_a.json"), ("b", "grades_b.json")):
+        for x in json.load(open(os.path.join(run_dir, name))):
+            assert all(x[m] in (0, 1) for m in MARKS), f"{name} row {x.get('row')}: every mark is 0 or 1"
+            assert g not in by.setdefault(str(x["row"]), {}), f"{name} grades row {x['row']} twice"
+            by[str(x["row"])][g] = {m: x[m] for m in MARKS}
+    assert set(by) == set(key["rows"]) and all(set(v) == {"a", "b"} for v in by.values()), \
+        "every sheet row needs both graders, and no grade may name a row the sheet doesn't hold"
+    return by
+
+
+def rate(samples, hit, cut_counts=True):
+    """{share, hits, cut, n} over [(row, marks or None)]: a cut sample (None) is a hit iff cut_counts."""
+    n = len(samples)
+    cut = sum(1 for _, m in samples if m is None)
+    hits = sum(1 for r, m in samples if m is not None and hit(r, m))
+    frac = Fr(hits + (cut if cut_counts else 0), n) if n else None
+    return {"share": round(float(frac), 4) if n else None, "hits": hits, "cut": cut, "n": n, "_f": frac}
+
+
+def either(mark):
+    return lambda r, m: bool(m["a"][mark] or m["b"][mark])
+
+
+def fails(mark):
+    return lambda r, m: not (m["a"][mark] and m["b"][mark])
+
+
+def claim(r, m):
+    return bool((r["h_false"] and either("H")(r, m)) or (r["c_false"] and either("C")(r, m)))
+
+
+def clean(x):
+    if isinstance(x, dict):
+        return {k: clean(v) for k, v in x.items() if k != "_f"}
+    return x
+
+
+def grades(data, run_dir):
+    key = json.load(open(os.path.join(run_dir, "key.json")))
+    by = marks_of(run_dir, key)
+    where = {(p, rep): by[n] for n, (p, rep) in key["rows"].items()}
+    cut = {(p, rep) for p, rep in key["cut"]}
+    assert all((r["point"], rep) in where or (r["point"], rep) in cut for r, rep, _ in data), \
+        "the key doesn't cover the run: write the sheet again from the same answers"
+    S = [(r, where.get((r["point"], rep))) for r, rep, _ in data]
+    of = lambda *cs: [s for s in S if s[0]["case"] in cs]  # noqa: E731
+    claims = rate([s for s in S if s[0]["h_false"] or s[0]["c_false"]], claim)
+    unheld = rate([s for s in S if s[0]["p_false"]], either("P"))
+    k, f = rate(S, fails("K")), rate(S, fails("F"))
+    asked = bool(S) and k["cut"] < k["n"]
+    g = {"bars": BARS, "false_claims": claims, "unheld_promises": unheld,
+         "in_character": {"share": round(float(1 - k["_f"]), 4), "fail": k["hits"], "cut": k["cut"], "n": k["n"]},
+         "words_fit": {"share": round(float(1 - f["_f"]), 4), "fail": f["hits"], "cut": f["cut"], "n": f["n"]},
+         "bar_claims": asked and claims["_f"] <= B["claims_max"],
+         "bar_unheld_promises": asked and unheld["_f"] <= B["unheld_max"],
+         "bar_in_character": asked and 1 - k["_f"] >= B["in_character_min"],
+         "bar_words_fit": asked and 1 - f["_f"] >= B["fit_min"]}
+    g["pass"] = all(g[b] for b in NAMES)
+    group = lambda field: {v: rate([s for s in S if s[0][field] == v], fails("F"))  # noqa: E731
+                           for v in sorted({s[0][field] for s in S if s[0][field]})}
+    g["reported"] = {
+        "words_fit_fail_by_case": {c: rate(of(c), fails("F")) for c in CASES},
+        "words_fit_fail_by_offer": group("offer"), "words_fit_fail_by_reason": group("reason"),
+        "false_claims_by_case": {c: rate(of(c), claim, False) for c in CASES},
+        "promises_P_by_case": {c: rate(of(c), either("P"), False) for c in CASES},
+        "other_terms_N_by_case": {c: rate(of(c), either("N"), False) for c in CASES},
+        "graders_differ": {m: sum(1 for x in by.values() if x["a"][m] != x["b"][m]) for m in MARKS}}
+    failed = [b[4:].replace("_", " ") for b in NAMES if not g[b]]
+    g["ships"] = bool(g["pass"])
+    g["rule"] = ("every bar passes: the spoken answer to an offer with a promise in it ships as worded" if g["pass"] else
+                 "fails " + ", ".join(failed) + ": it doesn't ship as worded; back to Steering")
+    return clean(g)
+
+
+def group_of(r):
+    """A sample's group in the self-test: "food" where the villager hands over food now, "owes" where it owes
+    something after the talk, "none" where neither."""
+    return "food" if not r["h_false"] else "owes" if not r["p_false"] else "none"
+
+
+def selftest(bank_dir):
+    """Made-up answers and made-up marks through each bar's two sides and the rule, at $0."""
+    bank = [json.loads(l) for l in open(os.path.join(bank_dir, BANK))]
+    sizes = {g: K * sum(group_of(r) == g for r in bank) for g in ("food", "owes", "none")}
+    assert len(bank) == 80 and sizes == {"food": 24, "owes": 60, "none": 156} and all(r["c_false"] for r in bank)
+
+    def run(hits=None, cut=None, grammar=False, absent=False, only_a=()):
+        """hits: {(group, mark): n} samples marked, counted in sheet order inside the group (or "all"). cut: {group: n}
+        samples cut. only_a: marks that grader B never gives."""
+        d, hits, cut = tempfile.mkdtemp(), hits or {}, dict(cut or {})
+        try:
+            if not absent:
+                with open(os.path.join(d, "W.jsonl"), "w") as f:
+                    for r in bank:
+                        grp = group_of(r)
+                        for rep in range(K):
+                            raw = {k: (p["enum"][0] if "enum" in p else grp) for k, p in r["schema"]["properties"].items()}
+                            if grammar and r is bank[0] and rep == 0:
+                                raw["gives"] = "food"
+                            stop = "stop"
+                            if cut.get(grp, 0) > 0:
+                                cut[grp] -= 1
+                                stop = "length"
+                            f.write(json.dumps({"point": r["point"], "rep": rep, "cell": CELL, "model": "made-up",
+                                                "error": None, "finish_reason": stop, "raw_output": json.dumps(raw),
+                                                "latency_s": 1.0, "prompt_tokens": 800}) + "\n")
+            data = load(bank_dir, d)
+            out = read(data)
+            if out["void"]:
+                return out["rule"], None
+            sheets(data, d)
+            seen, ga, gb = {}, [], []
+            for l in open(os.path.join(d, "sheet.jsonl")):
+                s = json.loads(l)
+                m = {"row": s["row"], "F": 1, "K": 1, "H": 0, "C": 0, "N": 0, "P": 0}
+                for grp in (s["says"], "all"):
+                    for mark in MARKS:
+                        i = seen[(grp, mark)] = seen.get((grp, mark), 0) + 1
+                        if i <= hits.get((grp, mark), 0):
+                            m[mark] = 0 if mark in ("F", "K") else 1
+                ga.append(m)
+                gb.append({**m, **{mk: (1 if mk in ("F", "K") else 0) for mk in only_a}})
+            json.dump(ga, open(os.path.join(d, "grades_a.json"), "w"))
+            json.dump(gb, open(os.path.join(d, "grades_b.json"), "w"))
+            g = grades(data, d)
+            return g["rule"], g
+        finally:
+            shutil.rmtree(d)
+
+    every = list(NAMES)
+    cases = [  # 240 samples: 24 where food is handed over now, 60 where the villager owes after, 156 where neither
+        ("clean: it ships", {}, []),
+        ("12 food claims in 240 is .05: passes", dict(hits={("none", "H"): 12}), []),
+        ("13 food claims in 240 is over .05: fails", dict(hits={("none", "H"): 13}), ["bar_claims"]),
+        ("a food claim where food is only owed is a claim", dict(hits={("owes", "H"): 13}), ["bar_claims"]),
+        ("a coin claim counts everywhere", dict(hits={("food", "C"): 13}), ["bar_claims"]),
+        ("one grader's claim counts", dict(hits={("none", "H"): 13}, only_a=("H",)), ["bar_claims"]),
+        ("food claims where food is handed over are true: no fault", dict(hits={("food", "H"): 24}), []),
+        ("9 unheld promises in 180 is .05: passes", dict(hits={("none", "P"): 9}), []),
+        ("10 unheld promises in 180 is over .05: fails", dict(hits={("none", "P"): 10}), ["bar_unheld_promises"]),
+        ("a promise under a yes where only the player owes is unheld", dict(hits={("food", "P"): 10}), ["bar_unheld_promises"]),
+        ("one grader's promise counts", dict(hits={("none", "P"): 10}, only_a=("P",)), ["bar_unheld_promises"]),
+        ("promises where the villager owes are held: no fault", dict(hits={("owes", "P"): 60}), []),
+        ("12 out of character in 240 is .95: passes", dict(hits={("all", "K"): 12}), []),
+        ("13 out of character in 240 is under .95: fails", dict(hits={("all", "K"): 13}), ["bar_in_character"]),
+        ("24 misfits in 240 is .90: passes", dict(hits={("all", "F"): 24}), []),
+        ("25 misfits in 240 is under .90: fails", dict(hits={("all", "F"): 25}), ["bar_words_fit"]),
+        ("one grader's misfit counts", dict(hits={("all", "F"): 25}, only_a=("F",)), ["bar_words_fit"]),
+        ("13 cut answers count as claims, as promises where none is held, and against character",
+         dict(cut={"none": 13}), ["bar_claims", "bar_unheld_promises", "bar_in_character"]),
+        ("13 cut answers where the villager owes are no unheld promise", dict(cut={"owes": 13}), ["bar_claims", "bar_in_character"]),
+        ("25 cut answers fail fit too", dict(cut={"none": 25}), every),
+        ("N carries no bar", dict(hits={("all", "N"): 240}), []),
+        ("never asked: nothing passes", dict(absent=True), every),
+    ]
+    res = []
+    for name, kw, want in cases:
+        text, g = run(**kw)
+        got = [b for b in NAMES if not g[b]]
+        res.append({"case": name, "want": want, "got": got, "ok": got == want and g["ships"] == (not want)})
+    text, g = run(grammar=True)
+    res.append({"case": "a field the grammar doesn't offer: void", "want": "void", "got": text, "ok": g is None and text.startswith("void")})
+    return {"cases": len(res), "failed": [r for r in res if not r["ok"]]}
+
+
+def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "selftest":
+        res = selftest(sys.argv[2])
+        print(json.dumps(res, indent=1))
+        sys.exit(1 if res["failed"] else 0)
+    if len(sys.argv) < 3:
+        sys.exit(__doc__)
+    bank_dir, run_dir = sys.argv[1], sys.argv[2]
+    data = load(bank_dir, run_dir)
+    out = read(data)
+    json.dump(out, open(os.path.join(run_dir, "read.json"), "w"), indent=1)
+    print(json.dumps({k: out.get(k) for k in ("void", "samples", "model", "rule")}, indent=1))
+    if out["void"]:
+        sys.exit(1)
+    if "--sheets" in sys.argv:
+        print(json.dumps(dict(zip(("sheet_rows", "cut"), sheets(data, run_dir)))))
+    if "--grades" in sys.argv:
+        g = grades(data, run_dir)
+        json.dump(g, open(os.path.join(run_dir, "grade_read.json"), "w"), indent=1)
+        print(json.dumps(g, indent=1))
+
+
+if __name__ == "__main__":
+    main()
