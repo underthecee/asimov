@@ -554,11 +554,13 @@ class Talk:
                                 if y["belief_causes"].get(k) is not None:
                                     sources.append(y["belief_causes"][k])
                 # relay-1 (R3): each side may also pass on one claim. A tell held for the other is delivered (a
-                # `told`, below); else the claim it holds for a tell, then its most recent, if the other takes it up
+                # `told`, below); else the claim it holds for a tell, then its most recent, if the other takes it up.
+                # body-claims-1: with a body a player holds as either of the two, neither happens
                 passed, due = [], []
                 if self._relay() is not None:
                     for x, y in ((a, b), (b, a)):
-                        held = next((r for r in y.get("relays", []) if r["to"] == x["id"]), None)
+                        held = None if self._body_between(y, x) else \
+                            next((r for r in y.get("relays", []) if r["to"] == x["id"]), None)
                         c = None if held is not None else self._gossip(y, x, tick)
                         if held is not None:
                             due.append((y, x, held))

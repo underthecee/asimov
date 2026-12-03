@@ -158,6 +158,14 @@ class Claims:
         self._voice_queue(y, x, c, eid)  # relay-2b: the pass is made; saying it aloud comes after, and gates nothing
         return took
 
+    def _body_between(self, y: dict, x: dict) -> bool:
+        """body-claims-1 (Steering 2026-12-03 13:19Z; relay-1's ruling that the body holds no claims, because the
+        player's memory is the player's own): whether a player holds either of the two. While it does, that body
+        neither receives a claim nor passes one on, in a talk pair or a `told`. What the villager held stays as it
+        was and travels again on release; a tell's clock runs on (_lapse). What the body itself says or does to a
+        villager is still that villager's first-hand claim (_claim): that is the player's act, not a pass."""
+        return self._possessed(y) or self._possessed(x)
+
     def _gossip(self, y: dict, x: dict, tick: int) -> dict | None:
         """relay-1 (R3): the one claim `y` may pass to `x` in a talk: about a third party, not on its last hop, and
         not one `x` holds as well or better already; the one `y` holds for a tell first, then (relay-2a, S2) by
@@ -166,7 +174,10 @@ class Claims:
         own repair from everyone who knows of both. A
         claim about the player's body may reach anyone, met or not, so word of it can get somewhere before it does
         (Steering 2026-12-03 04:35Z); one about anyone else only someone who has met them. `x`'s credulity decides
-        whether it takes it up, on a keyed draw, as for a thief."""
+        whether it takes it up, on a keyed draw, as for a thief. Nothing passes to or from a body a player holds
+        (_body_between)."""
+        if self._body_between(y, x):
+            return None
         rl, known = self._relay(), self._has_met(x) | {self.state.get("player", {}).get("agent")}
         mine = {o["origin"]: o["hops"] for o in x.get("claims", [])}
         held = {r["origin"] for r in y.get("relays", [])}
@@ -372,8 +383,8 @@ class Claims:
         day = self.state["tick"] // TICKS_PER_DAY
         for r in sorted(a["relays"], key=lambda r: (r["day"], r["event"])):
             b = self.state["agents"][r["to"]]
-            if r["day"] > day or r.get("tried") == day or b["asleep"]:
-                continue
+            if r["day"] > day or r.get("tried") == day or b["asleep"] or self._possessed(b):
+                continue  # body-claims-1: no errand sets off to a body a player holds; it waits, on the tell's clock
             eid = self._emit("tell_due", "rule", a["id"], {"to": b["id"], "for": r["for"]}, [r["event"]])
             # as a supply run: a running intent is paused, not dropped, and resumes when the errand ends
             a["override"] = {"do": "tell", "target": b["id"], "left": rl["step_ticks"], "event": eid, "relay": r["event"]}

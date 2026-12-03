@@ -652,6 +652,20 @@ byte-identical to reach-1's (only the engine field differs).
     further off, only that they spoke. The claim is never sent. The feed shows "Ari tells Bo: ..." and
     "Bo answers Ari: ...".
   - Tests: `tests/test_relay2b.py`. Sized at $0: research/relay2/tool-2b/sizing_2b.py and sizing-2b.md.
+- **body-claims-1, engine 53: a body a player holds neither receives a claim nor passes one on** (Steering
+  2026-12-03 13:19Z, plan/relay-1-spec.md "Body claims"; found by Review at #132). relay-1 ruled that the body holds no
+  claims, because the player's memory is the player's own, and no first-hand claim was ever made for it. But a
+  talk pair still passed claims to a held body, and a held body passed on what its villager held before the
+  player took it. Now, while a player holds a body (`Claims._body_between`):
+  - a talk it is in passes no claim either way, and delivers no tell to it or from it;
+  - no errand sets off to it, and one under way when it is taken tells it nothing: the errand runs out of time
+    and has had its try for the day;
+  - what the villager held stays as it was and travels again on release;
+  - a tell's clock is unchanged: one that is never delivered lapses as before.
+  What the body itself says or does to a villager is still that villager's first-hand claim: that is the
+  player's act, not a pass. `relay_violations` flags a `told` by a held body or to it, and a talk with one that
+  passes a claim. Only a world with the stake and a player differs: a world with nobody playing is engine 52's
+  log, and a played world without the stake is unchanged. Tests: `tests/test_body_claims.py`.
 - **A deliberation can't name `tell`** (Review, #126): its reply names only what its menu or a plan's step
   offers (`verbs.MIND_ACTS`), so a stray "tell" there is an unknown action, as in engine 48.
 - **`tell` is a row of the verb table** (`Sim._do_tell`): tell(whom, claim), the claim by its id, by default what
