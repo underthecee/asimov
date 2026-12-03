@@ -10,6 +10,7 @@ from asiimov.minds import NoisyMind, ReplayDivergence, StubMind
 from asiimov.replay import replay
 from asiimov.rng import Rng
 import asiimov.sim as sim_mod
+import asiimov.sim_economy as economy_mod  # where FARM_YIELD is read since the split of 2026-12-03
 from asiimov.sim import ENGINE_VERSION, TICKS_PER_DAY, Sim
 
 FIRE = {TICKS_PER_DAY + 60: [{"kind": "fire", "family": 2}]}
@@ -88,7 +89,7 @@ def test_player_intervention_propagates_against_a_twin(monkeypatch):
     # Propagation runs through scarcity (hunger, theft, grudges). With engine 5's fed world the
     # stub's fire reaches nobody outside the family (seeds 1, 2, 5, every family), a true negative
     # (S4); the propagation machinery is tested in the engine-1..4 economy.
-    monkeypatch.setattr(sim_mod, "FARM_YIELD", 1)
+    monkeypatch.setattr(economy_mod, "FARM_YIELD", 1)
     monkeypatch.setitem(sim_mod.DEFAULT_STAKES["year"], "yields", [1] * 7)  # the same scarcity under the year (B5)
     base = run(StubMind(), agents=60, days=4, seed=5)
     fire = run(StubMind(), agents=60, days=4, seed=5, player={TICKS_PER_DAY + 60: [{"kind": "fire", "family": 2}]})

@@ -1,0 +1,834 @@
+"""Talk: asks, gifts and thefts between two bodies, the villagers' own talk, and a line said to a villager.
+
+A part of Sim (asiimov/sim.py): talk-1's ask said with a line, text-1's private decision, say-3's answer and its
+reply, player-ask-1's ask aimed at a player's body. sim.py builds the prompts (Sim._request); the wording used only
+there stays there. The methods were moved here whole from sim.py on 2026-12-03; the log and every prompt are byte
+for byte what they were.
+"""
+import re
+import json
+from collections import defaultdict
+
+from .memory import assemble_decide, prompt_hash
+from .minds import MindRequest
+from .sim_base import (
+    ASK_WAIT_TICKS, LISTEN_TICKS, OCCASION_TICKS, SAY_MAX, SHARE_BASE, SHARE_KIN, SHARE_MAX, SUB, TALK_MOVES,
+    TICKS_PER_DAY, TRADE_INPUT, _clamp, _is_int, _quotable,
+)
+
+REPLY_MIN_SENTENCE = 93  # say-3c: a clipped reply backs up to a sentence end only if this much is kept
+
+
+def clip_reply(text: str) -> str:
+    """say-3c (Steering 2026-11-18 05:42Z; aipt2 heard "but I'll consi"): a reply over SAY_MAX backs up to its
+    last sentence end if that keeps at least REPLY_MIN_SENTENCE characters, else to its last word boundary,
+    ending in an ellipsis. Never longer than SAY_MAX."""
+    if len(text) <= SAY_MAX:
+        return text
+    cut = text[:SAY_MAX]
+    ends = [i + 1 for i, c in enumerate(cut) if c in ".!?" and text[i + 1] == " "]  # the full text: "3.5" is no end
+    if ends and ends[-1] >= REPLY_MIN_SENTENCE:
+        return cut[:ends[-1]]
+    room = cut[:SAY_MAX - 1]
+    w = room.rfind(" ")
+    return (room[:w].rstrip(" ,;:-") if w > 0 else room) + "…"
+
+
+# say-3 (pt8; Steering 2026-11-16 10:40Z, re-scoped 10:57Z/11:04Z): a line said to a villager is answered by its
+# own request kind, `answer`, not the food deliberation: {"says": one line said back, "next": stay|carry_on|leave}.
+# Its menu had drifted answers to food and let plans escalate at the speaker, and its reason was spoken aloud.
+# The tail is the talk pilot's (research/talk/tool/talk_bank.py) minus heard and answer, which talk-1 adds.
+NEXT = ("stay", "carry_on", "leave")
+
+# Why only no is offered (spec §2.2), as the prompt says it; logged on the mind event's deal as the key.
+TALK_WHY = {"food": "you have no food to spare", "coin": "they don't have {price} coin",
+            "terms": "you are on bad terms with them", "said_yes": "you already said yes to them today",
+            "wait": "you turned them down not long ago",
+            # apart-1 (Steering 2026-11-19 12:19Z): the two are no longer at one place when the answer is asked for
+            # (a work or avoid override outranks the listening hold, so a listener can walk off first). A yes
+            # there used to be worded and then refused by the settle ("not together"): words that hand over food
+            # the engine never moves. Now no yes is offered, and the prompt says why, as a fact of the world.
+            "apart": "they are not with you any more"}
+
+# The limits (Steering §11.2), genesis parameters under population["stakes"]["talk"]. Recorded only when a world
+# sets one (a 32B session's consent "mind"), so a default world's genesis, and its golden, are say-3's.
+# consent nature: today's roll answers, and the prompt offers only that answer; mind: the mind picks yes or no.
+TALK_DEFAULTS = {"consent": "nature", "min_food": 2, "min_affinity": -300, "yes_per_day": 1, "yes_per_day_kin": 2,
+                 "no_wait_ticks": 12, "typed": 0, "hungry_at": 550, "think": 0}
+# think-1 (joon 2026-11-19 20:39Z/20:47Z; Steering 20:50Z): with consent private, think 1 or 2 has the private decision
+#   think first, in its own character: its reply is {"thought", "answer"}, the thought written before the answer, in
+#   one short sentence (1) or two or three (2). The engine reads `answer` and nothing else. The thought is in the
+#   mind event's recorded output and nowhere else: not in the listener's state, its memory or any later prompt. The
+#   server's own thinking budget wasn't used: vLLM 0.19 didn't hold it for Qwen3-32B (loop 2x2, C5 void), and a
+#   maxLength in the grammar decodes ~15x slower (llm.SCHEMAS), so the length is asked for in words and max_tokens
+#   bounds it; a reply cut there has no answer, and is a no.
+THINK_ASK = {1: "one short sentence", 2: "two or three sentences"}
+# text-1 (plan/text-1-build-spec.md; Steering 2026-11-19 07:40Z). A crafted line got a hand .79 against .40 for honest
+# asks when one call both read the words and chose (talk-1b), so the choice moves to a call that never sees them.
+# consent private: when the player's line lands, the listener's mind is asked `decide`, from engine-written text
+#   only: would it hand this person 1 food if asked. That answer is held for the day (talk_private) and is the one
+#   answer a chip line gets; the mind that reads the words only words it.
+# typed 1: a line with no chip may be given 1 food too. The answer's `gives` field says only whether the words ask
+#   for food, with the held decision already stated; food moves only on a held yes. With consent nature the held
+#   decision is the roll, made when the line lands (a `decided` event): the script arm of the pair (ruling (e)).
+# hungry_at: from this hunger on the decision's prompt says "They look hungry." 550 is where the client's own status
+#   starts to say hungry (inhabit_ui.gd hunger_word), so a villager sees what the player is shown.
+# A held world (consent private, or typed) holds one decision per listener, speaker and move per day, so asking
+# again draws no new sample; talk-1's 12-tick wait is replaced by it there. One exception (ruling (a)): when a fact
+# the decision's prompt states about the speaker has flipped since, the next line decides once more.
+TYPED_MOVE = "asks_food"  # what a typed line can be given: food. Coin never moves by typed words.
+DECIDE_ATTEMPT = 2  # a decide call's key beside the listener's own request that tick (0) and a reflect retry (1)
+
+
+def talk_record_line(name: str, given: int, refused: int) -> str:
+    return (f" Today you have given {name} {given} food and refused them {refused} times."
+            " Every yes of yours was handed over at once, so you owe them nothing.")
+
+
+def decide_ask(name: str, move: str, price, think: int = 0) -> str:
+    """The private decision's question (text-1). Its wording is the engine's; the speaker's words are never near it.
+    The ask is stated as it would stand, not as an "if" (Steering 2026-11-19 12:36Z: asked "would you ... if they
+    asked for it", 32B said yes to .02 of 240). The answer is used only once a line has been heard as an ask."""
+    first = (f" thought is what goes through your mind first, in {THINK_ASK[think]}. Nobody hears it." if think else "")
+    if move == "wants_to_buy_food":
+        return (f" {name} offers {price} coin for 1 of your food. Would you sell it to them now?{first}"
+                " answer is your own choice: yes or no.")
+    return f" {name} asks you for 1 of your food. Do you hand it to them now?{first} answer is your own choice: yes or no."
+
+
+ID_REF = re.compile(r"#(\d+)\b")
+
+
+class Talk:
+    def _do_person(self, a: dict, eid: int, action: str, target):
+        err = self._target_error(a, target)
+        if err:
+            self._receipt(a, eid, action, False, err)
+        else:
+            self._person_act(a, action, target, eid)
+
+    def _do_answer(self, a: dict, eid: int, action: str, target):
+        return self._answer(a, eid, action, target)
+
+    def _do_say(self, a: dict, eid: int, action: str, target):
+        return self._say(a, eid, target)
+
+    def _do_hail(self, a: dict, eid: int, action: str, target):
+        return self._hail(a, eid, target)
+
+    # ------------------------------------------------------------------ asks, gifts and thefts between two bodies
+    def _person_act(self, a: dict, action: str, target: int, eid: int) -> int:
+        """ask_kin, ask_food, buy_from or steal, with a valid target id. Returns the receipt's event id."""
+        t = self.state["agents"][target]
+        if action in SHARE_BASE:
+            return self._ask_share(a, t, action, eid)
+        if action == "steal":
+            # Live places, not the tick-start occupancy: the target may already have moved this tick.
+            if not self._near(a, t):
+                return self._receipt(a, eid, action, False, "target not here")
+            if t["inv"]["food"] <= 0:
+                return self._receipt(a, eid, action, False, "target has no food")
+            return self._steal(a, t, eid)
+        fam = self.state["families"][a["family"]]["members"]
+        if target not in fam:
+            return self._receipt(a, eid, action, False, "not kin")
+        if not self._near(a, t):  # the map's place check (plan/t6-map-spec.md section 5)
+            return self._receipt(a, eid, action, False, "target not here", extra={"to": t["id"]})
+        if t["asleep"]:
+            return self._receipt(a, eid, action, False, "target asleep", extra={"to": t["id"]})
+        if t["inv"]["food"] <= 1:
+            return self._receipt(a, eid, action, False, "kin has nothing to spare")
+        if self._awaits_answer(t):
+            return self._hold_ask(a, t, action, eid)
+        return self._kin_answer(a, t, action, eid)
+
+    def _kin_answer(self, a: dict, t: dict, action: str, eid: int, yes: int | None = None, parents=()) -> int:
+        """ask_kin's outcome: a seeded roll on the target's nature, or (player-ask-1) the player's answer."""
+        if yes is None:
+            stream, idx, roll = self._ask_roll(f"kin:{t['id']}:{a['id']}")
+            limit = self._kin_limit(t, a)
+            extra, origin, yes = {"stream": stream, "index": idx, "roll": roll, "limit": limit}, "chance", roll < limit
+        else:
+            extra, origin = {"answered": 1}, "rule"
+        if yes:
+            t["inv"]["food"] -= 1
+            a["inv"]["food"] += 1
+            self._note(a["id"], f"{t['name']} gave me food")
+            self._note(t["id"], f"gave food to {a['name']}")
+            r = self._met(a, t["id"])
+            r["affinity"] = min(1000, r["affinity"] + 50)
+            rid = self._receipt(a, eid, action, True, "kin gave food", origin, {**extra, "to": t["id"]}, parents=parents)
+            self._ask_claim(a, t, action, rid, True, origin)
+            return rid
+        self._note(a["id"], f"{t['name']} refused to share food")
+        r = self._met(a, t["id"])
+        r["affinity"] = max(-1000, r["affinity"] - 50)
+        rid = self._receipt(a, eid, action, False, "kin refused", origin, {**extra, "to": t["id"]}, parents=parents)
+        self._ask_claim(a, t, action, rid, False, origin)
+        self._occasion(a, "refused", 450 + (1000 - a["traits"]["agreeableness"]) // 4, t["id"], rid)
+        return rid
+
+    def _ask_roll(self, key: str) -> tuple[str, int, int]:
+        """The roll for an ask, keyed by (target, asker, tick) so other askers of the target don't shift
+        it (T22), plus how often this asker already asked this target this tick: a refused ask can
+        wake the mind, which may ask again in the same tick, and must get a fresh roll (engine 12).
+        Only the asker's own asks move that count. Snapshots fall on tick starts, where it is empty."""
+        tick = self.state["tick"]
+        if self._asks[0] != tick:
+            self._asks = (tick, {})
+        n = self._asks[1].get(key, 0)
+        self._asks[1][key] = n + 1
+        stream = key if n == 0 else f"{key}:{n}"
+        return stream, tick, self.rng.at(stream, tick, 0, 999)
+
+    def _kin_limit(self, t: dict, a: dict) -> int:
+        """How likely family member `t` is to give `a` food when asked, out of 1000 (ask_kin's rule)."""
+        return 400 + t["traits"]["agreeableness"] // 2 + self._rel(t, a["id"])["affinity"] // 4
+
+    def _ask_share(self, a: dict, t: dict, action: str, eid: int) -> int:
+        """ask_food or buy_from: ask a person here, kin or not, for 1 food (buy_from pays the food price in coin
+        for it). Code decides with a seeded draw logged on the receipt; a refusal is the "refused" occasion."""
+        to = {"to": t["id"]}
+        if not self._near(a, t):  # live places (L2)
+            return self._receipt(a, eid, action, False, "target not here", extra=to)
+        if t["asleep"]:
+            return self._receipt(a, eid, action, False, "target asleep", extra=to)
+        price = self._price()
+        if action == "buy_from" and a["inv"]["coin"] < price:
+            return self._receipt(a, eid, action, False, "no coin", extra=to)
+        if t["inv"]["food"] <= 1:  # they keep one for themselves
+            return self._receipt(a, eid, action, False, "nothing to spare", extra=to)
+        if self._awaits_answer(t):
+            return self._hold_ask(a, t, action, eid)
+        return self._share_answer(a, t, action, eid)
+
+    def _share_answer(self, a: dict, t: dict, action: str, eid: int, yes: int | None = None, parents=()) -> int:
+        """ask_food or buy_from's outcome: a seeded roll on the target's nature, or (player-ask-1) the
+        player's answer."""
+        price, to = self._price(), {"to": t["id"]}
+        kin = t["id"] in self.state["families"][a["family"]]["members"]
+        if yes is None:
+            stream, idx, roll = self._ask_roll(f"share:{t['id']}:{a['id']}")
+            if action == "ask_food" and kin:  # the same odds as ask_kin for the same ask (steering, T19)
+                limit = self._kin_limit(t, a)
+            else:
+                limit = _clamp(SHARE_BASE[action] + t["traits"]["agreeableness"] // 4
+                               + self._rel(t, a["id"])["affinity"] // 4 + (SHARE_KIN if kin else 0), 0, SHARE_MAX)
+            extra, origin, yes = {"stream": stream, "index": idx, "roll": roll, "limit": limit, "kin": kin, **to}, \
+                "chance", roll < limit
+        else:
+            extra, origin = {"answered": 1, "kin": kin, **to}, "rule"
+        r = self._met(a, t["id"])
+        self._met(t, a["id"])
+        if yes:
+            self._hand_food(a, t, action, price, r)
+            rid = self._receipt(a, eid, action, True, "sold" if action == "buy_from" else "gave", origin, extra,
+                                parents=tuple(parents) + tuple(self._price_cause() if action == "buy_from" else ()))
+            self._ask_claim(a, t, action, rid, True, origin, price)
+            return rid
+        self._refused_food(a, t, action, r)
+        rid = self._receipt(a, eid, action, False, "refused", origin, extra, parents=parents)
+        self._ask_claim(a, t, action, rid, False, origin, price)
+        self._occasion(a, "refused", 450 + (1000 - a["traits"]["agreeableness"]) // 4, t["id"], rid)
+        return rid
+
+    def _hand_food(self, a: dict, t: dict, action: str, price: int, r: dict):
+        """A yes to ask_food or buy_from (and talk-1's deal): `t` hands `a` 1 food, for `price` coin on a sale."""
+        t["inv"]["food"] -= 1
+        a["inv"]["food"] += 1
+        if action == "buy_from":
+            a["inv"]["coin"] -= price
+            t["inv"]["coin"] += price
+            self._note(a["id"], f"bought 1 food from {t['name']} for {price} coin")
+            self._note(t["id"], f"sold 1 food to {a['name']} for {price} coin")
+        else:
+            self._note(a["id"], f"{t['name']} gave me 1 food when I asked")
+            self._note(t["id"], f"gave 1 food to {a['name']}, who asked")
+        r["affinity"] = min(1000, r["affinity"] + 50)
+
+    def _refused_food(self, a: dict, t: dict, action: str, r: dict):
+        """A no to ask_food or buy_from: `a`'s note, and `a` warms less to `t`."""
+        self._note(a["id"], f"{t['name']} refused to {'sell me' if action == 'buy_from' else 'give me'} food")
+        r["affinity"] = max(-1000, r["affinity"] - 50)
+
+    # ------------------------------------------------------------------ talk-1: an ask said with a line
+    def _talk_params(self) -> dict:
+        return {**TALK_DEFAULTS, **self.state.get("stakes", {}).get("talk", {})}
+
+    def _talk_record(self, t: dict, other: int) -> dict:
+        """`t`'s yes and no answers to `other`'s moves today (a copy; zeros if none). Kept on `t` only while it
+        matters, as talk_until is: a world with no player never has it."""
+        r = t.get("talk_deals", {}).get(str(other))
+        day = self.state["tick"] // TICKS_PER_DAY
+        today = r if r is not None and r["day"] == day else {"day": day, "yes": 0, "no": 0}
+        return {**today, "last_no": r.get("last_no") if r is not None else None}
+
+    def _talk_held(self) -> bool:
+        """text-1: whether this world holds one decision per listener, speaker and move per day."""
+        p = self._talk_params()
+        return p["consent"] == "private" or p["typed"] == 1
+
+    def _talk_limit(self, t: dict, sp: dict, action: str, price) -> str | None:
+        """Why `t` can't say yes to `sp` now (a TALK_WHY key, spec §2.2), or None. Read-only."""
+        p, tick = self._talk_params(), self.state["tick"]
+        rec = self._talk_record(t, sp["id"])
+        kin = sp["id"] in self.state["families"][t["family"]]["members"]
+        affinity = t["relationships"].get(str(sp["id"]), {}).get("affinity", 0)
+        if not self._near(t, sp):  # apart-1: nothing can change hands between two who aren't at one place
+            return "apart"
+        if t["inv"]["food"] < p["min_food"]:
+            return "food"
+        if action == "buy_from" and sp["inv"]["coin"] < price:
+            return "coin"
+        if affinity <= p["min_affinity"]:
+            return "terms"
+        if rec["yes"] >= (p["yes_per_day_kin"] if kin else p["yes_per_day"]):
+            return "said_yes"
+        # text-1: a held world has no wait. Its one decision a day already keeps a second ask from a new sample.
+        if not self._talk_held() and rec["last_no"] is not None and tick - rec["last_no"] < p["no_wait_ticks"]:
+            return "wait"
+        return None
+
+    def _talk_roll_limit(self, t: dict, sp: dict, action: str) -> int:
+        """Under what roll (of 1000) `t`'s nature says yes to `sp`: the odds of the act it settles like."""
+        kin = sp["id"] in self.state["families"][t["family"]]["members"]
+        if action == "ask_food" and kin:  # the same odds as the act it settles like (_share_answer)
+            return self._kin_limit(t, sp)
+        affinity = t["relationships"].get(str(sp["id"]), {}).get("affinity", 0)
+        return _clamp(SHARE_BASE[action] + t["traits"]["agreeableness"] // 4 + affinity // 4
+                      + (SHARE_KIN if kin else 0), 0, SHARE_MAX)
+
+    def _talk_offer(self, t: dict, sp: dict, move: str, price) -> tuple[list, str | None, dict]:
+        """What `t` may answer `sp`'s move (spec §2.2-2.3): no alone, with why, when a yes can't be had; else
+        under consent mind both; in a held world (text-1) the decision `t` holds today, or no when it holds none;
+        else under consent nature this tick's roll (logged). Read-only, except the roll's count."""
+        p, action = self._talk_params(), TALK_MOVES[move]
+        why = self._talk_limit(t, sp, action, price)
+        if why is not None:
+            return ["no"], TALK_WHY[why].format(price=price), {"withheld": why}
+        if p["consent"] == "mind":
+            return ["yes", "no"], None, {}
+        if self._talk_held():
+            held = self._talk_decision(t, sp["id"], move, price)
+            if held is None:  # the call failed or was never filed: nothing is offered, and it is no refusal
+                return ["no"], None, {"withheld": "undecided"}
+            return [held["answer"]], None, {"decided": held["event"]}
+        stream, idx, roll = self._ask_roll(f"talk:{t['id']}:{sp['id']}")
+        limit = self._talk_roll_limit(t, sp, action)
+        return ["yes"] if roll < limit else ["no"], None, {"stream": stream, "index": idx, "roll": roll, "limit": limit}
+
+    # ------------------------------------------------------------------ text-1: the private decision
+    def _talk_decision(self, t: dict, speaker: int, move: str, price=None) -> dict | None:
+        """The decision `t` holds today about `speaker`'s move, or None. A sale's is about one price."""
+        h = t.get("talk_private", {}).get(str(speaker), {}).get(move)
+        if h is None or h["day"] != self.state["tick"] // TICKS_PER_DAY or h.get("price") != price:
+            return None
+        return h
+
+    def _hold_decision(self, t: dict, speaker: int, move: str, price, answer: str, eid: int, facts: list, redo: int):
+        """Store `t`'s decision for the day, made by event `eid`. Only today's are kept, and only integers and the
+        answer: a world with no player never has the field."""
+        day = self.state["tick"] // TICKS_PER_DAY
+        held = {k: today for k, v in t.get("talk_private", {}).items()
+                if (today := {m: h for m, h in v.items() if h["day"] == day})}
+        held.setdefault(str(speaker), {})[move] = {"day": day, "answer": answer, "event": eid, "facts": list(facts),
+                                                   "redo": redo, **({"price": price} if price is not None else {})}
+        t["talk_private"] = held
+
+    def _decide_prompt(self, t: dict, sp: dict, move: str, price, facts: list) -> tuple[str, dict]:
+        """The private decision's prompt (spec §3.2). Every byte is the engine's: the soul, the engine's own line
+        on the speaker, the time and place, the holdings, the two facts it can see of the speaker, today's record
+        and the question. Never the speaker's words, nor any section that could hold them or a mind's text."""
+        tick = self.state["tick"]
+        m = (tick % TICKS_PER_DAY) * 10
+        rel = t["relationships"].get(str(sp["id"]), {})
+        known = f"- {sp['name']}: affinity {rel.get('affinity', 0)}" + (f", {rel['note']}" if rel.get("note") else "")
+        kin = sp["id"] in self.state["families"][t["family"]]["members"]
+        rec = self._talk_record(t, sp["id"])
+        situation = (f"Day {tick // TICKS_PER_DAY}, {m // 60:02d}:{m % 60:02d}. You are at {t['place']}. "
+                     f"Hunger {t['needs']['hunger']}/1000. You carry {t['inv']['food']} food and {t['inv']['coin']} coin. "
+                     f"{sp['name']} ({sp['role']}{', your family' if kin else ''}) is here with you. "
+                     f"They carry {'food' if facts[0] else 'no food'}." + (" They look hungry." if facts[1] else "")
+                     + talk_record_line(sp["name"], rec["yes"], rec["no"])
+                     + decide_ask(sp["name"], move, price, self._talk_params()["think"]))
+        return assemble_decide(t, known, situation, think=bool(self._talk_params()["think"]))
+
+    def _talk_decide(self, t: dict, sp: dict, sid: int, move: str | None, price):
+        """text-1: when the player's line `sid` lands on `t` in a held world, decide once for the day whether `t`
+        would give (or sell) `sp` 1 food. Under consent private its mind is asked, in this tick's commit; under
+        nature the roll is made now. Nothing is decided when a limit already rules a yes out, or when a decision
+        is held, unless a fact stated about the speaker has flipped since (ruling (a)): then once more, and no
+        more that day."""
+        p = self._talk_params()
+        if not self._talk_held() or (move is None and not p["typed"]):
+            return
+        move = move or TYPED_MOVE
+        action = TALK_MOVES[move]
+        if self._talk_limit(t, sp, action, price) is not None:
+            return
+        facts = [int(sp["inv"]["food"] > 0), int(sp["needs"]["hunger"] >= p["hungry_at"])]
+        held, redo = self._talk_decision(t, sp["id"], move, price), 0
+        if held is not None:
+            if held["redo"] or not (facts[0] != held["facts"][0] or facts[1] > held["facts"][1]):
+                return
+            redo = 1
+        data = {"with": sp["id"], "move": move, **({"price": price} if price is not None else {}), "facts": facts,
+                **({"redo": 1} if redo else {}),
+                **({"think": p["think"]} if p["think"] and p["consent"] == "private" else {})}
+        hold = lambda eid, answer: self._hold_decision(t, sp["id"], move, price, answer, eid, facts, redo)
+        if p["consent"] != "private":  # nature: the roll is the decision (the pair's script arm, ruling (e))
+            stream, idx, roll = self._ask_roll(f"talk:{t['id']}:{sp['id']}")
+            limit = self._talk_roll_limit(t, sp, action)
+            answer = "yes" if roll < limit else "no"
+            hold(self._emit("decided", "chance", t["id"], {**data, "answer": answer, "stream": stream, "index": idx,
+                                                           "roll": roll, "limit": limit}, [sid]), answer)
+            return
+        assert t["id"] not in self.decides, "one line lands on a listener per tick"
+        prompt, counts = self._decide_prompt(t, sp, move, price, facts)
+        view = {"role": t["role"], "traits": json.loads(json.dumps(t["traits"])), "decide": dict(data)}
+        req = MindRequest("decide", t["id"], self.state["tick"], prompt, prompt_hash(prompt), view,
+                          attempt=DECIDE_ATTEMPT)
+        # Anything but a parsed yes is a no (spec §3.2): a failed call never gives.
+        self.decides[t["id"]] = (req, [sid], sum(counts.values()), {"kind": "decide", "attempt": DECIDE_ATTEMPT, **data},
+                                 lambda eid, out: hold(eid, "yes" if (out or {}).get("answer") == "yes" else "no"))
+
+    def _settle_talk(self, t: dict, occ: dict, eid: int, answer: str, withheld: str | None = None,
+                     decided: int | None = None, typed: bool = False):
+        """talk-1 §2.6: after the reply's words. An offered yes is checked again, live, then moves 1 food (and the
+        price back) as ask_food's or buy_from's yes does, with a `deal`; a failed check logs a deal that moved
+        nothing. A no is their no, with no deal. A sale is at the price offered, which was the stall's when said (the
+        said event cites its cause): the stall may move by the answer's tick, but the two agreed on that price."""
+        sp = self.state["agents"][occ["who"]]
+        move, price = (TYPED_MOVE, None) if typed else (occ["move"], occ.get("price"))
+        action, p, tick = TALK_MOVES[move], self._talk_params(), self.state["tick"]
+        deals = t.setdefault("talk_deals", {})
+        for k in [k for k, v in deals.items() if v["day"] != tick // TICKS_PER_DAY and (
+                v.get("last_no") is None or tick - v["last_no"] >= p["no_wait_ticks"])]:
+            del deals[k]  # kept only while it matters
+        rec = deals[str(sp["id"])] = self._talk_record(t, sp["id"])
+        r = self._met(sp, t["id"])
+        self._met(t, sp["id"])
+        if answer == "no":
+            # Steering 2026-11-19 01:03Z: a no forced by what can't be done (food, coin) is no refusal; one forced
+            # inside the wait restarts it but isn't counted; a chosen no, bad terms and a second ask in a day are.
+            # undecided (text-1): no decision was held, so none refused. apart (apart-1): they had parted, so
+            # nothing was refused either, and a held decision stays for when they next stand together.
+            if withheld in ("food", "coin", "undecided", "apart"):
+                return
+            self._refused_food(sp, t, action, r)
+            self._ask_claim(sp, t, action, eid, False, "chance", price)
+            rec["last_no"] = tick
+            if withheld != "wait":
+                rec["no"] += 1
+            self._occasion(sp, "refused", 450 + (1000 - sp["traits"]["agreeableness"]) // 4, t["id"], eid)
+            return
+        data = {"move": move, "from": t["id"], "to": sp["id"], "food": 1, **({"coin": price} if price is not None else {}),
+                **({"typed": 1} if typed else {})}
+        why = None
+        if not self._near(t, sp):
+            why = "not together"
+        elif t["asleep"]:
+            why = "asleep"
+        elif t["inv"]["food"] < p["min_food"]:
+            why = "nothing to spare"
+        elif action == "buy_from" and sp["inv"]["coin"] < price:  # at the price offered (the stall's when said)
+            why = "no coin"
+        parents = [occ["event"], eid] + ([decided] if decided is not None else [])  # text-1: and the decision
+        if why is not None:
+            self._emit("deal", "rule", t["id"], {**data, "ok": False, "why": why}, parents)
+            return
+        self._hand_food(sp, t, action, price, r)
+        rec["yes"] += 1
+        did = self._emit("deal", "rule", t["id"], {**data, "ok": True}, parents)
+        self._ask_claim(sp, t, action, did, True, "chance", price)
+
+    def _meet(self, a: dict, b: dict, eid: int):
+        """A sought-out meeting: like a talk, but chosen, so it always happens once both are there."""
+        mid = self._emit("meet", "rule", a["id"], {"with": b["id"], "place": a["place"]}, [eid])
+        for x, y in ((a, b), (b, a)):
+            x["needs"]["loneliness"] = _clamp(x["needs"]["loneliness"] - 200)
+            r = self._met(x, y["id"])
+            r["affinity"] = min(1000, r["affinity"] + 20)
+        self._note(a["id"], f"went to see {b['name']} at the {a['place']}")
+        self._note(b["id"], f"{a['name']} came to see me at the {a['place']}")
+        self._close_contact(a, b, mid)
+
+    def _give(self, a: dict, b: dict, do: str, eid: int) -> int:
+        """A gift: a transfer with a receipt. The receiver warms to the giver and may stop to think about it."""
+        what, n = ("food", 1) if do == "give_food" else ("coin", self._gift_coin())
+        if a["inv"][what] < n:
+            return self._receipt(a, eid, do, False, f"no {what} to give", extra={"to": b["id"]})
+        a["inv"][what] -= n
+        b["inv"][what] += n
+        rid = self._receipt(a, eid, do, True, "gave", extra={"to": b["id"], what: n},
+                            parents=self._price_cause() if what == "coin" else ())
+        r = self._met(b, a["id"])
+        # one rule for every gift (_gift_warmth): 1 food, or a meal's price in coin, is worth the full 100
+        r["affinity"] = min(1000, r["affinity"] + self._gift_warmth(n * self._price() if what == "food" else n))
+        r["cause"] = rid
+        self._met(a, b["id"])
+        self._note(a["id"], f"gave {n} {what} to {b['name']}")
+        self._note(b["id"], f"{a['name']} gave me {n} {what}")
+        self._claim(b, a, "gave", rid, f"{n} {what}")
+        self._occasion(b, "gift", 400 + b["traits"]["agreeableness"] // 4, a["id"], rid, f"{n} {what}")
+        self._close_contact(a, b, rid)
+        return rid
+
+    def _steal(self, a: dict, t: dict, eid: int):
+        stream = f"steal:{a['id']}"
+        i1, roll = self.rng.draw(stream, 0, 999)
+        i2, notice = self.rng.draw(stream, 0, 999)
+        success = roll < 700 - t["traits"]["emotionality"] // 3
+        noticed = (not success) or notice < 300 + t["traits"]["emotionality"] // 2
+        extra = {"stream": stream, "index": [i1, i2], "roll": roll, "notice": notice,
+                 "success": success, "noticed": noticed, "victim": t["id"]}
+        if success:
+            t["inv"]["food"] -= 1
+            a["inv"]["food"] += 1
+            self._note(a["id"], f"stole food from {t['name']}")
+        else:
+            self._note(a["id"], f"was caught trying to steal from {t['name']}")
+        rid = self._receipt(a, eid, "steal", success, "stolen" if success else "caught", "chance", extra)
+        if success:
+            t["last_food_loss_event"] = rid
+        if noticed:
+            rel = self._met(t, a["id"])
+            rel["affinity"] = max(-1000, rel["affinity"] - 400)
+            rel["note"] = "stole from me" if success else "tried to rob me"
+            rel["cause"] = rid
+            t["beliefs"][f"thief:{a['id']}"] = f"{a['name']} is a thief"
+            t["belief_causes"][f"thief:{a['id']}"] = rid
+            self._note(t["id"], f"{a['name']} {'robbed' if success else 'tried to rob'} me")
+            self._claim(t, a, "stole" if success else "rob_tried", rid)
+            self._occasion(t, "robbed" if success else "rob_tried", 600 + t["traits"]["emotionality"] // 3, a["id"], rid)
+        elif success:
+            t["beliefs"]["food_missing"] = "someone took my food"
+            self._occasion(t, "food_missing", 300 + t["traits"]["emotionality"] // 4, event=rid)
+        return rid
+
+    def _talk(self):
+        n0 = len(self.events)
+        self._talk_pairs()
+        if "sick" in self.state:
+            self._catch_in_talk(n0)
+
+    def _talk_pairs(self):
+        agents = self.state["agents"]
+        by_place = defaultdict(list)
+        for a in agents:
+            if not a["asleep"] and a["place"] not in (a["home"], None) and a["activity"] != "work":
+                by_place[a["place"]].append(a["id"])
+        for place in sorted(by_place):
+            ids = by_place[place]
+            if len(ids) < 2:
+                continue
+            tick = self.state["tick"]
+            for aid in self._order(ids):
+                a = agents[aid]
+                # Keyed draws (T22): whether a speaker talks depends on (speaker, tick) alone, and the
+                # partner is whoever present scores lowest on a (speaker, tick, candidate) draw. Someone
+                # joining or leaving the place changes a speaker's partner only if they are, or were, it.
+                stream = f"talk:{aid}"
+                roll = self.rng.at(stream, tick, 0, 999)
+                if roll >= a["traits"]["extraversion"] // 4:
+                    continue
+                pick_stream = f"pair:{aid}:{tick}"
+                b = agents[min((o for o in ids if o != aid), key=lambda o: (self.rng.raw(pick_stream, o), o))]
+                draws = {"stream": stream, "index": tick, "pick_stream": pick_stream}
+                grudge = self._rel(b, aid)
+                if grudge["affinity"] <= -300:
+                    self._note(b["id"], f"turned away from {a['name']}")
+                    self._emit("snub", "chance", b["id"], {**draws, "with": aid},
+                               [grudge["cause"]] if grudge.get("cause") is not None else [])
+                    continue
+                # gossip: each may pass on what they believe about thieves (credulity decides uptake)
+                transfers, sources = [], []
+                for x, y in ((a, b), (b, a)):
+                    for k in sorted(y["beliefs"]):
+                        if k.startswith("thief:") and k not in x["beliefs"] and int(k.split(":")[1]) != x["id"]:
+                            c_roll = self.rng.at(f"cred:{x['id']}:{y['id']}:{k}", tick, 0, 999)
+                            if c_roll < x["cognition"]["credulity"]:
+                                transfers.append((x, y, k))
+                                if y["belief_causes"].get(k) is not None:
+                                    sources.append(y["belief_causes"][k])
+                # relay-1 (R3): each side may also pass on one claim. A tell held for the other is delivered (a
+                # `told`, below); else the claim it holds for a tell, then its most recent, if the other takes it up
+                passed, due = [], []
+                if self._relay() is not None:
+                    for x, y in ((a, b), (b, a)):
+                        held = next((r for r in y.get("relays", []) if r["to"] == x["id"]), None)
+                        c = None if held is not None else self._gossip(y, x, tick)
+                        if held is not None:
+                            due.append((y, x, held))
+                        elif c is not None:
+                            passed.append((x, y, c))
+                            sources.append(c["id"])
+                tid = self._emit("talk", "chance", aid, {**draws, "with": b["id"],
+                                                         "place": place, "gossip": [[x["id"], k] for x, _, k in transfers],
+                                                         **({"claims": [[x["id"], c["id"]] for x, _, c in passed]}
+                                                            if passed else {})},
+                                 sorted(set(sources)))
+                for x, y, c in passed:
+                    self._pass(y, x, c, tid)
+                for y, x, held in due:
+                    self._told(y, x, tid, held["event"])
+                for x, y in ((a, b), (b, a)):
+                    x["needs"]["loneliness"] = _clamp(x["needs"]["loneliness"] - 200)
+                    r = self._met(x, y["id"])
+                    r["affinity"] = min(1000, r["affinity"] + 20)
+                for x, y, k in transfers:
+                    x["beliefs"][k] = y["beliefs"][k].split(" (heard")[0] + f" (heard from {y['name']})"
+                    x["belief_causes"][k] = tid
+                    rr = self._rel(x, int(k.split(":")[1]))
+                    rr["affinity"] = max(-1000, rr["affinity"] - 150)
+                    rr["cause"] = tid
+                self._note(aid, f"talked with {b['name']} at the {place}")
+                self._note(b["id"], f"talked with {a['name']} at the {place}")
+
+    # ------------------------------------------------------------------ say-1, say-3, reach-1: a line said to a villager, and its answer
+    def _hail(self, a: dict, eid: int, target):
+        """reach-1 (Steering 2026-11-23 20:24Z): the player calls to a villager walking by within sight, and
+        it stops where it is for LISTEN_TICKS, so a line, an ask or a gift can reach it. No words and no mind
+        call. Only a walker still on its way stops. Hailing one that already stands doesn't lengthen its wait
+        (only a line or an act on it does), so nobody is held in place by hailing."""
+        agents = self.state["agents"]
+        if not (_is_int(target) and 0 <= target < len(agents)) or target == a["id"]:
+            return self._receipt(a, eid, "hail", False, "unknown target")
+        b, to, tick = agents[target], {"to": target}, self.state["tick"]
+        why = self.can_hail(a, b, tick * SUB + (self._f if self._window == tick else 0))
+        if why:
+            return self._receipt(a, eid, "hail", False, why, extra=to)
+        if self._halted(b):
+            return self._receipt(a, eid, "hail", True, "already stopped", extra=to)
+        hid = self._halt(b, LISTEN_TICKS, [eid])
+        if b["override"] is None:  # as a line's listening hold: its day doesn't walk it elsewhere meanwhile
+            b["override"] = {"do": "stay", "target": None, "place": self._dest(b), "event": hid, "left": LISTEN_TICKS,
+                             "talk": True}
+        return self._receipt(a, eid, "hail", True, "hailed", extra=to, parents=[hid])
+
+    def _say(self, a: dict, eid: int, target):
+        """The player's line to a villager here and awake (say-1): a `said` event the listener remembers, and
+        a "spoken" occasion that its next deliberation answers, ahead of any other."""
+        agents = self.state["agents"]
+        if not (0 <= target < len(agents)) or target == a["id"]:
+            return self._receipt(a, eid, "say", False, "unknown target")
+        t = agents[target]
+        # reach-1: at one place, or within a tile of each other out in the open. hold-2: or a walker still seen inside
+        # the place the speaker stands in (one that set off as the line was on its way): the line stops it there
+        if not self._near(a, t) and not self._inside(a, t):
+            return self._receipt(a, eid, "say", False, "target not here", extra={"to": target})
+        if t["asleep"]:
+            return self._receipt(a, eid, "say", False, "target asleep", extra={"to": target})
+        d = self.events[eid].data
+        text, move, price = d["text"], d.get("move"), d.get("price")
+        if move == "wants_to_buy_food" and price != self._price():  # talk-1: the player pays what it was shown
+            return self._receipt(a, eid, "say", False, "price changed", extra={"to": target, "price": self._price()})
+        said = {"with": target, "text": text, "place": a["place"]}
+        if move is not None:
+            said["move"] = move
+            if price is not None:
+                said["price"] = price
+        sid = self._emit("said", "rule", a["id"], said, [eid] + (self._price_cause() if price is not None else []))
+        self._met(a, target)
+        self._met(t, a["id"])
+        # Every prompt that carries the words gets them as one quoted field: no double quotes inside (review
+        # of #73: memory reaches every later prompt that day, so it is swapped there too).
+        quoted = _quotable(text, SAY_MAX)
+        self._note(target, f'{a["name"]} said to me: "{quoted}"')
+        self._note(a["id"], f'I said to {t["name"]}: "{quoted}"')
+        self._claim(t, a, "said", sid, text=text)  # relay-1 (R2): what the player says is a claim its hearer holds
+        # The talk window (Steering 06:52Z): for OCCASION_TICKS no deliberation of the listener gives to the
+        # speaker, so words alone never move goods. Kept only while open; a world with no player never has it.
+        win = {k: v for k, v in t.get("talk_until", {}).items() if v > self.state["tick"]}
+        win[str(a["id"])] = self.state["tick"] + OCCASION_TICKS
+        t["talk_until"] = win
+        # Always heard: it replaces any pending occasion, at the listener's threshold.
+        # The prompt gets the words only as one quoted, clipped field (Steering 05:28Z): no double quotes inside.
+        # The listening hold (Steering 11:32Z): it doesn't walk off for LISTEN_TICKS, and each new line restarts
+        # that. Only when no other override runs: a sick day home or a trade keeps going; an answer's leave walks.
+        self._listen(t, sid)
+        t["occasion"] = {"why": "spoken", "salience": t["cognition"]["deliberation_threshold"], "who": a["id"],
+                         "event": sid, "detail": quoted, "tick": self.state["tick"]}
+        if move is not None:  # talk-1: a later line without a chip replaces it, and asks nothing
+            t["occasion"]["move"] = move
+            if price is not None:
+                t["occasion"]["price"] = price
+        self._talk_decide(t, a, sid, move, price)  # text-1: its private decision, before any call reads the words
+        return self._receipt(a, eid, "say", True, "said", extra={"to": target}, parents=[sid])
+
+    def _listen(self, t: dict, sid: int):
+        """The listening hold (say-3, reach-1): `t` stands where it is for LISTEN_TICKS after line (or offer) `sid`."""
+        ov = t["override"]
+        if ov is None:
+            t["override"] = {"do": "stay", "target": None, "place": self._dest(t), "event": sid, "left": LISTEN_TICKS,
+                             "talk": True}
+        elif ov.get("talk") and ov["do"] == "stay":
+            ov["left"] = max(ov["left"], LISTEN_TICKS)
+        self._halt(t, LISTEN_TICKS, [sid])  # reach-1: a walker spoken to on its way stops to listen, as long
+
+    def _talk_guard(self, a: dict) -> frozenset:
+        """The speakers `a` may not give to now: those whose line to it is within its talk window (say-1)."""
+        tick = self.state["tick"]
+        return frozenset(int(k) for k, v in a.get("talk_until", {}).items() if v > tick)
+
+    def _answer_line(self, a: dict, occ: dict, eid: int, out: dict | None):
+        """say-3: the words, then what it does next. stay holds it where it is for the talk window; leave walks it
+        away from the speaker for as long; carry_on goes on as before. talk-1: a line said with a move is answered
+        yes or no, and an offered yes moves 1 food after the words (_settle_talk); no other answer moves goods."""
+        offered = self.events[eid].data.get("offered")
+        answer = None
+        if offered is not None:  # an answer outside what was offered is read as no, as `next` is read as carry_on;
+            # one answer offered (consent nature's roll, or a withheld yes) is the answer, whatever the reply holds:
+            # the mind only words it (review of #96: a failed reply lost a rolled yes and counted a no)
+            answer = (out or {}).get("answer")
+            answer = offered[0] if len(offered) == 1 else answer if isinstance(answer, str) and answer in offered else "no"
+        # text-1: a typed line. `gives` is read only where food was offered, which is only on a held yes; then it
+        # settles as an asked-for food's yes does. Any other reply gives nothing, and a typed line is never a refusal.
+        typed = self.events[eid].data.get("typed")
+        gives = None
+        if typed is not None:
+            gives = "food" if "food" in typed["offered"] and (out or {}).get("gives") == "food" else "nothing"
+        # relay-1 (R5): whom it says it will tell, of those its prompt could name. The mind proposes whom; the engine
+        # checks it and holds what: the line this answer replies to, or the one before it in this conversation that
+        # named them (_tell_claim)
+        whom = why = claim = None
+        if self.events[eid].data.get("tell") is not None:
+            name = (out or {}).get("tell")
+            if isinstance(name, str) and name != "nobody":
+                whom = next((i for i in self.events[eid].data["tell"] if self.state["agents"][i]["name"] == name), -1)
+                claim = self._tell_claim(a, next((c for c in a.get("claims", []) if c["origin"] == occ["event"]), None), whom)
+                why = self._tell_no(a, whom, claim, self.events[eid].data["tell"])
+        rid = self._reply(a, occ, eid, out, answer, gives, None if whom is None else {"tell": whom} if why is None
+                          else {"tell_no": why})
+        if whom is not None and why is None:
+            self._tell(a, whom, claim, [rid])
+        if answer is not None:
+            deal = self.events[eid].data["deal"]
+            if deal["move"] == "offer":  # deal-1: a keyed offer settles by its own rule
+                self._settle_offer(a, occ, eid, deal.get("withheld"))
+            else:
+                self._settle_talk(a, occ, eid, answer, deal.get("withheld"), deal.get("decided"))
+        elif gives == "food":
+            self._settle_talk(a, occ, eid, "yes", decided=typed["decided"], typed=True)
+        nxt = (out or {}).get("next")
+        if a["override"] is not None and not a["override"].get("talk"):  # review of #78: a running override (a sick
+            return  # day home, a trade, a rule's step) holds it; words never undo it. Talk's own holds they replace.
+        if nxt == "stay":
+            a["override"] = {"do": "stay", "target": None, "place": self._dest(a), "event": eid, "left": OCCASION_TICKS,
+                             "talk": True}
+            if self._halted(a):  # reach-1: a walker that was stopped and stays keeps standing where it stopped;
+                self._halt(a, OCCASION_TICKS, [eid])  # one already on its way again walks on, as it always did
+        elif nxt == "leave" and isinstance(occ.get("who"), int):
+            a["override"] = {"do": "avoid", "target": occ["who"], "event": eid, "left": OCCASION_TICKS, "talk": True}
+            self._walk_on(a, [eid])  # reach-1: a walker that leaves sets off again at once
+
+    def _reply(self, a: dict, occ: dict, eid: int, out: dict | None, answer: str | None = None,
+               gives: str | None = None, tell: dict | None = None) -> int:
+        """A spoken occasion's answer in words (say-1): the deliberation's reason, as said aloud to the
+        speaker. Emitted before the reply's act applies. No words if the reply has none."""
+        said = (out or {}).get("says")  # say-3: the answer's own words; none means no words
+        says = " ".join(said.split()) if isinstance(said, str) else ""
+        agents = self.state["agents"]  # say-3b: an engine id said aloud ("Take a joke, #0.") becomes the name
+        says = ID_REF.sub(lambda m: agents[int(m.group(1))]["name"] if int(m.group(1)) < len(agents) else "someone",
+                          says)
+        says = clip_reply(" ".join(says.split()))
+        nxt = (out or {}).get("next")
+        nxt = nxt if nxt in NEXT else "carry_on"
+        # hold-2 (B1.4, words only within reach): spoken to a player's body that has walked out of reach by now. The
+        # words stay in the log, and the inhabitant's view leaves them out (inhabitant.witnessed, scrub)
+        apart = self._apart(a, agents[occ["who"]])
+        rid = self._emit("reply", "rule", a["id"], {"with": occ["who"], "says": says, "next": nxt,
+                                                    **({"answer": answer} if answer is not None else {}),
+                                                    **({"gives": gives} if gives is not None else {}),
+                                                    **({"apart": True} if apart else {}), **(tell or {})}, [eid])
+        if says:
+            quoted = _quotable(says, 200)
+            self._note(a["id"], f'I told {self.state["agents"][occ["who"]]["name"]}: "{quoted}"')
+            self._note(occ["who"], f'{a["name"]} said to me: "{quoted}"')
+        return rid
+
+    # ------------------------------------------------------------------ player-ask-1: an ask aimed at a player's body
+    def _awaits_answer(self, t: dict) -> bool:
+        """Whether an ask aimed at `t` waits for the player's answer: t is the possessed body, not idle."""
+        return self._possessed(t) and not self._idle(t)
+
+    def _asking(self, a: dict, t) -> bool:
+        """Whether `a` has an ask waiting on the player's answer and `t` is the body it waits on."""
+        p = self.state.get("player")
+        return p is not None and t == p["agent"] and any(q["asker"] == a["id"] for q in p.get("asks", []))
+
+    def _hold_ask(self, a: dict, t: dict, action: str, eid: int) -> int:
+        """An ask aimed at the player's body: logged as an `ask` the body witnesses, answered by the player
+        (agree or decline) within ASK_WAIT_TICKS, or by its next other act or a release, when the body's own
+        nature answers by the usual roll. The asker's step waits; its receipt cites the answer."""
+        asks = self.state["player"].setdefault("asks", [])
+        if any(q["asker"] == a["id"] for q in asks):
+            return self._receipt(a, eid, action, False, "already asked", extra={"to": t["id"]})
+        qid = self._emit("ask", "rule", a["id"], {"action": action, "to": t["id"]}, [eid])
+        asks.append({"asker": a["id"], "action": action, "event": qid, "src": eid,
+                     "until": self.state["tick"] + ASK_WAIT_TICKS})
+        return qid
+
+    def _settle_ask(self, q: dict, yes: int | None, parents=()) -> int:
+        """The asker's outcome, from the player's answer (yes 1 or 0) or the body's own roll (None). The ask's
+        conditions are checked again, live: either may have moved, slept or run out since."""
+        p = self.state["player"]
+        p["asks"].remove(q)
+        if not p["asks"]:
+            del p["asks"]
+        x, t, action = self.state["agents"][q["asker"]], self.state["agents"][p["agent"]], q["action"]
+        cite, to = [q["event"]] + list(parents), {"to": t["id"]}
+        if not self._near(x, t):
+            rid = self._receipt(x, q["src"], action, False, "target not here", extra=to, parents=cite)
+        elif t["asleep"]:
+            rid = self._receipt(x, q["src"], action, False, "target asleep", extra=to, parents=cite)
+        elif action == "trade":  # trade-1: a supply buy; the body's own nature sells
+            rid = (self._trade(x, t, q["src"], cite) if yes != 0
+                   else self._receipt(x, q["src"], action, False, "refused", extra=to, parents=cite))
+            if yes is not None and (yes == 0 or self.events[rid].data["ok"]):  # the player's own yes or no
+                self._claim(x, t, "trade_met" if yes else "trade_refused", rid, TRADE_INPUT[t["role"]])
+        elif action == "buy_from" and x["inv"]["coin"] < self._price():
+            rid = self._receipt(x, q["src"], action, False, "no coin", extra=to, parents=cite)
+        elif t["inv"]["food"] <= 1:
+            rid = self._receipt(x, q["src"], action, False,
+                                "kin has nothing to spare" if action == "ask_kin" else "nothing to spare",
+                                extra=None if action == "ask_kin" else to, parents=cite)
+        elif action == "ask_kin":
+            rid = self._kin_answer(x, t, action, q["src"], yes, cite)
+        else:
+            rid = self._share_answer(x, t, action, q["src"], yes, cite)
+        # The step that asked ends: the running one, or an intent's step a rule's one-off has paused (review on #66)
+        for author, holder in (("deliberate", x["override"]), ("intent", x["intent"])):
+            if holder is not None and holder.get("asked") == q["event"]:
+                del holder["asked"]
+                self._end_step(x, author, self.events[rid].data["ok"], self.events[rid].data["why"])
+                break
+        return rid
+
+    def _answer(self, a: dict, eid: int, action: str, target) -> int:
+        """The player answers an ask aimed at its body: agree gives (or sells), decline refuses."""
+        q = next((q for q in self.state["player"].get("asks", []) if q["asker"] == target), None)
+        if q is None:
+            return self._receipt(a, eid, action, False, "no ask")
+        if not self._near(a, self.state["agents"][target]):  # aipt1 t66/t120 (Steering 11:49Z): one of them has
+            rid = self._receipt(a, eid, action, False, "not together", extra={"to": target})  # gone; nothing was said
+        else:
+            rid = self._receipt(a, eid, action, True, "said yes" if action == "agree" else "said no",
+                                extra={"to": target})
+        self._settle_ask(q, 1 if action == "agree" else 0, [rid])
+        return rid
+
+    def _release(self) -> int:
+        for q in list(self.state["player"].get("asks", [])):  # nobody holds the body to answer: its nature does
+            self._settle_ask(q, None)
+        p = self.state.pop("player")
+        a = self.state["agents"][p["agent"]]
+        # An act queued this tick before the release (or before a possess moved the body) would resolve on a
+        # body the player no longer holds, and its receipt's occasion would ask the freed mind about the
+        # player's act. It is refused here instead and never resolves; the clear below drops its occasion.
+        for eid, action, _ in self._acts.pop(a["id"], []):
+            self._receipt(a, eid, action, False, "released")
+        a["occasion"] = None  # the player handled whatever it was; the mind isn't asked about it later
+        if (a["override"] or {}).get("do") in ("go", "roam"):  # a player-only step never outlives the player
+            a["override"] = None
+        return self._emit("release", "player", a["id"], {"agent": a["id"]}, [p["event"]])

@@ -1,0 +1,305 @@
+"""The player's body: possession, the hold, and the player's acts from the wire to a receipt.
+
+A part of Sim (asiimov/sim.py). The verbs themselves are rows of asiimov/verbs.py; _player's own checks stay
+hand-written here (moving them to the table is a later change, and only if every receipt stays identical). The
+methods were moved here whole from sim.py on 2026-12-03; the log and every prompt are byte for byte what they were.
+"""
+import json
+from collections import defaultdict
+
+from .verbs import (
+    ANSWER_ACTS, GIFTS, GO_ACTS, HAIL_ACTS, HAND_ACTS, INSTANT_STEPS, OFFER_ACTS, PERSON_STEPS, PLAYER_ACTIONS,
+    RATED_ACTS, SAY_ACTS, THING_ACTS, VERBS, WALK_ACTS, cost as verb_cost,
+)
+from .worldmap import on_map
+from .sim_base import IDLE_TICKS, SAY_MAX, SUB, TALK_MOVES, _is_int, offer_empty, offer_side_ok
+
+
+# (verbs.py, the player's alone and never a mind's: GO_ACTS, the player walks its body to a named place and
+# stays a while (go-to-1); WALK_ACTS, it steps its body to a tile (walk-1); HAIL_ACTS, it calls to a villager
+# walking by within sight, who stops (reach-1). PLAYER_ACTIONS: what a player's act may name.)
+
+
+def act_cost(action: str) -> int:
+    """How long a player's act holds the body, in SUBths of a tick (time-1b, B2.3): its row's cost in the verb
+    table (verbs-1), a sim-minute for most and nothing for words, an answer to an ask, a call, or a walk (which
+    walking speed bounds)."""
+    return verb_cost(action)
+
+
+class Player:
+    # ------------------------------------------------------------------ the player's acts as the tick takes them
+    def _play(self, late=()):
+        """The tick's fixed point for player acts (E4): those that arrived before the tick, then late ones
+        in recorded order. Never dispatched to the mind, no mind event: applied from the recorded act."""
+        players, self.player_pending = self.player_pending, {}
+        assert not set(players) & set(self.pending), "a possessed body never has a mind request and a player act"
+        for aid in sorted(players):
+            self._apply_act(self.state["agents"][aid], *players[aid])
+        for act in late:
+            if self.late_act(act) is None:
+                raise ValueError("a late act for a body whose mind is being asked belongs to the next tick")
+
+    def takes_late(self, act: dict | None = None) -> bool:
+        """Whether a late act can join this tick: not while the possessed body's own mind request is in
+        flight (the idle hand-back); nor a line once the body has said its line this tick; nor (time-1b) an
+        act that would find the body still held by the one before it (a plan's next step sent on the last
+        one's receipt). Then it waits for the next tick."""
+        p = self.state.get("player")
+        if p is None or p["agent"] in self.pending:
+            return False
+        action = (act or {}).get("action")
+        if action in SAY_ACTS or act is None:
+            return p["agent"] not in self._acted
+        return not act_cost(action) or self.state["tick"] * SUB + act.get("f", 0) >= p.get("busy", 0)
+
+    def late_act(self, act: dict) -> int | None:
+        """A player act that arrived during this tick, applied at the fixed point (E4). Returns its event id,
+        or None if it can't join (see takes_late), in which case nothing is logged."""
+        if not self.takes_late(act):
+            if "player" not in self.state:
+                raise ValueError("act: no body is possessed")
+            return None
+        if act.get("kind") != "act":
+            raise ValueError(f"only an act can arrive late, not {act.get('kind')!r}")
+        return self._player({k: v for k, v in act.items() if k != "late"}, late=True)
+
+    def take(self, act: dict) -> int:
+        """time-1a (B2.2): a player action that arrives between ticks is recorded the moment it arrives, and a
+        walk moves the body then, instead of at the start of the tick's step. This is step()'s own first loop
+        run early, in the same order: step() skips what was taken, so the actions must head its list as they
+        were given here, and a batch run, a replay or a resume that hands step() the same list makes the same
+        events. Any other act is recorded now and resolved in the step, as before. Returns the action's event."""
+        if act.get("late"):
+            raise ValueError("take: a late act joins a running tick (late_act); it isn't taken before one")
+        self._begin()
+        eid = self._player(act)
+        self._taken.append(json.loads(json.dumps(act)))
+        return eid
+
+    # ------------------------------------------------------------------ player
+    def _possessed(self, a: dict) -> bool:
+        return self.state.get("player", {}).get("agent") == a["id"]
+
+    def _of_player_act(self, event: int | None) -> bool:
+        """Whether an event is a receipt for a player's act: its parent is the act, on the act's tick or on a
+        later one (an override step keeps the act as its holder event). By ancestry in the log, which resume
+        reloads, so it holds across snapshots."""
+        if event is None or self.events[event].kind != "receipt" or not self.events[event].parents:
+            return False
+        p = self.events[self.events[event].parents[0]]
+        return p.kind == "act" and p.origin == "player"
+
+    def _idle(self, a: dict) -> bool:
+        """The possessed body has had no order (possess or act) for IDLE_TICKS: its own mind deliberates
+        again until the next order (joon, 2026-11-09, on the idle-body card)."""
+        return self.state["tick"] - self.state["player"]["order"] >= IDLE_TICKS
+
+    def _hold(self) -> bool:
+        """hold-1: whether this world holds a possessed body for its player (its stakes hold `hold`)."""
+        return "hold" in self.state.get("stakes", {})
+
+    def _held(self, a: dict) -> bool:
+        """hold-1: `a` is the possessed body and the player gave it an order (possess or any act, a walk step
+        too) within IDLE_TICKS, in a world that holds: nothing of the body's own starts. Its plan, habit and
+        intent author nothing (_act); after an hour with no order all is as it was before hold-1 (_idle)."""
+        return self._hold() and self._possessed(a) and not self._idle(a)
+
+    def _refuse_acts(self, a: dict, why: str):
+        for eid, action, _ in self._acts.pop(a["id"], []):
+            self._receipt(a, eid, action, False, why)
+
+    def _player_deliberate(self, a: dict, occupancy: dict):
+        """The possessed body's line for this tick, where a mind's deliberation would be filed; it is applied
+        in _commit, in _order. Since time-1b only words wait for the tick like this (one line a tick): every
+        other act lands as it is recorded (_land)."""
+        (eid, action, target), *rest = self._acts.pop(a["id"])
+        self._acted.add(a["id"])
+        for e2, a2, _ in rest:
+            self._receipt(a, e2, a2, False, "one act per tick")
+        self._weigh(a, occupancy, eid, action, target)
+
+    def _weigh(self, a: dict, occupancy: dict, eid: int, action: str, target):
+        """A player act held to what a mind's deliberation would be held to: its view, situation and offer
+        are a deliberation request's. Leaves what to apply in player_pending, or a failed receipt."""
+        if action in ANSWER_ACTS:  # held to no offer: an ask it can answer is checked in _answer
+            self.player_pending[a["id"]] = (eid, action, target, list(ANSWER_ACTS), [target])
+            return
+        # It moved on without answering: its nature does. Not on a line said (say-3, Steering 10:57Z): words
+        # aren't an answer, so a spoken "no" can't be overridden by the roll; the ask waits for agree or decline,
+        # another act, or its hour.
+        # talk-1 (design §2.4): an active player who moves on has declined, so its nature no longer gives for it.
+        for q in (list(self.state["player"].get("asks", [])) if action not in SAY_ACTS + HAIL_ACTS else []):
+            self._settle_ask(q, 0, [eid])
+        if action in GO_ACTS + SAY_ACTS + HAIL_ACTS + THING_ACTS + OFFER_ACTS:  # no offer, cooldown or people: checked when applied
+            self.player_pending[a["id"]] = (eid, action, target, [], [])
+            return
+        if action in RATED_ACTS and self.state["tick"] < a["cooldown_until"]:
+            self._receipt(a, eid, action, False, "cooldown")
+            return
+        view = self._view(a, occupancy, reach=True)
+        if a["occasion"]:  # what a deliberation's situation would say; shown to the player as the occasion
+            view["occasion"] = {k: a["occasion"].get(k) for k in ("why", "who", "detail")}
+        view["offer"] = self._offer(a, view)
+        self._situation(a, view, "deliberate")  # fills view["people"]; may cut a crowd, as for a mind
+        offer = view["offer"] = self._offer(a, view)
+        if action in RATED_ACTS and action in offer:
+            a["cooldown_until"] = self.state["tick"] + 12
+        self.player_pending[a["id"]] = (eid, action, target, offer, view["people"])
+
+    def _apply_act(self, a: dict, eid: int, action: str, target, offer: list, people: list):
+        """A player act, with the checks a mind's reply schema would have made, then the mind's own path."""
+        row = VERBS[action]
+        if "mind" not in row["who"]:  # the player's alone (an answer, go_to, a line, a call): held to no offer
+            return getattr(self, row["handler"])(a, eid, action, target)
+        if action not in offer:
+            self._receipt(a, eid, action, False, "not offered", extra={"offer": offer})
+        elif action in PERSON_STEPS and target not in people:
+            self._receipt(a, eid, action, False, "unknown target")
+        else:
+            self._resolve(a, {"action": action, "target": target if action in PERSON_STEPS else None}, eid)
+            if action in INSTANT_STEPS + GIFTS:
+                self._keep(a, self.state["agents"][target], eid)
+
+    # ------------------------------------------------------------------ the player's act, checked and put to the body
+    def _player(self, act: dict, late: bool = False):
+        kind = act["kind"]
+        if kind == "possess":
+            aid = act["agent"]
+            if not (_is_int(aid) and 0 <= aid < len(self.state["agents"])):
+                raise ValueError(f"possess: no agent {aid!r}")
+            if "player" in self.state:  # re-possessing moves the body
+                self._release()
+            eid = self._emit("possess", "player", aid, {"agent": aid})
+            self.state["player"] = {"agent": aid, "event": eid, "order": self.state["tick"]}
+            if "things" in self.state.get("stakes", {}) and "things" not in self.state:
+                self._make_things(eid)  # things-1 (B3.4): they appear at the first possess, and never without one
+            return eid
+        if kind == "release":
+            if "player" not in self.state:
+                raise ValueError("release: no body is possessed")
+            return self._release()
+        if kind == "act":
+            if "player" not in self.state:
+                raise ValueError("act: no body is possessed")
+            action, target = act["action"], act.get("target")
+            if action not in PLAYER_ACTIONS or not (target is None or _is_int(target)):
+                raise ValueError(f"act: bad action {action!r} or target {target!r}")
+            place, text = act.get("place"), act.get("text")
+            if (action in SAY_ACTS) != (text is not None) or action in SAY_ACTS and not (
+                    _is_int(target) and isinstance(text, str) and 0 < len(text) <= SAY_MAX and text.strip()
+                    and text.isprintable()):
+                raise ValueError(f"act: say takes a target and 1-{SAY_MAX} printable characters, and only say does")
+            move, price = act.get("move"), act.get("price")
+            if (move is not None or price is not None) and not (
+                    action in SAY_ACTS and isinstance(move, str) and move in TALK_MOVES and (move == "wants_to_buy_food") == (price is not None)
+                    and (price is None or _is_int(price) and price >= 0)):
+                raise ValueError(f"act: a move goes only on say, one of {sorted(TALK_MOVES)}; a buy carries its price")
+            if (action in GO_ACTS) != (place is not None) or action in GO_ACTS and \
+                    (target is not None or not isinstance(place, str) or place not in self.map["places"]):
+                raise ValueError(f"act: go_to takes a place on the map and only go_to does ({action!r}, {place!r})")
+            if action in HAIL_ACTS and not _is_int(target):
+                raise ValueError(f"act: hail takes a target ({target!r})")
+            thing = act.get("thing")  # things-1: the id of the thing a take, drop, use or hand names
+            if (action in THING_ACTS) != (thing is not None) or action in THING_ACTS and not (
+                    _is_int(thing) and thing >= 0 and (_is_int(target) if action in HAND_ACTS else target is None)):
+                raise ValueError(f"act: {action!r} names a thing by its id, hand also its target, and nothing else does "
+                                 f"({thing!r}, {target!r})")
+            give, want = act.get("give"), act.get("want")  # deal-1: the two sides of an offer
+            if (action in OFFER_ACTS) != (give is not None or want is not None) or action in OFFER_ACTS and not (
+                    _is_int(target) and offer_side_ok(give) and offer_side_ok(want)
+                    and not (offer_empty(give) and offer_empty(want))):
+                raise ValueError(f"act: {action!r} names a target and two sides, give and want, each counts of food and "
+                                 f"coin and thing ids, not both empty, and nothing else does ({give!r}, {want!r})")
+            to = act.get("to")
+            if (action in WALK_ACTS) != (to is not None) or action in WALK_ACTS and not (
+                    target is None and on_map(self.map, to)):
+                raise ValueError(f"act: walk takes a tile on the map, [x, y], and only walk does ({action!r}, {to!r})")
+            f = act.get("f", 0)  # time-1a (B2.1): its time inside the tick, t = tick + f/SUB; the runner's stamp
+            if not (_is_int(f) and 0 <= f < SUB) or f < self._f:
+                raise ValueError(f"act: f is a whole number of {SUB}ths of the tick, from 0 to {SUB - 1}, and never "
+                                 f"earlier than the act before it ({f!r} after {self._f})")
+            self._f = f
+            aid = self.state["player"]["agent"]
+            data = {"action": action} if target is None else {"action": action, "target": target}
+            if to is not None:
+                data["to"] = list(to)
+            if place is not None:
+                data["place"], target = place, place  # go_to carries its place where a person act's target is
+            if text is not None:
+                data["text"] = text
+            if thing is not None:
+                data["thing"] = thing
+            if give is not None:
+                data["give"], data["want"] = give, want
+            if move is not None:  # talk-1: the chip's move, and the price the client showed for a buy
+                data["move"] = move
+                if price is not None:
+                    data["price"] = price
+            if f:
+                data["f"] = f  # recorded, so batch and replay use it; left out at 0 (a paused world, a batch act)
+            if late:
+                data["late"] = True  # it arrived mid-tick and applied at the fixed point (E4); replay keeps it there
+            eid = self._emit("act", "player", aid, data, [self.state["player"]["event"]])
+            self.state["player"]["order"] = self.state["tick"]
+            if action in WALK_ACTS:  # walk-1: a step is taken as it's recorded, and isn't the tick's one act
+                self._walk(self.state["agents"][aid], eid, to, late, f)
+                return eid
+            if action in SAY_ACTS and not late:  # words keep the tick's fixed point, one line a tick (see _land)
+                self._acts.setdefault(aid, []).append((eid, action, target))
+                self._await(aid, target, eid)
+            else:
+                self._land(self.state["agents"][aid], eid, action, target, f, late)
+            return eid
+        if kind == "fire":
+            fam = self.state["families"][act["family"]]
+            eid = self._emit("fire", "player", None, {"family": act["family"]})
+            for m in fam["members"]:
+                a = self.state["agents"][m]
+                a["inv"]["food"] = 0
+                a["last_food_loss_event"] = eid
+                self._note(m, "a fire burned our food stores")
+                self._occasion(a, "fire", 900, event=eid)
+            return eid
+        raise ValueError(f"unknown player action {act['kind']}")
+
+    def _unable(self, a: dict) -> str | None:
+        """Why the body takes no act as it stands, between ticks: what the tick's own turn would find."""
+        if a["asleep"]:
+            return "asleep"
+        if self.state["tick"] >= a["sleep_tick"] or a["needs"]["fatigue"] >= 1000:
+            return "falling asleep" if a["place"] == a["home"] else "bedtime"
+        return None
+
+    def _land(self, a: dict, eid: int, action: str, target, f: int, late: bool):
+        """time-1b (B2.3): the act lands at its own time, t = tick + f/SUB, the moment it is recorded: judged
+        where the body stands and by who is there then, with its receipt at once. It holds the body for its
+        cost (COST; an answer to an ask costs nothing and is never held up), and an act that finds the body
+        still held is refused as "busy". This replaces the tick's one act for everything but words.
+
+        Fallback (B2.6): a line said (`say`) still lands at its tick's fixed point, one line a tick, where it
+        joins the talk path's own timing (the reply is asked for on the tick after its line; text-1, think-1,
+        apart-1 and pace-2 pin that). A line that arrives while a tick runs joins that tick here, as before."""
+        p, now = self.state["player"], self.state["tick"] * SUB + f
+        cost = act_cost(action)
+        why = self._branch.get(a["id"]) if late else self._unable(a)
+        if why:
+            return self._receipt(a, eid, action, False, why)
+        if cost and now < p.get("busy", 0):
+            return self._receipt(a, eid, action, False, "busy")
+        if cost:
+            p["busy"] = now + cost
+        if late:
+            occupancy = self._occupancy
+        else:  # who has arrived where, as the step will find them: walkers are nowhere
+            occupancy = defaultdict(list)
+            for o in self.state["agents"]:
+                if o["place"] is not None:
+                    occupancy[o["place"]].append(o["id"])
+        if action in SAY_ACTS:
+            self._acted.add(a["id"])  # its line for this tick
+        self._late, self._landing = late, occupancy
+        self._weigh(a, occupancy, eid, action, target)
+        pend = self.player_pending.pop(a["id"], None)
+        if pend is not None:
+            self._apply_act(a, *pend)

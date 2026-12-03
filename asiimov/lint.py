@@ -15,7 +15,8 @@ Rules:
   keyed   T22: a counter draw (Rng.draw/normal_milli) in the tick loop only on a registered own-actor stream,
           and a pick never indexes a list (or pops from it) with a draw (sim core)
   order   mind replies are fetched and applied only in Sim._commit, inside a loop over `self._order(...)` (or a
-          list built from it in _commit), and only Sim._order reads the order setting (sim.py)
+          list built from it in _commit), and only Sim._order reads the order setting (sim.py and its parts,
+          SIM_PARTS: the files Sim's own bases live in)
 
 The sim core is every package module the engine imports (CORE_ROOTS and what they import, by any import
 form: `from .x import y`, `from . import x`, `from asiimov import x`, `import asiimov.x [as y]`, subpackages
@@ -49,7 +50,14 @@ PKG = os.path.dirname(os.path.abspath(__file__))
 # The sim core: what runs or rebuilds a world (asiimov.sim's imports within the package, plus replay and
 # persist). tests/test_lints.py checks this against the actual import graph, so a new module the engine
 # imports has to be put here or in MIND_SIDE.
-SIM_CORE = ("__init__.py", "sim.py", "rng.py", "params.py", "worldmap.py", "memory.py", "events.py", "replay.py", "persist.py", "verbs.py", "things.py", "claims.py")
+SIM_CORE = ("__init__.py", "sim.py", "rng.py", "params.py", "worldmap.py", "memory.py", "events.py", "replay.py", "persist.py", "verbs.py", "things.py", "claims.py",
+            "sim_base.py", "sim_movement.py", "sim_economy.py", "sim_sickness.py", "sim_talk.py", "sim_claims.py", "sim_player.py",
+            "sim_things.py", "sim_deals.py")
+# The parts of Sim: the files its own base classes live in (the split of 2026-12-03, a pure move out of sim.py). A
+# method of Sim is a method of Sim wherever it is written, so the order rule runs on these files whole, as it does
+# on sim.py. A base of Sim defined anywhere else is a finding (sim_bases).
+SIM_PARTS = ("sim_movement.py", "sim_economy.py", "sim_sickness.py", "sim_talk.py", "sim_claims.py", "sim_player.py",
+             "sim_things.py", "sim_deals.py")
 # Imported by the engine but on the far side of the mind interface: what a mind returns is origin "mind",
 # recorded verbatim and replayed from the log, so it may sample (NoisyMind uses os.urandom; a reply carries
 # float sampling settings). Not checked by int/rng/keyed. tests/test_lints.py pins this to exactly minds.py.
@@ -76,7 +84,7 @@ COUNTER_CALLS = ("draw", "normal_milli")
 INDEX_PICK_ALLOW = {
     ("params.py", "generate_population", "roles_pool"):
         "the role table built from the ROLE_SHARES constant at genesis; a pick of a role, not of a person",
-    ("sim.py", "_sickness", "adults"):
+    ("sim_sickness.py", "_sickness", "adults"):
         "every adult in the village: roles are fixed at genesis and agents are only added there, so the list "
         "is the same in a twin whatever anyone does; not a pick among those present. Reported, not changed "
         "(changing it changes the log: an engine bump)",
@@ -592,7 +600,7 @@ def check_keyed(cx) -> list[Finding]:
     return sorted(set(out), key=lambda x: (x.line, x.message))
 
 
-# ---- order (sim.py and Sim subclasses) -----------------------------------------------------------------
+# ---- order (sim.py, its parts and Sim subclasses) -----------------------------------------------------------------
 
 def _from_order(cx, e, fn) -> bool:
     """`self._order(...)`, or a local of `fn` every assignment of which is built from one (to a fixpoint)."""
@@ -909,8 +917,36 @@ def foreign_imports(pkg: str = PKG) -> list[Finding]:
     return out
 
 
+def sim_bases(pkg: str = PKG) -> list[Finding]:
+    """Sim's own bases: each is a class imported by sim.py from a file in SIM_PARTS, and every file there gives one.
+    A base written anywhere else would hold methods of Sim the order rule never reads."""
+    path = os.path.join(pkg, "sim.py")
+    with open(path) as fh:
+        tree = ast.parse(fh.read())
+    rel = os.path.relpath(path, os.path.dirname(pkg))
+    came = {}  # a name sim.py imports -> the package file it comes from
+    for n in tree.body:
+        if isinstance(n, ast.ImportFrom) and n.level == 1 and n.module:
+            for a in n.names:
+                came[a.asname or a.name] = n.module + ".py"
+    out, seen = [], set()
+    for n in tree.body:
+        if isinstance(n, ast.ClassDef) and n.name == "Sim":
+            for b in n.bases:
+                src = came.get(b.id) if isinstance(b, ast.Name) else None
+                if src not in SIM_PARTS:
+                    out.append(Finding(rel, n.lineno, "core", f"Sim's base `{ast.unparse(b)}` is not a class imported "
+                                                                "from a file in SIM_PARTS (asiimov/lint.py)"))
+                else:
+                    seen.add(src)
+    for name in SIM_PARTS:
+        if name not in seen:
+            out.append(Finding(rel, 1, "core", f"{name} is in SIM_PARTS but gives Sim no base: remove it"))
+    return out
+
+
 def lint_package(pkg: str = PKG) -> list[Finding]:
-    out = set(unclassed(pkg)) | set(foreign_imports(pkg))
+    out = set(unclassed(pkg)) | set(foreign_imports(pkg)) | set(sim_bases(pkg))
     rel = os.path.dirname(pkg)
     core = core_files(pkg)
 
@@ -921,11 +957,11 @@ def lint_package(pkg: str = PKG) -> list[Finding]:
 
     for name in core:
         src, path = read(name)
-        rules = ("int", "rng", "keyed") + (("order",) if name == "sim.py" else ())
+        rules = ("int", "rng", "keyed") + (("order",) if name == "sim.py" or name in SIM_PARTS else ())
         out.update(lint_source(src, path, rules))
     for name, classes in sim_subclasses(pkg).items():
-        if name == "sim.py":
-            continue  # all four rules already run on the whole of sim.py
+        if name == "sim.py" or name in SIM_PARTS:
+            continue  # all four rules already run on the whole of sim.py and of each of its parts
         src, path = read(name)
         out.update(lint_source(src, path, ("order",) if name in core else RULES, classes=set(classes)))
     return sorted(out, key=lambda x: (x.path, x.line, x.rule, x.message))
