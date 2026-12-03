@@ -298,8 +298,7 @@ def test_a_villager_sets_out_in_the_window_and_hands_over_what_it_owes():
     assert sim._rel(me, t["id"])["affinity"] >= aff + KEPT_WARMS
     assert any(r.endswith(f"handed {me['name']} the 1 food I owed") for r in t["recent"])
     assert any(r.endswith(f"{t['name']} handed me the 1 food they owed me") for r in me["recent"])
-    (c,) = held(me, "kept")  # and it is news, as any act is (relay-1)
-    assert c["what"] == f"{t['name']} promised me 1 food by dusk on Day 0 and handed it over" and c["origin"] == kept.id
+    assert not held(me)  # a body a player holds takes no claim (relay-1: the player's memory is the player's own)
 
 
 def test_a_villager_whose_nature_says_no_never_sets_out_and_the_breach_comes_after_the_due_time():
@@ -322,8 +321,24 @@ def test_a_villager_whose_nature_says_no_never_sets_out_and_the_breach_comes_aft
     r = sim._rel(me, t["id"])
     assert (r["affinity"], r["cause"], r["note"]) == (aff - 200, br.id, "broke their word to me")
     assert any(x.endswith(f"{t['name']} promised me 1 food by dusk on Day 0 and didn't hand it over") for x in me["recent"])
-    (c,) = held(me, "broke")
-    assert c["what"] == f"{t['name']} promised me 1 food by dusk on Day 0 and didn't hand it over" and c["origin"] == br.id
+    assert not held(me)  # nor a claim of the breach while a player holds it: the belief and the cooling are its record
+
+
+@pytest.mark.parametrize("keeps", [True, False])
+def test_a_word_kept_or_broken_to_a_body_nobody_holds_any_more_is_a_claim_it_holds(keeps):
+    # relay-2a S1: what one villager does to another is a first-hand claim. The body the promise was made with is a
+    # villager again once the player lets go of it, and the word is kept or broken to that villager
+    sim, me, t, _ = pair()
+    if not keeps:
+        never(sim)
+    put(sim, promise(t, give={"coin": 3}, theirs={"food": 1}))
+    sim.step([{"kind": "release"}])
+    me["override"] = {"do": "stay", "target": None, "place": me["place"], "event": 0, "left": 400}  # as pair() left it
+    evs = run(sim, DUSK + 2, free=[t])
+    (e,) = of(evs, "kept" if keeps else "breach")
+    (c,) = held(me, "kept" if keeps else "broke")
+    end = "handed it over" if keeps else "didn't hand it over"
+    assert c["what"] == f"{t['name']} promised me 1 food by dusk on Day 0 and {end}" and c["origin"] == e.id
 
 
 def test_a_villager_with_nothing_to_give_breaks_its_word_and_the_log_says_why():

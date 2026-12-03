@@ -474,7 +474,7 @@ class Contracts:
         self._occasion(w, "repaid", 300 + w["traits"]["agreeableness"] // 4, o["id"], mid, said)
         if self._relay() is not None:
             due = self.events[b.data["contract"]].data["clauses"][b.data["clause"]]["due"]
-            self._new_claim(w, o, "late", mid, f"{said} {self._due(due)}")
+            self._claim(w, o, "late", mid, f"{said} {self._due(due)}")
         self._close_contact(o, w, mid)
         return mid
 
@@ -498,8 +498,9 @@ class Contracts:
         self._note(o["id"], f"handed {w['name']} the {what} I owed")
         self._note(w["id"], f"{o['name']} handed me the {what} they owed me")
         self._occasion(w, "repaid", 300 + w["traits"]["agreeableness"] // 4, o["id"], kid, what)
-        if self._relay() is not None:  # news as any act is (relay-1): what the one it was kept to holds, and may pass on
-            self._new_claim(w, o, "kept", kid, f"{what} {self._due(c['due'])}")
+        # news as any act is (relay-1): what the one it was kept to holds, and may pass on. Never a body a player
+        # holds (Claims._claim: a villager's act on the player's body makes no claim; the player saw it)
+        self._claim(w, o, "kept", kid, f"{what} {self._due(c['due'])}")
         self._close_contact(o, w, kid)
         self._contract_close(rec)
         return kid
@@ -565,8 +566,9 @@ class Contracts:
         self._note(w["id"], f"{o['name']} promised me {what} {due} and didn't hand it over")
         self._note(o["id"], f"didn't hand {w['name']} the {what} I promised {due}")
         self._occasion(w, "let_down", 500 + w["traits"]["emotionality"] // 3, o["id"], bid, what)
-        if self._relay() is not None:  # the breach becomes a claim the wronged side holds: relay-1 carries it from here
-            self._new_claim(w, o, "broke", bid, f"{what} {due}")
+        # the breach becomes a claim the wronged side holds, and relay-1 carries it from there. A body a player holds
+        # takes none (Claims._claim): its belief, its cooling and its note are the record, and the player saw it
+        self._claim(w, o, "broke", bid, f"{what} {due}")
         self._contract_close(rec)
         return bid
 
