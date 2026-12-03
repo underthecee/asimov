@@ -42,6 +42,7 @@ SAY_CHARS = 240     # a spoken line (the engine's player line is 140: too short 
 NOTE_CHARS = 200    # a notebook line
 LOOP_DEFAULTS = {
     "beat": 6,          # ticks between a villager's free turns (6 = each hour), all on the same ticks so calls batch
+    "react": 2,         # between beats, a turn set off by a line or an event comes on these ticks only (2 = within 20 minutes)
     "max_turns": 80,    # a guard, per villager and day
     "streak": 8,        # after this many turns in a row between beats, whatever sets off the next waits for the beat
     "notebook": 12,     # lines; the oldest goes when a new one doesn't fit
@@ -184,9 +185,10 @@ class LoopSim(Sim):
             lp.update({"day": day, "turns": 0, "streak": 0})
         occ = a["occasion"] if a["occasion"] and tick - a["occasion"]["tick"] < OCCASION_TICKS else None
         beat = tick % cfg["beat"] == 0
-        if occ is not None and lp["streak"] >= cfg["streak"] and not beat:
-            return  # a long run of turns between beats (a back-and-forth, an act that keeps failing): what set this
-            # one off is in its Today, and waits for its next free turn
+        if occ is not None and not beat and (tick % cfg["react"] or lp["streak"] >= cfg["streak"]):
+            return  # between beats a turn set off by something comes only every `react` ticks (so a model's calls
+            # batch), and not after a long run of them (a back-and-forth, an act that keeps failing): what set it
+            # off stays in its Today, and waits
         if occ is None and not beat:
             a["occasion"] = None
             return
@@ -289,6 +291,7 @@ class LoopSim(Sim):
         self._note(target, f'{a["name"]} said to me: "{quoted}"')
         self._note(a["id"], f'I said to {t["name"]}: "{quoted}"')
         self._listen(t, sid)
+        self._listen(a, sid)  # the speaker waits for the answer too, unless its own act this turn takes it away
         t["occasion"] = {"why": "spoken", "salience": 1000, "who": a["id"], "event": sid, "detail": quoted,
                          "tick": self.state["tick"]}
         return sid
@@ -314,6 +317,9 @@ class LoopSim(Sim):
         super()._end_step(a, author, ok, why)
         if step is not None and step.get("target") is not None and step["do"] in VERBS and not step.get("talk"):
             whom = VERBS[step["do"]]["words"].get("whom")  # a step aimed at a person ended: its next turn is now
+            if ok and why == "met":  # both stand a while, as after a line: it came to speak, and its turn comes next
+                self._listen(a, step["event"])
+                self._listen(self.state["agents"][step["target"]], step["event"])
             if whom and a["occasion"] is None:
                 name = self.state["agents"][step["target"]]["name"]
                 a["occasion"] = {"why": "done", "salience": 1000, "who": step["target"], "event": step["event"],
@@ -559,6 +565,7 @@ def main():
     r.add_argument("--workers", type=int, default=32)
     r.add_argument("--no-seeds", action="store_true")
     r.add_argument("--beat", type=int, default=LOOP_DEFAULTS["beat"])
+    r.add_argument("--react", type=int, default=LOOP_DEFAULTS["react"])
     r.add_argument("--resume", action="store_true")
     r.add_argument("--until-tick", type=int, default=None, help="stop here instead of at --days (a smoke test)")
     p = sub.add_parser("replay")
@@ -568,7 +575,7 @@ def main():
         sim = replay(args.out)
         print(json.dumps({"replay": "exact", "events": len(sim.events), "hash": sim.state_hash()}))
         return
-    loop = {**LOOP_DEFAULTS, "beat": args.beat, "seeds": [] if args.no_seeds else SEEDS}
+    loop = {**LOOP_DEFAULTS, "beat": args.beat, "react": args.react, "seeds": [] if args.no_seeds else SEEDS}
     if args.mind == "llm":
         if not args.llm_url or not args.llm_model:
             raise SystemExit("--mind llm needs --llm-url and --llm-model")
