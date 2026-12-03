@@ -24,6 +24,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from collections import defaultdict
 from dataclasses import asdict, replace
 
+from .claims import RELAY, SHOWN_ANSWER, SHOWN_DAY, cut as cut_quote, line as claim_line, said as claim_said, words as claim_words
 from .events import Event, canonical
 from .memory import (REFLECT_ASK, assemble_decide, assemble_prompt, is_bare_value, known_people, named_people, prompt_hash,
                      render_soul, shown_relationships, situation_budget, tokens)
@@ -31,8 +32,8 @@ from .minds import MindRequest, ReplayDivergence, dispatch
 from .params import generate_population
 from .rng import Rng
 from .things import DEFAULTS as THING_DEFAULTS, FIXTURES, GROWN, THINGS
-from .verbs import (ACTIVITIES, ANSWER_ACTS, ASK_STEPS, DELIBERATE_ACTIONS, GIFTS, GO_ACTS, HAIL_ACTS, HAND_ACTS, INSTANT_STEPS, MINUTE,
-                    OFFER_ACTS, PERSON_STEPS, PLAYER_ACTIONS, RATED_ACTS, REACH_STEPS, RULE_STEPS, SAY_ACTS, STEP_DOS, THING_ACTS, VERBS,
+from .verbs import (ACTIVITIES, ANSWER_ACTS, ASK_STEPS, DELIBERATE_ACTIONS, GIFTS, GO_ACTS, HAIL_ACTS, HAND_ACTS, INSTANT_STEPS, MIND_ACTS,
+                    MINUTE, OFFER_ACTS, PERSON_STEPS, PLAYER_ACTIONS, RATED_ACTS, REACH_STEPS, RULE_STEPS, SAY_ACTS, STEP_DOS, THING_ACTS, VERBS,
                     WALK_ACTS, cost as verb_cost, menu as verb_menu)
 from .worldmap import REACH, SEE, WALK, build_map, near, on_map, own_tiles, place_at, position, slot, step_toward, tile_at, travel_ticks
 
@@ -171,11 +172,40 @@ SAYS_NEXT = (" says is what you say back to them, aloud, in one line."
              " on with your day; leave means you want to get away from them, and you avoid them for a while.")
 
 
-def answer_tail(who: str, quoted: str, family: str = "", ask: str = "", choice: str = "") -> str:
+SAYS_LINE, NEXT_LINE = SAYS_NEXT[:SAYS_NEXT.index(" next is")], SAYS_NEXT[SAYS_NEXT.index(" next is"):]
+
+
+# relay-1 (R12): how a tell ended, as the answer's tail states it to the one who asked for it
+TELL_ENDED = {"told": " You told {who} what {asker} asked you to pass on.",
+              "lapsed": " You never got to tell {who} what {asker} asked you to pass on."}
+
+
+def listed(names: list) -> str:
+    """Names as a sentence lists them: "A", "A and B", "A, B and C"."""
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def tell_ask(who: str, spent: int = 0) -> str:
+    """relay-1 (R5): what the answer's `tell` field is, between its words and what it does next. The mind names
+    whom; the engine holds what (the line it answers) and carries it out. `spent` (R10): the day's tells this
+    villager has taken from this speaker, once it can take no more; the field then offers only "nobody", and the
+    sentence says why, in talk-1's manner. The wording is the words read's to pass."""
+    if spent:
+        return (f" tell is nobody: you have already taken {spent} message{'s' if spent != 1 else ''} from {who} to"
+                " pass on today, and you take no more until tomorrow.")
+    return (f" tell is who you will pass {who}'s words on to: one person you know, by name, or nobody. Name someone"
+            f" only if you tell {who} you will; you then go and tell them when you next have time of your own.")
+
+
+def answer_tail(who: str, quoted: str, family: str = "", ask: str = "", choice: str = "", known: str = "",
+                tell: str = "") -> str:
     """The answer's tail. A line with a move (talk-1) adds what is asked (`ask`) and the yes-or-no part (`choice`);
-    a line without one is say-3's, byte for byte."""
+    a line without one is say-3's, byte for byte. relay-1: `known`, the engine's facts about the villagers the line
+    names (whether the listener knows them) and about what it still has to pass on for the speaker, and `tell`,
+    the tell field's sentence (tell_ask)."""
     return (f' {who} said to you: "{quoted}"' + (f", and {ask}." if ask else ".")
-            + (f" {who}'s family: {family}." if family else "") + " You answer them now." + choice + SAYS_NEXT)
+            + (f" {who}'s family: {family}." if family else "") + known + " You answer them now." + choice
+            + (SAYS_LINE + tell + NEXT_LINE if tell else SAYS_NEXT))
 
 
 def talk_choice(answers: list, why: str | None, move: str, price, name: str, given: int, refused: int) -> str:
@@ -403,7 +433,7 @@ SHARE_KIN = 200                                   # family are likelier to agree
 SHARE_MAX = 950
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "48"  # 48 = hold-2 (#125): in a world whose stakes hold `hold`, a walk step leaves the body standing for IDLE_TICKS (the hold's one hour; walk-1's three hours outlasted it and nothing said the body was its own again), and the hour running out is said once per order by a `handback` event carrying the ticks the body stood since that order (`still`), wherever it stands and whether or not its day then takes it anywhere; a `go_to` keeps its three hours and the `handback` after it says so. And in any world with a player, a line said reaches its listener: one in reach as the line was typed doesn't set off before the line lands at the tick's fixed point (a line that then fails costs it that one tick), and a line reaches a walker still seen inside the place the speaker stands in (one that set off as the line was on its way) and stops it there with a `halt`, as a line to a walker in reach did. And an answer spoken to a player's body that is out of reach as it is spoken (it walked off, or its own day took it, while the answer was on its way) says so on its `reply` (`apart: true`): the words stay in the log and the inhabitant's view leaves them out; and an offer's answer spoken so, whatever it was (a yes, a no, a yes that can't be had), writes the `deal` that moved nothing, `gone`, with the note that the offerer left, so the unheard answer doesn't show in whether a line follows. A world without the stake where the player says no such line and is in reach for every answer, or with no player: only the engine field differs from 47. 47 = hold-1 (#122): in a world whose stakes hold `hold`, a possessed body is the player's for an hour after each order. While the player has acted within IDLE_TICKS (possess or any act, a walk step too), the body's own plan, habit and intent author nothing, nor does any other step the player's act didn't start (a rule's errand such as a supply run, its mind's one-off; a `stay` alone runs on): with no step of the player's running it keeps its place, tile and activity and finishes a walk it was on, a waiting step loses none of its time, a walk to the market it finishes buys nothing by its plan, and its own `eat` says what the meal left (`left`). After an hour with no order everything is as before, and the `activity` event by which its plan or habit then takes it away carries `idle: true`; bedtime's walk home of a possessed body carries `bedtime: true`. A world without the stake, or with no player: only the engine field differs from 46. 46 = deal-1 (#119): the player offers a villager in reach a trade (`offer`: two sides, each counts of food and coin and thing ids). Limits refuse it at once in words; nothing wanted is a gift; anything else is settled by one roll on the receiver's nature when it lands, held for the day per exact terms (`offered`, then a `decided` roll on its own keyed stream), which the receiver then answers aloud (its mind words an answer already made), and a yes moves both sides at once in one `deal` (move "offer", maps `gives` and `gets`). Every gift warms by one rule, 100 x min(worth, price) // price: give_food and give_coin as before, a thing handed over by its kind's worth (things-1 gave it 100). No player, or a player who makes no offer and hands nothing over: only the engine field differs from 45. 45 = things-1 (#118): unique things in one ledger (state["things"], kinds in asiimov/things.py), in a world whose stakes hold `things`: made at the first possess (`things`), grown again at dawn (`grew`), taken, put down and handed over by the player (`took`, `dropped`, `handed`), and gone only by being used (`used`); a fixture's use is the verb done there. A world without the stake, or with no player, has none: only the engine field differs from 44. 44 = verbs-1 (#116): every verb is one row of a table (asiimov/verbs.py: who may use it, what it names, what it needs, its cost, its words, its handler) and the engine's lists, menu, cost and dispatch read it; a pure move, so the log and every prompt are byte-identical: only the engine field differs from 43. 43 = reach-1 (#115): the player's acts reach a villager within a tile across open ground at the act's own time (Sim._near, at the nine sites that asked "same place"), it can call to one walking by within sight (`hail`: the walker stops where it is, a `halt` event re-bases its route, a line or an act on it restarts its wait), and a body is seen one tick behind its route (Sim.pos: a derived position only, nothing logged moves); between two villagers nothing changes, so no player: only the engine field differs from 42. 42 = time-1b (#114): every player act but a line said lands the moment it is recorded (at its own time in the tick, its receipt at once) and holds the body for its cost (COST, one sim-minute; an act inside that is refused "busy"), in place of one act per tick; a line said keeps the tick's fixed point, one a tick; no player: only the engine field differs from 41. 41 = time-1a (#113): a player act carries its time inside the tick (f, recorded), a walk is bounded by walking speed over that time, and an action between ticks is recorded as it arrives (Sim.take); no player: only the engine field differs from 40. 40 = space-1 (#112): every body stands on a tile (Sim.pos: a slot in its place keyed by its id, derived and not stored), and a walk sets out from it; no player: only the engine field differs from 39. 39 = walk-1 (#110): the player walks its body tile by tile (`walk`, a `moved` event, a["at"]); no walk: only the engine field differs from 38. 38 = pace-2 (#104): in a held world with a player, plan and reflect calls fly and land at t+2 (Steering 2026-11-20 09:06Z). 37 = 37 = text-1 (#101): a typed ask is settled by the villager's private yes, with apart-1 (no yes is offered in talk once the two have parted) and think-1 (the private decision may think first; off by default) (Steering 2026-11-19 21:24Z)
+ENGINE_VERSION = "49"  # 49 = relay-1 (#126): in a world whose stakes hold `relay` (claims.RELAY), what a player's body says or does to a villager becomes a claim that villager holds (a record in its own state: who it is about, the engine's sentence, the quoted words, who told it, when, its cause and its hop count; never a fact of the world, and nothing mechanical reads it). Claims travel in talk pairs, at most one a side, to someone who has met the one it is about, if their credulity takes it up (a keyed draw); the quote is cut at each hop and the first hearer's name is lost at the second, after which a claim isn't passed on. The answer to a player's line gains a strict `tell` field, a name its prompt could show or "nobody": the mind proposes whom, and the engine holds what (the line answered, or the player's latest line in that conversation that named them; a tell to someone it already holds an open tell to for that player is the promise said again and takes nothing new on) as a `tell` event and an errand in the villager's free time (`tell_due`), which ends in a `told` when the two stand together (or when they pair in a talk) or in a `lapsed` at its bedtime a day on. The answer, plan and reflect prompts show the claims that bear on them in a section of their own, and the answer's tail says which villagers named in the line its listener knows, who it has not yet told and how the tells it took for them ended (kept on the holder while it holds the claim), and, past the stake's `a_day` tells for this player today, that it takes no more (the field then offers only "nobody"). A claim about the player's body may pass to someone who has never met it, and its line says so. `tell` is a row of the verb table. A world without the stake, or with no player: only the engine field differs from 48. 48 = hold-2 (#125): in a world whose stakes hold `hold`, a walk step leaves the body standing for IDLE_TICKS (the hold's one hour; walk-1's three hours outlasted it and nothing said the body was its own again), and the hour running out is said once per order by a `handback` event carrying the ticks the body stood since that order (`still`), wherever it stands and whether or not its day then takes it anywhere; a `go_to` keeps its three hours and the `handback` after it says so. And in any world with a player, a line said reaches its listener: one in reach as the line was typed doesn't set off before the line lands at the tick's fixed point (a line that then fails costs it that one tick), and a line reaches a walker still seen inside the place the speaker stands in (one that set off as the line was on its way) and stops it there with a `halt`, as a line to a walker in reach did. And an answer spoken to a player's body that is out of reach as it is spoken (it walked off, or its own day took it, while the answer was on its way) says so on its `reply` (`apart: true`): the words stay in the log and the inhabitant's view leaves them out; and an offer's answer spoken so, whatever it was (a yes, a no, a yes that can't be had), writes the `deal` that moved nothing, `gone`, with the note that the offerer left, so the unheard answer doesn't show in whether a line follows. A world without the stake where the player says no such line and is in reach for every answer, or with no player: only the engine field differs from 47. 47 = hold-1 (#122): in a world whose stakes hold `hold`, a possessed body is the player's for an hour after each order. While the player has acted within IDLE_TICKS (possess or any act, a walk step too), the body's own plan, habit and intent author nothing, nor does any other step the player's act didn't start (a rule's errand such as a supply run, its mind's one-off; a `stay` alone runs on): with no step of the player's running it keeps its place, tile and activity and finishes a walk it was on, a waiting step loses none of its time, a walk to the market it finishes buys nothing by its plan, and its own `eat` says what the meal left (`left`). After an hour with no order everything is as before, and the `activity` event by which its plan or habit then takes it away carries `idle: true`; bedtime's walk home of a possessed body carries `bedtime: true`. A world without the stake, or with no player: only the engine field differs from 46. 46 = deal-1 (#119): the player offers a villager in reach a trade (`offer`: two sides, each counts of food and coin and thing ids). Limits refuse it at once in words; nothing wanted is a gift; anything else is settled by one roll on the receiver's nature when it lands, held for the day per exact terms (`offered`, then a `decided` roll on its own keyed stream), which the receiver then answers aloud (its mind words an answer already made), and a yes moves both sides at once in one `deal` (move "offer", maps `gives` and `gets`). Every gift warms by one rule, 100 x min(worth, price) // price: give_food and give_coin as before, a thing handed over by its kind's worth (things-1 gave it 100). No player, or a player who makes no offer and hands nothing over: only the engine field differs from 45. 45 = things-1 (#118): unique things in one ledger (state["things"], kinds in asiimov/things.py), in a world whose stakes hold `things`: made at the first possess (`things`), grown again at dawn (`grew`), taken, put down and handed over by the player (`took`, `dropped`, `handed`), and gone only by being used (`used`); a fixture's use is the verb done there. A world without the stake, or with no player, has none: only the engine field differs from 44. 44 = verbs-1 (#116): every verb is one row of a table (asiimov/verbs.py: who may use it, what it names, what it needs, its cost, its words, its handler) and the engine's lists, menu, cost and dispatch read it; a pure move, so the log and every prompt are byte-identical: only the engine field differs from 43. 43 = reach-1 (#115): the player's acts reach a villager within a tile across open ground at the act's own time (Sim._near, at the nine sites that asked "same place"), it can call to one walking by within sight (`hail`: the walker stops where it is, a `halt` event re-bases its route, a line or an act on it restarts its wait), and a body is seen one tick behind its route (Sim.pos: a derived position only, nothing logged moves); between two villagers nothing changes, so no player: only the engine field differs from 42. 42 = time-1b (#114): every player act but a line said lands the moment it is recorded (at its own time in the tick, its receipt at once) and holds the body for its cost (COST, one sim-minute; an act inside that is refused "busy"), in place of one act per tick; a line said keeps the tick's fixed point, one a tick; no player: only the engine field differs from 41. 41 = time-1a (#113): a player act carries its time inside the tick (f, recorded), a walk is bounded by walking speed over that time, and an action between ticks is recorded as it arrives (Sim.take); no player: only the engine field differs from 40. 40 = space-1 (#112): every body stands on a tile (Sim.pos: a slot in its place keyed by its id, derived and not stored), and a walk sets out from it; no player: only the engine field differs from 39. 39 = walk-1 (#110): the player walks its body tile by tile (`walk`, a `moved` event, a["at"]); no walk: only the engine field differs from 38. 38 = pace-2 (#104): in a held world with a player, plan and reflect calls fly and land at t+2 (Steering 2026-11-20 09:06Z). 37 = 37 = text-1 (#101): a typed ask is settled by the villager's private yes, with apart-1 (no yes is offered in talk once the two have parted) and think-1 (the private decision may think first; off by default) (Steering 2026-11-19 21:24Z)
 # on 36 = pace-1 (#99): a plan or reflect call waits one tick while a player's line awaits its answer (Steering 07:39Z); on 35 = talk-1g (#97): the injection guard sentence on chip lines (Steering 02:17Z); on 34 = talk-1 (#96)
 # 33 = say-3c (#88): an over-long reply is clipped at a sentence or word, not mid-word; on 32
 # 32 = say-3b (#85): answer prompts name people, leave = avoid them, ids said aloud become names; on 31.
@@ -667,7 +697,7 @@ class Sim:
         actions = None
         if kind == "deliberate":  # what it may answer: only actions that can work now
             actions = view["offer"] = self._offer(a, view)
-        tail = ""
+        tail, free = "", 0
         if kind == "answer":  # say-3: after the situation, as the talk pilot built it
             occ = view["occasion"]
             agents = self.state["agents"]
@@ -676,6 +706,17 @@ class Sim:
                             if m != sp["id"])
             move, price, ask, choice, told = occ.get("move"), occ.get("price"), "", "", {}
             off = occ.get("offer")
+            # relay-1 (R5): a line said by a player's body may be passed on. The villagers it names, as this
+            # listener knows them, are stated in the tail, and the reply may name whom it will tell
+            relay = self._relay() is not None and not off and self._possessed(sp)
+            named, known, asks = [], "", ""
+            if relay:  # R10: past the day's cap the field offers nobody, and says why; R11: what is still to pass on;
+                # R12: how the tells it took for this speaker ended
+                spent = self._tells_today(a, sp["id"]) >= self._relay()["a_day"]
+                named, known = self._line_people(a, sp, occ["detail"], view)
+                known += self._open_tells(a, sp) + self._ended_tells(a, sp)
+                asks = tell_ask(sp["name"], self._relay()["a_day"] if spent else 0)
+            free = len(known) + len(asks)
             if off:  # deal-1: a keyed offer. Its answer is made already (the roll when it landed); what can still
                 # stop it is checked here, live, from the state the prompt shows, and the mind only words it
                 why = self._offer_limit(sp, a, off["gives"], off["gets"])
@@ -704,24 +745,33 @@ class Sim:
                 if held is not None and held["answer"] == "yes":
                     view["gives"] = ["food", "nothing"]
                     told = {g: answer_tail(sp["name"], occ["detail"], fam, "", typed_told(g, sp["name"], rec["yes"],
-                                                                                         rec["no"]))
+                                                                                         rec["no"]), known, asks)
                             for g in view["gives"]}
                 choice = typed_choice(held and held["answer"], TALK_WHY[why] if why is not None else None, sp["name"],
                                       rec["yes"], rec["no"])
             if not off:
-                tail = answer_tail(sp["name"], occ["detail"], fam, ask, choice)
+                tail = answer_tail(sp["name"], occ["detail"], fam, ask, choice, known, asks)
         # The tail is part of the section's budget, so a crowd shortens "Here:" and never cuts the head (Steering
         # 2026-11-19 01:39Z: a tail-clip had cut "# Now", the time, the place and the holdings on busy places).
-        situation = self._situation(a, view, kind, tail)
+        situation = self._situation(a, view, kind, tail, free)
         if actions is not None and actions != self._offer(a, view):  # a crowd cut to nobody shown (rare)
             actions = view["offer"] = self._offer(a, view)
-            situation = self._situation(a, view, kind, tail)
+            situation = self._situation(a, view, kind, tail, free)
+        tell, heard = False, ()
+        if kind == "answer" and relay:  # whom it may name: everyone its prompt shows, and those the line names
+            tell = True
+            ids = [] if spent else sorted((set(view["people"]) | set(named)) - {a["id"], sp["id"]})
+            view["tell"], view["tell_ids"] = [self.state["agents"][i]["name"] for i in ids] + ["nobody"], ids
+        if kind in ("answer", "plan", "reflect") and self._relay() is not None:  # R7: the claims this call shows
+            heard = self._told_lines(a, kind, *((view["occasion"]["who"], parents[0] if parents else None,
+                                                 named if relay else ()) if kind == "answer" else ()))
         prompt, counts = assemble_prompt(a, self.state, kind, situation, actions=actions,
                                          move=kind == "answer" and bool(view.get("answers")),
-                                         gives=kind == "answer" and bool(view.get("gives")))
+                                         gives=kind == "answer" and bool(view.get("gives")), tell=tell, told=heard)
         if kind == "answer" and told:  # text-1: the same prompt with each thing a hearing can find stated in the tail
             # (each fits "Here:" to its own room, on a copy: what the request's own prompt showed stays the view's)
-            told = {g: assemble_prompt(a, self.state, kind, self._situation(a, json.loads(json.dumps(view)), kind, t))[0]
+            told = {g: assemble_prompt(a, self.state, kind, self._situation(a, json.loads(json.dumps(view)), kind, t, free),
+                                       tell=tell, told=heard)[0]
                     for g, t in told.items()}
             view["typed"]["told"] = {g: prompt_hash(p) for g, p in told.items()}
         # The mind gets a copy: whatever it does to the view must not reach world state.
@@ -841,6 +891,8 @@ class Sim:
                 data["offered"], data["deal"] = [tr["answer"]], {k: v for k, v in tr.items() if k != "answer"}
             if req.kind == "answer" and "typed" in req.view:  # text-1: what a typed line could be given, and on what
                 data["typed"] = {"offered": req.view.get("gives", ["nothing"]), **req.view["typed"]}
+            if req.kind == "answer" and "tell" in req.view:  # relay-1: whom its `tell` could name
+                data["tell"] = req.view["tell_ids"]
             if i in retried:
                 data["retried"] = True  # superseded by the next event; readers of reflections skip it
             eid = self._emit_mind(req, reply, data, parents, prompt_tokens)
@@ -920,7 +972,7 @@ class Sim:
             view["market_food"] = self.state["market_food"]
         return view
 
-    def _situation(self, a: dict, view: dict, kind: str, tail: str = "") -> str:
+    def _situation(self, a: dict, view: dict, kind: str, tail: str = "", free: int = 0) -> str:
         """The "# Now" section. Everything but the list of people here comes first; that list then gets
         whatever room the section budget leaves, and the view (so the reply schema) is cut to match.
         Tail-clipping a crowded situation (85+ people in one place) had cut the head off and left the
@@ -962,7 +1014,9 @@ class Sim:
         head = (f"Day {self.state['tick'] // TICKS_PER_DAY}, {m // 60:02d}:{m % 60:02d}. {where} "
                 f"Hunger {a['needs']['hunger']}/1000. You carry {carry_words(a['inv']['food'], a['inv']['coin'], held)}. "
                 f"Here: ")
-        room = situation_budget(kind) * 4 - len(f"# Now ({kind})\n") - len(head) - len(rest) - len(tail) - 2
+        # relay-1: `free` characters of the tail (the tell field's sentence and the line's people) are over and above
+        # the budget, so the people listed here are the ones an answer without them lists
+        room = situation_budget(kind) * 4 - len(f"# Now ({kind})\n") - len(head) - len(rest) - len(tail) - 2 + free
         # The speaker (an answer's), then kin, then the strongest feelings, then id: the people one would notice in a
         # crowd.
         rel = a["relationships"]
@@ -1181,6 +1235,7 @@ class Sim:
                     a["occasion"] = None  # the hand-back never asks the mind about the player's own act
                 self._sick_ask(a)
                 self._trade_due(a)
+                self._tell_due(a)
                 self._maybe_deliberate(a, occupancy)
 
         self._commit(late, during)
@@ -1463,6 +1518,7 @@ class Sim:
 
     def _sleep(self, a: dict, occupancy: dict):
         """The agent reflects on its day; it falls asleep when the reflection is committed."""
+        self._lapse(a)  # relay-1: a tell it never got to, before the reflection that can keep it
         if not self._defer(a, "reflect"):
             self._reflect_request(a, occupancy)
 
@@ -1629,6 +1685,9 @@ class Sim:
                         holder["asked"] = rid
                         return
                     return self._end_step(a, author, False, self.events[rid].data["why"])
+                if do == "tell":  # relay-1: the errand's end; one a talk pair already delivered ends the same
+                    self._told(a, b, holder["event"], holder["relay"])
+                    return self._end_step(a, author, True, "told")
                 rid = self._trade(a, b, holder["event"]) if do == "trade" else self._give(a, b, do, holder["event"])
                 return self._end_step(a, author, self.events[rid].data["ok"], self.events[rid].data["why"])
         holder["left"] -= 1
@@ -1639,6 +1698,10 @@ class Sim:
         if author == "deliberate":
             if a["override"].get("do") == "trade":  # trade-1: the day's try for this input is used up when it ends
                 self._trade_ended(a, a["override"]["need"], ok, why)
+            if a["override"].get("do") == "tell" and not ok:  # relay-1: one errand a day for a tell; it stays open
+                for r in a.get("relays", []):
+                    if r["event"] == a["override"]["relay"]:
+                        r["tried"] = self.state["tick"] // TICKS_PER_DAY
             a["override"] = None
             return
         it = a["intent"]
@@ -2411,7 +2474,7 @@ class Sim:
         row = VERBS.get(action) if isinstance(action, str) else None  # verbs-1: the verb's row, if a mind may use it
         if action in TALK_BARRED and target in no_gift:
             self._receipt(a, eid, action, False, "not in talk")
-        elif row is not None and "mind" in row["who"]:
+        elif row is not None and action in MIND_ACTS:
             first = getattr(self, row["handler"])(a, eid, action, target)  # a step it starts, or None
         else:
             self._receipt(a, eid, str(action), False, "unparseable or unknown action")
@@ -2509,11 +2572,14 @@ class Sim:
             self._note(t["id"], f"gave food to {a['name']}")
             r = self._met(a, t["id"])
             r["affinity"] = min(1000, r["affinity"] + 50)
-            return self._receipt(a, eid, action, True, "kin gave food", origin, {**extra, "to": t["id"]}, parents=parents)
+            rid = self._receipt(a, eid, action, True, "kin gave food", origin, {**extra, "to": t["id"]}, parents=parents)
+            self._ask_claim(a, t, action, rid, True, origin)
+            return rid
         self._note(a["id"], f"{t['name']} refused to share food")
         r = self._met(a, t["id"])
         r["affinity"] = max(-1000, r["affinity"] - 50)
         rid = self._receipt(a, eid, action, False, "kin refused", origin, {**extra, "to": t["id"]}, parents=parents)
+        self._ask_claim(a, t, action, rid, False, origin)
         self._occasion(a, "refused", 450 + (1000 - a["traits"]["agreeableness"]) // 4, t["id"], rid)
         return rid
 
@@ -2571,10 +2637,13 @@ class Sim:
         self._met(t, a["id"])
         if yes:
             self._hand_food(a, t, action, price, r)
-            return self._receipt(a, eid, action, True, "sold" if action == "buy_from" else "gave", origin, extra,
-                                 parents=tuple(parents) + tuple(self._price_cause() if action == "buy_from" else ()))
+            rid = self._receipt(a, eid, action, True, "sold" if action == "buy_from" else "gave", origin, extra,
+                                parents=tuple(parents) + tuple(self._price_cause() if action == "buy_from" else ()))
+            self._ask_claim(a, t, action, rid, True, origin, price)
+            return rid
         self._refused_food(a, t, action, r)
         rid = self._receipt(a, eid, action, False, "refused", origin, extra, parents=parents)
+        self._ask_claim(a, t, action, rid, False, origin, price)
         self._occasion(a, "refused", 450 + (1000 - a["traits"]["agreeableness"]) // 4, t["id"], rid)
         return rid
 
@@ -2762,6 +2831,7 @@ class Sim:
             if withheld in ("food", "coin", "undecided", "apart"):
                 return
             self._refused_food(sp, t, action, r)
+            self._ask_claim(sp, t, action, eid, False, "chance", price)
             rec["last_no"] = tick
             if withheld != "wait":
                 rec["no"] += 1
@@ -2784,7 +2854,8 @@ class Sim:
             return
         self._hand_food(sp, t, action, price, r)
         rec["yes"] += 1
-        self._emit("deal", "rule", t["id"], {**data, "ok": True}, parents)
+        did = self._emit("deal", "rule", t["id"], {**data, "ok": True}, parents)
+        self._ask_claim(sp, t, action, did, True, "chance", price)
 
     def _meet(self, a: dict, b: dict, eid: int):
         """A sought-out meeting: like a talk, but chosen, so it always happens once both are there."""
@@ -2813,6 +2884,7 @@ class Sim:
         self._met(a, b["id"])
         self._note(a["id"], f"gave {n} {what} to {b['name']}")
         self._note(b["id"], f"{a['name']} gave me {n} {what}")
+        self._claim(b, a, "gave", rid, f"{n} {what}")
         self._occasion(b, "gift", 400 + b["traits"]["agreeableness"] // 4, a["id"], rid, f"{n} {what}")
         self._close_contact(a, b, rid)
         return rid
@@ -2842,6 +2914,7 @@ class Sim:
             t["beliefs"][f"thief:{a['id']}"] = f"{a['name']} is a thief"
             t["belief_causes"][f"thief:{a['id']}"] = rid
             self._note(t["id"], f"{a['name']} {'robbed' if success else 'tried to rob'} me")
+            self._claim(t, a, "stole" if success else "rob_tried", rid)
             self._occasion(t, "robbed" if success else "rob_tried", 600 + t["traits"]["emotionality"] // 3, a["id"], rid)
         elif success:
             t["beliefs"]["food_missing"] = "someone took my food"
@@ -2893,9 +2966,27 @@ class Sim:
                                 transfers.append((x, y, k))
                                 if y["belief_causes"].get(k) is not None:
                                     sources.append(y["belief_causes"][k])
+                # relay-1 (R3): each side may also pass on one claim. A tell held for the other is delivered (a
+                # `told`, below); else the claim it holds for a tell, then its most recent, if the other takes it up
+                passed, due = [], []
+                if self._relay() is not None:
+                    for x, y in ((a, b), (b, a)):
+                        held = next((r for r in y.get("relays", []) if r["to"] == x["id"]), None)
+                        c = None if held is not None else self._gossip(y, x, tick)
+                        if held is not None:
+                            due.append((y, x, held))
+                        elif c is not None:
+                            passed.append((x, y, c))
+                            sources.append(c["id"])
                 tid = self._emit("talk", "chance", aid, {**draws, "with": b["id"],
-                                                         "place": place, "gossip": [[x["id"], k] for x, _, k in transfers]},
+                                                         "place": place, "gossip": [[x["id"], k] for x, _, k in transfers],
+                                                         **({"claims": [[x["id"], c["id"]] for x, _, c in passed]}
+                                                            if passed else {})},
                                  sorted(set(sources)))
+                for x, y, c in passed:
+                    self._pass(y, x, c, tid)
+                for y, x, held in due:
+                    self._told(y, x, tid, held["event"])
                 for x, y in ((a, b), (b, a)):
                     x["needs"]["loneliness"] = _clamp(x["needs"]["loneliness"] - 200)
                     r = self._met(x, y["id"])
@@ -2908,6 +2999,326 @@ class Sim:
                     rr["cause"] = tid
                 self._note(aid, f"talked with {b['name']} at the {place}")
                 self._note(b["id"], f"talked with {a['name']} at the {place}")
+
+    # ------------------------------------------------------------------ relay-1: claims, and a tell held
+    def _relay(self) -> dict | None:
+        """relay-1: this world's `relay` stake (claims.RELAY's parameters), or None: no claim is made or passed, no
+        prompt has a `tell` field or a "told" section, and the log is what it was."""
+        return self.state.get("stakes", {}).get("relay")
+
+    def claims(self, a: dict, about=None) -> list[dict]:
+        """relay-1 (R6, R6a): the claims `a` holds, newest first, each with its id; `about` cuts them to those
+        about any of these ids. The one reader: the prompts' "told" section, the talk pairs and any later
+        perception layer read claims through here. The records are a's own state: read them, don't change them."""
+        about = None if about is None else set(about)
+        return sorted((c for c in a.get("claims", []) if about is None or about & set(c["about"])),
+                      key=lambda c: (-c["tick"], -c["id"]))
+
+    def _has_met(self, a: dict) -> set:
+        """relay-1: whom `a` has met: its family and everyone it has a relationship with."""
+        return set(self.state["families"][a["family"]]["members"]) | {int(k) for k in a["relationships"]}
+
+    def _line_people(self, a: dict, sp: dict, text: str, view: dict) -> tuple[list, str]:
+        """relay-1 (R5, R7): the villagers a line names, as its listener `a` knows them: the ids it has met or sees
+        here, and one fact each for the answer's tail, so its words can match what the engine will hold. A bare
+        first name several villagers share means those of them it knows."""
+        agents = self.state["agents"]
+        known = self._has_met(a) | {p["id"] for p in view["present"]}
+        ids, facts = [], []
+        for group in named_people(text, agents, sp["id"]):
+            cands = sorted(group - {a["id"], sp["id"]})
+            mine = [i for i in cands if i in known]
+            for i in mine:
+                if i not in ids:
+                    ids.append(i)
+                    facts.append(f" You know {agents[i]['name']}.")
+            if not mine and len(cands) == 1:
+                facts.append(f" You have never met {agents[cands[0]]['name']}.")
+        return ids[:3], "".join(facts[:3])
+
+    def _told_lines(self, a: dict, kind: str, who: int | None = None, line: int | None = None, named=()) -> list[str]:
+        """relay-1 (R7): the claims a prompt shows. An answer's: up to 3 about the speaker `who` or anyone its line
+        names, but for the line being answered (the `said` event `line`, which the tail quotes). A plan's or a
+        reflection's: up to 2 about people it met in the last day, or heard in the last day about someone it has
+        never met. Newest first, each an engine-written line with its source, which says so while its holder has
+        never met the one it is about."""
+        tick, agents = self.state["tick"], self.state["agents"]
+        if not a.get("claims"):
+            return []
+        met = self._has_met(a)
+        if kind == "answer":
+            shown = [c for c in self.claims(a, {who, *named}) if c["origin"] != line][:SHOWN_ANSWER]
+        else:
+            seen = {int(k) for k, r in a["relationships"].items() if r.get("last", -1) > tick - TICKS_PER_DAY}
+            shown = [c for c in self.claims(a) if seen & set(c["about"])
+                     or (c["by"] not in met and c["tick"] > tick - TICKS_PER_DAY)][:SHOWN_DAY]
+        return [claim_line(c, {i: agents[i]["name"] for i in (c["by"], c["from"])}, TICKS_PER_DAY, c["by"] not in met)
+                for c in shown]
+
+    def _claim(self, w: dict, by: dict, k: str, eid: int, x: str = "", text: str | None = None):
+        """relay-1 (R2): what a player's body said or did to villager `w` becomes a claim `w` holds, first-hand: kind
+        `k` with its detail `x`, the words said where there are any (cut to the stake's first length), and event `eid`
+        as its cause, its id and its origin. Nothing for a villager's own line or act, and nothing in a world
+        without the stake."""
+        if self._relay() is not None and self._possessed(by) and w["id"] != by["id"]:
+            self._new_claim(w, by, k, eid, x, text)
+
+    def _new_claim(self, w: dict, by: dict, k: str, eid: int, x: str = "", text: str | None = None) -> bool:
+        """The one writer of a first-hand claim: `w` holds that `by` (any body, R6a) said or did `k` to it, with
+        event `eid` as its cause. Who may make one is the caller's rule (_claim: in relay-1, a player's body only).
+        Returns whether `w` took it into what it holds."""
+        about, quote = [by["id"]], ""
+        if text is not None:
+            quote = cut_quote(_quotable(text, SAY_MAX), self._relay()["quote"][0])
+            known = self._has_met(w)
+            for group in named_people(text, self.state["agents"], by["id"]):
+                for i in sorted(group - {w["id"], by["id"]}):  # a shared first name: those of them the hearer knows
+                    if i not in about and (len(group) == 1 or i in known) and len(about) < 5:
+                        about.append(i)
+        return self._hold_claim(w, {"id": eid, "origin": eid, "by": by["id"], "to": w["id"], "k": k, "x": x,
+                                    "quote": quote, "about": about, "from": by["id"], "tick": self.state["tick"],
+                                    "hops": 0, "what": claim_words(k, x, by["name"], w["name"], 0)})
+
+    def _hold_claim(self, a: dict, c: dict) -> bool:
+        """`a` takes claim `c` into what it holds: one claim per origin, the one with fewer hops, then the fresher
+        (R9), and at most the stake's `keep`, the oldest going first but never one held for an open tell. A claim
+        that goes takes the record of how its tells ended with it (R12)."""
+        cs = a.setdefault("claims", [])
+        old = next((o for o in cs if o["origin"] == c["origin"]), None)
+        if old is not None:
+            if (old["hops"], -old["tick"]) <= (c["hops"], -c["tick"]):
+                return False
+            cs.remove(old)
+        cs.append(c)
+        held = {r["origin"] for r in a.get("relays", [])}
+        while len(cs) > self._relay()["keep"]:
+            drop = next((o for o in cs if o["origin"] not in held and o is not c), None)
+            if drop is None:
+                break
+            cs.remove(drop)
+        if "relayed" in a:  # R12: how a tell ended is kept as long as its claim is
+            kept = {o["origin"] for o in cs}
+            a["relayed"] = [d for d in a["relayed"] if d["origin"] in kept]
+            if not a["relayed"]:
+                del a["relayed"]
+        return True
+
+    def _pass(self, y: dict, x: dict, c: dict, eid: int, relay: bool = False) -> bool:
+        """`y` tells `x` its claim `c`, in event `eid` (a talk, or a tell's `told`): `x` holds it one hop on, its
+        quote cut for that hop and, two hops out, the one it was first said to no longer named (R3). A claim
+        delivered for a tell (`relay`) keeps its quote whole: it is carried on purpose. The one place a claim is
+        taken up from another villager: returns whether `x` now holds it (False: it held one as good already)."""
+        agents, q = self.state["agents"], self._relay()["quote"]
+        h = c["hops"] + 1
+        new = {"id": eid, "origin": c["origin"], "by": c["by"], "to": c["to"], "k": c["k"], "x": c["x"],
+               "quote": c["quote"] if relay else cut_quote(c["quote"], q[min(h, len(q) - 1)]),
+               "about": list(c["about"]), "from": y["id"], "tick": self.state["tick"], "hops": h,
+               "what": claim_words(c["k"], c["x"], agents[c["by"]]["name"], agents[c["to"]]["name"], h),
+               **({"relay": 1} if relay else {})}
+        asked = f", as {agents[c['by']]['name']} asked" if relay else ""
+        about = "" if c["by"] in self._has_met(x) else f" about {agents[c['by']]['name']}, whom I've never met"
+        self._note(x["id"], f"{y['name']} told me{about}{asked}: {claim_said(new)}")
+        return self._hold_claim(x, new)
+
+    def _gossip(self, y: dict, x: dict, tick: int) -> dict | None:
+        """relay-1 (R3): the one claim `y` may pass to `x` in a talk: about a third party, not on its last hop, and
+        not one `x` holds as well or better already; the one `y` holds for a tell first, then its most recent. A
+        claim about the player's body may reach anyone, met or not, so word of it can get somewhere before it does
+        (Steering 2026-12-03 04:35Z); one about anyone else only someone who has met them. `x`'s credulity decides
+        whether it takes it up, on a keyed draw, as for a thief."""
+        rl, known = self._relay(), self._has_met(x) | {self.state.get("player", {}).get("agent")}
+        mine = {o["origin"]: o["hops"] for o in x.get("claims", [])}
+        held = {r["origin"] for r in y.get("relays", [])}
+        cands = [c for c in y.get("claims", [])
+                 if c["hops"] + 1 < len(rl["quote"]) and c["by"] not in (x["id"], y["id"]) and c["to"] != x["id"]
+                 and c["by"] in known and mine.get(c["origin"], len(rl["quote"])) > c["hops"] + 1]
+        if not cands:
+            return None
+        c = max(cands, key=lambda c: (c["origin"] in held, c["tick"], c["id"]))
+        roll = self.rng.at(f"cred:{x['id']}:{y['id']}:claim:{c['origin']}", tick, 0, 999)
+        return c if roll < x["cognition"]["credulity"] else None
+
+    def _tell_no(self, a: dict, whom, c: dict | None, shown=(), named: bool = False) -> str | None:
+        """relay-1 (R5, R10): why `a` can't take on telling `whom` its claim `c`, or None. The target exists, isn't
+        `a`, the one the claim is about or a player's body, and is someone `a` has met or stands with (or stood with
+        as it was asked: `shown`, those its prompt offered, one of whom may have set off since); it takes on at most
+        the stake's `a_day` tells per player per day. And it isn't telling them already: a tell to someone it holds
+        an open tell to, for the same body, is the same promise said again ("Not yet, I will"), so nothing new is
+        taken on and none of the day's cap is used. Only a call that names its claim (`named`: the verb's, R6) may
+        add a second message for them, and then only a claim it isn't already carrying to them."""
+        agents = self.state["agents"]
+        if c is None:
+            return "no claim"
+        if not (_is_int(whom) and 0 <= whom < len(agents)) or whom in (a["id"], c["by"]) or self._possessed(agents[whom]):
+            return "unknown target"
+        if any(r["to"] == whom and r["for"] == c["by"] and (not named or r["origin"] == c["origin"])
+               for r in a.get("relays", [])):
+            return "already telling"
+        if whom not in self._has_met(a) and whom not in shown and not self._together(a, agents[whom]):
+            return "not met"
+        if self._tells_today(a, c["by"]) >= self._relay()["a_day"]:
+            return "too many tells"
+        return None
+
+    def _tell_claim(self, a: dict, line: dict | None, whom) -> dict | None:
+        """relay-1: what a tell holds when `a`, answering a body's line to it (the claim `line`), names `whom`: that
+        body's latest line in this conversation that names `whom`, and with no such line the one being answered. So
+        "tell B I said hi", then "will you?", passes on the first line and not the question (Steering 2026-12-03
+        05:30Z). The conversation: the body's lines to `a`, each said while the talk window of the one before was
+        still open (OCCASION_TICKS), as far back as `a` still holds them. A line names those its claim is about."""
+        if line is None:
+            return None
+        said = sorted((c for c in a["claims"] if c["k"] == "said" and c["hops"] == 0 and c["by"] == line["by"]
+                       and (c["tick"], c["id"]) < (line["tick"], line["id"])), key=lambda c: (-c["tick"], -c["id"]))
+        talk = [line]  # newest first
+        for c in said:
+            if c["tick"] + OCCASION_TICKS <= talk[-1]["tick"]:
+                break
+            talk.append(c)
+        return next((c for c in talk if whom in c["about"][1:]), line)
+
+    def _tells_today(self, a: dict, by: int) -> int:
+        """relay-1 (R10): the tells `a` has taken today for what body `by` said or did."""
+        day, n = a.get("tell_day", {}).get(str(by), (-1, 0))
+        return n if day == self.state["tick"] // TICKS_PER_DAY else 0
+
+    def _open_tells(self, a: dict, sp: dict) -> str:
+        """relay-1 (R11): the fact, for an answer's tail, of the tells `a` still holds for speaker `sp`: who it has
+        not yet told. Empty when it holds none."""
+        agents, names = self.state["agents"], []
+        for r in a.get("relays", []):
+            if r["for"] == sp["id"] and agents[r["to"]]["name"] not in names:
+                names.append(agents[r["to"]]["name"])
+        return f" You have not yet told {listed(names)} what {sp['name']} asked you to pass on." if names else ""
+
+    def _ended_tells(self, a: dict, sp: dict) -> str:
+        """relay-1 (R12): the fact, for an answer's tail, of how the tells `a` took for speaker `sp` ended, for as
+        long as it holds the claim each was about: whom it told, and whom it never got to tell. One fact a person:
+        someone it still holds an open tell to is stated by R11 alone, and otherwise the tell to them that ended
+        last speaks. Its own note of an ending is the last of its day and seldom stays in "# Earlier"; this is the
+        world's record, so "did you tell them?" has a true answer on any later day."""
+        agents = self.state["agents"]
+        still = {r["to"] for r in a.get("relays", []) if r["for"] == sp["id"]}
+        last = {}
+        for d in a.get("relayed", []):  # in the order they ended
+            if d["for"] == sp["id"] and d["to"] not in still:
+                last.pop(d["to"], None)
+                last[d["to"]] = d["end"]
+        out = ""
+        for end, words in TELL_ENDED.items():
+            names = [agents[i]["name"] for i, e in last.items() if e == end]
+            if names:
+                out += words.format(who=listed(names), asker=sp["name"])
+        return out
+
+    def _end_tell(self, a: dict, r: dict, end: str):
+        """relay-1 (R12): the tell `r` that `a` held has ended (`told` or `lapsed`): it stays on its holder as
+        {to, for, origin, end}, one per claim and person, until that claim is dropped (_hold_claim)."""
+        done = [d for d in a.get("relayed", []) if (d["to"], d["origin"]) != (r["to"], r["origin"])]
+        a["relayed"] = done + [{"to": r["to"], "for": r["for"], "origin": r["origin"], "end": end}]
+
+    def _tell(self, a: dict, whom: int, c: dict, parents) -> int:
+        """relay-1 (R5): `a` takes it on itself to tell `whom` its claim `c` (checked: _tell_no). The engine holds it
+        from here: a `tell` event, an open relay in a's state, and an errand in its free time (_tell_due)."""
+        agents, tick = self.state["agents"], self.state["tick"]
+        tid = self._emit("tell", "rule", a["id"], {"to": whom, "claim": c["id"], "for": c["by"]}, [*parents, c["id"]])
+        a.setdefault("relays", []).append({"to": whom, "origin": c["origin"], "for": c["by"], "event": tid, "tick": tick})
+        if "relayed" in a:  # R12: taken on again, its earlier end no longer speaks for this claim and person
+            a["relayed"] = [d for d in a["relayed"] if (d["to"], d["origin"]) != (whom, c["origin"])]
+            if not a["relayed"]:
+                del a["relayed"]
+        a.setdefault("tell_day", {})[str(c["by"])] = [tick // TICKS_PER_DAY, self._tells_today(a, c["by"]) + 1]
+        self._note(a["id"], f"said I would pass {agents[c['by']]['name']}'s words on to {agents[whom]['name']}")
+        return tid
+
+    def _do_tell(self, a: dict, eid: int, action: str, target):
+        """The verb `tell` as any loop calls it (R6, R6a): tell(whom, claim). `target` is whom, or {"to": whom,
+        "claim": id}; with no claim named it is what an answer's `tell` would hold, were the last line a player said
+        to `a` the one answered (_tell_claim)."""
+        whom, cid = (target.get("to"), target.get("claim")) if isinstance(target, dict) else (target, None)
+        mine = self.claims(a)
+        c = next((c for c in mine if c["id"] == cid), None) if cid is not None else \
+            self._tell_claim(a, next((c for c in mine if c["k"] == "said" and c["hops"] == 0), None), whom)
+        why = self._tell_no(a, whom, c, named=cid is not None)
+        if why is not None:
+            return self._receipt(a, eid, "tell", False, why)
+        return self._tell(a, whom, c, [eid])
+
+    def _errand_free(self, a: dict) -> bool:
+        """Whether a's time is its own for a rule's errand: no step running, outside a work block, not sick, and
+        never a player's body."""
+        return not (a["override"] or self._possessed(a) or self._in_work_block(a)
+                    or str(a["id"]) in self.state.get("sick", {}).get("ill", {}))
+
+    def _tell_due(self, a: dict):
+        """relay-1 (R5): the errand of a tell `a` holds, as a rule's one-off like a supply run: in its own free time
+        only (no step running, outside a work block, not sick, never a player's body), once a day for each, once its
+        target is up, it goes to where the target is, within the stake's step_ticks."""
+        rl = self._relay()
+        if rl is None or not a.get("relays") or not self._errand_free(a):
+            return
+        day = self.state["tick"] // TICKS_PER_DAY
+        for r in a["relays"]:
+            b = self.state["agents"][r["to"]]
+            if r.get("tried") == day or b["asleep"]:
+                continue
+            eid = self._emit("tell_due", "rule", a["id"], {"to": b["id"], "for": r["for"]}, [r["event"]])
+            # as a supply run: a running intent is paused, not dropped, and resumes when the errand ends
+            a["override"] = {"do": "tell", "target": b["id"], "left": rl["step_ticks"], "event": eid, "relay": r["event"]}
+            return
+
+    def _told(self, y: dict, x: dict, eid: int, relay: int) -> int | None:
+        """relay-1 (R5): `y` delivers the tell it holds (the relay its `tell` event `relay` opened) to `x`, now that
+        the two stand together: a `told` event, the claim in x's hands whole, with its source ("y, as the player
+        asked"), and the relay closed. `eid`: the errand or the talk they met in."""
+        r = next((r for r in y.get("relays", []) if r["event"] == relay), None)
+        if r is None:
+            return None  # delivered already, in a talk the two had while the errand ran
+        c = next(c for c in y["claims"] if c["origin"] == r["origin"])
+        y["relays"].remove(r)
+        if not y["relays"]:
+            del y["relays"]
+        self._end_tell(y, r, "told")
+        if (y["override"] or {}).get("relay") == relay and y["override"]["event"] != eid:
+            y["override"] = None  # a talk pair delivered it: its errand has nowhere to go
+        tid = self._emit("told", "rule", y["id"], {"to": x["id"], "claim": c["id"], "for": r["for"]}, [eid, relay])
+        self._pass(y, x, c, tid, relay=True)
+        self._note(y["id"], f"told {x['name']} what {self.state['agents'][r['for']]['name']} asked me to pass on")
+        self._met(y, x["id"])
+        self._met(x, y["id"])
+        return tid
+
+    def _lapse(self, a: dict):
+        """relay-1 (R5): at its bedtime a day or more after it took a tell on, `a` hasn't delivered it: a `lapsed`
+        event and a note for the reflection it is about to write. What a broken promise costs is a later bet's."""
+        tick, agents = self.state["tick"], self.state["agents"]
+        for r in [r for r in a.get("relays", []) if tick - r["tick"] >= TICKS_PER_DAY]:
+            a["relays"].remove(r)
+            self._end_tell(a, r, "lapsed")
+            self._emit("lapsed", "rule", a["id"], {"to": r["to"], "for": r["for"]}, [r["event"]])
+            self._note(a["id"], f"never got to tell {agents[r['to']]['name']} what {agents[r['for']]['name']} asked "
+                                "me to pass on")
+        if "relays" in a and not a["relays"]:
+            del a["relays"]
+
+    def _ask_claim(self, a: dict, t: dict, action: str, eid: int, yes: bool, origin: str, price=None):
+        """relay-1 (R2): an ask for food and its answer, as a claim. A player's own ask is one the villager it asked
+        holds; a villager's ask that the player itself answered (agree or decline: origin "rule") is one that
+        villager holds. A roll on the body's own nature is no act of the player's."""
+        buy = action == "buy_from"
+        if self._possessed(a):
+            self._claim(t, a, ("bought_" if buy else "asked_") + ("yes" if yes else "no"), eid, str(price) if buy else "")
+        elif self._possessed(t) and origin == "rule":
+            self._claim(a, t, ("buy_" if buy else "ask_") + ("met" if yes else "refused"), eid)
+
+    def _offer_claim(self, t: dict, sp: dict, off: dict, how: str, eid: int):
+        """relay-1 (R2): a keyed offer and its answer ("yes", "no", or "gone": the offerer left first), as a claim
+        the one it was put to holds."""
+        gw, ww = off["words"]
+        if offer_empty(gw):
+            self._claim(t, sp, "want_" + how, eid, offer_side(ww))
+        else:
+            self._claim(t, sp, "offer_" + how, eid, f"{offer_side(gw)} for {offer_side(ww)}")
 
     # ------------------------------------------------------------------ player
     def _possessed(self, a: dict) -> bool:
@@ -3134,6 +3545,7 @@ class Sim:
             self._met(a, target)
             self._note(a["id"], f"gave {gift} to {b['name']}")
             self._note(target, f"{a['name']} gave me {gift}")
+            self._claim(b, a, "gave", rid, gift)
             self._occasion(b, "gift", 400 + b["traits"]["agreeableness"] // 4, a["id"], rid, gift)
             self._close_contact(a, b, rid)
             return rid
@@ -3331,6 +3743,7 @@ class Sim:
         self._met(a, t["id"])
         self._note(a["id"], f"gave {words} to {t['name']}")
         self._note(t["id"], f"{a['name']} gave me {words}")
+        self._claim(t, a, "gave", rid, words)
         self._occasion(t, "gift", 400 + t["traits"]["agreeableness"] // 4, a["id"], rid, words)
         self._close_contact(a, t, rid)
         self._keep(a, t, eid)
@@ -3342,9 +3755,10 @@ class Sim:
         "gone", citing the offer and `t`'s decision, so the player is told. Its terms stay open for the day."""
         sp, off = self.state["agents"][occ["who"]], occ["offer"]
         self._note(sp["id"], f"I left before {t['name']} answered my offer")
-        self._emit("deal", "rule", sp["id"], {"move": "offer", "from": sp["id"], "to": t["id"], "gives": off["gives"],
-                                             "gets": off["gets"], "ok": False, "why": "gone"},
-                   [occ["event"], off["decided"]])
+        did = self._emit("deal", "rule", sp["id"], {"move": "offer", "from": sp["id"], "to": t["id"],
+                                                   "gives": off["gives"], "gets": off["gets"], "ok": False, "why": "gone"},
+                         [occ["event"], off["decided"]])
+        self._offer_claim(t, sp, off, "gone", did)
 
     def _settle_offer(self, t: dict, occ: dict, eid: int, withheld: str | None):
         """After the answer's words (B5.2b). A rolled no is the villager's no: its words say it, and no deal is
@@ -3365,13 +3779,15 @@ class Sim:
             # walk-away (a reason, "gone", or none) would give away the answer it never heard. A no stays the day's
             # answer to these terms
             self._note(sp["id"], f"I left before {t['name']} answered my offer")
-            self._emit("deal", "rule", sp["id"], {"move": "offer", "from": sp["id"], "to": t["id"], "gives": give,
-                                                 "gets": want, "ok": False, "why": "gone"},
-                       [occ["event"], eid, off["decided"]])
+            did = self._emit("deal", "rule", sp["id"], {"move": "offer", "from": sp["id"], "to": t["id"], "gives": give,
+                                                       "gets": want, "ok": False, "why": "gone"},
+                             [occ["event"], eid, off["decided"]])
+            self._offer_claim(t, sp, off, "gone", did)
             return
         if off["answer"] != "yes":
             self._note(sp["id"], f"{t['name']} refused to give me {offer_side(ww)}" if ask
                        else f"{t['name']} turned down my offer of {offer_side(gw)} for {offer_side(ww)}")
+            self._offer_claim(t, sp, off, "no", eid)
             return
         why = withheld if withheld is not None else self._offer_limit(sp, t, give, want)
         why = "gone" if why == "target not here" else why  # said from the offerer's side, as _offer_gone's
@@ -3380,7 +3796,9 @@ class Sim:
         if why is not None:
             if why == "gone":  # hold-2: the same note as an answer nobody heard, and as _offer_gone's (an offerer who is no player's body)
                 self._note(sp["id"], f"I left before {t['name']} answered my offer")
-            self._emit("deal", "rule", sp["id"], {**data, "ok": False, "why": why}, parents)
+            did = self._emit("deal", "rule", sp["id"], {**data, "ok": False, "why": why}, parents)
+            if why == "gone":
+                self._offer_claim(t, sp, off, "gone", did)
             return
         self._move(sp, t, give)
         self._move(t, sp, want)
@@ -3394,7 +3812,8 @@ class Sim:
         else:
             self._note(sp["id"], f"traded with {t['name']}: gave {offer_side(gw)}, got {offer_side(ww)}")
             self._note(t["id"], f"traded with {sp['name']}: gave {offer_side(ww)}, got {offer_side(gw)}")
-        self._emit("deal", "rule", sp["id"], {**data, "ok": True}, parents)
+        did = self._emit("deal", "rule", sp["id"], {**data, "ok": True}, parents)
+        self._offer_claim(t, sp, off, "yes", did)
 
     def _keep(self, a: dict, b: dict, eid: int):
         """reach-1 (Steering 2026-11-23 20:24Z): an act of the player's on a walker it stopped, from within
@@ -3456,6 +3875,7 @@ class Sim:
         quoted = _quotable(text, SAY_MAX)
         self._note(target, f'{a["name"]} said to me: "{quoted}"')
         self._note(a["id"], f'I said to {t["name"]}: "{quoted}"')
+        self._claim(t, a, "said", sid, text=text)  # relay-1 (R2): what the player says is a claim its hearer holds
         # The talk window (Steering 06:52Z): for OCCASION_TICKS no deliberation of the listener gives to the
         # speaker, so words alone never move goods. Kept only while open; a world with no player never has it.
         win = {k: v for k, v in t.get("talk_until", {}).items() if v > self.state["tick"]}
@@ -3507,7 +3927,20 @@ class Sim:
         gives = None
         if typed is not None:
             gives = "food" if "food" in typed["offered"] and (out or {}).get("gives") == "food" else "nothing"
-        self._reply(a, occ, eid, out, answer, gives)
+        # relay-1 (R5): whom it says it will tell, of those its prompt could name. The mind proposes whom; the engine
+        # checks it and holds what: the line this answer replies to, or the one before it in this conversation that
+        # named them (_tell_claim)
+        whom = why = claim = None
+        if self.events[eid].data.get("tell") is not None:
+            name = (out or {}).get("tell")
+            if isinstance(name, str) and name != "nobody":
+                whom = next((i for i in self.events[eid].data["tell"] if self.state["agents"][i]["name"] == name), -1)
+                claim = self._tell_claim(a, next((c for c in a.get("claims", []) if c["origin"] == occ["event"]), None), whom)
+                why = self._tell_no(a, whom, claim, self.events[eid].data["tell"])
+        rid = self._reply(a, occ, eid, out, answer, gives, None if whom is None else {"tell": whom} if why is None
+                          else {"tell_no": why})
+        if whom is not None and why is None:
+            self._tell(a, whom, claim, [rid])
         if answer is not None:
             deal = self.events[eid].data["deal"]
             if deal["move"] == "offer":  # deal-1: a keyed offer settles by its own rule
@@ -3529,7 +3962,7 @@ class Sim:
             self._walk_on(a, [eid])  # reach-1: a walker that leaves sets off again at once
 
     def _reply(self, a: dict, occ: dict, eid: int, out: dict | None, answer: str | None = None,
-               gives: str | None = None):
+               gives: str | None = None, tell: dict | None = None) -> int:
         """A spoken occasion's answer in words (say-1): the deliberation's reason, as said aloud to the
         speaker. Emitted before the reply's act applies. No words if the reply has none."""
         said = (out or {}).get("says")  # say-3: the answer's own words; none means no words
@@ -3543,14 +3976,15 @@ class Sim:
         # hold-2 (B1.4, words only within reach): spoken to a player's body that has walked out of reach by now. The
         # words stay in the log, and the inhabitant's view leaves them out (inhabitant.witnessed, scrub)
         apart = self._apart(a, agents[occ["who"]])
-        self._emit("reply", "rule", a["id"], {"with": occ["who"], "says": says, "next": nxt,
-                                              **({"answer": answer} if answer is not None else {}),
-                                              **({"gives": gives} if gives is not None else {}),
-                                              **({"apart": True} if apart else {})}, [eid])
+        rid = self._emit("reply", "rule", a["id"], {"with": occ["who"], "says": says, "next": nxt,
+                                                    **({"answer": answer} if answer is not None else {}),
+                                                    **({"gives": gives} if gives is not None else {}),
+                                                    **({"apart": True} if apart else {}), **(tell or {})}, [eid])
         if says:
             quoted = _quotable(says, 200)
             self._note(a["id"], f'I told {self.state["agents"][occ["who"]]["name"]}: "{quoted}"')
             self._note(occ["who"], f'{a["name"]} said to me: "{quoted}"')
+        return rid
 
     def _go_to(self, a: dict, eid: int, place: str):
         """The player's go_to: a one-off step that walks the body to `place` and keeps it there for the
@@ -3789,6 +4223,8 @@ class Sim:
         elif action == "trade":  # trade-1: a supply buy; the body's own nature sells
             rid = (self._trade(x, t, q["src"], cite) if yes != 0
                    else self._receipt(x, q["src"], action, False, "refused", extra=to, parents=cite))
+            if yes is not None and (yes == 0 or self.events[rid].data["ok"]):  # the player's own yes or no
+                self._claim(x, t, "trade_met" if yes else "trade_refused", rid, TRADE_INPUT[t["role"]])
         elif action == "buy_from" and x["inv"]["coin"] < self._price():
             rid = self._receipt(x, q["src"], action, False, "no coin", extra=to, parents=cite)
         elif t["inv"]["food"] <= 1:

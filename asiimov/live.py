@@ -71,7 +71,7 @@ class LiveRunner:
 
     def __init__(self, out: str, mind, seed: int = 1, agents: int = 25, order: str = "id",
                  snapshot_every: int = TICKS_PER_DAY, mind_kind: str | None = None, workers: int = 1,
-                 talk: dict | None = None, things: dict | None = None, hold: bool = False):
+                 talk: dict | None = None, things: dict | None = None, hold: bool = False, relay: bool = False):
         self.out = out
         self.mind = mind
         if os.path.exists(os.path.join(out, "events.jsonl")):
@@ -79,7 +79,7 @@ class LiveRunner:
             self.reopened = True
         else:
             self.run = persist.start(out, seed, agents, mind, order, {}, workers, snapshot_every=snapshot_every,
-                                     mind_kind=mind_kind, talk=talk, things=things, hold=hold)
+                                     mind_kind=mind_kind, talk=talk, things=things, hold=hold, relay=relay)
             self.reopened = False
         self.sim = self.run.sim
         self.intents: dict[str, dict] = {}  # intent id -> {status, tick, slot, act, event | reason}
@@ -1228,6 +1228,10 @@ def main(argv=None):
                     help="hold-1, a new world only: the body you hold is yours for an hour after each thing you "
                          "do. Its own plan, habit and intent start nothing in that hour; after an hour with no act "
                          "it goes on with its day, and the log says so")
+    ap.add_argument("--relay", action="store_true",
+                    help="relay-1, a new world only: what you say and do becomes claims that villagers hold and pass "
+                         "on when they talk, and a villager who says it will tell someone is held to it: it goes and "
+                         "tells them in its free time, or the log says it never did. Not yet part of --sandbox")
     ap.add_argument("--typed", action="store_true",
                     help="text-1, a new world only: a line typed with no chip may be given 1 food, on the decision "
                          "already held (consent private or nature). A script mind needs --hear-url to hear an ask")
@@ -1282,11 +1286,14 @@ def main(argv=None):
         raise SystemExit("--hear-url and --hear-model go together, for --mind script in a --typed world")
     runner = LiveRunner(args.out, mind, args.seed, args.agents, mind_kind=kind,
                         workers=args.workers or (64 if kind == "llm" else 1), talk=talk_params(args.consent, args.typed, args.think),
-                        things=json.loads(json.dumps(THING_DEFAULTS)) if args.things else None, hold=args.hold)
+                        things=json.loads(json.dumps(THING_DEFAULTS)) if args.things else None, hold=args.hold,
+                        relay=args.relay)
     if args.things and "things" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --things; it applies to a new world")
     if args.hold and "hold" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --hold; it applies to a new world")
+    if args.relay and "relay" not in runner.sim.state.get("stakes", {}):
+        raise SystemExit(f"{args.out} was started without --relay; it applies to a new world")
     params = runner.sim._talk_params()
     consent = params["consent"]
     if args.consent and args.consent != consent:

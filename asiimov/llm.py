@@ -75,16 +75,22 @@ def schema_for(req: MindRequest) -> dict:
     family here for ask_kin, people here for steal, anyone listed for the other person actions. An action
     with nobody to aim at is left out. Intent steps may name anyone listed, or nobody; the world drops
     a person step without a target."""
-    if req.kind == "answer" and req.view.get("answers"):  # talk-1: yes or no first, from what the world offers
+    if req.kind == "answer":
+        # talk-1: yes or no first, from what the world offers. text-1: a typed line under a held yes; what was
+        # heard, first. relay-1 (R5): whom it will tell, by name or "nobody", after its words; the schema stays strict
         base = SCHEMAS["answer"]
-        return {"type": "object", "properties": {"answer": {"type": "string", "enum": list(req.view["answers"])},
-                                                 **base["properties"]},
-                "required": ["answer"] + base["required"], "additionalProperties": False}
-    if req.kind == "answer" and req.view.get("gives"):  # text-1: a typed line under a held yes; what was heard, first
-        base = SCHEMAS["answer"]
-        return {"type": "object", "properties": {"gives": {"type": "string", "enum": list(req.view["gives"])},
-                                                 **base["properties"]},
-                "required": ["gives"] + base["required"], "additionalProperties": False}
+        first = "answer" if req.view.get("answers") else "gives" if req.view.get("gives") else None
+        tell = req.view.get("tell")
+        if first is None and not tell:
+            return base
+        props = {}
+        if first is not None:
+            props[first] = {"type": "string", "enum": list(req.view["answers" if first == "answer" else "gives"])}
+        for key in base["required"]:
+            props[key] = base["properties"][key]
+            if key == "says" and tell:
+                props["tell"] = {"type": "string", "enum": list(tell)}
+        return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
     if req.kind == "hear":  # text-1: the script arm's hearing call (Hearer)
         return {"type": "object", "properties": {"gives": {"type": "string", "enum": list(req.view["gives"])}},
                 "required": ["gives"], "additionalProperties": False}

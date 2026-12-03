@@ -504,6 +504,63 @@ byte-identical to reach-1's (only the engine field differs).
   sent, and Offer. The feed words the offer, the answer, the deal or why nothing moved.
 - **Tests:** `tests/test_deal.py` (39); the things row check in `tests/test_things.py` now also reads the affinity line and `client/godot/tests/test_offer.gd`.
 
+## What a villager is told can travel (relay-1, plan/relay-1-spec.md R1 to R12; Steering 2026-12-03 03:52Z to 05:30Z)
+- **Behind a stake:** `stakes["relay"]` (`asiimov/claims.py` `RELAY`: `step_ticks` 18, `quote` [120, 60, 30],
+  `keep` 12, `a_day` 3), recorded in genesis and set by `--relay` on a new live world. A world without it, or with no
+  player, is engine 48's log apart from the engine field. `--sandbox` does not set it yet.
+- **A claim is a record in its holder's state** (`a["claims"]`), never a fact of the world: what the player's
+  body said to this villager (`said`, with the words) or did to it (gave, offered and the answer, asked for
+  food and the answer, answered its ask, stole or tried to, when noticed). Its id is the event that gave it to
+  this holder and its origin the first cause event. In relay-1 a claim moves no affinity and no belief; only
+  the minds read it. A villager's own lines and acts make no claim.
+- **It passes one hop per talk and loses detail by rule, never by invention** (`Sim._gossip`, `Sim._pass`): in
+  the talks villagers already have, each side may pass one claim about a third party; the hearer's credulity
+  decides on a keyed draw, as for a thief. A claim about the player's body may reach someone who has never met
+  it (Steering 04:35Z), and its line then reads "X told me about P, whom I've never met: …"; a claim about
+  anyone else reaches only someone who has met them. The quote is cut at a word for its hop and a
+  cut quote ends with "…"; two hops out the one it was said to is "someone"; a claim on its last hop is not
+  passed on. The `talk` event lists what passed in `claims`. A holder keeps one claim per origin (fewer hops,
+  then the fresher) and at most `keep`, never dropping one it holds for an open tell.
+- **A tell, held by the engine:** the answer call has a strict `tell` field, a name the prompt offers (family,
+  those here, people it knows, and anyone the line names whom it has met) or "nobody". The mind proposes
+  whom; the engine checks it (`Sim._tell_no`: unknown target, not met, at most `a_day` tells per player per
+  day) and holds what: the line being answered. Past the cap the field offers only "nobody" and the tail says
+  why (R10), and while it holds an open tell for the speaker the tail says whom it has not yet told (R11). A `tell` event opens it; `tell_due` starts an errand in the villager's own free
+  time (no step running, outside a work block, not sick, target awake, once a day); `told` hands the claim
+  over whole, with its source ("X told me, as P asked"), when the two stand in reach, on the errand or in an
+  ordinary talk; `lapsed` closes it at the holder's bedtime a day or more after, with a note the reflection
+  reads. What a broken promise costs is a later bet's.
+- **How a tell ended is the world's record (R12, Steering 2026-12-03 05:07Z):** the holder's own note of a
+  delivery or a lapse is the last of its day and seldom stays in "# Earlier". So a tell that ends stays on its
+  holder as {to, for, origin, end} (`a["relayed"]`, `Sim._end_tell`) for as long as it holds the claim, and the
+  answer's tail says it to the one who asked (`Sim._ended_tells`): "You told B what P asked you to pass on." or
+  "You never got to tell B what P asked you to pass on." One fact a person: an open tell to them is stated by
+  R11 alone, and otherwise the tell that ended last speaks. No new event; nothing without the stake.
+- **Which line a tell holds, and a promise said again (Steering 2026-12-03 05:30Z, the words read's W11.1):**
+  a tell holds the player's latest line in this conversation that names the target, so "tell B I said hi",
+  then "will you?", passes on the first line and not the question (`Sim._tell_claim`). The conversation is the
+  player's lines to this villager, each said while the talk window of the one before was still open
+  (`OCCASION_TICKS`, two hours), as far back as the villager still holds them; a line names those its claim
+  is about. With no line naming the target (kin, someone standing there) it holds the line being answered:
+  players greet first. A tell to someone the villager already holds an open tell to, for this player, is the
+  promise said again ("Not yet, I will"): no relay, no note, none of the day's cap, and the reply records
+  `tell_no: "already telling"`. Left to the words read to count, not fixed: after a delivery or a lapse,
+  "did you tell B?" answered with `tell: B` opens a tell that carries the question, and a second message for
+  someone whose tell is still open is not carried.
+- **A deliberation can't name `tell`** (Review, #126): its reply names only what its menu or a plan's step
+  offers (`verbs.MIND_ACTS`), so a stray "tell" there is an unknown action, as in engine 48.
+- **`tell` is a row of the verb table** (`Sim._do_tell`): tell(whom, claim), the claim by its id, by default what
+  an answer's field would hold after the player's last line to the holder. A call that names its claim may add
+  a second message for someone it is already telling, but never the same claim twice ("already telling"). The answer's field is one caller; any other loop calls the same verb.
+  `Sim.claims(a, about)` is the one reader, newest first, each with its id.
+- **Prompts:** claims reach the answer, plan and reflect prompts through `Sim._told_lines`, as a section
+  "# What I've been told" just above "# Now", present only when it has a line: up to 3 about the speaker or
+  anyone its line names for an answer (never the line being answered), up to 2 about people met in the last
+  day, or heard in the last day about someone never met, for a plan or a reflection. Deliberations and a keyed offer's answer are as before.
+- **The player's view is unchanged:** `tell`, `tell_due`, `told` and `lapsed` are not sent, nor a talk's
+  `claims` or a reply's `tell`, and a `told` opens no deliberation.
+- **Tests:** `tests/test_relay.py` (83). The $0 stub sizing is `research/relay1/sizing.py` in the shared folder.
+
 ## Bars (the build must pass these before review)
 1. **No-player worlds unchanged:** for seeds 1 to 3 at 100 villagers over 3 days, the log is identical
    to the previous engine's apart from the genesis `engine` field, and the state hash at every

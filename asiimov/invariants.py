@@ -4,6 +4,7 @@ Shared by the property tests (tests/test_invariants.py, which assert there are n
 unattended run (asiimov/soak.py, which counts them and keeps going). Each check returns a list of
 violation strings instead of raising, so a long run can report every one it hits.
 """
+from .claims import CUT, WORDS, words
 from .events import ORIGINS, Event
 from .sim import DAWN, PERSON_STEPS, RULE_STEPS, STEP_DOS, SUB, TICKS_PER_DAY, Sim, offer_empty, offer_side_ok
 from .things import FIXTURES, GROWN, THINGS
@@ -55,7 +56,7 @@ def map_violations(sim: Sim, a: dict, longest: int) -> list[str]:
 
 # Events that need two agents together, and the field naming the other one. A receipt counts when it
 # succeeded, or for a steal that was caught (it was attempted face to face).
-TOGETHER = {"talk": "with", "meet": "with", "snub": "with"}
+TOGETHER = {"talk": "with", "meet": "with", "snub": "with", "told": "to"}  # told (relay-1): a tell delivered
 
 
 class Bodies:
@@ -398,6 +399,109 @@ def state_violations(sim: Sim) -> list[str]:
                 out.append(f"agent {aid} step target {s}")
         if not (a["asleep"] or not a["override"] or a["override"]["left"] > 0):
             out.append(f"agent {aid} override {a['override']}")
+        out += claim_violations(sim, a)
+    return out
+
+
+CLAIM_KEYS = {"id", "origin", "by", "to", "k", "x", "quote", "about", "from", "tick", "hops", "what"}
+
+
+def claim_violations(sim: Sim, a: dict) -> list[str]:
+    """relay-1: what a villager holds of claims and tells. No claim, relay or tell errand in a world without the
+    stake. Each claim is whole and of a known kind, one per origin, at most the stake's hops out, its quote within
+    the cut for its hop (a relayed one: the first cut), its sentence the engine's for its hop, about who it says,
+    and its cause an event of the log no later than it was got. At most `keep` are held, but for those open tells
+    hold. An open tell names someone else, was opened by a `tell` event of its holder's, and its claim is held; a
+    tell errand is the errand of one. A tell that ended (R12) is kept once per claim and person, says `told` or
+    `lapsed`, is of a claim still held, and is not also open."""
+    rl, aid, n = sim.state.get("stakes", {}).get("relay"), a["id"], len(sim.state["agents"])
+    cs, rs = a.get("claims", []), a.get("relays", [])
+    if rl is None:
+        return [f"agent {aid} holds claims or tells without the stake"] if (
+            "claims" in a or "relays" in a or "relayed" in a or "tell_day" in a
+            or (a["override"] or {}).get("do") == "tell") else []
+    out, names = [], [o["name"] for o in sim.state["agents"]]
+    for c in cs:
+        ok = (set(c) - {"relay"} == CLAIM_KEYS and c["k"] in WORDS and 0 <= c["hops"] < len(rl["quote"]) + bool(c.get("relay"))
+              and all(type(c[k]) is int and 0 <= c[k] < n for k in ("by", "to", "from")) and c["about"][:1] == [c["by"]]
+              and len(set(c["about"])) == len(c["about"]) and all(type(i) is int and 0 <= i < n for i in c["about"])
+              and 0 <= c["origin"] <= c["id"] < len(sim.events) and sim.events[c["id"]].tick == c["tick"]
+              and (c["hops"] == 0) == (c["origin"] == c["id"]) and (c["hops"] == 0) == (c["from"] == c["by"])
+              and (c["to"] == aid) == (c["hops"] == 0) and c["by"] != aid
+              and len(c["quote"].removesuffix(CUT)) <= rl["quote"][0 if c.get("relay") else min(c["hops"], len(rl["quote"]) - 1)]
+              and c["what"] == words(c["k"], c["x"], names[c["by"]], names[c["to"]], c["hops"])
+              and c.get("relay", 1) == 1)
+        if not ok:
+            out.append(f"agent {aid} claim {c}")
+    if len({c["origin"] for c in cs}) != len(cs):
+        out.append(f"agent {aid} holds two claims of one origin")
+    held = {r["origin"] for r in rs}
+    if len(cs) > max(rl["keep"], len(held) + 1):
+        out.append(f"agent {aid} holds {len(cs)} claims")
+    for r in rs:
+        ev = sim.events[r["event"]] if 0 <= r["event"] < len(sim.events) else None
+        if not (ev is not None and ev.kind == "tell" and ev.actor == aid and ev.data["to"] == r["to"] != aid
+                and ev.tick == r["tick"] and r["origin"] in {c["origin"] for c in cs} and r["for"] == ev.data["for"]):
+            out.append(f"agent {aid} open tell {r}")
+    if "relays" in a and not rs:
+        out.append(f"agent {aid} keeps an empty list of tells")
+    if len({(r["to"], r["origin"]) for r in rs}) != len(rs):  # said again, a promise is still one tell
+        out.append(f"agent {aid} holds one tell twice")
+    done = a.get("relayed", [])  # R12: how its tells ended, kept while their claims are
+    for d in done:
+        if not (set(d) == {"to", "for", "origin", "end"} and d["end"] in ("told", "lapsed") and d["to"] != aid
+                and all(type(d[k]) is int and 0 <= d[k] < n for k in ("to", "for"))
+                and any(c["origin"] == d["origin"] and c["by"] == d["for"] for c in cs)
+                and not any((r["to"], r["origin"]) == (d["to"], d["origin"]) for r in rs)):
+            out.append(f"agent {aid} ended tell {d}")
+    if len({(d["to"], d["origin"]) for d in done}) != len(done) or ("relayed" in a and not done):
+        out.append(f"agent {aid} keeps a tell's end twice, or an empty list of them")
+    day = sim.state["tick"] // TICKS_PER_DAY
+    for by, (d, k) in a.get("tell_day", {}).items():  # R10: the day's count of tells taken per player, within the cap
+        if not (0 <= d <= day and 1 <= k <= rl["a_day"] and sum(r["for"] == int(by) and r["tick"] // TICKS_PER_DAY == d
+                                                               for r in rs) <= k):
+            out.append(f"agent {aid} tells taken for {by}: {k} on day {d}")
+    ov = a["override"]
+    if ov and ov["do"] == "tell" and not any(r["event"] == ov["relay"] and r["to"] == ov["target"] for r in rs):
+        out.append(f"agent {aid} tell errand {ov} with no open tell")
+    return out
+
+
+def relay_violations(events: list[Event], start: int = 0, possessed=None) -> list[str]:
+    """relay-1, from the log alone: a `tell` is taken by a villager for a line or act of the player's body, on its
+    own reply that named the target (or a mind's event of its own, for a loop that calls the verb), to someone who is
+    neither of the two; a
+    `tell_due`, `told` or `lapsed` cites the `tell` of its own actor and target; a tell ends once, in a `told` or a
+    `lapsed`; and a `lapsed` comes a day or more after its tell. A villager takes at most the stake's `a_day` tells
+    for one player in a day (R10). A talk passes at most one claim to each side."""
+    out = []
+    cap = (events[0].data.get("population", {}).get("stakes", {}).get("relay") or {}).get("a_day") \
+        if events and events[0].kind == "genesis" else None
+    for e in events[start:]:
+        d = e.data
+        if e.kind == "tell":
+            src = events[e.parents[0]]
+            ok = (d["to"] not in (e.actor, d["for"]) and d["for"] != e.actor and e.parents[-1] == d["claim"]
+                  and (src.data.get("tell") == d["to"] and src.data["with"] == d["for"] if src.kind == "reply"
+                       else src.origin == "mind") and src.actor == e.actor)
+            if not ok:
+                out.append(f"event {e.id}: tell {d} on {src.kind} {src.data}")
+            if cap is not None:
+                day = e.tick // TICKS_PER_DAY
+                taken = sum(1 for x in events[:e.id + 1] if x.kind == "tell" and x.actor == e.actor
+                            and x.data["for"] == d["for"] and x.tick // TICKS_PER_DAY == day)
+                if taken > cap:
+                    out.append(f"event {e.id}: tell {d} is number {taken} of the day, over the cap of {cap}")
+        elif e.kind in ("tell_due", "told", "lapsed"):
+            t = events[e.parents[-1]]
+            ok = t.kind == "tell" and t.actor == e.actor and t.data["to"] == d["to"] and t.data["for"] == d["for"]
+            ended = [x.id for x in events[t.id:e.id] if x.kind in ("told", "lapsed") and x.parents[-1] == t.id]
+            if not ok or ended or (e.kind == "lapsed" and e.tick - t.tick < TICKS_PER_DAY):
+                out.append(f"event {e.id}: {e.kind} {d} on {t.kind} {t.data}" + (f", ended at {ended}" if ended else ""))
+        elif e.kind == "talk" and "claims" in d:
+            got = [x for x, _ in d["claims"]]
+            if not (got and set(got) <= {e.actor, d["with"]} and len(set(got)) == len(got)):
+                out.append(f"event {e.id}: talk passes claims {d['claims']}")
     return out
 
 
@@ -474,6 +578,7 @@ class Checker:
         out += presence_violations(sim.events, n0, self.where, self.bodies, self.things)
         out += thing_violations(sim, self.things)
         out += deal_violations(sim.events, n0, sim.state.get("player", {}).get("agent"))
+        out += relay_violations(sim.events, n0)
         if [a["traits"] for a in sim.state["agents"]] != self.traits:
             out.append("a mind changed someone's traits")
         return [f"tick {self._tick}: {v}" for v in out]

@@ -72,6 +72,12 @@ class StubMind:
             out = {"says": "Good to hear from you." if warm else "I've got things to do.", "next": "carry_on"}
         else:
             out = self._reflect(v)
+        if req.kind == "answer" and v.get("tell"):
+            # relay-1: a stub can't read a promise either. It names the first person it may tell whose name the
+            # line holds, where the line says "tell"; nobody otherwise. A stand-in for the sizing, not a mind.
+            line = str((v.get("occasion") or {}).get("detail", "")).lower()
+            named = [n for n in v["tell"] if n != "nobody" and re.search(rf"\b{re.escape(n.split()[0].lower())}\b", line)]
+            out["tell"] = named[0] if named and re.search(r"\btell\b", line) else "nobody"
         return MindReply(json.dumps(out, sort_keys=True), self.model, {"temperature": 0}, "stop")
 
     def _plan(self, v: dict) -> dict:
