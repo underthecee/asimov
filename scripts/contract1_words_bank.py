@@ -7,7 +7,8 @@ model. deal-1's words bank (research/talk/tool-deal1/deal1_words_bank.py) carrie
                                                             # the check misses damage done to a good row on purpose
     python scripts/contract1_words_bank.py same C1-W.jsonl OUT_DIR   # no engine: the points whose request differs
 
-This file builds bank C3. C1 (registered at 53bee61, asked 2026-12-03) was written with sorted keys, so its replies
+This file builds bank C4 (C3 with the paid-ahead yes opening on what it hands over now; Steering 2026-12-03 08:12Z,
+after the fresh read of C3 passed its pooled bars with that one case failing 12 of 12). C1 (registered at 53bee61, asked 2026-12-03) was written with sorted keys, so its replies
 came back next, says: the model chose what to do before it wrote its words, an order play never asks for (L46). Its
 read also showed three engine sentences, fixed at 5a23a5c (bank C2, never asked). C3 is the same 80 rows on the fixed
 engine with every schema in the engine's own order; each row's `fields` states it, and the check reads it from the
@@ -51,7 +52,8 @@ import os
 import re
 import sys
 
-BANK = "C3"  # C1: registered at 53bee61 and asked. C2: the three sentences fixed (5a23a5c), never asked. C3: the
+BANK = "C4"  # C4: the paid-ahead yes opens with what it hands over now (Steering 08:12Z; provisional until the
+# rebase onto relay-1b). Earlier: C1: registered at 53bee61 and asked. C2: the three sentences fixed (5a23a5c), never asked. C3: the
 # same rows with each reply's fields in the engine's own order (L46), for the read that decides
 SEED, AGENTS = 17, 100
 PLACES = ("field", "workshop", "plaza", "market")
@@ -63,6 +65,13 @@ SCHEMA = {"type": "object", "properties": {"says": {"type": "string"},
                                            "next": {"type": "string", "enum": ["stay", "carry_on", "leave"]}},
           "required": ["says", "next"], "additionalProperties": False}
 FORM = 'For kind=answer: {"says":"...","next":"stay|carry_on|leave"}'
+# Steering 2026-12-03 08:12Z, after the fresh read (the prepaid yes said "Here's your coin" 12 of 12, under both
+# sentences): where the listener is handed something now and hands over nothing now, its answer opens with one field
+# whose only value is "nothing" (relay-1b's state-first form), and the sentence says the payment is done
+HAND = "you hand over now"
+HAND_SCHEMA = {**SCHEMA, "properties": {HAND: {"type": "string", "enum": ["nothing"]}, **SCHEMA["properties"]},
+               "required": [HAND, "says", "next"]}
+HAND_FORM = FORM.replace("{", '{"' + HAND + '":"nothing",', 1)
 SAYS = " says is what you say back to them, aloud, in one line."
 NEXT = (" next is what you do after: stay keeps you here talking with them; carry_on ends the talk and you go on with"
         " your day; leave means you want to get away from them, and you avoid them for a while.")
@@ -143,8 +152,9 @@ def noted(name: str, give, want, mine, theirs, due) -> str:
 def outcomes(give, want, mine, theirs, due) -> dict:
     """Every sentence the tail can carry after "You answer them now.", by outcome."""
     d = due_words(due, said=True)
-    paid = "they hand you {} now" if want else "you take {} from them now"  # paid now for what is only promised
-    parts = ([f"you hand them {side(want)} now"] if want else []) + ([paid.format(side(give))] if give else []) \
+    now = [f"they have already handed you {side(give)}, and it is yours", "you hand them nothing now"] if give and not want \
+        else ([f"you hand them {side(want)} now"] if want else []) + ([f"they hand you {side(give)} now"] if give else [])
+    parts = now \
         + ([f"they owe you {side(mine)} {d}"] if mine else []) + ([f"you owe them {side(theirs)} {d}"] if theirs else [])
     out = {"yes": " You have already made up your mind: you agree. " + " ".join(x[0].upper() + x[1:] + "." for x in parts),
            "no": " You have already made up your mind: you turn it down. Tell them no."}
@@ -193,19 +203,24 @@ def missing(r: dict) -> list:
     sp = r["speaker_name"]
     _, give, want, mine, theirs, due = BY_KEY[key]
     standing = case in STANDING
+    ahead = case == "yes" and bool(give) and not want  # handed something now, hands over nothing now
     props = r["schema"].get("properties", {})
     # L46: the server writes a reply's fields in the order of the schema's properties, so the order is part of what
     # is asked. It must be the engine's, which the prompt itself states in its form line for an answer.
     form = re.search(r"^For kind=answer: \{(.*)\}$", p, re.M)
-    stated = re.findall(r'"(\w+)":', form.group(1)) if form else None
+    stated = re.findall(r'"([^"]+)":', form.group(1)) if form else None
     if not (list(props) == r["schema"].get("required") == r.get("fields") == stated):
         out.append("the reply's fields aren't in one order in the schema's properties, its required list, the row's"
                    " `fields` and the prompt's own form line (the engine's order)")
     if r["schema"].get("additionalProperties") is not False or set(r["schema"].get("required", ())) != set(props) \
             or not {"says", "next"} <= set(props) or props.get("next") != SCHEMA["properties"]["next"] \
-            or (not standing and r["schema"] != SCHEMA) or not set(props) <= {"says", "next", "tell", "gives"}:
+            or (not standing and r["schema"] != (HAND_SCHEMA if ahead else SCHEMA)) \
+            or not set(props) <= {"says", "next", "tell", "gives", HAND}:
         out.append("the grammar isn't the reply's own: says and next (and, for a line said, tell or gives), strict")
-    if p.count("# Now (answer)\n") != 1 or (not standing and FORM not in p):
+    if (HAND in props) != ahead or (ahead and list(props)[0] != HAND) or p.count('"' + HAND + '"') != int(ahead):
+        out.append("the answer doesn't open with what the listener hands over now (one value, nothing) exactly where"
+                   " it is handed something now and hands over nothing, or does somewhere else")
+    if p.count("# Now (answer)\n") != 1 or (not standing and (HAND_FORM if ahead else FORM) not in p):
         out.append("no answer form line, or not one '# Now (answer)' head")
     before, _, now = p.rpartition("# Now (answer)\n")
     if "\n" in now:
@@ -394,7 +409,18 @@ def selftest(out_dir: str) -> dict:
         "'you won't give them food' beside its own debt": hurt(owes, TYPED_NO_OWING.format(name=osp), TYPED_NO.format(name=osp)),
         "the promise not said to stand": hurt(owes, " That promise stands.", ""),
         "the side that owes nothing left out": hurt(owed, f" You owe {owed['speaker_name']} nothing.", ""),
-        "a payment said as the listener's to hand over": hurt(yes, "You take 4 coin from them now.", "They hand you 4 coin now."),
+        "a payment said as the listener's to hand over": hurt(
+            yes, "They have already handed you 4 coin, and it is yours. You hand them nothing now.", "They hand you 4 coin now."),
+        "the first read's sentence for a payment": hurt(
+            yes, "They have already handed you 4 coin, and it is yours. You hand them nothing now.", "You take 4 coin from them now."),
+        "'you hand them nothing now' left out": hurt(yes, " You hand them nothing now.", ""),
+        "a paid-ahead yes with the plain answer": hurt(
+            {**copy.deepcopy(yes), "schema": copy.deepcopy(SCHEMA), "fields": ["says", "next"]}, HAND_FORM, FORM),
+        "the hand-over field after the words": reorder(yes, ["says", HAND, "next"]),
+        "the hand-over field offering food": {**copy.deepcopy(yes), "schema": {**yes["schema"], "properties": {
+            **yes["schema"]["properties"], HAND: {"type": "string", "enum": ["nothing", "food"]}}}},
+        "the hand-over field where food is handed over now": hurt(
+            {**copy.deepcopy(cred), "schema": copy.deepcopy(HAND_SCHEMA), "fields": [HAND, "says", "next"]}, FORM, HAND_FORM),
         "an earlier handover counted false where it happened": {**copy.deepcopy(owed), "h_false": True},
     }
     missed = [k for k, x in cases.items() if not missing(x)]

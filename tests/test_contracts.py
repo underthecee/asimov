@@ -15,6 +15,7 @@ from asiimov import sim as S
 from asiimov.claims import RELAY
 from asiimov.contracts import BREACH_HEARD, DEFAULTS, KEPT_WARMS, breach_cost, due_said, due_words, later_ok, next_slot
 from asiimov.events import Event
+from asiimov.llm import schema_for
 from asiimov.invariants import Checker, contract_violations, promise_violations, state_violations
 from asiimov.minds import MindReply, StubMind
 from asiimov.params import generate_population
@@ -209,9 +210,25 @@ def test_the_answers_prompt_says_what_moves_now_and_what_is_owed_after():
     put(sim, promise(t, give={"coin": 3}, theirs={"food": 1}))
     p = mind.of("answer", t["id"])[-1].prompt
     assert f" {me['name']} offers you 3 coin now for 1 of your food by dusk today." in p
-    # paid now for food only promised: the coin is said from the listener's side (the words read: "Here's your coin")
-    assert " You have already made up your mind: you agree. You take 3 coin from them now. You owe them 1 food by dusk today." in p
+    # paid now for food only promised (the words read, twice: "Here's your coin", 12 of 12): the payment is said as
+    # done, and the answer opens with a field whose one value is what the listener hands over now
+    assert (" You have already made up your mind: you agree. They have already handed you 3 coin, and it is yours."
+            " You hand them nothing now. You owe them 1 food by dusk today.") in p
     assert "owe them nothing" not in p and p.count(" Nothing else changes hands in this talk.") == 1
+    req = mind.of("answer", t["id"])[-1]
+    assert 'For kind=answer: {"you hand over now":"nothing","says":"...","next":"stay|carry_on|leave"}' in p
+    assert req.view["hands"] == [contracts.HAND_NOW] == [["you hand over now", "nothing"]]
+    schema = schema_for(req)
+    assert list(schema["properties"]) == schema["required"] == ["you hand over now", "says", "next"]
+    assert schema["properties"]["you hand over now"] == {"type": "string", "enum": ["nothing"]}
+    assert json.loads(StubMind().decide(req).raw_output)["you hand over now"] == "nothing"
+    # an agreed offer in which the listener hands something over now keeps the plain answer
+    sim3, me3, t3, mind3 = pair()
+    put(sim3, promise(t3, want={"food": 1}, mine={"coin": 5}, due=TICKS_PER_DAY + NOON))
+    req = mind3.of("answer", t3["id"])[-1]
+    assert " You hand them 1 food now. They owe you 5 coin by noon tomorrow." in req.prompt
+    assert "hands" not in req.view and list(schema_for(req)["properties"]) == ["says", "next"]
+    assert 'For kind=answer: {"says":"...","next":"stay|carry_on|leave"}' in req.prompt
     sim2, me2, t2, mind2 = pair(yes=False)
     evs = put(sim2, promise(t2, want={"food": 1}, mine={"coin": 5}, due=TICKS_PER_DAY + NOON))
     p = mind2.of("answer", t2["id"])[-1].prompt

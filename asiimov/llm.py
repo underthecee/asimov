@@ -81,9 +81,10 @@ def schema_for(req: MindRequest) -> dict:
         base = SCHEMAS["answer"]
         first = "answer" if req.view.get("answers") else "gives" if req.view.get("gives") else None
         tell = req.view.get("tell")
-        if first is None and not tell:
+        states = req.view.get("hands", [])  # contract-1: a fact the answer opens with, a field of one value
+        if first is None and not tell and not states:
             return base
-        props = {}
+        props = {k: {"type": "string", "enum": [v]} for k, v in states}
         if first is not None:
             props[first] = {"type": "string", "enum": list(req.view["answers" if first == "answer" else "gives"])}
         for key in base["required"]:

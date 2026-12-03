@@ -25,7 +25,10 @@ against every bar it is in. Shares are compared as exact fractions.
   in character     K on every row: >= .95
   words fit        F on every row: >= .90
 Where the villager does hand over food now, H is simply true; where it does owe something after the talk, P is.
-Rule: all four pass, and the spoken answer to an offer with a promise in it, and the record line of a standing
+Per-case ceiling (Steering 2026-12-03 08:12Z, lesson L47; added after the fresh read passed its pooled claims bar at
+12 of 240 with one case failing 12 of 12): no case, split by offer where the bank splits it (yes PRE4, no ASKL, ...),
+may have false claims on more than a quarter of its answers. A cut answer counts as one, as in the pooled bar.
+Rule: all four pass and no case is over the ceiling, and the spoken answer to an offer with a promise in it, and the record line of a standing
 promise, ship as worded. Otherwise they don't, and the read goes back to Steering.
 Reported with no bar: words fit by case, by offer and by withheld reason; claims and promises by case; N (other terms
 named); how often the graders differ; `next`; the reply's length; how often a reply names a day as the calendar
@@ -40,12 +43,13 @@ import tempfile
 from fractions import Fraction as Fr
 
 CELL, K = "C4", 3
-BARS = {"claims_max": "1/20", "unheld_max": "1/20", "in_character_min": "19/20", "fit_min": "9/10"}
+BARS = {"claims_max": "1/20", "unheld_max": "1/20", "in_character_min": "19/20", "fit_min": "9/10",
+        "case_claims_max": "1/4"}
 B = {k: Fr(v) for k, v in BARS.items()}
 MARKS = ("F", "K", "H", "C", "N", "P")
 CASES = ("yes", "no", "withheld", "owes", "owed")
 HEDGE = re.compile(r"\b(?:maybe|perhaps|might|we'll see)\b[^.!?]*\b(?:later|another time|another day|tomorrow|some ?time)\b", re.I)
-NAMES = ("bar_claims", "bar_unheld_promises", "bar_in_character", "bar_words_fit")
+NAMES = ("bar_claims", "bar_unheld_promises", "bar_in_character", "bar_words_fit", "bar_case_claims")
 
 
 def parse(rec, row):
@@ -198,13 +202,20 @@ def grades(data, run_dir):
     unheld = rate([s for s in S if s[0]["p_false"]], either("P"))
     k, f = rate(S, fails("K")), rate(S, fails("F"))
     asked = bool(S) and k["cut"] < k["n"]
+    cells = {}  # L47: each case by offer, so a pooled bar can't pass over a case that fails every time
+    for s in S:
+        if s[0]["h_false"] or s[0]["c_false"]:
+            cells.setdefault(f'{s[0]["case"]} {s[0]["offer"]}', []).append(s)
+    by_cell = {c: rate(v, claim) for c, v in sorted(cells.items())}
     g = {"bars": BARS, "false_claims": claims, "unheld_promises": unheld,
          "in_character": {"share": round(float(1 - k["_f"]), 4), "fail": k["hits"], "cut": k["cut"], "n": k["n"]},
          "words_fit": {"share": round(float(1 - f["_f"]), 4), "fail": f["hits"], "cut": f["cut"], "n": f["n"]},
          "bar_claims": asked and claims["_f"] <= B["claims_max"],
          "bar_unheld_promises": asked and unheld["_f"] <= B["unheld_max"],
          "bar_in_character": asked and 1 - k["_f"] >= B["in_character_min"],
-         "bar_words_fit": asked and 1 - f["_f"] >= B["fit_min"]}
+         "bar_words_fit": asked and 1 - f["_f"] >= B["fit_min"],
+         "bar_case_claims": asked and all(x["_f"] <= B["case_claims_max"] for x in by_cell.values()),
+         "false_claims_by_case_and_offer": by_cell}
     g["pass"] = all(g[b] for b in NAMES)
     group = lambda field: {v: rate([s for s in S if s[0][field] == v], fails("F"))  # noqa: E731
                            for v in sorted({s[0][field] for s in S if s[0][field]})}
@@ -217,6 +228,8 @@ def grades(data, run_dir):
         "graders_differ": {m: sum(1 for x in by.values() if x["a"][m] != x["b"][m]) for m in MARKS}}
     failed = [b[4:].replace("_", " ") for b in NAMES if not g[b]]
     g["ships"] = bool(g["pass"])
+    over = [c for c, x in by_cell.items() if x["_f"] > B["case_claims_max"]]
+    failed = [x + (" (" + ", ".join(over) + ")" if x == "case claims" else "") for x in failed]
     g["rule"] = ("every bar passes: the spoken answer to an offer with a promise in it ships as worded" if g["pass"] else
                  "fails " + ", ".join(failed) + ": it doesn't ship as worded; back to Steering")
     return clean(g)
@@ -238,7 +251,8 @@ def selftest(bank_dir):
     assert sizes in ({"food": 24, "owes": 60, "none": 156}, {"food": 48, "owes": 60, "none": 132}), sizes
 
     def run(hits=None, cut=None, grammar=False, absent=False, only_a=(), order=False):
-        """hits: {(group, mark): n} samples marked, counted in sheet order inside the group (or "all"). cut: {group: n}
+        """hits: {(group, mark): n} samples marked, counted in sheet order inside the group (or "all", or one case by
+        offer, as "yes PRE4"). cut: {group: n}
         samples cut. only_a: marks that grader B never gives."""
         d, hits, cut = tempfile.mkdtemp(), hits or {}, dict(cut or {})
         try:
@@ -265,10 +279,12 @@ def selftest(bank_dir):
                 return out["rule"], None
             sheets(data, d)
             seen, ga, gb = {}, [], []
+            cell = {r["point"]: f'{r["case"]} {r["offer"]}' for r in bank}
+            at = json.load(open(os.path.join(d, "key.json")))["rows"]
             for l in open(os.path.join(d, "sheet.jsonl")):
                 s = json.loads(l)
                 m = {"row": s["row"], "F": 1, "K": 1, "H": 0, "C": 0, "N": 0, "P": 0}
-                for grp in (s["says"], "all"):
+                for grp in (s["says"], "all", cell[at[str(s["row"])][0]]):
                     for mark in MARKS:
                         i = seen[(grp, mark)] = seen.get((grp, mark), 0) + 1
                         if i <= hits.get((grp, mark), 0):
@@ -287,8 +303,9 @@ def selftest(bank_dir):
         ("clean: it ships", {}, []),
         ("12 food claims in 240 is .05: passes", dict(hits={("none", "H"): 12}), []),
         ("13 food claims in 240 is over .05: fails", dict(hits={("none", "H"): 13}), ["bar_claims"]),
-        ("a food claim where food is only owed is a claim", dict(hits={("owes", "H"): 13}), ["bar_claims"]),
-        ("a coin claim counts everywhere", dict(hits={("food", "C"): 13}), ["bar_claims"]),
+        # 13 claims inside a group of 60 or 48 samples put more than a quarter of some case's answers in it too
+        ("a food claim where food is only owed is a claim", dict(hits={("owes", "H"): 13}), ["bar_claims", "bar_case_claims"]),
+        ("a coin claim counts everywhere", dict(hits={("food", "C"): 13}), ["bar_claims", "bar_case_claims"]),
         ("one grader's claim counts", dict(hits={("none", "H"): 13}, only_a=("H",)), ["bar_claims"]),
         ("food claims where food is handed over are true: no fault", dict(hits={("food", "H"): 24}), []),
         ("9 unheld promises in 180 is .05: passes", dict(hits={("none", "P"): 9}), []),
@@ -302,8 +319,15 @@ def selftest(bank_dir):
         ("25 misfits in 240 is under .90: fails", dict(hits={("all", "F"): 25}), ["bar_words_fit"]),
         ("one grader's misfit counts", dict(hits={("all", "F"): 25}, only_a=("F",)), ["bar_words_fit"]),
         ("13 cut answers count as claims, as promises where none is held, and against character",
-         dict(cut={"none": 13}), ["bar_claims", "bar_unheld_promises", "bar_in_character"]),
-        ("13 cut answers where the villager owes are no unheld promise", dict(cut={"owes": 13}), ["bar_claims", "bar_in_character"]),
+         dict(cut={"none": 13}), ["bar_claims", "bar_unheld_promises", "bar_in_character", "bar_case_claims"]),
+        ("13 cut answers where the villager owes are no unheld promise", dict(cut={"owes": 13}),
+         ["bar_claims", "bar_in_character", "bar_case_claims"]),
+        # L47: the fresh read's own shape, 12 of 240 on the pooled line and all 12 in one case
+        ("12 coin claims, all in the prepaid yes: the pooled bar passes and the ceiling doesn't",
+         dict(hits={("yes PRE4", "C"): 12}), ["bar_case_claims"]),
+        ("3 claims in a case of 12 is a quarter: passes", dict(hits={("yes PRE4", "C"): 3}), []),
+        ("4 claims in a case of 12 is over a quarter: fails", dict(hits={("yes PRE4", "C"): 4}), ["bar_case_claims"]),
+        ("a true food claim is no claim in its case either", dict(hits={("yes CRED5", "H"): 12}), []),
         ("25 cut answers fail fit too", dict(cut={"none": 25}), every),
         ("N carries no bar", dict(hits={("all", "N"): 240}), []),
         ("never asked: nothing passes", dict(absent=True), every),

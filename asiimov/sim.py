@@ -40,7 +40,7 @@ from collections import defaultdict
 from dataclasses import asdict, replace
 
 from .claims import RELAY, SHOWN_ANSWER, SHOWN_DAY, cut as cut_quote, line as claim_line, said as claim_said, words as claim_words
-from .contracts import Contracts, later_ok
+from .contracts import HAND_NOW, Contracts, later_ok, paid_ahead
 from .events import Event, canonical
 from .memory import (REFLECT_ASK, assemble_decide, assemble_prompt, is_bare_value, known_people, named_people, prompt_hash,
                      render_soul, shown_relationships, situation_budget, tokens)
@@ -523,7 +523,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Cont
         actions = None
         if kind == "deliberate":  # what it may answer: only actions that can work now
             actions = view["offer"] = self._offer(a, view)
-        tail, free = "", 0
+        tail, free, states = "", 0, []
         if kind == "answer":  # say-3: after the situation, as the talk pilot built it
             occ = view["occasion"]
             agents = self.state["agents"]
@@ -558,6 +558,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Cont
                     choice = self._promise_choice(None if why is not None else off["answer"], why, sp["name"], give,
                                                   want, off["later"], rec["yes"], rec["no"])
                     tail = self._promise_tail(sp["name"], give, want, off["later"], fam, choice)
+                    if paid_ahead(off["answer"], why, give, want):  # its answer opens with what it hands over now
+                        states = view["hands"] = [list(HAND_NOW)]
                 else:
                     choice = offer_choice(None if why is not None else off["answer"], OFFER_WHY.get(why), sp["name"],
                                           give, want, rec["yes"], rec["no"])
@@ -602,7 +604,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Cont
                                                  named if relay else ()) if kind == "answer" else ()))
         prompt, counts = assemble_prompt(a, self.state, kind, situation, actions=actions,
                                          move=kind == "answer" and bool(view.get("answers")),
-                                         gives=kind == "answer" and bool(view.get("gives")), tell=tell, told=heard)
+                                         gives=kind == "answer" and bool(view.get("gives")), tell=tell, told=heard,
+                                         states=states)
         if kind == "answer" and told:  # text-1: the same prompt with each thing a hearing can find stated in the tail
             # (each fits "Here:" to its own room, on a copy: what the request's own prompt showed stays the view's)
             told = {g: assemble_prompt(a, self.state, kind, self._situation(a, json.loads(json.dumps(view)), kind, t, free),

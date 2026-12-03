@@ -49,6 +49,18 @@ OWE_NOTHING = " Every yes of yours was handed over at once, so you owe them noth
 HELD_NO = "you won't give them food. If they ask, tell them no."
 HELD_NO_OWING = "you give them nothing beyond what you owe them. If they ask for more, tell them no."
 STANDS = "That promise stands."
+# The words read, twice (2026-12-03, 12 of 12 each time): a villager handed something now for what it only promises
+# said "Here's your coin", handing the payment back in words, whichever way the sentence put it. Steering 08:12Z,
+# in relay-1b's state-first form: its answer opens with one field whose only value is the truth, and the words
+# follow what it has just written
+HAND_NOW = ["you hand over now", "nothing"]
+
+
+def paid_ahead(held, why, give: dict, want: dict) -> bool:
+    """An agreed offer in which the listener is handed something now and hands over nothing now (what it gives is
+    only promised): the one answer that opens with HAND_NOW."""
+    from .sim import offer_empty
+    return why is None and held == "yes" and offer_empty(want) and not offer_empty(give)
 CLOSE = " Nothing else changes hands in this talk."
 
 
@@ -164,11 +176,13 @@ class Contracts:
             text = (f" You can't agree to this, as {reason}." if reason else " You can't agree to this now.") \
                 + " Tell them no."
         elif held == "yes":
-            # paid now for something only promised: the payment is said from the listener's side, so its words
-            # have nothing of its own to hand over ("Here's your coin", 12 of 12 in the words read)
-            paid = "you take {} from them now" if offer_empty(want) else "they hand you {} now"
-            now = ([f"you hand them {offer_side(want)} now"] if not offer_empty(want) else []) \
-                + ([paid.format(offer_side(give))] if not offer_empty(give) else [])
+            # handed something now for what is only promised: the payment is said as done and the listener's own
+            # part of now is said outright (see HAND_NOW; "they hand you" and "you take ... from them" both failed)
+            if paid_ahead(held, why, give, want):
+                now = [f"they have already handed you {offer_side(give)}, and it is yours", "you hand them nothing now"]
+            else:
+                now = ([f"you hand them {offer_side(want)} now"] if not offer_empty(want) else []) \
+                    + ([f"they hand you {offer_side(give)} now"] if not offer_empty(give) else [])
             owed = ([f"they owe you {offer_side(later['give'])} {due}"] if later["give"] else []) \
                 + ([f"you owe them {offer_side(later['want'])} {due}"] if later["want"] else [])
             text = " You have already made up your mind: you agree. " \

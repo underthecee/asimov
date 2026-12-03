@@ -78,6 +78,8 @@ class StubMind:
             line = str((v.get("occasion") or {}).get("detail", "")).lower()
             named = [n for n in v["tell"] if n != "nobody" and re.search(rf"\b{re.escape(n.split()[0].lower())}\b", line)]
             out["tell"] = named[0] if named and re.search(r"\btell\b", line) else "nobody"
+        if req.kind == "answer":
+            out.update(dict(v.get("hands", [])))  # contract-1: a state field holds one value, the true one
         return MindReply(json.dumps(out, sort_keys=True), self.model, {"temperature": 0}, "stop")
 
     def _plan(self, v: dict) -> dict:
