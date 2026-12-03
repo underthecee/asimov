@@ -1208,7 +1208,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Cont
             step["arrived"] = 1
             self._receipt(a, holder["event"], "go_to", True, "arrived", extra={"place": step["place"]})
         if do == "shop" and a["place"] == "market":
-            return self._end_step(a, author, *self._buy(a, holder["event"]))
+            return self._end_step(a, author, *self._buy(a, holder["event"], holder.get("owes", 0)))  # contract-1: _fetch
         if do in INSTANT_STEPS:
             if holder.get("asked") is not None:
                 return  # its ask waits on the player's answer (player-ask-1); _settle_ask ends the step

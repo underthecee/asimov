@@ -330,11 +330,39 @@ def test_a_villager_with_nothing_to_give_breaks_its_word_and_the_log_says_why():
     sim, me, t, _ = pair()
     put(sim, promise(t, give={"coin": 3}, theirs={"food": 1}))
     run(sim, DUSK - DEFAULTS["window"])
-    t["inv"]["food"] = 0
+    t["inv"]["food"] = t["inv"]["coin"] = 0  # nor the price of any: there is nothing to fetch it with
     sim._eat = lambda a: None  # nobody eats: what it holds is the test's
     evs = run(sim, DUSK + 2, free=[t])
-    assert of(evs, "weighed")[0].data["keeps"] == 1 and not of(evs, "deliver_due")
+    assert of(evs, "weighed")[0].data["keeps"] == 1 and not of(evs, "deliver_due", "fetch_due")
     assert of(evs, "breach")[0].data["why"] == "couldn't"
+
+
+def test_a_villager_that_holds_the_price_buys_what_it_owes_first():
+    # contract-2's sizing (Steering 2026-12-03 08:35Z): of 29 food promises broken for want of the food, 28 held
+    # its price with food on the stall. The errand's first leg is the market
+    sim, me, t, _ = pair()
+    con = of(put(sim, promise(t, give={"coin": 3}, theirs={"food": 1})), "contract")[0]
+    run(sim, DUSK - DEFAULTS["window"])
+    t["inv"]["food"], coin = 0, t["inv"]["coin"]
+    sim._eat = lambda a: None
+    sim._buy_want = lambda a: 0  # it buys no meal of its own on the trip: what it comes back with is what it owes
+    evs = run(sim, DUSK + 2, free=[t])
+    (w,), (fetch,), (due,), (kept,) = (of(evs, k) for k in ("weighed", "fetch_due", "deliver_due", "kept"))
+    assert fetch.actor == t["id"] and fetch.parents == [con.id, w.id] and fetch.origin == "rule"
+    assert fetch.data == {"to": me["id"], "contract": con.id, "clause": 1, "food": 1}
+    bought = next(e for e in evs if e.kind == "receipt" and e.data.get("action") == "buy_food" and e.actor == t["id"])
+    assert bought.data["ok"] and bought.data["food"] == 1 and fetch.id < bought.id < due.id < kept.id <= evs[-1].id
+    assert kept.tick <= DUSK and t["inv"]["coin"] < coin and not of(evs, "breach")  # it paid the stall's price then
+    # one trip a clause: one that comes back with nothing (the stall sold out on the way) isn't made again, and the
+    # word is then broken for want of the goods, as before
+    sim2, me2, t2, _ = pair()
+    put(sim2, promise(t2, give={"coin": 3}, theirs={"food": 1}))
+    run(sim2, DUSK - DEFAULTS["window"])
+    t2["inv"]["food"] = 0
+    sim2._eat = lambda a: None
+    sim2._buy = lambda a, eid, owes=0: (False, "no stock")
+    evs = run(sim2, DUSK + 2, free=[t2])
+    assert len(of(evs, "fetch_due")) == 1 and not of(evs, "deliver_due") and of(evs, "breach")[0].data["why"] == "couldn't"
 
 
 def test_the_player_hands_over_what_it_owes_with_settle():

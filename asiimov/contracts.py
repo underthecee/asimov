@@ -305,8 +305,9 @@ class Contracts:
         no one-off step running, not sick and holding what it owes sets out to the one it owes, to hand it over
         (a `deliver` errand, like a supply run or a tell's; a running intent waits). It goes in its own free time
         (Sim._errand_free), and from work only in the clause's last hour. Whether it means to is its nature's, one
-        keyed roll per clause when the window opens (`weighed`). Never a player's body: its promise is the
-        player's to keep, with `settle`."""
+        keyed roll per clause when the window opens (`weighed`). One that means to and holds less food than it
+        owes goes to the market for it first (_fetch). Never a player's body: its promise is the player's to keep,
+        with `settle`."""
         cfg = self._contract_params()
         if cfg is None or a["override"] or self._possessed(a) or not self._contracts() \
                 or str(a["id"]) in self.state.get("sick", {}).get("ill", {}):
@@ -315,7 +316,11 @@ class Contracts:
         free = self._errand_free(a)  # relay-1's gate for a rule's errand: its own time, outside a work block
         for rec, i in self._owed(a["id"]):
             c = rec["clauses"][i]
-            if c.get("owed") or tick < c["due"] - cfg["window"] or tick >= c["due"]:
+            if c.get("owed"):  # no due time left: handed over when the two next meet, so it has it by then
+                if free and c.get("will") and self._fetch(a, rec, i):
+                    return
+                continue
+            if tick < c["due"] - cfg["window"] or tick >= c["due"]:
                 continue
             b = agents[c["to"]]
             if "will" not in c:
@@ -325,15 +330,40 @@ class Contracts:
                 c["weighed"] = self._emit("weighed", "chance", a["id"], {
                     "contract": rec["id"], "clause": i, "to": b["id"], "keeps": c["will"], "stream": stream,
                     "index": c["due"], "roll": roll, "limit": limit}, [rec["id"]])
-            if not c["will"] or b["asleep"] or not self._has(a, c["what"]):
+            if not c["will"]:
                 continue
             if not free and tick < c["due"] - LAST_HOUR:
                 continue  # at work: it waits for its own time, until the promise's last hour, which outranks work
+            if self._fetch(a, rec, i):
+                return
+            if b["asleep"] or not self._has(a, c["what"]):
+                continue
             eid = self._emit("deliver_due", "rule", a["id"], {"to": b["id"], "contract": rec["id"], "clause": i},
                              [rec["id"], c["weighed"]])
             a["override"] = {"do": "deliver", "target": b["id"], "left": c["due"] - tick, "event": eid,
                              "contract": rec["id"], "clause": i}
             return
+
+    def _fetch(self, a: dict, rec: dict, i: int) -> bool:
+        """The errand's first leg (Steering 2026-12-03 08:35Z, after contract-2's sizing: of 29 promises of food
+        broken for want of the food, 28 held its price with food on the stall): a villager that means to keep a
+        clause and holds less food than it owes, with the stall's price for what is missing and the stall holding
+        it, goes to the market first (`fetch_due`, then the `shop` step any trip to the market is; its buy takes
+        what it owes on top of its own meals). The delivery follows once it holds the food. One trip a clause: one
+        that came back short is not made again, and the clause is then broken for want of the goods, as before.
+        Coin can't be fetched. True if it set out."""
+        from .sim import DEFAULT_STEP_TICKS
+        c, tick = rec["clauses"][i], self.state["tick"]
+        short = c["what"].get("food", 0) - a["inv"]["food"]
+        if short <= 0 or c.get("fetched") or self.state["market_food"] < short \
+                or a["inv"]["coin"] - short * self._price() < c["what"].get("coin", 0):
+            return False
+        c["fetched"] = 1
+        eid = self._emit("fetch_due", "rule", a["id"], {"to": c["to"], "contract": rec["id"], "clause": i, "food": short},
+                         [rec["id"], c["weighed"]])
+        left = DEFAULT_STEP_TICKS if c.get("owed") else min(DEFAULT_STEP_TICKS, c["due"] - tick)
+        a["override"] = {"do": "shop", "target": None, "left": left, "event": eid, "owes": short}
+        return True
 
     def _deliver(self, a: dict, b: dict, holder: dict) -> tuple:
         """The errand has reached the one it owes: hand over. (ok, why) for the step's end."""
