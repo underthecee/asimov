@@ -5,7 +5,11 @@ a fact of the world. A claim passes one hop at a time in the talks villagers alr
 quote is cut, and two hops out the one it was said to is "someone". A villager's answer may take a `tell` on itself:
 the mind names whom, the engine holds what (the line), runs the errand in the villager's free time, and writes
 `told`, or `lapsed` at its bedtime the day after. Claims reach the answer, plan and reflect prompts through one
-function. All of it sits behind the `relay` stake: a world without it, or with no player, is engine 48's."""
+function. All of it sits behind the `relay` stake: a world without it, or with no player, is engine 48's.
+
+relay-1b (engine 50; the words read B4's fixes, plan/relay-1-spec.md F-a to F-e): the answer opens with the true state
+of each message it took on for the speaker; someone it is already to tell is not offered again; `tell` comes before
+`says`; a stranger the line names can be told; and the day's cap is a queue (3 tells to an errand day, 6 open)."""
 import hashlib
 import json
 import random
@@ -14,7 +18,7 @@ import pytest
 
 from asiimov import claims, inhabitant, live, llm, memory, persist, verbs
 from asiimov import sim as S
-from asiimov.claims import CUT, HEADING, RELAY, WORDS, cut, line, said, words
+from asiimov.claims import CUT, HEADING, RELAY, TELL_STATES, WORDS, cut, line, said, tell_key, words
 from asiimov.events import Event
 from asiimov.invariants import Checker, claim_violations, relay_violations, state_violations
 from asiimov.minds import MindReply, MindRequest, StubMind
@@ -59,6 +63,15 @@ class Tells(Rec):
             return reply
         return MindReply(json.dumps({**json.loads(reply.raw_output), "tell": self.whom}, sort_keys=True), self.model,
                          {"temperature": 0}, "stop")
+
+
+@pytest.fixture(params=[False, True], ids=["says_then_tell", "tell_then_says"])
+def order(request, monkeypatch):
+    """relay-1b (F-c, as B4-2 left it): both orders of an answer's `tell` and `says`, the words read B4-3's two
+    arms. Returns the two fields' names in the reply's order, and the schema line's text for them."""
+    monkeypatch.setattr(claims, "TELL_BEFORE_SAYS", request.param)
+    return (["tell", "says"], '"tell":"a name|nobody","says":"..."') if request.param else \
+        (["says", "tell"], '"says":"...","tell":"a name|nobody"')
 
 
 def stakes(relay=True, **over):
@@ -107,6 +120,16 @@ def known(sim, t, me, away=True):
     fam = set(sim.state["families"][t["family"]]["members"])
     return next(ag[i] for i in sorted(sim._has_met(t) - fam - {me["id"], t["id"]})
                 if not ag[i]["asleep"] and not (away and sim._together(t, ag[i])))
+
+
+def acquainted(sim, t, me, k):
+    """`k` people `t` has met, by id: those it has, and (a test's shortcut) others it is made to have met."""
+    ag = sim.state["agents"]
+    for o in others(sim, me, t):
+        if len(sim._has_met(t) - {me["id"], t["id"]}) >= k:
+            break
+        sim._met(t, o["id"])
+    return [ag[i] for i in sorted(sim._has_met(t) - {me["id"], t["id"]})][:k]
 
 
 def stranger(sim, t, me):
@@ -232,11 +255,13 @@ def test_a_world_with_no_player_is_the_same_with_the_stake_and_without(seed):
     assert logs[0] == logs[1]
 
 
-def test_the_golden_world_under_engine_48s_label_is_engine_48s_log(monkeypatch):
+@pytest.mark.parametrize("label", ["48", "49"])
+def test_the_golden_world_under_an_earlier_engines_label_is_that_engines_log(monkeypatch, label):
+    """relay-1 (49) and relay-1b (50) change only a world that holds the stake and has a player."""
     from test_world import FIRE, GOLDEN, run
-    monkeypatch.setattr(S, "ENGINE_VERSION", "48")
+    monkeypatch.setattr(S, "ENGINE_VERSION", label)
     s = run(StubMind(), agents=20, days=2, seed=3, player=FIRE)
-    assert hashlib.sha256("".join(e.to_json() + "\n" for e in s.events).encode()).hexdigest() == GOLDEN["48"]
+    assert hashlib.sha256("".join(e.to_json() + "\n" for e in s.events).encode()).hexdigest() == GOLDEN[label]
 
 
 ENGINE_48_SESSION = {  # written by engine 48's own code (main 0379c41) for session() below, without the stake
@@ -585,7 +610,7 @@ def test_a_villager_that_says_it_will_tell_someone_goes_and_tells_them():
     (sd,), (tell,), (told,) = of(ev[n:], "said"), of(ev[n:], "tell"), of(ev[n:], "told")
     reply = ev[tell.parents[0]]
     assert reply.kind == "reply" and reply.actor == t["id"] and reply.data["tell"] == b["id"] and reply.parents == [ev[reply.parents[0]].id]
-    assert tell.actor == t["id"] and tell.origin == "rule" and tell.data == {"to": b["id"], "claim": sd.id, "for": me["id"]}
+    assert tell.actor == t["id"] and tell.origin == "rule" and tell.data == {"to": b["id"], "claim": sd.id, "for": me["id"], "day": 0}
     assert tell.parents == [reply.id, sd.id]
     due = of(ev[n:], "tell_due")
     assert due and all(d.actor == t["id"] and d.data == {"to": b["id"], "for": me["id"]} and d.parents == [tell.id] for d in due)
@@ -599,7 +624,7 @@ def test_a_villager_that_says_it_will_tell_someone_goes_and_tells_them():
     assert c["quote"] == mine["quote"] == cut(text, RELAY["quote"][0]) and len(c["quote"]) > RELAY["quote"][1] + len(CUT)
     assert line(c, {i: sim.state["agents"][i]["name"] for i in (me["id"], t["id"])}, TICKS_PER_DAY) == \
         f"- Day {told.tick // TICKS_PER_DAY}: {t['name']} told me, as {me['name']} asked: {me['name']} said to {t['name']}: \"{c['quote']}\""
-    assert "relays" not in t and t["tell_day"] == {str(me["id"]): [tell.tick // TICKS_PER_DAY, 1]}
+    assert "relays" not in t and t["tell_day"] == {str(me["id"]): {"0": 1}} and tell.tick // TICKS_PER_DAY == 0
     assert t["override"] is None or t["override"]["do"] != "tell"
     assert sim._has_met(b) >= {t["id"]} and b["relationships"][str(t["id"])]["last"] == told.tick
     replays(sim)
@@ -611,7 +636,8 @@ def test_the_holder_and_the_one_told_each_remember_it_in_their_own_words():
     evs = say(sim, t, f"Please tell {b['name']} I said hi.")
     (tell,) = of(evs, "tell")
     assert t["recent"][-1].endswith(f"said I would pass {me['name']}'s words on to {b['name']}")
-    assert t["relays"] == [{"to": b["id"], "origin": tell.data["claim"], "for": me["id"], "event": tell.id, "tick": tell.tick}]
+    assert t["relays"] == [{"to": b["id"], "origin": tell.data["claim"], "for": me["id"], "event": tell.id, "tick": tell.tick,
+                            "day": tell.tick // TICKS_PER_DAY}]
     about = "" if me["id"] in sim._has_met(b) else f" about {me['name']}, whom I've never met"
     (talk, *_) = chat(sim, t, b)
     (told,) = [e for e in sim.events[talk.id:] if e.kind == "told"]
@@ -648,54 +674,231 @@ def test_the_engine_checks_who_the_mind_names_and_says_why_not():
     mind.whom = me["name"]  # not the speaker itself
     (r,) = of(say(sim, t, "Tell me how the day went."), "reply")
     assert r.data["tell_no"] == "unknown target" and S.SPOKEN_CALLS >= 8  # (a villager answers that many lines a day)
-    mind.whom = s["name"]  # someone it has never met is not in what its prompt offered, whoever the line names
-    evs = say(sim, t, f"Please tell {s['name']} I said hi.")
+    mind.whom = s["name"]  # someone it has never met, whom no line names, is not in what its prompt offered
+    evs = say(sim, t, "Please tell your neighbour I said hi.")
     (r,) = of(evs, "reply")
     assert s["id"] not in of(evs, "mind_answer")[0].data["tell"] and r.data["tell_no"] == "unknown target"
     mind.whom = b["name"]
     evs = say(sim, t, f"Please tell {b['name']} I said hi.")
     (r,), (tell,) = of(evs, "reply"), of(evs, "tell")
     assert r.data["tell"] == b["id"] and "tell_no" not in r.data and b["id"] in of(evs, "mind_answer")[0].data["tell"]
-    evs = say(sim, t, f"And tell {b['name']} I owe them a meal.")  # it is telling them already: still the one tell
+    # it is telling them already: no longer offered (F-b), and a reply that names them all the same is still the one tell
+    evs = say(sim, t, f"And tell {b['name']} I owe them a meal.")
     (r,) = of(evs, "reply")
+    assert b["id"] not in of(evs, "mind_answer")[0].data["tell"]
     assert r.data["tell_no"] == "already telling" and "tell" not in r.data and not of(evs, "tell") and len(t["relays"]) == 1
-    assert t["relays"][0]["event"] == tell.id and t["tell_day"] == {str(me["id"]): [0, 1]}
+    assert t["relays"][0]["event"] == tell.id and t["tell_day"] == {str(me["id"]): {"0": 1}}
     for i, whom in enumerate((7, "", "nobody")):  # no name at all is nobody; a name it wasn't offered is refused
         mind.whom = whom
         (r,) = of(say(sim, t, f"Line {i}, said to pass the time."), "reply")
         assert ("tell" in r.data, r.data.get("tell_no")) == (False, "unknown target" if whom == "" else None), whom
 
 
-def test_past_the_days_cap_the_tell_field_offers_nobody_and_the_tail_says_why():
-    """R10 (Steering 2026-12-03 04:37Z): a villager takes at most 3 tells a day for one player, and past that its
-    prompt says so: every refusal the answer path can meet is one the mind was told of first."""
+def test_the_days_cap_is_a_queue_and_holding_six_open_the_tell_field_offers_nobody_and_the_tail_says_why():
+    """R10 as relay-1b rules it (F-e, Steering 2026-12-03 06:52Z and 07:18Z): a tell is given its errand day as it is
+    taken, the first day from today with fewer than 3 of this villager's tells for this player on it, so a fourth
+    waits for tomorrow and nothing is refused until 6 are open. Then the prompt says so: every refusal the answer
+    path can meet is one the mind was told of first."""
     sim, me, t, mind = pair(mind=Tells("nobody"))
     ag = sim.state["agents"]
-    targets = [ag[i] for i in sorted(sim._has_met(t) | {o["id"] for o in ag if sim._together(t, o)} - {me["id"], t["id"]})
-               if i not in (me["id"], t["id"])][:4]  # people it knows or stands with: a line that names one offers them
-    *targets, fourth = targets
-    assert RELAY["a_day"] == 3 == len(targets)
+    targets = [ag[i] for i in sorted(sim._has_met(t) | {o["id"] for o in ag if sim._together(t, o)})
+               if i not in (me["id"], t["id"])][:7]  # people it knows or stands with: a line that names one offers them
+    *targets, seventh = targets
+    assert (RELAY["a_day"], RELAY["open"]) == (3, 6) and len(targets) == 6
     for i, b in enumerate(targets):
         mind.whom = b["name"]
         evs = say(sim, t, f"Please tell {b['name']} I said hi.")
         req = mind.of("answer", t["id"])[-1]
-        assert of(evs, "tell") and len(req.view["tell"]) > 1 and S.tell_ask(me["name"]) in req.prompt
+        (tell,) = of(evs, "tell")
+        assert len(req.view["tell"]) > 1 and S.tell_ask(me["name"]) in req.prompt
         assert "tell_no" not in of(evs, "reply")[0].data  # whoever its prompt offered, though they set off since
-        assert t["tell_day"] == {str(me["id"]): [0, i + 1]}
-    evs = say(sim, t, f"And tell {targets[0]['name']} I owe them a meal.")
+        assert tell.data["day"] == t["relays"][-1]["day"] == i // 3  # three today, the next three tomorrow
+        assert t["tell_day"] == {str(me["id"]): {"0": min(i + 1, 3), **({"1": i - 2} if i >= 3 else {})}}
+        # F-b: those it is to tell already are no longer offered, and each has its state field (F-a)
+        assert not {x["id"] for x in targets[:i]} & set(req.view["tell_ids"])
+        assert req.view.get("tells", []) == [[tell_key(me["name"], x["name"]), "not yet told"] for x in targets[:i]]
+    evs = say(sim, t, f"And tell {seventh['name']} I owe them a meal.")
     req = mind.of("answer", t["id"])[-1]
     (r,), (m,) = of(evs, "reply"), of(evs, "mind_answer")
     assert req.view["tell"] == ["nobody"] and req.view["tell_ids"] == [] == m.data["tell"]
-    spent = f" tell is nobody: you have already taken 3 messages from {me['name']} to pass on today, and you take no more until tomorrow."
-    assert S.tell_ask(me["name"], 3) == spent and spent in req.prompt and S.tell_ask(me["name"]) not in req.prompt
-    assert S.tell_ask("Ada Lu", 1).startswith(" tell is nobody: you have already taken 1 message from Ada Lu ")
+    spent = f" tell is nobody: you already carry 6 messages from {me['name']} that you have not yet passed on, and you take no more until you have."
+    assert S.tell_ask(me["name"], 6) == spent and spent in req.prompt and S.tell_ask(me["name"]) not in req.prompt
+    assert S.tell_ask("Ada Lu", 1).startswith(" tell is nobody: you already carry 1 message from Ada Lu ")
     assert llm.schema_for(req)["properties"]["tell"] == {"type": "string", "enum": ["nobody"]}
-    assert r.data["tell_no"] == "unknown target" and not of(evs, "tell")  # the mind named one it was not offered
-    assert len(t["relays"]) == 3 and sim._tell_no(t, fourth["id"], held(t)[-1]) == "too many tells"
+    assert len(req.view["tells"]) == 6 and list(llm.schema_for(req)["properties"])[:6] == [k for k, _ in req.view["tells"]]
+    mind.whom = seventh["name"]
+    (r,) = of(say(sim, t, f"Do tell {seventh['name']} I owe them a meal."), "reply")
+    assert r.data["tell_no"] == "unknown target" and not of(sim.events[r.id:], "tell")  # the mind named one it was not offered
+    assert len(t["relays"]) == 6 and sim._tell_no(t, seventh["id"], held(t)[-1]) == "too many tells"
     assert sim._tell_no(t, targets[1]["id"], held(t)[-1]) == "already telling"  # said again, a promise is no new tell
     assert not claim_violations(sim, t) and not relay_violations(sim.events)
-    sim.state["tick"] += TICKS_PER_DAY  # a test's shortcut to the next day: the count is the day's
-    assert sim._tells_today(t, me["id"]) == 0 and sim._tell_no(t, fourth["id"], held(t)[-1]) is None
+    chat(sim, t, targets[4])  # one delivered (a talk delivers a tell whatever its errand day): room for one more,
+    assert len(t["relays"]) == 5 and sim._tell_no(t, seventh["id"], held(t)[-1]) is None
+    assert sim._errand_day(t, me["id"]) == 2  # on the first day with room: today and tomorrow have had their three
+    sim.state["tick"] += TICKS_PER_DAY  # a test's shortcut to the next day: its three are the ones taken for it
+    assert sim._errand_day(t, me["id"]) == 2
+    sim.state["tick"] += TICKS_PER_DAY
+    assert sim._errand_day(t, me["id"]) == 2
+    sim.state["tick"] += TICKS_PER_DAY
+    assert sim._errand_day(t, me["id"]) == 3
+
+
+def test_a_tell_that_waits_for_tomorrow_has_its_errand_then_and_lapses_the_day_after_that():
+    """F-e: errands start by errand day, then in the order taken; a tell that waited has no errand before its day,
+    and lapses at the bedtime of the day after its errand day, as one taken today does."""
+    mind = Tells("nobody")
+    sim, me = world(mind=mind, step_ticks=1)
+    t = listener(sim, me)
+    four = acquainted(sim, t, me, 4)
+    chk = Checker(sim)
+    sim._told = lambda *a, **k: None  # none of them is ever told: each tell runs its days out
+    sim._near = (lambda near: lambda x, y: False if t["id"] in (x["id"], y["id"]) and {x["id"], y["id"]} & {b["id"] for b in four}
+                 else near(x, y))(sim._near)
+    for b in four:
+        mind.whom = b["name"]
+        assert not chk.step([{"kind": "act", "action": "say", "target": t["id"], "text": f"Please tell {b['name']} I said hi."}])
+        assert not chk.step([])
+    mind.whom = "nobody"
+    tells = of(sim.events, "tell")
+    assert [e.data["day"] for e in tells] == [0, 0, 0, 1] and [e.data["to"] for e in tells] == [b["id"] for b in four]
+    while len(of(sim.events, "lapsed")) < 4 and sim.state["tick"] < 4 * TICKS_PER_DAY:
+        assert not chk.step([])
+    lapsed = {e.parents[-1]: e for e in of(sim.events, "lapsed")}
+    assert [lapsed[e.id].tick // TICKS_PER_DAY for e in tells] == [1, 1, 1, 2]
+    due = {e.id: [d for d in of(sim.events, "tell_due") if d.parents == [e.id]] for e in tells}
+    assert due[tells[3].id] and all(d.tick // TICKS_PER_DAY >= 1 for d in due[tells[3].id])  # no errand before its day
+    for e in tells:  # one errand a day for each, on its errand day and the day after
+        days = [d.tick // TICKS_PER_DAY for d in due[e.id]]
+        assert len(set(days)) == len(days) and set(days) <= {e.data["day"], e.data["day"] + 1}, days
+    first = [d for d in of(sim.events, "tell_due") if d.tick // TICKS_PER_DAY == 0]
+    assert [d.parents[0] for d in first] == [e.id for e in tells[:len(first)]]  # in the order taken
+    assert "relays" not in t and not relay_violations(sim.events)
+
+
+def test_a_stranger_the_line_names_can_be_told_and_the_errand_finds_them():
+    """F-d: a tell may name anyone in the village whom the line names by a name only they hold. The errand goes to
+    where they are (the engine knows), the two meet in the `told`, and the tail no longer says "never met"."""
+    mind = Tells("nobody")
+    sim, me = world(mind=mind)
+    t = listener(sim, me)
+    s = next(o for o in sim.state["agents"] if o["id"] not in sim._has_met(t) | {me["id"], t["id"]}
+             and not sim._together(t, o) and o["role"] in WORKPLACE and not o["asleep"]
+             and sum(x["name"].split()[0] == o["name"].split()[0] for x in sim.state["agents"]) == 1)
+    chk = Checker(sim)
+    mind.whom = s["name"]
+    n = len(sim.events)
+    assert not chk.step([{"kind": "act", "action": "say", "target": t["id"], "text": f"Please tell {s['name'].split()[0]} I said hi."}])
+    assert not chk.step([])
+    mind.whom = "nobody"
+    req = mind.of("answer", t["id"])[-1]
+    assert s["id"] in req.view["tell_ids"] and s["name"] in req.view["tell"]
+    assert "never met" not in req.prompt and f"You know {s['name']}" not in req.prompt
+    (tell,) = of(sim.events[n:], "tell")
+    assert tell.data["to"] == s["id"] and s["id"] not in sim._has_met(t)
+    while not of(sim.events[n:], "told", "lapsed") and sim.state["tick"] < 3 * TICKS_PER_DAY:
+        assert not chk.step([])
+    (told,) = of(sim.events[n:], "told")
+    assert told.data["to"] == s["id"] and t["id"] in sim._has_met(s) and s["id"] in sim._has_met(t)
+    got = next(c for c in held(s) if c.get("relay"))
+    assert got["quote"] == f"Please tell {s['name'].split()[0]} I said hi." and got["from"] == t["id"]
+    replays(sim)
+    # a first name several people share stays out unless the listener knows one of them
+    sim2, me2, t2, mind2 = pair()
+    s1, s2 = [o for o in others(sim2, me2, t2) if o["id"] not in sim2._has_met(t2) and not sim2._together(t2, o)][:2]
+    s2["name"] = s1["name"].split()[0] + " Twin"  # (a test's shortcut: two strangers of one first name)
+    say(sim2, t2, f"Please tell {s1['name'].split()[0]} I said hi.")
+    assert mind2.of("answer", t2["id"])[-1].view["tell"] == ["nobody"]  # F-f: a name was said, and no one else is offered
+    say(sim2, t2, f"Please tell {s1['name']} I said hi.")  # the full name is one person's
+    assert s1["id"] in mind2.of("answer", t2["id"])[-1].view["tell_ids"]
+    sim2._met(t2, s2["id"])
+    say(sim2, t2, f"Please tell {s1['name'].split()[0]} I said hi, would you.")  # of the two, the one it knows
+    view = mind2.of("answer", t2["id"])[-1].view
+    assert s2["id"] in view["tell_ids"] and s1["id"] not in view["tell_ids"]
+
+
+def test_a_line_that_names_anyone_offers_only_those_it_names_and_one_that_names_no_one_offers_everyone_shown():
+    """F-f (Steering 2026-12-03 09:00Z, after the words read B4-3): the field's grammar holds only the people the line
+    names, less those the message already passes between; with none left it holds only "nobody". B4-3's field, without
+    the name its words meant, named someone else. A line that names no one keeps the wider offer, so "will you?" after
+    an ask still finds the one the ask named. The prompt is the same bytes either way."""
+    sim, me, t, mind = pair(mind=Tells("nobody"))
+    ag = sim.state["agents"]
+    b = known(sim, t, me)
+    c = next(o for o in acquainted(sim, t, me, 3) if o["id"] != b["id"])
+    say(sim, t, "Good to see you out today.")  # names no one: everyone its prompt shows
+    wide = mind.of("answer", t["id"])[-1]
+    assert {b["id"], c["id"]} <= set(wide.view["tell_ids"]) == set(wide.view["people"]) - {me["id"], t["id"]}
+    mind.whom = b["name"]
+    evs = say(sim, t, f"Please tell {b['name']} I said hi.")  # names b: b and nobody
+    req = mind.of("answer", t["id"])[-1]
+    assert req.view["tell"] == [b["name"], "nobody"] and req.view["tell_ids"] == [b["id"]] == of(evs, "mind_answer")[0].data["tell"]
+    assert llm.schema_for(req)["properties"]["tell"]["enum"] == [b["name"], "nobody"] and of(evs, "tell")
+    for kind, text in (("answer", S.tell_ask(me["name"])), ("answer", '"tell":"a name|nobody"')):
+        assert text in req.prompt and text in wide.prompt  # the same sentence and schema line, narrow or wide
+    mind.whom = c["name"]  # the follow-up names b, whose tell is open: nobody is left, and a mind off its grammar
+    evs = say(sim, t, f"So, did {b['name']} get my message?")  # that names someone else takes nothing on
+    req, (r,) = mind.of("answer", t["id"])[-1], of(evs, "reply")
+    assert req.view["tell"] == ["nobody"] and req.view["tell_ids"] == []
+    assert r.data["tell_no"] == "unknown target" and not of(evs, "tell") and len(t["relays"]) == 1
+    evs = say(sim, t, "Will you tell them the well is low, too?")  # names no one: the wide offer, less b (F-b)
+    req = mind.of("answer", t["id"])[-1]
+    assert c["id"] in req.view["tell_ids"] and b["id"] not in req.view["tell_ids"]
+    assert not claim_violations(sim, ag[t["id"]])
+
+
+def test_an_answer_opens_with_the_true_state_of_each_message_it_took_on(order):
+    """F-a: one required field per person the tail's R11 and R12 facts name for this speaker, whose enum holds only
+    the true state. Open tells first; one field a person, the latest end speaking; none when it took nothing on.
+    In either order of `tell` and `says`."""
+    two, text = order
+    sim, me, t, mind = pair(mind=Tells("nobody"))
+    ag = sim.state["agents"]
+    b, c, d = acquainted(sim, t, me, 3)
+    key = lambda o: tell_key(me["name"], o["name"])  # noqa: E731
+    assert key(b) == f"{me['name']}'s message to {b['name']}"
+    assert TELL_STATES == {"open": "not yet told", "told": "told", "lapsed": "never got to"}
+    mind.whom = b["name"]
+    say(sim, t, f"Please tell {b['name']} I said hi.")
+    req = mind.of("answer", t["id"])[-1]
+    assert "tells" not in req.view and list(llm.schema_for(req)["properties"]) == [*two, "next"]
+    assert 'For kind=answer: {"gives"' not in req.prompt and f'For kind=answer: {{{text},"next"' in req.prompt
+    mind.whom = c["name"]
+    evs = say(sim, t, f"And tell {c['name']} the well is low.")
+    req = mind.of("answer", t["id"])[-1]
+    assert req.view["tells"] == [[key(b), "not yet told"]] == sim._tell_states(ag[t["id"]], me)[:1]
+    schema = llm.schema_for(req)
+    assert list(schema["properties"]) == [key(b), *two, "next"] == schema["required"]
+    assert schema["properties"][key(b)] == {"type": "string", "enum": ["not yet told"]}
+    assert f'For kind=answer: {{"{key(b)}":"not yet told",{text},"next"' in req.prompt
+    reply = json.loads(sim.events[of(evs, "mind_answer")[0].id].mind["raw_output"])
+    assert reply[key(b)] == "not yet told"  # the stub writes the one value the field has
+    chat(sim, t, b)  # b is told; c is still to tell: the open one first, then the ended
+    assert sim._tell_states(t, me) == [[key(c), "not yet told"], [key(b), "told"]]
+    mind.whom = d["name"]
+    say(sim, t, f"And tell {d['name']} I am back.")
+    sim.state["tick"] += TICKS_PER_DAY  # a test's shortcut to its bedtime a day on
+    sim._lapse(t)
+    assert sim._tell_states(t, me) == [[key(d), "never got to"], [key(c), "never got to"], [key(b), "told"]]
+    mind.whom = b["name"]
+    evs = say(sim, t, f"Tell {b['name']} one more thing: the mill is open.")  # b was told: no longer offered
+    assert of(evs, "reply")[0].data["tell_no"] == "already passed" and not of(evs, "tell")
+    assert b["id"] not in mind.of("answer", t["id"])[-1].view["tell_ids"]
+    mind.whom = c["name"]
+    say(sim, t, f"Tell {c['name']} one more thing: the mill is open.")  # it never got to c: open again, one field
+    states = sim._tell_states(t, me)
+    assert states[0] == [key(c), "not yet told"] and len({k for k, _ in states}) == len(states) == 3
+    mind.whom = "nobody"
+    say(sim, t, f"Did you tell {b['name']} and {c['name']}?")
+    req = mind.of("answer", t["id"])[-1]
+    assert req.view["tells"] == states and list(llm.schema_for(req)["properties"])[:3] == [k for k, _ in states]
+    assert sim._tell_states(t, b) == [] and sim._tell_states(b, me) == []  # for the asker, by the holder, alone
+    # the gives row and the move row keep their own first field after the states
+    assert memory.schema_text(answer=True, gives=True, tell=True, states=[["A's message to B", "told"]]).count(
+        '{"A\'s message to B":"told","gives":"food|nothing",' + text + ',"next"') == 1
+    assert memory.schema_text(answer=True, move=True, tell=True, states=[["k", "told"]]).count(
+        '{"k":"told","answer":"yes|no",' + text) == 1
+    typed = MindRequest("answer", 1, 0, "", "", {"gives": ["food", "nothing"], "tell": ["nobody"], "tells": [["k", "told"]]})
+    assert list(llm.schema_for(typed)["properties"]) == ["k", "gives", *two, "next"]
 
 
 def test_an_open_tell_is_stated_in_the_answers_tail_until_it_is_delivered():
@@ -738,7 +941,7 @@ def test_a_tell_agreed_on_a_follow_up_holds_the_line_that_named_them():
     mind.whom = b["name"]
     evs = say(sim, t, "Will you?")
     (q,), (tell,), (r,) = of(evs, "said"), of(evs, "tell"), of(evs, "reply")
-    assert tell.data == {"to": b["id"], "claim": hi.id, "for": me["id"]} and tell.parents == [r.id, hi.id]
+    assert tell.data == {"to": b["id"], "claim": hi.id, "for": me["id"], "day": 0} and tell.parents == [r.id, hi.id]
     assert r.data["tell"] == b["id"] and [x["origin"] for x in t["relays"]] == [hi.id]
     # the question itself is still a claim it holds, and the one about someone else was never b's message
     assert {q.id, hi.id} <= {x["origin"] for x in held(t, "said")}
@@ -765,18 +968,19 @@ def test_with_no_line_naming_them_a_tell_holds_the_line_being_answered():
     mind.whom = u["name"]
     evs = say(sim, t, "Tell your friend there I am looking for them.")
     (line,), (tell,) = of(evs, "said"), of(evs, "tell")
-    assert tell.data == {"to": u["id"], "claim": line.id, "for": me["id"]} and u["name"] not in line.data["text"]
+    assert tell.data == {"to": u["id"], "claim": line.id, "for": me["id"], "day": 0} and u["name"] not in line.data["text"]
     mind.whom = b["name"]
     evs = say(sim, t, "So, will you?")
     (line,), (tell,) = of(evs, "said"), of(evs, "tell")
-    assert tell.data == {"to": b["id"], "claim": line.id, "for": me["id"]}
+    assert tell.data == {"to": b["id"], "claim": line.id, "for": me["id"], "day": 0}
     # it still holds the line that named them, but that was said in another talk, two hours and more ago
     assert {old.id, hello.id} <= {x["origin"] for x in held(t)} and line.tick - old.tick > S.OCCASION_TICKS
 
 
 def test_a_promise_said_again_is_the_same_tell():
     """Steering 05:30Z: a `tell` to someone it already holds an open tell to, for this player, is the promise said
-    again: no new relay, none of the day's cap, the held line as it was. "Not yet, I will" creates nothing."""
+    again: no new relay, none of the day's room, the held line as it was. "Not yet, I will" creates nothing. relay-1b
+    (F-b): the field no longer offers them while that tell is open; a reply that names them anyway changes nothing."""
     sim, me, t, mind = pair(mind=Tells("nobody"))
     ag = sim.state["agents"]
     b, c = [ag[i] for i in sorted(sim._has_met(t) - {me["id"], t["id"]})][:2]
@@ -788,6 +992,7 @@ def test_a_promise_said_again_is_the_same_tell():
         evs = say(sim, t, text)
         (r,) = of(evs, "reply")
         assert r.data["tell_no"] == "already telling" and "tell" not in r.data and not of(evs, *NEW_KINDS), text
+        assert b["id"] not in of(evs, "mind_answer")[0].data["tell"] and b["name"] not in mind.of("answer", t["id"])[-1].view["tell"]
         assert json.dumps({k: t.get(k) for k in ("relays", "tell_day", "relayed")}, sort_keys=True) == was, text
         assert [r for r in t["recent"] if "pass" in r] == notes, text
     for _ in range(S.OCCASION_TICKS + 1):  # another talk, later: still the one tell, while it is open
@@ -798,7 +1003,8 @@ def test_a_promise_said_again_is_the_same_tell():
     assert of(evs, "reply")[0].data["tell_no"] == "already telling" and [x["origin"] for x in t["relays"]] == [hi.id]
     mind.whom = c["name"]  # someone else is a tell of its own, and counts toward the day
     evs = say(sim, t, f"And tell {c['name']} I said hi as well.")
-    assert of(evs, "tell")[0].data["to"] == c["id"] and sim._tells_today(t, me["id"]) >= 1
+    assert of(evs, "tell")[0].data["to"] == c["id"] and len(sim._tells_for(t, me["id"])) == 2
+    assert sum(t["tell_day"][str(me["id"])].values()) == 2
     bad = dict(t["relays"][-1])
     t["relays"].append(bad)
     assert any("holds one tell twice" in v for v in claim_violations(sim, t))
@@ -828,10 +1034,14 @@ def test_how_a_tell_ended_is_stated_to_its_asker_while_the_claim_is_held():
     req = mind.of("answer", t["id"])[-1]
     assert f" You know {b['name']}.{told(b['name'])} You answer them now." in req.prompt and "not yet told" not in req.prompt
     assert "asked me to pass on" not in req.prompt  # the fact is the world's, not its memory's
-    # a second thing to pass on to the same person: the open tell is the one fact about them
+    # a second thing for the same person: an answer can't take it on while the first stands (F-b, _passing); the
+    # verb, which names its claim, can, and then the open tell is the one fact about them
     mind.whom = b["name"]
-    say(sim, t, f"And tell {b['name']} the well is low.")
+    evs = say(sim, t, f"And tell {b['name']} the well is low.")
     mind.whom = "nobody"
+    assert of(evs, "reply")[0].data["tell_no"] == "already passed" and "relays" not in t
+    eid = next(e.id for e in reversed(sim.events) if e.origin == "mind" and e.actor == t["id"])
+    sim._do_tell(t, eid, "tell", {"to": b["id"], "claim": of(evs, "said")[0].id})
     assert sim._open_tells(t, me) == owes(b["name"]) and sim._ended_tells(t, me) == "" and len(t["relayed"]) == 1
     chat(sim, t, b)
     assert sim._ended_tells(t, me) == told(b["name"]) and len(t["relayed"]) == 2 and not claim_violations(sim, t)
@@ -983,27 +1193,41 @@ def test_tell_is_a_verb_row_any_loop_can_call():
     say(sim, t, "The last thing I said.")
     first, last = held(t)
     eid = next(e.id for e in reversed(sim.events) if e.origin == "mind" and e.actor == t["id"])  # a loop's own call
-    for target, why in ((s["id"], "not met"), (99, "unknown target"), (t["id"], "unknown target"), (me["id"], "unknown target"),
+    for target, why in ((s["id"], "not met"), ({"to": s["id"], "claim": 0}, "no claim"), (99, "unknown target"), (t["id"], "unknown target"), (me["id"], "unknown target"),
                         ("x", "unknown target"), ({"to": b["id"], "claim": 1}, "no claim")):
         (r,) = call(target)
         assert r.kind == "receipt" and (r.data["ok"], r.data["why"]) == (False, why), target
     (tell,) = call({"to": b["id"], "claim": first["id"]})  # tell(whom, claim): the claim by its id
-    assert tell.kind == "tell" and tell.data == {"to": b["id"], "claim": first["id"], "for": me["id"]} and tell.parents == [eid, first["id"]]
+    assert tell.kind == "tell" and tell.data == {"to": b["id"], "claim": first["id"], "for": me["id"], "day": 0}
+    assert tell.parents == [eid, first["id"]]
     for again in (b["id"], {"to": b["id"], "claim": first["id"]}):  # it is telling them already: nothing new
         (r,) = call(again)
         assert r.kind == "receipt" and (r.data["ok"], r.data["why"]) == (False, "already telling"), again
-    assert len(t["relays"]) == 1 and t["tell_day"] == {str(me["id"]): [0, 1]}
+    assert len(t["relays"]) == 1 and t["tell_day"] == {str(me["id"]): {"0": 1}}
     (tell2,) = call({"to": b["id"], "claim": last["id"]})  # a call that names another claim adds a second message
     assert tell2.data["claim"] == last["id"] and len(t["relays"]) == 2
-    other, fourth = others(sim, me, t, b, s)[:2]
-    for o in (other, fourth):
-        sim._met(t, o["id"])  # (a test's shortcut to two more people it knows)
-    (tell3,) = call(other["id"])  # no claim named: the player's last line to it
-    assert tell3.kind == "tell" and tell3.data["claim"] == last["id"] and t["tell_day"] == {str(me["id"]): [0, 3]}
-    (r,) = call(fourth["id"])
-    assert r.kind == "receipt" and r.data["why"] == "too many tells"  # R10: three a day for one player
-    (r,) = call(other["id"])
+    more = others(sim, me, t, b, s)[:5]
+    for o in more:
+        sim._met(t, o["id"])  # (a test's shortcut to five more people it knows)
+    *more, seventh = more
+    (tell3,) = call(more[0]["id"])  # no claim named: the player's last line to it
+    assert tell3.kind == "tell" and tell3.data["claim"] == last["id"] and t["tell_day"] == {str(me["id"]): {"0": 3}}
+    for i, o in enumerate(more[1:]):  # F-e: past three, a tell waits for tomorrow; nothing is refused until 6 are open
+        (tell_n,) = call(o["id"])
+        assert tell_n.kind == "tell" and tell_n.data["day"] == 1 and t["tell_day"][str(me["id"])] == {"0": 3, "1": i + 1}
+    (r,) = call(seventh["id"])
+    assert r.kind == "receipt" and r.data["why"] == "too many tells" and len(t["relays"]) == 6  # R10: six open for one player
+    (r,) = call(more[0]["id"])
     assert r.data["why"] == "already telling"  # said again, a promise is no new tell, at the cap or under it
+    # F-d: through the verb, a stranger can be told only when the claim names them
+    sim._told(t, b, eid, tell.id)
+    say(sim, t, f"{s['name']} should hear that the bridge is out.")
+    names_s = held(t)[-1]
+    assert s["id"] in names_s["about"] and s["id"] not in sim._has_met(t)
+    (r,) = call({"to": s["id"], "claim": last["id"]})
+    assert r.data["why"] == "not met"
+    (tell_s,) = call({"to": s["id"], "claim": names_s["id"]})
+    assert tell_s.kind == "tell" and tell_s.data["to"] == s["id"]
     assert not relay_violations(sim.events) and not claim_violations(sim, t)
 
 
@@ -1018,7 +1242,7 @@ def test_a_claim_it_was_told_can_be_told_on_by_its_id():
     eid = next(e.id for e in reversed(sim.events) if e.origin == "mind" and e.actor == x["id"])
     sim._do_tell(x, eid, "tell", {"to": b["id"], "claim": c1["id"]})
     (tell,) = sim.events[n:]
-    assert tell.data == {"to": b["id"], "claim": c1["id"], "for": me["id"]}
+    assert tell.data == {"to": b["id"], "claim": c1["id"], "for": me["id"], "day": 0}
     (talk, *_) = chat(sim, x, b)
     c2 = held(b)[-1]
     assert (c2["hops"], c2["relay"], c2["from"], c2["quote"]) == (2, 1, x["id"], c1["quote"])  # whole, as x holds it
@@ -1027,7 +1251,8 @@ def test_a_claim_it_was_told_can_be_told_on_by_its_id():
 
 
 # ------------------------------------------------------------------ R5, R7: what the prompts show
-def test_an_answers_prompt_offers_a_tell_field_and_names_who_the_line_names():
+def test_an_answers_prompt_offers_a_tell_field_and_names_who_the_line_names(order):
+    two, text = order
     sim, me, t, mind = pair()
     b, s = known(sim, t, me), stranger(sim, t, me)
     say(sim, t, f"Please tell {b['name']} I owe them a meal, and say hello to {s['name']}.")
@@ -1035,14 +1260,19 @@ def test_an_answers_prompt_offers_a_tell_field_and_names_who_the_line_names():
     ag = sim.state["agents"]
     assert req.view["tell"][-1] == "nobody" and req.view["tell"][:-1] == [ag[i]["name"] for i in req.view["tell_ids"]]
     assert req.view["tell_ids"] == sorted(req.view["tell_ids"]) and b["id"] in req.view["tell_ids"]
-    assert not {me["id"], t["id"], s["id"]} & set(req.view["tell_ids"])
-    assert set(req.view["tell_ids"]) <= sim._has_met(t) | {o["id"] for o in ag if sim._together(t, o)}
-    assert f" You have never met {s['name']}. You know {b['name']}. You answer them now." in req.prompt \
-        or f" You know {b['name']}. You have never met {s['name']}. You answer them now." in req.prompt
-    assert S.tell_ask(me["name"]) in req.prompt and req.prompt.index(S.tell_ask(me["name"])) < req.prompt.index("next is what you do after")
-    assert '"says":"...","tell":"a name|nobody","next"' in req.prompt
+    assert not {me["id"], t["id"]} & set(req.view["tell_ids"]) and s["id"] in req.view["tell_ids"]  # F-d: a stranger it names
+    assert req.view["tell_ids"] == sorted([b["id"], s["id"]])  # F-f: a line that names anyone offers only those it names
+    assert set(req.view["tell_ids"]) <= sim._has_met(t) | {o["id"] for o in ag if sim._together(t, o)} | {s["id"]}
+    assert f" You know {b['name']}. You answer them now." in req.prompt and "never met" not in req.prompt
+    ask = S.tell_ask(me["name"])
+    assert ask == (f" tell is who you now agree to pass {me['name']}'s message on to: one person, by name, or nobody. If you"
+                   " name someone, you go and tell them when you next have time of your own.")
+    says = " says is what you say back to them, aloud, in one line."
+    tail = ask + says if two[0] == "tell" else says + ask  # F-c: each sentence stands where its field does
+    assert " You answer them now." in req.prompt and f"{tail} next is what you do after" in req.prompt
+    assert f'{text},"next"' in req.prompt
     schema = llm.schema_for(req)
-    assert list(schema["properties"])[-3:] == ["says", "tell", "next"] and schema["required"] == list(schema["properties"])
+    assert list(schema["properties"])[-3:] == [*two, "next"] and schema["required"] == list(schema["properties"])
     assert schema["properties"]["tell"] == {"type": "string", "enum": req.view["tell"]} and schema["additionalProperties"] is False
     plain = MindRequest("answer", 1, 0, "", "", {})
     assert llm.schema_for(plain) == llm.SCHEMAS["answer"]
@@ -1156,7 +1386,7 @@ def test_the_stakes_parameters_are_the_worlds_own():
     x = credulous(sim, others(sim, me, t)[0], me)
     chat(sim, t, x)
     assert held(x)[0]["quote"] == cut(LONG, 20) and not claim_violations(sim, x)
-    assert RELAY == {"step_ticks": 18, "quote": [120, 60, 30], "keep": 12, "a_day": 3}
+    assert RELAY == {"step_ticks": 18, "quote": [120, 60, 30], "keep": 12, "a_day": 3, "open": 6}
 
 
 # ------------------------------------------------------------------ the invariants catch what they are for
@@ -1175,7 +1405,7 @@ def test_the_invariants_catch_a_claim_that_says_more_than_its_hop_allows():
     z["claims"] = [c2, dict(c2)]
     assert any("one origin" in v for v in claim_violations(sim, z))
     z["claims"] = [c2]
-    z["relays"] = [{"to": x["id"], "origin": 1, "for": me["id"], "event": 1, "tick": 0}]
+    z["relays"] = [{"to": x["id"], "origin": 1, "for": me["id"], "event": 1, "tick": 0, "day": 0}]
     assert any("open tell" in v for v in claim_violations(sim, z))
     del z["relays"]
     plain, me2, t2, _ = pair(relay=False)
@@ -1195,14 +1425,46 @@ def test_the_log_invariant_catches_a_tell_ended_twice_or_taken_for_no_reply():
     assert any("ended at" in v for v in relay_violations(ev + [again]))
     early = Event(len(ev), tell.tick + 5, "lapsed", "rule", t["id"], {"to": b["id"], "for": me["id"]}, [tell.id])
     assert relay_violations(ev[:told.id] + [early], told.id)
-    wrong = Event(len(ev), tell.tick, "tell", "rule", t["id"], {"to": me["id"], "claim": tell.data["claim"], "for": me["id"]},
+    wrong = Event(len(ev), tell.tick, "tell", "rule", t["id"], {"to": me["id"], "claim": tell.data["claim"], "for": me["id"], "day": 0},
                   list(tell.parents))
     assert relay_violations(ev + [wrong], len(ev))
-    more = [Event(len(ev) + i, tell.tick, "tell", "rule", t["id"], dict(tell.data), list(tell.parents)) for i in range(3)]
-    assert not relay_violations(ev + more[:2], len(ev))
-    assert any("over the cap of 3" in v for v in relay_violations(ev + more, len(ev)))  # R10
-    t["tell_day"][str(me["id"])] = [0, 4]
-    assert any("tells taken" in v for v in claim_violations(sim, t))
+    def more(days, start=len(ev)):
+        return [Event(start + i, tell.tick, "tell", "rule", t["id"], {**tell.data, "day": d}, list(tell.parents))
+                for i, d in enumerate(days)]
+
+    undone = ev[:told.id]  # the log before it was told: that tell is still open
+    assert not relay_violations(undone + more([0, 0, 1, 1, 1], told.id), told.id)  # F-e: three to a day, then the next
+    assert any("first day with room" in v for v in relay_violations(undone + more([0, 0, 0], told.id), told.id))  # a 4th on day 0
+    assert any("first day with room" in v for v in relay_violations(undone + more([0, 1], told.id), told.id))  # room left today
+    assert any("first day with room" in v for v in relay_violations(undone + more([0, 0, 2], told.id), told.id))
+    assert any("6 open already" in v for v in relay_violations(undone + more([0, 0, 1, 1, 1, 2], told.id), told.id))  # R10
+    assert not relay_violations(ev + more([0, 0, 1, 1, 1, 2]), len(ev))  # one of them ended: six may be open again
+    soon = Event(len(ev), tell.tick, "tell", "rule", t["id"], {**tell.data, "day": 1}, list(tell.parents))
+    assert any("first day with room" in v for v in relay_violations(ev + [soon], len(ev)))
+    queued = more([0, 0, 1], told.id)
+    errand = Event(told.id + 3, tell.tick + 1, "tell_due", "rule", t["id"], {"to": b["id"], "for": me["id"]}, [queued[2].id])
+    assert relay_violations(undone + queued + [errand], told.id + 3)  # an errand before its tell's day
+    late = Event(told.id + 3, TICKS_PER_DAY + 5, "lapsed", "rule", t["id"], {"to": b["id"], "for": me["id"]}, [queued[2].id])
+    assert relay_violations(undone + queued + [late], told.id + 3)  # a lapse on its errand day, a day short
+    late.tick = 2 * TICKS_PER_DAY + 5
+    assert not relay_violations(undone + queued + [late], told.id + 3)
+    book = t["tell_day"][str(me["id"])]
+    for bad in ({"0": 4}, {"0": 0}, {}):
+        t["tell_day"][str(me["id"])] = bad
+        assert any("tells taken" in v for v in claim_violations(sim, t)), bad
+    t["tell_day"][str(me["id"])] = book
+    assert not claim_violations(sim, t)
+    evs = say(sim, t, f"Please tell {b['name']} I said hi again.")  # b was told: an answer takes no second (F-b)
+    assert "relays" not in t and b["id"] not in of(evs, "mind_answer")[0].data["tell"]
+    eid = next(e.id for e in reversed(sim.events) if e.origin == "mind" and e.actor == t["id"])
+    sim._do_tell(t, eid, "tell", {"to": b["id"], "claim": of(evs, "said")[0].id})  # the verb names its claim, and may
+    assert len(t["relays"]) == 1 and not claim_violations(sim, t)
+    for change in ({"day": 1}, {"day": -1}, {"extra": 1}):
+        was = dict(t["relays"][0])
+        t["relays"][0].update(change)
+        assert claim_violations(sim, t), change
+        t["relays"][0] = was
+    assert not claim_violations(sim, t)
 
 
 # ------------------------------------------------------------------ `tell` is no deliberation's action (Review, #126)

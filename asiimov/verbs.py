@@ -185,13 +185,14 @@ VERBS = {
                  reasons=("heading to market", "bought", "had enough", "no coin", "no stock", "time ran out"),
                  plan="shop", now="Shopping", seen="shopping for food"),
     # relay-1 (plan/relay-1-spec.md R5, R6): a villager takes it on itself to pass a claim it holds on to someone it
-    # has met: tell(whom, claim), the claim by its id, by default the player's last line to it. A mind proposes it
-    # (the answer call's `tell` field names whom; any other loop would call the same verb) and the engine holds
-    # it: a `tell` event, then an errand in the villager's own free time (the step below, which only that rule
-    # sets) that ends in a `told` when the two stand in reach, or a `lapsed` at its bedtime the day after. No menu
-    # line and no step rank, so no deliberation and no plan can name it, and no prompt of theirs changes.
+    # has met, or a stranger the claim names (relay-1b): tell(whom, claim), the claim by its id, by default the
+    # player's last line to it. A mind proposes it (the answer call's `tell` field names whom; any other loop would
+    # call the same verb) and the engine holds it: a `tell` event, then an errand in the villager's own free time
+    # (the step below, which only that rule sets) that ends in a `told` when the two stand in reach, or a `lapsed`
+    # at its bedtime the day after its errand day. No menu line and no step rank, so no deliberation and no plan can
+    # name it, and no prompt of theirs changes.
     "tell": _row(("mind",), "_do_tell", takes="claim", needs=("reach",), kind="reach",
-                 reasons=("told", "unknown target", "not met", "no claim", "already telling", "too many tells",
+                 reasons=("told", "unknown target", "not met", "no claim", "already telling", "already passed", "too many tells",
                           "time ran out")),
     # Only a rule starts these.
     "trade": _row(("rule",), "_trade", takes="person", needs=("reach", "coin"), kind="reach",
@@ -299,7 +300,8 @@ REASONS = {
     "not met": {"you": "you have never met them"},
     "no claim": {"you": "you hold nothing of the kind to pass on"},
     "already telling": {"you": "you've already said you'll tell them"},
-    "too many tells": {"you": "you've already taken enough messages on today"},
+    "already passed": {"you": "that message has already passed between you and them"},
+    "too many tells": {"you": "you already carry as many messages as you can"},
 }
 
 
