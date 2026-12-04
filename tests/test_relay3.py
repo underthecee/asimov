@@ -542,6 +542,7 @@ ENGINE_55_PLAYED = {  # written by engine 55's own code (main ea2e11e) for playe
 }
 
 
+@pytest.mark.usefixtures("days_from_0")  # contract-1b (57) counts days from 1; with the old count nothing else moved
 @pytest.mark.parametrize("seed", [1, 2, 3])
 def test_a_played_world_without_the_stake_is_engine_55s(monkeypatch, seed):
     monkeypatch.setattr(S, "ENGINE_VERSION", "55")
