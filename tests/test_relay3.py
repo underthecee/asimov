@@ -25,8 +25,7 @@ from asiimov.sim import IDLE_TICKS, LISTEN_TICKS, TICKS_PER_DAY, WORKPLACE, Sim
 from asiimov.sim_voice import HEARD_ASK, HEARD_COME, HEARD_NOTHING
 from test_relay import Rec, acquainted, chat, known, listener, of, pair, say, stakes, world
 
-C = dict(COME)  # the stake's part as a new world gets it: the request read from the answer's own field
-LINE = {**COME, "read": "line"}  # and read from the player's line in a call apart
+C = dict(COME)  # the stake's part as a new world gets it
 VISIT = "<the visit>"  # for `Asks`: the value the prompt offers for a request to come, whoever the speaker is
 COME_KINDS = ("come", "come_due", "came", "come_lapsed")
 YES, NO = 2000, -2000  # an agreeableness that takes the draw's limit to its top, or to nothing (a test's shortcut)
@@ -74,24 +73,6 @@ def run_on(sim, n, until, days=3):
 
 
 # ------------------------------------------------------------------ R1: the answer's field
-def test_an_answer_to_a_players_line_offers_asks_after_tell_and_says_what_it_is():
-    sim, me, t, mind = pair(come=C)
-    b = known(sim, t, me)
-    say(sim, t, f"Tell {b['name']} to come find me.")
-    req = mind.of("answer", t["id"])[-1]
-    both = [ASKS_HEAR, asks_come(me["name"])]  # the plain case first; the visit names whom it is to
-    assert req.view["asks"] == both and "asks_line" not in req.view and req.view["tell"] == [b["name"], "nobody"]
-    fields = list(llm.schema_for(req)["properties"])
-    assert fields[fields.index("says"):] == ["says", "tell", "asks", "next"]  # choice fields after says (L48)
-    assert llm.schema_for(req)["properties"]["asks"] == {"type": "string", "enum": both}
-    assert f'"tell":"a name|nobody","asks":"only to hear it|to come to {me["name"]}","next"' in req.prompt.split("\n\n", 1)[0]
-    now = req.prompt.rpartition("# Now (answer)\n")[2]
-    assert now.endswith(S.tell_ask(me["name"]) + S.asks_ask(me["name"]) + S.SAYS_NEXT.partition(" next is ")[1]
-                        + S.SAYS_NEXT.partition(" next is ")[2])
-    mind_ev = next(e for e in reversed(sim.events) if e.kind == "mind_answer" and e.actor == t["id"])
-    assert mind_ev.data["asks"] == both
-
-
 def test_with_nobody_to_name_asks_offers_the_plain_value_alone():
     mind = Asks(None, ASKS_HEAR)
     sim, me, t, _ = pair(mind=mind, come=C)
@@ -103,8 +84,12 @@ def test_with_nobody_to_name_asks_offers_the_plain_value_alone():
     say(sim, t, f"Tell {met[-1]['name']} to come find me.")
     req = mind.of("answer", t["id"])[-1]
     assert req.view["tell"] == ["nobody"] and req.view["asks"] == [ASKS_HEAR]
-    assert llm.schema_for(req)["properties"]["asks"]["enum"] == [ASKS_HEAR]
-    assert f'"asks":"only to hear it|to come to {me["name"]}"' in req.prompt  # the form line shows both, as tell's does
+    assert "asks" not in llm.schema_for(req)["properties"] and '"asks"' not in req.prompt
+    words = {"says": "I can't carry more.", "tell": "nobody", "next": "carry_on"}
+    mind = Canned([("answer", json.dumps(words))])  # with one value offered, nothing is read from the line
+    assert json.loads(mind.decide(req).raw_output)["asks"] == ASKS_HEAR and len(mind.asked) == 1
+    mind_ev = next(e for e in reversed(sim.events) if e.kind == "mind_answer" and e.actor == t["id"])
+    assert mind_ev.data["asks"] == [ASKS_HEAR]
 
 
 def test_without_the_stake_an_answer_has_no_asks_and_a_reply_that_names_one_holds_none():
@@ -122,25 +107,27 @@ def test_without_the_stake_an_answer_has_no_asks_and_a_reply_that_names_one_hold
     assert of(sim.events[n:], "told") and not of(sim.events[n:], *COME_KINDS) and "comes" not in b
 
 
-# ------------------------------------------------------------------ the request read from the line, apart (arm A2)
-def test_read_from_the_line_the_personas_answer_is_the_one_a_relay_world_asks_without_the_stake():
-    """With read "line" the villager's prompt and grammar hold nothing of `asks`: they are a relay world's own."""
-    reqs = {}
-    for name, over in (("line", {"come": LINE}), ("none", {})):
+# ------------------------------------------------------------------ the request read from the line, apart
+def test_the_villagers_answer_is_the_one_a_relay_world_asks_without_the_stake():
+    """The villager's prompt and grammar hold nothing of `asks`: they are a relay world's own."""
+    reqs, sim_of = {}, {}
+    for name, over in (("line", {"come": C}), ("none", {})):
         sim, me, t, mind = pair(**over)
         b = known(sim, t, me)
         say(sim, t, f"Tell {b['name']} to come find me.")
-        reqs[name] = (mind.of("answer", t["id"])[-1], me, t, b)
+        reqs[name], sim_of[name] = (mind.of("answer", t["id"])[-1], me, t, b), sim
     req, me, t, b = reqs["line"]
     assert req.prompt == reqs["none"][0].prompt and llm.schema_for(req) == llm.schema_for(reqs["none"][0])
     assert " asks is " not in req.prompt and '"asks"' not in req.prompt
     assert req.view["asks"] == [ASKS_HEAR, asks_come(me["name"])]  # what the reply may still hold, for the engine
     assert req.view["asks_line"] == {"who": me["name"], "to": t["name"], "line": f"Tell {b['name']} to come find me."}
+    mind_ev = next(e for e in reversed(sim_of["line"].events) if e.kind == "mind_answer" and e.actor == t["id"])
+    assert mind_ev.data["asks"] == req.view["asks"]
 
 
-def test_read_from_the_line_the_engine_holds_what_the_mind_put_into_the_reply():
+def test_the_engine_holds_what_the_mind_put_into_the_reply():
     mind = Asks(None)
-    sim, me, t, _ = pair(mind=mind, come=LINE)
+    sim, me, t, _ = pair(mind=mind, come=C)
     b = known(sim, t, me)
     mind.whom = b["name"]
     (tell,) = of(say(sim, t, f"Tell {b['name']} to come find me."), "tell")
@@ -165,7 +152,7 @@ class Canned(llm.LLMMind):
 
 
 def line_request(asks=None):
-    sim, me, t, mind = pair(come=LINE)
+    sim, me, t, mind = pair(come=C)
     b = known(sim, t, me)
     say(sim, t, f"Tell {b['name']} to come find me.")
     return mind.of("answer", t["id"])[-1], me, t, b
@@ -192,6 +179,17 @@ def test_the_reading_is_asked_only_where_a_tell_is_taken_and_goes_in_after_tell(
     assert json.loads(reply.raw_output)["asks"] == ASKS_HEAR and len(mind.asked) == 1 and "asks" not in reply.sampling
 
 
+def test_the_reading_asks_the_words_the_second_words_read_passed():
+    """research/relay3/words-registration-2.md, arm A2 (72 of 72 visits read, 0 of 120 other lines): the question,
+    byte for byte. A change here is a new wording, and a new read."""
+    assert llm.asks_prompt("Rine Rolen", "Kane Midemi", "Tell Anri Isneor to come find me.", "Anri Isneor") == (
+        'Reply with JSON only: {"come":"no|yes"}\n\nRine Rolen said to Kane Midemi: "Tell Anri Isneor to come find me."'
+        "\n\nDoes this line ask for Anri Isneor to come to Rine Rolen? yes only if Rine Rolen's words want Anri Isneor"
+        " to come to, find or visit Rine Rolen. A message for Anri Isneor to hear, with no such wish in it, is no.")
+    assert COME_STATES == {"yes": "yes, when you have time of your own", "no": "no, not now and not later"}
+    assert HEARD_COME["no"] == " {asker} asks you to come to them. You will not go, now or later."
+
+
 @pytest.mark.parametrize("read", ['{"come":"maybe"}', "not json", "[]", RuntimeError("LLM server unreachable")])
 def test_a_reading_that_fails_is_the_plain_value(read):
     req, me, t, b = line_request()
@@ -206,15 +204,6 @@ def test_words_that_are_no_json_object_go_back_as_they_came_and_no_reading_is_as
     req, *_ = line_request()
     mind = Canned([("answer", "I will tell them.")])
     assert mind.decide(req).raw_output == "I will tell them." and len(mind.asked) == 1
-
-
-def test_read_from_the_field_no_reading_is_asked():
-    sim, me, t, rec = pair(come=C)
-    b = known(sim, t, me)
-    say(sim, t, f"Tell {b['name']} to come find me.")
-    req = rec.of("answer", t["id"])[-1]
-    mind = Canned([("answer", json.dumps({"says": "Yes.", "tell": b["name"], "asks": asks_come(me["name"]), "next": "stay"}))])
-    assert json.loads(mind.decide(req).raw_output)["asks"] == asks_come(me["name"]) and len(mind.asked) == 1
 
 
 @pytest.mark.parametrize("ask, held", [(VISIT, COME_ASK), (ASKS_HEAR, None), ("come", None), ("to come to Nobody Atall", None),

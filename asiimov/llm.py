@@ -94,16 +94,10 @@ def schema_for(req: MindRequest) -> dict:
         if first is not None:
             props[first] = {"type": "string", "enum": list(req.view["answers" if first == "answer" else "gives"])}
         rest = list(base["required"])  # says, next
-        # relay-3 (R1): what the message asks of the one named, after `tell`. Read from the player's line in a call
-        # apart (asks_line), the field isn't the persona's to write: the mind puts it into the reply (LLMMind._asked)
-        asks = None if req.view.get("asks_line") else req.view.get("asks")
-        if tell:
+        if tell:  # relay-3: `asks` isn't the villager's to write; the mind puts it into the reply (LLMMind._asked)
             rest.insert(0 if claim_rules.TELL_BEFORE_SAYS else rest.index("says") + 1, "tell")
-            if asks:
-                rest.insert(rest.index("tell") + 1, "asks")
         for key in rest:
-            props[key] = ({"type": "string", "enum": list(tell)} if key == "tell"
-                          else {"type": "string", "enum": list(asks)} if key == "asks" else base["properties"][key])
+            props[key] = {"type": "string", "enum": list(tell)} if key == "tell" else base["properties"][key]
         return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
     if req.kind == "heard":
         # relay-2b: a listener's turn is its words. Where its request carries the turn's state (claims.HEARD_STATE,
@@ -225,7 +219,7 @@ class LLMMind:
         return reply
 
     def _asked(self, req: MindRequest, reply: MindReply) -> MindReply:
-        """relay-3, read "line": the answer's `asks` is no word of the villager's. Where its reply takes a tell, one
+        """relay-3: the answer's `asks` is no word of the villager's. Where its reply takes a tell, one
         small call reads the player's line alone (asks_prompt) and the field goes into the reply after `tell`, as
         one output. Anything but a parsed yes is the plain value, and so is a reply that names nobody; words that
         aren't a JSON object go back as they came, so the world reads no request from them."""

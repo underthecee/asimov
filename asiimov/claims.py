@@ -46,15 +46,14 @@ VOICE = {"a_day": 3}
 # tell and, when it reaches its hearer, the engine draws whether the hearer comes. base: the draw's limit out of 1000
 # before the hearer's nature (half its agreeableness, a quarter of its affinity toward the asker). A relay world
 # without it is engine 55's.
-# read (Steering 2026-12-04 02:04Z, after the first words read: the field as first worded said "come" on 42 of 120
-# lines that ask no visit): how the request is read from the player's line. "field": the answer's own `asks` field,
-# the plain case first (arm A1). "line": a call apart on the player's line alone, with nothing of the villager, made
-# by the mind only where the answer takes a tell (llm.asks_prompt; arm A2). The second read keeps one and this key
-# goes.
-COME = {"base": 250, "read": "field"}
-COME_READS = ("field", "line")
+COME = {"base": 250}
 COME_ASK = "come"  # the one request a tell can hold, as the log has it (the `tell` event's `ask`)
-# An answer's `asks` field: the plain case first, said as what it is, and the visit named with whom it is to
+# An answer's `asks` field: the plain case first, said as what it is, and the visit named with whom it is to. It is
+# no word of the villager's (Steering 2026-12-04 02:04Z, after two words reads: asked of the villager in its own
+# answer, the field said the visit on 42 of 120 lines that ask none, and reworded on 37 of 54): its prompt and its
+# reply's grammar hold nothing of it. Where the answer takes a tell, the mind reads the player's line alone, in a
+# call apart with nothing of the villager (llm.asks_prompt: 72 of 72 visits, 0 of 120 others), and puts the field
+# into the reply after `tell`. The engine holds what the reply says.
 ASKS_HEAR = "only to hear it"
 
 

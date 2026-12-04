@@ -1383,6 +1383,10 @@ def main(argv=None):
             from .minds import MindRequest
             held = [("decide", SCHEMAS["decide"])] + [
                 (k, schema_for(MindRequest(k, 0, 0, "", "", {"gives": ["food", "nothing"]}))) for k in ("answer", "hear")]
+        if runner.sim._come() is not None:  # relay-3: and the grammar of the reading of a player's line
+            from .llm import schema_for
+            from .minds import MindRequest
+            held.append(("asks", schema_for(MindRequest("asks", 0, 0, "", "", {}))))
         warm_up([mind if kind == "llm" else None, getattr(narrator, "client", None),
                  getattr(getattr(mind, "hear", None), "client", None)], grammars=held)
     try:
