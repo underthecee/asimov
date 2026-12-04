@@ -84,6 +84,23 @@ def test_a_no_holds_until_the_hearers_bedtime_whatever_line_carries_it():
     assert sim._come_draw(b, r, told.id) == "yes" and b["drawn"][0]["drawn"] == "yes"  # a later day draws fresh
 
 
+def test_a_yes_still_open_after_bedtime_answers_yes_again_and_draws_nothing():
+    """Review at #141: a yes whose errand outlives the bedtime that ended its draw still stands. A later day's line
+    from the same asker holds yes again, rolls nothing, and never sits a no beside the open request."""
+    sim, me, t, b, mind, told = told_no(YES)
+    (c,) = b["comes"]
+    sim._come_lapse(b)  # its bedtime, less than a day after the yes: the draw goes, the request stays open
+    assert "drawn" not in b and "end" not in c
+    b["traits"]["agreeableness"] = NO  # a fresh roll would say no
+    r = {"for": me["id"], "origin": told.id, "event": told.id}  # another line: another origin
+    n = len(sim.events)
+    assert sim._come_draw(b, r, told.id) == "yes" and not of(sim.events[n:], *COME_KINDS)
+    assert b["drawn"] == [{"to": me["id"], "drawn": "yes", "event": told.id}] and b["comes"] == [c]
+    assert not state_violations(sim)
+    b["drawn"][0]["drawn"] = "no"  # and the checker refuses a no beside the open request
+    assert state_violations(sim)
+
+
 def test_while_it_holds_its_answers_to_the_asker_open_with_the_state():
     for agree, drawn in ((NO, "no"), (YES, "yes")):
         sim, me, t, b, mind, told = told_no(agree)

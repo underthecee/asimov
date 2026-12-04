@@ -604,13 +604,13 @@ def claim_violations(sim: Sim, a: dict) -> list[str]:
             c["event"] == ov["come"] and c["to"] == ov["target"] and "end" not in c for c in comes)):
         out.append(f"agent {aid} errand {ov} with no open request to go to them")
     # relay-3b (A, C, D): a held draw is one per asker, made at a `told` to this villager that carried that asker's
-    # request, a yes only while its request is open; why it came is a `came` of its own, to the one it names
+    # request, a yes only while its request is open and a no never beside an open one (Review at #141); why it came is a `came` of its own, to the one it names
     drawn, n = a.get("drawn", []), len(sim.state["agents"])
     for d in drawn:
         ev = sim.events[d["event"]] if type(d.get("event")) is int and 0 <= d["event"] < len(sim.events) else None
         if not (set(d) == {"to", "drawn", "event"} and ev is not None and ev.kind == "told" and ev.data["to"] == aid
                 and ev.data["for"] == d["to"] != aid and d["drawn"] in ("yes", "no")
-                and (d["drawn"] == "no" or any(c["to"] == d["to"] and "end" not in c for c in comes))):
+                and (d["drawn"] == "yes") == any(c["to"] == d["to"] and "end" not in c for c in comes)):
             out.append(f"agent {aid} held draw {d}")
     if len({d["to"] for d in drawn}) != len(drawn) or ("drawn" in a and not drawn):
         out.append(f"agent {aid} holds two draws for one asker, or an empty list of them")

@@ -475,7 +475,8 @@ class Claims:
         for as long as it holds how the first went. A sick hearer isn't drawn (Steering 2026-12-04 00:30Z): the
         sick run no errand, so a yes would be a visit that lapses; told again once it is well, it is drawn as
         usual. relay-3b (C): while a draw about this asker holds (_come_held), any line told answers as it drew and
-        nothing new is written. Returns "yes" or "no", the answer that now holds, or None where nothing was drawn."""
+        nothing new is written; where a yes to this asker is still open (its errand outlived the bedtime that ended
+        its draw), a later day's line holds yes again and rolls nothing (Review at #141). Returns "yes" or "no", the answer that now holds, or None where nothing was drawn."""
         agents, tick = self.state["agents"], self.state["tick"]
         asker = agents[r["for"]]
         if str(x["id"]) in self.state.get("sick", {}).get("ill", {}):
@@ -483,6 +484,10 @@ class Claims:
         held = self._come_held(x, asker["id"])
         if held is not None:  # relay-3b (C): asked again the same day, by any line, it answers as it drew
             return held
+        if any(c["to"] == asker["id"] and "end" not in c for c in x.get("comes", [])):  # Review at #141: a yes
+            # whose errand outlived the bedtime that ended its draw still stands; asked again, it answers yes anew
+            x.setdefault("drawn", []).append({"to": asker["id"], "drawn": "yes", "event": tid})
+            return "yes"
         if any(c["origin"] == r["origin"] for c in x.get("comes", [])):
             return None
         stream = f"come:{r['origin']}:{x['id']}"
