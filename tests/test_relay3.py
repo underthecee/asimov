@@ -21,7 +21,7 @@ from asiimov.invariants import Checker, come_violations, relay_violations, state
 from asiimov.minds import MindReply, StubMind
 from asiimov.params import generate_population
 from asiimov.replay import replay
-from asiimov.sim import LISTEN_TICKS, TICKS_PER_DAY, WORKPLACE, Sim
+from asiimov.sim import IDLE_TICKS, LISTEN_TICKS, TICKS_PER_DAY, WORKPLACE, Sim
 from asiimov.sim_voice import HEARD_ASK, HEARD_COME, HEARD_NOTHING
 from test_relay import Rec, acquainted, chat, known, listener, of, pair, say, stakes, world
 
@@ -319,6 +319,44 @@ def test_a_body_a_player_holds_walks_no_errand_of_its_own_yes():
         b["override"] = None if (b["override"] or {}).get("do") == "seek" else b["override"]
     assert not of(sim.events[start:], "come_due", "came")
     assert not come_violations(sim.events, n)
+
+
+def midway(hold, waits=True):
+    """A body the player takes while its errand is under way (Review at #138). Returns (sim, the first event of the
+    request, the tick of the possess, the events since it up to the `came`)."""
+    sim, me, t, b, evs = asked(YES)
+    if not hold:
+        sim.state["stakes"].pop("hold", None)
+    if not waits:
+        sim._come_waits = lambda a, holder: False
+    n = len(sim.events) - len(evs)
+    run_on(sim, n, ("come_due",))
+    assert b["override"]["come"] is not None
+    sim.step([{"kind": "release"}])
+    sim.step([{"kind": "possess", "agent": b["id"]}])
+    p = len(sim.events)
+    took = of(sim.events, "possess")[-1]
+    for _ in range(40):
+        if of(sim.events[p:], "came"):
+            break
+        sim.step([])
+    return sim, n, took.tick, sim.events[p:]
+
+
+@pytest.mark.parametrize("hold", [True, False])
+def test_a_body_taken_on_its_way_arrives_by_no_rule_within_the_hour(hold):
+    sim, n, took, ev = midway(hold)
+    (came,) = of(ev, "came")  # the body's own day goes on once the player has been still for the hour
+    assert came.tick - took >= IDLE_TICKS
+    assert not [e for e in ev if e.kind == "meet" and e.tick - took < IDLE_TICKS]
+    assert not come_violations(sim.events, n)
+
+
+def test_the_log_check_names_a_came_by_a_body_its_player_just_took():
+    sim, n, took, ev = midway(False, waits=False)  # a world without the hold, as the engine was before the gate
+    (came,) = of(ev, "came")
+    assert came.tick - took < IDLE_TICKS
+    assert come_violations(sim.events, n) == [f"event {came.id}: an errand walked by a player's body"]
 
 
 def test_the_one_who_comes_stays_a_while_beside_the_body_and_the_asker_is_told():

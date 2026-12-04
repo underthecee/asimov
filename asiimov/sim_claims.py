@@ -476,6 +476,13 @@ class Claims:
             a["override"] = {"do": "seek", "target": b["id"], "left": rl["step_ticks"], "event": eid, "come": c["event"]}
             return
 
+    def _come_waits(self, a: dict, holder: dict) -> bool:
+        """Whether a `seek` that has reached the one who asked ends in nothing yet (R5; Review at #138): the errand
+        of a request, in a body a player took while it was under way and has ordered within the hour. A held body
+        walks no request, so it neither meets nor has come by rule; once the player has been still for the hour the
+        body's own day goes on, as a delivery's does (Contracts._errand_waits). The errand's time runs meanwhile."""
+        return holder.get("come") is not None and self._possessed(a) and not self._idle(a)
+
     def _came(self, a: dict, b: dict, come: int, due: int):
         """relay-3 (R2, R5): `a` stands with `b`, who asked for it: a `came` event, and the request is done. Beside a
         body a player holds it stays for LISTEN_TICKS, as one spoken to does, so the player can speak."""

@@ -609,10 +609,20 @@ def come_violations(events: list[Event], start: int = 0) -> list[str]:
     who now says yes, for the one who asked, on a roll under its limit, and once for a line and a hearer; a
     `come_due`, a `came` and a `come_lapsed` belong to an open `come` of the same villager; a `came` ends the
     errand that reached; a `come_lapsed` comes a day or more after the yes; and a body a player holds walks no such
-    errand. An errand that a step of the villager's own cut short sets off again, as a tell's does. That the two
-    stand together at a `came` is presence_violations' (TOGETHER)."""
+    errand: none sets off in it, and one under way when the player took it ends in no `came` within IDLE_TICKS of
+    the player's last order (Review at #138). An errand that a step of the villager's own cut short sets off
+    again, as a tell's does. That the two stand together at a `came` is presence_violations' (TOGETHER)."""
     out = []
     bodies = _body_at(events, start, lambda e: e.kind == "come_due")
+    fresh, body, order = set(), None, 0  # the `came` events of a body a player held and had ordered within the hour
+    if any(e.kind == "came" for e in events[start:]):
+        for e in events:
+            if e.kind in ("possess", "release"):
+                body, order = (e.data.get("agent"), e.tick) if e.kind == "possess" else (None, order)
+            elif e.kind == "act" and e.origin == "player":
+                order = e.tick
+            elif e.id >= start and e.kind == "came" and body == e.actor and e.tick - order < IDLE_TICKS:
+                fresh.add(e.id)
     for e in events[start:]:
         d = e.data
         if e.kind == "come":
@@ -631,7 +641,7 @@ def come_violations(events: list[Event], start: int = 0) -> list[str]:
             if not ok or ended:
                 out.append(f"event {e.id}: {e.kind} {d} on no open request" + (f", ended at {ended}" if ended else ""))
                 continue
-            if e.kind == "come_due" and bodies[e.id] == e.actor:
+            if (e.kind == "come_due" and bodies[e.id] == e.actor) or e.id in fresh:
                 out.append(f"event {e.id}: an errand walked by a player's body")
             if e.kind == "came" and not (events[e.parents[0]].kind == "come_due" and events[e.parents[0]].parents[0] == c.id):
                 out.append(f"event {e.id}: came on {events[e.parents[0]].kind}")
