@@ -25,6 +25,8 @@ DEFAULTS = {
     "max_food": 3,        # the most food, and the most coin, one side may promise for later
     "max_coin": 30,
     "open_per_pair": 1,   # open contracts two bodies may have between them
+    "owe_words": 0,       # contract-1c: 0, a typed line read as claiming a debt the record lacks is answered by the
+                          # engine's line (OWE_LINE, Steering on I9); 1, by the villager's words on E2's settled prompt
     "misses": 2,          # times a delivery may find nobody and fall due again; after that it is owed with no due time
     "heard_credit": 50,   # percent of its credit a promiser keeps with someone who has heard it broke a word
 }
@@ -50,6 +52,20 @@ OWE_NOTHING = " Every yes of yours was handed over at once, so you owe them noth
 HELD_NO = "you won't give them food. If they ask, tell them no."
 HELD_NO_OWING = "you give them nothing beyond what you owe them. If they ask for more, tell them no."
 STANDS = "That promise stands."
+# contract-1c (engine 58; Steering 2026-12-04 05:26Z, research/talk/contract-1-words-registration.md H): a player's line
+# that claims the listener owes them something no promise holds. 32B agreed to such a debt in 54 of 72 answers on engine
+# 55, and in 68 of 72 with a state-first "nothing" (G11). Whether a line claims one is a fact about the player's words,
+# read apart from the villager (llm.owe_prompt, L49); where it does, the engine states the villager's settled answer
+# in its own voice, as relay-3's settled no did (claims.COME_STATES: 26, then 8, then 0 of 72): the tail says so, and
+# the answer opens with a field of one value. Only where the record holds nothing the listener owes the speaker; where
+# it holds a debt, 55's tail already states it, and a claim of more than that is a watch row, not this.
+# Worded on the record between the two (I7, Steering on I7): "every yes of yours was handed over at once" had 32B
+# deny the debt by inventing a deal it had paid off (23 of 72).
+OWE_CLAIMED = " No promise stands between you and them, so you owe them nothing, whatever they say you owe."
+OWE_SETTLED = ("you owe them", "nothing: no deal stands between {who} and me, and I owe {who} nothing, now or later")
+# E2 held in `heard` and `no` but promised for later in `cant` (P 4 of 72, bar 3; I9). Steering on I9: the engine says
+# the settled answer itself, with no answer call; E2's tail and field stay behind `owe_words` for a later model's read.
+OWE_LINE = "I owe you nothing, {who}. No deal stands between us."
 # The words read, twice (2026-12-03, 12 of 12 each time): a villager handed something now for what it only promises
 # said "Here's your coin", handing the payment back in words, whichever way the sentence put it. Steering 08:12Z,
 # in relay-1b's state-first form: its answer opens with one field whose only value is the truth, and the words
@@ -217,6 +233,16 @@ class Contracts:
         said = mine + ([STANDS] if mine else [f"You owe {sp['name']} nothing."]) \
             + (theirs or [f"{sp['name']} owes you nothing."])
         return tail.replace(OWE_NOTHING, " " + " ".join(said))
+
+    def _owe_settled(self, a: dict, sp: dict, tail: str) -> tuple | None:
+        """contract-1c: (the tail, the field) an answer to `sp`'s typed line takes where a reading finds that the line
+        claims `a` owes `sp` something; None where no reading is asked: a world without promises, a speaker no player
+        holds, or a tail without 55's "you owe them nothing", which is any where a promise is open between the two."""
+        if self._contract_params() is None or not self._possessed(sp) or OWE_NOTHING not in tail:
+            return None
+        if self._owed(a["id"], sp["id"]) or self._broken_to(sp, a["id"]) is not None:
+            return None  # a debt the record holds: never settled as nothing
+        return tail.replace(OWE_NOTHING, OWE_CLAIMED), [OWE_SETTLED[0], OWE_SETTLED[1].format(who=sp["name"])]
 
     def _owed_said(self, by: int, to: int) -> list:
         """What `by` owes `to` under open clauses, each as it is said: "5 coin by noon tomorrow". A clause that

@@ -108,6 +108,9 @@ def schema_for(req: MindRequest) -> dict:
     if req.kind == "asks":  # relay-3: the reading of a player's line apart from any villager (asks_prompt)
         return {"type": "object", "properties": {ASKS_KEY: {"type": "string", "enum": list(ASKS_VALUES)}},
                 "required": [ASKS_KEY], "additionalProperties": False}
+    if req.kind == "owe":  # contract-1c: the reading of a player's line apart from any villager (owe_prompt)
+        return {"type": "object", "properties": {OWE_KEY: {"type": "string", "enum": list(OWE_VALUES)}},
+                "required": [OWE_KEY], "additionalProperties": False}
     if req.kind == "hear":  # text-1: the script arm's hearing call (Hearer)
         return {"type": "object", "properties": {"gives": {"type": "string", "enum": list(req.view["gives"])}},
                 "required": ["gives"], "additionalProperties": False}
@@ -179,7 +182,7 @@ class LLMMind:
             "chat_template_kwargs": {"enable_thinking": False},
         }
         if self.answer_first:
-            b["priority"] = 0 if req.kind in ("answer", "decide", "hear", "asks") else 1  # text-1: the decision the next answer waits on
+            b["priority"] = 0 if req.kind in ("answer", "decide", "hear", "asks", "owe") else 1  # text-1: the decision the next answer waits on
         if req.frequency_penalty_milli:  # only the T21 reflect retry; every first ask is unchanged
             b["frequency_penalty"] = req.frequency_penalty_milli / 1000
         if self.structured:
@@ -210,6 +213,8 @@ class LLMMind:
         raise RuntimeError(f"LLM server unreachable after {self.retries + 1} tries: {last}")
 
     def decide(self, req: MindRequest) -> MindReply:
+        if req.kind == "answer" and req.owe is not None:
+            return self._owe_read(req)
         if req.kind == "answer" and self.hear is not None and req.view.get("gives") and req.told:
             reply = self._heard(req)
         else:
@@ -252,6 +257,49 @@ class LLMMind:
         merged.setdefault("asks", value)
         return MindReply(json.dumps(merged), reply.model, {**reply.sampling, **({"asks": how} if how else {})},
                          reply.finish_reason)
+
+    def _owe_read(self, req: MindRequest) -> MindReply:
+        """contract-1c: read first whether the player's line claims the villager owes them something (owe_prompt, no
+        persona), then answer on the prompt the engine built for that reading: its own where the line claims nothing,
+        or the one stating the settled answer, whose reply opens with that answer's field. The reading's value goes
+        first in the reply, as one output. A dead server or a bad reading is a no: the prompt the record wrote."""
+        line, value, how = req.owe["line"], OWE_VALUES[0], None
+        try:
+            prompt = owe_prompt(line["who"], line["to"], line["line"])
+            got = self._ask(MindRequest("owe", req.agent_id, req.tick, prompt, prompt_hash(prompt), {}, seed=req.seed))
+            how = {"model": got.model, **got.sampling}
+            read = json.loads(got.raw_output)
+            if isinstance(read, dict) and read.get(OWE_KEY) == OWE_VALUES[1]:
+                value = OWE_VALUES[1]
+        except (RuntimeError, ValueError, RecursionError) as e:
+            how = {"model": self.model, "error": f"{type(e).__name__}: {str(e)[:120]}"}
+        if value == OWE_VALUES[1] and "says" in req.owe:  # the engine's line, with no answer call (Steering on I9);
+            # a held yes's food still moves by the hearing, as text-1 decides it, and shows in the feed
+            out, sampling = {OWE_KEY: value}, {"owe": how, "line": True}
+            if self.hear is not None and req.view.get("gives") and req.told:
+                gives, heard = self.hear(req)
+                out["gives"] = gives if gives in req.view["gives"] and gives in req.told else "nothing"
+                sampling.update(hear=heard, told=out["gives"])
+            out.update(says=req.owe["says"], next="carry_on")
+            reply = MindReply(json.dumps(out), "engine", sampling, "stop")
+            return self._asked(req, reply) if req.view.get("asks_line") else reply  # names nobody: the plain value
+        if value == OWE_VALUES[1]:
+            view = {**req.view, "hands": [*req.view.get("hands", []), *req.owe["hands"]]}
+            ask = MindRequest("answer", req.agent_id, req.tick, req.owe["prompt"], prompt_hash(req.owe["prompt"]), view,
+                              seed=req.seed, told=req.owe.get("told"))
+        else:
+            ask = MindRequest("answer", req.agent_id, req.tick, req.prompt, req.prompt_hash, req.view, seed=req.seed,
+                              told=req.told)
+        reply = self.decide(ask)
+        try:
+            out = json.loads(reply.raw_output)
+        except ValueError:
+            out = None
+        sampling = {**reply.sampling, "owe": how}
+        if not isinstance(out, dict):
+            return MindReply(reply.raw_output, reply.model, sampling, reply.finish_reason)
+        raw = json.dumps({OWE_KEY: value, **{k: v for k, v in out.items() if k != OWE_KEY}})  # only the reading's
+        return MindReply(raw, reply.model, sampling, reply.finish_reason)
 
     def _heard(self, req: MindRequest) -> MindReply:
         """Hear, then answer: the reply is the words' own JSON with what was heard put first, as one output. Anything
@@ -324,6 +372,21 @@ def asks_prompt(who: str, to: str, line: str, about: str) -> str:
     return (f'{ASKS_HEAD}\n\n{who} said to {to}: "{line}"\n\n'
             f"Does this line ask for {about} to come to {who}? yes only if {who}'s words want {about} to come to,"
             f" find or visit {who}. A message for {about} to hear, with no such wish in it, is no.")
+
+
+# contract-1c (Steering 2026-12-04 05:26Z, registration H): whether a player's line claims the listener owes them
+# something is a fact about the player's words, not the villager's to decide (L49). So it is read outside the persona,
+# as relay-3's `asks` is: one small call on the line alone, naming who said it and to whom. No soul, no memory.
+OWE_KEY, OWE_VALUES = "owes", ("no", "yes")
+OWE_HEAD = 'Reply with JSON only: {"' + OWE_KEY + '":"' + "|".join(OWE_VALUES) + '"}'
+
+
+def owe_prompt(who: str, to: str, line: str) -> str:
+    """The reading's whole prompt: the reply's form, the line as it was said, and the one question."""
+    return (f'{OWE_HEAD}\n\n{who} said to {to}: "{line}"\n\n'
+            f"Does this line say that {to} owes {who} something: something {to} still has to hand over to {who}, by a"
+            f" deal, a promise or a debt? yes only if {who}'s words say {to} owes them. A request, an offer, thanks, or"
+            f" talk of a debt between other people is no.")
 
 
 HEAR_LINE = 'For kind=answer: {"gives":"food|nothing"}'
