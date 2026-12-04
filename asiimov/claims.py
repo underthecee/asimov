@@ -41,6 +41,43 @@ TELL_STATES = {"open": "not yet told", "told": "told", "lapsed": "never got to"}
 # The kind order (Steering 2026-12-03 11:03Z; Voice._voice_room): a claim that is neither a theft nor a refusal
 # (RANK over 1) uses only the lines before the day's last, which is kept for a theft or a refusal.
 VOICE = {"a_day": 3}
+# relay-3 (plan/relay-3-spec.md; Steering 2026-12-04, adopted for its $0 sizing): the stake's part
+# stakes["relay"]["come"], for a world where a request a tell carries ("tell Lenri to come find me") is held on the
+# tell and, when it reaches its hearer, the engine draws whether the hearer comes. base: the draw's limit out of 1000
+# before the hearer's nature (half its agreeableness, a quarter of its affinity toward the asker). A relay world
+# without it is engine 55's.
+COME = {"base": 250}
+COME_ASK = "come"  # the one request a tell can hold, as the log has it (the `tell` event's `ask`)
+# An answer's `asks` field: the plain case first, said as what it is, and the visit named with whom it is to. It is
+# no word of the villager's (Steering 2026-12-04 02:04Z, after two words reads: asked of the villager in its own
+# answer, the field said the visit on 42 of 120 lines that ask none, and reworded on 37 of 54): its prompt and its
+# reply's grammar hold nothing of it. Where the answer takes a tell, the mind reads the player's line alone, in a
+# call apart with nothing of the villager (llm.asks_prompt: 72 of 72 visits, 0 of 120 others), and puts the field
+# into the reply after `tell`. The engine holds what the reply says.
+ASKS_HEAR = "only to hear it"
+
+
+def asks_come(who: str) -> str:
+    """The `asks` value that holds a request to come to `who`, the one whose line it is."""
+    return f"to come to {who}"
+
+
+# R3: what the hearer does about a request it is told of is drawn by the engine before it speaks, and its turn states
+# it first, as a listener's turn states that nothing is done (HEARD_STATE): a field with one value, the true one.
+COME_STATE = "you go to them"
+# The no is final (Steering 2026-12-04 02:10Z, after the first words read: 26 of 72 answers to a plain "no" promised
+# to come later anyway). It is the engine's truth: a no writes nothing, and the same line told again draws nothing new.
+# And it is said in the hearer's own voice, naming the asker (Steering 03:13Z, after the second read: 8 of 72
+# answers to "no, not now and not later" still said "I'll come when I have time, not before"): the reply has said
+# the no itself before it writes `says`. The third words read: 0 of 72 against it.
+COME_STATES = {"yes": "yes, when you have time of your own", "no": "no: I am not going to {asker}, now or later"}
+
+
+def come_state(drawn: str, asker: str) -> str:
+    """The one value of a hearer's COME_STATE field: what the engine drew ("yes" or "no") about `asker`'s request."""
+    return COME_STATES[drawn].format(asker=asker)
+
+
 # How a recorded voice call is found beside its villager's own request of the tick (0), a reflection's retry (1)
 # and a private decision (2): the teller's line, and the listener's turn.
 PASS_ATTEMPT, HEARD_ATTEMPT = 3, 4

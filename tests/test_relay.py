@@ -309,12 +309,13 @@ def test_a_world_with_no_player_differs_with_the_stake_only_in_what_its_talks_pa
 
 
 @pytest.mark.usefixtures("days_from_0")
-@pytest.mark.parametrize("label", ["48", "49", "50", "51", "52", "53", "54", "55"])
+@pytest.mark.parametrize("label", ["48", "49", "50", "51", "52", "53", "54", "55", "56"])
 def test_the_golden_world_under_an_earlier_engines_label_is_that_engines_log(monkeypatch, label):
     """relay-1 (49), relay-1b (50), relay-2a (51), relay-2b (52) and body-claims-1 (53) change only a world that holds
-    the stake, answer-stays (54) only a world where a player speaks or makes an offer, and contract-1 (55) only a world
-    that holds its own stake. contract-1b counts days from 1 in every word the engine writes, which moves every
-    prompt; with the old count (the fixture days_from_0) nothing else has moved."""
+    the stake, answer-stays (54) only a world where a player speaks or makes an offer, contract-1 (55) only a world
+    that holds its own stake, and relay-3 (56) only a world whose relay stake holds `come`. contract-1b (57) counts
+    days from 1 in every word the engine writes, which moves every prompt; with the old count (the fixture
+    days_from_0) nothing else has moved."""
     from test_world import FIRE, GOLDEN, run
     monkeypatch.setattr(S, "ENGINE_VERSION", label)
     s = run(StubMind(), agents=20, days=2, seed=3, player=FIRE)

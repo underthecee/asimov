@@ -66,10 +66,11 @@ PASS_LINE = 'For kind=pass: {"says":"..."}'
 NAMED_KINDS = ("answer", "pass", "heard")  # say-3b: words said aloud never see an id, so these prompts show none
 
 
-def heard_line() -> str:
+def heard_line(state=None) -> str:
     """The SCHEMA line of a listener's turn: its words, behind the turn's one-value state field where
-    claims.HEARD_STATES_NOTHING has it stated first."""
-    first = '"{}":"{}",'.format(*claim_rules.HEARD_STATE) if claim_rules.HEARD_STATES_NOTHING else ""
+    claims.HEARD_STATES_NOTHING has it stated first. relay-3 (R3): `state`, [name, value], where the engine drew
+    what the listener does about a request it is told of; it stands in that field's place."""
+    first = '"{}":"{}",'.format(*(state or claim_rules.HEARD_STATE)) if state or claim_rules.HEARD_STATES_NOTHING else ""
     return 'For kind=heard: {' + first + SAYS_FIELD + "}"
 
 

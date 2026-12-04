@@ -94,7 +94,7 @@ def schema_for(req: MindRequest) -> dict:
         if first is not None:
             props[first] = {"type": "string", "enum": list(req.view["answers" if first == "answer" else "gives"])}
         rest = list(base["required"])  # says, next
-        if tell:
+        if tell:  # relay-3: `asks` isn't the villager's to write; the mind puts it into the reply (LLMMind._asked)
             rest.insert(0 if claim_rules.TELL_BEFORE_SAYS else rest.index("says") + 1, "tell")
         for key in rest:
             props[key] = {"type": "string", "enum": list(tell)} if key == "tell" else base["properties"][key]
@@ -105,6 +105,9 @@ def schema_for(req: MindRequest) -> dict:
         state = req.view["voice"].get("state")
         props = {**({state[0]: {"type": "string", "enum": [state[1]]}} if state else {}), "says": {"type": "string"}}
         return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+    if req.kind == "asks":  # relay-3: the reading of a player's line apart from any villager (asks_prompt)
+        return {"type": "object", "properties": {ASKS_KEY: {"type": "string", "enum": list(ASKS_VALUES)}},
+                "required": [ASKS_KEY], "additionalProperties": False}
     if req.kind == "hear":  # text-1: the script arm's hearing call (Hearer)
         return {"type": "object", "properties": {"gives": {"type": "string", "enum": list(req.view["gives"])}},
                 "required": ["gives"], "additionalProperties": False}
@@ -176,7 +179,7 @@ class LLMMind:
             "chat_template_kwargs": {"enable_thinking": False},
         }
         if self.answer_first:
-            b["priority"] = 0 if req.kind in ("answer", "decide", "hear") else 1  # text-1: the decision the next answer waits on
+            b["priority"] = 0 if req.kind in ("answer", "decide", "hear", "asks") else 1  # text-1: the decision the next answer waits on
         if req.frequency_penalty_milli:  # only the T21 reflect retry; every first ask is unchanged
             b["frequency_penalty"] = req.frequency_penalty_milli / 1000
         if self.structured:
@@ -208,8 +211,47 @@ class LLMMind:
 
     def decide(self, req: MindRequest) -> MindReply:
         if req.kind == "answer" and self.hear is not None and req.view.get("gives") and req.told:
-            return self._heard(req)
-        return self._ask(req)
+            reply = self._heard(req)
+        else:
+            reply = self._ask(req)
+        if req.kind == "answer" and req.view.get("asks_line"):
+            return self._asked(req, reply)
+        return reply
+
+    def _asked(self, req: MindRequest, reply: MindReply) -> MindReply:
+        """relay-3: the answer's `asks` is no word of the villager's. Where its reply takes a tell, one
+        small call reads the player's line alone (asks_prompt; the line a tell to the one named would hold, which is
+        an earlier line of the talk where this one doesn't name them) and the field goes into the reply after `tell`, as
+        one output. Anything but a parsed yes is the plain value, and so is a reply that names nobody; words that
+        aren't a JSON object go back as they came, so the world reads no request from them."""
+        try:
+            out = json.loads(reply.raw_output)
+        except ValueError:
+            out = None
+        if not isinstance(out, dict):
+            return reply
+        offer, line, value, how = list(req.view["asks"]), req.view["asks_line"], req.view["asks"][0], None
+        name = out.get("tell")
+        if len(offer) == 2 and isinstance(name, str) and name != "nobody" and name in req.view.get("tell", ()):
+            try:
+                said = line.get("of", {}).get(name, line["line"])  # the line a tell to `name` would hold
+                prompt = asks_prompt(line["who"], line["to"], said, name)
+                got = self._ask(MindRequest("asks", req.agent_id, req.tick, prompt, prompt_hash(prompt), {}, seed=req.seed))
+                how = {"model": got.model, **got.sampling}
+                read = json.loads(got.raw_output)
+                if isinstance(read, dict) and read.get(ASKS_KEY) == ASKS_VALUES[1]:
+                    value = offer[1]
+            except (RuntimeError, ValueError, RecursionError) as e:  # a dead server or a bad reply: no request
+                how = {"model": self.model, "error": f"{type(e).__name__}: {str(e)[:120]}"}
+        merged = {}
+        for k, v in out.items():
+            if k != "asks":  # only the reading's
+                merged[k] = v
+            if k == "tell":
+                merged["asks"] = value
+        merged.setdefault("asks", value)
+        return MindReply(json.dumps(merged), reply.model, {**reply.sampling, **({"asks": how} if how else {})},
+                         reply.finish_reason)
 
     def _heard(self, req: MindRequest) -> MindReply:
         """Hear, then answer: the reply is the words' own JSON with what was heard put first, as one output. Anything
@@ -270,6 +312,20 @@ class LLMMind:
 
 # text-1 (Steering 2026-11-19 07:40Z, ruling (e)): the pair's script arm hears a typed ask with the same model and the
 # same stated decision as the minds arm, and nothing of a mind: no soul, no diary, no memory, no words to write.
+# relay-3 (Steering 2026-12-04 02:04Z, arm A2): whether a player's line asks for someone to come is a fact about the
+# player's words, not the villager's choice. So it is read outside the persona: one small call on the line alone,
+# naming who said it, to whom, and the one the villager's `tell` named. No soul, no memory, no words to write.
+ASKS_KEY, ASKS_VALUES = "come", ("no", "yes")
+ASKS_HEAD = 'Reply with JSON only: {"' + ASKS_KEY + '":"' + "|".join(ASKS_VALUES) + '"}'
+
+
+def asks_prompt(who: str, to: str, line: str, about: str) -> str:
+    """The reading's whole prompt: the reply's form, the line as it was said, and the one question."""
+    return (f'{ASKS_HEAD}\n\n{who} said to {to}: "{line}"\n\n'
+            f"Does this line ask for {about} to come to {who}? yes only if {who}'s words want {about} to come to,"
+            f" find or visit {who}. A message for {about} to hear, with no such wish in it, is no.")
+
+
 HEAR_LINE = 'For kind=answer: {"gives":"food|nothing"}'
 NOW_ANSWER = "\n\n# Now (answer)\n"
 
