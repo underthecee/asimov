@@ -140,9 +140,9 @@ def asks_ask(who: str) -> str:
     """relay-3 (R1): what the answer's `asks` field is: the request the message carries for the one named under
     `tell`. The mind names it; the engine holds it on the tell and, when it reaches them, draws whether they come.
     It follows the tell sentence, as the field follows `tell`. The wording is the words read's to pass."""
-    return (f" asks is what {who}'s message wants of the one you name. To pass a message on is {ASKS_HEAR}, whatever"
-            f" it is about: write that, and also when you name nobody. Write {asks_come(who)} only where {who}'s own"
-            f" words ask for that person to come to {who}.")
+    return (f" asks is what {who} wants of the one you name. Passing a message on is not a visit, whatever the message"
+            f" is about: write {ASKS_HEAR}, as you do when you name nobody. Write {asks_come(who)} only where {who}'s"
+            f" own words ask for that person to come to {who}.")
 
 
 def answer_tail(who: str, quoted: str, family: str = "", ask: str = "", choice: str = "", known: str = "",
