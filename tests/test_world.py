@@ -247,7 +247,8 @@ GOLDEN = {"1": "fa6d1e9898c97fe570590e1ad322d952375b2941c4828001b5ea933c6e4d369b
           "53": "57e925043e43b68200c8a28976253414d276f07c6b9dfc072058ab7639562b11",  # body-claims-1, a body a player holds neither receives a claim nor passes one on; a world with nobody playing, or without the stake, logs what it did
           "54": "498d1d5376b81bb99a61a300f789d57233bb7b37a7b3aaab922f37daa60510b8",  # answer-stays, the one spoken to stays until it has answered, and a long reply ends on a whole sentence from 40 characters on; a world where no player speaks or offers logs what it did
           "55": "d6e43bfd8c9d658879e4c66c1ea19d5fc1c83dacac31db7d3d47ba8e05f50a8e",  # contract-1, promises the world holds as records behind `contracts`; a world without the stake logs what it did
-          "56": "294676ff1aff239f1ff2be00e6c0a2916c0cf2e6e1b79cb24fcb527d1d81d7a6"}  # relay-3, a request a tell carries is drawn and walked behind `relay.come`; a world without it logs what it did
+          "56": "294676ff1aff239f1ff2be00e6c0a2916c0cf2e6e1b79cb24fcb527d1d81d7a6",  # relay-3, a request a tell carries is drawn and walked behind `relay.come`; a world without it logs what it did
+          "57": "d893e346b6d41e4ac68842fe44effe7e1380c5fdf81a84647dcc6c9992c45328"}  # contract-1b, after relay-3: days count from 1 in every word the engine writes, and in a world with `contracts` a typed answer opens with the debt each way; this world differs from 56 by the day's number alone
 
 
 def test_log_changes_bump_the_engine_version():

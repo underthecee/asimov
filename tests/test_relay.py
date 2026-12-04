@@ -235,10 +235,10 @@ def test_a_claims_line_names_its_day_and_its_teller():
     c = {"tick": 3 * TICKS_PER_DAY + 5, "hops": 0, "by": 1, "from": 1, "what": "Ada Lu said to me", "quote": "Hello."}
     names = {1: "Ada Lu", 2: "Ben Ro"}
     assert said(c) == 'Ada Lu said to me: "Hello."' and said({**c, "quote": ""}) == "Ada Lu said to me"
-    assert line(c, names, TICKS_PER_DAY) == '- Day 3: Ada Lu said to me: "Hello."'
+    assert line(c, names, TICKS_PER_DAY) == '- Day 4: Ada Lu said to me: "Hello."'
     on = {**c, "hops": 1, "from": 2, "what": "Ada Lu said to Ben Ro"}
-    assert line(on, names, TICKS_PER_DAY) == '- Day 3: Ben Ro told me: Ada Lu said to Ben Ro: "Hello."'
-    assert line({**on, "relay": 1}, names, TICKS_PER_DAY) == '- Day 3: Ben Ro told me, as Ada Lu asked: Ada Lu said to Ben Ro: "Hello."'
+    assert line(on, names, TICKS_PER_DAY) == '- Day 4: Ben Ro told me: Ada Lu said to Ben Ro: "Hello."'
+    assert line({**on, "relay": 1}, names, TICKS_PER_DAY) == '- Day 4: Ben Ro told me, as Ada Lu asked: Ada Lu said to Ben Ro: "Hello."'
 
 
 # ------------------------------------------------------------------ R8: worlds without the stake, or without a player
@@ -308,11 +308,14 @@ def test_a_world_with_no_player_differs_with_the_stake_only_in_what_its_talks_pa
     assert passed and told
 
 
-@pytest.mark.parametrize("label", ["48", "49", "50", "51", "52", "53", "54", "55"])
+@pytest.mark.usefixtures("days_from_0")
+@pytest.mark.parametrize("label", ["48", "49", "50", "51", "52", "53", "54", "55", "56"])
 def test_the_golden_world_under_an_earlier_engines_label_is_that_engines_log(monkeypatch, label):
     """relay-1 (49), relay-1b (50), relay-2a (51), relay-2b (52) and body-claims-1 (53) change only a world that holds
     the stake, answer-stays (54) only a world where a player speaks or makes an offer, contract-1 (55) only a world
-    that holds its own stake, and relay-3 (56) only a world whose relay stake holds `come`."""
+    that holds its own stake, and relay-3 (56) only a world whose relay stake holds `come`. contract-1b (57) counts
+    days from 1 in every word the engine writes, which moves every prompt; with the old count (the fixture
+    days_from_0) nothing else has moved."""
     from test_world import FIRE, GOLDEN, run
     monkeypatch.setattr(S, "ENGINE_VERSION", label)
     s = run(StubMind(), agents=20, days=2, seed=3, player=FIRE)
@@ -358,6 +361,7 @@ def session(seed, relay, check=False):
     return sim
 
 
+@pytest.mark.usefixtures("days_from_0")
 @pytest.mark.parametrize("seed", [1, 2, 3])
 def test_a_played_world_without_the_stake_is_engine_48s(monkeypatch, seed):
     """R8: a day of lines, asks, gifts, thefts and offers in a world without the stake writes the log engine 48's
@@ -803,7 +807,7 @@ def test_a_claim_passes_one_hop_per_talk_and_loses_detail_by_rule():
     assert all("claims" not in e.data for e in chat(sim, z, w)) and not held(w)  # and no further (R9)
     assert held(t) == [c0] and held(x) == [c1]  # telling takes nothing from the teller
     line2 = sim._told_lines(z, "answer", me["id"])
-    assert line2 == [f"- Day 0: {x['name']} told me: {me['name']} said to someone: \"{cut(LONG, 30)}\""]
+    assert line2 == [f"- Day 1: {x['name']} told me: {me['name']} said to someone: \"{cut(LONG, 30)}\""]
 
 
 def test_credulity_decides_whether_a_claim_is_taken_up_on_a_keyed_draw():
@@ -866,13 +870,13 @@ def test_word_of_the_players_body_reaches_someone_who_has_never_met_it_and_says_
     met = f"{t['name']} told me: {me['name']} said to {t['name']}: \"I am new to the village and looking for work.\""
     never = met.replace(" told me:", f" told me about {me['name']}, whom I've never met:")
     assert x["recent"][-2].endswith(never) or any(r.endswith(never) for r in x["recent"][-3:])
-    assert sim._told_lines(x, "plan") == sim._told_lines(x, "reflect") == [f"- Day 0: {never}"]
-    assert sim._told_lines(x, "answer", me["id"]) == [f"- Day 0: {never}"]  # what it has heard when the body first walks up
+    assert sim._told_lines(x, "plan") == sim._told_lines(x, "reflect") == [f"- Day 1: {never}"]
+    assert sim._told_lines(x, "answer", me["id"]) == [f"- Day 1: {never}"]  # what it has heard when the body first walks up
     sim.state["tick"] += TICKS_PER_DAY  # a day on, a plan no longer shows it: it has still never met them
-    assert sim._told_lines(x, "plan") == [] and sim._told_lines(x, "answer", me["id"]) == [f"- Day 0: {never}"]
+    assert sim._told_lines(x, "plan") == [] and sim._told_lines(x, "answer", me["id"]) == [f"- Day 1: {never}"]
     sim.state["tick"] -= TICKS_PER_DAY
     sim._met(x, me["id"])  # once they have met, the line is the plain one
-    assert sim._told_lines(x, "plan") == [f"- Day 0: {met}"]
+    assert sim._told_lines(x, "plan") == [f"- Day 1: {met}"]
     assert not claim_violations(sim, x)
 
 
@@ -943,7 +947,7 @@ def test_a_villager_that_says_it_will_tell_someone_goes_and_tells_them():
     # carried on purpose: whole as its holder has it (the first cut), where a talk would have cut it to 60
     assert c["quote"] == mine["quote"] == cut(text, RELAY["quote"][0]) and len(c["quote"]) > RELAY["quote"][1] + len(CUT)
     assert line(c, {i: sim.state["agents"][i]["name"] for i in (me["id"], t["id"])}, TICKS_PER_DAY) == \
-        f"- Day {told.tick // TICKS_PER_DAY}: {t['name']} told me, as {me['name']} asked: {me['name']} said to {t['name']}: \"{c['quote']}\""
+        f"- {claims.day_name(told.tick, TICKS_PER_DAY)}: {t['name']} told me, as {me['name']} asked: {me['name']} said to {t['name']}: \"{c['quote']}\""
     assert "relays" not in t and t["tell_day"] == {str(me["id"]): {"0": 1}} and tell.tick // TICKS_PER_DAY == 0
     assert t["override"] is None or t["override"]["do"] != "tell"
     assert sim._has_met(b) >= {t["id"]} and b["relationships"][str(t["id"])]["last"] == told.tick
@@ -1620,7 +1624,7 @@ def test_claims_reach_the_answer_plan_and_reflect_prompts_through_one_section():
     say(sim, t, f"What do you make of {b['name']}?")
     second = mind.of("answer", t["id"])[-1]
     told = second.prompt[second.prompt.index(HEADING):second.prompt.index("# Now (answer)")]
-    assert told == f'{HEADING}\n- Day 0: {me["name"]} said to me: "The first thing I said."\n\n'
+    assert told == f'{HEADING}\n- Day 1: {me["name"]} said to me: "The first thing I said."\n\n'
     assert second.prompt.count(HEADING) == 1
     for i in range(3):
         say(sim, t, f"Line {i}, said to pass the time.")
@@ -1634,7 +1638,7 @@ def test_claims_reach_the_answer_plan_and_reflect_prompts_through_one_section():
     assert {r.kind for r in day} == {"plan", "reflect"}
     for r in day:
         shown = r.prompt[r.prompt.index(HEADING):r.prompt.index(f"# Now ({r.kind})")].strip().split("\n")[1:]
-        assert len(shown) == claims.SHOWN_DAY and all(s.startswith(f"- Day 0: {me['name']} ") for s in shown), r.kind
+        assert len(shown) == claims.SHOWN_DAY and all(s.startswith(f"- Day 1: {me['name']} ") for s in shown), r.kind
     quiet = [r for r in mind.reqs[n:] if r.kind in ("plan", "reflect") and not sim.state["agents"][r.agent_id].get("claims")]
     assert quiet and all(HEADING not in r.prompt for r in quiet)
     assert all(HEADING not in r.prompt for r in mind.reqs[n:] if r.kind == "deliberate")
@@ -1831,6 +1835,7 @@ def stray(seed, goal, relay=False, check=False):
     return sim
 
 
+@pytest.mark.usefixtures("days_from_0")
 @pytest.mark.parametrize("seed,goal", sorted(ENGINE_48_STRAY))
 def test_a_deliberation_that_names_tell_is_an_unknown_action_as_in_engine_48(monkeypatch, seed, goal):
     """`tell` is a mind's verb with no menu line and no step rank: an answer's own field proposes it, and no

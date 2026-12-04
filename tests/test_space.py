@@ -33,6 +33,7 @@ NO_PLAYER_38 = {
 }
 
 
+@pytest.mark.usefixtures("days_from_0")
 @pytest.mark.parametrize("seed", [1, 2, 3])
 def test_the_no_player_bar_a_world_with_no_player_is_engine_38_tick_for_tick(seed):
     sim, ticks = Sim(seed, 100, StubMind()), hashlib.sha256()

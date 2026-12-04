@@ -178,10 +178,22 @@ def yours(c: dict, by: str) -> str:
     return WORDS[c["k"]].format(p=by, w="you", W="You", wv="you", x=c["x"]) + (f': "{c["quote"]}"' if c["quote"] else "")
 
 
+FIRST_DAY = 1  # the number the engine's words give the world's first day (0 until contract-1b; a test sets it back
+# to show that nothing else moved the log)
+
+
+def day_name(tick: int, ticks_per_day: int) -> str:
+    """The day a tick falls on, as every word the engine writes names it: "Day 1" is the world's first day, as on
+    the player's clock (contract-1b, Steering 2026-12-04 02:06Z: the engine counted from 0 and the client from 1,
+    so a due day or the day of a piece of news, said aloud, was a day behind the screen; 25 of 240 spoken lines in
+    contract-1's AI playtest). Ticks, and every `day` the state and the log keep, count from 0 as before."""
+    return f"Day {tick // ticks_per_day + FIRST_DAY}"
+
+
 def line(c: dict, names: dict, ticks_per_day: int, stranger: bool = False) -> str:
     """One line of a prompt's "What I've been told": the day the holder got it, who told it, and the claim.
     `stranger`: the holder has never met the one it is about, and the line says so."""
-    day = f"Day {c['tick'] // ticks_per_day}"
+    day = day_name(c["tick"], ticks_per_day)
     if c["hops"] == 0:
         return f"- {day}: {said(c)}"
     about = f" about {names[c['by']]}, whom I've never met" if stranger else ""

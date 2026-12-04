@@ -9,7 +9,7 @@ import re
 import json
 from collections import defaultdict
 
-from .claims import COME_ASK, asks_come
+from .claims import COME_ASK, asks_come, day_name
 from .memory import assemble_decide, prompt_hash
 from .minds import MindRequest
 from .sim_base import (
@@ -351,7 +351,7 @@ class Talk:
         known = f"- {sp['name']}: affinity {rel.get('affinity', 0)}" + (f", {rel['note']}" if rel.get("note") else "")
         kin = sp["id"] in self.state["families"][t["family"]]["members"]
         rec = self._talk_record(t, sp["id"])
-        situation = (f"Day {tick // TICKS_PER_DAY}, {m // 60:02d}:{m % 60:02d}. You are at {t['place']}. "
+        situation = (f"{day_name(tick, TICKS_PER_DAY)}, {m // 60:02d}:{m % 60:02d}. You are at {t['place']}. "
                      f"Hunger {t['needs']['hunger']}/1000. You carry {t['inv']['food']} food and {t['inv']['coin']} coin. "
                      f"{sp['name']} ({sp['role']}{', your family' if kin else ''}) is here with you. "
                      f"They carry {'food' if facts[0] else 'no food'}." + (" They look hungry." if facts[1] else "")

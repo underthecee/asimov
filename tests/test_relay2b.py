@@ -138,6 +138,7 @@ def thieving(seed, n=40, days=3, mind=None, check=False, **over):
     return sim
 
 
+@pytest.mark.usefixtures("days_from_0")
 @pytest.mark.parametrize("seed", [1, 2, 3])
 def test_a_relay_world_without_voice_is_relay_2as_log(monkeypatch, seed):
     """The stake's own bar: with `relay` and no `voice`, a thieving village of three days and a day of play write

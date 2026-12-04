@@ -178,6 +178,7 @@ def held_log(seed):
     return hashlib.sha256("\n".join(e.to_json() for e in sim.events).encode()).hexdigest(), flown, sim
 
 
+@pytest.mark.usefixtures("days_from_0")
 @pytest.mark.parametrize("seed", sorted(HELD))
 def test_the_held_typed_path_with_pace_2_on_is_pinned(monkeypatch, seed):
     from asiimov import replay as R

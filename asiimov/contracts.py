@@ -15,6 +15,7 @@ broken, and `event` the event that settled it.
 Prototype, behind the `contracts` stake (population["stakes"]["contracts"]); a world without it never runs a line
 of this. The methods are a mixin of Sim so the hooks in sim.py stay a few lines while relay-1 is built beside it.
 """
+from .claims import day_name
 
 DEFAULTS = {
     "keep_base": 900,     # of 1000: an average villager's odds of setting out to keep its word (_keep_limit)
@@ -57,6 +58,10 @@ HAND_NOW = ["you hand over now", "nothing"]
 # The same form for a later talk with someone who owes the listener (Steering 2026-12-03 12:16Z). Reworded once, the
 # sentence still left one answer in eight turning the debt round ("You'll have your 5 coin by noon tomorrow", 3 of
 # 24 in two reads): the answer opens with what is owed to the listener, a field of one value (Contracts._owed_state)
+# It is not extended. contract-1b's words read (2026-12-04, registration G11) put the debt each way, "nothing" where
+# none is open, first in every answer to a typed line: 32B wrote the fields right in 228 of 228 and still went along
+# with a debt the player made up in 68 of 72 (54 of 72 without them). A state-first field holds what is handed over
+# now; it does not hold who owes whom against the speaker's own line (reviews/lessons.md L48).
 OWED_TO = "owed to you"
 
 
@@ -87,8 +92,8 @@ def later_ok(later, ticks_per_day: int) -> bool:
 
 
 def due_words(due: int, ticks_per_day: int) -> str:
-    """A due time as every prompt and note says it: "by noon on Day 2"."""
-    return f"by {SLOTS[due % ticks_per_day]} on Day {due // ticks_per_day}"
+    """A due time as every prompt and note says it: "by noon on Day 3" (claims.day_name: days count from 1)."""
+    return f"by {SLOTS[due % ticks_per_day]} on {day_name(due, ticks_per_day)}"
 
 
 def due_said(due: int, now: int, ticks_per_day: int) -> str:
@@ -146,7 +151,7 @@ class Contracts:
     def _terms(self, give: dict, want: dict, later: dict, yours: bool, said: bool = False) -> tuple:
         """Both sides of an offer with a promise in it, in words: each what is handed over now and what by the due
         time. `give` and `want` are the now sides in words (things as kinds). "3 coin now", "1 of your food by
-        noon on Day 2" (`said`: "by noon tomorrow"); "" for a side that hands over nothing."""
+        noon on Day 3" (`said`: "by noon tomorrow"); "" for a side that hands over nothing."""
         from .sim import offer_empty, offer_side
         due = self._due(later["due"], said)
 

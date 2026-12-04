@@ -84,7 +84,7 @@ def test_a_crowd_is_cut_to_fit_and_the_schema_offers_only_the_people_shown():
         sim._request(a, kind, sim._view(a, occ), [], lambda *x: None)
         req = sim.pending[a["id"]][0]
         now = req.prompt.split(f"# Now ({kind})\n", 1)[1]
-        assert now.startswith("Day 0, 10:00.") and "others." in now  # the head survives, the cut is said
+        assert now.startswith("Day 1, 10:00.") and "others." in now  # the head survives, the cut is said
         assert len(now) + len(f"# Now ({kind})\n") <= situation_budget(kind) * 4
         shown = {p["id"] for p in req.view["present"]}
         assert shown and all(f"#{i} (" in now for i in shown) and 119 in shown and set(kin) <= shown

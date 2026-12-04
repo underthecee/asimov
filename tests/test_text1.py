@@ -648,6 +648,7 @@ def test_the_live_server_starts_a_private_typed_world_and_tells_the_client(tmp_p
             live.main(["--out", str(tmp_path / f"x{i}"), "--no-warm-up"] + argv)
 
 
+@pytest.mark.usefixtures("days_from_0")
 def test_a_world_where_nobody_speaks_is_engine_35s_log_but_for_the_engine_field(monkeypatch):
     import hashlib
     from test_world import FIRE, GOLDEN, run
@@ -723,6 +724,7 @@ SPOKEN_36 = {("nature", 1): "82e0f1cc27c5e3da", ("nature", 2): "a57a0a348cc340f9
              ("mind", 1): "90d00fcde2c3a6f2", ("mind", 2): "c7e6d10e86794016", ("mind", 3): "b8f527f4430dcd0d"}
 
 
+@pytest.mark.usefixtures("days_from_0")
 @pytest.mark.parametrize("consent,seed", sorted(SPOKEN_36))
 def test_a_spoken_world_without_the_flags_writes_engine_36s_log(monkeypatch, consent, seed):
     # answer-stays (engine 54) keeps a villager with a line or an offer still to answer from setting off, which

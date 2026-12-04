@@ -7,6 +7,8 @@ asker's step waits, and its receipt cites the ask and the answer. A world with n
 import hashlib
 import json
 
+import pytest
+
 from asiimov import inhabitant
 from asiimov.events import Event
 from asiimov.minds import MindReply, StubMind
@@ -16,6 +18,7 @@ from asiimov.sim import ASK_WAIT_TICKS, TICKS_PER_DAY, Sim
 GOLDEN_22 = "f8e02d5476a6d4a53eebf1695f43dc57aee0935ac40bb99e744f8e80ee553b78"  # tests/test_world.py, engine 22
 
 
+@pytest.mark.usefixtures("days_from_0")
 def test_a_world_with_no_player_is_engine_22_but_for_the_version_field():
     from test_world import FIRE
     from asiimov.params import generate_population

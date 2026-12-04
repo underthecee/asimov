@@ -192,6 +192,7 @@ def day_log(talk, seed):
     return hashlib.sha256("\n".join(e.to_json() for e in sim.events).encode()).hexdigest(), decided
 
 
+@pytest.mark.usefixtures("days_from_0")
 @pytest.mark.parametrize("name,seed", sorted(BEFORE))
 def test_a_world_without_the_flag_is_byte_identical_to_before_think_1(monkeypatch, name, seed):
     # answer-stays (engine 54) keeps a villager with a line or an offer still to answer from setting off, which

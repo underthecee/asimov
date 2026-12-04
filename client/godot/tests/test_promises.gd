@@ -45,7 +45,7 @@ func _start() -> void:
 
 func _words() -> String:
 	## The rules and every line, with no server; "" or what reads wrong.
-	# tick 80 is 13:20 on Day 0: noon has passed, dusk (108) is over an hour off
+	# tick 80 is 13:20 on Day 1: noon has passed, dusk (108) is over an hour off
 	if Promises.dues(80) != [108, 216, 252, 360] or Promises.dues(103) != [216, 252, 360] or Promises.dues(60) != [72, 108, 216, 252]:
 		return "the due times read %s, %s, %s" % [Promises.dues(80), Promises.dues(103), Promises.dues(60)]
 	var said := [Promises.when(108, 80), Promises.when(216, 80), Promises.when(360, 80), Promises.when(null, 80)]
@@ -122,6 +122,20 @@ func _words() -> String:
 			{"by": 4, "to": 3, "what": {"food": 1}, "due": 108, "state": "open"}]}), 3)
 	if Promises.lines(two, 3, names, 81) != ["You owe Ari 4 coin by dusk tomorrow.", "Ari owes you 1 food by dusk today."]:
 		return "the list reads %s with a clause each way" % [Promises.lines(two, 3, names, 81)]
+	# due soon: only what you owe, once per clause and due time, from two hours before it falls due
+	var told := {}
+	var soon := [Promises.due_soon(two, 3, names, 239, told), Promises.due_soon(two, 3, names, 240, told),
+			Promises.due_soon(two, 3, names, 241, told)]
+	if soon != [[], ["[color=#e0b050]Due soon: you owe Ari 4 coin by dusk today.[/color]"], []]:
+		return "due soon reads %s" % [soon]
+	if Promises.due_soon(two, 3, names, 96, told) != [] or Promises.due_soon(two, 4, names, 96, {}) != \
+			["[color=#e0b050]Due soon: you owe someone 1 food by dusk today.[/color]"]:
+		return "due soon reads %s for what you are owed, or for the other side" % [Promises.due_soon(two, 4, names, 96, {})]
+	Promises.take(two, ev.call(31, "missed", 3, 252, {"contract": 30, "clause": 0, "to": 4, "due": 360}), 3)
+	if Promises.due_soon(two, 3, names, 350, told) != ["[color=#e0b050]Due soon: you owe Ari 4 coin by noon today.[/color]"]:
+		return "a missed clause due again reads %s" % [Promises.due_soon(two, 3, names, 350, told)]
+	if Promises.due_soon(two, 3, names, 361, told) != []:
+		return "a clause past its due time is still said to be due soon"
 	return ""
 
 
