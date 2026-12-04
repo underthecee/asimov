@@ -86,6 +86,10 @@ class StubMind:
             named = [n for part in (lambda n: n, lambda n: n.split()[0]) for n in v["tell"]
                      if n != "nobody" and re.search(rf"\b{re.escape(part(n).lower())}\b", line)]
             out["tell"] = named[0] if named and re.search(r"\btell\b", line) else "nobody"
+            if v.get("asks"):  # relay-3: nor a request. Where it takes a tell and the line that tell would hold
+                # says "come", that is it
+                held = str((v.get("asks_line") or {}).get("of", {}).get(out["tell"], line)).lower()
+                out["asks"] = v["asks"][-1] if out["tell"] != "nobody" and re.search(r"\bcome\b", held) else v["asks"][0]
             out.update(dict(v.get("tells", [])))  # relay-1b (F-a): the state fields hold one value each, the true one
         if req.kind == "answer":
             out.update(dict(v.get("hands", [])))  # contract-1: a state field holds one value, the true one

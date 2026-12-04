@@ -9,6 +9,7 @@ import re
 import json
 from collections import defaultdict
 
+from .claims import COME_ASK, asks_come
 from .memory import assemble_decide, prompt_hash
 from .minds import MindRequest
 from .sim_base import (
@@ -727,7 +728,14 @@ class Talk:
         rid = self._reply(a, occ, eid, out, answer, gives, None if whom is None else {"tell": whom} if why is None
                           else {"tell_no": why})
         if whom is not None and why is None:
-            self._tell(a, whom, claim, [rid])
+            # relay-3 (R1): the request the message carries, as the answer's own field names it; held on the tell
+            come = asks_come(self.state["agents"][occ["who"]]["name"])  # the value that names a visit to the speaker
+            # and only where the line that was read is the line this tell holds: one read from another line (the
+            # earlier line dropped from what it holds while the answer was on its way) is no request of this message
+            read = self.events[eid].data.get("asks_of", {}).get(str(whom), occ["event"])
+            ask = COME_ASK if (come in self.events[eid].data.get("asks", ()) and (out or {}).get("asks") == come
+                               and claim["origin"] == read) else None
+            self._tell(a, whom, claim, [rid], ask)
         if answer is not None:
             deal = self.events[eid].data["deal"]
             if deal["move"] == "offer":  # deal-1: a keyed offer settles by its own rule

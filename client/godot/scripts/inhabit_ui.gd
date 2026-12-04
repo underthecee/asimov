@@ -262,6 +262,10 @@ static func _line(e: Dictionary, me: Dictionary, names: Dictionary, kinds := {})
 			return line
 		"meet":
 			return "%s come%s to see %s." % [a, "" if mine else "s", _who(d.get("with"), me_id, names)]
+		"came":  # relay-3: the one you asked for, through someone else, has come to find you
+			if d.get("to") != null and int(d["to"]) == me_id:
+				return "[color=#f0c060]%s has come, as you asked.[/color]" % a
+			return ""
 		"snub":
 			return "%s turn%s away from %s." % [a, "" if mine else "s", _who(d.get("with"), me_id, names)]
 		"fire":
