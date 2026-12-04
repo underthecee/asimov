@@ -620,6 +620,14 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 # (llm.asks_prompt), and puts it into the reply. The engine holds what the reply says
                 view["asks"] = [ASKS_HEAR, asks_come(sp["name"])] if ids else [ASKS_HEAR]
                 view["asks_line"] = {"who": sp["name"], "to": a["name"], "line": occ["detail"]}
+                # The reading reads the line the tell would hold. For one this line doesn't name, that is the
+                # speaker's latest line in this talk that did (_tell_claim: "tell B to come find me", then "will
+                # you?"). The view names that line per person, and the request's event which line was read
+                earlier = self._tell_lines(a, parents[0] if parents else None, ids)
+                if earlier:
+                    view["asks_line"]["of"] = {self.state["agents"][i]["name"]: self.events[o].data["text"]
+                                               for i, o in earlier.items()}
+                    view["asks_of"] = {str(i): o for i, o in earlier.items()}
             tells = self._tell_states(a, sp)
             if tells:
                 view["tells"] = tells
@@ -759,6 +767,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 data["tell"] = req.view["tell_ids"]
             if req.kind == "answer" and "asks" in req.view:  # relay-3: and what the message could ask of them
                 data["asks"] = req.view["asks"]
+                if req.view.get("asks_of"):  # and, for one whose tell would hold an earlier line, that line
+                    data["asks_of"] = req.view["asks_of"]
             if i in retried:
                 data["retried"] = True  # superseded by the next event; readers of reflections skip it
             eid = self._emit_mind(req, reply, data, parents, prompt_tokens)

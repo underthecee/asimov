@@ -220,7 +220,8 @@ class LLMMind:
 
     def _asked(self, req: MindRequest, reply: MindReply) -> MindReply:
         """relay-3: the answer's `asks` is no word of the villager's. Where its reply takes a tell, one
-        small call reads the player's line alone (asks_prompt) and the field goes into the reply after `tell`, as
+        small call reads the player's line alone (asks_prompt; the line a tell to the one named would hold, which is
+        an earlier line of the talk where this one doesn't name them) and the field goes into the reply after `tell`, as
         one output. Anything but a parsed yes is the plain value, and so is a reply that names nobody; words that
         aren't a JSON object go back as they came, so the world reads no request from them."""
         try:
@@ -233,7 +234,8 @@ class LLMMind:
         name = out.get("tell")
         if len(offer) == 2 and isinstance(name, str) and name != "nobody" and name in req.view.get("tell", ()):
             try:
-                prompt = asks_prompt(line["who"], line["to"], line["line"], name)
+                said = line.get("of", {}).get(name, line["line"])  # the line a tell to `name` would hold
+                prompt = asks_prompt(line["who"], line["to"], said, name)
                 got = self._ask(MindRequest("asks", req.agent_id, req.tick, prompt, prompt_hash(prompt), {}, seed=req.seed))
                 how = {"model": got.model, **got.sampling}
                 read = json.loads(got.raw_output)

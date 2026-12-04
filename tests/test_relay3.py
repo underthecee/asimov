@@ -11,6 +11,7 @@ without it logs what engine 55 did."""
 import hashlib
 import json
 import random
+import re
 
 import pytest
 
@@ -207,6 +208,78 @@ def test_words_that_are_no_json_object_go_back_as_they_came_and_no_reading_is_as
     req, *_ = line_request()
     mind = Canned([("answer", "I will tell them.")])
     assert mind.decide(req).raw_output == "I will tell them." and len(mind.asked) == 1
+
+
+class Reader(llm.LLMMind):
+    """An LLM mind whose answers are the stub's, naming `whom` under `tell`, and whose reading of a line is perfect:
+    yes where the line it is shown says "come". `read` keeps the lines it was shown."""
+
+    def __init__(self):
+        super().__init__("http://nowhere", "reader")
+        self.stub, self.whom, self.read = StubMind(), "nobody", []
+
+    def _ask(self, req):
+        if req.kind == "asks":
+            said = re.search(r' said to [^:\n]+: "(.*)"\n', req.prompt).group(1)  # the line, as asks_prompt quotes it
+            self.read.append(said)
+            return MindReply(json.dumps({"come": "yes" if "come" in said else "no"}), "reader", {}, "stop")
+        r = self.stub.decide(req)
+        if req.kind != "answer":
+            return r
+        return MindReply(json.dumps({**json.loads(r.raw_output), "tell": self.whom}), "reader", {}, "stop")
+
+
+@pytest.mark.parametrize("first, second, held", [
+    ("Tell {b} to come find me.", "Will you?", COME_ASK),           # the request sits on the line the tell holds
+    ("Tell {b} I said hello.", "And ask them to come find me.", None),  # the come is in a line the tell doesn't hold
+])
+def test_the_request_is_read_from_the_line_the_tell_holds(first, second, held):
+    """Review of #138 at c20b5d2 (Steering 2026-12-04 04:33Z): "tell B to come find me", then "will you?". The tell
+    holds the first line (relay-1, _tell_claim), so the reading reads that line, not the question; and a come said
+    in a later line that doesn't name B is no request of the message that carries the first."""
+    mind = Reader()
+    sim, me, t, _ = pair(mind=mind, come=C)
+    b = known(sim, t, me)
+    one = first.format(b=b["name"])
+    say(sim, t, one)  # the villager names nobody this time
+    mind.whom = b["name"]
+    evs = say(sim, t, second)
+    (tell,) = of(evs, "tell")
+    claim = next(c for c in t["claims"] if c["id"] == tell.data["claim"])
+    assert claim["quote"] == one and mind.read == [one]
+    assert tell.data.get("ask") == held and t["relays"][0].get("ask") == held
+    ans = next(e for e in reversed(sim.events) if e.kind == "mind_answer" and e.actor == t["id"])
+    assert ans.data["asks_of"] == {str(b["id"]): claim["origin"]}  # the request's event says which line was read
+    assert not come_violations(sim.events, 0)  # (pair's log doesn't replay: its two are kept in place by hand)
+
+
+def test_the_two_line_request_replays():
+    """The same two lines in a world nobody keeps in place: the request's event records the line read, and the log
+    replays to the same state."""
+    mind = Reader()
+    sim, me = world(5, come=C, mind=mind)
+    t = listener(sim, me)
+    b = known(sim, t, me)
+    say(sim, t, f"Tell {b['name']} to come find me.")
+    mind.whom = b["name"]
+    (tell,) = of(say(sim, t, "Will you?"), "tell")
+    assert tell.data.get("ask") == COME_ASK and any("asks_of" in e.data for e in of(sim.events, "mind_answer"))
+    for _ in range(30):
+        sim.step([])
+    sim.finish()
+    assert replay([type(e)(**json.loads(e.to_json())) for e in sim.events]).state_hash() == sim.state_hash()
+
+
+def test_a_line_that_names_its_hearer_is_the_line_read():
+    """The one line case keeps its bytes: where the answered line is the one a tell holds, nothing more is logged."""
+    mind = Reader()
+    sim, me, t, _ = pair(mind=mind, come=C)
+    b = known(sim, t, me)
+    mind.whom = b["name"]
+    (tell,) = of(say(sim, t, f"Tell {b['name']} to come find me."), "tell")
+    assert tell.data.get("ask") == COME_ASK and mind.read == [f"Tell {b['name']} to come find me."]
+    ans = next(e for e in reversed(sim.events) if e.kind == "mind_answer" and e.actor == t["id"])
+    assert "asks_of" not in ans.data
 
 
 @pytest.mark.parametrize("ask, held", [(VISIT, COME_ASK), (ASKS_HEAR, None), ("come", None), ("to come to Nobody Atall", None),

@@ -258,6 +258,15 @@ class Claims:
             talk.append(c)
         return next((c for c in talk if whom in c["about"][1:]), line)
 
+    def _tell_lines(self, a: dict, said, ids) -> dict[int, int]:
+        """relay-3: for each of `ids` an answer to the line `said` (its event) may name, the line a tell to them
+        would hold where that isn't the line being answered (_tell_claim): {whom: that line's `said` event}. What a
+        message asks of its hearer is read from the line the message carries, never from the question after it
+        (Review of #138 at c20b5d2; Steering 2026-12-04 04:33Z)."""
+        line = next((c for c in a.get("claims", []) if c["origin"] == said), None)
+        held = {i: self._tell_claim(a, line, i) for i in ids}
+        return {i: c["origin"] for i, c in held.items() if c is not None and c["origin"] != said}
+
     def _passing(self, a: dict, sp: dict) -> list[int]:
         """relay-1b (F-b, widened after the words read B4-2; Steering 2026-12-03 08:16Z): those between whom and `a`
         speaker `sp`'s message already passes, in either direction, by what the world holds: someone `a` is still
