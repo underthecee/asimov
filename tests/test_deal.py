@@ -886,6 +886,7 @@ def test_the_deal_invariant_catches_an_offer_settled_without_its_rolled_yes():
 
 
 # ------------------------------------------------------------------ worlds that don't offer
+@pytest.mark.usefixtures("days_from_0")
 @pytest.mark.parametrize("label", ["things-1", "45"])
 def test_the_golden_world_under_things_1s_label_is_things_1s_log(monkeypatch, label):
     from test_world import FIRE, GOLDEN, run
@@ -897,6 +898,7 @@ def test_the_golden_world_under_things_1s_label_is_things_1s_log(monkeypatch, la
 THINGS_1_SESSION = "84ab2ef04e2e5f0eae3242232a0049c669563a50b33413e19d783882dd6b6f02"  # written by things-1's own code (d219fbf)
 
 
+@pytest.mark.usefixtures("days_from_0")
 def test_a_player_who_makes_no_offer_lives_in_things_1s_world(monkeypatch):
     """A played session with lines, asks and gifts of food but no offer and nothing handed over: the same log under
     either label, and the very log things-1's own code wrote for it (its hash, taken at things-1's commit). So

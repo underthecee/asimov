@@ -24,6 +24,7 @@ def log_lines(sim):
     return [e.to_json() for e in sim.events]
 
 
+@pytest.mark.usefixtures("days_from_0")
 def test_a_world_with_no_player_is_engine_15_but_for_the_version_field():
     """Bar 1: the same fixed world as test_world's golden, with genesis' engine field set back to 15. From
     tithe-1 (B5) the world's stakes are on by default, so this world turns them off and drops their record."""

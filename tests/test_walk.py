@@ -62,6 +62,7 @@ def test_walk_is_the_players_alone():
     assert "walk" in PLAYER_ACTIONS and "walk" not in DELIBERATE_ACTIONS
 
 
+@pytest.mark.usefixtures("days_from_0")
 def test_a_world_with_no_walk_is_engine_38_but_for_the_version_field():
     from test_world import FIRE
     s = Sim(3, 20, StubMind())
@@ -928,6 +929,7 @@ def test_the_live_runner_starts_a_holding_world_and_reopens_it(tmp_path):
     assert "hold" not in persist.config(str(tmp_path / "p")) and not plain.sim._hold()
 
 
+@pytest.mark.usefixtures("days_from_0")
 def test_a_world_without_the_stake_is_engine_46_but_for_the_version_field():
     """No player: the golden world, relabelled, is engine 46's. With a player and no stake, the sessions other
     files pin from earlier engines are the evidence (see the note above hold_world)."""
@@ -943,6 +945,7 @@ def test_a_world_without_the_stake_is_engine_46_but_for_the_version_field():
     assert hashlib.sha256("".join(l + "\n" for l in lines).encode()).hexdigest() == GOLDEN["46"]
 
 
+@pytest.mark.usefixtures("days_from_0")
 @pytest.mark.parametrize("label", ["hold-1", "47"])
 def test_the_golden_world_under_hold_1s_label_is_hold_1s_log(monkeypatch, label):
     """hold-2 moves a world that holds, a player's line to a listener about to set off (tests/test_reach.py) and an

@@ -353,6 +353,7 @@ BANK_LOGS = {"aipt3": "d074af528c4b5fa20e6314554aaeecd91dab0ce1a60bbd70d1a3cf3ec
 BANK_MENUS = "113d0e048c2121436cdc967c92770b052a0e6f9a56ec38812b6b6e47e8890c81"
 
 
+@pytest.mark.usefixtures("days_from_0")
 def test_the_golden_world_under_reach_1s_label_is_reach_1s_log(monkeypatch):
     from test_world import FIRE, GOLDEN, run
     monkeypatch.setattr(S, "ENGINE_VERSION", "reach-1")
@@ -360,6 +361,7 @@ def test_the_golden_world_under_reach_1s_label_is_reach_1s_log(monkeypatch):
     assert hashlib.sha256("".join(e.to_json() + "\n" for e in s.events).encode()).hexdigest() == GOLDEN["reach-1"]
 
 
+@pytest.mark.usefixtures("days_from_0")
 @pytest.mark.parametrize("name", sorted(BANK_LOGS))
 def test_the_prompt_bank_a_real_sessions_inputs_build_the_prompts_they_built_before(monkeypatch, name):
     """The player's own acts and lines from aipt3 and pt11, at their ticks, in a world of stub minds with the
@@ -416,6 +418,7 @@ NO_PLAYER_PROMPTS = {"plain": "81b7bceb2e778a841701c41381c975ed27f0c08603b5b73c2
                      "sick": "4422b4b166d6e2c4f6bef3a8e7c2e0083ba33d0ad1d954a3e9f36cc02f3708c9"}
 
 
+@pytest.mark.usefixtures("days_from_0")
 @pytest.mark.parametrize("name", sorted(NO_PLAYER_PROMPTS))
 def test_the_prompt_bank_a_world_with_no_player_builds_every_prompt_as_before(name):
     """Stub, seed 1, 100 villagers, 3 days, no player: every plan, deliberation and reflection prompt, byte

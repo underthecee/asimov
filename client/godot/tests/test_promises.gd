@@ -45,7 +45,7 @@ func _start() -> void:
 
 func _words() -> String:
 	## The rules and every line, with no server; "" or what reads wrong.
-	# tick 80 is 13:20 on Day 0: noon has passed, dusk (108) is over an hour off
+	# tick 80 is 13:20 on Day 1: noon has passed, dusk (108) is over an hour off
 	if Promises.dues(80) != [108, 216, 252, 360] or Promises.dues(103) != [216, 252, 360] or Promises.dues(60) != [72, 108, 216, 252]:
 		return "the due times read %s, %s, %s" % [Promises.dues(80), Promises.dues(103), Promises.dues(60)]
 	var said := [Promises.when(108, 80), Promises.when(216, 80), Promises.when(360, 80), Promises.when(null, 80)]

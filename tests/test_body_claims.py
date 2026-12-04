@@ -220,6 +220,7 @@ ENGINE_52 = {  # written by relay-2b's own code (ff20373): a thieving village wi
 }
 
 
+@pytest.mark.usefixtures("days_from_0")
 @pytest.mark.parametrize("seed", [1, 2, 3])
 def test_a_world_with_nobody_playing_is_engine_52s_log(seed):
     """Only a held body changes anything: a relay world with no player, with voice or without, writes the log

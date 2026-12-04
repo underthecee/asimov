@@ -35,8 +35,8 @@ static func dues(tick: int) -> Array:
 
 static func when(due, tick: int) -> String:
 	## A due time said at `tick`, as the engine says it (contracts.due_said): "by dusk today", "by noon tomorrow",
-	## "by noon on Day 4", the day numbered as the client's clock numbers it (from 1; the engine's words to a
-	## villager count from 0). A promise that kept missing has no due time left: "when you next meet".
+	## "by noon on Day 4", the day numbered from 1, as the client's clock and (since contract-1b) every word the
+	## engine writes number it. A promise that kept missing has no due time left: "when you next meet".
 	if due == null:
 		return "when you next meet"
 	var days: int = int(due) / DAY - tick / DAY
