@@ -81,7 +81,7 @@ def order(request, monkeypatch):
 
 
 def stakes(relay=True, **over):
-    """--sandbox's stakes, and relay-1's on top (`over`: its parameters where they differ)."""
+    """Build 1's sandbox stakes, and relay-1's on top (`over`: its parameters where they differ)."""
     return {**json.loads(json.dumps(S.DEFAULT_STAKES)), "things": json.loads(json.dumps(DEFAULTS)), "hold": dict(S.HOLD),
             "talk": {"typed": 1, "consent": "private"},
             **({"relay": {**json.loads(json.dumps(RELAY)), **over}} if relay else {})}
@@ -1691,10 +1691,13 @@ def test_the_stake_is_recorded_in_genesis_and_the_flag_starts_a_new_world_only(t
     monkeypatch.setattr(live, "serve", serve)
     with pytest.raises(SystemExit, match="started without --relay"):
         live.main(["--out", plain, "--no-warm-up", "--relay"])
-    live.main(["--out", str(tmp_path / "s"), "--no-warm-up", "--agents", "8", "--sandbox"])
-    assert "relay" not in serve.stakes  # not part of --sandbox until the AI playtest has read it
-    live.main(["--out", str(tmp_path / "sr"), "--no-warm-up", "--agents", "8", "--sandbox", "--relay"])
+    build_1 = ["--things", "--hold", "--typed", "--consent", "private"]  # --sandbox, until relay joined it (2026-12-04)
+    live.main(["--out", str(tmp_path / "s"), "--no-warm-up", "--agents", "8"] + build_1)
+    assert "relay" not in serve.stakes  # the stake is set by its flag or by the preset, never by the other flags
+    live.main(["--out", str(tmp_path / "sr"), "--no-warm-up", "--agents", "8", "--relay"] + build_1)
     assert serve.stakes["relay"] == RELAY and {"things", "hold"} <= set(serve.stakes)
+    live.main(["--out", str(tmp_path / "sb"), "--no-warm-up", "--agents", "8", "--sandbox"])
+    assert {k: v for k, v in serve.stakes["relay"].items() if k != "voice"} == RELAY and {"things", "hold"} <= set(serve.stakes)
 
 
 def test_the_stakes_parameters_are_the_worlds_own():
