@@ -349,7 +349,8 @@ def test_a_sick_hearer_is_not_drawn_and_told_again_once_well_it_is():
     assert sim._come_draw(b, r, evs[-1].id) is None and "comes" not in b and not of(sim.events[n:], "come")
     del sim.state["sick"]["ill"][str(b["id"])]
     assert sim._come_draw(b, r, evs[-1].id) == "yes" and len(b["comes"]) == 1
-    assert sim._come_draw(b, r, evs[-1].id) is None and len(b["comes"]) == 1  # once for a line and a hearer
+    # once for a line and a hearer: told again, it answers as it drew (relay-3b, C) and nothing new is written
+    assert sim._come_draw(b, r, evs[-1].id) == "yes" and len(b["comes"]) == 1
 
 
 def test_a_yes_that_never_sets_off_lapses_at_bedtime_a_day_on():

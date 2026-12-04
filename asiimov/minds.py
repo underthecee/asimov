@@ -96,6 +96,7 @@ class StubMind:
             out.update(dict(v.get("tells", [])))  # relay-1b (F-a): the state fields hold one value each, the true one
         if req.kind == "answer":
             out.update(dict(v.get("hands", [])))  # contract-1: a state field holds one value, the true one
+            out.update(dict(v.get("opens", [])))  # relay-3b (A): and so does what it drew about a request to come
         return MindReply(json.dumps(out, sort_keys=True), self.model, {"temperature": 0}, "stop")
 
     def _plan(self, v: dict) -> dict:

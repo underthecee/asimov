@@ -1,0 +1,163 @@
+"""relay-3b (engine 59; Steering 2026-12-04 07:19Z, plan/relay-3-spec.md "After relay-3's AI playtest"): what the
+relay-3 AI playtest found. (B) a line that names no one offers only those the talk already named; (A, C) a hearer's
+draw about an asker holds until its next bedtime, whatever line carried it, and opens its answers to the asker in
+H3's words; (D) a comer's first answer to the one who sent for it says why it came; (E) an errand that would fall due
+in the asker's last waking hour waits for the morning."""
+import json
+
+from asiimov import llm
+from asiimov.claims import COME_STATE, come_state
+from asiimov.invariants import Checker, come_violations, state_violations
+from asiimov.sim import TICKS_PER_DAY
+from asiimov.sim_claims import CAME_WHY
+from asiimov.sim_voice import HEARD_COME
+from test_relay import chat, known, of, pair, say
+from test_relay3 import COME_KINDS, NO, YES, Asks, C, asked, run_on
+from test_talk1 import hold
+
+
+def told_no(agree=NO):
+    """A held pair (the body and `t`) where `t` has told `b` the body's request, and `b` drew by `agree`."""
+    mind = Asks(None)
+    sim, me, t, _ = pair(mind=mind, come=C)
+    b = known(sim, t, me)
+    b["traits"]["agreeableness"] = agree
+    mind.whom = b["name"]
+    (tell,) = of(say(sim, t, f"Tell {b['name']} to come find me."), "tell")
+    mind.whom = "nobody"
+    n = len(sim.events)
+    chat(sim, t, b)
+    (told,) = of(sim.events[n:], "told")
+    return sim, me, t, b, mind, told
+
+
+def beside(sim, me, b):
+    """`b` stands at the body's place and is kept there (a test's shortcut)."""
+    b.update(place=me["place"], route=None)
+    hold(sim, b["id"])
+
+
+# ------------------------------------------------------------------ B: a line that names no one
+def test_a_line_that_names_no_one_offers_only_those_the_talk_named():
+    mind = Asks("nobody")
+    sim, me, t, _ = pair(mind=mind, come=C)
+    b = known(sim, t, me)
+    say(sim, t, "Good morning to you.")
+    assert mind.of("answer", t["id"])[-1].view["tell"] == ["nobody"]  # nobody named yet: nobody offered
+    say(sim, t, f"Tell {b['name']} I said hello.")  # it names b, and takes nothing on
+    say(sim, t, "Will you?")
+    assert mind.of("answer", t["id"])[-1].view["tell"] == [b["name"], "nobody"]
+
+
+def test_without_the_come_part_a_line_that_names_no_one_offers_everyone_shown():
+    mind = Asks("nobody")
+    sim, me, t, _ = pair(mind=mind)
+    say(sim, t, "Good morning to you.")
+    req = mind.of("answer", t["id"])[-1]
+    assert len(req.view["tell"]) > 1 and set(req.view["tell_ids"]) <= set(req.view["people"])
+
+
+def test_a_follow_up_names_no_one_once_the_one_named_is_being_told():
+    """"Tell B to come find me", "Will you?": B's message is under way, so the follow-up offers nobody at all, and
+    its answer's state field says the message is not yet told (relay-1b, F-a)."""
+    mind = Asks(None)
+    sim, me, t, _ = pair(mind=mind, come=C)
+    b = known(sim, t, me)
+    mind.whom = b["name"]
+    say(sim, t, f"Tell {b['name']} to come find me.")
+    mind.whom = "nobody"
+    evs = say(sim, t, "Will you?")
+    assert mind.of("answer", t["id"])[-1].view["tell"] == ["nobody"] and not of(evs, "tell")
+
+
+# ------------------------------------------------------------------ A and C: the draw holds, and is said
+def test_a_no_holds_until_the_hearers_bedtime_whatever_line_carries_it():
+    sim, me, t, b, mind, told = told_no(NO)
+    assert b["drawn"] == [{"to": me["id"], "drawn": "no", "event": told.id}] and "comes" not in b
+    b["traits"]["agreeableness"] = YES  # asked again the same day it doesn't change its mind, nor draw
+    r = {"for": me["id"], "origin": told.id, "event": told.id}  # another line: another origin
+    n = len(sim.events)
+    assert sim._come_draw(b, r, told.id) == "no" and not of(sim.events[n:], *COME_KINDS) and "comes" not in b
+    assert not state_violations(sim)
+    sim._come_lapse(b)  # its bedtime
+    assert "drawn" not in b
+    assert sim._come_draw(b, r, told.id) == "yes" and b["drawn"][0]["drawn"] == "yes"  # a later day draws fresh
+
+
+def test_while_it_holds_its_answers_to_the_asker_open_with_the_state():
+    for agree, drawn in ((NO, "no"), (YES, "yes")):
+        sim, me, t, b, mind, told = told_no(agree)
+        beside(sim, me, b)
+        say(sim, b, "Are you coming to see me?")
+        req = mind.of("answer", b["id"])[-1]
+        field = [COME_STATE, come_state(drawn, me["name"])]
+        assert req.view["opens"] == [field]
+        assert list(llm.schema_for(req)["properties"])[0] == COME_STATE
+        assert llm.schema_for(req)["properties"][COME_STATE]["enum"] == [field[1]]
+        assert f'"{COME_STATE}":"{field[1]}"' in req.prompt
+        assert HEARD_COME[drawn].format(asker=me["name"]) in req.prompt
+        reply = json.loads(mind.decide(req).raw_output)
+        assert reply[COME_STATE] == field[1]
+        # and to anyone else it says nothing of it
+        say(sim, t, "Good day.")
+        assert "opens" not in mind.of("answer", t["id"])[-1].view
+
+
+def test_nothing_drawn_nothing_opens():
+    mind = Asks("nobody")
+    sim, me, t, _ = pair(mind=mind, come=C)
+    say(sim, t, "Are you coming to see me?")
+    req = mind.of("answer", t["id"])[-1]
+    assert "opens" not in req.view and COME_STATE not in llm.schema_for(req)["properties"]
+
+
+# ------------------------------------------------------------------ D: why it came, once
+def test_a_comers_first_answer_says_why_it_came_and_the_next_does_not():
+    sim, me, t, b, mind, told = told_no(YES)
+    teller = sim.state["agents"][told.actor]
+    ev = run_on(sim, told.id, ("came",))
+    (came,) = of(ev, "came")
+    assert b["came_for"] == {"to": me["id"], "via": teller["id"], "event": came.id} and "drawn" not in b
+    beside(sim, me, b)
+    why = CAME_WHY.format(asker=me["name"], via=teller["name"])
+    assert why == f" You came because {me['name']} asked for you through {teller['name']}."
+    say(sim, b, "Thanks for coming. Who sent you?")
+    req = mind.of("answer", b["id"])[-1]
+    assert why in req.prompt and "opens" not in req.view  # it came: the yes no longer holds
+    assert "came_for" not in b
+    say(sim, b, "How was your day?")
+    assert why not in mind.of("answer", b["id"])[-1].prompt
+
+
+def test_the_reason_goes_at_bedtime_unsaid():
+    sim, me, t, b, evs = asked(YES)
+    n = len(sim.events) - len(evs)
+    run_on(sim, n, ("came",))
+    assert "came_for" in b
+    sim._come_lapse(b)
+    assert "came_for" not in b and not state_violations(sim)
+
+
+# ------------------------------------------------------------------ E: not in the asker's last waking hour
+def test_an_errand_that_would_fall_due_in_the_askers_last_waking_hour_waits_for_the_morning():
+    sim, me, t, b, evs = asked(YES)
+    n = len(sim.events) - len(evs)
+    run_on(sim, n, ("come",))
+    (c,) = b["comes"]
+    hour = TICKS_PER_DAY // 24
+    for left, sets_off in ((hour, False), (1, False), (hour + 1, True)):
+        c.pop("tried", None)  # as if its day's errand hadn't set off yet
+        b["override"], me["sleep_tick"] = None, sim.state["tick"] + left
+        k = len(sim.events)
+        sim._come_due(b)
+        assert bool(of(sim.events[k:], "come_due")) == sets_off, left
+
+
+# ------------------------------------------------------------------ the whole of it, played
+def test_a_played_world_holds_every_invariant_and_replays():
+    from test_relay3 import played
+    from asiimov.replay import replay
+    for seed in (1, 2, 3):
+        sim = played(seed, True, check=True)
+        assert [e.to_json() for e in replay(sim.events).events] == [e.to_json() for e in sim.events]
+        assert not come_violations(sim.events, 0)

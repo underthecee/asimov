@@ -13,6 +13,9 @@ from .sim_base import (
     LISTEN_TICKS, OCCASION_TICKS, SAY_MAX, TICKS_PER_DAY, _clamp, _is_int, _quotable, offer_empty, offer_side,
 )
 
+# relay-3b (D; Steering 2026-12-04 07:19Z): the first answer a comer gives the one who sent for it says why it came
+CAME_WHY = " You came because {asker} asked for you through {via}."
+
 # relay-1 (R12): how a tell ended, as the answer's tail states it to the one who asked for it
 TELL_ENDED = {"told": " You told {who} what {asker} asked you to pass on.",
               "lapsed": " You never got to tell {who} what {asker} asked you to pass on."}
@@ -249,14 +252,33 @@ class Claims:
         still open (OCCASION_TICKS), as far back as `a` still holds them. A line names those its claim is about."""
         if line is None:
             return None
+        return next((c for c in self._conversation(a, line) if whom in c["about"][1:]), line)
+
+    def _conversation(self, a: dict, line: dict) -> list[dict]:
+        """The conversation the claim `line` closes, newest first: the body's lines to `a`, each said while the talk
+        window of the one before was still open (OCCASION_TICKS), as far back as `a` still holds them (_tell_claim)."""
         said = sorted((c for c in a["claims"] if c["k"] == "said" and c["hops"] == 0 and c["by"] == line["by"]
                        and (c["tick"], c["id"]) < (line["tick"], line["id"])), key=lambda c: (-c["tick"], -c["id"]))
-        talk = [line]  # newest first
+        talk = [line]
         for c in said:
             if c["tick"] + OCCASION_TICKS <= talk[-1]["tick"]:
                 break
             talk.append(c)
-        return next((c for c in talk if whom in c["about"][1:]), line)
+        return talk
+
+    def _talk_named(self, a: dict, said) -> list[int]:
+        """relay-3b (B; Steering 2026-12-04 07:19Z): those the earlier lines of this conversation named, for an
+        answer to the line `said` (its event) that names no one: "Tell B to come find me", then "Will you?" may name
+        B and nobody else. In the relay-3 AI playtest, 3 of 18 tells went to someone the player never named."""
+        line = next((c for c in a.get("claims", []) if c["origin"] == said), None)
+        if line is None:
+            return []
+        out = []
+        for c in self._conversation(a, line)[1:]:
+            for i in c["about"][1:]:
+                if i not in out:
+                    out.append(i)
+        return out
 
     def _tell_lines(self, a: dict, said, ids) -> dict[int, int]:
         """relay-3: for each of `ids` an answer to the line `said` (its event) may name, the line a tell to them
@@ -452,21 +474,48 @@ class Claims:
         for a line and a hearer: told it again, by a second teller, `x` neither goes twice nor changes its mind,
         for as long as it holds how the first went. A sick hearer isn't drawn (Steering 2026-12-04 00:30Z): the
         sick run no errand, so a yes would be a visit that lapses; told again once it is well, it is drawn as
-        usual. Returns "yes" or "no" as drawn now, or None where nothing was."""
+        usual. relay-3b (C): while a draw about this asker holds (_come_held), any line told answers as it drew and
+        nothing new is written. Returns "yes" or "no", the answer that now holds, or None where nothing was drawn."""
         agents, tick = self.state["agents"], self.state["tick"]
         asker = agents[r["for"]]
         if str(x["id"]) in self.state.get("sick", {}).get("ill", {}):
             return None
+        held = self._come_held(x, asker["id"])
+        if held is not None:  # relay-3b (C): asked again the same day, by any line, it answers as it drew
+            return held
         if any(c["origin"] == r["origin"] for c in x.get("comes", [])):
             return None
         stream = f"come:{r['origin']}:{x['id']}"
         roll, limit = self.rng.at(stream, 0, 0, 999), self._come_limit(x, asker)
         if roll >= limit:
+            x.setdefault("drawn", []).append({"to": asker["id"], "drawn": "no", "event": tid})
             return "no"
         eid = self._emit("come", "rule", x["id"], {"to": asker["id"], "stream": stream, "roll": roll, "limit": limit}, [tid])
-        x.setdefault("comes", []).append({"to": asker["id"], "origin": r["origin"], "event": eid, "tick": tick})
+        x.setdefault("comes", []).append({"to": asker["id"], "origin": r["origin"], "event": eid, "tick": tick,
+                                          "via": self.events[tid].actor})  # relay-3b (D): who told it
+        x.setdefault("drawn", []).append({"to": asker["id"], "drawn": "yes", "event": tid})
         self._note(x["id"], f"mean to go and find {asker['name']}, who asked for me")
         return "yes"
+
+    def _come_facts(self, a: dict, sp: dict) -> str:
+        """relay-3b: the answer's tail to `sp`, who asked for `a` to come: the draw while it holds, in the hearer's
+        turn's own sentence (A: sim_voice.HEARD_COME), and (D) once, in its first answer after it came, why it came,
+        on the record of the two (L50): "You came because P asked for you through T." """
+        from .sim_voice import HEARD_COME
+        if self._come() is None:
+            return ""
+        come, why = self._come_held(a, sp["id"]), a.get("came_for")
+        out = HEARD_COME[come].format(asker=sp["name"]) if come is not None else ""
+        if why is not None and why["to"] == sp["id"]:
+            out += CAME_WHY.format(asker=sp["name"], via=self.state["agents"][why["via"]]["name"])
+        return out
+
+    def _come_held(self, x: dict, asker: int) -> str | None:
+        """relay-3b (A, C; Steering 2026-12-04 07:19Z): what `x` drew about `asker`'s request to come, while the draw
+        holds: from the `told` it was drawn at until x's next bedtime, whatever line carried it. A yes holds while
+        x hasn't come yet. "yes", "no", or None: nothing drawn, or nothing that still holds."""
+        d = next((d for d in x.get("drawn", []) if d["to"] == asker), None)
+        return None if d is None else d["drawn"]
 
     def _come_due(self, a: dict):
         """relay-3 (R2): the errand of a request `a` said yes to, as a tell's (_tell_due): in its own free time only,
@@ -481,6 +530,8 @@ class Claims:
             b = self.state["agents"][c["to"]]
             if c.get("tried") == day or b["asleep"]:
                 continue
+            if b["sleep_tick"] is not None and b["sleep_tick"] - self.state["tick"] <= TICKS_PER_DAY // 24:
+                continue  # relay-3b (E): in the asker's last waking hour the errand waits for the morning
             eid = self._emit("come_due", "rule", a["id"], {"to": b["id"], "near": int(self._near(a, b))}, [c["event"]])
             a["override"] = {"do": "seek", "target": b["id"], "left": rl["step_ticks"], "event": eid, "come": c["event"]}
             return
@@ -498,9 +549,15 @@ class Claims:
         c = next((c for c in a.get("comes", []) if c["event"] == come and "end" not in c), None)
         if c is None:
             return
+        via = c.get("via")
         self._come_end(a, c, "came")
         eid = self._emit("came", "rule", a["id"], {"to": b["id"]}, [due, come])
         self._note(a["id"], f"went and found {b['name']}, as they asked")
+        a["drawn"] = [d for d in a.get("drawn", []) if d["to"] != b["id"]]  # relay-3b: the yes is kept
+        if not a["drawn"]:
+            del a["drawn"]
+        if via is not None:  # (D) and its next answer to b says why it came
+            a["came_for"] = {"to": b["id"], "via": via, "event": eid}
         if self._possessed(b) and a["override"] is None:
             a["override"] = {"do": "stay", "target": None, "place": self._dest(a), "event": eid, "left": LISTEN_TICKS,
                              "talk": True}
@@ -520,6 +577,8 @@ class Claims:
         """relay-3 (R2): at its bedtime a day or more after it said yes, `a` hasn't come: a `come_lapsed` event and a
         note for the reflection it is about to write. How a request ended is kept while its claim is (_hold_claim)."""
         tick, agents = self.state["tick"], self.state["agents"]
+        a.pop("drawn", None)  # relay-3b (C): a draw holds until the hearer's next bedtime
+        a.pop("came_for", None)  # and (D) why it came is said in its next answer that day, or not at all
         for c in [c for c in a.get("comes", []) if "end" not in c and tick - c["tick"] >= TICKS_PER_DAY]:
             self._come_end(a, c, "lapsed")
             if (a["override"] or {}).get("come") == c["event"]:
