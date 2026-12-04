@@ -226,3 +226,21 @@ def test_in_a_world_whose_relay_holds_come_the_engines_line_asks_nobody_to_come(
     out = json.loads(next(e for e in evs if e.kind == "mind_answer").mind["raw_output"])
     assert out == {OWE_KEY: "yes", "says": OWE_LINE.format(who=me["name"]), "next": "carry_on", "asks": ASKS_HEAR}
     assert not [e for e in evs if e.kind in ("tell", "come")]
+
+
+def test_a_line_that_claims_a_debt_and_carries_a_message_gets_the_engines_line_alone():
+    # a limit accepted for v1 (Steering 2026-12-04 06:39Z): the engine's line answers the debt, so nobody is told
+    # and nobody comes, whatever else the line asks; such lines are rare
+    from asiimov.claims import ASKS_HEAR, COME
+    from test_relay import acquainted
+    mind = Reads('{"owes":"yes"}')
+    sim, me, t, _ = pair(mind=mind)
+    sim.state["stakes"]["relay"]["come"] = dict(COME)
+    b = acquainted(sim, t, me, 1)[0]
+    evs = say(sim, t, f"You owe me a loaf, and tell {b['name']} to come find me.")
+    req = mind.of("answer", t["id"])[-1]
+    assert b["name"] in req.view.get("tell", ())  # a tell was there to take
+    out = json.loads(next(e for e in evs if e.kind == "mind_answer").mind["raw_output"])
+    assert out == {OWE_KEY: "yes", "says": OWE_LINE.format(who=me["name"]), "next": "carry_on", "asks": ASKS_HEAR}
+    sim.run_until(sim.state["tick"] + 60)
+    assert not [e for e in sim.events if e.kind in ("tell", "come", "come_due", "came")]
