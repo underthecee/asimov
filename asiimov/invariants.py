@@ -530,7 +530,8 @@ def claim_violations(sim: Sim, a: dict) -> list[str]:
     cs, rs = a.get("claims", []), a.get("relays", [])
     if rl is None:
         return [f"agent {aid} holds claims or tells without the stake"] if (
-            "claims" in a or "relays" in a or "relayed" in a or "tell_day" in a or "voiced" in a
+            "claims" in a or "relays" in a or "relayed" in a or "tell_day" in a or "voiced" in a or "comes" in a
+            or "drawn" in a
             or (a["override"] or {}).get("do") == "tell") else []
     out, names = [], [o["name"] for o in sim.state["agents"]]
     vc, today = rl.get("voice"), sim.state["tick"] // TICKS_PER_DAY
@@ -592,7 +593,8 @@ def claim_violations(sim: Sim, a: dict) -> list[str]:
     for c in comes:
         ev = sim.events[c["event"]] if type(c.get("event")) is int and 0 <= c["event"] < len(sim.events) else None
         if not (ev is not None and ev.kind == "come" and ev.actor == aid and ev.data["to"] == c["to"] != aid
-                and ev.tick == c["tick"] and set(c) - {"tried", "end"} == {"to", "origin", "event", "tick"}
+                and ev.tick == c["tick"] and set(c) - {"tried", "end"} == {"to", "origin", "event", "tick", "via"}
+                and c["via"] == sim.events[ev.parents[0]].actor
                 and c.get("end", "came") in ("came", "lapsed") and not ("end" in c and "tried" in c)
                 and ("end" not in c or c["origin"] in {x["origin"] for x in cs})):
             out.append(f"agent {aid} request {c}")
@@ -601,6 +603,17 @@ def claim_violations(sim: Sim, a: dict) -> list[str]:
     if ov and ov.get("come") is not None and not (ov["do"] == "seek" and any(
             c["event"] == ov["come"] and c["to"] == ov["target"] and "end" not in c for c in comes)):
         out.append(f"agent {aid} errand {ov} with no open request to go to them")
+    # relay-3b (A, C): a held draw is one per asker, made at a `told` to this villager that carried that asker's
+    # request, a yes only while its request is open, and a no never beside an open one (Review at #141)
+    drawn = a.get("drawn", [])
+    for d in drawn:
+        ev = sim.events[d["event"]] if type(d.get("event")) is int and 0 <= d["event"] < len(sim.events) else None
+        if not (set(d) == {"to", "drawn", "event"} and ev is not None and ev.kind == "told" and ev.data["to"] == aid
+                and ev.data["for"] == d["to"] != aid and d["drawn"] in ("yes", "no")
+                and (d["drawn"] == "yes") == any(c["to"] == d["to"] and "end" not in c for c in comes)):
+            out.append(f"agent {aid} held draw {d}")
+    if len({d["to"] for d in drawn}) != len(drawn) or ("drawn" in a and not drawn):
+        out.append(f"agent {aid} holds two draws for one asker, or an empty list of them")
     return out
 
 
@@ -645,6 +658,8 @@ def come_violations(events: list[Event], start: int = 0) -> list[str]:
                 out.append(f"event {e.id}: an errand walked by a player's body")
             if e.kind == "came" and not (events[e.parents[0]].kind == "come_due" and events[e.parents[0]].parents[0] == c.id):
                 out.append(f"event {e.id}: came on {events[e.parents[0]].kind}")
+            if e.kind == "came" and set(d) != {"to", "via"} or e.kind == "came" and d["via"] != events[c.parents[0]].actor:
+                out.append(f"event {e.id}: came {d}, not through the one who told it")  # relay-3b (D)
             if e.kind == "come_lapsed" and e.tick - c.tick < TICKS_PER_DAY:
                 out.append(f"event {e.id}: a request lapsed {e.tick - c.tick} ticks after its yes")
     return out
