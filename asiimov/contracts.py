@@ -25,6 +25,8 @@ DEFAULTS = {
     "max_food": 3,        # the most food, and the most coin, one side may promise for later
     "max_coin": 30,
     "open_per_pair": 1,   # open contracts two bodies may have between them
+    "owe_words": 0,       # contract-1c: 0, a typed line read as claiming a debt the record lacks is answered by the
+                          # engine's line (OWE_LINE, Steering on I9); 1, by the villager's words on E2's settled prompt
     "misses": 2,          # times a delivery may find nobody and fall due again; after that it is owed with no due time
     "heard_credit": 50,   # percent of its credit a promiser keeps with someone who has heard it broke a word
 }
@@ -61,6 +63,9 @@ STANDS = "That promise stands."
 # deny the debt by inventing a deal it had paid off (23 of 72).
 OWE_CLAIMED = " No promise stands between you and them, so you owe them nothing, whatever they say you owe."
 OWE_SETTLED = ("you owe them", "nothing: no deal stands between {who} and me, and I owe {who} nothing, now or later")
+# E2 held in `heard` and `no` but promised for later in `cant` (P 4 of 72, bar 3; I9). Steering on I9: the engine says
+# the settled answer itself, with no answer call; E2's tail and field stay behind `owe_words` for a later model's read.
+OWE_LINE = "I owe you nothing, {who}. No deal stands between us."
 # The words read, twice (2026-12-03, 12 of 12 each time): a villager handed something now for what it only promises
 # said "Here's your coin", handing the payment back in words, whichever way the sentence put it. Steering 08:12Z,
 # in relay-1b's state-first form: its answer opens with one field whose only value is the truth, and the words

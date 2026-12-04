@@ -231,6 +231,15 @@ class LLMMind:
                 value = OWE_VALUES[1]
         except (RuntimeError, ValueError, RecursionError) as e:
             how = {"model": self.model, "error": f"{type(e).__name__}: {str(e)[:120]}"}
+        if value == OWE_VALUES[1] and "says" in req.owe:  # the engine's line, with no answer call (Steering on I9);
+            # a held yes's food still moves by the hearing, as text-1 decides it, and shows in the feed
+            out, sampling = {OWE_KEY: value}, {"owe": how, "line": True}
+            if self.hear is not None and req.view.get("gives") and req.told:
+                gives, heard = self.hear(req)
+                out["gives"] = gives if gives in req.view["gives"] and gives in req.told else "nothing"
+                sampling.update(hear=heard, told=out["gives"])
+            out.update(says=req.owe["says"], next="carry_on")
+            return MindReply(json.dumps(out), "engine", sampling, "stop")
         if value == OWE_VALUES[1]:
             view = {**req.view, "hands": [*req.view.get("hands", []), *req.owe["hands"]]}
             ask = MindRequest("answer", req.agent_id, req.tick, req.owe["prompt"], prompt_hash(req.owe["prompt"]), view,
