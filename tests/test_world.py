@@ -247,7 +247,8 @@ GOLDEN = {"1": "fa6d1e9898c97fe570590e1ad322d952375b2941c4828001b5ea933c6e4d369b
           "53": "57e925043e43b68200c8a28976253414d276f07c6b9dfc072058ab7639562b11",  # body-claims-1, a body a player holds neither receives a claim nor passes one on; a world with nobody playing, or without the stake, logs what it did
           "54": "498d1d5376b81bb99a61a300f789d57233bb7b37a7b3aaab922f37daa60510b8",  # answer-stays, the one spoken to stays until it has answered, and a long reply ends on a whole sentence from 40 characters on; a world where no player speaks or offers logs what it did
           "55": "d6e43bfd8c9d658879e4c66c1ea19d5fc1c83dacac31db7d3d47ba8e05f50a8e",  # contract-1, promises the world holds as records behind `contracts`; a world without the stake logs what it did
-          "contract-1b": "eedbffb03cb79c4d3f9b1b07ec734f834cd87d4f2dda811176a1b821977cfcc2"}  # contract-1b, before its number (57): days count from 1 in every word the engine writes, and in a world with `contracts` a typed answer opens with the debt each way; this world differs from 55 by the day's number alone
+          "contract-1b": "eedbffb03cb79c4d3f9b1b07ec734f834cd87d4f2dda811176a1b821977cfcc2",  # contract-1b, before its number (57): days count from 1 in every word the engine writes, and in a world with `contracts` a typed answer opens with the debt each way; this world differs from 55 by the day's number alone
+          "contract-1c": "ac0703ff0dbce357396b32f71c5d477c2457ba818a35e79b3415fcab2a486e84"}  # contract-1c, before its number (58): in a world with `contracts`, a typed line read as claiming a debt no promise holds is answered on the prompt that states the settled answer; this world differs from 57 by the engine name alone
 
 
 def test_log_changes_bump_the_engine_version():

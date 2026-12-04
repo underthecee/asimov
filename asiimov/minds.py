@@ -26,6 +26,9 @@ class MindRequest:
     # text-1: an answer that offers a typed give also carries the engine's prompt for each thing a hearing can find
     # ({"food": ..., "nothing": ...}), for a mind that hears first and then writes its words to what it heard.
     told: dict | None = None
+    # contract-1c: a typed line the engine would settle if it claims a debt: the line to read ({who, to, line}), and
+    # the prompt (and its `told` variants) with the settled answer stated, and that answer's field ("hands").
+    owe: dict | None = None
 
 
 @dataclass
