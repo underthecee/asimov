@@ -534,7 +534,8 @@ byte-identical to reach-1's (only the engine field differs).
 ## What a villager is told can travel (relay-1, plan/relay-1-spec.md R1 to R12; Steering 2026-12-03 03:52Z to 05:30Z)
 - **Behind a stake:** `stakes["relay"]` (`asiimov/claims.py` `RELAY`: `step_ticks` 18, `quote` [120, 60, 30],
   `keep` 12, `a_day` 3, `open` 6), recorded in genesis and set by `--relay` on a new live world. A world without it, or with no
-  player, is engine 48's log apart from the engine field. `--sandbox` does not set it yet.
+  player, is engine 48's log apart from the engine field. `--sandbox` sets it, with its voice, since 2026-12-04
+  (joon's play kept the relay bet; a launcher change, no engine number).
 - **A claim is a record in its holder's state** (`a["claims"]`), never a fact of the world: what the player's
   body said to this villager (`said`, with the words) or did to it (gave, offered and the answer, asked for
   food and the answer, answered its ask, stole or tried to, when noticed). Its id is the event that gave it to
@@ -643,7 +644,7 @@ byte-identical to reach-1's (only the engine field differs).
 - **relay-2b, engine 52: a claim that passes is said aloud, and its listener answers**
   (plan/relay-2b-notes.md, accepted by Steering 2026-12-03 08:44Z, cut to words only at 11:26Z after its words
   read; `asiimov/sim_voice.py`). Behind `relay.voice` (`claims.VOICE`, `asiimov.live --relay --relay-voice`; not
-  part of `--sandbox` or of `--relay`). A relay world without it is engine 51's log.
+  part of `--relay`, and part of `--sandbox` since 2026-12-04). A relay world without it is engine 51's log.
   - **The pass is made by rule, as before**, in the tick of its talk or its `told`. The words come after and
     gate nothing: a voiced world differs from the same world with every pass silent only in its own events.
     That holds because the take-up draw is keyed by what the claim is and never by an event's number
