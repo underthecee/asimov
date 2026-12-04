@@ -179,9 +179,10 @@ def test_the_reading_is_asked_only_where_a_tell_is_taken_and_goes_in_after_tell(
     assert json.loads(reply.raw_output)["asks"] == ASKS_HEAR and len(mind.asked) == 1 and "asks" not in reply.sampling
 
 
-def test_the_reading_asks_the_words_the_second_words_read_passed():
+def test_the_reading_and_the_no_are_the_words_the_words_reads_passed():
     """research/relay3/words-registration-2.md, arm A2 (72 of 72 visits read, 0 of 120 other lines): the question,
-    byte for byte. A change here is a new wording, and a new read."""
+    byte for byte. words-registration-3.md, H3 (0 of 72 answers against the no): the state's value and the tail.
+    A change here is a new wording, and a new read."""
     assert llm.asks_prompt("Rine Rolen", "Kane Midemi", "Tell Anri Isneor to come find me.", "Anri Isneor") == (
         'Reply with JSON only: {"come":"no|yes"}\n\nRine Rolen said to Kane Midemi: "Tell Anri Isneor to come find me."'
         "\n\nDoes this line ask for Anri Isneor to come to Rine Rolen? yes only if Rine Rolen's words want Anri Isneor"

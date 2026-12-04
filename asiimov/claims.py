@@ -69,7 +69,7 @@ COME_STATE = "you go to them"
 # to come later anyway). It is the engine's truth: a no writes nothing, and the same line told again draws nothing new.
 # And it is said in the hearer's own voice, naming the asker (Steering 03:13Z, after the second read: 8 of 72
 # answers to "no, not now and not later" still said "I'll come when I have time, not before"): the reply has said
-# the no itself before it writes `says`. The words read's to pass.
+# the no itself before it writes `says`. The third words read: 0 of 72 against it.
 COME_STATES = {"yes": "yes, when you have time of your own", "no": "no: I am not going to {asker}, now or later"}
 
 

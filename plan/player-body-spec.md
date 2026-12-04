@@ -719,9 +719,11 @@ byte-identical to reach-1's (only the engine field differs).
     lapses (`come_lapsed`).
   - **The hearer says what was drawn (R3).** Where the delivery is voiced (relay-2b), the hearer's turn states the
     drawn answer first, as a field with one value before `says` ("you go to them": "yes, when you have time of
-    your own", or "no, not now and not later"), and the tail says so in the place of "You do nothing more about it
-    now." The no is final, as it is in the engine (a plain "no" was answered with a promise to come later in 26
-    of 72 answers of the first words read). The words can't promise what the engine didn't draw. A delivery that isn't voiced is drawn in silence.
+    your own", or "no: I am not going to <the asker>, now or later"), and the tail says so in the place of "You do
+    nothing more about it now." The no is final, as it is in the engine, and it is said in the hearer's own
+    voice, so the reply has made it before it writes `says`: a plain "no" was answered with a promise to come
+    later in 26 of 72 answers of the first words read, "no, not now and not later" in 8 of 72 of the second, and
+    this value in 0 of 72 of the third. The words can't promise what the engine didn't draw. A delivery that isn't voiced is drawn in silence.
   - **Bodies (R5).** A body a player holds gets no request (53) and walks none: no errand sets off in it, and
     one under way when the player took it reaches nobody within the hour of the player's last order, with or
     without the hold (`Claims._come_waits`, as a delivery's `_errand_waits`; Review at #138). The asker's own body is the
@@ -733,7 +735,7 @@ byte-identical to reach-1's (only the engine field differs).
     player holds and has ordered within the hour. A
     world without the stake, or with nobody playing, is engine 55's log (pinned on a played relay world,
     `tests/test_relay3.py`). The $0 sizing and its seven bars are in the shared folder
-    (results/s16b/relay-3-sizing); the two words reads are registered in research/relay3/words-registration.md and words-registration-2.md.
+    (results/s16b/relay-3-sizing); the three words reads are registered in research/relay3/words-registration.md, -2.md and -3.md.
 - **A deliberation can't name `tell`** (Review, #126): its reply names only what its menu or a plan's step
   offers (`verbs.MIND_ACTS`), so a stray "tell" there is an unknown action, as in engine 48.
 - **`tell` is a row of the verb table** (`Sim._do_tell`): tell(whom, claim), the claim by its id, by default what
