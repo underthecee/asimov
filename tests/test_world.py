@@ -249,7 +249,7 @@ GOLDEN = {"1": "fa6d1e9898c97fe570590e1ad322d952375b2941c4828001b5ea933c6e4d369b
           "55": "d6e43bfd8c9d658879e4c66c1ea19d5fc1c83dacac31db7d3d47ba8e05f50a8e",  # contract-1, promises the world holds as records behind `contracts`; a world without the stake logs what it did
           "56": "294676ff1aff239f1ff2be00e6c0a2916c0cf2e6e1b79cb24fcb527d1d81d7a6",  # relay-3, a request a tell carries is drawn and walked behind `relay.come`; a world without it logs what it did
           "57": "d893e346b6d41e4ac68842fe44effe7e1380c5fdf81a84647dcc6c9992c45328",  # contract-1b, after relay-3: days count from 1 in every word the engine writes, and in a world with `contracts` a typed answer opens with the debt each way; this world differs from 56 by the day's number alone
-          "contract-1c": "ac0703ff0dbce357396b32f71c5d477c2457ba818a35e79b3415fcab2a486e84"}  # contract-1c, before its number (58): in a world with `contracts`, a typed line read as claiming a debt no promise holds is answered by the engine's settled line; this world differs from 57 by the engine name alone
+          "58": "1ea4aa894b4427d2ed09c3ec616097c0e019d734058b45315e77923be156668d"}  # contract-1c, after contract-1b: in a world with `contracts`, a typed line read as claiming a debt no promise holds is answered by the engine's settled line; this world differs from 57 by the engine name alone
 
 
 def test_log_changes_bump_the_engine_version():
