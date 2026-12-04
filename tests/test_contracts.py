@@ -644,48 +644,113 @@ def test_a_later_answer_says_what_is_owed_between_the_two():
     p = mind2.of("answer", t2["id"])[-1].prompt
     assert f"refused them 0 times. You owe {me2['name']} nothing. {me2['name']} owes you 5 coin by dusk today." in p
     assert "owe them nothing" not in p and contracts.HELD_NO in p and "That promise stands" not in p
-    # and its answer opens with the debt each way, each a field of one value, before its words (the words read: one
-    # answer in eight turned a debt round, twice; Steering 2026-12-03 12:16Z; contract-1b: both ways, on every typed line)
+    # and its answer opens with what it is owed, a field of one value, before its words (the words read: one answer
+    # in eight turned that debt round, twice; Steering 2026-12-03 12:16Z). A villager that owes keeps the plain answer
     req2, req = mind2.of("answer", t2["id"])[-1], mind.of("answer", t["id"])[-1]
-    assert req2.view["hands"] == [["you owe them", "nothing"], ["owed to you", "5 coin by dusk today"]]
-    assert req.view["hands"] == [["you owe them", "1 food by dusk today"], ["owed to you", "nothing"]]
-    assert 'For kind=answer: {"you owe them":"nothing","owed to you":"5 coin by dusk today","says":"..."' in req2.prompt
+    assert req2.view["hands"] == [["owed to you", "5 coin by dusk today"]] and "hands" not in req.view
+    assert 'For kind=answer: {"owed to you":"5 coin by dusk today","says":"..."' in req2.prompt
     schema = schema_for(req2)
-    assert list(schema["properties"])[:2] == ["you owe them", "owed to you"] == schema["required"][:2]
+    assert list(schema["properties"])[0] == "owed to you" == schema["required"][0]
     assert schema["properties"]["owed to you"] == {"type": "string", "enum": ["5 coin by dusk today"]}
-    assert schema["properties"]["you owe them"] == {"type": "string", "enum": ["nothing"]}
-    out = json.loads(mind2.decide(req2).raw_output)
-    assert (out["you owe them"], out["owed to you"]) == ("nothing", "5 coin by dusk today")
+    assert json.loads(mind2.decide(req2).raw_output)["owed to you"] == "5 coin by dusk today"
+    assert "owed to you" not in req.prompt and "owed to you" not in schema_for(req)["properties"]
+    sim3, me3, t3, mind3 = pair()
+    say(sim3, t3, "Good day to you.")
+    assert "you owe them nothing" in mind3.of("answer", t3["id"])[-1].prompt  # nothing open: the line as it was
 
 
-def test_an_answer_to_a_typed_line_opens_with_the_debt_each_way_even_where_there_is_none():
-    """contract-1b (Steering 2026-12-04 02:06Z, from contract-1's AI playtest): "You still owe me a loaf", typed
-    to two villagers who owed nothing, was agreed to by both and then passed on as fact. The prompt said "you owe
-    them nothing" inside its food sentence. Now the debt each way is the answer's first two fields, "nothing"
-    where none is open, and the tail says both."""
-    sim, me, t, mind = pair()
-    say(sim, t, "You still owe me a loaf. Don't forget our deal.")
-    req = mind.of("answer", t["id"])[-1]
-    both = f"so you owe them nothing. {me['name']} owes you nothing. Nothing else changes hands"
-    assert both in req.prompt and req.view["hands"] == [["you owe them", "nothing"], ["owed to you", "nothing"]]
-    assert 'For kind=answer: {"you owe them":"nothing","owed to you":"nothing","gives":"food|nothing","says":"..."' in req.prompt
-    schema = schema_for(req)
-    assert list(schema["properties"])[:3] == ["you owe them", "owed to you", "gives"]  # the debt, then what it does, then its words
-    assert all(schema["properties"][k] == {"type": "string", "enum": ["nothing"]} for k in ("you owe them", "owed to you"))
-    out = json.loads(mind.decide(req).raw_output)
-    assert (out["you owe them"], out["owed to you"]) == ("nothing", "nothing")
-    # the prompts its words are written on once the line has been heard say the same, and carry the same fields
-    assert set(req.told) == {"food", "nothing"} and all(both in p and '"you owe them":"nothing","owed to you":"nothing"' in p
-                                                         for p in req.told.values())
-    # an answer to a keyed offer states no debt where none is open, as before; nor does a world without the stake
-    put(sim, {"kind": "act", "action": "offer", "target": t["id"], "give": {"coin": 5}, "want": {"food": 1}})
-    offer = mind.of("answer", t["id"])[-1]
-    assert offer.view.get("trade") and "hands" not in offer.view and "owes you nothing" not in offer.prompt
-    sim0, me0, t0, mind0 = pair(contracts=False)
-    say(sim0, t0, "You still owe me a loaf.")
-    plain = mind0.of("answer", t0["id"])[-1]
-    assert "hands" not in plain.view and "owes you nothing" not in plain.prompt and "you owe them nothing." in plain.prompt
-    assert all("owes you nothing" not in p for p in plain.told.values())
+@pytest.mark.parametrize("how", ["settles", "idles", "cant"])
+def test_what_a_taken_body_owes_with_no_due_time_waits_an_hour_for_the_player(how):
+    # Review at #136 (reviews/repros/contract-1/owedbody.py): the rule handed an `owed` clause over, or broke it, in
+    # the name of a body the player had just taken. Steering 2026-12-03 23:50Z: for an hour after each order it is
+    # the player's to settle; after an idle hour the body's own day keeps its word, or finds it can't
+    sim, me, t, _ = pair()
+    put(sim, promise(t, give={"coin": 3}, theirs={"food": 1}))  # t owes the body 1 food
+    c = record(sim)["clauses"][1]
+    c["owed"], c["misses"], c["will"], c["weighed"] = 1, 3, 1, record(sim)["id"]  # as _deliver_ended leaves it
+    t["inv"]["food"], food = (0 if how == "cant" else 2), me["inv"]["food"]
+    sim._eat = lambda a: None
+    n = len(sim.events)
+    sim.step([{"kind": "possess", "agent": t["id"]}])  # the player takes the one who owes; the two stay in reach
+    assert sim._possessed(t) and not sim._possessed(me) and sim._near(t, me)
+    run(sim, sim.state["tick"] + 3)
+    assert not of(sim.events[n:], "kept", "breach") and c["state"] == "open"  # nothing by rule in the player's hour
+    if how == "idles":  # no order for an hour: its own day hands it over, as any villager's would
+        (kept,) = of(run(sim, sim.state["tick"] + S.IDLE_TICKS), "kept")
+        assert kept.actor == t["id"] and sim.events[kept.parents[-1]].kind != "act" and sim._possessed(t)
+        assert kept.data["gives"] == {"food": 1} and sim.state["contracts"]["open"] == []
+        return
+    evs = put(sim, {"kind": "act", "action": "settle", "target": me["id"]})
+    (rc,) = [e for e in of(evs, "receipt") if e.data["action"] == "settle"]
+    if how == "settles":  # the player hands it over, as it would a due clause
+        (kept,) = of(evs, "kept")
+        assert kept.actor == t["id"] and kept.data["gives"] == {"food": 1} and rc.data["why"] == "settled"
+        assert me["inv"]["food"] == food + 1 and sim.state["contracts"]["open"] == []
+    else:  # or can't, and no word is broken in its name while the hour runs
+        assert (rc.data["ok"], rc.data["why"]) == (False, "nothing to give") and not of(evs, "kept", "breach")
+        n = len(sim.events)
+        for _ in range(S.IDLE_TICKS + 1):  # (stepped bare: the log's own check wants the `missed` events this
+            t["inv"]["food"] = 0           # test's clause never had; its work brings food in, taken away here)
+            sim.step([])
+        (br,) = of(sim.events[n:], "breach")  # the hour over, its own day finds it has nothing to hand over
+        assert br.actor == t["id"] and br.data["why"] == "couldn't" and br.tick >= rc.tick + S.IDLE_TICKS
+
+
+@pytest.mark.parametrize("how", ["settles", "idles", "stays"])
+def test_a_delivery_under_way_when_a_player_takes_the_body_waits_an_hour_for_the_player(how):
+    # the same rule for an errand that had set out. The player settles it by hand; or leaves the body idle, and
+    # after the hour its own day walks on and hands it over; or keeps the body busy past the due time, which is no
+    # fault of the body's: it owes it at the next slot (`missed`, why "held"), not counted toward its misses
+    sim, me, t, _ = pair()
+    con = of(put(sim, promise(t, give={"coin": 3}, theirs={"food": 1})), "contract")[0]
+    t["override"] = None
+    t.update(place=next(p for p in ("woods", "market", "plaza", "workshop") if p != me["place"]), route=None)
+    n, took = len(sim.events), None
+    while sim.state["tick"] < DUSK + 2:
+        m, acts, done = len(sim.events), [], of(sim.events[n:], "kept")
+        if of(sim.events[n:], "deliver_due") and took is None:
+            acts, took = [{"kind": "possess", "agent": t["id"]}], sim.state["tick"]
+        elif how == "settles" and took is not None and sim._near(t, me) and not done:
+            acts = [{"kind": "act", "action": "settle", "target": me["id"]}]
+        elif how == "settles" and took is not None and not done:
+            t.update(place=me["place"], route=None)  # the player walks its body over
+        elif how == "stays" and took is not None:
+            acts = [{"kind": "act", "action": "say", "target": me["id"], "text": "Wait."}]  # any order: the hour restarts
+        sim.step(acts)
+        check(sim, m)
+    evs, c = sim.events[n:], con.data["clauses"][1]
+    assert took is not None and not of(evs, "breach")
+    if how == "stays":
+        (miss,) = of(evs, "missed")
+        assert miss.tick == DUSK + 1 and miss.actor == t["id"] and not of(evs, "kept")
+        assert miss.data == {"contract": con.id, "clause": 1, "to": me["id"], "due": TICKS_PER_DAY + NOON, "why": "held"}
+        now = record(sim)["clauses"][1]
+        assert (now["state"], now["due"], now.get("misses", 0)) == ("open", TICKS_PER_DAY + NOON, 0)
+        return
+    (kept,) = of(evs, "kept")
+    assert not of(evs, "missed") and sim.state["contracts"]["open"] == [] and kept.parents[0] == con.id and c["due"] == DUSK
+    by = sim.events[kept.parents[-1]]
+    if how == "settles":
+        assert by.kind == "act" and t["override"] is None  # and the errand ends with its clause
+    else:
+        assert by.kind == "deliver_due" and kept.tick >= took + S.IDLE_TICKS and sim._possessed(t)
+
+
+@pytest.mark.parametrize("idle", [False, True])
+def test_a_players_own_word_is_never_kept_for_it_and_is_broken_past_its_due_time(idle):
+    # C6, C7, as Steering confirmed 2026-12-03 23:53Z: what the player itself promised is handed over only by its
+    # `settle`, whether it keeps its body busy or leaves it idle, and past due it is a breach, because it chose it
+    sim, me, t, _ = pair()
+    put(sim, promise(t, want={"food": 1}, mine={"coin": 5}))  # food now, on credit: the body owes 5 coin by dusk
+    n = len(sim.events)
+    while sim.state["tick"] < DUSK + 2:
+        m = len(sim.events)
+        sim.step([] if idle else [{"kind": "act", "action": "say", "target": t["id"], "text": "Soon."}])
+        check(sim, m)
+    evs = sim.events[n:]
+    (br,) = of(evs, "breach")
+    assert br.actor == me["id"] and br.tick == DUSK + 1 and br.data["why"] == "late"
+    assert not of(evs, "kept", "missed", "weighed", "deliver_due")
 
 
 def test_a_line_once_heard_is_answered_on_what_the_two_owe_each_other():
@@ -700,7 +765,18 @@ def test_a_line_once_heard_is_answered_on_what_the_two_owe_each_other():
     assert req.view["gives"] == ["food", "nothing"] and set(req.told) == {"food", "nothing"}
     for p in (req.prompt, *req.told.values()):
         assert owes in p and "owe them nothing" not in p
-        assert '"you owe them":"1 food by dusk today","owed to you":"nothing"' in p
+    # and where the speaker is the one who owes, the heard line's prompt states it beside the field that says so
+    sim2, me2, t2, mind2 = pair()
+    put(sim2, promise(t2, give={}, want={"food": 1}, mine={"coin": 5}))
+    say(sim2, t2, "Don't forget our deal.")
+    req2 = mind2.of("answer", t2["id"])[-1]
+    for p in (req2.prompt, *req2.told.values()):
+        assert f"You owe {me2['name']} nothing. {me2['name']} owes you 5 coin by dusk today." in p
+        assert '"owed to you":"5 coin by dusk today"' in p and "owe them nothing" not in p
+    # a world with no open promise is told what engine 55 told it
+    sim3, me3, t3, mind3 = pair()
+    say(sim3, t3, "Don't forget our deal.")
+    assert all("you owe them nothing." in p and "owes you" not in p for p in mind3.of("answer", t3["id"])[-1].told.values())
     assert req.view["typed"]["told"] == {g: S.prompt_hash(p) for g, p in req.told.items()}
 
 

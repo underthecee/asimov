@@ -57,9 +57,12 @@ STANDS = "That promise stands."
 HAND_NOW = ["you hand over now", "nothing"]
 # The same form for a later talk with someone who owes the listener (Steering 2026-12-03 12:16Z). Reworded once, the
 # sentence still left one answer in eight turning the debt round ("You'll have your 5 coin by noon tomorrow", 3 of
-# 24 in two reads): the answer opens with what is owed to the listener, a field of one value (Contracts._owed_states)
+# 24 in two reads): the answer opens with what is owed to the listener, a field of one value (Contracts._owed_state)
+# It is not extended. contract-1b's words read (2026-12-04, registration G11) put the debt each way, "nothing" where
+# none is open, first in every answer to a typed line: 32B wrote the fields right in 228 of 228 and still went along
+# with a debt the player made up in 68 of 72 (54 of 72 without them). A state-first field holds what is handed over
+# now; it does not hold who owes whom against the speaker's own line (reviews/lessons.md L48).
 OWED_TO = "owed to you"
-OWE_THEM = "you owe them"  # contract-1b: what the listener owes the speaker, the first field of a typed answer
 
 
 def paid_ahead(held, why, give: dict, want: dict) -> bool:
@@ -197,21 +200,18 @@ class Contracts:
             text = " You have already made up your mind: you turn it down. Tell them no."
         return text + talk_record_line(name, given, refused).replace(OWE_NOTHING, "") + CLOSE
 
-    def _tail_owed(self, a: dict, sp: dict, tail: str, typed: bool = False) -> str:
+    def _tail_owed(self, a: dict, sp: dict, tail: str) -> str:
         """An answer's tail in a world that holds promises: where a clause is open between the two, the record
         line's "you owe them nothing" gives way to what is owed, each way, and to "nothing" said of the side that
         owes nothing. A held no to the speaker's line is then a no to anything beyond what the listener owes them:
         "you won't give them food" beside its own promise of food reads as calling the promise off (the words
-        read, 5 of 24). `typed` (contract-1b): the answer to a typed line states the debt each way even where
-        nothing is open, as its first fields do (_owed_states). Any other tail is untouched."""
+        read, 5 of 24). Any other tail is untouched."""
         if self._contract_params() is None:
             return tail
         mine = [f"You owe {sp['name']} {x}." for x in self._owed_said(a["id"], sp["id"])]
         theirs = [f"{sp['name']} owes you {x}." for x in self._owed_said(sp["id"], a["id"])]
-        if OWE_NOTHING not in tail:
+        if not (mine or theirs) or OWE_NOTHING not in tail:
             return tail
-        if not (mine or theirs):
-            return tail.replace(OWE_NOTHING, OWE_NOTHING + f" {sp['name']} owes you nothing.") if typed else tail
         if mine:
             tail = tail.replace(HELD_NO, HELD_NO_OWING)
         said = mine + ([STANDS] if mine else [f"You owe {sp['name']} nothing."]) \
@@ -226,25 +226,15 @@ class Contracts:
                 + ("when you next meet" if r["clauses"][i].get("owed") else self._due(r["clauses"][i]["due"], said=True))
                 for r, i in self._owed(by, to)]
 
-    def _owed_states(self, a: dict, sp: dict, tail: str, typed: bool = False) -> list:
-        """The fields a later talk's answer opens with, each [name, its one value], where the tail states that
-        value. OWED_TO: what the speaker owes the listener (the words read: one answer in eight turned that debt
-        round). `typed`, contract-1b (Steering 2026-12-04 02:06Z): the answer to a typed line opens with the debt
-        each way, OWE_THEM first and "nothing" where nothing is open. contract-1's AI playtest: "You still owe me
-        a loaf", said to two villagers who owed nothing, was agreed to by both, with "you owe them nothing" in
-        the prompt's food sentence; a field before the words is what held the paid-ahead yes (HAND_NOW)."""
+    def _owed_state(self, a: dict, sp: dict, tail: str) -> list | None:
+        """The field a later talk's answer opens with (OWED_TO): [name, what the speaker owes the listener], where
+        the tail states that debt; None anywhere else."""
         if self._contract_params() is None:
-            return []
-        name = sp["name"]
-        mine, theirs = self._owed_said(a["id"], sp["id"]), self._owed_said(sp["id"], a["id"])
-        owed_ok = all(f"{name} owes you {x}." in tail for x in theirs) if theirs else f"{name} owes you nothing." in tail
-        if not typed:
-            return [[OWED_TO, " and ".join(theirs)]] if theirs and owed_ok else []
-        owe_ok = all(f"You owe {name} {x}." in tail for x in mine) if mine \
-            else OWE_NOTHING in tail or f"You owe {name} nothing." in tail
-        if not (owe_ok and owed_ok):
-            return []
-        return [[OWE_THEM, " and ".join(mine) or "nothing"], [OWED_TO, " and ".join(theirs) or "nothing"]]
+            return None
+        owed = self._owed_said(sp["id"], a["id"])
+        if not owed or any(f"{sp['name']} owes you {x}." not in tail for x in owed):
+            return None
+        return [OWED_TO, " and ".join(owed)]
 
     # ------------------------------------------------------------------ making one
     def _later_limit(self, a: dict, t: dict, later: dict, landing: bool = False) -> str | None:
