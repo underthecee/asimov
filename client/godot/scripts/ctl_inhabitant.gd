@@ -63,6 +63,7 @@ var trade_later_spin := {"give": {}, "want": {}}  # their count boxes
 var trade_dues := []         # the due times the Trade panel offers now, soonest first (ticks)
 var promises := {}           # contract-1: the contracts you are part of, followed from events (promise_list.gd)
 var promises_at := 0         # how many of the client's seen events that list has taken in
+var promises_soon := {}      # contract-1b: the clauses already said to be due soon (promise_list.due_soon)
 var _menu_key := ""
 var _caught_up := false
 var _talk_key := ""
@@ -1115,7 +1116,10 @@ func _refresh_promises() -> void:
 	for e in client.seen_events.slice(promises_at):
 		Promises.take(promises, e, int(client.me["id"]))
 	promises_at = client.seen_events.size()
-	var said := Promises.lines(promises, int(client.me["id"]), names, int(client.view["tick"]))
+	var now := int(client.view["tick"])
+	for line in Promises.due_soon(promises, int(client.me["id"]), names, now, promises_soon):
+		_append(ui["feed"], "[color=#8a93a6]%s[/color]  %s\n" % [Words.clock(now, client.ticks_per_day()).split(", ")[1], line])
+	var said := Promises.lines(promises, int(client.me["id"]), names, now)
 	ui["promises"].visible = not said.is_empty()  # shown only while a promise stands or a broken word is unmended
 	ui["promises_head"].visible = not said.is_empty()
 	ui["promises"].text = "\n".join(said)

@@ -12,6 +12,7 @@ const DAY := 144                            # sim.TICKS_PER_DAY
 const DUE_MIN := 6                          # contracts.DUE_MIN: a due time is at least an hour off as the offer lands
 const MAX_DAYS := 2                         # contracts.DEFAULTS: max_days, max_food, max_coin
 const MAX := {"food": 3, "coin": 30}
+const SOON := 12                            # contract-1b: two hours, in ticks; a clause you owe this near its due time is said once
 
 
 static func held(act: Dictionary) -> bool:
@@ -151,3 +152,25 @@ static func lines(book: Dictionary, me_id: int, names: Dictionary, tick: int) ->
 		for x in group:
 			out.append(x[1])
 	return out
+
+
+static func due_soon(book: Dictionary, me_id: int, names: Dictionary, tick: int, said: Dictionary) -> Array:
+	## contract-1b (Steering 2026-12-04 05:22Z): what you owe that falls due within SOON ticks, a line each, said once
+	## per clause and due time (`said` remembers them; a missed clause due again is said again). Read off the same
+	## events as the list, with no event of its own: the engine's log is untouched. Yours whether you promised it or
+	## the body owed it before you took it.
+	var out := []
+	for cid in book:
+		for i in book[cid].size():
+			var c: Dictionary = book[cid][i]
+			if c["state"] != "open" or int(c["by"]) != me_id or c["due"] == null:
+				continue
+			var left := int(c["due"]) - tick
+			var key := "%d:%d:%d" % [int(cid), i, int(c["due"])]
+			if left < 0 or left > SOON or said.has(key):
+				continue
+			said[key] = true
+			out.append([int(c["due"]), "[color=#e0b050]Due soon: you owe %s %s %s.[/color]" % [
+					str(names.get(int(c["to"]), "someone")), Offer.words(c["what"], {}), when(c["due"], tick)]])
+	out.sort_custom(func(a, b): return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))
+	return out.map(func(x): return x[1])
