@@ -1,10 +1,14 @@
 """--sandbox (Steering 2026-12-02): the play session's world flags as one preset, so a play world can't be started
-with one left off. It sets --things --hold --typed --consent private; a reopen keeps the usual refusals."""
+with one left off. It sets --things --hold --typed --consent private and, since joon's play kept the relay bet
+(2026-12-04), --relay --relay-voice; a reopen keeps the usual refusals."""
 import json
 
 import pytest
 
 from asiimov import live
+from asiimov.claims import RELAY, VOICE
+
+BUILD_1 = ["--things", "--hold", "--typed", "--consent", "private"]  # the preset as it was until relay joined it
 
 
 def started(monkeypatch, out, argv):
@@ -20,20 +24,40 @@ def started(monkeypatch, out, argv):
     return seen
 
 
-def test_the_preset_starts_a_world_with_things_hold_typed_and_private_consent(monkeypatch, tmp_path):
+def test_the_preset_starts_a_world_with_things_hold_typed_private_consent_and_relay_with_its_voice(monkeypatch, tmp_path):
     seen = started(monkeypatch, tmp_path / "w", ["--sandbox"])
     assert "things" in seen["stakes"] and "hold" in seen["stakes"]
     assert seen["talk"]["consent"] == "private" and seen["talk"]["typed"]
+    assert seen["stakes"]["relay"] == {**RELAY, "voice": VOICE}  # the world joon played on 2026-12-03
 
 
-def test_the_preset_is_the_four_flags_written_out(monkeypatch, tmp_path):
-    """Steering 10:36Z: the genesis a --sandbox world records is byte for byte the one the four flags set by hand
+def test_the_preset_is_its_flags_written_out(monkeypatch, tmp_path):
+    """Steering 10:36Z: the genesis a --sandbox world records is byte for byte the one its flags set by hand
     record, so the preset can't drift from what it stands for."""
     a = started(monkeypatch, tmp_path / "a", ["--sandbox"])
-    b = started(monkeypatch, tmp_path / "b", ["--things", "--hold", "--typed", "--consent", "private"])
+    b = started(monkeypatch, tmp_path / "b", BUILD_1 + ["--relay", "--relay-voice"])
     g = json.loads(a["genesis"])
-    assert g["kind"] == "genesis" and {"things", "hold", "talk"} <= set(g["data"]["population"]["stakes"]), g["data"].keys()
+    assert g["kind"] == "genesis" and {"things", "hold", "talk", "relay"} <= set(g["data"]["population"]["stakes"]), g["data"].keys()
     assert a == b
+    assert a == started(monkeypatch, tmp_path / "c", ["--sandbox", "--relay", "--relay-voice"])  # naming them again is no harm
+
+
+def test_the_start_line_says_whether_the_world_relays(monkeypatch, tmp_path, capsys):
+    started(monkeypatch, tmp_path / "a", ["--sandbox"])
+    assert "consent private, typed, relay with voice, ws://" in capsys.readouterr().err
+    started(monkeypatch, tmp_path / "b", BUILD_1 + ["--relay"])
+    assert "consent private, typed, relay, ws://" in capsys.readouterr().err
+    started(monkeypatch, tmp_path / "c", BUILD_1)
+    assert "consent private, typed, ws://" in capsys.readouterr().err
+
+
+def test_a_world_started_without_the_preset_is_what_its_own_flags_say(monkeypatch, tmp_path):
+    """Relay joined the preset in the launcher alone: no engine default moved. Build 1's flags by hand still start a
+    world with no relay stake, and a world with no flags has none of the preset's stakes."""
+    b1 = started(monkeypatch, tmp_path / "b1", BUILD_1)
+    assert {"things", "hold"} <= set(b1["stakes"]) and "relay" not in b1["stakes"]
+    plain = started(monkeypatch, tmp_path / "plain", [])
+    assert not {"things", "hold", "relay"} & set(plain["stakes"]) and not plain["talk"]["typed"]
 
 
 def test_the_preset_refuses_another_consent_and_a_world_started_without_it(monkeypatch, tmp_path):
@@ -42,3 +66,15 @@ def test_the_preset_refuses_another_consent_and_a_world_started_without_it(monke
     started(monkeypatch, tmp_path / "plain", [])
     with pytest.raises(SystemExit, match="started without"):
         started(monkeypatch, tmp_path / "plain", ["--sandbox"])
+
+
+def test_a_build_1_world_reopens_as_itself_and_the_preset_says_how(monkeypatch, tmp_path):
+    """A world started under the preset as it was has no relay stake, and a stake applies to a new world only. The
+    preset refuses it and says to reopen without --sandbox; reopened so, it is the world it was."""
+    first = started(monkeypatch, tmp_path / "old", BUILD_1)
+    with pytest.raises(SystemExit, match="started without --relay; it applies to a new world; --sandbox sets it, so "
+                                         "reopen this world without --sandbox"):
+        started(monkeypatch, tmp_path / "old", ["--sandbox"])
+    again = started(monkeypatch, tmp_path / "old", [])
+    assert again == first and "relay" not in again["stakes"]
+    assert again == started(monkeypatch, tmp_path / "old", BUILD_1)

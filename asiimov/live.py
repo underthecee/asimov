@@ -1198,12 +1198,16 @@ def narrator_from_args(args, kind: str):
     return narrate.LLMNarrator(url, model, key)
 
 
-SANDBOX = {"things": True, "hold": True, "typed": True, "consent": "private"}  # Build 1's play surface (Steering 2026-12-02)
+# The play surface as one preset. Build 1's (Steering 2026-12-02): things, hold, typed, private consent. relay and its
+# voice joined on 2026-12-04, when joon's play kept the relay bet. How the minds are served (--answer-first,
+# --plan-lane) is not a world flag and stays out of it.
+SANDBOX = {"things": True, "hold": True, "typed": True, "consent": "private", "relay": True, "relay_voice": True}
 
 
 def apply_sandbox(args) -> None:
     """--sandbox: the play session's world flags as one preset, so none can be left off (things, hold, typed, private
-    consent). On a reopen, the usual checks refuse a world that was started without any of them."""
+    consent, relay and its voice). On a reopen, the usual checks refuse a world that was started without any of
+    them: such a world reopens without --sandbox, as the world it is."""
     if not args.sandbox:
         return
     if args.consent not in (None, SANDBOX["consent"]):
@@ -1245,11 +1249,11 @@ def main(argv=None):
     ap.add_argument("--relay", action="store_true",
                     help="relay-1, a new world only: what you say and do becomes claims that villagers hold and pass "
                          "on when they talk, and a villager who says it will tell someone is held to it: it goes and "
-                         "tells them in its free time, or the log says it never did. Not yet part of --sandbox")
+                         "tells them in its free time, or the log says it never did. Part of --sandbox")
     ap.add_argument("--relay-voice", action="store_true",
                     help="relay-2b, a new world only, with --relay: when one villager tells another something it "
                          "holds, it says it aloud in its own words (at most 3 times a day each), and the listener "
-                         "answers in a line. You hear what is said within your reach. Not part of --sandbox")
+                         "answers in a line. You hear what is said within your reach. Part of --sandbox")
     ap.add_argument("--contracts", action="store_true",
                     help="contract-1, a new world only: an offer may carry a promise (`later`: what each side hands "
                          "over by noon or dusk of a day). The world holds it: a villager comes to hand over what it "
@@ -1259,7 +1263,8 @@ def main(argv=None):
                     help="text-1, a new world only: a line typed with no chip may be given 1 food, on the decision "
                          "already held (consent private or nature). A script mind needs --hear-url to hear an ask")
     ap.add_argument("--sandbox", action="store_true",
-                    help="the sandbox's play preset: --things --hold --typed --consent private, together")
+                    help="the sandbox's play preset: --things --hold --typed --consent private --relay "
+                         "--relay-voice, together")
     ap.add_argument("--think", type=int, choices=[1, 2], default=0,
                     help="think-1, a new world with --consent private: the private decision thinks first, in one "
                          "short sentence (1) or two or three (2); the thought is logged and never shown")
@@ -1313,22 +1318,23 @@ def main(argv=None):
                         workers=args.workers or (64 if kind == "llm" else 1), talk=talk_params(args.consent, args.typed, args.think),
                         things=json.loads(json.dumps(THING_DEFAULTS)) if args.things else None, hold=args.hold,
                         relay=args.relay, voice=args.relay_voice, contracts=args.contracts)
+    preset = "; --sandbox sets it, so reopen this world without --sandbox" if args.sandbox else ""
     if args.contracts and "contracts" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --contracts; it applies to a new world")
     if args.things and "things" not in runner.sim.state.get("stakes", {}):
-        raise SystemExit(f"{args.out} was started without --things; it applies to a new world")
+        raise SystemExit(f"{args.out} was started without --things; it applies to a new world{preset}")
     if args.hold and "hold" not in runner.sim.state.get("stakes", {}):
-        raise SystemExit(f"{args.out} was started without --hold; it applies to a new world")
+        raise SystemExit(f"{args.out} was started without --hold; it applies to a new world{preset}")
     if args.relay and "relay" not in runner.sim.state.get("stakes", {}):
-        raise SystemExit(f"{args.out} was started without --relay; it applies to a new world")
+        raise SystemExit(f"{args.out} was started without --relay; it applies to a new world{preset}")
     if args.relay_voice and "voice" not in runner.sim.state.get("stakes", {}).get("relay", {}):
-        raise SystemExit(f"{args.out} was started without --relay-voice; it applies to a new world")
+        raise SystemExit(f"{args.out} was started without --relay-voice; it applies to a new world{preset}")
     params = runner.sim._talk_params()
     consent = params["consent"]
     if args.consent and args.consent != consent:
         raise SystemExit(f"{args.out} was started with consent {consent!r}; --consent applies to a new world")
     if args.typed and not params["typed"]:
-        raise SystemExit(f"{args.out} was started without --typed; it applies to a new world")
+        raise SystemExit(f"{args.out} was started without --typed; it applies to a new world{preset}")
     if kind == "llm" and params["typed"]:  # the minds arm hears as the script arm does: its own call, on its own model
         from .llm import Hearer
         mind.hear = Hearer(mind)
@@ -1340,8 +1346,10 @@ def main(argv=None):
         mind.hear = Hearer(LLMMind(args.hear_url, args.hear_model, temperature=args.temperature, api_key=args.hear_key,
                                    answer_first=args.answer_first))
         print(f"script hearing: {mind.hear.model}", file=sys.stderr, flush=True)
+    relay = runner.sim.state.get("stakes", {}).get("relay")
     print(f"{'reopened' if runner.reopened else 'new world'} {args.out} at tick {runner.sim.state['tick']}, "
-          f"engine {ENGINE_VERSION}, consent {consent}{', typed' if params['typed'] else ''}, "
+          f"engine {ENGINE_VERSION}, consent {consent}{', typed' if params['typed'] else ''}"
+          f"{', relay' + (' with voice' if 'voice' in relay else '') if relay else ''}, "
           f"ws://{args.host}:{args.port}/", file=sys.stderr, flush=True)
     narrator = narrator_from_args(args, kind)
     print(f"narrator: {getattr(narrator, 'model', 'off')}", file=sys.stderr, flush=True)
