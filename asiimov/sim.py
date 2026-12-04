@@ -41,7 +41,7 @@ from collections import defaultdict
 from dataclasses import asdict, replace
 
 from . import claims as claim_rules
-from .claims import ASK_NOTHING, COME_ASK, RELAY, SHOWN_ANSWER, SHOWN_DAY, cut as cut_quote, line as claim_line, said as claim_said, words as claim_words
+from .claims import ASKS_HEAR, RELAY, asks_come, SHOWN_ANSWER, SHOWN_DAY, cut as cut_quote, line as claim_line, said as claim_said, words as claim_words
 from .contracts import HAND_NOW, Contracts, later_ok, paid_ahead
 from .events import Event, canonical
 from .memory import (NAMED_KINDS, REFLECT_ASK, assemble_decide, assemble_prompt, is_bare_value, known_people, named_people, prompt_hash,
@@ -140,8 +140,9 @@ def asks_ask(who: str) -> str:
     """relay-3 (R1): what the answer's `asks` field is: the request the message carries for the one named under
     `tell`. The mind names it; the engine holds it on the tell and, when it reaches them, draws whether they come.
     It follows the tell sentence, as the field follows `tell`. The wording is the words read's to pass."""
-    return (f" asks is what that message asks of the one you name: come, if {who} wants them to come to {who};"
-            " nothing, if it asks nothing of them, or you name nobody.")
+    return (f" asks is what {who}'s message wants of the one you name. To pass a message on is {ASKS_HEAR}, whatever"
+            f" it is about: write that, and also when you name nobody. Write {asks_come(who)} only where {who}'s own"
+            f" words ask for that person to come to {who}.")
 
 
 def answer_tail(who: str, quoted: str, family: str = "", ask: str = "", choice: str = "", known: str = "",
@@ -556,8 +557,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 named, known, names_any = self._line_people(a, sp, occ["detail"], view)
                 known += self._open_tells(a, sp) + self._ended_tells(a, sp)
                 asks = tell_ask(sp["name"], len(telling) if spent else 0)
-                if self._come() is not None:  # relay-3 (R1): the request the message carries, beside whom it is for
-                    asks += asks_ask(sp["name"])
+                if (self._come() or {}).get("read") == "field":  # relay-3 (R1): the request the message carries,
+                    asks += asks_ask(sp["name"])  # beside whom it is for. Read from the line apart, it isn't asked here
             free = len(known) + len(asks)
             if off:  # deal-1: a keyed offer. Its answer is made already (the roll when it landed); what can still
                 # stop it is checked here, live, from the state the prompt shows, and the mind only words it
@@ -613,7 +614,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         if actions is not None and actions != self._offer(a, view):  # a crowd cut to nobody shown (rare)
             actions = view["offer"] = self._offer(a, view)
             situation = self._situation(a, view, kind, tail, free)
-        tell, heard = False, ()  # `states`: the answer's first fields, set above where a paid-ahead yes has one
+        tell, heard, asks_form = False, (), ()  # `states`: the answer's first fields, set above where a paid-ahead yes has one
         if kind == "answer" and relay:  # whom it may name. A line that names anyone (F-f, after the words read B4-3;
             # Steering 2026-12-03 09:00Z): only those it names, met or not (F-d). B4-3's field, without the name its
             # words meant, named someone else 22 times and "nobody" too seldom, so no tell may reach a person nobody
@@ -624,8 +625,15 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             offer = set(named) if names_any else set(view["people"])
             ids = [] if spent else sorted(offer - {a["id"], sp["id"], *passing})
             view["tell"], view["tell_ids"] = [self.state["agents"][i]["name"] for i in ids] + ["nobody"], ids
-            if self._come() is not None:  # relay-3 (R1): what the message asks of the one it is for; with nobody
-                view["asks"] = [COME_ASK, ASK_NOTHING] if ids else [ASK_NOTHING]  # to name, nothing
+            if self._come() is not None:  # relay-3 (R1): what the message asks of the one it is for: the plain
+                # case first; with nobody to name, that alone. read "line": the persona's prompt and grammar don't
+                # hold the field; the mind reads it from the player's line in a call apart, where a tell is taken
+                # (llm.asks_prompt), and puts it into the reply. The engine holds what the reply says either way
+                view["asks"] = [ASKS_HEAR, asks_come(sp["name"])] if ids else [ASKS_HEAR]
+                if self._come()["read"] == "line":
+                    view["asks_line"] = {"who": sp["name"], "to": a["name"], "line": occ["detail"]}
+                else:  # the form line shows both values, as it shows "a name|nobody" whatever tell offers
+                    asks_form = [ASKS_HEAR, asks_come(sp["name"])]
             tells = self._tell_states(a, sp)
             if tells:
                 view["tells"] = tells
@@ -636,11 +644,11 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         prompt, counts = assemble_prompt(a, self.state, kind, situation, actions=actions,
                                          move=kind == "answer" and bool(view.get("answers")),
                                          gives=kind == "answer" and bool(view.get("gives")), tell=tell, told=heard,
-                                         states=states, asks="asks" in view)
+                                         states=states, asks=asks_form)
         if kind == "answer" and told:  # text-1: the same prompt with each thing a hearing can find stated in the tail
             # (each fits "Here:" to its own room, on a copy: what the request's own prompt showed stays the view's)
             told = {g: assemble_prompt(a, self.state, kind, self._situation(a, json.loads(json.dumps(view)), kind, t, free),
-                                       tell=tell, told=heard, states=states, asks="asks" in view)[0]
+                                       tell=tell, told=heard, states=states, asks=asks_form)[0]
                     for g, t in told.items()}
             view["typed"]["told"] = {g: prompt_hash(p) for g, p in told.items()}
         # The mind gets a copy: whatever it does to the view must not reach world state.

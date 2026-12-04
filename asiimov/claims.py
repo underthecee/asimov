@@ -46,13 +46,29 @@ VOICE = {"a_day": 3}
 # tell and, when it reaches its hearer, the engine draws whether the hearer comes. base: the draw's limit out of 1000
 # before the hearer's nature (half its agreeableness, a quarter of its affinity toward the asker). A relay world
 # without it is engine 55's.
-COME = {"base": 250}
-COME_ASK = "come"  # the one request a tell can hold; an answer's `asks` field is this or ASK_NOTHING
-ASK_NOTHING = "nothing"
+# read (Steering 2026-12-04 02:04Z, after the first words read: the field as first worded said "come" on 42 of 120
+# lines that ask no visit): how the request is read from the player's line. "field": the answer's own `asks` field,
+# the plain case first (arm A1). "line": a call apart on the player's line alone, with nothing of the villager, made
+# by the mind only where the answer takes a tell (llm.asks_prompt; arm A2). The second read keeps one and this key
+# goes.
+COME = {"base": 250, "read": "field"}
+COME_READS = ("field", "line")
+COME_ASK = "come"  # the one request a tell can hold, as the log has it (the `tell` event's `ask`)
+# An answer's `asks` field: the plain case first, said as what it is, and the visit named with whom it is to
+ASKS_HEAR = "only to hear it"
+
+
+def asks_come(who: str) -> str:
+    """The `asks` value that holds a request to come to `who`, the one whose line it is."""
+    return f"to come to {who}"
+
+
 # R3: what the hearer does about a request it is told of is drawn by the engine before it speaks, and its turn states
 # it first, as a listener's turn states that nothing is done (HEARD_STATE): a field with one value, the true one.
 COME_STATE = "you go to them"
-COME_STATES = {"yes": "yes, when you have time of your own", "no": "no"}
+# The no is final (Steering 2026-12-04 02:10Z, after the first words read: 26 of 72 answers to a plain "no" promised
+# to come later anyway). It is the engine's truth: a no writes nothing, and the same line told again draws nothing new.
+COME_STATES = {"yes": "yes, when you have time of your own", "no": "no, not now and not later"}
 # How a recorded voice call is found beside its villager's own request of the tick (0), a reflection's retry (1)
 # and a private decision (2): the teller's line, and the listener's turn.
 PASS_ATTEMPT, HEARD_ATTEMPT = 3, 4

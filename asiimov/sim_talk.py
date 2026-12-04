@@ -9,7 +9,7 @@ import re
 import json
 from collections import defaultdict
 
-from .claims import COME_ASK
+from .claims import COME_ASK, asks_come
 from .memory import assemble_decide, prompt_hash
 from .minds import MindRequest
 from .sim_base import (
@@ -729,7 +729,8 @@ class Talk:
                           else {"tell_no": why})
         if whom is not None and why is None:
             # relay-3 (R1): the request the message carries, as the answer's own field names it; held on the tell
-            ask = COME_ASK if COME_ASK in self.events[eid].data.get("asks", ()) and (out or {}).get("asks") == COME_ASK else None
+            come = asks_come(self.state["agents"][occ["who"]]["name"])  # the value that names a visit to the speaker
+            ask = COME_ASK if come in self.events[eid].data.get("asks", ()) and (out or {}).get("asks") == come else None
             self._tell(a, whom, claim, [rid], ask)
         if answer is not None:
             deal = self.events[eid].data["deal"]

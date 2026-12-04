@@ -57,7 +57,7 @@ def pass_tail(who: str, claim: str, source: str = "", asker: str = "") -> str:
 # states that in HEARD_NOTHING's place. {asker}: the one who asks for it. The wording is the words read's to pass.
 HEARD_COME = {"yes": " {asker} asks you to come to them. You will: you go and find {asker} when you next have time of"
                      " your own.",
-              "no": " {asker} asks you to come to them. You will not go."}
+              "no": " {asker} asks you to come to them. You will not go, now or later."}
 
 
 def heard_tail(who: str, line: str, claim: str, fact: str, come: str = "") -> str:
