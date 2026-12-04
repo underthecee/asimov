@@ -9,7 +9,9 @@ from .claims import (
     cut as cut_quote,
 )
 from .memory import named_people
-from .sim_base import OCCASION_TICKS, SAY_MAX, TICKS_PER_DAY, _is_int, _quotable, offer_empty, offer_side
+from .sim_base import (
+    LISTEN_TICKS, OCCASION_TICKS, SAY_MAX, TICKS_PER_DAY, _clamp, _is_int, _quotable, offer_empty, offer_side,
+)
 
 # relay-1 (R12): how a tell ended, as the answer's tail states it to the one who asked for it
 TELL_ENDED = {"told": " You told {who} what {asker} asked you to pass on.",
@@ -135,6 +137,11 @@ class Claims:
             a["relayed"] = [d for d in a["relayed"] if d["origin"] in kept]
             if not a["relayed"]:
                 del a["relayed"]
+        if "comes" in a:  # relay-3: and how a request ended; one still open stays whatever is dropped
+            kept = {o["origin"] for o in cs}
+            a["comes"] = [d for d in a["comes"] if "end" not in d or d["origin"] in kept]
+            if not a["comes"]:
+                del a["comes"]
         return any(o is c for o in cs)
 
     def _pass(self, y: dict, x: dict, c: dict, eid: int, relay: bool = False) -> bool:
@@ -251,6 +258,15 @@ class Claims:
             talk.append(c)
         return next((c for c in talk if whom in c["about"][1:]), line)
 
+    def _tell_lines(self, a: dict, said, ids) -> dict[int, int]:
+        """relay-3: for each of `ids` an answer to the line `said` (its event) may name, the line a tell to them
+        would hold where that isn't the line being answered (_tell_claim): {whom: that line's `said` event}. What a
+        message asks of its hearer is read from the line the message carries, never from the question after it
+        (Review of #138 at c20b5d2; Steering 2026-12-04 04:33Z)."""
+        line = next((c for c in a.get("claims", []) if c["origin"] == said), None)
+        held = {i: self._tell_claim(a, line, i) for i in ids}
+        return {i: c["origin"] for i, c in held.items() if c is not None and c["origin"] != said}
+
     def _passing(self, a: dict, sp: dict) -> list[int]:
         """relay-1b (F-b, widened after the words read B4-2; Steering 2026-12-03 08:16Z): those between whom and `a`
         speaker `sp`'s message already passes, in either direction, by what the world holds: someone `a` is still
@@ -331,16 +347,18 @@ class Claims:
         done = [d for d in a.get("relayed", []) if (d["to"], d["origin"]) != (r["to"], r["origin"])]
         a["relayed"] = done + [{"to": r["to"], "for": r["for"], "origin": r["origin"], "end": end}]
 
-    def _tell(self, a: dict, whom: int, c: dict, parents) -> int:
+    def _tell(self, a: dict, whom: int, c: dict, parents, ask: str | None = None) -> int:
         """relay-1 (R5): `a` takes it on itself to tell `whom` its claim `c` (checked: _tell_no). The engine holds it
         from here: a `tell` event that names its errand day (_errand_day), an open relay in a's state, and an errand
-        in its free time from that day on (_tell_due)."""
+        in its free time from that day on (_tell_due). relay-3 (R1): `ask`, the request the message carries for
+        `whom` as the answer's own field named it, is held on the tell and travels with it."""
         agents, tick = self.state["agents"], self.state["tick"]
         day = self._errand_day(a, c["by"])
-        tid = self._emit("tell", "rule", a["id"], {"to": whom, "claim": c["id"], "for": c["by"], "day": day},
+        more = {"ask": ask} if ask else {}
+        tid = self._emit("tell", "rule", a["id"], {"to": whom, "claim": c["id"], "for": c["by"], "day": day, **more},
                          [*parents, c["id"]])
         a.setdefault("relays", []).append({"to": whom, "origin": c["origin"], "for": c["by"], "event": tid, "tick": tick,
-                                           "day": day})
+                                           "day": day, **more})
         if "relayed" in a:  # R12: taken on again, its earlier end no longer speaks for this claim and person
             a["relayed"] = [d for d in a["relayed"] if (d["to"], d["origin"]) != (whom, c["origin"])]
             if not a["relayed"]:
@@ -409,7 +427,105 @@ class Claims:
         self._note(y["id"], f"told {x['name']} what {self.state['agents'][r['for']]['name']} asked me to pass on")
         self._met(y, x["id"])
         self._met(x, y["id"])
+        if r.get("ask") and self._come() is not None:
+            drawn = self._come_draw(x, r, tid)
+            for q in self.state.get("voice", []):  # R3: where the delivery is said aloud, the hearer's turn states it
+                if drawn and q["event"] == tid:
+                    q["come"] = drawn
         return tid
+
+    # ------------------------------------------------------------------ relay-3: a heard request becomes an act
+    def _come(self) -> dict | None:
+        """relay-3: this world's `come` part of the relay stake (claims.COME's parameters), or None: no answer has an
+        `asks` field, no tell holds a request, and the log is engine 55's."""
+        return (self._relay() or {}).get("come")
+
+    def _come_limit(self, x: dict, asker: dict) -> int:
+        """How likely `x` is to go to `asker` when it hears that `asker` asks for it, out of 1000 (R2): the stake's
+        base, half its agreeableness and a quarter of how it feels about the asker, as a kin's ask reads them."""
+        return _clamp(self._come()["base"] + x["traits"]["agreeableness"] // 2 + self._rel(x, asker["id"])["affinity"] // 4)
+
+    def _come_draw(self, x: dict, r: dict, tid: int) -> str | None:
+        """relay-3 (R2): the request tell `r` carried has reached its hearer `x` (the `told` event `tid`). One keyed
+        draw on (the line's origin, the hearer) decides whether it comes. A yes is a `come` event and a record in x's
+        state, an errand in its free time from here on (_come_due); a no writes nothing. The request is drawn once
+        for a line and a hearer: told it again, by a second teller, `x` neither goes twice nor changes its mind,
+        for as long as it holds how the first went. A sick hearer isn't drawn (Steering 2026-12-04 00:30Z): the
+        sick run no errand, so a yes would be a visit that lapses; told again once it is well, it is drawn as
+        usual. Returns "yes" or "no" as drawn now, or None where nothing was."""
+        agents, tick = self.state["agents"], self.state["tick"]
+        asker = agents[r["for"]]
+        if str(x["id"]) in self.state.get("sick", {}).get("ill", {}):
+            return None
+        if any(c["origin"] == r["origin"] for c in x.get("comes", [])):
+            return None
+        stream = f"come:{r['origin']}:{x['id']}"
+        roll, limit = self.rng.at(stream, 0, 0, 999), self._come_limit(x, asker)
+        if roll >= limit:
+            return "no"
+        eid = self._emit("come", "rule", x["id"], {"to": asker["id"], "stream": stream, "roll": roll, "limit": limit}, [tid])
+        x.setdefault("comes", []).append({"to": asker["id"], "origin": r["origin"], "event": eid, "tick": tick})
+        self._note(x["id"], f"mean to go and find {asker['name']}, who asked for me")
+        return "yes"
+
+    def _come_due(self, a: dict):
+        """relay-3 (R2): the errand of a request `a` said yes to, as a tell's (_tell_due): in its own free time only,
+        once a day, once the asker is up, it goes to where the asker is now, within the stake's step_ticks. The walk
+        is the reach step `seek`, which follows a target that moves. The asker's body may be one a player holds: the
+        request was theirs (R5)."""
+        rl = self._relay()
+        if rl is None or not a.get("comes") or not self._errand_free(a):
+            return
+        day = self.state["tick"] // TICKS_PER_DAY
+        for c in sorted((c for c in a["comes"] if "end" not in c), key=lambda c: c["event"]):
+            b = self.state["agents"][c["to"]]
+            if c.get("tried") == day or b["asleep"]:
+                continue
+            eid = self._emit("come_due", "rule", a["id"], {"to": b["id"], "near": int(self._near(a, b))}, [c["event"]])
+            a["override"] = {"do": "seek", "target": b["id"], "left": rl["step_ticks"], "event": eid, "come": c["event"]}
+            return
+
+    def _come_waits(self, a: dict, holder: dict) -> bool:
+        """Whether a `seek` that has reached the one who asked ends in nothing yet (R5; Review at #138): the errand
+        of a request, in a body a player took while it was under way and has ordered within the hour. A held body
+        walks no request, so it neither meets nor has come by rule; once the player has been still for the hour the
+        body's own day goes on, as a delivery's does (Contracts._errand_waits). The errand's time runs meanwhile."""
+        return holder.get("come") is not None and self._possessed(a) and not self._idle(a)
+
+    def _came(self, a: dict, b: dict, come: int, due: int):
+        """relay-3 (R2, R5): `a` stands with `b`, who asked for it: a `came` event, and the request is done. Beside a
+        body a player holds it stays for LISTEN_TICKS, as one spoken to does, so the player can speak."""
+        c = next((c for c in a.get("comes", []) if c["event"] == come and "end" not in c), None)
+        if c is None:
+            return
+        self._come_end(a, c, "came")
+        eid = self._emit("came", "rule", a["id"], {"to": b["id"]}, [due, come])
+        self._note(a["id"], f"went and found {b['name']}, as they asked")
+        if self._possessed(b) and a["override"] is None:
+            a["override"] = {"do": "stay", "target": None, "place": self._dest(a), "event": eid, "left": LISTEN_TICKS,
+                             "talk": True}
+
+    def _come_end(self, a: dict, c: dict, end: str):
+        """How request `c` ended stays on `a` while it holds the line's claim, so the same line told again draws
+        nothing new (as a tell's end, R12); with the claim gone already, the record goes with it."""
+        c.pop("tried", None)
+        if any(o["origin"] == c["origin"] for o in a.get("claims", [])):
+            c["end"] = end
+        else:
+            a["comes"].remove(c)
+            if not a["comes"]:
+                del a["comes"]
+
+    def _come_lapse(self, a: dict):
+        """relay-3 (R2): at its bedtime a day or more after it said yes, `a` hasn't come: a `come_lapsed` event and a
+        note for the reflection it is about to write. How a request ended is kept while its claim is (_hold_claim)."""
+        tick, agents = self.state["tick"], self.state["agents"]
+        for c in [c for c in a.get("comes", []) if "end" not in c and tick - c["tick"] >= TICKS_PER_DAY]:
+            self._come_end(a, c, "lapsed")
+            if (a["override"] or {}).get("come") == c["event"]:
+                a["override"] = None
+            self._emit("come_lapsed", "rule", a["id"], {"to": c["to"]}, [c["event"]])
+            self._note(a["id"], f"never went to find {agents[c['to']]['name']}, who asked for me")
 
     def _lapse(self, a: dict):
         """relay-1 (R5): at its bedtime the day after a tell's errand day, a day or more after it took it on, `a`

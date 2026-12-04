@@ -73,7 +73,7 @@ class LiveRunner:
     def __init__(self, out: str, mind, seed: int = 1, agents: int = 25, order: str = "id",
                  snapshot_every: int = TICKS_PER_DAY, mind_kind: str | None = None, workers: int = 1,
                  talk: dict | None = None, things: dict | None = None, hold: bool = False, relay: bool = False,
-                 voice: bool = False, contracts: bool = False):
+                 voice: bool = False, contracts: bool = False, come: bool = False):
         self.out = out
         self.mind = mind
         if os.path.exists(os.path.join(out, "events.jsonl")):
@@ -82,7 +82,7 @@ class LiveRunner:
         else:
             self.run = persist.start(out, seed, agents, mind, order, {}, workers, snapshot_every=snapshot_every,
                                      mind_kind=mind_kind, talk=talk, things=things, hold=hold, relay=relay,
-                                     voice=voice, contracts=contracts)
+                                     voice=voice, contracts=contracts, come=come)
             self.reopened = False
         self.sim = self.run.sim
         self.intents: dict[str, dict] = {}  # intent id -> {status, tick, slot, act, event | reason}
@@ -1254,6 +1254,11 @@ def main(argv=None):
                     help="relay-2b, a new world only, with --relay: when one villager tells another something it "
                          "holds, it says it aloud in its own words (at most 3 times a day each), and the listener "
                          "answers in a line. You hear what is said within your reach. Part of --sandbox")
+    ap.add_argument("--relay-come", action="store_true",
+                    help="relay-3, a new world only, with --relay: a message you ask a villager to pass on may ask "
+                         "the one it is for to come to you. The world draws on their nature whether they do; one "
+                         "who will comes to find you in their free time, and the feed says so. Not yet part of "
+                         "--sandbox")
     ap.add_argument("--contracts", action="store_true",
                     help="contract-1, a new world only: an offer may carry a promise (`later`: what each side hands "
                          "over by noon or dusk of a day). The world holds it: a villager comes to hand over what it "
@@ -1314,10 +1319,12 @@ def main(argv=None):
         raise SystemExit("--hear-url and --hear-model go together, for --mind script in a --typed world")
     if args.relay_voice and not args.relay:
         raise SystemExit("--relay-voice goes with --relay: it is a part of that stake")
+    if args.relay_come and not args.relay:
+        raise SystemExit("--relay-come goes with --relay: it is a part of that stake")
     runner = LiveRunner(args.out, mind, args.seed, args.agents, mind_kind=kind,
                         workers=args.workers or (64 if kind == "llm" else 1), talk=talk_params(args.consent, args.typed, args.think),
                         things=json.loads(json.dumps(THING_DEFAULTS)) if args.things else None, hold=args.hold,
-                        relay=args.relay, voice=args.relay_voice, contracts=args.contracts)
+                        relay=args.relay, voice=args.relay_voice, contracts=args.contracts, come=args.relay_come)
     preset = "; --sandbox sets it, so reopen this world without --sandbox" if args.sandbox else ""
     if args.contracts and "contracts" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --contracts; it applies to a new world")
@@ -1329,6 +1336,8 @@ def main(argv=None):
         raise SystemExit(f"{args.out} was started without --relay; it applies to a new world{preset}")
     if args.relay_voice and "voice" not in runner.sim.state.get("stakes", {}).get("relay", {}):
         raise SystemExit(f"{args.out} was started without --relay-voice; it applies to a new world{preset}")
+    if args.relay_come and "come" not in runner.sim.state.get("stakes", {}).get("relay", {}):
+        raise SystemExit(f"{args.out} was started without --relay-come; it applies to a new world")
     params = runner.sim._talk_params()
     consent = params["consent"]
     if args.consent and args.consent != consent:
@@ -1349,7 +1358,7 @@ def main(argv=None):
     relay = runner.sim.state.get("stakes", {}).get("relay")
     print(f"{'reopened' if runner.reopened else 'new world'} {args.out} at tick {runner.sim.state['tick']}, "
           f"engine {ENGINE_VERSION}, consent {consent}{', typed' if params['typed'] else ''}"
-          f"{', relay' + (' with voice' if 'voice' in relay else '') if relay else ''}, "
+          f"{', relay' + ''.join(w for k, w in (('voice', ' with voice'), ('come', ' and come')) if k in relay) if relay else ''}, "
           f"ws://{args.host}:{args.port}/", file=sys.stderr, flush=True)
     narrator = narrator_from_args(args, kind)
     print(f"narrator: {getattr(narrator, 'model', 'off')}", file=sys.stderr, flush=True)
@@ -1374,6 +1383,10 @@ def main(argv=None):
             from .minds import MindRequest
             held = [("decide", SCHEMAS["decide"])] + [
                 (k, schema_for(MindRequest(k, 0, 0, "", "", {"gives": ["food", "nothing"]}))) for k in ("answer", "hear")]
+        if runner.sim._come() is not None:  # relay-3: and the grammar of the reading of a player's line
+            from .llm import schema_for
+            from .minds import MindRequest
+            held.append(("asks", schema_for(MindRequest("asks", 0, 0, "", "", {}))))
         warm_up([mind if kind == "llm" else None, getattr(narrator, "client", None),
                  getattr(getattr(mind, "hear", None), "client", None)], grammars=held)
     try:

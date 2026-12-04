@@ -49,6 +49,13 @@ func _init() -> void:
 		printerr("a line said aloud doesn't read right: %s | %s | %s | %s" % [tells, back, far, none])
 		quit(1)
 		return
+	# relay-3: someone you asked for, through a villager, has come to you
+	var came := Words.describe({"kind": "came", "actor": 4, "origin": "rule", "tick": 9, "data": {"to": 3}}, you, names2)
+	var other := Words.describe({"kind": "came", "actor": 4, "origin": "rule", "tick": 9, "data": {"to": 5}}, you, names2)
+	if not ("Ari has come, as you asked." in came) or other != "":
+		printerr("a coming doesn't read right: %s | %s" % [came, other])
+		quit(1)
+		return
 	var a := OS.get_cmdline_user_args()
 	me.scope = "inhabitant"
 	me.agent = int(a[1])

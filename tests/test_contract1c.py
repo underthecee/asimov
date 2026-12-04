@@ -213,3 +213,16 @@ def test_a_played_world_of_claimed_debts_holds_every_invariant_and_replays(seed)
     assert all(e.data["typed"]["owe"] == "line" for e in sim.events if e.kind == "mind_answer"
                and json.loads(e.mind["raw_output"]).get(OWE_KEY) == "yes")
     assert replay([Event(**json.loads(e.to_json())) for e in sim.events]).state_hash() == sim.state_hash()
+
+
+def test_in_a_world_whose_relay_holds_come_the_engines_line_asks_nobody_to_come():
+    from asiimov.claims import ASKS_HEAR, COME
+    mind = Reads('{"owes":"yes"}')
+    sim, me, t, _ = pair(mind=mind)
+    sim.state["stakes"]["relay"]["come"] = dict(COME)
+    evs = say(sim, t, LINE)
+    req = mind.of("answer", t["id"])[-1]
+    assert req.view.get("asks_line") and len(mind.client.bodies) == 1  # the reading alone: no words, no `asks` call
+    out = json.loads(next(e for e in evs if e.kind == "mind_answer").mind["raw_output"])
+    assert out == {OWE_KEY: "yes", "says": OWE_LINE.format(who=me["name"]), "next": "carry_on", "asks": ASKS_HEAR}
+    assert not [e for e in evs if e.kind in ("tell", "come")]
