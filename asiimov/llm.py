@@ -138,6 +138,11 @@ def schema_for(req: MindRequest) -> dict:
     return {"anyOf": branches}
 
 
+# relay-3c (Steering 2026-12-04 21:16Z, plan/relay-3-spec.md "After relay-3b's AI playtest", F): the soul-free
+# readings of a player's line, relay-3's `asks` and contract-1c's `owe`, are asked at temperature 0. At 0.7 the
+# reading of "come" missed 3 of 10 softer visit asks in the relay-3b AI playtest; the prompts are unchanged.
+READING_KINDS = ("asks", "owe")
+
 # The calls the plan lane holds back; the player's reply never waits on them. relay-2b: a pass said aloud and its
 # listener's answer wait there too, behind an answer-first call as plans do.
 LANE_KINDS = ("plan", "reflect", "pass", "heard")
@@ -174,7 +179,9 @@ class LLMMind:
         b = {
             "model": self.model,
             "messages": [{"role": "user", "content": req.prompt}],
-            "temperature": self.temperature, "top_p": self.top_p, "max_tokens": self.max_tokens,
+            # relay-3c: a soul-free reading is a classification, not a voice, so it is asked at temperature 0.
+            "temperature": 0 if req.kind in READING_KINDS else self.temperature, "top_p": self.top_p,
+            "max_tokens": self.max_tokens,
             # Per-request seed from the prompt. vLLM does not promise identical samples across different
             # batch compositions, so this is not a reproducibility guarantee; replay uses the recording.
             # asiimov.probe sets req.seed to re-ask one prompt with independent samples.
@@ -342,7 +349,7 @@ class LLMMind:
                            "completion_tokens": usage.get("completion_tokens"),
                            "finish_reason": choice.get("finish_reason"),
                            **({"lane_wait_s": round(t0 - tq, 4)} if lane is not None else {})})
-        sampling = {"temperature": self.temperature, "top_p": self.top_p, "max_tokens": self.max_tokens,
+        sampling = {"temperature": body["temperature"], "top_p": self.top_p, "max_tokens": self.max_tokens,
                     "seed": body["seed"], "structured": self.structured}
         if "frequency_penalty" in body:
             sampling["frequency_penalty"] = body["frequency_penalty"]

@@ -1,0 +1,54 @@
+"""relay-3c (engine 61; Steering 2026-12-04 21:16Z, plan/relay-3-spec.md "After relay-3b's AI playtest", F): the two
+soul-free readings of a player's line, relay-3's `asks` and contract-1c's `owe`, are asked at temperature 0, and the
+recorded sampling says so. Every other call keeps the mind's own temperature; the prompts are unchanged."""
+import json
+
+import pytest
+
+from asiimov import llm
+from asiimov.minds import MindRequest
+from asiimov.memory import prompt_hash
+
+
+def request(kind, prompt="p"):
+    return MindRequest(kind, 1, 0, prompt, prompt_hash(prompt), {"gives": ["food", "nothing"]})
+
+
+@pytest.mark.parametrize("kind", llm.READING_KINDS)
+def test_a_reading_is_asked_at_temperature_0(kind):
+    mind = llm.LLMMind("http://x", "m", temperature=0.7, structured=False)
+    assert mind.body(request(kind))["temperature"] == 0
+
+
+@pytest.mark.parametrize("kind", ["answer", "decide", "hear", "plan", "reflect", "heard", "pass"])
+def test_every_other_call_keeps_the_minds_temperature(kind):
+    mind = llm.LLMMind("http://x", "m", temperature=0.7, structured=False)
+    assert mind.body(request(kind))["temperature"] == 0.7
+
+
+def test_the_readings_are_asks_and_owe_alone():
+    assert llm.READING_KINDS == ("asks", "owe")
+
+
+@pytest.mark.parametrize("kind,t", [("asks", 0), ("owe", 0), ("answer", 0.7)])
+def test_the_recorded_sampling_is_the_temperature_sent(monkeypatch, kind, t):
+    mind = llm.LLMMind("http://x", "m", temperature=0.7, structured=False)
+    sent = []
+
+    def post(path, body):
+        sent.append(body)
+        return {"choices": [{"message": {"content": json.dumps({"come": "yes"})}, "finish_reason": "stop"}], "model": "m"}
+
+    monkeypatch.setattr(mind, "post", post)
+    reply = mind._ask(request(kind))
+    assert sent[0]["temperature"] == t and reply.sampling["temperature"] == t
+
+
+def test_the_reading_prompts_are_the_ones_the_words_reads_passed():
+    """Unchanged from engine 60: only the temperature moves."""
+    assert prompt_hash(llm.asks_prompt("Mimi Sasa", "Isba Isneor", "Send Debalen my way.", "Debalen Isneor")) == \
+        prompt_hash('Reply with JSON only: {"come":"no|yes"}\n\nMimi Sasa said to Isba Isneor: "Send Debalen my way."'
+                    "\n\nDoes this line ask for Debalen Isneor to come to Mimi Sasa? yes only if Mimi Sasa's words want"
+                    " Debalen Isneor to come to, find or visit Mimi Sasa. A message for Debalen Isneor to hear, with no"
+                    " such wish in it, is no.")
+    assert llm.owe_prompt("A", "B", "x").startswith('Reply with JSON only: {"owes":"no|yes"}\n\nA said to B: "x"')
