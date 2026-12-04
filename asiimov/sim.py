@@ -41,7 +41,7 @@ from collections import defaultdict
 from dataclasses import asdict, replace
 
 from . import claims as claim_rules
-from .claims import RELAY, SHOWN_ANSWER, SHOWN_DAY, cut as cut_quote, line as claim_line, said as claim_said, words as claim_words
+from .claims import ASK_NOTHING, COME_ASK, RELAY, SHOWN_ANSWER, SHOWN_DAY, cut as cut_quote, line as claim_line, said as claim_said, words as claim_words
 from .contracts import HAND_NOW, Contracts, later_ok, paid_ahead
 from .events import Event, canonical
 from .memory import (NAMED_KINDS, REFLECT_ASK, assemble_decide, assemble_prompt, is_bare_value, known_people, named_people, prompt_hash,
@@ -614,6 +614,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             offer = set(named) if names_any else set(view["people"])
             ids = [] if spent else sorted(offer - {a["id"], sp["id"], *passing})
             view["tell"], view["tell_ids"] = [self.state["agents"][i]["name"] for i in ids] + ["nobody"], ids
+            if ids and self._come() is not None:  # relay-3 (R1): what the message asks of the one it is for
+                view["asks"] = [COME_ASK, ASK_NOTHING]
             tells = self._tell_states(a, sp)
             if tells:
                 view["tells"] = tells
@@ -751,6 +753,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 data["typed"] = {"offered": req.view.get("gives", ["nothing"]), **req.view["typed"]}
             if req.kind == "answer" and "tell" in req.view:  # relay-1: whom its `tell` could name
                 data["tell"] = req.view["tell_ids"]
+            if req.kind == "answer" and "asks" in req.view:  # relay-3: and what the message could ask of them
+                data["asks"] = req.view["asks"]
             if i in retried:
                 data["retried"] = True  # superseded by the next event; readers of reflections skip it
             eid = self._emit_mind(req, reply, data, parents, prompt_tokens)
@@ -997,6 +1001,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 self._trade_due(a)
                 self._tell_due(a)
                 self._deliver_due(a)  # contract-1: a villager sets out to hand over what it owes
+                self._come_due(a)
                 self._maybe_deliberate(a, occupancy)
 
         self._commit(late, during)
@@ -1093,6 +1098,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
     def _sleep(self, a: dict, occupancy: dict):
         """The agent reflects on its day; it falls asleep when the reflection is committed."""
         self._lapse(a)  # relay-1: a tell it never got to, before the reflection that can keep it
+        self._come_lapse(a)  # relay-3: and a request it never went for
         if not self._defer(a, "reflect"):
             self._reflect_request(a, occupancy)
 
@@ -1253,7 +1259,11 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                     and not (do == "deliver" and self._errand_waits(a, holder)):  # contract-1: left to the player
                 if do == "seek":
                     self._meet(a, b, holder["event"])
-                    return self._end_step(a, author, True, "met")
+                    come, due = holder.get("come"), holder["event"]
+                    self._end_step(a, author, True, "met")
+                    if come is not None:  # relay-3: the errand of a request it was told of ends here
+                        self._came(a, b, come, due)
+                    return
                 if do == "deliver":  # contract-1: the errand hands over what is owed
                     return self._end_step(a, author, *self._deliver(a, b, holder))
                 if do == "trade" and holder.get("asked") is not None:
@@ -1277,6 +1287,10 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         if author == "deliberate":
             if a["override"].get("do") == "trade":  # trade-1: the day's try for this input is used up when it ends
                 self._trade_ended(a, a["override"]["need"], ok, why)
+            if a["override"].get("come") is not None and not ok:  # relay-3: one errand a day for a request too
+                for c in a.get("comes", []):
+                    if c["event"] == a["override"]["come"]:
+                        c["tried"] = self.state["tick"] // TICKS_PER_DAY
             if a["override"].get("do") == "tell" and not ok:  # relay-1: one errand a day for a tell; it stays open
                 for r in a.get("relays", []):
                     if r["event"] == a["override"]["relay"]:

@@ -4,7 +4,7 @@ Shared by the property tests (tests/test_invariants.py, which assert there are n
 unattended run (asiimov/soak.py, which counts them and keeps going). Each check returns a list of
 violation strings instead of raising, so a long run can report every one it hits.
 """
-from .claims import CUT, RANK, WORDS, words
+from .claims import COME_ASK, CUT, RANK, WORDS, words
 from .contracts import KINDS, SLOTS, counts_ok
 from .events import ORIGINS, Event
 from .sim import (
@@ -60,7 +60,8 @@ def map_violations(sim: Sim, a: dict, longest: int) -> list[str]:
 
 # Events that need two agents together, and the field naming the other one. A receipt counts when it
 # succeeded, or for a steal that was caught (it was attempted face to face).
-TOGETHER = {"talk": "with", "meet": "with", "snub": "with", "told": "to"}  # told (relay-1): a tell delivered
+TOGETHER = {"talk": "with", "meet": "with", "snub": "with", "told": "to",  # told (relay-1): a tell delivered
+            "came": "to"}  # came (relay-3): the one asked for stands with the one who asked
 
 
 class Bodies:
@@ -558,7 +559,8 @@ def claim_violations(sim: Sim, a: dict) -> list[str]:
         ev = sim.events[r["event"]] if 0 <= r["event"] < len(sim.events) else None
         if not (ev is not None and ev.kind == "tell" and ev.actor == aid and ev.data["to"] == r["to"] != aid
                 and ev.tick == r["tick"] and r["origin"] in {c["origin"] for c in cs} and r["for"] == ev.data["for"]
-                and set(r) - {"tried"} == {"to", "origin", "for", "event", "tick", "day"}
+                and set(r) - {"tried", "ask"} == {"to", "origin", "for", "event", "tick", "day"}
+                and r.get("ask") == ev.data.get("ask") and r.get("ask", COME_ASK) == COME_ASK
                 and r["day"] == ev.data["day"] >= r["tick"] // TICKS_PER_DAY):
             out.append(f"agent {aid} open tell {r}")
     if "relays" in a and not rs:
@@ -586,6 +588,55 @@ def claim_violations(sim: Sim, a: dict) -> list[str]:
     if ov and ov["do"] == "tell" and not any(r["event"] == ov["relay"] and r["to"] == ov["target"] and r["day"] <= day
                                              for r in rs):
         out.append(f"agent {aid} tell errand {ov} with no open tell whose day has come")
+    comes = a.get("comes", [])  # relay-3: the requests it said yes to, open or ended, one per line
+    for c in comes:
+        ev = sim.events[c["event"]] if type(c.get("event")) is int and 0 <= c["event"] < len(sim.events) else None
+        if not (ev is not None and ev.kind == "come" and ev.actor == aid and ev.data["to"] == c["to"] != aid
+                and ev.tick == c["tick"] and set(c) - {"tried", "end"} == {"to", "origin", "event", "tick"}
+                and c.get("end", "came") in ("came", "lapsed") and not ("end" in c and "tried" in c)
+                and ("end" not in c or c["origin"] in {x["origin"] for x in cs})):
+            out.append(f"agent {aid} request {c}")
+    if len({c["origin"] for c in comes}) != len(comes) or ("comes" in a and not comes):
+        out.append(f"agent {aid} holds one request twice, or an empty list of them")
+    if ov and ov.get("come") is not None and not (ov["do"] == "seek" and any(
+            c["event"] == ov["come"] and c["to"] == ov["target"] and "end" not in c for c in comes)):
+        out.append(f"agent {aid} errand {ov} with no open request to go to them")
+    return out
+
+
+def come_violations(events: list[Event], start: int = 0) -> list[str]:
+    """relay-3, from the log alone: a `come` follows a `told` that delivered a tell holding the request, to the one
+    who now says yes, for the one who asked, on a roll under its limit, and once for a line and a hearer; a
+    `come_due`, a `came` and a `come_lapsed` belong to an open `come` of the same villager; a `came` ends the
+    errand that reached; a `come_lapsed` comes a day or more after the yes; and a body a player holds walks no such
+    errand. An errand that a step of the villager's own cut short sets off again, as a tell's does. That the two
+    stand together at a `came` is presence_violations' (TOGETHER)."""
+    out = []
+    bodies = _body_at(events, start, lambda e: e.kind == "come_due")
+    for e in events[start:]:
+        d = e.data
+        if e.kind == "come":
+            told = events[e.parents[0]] if e.parents else None
+            tell = events[told.parents[-1]] if told is not None and told.kind == "told" and told.parents else None
+            ok = (tell is not None and tell.kind == "tell" and tell.data.get("ask") == COME_ASK
+                  and told.data["to"] == e.actor and tell.data["for"] == d["to"] != e.actor
+                  and type(d["roll"]) is int and type(d["limit"]) is int and 0 <= d["roll"] < d["limit"] <= 1000)
+            if not ok or any(x.kind == "come" and x.data["stream"] == d["stream"] for x in events[:e.id]):
+                out.append(f"event {e.id}: come {d}" + ("" if ok else f" on {told and told.kind}"))
+        elif e.kind in ("come_due", "came", "come_lapsed"):
+            c = events[e.parents[-1 if e.kind == "came" else 0]] if e.parents else None
+            ok = c is not None and c.kind == "come" and c.actor == e.actor and c.data["to"] == d["to"]
+            ended = ok and [x.id for x in events[c.id:e.id] if x.kind in ("came", "come_lapsed")
+                            and x.parents[-1 if x.kind == "came" else 0] == c.id]
+            if not ok or ended:
+                out.append(f"event {e.id}: {e.kind} {d} on no open request" + (f", ended at {ended}" if ended else ""))
+                continue
+            if e.kind == "come_due" and bodies[e.id] == e.actor:
+                out.append(f"event {e.id}: an errand walked by a player's body")
+            if e.kind == "came" and not (events[e.parents[0]].kind == "come_due" and events[e.parents[0]].parents[0] == c.id):
+                out.append(f"event {e.id}: came on {events[e.parents[0]].kind}")
+            if e.kind == "come_lapsed" and e.tick - c.tick < TICKS_PER_DAY:
+                out.append(f"event {e.id}: a request lapsed {e.tick - c.tick} ticks after its yes")
     return out
 
 
@@ -849,6 +900,7 @@ class Checker:
         out += deal_violations(sim.events, n0, sim.state.get("player", {}).get("agent"))
         out += promise_violations(sim.events, n0)
         out += relay_violations(sim.events, n0)
+        out += come_violations(sim.events, n0)
         out += voice_violations(sim, n0)
         out += answer_violations(sim.events, n0)
         if [a["traits"] for a in sim.state["agents"]] != self.traits:

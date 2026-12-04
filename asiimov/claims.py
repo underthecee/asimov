@@ -41,6 +41,14 @@ TELL_STATES = {"open": "not yet told", "told": "told", "lapsed": "never got to"}
 # The kind order (Steering 2026-12-03 11:03Z; Voice._voice_room): a claim that is neither a theft nor a refusal
 # (RANK over 1) uses only the lines before the day's last, which is kept for a theft or a refusal.
 VOICE = {"a_day": 3}
+# relay-3 (plan/relay-3-spec.md; Steering 2026-12-04, adopted for its $0 sizing): the stake's part
+# stakes["relay"]["come"], for a world where a request a tell carries ("tell Lenri to come find me") is held on the
+# tell and, when it reaches its hearer, the engine draws whether the hearer comes. base: the draw's limit out of 1000
+# before the hearer's nature (half its agreeableness, a quarter of its affinity toward the asker). A relay world
+# without it is engine 54's.
+COME = {"base": 250}
+COME_ASK = "come"  # the one request a tell can hold; an answer's `asks` field is this or ASK_NOTHING
+ASK_NOTHING = "nothing"
 # How a recorded voice call is found beside its villager's own request of the tick (0), a reflection's retry (1)
 # and a private decision (2): the teller's line, and the listener's turn.
 PASS_ATTEMPT, HEARD_ATTEMPT = 3, 4
