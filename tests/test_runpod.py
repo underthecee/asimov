@@ -118,7 +118,7 @@ def test_a_first_freeze_restarts_the_server_once_and_spares_the_shells(monkeypat
     server = subprocess.Popen(["python3", "-c", "import time; time.sleep(60)", tag])
     shell = subprocess.Popen(["bash", "-c", f"sleep 60; : {tag}"])
     try:
-        out = _run_stall(rp.stall_cmd(2, every=1, mark=str(mark)).rstrip().rstrip("&"))
+        out = _run_stall(rp.stall_cmd(2, every=1, mark=str(mark)).rstrip().rstrip("&"), timeout=4)
         time.sleep(0.5)
         assert "restarting the server once" in out and "TERMINATE" not in out, out
         assert mark.exists()
@@ -260,3 +260,18 @@ def test_tcp_relay_carries_bytes_both_ways():
         target.close()
         return got
     assert asyncio.run(run()) == b"pong:ping"
+
+
+def test_after_the_restart_the_watchdog_keeps_watching_and_a_second_freeze_terminates(monkeypatch, tmp_path):
+    """Review of bfbedd9: a server run as PID 1 that ignores SIGTERM stays up after the kill, so the loop keeps
+    watching instead of ending. The cache stays frozen here (the kill changed nothing), and with the mark written the
+    next freeze terminates the pod; the restart is said once."""
+    cache = tmp_path / "hf"
+    cache.mkdir()
+    (cache / "shard.incomplete").write_bytes(b"x" * 10)
+    mark = tmp_path / "mark"
+    monkeypatch.setattr(rp, "HF_CACHE", str(cache))
+    monkeypatch.setattr(rp, "TTL_SCRIPT", "print('TERMINATE')")
+    out = _run_stall(rp.stall_cmd(2, every=1, mark=str(mark)).rstrip().rstrip("&"), timeout=9)
+    assert out.count("restarting the server once") == 1 and mark.exists(), out
+    assert "TERMINATE" in out and out.index("restarting") < out.index("terminating"), out

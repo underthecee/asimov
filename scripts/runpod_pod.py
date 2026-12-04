@@ -93,7 +93,9 @@ def stall_cmd(stall_s: int, every: int = 30, mark: str = STALL_MARK) -> str:
     A first freeze restarts the server once (2026-12-04: two NVL pods on one host froze about 7.5 min into the
     download and were ended at ~10.5 min; a frozen connection usually resumes on a new one). It writes `mark` on the
     container disk and kills vLLM, so the container restarts with its partial cache kept and the new download
-    resumes the .incomplete files. A freeze after that restart terminates the pod through the TTL script. The
+    resumes the .incomplete files. A freeze after that restart terminates the pod through the TTL script. The loop
+    keeps watching after the kill (Review of bfbedd9): a server run as PID 1 that ignores SIGTERM stays up, and its
+    next freeze, with the mark written, terminates. The
     forked shell loops carry the start command's text too, so the kill skips any process run by a shell."""
     b64 = base64.b64encode(TTL_SCRIPT.encode()).decode()
     return (f"(last=-1; still=0; while true; do sleep {every}; "
@@ -108,7 +110,7 @@ def stall_cmd(stall_s: int, every: int = 30, mark: str = STALL_MARK) -> str:
             f"date +%s > {mark}; "
             f"for p in $(pgrep -f 'vllm serve'); do "
             f'case "$(tr \'\\0\' \' \' < /proc/$p/cmdline 2>/dev/null)" in bash*|sh*|/bin/bash*|/bin/sh*|/usr/bin/bash*|/usr/bin/sh*) ;; *) kill $p;; esac; '
-            f"done; break; fi; "
+            f"done; still=0; fi; "  # keep watching: a PID 1 that ignores the kill still meets the second freeze
             f'if [ $still -ge {stall_s} ]; then echo "asiimov: weight download stalled $still s at $sz bytes, terminating"; '
             f"while true; do echo {b64} | base64 -d | python3; sleep 60; done; fi; done) & ")
 
