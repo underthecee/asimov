@@ -180,7 +180,7 @@ class Voice:
             asked = HEARD_COME[come].format(asker=agents[c["by"]]["name"]) if come else ""
             situation = self._situation(a, view, "heard", heard_tail(o["name"], said, claim, fact, asked))
             if come:  # the reply's first field, and its one value (llm.schema_for)
-                view["voice"]["state"] = [claim_rules.COME_STATE, claim_rules.COME_STATES[come]]
+                view["voice"]["state"] = [claim_rules.COME_STATE, claim_rules.come_state(come, agents[c["by"]]["name"])]
             elif claim_rules.HEARD_STATES_NOTHING:
                 view["voice"]["state"] = list(claim_rules.HEARD_STATE)
             line, attempt = heard_line(view["voice"].get("state") if come else None), HEARD_ATTEMPT

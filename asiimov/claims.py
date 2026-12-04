@@ -67,7 +67,17 @@ def asks_come(who: str) -> str:
 COME_STATE = "you go to them"
 # The no is final (Steering 2026-12-04 02:10Z, after the first words read: 26 of 72 answers to a plain "no" promised
 # to come later anyway). It is the engine's truth: a no writes nothing, and the same line told again draws nothing new.
-COME_STATES = {"yes": "yes, when you have time of your own", "no": "no, not now and not later"}
+# And it is said in the hearer's own voice, naming the asker (Steering 03:13Z, after the second read: 8 of 72
+# answers to "no, not now and not later" still said "I'll come when I have time, not before"): the reply has said
+# the no itself before it writes `says`. The words read's to pass.
+COME_STATES = {"yes": "yes, when you have time of your own", "no": "no: I am not going to {asker}, now or later"}
+
+
+def come_state(drawn: str, asker: str) -> str:
+    """The one value of a hearer's COME_STATE field: what the engine drew ("yes" or "no") about `asker`'s request."""
+    return COME_STATES[drawn].format(asker=asker)
+
+
 # How a recorded voice call is found beside its villager's own request of the tick (0), a reflection's retry (1)
 # and a private decision (2): the teller's line, and the listener's turn.
 PASS_ATTEMPT, HEARD_ATTEMPT = 3, 4

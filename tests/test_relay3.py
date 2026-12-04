@@ -16,7 +16,7 @@ import pytest
 
 from asiimov import inhabitant, live, llm, persist
 from asiimov import sim as S
-from asiimov.claims import ASKS_HEAR, COME, COME_ASK, COME_STATE, COME_STATES, VOICE, asks_come
+from asiimov.claims import ASKS_HEAR, COME, COME_ASK, COME_STATE, COME_STATES, VOICE, asks_come, come_state
 from asiimov.invariants import Checker, come_violations, relay_violations, state_violations, voice_violations
 from asiimov.minds import MindReply, StubMind
 from asiimov.params import generate_population
@@ -186,7 +186,9 @@ def test_the_reading_asks_the_words_the_second_words_read_passed():
         'Reply with JSON only: {"come":"no|yes"}\n\nRine Rolen said to Kane Midemi: "Tell Anri Isneor to come find me."'
         "\n\nDoes this line ask for Anri Isneor to come to Rine Rolen? yes only if Rine Rolen's words want Anri Isneor"
         " to come to, find or visit Rine Rolen. A message for Anri Isneor to hear, with no such wish in it, is no.")
-    assert COME_STATES == {"yes": "yes, when you have time of your own", "no": "no, not now and not later"}
+    assert COME_STATES == {"yes": "yes, when you have time of your own", "no": "no: I am not going to {asker}, now or later"}
+    assert come_state("no", "Rine Rolen") == "no: I am not going to Rine Rolen, now or later"
+    assert come_state("yes", "Rine Rolen") == "yes, when you have time of your own"
     assert HEARD_COME["no"] == " {asker} asks you to come to them. You will not go, now or later."
 
 
@@ -388,16 +390,17 @@ def test_a_voiced_hearer_is_told_what_was_drawn_and_states_it_first(agree, state
         if mind.of("heard", b["id"]):
             break
     req = mind.of("heard", b["id"])[-1]
-    assert req.view["voice"]["state"] == [COME_STATE, COME_STATES[state]]
+    value = come_state(state, me["name"])
+    assert req.view["voice"]["state"] == [COME_STATE, value]
     schema = llm.schema_for(req)
     assert list(schema["properties"]) == [COME_STATE, "says"]
-    assert schema["properties"][COME_STATE] == {"type": "string", "enum": [COME_STATES[state]]}
+    assert schema["properties"][COME_STATE] == {"type": "string", "enum": [value]}
     head, now = req.prompt.split("\n\n", 1)[0], req.prompt.rpartition("# Now (heard)\n")[2]
-    assert f'For kind=heard: {{"{COME_STATE}":"{COME_STATES[state]}","says":"..."}}' in head
+    assert f'For kind=heard: {{"{COME_STATE}":"{value}","says":"..."}}' in head
     assert now.endswith(HEARD_COME[state].format(asker=me["name"]) + HEARD_ASK.format(who=t["name"]))
     assert HEARD_NOTHING not in now and now.count(" asks you to come to them.") == 1
-    if state == "no":  # the no is final, in the field and in the tail (the first words read; Steering 02:10Z)
-        assert COME_STATES["no"] == "no, not now and not later" and now.count(" You will not go, now or later.") == 1
+    if state == "no":  # the no is final, in the field (the hearer's own voice, naming the asker) and in the tail
+        assert value == f"no: I am not going to {me['name']}, now or later" and now.count(" You will not go, now or later.") == 1
     bad = state_violations(sim) + voice_violations(sim, n) + relay_violations(sim.events, n) + come_violations(sim.events, n)
     assert not bad, bad
 
