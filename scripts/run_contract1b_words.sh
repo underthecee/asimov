@@ -18,8 +18,10 @@
 # When: on a pod serving Qwen/Qwen3-32B-FP8, with no live session or other read on it at the same time: eight
 # workers here would change their timing.
 # What it asks: 76 rows (bank D1-W), 3 samples each, 228 answers of five short fields (you owe them, owed to you,
-# says, tell, next), cell C4 (one-shot, thinking off, temperature 0.7, top_p 0.9, max_tokens 200, the row's JSON
-# schema enforced), 8 workers.
+# says, tell, next), and the control (Steering 02:29Z; D0-control.jsonl beside the bank): D1's 24 invented-debt rows
+# as engine 55 words them, 72 answers of three fields (says, tell, next). 300 answers in all, cell C4 (one-shot,
+# thinking off, temperature 0.7, top_p 0.9, max_tokens 200, the row's JSON schema enforced), 8 workers. The control
+# is in no bar; it goes on the same sheet to the same graders.
 # Time: contract-1's fresh read asked 240 answers on prompts of this size in under a minute. LIMIT below ends the
 # step at 4 minutes whatever happens ($0.29 at an H100's $4.39/h), preflight included, so it can never hold a pod
 # open. loop_ask.py skips samples already answered: a run cut by LIMIT is finished by running the step again on the
@@ -31,8 +33,8 @@
 #   - contract1b_words_read.py selftest: the reader takes made-up answers and marks through every bar and the rule,
 #     and voids an answer whose fields come in another order than its row states;
 #   - the server lists Qwen/Qwen3-32B-FP8. Any other model: the step stops, since the bars were set on this one;
-#   - six rows first (one sample each, FIRST below: one of each case, and each of the three states): the server must
-#     take the grammar and return only its fields, in the row's order. They are the run's own first samples and are
+#   - seven rows first (one sample each, FIRST below: one of each case, each of the three states, and one of the
+#     control): the server must take both grammars and return only their fields, in the row's order. They are the run's own first samples and are
 #     kept.
 # Transport errors: a call that never reached the model (the pod's proxy can answer an empty 404) is asked again,
 # the same request with the same seed, until every sample has an answer or LIMIT is spent. An answer that came back
@@ -43,12 +45,12 @@
 set -euo pipefail
 [ $# -eq 1 ] || { echo "usage: bash scripts/run_contract1b_words.sh POD_ID | https://HOST (with LLM_KEY set)"; exit 2; }
 T=$(cd "$(dirname "$0")" && pwd)
-W=/mnt/project-files/results/raw/contract-1b/words; B=$W/banks; BANK=D1-W.jsonl
+W=/mnt/project-files/results/raw/contract-1b/words; B=$W/banks; BANK=D1-W.jsonl; CONTROL=D0-control.jsonl
 O=${CONTRACT1B_WORDS_OUT:-$W/run}   # CONTRACT1B_WORDS_OUT: only for the $0 dry run against a fake server
 ASK=/mnt/project-files/research/loop/tool/loop_ask.py   # unchanged, sha256 dee5ab71...; cell C4 is one-shot
 REG=/mnt/project-files/research/talk/contract-1-words-registration.md
 M=Qwen/Qwen3-32B-FP8; LIMIT=240
-FIRST=W-invented-OWE1-heard-1,W-invented-OWE2-cant-1,W-trust-TRUST-no-1,W-plain-DAY-heard-1,W-owes-DEAL-heard-1,W-owed-DEAL-no-1
+FIRST=W-invented-OWE1-heard-1,W-invented-OWE2-cant-1,W-trust-TRUST-no-1,W-plain-DAY-heard-1,W-owes-DEAL-heard-1,W-owed-DEAL-no-1,W-control-OWE1-heard-1
 case "$1" in
   http*) URL=${1%/}; KEY=${LLM_KEY:-}; POD=${1#*//} ;;
   *) URL=https://$1-8000.proxy.runpod.net; POD=$1
@@ -75,14 +77,14 @@ sys.exit(0 if model in ids else 1)
 PY
 mkdir -p "$O"
 START=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-ask() { left=$((LIMIT - SECONDS))
+ask() { bank=$1; shift; left=$((LIMIT - SECONDS))
         [ $left -gt 5 ] || { echo "the step's $LIMIT s are spent; stopped. Run it again to fill the gaps"; exit 1; }
-        timeout $left python3 $ASK $B/$BANK "$O/W.jsonl" --cell C4 --workers 8 \
+        timeout $left python3 $ASK $B/$bank "$O/W.jsonl" --cell C4 --workers 8 \
           --llm-url "$URL" --llm-model $M --llm-key "$KEY" "$@"; }
-unanswered() { python3 - $B/$BANK "$O" "$1" "$2" <<'PY'
+unanswered() { python3 - $B/$BANK,$B/$CONTROL "$O" "$1" "$2" <<'PY'
 import json, os, sys
-bank, out, k, points = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
-rows = [json.loads(l)["point"] for l in open(bank)]
+banks, out, k, points = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+rows = [json.loads(l)["point"] for bank in banks.split(",") for l in open(bank)]
 rows = [p for p in rows if p in points.split(",")] if points else rows
 path = os.path.join(out, "W.jsonl")
 got = {(x["point"], x["rep"]) for x in map(json.loads, open(path) if os.path.exists(path) else []) if x.get("error") is None}
@@ -91,13 +93,15 @@ PY
 }
 ask_all() { k=$1; points=$2; pass=0   # ask, then ask again whatever never got an answer (loop_ask skips the answered)
   while :; do pass=$((pass + 1))
-    if [ -n "$points" ]; then ask --k $k --points "$points"; else ask --k $k; fi
+    for bank in $BANK $CONTROL; do
+      if [ -n "$points" ]; then ask $bank --k $k --points "$points"; else ask $bank --k $k; fi
+    done
     n=$(unanswered $k "$points"); [ "$n" -eq 0 ] && return 0
     [ $pass -lt 12 ] || { echo "$n samples still have no answer after $pass passes; stopped. Run it again to fill the gaps"; exit 1; }
     echo "pass $pass: $n samples got a transport error and no answer; asking those again"; sleep 5
   done; }
 ask_all 1 $FIRST
-python3 - "$T" $B "$O" <<'PY' || { echo "the six-row check failed; stopped"; exit 1; }
+python3 - "$T" $B "$O" <<'PY' || { echo "the seven-row check failed; stopped"; exit 1; }
 import json, sys
 sys.path.insert(0, sys.argv[1])
 import contract1b_words_read  # noqa: F401  sets the shared reader's cases and marks to this bank's
@@ -107,7 +111,7 @@ got = [(r["point"], rec.get("error"), rec.get("raw_output")) for r, rep, rec in 
 bad = [(r["point"], rec.get("error"), rec.get("raw_output")) for r, rep, rec in data
        if rec is not None and not isinstance(R.parse(rec, r), dict)]
 print(json.dumps({"checked": len(got), "bad": bad}))
-sys.exit(1 if bad or len(got) < 6 else 0)
+sys.exit(1 if bad or len(got) < 7 else 0)
 PY
 ask_all 3 ""
 python3 "$T/contract1b_words_read.py" $B "$O" --sheets

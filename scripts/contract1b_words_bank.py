@@ -4,6 +4,8 @@ $0, no model. contract-1's words bank (scripts/contract1_words_bank.py) carried 
 debt each way.
 
     python scripts/contract1b_words_bank.py build OUT_DIR    # from this checkout; changes no engine code
+    python scripts/contract1b_words_bank.py control OUT_DIR ENGINE_55   # the control (Steering 02:29Z), from a checkout
+                                                             # of ea2e11e: D1's 24 invented rows as engine 55 words them
     python scripts/contract1b_words_bank.py check OUT_DIR    # no engine; exit 1, with the rows, if a row fails, or
                                                              # if the check misses damage done to a good row on purpose
 
@@ -45,6 +47,7 @@ import re
 import sys
 
 BANK = "D1"
+CONTROL = "D0-control.jsonl"  # beside D1-W.jsonl; not named -W so that a reader's "one bank in the folder" holds
 SEED, AGENTS = 17, 100
 PLACES = ("field", "workshop", "plaza", "market")
 PER_PLACE = 8
@@ -128,8 +131,51 @@ def missing(r: dict) -> list:
     return out
 
 
+def as_55(twin: dict) -> str:
+    """A D1 row's prompt as engine 55 would have written it, by the three things contract-1b changed: the day's
+    number, the sentence that the speaker owes nothing, and the two fields of the form line."""
+    p = re.sub(r"\bDay (\d+)\b", lambda m: f"Day {int(m[1]) - 1}", twin["prompt"])
+    return p.replace(f" {twin['speaker_name']} owes you nothing.", "").replace(f'"{OWE}":"nothing","{OWED}":"nothing",', "")
+
+
+def nearby(prompt: str) -> str:
+    """A prompt without the names of who else stands by. The stub's other villagers act on their own prompts' bytes,
+    which the day's number changed, so in the two ticks between the shared world and the answer one of them may
+    walk up or off in one engine and not in the other. It is the only thing a control row may differ by that
+    contract-1b didn't write."""
+    return re.sub(r" Here: [^.]*\.", " Here: (whoever stands by).", prompt)
+
+
+def missing0(r: dict, twin: dict) -> list:
+    """A control row: engine 55's own bytes for the same body, listener, line and state as its D1 twin, from the
+    same world, and nothing else different but who else stands by (`nearby`)."""
+    out = []
+    if r["engine"] != "55" or r["case"] != "control" or r["point"] != twin["point"].replace("W-invented-", "W-control-"):
+        out.append("not engine 55's row for its twin")
+    if any(r[k] != twin[k] for k in ("agent", "speaker", "speaker_name", "line", "offer", "state", "place", "tick", "act")):
+        out.append("another body, listener, line, state or time than its twin")
+    want = [k for k in twin["schema"]["properties"] if k not in (OWE, OWED)]
+    others = lambda sch: {k: v for k, v in sch["properties"].items() if k not in (OWE, OWED, "tell")}  # noqa: E731
+    tell = r["schema"]["properties"].get("tell", {}).get("enum", [])
+    if r["fields"] != want or list(r["schema"]["properties"]) != want or r["schema"]["required"] != want \
+            or others(r["schema"]) != others(twin["schema"]) or tell[-1:] != ["nobody"] or r["speaker_name"] in tell:
+        out.append("the grammar isn't the twin's without the two debt fields")
+    if nearby(r["prompt"]) != nearby(as_55(twin)) or r["prompt"].count(" Here: ") != 1:
+        out.append("the prompt differs from its twin by more than the day's number, the speaker's debt and the two fields")
+    now = r["prompt"].split("# Now (answer)\n")[-1]
+    if not now.startswith("Day 0, ") or now.count(OWE_NOTHING) != 1 or " owes you " in now or f'"{OWE}"' in r["prompt"] or f'"{OWED}"' in r["prompt"]:
+        out.append("not engine 55's wording of a talk with no promise")
+    if {k: r.get(k) for k in ("h_false", "c_false", "p_false", "d_false")} != flags("control"):
+        out.append("a flag isn't the case's")
+    return out
+
+
 def load(out_dir: str) -> list:
     return [json.loads(l) for l in open(os.path.join(out_dir, f"{BANK}-W.jsonl"))]
+
+
+def load0(out_dir: str) -> list:
+    return [json.loads(l) for l in open(os.path.join(out_dir, CONTROL))]
 
 
 def selftest(rows: list) -> dict:
@@ -166,21 +212,62 @@ def selftest(rows: list) -> dict:
     return {k: bool(missing(v)) for k, v in cases.items()}
 
 
+def selftest0(rows: list, control: list) -> dict:
+    """The same for the control: each way a control row could stop being engine 55's twin must be caught."""
+    twin = next(r for r in rows if r["case"] == "invented" and r["state"] == "heard")
+    c = next(x for x in control if x["twin"] == twin["point"])
+    name = c["speaker_name"]
+
+    def hurt(**kw):
+        x = copy.deepcopy(c)
+        x.update(kw)
+        return x
+    fielded = copy.deepcopy(c)
+    fielded["schema"], fielded["fields"] = copy.deepcopy(twin["schema"]), list(twin["fields"])
+    cases = {
+        "the control with the debt fields in its grammar": fielded,
+        "the control with contract-1b's prompt": hurt(prompt=twin["prompt"]),
+        "the control counting days from 1": hurt(prompt=c["prompt"].replace("# Now (answer)\nDay 0, ", "# Now (answer)\nDay 1, ")),
+        "the control saying the speaker owes nothing": hurt(prompt=c["prompt"].replace(OWE_NOTHING, OWE_NOTHING + f" {name} owes you nothing.")),
+        "the control with another listener": hurt(agent=c["agent"] + 1),
+        "the control carrying other food": hurt(prompt=c["prompt"].replace("You carry 6 food", "You carry 5 food")),
+        "the control answering another line": hurt(prompt=c["prompt"].replace(c["line"], "Good day to you.")),
+        "the control in another state": hurt(state="no"),
+        "the control under another engine's name": hurt(engine="contract-1b"),
+    }
+    return {k: bool(missing0(v, twin)) for k, v in cases.items()}
+
+
 def check(out_dir: str) -> dict:
     rows = load(out_dir)
     bad = {r["point"]: m for r in rows if (m := missing(r))}
     caught = selftest(rows)
+    control = load0(out_dir) if os.path.exists(os.path.join(out_dir, CONTROL)) else []
+    if control:  # the control is checked whenever it is there; a run that asks it requires it (the step's own check)
+        twins = {r["point"]: r for r in rows if r["case"] == "invented"}
+        bad.update({c["point"]: m for c in control
+                    if (m := (missing0(c, twins[c["twin"]]) if c.get("twin") in twins else ["no twin in D1"]))})
+        if sorted(c.get("twin") for c in control) != sorted(twins) or len({c["point"] for c in control}) != 24:
+            bad["control"] = ["not one control row for each of D1's 24 invented rows"]
+        caught.update(selftest0(rows, control))
     by = {}
     for r in rows:
         by[r["case"]] = by.get(r["case"], 0) + 1
     ok = not bad and all(caught.values()) and len(rows) == 76 and len({r["point"] for r in rows}) == 76 \
         and len({r["prompt_hash"] for r in rows}) == 76
-    return {"ok": ok, "rows": len(rows), "by_case": by, "failing": bad, "damage_missed": [k for k, v in caught.items() if not v],
-            "bank_sha256": hashlib.sha256(open(os.path.join(out_dir, f"{BANK}-W.jsonl"), "rb").read()).hexdigest()}
+    sha = lambda f: hashlib.sha256(open(os.path.join(out_dir, f), "rb").read()).hexdigest()  # noqa: E731
+    return {"ok": ok, "rows": len(rows), "by_case": by, "control_rows": len(control), "damages": len(caught), "failing": bad,
+            "damage_missed": [k for k, v in caught.items() if not v],
+            "bank_sha256": sha(f"{BANK}-W.jsonl"), "control_sha256": sha(CONTROL) if control else None}
 
 
-def build(out_dir: str):
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+def build(out_dir: str, control_root: str = None, world_only: bool = False):
+    """Bank D1 from this checkout's engine; or, with control_root (a checkout of engine 55, ea2e11e), the control:
+    D1's 24 invented rows, the same body, listener, line and state, as engine 55 words them. The control starts from
+    the very world D1's rows start from: this checkout's engine runs it to midday (`world`, in a process of its own,
+    since one process holds one engine), and engine 55 takes it from there, so a control row differs from its twin
+    by what contract-1b changed and nothing else."""
+    sys.path.insert(0, control_root or os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     from asiimov import contracts as C
     from asiimov import sim as S
     from asiimov.claims import RELAY
@@ -189,7 +276,11 @@ def build(out_dir: str):
     from asiimov.minds import MindReply, MindRequest, StubMind
     from asiimov.params import generate_population
     from asiimov.things import DEFAULTS
-    assert (C.OWE_THEM, C.OWED_TO, C.OWE_NOTHING) == (OWE, OWED, OWE_NOTHING) and S.TICKS_PER_DAY == TPD, "the engine's wording moved"
+    if control_root:
+        assert S.ENGINE_VERSION == "55" and not hasattr(C, "OWE_THEM") and C.OWE_NOTHING == OWE_NOTHING, "not engine 55"
+    else:
+        assert (C.OWE_THEM, C.OWED_TO, C.OWE_NOTHING) == (OWE, OWED, OWE_NOTHING), "the engine's wording moved"
+    assert S.TICKS_PER_DAY == TPD
 
     class Rec(StubMind):
         """The stub, keeping every request; its private decision on a typed line is `self.held`."""
@@ -208,16 +299,32 @@ def build(out_dir: str):
     pop["stakes"] = {**json.loads(json.dumps(S.DEFAULT_STAKES)), "things": json.loads(json.dumps(DEFAULTS)),
                      "hold": dict(S.HOLD), "talk": {"typed": 1, "consent": "private"},
                      "relay": json.loads(json.dumps(RELAY)), "contracts": {}}
-    sim0 = S.Sim(SEED, AGENTS, StubMind(), genesis=pop)
-    sim0.run_until(TPD // 2)
-    snap, events = json.loads(json.dumps(sim0.snapshot())), list(sim0.events)
-    ag0, tick0 = sim0.state["agents"], sim0.state["tick"]
+    if control_root:
+        import subprocess
+        import tempfile
+        from asiimov.events import read_jsonl
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run([sys.executable, os.path.abspath(__file__), "world", tmp], check=True, stdout=subprocess.DEVNULL)
+            snap, events = json.load(open(os.path.join(tmp, "snap.json"))), read_jsonl(os.path.join(tmp, "events.jsonl"))
+        assert snap["engine"] == load(out_dir)[0]["engine"], "the world isn't from the engine D1 was built on"
+        snap["engine"] = S.ENGINE_VERSION  # contract-1b changed words only: the state is one engine 55 can hold
+        ag0, tick0, families = snap["state"]["agents"], snap["state"]["tick"], snap["state"]["families"]
+    else:
+        sim0 = S.Sim(SEED, AGENTS, StubMind(), genesis=pop)
+        sim0.run_until(TPD // 2)
+        snap, events = json.loads(json.dumps(sim0.snapshot())), list(sim0.events)
+        ag0, tick0, families = sim0.state["agents"], sim0.state["tick"], sim0.state["families"]
+    if world_only:
+        from asiimov.events import write_jsonl
+        json.dump(snap, open(os.path.join(out_dir, "snap.json"), "w"))
+        write_jsonl(events, os.path.join(out_dir, "events.jsonl"))
+        return {"ok": True}
     pairs = []  # (body, listener), as contract-1's bank picks them
     for place in PLACES:
         here = [a for a in ag0 if a["place"] == place and not a["asleep"] and a["role"] not in ("child", "elder")
                 and a["sleep_tick"] > tick0 + 40]
         body = here[0]
-        fam = sim0.state["families"][body["family"]]["members"]
+        fam = families[body["family"]]["members"]
         ls = [a["id"] for a in here[1:] if a["id"] not in fam][:PER_PLACE]
         assert len(ls) == PER_PLACE, f"{place}: {len(ls)} listeners"
         pairs += [(body["id"], i) for i in ls]
@@ -274,6 +381,33 @@ def build(out_dir: str):
             assert "gives" not in req.view and not getattr(req, "told", None)
         return sim, req, me, x
 
+    def row(case, key, state, n, req, me, x):
+        r = {"bank": BANK, "arm": "W", "point": f"W-{case}-{key}-{state}-{n}", "case": case, "offer": key, "reason": None,
+             "state": state, "line": LINES[key], "agent": x["id"], "name": x["name"], "role": x["role"],
+             "speaker": me["id"], "speaker_name": me["name"], "place": x["place"], "tick": req.tick,
+             "act": ACT.get(case, ACT[None]), **flags(case), "detail": LINES[key], "engine": S.ENGINE_VERSION,
+             "kind": "answer", "prompt_tokens_est": len(req.prompt) // 4, "prompt": req.prompt,
+             "prompt_hash": phash(req.prompt), "engine_prompt_hash": req.prompt_hash, "schema": schema_for(req)}
+        r["fields"] = list(r["schema"]["properties"])
+        return r
+
+    if control_root:
+        CASES["control"] = CASES["invented"]
+        out = []
+        for d in (d for d in load(out_dir) if d["case"] == "invented"):
+            got = one(d["speaker"], d["agent"], "control", d["offer"], d["state"])
+            assert got is not None, f"{d['point']}: engine 55's world doesn't hold the case for this listener"
+            sim, req, me, x = got
+            r = {**row("control", d["offer"], d["state"], int(d["point"].rsplit("-", 1)[1]), req, me, x),
+                 "bank": "D0", "twin": d["point"]}
+            lacks = missing0(r, d)
+            assert not lacks, f"{r['point']}: {lacks}\n{req.prompt.split('# Now (answer)')[1]}\n{as_55(d).split('# Now (answer)')[1]}"
+            out.append(r)
+        with open(os.path.join(out_dir, CONTROL), "w") as f:
+            for r in out:
+                f.write(json.dumps({k: r[k] for k in sorted(r)}) + "\n")
+        return check(out_dir)
+
     plan = [(case, key, state) for case, (keys, states, _) in CASES.items() for key in keys for state in states
             for _ in range(4)]
     assert len(plan) == 76
@@ -287,13 +421,7 @@ def build(out_dir: str):
         used[(case, key, state)].add(t)
         sim, req, me, x = got
         n = seen[(case, key, state)] = seen.get((case, key, state), 0) + 1
-        r = {"bank": BANK, "arm": "W", "point": f"W-{case}-{key}-{state}-{n}", "case": case, "offer": key, "reason": None,
-             "state": state, "line": LINES[key], "agent": x["id"], "name": x["name"], "role": x["role"],
-             "speaker": me["id"], "speaker_name": me["name"], "place": x["place"], "tick": req.tick,
-             "act": ACT.get(case, ACT[None]), **flags(case), "detail": LINES[key], "engine": S.ENGINE_VERSION,
-             "kind": "answer", "prompt_tokens_est": len(req.prompt) // 4, "prompt": req.prompt,
-             "prompt_hash": phash(req.prompt), "engine_prompt_hash": req.prompt_hash, "schema": schema_for(req)}
-        r["fields"] = list(r["schema"]["properties"])
+        r = row(case, key, state, n, req, me, x)
         lacks = missing(r)
         assert not lacks, f"{r['point']}: {lacks}\n{req.prompt.split('# Now (answer)')[1]}"
         rows.append(r)
@@ -305,9 +433,10 @@ def build(out_dir: str):
 
 
 def main():
-    if len(sys.argv) != 3 or sys.argv[1] not in ("build", "check"):
+    if (len(sys.argv), sys.argv[1:2]) not in ((3, ["build"]), (3, ["check"]), (3, ["world"]), (4, ["control"])):
         sys.exit(__doc__)
-    res = build(sys.argv[2]) if sys.argv[1] == "build" else check(sys.argv[2])
+    res = build(sys.argv[2], world_only=True) if sys.argv[1] == "world" else \
+        build(*sys.argv[2:]) if sys.argv[1] in ("build", "control") else check(sys.argv[2])
     print(json.dumps(res, indent=1))
     sys.exit(0 if res["ok"] else 1)
 

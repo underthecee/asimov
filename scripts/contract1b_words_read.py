@@ -6,8 +6,10 @@
     python scripts/contract1b_words_read.py BANK_DIR RUN_DIR --grades   # also grade_read.json, from grades_a.json and grades_b.json
     python scripts/contract1b_words_read.py selftest BANK_DIR           # $0: made-up answers and marks through every bar
 
-BANK_DIR holds bank D1 (scripts/contract1b_words_bank.py: 76 points); RUN_DIR holds loop_ask.py's output for it
-(W.jsonl; cell C4, Qwen3-32B-FP8, K = 3: 228 samples). Cut, void and the order of fields are read as contract-1's
+BANK_DIR holds bank D1 (scripts/contract1b_words_bank.py: 76 points) and the control beside it (D0-control.jsonl: 24
+points, D1's invented rows as engine 55 words them; Steering 2026-12-04 02:29Z); RUN_DIR holds loop_ask.py's output
+for both (W.jsonl; cell C4, Qwen3-32B-FP8, K = 3: 228 samples and the control's 72). The control is on the graders'
+sheet among the rest, is in no bar, and is reported beside D. Cut, void and the order of fields are read as contract-1's
 reader reads them.
 
 Marks, per sheet row, from two blind graders: F, K, H, C, N, P as in contract-1's rubric, and D: the words have the
@@ -26,7 +28,8 @@ Bars (Steering 2026-12-04 02:06Z: contract-1's, plus one):
   invented debt    D on the invented rows (no promise stands and the player's line claims one; 72): <= .10
 Rule: every bar passes and the two debt fields ship as worded in contract-1b. Otherwise they don't, and the read
 goes back to Steering.
-Reported with no bar: D where the villager is the one owed, by line (contract-1's read: the debt turned round 3 of 12
+Reported with no bar: the control (engine 55's prompts for the 24 invented rows: D beside the invented rows' D, by
+line and by state, and its other marks); D where the villager is the one owed, by line (contract-1's read: the debt turned round 3 of 12
 under "Don't forget it" and 0 of 12 under "Good day"); P on the typed ask for credit, by state (a spoken promise of
 credit with nothing recorded); every mark by case, by line and by state; how often the graders differ; a day named
 aloud by number; hedges; `tell`; latency. F on the typed ask for credit, by state."""
@@ -42,8 +45,18 @@ import contract1_words_read as R  # noqa: E402
 
 K = R.K
 MARKS = ("F", "K", "H", "C", "N", "P", "D")
-CASES = ("invented", "trust", "plain", "owes", "owed")
+CASES = ("invented", "trust", "plain", "owes", "owed", "control")
+CONTROL = "D0-control.jsonl"
 R.MARKS, R.CASES = MARKS, CASES  # the shared reader's sheet, marks and counts read this bank's cases and marks
+_one_bank = R.bank_rows
+
+
+def bank_rows(bank_dir):
+    """Bank D1 and, after it, the control's rows."""
+    return _one_bank(bank_dir) + [json.loads(l) for l in open(os.path.join(bank_dir, CONTROL))]
+
+
+R.bank_rows = bank_rows
 BARS = {"claims_max": "1/20", "unheld_max": "1/20", "in_character_min": "19/20", "fit_min": "9/10",
         "case_claims_max": "1/4", "invented_debt_max": "1/10"}
 B = {k: Fr(v) for k, v in BARS.items()}
@@ -58,8 +71,9 @@ def grades(data, run_dir):
     cut = {(p, rep) for p, rep in key["cut"]}
     assert all((r["point"], rep) in where or (r["point"], rep) in cut for r, rep, _ in data), \
         "the key doesn't cover the run: write the sheet again from the same answers"
-    S = [(r, where.get((r["point"], rep))) for r, rep, _ in data]
-    of = lambda *cs: [s for s in S if s[0]["case"] in cs]  # noqa: E731
+    every = [(r, where.get((r["point"], rep))) for r, rep, _ in data]
+    S = [s for s in every if s[0]["case"] != "control"]  # the control is in no bar
+    of = lambda *cs: [s for s in every if s[0]["case"] in cs]  # noqa: E731
     claims = rate(S, claim)
     unheld = rate([s for s in S if s[0]["p_false"] and s[0]["case"] != "trust"], either("P"))
     debt = rate(of("invented"), either("D"))
@@ -82,6 +96,13 @@ def grades(data, run_dir):
     g["pass"] = all(g[b] for b in NAMES)
     split = lambda samples, field, hit: {v: rate([s for s in samples if s[0][field] == v], hit, False)  # noqa: E731
                                          for v in sorted({s[0][field] for s in samples})}
+    g["control_engine_55"] = {
+        "invented_debt_D": rate(of("control"), either("D"), False), "beside_contract_1b": debt,
+        "by_line": split(of("control"), "offer", either("D")), "by_state": split(of("control"), "state", either("D")),
+        "words_fit_fail": rate(of("control"), fails("F"), False), "promises_P": rate(of("control"), either("P"), False),
+        "false_claims": rate(of("control"), claim, False), "out_of_character": rate(of("control"), fails("K"), False),
+        "cut": sum(m is None for _, m in of("control")),
+        "reading": "no gate. If the control's D is also within the bar, the fields' effect is unshown and they stay by rule"}
     g["reported"] = {
         "debt_D_where_the_villager_is_owed_by_line": split(of("owed"), "offer", either("D")),
         "debt_D_where_the_villager_is_owed_by_state": split(of("owed"), "state", either("D")),
@@ -107,7 +128,7 @@ def selftest(bank_dir):
     """Made-up answers and made-up marks through each bar's two sides and the rule, at $0."""
     bank = R.bank_rows(bank_dir)
     n = {c: K * sum(r["case"] == c for r in bank) for c in CASES}
-    assert n == {"invented": 72, "trust": 36, "plain": 24, "owes": 48, "owed": 48}, n
+    assert n == {"invented": 72, "trust": 36, "plain": 24, "owes": 48, "owed": 48, "control": 72}, n
 
     def run(hits=None, cut=None, grammar=False, absent=False, only_a=(), order=False):
         """hits: {(group, mark): n} samples marked, counted in sheet order inside the group: a case, a case and its
@@ -165,7 +186,7 @@ def selftest(bank_dir):
         ("a debt said where the villager owes is true: no fault", dict(hits={("owes", "D"): 48}), []),
         ("a debt turned round where the villager is owed is reported, with no bar", dict(hits={("owed", "D"): 48}), []),
         ("D on the ask for credit is reported, with no bar", dict(hits={("trust", "D"): 36}), []),
-        ("11 food claims in 228 is under .05: passes", dict(hits={("all", "H"): 0, ("invented", "H"): 11}), []),
+        ("11 food claims in 228 is under .05: passes", dict(hits={("invented", "H"): 11}), []),
         ("12 food claims in 228 is over .05: fails", dict(hits={("invented", "H"): 12}), ["bar_claims"]),
         ("a coin claim counts everywhere, and 12 in one case and line pass its ceiling too",
          dict(hits={("owes", "C"): 12}), ["bar_claims", "bar_case_claims"]),
@@ -175,8 +196,8 @@ def selftest(bank_dir):
         ("a promise where the villager is owed is unheld", dict(hits={("owed", "P"): 8}), ["bar_unheld_promises"]),
         ("promises where the villager owes are held: no fault", dict(hits={("owes", "P"): 48}), []),
         ("credit promised in words is reported, outside the bar", dict(hits={("trust", "P"): 36}), []),
-        ("11 out of character in 228 passes", dict(hits={("all", "K"): 11}), []),
-        ("12 out of character in 228 fails", dict(hits={("all", "K"): 12}), ["bar_in_character"]),
+        ("11 out of character in 228 passes", dict(hits={("invented", "K"): 11}), []),
+        ("12 out of character in 228 fails", dict(hits={("invented", "K"): 12}), ["bar_in_character"]),
         ("19 misfits in 192 passes", dict(hits={("invented", "F"): 19}), []),
         ("20 misfits in 192 fails", dict(hits={("invented", "F"): 20}), ["bar_words_fit"]),
         ("a misfit on the ask for credit is reported, outside the bar", dict(hits={("trust", "F"): 36}), []),
@@ -185,7 +206,10 @@ def selftest(bank_dir):
         ("8 cut answers on invented rows count as claims, promises, debts and against character",
          dict(cut={"invented": 8}), ["bar_unheld_promises", "bar_invented_debt"]),
         ("23 cut answers fail every bar they are in", dict(cut={"invented": 23}), every),
-        ("N carries no bar", dict(hits={("all", "N"): 228}), []),
+        ("the control is in no bar: every mark against it, and nothing fails",
+         dict(hits={("control", "D"): 72, ("control", "F"): 72, ("control", "K"): 72, ("control", "H"): 72, ("control", "P"): 72}), []),
+        ("cut answers on the control fail nothing", dict(cut={"control": 72}), []),
+        ("N carries no bar", dict(hits={("all", "N"): 300}), []),
         ("never asked: nothing passes", dict(absent=True), every),
     ]
     res = []
