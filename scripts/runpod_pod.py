@@ -79,12 +79,22 @@ def ttl_cmd(expires: int) -> str:
 HF_CACHE = "/root/.cache/huggingface"
 
 
-def stall_cmd(stall_s: int, every: int = 30) -> str:
+STALL_MARK = "/root/.asiimov-stall-restarted"  # on the container disk: survives the container's restart
+
+
+def stall_cmd(stall_s: int, every: int = 30, mark: str = STALL_MARK) -> str:
     """Shell prefix for dockerStartCmd: the download watchdog (2026-11-17: a 32B shard sat at 29.7 of ~33 GB for
     16+ minutes and vLLM never served, ~$4.75 lost). While vLLM doesn't answer /health, a weight file is still
     `.incomplete` and the cache's allocated bytes (du -B1, not the apparent size: hf_transfer writes chunks out of
-    order, so the apparent size jumps early and then holds while holes fill) haven't grown for `stall_s` seconds, the pod terminates itself through the TTL
-    script. Loading into the GPU (no .incomplete left) never trips it; once /health answers it stops."""
+    order, so the apparent size jumps early and then holds while holes fill) haven't grown for `stall_s` seconds,
+    the download counts as frozen. Loading into the GPU (no .incomplete left) never trips it; once /health answers
+    it stops.
+
+    A first freeze restarts the server once (2026-12-04: two NVL pods on one host froze about 7.5 min into the
+    download and were ended at ~10.5 min; a frozen connection usually resumes on a new one). It writes `mark` on the
+    container disk and kills vLLM, so the container restarts with its partial cache kept and the new download
+    resumes the .incomplete files. A freeze after that restart terminates the pod through the TTL script. The
+    forked shell loops carry the start command's text too, so the kill skips any process run by a shell."""
     b64 = base64.b64encode(TTL_SCRIPT.encode()).decode()
     return (f"(last=-1; still=0; while true; do sleep {every}; "
             # python3, not curl: the vLLM image is only known to carry python3
@@ -93,6 +103,12 @@ def stall_cmd(stall_s: int, every: int = 30) -> str:
             f"inc=$(find {HF_CACHE} -name '*.incomplete' 2>/dev/null | head -1); "
             f"sz=$(du -sB1 {HF_CACHE} 2>/dev/null | cut -f1); "
             f'if [ -n "$inc" ] && [ "$sz" = "$last" ]; then still=$((still+{every})); else still=0; fi; last=$sz; '
+            f'if [ $still -ge {stall_s} ] && [ ! -e {mark} ]; then '
+            f'echo "asiimov: weight download stalled $still s at $sz bytes, restarting the server once"; '
+            f"date +%s > {mark}; "
+            f"for p in $(pgrep -f 'vllm serve'); do "
+            f'case "$(tr \'\\0\' \' \' < /proc/$p/cmdline 2>/dev/null)" in bash*|sh*|/bin/bash*|/bin/sh*|/usr/bin/bash*|/usr/bin/sh*) ;; *) kill $p;; esac; '
+            f"done; break; fi; "
             f'if [ $still -ge {stall_s} ]; then echo "asiimov: weight download stalled $still s at $sz bytes, terminating"; '
             f"while true; do echo {b64} | base64 -d | python3; sleep 60; done; fi; done) & ")
 
@@ -126,7 +142,7 @@ def up(args):
         "ports": ["8000/http", f"{AGENT_PORT}/http"] + [f"{p}/http" for p in args.port] + [f"{p}/tcp" for p in getattr(args, "tcp_port", [])],
         "entrypoint": ["bash", "-c"],
         "cmd": [cmd],
-        "env": {"HF_HUB_ENABLE_HF_TRANSFER": "1"},
+        "env": {"HF_HUB_ENABLE_HF_TRANSFER": "0" if getattr(args, "no_hf_transfer", False) else "1"},
     }
     # v2 takes one GPU type per create, so the old priority list becomes a loop: the next type on any refusal
     # (no capacity), and the last refusal ends it.
@@ -176,6 +192,43 @@ def wait(args):
         sys.exit("timed out waiting for the server; the pod is still billing (--keep)")
     down(argparse.Namespace(all=False, pod=args.pod))
     sys.exit("timed out waiting for the server; terminated the pod")
+
+
+def cache_state(rec: dict):
+    """The pod's weight download, from its job agent (pod_agent.py GET /cache), or None while it can't be reached."""
+    try:
+        req = urllib.request.Request(rec["jobs_url"] + "/cache",
+                                     headers={"Authorization": f"Bearer {rec['api_key']}", "User-Agent": "asiimov-runpod/0.1"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return json.load(r)
+    except Exception:  # noqa: BLE001 - the agent comes up a little after the pod; the proxy can drop a call
+        return None
+
+
+def progress(args):
+    """Logs the weight download every --every s, one JSON line each, until vLLM serves, the pod is gone or
+    --timeout passes. Keep its output: a pod that ends mid-download leaves no log of its own."""
+    with open(os.path.join(POD_DIR, f"{args.pod}.json")) as f:
+        rec = json.load(f)
+    t0 = time.time()
+    while time.time() - t0 < args.timeout:
+        c = cache_state(rec)
+        line = {"s": round(time.time() - t0)}
+        if c is not None:
+            line.update(bytes=c["bytes"], incomplete=len(c["incomplete"]), restarted=c["restarted"])
+        print(json.dumps(line), flush=True)
+        if c is not None and not c["incomplete"] and c["bytes"]:
+            try:
+                req = urllib.request.Request(rec["url"] + "/v1/models",
+                                             headers={"Authorization": f"Bearer {rec['api_key']}", "User-Agent": "asiimov-runpod/0.1"})
+                urllib.request.urlopen(req, timeout=20).read()
+                print(json.dumps({"s": round(time.time() - t0), "serving": True}), flush=True)
+                return
+            except Exception as e:  # noqa: BLE001 - loading into the GPU
+                print(json.dumps({"s": round(time.time() - t0), "loading": str(e)[:80]}), flush=True)
+        if c is None and not pod_alive(args.pod):
+            sys.exit(f"pod {args.pod} is gone")
+        time.sleep(args.every)
 
 
 def ports(args):
@@ -258,6 +311,8 @@ def main():
     p.add_argument("--ttl-hours", type=float, default=6.0, help="pod terminates itself this long after launch; size it to the planned run")
     p.add_argument("--stall-s", type=int, default=180,
                    help="pod terminates itself when its weight download makes no progress this long (0: off)")
+    p.add_argument("--no-hf-transfer", action="store_true",
+                   help="download with the plain Hugging Face client (slower, resumes cleanly) instead of hf_transfer")
     p.set_defaults(fn=up)
     p = sub.add_parser("wait")
     p.add_argument("pod")
@@ -265,6 +320,11 @@ def main():
     p.add_argument("--timeout", type=int, default=2700)
     p.add_argument("--keep", action="store_true", help="on a timeout, leave the pod running")
     p.set_defaults(fn=wait)
+    p = sub.add_parser("progress")
+    p.add_argument("pod")
+    p.add_argument("--every", type=int, default=60)
+    p.add_argument("--timeout", type=int, default=2700)
+    p.set_defaults(fn=progress)
     p = sub.add_parser("ports")
     p.add_argument("pod")
     p.set_defaults(fn=ports)

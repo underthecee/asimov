@@ -75,22 +75,91 @@ def test_ttl_cmd_is_a_background_prefix_carrying_the_terminate_script():
     assert subprocess.run(["bash", "-n", "-c", cmd + "exec vllm serve x"]).returncode == 0
 
 
-@pytest.mark.parametrize("incomplete,trips", [(True, True), (False, False)])
-def test_stall_watchdog_fires_only_on_a_stuck_download(monkeypatch, tmp_path, incomplete, trips):
-    """2026-11-17: a shard sat .incomplete at 29.7 of ~33 GB and vLLM never served. The watchdog terminates the
-    pod when a weight file is still incomplete and the cache stops growing; a finished download never trips it."""
+def _run_stall(cmd, timeout=6):
     import subprocess
+    try:
+        return subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, timeout=timeout).stdout
+    except subprocess.TimeoutExpired as e:
+        return (e.stdout or b"").decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
+
+
+@pytest.mark.parametrize("incomplete,restarted,trips", [(True, True, True), (False, True, False), (False, False, False)])
+def test_stall_watchdog_fires_only_on_a_stuck_download(monkeypatch, tmp_path, incomplete, restarted, trips):
+    """2026-11-17: a shard sat .incomplete at 29.7 of ~33 GB and vLLM never served. After the one restart, the
+    watchdog terminates the pod when a weight file is still incomplete and the cache stops growing; a finished
+    download never trips it."""
     cache = tmp_path / "hf"
     cache.mkdir()
     (cache / ("shard.incomplete" if incomplete else "shard.safetensors")).write_bytes(b"x" * 10)
+    mark = tmp_path / "mark"
+    if restarted:
+        mark.write_text("1")
     monkeypatch.setattr(rp, "HF_CACHE", str(cache))
     monkeypatch.setattr(rp, "TTL_SCRIPT", "print('TERMINATE')")
-    cmd = rp.stall_cmd(2, every=1).rstrip().rstrip("&")  # the loop in the foreground
+    out = _run_stall(rp.stall_cmd(2, every=1, mark=str(mark)).rstrip().rstrip("&"))  # the loop in the foreground
+    assert ("TERMINATE" in out and "terminating" in out) == trips, out
+    assert "restarting" not in out, out
+
+
+def test_a_first_freeze_restarts_the_server_once_and_spares_the_shells(monkeypatch, tmp_path):
+    """2026-12-04: two NVL pods froze ~7.5 min into the download and were ended at ~10.5 min. The first freeze
+    writes the mark and kills the server, not the start command's forked shells, so the container restarts with
+    its partial cache; it never terminates the pod."""
+    import subprocess
+    import time
+    cache = tmp_path / "hf"
+    cache.mkdir()
+    (cache / "shard.incomplete").write_bytes(b"x" * 10)
+    mark = tmp_path / "mark"
+    monkeypatch.setattr(rp, "HF_CACHE", str(cache))
+    monkeypatch.setattr(rp, "TTL_SCRIPT", "print('TERMINATE')")
+    tag = f"vllm serve fake-{os.getpid()}-{time.time_ns()}"
+    # a stand-in server (a process whose command line holds "vllm serve") and a shell whose text holds it too
+    server = subprocess.Popen(["python3", "-c", "import time; time.sleep(60)", tag])
+    shell = subprocess.Popen(["bash", "-c", f"sleep 60; : {tag}"])
     try:
-        out = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, timeout=6).stdout
-    except subprocess.TimeoutExpired as e:
-        out = (e.stdout or b"").decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
-    assert ("TERMINATE" in out and "stalled" in out) == trips, out
+        out = _run_stall(rp.stall_cmd(2, every=1, mark=str(mark)).rstrip().rstrip("&"))
+        time.sleep(0.5)
+        assert "restarting the server once" in out and "TERMINATE" not in out, out
+        assert mark.exists()
+        assert server.poll() is not None, "the server was not killed"
+        assert shell.poll() is None, "a shell carrying the start command was killed"
+    finally:
+        for p in (server, shell):
+            if p.poll() is None:
+                p.kill()
+
+
+def test_up_can_turn_hf_transfer_off(monkeypatch, tmp_path):
+    seen = []
+
+    def call(method, path, body=None):
+        seen.append(body["env"])
+        return {"id": "p1", "cost": 1.0, "gpu": {"id": body["gpu"]["id"]}}
+
+    monkeypatch.setattr(rp, "call", call)
+    monkeypatch.setattr(rp, "POD_DIR", str(tmp_path))
+    for off in (False, True):
+        rp.up(SimpleNamespace(model="m/x", gpu=["G1"], cloud="SECURE", max_len=8192, vllm_args="", name="t",
+                              port=[], ttl_hours=0.1, stall_s=180, no_hf_transfer=off))
+    assert [e["HF_HUB_ENABLE_HF_TRANSFER"] for e in seen] == ["1", "0"]
+
+
+def test_the_agent_reports_the_download(monkeypatch, tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("pod_agent", os.path.join(os.path.dirname(rp.__file__), "pod_agent.py"))
+    pa = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pa)
+    cache = tmp_path / "hf" / "models--x" / "blobs"
+    cache.mkdir(parents=True)
+    (cache / "a.incomplete").write_bytes(b"x" * 8192)
+    (cache / "b").write_bytes(b"y" * 4096)
+    monkeypatch.setattr(pa, "HF_CACHE", str(tmp_path / "hf"))
+    monkeypatch.setattr(pa, "STALL_MARK", str(tmp_path / "mark"))
+    c = pa.cache()
+    assert c["bytes"] >= 12288 and list(c["incomplete"]) == ["a.incomplete"] and c["restarted"] is None
+    (tmp_path / "mark").write_text("1796420000")
+    assert pa.cache()["restarted"] == "1796420000"
 
 
 def test_stall_watchdog_counts_filled_holes_as_progress(monkeypatch, tmp_path):
@@ -121,7 +190,7 @@ def test_stall_watchdog_counts_filled_holes_as_progress(monkeypatch, tmp_path):
     t.start()
     monkeypatch.setattr(rp, "HF_CACHE", str(cache))
     monkeypatch.setattr(rp, "TTL_SCRIPT", "print('TERMINATE')")
-    cmd = rp.stall_cmd(2, every=1).rstrip().rstrip("&")
+    cmd = rp.stall_cmd(2, every=1, mark=str(tmp_path / "mark")).rstrip().rstrip("&")
     try:
         out = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, timeout=6).stdout
     except subprocess.TimeoutExpired as e:
@@ -129,7 +198,7 @@ def test_stall_watchdog_counts_filled_holes_as_progress(monkeypatch, tmp_path):
     finally:
         stop.set()
         t.join()
-    assert "TERMINATE" not in out, out
+    assert "TERMINATE" not in out and "restarting" not in out, out
 
 
 def test_up_exposes_a_direct_tcp_port_beside_the_proxied_ones(monkeypatch, tmp_path):

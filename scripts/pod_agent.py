@@ -26,6 +26,31 @@ from urllib.parse import parse_qs, urlparse
 
 ROOT = os.environ.get("ASIIMOV_JOBS", "/workspace/jobs")
 NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+HF_CACHE = os.environ.get("ASIIMOV_HF_CACHE", "/root/.cache/huggingface")
+STALL_MARK = os.environ.get("ASIIMOV_STALL_MARK", "/root/.asiimov-stall-restarted")
+
+
+def cache() -> dict:
+    """The weight download as the pod sees it, for the operator to log while vLLM isn't up yet (2026-12-04: two
+    pods ended mid-download and left nothing behind to say where they froze). Allocated bytes, as the stall
+    watchdog counts them, the files still .incomplete with theirs, and whether the watchdog has restarted the
+    server once."""
+    total, partial = 0, {}
+    for d, _, files in os.walk(HF_CACHE):
+        for f in files:
+            try:
+                st = os.lstat(os.path.join(d, f))
+            except OSError:
+                continue
+            used = st.st_blocks * 512
+            total += used
+            if f.endswith(".incomplete"):
+                partial[f] = used
+    restarted = None
+    if os.path.exists(STALL_MARK):
+        with open(STALL_MARK) as fh:
+            restarted = fh.read().strip() or True
+    return {"t": time.time(), "bytes": total, "incomplete": partial, "restarted": restarted}
 
 
 def status(job: str) -> dict:
@@ -167,6 +192,8 @@ class Handler(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         parts = [p for p in u.path.split("/") if p]
         try:
+            if method == "GET" and parts == ["cache"]:
+                return self._send(200, cache())
             if parts[:1] != ["jobs"] or len(parts) > 3 or (len(parts) > 1 and not NAME.match(parts[1])):
                 return self._send(404, {"error": "not found"})
             if method == "GET" and len(parts) == 1:
