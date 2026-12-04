@@ -1,7 +1,8 @@
 """relay-3b (engine 59; Steering 2026-12-04 07:19Z, plan/relay-3-spec.md "After relay-3's AI playtest"): what the
 relay-3 AI playtest found. (B) a line that names no one offers only those the talk already named; (A, C) a hearer's
 draw about an asker holds until its next bedtime, whatever line carried it, and opens its answers to the asker in
-H3's words; (D) a comer's first answer to the one who sent for it says why it came; (E) an errand that would fall due
+H3's words; (D) the `came` the asker sees names through whom it asked (the comer's own sentence was dropped by the
+words read); (E) an errand that would fall due
 in the asker's last waking hour waits for the morning."""
 import json
 
@@ -9,7 +10,6 @@ from asiimov import llm
 from asiimov.claims import COME_STATE, come_state
 from asiimov.invariants import Checker, come_violations, state_violations
 from asiimov.sim import TICKS_PER_DAY
-from asiimov.sim_claims import CAME_WHY
 from asiimov.sim_voice import HEARD_COME
 from test_relay import chat, known, of, pair, say
 from test_relay3 import COME_KINDS, NO, YES, Asks, C, asked, run_on
@@ -128,31 +128,24 @@ def test_nothing_drawn_nothing_opens():
     assert "opens" not in req.view and COME_STATE not in llm.schema_for(req)["properties"]
 
 
-# ------------------------------------------------------------------ D: why it came, once
-def test_a_comers_first_answer_says_why_it_came_and_the_next_does_not():
+# ------------------------------------------------------------------ D: through whom, on the feed
+def test_a_came_names_the_one_who_told_it_and_the_comers_answer_says_nothing_of_it():
+    """relay-3b's words read (2026-12-04 08:08Z) dropped the comer's own sentence: the `came` the asker sees names
+    through whom it asked (the feed line), and the comer's answer holds no reason of the engine's."""
     sim, me, t, b, mind, told = told_no(YES)
     teller = sim.state["agents"][told.actor]
     ev = run_on(sim, told.id, ("came",))
     (came,) = of(ev, "came")
-    assert b["came_for"] == {"to": me["id"], "via": teller["id"], "event": came.id} and "drawn" not in b
+    assert came.data == {"to": me["id"], "via": teller["id"]} and "drawn" not in b and "came_for" not in b
+    assert not come_violations(sim.events, 0) and not state_violations(sim)
     beside(sim, me, b)
-    why = CAME_WHY.format(asker=me["name"], via=teller["name"])
-    assert why == f" You came because {me['name']} asked for you through {teller['name']}."
     say(sim, b, "Thanks for coming. Who sent you?")
     req = mind.of("answer", b["id"])[-1]
-    assert why in req.prompt and "opens" not in req.view  # it came: the yes no longer holds
-    assert "came_for" not in b
-    say(sim, b, "How was your day?")
-    assert why not in mind.of("answer", b["id"])[-1].prompt
-
-
-def test_the_reason_goes_at_bedtime_unsaid():
-    sim, me, t, b, evs = asked(YES)
-    n = len(sim.events) - len(evs)
-    run_on(sim, n, ("came",))
-    assert "came_for" in b
-    sim._come_lapse(b)
-    assert "came_for" not in b and not state_violations(sim)
+    assert " You came because " not in req.prompt and "opens" not in req.view  # it came: the yes no longer holds
+    forged = [e for e in sim.events if e.id == came.id][0]
+    forged.data["via"] = me["id"]  # and the log check refuses a came through anyone else
+    assert come_violations(sim.events, 0)
+    forged.data["via"] = teller["id"]
 
 
 # ------------------------------------------------------------------ E: not in the asker's last waking hour

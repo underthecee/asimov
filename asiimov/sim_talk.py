@@ -727,8 +727,6 @@ class Talk:
                 why = self._tell_no(a, whom, claim, self.events[eid].data["tell"])
         rid = self._reply(a, occ, eid, out, answer, gives, None if whom is None else {"tell": whom} if why is None
                           else {"tell_no": why})
-        if (a.get("came_for") or {}).get("to") == occ["who"]:  # relay-3b (D): why it came is said once
-            del a["came_for"]
         if whom is not None and why is None:
             # relay-3 (R1): the request the message carries, as the answer's own field names it; held on the tell
             come = asks_come(self.state["agents"][occ["who"]]["name"])  # the value that names a visit to the speaker

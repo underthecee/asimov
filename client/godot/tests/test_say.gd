@@ -52,8 +52,9 @@ func _init() -> void:
 	# relay-3: someone you asked for, through a villager, has come to you
 	var came := Words.describe({"kind": "came", "actor": 4, "origin": "rule", "tick": 9, "data": {"to": 3}}, you, names2)
 	var other := Words.describe({"kind": "came", "actor": 4, "origin": "rule", "tick": 9, "data": {"to": 5}}, you, names2)
-	if not ("Ari has come, as you asked." in came) or other != "":
-		printerr("a coming doesn't read right: %s | %s" % [came, other])
+	var via := Words.describe({"kind": "came", "actor": 4, "origin": "rule", "tick": 9, "data": {"to": 3, "via": 5}}, you, names2)
+	if not ("Ari has come, as you asked." in came) or other != "" or not ("Ari has come, as you asked Bo to tell them." in via):
+		printerr("a coming doesn't read right: %s | %s | %s" % [came, other, via])
 		quit(1)
 		return
 	var a := OS.get_cmdline_user_args()

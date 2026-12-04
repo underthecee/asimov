@@ -14,7 +14,6 @@ from .sim_base import (
 )
 
 # relay-3b (D; Steering 2026-12-04 07:19Z): the first answer a comer gives the one who sent for it says why it came
-CAME_WHY = " You came because {asker} asked for you through {via}."
 
 # relay-1 (R12): how a tell ended, as the answer's tail states it to the one who asked for it
 TELL_ENDED = {"told": " You told {who} what {asker} asked you to pass on.",
@@ -497,23 +496,17 @@ class Claims:
             return "no"
         eid = self._emit("come", "rule", x["id"], {"to": asker["id"], "stream": stream, "roll": roll, "limit": limit}, [tid])
         x.setdefault("comes", []).append({"to": asker["id"], "origin": r["origin"], "event": eid, "tick": tick,
-                                          "via": self.events[tid].actor})  # relay-3b (D): who told it
+                                          "via": self.events[tid].actor})  # relay-3b (D): who told it, for the `came`
         x.setdefault("drawn", []).append({"to": asker["id"], "drawn": "yes", "event": tid})
         self._note(x["id"], f"mean to go and find {asker['name']}, who asked for me")
         return "yes"
 
     def _come_facts(self, a: dict, sp: dict) -> str:
-        """relay-3b: the answer's tail to `sp`, who asked for `a` to come: the draw while it holds, in the hearer's
-        turn's own sentence (A: sim_voice.HEARD_COME), and (D) once, in its first answer after it came, why it came,
-        on the record of the two (L50): "You came because P asked for you through T." """
+        """relay-3b (A): the answer's tail to `sp`, who asked for `a` to come: the draw while it holds, in the hearer's
+        turn's own sentence (sim_voice.HEARD_COME)."""
         from .sim_voice import HEARD_COME
-        if self._come() is None:
-            return ""
-        come, why = self._come_held(a, sp["id"]), a.get("came_for")
-        out = HEARD_COME[come].format(asker=sp["name"]) if come is not None else ""
-        if why is not None and why["to"] == sp["id"]:
-            out += CAME_WHY.format(asker=sp["name"], via=self.state["agents"][why["via"]]["name"])
-        return out
+        come = self._come_held(a, sp["id"]) if self._come() is not None else None
+        return "" if come is None else HEARD_COME[come].format(asker=sp["name"])
 
     def _come_held(self, x: dict, asker: int) -> str | None:
         """relay-3b (A, C; Steering 2026-12-04 07:19Z): what `x` drew about `asker`'s request to come, while the draw
@@ -554,15 +547,14 @@ class Claims:
         c = next((c for c in a.get("comes", []) if c["event"] == come and "end" not in c), None)
         if c is None:
             return
-        via = c.get("via")
         self._come_end(a, c, "came")
-        eid = self._emit("came", "rule", a["id"], {"to": b["id"]}, [due, come])
+        # relay-3b (D): through whom it was asked for, for the player's feed (the words read of 2026-12-04 08:08Z
+        # dropped the comer's own sentence, results/raw/relay-3/words4/read-4.md)
+        eid = self._emit("came", "rule", a["id"], {"to": b["id"], "via": c["via"]}, [due, come])
         self._note(a["id"], f"went and found {b['name']}, as they asked")
         a["drawn"] = [d for d in a.get("drawn", []) if d["to"] != b["id"]]  # relay-3b: the yes is kept
         if not a["drawn"]:
             del a["drawn"]
-        if via is not None:  # (D) and its next answer to b says why it came
-            a["came_for"] = {"to": b["id"], "via": via, "event": eid}
         if self._possessed(b) and a["override"] is None:
             a["override"] = {"do": "stay", "target": None, "place": self._dest(a), "event": eid, "left": LISTEN_TICKS,
                              "talk": True}
@@ -583,7 +575,6 @@ class Claims:
         note for the reflection it is about to write. How a request ended is kept while its claim is (_hold_claim)."""
         tick, agents = self.state["tick"], self.state["agents"]
         a.pop("drawn", None)  # relay-3b (C): a draw holds until the hearer's next bedtime
-        a.pop("came_for", None)  # and (D) why it came is said in its next answer that day, or not at all
         for c in [c for c in a.get("comes", []) if "end" not in c and tick - c["tick"] >= TICKS_PER_DAY]:
             self._come_end(a, c, "lapsed")
             if (a["override"] or {}).get("come") == c["event"]:

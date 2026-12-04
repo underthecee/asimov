@@ -36,7 +36,7 @@ SEEN = {"activity": ("activity", "place", "arrive", "from"), "arrive": ("place",
 SEEN_NAMING = {**SEEN, "receipt": ("action", "ok", "why", "to", "answered"),  # also a receipt for an act aimed at it
                # relay-3 (R5): the one who asked for someone is told when they come (the `meet` before it is what
                # everyone in sight sees). Never the yes itself (`come`), nor its lapse: those are the comer's own
-               "came": ("to",)}
+               "came": ("to", "via")}  # relay-3b (D): and through whom they asked
 # Another's act aimed at it that failed before reaching it: it saw nothing (and "no coin" would show another's
 # purse). Kept when it settles a held ask (parents beyond the act: the ask), which the villager did see.
 UNSEEN_WHY = ("target not here", "target asleep", "no coin")
