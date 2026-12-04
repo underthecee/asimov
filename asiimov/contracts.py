@@ -26,7 +26,7 @@ DEFAULTS = {
     "max_coin": 30,
     "open_per_pair": 1,   # open contracts two bodies may have between them
     "owe_words": 0,       # contract-1c: 0, a typed line read as claiming a debt the record lacks is answered by the
-                          # engine's line (OWE_LINE, Steering on I9); 1, by the villager's words on E2's settled prompt
+                          # engine's line (OWE_LINES, Steering on I9); 1, by the villager's words on E2's settled prompt
     "misses": 2,          # times a delivery may find nobody and fall due again; after that it is owed with no due time
     "heard_credit": 50,   # percent of its credit a promiser keeps with someone who has heard it broke a word
 }
@@ -65,7 +65,13 @@ OWE_CLAIMED = " No promise stands between you and them, so you owe them nothing,
 OWE_SETTLED = ("you owe them", "nothing: no deal stands between {who} and me, and I owe {who} nothing, now or later")
 # E2 held in `heard` and `no` but promised for later in `cant` (P 4 of 72, bar 3; I9). Steering on I9: the engine says
 # the settled answer itself, with no answer call; E2's tail and field stay behind `owe_words` for a later model's read.
-OWE_LINE = "I owe you nothing, {who}. No deal stands between us."
+# contract-1d (Steering 2026-12-04 08:29Z, plan/contract-1-spec.md "After the third AI session"): the tester found the
+# one line said word for word to five villagers. Three lines of one meaning, each true wherever the gate lets one be
+# said, picked by a keyed draw on the listener and the line it answers (Sim: stream "owe_line:<listener>", index the
+# line's event). Fixed words: no mind call, no read.
+OWE_LINES = ("I owe you nothing, {who}. No deal stands between us.",
+             "There's no deal between us, {who}, so I owe you nothing.",
+             "No promise stands between you and me, {who}. I owe you nothing.")
 # The words read, twice (2026-12-03, 12 of 12 each time): a villager handed something now for what it only promises
 # said "Here's your coin", handing the payment back in words, whichever way the sentence put it. Steering 08:12Z,
 # in relay-1b's state-first form: its answer opens with one field whose only value is the truth, and the words
@@ -242,6 +248,8 @@ class Contracts:
             return None
         if self._owed(a["id"], sp["id"]) or self._broken_to(sp, a["id"]) is not None:
             return None  # a debt the record holds: never settled as nothing
+        if self._broken_to(a, sp["id"]) is not None:  # contract-1d: nor where the speaker broke its word to the
+            return None  # listener and hasn't made good: "no deal stands between us" would be false (third AI session)
         return tail.replace(OWE_NOTHING, OWE_CLAIMED), [OWE_SETTLED[0], OWE_SETTLED[1].format(who=sp["name"])]
 
     def _owed_said(self, by: int, to: int) -> list:

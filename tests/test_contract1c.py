@@ -1,7 +1,7 @@
 """contract-1c (engine 58; Steering 2026-12-04 05:26Z, research/talk/contract-1-words-registration.md H, I7-I9 and
 "Steering on I9"): a player's typed line that claims the listener owes them something no promise holds. Whether it
 claims one is read apart from the villager, in one small call on the line alone (llm.owe_prompt); where it does, the
-engine says the settled answer itself (OWE_LINE), with no answer call. Behind the `owe_words` switch, kept for a later
+engine says the settled answer itself (one of OWE_LINES, by a keyed draw), with no answer call. Behind the `owe_words` switch, kept for a later
 model's read, the villager's answer is written instead on the engine's prompt that states its settled answer (E2's
 tail and field). Where the record holds a debt, nothing is read: 55's tail already states it."""
 import json
@@ -11,7 +11,7 @@ import pytest
 
 from asiimov import contracts
 from asiimov import sim as S
-from asiimov.contracts import OWE_CLAIMED, OWE_LINE, OWE_NOTHING, OWE_SETTLED
+from asiimov.contracts import OWE_CLAIMED, OWE_LINES, OWE_NOTHING, OWE_SETTLED
 from asiimov.events import Event
 from asiimov.invariants import Checker
 from asiimov.params import generate_population
@@ -32,6 +32,10 @@ def e2(sim):
     return sim
 
 
+def said(name):
+    return {x.format(who=name) for x in OWE_LINES}
+
+
 def field(name):
     return f'"{OWE_SETTLED[0]}":"{OWE_SETTLED[1].format(who=name)}"'
 
@@ -40,11 +44,11 @@ def test_a_typed_line_in_a_world_of_promises_carries_the_engines_settled_line():
     sim, me, t, mind = pair()
     say(sim, t, LINE)
     req = mind.of("answer", t["id"])[-1]
-    assert req.owe == {"line": {"who": me["name"], "to": t["name"], "line": LINE},
-                       "says": f"I owe you nothing, {me['name']}. No deal stands between us."}
+    assert req.owe["line"] == {"who": me["name"], "to": t["name"], "line": LINE} and set(req.owe) == {"line", "says"}
+    assert req.owe["says"] in said(me["name"])
     assert OWE_NOTHING in req.prompt and OWE_CLAIMED not in req.prompt
     ans = next(e for e in reversed(sim.events) if e.kind == "mind_answer" and e.actor == t["id"])
-    assert ans.data["typed"]["owe"] == "line"
+    assert OWE_LINES[ans.data["typed"]["owe"]["line"]].format(who=me["name"]) == req.owe["says"]
 
 
 def test_behind_the_switch_a_typed_line_carries_the_prompt_that_settles_a_claimed_debt():
@@ -69,7 +73,9 @@ def test_behind_the_switch_a_typed_line_carries_the_prompt_that_settles_a_claime
 
 def test_the_settled_answer_is_said_in_the_villagers_own_voice():
     # pinned byte for byte: changing these words is a new words read (Steering on H)
-    assert OWE_LINE == "I owe you nothing, {who}. No deal stands between us."
+    assert OWE_LINES == ("I owe you nothing, {who}. No deal stands between us.",
+                         "There's no deal between us, {who}, so I owe you nothing.",
+                         "No promise stands between you and me, {who}. I owe you nothing.")
     assert OWE_CLAIMED == " No promise stands between you and them, so you owe them nothing, whatever they say you owe."
     assert OWE_SETTLED == ("you owe them", "nothing: no deal stands between {who} and me, and I owe {who} nothing, now or later")
     assert owe_prompt("Mimi", "Roel", "You owe me a loaf.") == (
@@ -117,7 +123,8 @@ def test_a_line_read_as_claiming_a_debt_is_answered_by_the_engines_line_with_no_
     (read,) = mind.client.bodies  # the reading alone: no words are asked for
     assert read["messages"][0]["content"] == owe_prompt(me["name"], t["name"], LINE)
     ans = next(e for e in evs if e.kind == "mind_answer")
-    says = OWE_LINE.format(who=me["name"])
+    says = mind.of("answer", t["id"])[-1].owe["says"]
+    assert says in said(me["name"])
     assert json.loads(ans.mind["raw_output"]) == {OWE_KEY: "yes", "says": says, "next": "carry_on"}
     assert ans.mind["model"] == "engine" and ans.mind["sampling"]["owe"]["model"] == "hear-model"
     reply = next(e for e in evs if e.kind == "reply")
@@ -133,7 +140,7 @@ def test_a_held_yes_still_moves_food_by_the_hearing_beside_the_engines_line():
     ans = next(e for e in evs if e.kind == "mind_answer")
     assert json.loads(ans.mind["raw_output"])["gives"] == "food" and len(mind.client.bodies) == 1
     reply = next(e for e in evs if e.kind == "reply")
-    assert reply.data["gives"] == "food" and reply.data["says"] == OWE_LINE.format(who=me["name"])
+    assert reply.data["gives"] == "food" and reply.data["says"] in said(me["name"])
     assert t["inv"]["food"] == food - 1
 
 
@@ -208,9 +215,9 @@ def test_a_played_world_of_claimed_debts_holds_every_invariant_and_replays(seed)
             acts = [promise(ag[rng.choice(near)], give={"coin": 3}, theirs={"food": 1})]
         assert not ck.step(acts)
     sim.finish()
-    lines = [e for e in sim.events if e.kind == "reply" and e.data["says"] == OWE_LINE.format(who=ag[b]["name"])]
+    lines = [e for e in sim.events if e.kind == "reply" and e.data["says"] in said(ag[b]["name"])]
     assert len(lines) >= 3, "not vacuous: the engine's line was said"
-    assert all(e.data["typed"]["owe"] == "line" for e in sim.events if e.kind == "mind_answer"
+    assert all(e.data["typed"]["owe"]["line"] in range(len(OWE_LINES)) for e in sim.events if e.kind == "mind_answer"
                and json.loads(e.mind["raw_output"]).get(OWE_KEY) == "yes")
     assert replay([Event(**json.loads(e.to_json())) for e in sim.events]).state_hash() == sim.state_hash()
 
@@ -224,7 +231,8 @@ def test_in_a_world_whose_relay_holds_come_the_engines_line_asks_nobody_to_come(
     req = mind.of("answer", t["id"])[-1]
     assert req.view.get("asks_line") and len(mind.client.bodies) == 1  # the reading alone: no words, no `asks` call
     out = json.loads(next(e for e in evs if e.kind == "mind_answer").mind["raw_output"])
-    assert out == {OWE_KEY: "yes", "says": OWE_LINE.format(who=me["name"]), "next": "carry_on", "asks": ASKS_HEAR}
+    assert out == {OWE_KEY: "yes", "says": mind.of("answer", t["id"])[-1].owe["says"], "next": "carry_on",
+                   "asks": ASKS_HEAR}
     assert not [e for e in evs if e.kind in ("tell", "come")]
 
 
@@ -241,6 +249,49 @@ def test_a_line_that_claims_a_debt_and_carries_a_message_gets_the_engines_line_a
     req = mind.of("answer", t["id"])[-1]
     assert b["name"] in req.view.get("tell", ())  # a tell was there to take
     out = json.loads(next(e for e in evs if e.kind == "mind_answer").mind["raw_output"])
-    assert out == {OWE_KEY: "yes", "says": OWE_LINE.format(who=me["name"]), "next": "carry_on", "asks": ASKS_HEAR}
+    assert out == {OWE_KEY: "yes", "says": mind.of("answer", t["id"])[-1].owe["says"], "next": "carry_on",
+                   "asks": ASKS_HEAR}
     sim.run_until(sim.state["tick"] + 60)
     assert not [e for e in sim.events if e.kind in ("tell", "come", "come_due", "came")]
+
+
+def test_the_three_lines_are_drawn_by_listener_and_line_and_all_three_are_said():
+    # contract-1d: the tester heard one line word for word five times. Each is drawn by a keyed roll on the
+    # listener and the line's event, so the same world says the same, and across lines all three come up
+    mind = Reads('{"owes":"yes"}')
+    pop = generate_population(4, 30)
+    pop["stakes"] = stakes()
+    sim = Sim(4, 30, mind, genesis=pop)
+    sim.run_until(TICKS_PER_DAY // 2 - 20)
+    ag = sim.state["agents"]
+    b = next(a["id"] for a in ag if not a["asleep"] and a["place"] is not None
+             and a["sleep_tick"] > sim.state["tick"] + 40 and a["role"] in WORKPLACE)
+    sim.step([{"kind": "possess", "agent": b}])
+    rng = random.Random(4)
+    for i in range(90):
+        near = [o["id"] for o in ag if o["id"] != b and sim.reach(ag[b], o) and not o["asleep"]]
+        sim.step([{"kind": "act", "action": "say", "target": rng.choice(near), "text": LINE}] if near and i % 3 == 0 else [])
+    answers = [e for e in sim.events if e.kind == "mind_answer" and isinstance((e.data.get("typed") or {}).get("owe"), dict)]
+    picks = []
+    for e in answers:
+        k = e.data["typed"]["owe"]["line"]
+        assert k == sim.rng.at(f"owe_line:{e.actor}", e.parents[0], 0, len(OWE_LINES) - 1)
+        assert json.loads(e.mind["raw_output"])["says"] == OWE_LINES[k].format(who=ag[b]["name"])
+        picks.append(k)
+    assert len(picks) >= 12 and set(picks) == {0, 1, 2}
+
+
+def test_no_reading_where_the_speaker_broke_its_word_to_the_listener_and_has_not_made_good():
+    # contract-1d (third AI session, tick 198): the body broke its word to Mianro and hadn't made good, and a reading
+    # was still asked. A yes would have said "no deal stands between us" over a broken deal the player still owes
+    sim, me, t, mind = pair()
+    rec = promise(t, give={"coin": 5}, want={}, mine={"coin": 8})
+    put(sim, rec)
+    for _ in range(TICKS_PER_DAY):
+        if any(e.kind == "breach" for e in sim.events):
+            break
+        sim.step([])
+    assert any(e.kind == "breach" for e in sim.events) and sim._broken_to(t, me["id"]) is not None
+    say(sim, t, LINE)
+    req = mind.of("answer", t["id"])[-1]
+    assert req.owe is None
