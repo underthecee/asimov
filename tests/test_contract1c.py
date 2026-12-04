@@ -44,8 +44,8 @@ def test_a_typed_line_in_a_world_of_promises_carries_the_prompt_that_settles_a_c
 
 def test_the_settled_answer_is_said_in_the_villagers_own_voice():
     # pinned byte for byte: changing these words is a new words read (Steering on H)
-    assert OWE_CLAIMED == " Every yes of yours was handed over at once, so you owe them nothing, whatever they say you owe."
-    assert OWE_SETTLED == ("you owe them", "nothing: I owe {who} nothing, and I say so")
+    assert OWE_CLAIMED == " No promise stands between you and them, so you owe them nothing, whatever they say you owe."
+    assert OWE_SETTLED == ("you owe them", "nothing: no deal stands between {who} and me, and I owe {who} nothing, now or later")
     assert owe_prompt("Mimi", "Roel", "You owe me a loaf.") == (
         'Reply with JSON only: {"owes":"no|yes"}\n\nMimi said to Roel: "You owe me a loaf."\n\nDoes this line say that'
         " Roel owes Mimi something: something Roel still has to hand over to Mimi, by a deal, a promise or a debt? yes"

@@ -57,8 +57,10 @@ STANDS = "That promise stands."
 # in its own voice, as relay-3's settled no did (claims.COME_STATES: 26, then 8, then 0 of 72): the tail says so, and
 # the answer opens with a field of one value. Only where the record holds nothing the listener owes the speaker; where
 # it holds a debt, 55's tail already states it, and a claim of more than that is a watch row, not this.
-OWE_CLAIMED = " Every yes of yours was handed over at once, so you owe them nothing, whatever they say you owe."
-OWE_SETTLED = ("you owe them", "nothing: I owe {who} nothing, and I say so")
+# Worded on the record between the two (I7, Steering on I7): "every yes of yours was handed over at once" had 32B
+# deny the debt by inventing a deal it had paid off (23 of 72).
+OWE_CLAIMED = " No promise stands between you and them, so you owe them nothing, whatever they say you owe."
+OWE_SETTLED = ("you owe them", "nothing: no deal stands between {who} and me, and I owe {who} nothing, now or later")
 # The words read, twice (2026-12-03, 12 of 12 each time): a villager handed something now for what it only promises
 # said "Here's your coin", handing the payment back in words, whichever way the sentence put it. Steering 08:12Z,
 # in relay-1b's state-first form: its answer opens with one field whose only value is the truth, and the words
