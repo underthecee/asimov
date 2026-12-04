@@ -314,7 +314,7 @@ def test_a_yes_is_drawn_when_the_message_arrives_and_the_hearer_comes():
     assert set(come.data) == {"to", "stream", "roll", "limit"} and 0 <= come.data["roll"] < come.data["limit"] == 1000
     due = of(ev, "come_due")
     assert due and all(d.actor == b["id"] and d.parents == [come.id] and set(d.data) == {"to", "near"} for d in due)
-    assert came.actor == b["id"] and came.data == {"to": me["id"]} and came.parents == [due[-1].id, come.id]
+    assert came.actor == b["id"] and came.data == {"to": me["id"], "via": t["id"]} and came.parents == [due[-1].id, come.id]
     meet = [e for e in of(ev, "meet") if e.actor == b["id"] and e.data["with"] == me["id"]]
     assert meet and meet[-1].tick == came.tick and meet[-1].id < came.id  # a came warms the two as any meet does
     assert came.tick - told.tick < TICKS_PER_DAY and not of(ev, "come_lapsed")
@@ -349,7 +349,8 @@ def test_a_sick_hearer_is_not_drawn_and_told_again_once_well_it_is():
     assert sim._come_draw(b, r, evs[-1].id) is None and "comes" not in b and not of(sim.events[n:], "come")
     del sim.state["sick"]["ill"][str(b["id"])]
     assert sim._come_draw(b, r, evs[-1].id) == "yes" and len(b["comes"]) == 1
-    assert sim._come_draw(b, r, evs[-1].id) is None and len(b["comes"]) == 1  # once for a line and a hearer
+    # once for a line and a hearer: told again, it answers as it drew (relay-3b, C) and nothing new is written
+    assert sim._come_draw(b, r, evs[-1].id) == "yes" and len(b["comes"]) == 1
 
 
 def test_a_yes_that_never_sets_off_lapses_at_bedtime_a_day_on():
@@ -439,7 +440,7 @@ def test_the_one_who_comes_stays_a_while_beside_the_body_and_the_asker_is_told()
     c = {"id": come.id, "tick": come.tick, "origin": come.origin, "actor": come.actor, "kind": come.kind,
          "data": come.data, "parents": come.parents}
     assert not inhabitant.witnessed(c, me["id"], {b["id"]}, come.tick)    # the yes is the comer's own until it comes
-    assert inhabitant.SEEN_NAMING["came"] == ("to",)
+    assert inhabitant.SEEN_NAMING["came"] == ("to", "via")  # relay-3b (D): and through whom they asked
 
 
 # ------------------------------------------------------------------ R3: the hearer states the drawn answer first
