@@ -250,7 +250,8 @@ GOLDEN = {"1": "fa6d1e9898c97fe570590e1ad322d952375b2941c4828001b5ea933c6e4d369b
           "56": "294676ff1aff239f1ff2be00e6c0a2916c0cf2e6e1b79cb24fcb527d1d81d7a6",  # relay-3, a request a tell carries is drawn and walked behind `relay.come`; a world without it logs what it did
           "57": "d893e346b6d41e4ac68842fe44effe7e1380c5fdf81a84647dcc6c9992c45328",  # contract-1b, after relay-3: days count from 1 in every word the engine writes, and in a world with `contracts` a typed answer opens with the debt each way; this world differs from 56 by the day's number alone
           "58": "1ea4aa894b4427d2ed09c3ec616097c0e019d734058b45315e77923be156668d",  # contract-1c, after contract-1b: in a world with `contracts`, a typed line read as claiming a debt no promise holds is answered by the engine's settled line; this world differs from 57 by the engine name alone
-          "59": "0326b5f769aca2737f2c0077f67d023e113b46f1c7a2c3fd2df20738a6a0203b"}  # relay-3b, after contract-1c: in a world with `relay.come`, a draw holds until the hearer's bedtime and is said in its answers to the asker, a comer says why it came, and no errand sets off in the asker's last waking hour; this world differs from 58 by the engine name alone
+          "59": "0326b5f769aca2737f2c0077f67d023e113b46f1c7a2c3fd2df20738a6a0203b",  # relay-3b, after contract-1c: in a world with `relay.come`, a draw holds until the hearer's bedtime and is said in its answers to the asker, a comer says why it came, and no errand sets off in the asker's last waking hour; this world differs from 58 by the engine name alone
+          "60": "6790654298bac9f3c3767d0dee152ba2ff80960e92f3286f8d94882a2a50bf0f"}  # contract-1d, after relay-3b: the settled line is never read over the speaker's own unmade-good breach to the listener, and is one of three keyed lines; this world differs from 59 by the engine name alone
 
 
 def test_log_changes_bump_the_engine_version():
