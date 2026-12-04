@@ -428,7 +428,7 @@ class Claims:
     # ------------------------------------------------------------------ relay-3: a heard request becomes an act
     def _come(self) -> dict | None:
         """relay-3: this world's `come` part of the relay stake (claims.COME's parameters), or None: no answer has an
-        `asks` field, no tell holds a request, and the log is engine 54's."""
+        `asks` field, no tell holds a request, and the log is engine 55's."""
         return (self._relay() or {}).get("come")
 
     def _come_limit(self, x: dict, asker: dict) -> int:

@@ -45,7 +45,7 @@ VOICE = {"a_day": 3}
 # stakes["relay"]["come"], for a world where a request a tell carries ("tell Lenri to come find me") is held on the
 # tell and, when it reaches its hearer, the engine draws whether the hearer comes. base: the draw's limit out of 1000
 # before the hearer's nature (half its agreeableness, a quarter of its affinity toward the asker). A relay world
-# without it is engine 54's.
+# without it is engine 55's.
 COME = {"base": 250}
 COME_ASK = "come"  # the one request a tell can hold; an answer's `asks` field is this or ASK_NOTHING
 ASK_NOTHING = "nothing"
