@@ -694,6 +694,37 @@ byte-identical to reach-1's (only the engine field differs).
   player's act, not a pass. `relay_violations` flags a `told` by a held body or to it, and a talk with one that
   passes a claim. Only a world with the stake and a player differs: a world with nobody playing is engine 52's
   log, and a played world without the stake is unchanged. Tests: `tests/test_body_claims.py`.
+- **relay-3, engine 56: a request a message carries becomes an act** (plan/relay-3-spec.md in the shared folder,
+  kept by joon's play of relay on 2026-12-04; Steering's sizing ruling of 00:30Z; `Claims._come_draw` and after).
+  Behind `relay.come` (`claims.COME`, `asiimov.live --relay --relay-come`; not part of `--sandbox` until it has
+  been played).
+  - **The request is held, not inferred (R1).** An answer to a player's line gains one field after `tell`:
+    `asks`, "come" or "nothing" (after `says`, L48). The mind names it and the engine holds it: the `tell` event
+    and the tell's record carry `ask` where it is "come". No regex reads the words. A reply that names nobody
+    takes nothing on, whatever it asks. The direct case is out: a "come with me" said face to face is no relay,
+    and a meeting set for later is a promise (contract-2's).
+  - **The engine draws (R2).** When the message reaches its hearer (the `told`), one keyed draw on (the line's
+    event, the hearer) is set against `base` (250) + agreeableness / 2 + affinity to the asker / 4, of 1000. A yes
+    is a `come` event (its roll and limit on it) and a record on the hearer (`comes`); a no writes nothing. A
+    sick hearer isn't drawn, since the sick run no errand: told again once well, it is drawn as usual. The same
+    line told again by someone else draws nothing new while the hearer holds how the first went.
+  - **The errand (R2).** In its free time only, once a day, once the asker is up, the hearer sets out
+    (`come_due`) and walks the reach step `seek`, which follows a target that moves. Standing with the asker ends
+    it: the `meet` any seek ends in, then `came`. One that hasn't come by its bedtime a day or more after its yes
+    lapses (`come_lapsed`).
+  - **The hearer says what was drawn (R3).** Where the delivery is voiced (relay-2b), the hearer's turn states the
+    drawn answer first, as a field with one value before `says` ("you go to them": "yes, when you have time of
+    your own", or "no"), and the tail says so in the place of "You do nothing more about it now." The words can't
+    promise what the engine didn't draw. A delivery that isn't voiced is drawn in silence.
+  - **Bodies (R5).** A body a player holds gets no request (53) and walks none. The asker's own body is the
+    target on purpose. Beside a held body the one who came stays for `LISTEN_TICKS`, as one spoken to does. The
+    asker is sent `came` wherever it stands, and the client says "<name> has come, as you asked." The yes itself
+    (`come`), the errand and a lapse are never sent.
+  - `come_violations` checks every `come` against its `told`, its tell's `ask` and its roll, one draw a line and
+    a hearer, and that each errand, arrival and lapse belongs to an open yes of a villager no player holds. A
+    world without the stake, or with nobody playing, is engine 55's log (pinned on a played relay world,
+    `tests/test_relay3.py`). The $0 sizing and its seven bars are in the shared folder
+    (results/s16b/relay-3-sizing); the words read is registered in research/relay3/words-registration.md.
 - **A deliberation can't name `tell`** (Review, #126): its reply names only what its menu or a plan's step
   offers (`verbs.MIND_ACTS`), so a stray "tell" there is an unknown action, as in engine 48.
 - **`tell` is a row of the verb table** (`Sim._do_tell`): tell(whom, claim), the claim by its id, by default what

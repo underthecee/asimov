@@ -72,6 +72,8 @@ It gets:
   reads as the body going on with its day.
   relay-1 (a world started with `--relay`): nothing new is sent. `tell`, `tell_due`, `told` and `lapsed`
   are no inhabitant's to see, and a `talk` or a `reply` reaches it without `claims`, `tell` or `tell_no`.
+  relay-3 (`--relay-come`): `came` (`"to"`) is sent to the one it names, wherever it stands: someone it asked
+  for, through a villager, has come to it. `come`, `come_due` and `come_lapsed` are no inhabitant's to see.
   A backlog has no co-presence history, so it carries only its own, naming and public events. No mind
   event is ever sent (its own plan is in the view), and every event is sent without its `mind` record or
   chance-stream fields.

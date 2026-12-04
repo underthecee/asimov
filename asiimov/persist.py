@@ -17,7 +17,7 @@ import json
 import os
 from collections import defaultdict
 
-from .claims import RELAY, VOICE
+from .claims import COME, RELAY, VOICE
 from .events import Event, write_jsonl
 from .minds import ReplayMind
 from .params import generate_population
@@ -103,7 +103,8 @@ def config(out: str) -> dict:
 def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dict | None = None,
           workers: int = 1, snapshot_every: int = TICKS_PER_DAY, days: int | None = None,
           mind_kind: str | None = None, talk: dict | None = None, things: dict | None = None,
-          hold: bool = False, relay: bool = False, voice: bool = False, contracts: bool = False) -> Run:
+          hold: bool = False, relay: bool = False, voice: bool = False, contracts: bool = False,
+          come: bool = False) -> Run:
     """Start a new world in `out`. Refuses a directory that already holds a log. `talk`: talk-1's parameters
     (sim.TALK_DEFAULTS) where they differ, recorded in genesis; a world without them is a default world.
     `things`: things-1's parameters (things.DEFAULTS), recorded in genesis; a world without them has no things.
@@ -113,10 +114,15 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
     itself; a world without it is as before. `voice`: relay-2b's part of that stake (claims.VOICE), so only with
     `relay`: a claim that passes between two villagers is said aloud and its listener gets one turn. `contracts`:
     contract-1's stake at its defaults ({}; contracts.DEFAULTS), recorded in genesis: an offer may carry a promise
-    the engine holds; a world without it is as before."""
+    the engine holds; a world without it is as before. `come`: relay-3's part of the relay stake (claims.COME), so
+    only with `relay`: a message a villager carries may ask the one it is for to come, and the engine draws whether
+    they do."""
     if voice and not relay:
         raise ValueError("voice is a part of the relay stake: start the world with relay too")
-    stake = {**json.loads(json.dumps(RELAY)), **({"voice": dict(VOICE)} if voice else {})}
+    if come and not relay:
+        raise ValueError("come is a part of the relay stake: start the world with relay too")
+    stake = {**json.loads(json.dumps(RELAY)), **({"voice": dict(VOICE)} if voice else {}),
+             **({"come": dict(COME)} if come else {})}
     player = player or {}
     if os.path.exists(os.path.join(out, "events.jsonl")):
         raise FileExistsError(f"{out} already holds a run; resume it or pick another directory")
