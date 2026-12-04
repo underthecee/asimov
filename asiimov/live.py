@@ -34,6 +34,7 @@ import time
 from collections import defaultdict
 
 from . import inhabitant, narrate, persist
+from .contracts import SLOTS, later_ok
 from .llm import SCHEMAS
 from .minds import NoisyMind, ScriptMind, StubMind
 from .sim import (CONSENTS, ENGINE_VERSION, GO_ACTS, HAIL_ACTS, HAND_ACTS, OFFER_ACTS, THING_ACTS, PLAYER_ACTIONS, SAY_ACTS, SAY_MAX, SUB, TALK_DEFAULTS, TALK_MOVES, WALK_ACTS,
@@ -72,7 +73,7 @@ class LiveRunner:
     def __init__(self, out: str, mind, seed: int = 1, agents: int = 25, order: str = "id",
                  snapshot_every: int = TICKS_PER_DAY, mind_kind: str | None = None, workers: int = 1,
                  talk: dict | None = None, things: dict | None = None, hold: bool = False, relay: bool = False,
-                 voice: bool = False):
+                 voice: bool = False, contracts: bool = False):
         self.out = out
         self.mind = mind
         if os.path.exists(os.path.join(out, "events.jsonl")):
@@ -81,7 +82,7 @@ class LiveRunner:
         else:
             self.run = persist.start(out, seed, agents, mind, order, {}, workers, snapshot_every=snapshot_every,
                                      mind_kind=mind_kind, talk=talk, things=things, hold=hold, relay=relay,
-                                     voice=voice)
+                                     voice=voice, contracts=contracts)
             self.reopened = False
         self.sim = self.run.sim
         self.intents: dict[str, dict] = {}  # intent id -> {status, tick, slot, act, event | reason}
@@ -194,7 +195,12 @@ class LiveRunner:
                         "place": sorted(self.sim.map["places"]),  # place: go_to's, and only go_to's
                         "to": bounds(self.sim.map),  # to: walk's tile, within [x0, y0, x1, y1] (walk-1)
                         # give, want: an offer's two sides (deal-1), each {"food": n, "coin": n, "things": [ids]}
-                        "give": ["food", "coin", "things"], "want": ["food", "coin", "things"]}}
+                        "give": ["food", "coin", "things"], "want": ["food", "coin", "things"],
+                        # later: an offer's promise (contract-1), in a world that holds them: what each side hands
+                        # over by `due`, a tick at one of the day's slots; counts of food and coin only
+                        **({"later": {"give": ["food", "coin"], "want": ["food", "coin"],
+                                      "due": {str(k): v for k, v in sorted(SLOTS.items())}}}
+                           if "contracts" in self.sim.state.get("stakes", {}) else {})}}
 
     def pulls(self, m: dict) -> bool:
         """Whether an inhabitant's act pulls the next tick forward. Every act does but a walk (time-1a): a
@@ -290,10 +296,14 @@ class LiveRunner:
             thing = args.get("thing")  # things-1: the thing a take, drop, use or hand names, by its id
             give, want = args.get("give"), args.get("want")  # deal-1: the two sides of an offer
             offer = args.get("action") in OFFER_ACTS
-            ok = set(args) <= {"action", "target", "place", "text", "move", "price", "to", "thing", "give", "want"} \
+            later = args.get("later")  # contract-1: the promise in an offer, only in a world that holds them
+            ok = set(args) <= {"action", "target", "place", "text", "move", "price", "to", "thing", "give", "want",
+                               "later"} \
                 and (give is not None or want is not None) == offer \
+                and (later is None or offer and "contracts" in self.sim.state.get("stakes", {})
+                     and later_ok(later, TICKS_PER_DAY)) \
                 and (not offer or t is not None and offer_side_ok(give) and offer_side_ok(want)
-                     and not (offer_empty(give) and offer_empty(want))) \
+                     and not (offer_empty(give) and offer_empty(want) and later is None)) \
                 and (thing is not None) == (args.get("action") in THING_ACTS) \
                 and (thing is None or _is_int(thing) and thing >= 0 and (t is not None) == (args["action"] in HAND_ACTS)) \
                 and isinstance(args.get("action"), str) \
@@ -320,6 +330,8 @@ class LiveRunner:
                 act["thing"] = thing
             if offer and ok:
                 act["give"], act["want"] = give, want
+                if later is not None:
+                    act["later"] = later
             if move is not None:
                 act["move"] = move
                 if price is not None:
@@ -1242,6 +1254,11 @@ def main(argv=None):
                     help="relay-2b, a new world only, with --relay: when one villager tells another something it "
                          "holds, it says it aloud in its own words (at most 3 times a day each), and the listener "
                          "answers in a line. You hear what is said within your reach. Part of --sandbox")
+    ap.add_argument("--contracts", action="store_true",
+                    help="contract-1, a new world only: an offer may carry a promise (`later`: what each side hands "
+                         "over by noon or dusk of a day). The world holds it: a villager comes to hand over what it "
+                         "owes or breaks its word, you hand over yours with `settle`, and a broken word is "
+                         "remembered and heard of. Not yet part of --sandbox")
     ap.add_argument("--typed", action="store_true",
                     help="text-1, a new world only: a line typed with no chip may be given 1 food, on the decision "
                          "already held (consent private or nature). A script mind needs --hear-url to hear an ask")
@@ -1300,8 +1317,10 @@ def main(argv=None):
     runner = LiveRunner(args.out, mind, args.seed, args.agents, mind_kind=kind,
                         workers=args.workers or (64 if kind == "llm" else 1), talk=talk_params(args.consent, args.typed, args.think),
                         things=json.loads(json.dumps(THING_DEFAULTS)) if args.things else None, hold=args.hold,
-                        relay=args.relay, voice=args.relay_voice)
+                        relay=args.relay, voice=args.relay_voice, contracts=args.contracts)
     preset = "; --sandbox sets it, so reopen this world without --sandbox" if args.sandbox else ""
+    if args.contracts and "contracts" not in runner.sim.state.get("stakes", {}):
+        raise SystemExit(f"{args.out} was started without --contracts; it applies to a new world")
     if args.things and "things" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --things; it applies to a new world{preset}")
     if args.hold and "hold" not in runner.sim.state.get("stakes", {}):

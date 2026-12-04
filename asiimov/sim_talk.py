@@ -354,7 +354,7 @@ class Talk:
                      f"Hunger {t['needs']['hunger']}/1000. You carry {t['inv']['food']} food and {t['inv']['coin']} coin. "
                      f"{sp['name']} ({sp['role']}{', your family' if kin else ''}) is here with you. "
                      f"They carry {'food' if facts[0] else 'no food'}." + (" They look hungry." if facts[1] else "")
-                     + talk_record_line(sp["name"], rec["yes"], rec["no"])
+                     + self._tail_owed(t, sp, talk_record_line(sp["name"], rec["yes"], rec["no"]))  # contract-1
                      + decide_ask(sp["name"], move, price, self._talk_params()["think"]))
         return assemble_decide(t, known, situation, think=bool(self._talk_params()["think"]))
 

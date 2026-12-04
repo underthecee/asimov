@@ -5,10 +5,11 @@ unattended run (asiimov/soak.py, which counts them and keeps going). Each check 
 violation strings instead of raising, so a long run can report every one it hits.
 """
 from .claims import CUT, RANK, WORDS, words
+from .contracts import KINDS, SLOTS, counts_ok
 from .events import ORIGINS, Event
 from .sim import (
-    DAWN, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim, offer_empty,
-    offer_side_ok,
+    DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
+    offer_empty, offer_side_ok,
 )
 from .things import FIXTURES, GROWN, THINGS
 from .worldmap import REACH, SEE, near, on_map, own_tiles, place_at, slot, tile_at, travel_ticks
@@ -316,12 +317,15 @@ def _offer_deal_violations(events: list[Event], e: Event) -> list[str]:
     receiver's `mind_answer`, whose request rested on that roll; and one that moved goods rests on a rolled yes that
     the request offered as the only answer, with nothing withheld. So no offer moves goods on a mind's word."""
     d, out = e.data, []
+    cited = [events[p] for p in e.parents]
+    # contract-1: an offer with a promise in it (its `offered` carries `later`) may hand over nothing now, on one
+    # side or on both, and is never a gift: it is answered like any other offer
+    later = any(c.kind == "offered" and "later" in c.data for c in cited)
     sides_ok = offer_side_ok(d.get("gives")) and offer_side_ok(d.get("gets")) \
-        and not (offer_empty(d["gives"]) and offer_empty(d["gets"]))
+        and (later or not (offer_empty(d["gives"]) and offer_empty(d["gets"])))
     if not sides_ok or e.actor != d["from"] or d["from"] == d["to"]:
         return [f"event {e.id}: deal {d}"]
-    cited = [events[p] for p in e.parents]
-    if offer_empty(d["gets"]):
+    if offer_empty(d["gets"]) and not later:
         act = next((c for c in cited if c.kind == "act" and c.origin == "player"), None)
         if not (d["ok"] and act is not None and act.actor == d["from"] and act.data.get("target") == d["to"]
                 and act.data.get("give") == d["gives"] and act.data.get("want") == {}):
@@ -356,11 +360,113 @@ def _offer_deal_violations(events: list[Event], e: Event) -> list[str]:
     return out
 
 
+def contract_violations(sim: Sim) -> list[str]:
+    """contract-1: the promises the state holds. None in a world without the stake. Each record was opened by a
+    `contract` event with these parties and clauses, between two different bodies, and still has a clause open; a
+    clause is of a known kind, between the record's two parties, and its settled state cites the event that settled
+    it: a `deal` or a `kept` for done, a `breach` for broken. An open clause's due time is a slot not yet past,
+    unless it is `owed` (no due time left). A `deliver` errand is the errand of an open clause its body owes its
+    target."""
+    st, n, out = sim.state, len(sim.state["agents"]), []
+    cfg = st.get("stakes", {}).get("contracts")
+    recs = st.get("contracts", {}).get("open", [])
+    errands = [(a["id"], a["override"]) for a in st["agents"] if (a["override"] or {}).get("do") == "deliver"]
+    if cfg is None:
+        return ["contracts in a world whose stakes have none"] if "contracts" in st or errands else []
+    ends = {"done": ("deal", "kept"), "broken": ("breach",)}
+    for r in recs:
+        ev = sim.events[r["id"]] if type(r["id"]) is int and 0 <= r["id"] < len(sim.events) else None
+        ok = (ev is not None and ev.kind == "contract" and ev.data["parties"] == r["parties"] and ev.tick == r["made"]
+              and len(r["parties"]) == 2 and r["parties"][0] != r["parties"][1]
+              and all(type(i) is int and 0 <= i < n for i in r["parties"])
+              and any(c["state"] == "open" for c in r["clauses"]))
+        for c in r["clauses"] if ok else []:
+            ok = ok and c["kind"] in KINDS and {c["by"], c["to"]} == set(r["parties"]) and offer_side_ok(c["what"]) \
+                and not offer_empty(c["what"])
+            if c["state"] == "open":
+                ok = ok and type(c["due"]) is int and c["due"] % TICKS_PER_DAY in SLOTS and c["event"] is None \
+                    and (c["due"] >= st["tick"] - 1 or c.get("owed") == 1) and counts_ok(c["what"])
+            else:
+                ok = ok and c["state"] in ends and type(c["event"]) is int and 0 <= c["event"] < len(sim.events) \
+                    and sim.events[c["event"]].kind in ends[c["state"]]
+        if not ok:
+            out.append(f"contract {r}")
+    for aid, ov in errands:
+        r = next((r for r in recs if r["id"] == ov["contract"]), None)
+        c = r["clauses"][ov["clause"]] if r is not None and 0 <= ov["clause"] < len(r["clauses"]) else None
+        if c is None or c["state"] != "open" or c["by"] != aid or c["to"] != ov["target"]:
+            out.append(f"agent {aid} deliver errand {ov} with no open clause")
+    return out
+
+
+def promise_violations(events: list[Event], start: int = 0) -> list[str]:
+    """contract-1, from the log alone: a `contract` cites the `deal` that moved its now sides and the receiver's
+    rolled yes to an offer with a promise in it; a `kept` or a `breach` cites its contract, is the act of the one
+    who owed the clause it names, to the one it was owed, of exactly what the clause holds; a clause ends once; a
+    `breach` comes after the clause's due time (as the last `missed` moved it), never before, and of a clause left
+    with no due time only for want of the goods; and a `mended` cites a `breach` of its actor's to the same one,
+    hands over exactly what that left owed, gives back half its cost, and mends it once. And what the rules leave
+    to the player (Review at #136; Steering 2026-12-03 23:50Z): a player's own word, the clause its body owes of a
+    contract that body offered, is handed over only by the player's `settle` and has no `missed`; a clause its
+    body owed before the player took it has, within IDLE_TICKS of the player's last order, no `kept` but by
+    `settle`, no `missed` but why "held" and no `breach` but one its nature had decided; and a `missed` says
+    "held" only then."""
+    out = []
+    whose, body, order = {}, None, 0  # by event id: whether a player held its actor, and for how long with no order
+    if any(e.kind in ("kept", "breach", "missed") for e in events[start:]):
+        for e in events:
+            if e.kind in ("possess", "release"):
+                body, order = (e.data.get("agent"), e.tick) if e.kind == "possess" else (None, order)
+            elif e.kind == "act" and e.origin == "player":
+                order = e.tick
+            elif e.id >= start and e.kind in ("kept", "breach", "missed"):
+                whose[e.id] = (body == e.actor, e.tick - order < IDLE_TICKS)
+    for e in events[start:]:
+        d = e.data
+        if e.kind in ("kept", "breach", "missed"):
+            held, fresh = whose[e.id]
+            own = held and events[e.parents[0]].actor == e.actor
+            by = events[e.parents[-1]]
+            by_rule = (by.kind, by.data.get("action")) != ("act", "settle")
+            waits = own or (held and fresh)
+            if (e.kind == "kept" and waits and by_rule) or (e.kind == "missed" and (own or (d.get("why") == "held") != waits)) \
+                    or (e.kind == "breach" and held and fresh and not own and d["why"] != "wouldn't"):
+                out.append(f"event {e.id}: {e.kind} by rule where the clause was the player's to settle")
+        if e.kind == "contract":
+            cited = [events[p] for p in e.parents]
+            deal = next((c for c in cited if c.kind == "deal"), None)
+            dec = next((c for c in cited if c.kind == "decided"), None)
+            if deal is None or not deal.data["ok"] or dec is None or dec.data.get("answer") != "yes" \
+                    or "later" not in dec.data or e.actor != d["parties"][0]:
+                out.append(f"event {e.id}: contract without its deal and the receiver's yes")
+        elif e.kind in ("kept", "breach"):
+            con = events[e.parents[0]]
+            c = con.data["clauses"][d["clause"]] if con.kind == "contract" and d.get("contract") == con.id \
+                and 0 <= d["clause"] < len(con.data["clauses"]) else None
+            mine = [x for x in events[con.id + 1:e.id] if x.kind in ("kept", "breach", "missed")
+                    and x.parents[0] == con.id and x.data["clause"] == d["clause"]]
+            due = ([c["due"]] + [x.data["due"] for x in mine if x.kind == "missed"])[-1] if c is not None else 0
+            what = d.get("gives") if e.kind == "kept" else d.get("owed")
+            early = e.kind == "breach" and (d["why"] != "couldn't" if due is None else e.tick <= due)
+            if c is None or e.actor != c["by"] or d["to"] != c["to"] or what != c["what"] \
+                    or any(x.kind != "missed" for x in mine) or early:
+                out.append(f"event {e.id}: {e.kind} {d}")
+        elif e.kind == "mended":
+            b = events[e.parents[0]]
+            again = [x for x in events[b.id + 1:e.id] if x.kind == "mended" and x.parents[0] == b.id]
+            if b.kind != "breach" or d.get("breach") != b.id or e.actor != b.actor or d["to"] != b.data["to"] \
+                    or d["gives"] != b.data["owed"] or d["back"] != b.data["cost"] // 2 or again \
+                    or (d["contract"], d["clause"]) != (b.data["contract"], b.data["clause"]):
+                out.append(f"event {e.id}: mended {d}")
+    return out
+
+
 def state_violations(sim: Sim) -> list[str]:
     st = sim.state
     n = len(st["agents"])
     out = [] if st["market_food"] >= 0 else [f"market_food {st['market_food']}"]
     out += type_violations(st)
+    out += contract_violations(sim)
     longest = longest_trip(sim.map)
     for a in st["agents"]:
         aid = a["id"]
@@ -741,6 +847,7 @@ class Checker:
         out += presence_violations(sim.events, n0, self.where, self.bodies, self.things)
         out += thing_violations(sim, self.things)
         out += deal_violations(sim.events, n0, sim.state.get("player", {}).get("agent"))
+        out += promise_violations(sim.events, n0)
         out += relay_violations(sim.events, n0)
         out += voice_violations(sim, n0)
         out += answer_violations(sim.events, n0)

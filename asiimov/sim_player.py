@@ -9,10 +9,11 @@ from collections import defaultdict
 
 from .verbs import (
     ANSWER_ACTS, GIFTS, GO_ACTS, HAIL_ACTS, HAND_ACTS, INSTANT_STEPS, OFFER_ACTS, PERSON_STEPS, PLAYER_ACTIONS,
-    RATED_ACTS, SAY_ACTS, THING_ACTS, VERBS, WALK_ACTS, cost as verb_cost,
+    RATED_ACTS, SAY_ACTS, SETTLE_ACTS, THING_ACTS, VERBS, WALK_ACTS, cost as verb_cost,
 )
 from .worldmap import on_map
-from .sim_base import IDLE_TICKS, SAY_MAX, SUB, TALK_MOVES, _is_int, offer_empty, offer_side_ok
+from .contracts import later_ok
+from .sim_base import IDLE_TICKS, SAY_MAX, SUB, TALK_MOVES, TICKS_PER_DAY, _is_int, offer_empty, offer_side_ok
 
 
 # (verbs.py, the player's alone and never a mind's: GO_ACTS, the player walks its body to a named place and
@@ -131,7 +132,7 @@ class Player:
         # talk-1 (design §2.4): an active player who moves on has declined, so its nature no longer gives for it.
         for q in (list(self.state["player"].get("asks", [])) if action not in SAY_ACTS + HAIL_ACTS else []):
             self._settle_ask(q, 0, [eid])
-        if action in GO_ACTS + SAY_ACTS + HAIL_ACTS + THING_ACTS + OFFER_ACTS:  # no offer, cooldown or people: checked when applied
+        if action in GO_ACTS + SAY_ACTS + HAIL_ACTS + THING_ACTS + OFFER_ACTS + SETTLE_ACTS:  # no offer, cooldown or people: checked when applied
             self.player_pending[a["id"]] = (eid, action, target, [], [])
             return
         if action in RATED_ACTS and self.state["tick"] < a["cooldown_until"]:
@@ -206,9 +207,14 @@ class Player:
                 raise ValueError(f"act: {action!r} names a thing by its id, hand also its target, and nothing else does "
                                  f"({thing!r}, {target!r})")
             give, want = act.get("give"), act.get("want")  # deal-1: the two sides of an offer
+            later = act.get("later")  # contract-1: what each side promises for later, and when it falls due
+            if later is not None and not (action in OFFER_ACTS and later_ok(later, TICKS_PER_DAY)
+                                          and self._contract_params() is not None):
+                raise ValueError("act: later goes only on an offer, in a world whose stakes hold contracts: "
+                                 f"{{give, want, due}}, counts of food and coin, due at noon or dusk ({later!r})")
             if (action in OFFER_ACTS) != (give is not None or want is not None) or action in OFFER_ACTS and not (
                     _is_int(target) and offer_side_ok(give) and offer_side_ok(want)
-                    and not (offer_empty(give) and offer_empty(want))):
+                    and not (offer_empty(give) and offer_empty(want) and later is None)):
                 raise ValueError(f"act: {action!r} names a target and two sides, give and want, each counts of food and "
                                  f"coin and thing ids, not both empty, and nothing else does ({give!r}, {want!r})")
             to = act.get("to")
@@ -232,6 +238,8 @@ class Player:
                 data["thing"] = thing
             if give is not None:
                 data["give"], data["want"] = give, want
+            if later is not None:
+                data["later"] = later
             if move is not None:  # talk-1: the chip's move, and the price the client showed for a buy
                 data["move"] = move
                 if price is not None:

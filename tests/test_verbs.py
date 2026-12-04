@@ -43,7 +43,8 @@ BEFORE = {
     "ANSWER_ACTS": ("agree", "decline"),
     "GO_ACTS": ("go_to",), "SAY_ACTS": ("say",), "WALK_ACTS": ("walk",), "HAIL_ACTS": ("hail",),
 }
-RELAY_1 = {"RULE_STEPS": ("tell", "trade"), "REACH_STEPS": ("seek", "give_food", "give_coin", "tell", "trade")}
+RELAY_1 = {"RULE_STEPS": ("tell", "trade", "deliver"),
+           "REACH_STEPS": ("seek", "give_food", "give_coin", "tell", "trade", "deliver")}
 UNORDERED = {"ASK_STEPS": ("ask_food", "buy_from", "ask_kin")}  # only ever asked "is it in"
 SCHEMA_LISTS = {
     "NO_TARGET": ["buy_food", "go_market", "work", "socialize", "home", "rest", "explore", "wait"],
@@ -75,12 +76,12 @@ NARRATOR_DOING = {"work": "at work", "socialize": "passing the time", "home": "a
 # ------------------------------------------------------------------ a pure move: the lists
 def test_every_list_read_from_the_table_is_the_literal_it_replaced():
     for name, was in BEFORE.items():
-        if name == "PLAYER_ACTIONS":  # things-1 added its four rows after them and deal-1 its one; nothing else has changed
-            assert S.PLAYER_ACTIONS == verbs.PLAYER_ACTIONS == was + verbs.THING_ACTS + verbs.OFFER_ACTS
+        if name == "PLAYER_ACTIONS":  # things-1 added its four rows after them, deal-1 its one and contract-1 its one (`settle`)
+            assert S.PLAYER_ACTIONS == verbs.PLAYER_ACTIONS == was + verbs.THING_ACTS + verbs.OFFER_ACTS + verbs.SETTLE_ACTS
             continue
-        if name in RELAY_1:  # relay-1 added its one row, `tell`, before `trade`; nothing else has changed
+        if name in RELAY_1:  # relay-1 added its one row, `tell`, before `trade`, and contract-1 `deliver` after it
             assert getattr(S, name) == getattr(verbs, name) == RELAY_1[name], name
-            assert tuple(v for v in RELAY_1[name] if v != "tell") == was, name
+            assert tuple(v for v in RELAY_1[name] if v not in ("tell", "deliver")) == was, name
             continue
         assert getattr(S, name) == was == getattr(verbs, name), name
     for name, was in UNORDERED.items():

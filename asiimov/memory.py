@@ -78,7 +78,8 @@ def schema_text(actions=None, answer: bool = False, move: bool = False, gives: b
     """The SCHEMA section, with the deliberate line cut to `actions` when given, or swapped for the answer line
     (talk-1: the move answer's line for a line said with a chip; text-1: the gives line for a typed one; relay-1:
     any of them with the `tell` field, where the world offers one; relay-1b, F-a: `states`, [name, value] of the
-    fields the answer opens with, the true state of each message it took on for the speaker; relay-2b: `line`, a
+    fields the answer opens with, each a fact of the world with one value: the true state of each message it took
+    on for the speaker, or, contract-1, what it hands over now where it is paid ahead; relay-2b: `line`, a
     pass's or a listener's own line)."""
     if line is not None:
         return SCHEMA.replace(DELIBERATE_LINE, line, 1)
@@ -325,7 +326,7 @@ def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=No
     """Stable sections first (prefix-cacheable), changing tail last. `actions`: a deliberation's offered
     actions, which its SCHEMA line lists. relay-1: `tell`, an answer's SCHEMA line has the tell field; `told`, the
     lines of claims the world shows this call (Sim._told_lines), as their own section just above "# Now", and
-    only when there is one, so a prompt without claims is what it was. relay-1b: `states`, the answer line's first
+    only when there is one, so a prompt without claims is what it was. relay-1b, contract-1: `states`, the answer line's first
     fields (schema_text). relay-2b: `line`, the SCHEMA line of a pass or a listener's turn; their prompts name people
     as an answer's does.
 

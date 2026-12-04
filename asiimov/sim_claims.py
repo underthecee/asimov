@@ -153,6 +153,8 @@ class Claims:
         about = "" if c["by"] in self._has_met(x) else f" about {agents[c['by']]['name']}, whom I've never met"
         self._note(x["id"], f"{y['name']} told me{about}{asked}: {claim_said(new)}")
         took = self._hold_claim(x, new)
+        if took and c["k"] in ("broke", "late"):  # contract-1 (R4 left this to (e)): a broken word heard of counts with
+            self._heard_word(x, new, eid)         # the hearer, and so does hearing it was made good
         self._voice_queue(y, x, c, eid)  # relay-2b: the pass is made; saying it aloud comes after, and gates nothing
         return took
 
@@ -167,7 +169,9 @@ class Claims:
     def _gossip(self, y: dict, x: dict, tick: int) -> dict | None:
         """relay-1 (R3): the one claim `y` may pass to `x` in a talk: about a third party, not on its last hop, and
         not one `x` holds as well or better already; the one `y` holds for a tell first, then (relay-2a, S2) by
-        kind (claims.RANK: a theft, a refusal, a gift or words, a trade), then its most recent. A
+        kind (claims.RANK: a theft, a refusal, a gift or words, a trade), then its most recent. Never a broken word
+        `y` holds was made good (contract-1, Contracts._made_good): ranked with a theft, it would go out ahead of its
+        own repair from everyone who knows of both. A
         claim about the player's body may reach anyone, met or not, so word of it can get somewhere before it does
         (Steering 2026-12-03 04:35Z); one about anyone else only someone who has met them. `x`'s credulity decides
         whether it takes it up, on a keyed draw, as for a thief. Nothing passes to or from a body a player holds
@@ -177,9 +181,11 @@ class Claims:
         rl, known = self._relay(), self._has_met(x) | {self.state.get("player", {}).get("agent")}
         mine = {o["origin"]: o["hops"] for o in x.get("claims", [])}
         held = {r["origin"] for r in y.get("relays", [])}
+        stale = self._made_good(y)  # contract-1: a broken word `y` holds was made good; "paid late" is the news of it
         cands = [c for c in y.get("claims", [])
                  if c["hops"] + 1 < len(rl["quote"]) and c["by"] not in (x["id"], y["id"]) and c["to"] != x["id"]
-                 and c["by"] in known and mine.get(c["origin"], len(rl["quote"])) > c["hops"] + 1]
+                 and c["by"] in known and mine.get(c["origin"], len(rl["quote"])) > c["hops"] + 1
+                 and c["origin"] not in stale]
         if not cands:
             return None
         c = max(cands, key=lambda c: (c["origin"] in held, -RANK[c["k"]], c["tick"], c["id"]))
@@ -444,6 +450,9 @@ class Claims:
         """relay-1 (R2): a keyed offer and its answer ("yes", "no", or "gone": the offerer left first), as a claim
         the one it was put to holds."""
         gw, ww = off["words"]
+        if off.get("later"):  # contract-1: an offer with a promise in it, in the words its prompt used
+            g, w = self._terms(gw, ww, off["later"], False)
+            return self._claim(t, sp, ("offer_" if g else "want_") + how, eid, f"{g} for {w or 'nothing'}" if g else w)
         if offer_empty(gw):
             self._claim(t, sp, "want_" + how, eid, offer_side(ww))
         else:

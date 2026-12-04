@@ -385,10 +385,11 @@ class Economy:
             self._note(donor, f"{a['name']} ate from my food")
 
     # ------------------------------------------------------------------ buying and alms
-    def _buy(self, a: dict, eid: int) -> tuple[bool, str]:
+    def _buy(self, a: dict, eid: int, owes: int = 0) -> tuple[bool, str]:
         """Buy at the market: the meals left today that the agent doesn't carry, and a working adult
         also what the family's children and elders still lack, which they then eat from the household
-        (see _eat). Capped by coin and stock."""
+        (see _eat). Capped by coin and stock. `owes` (contract-1, Contracts._fetch): food it has promised and
+        doesn't hold, bought on top of those."""
         if a["place"] != "market":
             self._receipt(a, eid, "buy_food", False, "not at market")
             return False, "not at market"
@@ -399,7 +400,7 @@ class Economy:
             del orders[str(a["id"])]  # its own trip uses it up; a possessed body's never fills it
         if order is not None and (order["event"] != eid or self._possessed(a)):
             order = None  # any other buy (a plan's, a deliberation's, a player's) is an ordinary one
-        want = self._buy_want(a) if order is None else 0
+        want = self._buy_want(a) + owes if order is None else 0
         alms = self._alms(a, price, eid) if want > 0 else None  # only for a buy that would take food (review on #51)
         if self.state["market_food"] <= 0 or a["inv"]["coin"] < price:
             why = "no stock" if self.state["market_food"] <= 0 else "no coin"  # both: the stock is what failed

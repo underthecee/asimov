@@ -103,7 +103,7 @@ def config(out: str) -> dict:
 def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dict | None = None,
           workers: int = 1, snapshot_every: int = TICKS_PER_DAY, days: int | None = None,
           mind_kind: str | None = None, talk: dict | None = None, things: dict | None = None,
-          hold: bool = False, relay: bool = False, voice: bool = False) -> Run:
+          hold: bool = False, relay: bool = False, voice: bool = False, contracts: bool = False) -> Run:
     """Start a new world in `out`. Refuses a directory that already holds a log. `talk`: talk-1's parameters
     (sim.TALK_DEFAULTS) where they differ, recorded in genesis; a world without them is a default world.
     `things`: things-1's parameters (things.DEFAULTS), recorded in genesis; a world without them has no things.
@@ -111,7 +111,9 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
     each order; a world without it is as before. `relay`: relay-1's stake (claims.RELAY), recorded in genesis: what
     a player says and does becomes claims that villagers hold and pass on, and a villager may take a `tell` on
     itself; a world without it is as before. `voice`: relay-2b's part of that stake (claims.VOICE), so only with
-    `relay`: a claim that passes between two villagers is said aloud and its listener gets one turn."""
+    `relay`: a claim that passes between two villagers is said aloud and its listener gets one turn. `contracts`:
+    contract-1's stake at its defaults ({}; contracts.DEFAULTS), recorded in genesis: an offer may carry a promise
+    the engine holds; a world without it is as before."""
     if voice and not relay:
         raise ValueError("voice is a part of the relay stake: start the world with relay too")
     stake = {**json.loads(json.dumps(RELAY)), **({"voice": dict(VOICE)} if voice else {})}
@@ -123,15 +125,16 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
            "player": [[t, act] for t in sorted(player) for act in player[t]],
            "days": days, "mind": mind_kind, "model": getattr(mind, "model", None), **({"talk": talk} if talk else {}),
            **({"things": things} if things else {}), **({"hold": HOLD} if hold else {}),
-           **({"relay": stake} if relay else {})}
+           **({"relay": stake} if relay else {}), **({"contracts": {}} if contracts else {})}
     _atomic_write(os.path.join(out, "run.json"), json.dumps(cfg, indent=1))
     pop = None
-    if talk or things or hold or relay:
+    if talk or things or hold or relay or contracts:
         pop = generate_population(seed, agents)
         pop["stakes"] = {**json.loads(json.dumps(DEFAULT_STAKES)), **({"talk": dict(talk)} if talk else {}),
                          **({"things": json.loads(json.dumps(things))} if things else {}),
                          **({"hold": dict(HOLD)} if hold else {}),
-                         **({"relay": json.loads(json.dumps(stake))} if relay else {})}
+                         **({"relay": json.loads(json.dumps(stake))} if relay else {}),
+                         **({"contracts": {}} if contracts else {})}
     run = Run(out, Sim(seed, agents, mind, genesis=pop, order=order, workers=workers), player, 0, 0, snapshot_every,
               days)
     run._append()

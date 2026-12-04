@@ -87,6 +87,8 @@ class StubMind:
                      if n != "nobody" and re.search(rf"\b{re.escape(part(n).lower())}\b", line)]
             out["tell"] = named[0] if named and re.search(r"\btell\b", line) else "nobody"
             out.update(dict(v.get("tells", [])))  # relay-1b (F-a): the state fields hold one value each, the true one
+        if req.kind == "answer":
+            out.update(dict(v.get("hands", [])))  # contract-1: a state field holds one value, the true one
         return MindReply(json.dumps(out, sort_keys=True), self.model, {"temperature": 0}, "stop")
 
     def _plan(self, v: dict) -> dict:

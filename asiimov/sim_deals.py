@@ -115,7 +115,7 @@ class Deals:
             return "hands full"
         return None
 
-    def _offer_roll_limit(self, t: dict, a: dict, give: dict, want: dict) -> tuple[int, dict]:
+    def _offer_roll_limit(self, t: dict, a: dict, give: dict, want: dict, later: dict | None = None) -> tuple[int, dict]:
         """Under what roll (of 1000) `t`'s nature takes `a`'s offer of `give` for `want` (sides in words), and what
         that rests on. Each side is worth its coin (_worth): v_in comes to `t`, v_out leaves it. The terms run from
         ask_food's base (nothing for something) through buy_from's (an even trade: 1 food at the stall's price is
@@ -127,6 +127,10 @@ class Deals:
         price, so both keep the odds of the acts they settle like."""
         price = self._price()
         v_in, v_out = self._worth(give), self._worth(want)
+        credit = None
+        if later is not None:  # contract-1: what `t` would owe counts in full, what `a` promises at `t`'s credit for it
+            credit = self._credit(t, a)
+            v_in, v_out = v_in + self._worth(later["give"]) * credit // 100, v_out + self._worth(later["want"])
         low, fair = SHARE_BASE["ask_food"], SHARE_BASE["buy_from"]
         if v_in < v_out:
             terms = low + (fair - low) * v_in // v_out
@@ -135,7 +139,7 @@ class Deals:
         else:
             terms = fair + (SHARE_MAX - fair) * (v_in - v_out) // v_in
         kin = a["id"] in self.state["families"][t["family"]]["members"]
-        if offer_empty(give) and kin:
+        if offer_empty(give) and kin and later is None:
             limit = self._kin_limit(t, a)
         else:
             affinity = t["relationships"].get(str(a["id"]), {}).get("affinity", 0)
@@ -144,7 +148,8 @@ class Deals:
         loss = max(v_out - v_in, 0)
         if loss > price:
             limit = limit * price // loss
-        return limit, {"terms": terms, "in": v_in, "out": v_out, "loss": loss, "kin": kin}
+        return limit, {"terms": terms, "in": v_in, "out": v_out, "loss": loss, "kin": kin,
+                       **({} if credit is None else {"credit": credit})}
 
     def _offer_book(self, t: dict, giver: int) -> dict:
         """The answers `t` holds today to `giver`'s offers, by exact terms: {key: {"answer", "event", "done"}},
@@ -177,17 +182,20 @@ class Deals:
         speaks that answer (its "spoken" occasion carries the offer), and a yes settles after its words."""
         agents, tick = self.state["agents"], self.state["tick"]
         d = json.loads(json.dumps(self.events[eid].data))  # a copy: the sides go into state
-        give, want = d["give"], d["want"]
+        give, want, later = d["give"], d["want"], d.get("later")
         if not (0 <= target < len(agents)) or target == a["id"]:
             return self._receipt(a, eid, "offer", False, "unknown target")
         t, to = agents[target], {"to": target}
         why = self._offer_limit(a, t, give, want)
+        if why is None and later is not None:  # contract-1: what a promise in it adds to the limits
+            why = self._later_limit(a, t, later, landing=True)
         if why is not None:
             return self._receipt(a, eid, "offer", False, why, extra=to)
         gw, ww = self._side_words(give), self._side_words(want)
-        if offer_empty(want):
+        if offer_empty(want) and later is None:
             return self._offer_gift(a, t, eid, give, gw)
-        key, book = canonical({"give": gw, "want": ww}), self._offer_book(t, a["id"])
+        lt = {} if later is None else {"later": later}  # carried only by an offer that promises: any other is deal-1's
+        key, book = canonical({"give": gw, "want": ww, **lt}), self._offer_book(t, a["id"])
         held = book.get(key)
         # Terms the receiver loses on, once dealt, are done for the day; a fair or better deal's held yes may be
         # had again, within the limits (Steering 2026-11-25 04:35Z: a fair repeat is no pump, a lossy one is).
@@ -195,34 +203,44 @@ class Deals:
             return self._receipt(a, eid, "offer", False, "already traded", extra=to)
         if held is None and len(book) >= OFFERS_PER_DAY:
             return self._receipt(a, eid, "offer", False, "too many offers", extra=to)
-        oid = self._emit("offered", "rule", a["id"], {"with": target, "gives": give, "gets": want, "place": a["place"]},
-                         [eid])
+        oid = self._emit("offered", "rule", a["id"], {"with": target, "gives": give, "gets": want, "place": a["place"],
+                                                      **lt}, [eid])
         if held is None:  # its nature answers these terms once today, on a stream of their own (T22)
             day = tick // TICKS_PER_DAY
             stream = f"offer:{target}:{a['id']}:{key}"
             roll = self.rng.at(stream, day, 0, 999)
-            limit, basis = self._offer_roll_limit(t, a, gw, ww)
+            limit, basis = self._offer_roll_limit(t, a, gw, ww, later) if later is not None \
+                else self._offer_roll_limit(t, a, gw, ww)
             answer = "yes" if roll < limit else "no"
             priced = give.get("food") or want.get("food")  # food is weighed at the stall's price
+            priced = priced or later is not None and (later["give"].get("food") or later["want"].get("food"))
             did = self._emit("decided", "chance", target,
-                             {"with": a["id"], "move": "offer", "gives": gw, "gets": ww, "answer": answer, "stream": stream,
-                              "index": day, "roll": roll, "limit": limit, **basis},
+                             {"with": a["id"], "move": "offer", "gives": gw, "gets": ww, **lt, "answer": answer,
+                              "stream": stream, "index": day, "roll": roll, "limit": limit, **basis},
                              [oid] + (self._price_cause() if priced else []))
             self._hold_offer(t, a["id"], key, answer, did)
             held = self._offer_book(t, a["id"])[key]
         self._met(a, target)
         self._met(t, a["id"])
         ask = offer_empty(give)
-        self._note(target, f"{a['name']} asked me for {offer_side(ww)}" if ask
-                   else f"{a['name']} offered me {offer_side(gw)} for {offer_side(ww)}")
-        self._note(a["id"], f"I asked {t['name']} for {offer_side(ww)}" if ask
-                   else f"I offered {t['name']} {offer_side(gw)} for {offer_side(ww)}")
+        if later is not None:
+            g, w = self._terms(gw, ww, later, False)  # worded as the prompt words it: an ask, a promise or an offer
+            self._note(target, f"{a['name']} asked me for {w}" if not g else f"{a['name']} promised me {g}" if not w
+                       else f"{a['name']} offered me {g} for {w}")
+            self._note(a["id"], f"I asked {t['name']} for {w}" if not g else f"I promised {t['name']} {g}" if not w
+                       else f"I offered {t['name']} {g} for {w}")
+        else:
+            self._note(target, f"{a['name']} asked me for {offer_side(ww)}" if ask
+                       else f"{a['name']} offered me {offer_side(gw)} for {offer_side(ww)}")
+            self._note(a["id"], f"I asked {t['name']} for {offer_side(ww)}" if ask
+                       else f"I offered {t['name']} {offer_side(gw)} for {offer_side(ww)}")
         self._listen(t, oid)
         # Always heard, as a line is: it replaces any pending occasion. Its detail is the engine's own sentence.
         t["occasion"] = {"why": "spoken", "salience": t["cognition"]["deliberation_threshold"], "who": a["id"],
-                         "event": oid, "detail": offer_said(gw, ww), "tick": tick,
+                         "event": oid, "detail": offer_said(gw, ww) if later is None else self._promise_said(gw, ww, later),
+                         "tick": tick,
                          "offer": {"gives": give, "gets": want, "words": [gw, ww], "key": key,
-                                   "answer": held["answer"], "decided": held["event"]}}
+                                   "answer": held["answer"], "decided": held["event"], **lt}}
         return self._receipt(a, eid, "offer", True, "offered", extra=to, parents=[oid])
 
     def _offer_gift(self, a: dict, t: dict, eid: int, give: dict, gw: dict):
@@ -283,11 +301,14 @@ class Deals:
             self._offer_claim(t, sp, off, "gone", did)
             return
         if off["answer"] != "yes":
-            self._note(sp["id"], f"{t['name']} refused to give me {offer_side(ww)}" if ask
+            self._note(sp["id"], f"{t['name']} turned down what I offered" if off.get("later")  # contract-1
+                       else f"{t['name']} refused to give me {offer_side(ww)}" if ask
                        else f"{t['name']} turned down my offer of {offer_side(gw)} for {offer_side(ww)}")
             self._offer_claim(t, sp, off, "no", eid)
             return
         why = withheld if withheld is not None else self._offer_limit(sp, t, give, want)
+        if why is None and off.get("later"):
+            why = self._later_limit(sp, t, off["later"])
         why = "gone" if why == "target not here" else why  # said from the offerer's side, as _offer_gone's
         data = {"move": "offer", "from": sp["id"], "to": t["id"], "gives": give, "gets": want}
         parents = [occ["event"], eid, off["decided"]]
@@ -304,6 +325,10 @@ class Deals:
         if held is not None and held["event"] == off["decided"]:
             held["done"] = 1  # these terms are dealt for today
         r["affinity"] = min(1000, r["affinity"] + OFFER_WARMS)
+        if off.get("later"):  # contract-1: the now sides have moved; what is promised becomes a record the world holds
+            did = self._emit("deal", "rule", sp["id"], {**data, "ok": True}, parents)
+            self._contract_open(sp, t, off, parents, did)
+            return self._offer_claim(t, sp, off, "yes", did)
         if ask:
             self._note(sp["id"], f"{t['name']} gave me {offer_side(ww)} when I asked")
             self._note(t["id"], f"gave {offer_side(ww)} to {sp['name']}, who asked")

@@ -84,14 +84,21 @@ WORDS = {
     "buy_none": "{W} asked to buy food from {p}, and {p} had nothing to spare",
     "trade_met": "{W} came to {p} for {x}, and {p} sold it",
     "trade_refused": "{W} came to {p} for {x}, and {p} said no",
+    # contract-1 (asiimov/contracts.py): a promise the world held, broken or kept. Written by the engine from the
+    # `breach` or `kept` event, about any body: a villager's word is news as a player's is.
+    "broke": "{p} promised {w} {x} and didn't hand it over",
+    "kept": "{p} promised {w} {x} and handed it over",
+    "late": "{p} promised {w} {x} and handed it over late",
 }
 
 # relay-2a (S2, S3; Steering 2026-12-03 08:00Z): what is news first. A theft, then a refusal of an ask, then a gift,
 # a share, a met ask or words said, then a trade, a sale or its refusal. A talk pair passes the lowest number first,
 # and a holder past its `keep` drops the highest first. The player's claims rank by kind like anyone's.
-RANK = {"stole": 0, "rob_tried": 0,
+# contract-1 (Steering 2026-12-03 11:57Z): a broken word ranks with a theft, a wrong done to the one it was owed and
+# the first news of a promise worth carrying; a word kept, or kept late, ranks with a gift.
+RANK = {"stole": 0, "rob_tried": 0, "broke": 0,
         "asked_no": 1, "ask_refused": 1, "ask_none": 1, "want_no": 1,
-        "said": 2, "gave": 2, "asked_yes": 2, "ask_met": 2, "want_yes": 2,
+        "said": 2, "gave": 2, "asked_yes": 2, "ask_met": 2, "want_yes": 2, "kept": 2, "late": 2,
         "offer_yes": 3, "offer_no": 3, "offer_gone": 3, "want_gone": 3, "bought_yes": 3, "bought_no": 3,
         "buy_met": 3, "buy_refused": 3, "buy_none": 3, "trade_met": 3, "trade_refused": 3}
 assert set(RANK) == set(WORDS)
