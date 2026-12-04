@@ -53,13 +53,21 @@ def pass_tail(who: str, claim: str, source: str = "", asker: str = "") -> str:
     return f" You are talking with {who}. You tell them this{how}: {claim}.{reason}" + PASS_ASK.format(who=who)
 
 
-def heard_tail(who: str, line: str, claim: str, fact: str) -> str:
+# relay-3 (R3): where the delivery carried a request and the engine drew what the listener does about it, the turn
+# states that in HEARD_NOTHING's place. {asker}: the one who asks for it. The wording is the words read's to pass.
+HEARD_COME = {"yes": " {asker} asks you to come to them. You will: you go and find {asker} when you next have time of"
+                     " your own.",
+              "no": " {asker} asks you to come to them. You will not go."}
+
+
+def heard_tail(who: str, line: str, claim: str, fact: str, come: str = "") -> str:
     """The tail of a listener's turn: the teller's line whole, the engine's own sentence beside it (so a line that
     drifts from the claim moves the listener no further than the claim does), one fact about the one it is about,
     and the ask for its words. With claims.HEARD_STATES_NOTHING the turn's true state stands with the facts, before
-    the ask: nothing more is done about it now (Steering 2026-12-03 12:07Z, as contract-1's F4 placed it)."""
+    the ask: nothing more is done about it now (Steering 2026-12-03 12:07Z, as contract-1's F4 placed it).
+    relay-3 (R3): `come`, the drawn state's sentence where the delivery carried a request, in that place."""
     return (f' {who} just said to you: "{line}" What you now know of it: {claim}.{fact}'
-            + (HEARD_NOTHING if claim_rules.HEARD_STATES_NOTHING else "") + HEARD_ASK.format(who=who))
+            + (come or (HEARD_NOTHING if claim_rules.HEARD_STATES_NOTHING else "")) + HEARD_ASK.format(who=who))
 
 
 class Voice:
@@ -168,10 +176,14 @@ class Voice:
             said = _quotable(self.events[q["event"]].data["says"], SAY_MAX)
             fact = f" You know {agents[c['by']]['name']}." if c["by"] in self._has_met(a) else \
                 f" You have never met {agents[c['by']]['name']}."
-            situation = self._situation(a, view, "heard", heard_tail(o["name"], said, claim, fact))
-            if claim_rules.HEARD_STATES_NOTHING:  # the reply's first field, and its one value (llm.schema_for)
+            come = q.get("come")  # relay-3 (R3): what the engine drew at the `told` this turn answers, if it drew
+            asked = HEARD_COME[come].format(asker=agents[c["by"]]["name"]) if come else ""
+            situation = self._situation(a, view, "heard", heard_tail(o["name"], said, claim, fact, asked))
+            if come:  # the reply's first field, and its one value (llm.schema_for)
+                view["voice"]["state"] = [claim_rules.COME_STATE, claim_rules.COME_STATES[come]]
+            elif claim_rules.HEARD_STATES_NOTHING:
                 view["voice"]["state"] = list(claim_rules.HEARD_STATE)
-            line, attempt = heard_line(), HEARD_ATTEMPT
+            line, attempt = heard_line(view["voice"].get("state") if come else None), HEARD_ATTEMPT
         prompt, counts = assemble_prompt(a, st, q["k"], situation, line=line)
         view = json.loads(json.dumps(view))  # the mind gets a copy
         return MindRequest(q["k"], a["id"], tick, prompt, prompt_hash(prompt), view, attempt=attempt), sum(counts.values())
@@ -212,7 +224,7 @@ class Voice:
                                                      **({"apart": True} if self._apart(a, o) else {})},
                          [eid, q["event"], q["origin"]])
         self.state.setdefault("voice", []).append({"k": "heard", "by": q["to"], "to": a["id"], "origin": q["origin"],
-                                                   "event": vid})
+                                                   "event": vid, **({"come": q["come"]} if q.get("come") else {})})
 
     def _said_back(self, a: dict, q: dict, eid: int, out: dict | None):
         """The listener's answer: its words back, a second `voiced`, its causes the call, the teller's line it

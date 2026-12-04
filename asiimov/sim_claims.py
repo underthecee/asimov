@@ -419,7 +419,10 @@ class Claims:
         self._met(y, x["id"])
         self._met(x, y["id"])
         if r.get("ask") and self._come() is not None:
-            self._come_draw(x, r, tid)
+            drawn = self._come_draw(x, r, tid)
+            for q in self.state.get("voice", []):  # R3: where the delivery is said aloud, the hearer's turn states it
+                if drawn and q["event"] == tid:
+                    q["come"] = drawn
         return tid
 
     # ------------------------------------------------------------------ relay-3: a heard request becomes an act
@@ -433,23 +436,28 @@ class Claims:
         base, half its agreeableness and a quarter of how it feels about the asker, as a kin's ask reads them."""
         return _clamp(self._come()["base"] + x["traits"]["agreeableness"] // 2 + self._rel(x, asker["id"])["affinity"] // 4)
 
-    def _come_draw(self, x: dict, r: dict, tid: int):
+    def _come_draw(self, x: dict, r: dict, tid: int) -> str | None:
         """relay-3 (R2): the request tell `r` carried has reached its hearer `x` (the `told` event `tid`). One keyed
         draw on (the line's origin, the hearer) decides whether it comes. A yes is a `come` event and a record in x's
         state, an errand in its free time from here on (_come_due); a no writes nothing. The request is drawn once
         for a line and a hearer: told it again, by a second teller, `x` neither goes twice nor changes its mind,
-        for as long as it holds how the first went."""
+        for as long as it holds how the first went. A sick hearer isn't drawn (Steering 2026-12-04 00:30Z): the
+        sick run no errand, so a yes would be a visit that lapses; told again once it is well, it is drawn as
+        usual. Returns "yes" or "no" as drawn now, or None where nothing was."""
         agents, tick = self.state["agents"], self.state["tick"]
         asker = agents[r["for"]]
+        if str(x["id"]) in self.state.get("sick", {}).get("ill", {}):
+            return None
         if any(c["origin"] == r["origin"] for c in x.get("comes", [])):
-            return
+            return None
         stream = f"come:{r['origin']}:{x['id']}"
         roll, limit = self.rng.at(stream, 0, 0, 999), self._come_limit(x, asker)
         if roll >= limit:
-            return
+            return "no"
         eid = self._emit("come", "rule", x["id"], {"to": asker["id"], "stream": stream, "roll": roll, "limit": limit}, [tid])
         x.setdefault("comes", []).append({"to": asker["id"], "origin": r["origin"], "event": eid, "tick": tick})
         self._note(x["id"], f"mean to go and find {asker['name']}, who asked for me")
+        return "yes"
 
     def _come_due(self, a: dict):
         """relay-3 (R2): the errand of a request `a` said yes to, as a tell's (_tell_due): in its own free time only,

@@ -728,7 +728,8 @@ def voice_violations(sim: Sim, start: int = 0) -> list[str]:
         return out + [f"event {e.id}: {e.kind} without the voice stake" for e in events[start:] if e.kind in kinds]
     who = lambda i: type(i) is int and 0 <= i < n  # noqa: E731
     for q in list(st.get("voice", [])) + [f["q"] for f in st.get("voicing", {}).values()]:
-        if not (set(q) == {"k", "by", "to", "origin", "event"} and q["k"] in ("pass", "heard") and who(q["by"])
+        if not (set(q) - {"come"} == {"k", "by", "to", "origin", "event"} and q.get("come", "yes") in ("yes", "no")
+                and q["k"] in ("pass", "heard") and who(q["by"])
                 and who(q["to"]) and q["by"] != q["to"] and 0 <= q["origin"] < q["event"] < len(events)
                 and events[q["event"]].kind in (("voiced",) if q["k"] == "heard" else ("talk", "told"))):
             out.append(f"voice entry {q}")

@@ -56,6 +56,8 @@ assert SCHEMA.count(DELIBERATE_LINE) == 1
 # relay-1 (R5): an answer that may take a `tell` on itself names whom, or nobody, before its words or after them
 # (relay-1b, F-c: claims.TELL_BEFORE_SAYS).
 SAYS_FIELD, TELL_FIELD = '"says":"..."', '"tell":"a name|nobody"'
+# relay-3 (R1): what the message it takes on asks of the one it is for; after `tell`, which it reads
+ASKS_FIELD = '"asks":"' + claim_rules.COME_ASK + "|" + claim_rules.ASK_NOTHING + '"'
 assert all(line.count(SAYS_FIELD) == 1 for line in (ANSWER_LINE, MOVE_ANSWER_LINE, GIVES_ANSWER_LINE))
 
 
@@ -66,15 +68,16 @@ PASS_LINE = 'For kind=pass: {"says":"..."}'
 NAMED_KINDS = ("answer", "pass", "heard")  # say-3b: words said aloud never see an id, so these prompts show none
 
 
-def heard_line() -> str:
+def heard_line(state=None) -> str:
     """The SCHEMA line of a listener's turn: its words, behind the turn's one-value state field where
-    claims.HEARD_STATES_NOTHING has it stated first."""
-    first = '"{}":"{}",'.format(*claim_rules.HEARD_STATE) if claim_rules.HEARD_STATES_NOTHING else ""
+    claims.HEARD_STATES_NOTHING has it stated first. relay-3 (R3): `state`, [name, value], where the engine drew
+    what the listener does about a request it is told of; it stands in that field's place."""
+    first = '"{}":"{}",'.format(*(state or claim_rules.HEARD_STATE)) if state or claim_rules.HEARD_STATES_NOTHING else ""
     return 'For kind=heard: {' + first + SAYS_FIELD + "}"
 
 
 def schema_text(actions=None, answer: bool = False, move: bool = False, gives: bool = False, tell: bool = False,
-                states=(), line: str | None = None) -> str:
+                states=(), line: str | None = None, asks: bool = False) -> str:
     """The SCHEMA section, with the deliberate line cut to `actions` when given, or swapped for the answer line
     (talk-1: the move answer's line for a line said with a chip; text-1: the gives line for a typed one; relay-1:
     any of them with the `tell` field, where the world offers one; relay-1b, F-a: `states`, [name, value] of the
@@ -85,7 +88,8 @@ def schema_text(actions=None, answer: bool = False, move: bool = False, gives: b
         return SCHEMA.replace(DELIBERATE_LINE, line, 1)
     if answer:
         line = MOVE_ANSWER_LINE if move else GIVES_ANSWER_LINE if gives else ANSWER_LINE
-        both = f"{TELL_FIELD},{SAYS_FIELD}" if claim_rules.TELL_BEFORE_SAYS else f"{SAYS_FIELD},{TELL_FIELD}"
+        told = TELL_FIELD + ("," + ASKS_FIELD if asks else "")  # relay-3: `asks` follows `tell`, wherever that stands
+        both = f"{told},{SAYS_FIELD}" if claim_rules.TELL_BEFORE_SAYS else f"{SAYS_FIELD},{told}"
         line = line.replace(SAYS_FIELD, both) if tell else line
         first = "".join(f'"{k}":"{v}",' for k, v in states)
         return SCHEMA.replace(DELIBERATE_LINE, line.replace("{", "{" + first, 1), 1)
@@ -322,7 +326,7 @@ TOLD_BUDGET = 200  # relay-1: the "What I've been told" section, in tokens: thre
 
 def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=None, actions=None,
                     move: bool = False, gives: bool = False, tell: bool = False, told=(), states=(),
-                    line: str | None = None) -> tuple[str, dict]:
+                    line: str | None = None, asks: bool = False) -> tuple[str, dict]:
     """Stable sections first (prefix-cacheable), changing tail last. `actions`: a deliberation's offered
     actions, which its SCHEMA line lists. relay-1: `tell`, an answer's SCHEMA line has the tell field; `told`, the
     lines of claims the world shows this call (Sim._told_lines), as their own section just above "# Now", and
@@ -336,7 +340,7 @@ def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=No
     top_episodes = sorted(agent["episodes"], key=lambda e: (-e["importance"], -e["tick"]))[:8]
     sections = {
         "schema": schema_text(actions, answer=kind == "answer", move=move, gives=gives, tell=tell, states=states,
-                              line=line),
+                              line=line, asks=asks),
         "soul": files["soul.md"],
         "core": files["core.md"],
         "goals": files["goals.md"],

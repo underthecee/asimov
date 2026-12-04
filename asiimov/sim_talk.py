@@ -729,7 +729,7 @@ class Talk:
                           else {"tell_no": why})
         if whom is not None and why is None:
             # relay-3 (R1): the request the message carries, as the answer's own field names it; held on the tell
-            ask = COME_ASK if self.events[eid].data.get("asks") and (out or {}).get("asks") == COME_ASK else None
+            ask = COME_ASK if COME_ASK in self.events[eid].data.get("asks", ()) and (out or {}).get("asks") == COME_ASK else None
             self._tell(a, whom, claim, [rid], ask)
         if answer is not None:
             deal = self.events[eid].data["deal"]

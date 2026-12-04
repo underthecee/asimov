@@ -49,6 +49,10 @@ VOICE = {"a_day": 3}
 COME = {"base": 250}
 COME_ASK = "come"  # the one request a tell can hold; an answer's `asks` field is this or ASK_NOTHING
 ASK_NOTHING = "nothing"
+# R3: what the hearer does about a request it is told of is drawn by the engine before it speaks, and its turn states
+# it first, as a listener's turn states that nothing is done (HEARD_STATE): a field with one value, the true one.
+COME_STATE = "you go to them"
+COME_STATES = {"yes": "yes, when you have time of your own", "no": "no"}
 # How a recorded voice call is found beside its villager's own request of the tick (0), a reflection's retry (1)
 # and a private decision (2): the teller's line, and the listener's turn.
 PASS_ATTEMPT, HEARD_ATTEMPT = 3, 4

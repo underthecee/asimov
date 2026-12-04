@@ -94,10 +94,14 @@ def schema_for(req: MindRequest) -> dict:
         if first is not None:
             props[first] = {"type": "string", "enum": list(req.view["answers" if first == "answer" else "gives"])}
         rest = list(base["required"])  # says, next
+        asks = req.view.get("asks")  # relay-3 (R1): what the message asks of the one named, after `tell`
         if tell:
             rest.insert(0 if claim_rules.TELL_BEFORE_SAYS else rest.index("says") + 1, "tell")
+            if asks:
+                rest.insert(rest.index("tell") + 1, "asks")
         for key in rest:
-            props[key] = {"type": "string", "enum": list(tell)} if key == "tell" else base["properties"][key]
+            props[key] = ({"type": "string", "enum": list(tell)} if key == "tell"
+                          else {"type": "string", "enum": list(asks)} if key == "asks" else base["properties"][key])
         return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
     if req.kind == "heard":
         # relay-2b: a listener's turn is its words. Where its request carries the turn's state (claims.HEARD_STATE,
