@@ -405,12 +405,16 @@ def _field(mind, key):
         return None
 
 
+SHORTS = ("fetched", "coin", "stall")  # 71: Contracts._short
+
+
 def promise_violations(events: list[Event], start: int = 0) -> list[str]:
     """contract-1, from the log alone: a `contract` cites the `deal` that moved its now sides and the receiver's
     rolled yes to an offer with a promise in it; a `kept` or a `breach` cites its contract, is the act of the one
     who owed the clause it names, to the one it was owed, of exactly what the clause holds; a clause ends once; a
     `breach` comes after the clause's due time (as the last `missed` moved it), never before, and of a clause left
-    with no due time only for want of the goods; and a `mended` cites a `breach` of its actor's to the same one,
+    with no due time only for want of the goods ("couldn't" if it couldn't have had them, else "late"; a "couldn't"
+    and only a "couldn't" carries why it couldn't, `short`); and a `mended` cites a `breach` of its actor's to the same one,
     hands over exactly what that left owed, gives back half its cost, and mends it once. And what the rules leave
     to the player (Review at #136; Steering 2026-12-03 23:50Z): a player's own word, the clause its body owes of a
     contract that body offered, is handed over only by the player's `settle` and has no `missed`; a clause its
@@ -483,7 +487,9 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
                     and x.parents[0] == con.id and x.data["clause"] == d["clause"]]
             due = ([c["due"]] + [x.data["due"] for x in mine if x.kind == "missed"])[-1] if c is not None else 0
             what = d.get("gives") if e.kind == "kept" else d.get("owed")
-            early = e.kind == "breach" and (d["why"] != "couldn't" if due is None else e.tick <= due)
+            early = e.kind == "breach" and (d["why"] == "wouldn't" if due is None else e.tick <= due)
+            # 71: a "couldn't" says why it couldn't (Contracts._short), and nothing else does
+            early = early or (e.kind == "breach" and (d["why"] == "couldn't") != (d.get("short") in SHORTS))
             if c is None or e.actor != c["by"] or d["to"] != c["to"] or what != c["what"] \
                     or any(x.kind != "missed" for x in mine) or early:
                 out.append(f"event {e.id}: {e.kind} {d}")

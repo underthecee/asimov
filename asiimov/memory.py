@@ -168,8 +168,19 @@ def tokens(text: str) -> int:
 
 
 def _clip(text: str, budget_tokens: int) -> str:
+    """The section's tail that fits the budget. A section led by a "# " heading keeps it, over whole lines (71,
+    Steering 2026-12-05 20:13Z): cutting the bare tail took a busy day's "# Today" off, and its HH:MM notes then read
+    as the section above's, "# Earlier" (438 of 48,496 prompts in the pre-play check on 70)."""
     limit = budget_tokens * 4
-    return text if len(text) <= limit else text[-limit:]
+    if len(text) <= limit:
+        return text
+    head, _, body = text.partition("\n")
+    if not head.startswith("# ") or len(head) + 1 >= limit:
+        return text[-limit:]
+    tail = body[-(limit - len(head) - 1):]
+    if "\n" in tail:  # from the first whole line
+        tail = tail.split("\n", 1)[1]
+    return head + "\n" + tail
 
 
 def _fit_count(header: str, lines: list[str], budget_tokens: int) -> int:

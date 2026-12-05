@@ -380,6 +380,55 @@ def test_a_villager_that_holds_the_price_buys_what_it_owes_first():
     assert len(of(evs, "fetch_due")) == 1 and not of(evs, "deliver_due") and of(evs, "breach")[0].data["why"] == "couldn't"
 
 
+def test_a_fetch_a_deliberation_displaces_goes_again_and_the_word_is_kept():
+    # 71 (Steering 2026-12-05 20:13Z, the pre-play check on 70): a fetch counts once it reaches the market. One the
+    # mind's one-off replaced before that went no more, and its clause broke as "couldn't" (hears seed 3)
+    sim, me, t, _ = pair()
+    con = of(put(sim, promise(t, give={"coin": 3}, theirs={"food": 1})), "contract")[0]
+    run(sim, DUSK - DEFAULTS["window"])
+    t["inv"]["food"] = 0
+    sim._eat = lambda a: None
+    sim._buy_want = lambda a: 0
+    fetches = of(run(sim, sim.state["tick"] + 1, free=[t]), "fetch_due")
+    while not fetches and sim.state["tick"] < DUSK:
+        fetches = of(run(sim, sim.state["tick"] + 1), "fetch_due")
+    assert fetches and t["place"] != "market" and "fetched" not in sim._contract(con.id)["clauses"][1]
+    t["override"] = {"do": "stay", "target": None, "place": t["place"], "event": 0, "left": 2}  # a one-off took its place
+    evs = run(sim, DUSK + 2)
+    (again,) = of(evs, "fetch_due")
+    assert again.data == fetches[0].data and of(evs, "kept") and not of(evs, "breach")
+
+
+def test_a_delivery_a_deliberation_displaces_sets_out_again():
+    # 71: a deliver errand already went again once displaced; this shows it
+    sim, me, t, _ = pair()
+    put(sim, promise(t, give={"coin": 3}, theirs={"food": 1}))
+    run(sim, DUSK - DEFAULTS["window"])
+    t["inv"]["food"] = 2
+    sim._eat = lambda a: None
+    dues = of(run(sim, sim.state["tick"] + 1, free=[t]), "deliver_due")
+    while not dues and sim.state["tick"] < DUSK:
+        dues = of(run(sim, sim.state["tick"] + 1), "deliver_due")
+    assert dues and not of(sim.events[dues[0].id:], "kept")
+    t["override"] = {"do": "stay", "target": None, "place": t["place"], "event": 0, "left": 2}
+    evs = run(sim, DUSK + 2)
+    assert len(of(evs, "deliver_due")) == 1 and of(evs, "kept") and not of(evs, "breach")
+
+
+def test_one_that_could_have_had_the_goods_and_didnt_breaks_late_not_couldnt():
+    # 71: "couldn't" only when it's true: a fetch that reached the market short, coin it lacks, or a stall without
+    # the food or it the price. A villager whose time went elsewhere, with the price and food on the stall, is late
+    sim, me, t, _ = pair()
+    put(sim, promise(t, give={"coin": 3}, theirs={"food": 1}))
+    run(sim, DUSK - DEFAULTS["window"])
+    t["inv"]["food"] = 0
+    sim._eat = lambda a: None
+    sim._fetch = lambda a, rec, i: False  # its time went elsewhere every time it was free
+    evs = run(sim, DUSK + 2, free=[t])
+    (br,) = of(evs, "breach")
+    assert br.data["why"] == "late" and "short" not in br.data and sim.state["market_food"] > 0
+
+
 def test_the_player_hands_over_what_it_owes_with_settle():
     sim, me, t, _ = pair()
     con = of(put(sim, promise(t, want={"food": 1}, mine={"coin": 5})), "contract")[0]
@@ -603,6 +652,7 @@ def test_a_delivery_that_finds_nobody_falls_due_again_and_then_is_owed_until_the
     t.update(place=me["place"], route=None, asleep=False, override=None)
     me["asleep"] = False
     t["inv"]["food"], food = (2 if has else 0), me["inv"]["food"]
+    sim.state["market_food"] = 0  # 71: and the stall has none, so it couldn't have had it (Contracts._short)
     sim._eat = lambda a: None
     n = len(sim.events)
     sim.step([])
@@ -612,7 +662,8 @@ def test_a_delivery_that_finds_nobody_falls_due_again_and_then_is_owed_until_the
     if has:
         assert end.kind == "kept" and me["inv"]["food"] == food + 1 and end.parents[:2] == [con.id, c["weighed"]]
     else:
-        assert end.kind == "breach" and end.data["why"] == "couldn't" and f"broke:{t['id']}" in me["beliefs"]
+        assert end.kind == "breach" and end.data["why"] == "couldn't" and end.data["short"] == "stall"
+        assert f"broke:{t['id']}" in me["beliefs"]
 
 
 # ------------------------------------------------------------------ what the two owe, in every later talk
@@ -718,9 +769,11 @@ def test_what_a_taken_body_owes_with_no_due_time_waits_an_hour_for_the_player(ho
         n = len(sim.events)
         for _ in range(S.IDLE_TICKS + 1):  # (stepped bare: the log's own check wants the `missed` events this
             t["inv"]["food"] = 0           # test's clause never had; its work brings food in, taken away here)
+            sim.state["market_food"] = 0   # 71: nor can it buy it, so it couldn't (Contracts._short)
             sim.step([])
         (br,) = of(sim.events[n:], "breach")  # the hour over, its own day finds it has nothing to hand over
         assert br.actor == t["id"] and br.data["why"] == "couldn't" and br.tick >= rc.tick + S.IDLE_TICKS
+        assert br.data["short"] == "stall"
 
 
 @pytest.mark.parametrize("how", ["settles", "idles", "stays"])
