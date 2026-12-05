@@ -824,19 +824,24 @@ func _choose(action: String, target: int, place: String, label: String, thing: i
 	if action in Words.OFFER_ACTS:  # deal-1: an offer has two sides to pick first; the Trade panel sends it
 		_trade_open(target)
 		return
-	if ui["ahead"].button_pressed and not action in ["agree", "decline"] and thing < 0:  # a thing is acted on now
+	var planning: bool = ui["ahead"].button_pressed and not action in ["agree", "decline"] and thing < 0
+	# C3: a give is armed by its first press whether it would be sent now or lined up in the plan (Review of #150:
+	# with Plan ahead on, a queued give went at once, as nothing else was pending)
+	if (planning or pending.is_empty()) and Words.needs_confirm(armed, action, target, thing, Time.get_ticks_msec()):
+		armed = {"action": action, "target": target, "thing": thing, "at": Time.get_ticks_msec()}
+		var short: String = Words.SHORT.get(action, label) if thing < 0 else label
+		_append(ui["feed"], "[color=#f0c060]%s[/color]\n" % Words.confirm_line(action, short,
+				str(names.get(target, "them")), int(client.view.get("food_price", 0))))
+		_refresh_inhabit()
+		return
+	if planning:  # a thing is acted on now
+		armed = {}
 		if plan_q.size() < Plan.MAX_STEPS:
 			plan_q.append(Plan.step(action, target, place, label))
 		_plan_run()
 	elif pending.is_empty():
-		if Words.needs_confirm(armed, action, target, thing, Time.get_ticks_msec()):
-			armed = {"action": action, "target": target, "thing": thing, "at": Time.get_ticks_msec()}
-			var short: String = Words.SHORT.get(action, label) if thing < 0 else label
-			_append(ui["feed"], "[color=#f0c060]%s[/color]\n" % Words.confirm_line(action, short,
-					str(names.get(target, "them")), int(client.view.get("food_price", 0))))
-		else:
-			armed = {}
-			pending = {"id": client.act(action, target, place, "", "", -1, thing), "label": label, "tick": int(client.view["tick"])}
+		armed = {}
+		pending = {"id": client.act(action, target, place, "", "", -1, thing), "label": label, "tick": int(client.view["tick"])}
 	_refresh_inhabit()
 
 

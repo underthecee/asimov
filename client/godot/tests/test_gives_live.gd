@@ -74,6 +74,15 @@ func _process(_delta: float) -> bool:
 				return true
 			name_of = str(ctl.names.get(to, ""))
 			coin0 = int(v["coin"])
+			# Review of #150: with Plan ahead on, the first press arms the give too, and neither queues nor sends it
+			ctl.ui["ahead"].set_pressed_no_signal(true)
+			ctl._choose("give_coin", to, "", "Give a coin to " + name_of)
+			if not ctl.plan_q.is_empty() or not ctl.pending.is_empty() or str(ctl.armed.get("action", "")) != "give_coin":
+				_fail("with Plan ahead on, the first press of give a coin went: plan %s, pending %s, armed %s"
+						% [ctl.plan_q, ctl.pending, ctl.armed])
+				return true
+			ctl.ui["ahead"].set_pressed_no_signal(false)
+			ctl.armed = {}
 			ctl._choose("give_coin", to, "", "Give a coin to " + name_of)
 			if not ctl.pending.is_empty() or str(ctl.armed.get("action", "")) != "give_coin":
 				_fail("the first press of give a coin sent it: pending %s, armed %s" % [ctl.pending, ctl.armed])
