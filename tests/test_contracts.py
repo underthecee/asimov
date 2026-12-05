@@ -475,6 +475,32 @@ def test_one_that_bought_what_it_owes_and_lost_it_breaks_late():
     assert br.data["why"] == "late" and "short" not in br.data
 
 
+def test_a_short_fetch_then_holding_it_all_breaks_late():
+    # Review of #160: a fetch that came back short, after which the villager held all it owes (a gift, its own work)
+    # and lost it again, could have kept its word: seen holding it clears the short
+    sim, me, t, _ = pair()
+    con = of(put(sim, promise(t, give={"coin": 3}, theirs={"food": 2})), "contract")[0]
+    run(sim, DUSK - DEFAULTS["window"])
+    t["inv"]["food"] = 0
+    sim._eat = lambda a: None
+    sim._buy_want = lambda a: 0
+    sim._deliver = lambda a, b, h: (False, "time ran out")  # it never hands over
+    t["override"] = None
+    c, held_at, evs = sim._contract(con.id)["clauses"][1], None, []
+    while sim.state["tick"] < DUSK + 300 and c["state"] == "open":
+        if not c.get("fetched"):
+            sim.state["market_food"] = 1  # the stall holds 1 of the 2 owed
+        elif held_at is None and c.get("fetch_short"):
+            t["inv"]["food"], held_at = 2, sim.state["tick"]
+        elif held_at is not None and sim.state["tick"] == held_at + 2:
+            t["inv"]["food"] = 0
+        n = len(sim.events)
+        sim.step([])
+        evs += sim.events[n:]
+    (br,) = of(evs, "breach")
+    assert held_at is not None and br.data["why"] == "late" and "fetch_short" not in c
+
+
 def test_the_player_hands_over_what_it_owes_with_settle():
     sim, me, t, _ = pair()
     con = of(put(sim, promise(t, want={"food": 1}, mine={"coin": 5})), "contract")[0]

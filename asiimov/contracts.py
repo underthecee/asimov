@@ -636,8 +636,9 @@ class Contracts:
 
     def _fetch_left(self, a: dict, holder: dict):
         """A fetch's buy is done: if it left the villager without what it owes, the clause is short of it
-        (`fetch_short`), and a breach of it is "couldn't" (_short). One that bought it and lost it after (ate it,
-        gave it away, a deliberation spent it) isn't, and breaks "late" (Steering's sign-off on #159)."""
+        (`fetch_short`), and a breach of it is "couldn't" (_short), until it is seen holding what it owes
+        (_contracts_due). One that bought it and lost it after (ate it, gave it away, a deliberation spent it)
+        isn't, and breaks "late" (Steering's sign-off on #159)."""
         rec = self._contract(holder["contract"]) if "contract" in holder else None
         if rec is not None and not self._has(a, rec["clauses"][holder["clause"]]["what"]):
             rec["clauses"][holder["clause"]]["fetch_short"] = 1
@@ -809,6 +810,8 @@ class Contracts:
                 if c["state"] != "open":
                     continue
                 o = agents[c["by"]]
+                if c.get("fetch_short") and self._has(o, c["what"]):
+                    del c["fetch_short"]  # 72: seen holding it after a short fetch: it could keep it (Review of #160)
                 if not c.get("could") and not c.get("owed") and c["due"] - window <= tick <= c["due"] \
                         and self._could_have(o, c):
                     c["could"] = 1  # 71: it held or could buy it at some tick of its window (_short)
