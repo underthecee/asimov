@@ -70,3 +70,16 @@ def test_a_core_line_led_by_a_bare_time_takes_its_notes_day():
     assert a["core"] == ["day 1 23:30 went to find a friend, as I promised", "day 1 09:00 the market was busy"]
     assert sim._core_day(a, "I keep my word") == "I keep my word"
     assert sim._core_day(a, "day 1 23:30 went out") == "day 1 23:30 went out"
+
+
+def test_two_notes_at_one_minute_a_day_apart_the_copied_one_gives_the_day():
+    """Review on #158: `recent` can span a little over a day, so a minute can hold two notes a day apart. The note the
+    line copies gives its day; with no copy, the latest at that minute does."""
+    sim = Sim(3, 12, StubMind())
+    a = sim.state["agents"][0]
+    a["recent"] = ["23:10 Rita came to find me, as they promised", "23:10 sat by the fire"]
+    a["recent_ticks"] = [TICKS_PER_DAY + 139, 2 * TICKS_PER_DAY + 139]  # day 2 23:10, day 3 23:10
+    assert sim._core_day(a, "23:10 sat by the fire, warm") == "day 3 23:10 sat by the fire, warm"
+    assert sim._core_day(a, "23:10 Rita came to find me, as they promised") == \
+        "day 2 23:10 Rita came to find me, as they promised"
+    assert sim._core_day(a, "23:10 something else") == "day 3 23:10 something else"

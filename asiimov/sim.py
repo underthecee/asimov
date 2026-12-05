@@ -1262,8 +1262,13 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             return line
         hm = f"{int(m.group(1)):02d}:{m.group(2)}"
         ticks = a.get("recent_ticks", [])
-        at = next((t for r, t in zip(a["recent"], ticks) if r.startswith(hm + " ")), None) \
-            if len(ticks) == len(a["recent"]) else None
+        # `recent` can span a little over a day (a body the player held), so one minute can hold two notes a day apart:
+        # the note whose words the line copies wins, else the latest at that minute (Review, #158)
+        same = [(r[len(hm) + 1:], t) for r, t in zip(a["recent"], ticks) if r.startswith(hm + " ")] \
+            if len(ticks) == len(a["recent"]) else []
+        rest = line[m.end():].strip()
+        copied = [t for r, t in same if rest.startswith(r) or r.startswith(rest)]
+        at = (copied or [t for _, t in same] or [None])[-1]
         if at is None:
             at = a["wake_tick"] if a.get("wake_tick") is not None else self.state["tick"]
         return f"day {at // TICKS_PER_DAY + claim_rules.FIRST_DAY} {hm}{line[m.end():]}"
