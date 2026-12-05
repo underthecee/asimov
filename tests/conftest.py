@@ -16,7 +16,8 @@ def days_at_landing(monkeypatch):
     """Until day-label (engine 69) a bedtime reflection filed every note under the day it landed on, and "# Today"
     showed bare HH:MM whatever day a note was made: a reflection after midnight moved the prompts and so the log. A
     test that pins an earlier engine's bytes asks for the old labels: notes keep no ticks, so both fall back, and the
-    state's hash leaves out the key 69 added (`recent_ticks`), so shows that nothing else has moved."""
+    state's hash leaves out the key 69 added (`recent_ticks`), so shows that nothing else has moved. Core lines keep
+    their bare times too (core-day, engine 70)."""
     import hashlib
 
     from asiimov import sim as S
@@ -32,3 +33,4 @@ def days_at_landing(monkeypatch):
         return hashlib.sha256(S.canonical({"state": state, "rng": self.rng.counters}).encode()).hexdigest()
     monkeypatch.setattr(S.Sim, "_note", untimed)
     monkeypatch.setattr(S.Sim, "state_hash", unticked_hash)
+    monkeypatch.setattr(S.Sim, "_core_day", lambda self, a, line: line)  # core-day (70): core lines as written

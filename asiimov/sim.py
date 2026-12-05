@@ -297,7 +297,8 @@ def deliberate_ask(offer, price: int = FOOD_PRICE) -> str:
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "69"  # 69 = day-label, after come-2 (68, #155); Steering 2026-12-05 18:40Z (plan/contract-1-spec.md "Steering on the kept-come field read"; results/raw/kept-field/read-1.md; the number is provisional, set at sign-off): each note keeps its tick beside it (`recent_ticks`), and the bedtime reflection files it into "# Earlier" under the day it was made, not the day the reflection lands on (70 of 300 reflections in the 67 AI playtest landed after midnight, so their whole day read as the next: 2020 wrong-day and 731 after-now Earlier lines over that log's prompts, 0 and 0 now; research/day-label/check.py). A "# Today" note from another day than now (made before midnight, read before the fold) leads with its day, "day N HH:MM" (Steering 18:45Z; 847 such lines read as later today, 0 now). Every world with a reflection after midnight differs from 68, and every world's agents carry `recent_ticks`.
+ENGINE_VERSION = "70"  # 70 = core-day, after day-label (69, #157); Steering 2026-12-05 19:11Z (plan/contract-1-spec.md "Steering on core lines' times"; the number is provisional, set at sign-off): a core line a reflection promotes that leads with a bare HH:MM takes the day of the note it matches ("day N HH:MM ..."), else the day the villager woke (Sim._core_day). On the replayed 67 log 262 of 556 promoted core lines led with a bare time, shown in 612 of 1,817 prompts; 0 and 0 now (research/day-label/corecount.py). Every world whose reflections write such a line differs from 69.
+# 69 = day-label, after come-2 (68, #155); Steering 2026-12-05 18:40Z (plan/contract-1-spec.md "Steering on the kept-come field read"; results/raw/kept-field/read-1.md; the number is provisional, set at sign-off): each note keeps its tick beside it (`recent_ticks`), and the bedtime reflection files it into "# Earlier" under the day it was made, not the day the reflection lands on (70 of 300 reflections in the 67 AI playtest landed after midnight, so their whole day read as the next: 2020 wrong-day and 731 after-now Earlier lines over that log's prompts, 0 and 0 now; research/day-label/check.py). A "# Today" note from another day than now (made before midnight, read before the fold) leads with its day, "day N HH:MM" (Steering 18:45Z; 847 such lines read as later today, 0 now). Every world with a reflection after midnight differs from 68, and every world's agents carry `recent_ticks`.
 # 68 = come-2, after G2 (67, #154); Steering 2026-12-05 18:07Z (results/s16b/aipt-g2/read.md; the number is provisional, set at sign-off): in a world with `vows`, a promise to come kept, made good or broken wakes the one it was made to with its own words (occasions `came`, `came_late`, `no_show`, not the goods' `repaid`/`let_down` with "a visit"), and the vow's `contract` event carries the reply's words (`said`). A world without `vows` logs what 67 did, apart from the engine field.
 # 67 = G2 (villager-vow), after asks-wording-9 (66, #152); Steering 2026-12-05 15:27Z (plan/contract-1-spec.md "G2"; words-registration-g2.md, read results/raw/g2-vow/read-1.md; the number is provisional, set at sign-off): in a world whose `contracts` stake holds `vows` (with `propose` and relay's `come`), a villager's reply said face to face to a player's body is read apart from it after it is shown (llm.vow_prompt, a call of kind `vow` at temperature 0, filed with the reply and landing two ticks on in a held world, one otherwise; its event `mind_vow`). A yes, where nothing stands between the two (no held draw, open request to come, open contract or unmended breach) and no player holds the villager, is a `contract` the villager made (`proposed`, `vow`: the reply) with one `come` clause, nothing handed over, due at its bedtime tomorrow. Its keyed keep roll is weighed at once; one that means to walks to the body (a `deliver_due`, then a `seek`) in its free time, once a day, and reaching it is `kept` (gives {}); otherwise a `breach` at the due time, with broke_come/kept_come/late_come claims, made good by one more walk from the next day (`mend_due`, then `mended`). While it is open the villager's answers to the body open with H3's field and never HEARD_COME's sentence, and T1 is not listed for the pair. A world without `vows` logs what 66 did, apart from the engine field.
 # 66 = asks-wording-9, after deliberate-fly (65); Steering 2026-12-05 12:14Z (research/relay3/words-registration-9.md; the number is provisional, set at sign-off in merge order): the soul-free reading `asks` is asked at temperature 0, as `owe` is (READING_KINDS), on a reworded question: a visit request is any wish of the speaker's that the person named come to it, find or visit it, stop by, be sent its way or come and see it, now or later, as an order, a question or a wish, and whether or not the carrier is asked to pass it on; news, feelings, thanks or greetings with no such wish, asking that person for something else, or the speaker going to them, is no (words read 9, arm R: soft 57, novisit 57, held-out soft 60 and no 60 of 60, at T0). A world with no readings logs what 65 did, apart from the engine field.
@@ -375,6 +376,7 @@ DEFAULT_STAKES = {
 }
 
 IMPORTANT_WORDS = {"stole": 8, "robbed": 9, "caught": 8, "fire": 9, "refused": 5, "gave": 4, "bought": 2}
+CORE_TIME = re.compile(r"(\d{1,2}):(\d\d)\b")  # core-day (70): a core line led by a bare time
 
 RETRY_PENALTY_MILLI = 1000  # frequency_penalty 1.0 on the T21 reflect retry (plan/t21-reflect-fix-spec.md)
 
@@ -1250,6 +1252,27 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         self._request(a, "reflect", self._view(a, occupancy), [a["rhythm_event"]],
                       lambda eid, out: self._fall_asleep(a, eid, out))
 
+    def _core_day(self, a: dict, line: str) -> str:
+        """core-day (engine 70; Steering 2026-12-05 19:11Z): a core line a reflection writes led by a bare HH:MM (it
+        copies a note, "12:00 went to find Mimi Sasa") lasts for days, where the bare time read as today's. It takes
+        the day of the note it matches ("day N HH:MM ..."), else the day the villager woke; other lines are as written.
+        On the replayed 67 log 262 of 556 promoted core lines led with a bare time, shown in 612 of 1,817 prompts."""
+        m = CORE_TIME.match(line)
+        if not m:
+            return line
+        hm = f"{int(m.group(1)):02d}:{m.group(2)}"
+        ticks = a.get("recent_ticks", [])
+        # `recent` can span a little over a day (a body the player held), so one minute can hold two notes a day apart:
+        # the note whose words the line copies wins, else the latest at that minute (Review, #158)
+        same = [(r[len(hm) + 1:], t) for r, t in zip(a["recent"], ticks) if r.startswith(hm + " ")] \
+            if len(ticks) == len(a["recent"]) else []
+        rest = line[m.end():].strip()
+        copied = [t for r, t in same if rest.startswith(r) or r.startswith(rest)]
+        at = (copied or [t for _, t in same] or [None])[-1]
+        if at is None:
+            at = a["wake_tick"] if a.get("wake_tick") is not None else self.state["tick"]
+        return f"day {at // TICKS_PER_DAY + claim_rules.FIRST_DAY} {hm}{line[m.end():]}"
+
     def _fall_asleep(self, a: dict, eid: int, out: dict | None):
         promoted, rejected, unknown = [], 0, 0
         known = known_people(a, self.state)  # before this reflection's day is folded into episodes
@@ -1261,7 +1284,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                     elif any(not g & known for g in named_people(c, self.state["agents"], a["id"])):
                         unknown += 1  # names someone the agent's own record never mentions
                     else:
-                        promoted.append(c.strip()[:200])
+                        promoted.append(self._core_day(a, c.strip())[:200])
         a["core"] = (a["core"] + promoted)[-6:]
         # day-label (engine 69; the kept-come field read, results/raw/kept-field/read-1.md): each note goes into
         # "# Earlier" under the day it was made, not the day the reflection lands on. 70 of 300 reflections in the 67
