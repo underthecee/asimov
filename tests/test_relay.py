@@ -450,7 +450,7 @@ def test_a_claim_moves_nothing_in_the_world():
     assert not of(told.events, *NEW_KINDS)
     for a, b in zip(plain.state["agents"], told.state["agents"]):
         for k in a:
-            if k not in ("recent", "episodes"):
+            if k not in ("recent", "recent_ticks", "episodes"):  # a note's tick goes with it (69)
                 assert a[k] == b[k], (a["id"], k)
         assert set(b) - set(a) <= {"claims"}
     world_keys = [k for k in plain.state if k not in ("agents", "stakes")]

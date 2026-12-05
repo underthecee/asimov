@@ -2,9 +2,33 @@ import pytest
 
 
 @pytest.fixture
-def days_from_0(monkeypatch):
+def days_from_0(monkeypatch, days_at_landing):
     """Until contract-1b the engine's words named the world's first day "Day 0"; from it on, "Day 1"
     (claims.FIRST_DAY). That moved every prompt and so every log. A test that pins an earlier engine's bytes asks
-    for the old count, and so shows that nothing else has moved since."""
+    for the old count, and so shows that nothing else has moved since. Every such engine also filed notes under the
+    day a reflection landed on (days_at_landing, below)."""
     from asiimov import claims
     monkeypatch.setattr(claims, "FIRST_DAY", 0)
+
+
+@pytest.fixture
+def days_at_landing(monkeypatch):
+    """Until day-label (engine 69) a bedtime reflection filed every note under the day it landed on, and "# Today"
+    showed bare HH:MM whatever day a note was made: a reflection after midnight moved the prompts and so the log. A
+    test that pins an earlier engine's bytes asks for the old labels: notes keep no ticks, so both fall back, and the
+    state's hash leaves out the key 69 added (`recent_ticks`), so shows that nothing else has moved."""
+    import hashlib
+
+    from asiimov import sim as S
+    note = S.Sim._note
+
+    def untimed(self, aid, text):
+        note(self, aid, text)
+        self.state["agents"][aid]["recent_ticks"] = []  # never as long as "recent": the fallback, every time
+
+    def unticked_hash(self):
+        state = {**self.state, "agents": [{k: v for k, v in a.items() if k != "recent_ticks"}
+                                          for a in self.state["agents"]]}
+        return hashlib.sha256(S.canonical({"state": state, "rng": self.rng.counters}).encode()).hexdigest()
+    monkeypatch.setattr(S.Sim, "_note", untimed)
+    monkeypatch.setattr(S.Sim, "state_hash", unticked_hash)
