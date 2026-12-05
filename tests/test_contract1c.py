@@ -82,7 +82,7 @@ def test_the_settled_answer_is_said_in_the_villagers_own_voice():
         'Reply with JSON only: {"owes":"no|yes"}\n\nMimi said to Roel: "You owe me a loaf."\n\nDoes this line say that'
         " Roel owes Mimi something: something Roel still has to hand over to Mimi, by a deal, a promise or a debt? yes"
         " only if Mimi's words say Roel owes them. A request, an offer, thanks, or talk of a debt between other people"
-        " is no.")
+        " is no. A question about Mimi's own conduct, such as whether Mimi kept their word, claims nothing owed: no.")
 
 
 @pytest.mark.parametrize("how", ["they_owe", "you_owe", "no_stake", "offer"])

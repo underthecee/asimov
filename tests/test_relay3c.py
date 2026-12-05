@@ -47,10 +47,13 @@ def test_the_recorded_sampling_is_the_temperature_sent(monkeypatch, kind, t):
 
 
 def test_the_reading_prompts_are_the_ones_the_words_reads_passed():
-    """Unchanged from engine 60: only the temperature moves."""
+    """asks is engine 60's, byte for byte; owe is 60's with the reword read's one sentence."""
     assert prompt_hash(llm.asks_prompt("Mimi Sasa", "Isba Isneor", "Send Debalen my way.", "Debalen Isneor")) == \
         prompt_hash('Reply with JSON only: {"come":"no|yes"}\n\nMimi Sasa said to Isba Isneor: "Send Debalen my way."'
                     "\n\nDoes this line ask for Debalen Isneor to come to Mimi Sasa? yes only if Mimi Sasa's words want"
                     " Debalen Isneor to come to, find or visit Mimi Sasa. A message for Debalen Isneor to hear, with no"
                     " such wish in it, is no.")
     assert llm.owe_prompt("A", "B", "x").startswith('Reply with JSON only: {"owes":"no|yes"}\n\nA said to B: "x"')
+    # the reword read (research/relay3/words-registration-6.md) passed owe with one sentence added; asks keeps its first
+    assert llm.owe_prompt("A", "B", "x").endswith(" A question about A's own conduct, such as whether A kept their"
+                                                  " word, claims nothing owed: no.")

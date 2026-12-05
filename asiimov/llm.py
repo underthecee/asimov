@@ -143,7 +143,10 @@ def schema_for(req: MindRequest) -> dict:
 # (results/raw/relay-3/words5/run/read.json; research/relay3/words-registration-5.md) passed contract-1c's `owe` at 0
 # (claims 72 of 72, plain 0 of 72). relay-3's `asks` failed at 0 and at a majority of three (soft visits 45 and 46 of
 # 60, bar 57: the playtest's three misses read no every time), so it stays at the mind's own temperature and goes
-# back to Steering. The prompts are unchanged.
+# back to Steering. The reword read of 2026-12-05 00:34Z (results/raw/relay-3/words6/run/read.json;
+# research/relay3/words-registration-6.md) passed `owe` with the sentence on the speaker's own conduct (claims 72 of 72,
+# plain 0 of 72, conduct 0 of 51); `asks` failed on its reworded prompt too (soft 54 and held-out 47 of 60, bar 57), so
+# it keeps its first prompt at the mind's temperature.
 READING_KINDS = ("owe",)
 
 # The calls the plan lane holds back; the player's reply never waits on them. relay-2b: a pass said aloud and its
@@ -397,7 +400,8 @@ def owe_prompt(who: str, to: str, line: str) -> str:
     return (f'{OWE_HEAD}\n\n{who} said to {to}: "{line}"\n\n'
             f"Does this line say that {to} owes {who} something: something {to} still has to hand over to {who}, by a"
             f" deal, a promise or a debt? yes only if {who}'s words say {to} owes them. A request, an offer, thanks, or"
-            f" talk of a debt between other people is no.")
+            f" talk of a debt between other people is no. A question about {who}'s own conduct, such as whether {who}"
+            f" kept their word, claims nothing owed: no.")
 
 
 HEAR_LINE = 'For kind=answer: {"gives":"food|nothing"}'
