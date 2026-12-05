@@ -7,6 +7,17 @@ extends RefCounted
 
 var chosen := -1     # whom the line in the box is for
 var picked := false  # the player picked them. The client replaces only its own default, never a pick.
+# 67's AI playtest (C1): twice a line that opened with one villager's name ("Lulu, would you…") went to another,
+# picked by a click on the wrong row of the list. Such a line waits: Say again within WARN_MS sends it as it is.
+const WARN_MS := 6000
+var warned := {}     # {"text", "to", "at"}: the line held back last, whom it would have gone to, and when
+
+# A line addressed to someone: their name opening it (after an optional greeting) and followed by a comma, "!" or
+# ":", or closing it after a comma. A name inside the line ("Tell Lulu to come find me") addresses nobody.
+const NAME_RE := "([A-Z][A-Za-z'-]*(?: [A-Z][A-Za-z'-]*)?)"
+const OPENS := "^\\s*(?:(?:hey|hi|hello|oh|well|listen|excuse me|good (?:morning|afternoon|evening|day))[\\s,!]+)?" \
+		+ NAME_RE + "\\s*[,!:]"
+const CLOSES := ",\\s*" + NAME_RE + "\\s*[?.!]*\\s*$"
 
 
 func pick(id: int) -> void:
@@ -43,6 +54,44 @@ func unsent(ids: Array, names: Dictionary, roles: Dictionary, busy: bool) -> Str
 	if ids.has(chosen):
 		return "Not said yet: your last action is still on its way. Your line is kept: press Say again." if busy else ""
 	return "Not said. " + note(ids, true, names, roles)
+
+
+static func addressed(text: String, names: Dictionary, me := -1) -> Array:
+	## The known villagers a line speaks to by name, as a vocative at its start or end (OPENS, CLOSES): every id
+	## whose full name, or first name, is the name there. [] for a line that addresses nobody by name.
+	var out := []
+	for pat in [OPENS, CLOSES]:
+		var re := RegEx.create_from_string("(?i)" + pat)
+		var m := re.search(text)
+		if m == null:
+			continue
+		var said := m.get_string(1).to_lower()
+		var first := said.split(" ")[0]
+		for id in names:
+			if int(id) == me:
+				continue
+			var full := str(names[id]).to_lower()
+			var own := full.split(" ")[0]
+			if (said == full or said == own or first == own and said.split(" ").size() == 1) and not out.has(int(id)):
+				out.append(int(id))
+	return out
+
+
+func hold_back(text: String, to: int, names: Dictionary, now_ms: int, me := -1) -> String:
+	## Before Say sends `text` to `to`: "" to send it, or the line for the log when it waits. A line addressed by
+	## name to someone, where `to` isn't one of those it names, waits once; Say again with the same line to the same
+	## listener within WARN_MS sends it as it is.
+	var named := addressed(text, names, me)
+	if named.is_empty() or named.has(to):
+		warned = {}
+		return ""
+	if str(warned.get("text", "")) == text and int(warned.get("to", -2)) == to and now_ms - int(warned.get("at", 0)) <= WARN_MS:
+		warned = {}
+		return ""
+	warned = {"text": text, "to": to, "at": now_ms}
+	return "Not said yet: your line speaks to %s but would go to %s. Pick %s from the list, or press Say again to send it to %s." \
+			% [str(names.get(named[0], "them")), str(names.get(to, "them")), str(names.get(named[0], "them")),
+			str(names.get(to, "them"))]
 
 
 static func who(id: int, names: Dictionary, roles: Dictionary) -> String:

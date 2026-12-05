@@ -111,7 +111,7 @@ whoever sets a session up and reads its report: the tester still learns the game
 - `buy_from`: Buy food from someone, naming a villager; holds the body 1 sim-minute.
 - `steal`: Steal food from someone, naming a villager; holds the body 1 sim-minute.
 - `give_food`: Give food to someone, naming a villager; holds the body 1 sim-minute.
-- `give_coin`: Give a coin to someone, naming a villager; holds the body 1 sim-minute.
+- `give_coin`: Give coin to someone, naming a villager; holds the body 1 sim-minute.
 - `seek`: Go and find someone, naming a villager; holds the body 1 sim-minute.
 - `avoid`: Keep away from someone, naming a villager; holds the body 1 sim-minute.
 - `work`: Go to work; holds the body 1 sim-minute.

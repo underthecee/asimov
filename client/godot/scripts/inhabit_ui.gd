@@ -185,6 +185,14 @@ static func confirm_line(action: String, label: String, who: String, price: int)
 	return "Give %s? Press \"%s\" again to give it." % [what, label]
 
 
+static func short_for(action: String, price: int) -> String:
+	## A button's words. "give coin" hands over a meal's price (Sim._gift_coin, the stall's live price), so its
+	## button names that count (67's AI playtest, C3: "give a coin" gave 3).
+	if action == "give_coin" and price > 0:
+		return "give %d coin" % price
+	return SHORT.get(action, action)
+
+
 static func action_label(action: String, target_name: String) -> String:
 	var s: String = ACTION.get(action, action.replace("_", " "))
 	return s % target_name if "%s" in s else s
@@ -372,6 +380,8 @@ static func _receipt(e: Dictionary, d: Dictionary, mine: bool, a: String, me: Di
 	var doing: String = DOING.get(str(d.get("action", "")), str(d.get("action", "")).replace("_", " "))
 	if not mine:  # someone's act aimed at this villager; its mind decided the ask, and your villager's nature the answer
 		var line := "%s %s" % [a, ASKED.get(str(d.get("action", "")), "tried to " + doing + " with you")]
+		if str(d.get("action", "")) == "give_coin" and why == "gave" and d.has("coin"):  # C3: how much came
+			line = "%s gave you %d coin" % [a, int(d["coin"])]
 		# C2 (62's AI playtest): a gift to you is no ask, and nothing of yours answered it. Its "gave" read as an
 		# ask's answer: "Ankade Sasa gave you food: you didn't answer, so your habits did: you gave them 1 food."
 		var ask := str(d.get("action", "")) in ASKS_OF_YOU

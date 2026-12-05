@@ -25,7 +25,7 @@ func _init() -> void:
 	var now := ["give_food", "give_coin", "go_to", "avoid", "offer"]
 	var held := Keys.held(row, now, true)
 	check(held == row, "a held row dropped or moved a slot: %s" % [held])
-	check(held.find("give_coin") == row.find("give_coin"), "give a coin moved under the pointer")
+	check(held.find("give_coin") == row.find("give_coin"), "give coin moved under the pointer")
 	check(Keys.held(row, now, false) == now, "off the list the row doesn't close up")
 	# a button that comes back takes its old slot; a new one goes to the end, never in front
 	check(Keys.held(held, ["ask_food", "give_food", "hail"], true) == row + ["hail"], "a new button went in front")
@@ -53,8 +53,16 @@ func _init() -> void:
 	for act in ["ask_food", "buy_from", "go_to", "avoid", "hail", "agree", "decline", "steal"]:
 		check(not Words.needs_confirm({}, act, 7, -1, t0), "%s waits for a second press" % act)
 	# what the first press says
-	var coin := Words.confirm_line("give_coin", "give a coin", "Kaluan Vota", 3)
-	check(coin == "Give Kaluan Vota 3 coin, a meal's price? Press \"give a coin\" again to give it.", coin)
+	var coin := Words.confirm_line("give_coin", Words.short_for("give_coin", 3), "Kaluan Vota", 3)
+	check(coin == "Give Kaluan Vota 3 coin, a meal's price? Press \"give 3 coin\" again to give it.", coin)
+	# C3 after 67's AI playtest: "give a coin" gave 3. The gift is a meal's price (Sim._gift_coin), so the button
+	# names the count, and no word of the table says "a coin"
+	check(Words.short_for("give_coin", 3) == "give 3 coin", "the coin button doesn't name its count: " + Words.short_for("give_coin", 3))
+	check(Words.short_for("give_coin", 5) == "give 5 coin", "the coin button doesn't follow the price")
+	check(Words.short_for("give_food", 3) == "give food" and Words.short_for("ask_food", 3) == "ask for food",
+			"short_for changed another button")
+	for table in [Words.ACTION, Words.SHORT, Words.DOING, Words.DOING_WHOM, Words.ASKING, Words.ASKED]:
+		check(not str(table.get("give_coin", "")).contains("a coin"), "a word says one coin: " + str(table.get("give_coin", "")))
 	var food := Words.confirm_line("give_food", "give food", "Kaluan Vota", 3)
 	check(food == "Give Kaluan Vota 1 food? Press \"give food\" again to give it.", food)
 	var thing := Words.confirm_line("hand", "Hand the basket to Ari", "Ari Vota", 3)

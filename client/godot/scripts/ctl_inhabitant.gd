@@ -776,6 +776,10 @@ func _say() -> void:
 		box.select_all()
 		return
 	var t := talk_to
+	var held := talk.hold_back(text, t, names, Time.get_ticks_msec(), int(client.me.get("id", -1)))
+	if held != "":  # C1 (67's AI playtest): a line addressed to someone else waits; Say again sends it as it is
+		_append(ui["feed"], "[color=#f0c060]%s[/color]\n" % held.replace("[", "[lb]"))
+		return
 	var chip: OptionButton = ui["talk_chip"]
 	var move: String = ["", "asks_food", "wants_to_buy_food"][maxi(0, chip.selected)]
 	var price := int(client.view.get("food_price", 0)) if move == "wants_to_buy_food" else -1
@@ -829,9 +833,10 @@ func _choose(action: String, target: int, place: String, label: String, thing: i
 	# with Plan ahead on, a queued give went at once, as nothing else was pending)
 	if (planning or pending.is_empty()) and Words.needs_confirm(armed, action, target, thing, Time.get_ticks_msec()):
 		armed = {"action": action, "target": target, "thing": thing, "at": Time.get_ticks_msec()}
-		var short: String = Words.SHORT.get(action, label) if thing < 0 else label
+		var price := int(client.view.get("food_price", 0))
+		var short: String = (Words.short_for(action, price) if Words.SHORT.has(action) else label) if thing < 0 else label
 		_append(ui["feed"], "[color=#f0c060]%s[/color]\n" % Words.confirm_line(action, short,
-				str(names.get(target, "them")), int(client.view.get("food_price", 0))))
+				str(names.get(target, "them")), price))
 		_refresh_inhabit()
 		return
 	if planning:  # a thing is acted on now
@@ -1302,7 +1307,7 @@ func _rebuild_menu() -> void:
 		box.add_child(rows[t])
 		for act in row_slots[t]:
 			var b := Button.new()
-			b.text = Words.SHORT.get(act, act)
+			b.text = Words.short_for(act, int(v.get("food_price", 0)))
 			var label := Words.action_label(act, names.get(t, "#%d" % t))
 			if not now.has(act):
 				b.disabled = true

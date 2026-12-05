@@ -376,3 +376,11 @@ def test_the_view_says_who_has_food_and_who_has_food_to_spare():
             assert (p["has_food"], p["spare"]) == (food > 0, food > 1)
             seen.add(min(food, 2))
     assert seen == {0, 1, 2}  # none, only the one they keep, and some to spare
+
+
+def test_a_coin_gift_to_the_body_keeps_its_count():
+    """67's AI playtest (C3), Review of #156: a villager's give_coin hands over a meal's price, and the body is told how
+    much came (the client says "X gave you 3 coin"); scrub had dropped `coin` from another's receipt."""
+    e = {"id": 9, "tick": 80, "kind": "receipt", "origin": "chance", "actor": 4, "parents": [8],
+         "data": {"action": "give_coin", "ok": True, "why": "gave", "to": 3, "coin": 3}}
+    assert inhabitant.scrub(e, 3)["data"] == {"action": "give_coin", "ok": True, "why": "gave", "to": 3, "coin": 3}
