@@ -22,7 +22,7 @@ def test_a_reading_is_asked_at_temperature_0(kind):
     assert mind.body(request(kind))["temperature"] == 0
 
 
-@pytest.mark.parametrize("kind", ["answer", "decide", "hear", "plan", "reflect", "heard", "pass"])
+@pytest.mark.parametrize("kind", ["deliberate", "answer", "decide", "hear", "plan", "reflect", "heard", "pass"])
 def test_every_other_call_keeps_the_minds_temperature(kind):
     mind = llm.LLMMind("http://x", "m", temperature=0.7, structured=False)
     assert mind.body(request(kind))["temperature"] == 0.7
