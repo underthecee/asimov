@@ -152,6 +152,9 @@ def test_a_relay_world_without_voice_is_relay_2as_log(monkeypatch, seed):
     # these pins predate; this test is about voice, so it runs with the rule set aside (the pins then still hold
     # byte for byte, which is also the proof that the rule moves nothing else in a player's world).
     # tests/test_answer_stays.py covers the rule itself.
+    # deliberate-fly (65) lets a held player world's deliberations fly from t to t+2, which these pins predate; set
+    # aside here (tests/test_deliberate_fly.py covers the rule itself)
+    monkeypatch.setattr(S, "FLOWN", ("plan", "reflect"))
     monkeypatch.setattr(S.Sim, "_owes_answer", lambda self, a: False)
     sim = thieving(seed)
     assert (hashed(sim), hashed(session(seed, relay=True))) == ENGINE_51[seed]
