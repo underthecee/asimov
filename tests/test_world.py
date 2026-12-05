@@ -262,7 +262,8 @@ GOLDEN = {"1": "fa6d1e9898c97fe570590e1ad322d952375b2941c4828001b5ea933c6e4d369b
           "68": "397b433620c9a983e58acc4649cbbcdb1bdc7dfaee9af4391182a4ab279798a7",  # come-2, after G2: a promise to come wakes its promisee in its own words, and a vow's contract carries the reply's words; this world (no vows) differs from 67 by the engine name alone
           "69": "d0e6ba7a5c69c93c08fafee8882c43f71fd58106fbd69da5ad815d5511ab0853",  # day-label, after come-2: a note goes into Earlier under the day it was made, not the day the reflection lands on; every agent keeps `recent_ticks`
           "70": "29c9dd1afc180f1e777480b0eb32f7a35c21fa78774850bfa5dde4cdbaa3306f",  # core-day, after day-label: a core line led by a bare HH:MM takes its note's day
-          "71": "41610f111d1070cc08248aae5f2f216f51973079bce4b0b197eef6579275cc8d"}  # fetch-retry + today-heading, after core-day: a displaced fetch goes again, "couldn't" only when true, a clipped section keeps its heading
+          "71": "41610f111d1070cc08248aae5f2f216f51973079bce4b0b197eef6579275cc8d",  # fetch-retry + today-heading, after core-day: a displaced fetch goes again, "couldn't" only when true, a clipped section keeps its heading
+          "72": "10b59eb7c8f2ef2dc07f870fd252a8ca1f5d3a7c324d16f964800e59934e8cbf"}  # fetch-short, after fetch-retry: a fetch is short only when its buy left the villager short
 
 
 def test_log_changes_bump_the_engine_version():
