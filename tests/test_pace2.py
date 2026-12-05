@@ -204,6 +204,9 @@ def test_the_held_typed_path_with_pace_2_on_is_pinned(monkeypatch, seed):
     # byte for byte, which is also the proof that the rule moves nothing else in a player's world).
     # tests/test_answer_stays.py covers the rule itself.
     monkeypatch.setattr(S.Sim, "_owes_answer", lambda self, a: False)
+    # deliberate-fly (L7) flies a villager's deliberation too, which these pins predate; set aside for the same
+    # reason and the same proof (tests/test_deliberate_fly.py covers it)
+    monkeypatch.setattr(S, "FLOWN", ("plan", "reflect"))
     log, flown, sim = held_log(seed)
     assert flown > 20, "not vacuous: calls flew"
     assert any(e.kind == "mind_answer" for e in sim.events) and any(e.kind == "mind_decide" for e in sim.events)
