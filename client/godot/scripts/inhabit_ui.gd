@@ -17,6 +17,7 @@ const DOING_WHOM := VerbWords.DOING_WHOM
 const WHY := VerbWords.WHY
 const TO_YOU := VerbWords.TO_YOU
 const ANSWERS := ["gave", "sold", "refused", "kin gave food", "kin refused"]  # an ask's yes or no
+const ASKS_OF_YOU := ["ask_food", "ask_kin", "buy_from"]  # the acts aimed at you that your yes or no answers
 # What a villager did with your own act aimed at them, by name (%s): the outcome first, then the why.
 const BY_THEM := VerbWords.BY_THEM
 const ASKING := VerbWords.ASKING
@@ -159,6 +160,29 @@ static func _who(id, me_id: int, names: Dictionary, cap := false) -> String:
 	if int(id) == me_id:
 		return "You" if cap else "you"
 	return names.get(int(id), "Someone" if cap else "someone")
+
+
+const GIVES := ["give_food", "give_coin", "hand"]  # C3: what leaves your hands for nothing back
+const CONFIRM_MS := 6000  # how long a first press on a give stays armed
+
+
+static func needs_confirm(armed: Dictionary, action: String, target: int, thing: int, now_ms: int) -> bool:
+	## C3 (62's AI playtest: a misclick gave 3 coin away with no confirm): a give goes on the second press of the
+	## same give, to the same villager, within CONFIRM_MS of the first. The first press arms it and says what it
+	## would give; anything else is sent as before.
+	if not action in GIVES:
+		return false
+	return not (str(armed.get("action", "")) == action and int(armed.get("target", -2)) == target
+			and int(armed.get("thing", -1)) == thing and now_ms - int(armed.get("at", 0)) <= CONFIRM_MS)
+
+
+static func confirm_line(action: String, label: String, who: String, price: int) -> String:
+	## What the first press of a give says: what would go, to whom, and how to send it.
+	var what := "%s %d coin, a meal's price" % [who, price] if action == "give_coin" else \
+			("%s 1 food" % who if action == "give_food" else "")
+	if what == "":
+		return "%s? Press it again to do it." % label
+	return "Give %s? Press \"%s\" again to give it." % [what, label]
 
 
 static func action_label(action: String, target_name: String) -> String:
@@ -348,8 +372,11 @@ static func _receipt(e: Dictionary, d: Dictionary, mine: bool, a: String, me: Di
 	var doing: String = DOING.get(str(d.get("action", "")), str(d.get("action", "")).replace("_", " "))
 	if not mine:  # someone's act aimed at this villager; its mind decided the ask, and your villager's nature the answer
 		var line := "%s %s" % [a, ASKED.get(str(d.get("action", "")), "tried to " + doing + " with you")]
-		var answer: String = TO_YOU.get(why, "")
-		if why in ANSWERS and not d.has("answered"):  # nobody pressed yes or no: the villager's habits answered
+		# C2 (62's AI playtest): a gift to you is no ask, and nothing of yours answered it. Its "gave" read as an
+		# ask's answer: "Ankade Sasa gave you food: you didn't answer, so your habits did: you gave them 1 food."
+		var ask := str(d.get("action", "")) in ASKS_OF_YOU
+		var answer: String = TO_YOU.get(why, "") if ask or not why in ANSWERS else ""
+		if ask and why in ANSWERS and not d.has("answered"):  # nobody pressed yes or no: the villager's habits answered
 			answer = "you didn't answer, so your habits did: " + answer
 		return line + (": " + answer + "." if answer != "" else ".")
 	if str(d.get("action", "")) in THING_ACTS:
