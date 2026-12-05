@@ -33,7 +33,8 @@ SEEN = {"activity": ("activity", "place", "arrive", "from"), "arrive": ("place",
         # relay-2b: what one villager says aloud to another as it passes something on, and the answer; overheard
         # within reach (the words), seen from further off (that it spoke)
         "voiced": ("to", "says", "turn")}
-SEEN_NAMING = {**SEEN, "receipt": ("action", "ok", "why", "to", "answered"),  # also a receipt for an act aimed at it
+SEEN_NAMING = {**SEEN, "receipt": ("action", "ok", "why", "to", "answered", "coin"),  # also a receipt for an act aimed at it
+               # (67's AI playtest, C3: how much coin a gift or a trade handed it, which it holds now)
                # relay-3 (R5): the one who asked for someone is told when they come (the `meet` before it is what
                # everyone in sight sees). Never the yes itself (`come`), nor its lapse: those are the comer's own
                "came": ("to", "via")}  # relay-3b (D): and through whom they asked
