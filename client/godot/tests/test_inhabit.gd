@@ -215,6 +215,19 @@ func _init() -> void:
 		printerr("an answer doesn't read right: %s | %s" % [rolled, pressed])
 		quit(1)
 		return
+	# C2: a gift to you is no ask: nothing of yours answered it, and you gave nothing (62's AI playtest read
+	# "Ankade Sasa gave you food: you didn't answer, so your habits did: you gave them 1 food.")
+	var gift := Words.describe({"kind": "receipt", "actor": 4, "origin": "rule",
+			"data": {"action": "give_food", "food": 1, "ok": true, "why": "gave", "to": 3}}, {"id": 3, "name": "Me"}, {4: "Ari"})
+	var coin := Words.describe({"kind": "receipt", "actor": 4, "origin": "rule",
+			"data": {"action": "give_coin", "coin": 3, "ok": true, "why": "gave", "to": 3}}, {"id": 3, "name": "Me"}, {4: "Ari"})
+	var sold := Words.describe({"kind": "receipt", "actor": 4, "origin": "chance",
+			"data": {"action": "buy_from", "ok": true, "why": "sold", "to": 3}}, {"id": 3, "name": "Me"}, {4: "Ari"})
+	if gift != "Ari gave you food." or coin != "Ari gave you a coin." \
+			or sold != "Ari wanted to buy food from you: you didn't answer, so your habits did: you sold them 1 food.":
+		printerr("a gift to you reads as an answer of yours: %s | %s | %s" % [gift, coin, sold])
+		quit(1)
+		return
 	# Your own act's outcome reads by name, refusals included (readable-world C1), and a walk says when.
 	var me3 := {"id": 3, "name": "Me", "home": "home_1"}
 	var mine := func(d: Dictionary) -> String:

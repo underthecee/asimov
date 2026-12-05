@@ -17,6 +17,7 @@ const DOING_WHOM := VerbWords.DOING_WHOM
 const WHY := VerbWords.WHY
 const TO_YOU := VerbWords.TO_YOU
 const ANSWERS := ["gave", "sold", "refused", "kin gave food", "kin refused"]  # an ask's yes or no
+const ASKS_OF_YOU := ["ask_food", "ask_kin", "buy_from"]  # the acts aimed at you that your yes or no answers
 # What a villager did with your own act aimed at them, by name (%s): the outcome first, then the why.
 const BY_THEM := VerbWords.BY_THEM
 const ASKING := VerbWords.ASKING
@@ -371,8 +372,11 @@ static func _receipt(e: Dictionary, d: Dictionary, mine: bool, a: String, me: Di
 	var doing: String = DOING.get(str(d.get("action", "")), str(d.get("action", "")).replace("_", " "))
 	if not mine:  # someone's act aimed at this villager; its mind decided the ask, and your villager's nature the answer
 		var line := "%s %s" % [a, ASKED.get(str(d.get("action", "")), "tried to " + doing + " with you")]
-		var answer: String = TO_YOU.get(why, "")
-		if why in ANSWERS and not d.has("answered"):  # nobody pressed yes or no: the villager's habits answered
+		# C2 (62's AI playtest): a gift to you is no ask, and nothing of yours answered it. Its "gave" read as an
+		# ask's answer: "Ankade Sasa gave you food: you didn't answer, so your habits did: you gave them 1 food."
+		var ask := str(d.get("action", "")) in ASKS_OF_YOU
+		var answer: String = TO_YOU.get(why, "") if ask or not why in ANSWERS else ""
+		if ask and why in ANSWERS and not d.has("answered"):  # nobody pressed yes or no: the villager's habits answered
 			answer = "you didn't answer, so your habits did: " + answer
 		return line + (": " + answer + "." if answer != "" else ".")
 	if str(d.get("action", "")) in THING_ACTS:
