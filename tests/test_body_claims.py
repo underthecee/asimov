@@ -222,10 +222,13 @@ ENGINE_52 = {  # written by relay-2b's own code (ff20373): a thieving village wi
 
 @pytest.mark.usefixtures("days_from_0")
 @pytest.mark.parametrize("seed", [1, 2, 3])
-def test_a_world_with_nobody_playing_is_engine_52s_log(seed):
+def test_a_world_with_nobody_playing_is_engine_52s_log(seed, monkeypatch):
     """Only a held body changes anything: a relay world with no player, with voice or without, writes the log
-    engine 52's own code wrote (apart from the engine field). A played world without the stake is pinned to
-    engine 48's in test_relay.py, and that pin stands."""
+    engine 52's own code wrote (apart from the engine field), but for heard-1's lines (engine 63, test_heard1: a
+    line said aloud that lands out of reach is `apart` and unanswered), which this pin leaves out. A played world
+    without the stake is pinned to engine 48's in test_relay.py, and that pin stands."""
+    from asiimov import sim as S
+    monkeypatch.setattr(S.Sim, "_far", lambda self, a, o: self._apart(a, o))
     silent, voiced = ENGINE_52[seed]
     assert hashed(thieving(seed, days=2)) == silent
     assert hashed(thieving(seed, days=2, voice=dict(VOICE))) == voiced
