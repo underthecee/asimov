@@ -2,11 +2,11 @@ import pytest
 
 
 @pytest.fixture
-def days_from_0(monkeypatch, days_at_landing):
+def days_from_0(monkeypatch, days_at_landing, tail_clip):
     """Until contract-1b the engine's words named the world's first day "Day 0"; from it on, "Day 1"
     (claims.FIRST_DAY). That moved every prompt and so every log. A test that pins an earlier engine's bytes asks
     for the old count, and so shows that nothing else has moved since. Every such engine also filed notes under the
-    day a reflection landed on (days_at_landing, below)."""
+    day a reflection landed on (days_at_landing, below), and clipped a long section's bare tail (tail_clip)."""
     from asiimov import claims
     monkeypatch.setattr(claims, "FIRST_DAY", 0)
 
@@ -34,3 +34,11 @@ def days_at_landing(monkeypatch):
     monkeypatch.setattr(S.Sim, "_note", untimed)
     monkeypatch.setattr(S.Sim, "state_hash", unticked_hash)
     monkeypatch.setattr(S.Sim, "_core_day", lambda self, a, line: line)  # core-day (70): core lines as written
+
+
+@pytest.fixture
+def tail_clip(monkeypatch):
+    """Until fetch-retry + today-heading (engine 71) memory._clip kept a long section's last characters, heading or
+    not. A test that pins an earlier engine's prompts or log asks for that clip."""
+    from asiimov import memory
+    monkeypatch.setattr(memory, "_clip", lambda text, budget: text if len(text) <= budget * 4 else text[-budget * 4:])
