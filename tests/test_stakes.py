@@ -564,6 +564,22 @@ def test_a_visit_to_a_sick_villager_can_pass_it_and_cites_the_meeting():
     assert caught.kind == "sick" and caught.actor == y["id"] and caught.parents == [meet.id, sid]
 
 
+def test_a_contact_out_in_the_open_passes_it_too():
+    # found by contract-2's sizing (seed 10 of a sandbox world with a player): a gift handed over on open ground,
+    # within a tile (reach-1), has no place to name, and the note of the one who caught it crashed on that
+    hot = {**DEFAULT_STAKES, "neighbor": {**NB, "catch_visit_pm": 1000},
+           "sick": {**SICK, "chance_pm": 0}}
+    sim = Sim(2, 40, StubMind(), genesis={**generate_population(2, 40), "stakes": hot})
+    sim.run_until(TICKS_PER_DAY + 40)
+    x, y = _two_outsiders(sim)
+    sim._make_sick(x, [])
+    x["place"] = None
+    sim._close_contact(x, y, 0)
+    caught = sim.events[-1]
+    assert caught.kind == "sick" and caught.actor == y["id"] and caught.data["place"] is None
+    assert y["recent"][-1].endswith(f"fell sick out in the open near {x['name']}")
+
+
 def test_the_channel_keeps_the_ledgers_replays_and_its_notes_carry_no_important_word():
     sim = Sim(1, 100, StubMind(), genesis={**generate_population(1, 100), "stakes": {
         **DEFAULT_STAKES, "sick": {**SICK, "chance_pm": 0, "cases": [[TICKS_PER_DAY + 36, 60]]}}})
