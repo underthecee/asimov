@@ -83,3 +83,14 @@ def test_two_notes_at_one_minute_a_day_apart_the_copied_one_gives_the_day():
     assert sim._core_day(a, "23:10 Rita came to find me, as they promised") == \
         "day 2 23:10 Rita came to find me, as they promised"
     assert sim._core_day(a, "23:10 something else") == "day 3 23:10 something else"
+
+
+def test_a_clipped_section_keeps_its_heading_and_whole_lines():
+    """71 (Steering 20:13Z): a busy day's "# Today" lost its heading to the clip, and its HH:MM notes read as
+    Earlier's (438 of 48,496 prompts in the pre-play check on 70). The heading stays, then the latest whole lines."""
+    from asiimov.memory import _clip
+    text = "# Today\n" + "\n".join(f"- {h:02d}:00 did thing number {h}" for h in range(24))
+    out = _clip(text, 40)  # 160 characters
+    assert out.startswith("# Today\n- ") and out.endswith("- 23:00 did thing number 23") and len(out) <= 160
+    assert all(line.startswith("- ") for line in out.split("\n")[1:])
+    assert _clip(text, 1000) == text and _clip("no heading " * 40, 10) == ("no heading " * 40)[-40:]

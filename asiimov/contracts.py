@@ -617,12 +617,22 @@ class Contracts:
         if short <= 0 or c.get("fetched") or self.state["market_food"] < short \
                 or a["inv"]["coin"] - short * self._price() < c["what"].get("coin", 0):
             return False
-        c["fetched"] = 1
         eid = self._emit("fetch_due", "rule", a["id"], {"to": c["to"], "contract": rec["id"], "clause": i, "food": short},
                          [rec["id"], c["weighed"]])
         left = DEFAULT_STEP_TICKS if c.get("owed") else min(DEFAULT_STEP_TICKS, c["due"] - tick)
-        a["override"] = {"do": "shop", "target": None, "left": left, "event": eid, "owes": short}
+        a["override"] = {"do": "shop", "target": None, "left": left, "event": eid, "owes": short,
+                         "contract": rec["id"], "clause": i}
         return True
+
+    def _fetch_reached(self, holder: dict):
+        """71 (Steering 2026-12-05 20:13Z): a fetch counts once it reaches the market, whether it buys or comes back
+        short; one displaced before that (a deliberation's one-off took its place: the mind still may) is filed
+        again by _fetch in the villager's next free time inside the window. Marked when it set out, a displaced
+        fetch never went again, and its clause broke as "couldn't" (2 of 3 such breaches in the pre-play check
+        on 70)."""
+        rec = self._contract(holder["contract"]) if "contract" in holder else None
+        if rec is not None:
+            rec["clauses"][holder["clause"]]["fetched"] = 1
 
     def _deliver(self, a: dict, b: dict, holder: dict) -> tuple:
         """The errand has reached the one it owes: hand over. (ok, why) for the step's end."""
@@ -785,11 +795,15 @@ class Contracts:
         own word past due is broken."""
         from .sim import TICKS_PER_DAY
         tick, ill, agents = self.state["tick"], self.state.get("sick", {}).get("ill", {}), self.state["agents"]
+        window = self._contract_params()["window"]
         for rec in list(self._contracts()):
             for i, c in enumerate(rec["clauses"]):
                 if c["state"] != "open":
                     continue
                 o = agents[c["by"]]
+                if not c.get("could") and not c.get("owed") and c["due"] - window <= tick <= c["due"] \
+                        and self._could_have(o, c):
+                    c["could"] = 1  # 71: it held or could buy it at some tick of its window (_short)
                 if c.get("owed"):
                     w = agents[c["to"]]
                     if not o["asleep"] and not w["asleep"] and self._near(o, w) and not self._rule_waits(o, rec, c):
@@ -819,14 +833,16 @@ class Contracts:
         c, agents = rec["clauses"][i], self.state["agents"]
         o, w = agents[c["by"]], agents[c["to"]]
         come = c["kind"] == "come"  # G2: a promise to come is broken by not coming (never "couldn't")
-        why = "wouldn't" if c.get("will") == 0 else "couldn't" if not self._has(o, c["what"]) else "late"
+        short = None if c.get("will") == 0 or self._has(o, c["what"]) else self._short(o, c)
+        why = "wouldn't" if c.get("will") == 0 else "couldn't" if short else "late"
         paid = sum(self._worth(self._side_words(x["what"])) for x in rec["clauses"]
                    if x["by"] == w["id"] and x["state"] == "done")
         cost = breach_cost(paid, self._price())
         # contract-2: whether a villager means to make good (never a player's own word, which `settle` makes good)
         mend = self._mend_will(rec, i, o, w) if self._proposing() and not self._own_word(rec, c) else {}
         bid = self._emit("breach", "rule", o["id"], {"contract": rec["id"], "clause": i, "to": w["id"],
-                                                     "owed": c["what"], "why": why, "paid": paid, "cost": cost, **mend},
+                                                     "owed": c["what"], "why": why, "paid": paid, "cost": cost,
+                                                     **({"short": short} if short else {}), **mend},
                          [rec["id"]] + ([c["weighed"]] if "weighed" in c else []) + self._price_cause())
         if mend.get("mend"):  # G2: a come's mend is one more walk, from the next day (_vow_due)
             self.state["contracts"].setdefault("mending", []).append({"breach": bid, **({"walk": 1} if come else {})})
@@ -850,6 +866,27 @@ class Contracts:
         self._claim(w, o, "broke_come" if come else "broke", bid, due if come else f"{what} {due}")
         self._contract_close(rec)
         return bid
+
+    def _could_have(self, o: dict, c: dict) -> bool:
+        """71: whether `o` holds what the clause owes, or could buy it now: the coin it owes is its, and the stall
+        holds the food it lacks at a price it can pay on top (as _fetch asks)."""
+        food, coin = c["what"].get("food", 0), c["what"].get("coin", 0)
+        short = food - o["inv"]["food"]
+        return o["inv"]["coin"] >= coin and (short <= 0 or (self.state["market_food"] >= short
+                                                            and o["inv"]["coin"] - short * self._price() >= coin))
+
+    def _short(self, o: dict, c: dict) -> str | None:
+        """71: why one that meant to keep a clause and doesn't hold what it owes couldn't, if it couldn't: its fetch
+        reached the market and came back short ("fetched"), or at no tick of its window (`could`, Review of #159:
+        the stall read at the breach alone could empty or fill just before) did it hold what it owes or could it
+        buy it (a clause left with no due time has no window: as it stands when the two meet): the coin it owes isn't its ("coin"), else the stall lacked the food or it the price ("stall"). None
+        otherwise: it could have, and didn't (a deliberation took its time, or it gave or ate the food), so the
+        breach is "late", which it makes good."""
+        if c.get("fetched"):
+            return "fetched"
+        if c.get("could") if not c.get("owed") else self._could_have(o, c):  # owed: no window, so as it stands
+            return None
+        return "coin" if o["inv"]["coin"] < c["what"].get("coin", 0) else "stall"
 
     def _made_good(self, y: dict) -> set:
         """The breaches `y` holds a claim of the repair of (a claim whose origin is a `mended` event): their event
