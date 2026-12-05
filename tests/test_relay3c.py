@@ -1,6 +1,7 @@
-"""relay-3c (engine 61; Steering 2026-12-04 21:16Z, plan/relay-3-spec.md "After relay-3b's AI playtest", F): the two
-soul-free readings of a player's line, relay-3's `asks` and contract-1c's `owe`, are asked at temperature 0, and the
-recorded sampling says so. Every other call keeps the mind's own temperature; the prompts are unchanged."""
+"""relay-3c (engine 61; Steering 2026-12-04 21:16Z, plan/relay-3-spec.md "After relay-3b's AI playtest", F): a
+soul-free reading of a player's line that passed its read at temperature 0 is asked at 0, and the recorded sampling
+says the temperature sent. The read of 2026-12-05 passed contract-1c's `owe` and failed relay-3's `asks`, which keeps
+the mind's own temperature, as every other call does; the prompts are unchanged."""
 import json
 
 import pytest
@@ -20,17 +21,18 @@ def test_a_reading_is_asked_at_temperature_0(kind):
     assert mind.body(request(kind))["temperature"] == 0
 
 
-@pytest.mark.parametrize("kind", ["answer", "decide", "hear", "plan", "reflect", "heard", "pass"])
+@pytest.mark.parametrize("kind", ["asks", "answer", "decide", "hear", "plan", "reflect", "heard", "pass"])
 def test_every_other_call_keeps_the_minds_temperature(kind):
     mind = llm.LLMMind("http://x", "m", temperature=0.7, structured=False)
     assert mind.body(request(kind))["temperature"] == 0.7
 
 
-def test_the_readings_are_asks_and_owe_alone():
-    assert llm.READING_KINDS == ("asks", "owe")
+def test_the_readings_at_0_are_the_ones_that_passed_their_read():
+    """results/raw/relay-3/words5/run/read.json: `owe` passed at 0; `asks` failed at 0 and at a majority of three."""
+    assert llm.READING_KINDS == ("owe",)
 
 
-@pytest.mark.parametrize("kind,t", [("asks", 0), ("owe", 0), ("answer", 0.7)])
+@pytest.mark.parametrize("kind,t", [("asks", 0.7), ("owe", 0), ("answer", 0.7)])
 def test_the_recorded_sampling_is_the_temperature_sent(monkeypatch, kind, t):
     mind = llm.LLMMind("http://x", "m", temperature=0.7, structured=False)
     sent = []

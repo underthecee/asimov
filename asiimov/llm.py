@@ -138,10 +138,13 @@ def schema_for(req: MindRequest) -> dict:
     return {"anyOf": branches}
 
 
-# relay-3c (Steering 2026-12-04 21:16Z, plan/relay-3-spec.md "After relay-3b's AI playtest", F): the soul-free
-# readings of a player's line, relay-3's `asks` and contract-1c's `owe`, are asked at temperature 0. At 0.7 the
-# reading of "come" missed 3 of 10 softer visit asks in the relay-3b AI playtest; the prompts are unchanged.
-READING_KINDS = ("asks", "owe")
+# relay-3c (Steering 2026-12-04 21:16Z, plan/relay-3-spec.md "After relay-3b's AI playtest", F): a soul-free reading
+# of a player's line that passed its read at temperature 0 is asked at 0. The reading read of 2026-12-05 00:06Z
+# (results/raw/relay-3/words5/run/read.json; research/relay3/words-registration-5.md) passed contract-1c's `owe` at 0
+# (claims 72 of 72, plain 0 of 72). relay-3's `asks` failed at 0 and at a majority of three (soft visits 45 and 46 of
+# 60, bar 57: the playtest's three misses read no every time), so it stays at the mind's own temperature and goes
+# back to Steering. The prompts are unchanged.
+READING_KINDS = ("owe",)
 
 # The calls the plan lane holds back; the player's reply never waits on them. relay-2b: a pass said aloud and its
 # listener's answer wait there too, behind an answer-first call as plans do.
