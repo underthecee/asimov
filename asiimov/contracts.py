@@ -994,8 +994,8 @@ class Contracts:
         """G2: a villager's promises to come, kept as relay-3's come is walked (Sim._come_due). Whether it means to
         is contract-1's keyed keep roll (`weighed`), drawn the first tick it can be, not 3 hours before due: a promise
         for later today has to be keepable today. One that means to goes to the body as a `seek` (a `deliver_due`
-        names the clause) in its free time, once a day, not in the body's last waking hour, and from work only in
-        the clause's last hour (LAST_HOUR). Reaching it keeps the word (Sim._progress: `kept`). And one more walk
+        names the clause) once the two have parted (`parted`), in its free time, once a day, not in the body's last
+        waking hour, and from work only in the clause's last hour (LAST_HOUR). Reaching it keeps the word (Sim._progress: `kept`). And one more walk
         makes good a broken come (`mending` with `walk`): from the day after the breach, once, within mend_days."""
         from .sim import TICKS_PER_DAY
         cfg = self._contract_params()
@@ -1015,6 +1015,10 @@ class Contracts:
                 c["weighed"] = self._emit("weighed", "chance", a["id"], {
                     "contract": rec["id"], "clause": i, "to": b["id"], "keeps": c["will"], "stream": stream,
                     "index": c["due"], "roll": roll, "limit": limit}, [rec["id"]])
+            if c["will"] and not c.get("parted"):  # it goes to them only once the two have parted: a promise to
+                if self._near(a, b):  # come later isn't kept by staying where it was said (the G2 play read, $0)
+                    continue
+                c["parted"] = 1
             if not c["will"] or c.get("tried") == day or b["asleep"] \
                     or (not free and tick < c["due"] - LAST_HOUR) \
                     or (b["sleep_tick"] is not None and b["sleep_tick"] - tick <= TICKS_PER_DAY // 24):

@@ -169,6 +169,26 @@ def test_it_is_kept_by_walking_to_the_body_on_the_keep_roll_drawn_at_once():
     assert f"{t['name']} came to find me, as they promised" in " ".join(me["recent"])
 
 
+def test_it_is_not_kept_by_staying_where_it_was_said():
+    """A promise to come later is walked only once the two have parted: a villager still beside the body doesn't
+    "come", and keeps it once it has gone and come back."""
+    sim, me, t, mind = vowing()
+    promised(sim, me, t)
+    t["traits"]["honesty"] = 2000
+    t["override"] = {"do": "stay", "target": None, "place": t["place"], "event": 0, "left": 30}  # still beside it
+    n = len(sim.events)
+    for _ in range(25):
+        sim.step([])
+    assert not kinds(sim.events[n:], "deliver_due", "kept") and sim._between(t["id"], me["id"])
+    t["override"] = None
+    evs = walk(sim, t, ("kept",), most=2 * TICKS_PER_DAY)
+    (go,) = kinds(evs, "deliver_due")
+    (k,) = kinds(evs, "kept")
+    # it went somewhere else first (an `arrive` of its own at another place), then came
+    assert go.id in k.parents and any(e.kind == "arrive" and e.actor == t["id"] and e.data["place"] != me["place"]
+                                      and e.id < go.id for e in evs)
+
+
 def test_broken_its_word_is_a_breach_with_the_come_claim_and_one_more_walk_makes_good():
     sim, me, t, mind = vowing()
     promised(sim, me, t)
