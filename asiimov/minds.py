@@ -29,6 +29,10 @@ class MindRequest:
     # contract-1c: a typed line the engine would settle if it claims a debt: the line to read ({who, to, line}), and
     # the prompt (and its `told` variants) with the settled answer stated, and that answer's field ("hands").
     owe: dict | None = None
+    # contract-2 (Steering 2026-12-05 05:19Z): where the answer's own prompt states T1's promise, the prompt a hearing is
+    # asked on instead: text-1's plain held yes for the same line and listener, which the pilot read passed. Only the
+    # hearing reads it; its `gives` never reaches the words, memory or claims.
+    hear: str | None = None
 
 
 @dataclass

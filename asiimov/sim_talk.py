@@ -374,7 +374,8 @@ class Talk:
         why = self._talk_limit(t, sp, action, price)
         # contract-2: a typed line to one with no food to spare is decided all the same where it could promise some
         # (Contracts._proposal: T1 lists only on a held yes)
-        if why is not None and not (line and why == "food" and self._proposal(t, sp) is not None):
+        t1 = line and why == "food" and self._proposal(t, sp) is not None
+        if why is not None and not t1:
             return
         facts = [int(sp["inv"]["food"] > 0), int(sp["needs"]["hunger"] >= p["hungry_at"])]
         held, redo = self._talk_decision(t, sp["id"], move, price), 0
@@ -386,9 +387,13 @@ class Talk:
                 **({"redo": 1} if redo else {}),
                 **({"think": p["think"]} if p["think"] and p["consent"] == "private" else {})}
         hold = lambda eid, answer: self._hold_decision(t, sp["id"], move, price, answer, eid, facts, redo)
-        if p["consent"] != "private":  # nature: the roll is the decision (the pair's script arm, ruling (e))
-            stream, idx, roll = self._ask_roll(f"talk:{t['id']}:{sp['id']}")
-            limit = self._talk_roll_limit(t, sp, action)
+        if p["consent"] != "private" or t1:  # nature: the roll is the decision (the pair's script arm, ruling (e));
+            # contract-2: T1's always (Steering 2026-12-05 05:19Z), as deal-1 settles offers; the mind speaks it
+            if t1:
+                data["t1"] = 1
+                data.pop("think", None)
+            stream, idx, roll = self._ask_roll(f"{'t1' if t1 else 'talk'}:{t['id']}:{sp['id']}")
+            limit = self._t1_limit(t, sp) if t1 else self._talk_roll_limit(t, sp, action)
             answer = "yes" if roll < limit else "no"
             hold(self._emit("decided", "chance", t["id"], {**data, "answer": answer, "stream": stream, "index": idx,
                                                            "roll": roll, "limit": limit}, [sid]), answer)

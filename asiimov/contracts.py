@@ -32,6 +32,8 @@ DEFAULTS = {
     "propose": 0,         # contract-2: 1, a villager may promise the player food later on its own (T1) and makes
                           # good a word it broke (mending); 0, as contract-1
     "mend_days": 2,       # contract-2: how long after its breach a villager that means to make good still does
+    "propose_base": 250,  # contract-2: of 1000, T1's yes drawn on the villager's nature before its agreeableness and
+                          # affinity (_t1_limit; Steering 2026-12-05 05:19Z, set by the $0 sizing)
 }
 SLOTS = {72: "noon", 108: "dusk"}  # the ticks of a day a promise may fall due at: 12:00 and 18:00
 DUE_MIN = 6            # a due time is at least an hour off when the offer lands
@@ -363,6 +365,14 @@ class Contracts:
         from .sim import TICKS_PER_DAY
         day = self.state.get("contracts", {}).get("proposed", {}).get(str(a["id"]))
         return day == self.state["tick"] // TICKS_PER_DAY
+
+    def _t1_limit(self, a: dict, sp: dict) -> int:
+        """contract-2 (Steering 2026-12-05 05:19Z, after the words read: 32B said yes to T1's ask 2 of 96, against 15 of
+        96 on a plain typed ask): under what roll (of 1000) `a`'s nature promises `sp` food later, as a request to come
+        is drawn (_come_limit): the stake's base, half its agreeableness and a quarter of how it feels about `sp`."""
+        from .sim import _clamp
+        return _clamp(self._contract_params()["propose_base"] + a["traits"]["agreeableness"] // 2
+                      + a["relationships"].get(str(sp["id"]), {}).get("affinity", 0) // 4)
 
     def _food_coming(self, a: dict, due: int) -> bool:
         """T1's "food coming" (Steering 2026-12-03 08:35Z, widened): `a` holds the stall's price for it, so the

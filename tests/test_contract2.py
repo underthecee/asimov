@@ -15,6 +15,7 @@ import pytest
 from asiimov import persist
 from asiimov.contracts import DUE_MIN, PROPOSE_LEAST, SLOTS
 from asiimov.events import Event
+from asiimov.memory import prompt_hash
 from asiimov.invariants import Checker, deal_violations, promise_violations, state_violations
 from asiimov.params import generate_population
 from asiimov.replay import replay
@@ -42,10 +43,11 @@ class Gives(Rec):
         return reply
 
 
-def short(heard="food", propose=1, food=0, coin=40, **kw):
-    """pair()'s two, the villager with `food` (below what it can spare) and `coin` (40: the stall's price in hand)."""
+def short(heard="food", propose=1, food=0, coin=40, base=1000, **kw):
+    """pair()'s two, the villager with `food` (below what it can spare) and `coin` (40: the stall's price in hand).
+    `base`: T1's nature draw's base (1000: every draw is yes)."""
     mind = Gives(heard)
-    sim, me, t, _ = pair(mind=mind, **({"propose": propose} if propose is not None else {}), **kw)
+    sim, me, t, _ = pair(mind=mind, **({"propose": propose, "propose_base": base} if propose is not None else {}), **kw)
     t["inv"]["food"], t["inv"]["coin"] = food, coin
     return sim, me, t, mind
 
@@ -70,6 +72,63 @@ def test_t1_is_offered_and_a_heard_ask_opens_a_promise_the_villager_made():
                                        "due": term["due"], "state": "open", "event": None}]
     assert not [e for e in evs if e.kind == "deal"]  # nothing moved now
     assert sim._owed(t["id"], me["id"]) and not promise_violations(sim.events) and not deal_violations(sim.events)
+
+
+def test_t1_is_decided_by_a_keyed_draw_on_the_villagers_nature_and_the_mind_is_not_asked():
+    for base, yes in ((1000, True), (-1000, False)):
+        sim, me, t, mind = short(base=base)
+        evs = say(sim, t, ASK)
+        assert not mind.of("decide", t["id"])  # Steering 2026-12-05 05:19Z: 32B said yes to T1 2 of 96
+        [d] = [e for e in evs if e.kind == "decided"]
+        assert d.origin == "chance" and d.actor == t["id"] and d.data["t1"] == 1 and d.data["stream"].startswith("t1:")
+        assert d.data["limit"] == sim._t1_limit(t, me) and d.data["roll"] == sim.rng.at(d.data["stream"], d.data["index"], 0, 999)
+        assert d.data["answer"] == ("yes" if yes else "no") == ("yes" if d.data["roll"] < d.data["limit"] else "no")
+        assert bool([e for e in evs if e.kind == "contract"]) == yes
+        assert not promise_violations(sim.events) and not deal_violations(sim.events)
+
+
+def test_t1_limit_is_the_base_half_the_agreeableness_and_a_quarter_of_the_affinity():
+    sim, me, t, _ = short(base=250)
+    t["traits"]["agreeableness"] = 500
+    t["relationships"].setdefault(str(me["id"]), {"affinity": 0, "note": ""})["affinity"] = 200
+    assert sim._t1_limit(t, me) == 250 + 250 + 50
+    t["traits"]["agreeableness"], t["relationships"][str(me["id"])]["affinity"] = 1000, 1000
+    assert sim._t1_limit(t, me) == 1000
+    stranger = next(x for x in sim.state["agents"] if str(x["id"]) not in t["relationships"] and x is not t)
+    assert sim._t1_limit(t, stranger) == 250 + 500 and str(stranger["id"]) not in t["relationships"]  # reads, writes nothing
+
+
+def test_t1s_hearing_is_asked_on_text1s_plain_held_yes_prompt_byte_for_byte():
+    """Steering 05:19Z: on T1's own sentence the hearing heard no ask (0 of 72); it is asked on the plain held yes
+    for the same line and listener, which the pilot read passed. The same world, once with food to spare."""
+    sim, me, t, mind = short()
+    say(sim, t, ASK)
+    req = mind.of("answer", t["id"])[-1]
+    assert req.hear is not None and "promise" not in req.hear.split("# Now")[-1]
+    plain_sim, pme, pt, pmind = short(food=6)
+    say(plain_sim, pt, ASK)
+    preq = pmind.of("answer", pt["id"])[-1]
+    assert preq.hear is None and "promise" not in (preq.view["typed"])
+    assert req.hear.replace("You carry 0 food", "You carry 6 food", 1) == preq.prompt
+    ans = next(e for e in sim.events if e.kind == "mind_answer" and e.actor == t["id"])
+    assert ans.data["typed"]["hear"] == prompt_hash(req.hear)
+    # the words are still written on T1's told sentence
+    assert "you promise them 1 food" in req.told["food"]
+
+
+def test_an_llm_mind_hears_t1_on_the_plain_prompt_and_writes_its_words_on_t1s():
+    from asiimov.llm import hear_prompt
+    from test_text1 import Minds, server
+    mind = Minds(server('{"gives":"food"}', '{"says":"By dusk, then.","tell":"nobody","next":"carry_on"}'))
+    sim, me, t, _ = pair(mind=mind, propose=1, propose_base=1000)
+    t["inv"]["food"], t["inv"]["coin"] = 0, 40
+    say(sim, t, ASK)
+    [areq] = mind.of("answer", t["id"])
+    hear, words = mind.client.bodies
+    assert hear["messages"][0]["content"] == hear_prompt(areq.hear) != hear_prompt(areq.prompt)
+    assert words["messages"][0]["content"] == areq.told["food"] and "you promise them 1 food" in areq.told["food"]
+    [con] = [e for e in sim.events if e.kind == "contract"]
+    assert con.data["proposed"] == 1 and not promise_violations(sim.events)
 
 
 def test_words_that_ask_for_nothing_promise_nothing():

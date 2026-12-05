@@ -539,6 +539,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
     def _request(self, a: dict, kind: str, view: dict, parents, apply):
         """File a mind request for this tick. `apply(eid, out)` runs in the commit phase."""
         assert a["id"] not in self.pending, "one mind request per agent per tick"
+        hear = None  # contract-2: the tail, then the prompt, a T1 answer's hearing is asked on
         day = self.state["tick"] // TICKS_PER_DAY
         if a["calls"]["day"] != day:
             a["calls"] = {"day": day, "n": 0}
@@ -617,12 +618,17 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                             for g in view["gives"]}
                 choice = typed_choice(held and held["answer"], TALK_WHY[why] if why is not None else None, sp["name"],
                                       rec["yes"], rec["no"], promise)
+                if promise:  # contract-2 (Steering 2026-12-05 05:19Z): the hearing is asked on text-1's plain held yes,
+                    # the prompt the pilot read passed (on T1's own sentence it heard no ask, 0 of 72)
+                    hear = answer_tail(sp["name"], occ["detail"], fam, "", typed_choice("yes", None, sp["name"],
+                                                                                      rec["yes"], rec["no"]), known, asks)
             if not off:
                 tail = answer_tail(sp["name"], occ["detail"], fam, ask, choice, known, asks)
             tail = self._tail_owed(a, sp, tail)  # contract-1: what the two owe each other, where a promise is open
             # contract-1b: and so do the tails of a line once heard (engine 55 left "you owe them nothing" in them
             # beside an open promise, and those are the prompts a mind with a hearer writes its words on)
             told = {g: self._tail_owed(a, sp, t) for g, t in told.items()}
+            hear = self._tail_owed(a, sp, hear) if hear is not None else None
             owed = self._owed_state(a, sp, tail)
             if owed:  # and where the speaker owes it something, its answer opens with that
                 states = view["hands"] = states + [owed]
@@ -631,6 +637,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             settled = self._owe_settled(a, sp, tail) if typed and not (view.get("typed") or {}).get("promise") else None
         # The tail is part of the section's budget, so a crowd shortens "Here:" and never cuts the head (Steering
         # 2026-11-19 01:39Z: a tail-clip had cut "# Now", the time, the place and the holdings on busy places).
+        bare = json.loads(json.dumps(view)) if hear is not None else None  # contract-2: as a plain held yes sees it,
+        # before this prompt's own "Here:" cuts the people (T1's longer tail can cut more)
         situation = self._situation(a, view, kind, tail, free)
         if actions is not None and actions != self._offer(a, view):  # a crowd cut to nobody shown (rare)
             actions = view["offer"] = self._offer(a, view)
@@ -688,6 +696,10 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                                        tell=tell, told=heard, states=states)[0]
                     for g, t in told.items()}
             view["typed"]["told"] = {g: prompt_hash(p) for g, p in told.items()}
+        if kind == "answer" and hear is not None:  # contract-2: the hearing's prompt, as text-1's plain held yes is built
+            hear = assemble_prompt(a, self.state, kind, self._situation(a, bare, kind, hear, free),
+                                   gives=True, tell=tell, told=heard, states=states)[0]
+            view["typed"]["hear"] = prompt_hash(hear)
         owe = None
         if settled is not None and not self._contract_params()["owe_words"]:  # contract-1c (Steering on I9): on a
             # reading's yes the engine says the settled answer itself, and nothing asks for words
@@ -713,6 +725,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             req.told = told
         if owe is not None:
             req.owe = owe
+        if kind == "answer" and hear is not None:
+            req.hear = hear
         self.pending[a["id"]] = (req, list(parents), sum(counts.values()), apply)
 
     def _order(self, ids) -> list[int]:
