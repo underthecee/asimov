@@ -32,8 +32,8 @@ DEFAULTS = {
     "propose": 0,         # contract-2: 1, a villager may promise the player food later on its own (T1) and makes
                           # good a word it broke (mending); 0, as contract-1
     "mend_days": 2,       # contract-2: how long after its breach a villager that means to make good still does
-    "propose_base": 250,  # contract-2: of 1000, T1's yes drawn on the villager's nature before its agreeableness and
-                          # affinity (_t1_limit; Steering 2026-12-05 05:19Z, set by the $0 sizing)
+    "propose_base": 350,  # contract-2: of 1000, T1's yes drawn on the villager's nature before its agreeableness and
+                          # affinity (_t1_limit; Steering 2026-12-05 05:30Z, from the $0 sizing on 40 seeds)
 }
 SLOTS = {72: "noon", 108: "dusk"}  # the ticks of a day a promise may fall due at: 12:00 and 18:00
 DUE_MIN = 6            # a due time is at least an hour off when the offer lands

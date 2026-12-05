@@ -137,7 +137,7 @@ class Voice:
             if q["k"] == "pass":  # its day's share is counted as it is asked, like its own calls
                 day = tick // TICKS_PER_DAY
                 a["voiced"] = {"day": day, "n": (a["voiced"]["n"] if a.get("voiced", {}).get("day") == day else 0) + 1}
-            st.setdefault("voicing", {})[str(a["id"])] = {"req": canonical(asdict(req)), "prompt_tokens": prompt_tokens,
+            st.setdefault("voicing", {})[str(a["id"])] = {"req": canonical({k: v for k, v in asdict(req).items() if k != "hear" or v is not None}), "prompt_tokens": prompt_tokens,
                                                           "due": tick + 2 if self._pace2() else tick, "q": q}
             self._vfut[a["id"]] = self._send(req)
         due = {}
