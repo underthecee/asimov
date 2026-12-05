@@ -264,3 +264,44 @@ def test_a_snapshot_taken_with_a_reading_out_resumes_to_the_unbroken_log():
     assert kinds(sim.events, "mind_vow") and kinds(sim.events, "contract")
     assert [e.to_json() for e in back.events] == [e.to_json() for e in sim.events]
     assert back.state_hash() == sim.state_hash()
+
+
+@pytest.mark.parametrize("k", ["broke_come", "broke"])
+def test_a_broken_promise_to_come_heard_of_counts_with_the_hearer_as_any_broken_word(k):
+    """Review of #154: a hearer of broke_come takes the belief and the cooling a broken word brings (_heard_word)."""
+    sim, me, t, mind = vowing()
+    promised(sim, me, t)
+    sim.step([{"kind": "release"}])  # the body is a villager again, and holds claims
+    (rec,) = sim._between(t["id"], me["id"])
+    c = rec["clauses"][0]
+    c["will"], c["weighed"], c["due"] = 1, 0, sim.state["tick"] - 1
+    n = len(sim.events)
+    sim.step([])
+    (b,) = kinds(sim.events[n:], "breach")
+    (cl,) = [h for h in me["claims"] if h["origin"] == b.id]
+    assert cl["k"] == "broke_come"
+    x = next(o for o in sim.state["agents"] if o["id"] not in (me["id"], t["id"]) and str(t["id"]) not in o["relationships"])
+    tid = sim._emit("talk", "rule", me["id"], {"with": x["id"]}, [])
+    assert sim._pass(me, x, {**cl, "k": k}, tid)
+    assert x["beliefs"][f"broke:{t['id']}"].startswith(f"{t['name']} broke their word")
+    assert sim._rel(x, t["id"])["affinity"] == -100
+
+
+def test_a_walks_mend_is_checked_as_a_mend_by_rule():
+    """Review of #154: a `mended` that cites its `mend_due` is by rule, so it must rest on a breach that meant to make
+    good, by the same breaker, within mend_days."""
+    sim, me, t, mind = vowing()
+    promised(sim, me, t)
+    (rec,) = sim._between(t["id"], me["id"])
+    c = rec["clauses"][0]
+    c["will"], c["weighed"], c["due"] = 1, 0, sim.state["tick"] - 1
+    sim.step([])
+    t["override"], t["sleep_tick"] = None, sim.state["tick"] + 3 * TICKS_PER_DAY
+    walk(sim, t, ("mended",))
+    (m,) = kinds(sim.events, "mended")
+    # (from the mend on: the breach before it rests on the due time this test moved)
+    assert sim.events[m.parents[-1]].kind == "mend_due" and not promise_violations(sim.events, m.id)
+    b = sim.events[m.parents[0]]
+    ev = sim.events[:]
+    ev[b.id] = Event(**{**b.__dict__, "data": {**b.data, "mend": 0}})  # a breach that never meant to make good
+    assert promise_violations(ev, m.id) == [f"event {m.id}: mended by rule {m.data}"]

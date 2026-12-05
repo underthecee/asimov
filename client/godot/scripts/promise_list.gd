@@ -150,7 +150,7 @@ static func lines(book: Dictionary, me_id: int, names: Dictionary, tick: int) ->
 			elif c["state"] == "open":
 				theirs.append([key, "%s owes you %s %s." % [first, what, when(c["due"], tick)]])
 			elif c["state"] == "broken" and come and int(c["by"]) == me_id:
-				broken.append([key, "[color=#e07070]You broke your word to %s: you never came. Go to them to make good.[/color]" % who])
+				broken.append([key, "[color=#e07070]You broke your word to %s: you never came. Go to them and settle to make good.[/color]" % who])
 			elif c["state"] == "broken" and come:
 				broken.append([key, "[color=#e07070]%s broke their word to you: they never came.[/color]" % first])
 			elif c["state"] == "broken" and int(c["by"]) == me_id:

@@ -1030,7 +1030,7 @@ class Contracts:
             return
         for m in self.state.get("contracts", {}).get("mending", []):
             b = self.events[m["breach"]]
-            if "walk" not in m or b.actor != a["id"] or b.tick // TICKS_PER_DAY >= day or m.get("tried"):
+            if "walk" not in m or b.actor != a["id"] or b.tick // TICKS_PER_DAY >= day:
                 continue
             w = agents[b.data["to"]]
             if not free or w["asleep"] or (w["sleep_tick"] is not None and w["sleep_tick"] - tick <= TICKS_PER_DAY // 24):

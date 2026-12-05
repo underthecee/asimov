@@ -162,8 +162,9 @@ class Claims:
         about = "" if c["by"] in self._has_met(x) else f" about {agents[c['by']]['name']}, whom I've never met"
         self._note(x["id"], f"{y['name']} told me{about}{asked}: {claim_said(new)}")
         took = self._hold_claim(x, new)
-        if took and c["k"] in ("broke", "late"):  # contract-1 (R4 left this to (e)): a broken word heard of counts with
-            self._heard_word(x, new, eid)         # the hearer, and so does hearing it was made good
+        if took and c["k"] in ("broke", "late", "broke_come", "late_come"):  # contract-1 (R4 left this to (e)): a
+            self._heard_word(x, new, eid)  # broken word heard of counts with the hearer, and so does hearing it was
+            # made good; G2's promise to come is a word like any other (Review of #154)
         self._voice_queue(y, x, c, eid)  # relay-2b: the pass is made; saying it aloud comes after, and gates nothing
         return took
 

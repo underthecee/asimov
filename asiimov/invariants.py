@@ -494,11 +494,16 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
                     or d["gives"] != b.data["owed"] or d["back"] != b.data["cost"] // 2 or again \
                     or (d["contract"], d["clause"]) != (b.data["contract"], b.data["clause"]):
                 out.append(f"event {e.id}: mended {d}")
-            elif len(e.parents) == 1:  # contract-2: by rule (the player's settle cites its act too): a breach whose
-                # breaker meant to make good, from the tick after it and for mend_days (Review of #145)
+            elif len(e.parents) == 1 or events[e.parents[-1]].kind == "mend_due":  # contract-2: by rule (the
+                # player's settle cites its act instead): a breach whose breaker meant to make good, from the tick
+                # after it and for mend_days (Review of #145); G2: a walk's cites its `mend_due`, for this breach
+                # and by its breaker (Review of #154)
                 cfg = events[0].data.get("population", {}).get("stakes", {}).get("contracts") if events else None
                 days = {**CONTRACT_DEFAULTS, **(cfg or {})}["mend_days"]
-                if b.data.get("mend") != 1 or not b.tick < e.tick <= b.tick + days * TICKS_PER_DAY:
+                walk = events[e.parents[-1]] if len(e.parents) == 2 else None
+                if b.data.get("mend") != 1 or not b.tick < e.tick <= b.tick + days * TICKS_PER_DAY \
+                        or (walk is not None and (walk.actor != e.actor or walk.data.get("breach") != b.id
+                                                  or walk.id >= e.id)):
                     out.append(f"event {e.id}: mended by rule {d}")
     return out
 
