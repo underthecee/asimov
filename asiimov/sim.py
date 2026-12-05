@@ -435,7 +435,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 "inv": {"food": p["start"]["food"], "coin": p["start"]["coin"]},
                 "work_progress": 0, "plan": [], "plan_event": None, "override": None,
                 "activity": "sleep", "place": fam["home"], "home": fam["home"], "route": None,
-                "soul": render_soul(p), "core": [], "recent": [], "episodes": [],
+                "soul": render_soul(p), "core": [], "recent": [], "recent_ticks": [], "episodes": [],
                 "relationships": {}, "beliefs": {}, "cooldown_until": 0,
                 "last_food_loss_event": None, "belief_causes": {}, "habit": None,
                 "intent": None, "occasion": None, "market_seen": None, "noticed": {"day": -1, "ids": []}, "calls": {"day": -1, "n": 0},
@@ -531,9 +531,13 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         return hashlib.sha256(blob.encode()).hexdigest()
 
     def _note(self, aid: int, text: str):
+        """A note in the villager's day ("# Today"), with its time. Its tick is kept beside it (`recent_ticks`), so the
+        day it is filed under at bedtime is its own (day-label, engine 69)."""
         t = self.state["tick"]
         m = (t % TICKS_PER_DAY) * 10
-        self.state["agents"][aid]["recent"].append(f"{m // 60:02d}:{m % 60:02d} {text}")
+        a = self.state["agents"][aid]
+        a["recent"].append(f"{m // 60:02d}:{m % 60:02d} {text}")
+        a.setdefault("recent_ticks", []).append(t)
 
     def _rel(self, a: dict, other: int) -> dict:
         return a["relationships"].setdefault(str(other), {"affinity": 0, "note": ""})
@@ -1253,14 +1257,21 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                     else:
                         promoted.append(c.strip()[:200])
         a["core"] = (a["core"] + promoted)[-6:]
+        # day-label (engine 69; the kept-come field read, results/raw/kept-field/read-1.md): each note goes into
+        # "# Earlier" under the day it was made, not the day the reflection lands on. 70 of 300 reflections in the 67
+        # AI playtest landed after midnight, and their whole day read as the next one ("day 2 12:00 went to find Mimi
+        # Sasa" on Day 2 at 09:10: Isba's "I was delayed, but I meant to come").
         tick = self.state["tick"]
-        for r in a["recent"]:
+        ticks = a.get("recent_ticks", [])
+        if len(ticks) != len(a["recent"]):  # a state from before 69: its notes' days weren't kept
+            ticks = [tick] * len(a["recent"])
+        for r, at in zip(a["recent"], ticks):
             imp = max([w for k, w in IMPORTANT_WORDS.items() if k in r] or [1])
-            a["episodes"].append({"tick": tick, "importance": imp, "text": f"day {tick // TICKS_PER_DAY + claim_rules.FIRST_DAY} {r}"})
+            a["episodes"].append({"tick": at, "importance": imp, "text": f"day {at // TICKS_PER_DAY + claim_rules.FIRST_DAY} {r}"})
         keep = 80 - a["cognition"]["forgetting"] // 20
         a["episodes"] = sorted(a["episodes"], key=lambda e: (-e["importance"], -e["tick"]))[:keep]
         a["episodes"].sort(key=lambda e: e["tick"])
-        a["recent"] = []
+        a["recent"], a["recent_ticks"] = [], []
         # Today's plan ends with today: left in place, the next wake prompt showed it as "Today's plan"
         # and 86% of 4B plans copied it (engine 3).
         a["plan"] = []

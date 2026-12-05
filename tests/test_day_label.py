@@ -1,0 +1,39 @@
+"""day-label (engine 69; Steering 2026-12-05 18:40Z, plan/contract-1-spec.md "Steering on the kept-come field read"):
+a note goes into "# Earlier" under the day it was made, whatever tick the bedtime reflection lands on. In the 67 AI
+playtest 70 of 300 reflections landed after midnight, and their whole day read as the next one (Isba, Day 2 09:10:
+"day 2 12:00 went to find Mimi Sasa", then "I was delayed, but I meant to come")."""
+from asiimov.minds import StubMind
+from asiimov.sim import TICKS_PER_DAY, Sim
+
+
+def test_a_note_is_filed_under_its_own_day_however_late_the_reflection_lands():
+    sim = Sim(3, 12, StubMind())
+    sim.run_until(TICKS_PER_DAY - 3)  # Day 1, 23:30
+    a = next(x for x in sim.state["agents"] if not x["asleep"])
+    a["recent"], a["recent_ticks"] = [], []
+    sim._note(a["id"], "went to find a friend")  # Day 1, 23:30
+    sim.state["tick"] = TICKS_PER_DAY + 2  # Day 2, 00:20: a note after midnight, before it sleeps
+    sim._note(a["id"], "sat by the fire")
+    sim.state["tick"] = TICKS_PER_DAY + 4  # the reflection lands at 00:40
+    sim._fall_asleep(a, 0, None)
+    assert "day 1 23:30 went to find a friend" in [e["text"] for e in a["episodes"]]
+    assert "day 2 00:20 sat by the fire" in [e["text"] for e in a["episodes"]]
+    assert a["recent"] == [] and a["recent_ticks"] == []
+
+
+def test_a_state_from_before_69_files_its_notes_under_the_landing_day():
+    sim = Sim(3, 12, StubMind())
+    sim.run_until(TICKS_PER_DAY + 4)
+    a = sim.state["agents"][0]
+    a.pop("recent_ticks", None)
+    a["recent"] = ["12:00 worked the field"]
+    sim._fall_asleep(a, 0, None)
+    assert "day 2 12:00 worked the field" in [e["text"] for e in a["episodes"]]
+    assert a["recent_ticks"] == []
+
+
+def test_every_note_keeps_its_tick_beside_it():
+    sim = Sim(3, 12, StubMind())
+    sim.run_until(TICKS_PER_DAY // 2)
+    for a in sim.state["agents"]:
+        assert len(a["recent"]) == len(a["recent_ticks"]) and all(t <= sim.state["tick"] for t in a["recent_ticks"])
