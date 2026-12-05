@@ -297,7 +297,8 @@ def deliberate_ask(offer, price: int = FOOD_PRICE) -> str:
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "68"  # 68 = come-2, after G2 (67, #154); Steering 2026-12-05 18:07Z (results/s16b/aipt-g2/read.md; the number is provisional, set at sign-off): in a world with `vows`, a promise to come kept, made good or broken wakes the one it was made to with its own words (occasions `came`, `came_late`, `no_show`, not the goods' `repaid`/`let_down` with "a visit"), and the vow's `contract` event carries the reply's words (`said`). A world without `vows` logs what 67 did, apart from the engine field.
+ENGINE_VERSION = "69"  # 69 = day-label, after come-2 (68, #155); Steering 2026-12-05 18:40Z (plan/contract-1-spec.md "Steering on the kept-come field read"; results/raw/kept-field/read-1.md; the number is provisional, set at sign-off): each note keeps its tick beside it (`recent_ticks`), and the bedtime reflection files it into "# Earlier" under the day it was made, not the day the reflection lands on (70 of 300 reflections in the 67 AI playtest landed after midnight, so their whole day read as the next: 2020 wrong-day and 731 after-now Earlier lines over that log's prompts, 0 and 0 now; research/day-label/check.py). A "# Today" note from another day than now (made before midnight, read before the fold) leads with its day, "day N HH:MM" (Steering 18:45Z; 847 such lines read as later today, 0 now). Every world with a reflection after midnight differs from 68, and every world's agents carry `recent_ticks`.
+# 68 = come-2, after G2 (67, #154); Steering 2026-12-05 18:07Z (results/s16b/aipt-g2/read.md; the number is provisional, set at sign-off): in a world with `vows`, a promise to come kept, made good or broken wakes the one it was made to with its own words (occasions `came`, `came_late`, `no_show`, not the goods' `repaid`/`let_down` with "a visit"), and the vow's `contract` event carries the reply's words (`said`). A world without `vows` logs what 67 did, apart from the engine field.
 # 67 = G2 (villager-vow), after asks-wording-9 (66, #152); Steering 2026-12-05 15:27Z (plan/contract-1-spec.md "G2"; words-registration-g2.md, read results/raw/g2-vow/read-1.md; the number is provisional, set at sign-off): in a world whose `contracts` stake holds `vows` (with `propose` and relay's `come`), a villager's reply said face to face to a player's body is read apart from it after it is shown (llm.vow_prompt, a call of kind `vow` at temperature 0, filed with the reply and landing two ticks on in a held world, one otherwise; its event `mind_vow`). A yes, where nothing stands between the two (no held draw, open request to come, open contract or unmended breach) and no player holds the villager, is a `contract` the villager made (`proposed`, `vow`: the reply) with one `come` clause, nothing handed over, due at its bedtime tomorrow. Its keyed keep roll is weighed at once; one that means to walks to the body (a `deliver_due`, then a `seek`) in its free time, once a day, and reaching it is `kept` (gives {}); otherwise a `breach` at the due time, with broke_come/kept_come/late_come claims, made good by one more walk from the next day (`mend_due`, then `mended`). While it is open the villager's answers to the body open with H3's field and never HEARD_COME's sentence, and T1 is not listed for the pair. A world without `vows` logs what 66 did, apart from the engine field.
 # 66 = asks-wording-9, after deliberate-fly (65); Steering 2026-12-05 12:14Z (research/relay3/words-registration-9.md; the number is provisional, set at sign-off in merge order): the soul-free reading `asks` is asked at temperature 0, as `owe` is (READING_KINDS), on a reworded question: a visit request is any wish of the speaker's that the person named come to it, find or visit it, stop by, be sent its way or come and see it, now or later, as an order, a question or a wish, and whether or not the carrier is asked to pass it on; news, feelings, thanks or greetings with no such wish, asking that person for something else, or the speaker going to them, is no (words read 9, arm R: soft 57, novisit 57, held-out soft 60 and no 60 of 60, at T0). A world with no readings logs what 65 did, apart from the engine field.
 # 65 = deliberate-fly, after contract-2b (64, #149; Steering 2026-12-05 11:52Z); Steering 2026-12-05 11:34Z (plan/contract-1-spec.md "Steering on L7"; the number is provisional, set at sign-off): in a held world with a player in it (pace-2), a villager's `deliberate` call flies as plan and reflect calls do: filed at t, it lands at t+2's commit (its event carries `filed`), and is applied then on the state as it stands, with the talk guard read as it lands; a body the player took while it was out does nothing with it. A villager has one call in flight: while its deliberation is out it files no other deliberation (an answer to a line said to it still goes, in its tick), and its bedtime waits for it; a plan or reflection filed while another call of its is out is asked in its tick. The player's body, answers, private decisions and readings never fly. A world with no player, or not held, logs what 64 did, engine field aside.
@@ -440,7 +441,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 "inv": {"food": p["start"]["food"], "coin": p["start"]["coin"]},
                 "work_progress": 0, "plan": [], "plan_event": None, "override": None,
                 "activity": "sleep", "place": fam["home"], "home": fam["home"], "route": None,
-                "soul": render_soul(p), "core": [], "recent": [], "episodes": [],
+                "soul": render_soul(p), "core": [], "recent": [], "recent_ticks": [], "episodes": [],
                 "relationships": {}, "beliefs": {}, "cooldown_until": 0,
                 "last_food_loss_event": None, "belief_causes": {}, "habit": None,
                 "intent": None, "occasion": None, "market_seen": None, "noticed": {"day": -1, "ids": []}, "calls": {"day": -1, "n": 0},
@@ -536,9 +537,13 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         return hashlib.sha256(blob.encode()).hexdigest()
 
     def _note(self, aid: int, text: str):
+        """A note in the villager's day ("# Today"), with its time. Its tick is kept beside it (`recent_ticks`), so the
+        day it is filed under at bedtime is its own (day-label, engine 69)."""
         t = self.state["tick"]
         m = (t % TICKS_PER_DAY) * 10
-        self.state["agents"][aid]["recent"].append(f"{m // 60:02d}:{m % 60:02d} {text}")
+        a = self.state["agents"][aid]
+        a["recent"].append(f"{m // 60:02d}:{m % 60:02d} {text}")
+        a.setdefault("recent_ticks", []).append(t)
 
     def _rel(self, a: dict, other: int) -> dict:
         return a["relationships"].setdefault(str(other), {"affinity": 0, "note": ""})
@@ -1258,14 +1263,21 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                     else:
                         promoted.append(c.strip()[:200])
         a["core"] = (a["core"] + promoted)[-6:]
+        # day-label (engine 69; the kept-come field read, results/raw/kept-field/read-1.md): each note goes into
+        # "# Earlier" under the day it was made, not the day the reflection lands on. 70 of 300 reflections in the 67
+        # AI playtest landed after midnight, and their whole day read as the next one ("day 2 12:00 went to find Mimi
+        # Sasa" on Day 2 at 09:10: Isba's "I was delayed, but I meant to come").
         tick = self.state["tick"]
-        for r in a["recent"]:
+        ticks = a.get("recent_ticks", [])
+        if len(ticks) != len(a["recent"]):  # a state from before 69: its notes' days weren't kept
+            ticks = [tick] * len(a["recent"])
+        for r, at in zip(a["recent"], ticks):
             imp = max([w for k, w in IMPORTANT_WORDS.items() if k in r] or [1])
-            a["episodes"].append({"tick": tick, "importance": imp, "text": f"day {tick // TICKS_PER_DAY + claim_rules.FIRST_DAY} {r}"})
+            a["episodes"].append({"tick": at, "importance": imp, "text": f"day {at // TICKS_PER_DAY + claim_rules.FIRST_DAY} {r}"})
         keep = 80 - a["cognition"]["forgetting"] // 20
         a["episodes"] = sorted(a["episodes"], key=lambda e: (-e["importance"], -e["tick"]))[:keep]
         a["episodes"].sort(key=lambda e: e["tick"])
-        a["recent"] = []
+        a["recent"], a["recent_ticks"] = [], []
         # Today's plan ends with today: left in place, the next wake prompt showed it as "Today's plan"
         # and 86% of 4B plans copied it (engine 3).
         a["plan"] = []
