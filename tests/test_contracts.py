@@ -429,6 +429,32 @@ def test_one_that_could_have_had_the_goods_and_didnt_breaks_late_not_couldnt():
     assert br.data["why"] == "late" and "short" not in br.data and sim.state["market_food"] > 0
 
 
+@pytest.mark.parametrize("case", ["emptied at the due", "priced out all window"])
+def test_couldnt_reads_the_whole_window_not_the_breach_tick(case):
+    # Review of #159: the stall read only at the breach said "couldn't" of one that could have bought it all window,
+    # and would say "late" of one that never could. Whether it could is marked at any tick of its window
+    sim, me, t, _ = pair()
+    put(sim, promise(t, give={"coin": 3}, theirs={"food": 1}))
+    run(sim, DUSK - DEFAULTS["window"])
+    t["inv"]["food"], price = 0, sim._price
+    sim._eat = lambda a: None
+    sim._fetch = lambda a, rec, i: False  # its time went elsewhere
+    t["override"] = None
+    evs = []
+    while sim.state["tick"] < DUSK + 2:
+        if case == "emptied at the due":
+            sim.state["market_food"] = max(sim.state["market_food"], 5) if sim.state["tick"] < DUSK else 0
+        else:  # the stall's price beyond it all window, and within reach once it's past
+            sim._price = (lambda: 10 ** 6) if sim.state["tick"] <= DUSK else price
+        n = len(sim.events)
+        sim.step([])
+        check(sim, n)
+        evs += sim.events[n:]
+    (br,) = of(evs, "breach")
+    assert br.data["why"] == ("late" if case == "emptied at the due" else "couldn't")
+    assert br.data.get("short") == (None if case == "emptied at the due" else "stall")
+
+
 def test_the_player_hands_over_what_it_owes_with_settle():
     sim, me, t, _ = pair()
     con = of(put(sim, promise(t, want={"food": 1}, mine={"coin": 5})), "contract")[0]

@@ -795,11 +795,15 @@ class Contracts:
         own word past due is broken."""
         from .sim import TICKS_PER_DAY
         tick, ill, agents = self.state["tick"], self.state.get("sick", {}).get("ill", {}), self.state["agents"]
+        window = self._contract_params()["window"]
         for rec in list(self._contracts()):
             for i, c in enumerate(rec["clauses"]):
                 if c["state"] != "open":
                     continue
                 o = agents[c["by"]]
+                if not c.get("could") and not c.get("owed") and c["due"] - window <= tick <= c["due"] \
+                        and self._could_have(o, c):
+                    c["could"] = 1  # 71: it held or could buy it at some tick of its window (_short)
                 if c.get("owed"):
                     w = agents[c["to"]]
                     if not o["asleep"] and not w["asleep"] and self._near(o, w) and not self._rule_waits(o, rec, c):
@@ -863,20 +867,26 @@ class Contracts:
         self._contract_close(rec)
         return bid
 
+    def _could_have(self, o: dict, c: dict) -> bool:
+        """71: whether `o` holds what the clause owes, or could buy it now: the coin it owes is its, and the stall
+        holds the food it lacks at a price it can pay on top (as _fetch asks)."""
+        food, coin = c["what"].get("food", 0), c["what"].get("coin", 0)
+        short = food - o["inv"]["food"]
+        return o["inv"]["coin"] >= coin and (short <= 0 or (self.state["market_food"] >= short
+                                                            and o["inv"]["coin"] - short * self._price() >= coin))
+
     def _short(self, o: dict, c: dict) -> str | None:
         """71: why one that meant to keep a clause and doesn't hold what it owes couldn't, if it couldn't: its fetch
-        reached the market and came back short ("fetched"), the coin it owes isn't its ("coin"), or the stall lacks
-        the food or it the coin to buy it ("stall"). None otherwise: it could have, and didn't (a deliberation took
-        its time, or it gave or ate the food), so the breach is "late", which it makes good."""
-        food, coin = c["what"].get("food", 0), c["what"].get("coin", 0)
+        reached the market and came back short ("fetched"), or at no tick of its window (`could`, Review of #159:
+        the stall read at the breach alone could empty or fill just before) did it hold what it owes or could it
+        buy it (a clause left with no due time has no window: as it stands when the two meet): the coin it owes isn't its ("coin"), else the stall lacked the food or it the price ("stall"). None
+        otherwise: it could have, and didn't (a deliberation took its time, or it gave or ate the food), so the
+        breach is "late", which it makes good."""
         if c.get("fetched"):
             return "fetched"
-        if o["inv"]["coin"] < coin:
-            return "coin"
-        short = food - o["inv"]["food"]
-        if short > 0 and (self.state["market_food"] < short or o["inv"]["coin"] - short * self._price() < coin):
-            return "stall"
-        return None
+        if c.get("could") if not c.get("owed") else self._could_have(o, c):  # owed: no window, so as it stands
+            return None
+        return "coin" if o["inv"]["coin"] < c["what"].get("coin", 0) else "stall"
 
     def _made_good(self, y: dict) -> set:
         """The breaches `y` holds a claim of the repair of (a claim whose origin is a `mended` event): their event
