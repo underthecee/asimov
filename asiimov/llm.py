@@ -146,9 +146,9 @@ def schema_for(req: MindRequest) -> dict:
 # back to Steering. The reword read of 2026-12-05 00:34Z (results/raw/relay-3/words6/run/read.json;
 # research/relay3/words-registration-6.md) passed `owe` with the sentence on the speaker's own conduct (claims 72 of 72,
 # plain 0 of 72, conduct 0 of 51); `asks` failed on its reworded prompt too (soft 54 and held-out 47 of 60, bar 57), so
-# it keeps its first prompt at the mind's temperature. Candidate asks-wording-7 (research/relay3/words-registration-7.md;
-# Steering 2026-12-05 05:17Z, 05:18Z, 09:59Z) drops the reword's "only passes something on ... is no" sentence, names a
-# relayed ask as yes, and asks `asks` at 0 too; it ships only if its read passes at 0.
+# it keeps its first prompt at the mind's temperature. Candidate R of words read 9 (research/relay3/words-registration-9.md;
+# Steering 2026-12-05 11:10Z): asks-wording-7's yes side (a relayed ask is yes; words8 read-8.md passed its soft rows),
+# with the no cases said as their own sentence; asked at 0 too; it ships only if its read passes at 0.
 READING_KINDS = ("asks", "owe")
 
 # The calls the plan lane holds back; the player's reply never waits on them. relay-2b: a pass said aloud and its
@@ -390,7 +390,7 @@ def asks_prompt(who: str, to: str, line: str, about: str) -> str:
             f" come to {who}, find or visit {who}, stop by or drop by, be sent {who}'s way, or come and see {who}, now"
             f" or later, whether said as an order, a question or a wish, and whether or not {to} is asked to pass it"
             f" on. That is yes. News, feelings, thanks or greetings for {about}, with no wish that {about} come, is"
-            f" no. So is {who} going to {about}.")
+            f" no. Asking {about} for something else, or {who} going to {about}, is no.")
 
 
 # contract-1c (Steering 2026-12-04 05:26Z, registration H): whether a player's line claims the listener owes them

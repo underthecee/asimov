@@ -47,14 +47,15 @@ def test_the_recorded_sampling_is_the_temperature_sent(monkeypatch, kind, t):
 
 
 def test_the_reading_prompts_are_the_ones_the_words_reads_passed():
-    """asks is candidate asks-wording-7's, byte for byte; owe is 60's with the reword read's one sentence."""
+    """asks is candidate R's (words read 9), byte for byte; owe is 60's with the reword read's one sentence."""
     assert llm.asks_prompt("Mimi Sasa", "Isba Isneor", "Send Debalen my way.", "Debalen Isneor") == (
         'Reply with JSON only: {"come":"no|yes"}\n\nMimi Sasa said to Isba Isneor: "Send Debalen my way."'
         "\n\nDoes this line ask for Debalen Isneor to come to Mimi Sasa? A visit request is any wish of Mimi Sasa's that"
         " Debalen Isneor come to Mimi Sasa, find or visit Mimi Sasa, stop by or drop by, be sent Mimi Sasa's way, or come"
         " and see Mimi Sasa, now or later, whether said as an order, a question or a wish, and whether or not Isba Isneor"
         " is asked to pass it on. That is yes. News, feelings, thanks or greetings for Debalen Isneor, with no wish that"
-        " Debalen Isneor come, is no. So is Mimi Sasa going to Debalen Isneor.")
+        " Debalen Isneor come, is no. Asking Debalen Isneor for something else, or Mimi Sasa going to"
+        " Debalen Isneor, is no.")
     assert llm.owe_prompt("A", "B", "x").startswith('Reply with JSON only: {"owes":"no|yes"}\n\nA said to B: "x"')
     # the reword read (research/relay3/words-registration-6.md) passed owe with one sentence added
     assert llm.owe_prompt("A", "B", "x").endswith(" A question about A's own conduct, such as whether A kept their"
