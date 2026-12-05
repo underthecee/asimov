@@ -446,7 +446,7 @@ class Hearer:
 
     def __call__(self, req: MindRequest) -> tuple[str | None, dict]:
         try:
-            prompt = hear_prompt(req.prompt)
+            prompt = hear_prompt(req.hear if req.hear is not None else req.prompt)  # contract-2: T1's, the plain one
             reply = self.client.decide(MindRequest("hear", req.agent_id, req.tick, prompt, prompt_hash(prompt),
                                                    {"gives": list(req.view["gives"])}))
             out = json.loads(reply.raw_output)

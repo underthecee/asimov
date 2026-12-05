@@ -274,15 +274,16 @@ class Talk:
         p = self._talk_params()
         return p["consent"] == "private" or p["typed"] == 1
 
-    def _talk_limit(self, t: dict, sp: dict, action: str, price) -> str | None:
-        """Why `t` can't say yes to `sp` now (a TALK_WHY key, spec §2.2), or None. Read-only."""
+    def _talk_limit(self, t: dict, sp: dict, action: str, price, spare: bool = True) -> str | None:
+        """Why `t` can't say yes to `sp` now (a TALK_WHY key, spec §2.2), or None. Read-only. `spare` False leaves
+        out whether it has food to spare (contract-2: what else stands in the way of a give it would promise)."""
         p, tick = self._talk_params(), self.state["tick"]
         rec = self._talk_record(t, sp["id"])
         kin = sp["id"] in self.state["families"][t["family"]]["members"]
         affinity = t["relationships"].get(str(sp["id"]), {}).get("affinity", 0)
         if not self._near(t, sp):  # apart-1: nothing can change hands between two who aren't at one place
             return "apart"
-        if t["inv"]["food"] < p["min_food"]:
+        if spare and t["inv"]["food"] < p["min_food"]:
             return "food"
         if action == "buy_from" and sp["inv"]["coin"] < price:
             return "coin"
@@ -368,9 +369,13 @@ class Talk:
         p = self._talk_params()
         if not self._talk_held() or (move is None and not p["typed"]):
             return
-        move = move or TYPED_MOVE
+        line, move = move is None, move or TYPED_MOVE
         action = TALK_MOVES[move]
-        if self._talk_limit(t, sp, action, price) is not None:
+        why = self._talk_limit(t, sp, action, price)
+        # contract-2: a typed line to one with no food to spare is decided all the same where it could promise some
+        # (Contracts._proposal: T1 lists only on a held yes)
+        t1 = line and why == "food" and self._proposal(t, sp) is not None
+        if why is not None and not t1:
             return
         facts = [int(sp["inv"]["food"] > 0), int(sp["needs"]["hunger"] >= p["hungry_at"])]
         held, redo = self._talk_decision(t, sp["id"], move, price), 0
@@ -382,9 +387,13 @@ class Talk:
                 **({"redo": 1} if redo else {}),
                 **({"think": p["think"]} if p["think"] and p["consent"] == "private" else {})}
         hold = lambda eid, answer: self._hold_decision(t, sp["id"], move, price, answer, eid, facts, redo)
-        if p["consent"] != "private":  # nature: the roll is the decision (the pair's script arm, ruling (e))
-            stream, idx, roll = self._ask_roll(f"talk:{t['id']}:{sp['id']}")
-            limit = self._talk_roll_limit(t, sp, action)
+        if p["consent"] != "private" or t1:  # nature: the roll is the decision (the pair's script arm, ruling (e));
+            # contract-2: T1's always (Steering 2026-12-05 05:19Z), as deal-1 settles offers; the mind speaks it
+            if t1:
+                data["t1"] = 1
+                data.pop("think", None)
+            stream, idx, roll = self._ask_roll(f"{'t1' if t1 else 'talk'}:{t['id']}:{sp['id']}")
+            limit = self._t1_limit(t, sp) if t1 else self._talk_roll_limit(t, sp, action)
             answer = "yes" if roll < limit else "no"
             hold(self._emit("decided", "chance", t["id"], {**data, "answer": answer, "stream": stream, "index": idx,
                                                            "roll": roll, "limit": limit}, [sid]), answer)
@@ -742,6 +751,8 @@ class Talk:
                 self._settle_offer(a, occ, eid, deal.get("withheld"))
             else:
                 self._settle_talk(a, occ, eid, answer, deal.get("withheld"), deal.get("decided"))
+        elif gives == "food" and typed.get("promise"):  # contract-2: a held yes with nothing to spare promises
+            self._propose(a, occ, eid, typed)
         elif gives == "food":
             self._settle_talk(a, occ, eid, "yes", decided=typed["decided"], typed=True)
         nxt = (out or {}).get("next")

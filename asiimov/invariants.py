@@ -5,7 +5,7 @@ unattended run (asiimov/soak.py, which counts them and keeps going). Each check 
 violation strings instead of raising, so a long run can report every one it hits.
 """
 from .claims import COME_ASK, CUT, RANK, WORDS, words
-from .contracts import KINDS, SLOTS, counts_ok
+from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, SLOTS, counts_ok
 from .events import ORIGINS, Event
 from .sim import (
     DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
@@ -265,15 +265,6 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
     cites that decision: the listener's own `mind_decide` whose recorded reply parses to yes, or its `decided` roll
     with answer yes, made about this speaker and this move. So no line moves food without a recorded yes that was
     made before, and apart from, the words."""
-    import json
-
-    def field(mind, key):
-        try:
-            out = json.loads(mind.mind["raw_output"])
-            return out.get(key) if isinstance(out, dict) else None
-        except (ValueError, AttributeError, TypeError, RecursionError):
-            return None
-
     out = []
     for e in events[start:]:
         if e.kind != "deal":
@@ -295,16 +286,18 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
             out.append(f"event {e.id}: deal without the listener's answer")
             continue
         basis = mind.data.get("typed" if typed else "deal", {})
+        if typed and "promise" in basis:  # contract-2: a heard ask on a promised give moves no food now
+            out.append(f"event {e.id}: typed deal on an answer that promised instead")
         if d["ok"] and typed:
-            if not ("food" in basis.get("offered", []) and field(mind, "gives") == "food"):
+            if not ("food" in basis.get("offered", []) and _field(mind, "gives") == "food"):
                 out.append(f"event {e.id}: typed deal on an answer that wasn't an offered give")
         elif d["ok"]:
             offered = mind.data.get("offered", [])
-            if not ("yes" in offered and (field(mind, "answer") == "yes" or offered == ["yes"])):  # one answer offered is the answer
+            if not ("yes" in offered and (_field(mind, "answer") == "yes" or offered == ["yes"])):  # one answer offered is the answer
                 out.append(f"event {e.id}: deal on an answer that wasn't an offered yes")
         if "decided" in basis or typed:
             dec = next((events[p] for p in e.parents if events[p].kind in ("mind_decide", "decided")), None)
-            yes = dec is not None and (field(dec, "answer") if dec.kind == "mind_decide" else dec.data.get("answer")) == "yes"
+            yes = dec is not None and (_field(dec, "answer") if dec.kind == "mind_decide" else dec.data.get("answer")) == "yes"
             if dec is None or dec.id != basis.get("decided") or dec.actor != d["from"] or dec.data.get("with") != d["to"] \
                     or dec.data.get("move") != d["move"] or dec.id >= mind.id or (d["ok"] and not yes):
                 out.append(f"event {e.id}: deal without the listener's own earlier yes to this speaker")
@@ -400,6 +393,16 @@ def contract_violations(sim: Sim) -> list[str]:
     return out
 
 
+def _field(mind, key):
+    """A key of a mind event's recorded reply, or None."""
+    import json
+    try:
+        out = json.loads(mind.mind["raw_output"])
+        return out.get(key) if isinstance(out, dict) else None
+    except (ValueError, AttributeError, TypeError, RecursionError):
+        return None
+
+
 def promise_violations(events: list[Event], start: int = 0) -> list[str]:
     """contract-1, from the log alone: a `contract` cites the `deal` that moved its now sides and the receiver's
     rolled yes to an offer with a promise in it; a `kept` or a `breach` cites its contract, is the act of the one
@@ -426,14 +429,30 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
         d = e.data
         if e.kind in ("kept", "breach", "missed"):
             held, fresh = whose[e.id]
-            own = held and events[e.parents[0]].actor == e.actor
+            con = events[e.parents[0]]  # contract-2: a promise a villager proposed is never a player's own word
+            own = held and con.actor == e.actor and not con.data.get("proposed")
             by = events[e.parents[-1]]
             by_rule = (by.kind, by.data.get("action")) != ("act", "settle")
             waits = own or (held and fresh)
             if (e.kind == "kept" and waits and by_rule) or (e.kind == "missed" and (own or (d.get("why") == "held") != waits)) \
                     or (e.kind == "breach" and held and fresh and not own and d["why"] != "wouldn't"):
                 out.append(f"event {e.id}: {e.kind} by rule where the clause was the player's to settle")
-        if e.kind == "contract":
+        if e.kind == "contract" and d.get("proposed"):
+            # contract-2: a promise a villager made on its own (T1) cites its answer to the player's typed line, which
+            # offered that term and heard an ask for food, and its own held yes to that speaker, made before; its one
+            # clause is the term, owed by it, open
+            cited = [events[p] for p in e.parents]
+            mind = next((c for c in cited if c.kind == "mind_answer"), None)
+            dec = next((c for c in cited if c.kind in ("decided", "mind_decide")), None)
+            term = ((mind.data.get("typed") or {}).get("promise") if mind is not None else None) or {}
+            yes = dec is not None and (_field(dec, "answer") if dec.kind == "mind_decide" else dec.data.get("answer")) == "yes"
+            want = [{"by": e.actor, "to": d["with"], "kind": "hand", "what": term.get("what"), "due": term.get("due"),
+                     "state": "open", "event": None}]
+            if mind is None or mind.actor != e.actor or _field(mind, "gives") != "food" or not yes \
+                    or dec.actor != e.actor or dec.data.get("with") != d["with"] or dec.id >= mind.id \
+                    or d["parties"] != [e.actor, d["with"]] or d["clauses"] != want:
+                out.append(f"event {e.id}: a proposed contract without its term, the heard ask and the villager's yes")
+        elif e.kind == "contract":
             cited = [events[p] for p in e.parents]
             deal = next((c for c in cited if c.kind == "deal"), None)
             dec = next((c for c in cited if c.kind == "decided"), None)
@@ -459,6 +478,12 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
                     or d["gives"] != b.data["owed"] or d["back"] != b.data["cost"] // 2 or again \
                     or (d["contract"], d["clause"]) != (b.data["contract"], b.data["clause"]):
                 out.append(f"event {e.id}: mended {d}")
+            elif len(e.parents) == 1:  # contract-2: by rule (the player's settle cites its act too): a breach whose
+                # breaker meant to make good, from the tick after it and for mend_days (Review of #145)
+                cfg = events[0].data.get("population", {}).get("stakes", {}).get("contracts") if events else None
+                days = {**CONTRACT_DEFAULTS, **(cfg or {})}["mend_days"]
+                if b.data.get("mend") != 1 or not b.tick < e.tick <= b.tick + days * TICKS_PER_DAY:
+                    out.append(f"event {e.id}: mended by rule {d}")
     return out
 
 
