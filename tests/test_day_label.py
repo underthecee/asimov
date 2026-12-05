@@ -54,3 +54,19 @@ def test_a_today_note_from_before_midnight_names_its_day():
     a.pop("recent_ticks")  # a state from before 69 shows its notes as they were
     assert render_files(a, sim.state)["recent.md"].split("\n")[1:] == ["- 23:30 went to find a friend",
                                                                        "- 00:20 sat by the fire"]
+
+
+def test_a_core_line_led_by_a_bare_time_takes_its_notes_day():
+    """core-day (engine 70; Steering 19:11Z): a promoted core line led by HH:MM gets the day of the note it matches,
+    else the day the villager woke; other lines are as the reflection wrote them."""
+    sim = Sim(3, 12, StubMind())
+    sim.run_until(TICKS_PER_DAY - 3)  # Day 1, 23:30
+    a = next(x for x in sim.state["agents"] if not x["asleep"])
+    a["recent"], a["recent_ticks"], a["core"] = [], [], []
+    a["wake_tick"] = 40  # it woke on day 1
+    sim._note(a["id"], "went to find a friend")  # Day 1, 23:30
+    sim.state["tick"] = TICKS_PER_DAY + 4  # the reflection lands on day 2, 00:40
+    sim._fall_asleep(a, 0, {"core": ["23:30 went to find a friend, as I promised", "9:00 the market was busy"]})
+    assert a["core"] == ["day 1 23:30 went to find a friend, as I promised", "day 1 09:00 the market was busy"]
+    assert sim._core_day(a, "I keep my word") == "I keep my word"
+    assert sim._core_day(a, "day 1 23:30 went out") == "day 1 23:30 went out"
