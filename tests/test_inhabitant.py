@@ -314,9 +314,10 @@ def test_an_inhabitant_is_sent_nothing_it_could_not_perceive(tmp_path):
 
 
 def test_an_early_hail_ack_shows_only_a_walker_in_sight(tmp_path):
-    """reach-1 and time-1b: a hail lands at once, and its early ack shows the hailed walker's `halt`. Every event
-    in it is the body's own, names it, or is by someone in the sight of the view sent with it, and only with the
-    fields SEEN_NAMING lets through. Over the runner with no clock, so every run hails and the halts are checked."""
+    """reach-1 and time-1b: a hail lands at once, and its early ack shows the hailed walker's `halt`, by someone
+    in the sight of the view sent with it. Over the runner with no clock, so every run hails and its halts are
+    checked. take_due's early events are the act's own chain, so this checks what an early ack carries, not the
+    witness filter (Review of #153: with that filter planted away it still passes)."""
     r = live.LiveRunner(str(tmp_path / "w"), KeyedNoisyMind(), 2, 25, mind_kind="noisy")
     for _ in range(200):
         r.step()
