@@ -443,6 +443,14 @@ def test_the_one_who_comes_stays_a_while_beside_the_body_and_the_asker_is_told()
     assert inhabitant.SEEN_NAMING["came"] == ("to", "via")  # relay-3b (D): and through whom they asked
 
 
+def stay(place, *who):
+    """heard-1: the two stay where they talked until the line and its answer have landed (a voice line that lands
+    out of reach is `apart`, and gets no answer turn)."""
+    for o in who:
+        o.update(place=place, route=None)
+        o["override"] = {"do": "stay", "target": None, "place": place, "event": 0, "left": 400}
+
+
 # ------------------------------------------------------------------ R3: the hearer states the drawn answer first
 @pytest.mark.parametrize("agree, state", [(YES, "yes"), (NO, "no")])
 def test_a_voiced_hearer_is_told_what_was_drawn_and_states_it_first(agree, state):
@@ -458,6 +466,7 @@ def test_a_voiced_hearer_is_told_what_was_drawn_and_states_it_first(agree, state
     for o in (t, b):
         o["cooldown_until"] = o["sleep_tick"] = sim.state["tick"] + 400
     chat(sim, t, b, place=t["place"])
+    stay(t["place"], t, b)
     assert of(sim.events[n:], "told") and len(of(sim.events[n:], "come")) == int(state == "yes")
     assert sim.state["voice"][-1].get("come") == state
     for _ in range(8):
@@ -491,6 +500,7 @@ def test_a_turn_without_a_request_is_the_turn_it_was():
     for o in (t, b):
         o["cooldown_until"] = o["sleep_tick"] = sim.state["tick"] + 400
     chat(sim, t, b, place=t["place"])
+    stay(t["place"], t, b)
     assert "come" not in sim.state["voice"][-1]
     for _ in range(8):
         sim.step([])
@@ -547,6 +557,7 @@ ENGINE_55_PLAYED = {  # written by engine 55's own code (main ea2e11e) for playe
 @pytest.mark.parametrize("seed", [1, 2, 3])
 def test_a_played_world_without_the_stake_is_engine_55s(monkeypatch, seed):
     monkeypatch.setattr(S, "ENGINE_VERSION", "55")
+    monkeypatch.setattr(S.Sim, "_far", lambda self, a, o: self._apart(a, o))  # but for heard-1's lines (test_heard1)
     sim = played(seed, False)
     assert not of(sim.events, *COME_KINDS) and not any("ask" in e.data for e in of(sim.events, "tell"))
     assert digest(sim) == ENGINE_55_PLAYED[seed]

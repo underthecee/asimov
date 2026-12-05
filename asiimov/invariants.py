@@ -767,7 +767,8 @@ def voice_violations(sim: Sim, start: int = 0) -> list[str]:
     most once and answered at most once; a teller is asked for at most the stake's `a_day` lines on a day, and the
     last of them is never said for a claim that is neither a theft nor a refusal (the kind order); a line said
     aloud is words and nothing else: it has some, it carries no act, and no step or receipt starts on a voice call;
-    and no line is said by a player's body or to it."""
+    and no line is said by a player's body or to it. heard-1: a pass marked `apart` (it landed out of reach) waits
+    for no answer and gets none."""
     st, events = sim.state, sim.events
     vc = st.get("stakes", {}).get("relay", {}).get("voice")
     n, out = len(st["agents"]), []
@@ -781,7 +782,8 @@ def voice_violations(sim: Sim, start: int = 0) -> list[str]:
         if not (set(q) - {"come"} == {"k", "by", "to", "origin", "event"} and q.get("come", "yes") in ("yes", "no")
                 and q["k"] in ("pass", "heard") and who(q["by"])
                 and who(q["to"]) and q["by"] != q["to"] and 0 <= q["origin"] < q["event"] < len(events)
-                and events[q["event"]].kind in (("voiced",) if q["k"] == "heard" else ("talk", "told"))):
+                and events[q["event"]].kind in (("voiced",) if q["k"] == "heard" else ("talk", "told"))
+                and not (q["k"] == "heard" and events[q["event"]].data.get("apart"))):
             out.append(f"voice entry {q}")
     for key, f in st.get("voicing", {}).items():
         if not (set(f) == {"req", "prompt_tokens", "due", "q"} and str(f["q"]["by"]) == key
@@ -805,6 +807,7 @@ def voice_violations(sim: Sim, start: int = 0) -> list[str]:
         elif e.kind == "mind_heard":
             src = events[e.parents[0]]
             ok = (src.kind == "voiced" and src.data.get("turn") == "pass" and src.data["to"] == e.actor
+                  and not src.data.get("apart")  # heard-1: a line that landed out of reach isn't answered
                   and d.get("attempt") == 4 and set(d) <= {"kind", "attempt", "filed"}
                   and not any(x.kind == "mind_heard" and x.parents[0] == src.id for x in events[src.id:e.id]))
             if not ok:

@@ -99,6 +99,11 @@ def scene(mind=None, x_away=False, gifts=1, **over):
     return sim, a, t, x, mind, told(sim, t, x, a)
 
 
+def away(sim, o, by):
+    """`o` stands somewhere else than `by` now (a test's shortcut: it walked off after it heard the line)."""
+    o["place"] = next(p for p in sorted(sim.map["places"]) if p != by["place"])
+
+
 def told(sim, y, x, about):
     """`y` tells `x`, who knows `about` and takes up what it hears, a claim in a talk. Returns the talk event."""
     sim._met(x, about["id"])
@@ -273,8 +278,9 @@ def test_the_plain_form_of_the_listeners_prompt_quotes_the_line_whole_and_asks_f
     """The turn with claims.HEARD_STATES_NOTHING off: the plain form, {says}, which the second words read did not
     pass (35 of 216 answers promised an act). It is kept so that read's bank can be rebuilt."""
     monkeypatch.setattr(claim_rules, "HEARD_STATES_NOTHING", False)
-    sim, a, t, x, mind, _ = scene(x_away=True)
+    sim, a, t, x, mind, _ = scene()
     fly(sim)
+    away(sim, x, t)  # heard-1: the line was heard in reach; x answers from somewhere else
     fly(sim)
     (q,) = mind.of("heard")
     c1 = held(x)[0]
@@ -371,7 +377,7 @@ def test_a_listener_with_no_words_says_nothing(out):
 def test_a_listeners_reply_is_read_for_its_words_and_nothing_else(back):
     """Whatever the words promise and whatever else the reply holds, the turn is a `voiced` and nothing more: no
     tell, no step, no food moved, no receipt."""
-    sim, a, t, x, mind, _ = scene(mind=Says(back=back), x_away=True)
+    sim, a, t, x, mind, _ = scene(mind=Says(back=back))
     fly(sim)
     was = json.dumps({k: v for k, v in x.items() if k != "voiced"}, sort_keys=True)
     (h, w) = fly(sim)
@@ -390,6 +396,8 @@ def test_a_teller_says_at_most_its_share_of_lines_a_day_and_keeps_the_last_for_a
     fly(sim), fly(sim)  # the day's first line: the gift, said to x
     more = [o for o in others(sim, a, t, x) if not o["asleep"] and o["family"] not in (a["family"], t["family"])][:4]
     quiet(sim, *more)
+    for o in more:  # heard-1: each hears its line where it was told it, at t's place
+        o.update(place=t["place"], route=None)
     told(sim, t, more[0], a)
     assert [e.kind for e in fly(sim)] == ["mind_pass", "voiced"] and t["voiced"] == {"day": 0, "n": 2}
     fly(sim)
