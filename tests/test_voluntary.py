@@ -53,11 +53,12 @@ def ends(sim):
             assert b.kind == "breach" and (e.actor, e.data["to"], e.data["gives"]) == (b.actor, b.data["to"], b.data["owed"])
             assert (e.data["contract"], e.data["clause"]) == (b.data["contract"], b.data["clause"]) and e.tick > b.tick
     assert all(n == 1 for n in done.values()) and all(n == 1 for n in mends.values()), (done, mends)
-    for rec in sim.state.get("contracts", {}).get("open", []):
-        for i, c in enumerate(rec["clauses"]):
-            if made[rec["id"]].data["clauses"][i]["due"] is None:
-                continue  # a side handed over now, with the deal
-            assert (c["state"] == "open") == ((rec["id"], i) not in done)
+    still = {(rec["id"], i) for rec in sim.state.get("contracts", {}).get("open", [])
+             for i, c in enumerate(rec["clauses"]) if c["state"] == "open"}
+    for cid, e in made.items():  # every later clause in the log: ended by one event, or still open (Review of #147:
+        for i, c in enumerate(e.data["clauses"]):  # a clause closed with no event to say so is caught here)
+            if c["due"] is not None:  # (a side handed over now, with the deal, has no due time)
+                assert ((cid, i) in done) != ((cid, i) in still), (cid, i)
     return done, mends
 
 
@@ -104,6 +105,17 @@ def test_player_partial_give_settles_nothing_and_the_whole_is_still_owed():
     assert receipt(put(sim, settle(t)), "settle").data["why"] == "nothing to give" and c["state"] == "open"
     (b,) = of(run(sim, DUSK + 2), "breach")
     assert b.data["owed"] == {"coin": 5} and b.data["contract"] == rec["id"]
+    ends(sim)
+
+
+def test_player_whole_gift_to_the_one_owed_before_due_settles_nothing():
+    # Review of #147: exactly what is owed, to the one owed, early, as a gift and not with settle
+    sim, me, t = owing()
+    rec, i, c = clause(sim, me, t)
+    evs = put(sim, gift(t, coin=5))
+    assert of(evs, "deal") and not of(evs, "kept") and c["state"] == "open" and rec in sim.state["contracts"]["open"]
+    (b,) = of(run(sim, DUSK + 2), "breach")
+    assert b.data["owed"] == {"coin": 5}
     ends(sim)
 
 
@@ -173,7 +185,8 @@ def test_t1_early_give_outside_the_promise_settles_nothing_and_the_promise_is_ke
     t["inv"]["food"] = 6  # food to spare now: a typed ask is a plain give
     evs = say(sim, t, ASK)
     assert not of(evs, "contract", "kept") and c["state"] == "open"
-    assert len(of(evs, "deal")) <= 1  # (1 food now if the held yes handed it over)
+    (d,) = of(evs, "deal")  # the whole owed (1 food), to the one owed, before due, as a typed ask's give
+    assert (d.data["from"], d.data["to"], d.data["food"]) == (t["id"], me["id"], 1)
     t["override"], t["sleep_tick"] = None, c["due"] + 40
     sim._keep_limit = lambda o, w: 1000  # it means to keep it
     evs = run(sim, c["due"] + 2)
