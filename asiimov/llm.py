@@ -13,7 +13,7 @@ import urllib.error
 import urllib.request
 
 from . import claims as claim_rules
-from .memory import GIVES_ANSWER_LINE, prompt_hash
+from .memory import prompt_hash
 from .minds import MindReply, MindRequest
 from .sim import ACTIVITIES as _ACTIVITIES, SAYS_NEXT, STEP_DOS
 from .verbs import NO_TARGET, PERSON_ACTIONS
@@ -391,18 +391,35 @@ def owe_prompt(who: str, to: str, line: str) -> str:
 
 
 HEAR_LINE = 'For kind=answer: {"gives":"food|nothing"}'
+ANSWER_FORM, GIVES_FIELD, TELL_SAYS = "For kind=answer: {", '"gives":"food|nothing"', " tell is "
 NOW_ANSWER = "\n\n# Now (answer)\n"
 
 
 def hear_prompt(prompt: str) -> str:
     """An answer request's prompt cut to what hearing needs: the reply rules and the "# Now" section, where the
     engine states the held yes and quotes the line. Everything between (soul, core, plan, people, beliefs, Earlier,
-    Today) is left out, and so is the sentence on `says` and `next`, which a hearing doesn't write. The line is
-    printable text on one line (Sim._player), so it can't forge the section break this cuts at."""
-    if GIVES_ANSWER_LINE not in prompt or NOW_ANSWER not in prompt or not prompt.endswith(SAYS_NEXT):
+    Today) is left out, and so are the sentences on `says`, `tell` and `next`, which a hearing doesn't write. The line
+    is printable text on one line (Sim._player), so it can't forge the section break this cuts at.
+
+    A relay world's answer offers `tell` too (relay-1, R5): its form line holds the field and its tail the sentence
+    (sim.tell_ask) between `says`'s and `next`'s. Before contract-2 this asked for text-1's exact form line and
+    ending, so every hearing in a --sandbox world raised, and the Hearer took nothing: a held yes never handed food
+    to a typed ask in play (every held yes of the six relay and contract AI playtests). The form line is now the one
+    that offers `gives`, whatever else it offers, and the tail is cut at the `says` sentence."""
+    head = prompt.split("\n\n", 1)[0].split("\n")
+    form = [i for i, l in enumerate(head) if l.startswith(ANSWER_FORM)]
+    if len(form) != 1 or GIVES_FIELD not in head[form[0]] or NOW_ANSWER not in prompt:
         raise ValueError("not an answer prompt that offers a give")
-    head = prompt.split("\n\n", 1)[0].replace(GIVES_ANSWER_LINE, HEAR_LINE, 1)
-    return head + prompt[prompt.rindex(NOW_ANSWER):-len(SAYS_NEXT)]
+    now = prompt[prompt.rindex(NOW_ANSWER):]
+    says, rest = SAYS_NEXT[:SAYS_NEXT.index(" next is")], SAYS_NEXT[SAYS_NEXT.index(" next is"):]
+    if now.endswith(SAYS_NEXT) and not claim_rules.TELL_BEFORE_SAYS:
+        now = now[:-len(SAYS_NEXT)]
+    elif now.endswith(rest) and says + TELL_SAYS in now and not claim_rules.TELL_BEFORE_SAYS:
+        now = now[:now.rindex(says + TELL_SAYS)]  # the last: the engine's, after the quoted line
+    else:
+        raise ValueError("not an answer prompt that offers a give")
+    head[form[0]] = HEAR_LINE
+    return "\n".join(head) + now
 
 
 class Hearer:
