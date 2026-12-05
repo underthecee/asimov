@@ -384,8 +384,11 @@ ASKS_HEAD = 'Reply with JSON only: {"' + ASKS_KEY + '":"' + "|".join(ASKS_VALUES
 def asks_prompt(who: str, to: str, line: str, about: str) -> str:
     """The reading's whole prompt: the reply's form, the line as it was said, and the one question."""
     return (f'{ASKS_HEAD}\n\n{who} said to {to}: "{line}"\n\n'
-            f"Does this line ask for {about} to come to {who}? yes only if {who}'s words want {about} to come to,"
-            f" find or visit {who}. A message for {about} to hear, with no such wish in it, is no.")
+            f"Does this line ask for {about} to come to {who}? A visit request is any wish of {who}'s that {about}"
+            f" come to {who}, find or visit {who}, stop by or drop by, be sent {who}'s way, or come and see {who}, now"
+            f" or later, whether said as an order, a question or a wish, and whether or not {to} is asked to pass it"
+            f" on. That is yes. News, feelings, thanks or greetings for {about}, with no wish that {about} come, is"
+            f" no. So is {who} going to {about}.")
 
 
 # contract-1c (Steering 2026-12-04 05:26Z, registration H): whether a player's line claims the listener owes them
