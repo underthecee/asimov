@@ -136,6 +136,33 @@ func _words() -> String:
 		return "a missed clause due again reads %s" % [Promises.due_soon(two, 3, names, 350, told)]
 	if Promises.due_soon(two, 3, names, 361, told) != []:
 		return "a clause past its due time is still said to be due soon"
+	# G2: a villager's spoken promise to come: no goods, due at its bedtime, kept or broken by coming
+	var come := [{"by": 4, "to": 3, "kind": "come", "what": {}, "due": 274, "state": "open", "event": null}]
+	var vow := [
+		ev.call(40, "contract", 4, 81, {"parties": [4, 3], "with": 3, "clauses": come, "proposed": 1, "vow": 39}),
+		ev.call(41, "kept", 4, 250, {"contract": 40, "clause": 0, "to": 3, "gives": {}}),
+		ev.call(42, "breach", 4, 275, {"contract": 40, "clause": 0, "to": 3, "owed": {}, "why": "late"}),
+		ev.call(43, "mended", 4, 300, {"contract": 40, "clause": 0, "to": 3, "gives": {}, "breach": 42}),
+		ev.call(44, "missed", 4, 274, {"contract": 40, "clause": 0, "to": 3, "due": 418, "why": "sick", "come": 1})]
+	var vsaid: Array = vow.map(func(e): return Words.describe(e, who, names))
+	var vshould := [
+		"[color=#80d080]Ari and you make a promise: Ari owes you a visit by bedtime tomorrow.[/color]",
+		"[color=#80d080]Ari came to find you, as promised.[/color]",
+		"[color=#e07070]Ari broke their word to you: they never came.[/color]",
+		"[color=#80d080]Ari came to find you late and made good a broken word.[/color]",
+		"Ari couldn't come to you as they promised: it is now due by bedtime tomorrow."]
+	for i in vshould.size():
+		if vsaid[i] != vshould[i]:
+			return "promise to come line %d reads \"%s\", not \"%s\"" % [i, vsaid[i], vshould[i]]
+	var vb := {}
+	Promises.take(vb, vow[0], 3)
+	if Promises.lines(vb, 3, names, 81) != ["Ari owes you a visit by bedtime tomorrow."]:
+		return "the list reads %s for a promise to come" % [Promises.lines(vb, 3, names, 81)]
+	Promises.take(vb, vow[2], 3)
+	if Promises.lines(vb, 3, names, 275) != ["[color=#e07070]Ari broke their word to you: they never came.[/color]"]:
+		return "the list reads %s for a broken promise to come" % [Promises.lines(vb, 3, names, 275)]
+	if Promises.due_soon(vb, 4, names, 264, {}) != []:
+		return "a broken promise to come is still said to be due soon"
 	return ""
 
 

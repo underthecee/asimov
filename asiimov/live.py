@@ -73,7 +73,8 @@ class LiveRunner:
     def __init__(self, out: str, mind, seed: int = 1, agents: int = 25, order: str = "id",
                  snapshot_every: int = TICKS_PER_DAY, mind_kind: str | None = None, workers: int = 1,
                  talk: dict | None = None, things: dict | None = None, hold: bool = False, relay: bool = False,
-                 voice: bool = False, contracts: bool = False, come: bool = False, propose: bool = False):
+                 voice: bool = False, contracts: bool = False, come: bool = False, propose: bool = False,
+                 vows: bool = False):
         self.out = out
         self.mind = mind
         if os.path.exists(os.path.join(out, "events.jsonl")):
@@ -82,7 +83,7 @@ class LiveRunner:
         else:
             self.run = persist.start(out, seed, agents, mind, order, {}, workers, snapshot_every=snapshot_every,
                                      mind_kind=mind_kind, talk=talk, things=things, hold=hold, relay=relay,
-                                     voice=voice, contracts=contracts, come=come, propose=propose)
+                                     voice=voice, contracts=contracts, come=come, propose=propose, vows=vows)
             self.reopened = False
         self.sim = self.run.sim
         self.intents: dict[str, dict] = {}  # intent id -> {status, tick, slot, act, event | reason}
@@ -1268,6 +1269,10 @@ def main(argv=None):
                     help="contract-2, a new world only, with --contracts and --typed: a villager you ask for food that "
                          "has none to spare, but would give and has food coming, may promise you 1 food by the next "
                          "noon or dusk; a villager that breaks its word makes good when it can. Not yet part of --sandbox")
+    ap.add_argument("--contracts-vows", action="store_true",
+                    help="G2, a new world only, with --contracts-propose and --relay-come: a villager that tells you "
+                         "face to face it will come by later is held to it: it comes to you by its bedtime tomorrow, or "
+                         "has broken its word, and may make good by coming the day after. Not yet part of --sandbox")
     ap.add_argument("--typed", action="store_true",
                     help="text-1, a new world only: a line typed with no chip may be given 1 food, on the decision "
                          "already held (consent private or nature). A script mind needs --hear-url to hear an ask")
@@ -1327,11 +1332,13 @@ def main(argv=None):
         raise SystemExit("--relay-come goes with --relay: it is a part of that stake")
     if args.contracts_propose and not args.contracts:
         raise SystemExit("--contracts-propose goes with --contracts: it is a part of that stake")
+    if args.contracts_vows and not (args.contracts_propose and args.relay_come):
+        raise SystemExit("--contracts-vows goes with --contracts-propose and --relay-come")
     runner = LiveRunner(args.out, mind, args.seed, args.agents, mind_kind=kind,
                         workers=args.workers or (64 if kind == "llm" else 1), talk=talk_params(args.consent, args.typed, args.think),
                         things=json.loads(json.dumps(THING_DEFAULTS)) if args.things else None, hold=args.hold,
                         relay=args.relay, voice=args.relay_voice, contracts=args.contracts, come=args.relay_come,
-                        propose=args.contracts_propose)
+                        propose=args.contracts_propose, vows=args.contracts_vows)
     preset = "; --sandbox sets it, so reopen this world without --sandbox" if args.sandbox else ""
     if args.contracts and "contracts" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --contracts; it applies to a new world")
@@ -1347,6 +1354,8 @@ def main(argv=None):
         raise SystemExit(f"{args.out} was started without --relay-come; it applies to a new world")
     if args.contracts_propose and not runner.sim.state.get("stakes", {}).get("contracts", {}).get("propose"):
         raise SystemExit(f"{args.out} was started without --contracts-propose; it applies to a new world")
+    if args.contracts_vows and not runner.sim.state.get("stakes", {}).get("contracts", {}).get("vows"):
+        raise SystemExit(f"{args.out} was started without --contracts-vows; it applies to a new world")
     params = runner.sim._talk_params()
     consent = params["consent"]
     if args.consent and args.consent != consent:

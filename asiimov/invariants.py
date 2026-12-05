@@ -358,8 +358,9 @@ def contract_violations(sim: Sim) -> list[str]:
     """contract-1: the promises the state holds. None in a world without the stake. Each record was opened by a
     `contract` event with these parties and clauses, between two different bodies, and still has a clause open; a
     clause is of a known kind, between the record's two parties, and its settled state cites the event that settled
-    it: a `deal` or a `kept` for done, a `breach` for broken. An open clause's due time is a slot not yet past,
-    unless it is `owed` (no due time left). A `deliver` errand is the errand of an open clause its body owes its
+    it: a `deal` or a `kept` for done, a `breach` for broken. G2: a `come` clause, only with `vows` and alone in its
+    record, hands nothing over; every other clause hands something. An open clause's due time is a slot (a come's:
+    any tick) not yet past, unless it is `owed` (no due time left). A `deliver` errand is the errand of an open clause its body owes its
     target."""
     st, n, out = sim.state, len(sim.state["agents"]), []
     cfg = st.get("stakes", {}).get("contracts")
@@ -375,10 +376,11 @@ def contract_violations(sim: Sim) -> list[str]:
               and all(type(i) is int and 0 <= i < n for i in r["parties"])
               and any(c["state"] == "open" for c in r["clauses"]))
         for c in r["clauses"] if ok else []:
+            come = c["kind"] == "come"  # G2: a promise to come hands nothing over and falls due at a bedtime
             ok = ok and c["kind"] in KINDS and {c["by"], c["to"]} == set(r["parties"]) and offer_side_ok(c["what"]) \
-                and not offer_empty(c["what"])
+                and offer_empty(c["what"]) == come and (not come or (cfg.get("vows") == 1 and len(r["clauses"]) == 1))
             if c["state"] == "open":
-                ok = ok and type(c["due"]) is int and c["due"] % TICKS_PER_DAY in SLOTS and c["event"] is None \
+                ok = ok and type(c["due"]) is int and (come or c["due"] % TICKS_PER_DAY in SLOTS) and c["event"] is None \
                     and (c["due"] >= st["tick"] - 1 or c.get("owed") == 1) and counts_ok(c["what"])
             else:
                 ok = ok and c["state"] in ends and type(c["event"]) is int and 0 <= c["event"] < len(sim.events) \
@@ -437,7 +439,21 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
             if (e.kind == "kept" and waits and by_rule) or (e.kind == "missed" and (own or (d.get("why") == "held") != waits)) \
                     or (e.kind == "breach" and held and fresh and not own and d["why"] != "wouldn't"):
                 out.append(f"event {e.id}: {e.kind} by rule where the clause was the player's to settle")
-        if e.kind == "contract" and d.get("proposed"):
+        if e.kind == "contract" and d.get("vow") is not None:
+            # G2: a promise to come a villager made cites its own reply to the player's body and the reading of that
+            # reply, which said yes; its one clause is a `come`, owed by it to the one it said it to, open
+            cited = [events[p] for p in e.parents if 0 <= p < len(events)]
+            rep = cited[0] if len(cited) == 2 else None
+            mind = cited[1] if len(cited) == 2 else None
+            if rep is None or rep.kind != "reply" or rep.id != d["vow"] or rep.actor != e.actor \
+                    or rep.data.get("with") != d["with"] or mind.kind != "mind_vow" or mind.actor != e.actor \
+                    or mind.data.get("reply") != rep.id or _field(mind, "come") != "yes" or d.get("proposed") != 1 \
+                    or d["parties"] != [e.actor, d["with"]] or len(d["clauses"]) != 1 \
+                    or {k: v for k, v in d["clauses"][0].items() if k != "due"} != {
+                        "by": e.actor, "to": d["with"], "kind": "come", "what": {}, "state": "open", "event": None} \
+                    or not d["clauses"][0]["due"] - rep.tick >= TICKS_PER_DAY:
+                out.append(f"event {e.id}: a promise to come without the villager's reply and its reading's yes")
+        elif e.kind == "contract" and d.get("proposed"):
             # contract-2: a promise a villager made on its own (T1) cites its answer to the player's typed line, which
             # offered that term and heard an ask for food, and its own held yes to that speaker, made before; its one
             # clause is the term, owed by it, open
@@ -478,11 +494,16 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
                     or d["gives"] != b.data["owed"] or d["back"] != b.data["cost"] // 2 or again \
                     or (d["contract"], d["clause"]) != (b.data["contract"], b.data["clause"]):
                 out.append(f"event {e.id}: mended {d}")
-            elif len(e.parents) == 1:  # contract-2: by rule (the player's settle cites its act too): a breach whose
-                # breaker meant to make good, from the tick after it and for mend_days (Review of #145)
+            elif len(e.parents) == 1 or events[e.parents[-1]].kind == "mend_due":  # contract-2: by rule (the
+                # player's settle cites its act instead): a breach whose breaker meant to make good, from the tick
+                # after it and for mend_days (Review of #145); G2: a walk's cites its `mend_due`, for this breach
+                # and by its breaker (Review of #154)
                 cfg = events[0].data.get("population", {}).get("stakes", {}).get("contracts") if events else None
                 days = {**CONTRACT_DEFAULTS, **(cfg or {})}["mend_days"]
-                if b.data.get("mend") != 1 or not b.tick < e.tick <= b.tick + days * TICKS_PER_DAY:
+                walk = events[e.parents[-1]] if len(e.parents) == 2 else None
+                if b.data.get("mend") != 1 or not b.tick < e.tick <= b.tick + days * TICKS_PER_DAY \
+                        or (walk is not None and (walk.actor != e.actor or walk.data.get("breach") != b.id
+                                                  or walk.id >= e.id)):
                     out.append(f"event {e.id}: mended by rule {d}")
     return out
 

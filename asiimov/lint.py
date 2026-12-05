@@ -96,13 +96,17 @@ ORDER_MIND_REACH = {
     "_fly": "pace-2 (engine 38): called only by _commit; it files this tick's plan/reflect requests in "
             "state['inflight'] and returns the replies due now, unapplied; _commit applies them in its "
             "_order-ranked loop, and a lost call (restart) is asked again here without being applied",
-    "_send": "pace-2 (engine 38): called only by _fly and _voice_fly; asks one filed request (inline when workers "
+    "_send": "pace-2 (engine 38): called only by _fly, _voice_fly and _vow_fly; asks one filed request (inline when workers "
              "<= 1, else on a thread) and returns a Future; nothing is applied",
     "_voice_fly": "relay-2b (engine 52): called only by _commit; it files the passes and turns queued in "
                   "state['voice'] into state['voicing'] and returns the replies due now, unapplied; _commit applies "
                   "them in its _order loop, and a lost call (restart) is asked again here without being applied",
+    "_vow_fly": "G2 (engine 67): called only by _commit; it sends the `vow` readings filed in state['vowing'] "
+                "(by _vow_file, which reaches no mind) and returns the replies due now, unapplied; _commit parses "
+                "and lands them in a list built from _order, and a lost call (restart) is asked again here",
 }
-ORDER_CALLERS = {"_fly": ("_commit",), "_send": ("_fly", "_voice_fly"), "_voice_fly": ("_commit",)}
+ORDER_CALLERS = {"_fly": ("_commit",), "_send": ("_fly", "_voice_fly", "_vow_fly"), "_voice_fly": ("_commit",),
+                 "_vow_fly": ("_commit",)}
 ORDER_READERS = ("_setup", "snapshot", "_order", "__init__")
 
 # int: math functions that stay in the integers.

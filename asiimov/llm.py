@@ -13,6 +13,7 @@ import urllib.error
 import urllib.request
 
 from . import claims as claim_rules
+from .contracts import vow_prompt  # noqa: F401 - G2: the engine builds the reading's prompt (sim core); the mind sends it
 from .memory import prompt_hash
 from .minds import MindReply, MindRequest
 from .sim import ACTIVITIES as _ACTIVITIES, SAYS_NEXT, STEP_DOS
@@ -106,7 +107,8 @@ def schema_for(req: MindRequest) -> dict:
         state = req.view["voice"].get("state")
         props = {**({state[0]: {"type": "string", "enum": [state[1]]}} if state else {}), "says": {"type": "string"}}
         return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
-    if req.kind == "asks":  # relay-3: the reading of a player's line apart from any villager (asks_prompt)
+    if req.kind in ("asks", "vow"):  # relay-3: the reading of a player's line apart from any villager (asks_prompt);
+        # G2: and of a villager's reply (vow_prompt), in the same form
         return {"type": "object", "properties": {ASKS_KEY: {"type": "string", "enum": list(ASKS_VALUES)}},
                 "required": [ASKS_KEY], "additionalProperties": False}
     if req.kind == "owe":  # contract-1c: the reading of a player's line apart from any villager (owe_prompt)
@@ -149,7 +151,9 @@ def schema_for(req: MindRequest) -> dict:
 # it keeps its first prompt at the mind's temperature. Candidate R of words read 9 (research/relay3/words-registration-9.md;
 # Steering 2026-12-05 11:10Z): asks-wording-7's yes side (a relayed ask is yes; words8 read-8.md passed its soft rows),
 # with the no cases said as their own sentence; asked at 0 too; it ships only if its read passes at 0.
-READING_KINDS = ("asks", "owe")
+# G2 (engine 67; Steering 2026-12-05 15:27Z): `vow`, the reading of a villager's own reply for a promise to come, passed
+# its read at 0 (results/raw/g2-vow/read-1.md: soft 60, nocome 60, hsoft 60, hno 57 of 60).
+READING_KINDS = ("asks", "owe", "vow")
 
 # The calls the plan lane holds back; the player's reply never waits on them. relay-2b: a pass said aloud and its
 # listener's answer wait there too, behind an answer-first call as plans do.
@@ -409,6 +413,9 @@ def owe_prompt(who: str, to: str, line: str) -> str:
             f" kept their word, claims nothing owed: no.")
 
 
+# G2 (Steering 2026-12-05 15:03Z, plan/contract-1-spec.md "G2"): whether a villager's reply, said face to face to a
+# player's body, promises that the villager will come to them later is a fact about the villager's words. It is read
+# after the reply is shown, apart from the villager (no soul, no memory), in `asks`'s form and field, one small call.
 HEAR_LINE = 'For kind=answer: {"gives":"food|nothing"}'
 ANSWER_FORM, GIVES_FIELD, TELL_SAYS = "For kind=answer: {", '"gives":"food|nothing"', " tell is "
 NOW_ANSWER = "\n\n# Now (answer)\n"

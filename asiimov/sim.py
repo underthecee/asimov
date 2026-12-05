@@ -293,7 +293,8 @@ def deliberate_ask(offer, price: int = FOOD_PRICE) -> str:
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "66"  # 66 = asks-wording-9, after deliberate-fly (65); Steering 2026-12-05 12:14Z (research/relay3/words-registration-9.md; the number is provisional, set at sign-off in merge order): the soul-free reading `asks` is asked at temperature 0, as `owe` is (READING_KINDS), on a reworded question: a visit request is any wish of the speaker's that the person named come to it, find or visit it, stop by, be sent its way or come and see it, now or later, as an order, a question or a wish, and whether or not the carrier is asked to pass it on; news, feelings, thanks or greetings with no such wish, asking that person for something else, or the speaker going to them, is no (words read 9, arm R: soft 57, novisit 57, held-out soft 60 and no 60 of 60, at T0). A world with no readings logs what 65 did, apart from the engine field.
+ENGINE_VERSION = "67"  # 67 = G2 (villager-vow), after asks-wording-9 (66, #152); Steering 2026-12-05 15:27Z (plan/contract-1-spec.md "G2"; words-registration-g2.md, read results/raw/g2-vow/read-1.md; the number is provisional, set at sign-off): in a world whose `contracts` stake holds `vows` (with `propose` and relay's `come`), a villager's reply said face to face to a player's body is read apart from it after it is shown (llm.vow_prompt, a call of kind `vow` at temperature 0, filed with the reply and landing two ticks on in a held world, one otherwise; its event `mind_vow`). A yes, where nothing stands between the two (no held draw, open request to come, open contract or unmended breach) and no player holds the villager, is a `contract` the villager made (`proposed`, `vow`: the reply) with one `come` clause, nothing handed over, due at its bedtime tomorrow. Its keyed keep roll is weighed at once; one that means to walks to the body (a `deliver_due`, then a `seek`) in its free time, once a day, and reaching it is `kept` (gives {}); otherwise a `breach` at the due time, with broke_come/kept_come/late_come claims, made good by one more walk from the next day (`mend_due`, then `mended`). While it is open the villager's answers to the body open with H3's field and never HEARD_COME's sentence, and T1 is not listed for the pair. A world without `vows` logs what 66 did, apart from the engine field.
+# 66 = asks-wording-9, after deliberate-fly (65); Steering 2026-12-05 12:14Z (research/relay3/words-registration-9.md; the number is provisional, set at sign-off in merge order): the soul-free reading `asks` is asked at temperature 0, as `owe` is (READING_KINDS), on a reworded question: a visit request is any wish of the speaker's that the person named come to it, find or visit it, stop by, be sent its way or come and see it, now or later, as an order, a question or a wish, and whether or not the carrier is asked to pass it on; news, feelings, thanks or greetings with no such wish, asking that person for something else, or the speaker going to them, is no (words read 9, arm R: soft 57, novisit 57, held-out soft 60 and no 60 of 60, at T0). A world with no readings logs what 65 did, apart from the engine field.
 # 65 = deliberate-fly, after contract-2b (64, #149; Steering 2026-12-05 11:52Z); Steering 2026-12-05 11:34Z (plan/contract-1-spec.md "Steering on L7"; the number is provisional, set at sign-off): in a held world with a player in it (pace-2), a villager's `deliberate` call flies as plan and reflect calls do: filed at t, it lands at t+2's commit (its event carries `filed`), and is applied then on the state as it stands, with the talk guard read as it lands; a body the player took while it was out does nothing with it. A villager has one call in flight: while its deliberation is out it files no other deliberation (an answer to a line said to it still goes, in its tick), and its bedtime waits for it; a plan or reflection filed while another call of its is out is asked in its tick. The player's body, answers, private decisions and readings never fly. A world with no player, or not held, logs what 64 did, engine field aside.
 # 64 = contract-2b, after heard-1 (63, #148); Steering 2026-12-05 11:42Z signed it off as 64 (adopted 2026-12-05 11:13Z, plan/contract-1-spec.md "Steering on 62's AI playtest", A). In a world whose stakes hold `contracts`, where the engine says the settled answer to a typed line (contract-1c/1d) and the listener handed the speaker a promised clause since the speaker last woke (a `kept`, or a `mended`; Contracts._kept_to), the line is one of contracts.KEPT_LINES naming the goods, "I handed you the 1 food I promised, <name>. We're square.", drawn as OWE_LINES are, and the answer's `typed.owe` adds {"kept": <that event>}. A world where no such answer falls logs what 63 did, apart from the engine field.
 # 63 = heard-1, after contract-2 (62, #145); Steering 2026-12-05 10:09Z (plan/relay-2b-notes.md; the number is provisional, set at sign-off in merge order with asks-wording-7). In a world with the relay stake's voice, a line said aloud (`voiced`, a teller's pass or a listener's answer) that lands out of reach of the one it is said to (pace-2's call is two ticks in the air, and one of them walked off; 47 of 100 such lines in stub worlds on the play flags, results/raw/heard-across-town/read.md) is written `apart`: it stays out of the listener's view, as hold-2's answer to a body that walked off does (inhabitant.witnessed, scrub), and a pass so said queues no answer turn. The teller's share stays spent. The claim moved at the talk, in person, so news travels as before. A world without the voice stake logs what 62 did, apart from the engine field.
@@ -463,6 +464,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         self.decides: dict[int, tuple] = {}  # text-1: listener id -> (request, parents, prompt tokens, data, apply)
         self._fut: dict[int, Future] = {}  # pace-2: agent id -> its in-flight call's reply (state["inflight"] holds the rest)
         self._vfut: dict[int, Future] = {}  # relay-2b: villager id -> its voice call's reply (state["voicing"] holds the rest)
+        self._wfut: dict[int, Future] = {}  # G2: reply event -> its `vow` reading's reply (state["vowing"] holds the rest)
         self._bg: ThreadPoolExecutor | None = None
         self._acts: dict[int, list] = {}  # agent id -> this tick's queued player acts: (event, action, target)
         self._spoken: dict[int, int] = {}  # hold-2: who a line recorded for this tick is for (in reach then) -> its act
@@ -821,6 +823,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         acts apply first, while the calls are out (E4): the player goes first in contests within its tick."""
         due = self._fly()
         voiced = self._voice_fly()  # relay-2b: the passes and turns that wait are asked, and those due now come back
+        vows = self._vow_fly()  # G2: the readings of replies filed a tick or two ago that are due now
         aids = sorted(self.pending)
         reqs = [self.pending[i][0] for i in aids]
         if during is None:
@@ -888,6 +891,12 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         for aid in self._order(sorted(voiced)):
             flight, req, reply = voiced[aid]
             self._voice_land(self.state["agents"][aid], flight, req, reply, _parse(reply))
+        # G2: the readings of replies, last, in _order of the villagers who said them (and a villager's in reply order)
+        landing = [rid for aid in self._order(sorted({vows[r][0].agent_id for r in vows}))
+                   for rid in sorted(vows) if vows[rid][0].agent_id == aid]
+        for rid in landing:
+            req, reply = vows[rid]
+            self._vow_land(req, reply, _parse(reply))
 
     def _emit_mind(self, req: MindRequest, reply, data: dict, parents, prompt_tokens: int) -> int:
         return self._emit(f"mind_{req.kind}", "mind", req.agent_id, data, parents, mind={
@@ -1126,6 +1135,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 self._tell_due(a)
                 self._deliver_due(a)  # contract-1: a villager sets out to hand over what it owes
                 self._come_due(a)
+                self._vow_due(a)  # G2: a villager walks to keep, or make good, a promise to come it made
                 self._maybe_deliberate(a, occupancy)
 
         self._commit(late, during)
@@ -1388,6 +1398,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                     self._end_step(a, author, True, "met")
                     if come is not None:  # relay-3: the errand of a request it was told of ends here
                         self._came(a, b, come, due)
+                    if holder.get("vow") is not None or holder.get("mend") is not None:  # G2: a promise to come
+                        self._vow_reached(a, b, holder)
                     return
                 if do == "deliver":  # contract-1: the errand hands over what is owed
                     return self._end_step(a, author, *self._deliver(a, b, holder))
@@ -1412,6 +1424,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         if author == "deliberate":
             if a["override"].get("do") == "trade":  # trade-1: the day's try for this input is used up when it ends
                 self._trade_ended(a, a["override"]["need"], ok, why)
+            if not ok and (a["override"].get("vow") is not None or a["override"].get("mend") is not None):
+                self._vow_walk_failed(a, a["override"])  # G2: a come's walk is tried again tomorrow; a mend's is spent
             if a["override"].get("come") is not None and not ok:  # relay-3: one errand a day for a request too
                 for c in a.get("comes", []):
                     if c["event"] == a["override"]["come"]:

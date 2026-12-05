@@ -32,6 +32,8 @@ DEFAULTS = {
     "propose": 0,         # contract-2: 1, a villager may promise the player food later on its own (T1) and makes
                           # good a word it broke (mending); 0, as contract-1
     "mend_days": 2,       # contract-2: how long after its breach a villager that means to make good still does
+    "vows": 0,            # G2 (engine 67): 1, a villager's reply that promises to come to the player later is read
+                          # (llm.vow_prompt) and held as a `come` clause (_vow_land); needs `propose` and relay's `come`
     "propose_base": 350,  # contract-2: of 1000, T1's yes drawn on the villager's nature before its agreeableness and
                           # affinity (_t1_limit; Steering 2026-12-05 05:30Z, from the $0 sizing on 40 seeds)
 }
@@ -44,7 +46,17 @@ KEPT_WARMS = 50        # a kept word warms the one it was kept to, as a yes to a
 BREACH_BASE = 100      # a broken word costs this much affinity, plus as much again per meal's price the wronged
 BREACH_MAX = 400       # side had already handed over, up to a theft's 400
 BREACH_HEARD = 100     # what a broken word costs its breaker with someone who hears of it (a thief: 150)
-KINDS = {"hand": {"breach": "didn't hand over"}}  # the clause kinds the engine understands
+KINDS = {"hand": {"breach": "didn't hand over"},  # the clause kinds the engine understands
+         "come": {"breach": "didn't come"}}  # G2: a villager's spoken promise to come to the player's body later
+# G2 (engine 67; Steering 2026-12-05 15:03Z, 15:14Z and 15:27Z, plan/contract-1-spec.md "G2"; read
+# results/raw/g2-vow/read-1.md): a villager's own reply, said face to face to a player's body, is read apart from it
+# (llm.vow_prompt, a call of kind `vow`) after the reply is shown, off the answer's path. A yes with nothing standing
+# between the two becomes a `come` clause the villager owes, due at its bedtime tomorrow (a day or more on), kept by
+# contract-1's keyed keep roll (weighed at once) and walked as relay-3's come errand (a `seek`); a break is a breach
+# with its usual claims, made good by one more walk the next day.
+VOW_ATTEMPT = 5  # the reading's mind event, found by the villager, the reply's tick and this (minds.mind_key)
+VOW_KEY = "come"  # the reading's one field, in llm.asks_prompt's form (ASKS_HEAD)
+VOW_WHAT = "a visit"  # a come clause's goods in the words that name goods (occasions)
 # contract-2 (Steering 2026-12-03 08:25Z and 08:35Z, plan/contract-1-spec.md V1 to V4): a villager proposes. The one
 # term built is T1, food later for nothing: a villager whose held decision about the player today is yes, asked by a
 # typed line while it has no food to spare, but with food coming by the due time (a farmer with work left, or the
@@ -137,15 +149,27 @@ def later_ok(later, ticks_per_day: int) -> bool:
 
 def due_words(due: int, ticks_per_day: int) -> str:
     """A due time as every prompt and note says it: "by noon on Day 3" (claims.day_name: days count from 1)."""
-    return f"by {SLOTS[due % ticks_per_day]} on {day_name(due, ticks_per_day)}"
+    return f"by {SLOTS.get(due % ticks_per_day, 'bedtime')} on {day_name(due, ticks_per_day)}"  # G2: a come's bedtime
 
 
 def due_said(due: int, now: int, ticks_per_day: int) -> str:
     """A due time as it is said to someone at tick `now`, in the words of the moment: "by dusk today", "by noon
     tomorrow", and the day's name only further off. Notes and claims outlive the day and keep due_words."""
     days = due // ticks_per_day - now // ticks_per_day
-    slot = SLOTS[due % ticks_per_day]
+    slot = SLOTS.get(due % ticks_per_day, "bedtime")  # G2: a come clause falls due at the villager's bedtime
     return f"by {slot} today" if days == 0 else f"by {slot} tomorrow" if days == 1 else due_words(due, ticks_per_day)
+
+
+def vow_prompt(who: str, to: str, reply: str) -> str:
+    """G2: the `vow` reading's whole prompt (words-registration-g2.md, byte for byte as read): the reply's form, the
+    reply as it was said, and the one question. The engine builds it, so it lives here; llm asks it at T0."""
+    return (f'Reply with JSON only: {{"{VOW_KEY}":"no|yes"}}\n\n{who} said to {to}: "{reply}"\n\n'
+            f"Does this reply promise that {who} will come to {to} later? A promise to come is {who} saying that {who}"
+            f" will come to {to}, find or visit {to}, stop by or drop by, or come and see {to}, later today, tomorrow"
+            f" or at some other time, whether or not a reason or a time is given. That is yes. A refusal, or only a"
+            f" maybe or a someday with no word that {who} will come, is no. {who} promising to do something else for"
+            f" {to}, saying that someone else will come, asking {to} to come to {who}, or telling of a visit {who}"
+            f" already made, is no.")
 
 
 def next_slot(due: int, ticks_per_day: int) -> int:
@@ -281,7 +305,7 @@ class Contracts:
         for e in reversed(self.events):
             if e.tick < since:
                 return None
-            if e.kind in ("kept", "mended") and e.actor == a["id"] and e.data["to"] == sp["id"]:
+            if e.kind in ("kept", "mended") and e.actor == a["id"] and e.data["to"] == sp["id"] and e.data["gives"]:
                 return e
         return None
 
@@ -291,7 +315,7 @@ class Contracts:
         from .sim import offer_side
         return [f"{offer_side(r['clauses'][i]['what'])} "
                 + ("when you next meet" if r["clauses"][i].get("owed") else self._due(r["clauses"][i]["due"], said=True))
-                for r, i in self._owed(by, to)]
+                for r, i in self._owed(by, to) if r["clauses"][i]["kind"] != "come"]  # G2: H3's field says a come
 
     def _owed_state(self, a: dict, sp: dict, tail: str) -> list | None:
         """The field a later talk's answer opens with (OWED_TO): [name, what the speaker owes the listener], where
@@ -483,6 +507,10 @@ class Contracts:
         for m in held:
             b = self.events[m["breach"]]
             o, w = agents[b.actor], agents[b.data["to"]]
+            if "walk" in m:  # G2: a broken come is made good by one more walk (_vow_due), not handed over here
+                if tick <= b.tick + days * TICKS_PER_DAY and self._broken_to(w, o["id"]) == b.id:
+                    keep.append(m)
+                continue
             if b.tick == tick:  # from the tick after: a "wouldn't" doesn't break and make good at once (Review of #145)
                 keep.append(m)
                 continue
@@ -545,7 +573,7 @@ class Contracts:
         free = self._errand_free(a)  # relay-1's gate for a rule's errand: its own time, outside a work block
         for rec, i in self._owed(a["id"]):
             c = rec["clauses"][i]
-            if self._rule_waits(a, rec, c):
+            if c["kind"] == "come" or self._rule_waits(a, rec, c):  # G2: a come is walked by _vow_due
                 continue
             if c.get("owed"):  # no due time left: handed over when the two next meet, so it has it by then
                 if free and c.get("will") and self._fetch(a, rec, i):
@@ -692,13 +720,19 @@ class Contracts:
         del w["beliefs"][f"broke:{o['id']}"], w["belief_causes"][f"broke:{o['id']}"]
         w["beliefs"][f"late:{o['id']}"] = f"{o['name']} paid me late"
         w["belief_causes"][f"late:{o['id']}"] = mid
-        said = offer_side(what)
-        self._note(o["id"], f"handed {w['name']} the {said} I had promised, late")
-        self._note(w["id"], f"{o['name']} handed me the {said} they had promised, late")
+        clause = self.events[b.data["contract"]].data["clauses"][b.data["clause"]]
+        come = clause["kind"] == "come"  # G2: a broken promise to come is made good by coming, late
+        said = VOW_WHAT if come else offer_side(what)
+        if come:
+            w["beliefs"][f"late:{o['id']}"] = f"{o['name']} came round late"
+        self._note(o["id"], f"went to find {w['name']} as I had promised, late" if come
+                   else f"handed {w['name']} the {said} I had promised, late")
+        self._note(w["id"], f"{o['name']} came to find me as they had promised, late" if come
+                   else f"{o['name']} handed me the {said} they had promised, late")
         self._occasion(w, "repaid", 300 + w["traits"]["agreeableness"] // 4, o["id"], mid, said)
         if self._relay() is not None:
-            due = self.events[b.data["contract"]].data["clauses"][b.data["clause"]]["due"]
-            self._claim(w, o, "late", mid, f"{said} {self._due(due)}")
+            due = clause["due"]  # (the due time the contract was made with: a missed one's later due isn't kept)
+            self._claim(w, o, "late_come" if come else "late", mid, self._due(due) if come else f"{said} {self._due(due)}")
         self._close_contact(o, w, mid)
         return mid
 
@@ -718,13 +752,15 @@ class Contracts:
         r["affinity"] = min(1000, r["affinity"] + KEPT_WARMS)
         r["cause"] = kid
         self._met(o, w["id"])
-        what = offer_side(c["what"])
-        self._note(o["id"], f"handed {w['name']} the {what} I owed")
-        self._note(w["id"], f"{o['name']} handed me the {what} they owed me")
+        come = c["kind"] == "come"  # G2: a promise to come is kept by coming
+        what = VOW_WHAT if come else offer_side(c["what"])
+        self._note(o["id"], f"went to find {w['name']}, as I promised" if come else f"handed {w['name']} the {what} I owed")
+        self._note(w["id"], f"{o['name']} came to find me, as they promised" if come
+                   else f"{o['name']} handed me the {what} they owed me")
         self._occasion(w, "repaid", 300 + w["traits"]["agreeableness"] // 4, o["id"], kid, what)
         # news as any act is (relay-1): what the one it was kept to holds, and may pass on. Never a body a player
         # holds (Claims._claim: a villager's act on the player's body makes no claim; the player saw it)
-        self._claim(w, o, "kept", kid, f"{what} {self._due(c['due'])}")
+        self._claim(w, o, "kept_come" if come else "kept", kid, self._due(c["due"]) if come else f"{what} {self._due(c['due'])}")
         self._close_contact(o, w, kid)
         self._contract_close(rec)
         return kid
@@ -764,10 +800,11 @@ class Contracts:
                     continue
                 own = self._own_word(rec, c)
                 why = "held" if not own and self._rule_waits(o, rec, c) else "sick" if str(o["id"]) in ill else None
-                if why and c.get("will") != 0 and not own:
-                    c["due"] = next_slot(c["due"], TICKS_PER_DAY)
+                if why and c.get("will") != 0 and not own:  # G2: a come falls due at the next bedtime
+                    c["due"] = c["due"] + TICKS_PER_DAY if c["kind"] == "come" else next_slot(c["due"], TICKS_PER_DAY)
                     self._emit("missed", "rule", o["id"], {"contract": rec["id"], "clause": i, "to": c["to"],
-                                                           "due": c["due"], "why": why}, [rec["id"]])
+                                                           "due": c["due"], "why": why,
+                                                           **({"come": 1} if c["kind"] == "come" else {})}, [rec["id"]])
                     continue
                 self._breach(rec, i)
 
@@ -779,6 +816,7 @@ class Contracts:
         from .sim import offer_side
         c, agents = rec["clauses"][i], self.state["agents"]
         o, w = agents[c["by"]], agents[c["to"]]
+        come = c["kind"] == "come"  # G2: a promise to come is broken by not coming (never "couldn't")
         why = "wouldn't" if c.get("will") == 0 else "couldn't" if not self._has(o, c["what"]) else "late"
         paid = sum(self._worth(self._side_words(x["what"])) for x in rec["clauses"]
                    if x["by"] == w["id"] and x["state"] == "done")
@@ -788,8 +826,8 @@ class Contracts:
         bid = self._emit("breach", "rule", o["id"], {"contract": rec["id"], "clause": i, "to": w["id"],
                                                      "owed": c["what"], "why": why, "paid": paid, "cost": cost, **mend},
                          [rec["id"]] + ([c["weighed"]] if "weighed" in c else []) + self._price_cause())
-        if mend.get("mend"):
-            self.state["contracts"].setdefault("mending", []).append({"breach": bid})
+        if mend.get("mend"):  # G2: a come's mend is one more walk, from the next day (_vow_due)
+            self.state["contracts"].setdefault("mending", []).append({"breach": bid, **({"walk": 1} if come else {})})
         c["state"], c["event"] = "broken", bid
         self._errand_over(o, rec, i)
         r = self._rel(w, o["id"])
@@ -798,13 +836,15 @@ class Contracts:
         key = f"broke:{o['id']}"
         w["beliefs"][key] = f"{o['name']} broke their word to me"
         w["belief_causes"][key] = bid
-        what, due = offer_side(c["what"]), self._due(c["due"])
-        self._note(w["id"], f"{o['name']} promised me {what} {due} and didn't hand it over")
-        self._note(o["id"], f"didn't hand {w['name']} the {what} I promised {due}")
+        what, due = VOW_WHAT if come else offer_side(c["what"]), self._due(c["due"])
+        self._note(w["id"], f"{o['name']} promised to come and find me {due} and didn't come" if come
+                   else f"{o['name']} promised me {what} {due} and didn't hand it over")
+        self._note(o["id"], f"didn't go to find {w['name']} as I promised {due}" if come
+                   else f"didn't hand {w['name']} the {what} I promised {due}")
         self._occasion(w, "let_down", 500 + w["traits"]["emotionality"] // 3, o["id"], bid, what)
         # the breach becomes a claim the wronged side holds, and relay-1 carries it from there. A body a player holds
         # takes none (Claims._claim): its belief, its cooling and its note are the record, and the player saw it
-        self._claim(w, o, "broke", bid, f"{what} {due}")
+        self._claim(w, o, "broke_come" if come else "broke", bid, due if come else f"{what} {due}")
         self._contract_close(rec)
         return bid
 
@@ -815,7 +855,7 @@ class Contracts:
         if self._contract_params() is None:
             return set()
         return {self.events[h["origin"]].data["breach"] for h in y.get("claims", [])
-                if h["k"] == "late" and self.events[h["origin"]].kind == "mended"}
+                if h["k"] in ("late", "late_come") and self.events[h["origin"]].kind == "mended"}
 
     def _heard_word(self, x: dict, c: dict, eid: int):
         """`x` has just taken up claim `c`, that someone broke their word or made it good, in event `eid` (a talk,
@@ -850,3 +890,182 @@ class Contracts:
         x["beliefs"][late] = f"{name} broke their word and paid late (heard from {teller})"
         x["belief_causes"][late] = eid
         rr["affinity"], rr["cause"] = min(1000, rr["affinity"] + BREACH_HEARD // 2), eid
+
+    # ------------------------------------------------------------------ G2: a promise to come, said face to face
+    def _vows(self) -> bool:
+        """G2: whether this world reads a villager's replies for a promise to come (the contracts stake's `vows`,
+        with `propose` and relay's `come`, whose walk keeps it)."""
+        cfg = self._contract_params()
+        return cfg is not None and bool(cfg["vows"]) and bool(cfg["propose"]) and self._come() is not None
+
+    def _vow_standing(self, a: dict, sp: dict) -> bool:
+        """Whether something already stands between villager `a` and the body `sp` that a promise to come would say
+        again or say against (Steering 15:14Z): a draw about sp's request to come that still holds, yes or no; a yes
+        of a's to come to sp still open; an open contract between the two (T1's, or a come already promised); or a
+        word `a` broke to `sp` and hasn't made good. The record then says what happens, so nothing is read."""
+        return (any(d["to"] == sp["id"] for d in a.get("drawn", []))
+                or any(c["to"] == sp["id"] and "end" not in c for c in a.get("comes", []))
+                or bool(self._between(a["id"], sp["id"])) or self._broken_to(sp, a["id"]) is not None)
+
+    def _vow_open(self, a: dict, to: int) -> bool:
+        """G2: whether `a` owes `to` an open come clause: a promise to come, said and held, not yet kept or broken."""
+        return any(r["clauses"][i]["kind"] == "come" for r, i in self._owed(a["id"], to))
+
+    def _vow_file(self, a: dict, sp: dict, rid: int, says: str, apart: bool):
+        """G2: villager `a` has just said `says` to the player's body `sp` (the `reply` event `rid`). Where nothing
+        stands between them, its words are to be read for a promise to come, apart from it (vow_prompt, a call of kind
+        `vow` at temperature 0), off the answer's path: filed here, sent by the next commit (_vow_fly) and landing two
+        ticks on in a held world (pace-2), the next tick otherwise. It is keyed on the reply, so it takes no
+        villager's one call."""
+        from dataclasses import asdict
+        from .events import canonical
+        from .memory import prompt_hash
+        from .minds import MindRequest
+        if not self._vows() or not says or apart or self._possessed(a) or not self._possessed(sp) \
+                or self._vow_standing(a, sp):
+            return
+        tick = self.state["tick"]
+        prompt = vow_prompt(a["name"], sp["name"], says)
+        req = MindRequest("vow", a["id"], tick, prompt, prompt_hash(prompt), {"vow": {"reply": rid, "to": sp["id"]}},
+                          attempt=VOW_ATTEMPT)
+        fields = {k: v for k, v in asdict(req).items() if k not in ("told", "owe", "hear") or v is not None}
+        self.state.setdefault("vowing", {})[str(rid)] = {"req": canonical(fields), "due": tick + (2 if self._pace2() else 1)}
+
+    def _vow_fly(self) -> dict:
+        """G2: called only by Sim._commit, before any reply of the tick is applied. Sends every filed reading not out
+        yet (those of the last tick's replies, and any a restart lost), and returns the readings due now as
+        {reply event: (request, reply)}, unapplied: _commit lands them (_vow_land) after every other reply of the
+        tick, in _order. Replay serves each from the record."""
+        from .minds import MindRequest, ReplayDivergence
+        import json
+        st, tick = self.state, self.state["tick"]
+        filed = st.get("vowing", {})
+        for key in sorted((k for k in filed if int(k) not in self._wfut), key=int):
+            self._wfut[int(key)] = self._send(MindRequest(**json.loads(filed[key]["req"])))
+        due = {}
+        for key in sorted((k for k, f in filed.items() if f["due"] <= tick), key=int):
+            f, rid = filed.pop(key), int(key)
+            req = MindRequest(**json.loads(f["req"]))
+            try:
+                reply = self._wfut.pop(rid).result()
+            except ReplayDivergence:
+                if self.expected is not None:
+                    raise
+                reply = self.mind.decide(req)  # filed in a resumed log's tail, recorded past it: asked live now
+            due[rid] = (req, reply)
+        if not st.get("vowing", True):
+            del st["vowing"]
+        return due
+
+    def _vow_land(self, req, reply, out):
+        """G2: a reading lands, `out` its parsed reply: its mind event (found by the villager, the reply's tick and
+        VOW_ATTEMPT), then, on a
+        yes where nothing stands between the two now and no player has taken the villager, a `come` clause (_vow_made)."""
+        from .memory import tokens
+        rid = req.view["vow"]["reply"]
+        data = {"kind": req.kind, "attempt": req.attempt, "reply": rid}
+        if req.tick != self.state["tick"]:
+            data["filed"] = req.tick
+        eid = self._emit_mind(req, reply, data, [rid], tokens(req.prompt))
+        a, sp = self.state["agents"][req.agent_id], self.state["agents"][req.view["vow"]["to"]]
+        if isinstance(out, dict) and out.get(VOW_KEY) == "yes" and not self._possessed(a) \
+                and not self._vow_standing(a, sp):
+            self._vow_made(a, sp, rid, eid)
+
+    def _vow_made(self, a: dict, sp: dict, rid: int, eid: int) -> int:
+        """G2: `a` said (reply `rid`, read yes in `eid`) that it would come to `sp` later: a `contract` the villager
+        made (`proposed`, `vow`), its one clause a `come` with nothing handed over, due at a's bedtime tomorrow, or the
+        next one after it should that fall under a day after the reply (Steering 15:14Z: a "tomorrow" isn't broken tonight)."""
+        from .sim import TICKS_PER_DAY
+        said = self.events[rid].tick
+        due = a["sleep_tick"] + TICKS_PER_DAY
+        while due - said < TICKS_PER_DAY:
+            due += TICKS_PER_DAY
+        clause = {"by": a["id"], "to": sp["id"], "kind": "come", "what": {}, "due": due, "state": "open", "event": None}
+        cid = self._emit("contract", "rule", a["id"], {"parties": [a["id"], sp["id"]], "with": sp["id"],
+                                                       "clauses": [dict(clause)], "proposed": 1, "vow": rid}, [rid, eid])
+        self.state.setdefault("contracts", {"open": []})["open"].append(
+            {"id": cid, "made": self.state["tick"], "parties": [a["id"], sp["id"]], "clauses": [clause]})
+        self._note(a["id"], f"promised {sp['name']} to come and find them {self._due(due)}")
+        self._note(sp["id"], f"{a['name']} promised to come and find me {self._due(due)}")
+        return cid
+
+    def _vow_due(self, a: dict):
+        """G2: a villager's promises to come, kept as relay-3's come is walked (Sim._come_due). Whether it means to
+        is contract-1's keyed keep roll (`weighed`), drawn the first tick it can be, not 3 hours before due: a promise
+        for later today has to be keepable today. One that means to goes to the body as a `seek` (a `deliver_due`
+        names the clause) once the two have parted (`parted`), in its free time, once a day, not in the body's last
+        waking hour, and from work only in the clause's last hour (LAST_HOUR). Reaching it keeps the word (Sim._progress: `kept`). And one more walk
+        makes good a broken come (`mending` with `walk`): from the day after the breach, once, within mend_days."""
+        from .sim import TICKS_PER_DAY
+        cfg = self._contract_params()
+        if cfg is None or not cfg["vows"] or a["override"] or str(a["id"]) in self.state.get("sick", {}).get("ill", {}):
+            return
+        agents, tick, day = self.state["agents"], self.state["tick"], self.state["tick"] // TICKS_PER_DAY
+        free, rl = self._errand_free(a), self._relay()
+        for rec, i in self._owed(a["id"]):
+            c = rec["clauses"][i]
+            if c["kind"] != "come" or self._rule_waits(a, rec, c) or tick > c["due"]:
+                continue
+            b = agents[c["to"]]
+            if "will" not in c:
+                stream = f"keep:{a['id']}:{rec['id']}:{i}"
+                roll, limit = self.rng.at(stream, c["due"], 0, 999), self._keep_limit(a, b)
+                c["will"] = 1 if roll < limit else 0
+                c["weighed"] = self._emit("weighed", "chance", a["id"], {
+                    "contract": rec["id"], "clause": i, "to": b["id"], "keeps": c["will"], "stream": stream,
+                    "index": c["due"], "roll": roll, "limit": limit}, [rec["id"]])
+            if c["will"] and not c.get("parted"):  # it goes to them only once the two have parted: a promise to
+                if self._near(a, b):  # come later isn't kept by staying where it was said (the G2 play read, $0)
+                    continue
+                c["parted"] = 1
+            if not c["will"] or c.get("tried") == day or b["asleep"] \
+                    or (not free and tick < c["due"] - LAST_HOUR) \
+                    or (b["sleep_tick"] is not None and b["sleep_tick"] - tick <= TICKS_PER_DAY // 24):
+                continue
+            eid = self._emit("deliver_due", "rule", a["id"], {"to": b["id"], "contract": rec["id"], "clause": i},
+                             [rec["id"], c["weighed"]])
+            a["override"] = {"do": "seek", "target": b["id"], "left": min(rl["step_ticks"], max(1, c["due"] - tick)),
+                             "event": eid, "vow": [rec["id"], i]}
+            return
+        for m in self.state.get("contracts", {}).get("mending", []):
+            b = self.events[m["breach"]]
+            if "walk" not in m or b.actor != a["id"] or b.tick // TICKS_PER_DAY >= day:
+                continue
+            w = agents[b.data["to"]]
+            if not free or w["asleep"] or (w["sleep_tick"] is not None and w["sleep_tick"] - tick <= TICKS_PER_DAY // 24):
+                continue
+            eid = self._emit("mend_due", "rule", a["id"], {"to": w["id"], "breach": b.id}, [b.id])
+            a["override"] = {"do": "seek", "target": w["id"], "left": rl["step_ticks"], "event": eid, "mend": b.id}
+            return
+
+    def _vow_reached(self, a: dict, b: dict, holder: dict):
+        """G2: a walk of `a`'s has reached `b`. For a come clause still open: `kept` (nothing changes hands). For a
+        broken one being made good: `mended`, and the walk is done."""
+        from .sim import LISTEN_TICKS
+        eid = None
+        if holder.get("vow") is not None:
+            rec = self._contract(holder["vow"][0])
+            if rec is not None and rec["clauses"][holder["vow"][1]]["state"] == "open":
+                eid = self._perform(rec, holder["vow"][1], [holder["event"]])
+        elif holder.get("mend") is not None:
+            held = self.state.get("contracts", {}).get("mending", [])
+            m = next((m for m in held if m["breach"] == holder["mend"]), None)
+            if m is not None:
+                held.remove(m)
+                if self._broken_to(b, a["id"]) == holder["mend"]:
+                    eid = self._mend(a, b, holder["mend"], holder["event"])
+        if eid is not None and self._possessed(b) and a["override"] is None:  # beside the body, as `came` stays
+            a["override"] = {"do": "stay", "target": None, "place": self._dest(a), "event": eid, "left": LISTEN_TICKS,
+                             "talk": True}
+
+    def _vow_walk_failed(self, a: dict, holder: dict):
+        """G2: a walk that ran out without reaching the body: a come's is tried again tomorrow; a mend's is spent."""
+        from .sim import TICKS_PER_DAY
+        if holder.get("vow") is not None:
+            rec = self._contract(holder["vow"][0])
+            if rec is not None:
+                rec["clauses"][holder["vow"][1]]["tried"] = self.state["tick"] // TICKS_PER_DAY
+        elif holder.get("mend") is not None:
+            held = self.state.get("contracts", {}).get("mending", [])
+            self.state["contracts"]["mending"] = [m for m in held if m["breach"] != holder["mend"]]

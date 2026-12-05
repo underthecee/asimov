@@ -13,6 +13,7 @@ const DUE_MIN := 6                          # contracts.DUE_MIN: a due time is a
 const MAX_DAYS := 2                         # contracts.DEFAULTS: max_days, max_food, max_coin
 const MAX := {"food": 3, "coin": 30}
 const SOON := 12                            # contract-1b: two hours, in ticks; a clause you owe this near its due time is said once
+const VISIT := "a visit"                    # contracts.VOW_WHAT: G2's promise to come, where goods would be named
 
 
 static func held(act: Dictionary) -> bool:
@@ -41,7 +42,7 @@ static func when(due, tick: int) -> String:
 	if due == null:
 		return "when you next meet"
 	var days: int = int(due) / DAY - tick / DAY
-	var slot := str(SLOTS.get(int(due) % DAY, "then"))
+	var slot := str(SLOTS.get(int(due) % DAY, "bedtime"))  # G2: a promise to come falls due at a bedtime
 	if days == 0:
 		return "by %s today" % slot
 	if days == 1:
@@ -57,6 +58,11 @@ static func side(picked: Dictionary) -> Dictionary:
 		if n > 0:
 			out[k] = n
 	return out
+
+
+static func goods(c: Dictionary) -> String:
+	## A clause's goods in words, or G2's "a visit" for a promise to come.
+	return VISIT if str(c.get("kind", "hand")) == "come" else Offer.words(c.get("what", {}), {})
 
 
 static func later(give: Dictionary, want: Dictionary, due: int):
@@ -106,7 +112,7 @@ static func take(book: Dictionary, e: Dictionary, me_id: int) -> void:
 			var clauses := []
 			for c in d["clauses"]:
 				clauses.append({"by": int(c["by"]), "to": int(c["to"]), "what": c.get("what", {}), "due": c.get("due"),
-						"state": str(c.get("state", "open"))})
+						"state": str(c.get("state", "open")), "kind": str(c.get("kind", "hand"))})
 			book[int(e["id"])] = clauses
 		"kept", "breach", "missed", "mended":
 			var cid := int(d.get("contract", -1))
@@ -136,12 +142,17 @@ static func lines(book: Dictionary, me_id: int, names: Dictionary, tick: int) ->
 			var other := int(c["to"]) if int(c["by"]) == me_id else int(c["by"])
 			var who := str(names.get(other, "someone"))
 			var first := str(names.get(other, "Someone"))  # where the name opens the line
-			var what := Offer.words(c["what"], {})
+			var what := goods(c)
+			var come: bool = c["kind"] == "come"
 			var key := int(c["due"]) if c["due"] != null else 1 << 30
 			if c["state"] == "open" and int(c["by"]) == me_id:
 				mine.append([key, "You owe %s %s %s." % [who, what, when(c["due"], tick)]])
 			elif c["state"] == "open":
 				theirs.append([key, "%s owes you %s %s." % [first, what, when(c["due"], tick)]])
+			elif c["state"] == "broken" and come and int(c["by"]) == me_id:
+				broken.append([key, "[color=#e07070]You broke your word to %s: you never came. Go to them and settle to make good.[/color]" % who])
+			elif c["state"] == "broken" and come:
+				broken.append([key, "[color=#e07070]%s broke their word to you: they never came.[/color]" % first])
 			elif c["state"] == "broken" and int(c["by"]) == me_id:
 				broken.append([key, "[color=#e07070]You broke your word to %s: %s is still owed. Hand it over to make good.[/color]" % [who, what]])
 			elif c["state"] == "broken":
@@ -171,6 +182,6 @@ static func due_soon(book: Dictionary, me_id: int, names: Dictionary, tick: int,
 				continue
 			said[key] = true
 			out.append([int(c["due"]), "[color=#e0b050]Due soon: you owe %s %s %s.[/color]" % [
-					str(names.get(int(c["to"]), "someone")), Offer.words(c["what"], {}), when(c["due"], tick)]])
+					str(names.get(int(c["to"]), "someone")), goods(c), when(c["due"], tick)]])
 	out.sort_custom(func(a, b): return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))
 	return out.map(func(x): return x[1])

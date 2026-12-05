@@ -490,13 +490,31 @@ static func promise_line(e: Dictionary, me_id: int, names: Dictionary) -> String
 			if str(c.get("state", "")) != "open":
 				continue
 			var owes := "%s owe%s %s %s %s" % [_who(c["by"], me_id, names), "" if int(c["by"]) == me_id else "s",
-					_who(c["to"], me_id, names), Offer.words(c.get("what", {}), {}), Promises.when(c.get("due"), tick)]
+					_who(c["to"], me_id, names), Promises.goods(c), Promises.when(c.get("due"), tick)]
 			said.append(owes)
 		var line := "%s and %s make a promise%s." % [a, b, "" if said.is_empty() else ": " + "; ".join(said)]
 		var mine: bool = d.get("parties", []).any(func(p): return int(p) == me_id)
 		return "[color=#80d080]%s[/color]" % line if mine else line
 	var to := _who(d.get("to"), me_id, names)
 	var to_me: bool = d.get("to") != null and int(d["to"]) == me_id
+	# G2: a promise to come hands nothing over (its `kept`, `mended` and `breach` name an empty side; its `missed` says so)
+	var side = d.get("owed", {}) if e["kind"] == "breach" else d.get("gives")
+	var come: bool = d.get("come", 0) == 1 if e["kind"] == "missed" else side is Dictionary and Offer.empty(side)
+	if come:
+		var mine := by_me or to_me
+		match e["kind"]:
+			"kept":
+				var line := "%s came to find %s, as promised." % [a, to]
+				return "[color=#80d080]%s[/color]" % line if mine else line
+			"mended":
+				var line := "%s came to find %s late and made good a broken word." % [a, to]
+				return "[color=#80d080]%s[/color]" % line if mine else line
+			"breach":
+				var line := "%s broke %s word to %s: %s never came." % [a, "your" if by_me else "their", to, "you" if by_me else "they"]
+				return "[color=#e07070]%s[/color]" % line if mine else line
+			"missed":
+				return "%s couldn't come to %s as %s promised: it is now due %s." % [a, to, "you" if by_me else "they",
+						Promises.when(d.get("due"), tick)]
 	match e["kind"]:
 		"kept":
 			var line := "%s handed %s %s, as promised." % [a, to, Offer.words(d.get("gives", {}), {})]
