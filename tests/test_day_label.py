@@ -37,3 +37,20 @@ def test_every_note_keeps_its_tick_beside_it():
     sim.run_until(TICKS_PER_DAY // 2)
     for a in sim.state["agents"]:
         assert len(a["recent"]) == len(a["recent_ticks"]) and all(t <= sim.state["tick"] for t in a["recent_ticks"])
+
+
+def test_a_today_note_from_before_midnight_names_its_day():
+    """Steering 18:45Z: a "# Today" note made on another day than now leads with its day; the rest keep bare HH:MM."""
+    from asiimov.memory import render_files
+    sim = Sim(3, 12, StubMind())
+    sim.run_until(TICKS_PER_DAY - 3)  # Day 1, 23:30
+    a = next(x for x in sim.state["agents"] if not x["asleep"])
+    a["recent"], a["recent_ticks"] = [], []
+    sim._note(a["id"], "went to find a friend")
+    sim.state["tick"] = TICKS_PER_DAY + 2  # Day 2, 00:20, before the fold
+    sim._note(a["id"], "sat by the fire")
+    today = render_files(a, sim.state)["recent.md"].split("\n")[1:]
+    assert today == ["- day 1 23:30 went to find a friend", "- 00:20 sat by the fire"]
+    a.pop("recent_ticks")  # a state from before 69 shows its notes as they were
+    assert render_files(a, sim.state)["recent.md"].split("\n")[1:] == ["- 23:30 went to find a friend",
+                                                                       "- 00:20 sat by the fire"]

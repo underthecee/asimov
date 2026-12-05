@@ -11,6 +11,7 @@ import re
 from . import claims as claim_rules
 from .claims import HEADING as TOLD_HEADING
 from .params import VALUES
+from .sim_base import TICKS_PER_DAY
 
 SECTION_BUDGETS = {  # approximate tokens (chars / 4)
     "schema": 300, "soul": 400, "core": 300, "goals": 200, "relationships": 150,
@@ -290,6 +291,18 @@ def render_intent(agent: dict, state: dict, named: bool = False) -> str:
     return "\n\n# My intentions\n" + f"- {it['goal']}: now {desc[0]}" + (f"; then {', '.join(desc[1:])}" if desc[1:] else "")
 
 
+def _today(agent: dict, state: dict) -> list[str]:
+    """The "# Today" notes. 69: a note made on another day than now (before midnight, read before the bedtime fold)
+    leads with its day, "day N HH:MM ...", as Earlier's lines do; a bare HH:MM there read as later today (Steering
+    2026-12-05 18:45Z). A state from before 69 (no `recent_ticks`) shows its notes as they were."""
+    ticks = agent.get("recent_ticks", [])
+    if len(ticks) != len(agent["recent"]) or "tick" not in state:
+        return list(agent["recent"])
+    today = state["tick"] // TICKS_PER_DAY
+    return [r if at // TICKS_PER_DAY == today else f"day {at // TICKS_PER_DAY + claim_rules.FIRST_DAY} {r}"
+            for r, at in zip(agent["recent"], ticks)]
+
+
 def render_files(agent: dict, state: dict, named: bool = False) -> dict[str, str]:
     """Render the agent's markdown map from state. `named`: people by name only (an answer's prompt)."""
     rel_lines = [line for _, line in _relationship_lines(agent, state, named)]
@@ -302,7 +315,7 @@ def render_files(agent: dict, state: dict, named: bool = False) -> dict[str, str
             + render_intent(agent, state, named),
         "relationships.md": "# People I know\n" + "\n".join(rel_lines),
         "beliefs.md": "# What I believe\n" + "\n".join(belief_lines),
-        "recent.md": "# Today\n" + "\n".join(f"- {r}" for r in agent["recent"]),
+        "recent.md": "# Today\n" + "\n".join(f"- {r}" for r in _today(agent, state)),
         "episodes.md": "# Earlier\n" + "\n".join(f"- [{e['importance']}] {e['text']}" for e in agent["episodes"]),
     }
 
