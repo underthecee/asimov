@@ -85,6 +85,15 @@ OWE_SETTLED = ("you owe them", "nothing: no deal stands between {who} and me, an
 OWE_LINES = ("I owe you nothing, {who}. No deal stands between us.",
              "There's no deal between us, {who}, so I owe you nothing.",
              "No promise stands between you and me, {who}. I owe you nothing.")
+# contract-2b (Steering 2026-12-05 11:13Z, after 62's AI playtest, plan/contract-1-spec.md "Steering on 62's AI
+# playtest", A): a villager that handed the player what it promised a tick before was asked "Are you still bringing
+# me that food you promised?" and said "I owe you nothing ... No deal stands between us": true, and read as a denial.
+# Where the listener handed the speaker a promised clause since the speaker last woke (a `kept`, or a `mended` for
+# one it broke), the settled answer names it instead. Fixed words with the promise's own goods, drawn as OWE_LINES
+# are (the same stream and index): no mind call, no read.
+KEPT_LINES = ("I handed you the {what} I promised, {who}. We're square.",
+              "You have the {what} I promised you, {who}. We're square.",
+              "I gave you the {what} I promised, {who}. We're square now.")
 # The words read, twice (2026-12-03, 12 of 12 each time): a villager handed something now for what it only promises
 # said "Here's your coin", handing the payment back in words, whichever way the sentence put it. Steering 08:12Z,
 # in relay-1b's state-first form: its answer opens with one field whose only value is the truth, and the words
@@ -264,6 +273,17 @@ class Contracts:
         if self._broken_to(a, sp["id"]) is not None:  # contract-1d: nor where the speaker broke its word to the
             return None  # listener and hasn't made good: "no deal stands between us" would be false (third AI session)
         return tail.replace(OWE_NOTHING, OWE_CLAIMED), [OWE_SETTLED[0], OWE_SETTLED[1].format(who=sp["name"])]
+
+    def _kept_to(self, a: dict, sp: dict):
+        """contract-2b: the latest promised clause `a` handed `sp` (its `kept`, or the `mended` that made good one it
+        broke) since `sp` last woke, or None. The settled answer then names it (KEPT_LINES)."""
+        since = sp.get("wake_tick") or 0
+        for e in reversed(self.events):
+            if e.tick < since:
+                return None
+            if e.kind in ("kept", "mended") and e.actor == a["id"] and e.data["to"] == sp["id"]:
+                return e
+        return None
 
     def _owed_said(self, by: int, to: int) -> list:
         """What `by` owes `to` under open clauses, each as it is said: "5 coin by noon tomorrow". A clause that
