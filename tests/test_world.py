@@ -260,7 +260,8 @@ GOLDEN = {"1": "fa6d1e9898c97fe570590e1ad322d952375b2941c4828001b5ea933c6e4d369b
           "66": "9fced8f7cda22ebfc22a66c2429194b5d089481ed6c427a0d4ac4c5a045e8e00",  # asks-wording-9, after deliberate-fly: `asks` is read at temperature 0 on words read 9's arm R question; this world differs from 65 by the engine name alone
           "67": "d0f6f100eefe5052a1dcc6975c79d654e0810bfc8f2ac81b478f2863bf5fa23b",  # G2, after asks-wording-9: in a world whose contracts stake holds `vows`, a villager's reply that promises to come to the player later is read and held as a promise to come; this world (no vows) differs from 66 by the engine name alone
           "68": "397b433620c9a983e58acc4649cbbcdb1bdc7dfaee9af4391182a4ab279798a7",  # come-2, after G2: a promise to come wakes its promisee in its own words, and a vow's contract carries the reply's words; this world (no vows) differs from 67 by the engine name alone
-          "69": "d0e6ba7a5c69c93c08fafee8882c43f71fd58106fbd69da5ad815d5511ab0853"}  # day-label, after come-2: a note goes into Earlier under the day it was made, not the day the reflection lands on; every agent keeps `recent_ticks`
+          "69": "d0e6ba7a5c69c93c08fafee8882c43f71fd58106fbd69da5ad815d5511ab0853",  # day-label, after come-2: a note goes into Earlier under the day it was made, not the day the reflection lands on; every agent keeps `recent_ticks`
+          "70": "29c9dd1afc180f1e777480b0eb32f7a35c21fa78774850bfa5dde4cdbaa3306f"}  # core-day, after day-label: a core line led by a bare HH:MM takes its note's day
 
 
 def test_log_changes_bump_the_engine_version():
