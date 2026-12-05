@@ -186,8 +186,11 @@ def test_the_reading_and_the_no_are_the_words_the_words_reads_passed():
     A change here is a new wording, and a new read."""
     assert llm.asks_prompt("Rine Rolen", "Kane Midemi", "Tell Anri Isneor to come find me.", "Anri Isneor") == (
         'Reply with JSON only: {"come":"no|yes"}\n\nRine Rolen said to Kane Midemi: "Tell Anri Isneor to come find me."'
-        "\n\nDoes this line ask for Anri Isneor to come to Rine Rolen? yes only if Rine Rolen's words want Anri Isneor"
-        " to come to, find or visit Rine Rolen. A message for Anri Isneor to hear, with no such wish in it, is no.")
+        "\n\nDoes this line ask for Anri Isneor to come to Rine Rolen? A visit request is any wish of Rine Rolen's that"
+        " Anri Isneor come to Rine Rolen, find or visit Rine Rolen, stop by or drop by, be sent Rine Rolen's way, or come"
+        " and see Rine Rolen, now or later, whether said as an order, a question or a wish, and whether or not Kane"
+        " Midemi is asked to pass it on. That is yes. News, feelings, thanks or greetings for Anri Isneor, with no wish"
+        " that Anri Isneor come, is no. So is Rine Rolen going to Anri Isneor.")
     assert COME_STATES == {"yes": "yes, when you have time of your own", "no": "no: I am not going to {asker}, now or later"}
     assert come_state("no", "Rine Rolen") == "no: I am not going to Rine Rolen, now or later"
     assert come_state("yes", "Rine Rolen") == "yes, when you have time of your own"

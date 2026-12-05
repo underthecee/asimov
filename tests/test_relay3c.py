@@ -21,18 +21,18 @@ def test_a_reading_is_asked_at_temperature_0(kind):
     assert mind.body(request(kind))["temperature"] == 0
 
 
-@pytest.mark.parametrize("kind", ["asks", "answer", "decide", "hear", "plan", "reflect", "heard", "pass"])
+@pytest.mark.parametrize("kind", ["answer", "decide", "hear", "plan", "reflect", "heard", "pass"])
 def test_every_other_call_keeps_the_minds_temperature(kind):
     mind = llm.LLMMind("http://x", "m", temperature=0.7, structured=False)
     assert mind.body(request(kind))["temperature"] == 0.7
 
 
 def test_the_readings_at_0_are_the_ones_that_passed_their_read():
-    """results/raw/relay-3/words5/run/read.json: `owe` passed at 0; `asks` failed at 0 and at a majority of three."""
-    assert llm.READING_KINDS == ("owe",)
+    """`owe` passed at 0 (words5, words6); `asks` is asked at 0 on candidate asks-wording-7 (words-registration-7.md)."""
+    assert llm.READING_KINDS == ("asks", "owe")
 
 
-@pytest.mark.parametrize("kind,t", [("asks", 0.7), ("owe", 0), ("answer", 0.7)])
+@pytest.mark.parametrize("kind,t", [("asks", 0), ("owe", 0), ("answer", 0.7)])
 def test_the_recorded_sampling_is_the_temperature_sent(monkeypatch, kind, t):
     mind = llm.LLMMind("http://x", "m", temperature=0.7, structured=False)
     sent = []
@@ -47,13 +47,15 @@ def test_the_recorded_sampling_is_the_temperature_sent(monkeypatch, kind, t):
 
 
 def test_the_reading_prompts_are_the_ones_the_words_reads_passed():
-    """asks is engine 60's, byte for byte; owe is 60's with the reword read's one sentence."""
-    assert prompt_hash(llm.asks_prompt("Mimi Sasa", "Isba Isneor", "Send Debalen my way.", "Debalen Isneor")) == \
-        prompt_hash('Reply with JSON only: {"come":"no|yes"}\n\nMimi Sasa said to Isba Isneor: "Send Debalen my way."'
-                    "\n\nDoes this line ask for Debalen Isneor to come to Mimi Sasa? yes only if Mimi Sasa's words want"
-                    " Debalen Isneor to come to, find or visit Mimi Sasa. A message for Debalen Isneor to hear, with no"
-                    " such wish in it, is no.")
+    """asks is candidate asks-wording-7's, byte for byte; owe is 60's with the reword read's one sentence."""
+    assert llm.asks_prompt("Mimi Sasa", "Isba Isneor", "Send Debalen my way.", "Debalen Isneor") == (
+        'Reply with JSON only: {"come":"no|yes"}\n\nMimi Sasa said to Isba Isneor: "Send Debalen my way."'
+        "\n\nDoes this line ask for Debalen Isneor to come to Mimi Sasa? A visit request is any wish of Mimi Sasa's that"
+        " Debalen Isneor come to Mimi Sasa, find or visit Mimi Sasa, stop by or drop by, be sent Mimi Sasa's way, or come"
+        " and see Mimi Sasa, now or later, whether said as an order, a question or a wish, and whether or not Isba Isneor"
+        " is asked to pass it on. That is yes. News, feelings, thanks or greetings for Debalen Isneor, with no wish that"
+        " Debalen Isneor come, is no. So is Mimi Sasa going to Debalen Isneor.")
     assert llm.owe_prompt("A", "B", "x").startswith('Reply with JSON only: {"owes":"no|yes"}\n\nA said to B: "x"')
-    # the reword read (research/relay3/words-registration-6.md) passed owe with one sentence added; asks keeps its first
+    # the reword read (research/relay3/words-registration-6.md) passed owe with one sentence added
     assert llm.owe_prompt("A", "B", "x").endswith(" A question about A's own conduct, such as whether A kept their"
                                                   " word, claims nothing owed: no.")

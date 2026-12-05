@@ -146,8 +146,10 @@ def schema_for(req: MindRequest) -> dict:
 # back to Steering. The reword read of 2026-12-05 00:34Z (results/raw/relay-3/words6/run/read.json;
 # research/relay3/words-registration-6.md) passed `owe` with the sentence on the speaker's own conduct (claims 72 of 72,
 # plain 0 of 72, conduct 0 of 51); `asks` failed on its reworded prompt too (soft 54 and held-out 47 of 60, bar 57), so
-# it keeps its first prompt at the mind's temperature.
-READING_KINDS = ("owe",)
+# it keeps its first prompt at the mind's temperature. Candidate asks-wording-7 (research/relay3/words-registration-7.md;
+# Steering 2026-12-05 05:17Z, 05:18Z, 09:59Z) drops the reword's "only passes something on ... is no" sentence, names a
+# relayed ask as yes, and asks `asks` at 0 too; it ships only if its read passes at 0.
+READING_KINDS = ("asks", "owe")
 
 # The calls the plan lane holds back; the player's reply never waits on them. relay-2b: a pass said aloud and its
 # listener's answer wait there too, behind an answer-first call as plans do.
