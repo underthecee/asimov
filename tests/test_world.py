@@ -258,7 +258,8 @@ GOLDEN = {"1": "fa6d1e9898c97fe570590e1ad322d952375b2941c4828001b5ea933c6e4d369b
           "64": "4cbf0622465f85bb048b1106fe725d3aeeab4a1bb9742a9fab82732a2107318c",  # contract-2b, after heard-1: a settled line names a promise just handed over; this world differs from 63 by the engine name alone
           "65": "63f705376c30ee2d385c193e4cf6f68f091b6f082bb76c76ba77bbd3e1a01398",  # deliberate-fly, after contract-2b (64, #149): in a held world with a player, a villager's deliberation lands two ticks after it is filed; this world (no player held) differs from 64 by the engine name alone
           "66": "9fced8f7cda22ebfc22a66c2429194b5d089481ed6c427a0d4ac4c5a045e8e00",  # asks-wording-9, after deliberate-fly: `asks` is read at temperature 0 on words read 9's arm R question; this world differs from 65 by the engine name alone
-          "67": "d0f6f100eefe5052a1dcc6975c79d654e0810bfc8f2ac81b478f2863bf5fa23b"}  # G2, after asks-wording-9: in a world whose contracts stake holds `vows`, a villager's reply that promises to come to the player later is read and held as a promise to come; this world (no vows) differs from 66 by the engine name alone
+          "67": "d0f6f100eefe5052a1dcc6975c79d654e0810bfc8f2ac81b478f2863bf5fa23b",  # G2, after asks-wording-9: in a world whose contracts stake holds `vows`, a villager's reply that promises to come to the player later is read and held as a promise to come; this world (no vows) differs from 66 by the engine name alone
+          "68": "397b433620c9a983e58acc4649cbbcdb1bdc7dfaee9af4391182a4ab279798a7"}  # come-2, after G2: a promise to come wakes its promisee in its own words, and a vow's contract carries the reply's words; this world (no vows) differs from 67 by the engine name alone
 
 
 def test_log_changes_bump_the_engine_version():
