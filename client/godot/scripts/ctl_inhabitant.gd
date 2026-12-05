@@ -47,6 +47,12 @@ var halts := {}              # villager id -> the tick they walk on: those who s
 var got_past := false        # an act of yours went through since your last one that failed: its "could not" is old news
 var row_order := []          # hold-2: the people rows of "What you can do" and the Things buttons, in an order that doesn't jump
 var act_rows := []           # the actions that name nobody, each in a row of its own that never moves (Keys.slots)
+var row_slots := {}          # C1: villager id -> the actions in their row, each in a slot that doesn't move under the pointer
+var menu_hover := false      # C1: the pointer is on "What you can do": nothing there moves or goes until it leaves
+var thing_slots := []        # C1: the Things buttons, by [action, target, thing], in slots that don't move under the pointer
+var thing_seen := {}         # their labels, kept while a slot is held after the thing went
+var hover_forced := -1       # tests only (test_gives_live.gd): 0 or 1 stands for where the pointer is
+var armed := {}              # C3: the give pressed once, {action, target, thing, at}, sent by a second press
 var here_at := Vector2i.ZERO # the tile "Here with you" last counted steps from, while someone waits for you
 var talk_order := []         # hold-2: the Talk box's list, likewise
 var goods_pin := []          # hold-2: the last changes to what you carry, each a line, pinned above the feed
@@ -104,10 +110,26 @@ func process(delta: float) -> void:
 		if ui["wait"].custom_minimum_size.y != two:
 			ui["wait"].custom_minimum_size.y = two
 		_walk_keys(delta)
+		_hold_menu()
 		# someone stopped for you: the steps to them are counted from where your body is drawn, as you walk
 		if not client.view.is_empty() and Keys.tile(me_tiles()) != here_at and not Words.waiting(client.view, halts).is_empty():
 			here_at = Keys.tile(me_tiles())
 			ui["here"].text = Words.here(client.view, doing, halts, names, client.ticks_per_day(), here_at)
+
+
+func _hold_menu() -> void:
+	## C1: while the pointer is on "What you can do", its rows and buttons hold their places (Keys.held); once it
+	## leaves, the list closes up. C3: an armed give that wasn't pressed again in time goes back to plain.
+	var scroll: Control = ui["acts_scroll"]
+	var on := scroll.is_visible_in_tree() and scroll.get_global_rect().has_point(scroll.get_global_mouse_position()) \
+			if hover_forced < 0 else hover_forced == 1
+	var lapsed := not armed.is_empty() and Time.get_ticks_msec() - int(armed["at"]) > Words.CONFIRM_MS
+	if lapsed:
+		armed = {}
+	if on != menu_hover or lapsed:
+		menu_hover = on
+		if not client.view.is_empty():
+			_rebuild_menu()
 
 
 func _panel(parent: Control, title: String, expand := false) -> RichTextLabel:
@@ -224,6 +246,7 @@ func _build_inhabit_ui() -> void:
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	lower.add_child(scroll)
+	ui["acts_scroll"] = scroll
 	var menu := VBoxContainer.new()
 	menu.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(menu)
@@ -801,11 +824,23 @@ func _choose(action: String, target: int, place: String, label: String, thing: i
 	if action in Words.OFFER_ACTS:  # deal-1: an offer has two sides to pick first; the Trade panel sends it
 		_trade_open(target)
 		return
-	if ui["ahead"].button_pressed and not action in ["agree", "decline"] and thing < 0:  # a thing is acted on now
+	var planning: bool = ui["ahead"].button_pressed and not action in ["agree", "decline"] and thing < 0
+	# C3: a give is armed by its first press whether it would be sent now or lined up in the plan (Review of #150:
+	# with Plan ahead on, a queued give went at once, as nothing else was pending)
+	if (planning or pending.is_empty()) and Words.needs_confirm(armed, action, target, thing, Time.get_ticks_msec()):
+		armed = {"action": action, "target": target, "thing": thing, "at": Time.get_ticks_msec()}
+		var short: String = Words.SHORT.get(action, label) if thing < 0 else label
+		_append(ui["feed"], "[color=#f0c060]%s[/color]\n" % Words.confirm_line(action, short,
+				str(names.get(target, "them")), int(client.view.get("food_price", 0))))
+		_refresh_inhabit()
+		return
+	if planning:  # a thing is acted on now
+		armed = {}
 		if plan_q.size() < Plan.MAX_STEPS:
 			plan_q.append(Plan.step(action, target, place, label))
 		_plan_run()
 	elif pending.is_empty():
+		armed = {}
 		pending = {"id": client.act(action, target, place, "", "", -1, thing), "label": label, "tick": int(client.view["tick"])}
 	_refresh_inhabit()
 
@@ -1134,7 +1169,9 @@ func _rebuild_menu() -> void:
 	var things := Words.thing_items(v, names)  # things-1: what the offer lets you do with a thing
 	# hold-2: a person's row and their Things button keep their place while that person stays, and someone
 	# arriving goes to the end (they were in id order, so an arrival pushed every later row down under the pointer)
-	row_order = Keys.stable(row_order, (items + things).map(func(x): return int(x["target"])).filter(func(t): return t >= 0))
+	# C1: and while the pointer is on the list, someone who left keeps their row too, greyed, until it moves off
+	row_order = Keys.held(row_order, (items + things).map(func(x): return int(x["target"])).filter(func(t): return t >= 0),
+			menu_hover)
 	items = Keys.by_order(items, row_order)
 	things = Keys.by_order(things, row_order)
 	# relay playtest (fault A): "Buy food at the market" appeared above "Go to the market" on arriving, under a
@@ -1142,7 +1179,8 @@ func _rebuild_menu() -> void:
 	# good, greyed while the server doesn't offer it; only an offered one can be pressed.
 	act_rows = Keys.slots(act_rows, items.filter(func(x): return int(x["target"]) < 0).map(func(x): return x["action"]),
 			client.welcome.get("verbs", {}).get("act", {}).get("action", []).filter(func(a): return a in Plan.ANYWHERE))
-	var key := JSON.stringify([items, pending.get("id"), cooling, v.get("asks", []), ahead, things, act_rows])
+	var key := JSON.stringify([items, pending.get("id"), cooling, v.get("asks", []), ahead, things, act_rows, row_order,
+			menu_hover, armed, thing_slots])
 	if key == _menu_key:
 		return
 	_menu_key = key
@@ -1182,16 +1220,35 @@ func _rebuild_menu() -> void:
 			ab.tooltip_text = "Too soon after your last ask or purchase."
 		ab.pressed.connect(_choose.bind(act, -1, "", ab.text))
 		box.add_child(ab)
-	if not things.is_empty():  # things-1: a row for what lies in reach or is in your hands, under the fixed rows
+	# C1: the Things buttons hold their slots too while the pointer is on the list; one gone is greyed in place
+	var thing_now := {}
+	for it in things:
+		thing_now[JSON.stringify([it["action"], int(it["target"]), int(it["thing"])])] = it
+	for k in thing_now:
+		thing_seen[k] = thing_now[k]["label"]
+	thing_slots = Keys.held(thing_slots, thing_now.keys(), menu_hover)
+	for k in thing_seen.keys():
+		if not thing_slots.has(k):
+			thing_seen.erase(k)
+	if not thing_slots.is_empty():  # things-1: a row for what lies in reach or is in your hands, under the fixed rows
 		var trow := HFlowContainer.new()
 		var tlab := Label.new()
 		tlab.text = "Things:"
 		trow.add_child(tlab)
-		for it in things:
+		for k in thing_slots:
 			var tb := Button.new()
-			tb.text = it["label"]
-			tb.disabled = not pending.is_empty()
-			tb.pressed.connect(_choose.bind(it["action"], int(it["target"]), "", it["label"], int(it["thing"])))
+			tb.text = thing_seen[k]
+			if not thing_now.has(k):
+				tb.disabled = true
+				tb.tooltip_text = "Not something you can do right now."
+			else:
+				var it: Dictionary = thing_now[k]
+				tb.disabled = not pending.is_empty()
+				if str(armed.get("action", "")) == it["action"] and int(armed.get("thing", -1)) == int(it["thing"]) \
+						and int(armed.get("target", -2)) == int(it["target"]):
+					tb.add_theme_color_override("font_color", Color(0.94, 0.75, 0.38))  # C3: armed, press again
+					tb.tooltip_text = "Press again to give."
+				tb.pressed.connect(_choose.bind(it["action"], int(it["target"]), "", it["label"], int(it["thing"])))
 			trow.add_child(tb)
 		box.add_child(trow)
 	if items.is_empty() and things.is_empty():
@@ -1201,22 +1258,16 @@ func _rebuild_menu() -> void:
 	var rows := {}  # one row of short buttons per person; the actions that name nobody come first
 	# Who's waiting on your answer has their yes and no in a row of their own at the top (below). Their ordinary
 	# row stays where it was (hold-2): moving it first pushed every other row down as the ask arrived.
+	var offer_of := {}  # villager id -> {action: its item}, as the server offers them now
 	for it in items:
 		var t := int(it["target"])
-		if not Words.shown(it, present):
-			continue
-		var b := Button.new()
-		b.text = Words.action_label(it["action"], names.get(t, "#%d" % t)) if t < 0 else Words.SHORT.get(it["action"], it["action"])
-		b.disabled = not pending.is_empty() and not ahead
-		if cooling and it["action"] in Words.RATED and not ahead:
-			b.disabled = true
-			b.tooltip_text = "Too soon after your last ask or purchase."
-		var label := Words.action_label(it["action"], names.get(t, "#%d" % t))
-		b.pressed.connect(_choose.bind(it["action"], int(it["target"]), "", label))
-		if t < 0:
-			continue  # it has its fixed row above
+		if t < 0 or not Words.shown(it, present):
+			continue  # one that names nobody has its fixed row above
 		if it["action"] in ["agree", "decline"]:  # the answer to an ask: its own row at the top (aipt1 fix 1)
-			b.disabled = not pending.is_empty()  # never queued behind a plan: it goes now (aipt1 fix 3)
+			var ab := Button.new()
+			ab.text = Words.SHORT.get(it["action"], it["action"])
+			ab.disabled = not pending.is_empty()  # never queued behind a plan: it goes now (aipt1 fix 3)
+			ab.pressed.connect(_choose.bind(it["action"], t, "", Words.action_label(it["action"], names.get(t, "#%d" % t))))
 			if not rows.has("answer%d" % t):
 				var who := Label.new()
 				who.text = "Answer %s:" % names.get(t, "#%d" % t)
@@ -1224,19 +1275,48 @@ func _rebuild_menu() -> void:
 				rows["answer%d" % t] = HFlowContainer.new()
 				rows["answer%d" % t].add_child(who)
 				ui["answers"].add_child(rows["answer%d" % t])
-			b.add_theme_color_override("font_color", Color(0.94, 0.75, 0.38))
-			rows["answer%d" % t].add_child(b)
+			ab.add_theme_color_override("font_color", Color(0.94, 0.75, 0.38))
+			rows["answer%d" % t].add_child(ab)
 			continue
-		if not rows.has(t):
-			var who := Label.new()
-			var tags := [roles.get(t, "")] if roles.get(t, "") != "" else []
-			if present.get(t, false):
-				tags.append("family")
-			who.text = names.get(t, "#%d" % t) + (" (%s)" % ", ".join(tags) if not tags.is_empty() else "") + ":"
-			rows[t] = HFlowContainer.new()
-			rows[t].add_child(who)
-			box.add_child(rows[t])
-		rows[t].add_child(b)
+		if not offer_of.has(t):
+			offer_of[t] = {}
+		offer_of[t][it["action"]] = it
+	# C1: each person's buttons sit in slots that don't move while the pointer is on the list: one the server
+	# stopped offering stays where it was, greyed (in 62's AI playtest "ask for food" went and "give a coin" slid
+	# under the pointer, and 3 coin went to the wrong villager). Off the list, the row closes up.
+	for t in row_slots.keys():
+		if not row_order.has(t):
+			row_slots.erase(t)
+	for t in row_order:
+		var now: Dictionary = offer_of.get(t, {})
+		row_slots[t] = Keys.held(row_slots.get(t, []), now.keys(), menu_hover)
+		if row_slots[t].is_empty():
+			continue  # a Things button alone names them
+		var who := Label.new()
+		var tags := [roles.get(t, "")] if roles.get(t, "") != "" else []
+		if present.get(t, false):
+			tags.append("family")
+		who.text = names.get(t, "#%d" % t) + (" (%s)" % ", ".join(tags) if not tags.is_empty() else "") + ":"
+		rows[t] = HFlowContainer.new()
+		rows[t].add_child(who)
+		box.add_child(rows[t])
+		for act in row_slots[t]:
+			var b := Button.new()
+			b.text = Words.SHORT.get(act, act)
+			var label := Words.action_label(act, names.get(t, "#%d" % t))
+			if not now.has(act):
+				b.disabled = true
+				b.tooltip_text = "Not something you can do right now."
+			else:
+				b.disabled = not pending.is_empty() and not ahead
+				if cooling and act in Words.RATED and not ahead:
+					b.disabled = true
+					b.tooltip_text = "Too soon after your last ask or purchase."
+				if str(armed.get("action", "")) == act and int(armed.get("target", -2)) == t:
+					b.add_theme_color_override("font_color", Color(0.94, 0.75, 0.38))  # C3: armed, press again to give
+					b.tooltip_text = "Press again to give."
+				b.pressed.connect(_choose.bind(act, t, "", label))
+			rows[t].add_child(b)
 
 
 func _wait_text() -> String:

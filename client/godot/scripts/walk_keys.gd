@@ -84,6 +84,19 @@ static func slots(rows: Array, offered: Array, known: Array = []) -> Array:
 	return out
 
 
+static func held(order: Array, ids: Array, hold: bool) -> Array:
+	## C1 (62's AI playtest: 2 of 7 asks reached the wrong villager, and a misclick gave 3 coin away): while the
+	## pointer is on the list (`hold`), nothing in it moves or goes. What is no longer there keeps its place (the
+	## caller greys it) and anything new goes to the end. Off the list it is `stable`: what left is dropped.
+	if not hold:
+		return stable(order, ids)
+	var out := order.duplicate()
+	for x in ids:
+		if not out.has(x):
+			out.append(x)
+	return out
+
+
 static func by_order(items: Array, order: Array) -> Array:
 	## Menu items ({target, ...}) with those that name nobody first, then each person's in `order`, every person's
 	## own items in the order they came.
