@@ -21,9 +21,8 @@ class Sickness:
         eid = self._emit("sick", "chance", a["id"], data, parents)
         sk["src"][aid] = eid  # the cause whoever catches it from this agent cites
         # no IMPORTANT_WORDS key ("caught" weighs a theft's 8; L27)
-        # a visit's contact can be out in the open (reach-1: two on open ground within a tile), with no place to name
-        at = "out in the open" if where is None else f"at the {where.replace('_', ' ')}"
-        self._note(a["id"], "fell sick" if near is None else f"fell sick {at} near {self.state['agents'][near]['name']}")
+        self._note(a["id"], "fell sick" if near is None
+                   else f"fell sick at the {where.replace('_', ' ')} near {self.state['agents'][near]['name']}")
         return eid
 
     def _sickness(self):
