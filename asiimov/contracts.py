@@ -29,6 +29,9 @@ DEFAULTS = {
                           # engine's line (OWE_LINES, Steering on I9); 1, by the villager's words on E2's settled prompt
     "misses": 2,          # times a delivery may find nobody and fall due again; after that it is owed with no due time
     "heard_credit": 50,   # percent of its credit a promiser keeps with someone who has heard it broke a word
+    "propose": 0,         # contract-2: 1, a villager may promise the player food later on its own (T1) and makes
+                          # good a word it broke (mending); 0, as contract-1
+    "mend_days": 2,       # contract-2: how long after its breach a villager that means to make good still does
 }
 SLOTS = {72: "noon", 108: "dusk"}  # the ticks of a day a promise may fall due at: 12:00 and 18:00
 DUE_MIN = 6            # a due time is at least an hour off when the offer lands
@@ -40,6 +43,14 @@ BREACH_BASE = 100      # a broken word costs this much affinity, plus as much ag
 BREACH_MAX = 400       # side had already handed over, up to a theft's 400
 BREACH_HEARD = 100     # what a broken word costs its breaker with someone who hears of it (a thief: 150)
 KINDS = {"hand": {"breach": "didn't hand over"}}  # the clause kinds the engine understands
+# contract-2 (Steering 2026-12-03 08:25Z and 08:35Z, plan/contract-1-spec.md V1 to V4): a villager proposes. The one
+# term built is T1, food later for nothing: a villager whose held decision about the player today is yes, asked by a
+# typed line while it has no food to spare, but with food coming by the due time (a farmer with work left, or the
+# stall's price in hand: the widened T1), promises 1 food by the next slot at least PROPOSE_LEAST off. T2 and T3 are
+# parked until a world makes coin scarce. The mind proposes nothing of its own: the decision was made apart from the
+# words (text-1), and the answer's `gives` field reads only whether the words ask for food, as on a held yes.
+PROPOSE_LEAST = DUE_MIN + 2  # ticks: the sizing's (research/contract2/sizing.py, scripts/contract_sizing.slot)
+T1_FOOD = 1
 # Why a clause was broken, as the log keeps it. The wronged side's belief never says why: it can't see it.
 WHYS = ("wouldn't", "couldn't", "late")
 # Why an offer with a promise in it can't be put or settled, to the words after "as" in the receiver's prompt.
@@ -343,6 +354,114 @@ class Contracts:
         self._note(t["id"], f"agreed with {sp['name']}: I give {w or 'nothing'}, I get {g or 'nothing'}")
         return cid
 
+    # ------------------------------------------------------------------ contract-2: a villager proposes
+    def _proposing(self) -> bool:
+        cfg = self._contract_params()
+        return cfg is not None and bool(cfg["propose"])
+
+    def _proposed_today(self, a: dict) -> bool:
+        from .sim import TICKS_PER_DAY
+        day = self.state.get("contracts", {}).get("proposed", {}).get(str(a["id"]))
+        return day == self.state["tick"] // TICKS_PER_DAY
+
+    def _food_coming(self, a: dict, due: int) -> bool:
+        """T1's "food coming" (Steering 2026-12-03 08:35Z, widened): `a` holds the stall's price for it, so the
+        errand's first leg can buy it (_fetch), or it is a farmer with work time left before `due` (any time on a
+        later day)."""
+        from .sim import TICKS_PER_DAY
+        if a["inv"]["coin"] >= T1_FOOD * self._price():
+            return True
+        if a["role"] != "farmer":
+            return False
+        if due // TICKS_PER_DAY > self.state["tick"] // TICKS_PER_DAY:
+            return True
+        hour, due_h = self._hour(), (due % TICKS_PER_DAY) * 24 // TICKS_PER_DAY
+        return self._in_work_block(a) or any(b["activity"] == "work" and max(b["start_h"], hour) < min(b["end_h"], due_h)
+                                             for b in a["plan"])
+
+    def _proposal(self, a: dict, sp: dict) -> dict | None:
+        """T1 as `a` could list it to the player's body `sp` now, all but the held decision: {"what", "due"}, or
+        None. Only in a typed world whose promises stake proposes. `a` can't give food now for want of it alone
+        (every other limit of a typed give holds: together, on good enough terms, not yet given today); food is
+        coming by the due time; no open contract between the two; it hasn't broken its word to `sp` and not made
+        good; and it hasn't proposed today (V1's limits; one proposal a villager a day: there is one player)."""
+        from .sim import TICKS_PER_DAY
+        from .sim_deals import OFFER_MIN_AFFINITY
+        if not self._proposing() or not self._possessed(sp) or self._possessed(a) or not self._talk_params()["typed"]:
+            return None
+        if a["inv"]["food"] >= self._talk_params()["min_food"] or self._talk_limit(a, sp, "ask_food", None, spare=False):
+            return None
+        if a["relationships"].get(str(sp["id"]), {}).get("affinity", 0) < OFFER_MIN_AFFINITY \
+                or self._between(a["id"], sp["id"]) or self._broken_to(sp, a["id"]) is not None or self._proposed_today(a):
+            return None
+        tick = self.state["tick"]
+        due = next_slot(tick, TICKS_PER_DAY)
+        while due - tick < PROPOSE_LEAST:
+            due = next_slot(due, TICKS_PER_DAY)
+        return {"what": {"food": T1_FOOD}, "due": due} if self._food_coming(a, due) else None
+
+    def _propose(self, a: dict, occ: dict, eid: int, typed: dict):
+        """contract-2: the answer `eid` to the player's typed line heard an ask for food, on T1 (typed["promise"]):
+        `a` promises it. Checked again as it lands; then a `contract` the villager made (`proposed`), its one clause
+        open, kept from here as any villager's clause is (_deliver_due, _fetch). A check that fails writes
+        `unpromised` with why, and nothing is owed."""
+        from .sim import TICKS_PER_DAY, offer_side
+        sp, tick, term = self.state["agents"][occ["who"]], self.state["tick"], typed["promise"]
+        parents = [occ["event"], eid, typed["decided"]]
+        why = "not together" if not self._near(a, sp) else "asleep" if a["asleep"] \
+            else "already promised" if self._between(a["id"], sp["id"]) \
+            else "broke word" if self._broken_to(sp, a["id"]) is not None \
+            else "proposed today" if self._proposed_today(a) else "due too soon" if term["due"] - tick < DUE_MIN else None
+        if why is not None:
+            self._emit("unpromised", "rule", a["id"], {"with": sp["id"], "why": why}, parents)
+            return
+        clause = {"by": a["id"], "to": sp["id"], "kind": "hand", "what": dict(term["what"]), "due": term["due"],
+                  "state": "open", "event": None}
+        cid = self._emit("contract", "rule", a["id"], {"parties": [a["id"], sp["id"]], "with": sp["id"],
+                                                       "clauses": [dict(clause)], "proposed": 1}, parents)
+        rec = self.state.setdefault("contracts", {"open": []})
+        rec["open"].append({"id": cid, "made": tick, "parties": [a["id"], sp["id"]], "clauses": [clause]})
+        day = tick // TICKS_PER_DAY
+        rec["proposed"] = {k: v for k, v in rec.get("proposed", {}).items() if v == day} | {str(a["id"]): day}
+        what, due = offer_side(term["what"]), self._due(term["due"])
+        self._note(a["id"], f"promised {sp['name']} {what} {due}")
+        self._note(sp["id"], f"{a['name']} promised me {what} {due}")
+        return cid
+
+    def _mend_will(self, rec: dict, i: int, o: dict, w: dict) -> dict:
+        """contract-2 (V2, Steering 2026-12-03 08:25Z ruling 3): whether a villager that broke its word means to make
+        good. "couldn't" and "late" (it never decided against it): always. "wouldn't": one keyed draw, once, at half
+        its odds of keeping. The breach's own data holds it."""
+        c = rec["clauses"][i]
+        if c.get("will") != 0:
+            return {"mend": 1}
+        stream = f"mend:{o['id']}:{rec['id']}:{i}"
+        roll, limit = self.rng.at(stream, c["due"], 0, 999), self._keep_limit(o, w) // 2
+        return {"mend": int(roll < limit), "mend_roll": {"stream": stream, "index": c["due"], "roll": roll, "limit": limit}}
+
+    def _mends_due(self):
+        """contract-2: a villager that means to make good a broken word hands over what the breach left owed by rule
+        the next time the two are in reach and awake and it holds it, for `mend_days` after the breach (owed's
+        path; a `mended`, as the player's late `settle` writes). Not while a player holds it within the hour of an
+        order (hold-1), and not once the wrong is gone some other way."""
+        from .sim import TICKS_PER_DAY
+        held = self.state.get("contracts", {}).get("mending")
+        if not held:
+            return
+        agents, tick, days = self.state["agents"], self.state["tick"], self._contract_params()["mend_days"]
+        keep = []
+        for m in held:
+            b = self.events[m["breach"]]
+            o, w = agents[b.actor], agents[b.data["to"]]
+            if tick > b.tick + days * TICKS_PER_DAY or self._broken_to(w, o["id"]) != b.id:
+                continue
+            if o["asleep"] or w["asleep"] or not self._near(o, w) or (self._possessed(o) and not self._idle(o)) \
+                    or not self._has(o, b.data["owed"]):
+                keep.append(m)
+                continue
+            self._mend(o, w, b.id, None)
+        self.state["contracts"]["mending"] = keep
+
     # ------------------------------------------------------------------ keeping it
     def _has(self, x: dict, what: dict) -> bool:
         return all(x["inv"][k] >= what.get(k, 0) for k in COUNTS)
@@ -361,7 +480,8 @@ class Contracts:
         actor; only a player's offer opens a contract), while a player holds that body. It is the player's to keep,
         with `settle`, idle or not, and past its due time it is broken (C6, C7). Once the player lets that body go
         the clause is the body's, as any villager's is, since the goods went to it."""
-        return c["by"] == self.events[rec["id"]].actor and self._possessed(self.state["agents"][c["by"]])
+        made = self.events[rec["id"]]  # contract-2: a promise a villager proposed is that villager's, never a player's
+        return c["by"] == made.actor and not made.data.get("proposed") and self._possessed(self.state["agents"][c["by"]])
 
     def _rule_waits(self, o: dict, rec: dict, c: dict) -> bool:
         """Whether the rules leave clause `c` to the player this tick (Steering 2026-12-03 23:50Z, after Review at
@@ -518,7 +638,7 @@ class Contracts:
         self._keep(a, t, eid)
         return rid
 
-    def _mend(self, o: dict, w: dict, bid: int, eid: int) -> int:
+    def _mend(self, o: dict, w: dict, bid: int, eid: int | None) -> int:
         """Making good (Steering 2026-12-03 05:09Z): `o` hands `w` what breach `bid` left owed, in one `mended`
         event that cites the breach. In `w`, "broke their word to me" becomes "paid me late": half the breach's
         cooling comes back, credit returns to the level of someone heard of (half, _credit), not to full, and `w`
@@ -529,7 +649,7 @@ class Contracts:
         what, back = b.data["owed"], b.data["cost"] // 2
         mid = self._emit("mended", "rule", o["id"], {"contract": b.data["contract"], "clause": b.data["clause"],
                                                      "to": w["id"], "gives": what, "breach": bid, "back": back},
-                         [bid, eid])
+                         [bid] + ([eid] if eid is not None else []))  # contract-2: by rule, the breach alone
         for k in COUNTS:
             o["inv"][k] -= what.get(k, 0)
             w["inv"][k] += what.get(k, 0)
@@ -630,9 +750,13 @@ class Contracts:
         paid = sum(self._worth(self._side_words(x["what"])) for x in rec["clauses"]
                    if x["by"] == w["id"] and x["state"] == "done")
         cost = breach_cost(paid, self._price())
+        # contract-2: whether a villager means to make good (never a player's own word, which `settle` makes good)
+        mend = self._mend_will(rec, i, o, w) if self._proposing() and not self._own_word(rec, c) else {}
         bid = self._emit("breach", "rule", o["id"], {"contract": rec["id"], "clause": i, "to": w["id"],
-                                                     "owed": c["what"], "why": why, "paid": paid, "cost": cost},
+                                                     "owed": c["what"], "why": why, "paid": paid, "cost": cost, **mend},
                          [rec["id"]] + ([c["weighed"]] if "weighed" in c else []) + self._price_cause())
+        if mend.get("mend"):
+            self.state["contracts"].setdefault("mending", []).append({"breach": bid})
         c["state"], c["event"] = "broken", bid
         self._errand_over(o, rec, i)
         r = self._rel(w, o["id"])

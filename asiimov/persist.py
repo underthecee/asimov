@@ -104,7 +104,7 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
           workers: int = 1, snapshot_every: int = TICKS_PER_DAY, days: int | None = None,
           mind_kind: str | None = None, talk: dict | None = None, things: dict | None = None,
           hold: bool = False, relay: bool = False, voice: bool = False, contracts: bool = False,
-          come: bool = False) -> Run:
+          come: bool = False, propose: bool = False) -> Run:
     """Start a new world in `out`. Refuses a directory that already holds a log. `talk`: talk-1's parameters
     (sim.TALK_DEFAULTS) where they differ, recorded in genesis; a world without them is a default world.
     `things`: things-1's parameters (things.DEFAULTS), recorded in genesis; a world without them has no things.
@@ -116,13 +116,17 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
     contract-1's stake at its defaults ({}; contracts.DEFAULTS), recorded in genesis: an offer may carry a promise
     the engine holds; a world without it is as before. `come`: relay-3's part of the relay stake (claims.COME), so
     only with `relay`: a message a villager carries may ask the one it is for to come, and the engine draws whether
-    they do."""
+    they do. `propose`: contract-2's part of the contracts stake, so only with `contracts`: a villager may promise
+    the player food later on its own, and makes good a word it broke."""
+    if propose and not contracts:
+        raise ValueError("propose is a part of the contracts stake: start the world with contracts too")
     if voice and not relay:
         raise ValueError("voice is a part of the relay stake: start the world with relay too")
     if come and not relay:
         raise ValueError("come is a part of the relay stake: start the world with relay too")
     stake = {**json.loads(json.dumps(RELAY)), **({"voice": dict(VOICE)} if voice else {}),
              **({"come": dict(COME)} if come else {})}
+    cstake = {"propose": 1} if propose else {}
     player = player or {}
     if os.path.exists(os.path.join(out, "events.jsonl")):
         raise FileExistsError(f"{out} already holds a run; resume it or pick another directory")
@@ -131,7 +135,7 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
            "player": [[t, act] for t in sorted(player) for act in player[t]],
            "days": days, "mind": mind_kind, "model": getattr(mind, "model", None), **({"talk": talk} if talk else {}),
            **({"things": things} if things else {}), **({"hold": HOLD} if hold else {}),
-           **({"relay": stake} if relay else {}), **({"contracts": {}} if contracts else {})}
+           **({"relay": stake} if relay else {}), **({"contracts": cstake} if contracts else {})}
     _atomic_write(os.path.join(out, "run.json"), json.dumps(cfg, indent=1))
     pop = None
     if talk or things or hold or relay or contracts:
@@ -140,7 +144,7 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
                          **({"things": json.loads(json.dumps(things))} if things else {}),
                          **({"hold": dict(HOLD)} if hold else {}),
                          **({"relay": json.loads(json.dumps(stake))} if relay else {}),
-                         **({"contracts": {}} if contracts else {})}
+                         **({"contracts": dict(cstake)} if contracts else {})}
     run = Run(out, Sim(seed, agents, mind, genesis=pop, order=order, workers=workers), player, 0, 0, snapshot_every,
               days)
     run._append()
