@@ -490,7 +490,7 @@ static func promise_line(e: Dictionary, me_id: int, names: Dictionary) -> String
 			if str(c.get("state", "")) != "open":
 				continue
 			var owes := "%s owe%s %s %s %s" % [_who(c["by"], me_id, names), "" if int(c["by"]) == me_id else "s",
-					_who(c["to"], me_id, names), Promises.goods(c), Promises.when(c.get("due"), tick)]
+					_who(c["to"], me_id, names), Promises.goods(c), Promises.by(c, tick)]
 			said.append(owes)
 		var line := "%s and %s make a promise%s." % [a, b, "" if said.is_empty() else ": " + "; ".join(said)]
 		var mine: bool = d.get("parties", []).any(func(p): return int(p) == me_id)

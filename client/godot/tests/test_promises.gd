@@ -114,8 +114,16 @@ func _words() -> String:
 		return "the list reads %s after the breach" % [Promises.lines(broke, 3, names, 217)]
 	Promises.take(broke, evs[6], 3)
 	Promises.take(book, evs[4], 3)
+	# come-2: a kept or mended word says so, with its time, for the rest of that day, then leaves the list
+	if Promises.lines(book, 3, names, 210) != ["[color=#80d080]Ari handed you 1 food at 09:20, as promised.[/color]"] \
+			or Promises.lines(broke, 3, names, 230) != ["[color=#80d080]Ari handed you 1 food late at 14:20 and made good their word.[/color]"]:
+		return "a kept or mended word reads %s, %s that day" % [Promises.lines(book, 3, names, 210), Promises.lines(broke, 3, names, 230)]
+	if Promises.lines(book, 3, names, 290) != []:
+		return "a word kept the day before still reads %s" % [Promises.lines(book, 3, names, 290)]
+	Promises.take(book, ev.call(17, "arrive", 4, 290, {"place": "woods"}), 3)
+	Promises.take(broke, ev.call(17, "arrive", 4, 290, {"place": "woods"}), 3)
 	if not book.is_empty() or not broke.is_empty():
-		return "a kept or mended word leaves its contract in the list: %s, %s" % [book, broke]
+		return "a kept or mended word leaves its contract in the list the next day: %s, %s" % [book, broke]
 	var two := {}
 	Promises.take(two, ev.call(30, "contract", 3, 81, {"parties": [3, 4], "with": 4, "clauses": [
 			{"by": 3, "to": 4, "what": {"coin": 4}, "due": 252, "state": "open"},
@@ -146,7 +154,7 @@ func _words() -> String:
 		ev.call(44, "missed", 4, 274, {"contract": 40, "clause": 0, "to": 3, "due": 418, "why": "sick", "come": 1})]
 	var vsaid: Array = vow.map(func(e): return Words.describe(e, who, names))
 	var vshould := [
-		"[color=#80d080]Ari and you make a promise: Ari owes you a visit by bedtime tomorrow.[/color]",
+		"[color=#80d080]Ari and you make a promise: Ari owes you a visit at the latest by bedtime tomorrow.[/color]",
 		"[color=#80d080]Ari came to find you, as promised.[/color]",
 		"[color=#e07070]Ari broke their word to you: they never came.[/color]",
 		"[color=#80d080]Ari came to find you late and made good a broken word.[/color]",
@@ -156,8 +164,18 @@ func _words() -> String:
 			return "promise to come line %d reads \"%s\", not \"%s\"" % [i, vsaid[i], vshould[i]]
 	var vb := {}
 	Promises.take(vb, vow[0], 3)
-	if Promises.lines(vb, 3, names, 81) != ["Ari owes you a visit by bedtime tomorrow."]:
+	if Promises.lines(vb, 3, names, 81) != ["Ari owes you a visit at the latest by bedtime tomorrow."]:
 		return "the list reads %s for a promise to come" % [Promises.lines(vb, 3, names, 81)]
+	# come-2: the list quotes the time the villager named beside the world's deadline, and says when it was kept
+	var vq := {}
+	var told_vow: Dictionary = vow[0].duplicate(true)
+	told_vow["data"]["said"] = "I'll come by this evening, Me."
+	Promises.take(vq, told_vow, 3)
+	if Promises.lines(vq, 3, names, 81) != ["Ari owes you a visit, at the latest by bedtime tomorrow. They said: \"I'll come by this evening, Me.\""]:
+		return "the list reads %s for a promise to come with its words" % [Promises.lines(vq, 3, names, 81)]
+	Promises.take(vq, vow[1], 3)
+	if Promises.lines(vq, 3, names, 250) != ["[color=#80d080]Ari came to find you at 17:40, as promised.[/color]"]:
+		return "the list reads %s for a promise to come kept" % [Promises.lines(vq, 3, names, 250)]
 	Promises.take(vb, vow[2], 3)
 	if Promises.lines(vb, 3, names, 275) != ["[color=#e07070]Ari broke their word to you: they never came.[/color]"]:
 		return "the list reads %s for a broken promise to come" % [Promises.lines(vb, 3, names, 275)]

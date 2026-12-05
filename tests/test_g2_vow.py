@@ -14,6 +14,18 @@ VOW = ('Reply with JSON only: {"come":"no|yes"}\n\nTalen Elka said to Mimi Sasa:
        " Elka, or telling of a visit Talen Elka already made, is no.")
 
 
+def occasions(sim, why):
+    """come-2: the contract occasions raised from here on, as (to, why, who, detail)."""
+    out, raise_ = [], sim._occasion
+
+    def spy(a, w, salience, who=None, event=None, detail=""):
+        if w in why:
+            out.append((a["id"], w, who, detail))
+        return raise_(a, w, salience, who, event, detail)
+    sim._occasion = spy
+    return out
+
+
 def test_the_prompt_is_the_registered_candidate_byte_for_byte():
     """VOW is what the read's candidate (local/g2-vow at 82d1539, llm.vow_prompt) builds for these names and line;
     the engine builds it in contracts.py, and llm hands on the same function, so the request sent is that text."""
@@ -106,6 +118,7 @@ def test_a_reply_that_promises_to_come_is_read_after_it_is_shown_and_held_as_a_c
     (con,) = kinds(evs, "contract")
     assert con.actor == t["id"] and con.parents == [rep.id, read.id]
     assert con.data["proposed"] == 1 and con.data["vow"] == rep.id
+    assert con.data["said"] == rep.data["says"]  # come-2: the list quotes the time the villager named
     (c,) = con.data["clauses"]
     assert (c["by"], c["to"], c["kind"], c["what"], c["state"]) == (t["id"], me["id"], "come", {}, "open")
     # its bedtime tomorrow, a day or more after the reply: a "tomorrow" isn't broken tonight (Steering 15:14Z)
@@ -157,6 +170,7 @@ def test_it_is_kept_by_walking_to_the_body_on_the_keep_roll_drawn_at_once():
     sim, me, t, mind = vowing()
     promised(sim, me, t)
     t["override"], t["traits"]["honesty"] = None, 2000  # let go; a nature that always means to
+    woke = occasions(sim, ("came", "came_late", "no_show", "repaid", "let_down"))
     evs = walk(sim, t, ("kept", "breach"))
     (w,) = kinds(evs, "weighed")
     assert w.data["keeps"] == 1 and w.data["limit"] == 1000 and w.tick <= evs[0].tick + 2
@@ -167,6 +181,10 @@ def test_it_is_kept_by_walking_to_the_body_on_the_keep_roll_drawn_at_once():
     assert sim._kept_to(t, me) is None  # contract-2b names goods only: "we're square" never names a visit
     assert t["override"]["do"] == "stay"  # it stays beside the body, as `came` does
     assert f"{t['name']} came to find me, as they promised" in " ".join(me["recent"])
+    # come-2: it wakes the body in its own words, never the goods' "handed you the a visit"
+    assert woke == [(me["id"], "came", t["id"], "")]
+    assert sim._occasion_text(me, {"why": "came", "who": t["id"]}) == \
+        f" Why you stop to think: {sim._who(t['id'])} came to find you, as they promised."
 
 
 def test_it_is_not_kept_by_staying_where_it_was_said():
@@ -195,12 +213,16 @@ def test_broken_its_word_is_a_breach_with_the_come_claim_and_one_more_walk_makes
     (rec,) = sim._between(t["id"], me["id"])
     c = rec["clauses"][0]
     c["will"], c["weighed"], c["due"] = 1, 0, sim.state["tick"] - 1  # it meant to, and its time has run out
+    woke = occasions(sim, ("came", "came_late", "no_show", "repaid", "let_down"))
     n = len(sim.events)
     sim.step([])
     (b,) = kinds(sim.events[n:], "breach")
     assert (b.data["why"], b.data["owed"], b.data["mend"]) == ("late", {}, 1)
     assert sim._broken_to(me, t["id"]) == b.id and sim._proposal(t, me) is None  # a broken come gates T1 too
     assert sim.state["contracts"]["mending"] == [{"breach": b.id, "walk": 1}]
+    assert woke == [(me["id"], "no_show", t["id"], "")]  # come-2
+    assert sim._occasion_text(me, {"why": "no_show", "who": t["id"]}) == \
+        f" Why you stop to think: {sim._who(t['id'])} never came, though they promised you."
     assert words("broke_come", "by bedtime on Day 1", t["name"], me["name"], 0) == \
         f"{t['name']} promised to come to me by bedtime on Day 1 and didn't come"
     t["override"], t["sleep_tick"] = None, sim.state["tick"] + 3 * TICKS_PER_DAY
@@ -209,6 +231,7 @@ def test_broken_its_word_is_a_breach_with_the_come_claim_and_one_more_walk_makes
     assert m.tick // TICKS_PER_DAY > b.tick // TICKS_PER_DAY  # the next day, not at once
     assert (m.data["breach"], m.data["gives"]) == (b.id, {}) and sim._broken_to(me, t["id"]) is None
     assert me["beliefs"][f"late:{t['id']}"] == f"{t['name']} came round late"
+    assert woke[1:] == [(me["id"], "came_late", t["id"], "")]  # come-2
     assert not sim.state["contracts"].get("mending")
 
 

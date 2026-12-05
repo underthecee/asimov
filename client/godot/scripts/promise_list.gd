@@ -50,6 +50,19 @@ static func when(due, tick: int) -> String:
 	return "by %s on Day %d" % [slot, int(due) / DAY + 1]
 
 
+static func by(c: Dictionary, tick: int) -> String:
+	## A clause's due time in words. come-2 (engine 68): a promise to come is held to the engine's own deadline, a
+	## day or more after the words, whatever time they named, so it says "at the latest" (the 67 AI playtest read
+	## "this evening" as "by bedtime tomorrow").
+	return ("at the latest " if str(c.get("kind", "hand")) == "come" else "") + when(c.get("due"), tick)
+
+
+static func hhmm(tick: int) -> String:
+	## The time of day of `tick`, as the client's clock says it (inhabit_ui.clock): "13:40".
+	var m := (tick % DAY) * 1440 / DAY
+	return "%02d:%02d" % [m / 60, m % 60]
+
+
 static func side(picked: Dictionary) -> Dictionary:
 	## One promised side as the act carries it: counts of food and coin, each only when it holds something.
 	var out := {}
@@ -103,8 +116,14 @@ static func summary(give: Dictionary, want: Dictionary, l, who: String, tick: in
 
 static func take(book: Dictionary, e: Dictionary, me_id: int) -> void:
 	## Follow one event into `book`: {contract's event id: [{by, to, what, due, state}]}, a clause each, for the
-	## contracts this body is part of. A clause's state: "open", "done", "broken" (and never made good).
+	## contracts this body is part of. A clause's state: "open", "done", "broken" (and never made good). come-2: a
+	## clause kept or made good stays, with its `ended` tick and `end` ("kept" or "mended"), for the rest of that day,
+	## so the list says how it ended; a contract all done by an earlier day leaves the book.
 	var d: Dictionary = e.get("data", {})
+	var day := int(e.get("tick", 0)) / DAY
+	for cid in book.keys():
+		if book[cid].all(func(x): return x["state"] == "done" and int(x.get("ended", 0)) / DAY < day):
+			book.erase(cid)
 	match str(e.get("kind", "")):
 		"contract":
 			if not d.has("clauses") or not d.get("parties", []).any(func(p): return int(p) == me_id):
@@ -112,7 +131,8 @@ static func take(book: Dictionary, e: Dictionary, me_id: int) -> void:
 			var clauses := []
 			for c in d["clauses"]:
 				clauses.append({"by": int(c["by"]), "to": int(c["to"]), "what": c.get("what", {}), "due": c.get("due"),
-						"state": str(c.get("state", "open")), "kind": str(c.get("kind", "hand"))})
+						"state": str(c.get("state", "open")), "kind": str(c.get("kind", "hand")),
+						"said": str(d.get("said", ""))})  # come-2: a vow's words, as the villager said them
 			book[int(e["id"])] = clauses
 		"kept", "breach", "missed", "mended":
 			var cid := int(d.get("contract", -1))
@@ -123,20 +143,21 @@ static func take(book: Dictionary, e: Dictionary, me_id: int) -> void:
 			match str(e["kind"]):
 				"kept", "mended":
 					c["state"] = "done"
+					c["ended"] = int(e.get("tick", 0))
+					c["end"] = str(e["kind"])
 				"breach":
 					c["state"] = "broken"
 				"missed":
 					c["due"] = d.get("due")  # it falls due again, or is handed over when the two next meet
-			if book[cid].all(func(x): return x["state"] == "done"):
-				book.erase(cid)
 
 
 static func lines(book: Dictionary, me_id: int, names: Dictionary, tick: int) -> Array:
 	## The promises that stand, one line a clause: what you owe first, then what you are owed, soonest due first;
-	## then words broken and not made good.
+	## then words broken and not made good; then (come-2) words kept or made good today, with their time.
 	var mine := []
 	var theirs := []
 	var broken := []
+	var ended := []
 	for cid in book:
 		for c in book[cid]:
 			var other := int(c["to"]) if int(c["by"]) == me_id else int(c["by"])
@@ -145,10 +166,24 @@ static func lines(book: Dictionary, me_id: int, names: Dictionary, tick: int) ->
 			var what := goods(c)
 			var come: bool = c["kind"] == "come"
 			var key := int(c["due"]) if c["due"] != null else 1 << 30
+			var said := str(c.get("said", ""))
 			if c["state"] == "open" and int(c["by"]) == me_id:
-				mine.append([key, "You owe %s %s %s." % [who, what, when(c["due"], tick)]])
+				mine.append([key, "You owe %s %s %s." % [who, what, by(c, tick)]])
+			elif c["state"] == "open" and come and said != "":  # come-2: the time they named, in their words
+				theirs.append([key, "%s owes you %s, %s. They said: \"%s\"" % [first, what, by(c, tick), said]])
 			elif c["state"] == "open":
-				theirs.append([key, "%s owes you %s %s." % [first, what, when(c["due"], tick)]])
+				theirs.append([key, "%s owes you %s %s." % [first, what, by(c, tick)]])
+			elif c["state"] == "done" and int(c.get("ended", -DAY)) / DAY == tick / DAY:
+				var at := hhmm(int(c["ended"]))
+				var late: bool = c.get("end", "kept") == "mended"
+				var line := ""
+				if int(c["by"]) == me_id:
+					line = ("You went to find %s" % who) if come else ("You handed %s %s" % [who, what])
+				else:
+					line = ("%s came to find you" % first) if come else ("%s handed you %s" % [first, what])
+				line += (" late at %s and made good %s word." % [at, "your" if int(c["by"]) == me_id else "their"]) if late \
+						else " at %s, as promised." % at
+				ended.append([int(c["ended"]), "[color=#80d080]%s[/color]" % line])
 			elif c["state"] == "broken" and come and int(c["by"]) == me_id:
 				broken.append([key, "[color=#e07070]You broke your word to %s: you never came. Go to them and settle to make good.[/color]" % who])
 			elif c["state"] == "broken" and come:
@@ -158,7 +193,7 @@ static func lines(book: Dictionary, me_id: int, names: Dictionary, tick: int) ->
 			elif c["state"] == "broken":
 				broken.append([key, "[color=#e07070]%s broke their word to you: %s is still owed.[/color]" % [first, what]])
 	var out := []
-	for group in [mine, theirs, broken]:
+	for group in [mine, theirs, broken, ended]:
 		group.sort_custom(func(a, b): return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))
 		for x in group:
 			out.append(x[1])
