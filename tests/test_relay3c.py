@@ -1,7 +1,8 @@
 """relay-3c (engine 61; Steering 2026-12-04 21:16Z, plan/relay-3-spec.md "After relay-3b's AI playtest", F): a
 soul-free reading of a player's line that passed its read at temperature 0 is asked at 0, and the recorded sampling
-says the temperature sent. The read of 2026-12-05 passed contract-1c's `owe` and failed relay-3's `asks`, which keeps
-the mind's own temperature, as every other call does; the prompts are unchanged."""
+says the temperature sent. The read of 2026-12-05 passed contract-1c's `owe`; relay-3's `asks` failed then and kept the
+mind's own temperature until words read 9's arm R passed (engine 66, research/relay3/words-registration-9.md), and is
+asked at 0 on that arm's prompt. Every other call keeps the mind's temperature."""
 import json
 
 import pytest
@@ -28,7 +29,7 @@ def test_every_other_call_keeps_the_minds_temperature(kind):
 
 
 def test_the_readings_at_0_are_the_ones_that_passed_their_read():
-    """`owe` passed at 0 (words5, words6); `asks` is asked at 0 on candidate asks-wording-7 (words-registration-7.md)."""
+    """`owe` passed at 0 (words5, words6); `asks` at 0 on words read 9's arm R (words-registration-9.md)."""
     assert llm.READING_KINDS == ("asks", "owe")
 
 
