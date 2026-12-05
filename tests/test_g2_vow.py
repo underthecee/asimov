@@ -1,7 +1,7 @@
 """G2 (engine 67; Steering 2026-12-05 15:27Z; research/relay3/words-registration-g2.md, read results/raw/g2-vow/read-1.md): `vow`, whether a villager's
 reply, said face to face to a player's body, promises that the villager will come to them later. Read apart from the
 villager, in `asks`'s form and field, at temperature 0. It is asked after a reply to a player body (Contracts._vow_file)."""
-from asiimov import llm
+from asiimov import contracts, llm
 from asiimov.memory import prompt_hash
 from asiimov.minds import MindRequest
 
@@ -15,7 +15,10 @@ VOW = ('Reply with JSON only: {"come":"no|yes"}\n\nTalen Elka said to Mimi Sasa:
 
 
 def test_the_prompt_is_the_registered_candidate_byte_for_byte():
-    assert llm.vow_prompt("Talen Elka", "Mimi Sasa", "Yes, I'll drop by later.") == VOW
+    """VOW is what the read's candidate (local/g2-vow at 82d1539, llm.vow_prompt) builds for these names and line;
+    the engine builds it in contracts.py, and llm hands on the same function, so the request sent is that text."""
+    assert contracts.vow_prompt("Talen Elka", "Mimi Sasa", "Yes, I'll drop by later.") == VOW
+    assert llm.vow_prompt is contracts.vow_prompt
 
 
 def test_it_is_asked_at_0_in_asks_form_and_field():
