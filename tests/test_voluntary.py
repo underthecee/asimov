@@ -175,7 +175,8 @@ def test_t1_partial_give_nothing_moves_and_it_is_broken_once_and_meant_to_be_mad
     evs = run(sim, c["due"] + 2)
     assert not of(evs, "kept") and me["inv"]["food"] == food
     (b,) = of(evs, "breach")
-    assert b.data["owed"] == {"food": 1} and b.data["why"] in ("couldn't", "wouldn't")
+    # 71: it held the food in its window (the test's hold), so "late" is the true why when it meant to keep it
+    assert b.data["owed"] == {"food": 1} and b.data["why"] in ("late", "wouldn't")
     ends(sim)
 
 
