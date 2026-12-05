@@ -378,6 +378,9 @@ def test_the_prompt_bank_a_real_sessions_inputs_build_the_prompts_they_built_bef
     monkeypatch.setattr(S.Sim, "_inside", lambda self, a, t: False)
     # hold-2 also marks an answer `apart` when the player's body is out of reach as it is spoken (in these worlds
     # the body's own day often walks it off first); set aside too, for the same reason and the same proof
+    # deliberate-fly (65) lets a held player world's deliberations fly from t to t+2, which these pins predate; set
+    # aside here (tests/test_deliberate_fly.py covers the rule itself)
+    monkeypatch.setattr(S, "FLOWN", ("plan", "reflect"))
     monkeypatch.setattr(S.Sim, "_apart", lambda self, a, sp: False)
     cfg, pop = BANK["sessions"][name], None
     if cfg["talk"]:

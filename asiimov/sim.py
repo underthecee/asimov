@@ -293,7 +293,8 @@ def deliberate_ask(offer, price: int = FOOD_PRICE) -> str:
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "64"  # 64 = contract-2b, after heard-1 (63, #148); Steering 2026-12-05 11:42Z signed it off as 64 (adopted 2026-12-05 11:13Z, plan/contract-1-spec.md "Steering on 62's AI playtest", A). In a world whose stakes hold `contracts`, where the engine says the settled answer to a typed line (contract-1c/1d) and the listener handed the speaker a promised clause since the speaker last woke (a `kept`, or a `mended`; Contracts._kept_to), the line is one of contracts.KEPT_LINES naming the goods, "I handed you the 1 food I promised, <name>. We're square.", drawn as OWE_LINES are, and the answer's `typed.owe` adds {"kept": <that event>}. A world where no such answer falls logs what 63 did, apart from the engine field.
+ENGINE_VERSION = "65"  # 65 = deliberate-fly, after contract-2b (64, #149; Steering 2026-12-05 11:52Z); Steering 2026-12-05 11:34Z (plan/contract-1-spec.md "Steering on L7"; the number is provisional, set at sign-off): in a held world with a player in it (pace-2), a villager's `deliberate` call flies as plan and reflect calls do: filed at t, it lands at t+2's commit (its event carries `filed`), and is applied then on the state as it stands, with the talk guard read as it lands; a body the player took while it was out does nothing with it. A villager has one call in flight: while its deliberation is out it files no other deliberation (an answer to a line said to it still goes, in its tick), and its bedtime waits for it; a plan or reflection filed while another call of its is out is asked in its tick. The player's body, answers, private decisions and readings never fly. A world with no player, or not held, logs what 64 did, engine field aside.
+# 64 = contract-2b, after heard-1 (63, #148); Steering 2026-12-05 11:42Z signed it off as 64 (adopted 2026-12-05 11:13Z, plan/contract-1-spec.md "Steering on 62's AI playtest", A). In a world whose stakes hold `contracts`, where the engine says the settled answer to a typed line (contract-1c/1d) and the listener handed the speaker a promised clause since the speaker last woke (a `kept`, or a `mended`; Contracts._kept_to), the line is one of contracts.KEPT_LINES naming the goods, "I handed you the 1 food I promised, <name>. We're square.", drawn as OWE_LINES are, and the answer's `typed.owe` adds {"kept": <that event>}. A world where no such answer falls logs what 63 did, apart from the engine field.
 # 63 = heard-1, after contract-2 (62, #145); Steering 2026-12-05 10:09Z (plan/relay-2b-notes.md; the number is provisional, set at sign-off in merge order with asks-wording-7). In a world with the relay stake's voice, a line said aloud (`voiced`, a teller's pass or a listener's answer) that lands out of reach of the one it is said to (pace-2's call is two ticks in the air, and one of them walked off; 47 of 100 such lines in stub worlds on the play flags, results/raw/heard-across-town/read.md) is written `apart`: it stays out of the listener's view, as hold-2's answer to a body that walked off does (inhabitant.witnessed, scrub), and a pass so said queues no answer turn. The teller's share stays spent. The claim moved at the talk, in person, so news travels as before. A world without the voice stake logs what 62 did, apart from the engine field.
 # 62 = contract-2, after relay-3c (61, #143); Steering 2026-12-04 21:16Z reserved 62 for it (plan/contract-1-spec.md V1 to V4, rulings of 2026-12-03 08:25Z and 08:35Z). In a world whose `contracts` stake holds `propose` (1): (1) a villager asked by a player's typed line, with no food to spare but a held yes about that player today and food coming by the next slot at least PROPOSE_LEAST off (a farmer with work left, or the stall's price in hand), is offered T1 in its answer: `typed.promise` {"what", "due"}, the tail stating the promise; a heard ask for food then opens a `contract` the villager made (`proposed`), one clause, kept as any villager's is (Contracts._proposal, _propose; a failed check writes `unpromised`), one a villager a day; such a line is decided even with no food to spare, and that decision is a keyed draw on the villager's nature (a `decided` with `t1`, Contracts._t1_limit: the stake's `propose_base` 350, half its agreeableness and a quarter of its affinity; Steering 2026-12-05 05:19Z after the words read), and its hearing is asked on text-1's plain held-yes prompt for the same line (MindRequest.hear; the words are still written on T1's told sentence); (2) a villager that breaks its word means to make good ("couldn't" and "late" always, "wouldn't" on one keyed draw at half its keep odds, in the breach's data) and hands over what it owed by rule when next in reach with it, for `mend_days` (`mended`, citing the breach alone). A world without `propose` logs what 61 did, apart from the engine field.
 # 61 = relay-3c, after contract-1d (60, #142); Steering 2026-12-04 21:16Z (plan/relay-3-spec.md "After relay-3b's AI playtest", F): the soul-free readings of a player's line that passed their read at temperature 0 are asked at 0 (llm.READING_KINDS: `owe`, contract-1c's; relay-3's `asks` failed its read at 0 on 2026-12-05 and stays at the mind's temperature), and the recorded sampling says the temperature sent. `owe`'s prompt gains one sentence (a question about the speaker's own conduct claims nothing owed), passed by the reword read of 2026-12-05 00:34Z; `asks` keeps its prompt. Prompts, grammar and the engine's rules are unchanged; a world logs what 60 did apart from the engine field.
@@ -307,6 +308,7 @@ ENGINE_VERSION = "64"  # 64 = contract-2b, after heard-1 (63, #148); Steering 20
 # 31 = say-3 (#78): a spoken answer's words are its own `says` field, the reason stays private; a 3-tick listening hold; on 30.
 # 30 = say-2 (#75): a talk window bars a theft from the speaker too, and holds a running gift or theft; on 29.
 # 28 = G1-r supply-1: inputs last a day longer, supply runs wait for time off work, none when sick, a 3% gain held; on 27
+FLOWN = ("plan", "reflect", "deliberate")  # pace-2's kinds, and deliberate-fly's (L7, Steering 2026-12-05 11:34Z)
 ORDERS = ("id", "shuffle")  # id: low ids go first (the original behavior); shuffle: a keyed priority per tick
 # The world's stakes (B5, joon 2026-11-09, plan/b5-build-spec.md). Their parameters live in the population that
 # genesis records (population["stakes"]), so replays, twins and ablations read them from the log; a population
@@ -750,12 +752,16 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
     def _fly(self) -> dict:
         """pace-2: send this tick's plan and reflect requests out (the player's own body never), and take back the
         replies due now as {agent id: ((request, parents, prompt tokens, apply), reply)}. A call that a restart lost
-        (no reply kept: a snapshot or a resumed log) is asked again here; replay serves it from the record."""
+        (no reply kept: a snapshot or a resumed log) is asked again here; replay serves it from the record.
+        deliberate-fly (L7, Steering 2026-12-05 11:34Z): a villager's deliberation flies too, so other villagers'
+        deliberations no longer hold the steps a player's line waits on. A villager has one call in flight at most:
+        one filed while another is out is asked in its tick, as before."""
         st, tick = self.state, self.state["tick"]
         if self._pace2():
             for aid in sorted(self.pending):
                 req, parents, prompt_tokens, _ = self.pending[aid]
-                if req.kind in ("plan", "reflect") and not self._possessed(self.state["agents"][aid]):
+                if req.kind in FLOWN and not self._possessed(self.state["agents"][aid]) \
+                        and str(aid) not in st.get("inflight", {}):
                     del self.pending[aid]
                     # the request as one JSON string: its view holds bools and the state holds none (a plan or
                     # reflection never carries a debt reading, so contract-1c's `owe` is left out and the state's
@@ -777,12 +783,24 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                     raise
                 reply = self.mind.decide(req)  # filed in a resumed log's tail, recorded past it: asked live now
             a = self.state["agents"][aid]
-            apply = ((lambda eid, out, a=a: self._apply_plan(a, eid, out)) if req.kind == "plan"
-                     else (lambda eid, out, a=a: self._fall_asleep(a, eid, out)))
+            if req.kind == "deliberate":
+                apply = lambda eid, out, a=a, req=req: self._resolve_landed(a, req, eid, out)  # noqa: E731
+            else:
+                apply = ((lambda eid, out, a=a: self._apply_plan(a, eid, out)) if req.kind == "plan"
+                         else (lambda eid, out, a=a: self._fall_asleep(a, eid, out)))
             due[aid] = ((req, f["parents"], f["prompt_tokens"], apply), reply)
         if not st.get("inflight", True):
             del st["inflight"]
         return due
+
+    def _resolve_landed(self, a: dict, req: MindRequest, eid: int, out: dict | None):
+        """deliberate-fly: a deliberation that lands two ticks on is applied as one asked now would be: each verb's
+        handler on the state as it stands, and the talk guard as it stands now (Steering 11:34Z). A body the player
+        took while the call was out is the player's: the deliberation is logged and nothing is done."""
+        if self._possessed(a) and not self._idle(a):
+            return
+        sick = (req.view.get("occasion") or {}).get("why") == "sick"
+        self._resolve(a, out, eid, sick, no_gift=self._talk_guard(a))
 
     def _send(self, req: MindRequest) -> Future:
         if self.workers <= 1:  # tests and rule minds: asked here, in order, so nothing depends on threads
@@ -1057,7 +1075,9 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             flight = st.get("inflight", {}).get(str(a["id"]))
             # pace-2: its plan or reflection is out until its due tick; it still answers the player. A body the player
             # took while its call was out is the player's at once (it never waits); the call still lands when due.
-            if flight is not None and not self._possessed(a):
+            # deliberate-fly: a villager whose deliberation is out goes on with its day; it files nothing new
+            # (_maybe_deliberate) but an answer to a line said to it.
+            if flight is not None and not self._possessed(a) and flight["kind"] != "deliberate":
                 self._body(a, occupancy)
                 self._branch[a["id"]] = "in flight " + flight["kind"]
                 self._refuse_acts(a, "busy")
@@ -1079,7 +1099,10 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 continue
             # answer-stays: bedtime waits for its answer too (_owes_answer: LISTEN_TICKS at most). It takes this turn
             # as any other, standing where it is, and goes to bed on the next.
-            if (tick >= a["sleep_tick"] or a["needs"]["fatigue"] >= 1000) and not self._owes_answer(a):
+            # deliberate-fly: and for a deliberation it has out (two ticks at most), so its reflection isn't filed
+            # while another call of its is in flight
+            if (tick >= a["sleep_tick"] or a["needs"]["fatigue"] >= 1000) and not self._owes_answer(a) \
+                    and flight is None:
                 if a["place"] == a["home"]:
                     self._sleep(a, occupancy)
                     self._branch[a["id"]] = "falling asleep"
@@ -1489,6 +1512,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         # say-1: a line said to it is answered now, cooldown or not, from its own SPOKEN_CALLS a day. Past
         # those, it waits like any other occasion.
         spoken = pending is not None and pending["why"] == "spoken" and self._spoken_left(a)
+        if not spoken and str(a["id"]) in self.state.get("inflight", {}):
+            return  # deliberate-fly: one call in flight at a time; its occasion waits as any other does
         # Room is kept for this day's reflection and, after a late bedtime, a plan the same calendar day.
         if not spoken and (tick < a["cooldown_until"] or calls >= DAILY_MIND_CALLS - 2):
             return
