@@ -13,7 +13,7 @@ import urllib.error
 import urllib.request
 
 from . import claims as claim_rules
-from .memory import GIVES_ANSWER_LINE, prompt_hash
+from .memory import prompt_hash
 from .minds import MindReply, MindRequest
 from .sim import ACTIVITIES as _ACTIVITIES, SAYS_NEXT, STEP_DOS
 from .verbs import NO_TARGET, PERSON_ACTIONS
@@ -138,6 +138,17 @@ def schema_for(req: MindRequest) -> dict:
     return {"anyOf": branches}
 
 
+# relay-3c (Steering 2026-12-04 21:16Z, plan/relay-3-spec.md "After relay-3b's AI playtest", F): a soul-free reading
+# of a player's line that passed its read at temperature 0 is asked at 0. The reading read of 2026-12-05 00:06Z
+# (results/raw/relay-3/words5/run/read.json; research/relay3/words-registration-5.md) passed contract-1c's `owe` at 0
+# (claims 72 of 72, plain 0 of 72). relay-3's `asks` failed at 0 and at a majority of three (soft visits 45 and 46 of
+# 60, bar 57: the playtest's three misses read no every time), so it stays at the mind's own temperature and goes
+# back to Steering. The reword read of 2026-12-05 00:34Z (results/raw/relay-3/words6/run/read.json;
+# research/relay3/words-registration-6.md) passed `owe` with the sentence on the speaker's own conduct (claims 72 of 72,
+# plain 0 of 72, conduct 0 of 51); `asks` failed on its reworded prompt too (soft 54 and held-out 47 of 60, bar 57), so
+# it keeps its first prompt at the mind's temperature.
+READING_KINDS = ("owe",)
+
 # The calls the plan lane holds back; the player's reply never waits on them. relay-2b: a pass said aloud and its
 # listener's answer wait there too, behind an answer-first call as plans do.
 LANE_KINDS = ("plan", "reflect", "pass", "heard")
@@ -174,7 +185,9 @@ class LLMMind:
         b = {
             "model": self.model,
             "messages": [{"role": "user", "content": req.prompt}],
-            "temperature": self.temperature, "top_p": self.top_p, "max_tokens": self.max_tokens,
+            # relay-3c: a soul-free reading is a classification, not a voice, so it is asked at temperature 0.
+            "temperature": 0 if req.kind in READING_KINDS else self.temperature, "top_p": self.top_p,
+            "max_tokens": self.max_tokens,
             # Per-request seed from the prompt. vLLM does not promise identical samples across different
             # batch compositions, so this is not a reproducibility guarantee; replay uses the recording.
             # asiimov.probe sets req.seed to re-ask one prompt with independent samples.
@@ -342,7 +355,7 @@ class LLMMind:
                            "completion_tokens": usage.get("completion_tokens"),
                            "finish_reason": choice.get("finish_reason"),
                            **({"lane_wait_s": round(t0 - tq, 4)} if lane is not None else {})})
-        sampling = {"temperature": self.temperature, "top_p": self.top_p, "max_tokens": self.max_tokens,
+        sampling = {"temperature": body["temperature"], "top_p": self.top_p, "max_tokens": self.max_tokens,
                     "seed": body["seed"], "structured": self.structured}
         if "frequency_penalty" in body:
             sampling["frequency_penalty"] = body["frequency_penalty"]
@@ -387,22 +400,40 @@ def owe_prompt(who: str, to: str, line: str) -> str:
     return (f'{OWE_HEAD}\n\n{who} said to {to}: "{line}"\n\n'
             f"Does this line say that {to} owes {who} something: something {to} still has to hand over to {who}, by a"
             f" deal, a promise or a debt? yes only if {who}'s words say {to} owes them. A request, an offer, thanks, or"
-            f" talk of a debt between other people is no.")
+            f" talk of a debt between other people is no. A question about {who}'s own conduct, such as whether {who}"
+            f" kept their word, claims nothing owed: no.")
 
 
 HEAR_LINE = 'For kind=answer: {"gives":"food|nothing"}'
+ANSWER_FORM, GIVES_FIELD, TELL_SAYS = "For kind=answer: {", '"gives":"food|nothing"', " tell is "
 NOW_ANSWER = "\n\n# Now (answer)\n"
 
 
 def hear_prompt(prompt: str) -> str:
     """An answer request's prompt cut to what hearing needs: the reply rules and the "# Now" section, where the
     engine states the held yes and quotes the line. Everything between (soul, core, plan, people, beliefs, Earlier,
-    Today) is left out, and so is the sentence on `says` and `next`, which a hearing doesn't write. The line is
-    printable text on one line (Sim._player), so it can't forge the section break this cuts at."""
-    if GIVES_ANSWER_LINE not in prompt or NOW_ANSWER not in prompt or not prompt.endswith(SAYS_NEXT):
+    Today) is left out, and so are the sentences on `says`, `tell` and `next`, which a hearing doesn't write. The line
+    is printable text on one line (Sim._player), so it can't forge the section break this cuts at.
+
+    A relay world's answer offers `tell` too (relay-1, R5): its form line holds the field and its tail the sentence
+    (sim.tell_ask) between `says`'s and `next`'s. Before contract-2 this asked for text-1's exact form line and
+    ending, so every hearing in a --sandbox world raised, and the Hearer took nothing: a held yes never handed food
+    to a typed ask in play (every held yes of the six relay and contract AI playtests). The form line is now the one
+    that offers `gives`, whatever else it offers, and the tail is cut at the `says` sentence."""
+    head = prompt.split("\n\n", 1)[0].split("\n")
+    form = [i for i, l in enumerate(head) if l.startswith(ANSWER_FORM)]
+    if len(form) != 1 or GIVES_FIELD not in head[form[0]] or NOW_ANSWER not in prompt:
         raise ValueError("not an answer prompt that offers a give")
-    head = prompt.split("\n\n", 1)[0].replace(GIVES_ANSWER_LINE, HEAR_LINE, 1)
-    return head + prompt[prompt.rindex(NOW_ANSWER):-len(SAYS_NEXT)]
+    now = prompt[prompt.rindex(NOW_ANSWER):]
+    says, rest = SAYS_NEXT[:SAYS_NEXT.index(" next is")], SAYS_NEXT[SAYS_NEXT.index(" next is"):]
+    if now.endswith(SAYS_NEXT) and not claim_rules.TELL_BEFORE_SAYS:
+        now = now[:-len(SAYS_NEXT)]
+    elif now.endswith(rest) and says + TELL_SAYS in now and not claim_rules.TELL_BEFORE_SAYS:
+        now = now[:now.rindex(says + TELL_SAYS)]  # the last: the engine's, after the quoted line
+    else:
+        raise ValueError("not an answer prompt that offers a give")
+    head[form[0]] = HEAR_LINE
+    return "\n".join(head) + now
 
 
 class Hearer:
