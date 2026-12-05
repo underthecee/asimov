@@ -505,15 +505,19 @@ class Claims:
         """relay-3b (A): the answer's tail to `sp`, who asked for `a` to come: the draw while it holds, in the hearer's
         turn's own sentence (sim_voice.HEARD_COME)."""
         from .sim_voice import HEARD_COME
-        come = self._come_held(a, sp["id"]) if self._come() is not None else None
-        return "" if come is None else HEARD_COME[come].format(asker=sp["name"])
+        # G2 (Steering 2026-12-05 15:14Z, L50): only a drawn request says "{asker} asks you": a promise to come the
+        # villager made itself (an open `come` clause) opens the answer with H3's field alone (_come_held)
+        d = next((d for d in a.get("drawn", []) if d["to"] == sp["id"]), None) if self._come() is not None else None
+        return "" if d is None else HEARD_COME[d["drawn"]].format(asker=sp["name"])
 
     def _come_held(self, x: dict, asker: int) -> str | None:
         """relay-3b (A, C; Steering 2026-12-04 07:19Z): what `x` drew about `asker`'s request to come, while the draw
         holds: from the `told` it was drawn at until x's next bedtime, whatever line carried it. A yes holds while
         x hasn't come yet. "yes", "no", or None: nothing drawn, or nothing that still holds."""
         d = next((d for d in x.get("drawn", []) if d["to"] == asker), None)
-        return None if d is None else d["drawn"]
+        if d is None:  # G2: a promise to come it made itself, said and held, holds yes until it is kept or broken
+            return "yes" if self._vows() and self._vow_open(x, asker) else None
+        return d["drawn"]
 
     def _come_due(self, a: dict):
         """relay-3 (R2): the errand of a request `a` said yes to, as a tell's (_tell_due): in its own free time only,
@@ -539,7 +543,8 @@ class Claims:
         of a request, in a body a player took while it was under way and has ordered within the hour. A held body
         walks no request, so it neither meets nor has come by rule; once the player has been still for the hour the
         body's own day goes on, as a delivery's does (Contracts._errand_waits). The errand's time runs meanwhile."""
-        return holder.get("come") is not None and self._possessed(a) and not self._idle(a)
+        return (holder.get("come") is not None or holder.get("vow") is not None or holder.get("mend") is not None) \
+            and self._possessed(a) and not self._idle(a)  # G2: a walk to keep or make good a promise to come too
 
     def _came(self, a: dict, b: dict, come: int, due: int):
         """relay-3 (R2, R5): `a` stands with `b`, who asked for it: a `came` event, and the request is done. Beside a

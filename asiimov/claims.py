@@ -126,6 +126,10 @@ WORDS = {
     "broke": "{p} promised {w} {x} and didn't hand it over",
     "kept": "{p} promised {w} {x} and handed it over",
     "late": "{p} promised {w} {x} and handed it over late",
+    # G2 (engine 67): a villager's spoken promise to come to a player's body later, held as a `come` clause
+    "broke_come": "{p} promised to come to {w} {x} and didn't come",
+    "kept_come": "{p} promised to come to {w} {x} and came",
+    "late_come": "{p} promised to come to {w} {x} and came late",
 }
 
 # relay-2a (S2, S3; Steering 2026-12-03 08:00Z): what is news first. A theft, then a refusal of an ask, then a gift,
@@ -133,7 +137,7 @@ WORDS = {
 # and a holder past its `keep` drops the highest first. The player's claims rank by kind like anyone's.
 # contract-1 (Steering 2026-12-03 11:57Z): a broken word ranks with a theft, a wrong done to the one it was owed and
 # the first news of a promise worth carrying; a word kept, or kept late, ranks with a gift.
-RANK = {"stole": 0, "rob_tried": 0, "broke": 0,
+RANK = {"stole": 0, "rob_tried": 0, "broke": 0, "broke_come": 0, "kept_come": 2, "late_come": 2,
         "asked_no": 1, "ask_refused": 1, "ask_none": 1, "want_no": 1,
         "said": 2, "gave": 2, "asked_yes": 2, "ask_met": 2, "want_yes": 2, "kept": 2, "late": 2,
         "offer_yes": 3, "offer_no": 3, "offer_gone": 3, "want_gone": 3, "bought_yes": 3, "bought_no": 3,
