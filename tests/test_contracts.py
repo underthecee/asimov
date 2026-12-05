@@ -455,6 +455,26 @@ def test_couldnt_reads_the_whole_window_not_the_breach_tick(case):
     assert br.data.get("short") == (None if case == "emptied at the due" else "stall")
 
 
+def test_one_that_bought_what_it_owes_and_lost_it_breaks_late():
+    # Steering's sign-off on #159: a fetch counts as short only when its buy left the villager short. One that
+    # bought the food and then lost it (ate it, gave it away, a deliberation spent it) could have kept its word
+    sim, me, t, _ = pair()
+    con = of(put(sim, promise(t, give={"coin": 3}, theirs={"food": 1})), "contract")[0]
+    run(sim, DUSK - DEFAULTS["window"])
+    t["inv"]["food"] = 0
+    sim._eat = lambda a: None
+    sim._buy_want = lambda a: 0
+    evs = run(sim, sim.state["tick"] + 1, free=[t])
+    while not any(e.kind == "receipt" and e.data.get("action") == "buy_food" and e.actor == t["id"] for e in evs) \
+            and sim.state["tick"] < DUSK:
+        evs += run(sim, sim.state["tick"] + 1)
+    c = sim._contract(con.id)["clauses"][1]
+    assert c.get("fetched") and not c.get("fetch_short") and t["inv"]["food"] == 1  # it bought what it owes
+    t["inv"]["food"] = 0  # and lost it before handing it over
+    (br,) = of(run(sim, DUSK + 2), "breach")
+    assert br.data["why"] == "late" and "short" not in br.data
+
+
 def test_the_player_hands_over_what_it_owes_with_settle():
     sim, me, t, _ = pair()
     con = of(put(sim, promise(t, want={"food": 1}, mine={"coin": 5})), "contract")[0]

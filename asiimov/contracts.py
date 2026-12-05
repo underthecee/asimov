@@ -634,6 +634,14 @@ class Contracts:
         if rec is not None:
             rec["clauses"][holder["clause"]]["fetched"] = 1
 
+    def _fetch_left(self, a: dict, holder: dict):
+        """A fetch's buy is done: if it left the villager without what it owes, the clause is short of it
+        (`fetch_short`), and a breach of it is "couldn't" (_short). One that bought it and lost it after (ate it,
+        gave it away, a deliberation spent it) isn't, and breaks "late" (Steering's sign-off on #159)."""
+        rec = self._contract(holder["contract"]) if "contract" in holder else None
+        if rec is not None and not self._has(a, rec["clauses"][holder["clause"]]["what"]):
+            rec["clauses"][holder["clause"]]["fetch_short"] = 1
+
     def _deliver(self, a: dict, b: dict, holder: dict) -> tuple:
         """The errand has reached the one it owes: hand over. (ok, why) for the step's end."""
         rec = self._contract(holder["contract"])
@@ -876,13 +884,14 @@ class Contracts:
                                                             and o["inv"]["coin"] - short * self._price() >= coin))
 
     def _short(self, o: dict, c: dict) -> str | None:
-        """71: why one that meant to keep a clause and doesn't hold what it owes couldn't, if it couldn't: its fetch
-        reached the market and came back short ("fetched"), or at no tick of its window (`could`, Review of #159:
+        """71: why one that meant to keep a clause and doesn't hold what it owes couldn't, if it couldn't: its fetch's
+        buy left it short ("fetched", `fetch_short`; one that bought it and lost it after is "late"), or at no tick
+        of its window (`could`, Review of #159:
         the stall read at the breach alone could empty or fill just before) did it hold what it owes or could it
         buy it (a clause left with no due time has no window: as it stands when the two meet): the coin it owes isn't its ("coin"), else the stall lacked the food or it the price ("stall"). None
         otherwise: it could have, and didn't (a deliberation took its time, or it gave or ate the food), so the
         breach is "late", which it makes good."""
-        if c.get("fetched"):
+        if c.get("fetch_short"):
             return "fetched"
         if c.get("could") if not c.get("owed") else self._could_have(o, c):  # owed: no window, so as it stands
             return None
