@@ -1,6 +1,7 @@
 """Protocol 2's inhabitant scope (plan/player-body-spec.md): an inhabitant's body, what it is sent (bar 5),
 and the release of a body left held when the runner stopped (bar 2's kill case)."""
 import asyncio
+import hashlib
 import json
 import os
 import random
@@ -9,7 +10,7 @@ import pytest
 
 from asiimov import inhabitant, live, persist
 from asiimov.events import read_jsonl
-from asiimov.minds import NoisyMind, StubMind
+from asiimov.minds import MindReply, NoisyMind, StubMind
 from asiimov.replay import replay
 from asiimov.sim import SUB, TICKS_PER_DAY, Sim
 from asiimov.worldmap import SEE, near, place_at, tile_at
@@ -177,18 +178,38 @@ def _keys(x, path=""):
             yield from _keys(v, path)
 
 
+class KeyedNoisyMind(NoisyMind):
+    """NoisyMind's own noise, rolled from a hash of the request instead of the OS (Steering 2026-12-05 12:39Z: a
+    test that passes by chance is a check we can't trust). The roll depends on the request alone, so the minds
+    give the same replies whatever order their calls are answered in."""
+
+    def decide(self, req):
+        reply = StubMind.decide(self, req)
+        out = json.loads(reply.raw_output)
+        roll = hashlib.sha256(f"{req.prompt_hash}|{req.agent_id}|{req.tick}|{req.kind}".encode()).digest()[0]
+        if "plan" in out and out["plan"] and roll < 128:
+            out["plan"][0]["end_h"] = max(out["plan"][0]["start_h"] + 1, out["plan"][0]["end_h"] - 1)
+        elif out.get("action") == "steal" and roll < 128:
+            out = {"action": "wait", "target": None, "reason": "lost nerve"}
+        return MindReply(json.dumps(out, sort_keys=True), self.model, {"temperature": 0.7}, "stop")
+
+
 def test_an_inhabitant_is_sent_nothing_it_could_not_perceive(tmp_path):
     """Bar 5, over a 3-day world with noisy minds and an inhabitant acting from its offer every few ticks:
     every message is scanned for souls, traits, params and mind records, and for positions of anyone not
-    at its place. The hello is fuzzed. The log replays to the same end hash, so building views changed nothing."""
+    at its place. The hello is fuzzed. The log replays to the same end hash, so building views changed nothing.
+    An early message (an act that landed at once, time-1b) is read against its own view, or the last tick's: a
+    hail so landed rightly carries the hailed walker's `halt`, which an empty sight set failed now and then, by
+    chance (test_an_early_hail_ack_shows_only_a_walker_in_sight covers it every run)."""
     out = str(tmp_path / "w")
-    runner = live.LiveRunner(out, NoisyMind(), 2, 25, mind_kind="noisy")
+    runner = live.LiveRunner(out, KeyedNoisyMind(), 2, 25, mind_kind="noisy")
     end = 3 * TICKS_PER_DAY
     for _ in range(200):  # its own mind lives first, so the backlog holds its pre-possession intents
         runner.step()
     aid = min(e.actor for e in runner.sim.events if e.kind == "intent_set")
     rng = random.Random(0)
     stats = {"acts": 0, "receipts": 0, "present": 0, "offers": 0, "others": 0, "own_intents": 0, "seen": 0}
+    last = {"view": None}  # the last tick's view: what an early message without its own view is read against
 
     def check(m, me_pos):
         bad = {k for k, _ in _keys(m)} & FORBIDDEN
@@ -210,7 +231,10 @@ def test_an_inhabitant_is_sent_nothing_it_could_not_perceive(tmp_path):
                 assert p.get("in", [0])[0] == 0 or p["route"] is None, "the route of someone not yet in sight"
                 stats["seen"] += 1
             assert "agents" not in v
-        here = {p["id"] for p in m["view"]["present"] + m["view"]["seen"]} if m["type"] == "tick" else set()
+        sight = m.get("view") or (last["view"] if m["type"] == "early" else None)
+        here = {p["id"] for p in sight["present"] + sight["seen"]} if m["type"] in ("tick", "early") and sight else set()
+        if m["type"] == "tick":
+            last["view"] = m["view"]
         for e in m.get("events", ()):
             assert e["kind"] not in ("genesis", "checkpoint") and e["origin"] != "mind"
             assert (e["actor"] == aid or e["kind"] == "fire" or aid in [e["data"].get(k) for k in inhabitant.NAMES]
@@ -287,6 +311,38 @@ def test_an_inhabitant_is_sent_nothing_it_could_not_perceive(tmp_path):
     assert stats["acts"] > 20 and stats["receipts"] >= stats["acts"] - 2 and stats["present"] and stats["seen"] and stats["offers"] and stats["others"] and stats["own_intents"]
     events = read_jsonl(os.path.join(out, "events.jsonl"))  # noisy minds: replay the recorded replies
     assert replay(events).state_hash() == events[-1].data["hash"]
+
+
+def test_an_early_hail_ack_shows_only_a_walker_in_sight(tmp_path):
+    """reach-1 and time-1b: a hail lands at once, and its early ack shows the hailed walker's `halt`. Every event
+    in it is the body's own, names it, or is by someone in the sight of the view sent with it, and only with the
+    fields SEEN_NAMING lets through. Over the runner with no clock, so every run hails and the halts are checked."""
+    r = live.LiveRunner(str(tmp_path / "w"), KeyedNoisyMind(), 2, 25, mind_kind="noisy")
+    for _ in range(200):
+        r.step()
+    aid = min(e.actor for e in r.sim.events if e.kind == "intent_set")
+    assert r.inhabit(aid, "c1") is None
+    r.step()
+    halts = 0
+    for k in range(400):
+        v = inhabitant.view(r.sim, aid)
+        if v["offer"].get("hail"):
+            iid = f"h{k}"
+            ack = r.submit(intent(iid, "act", {"action": "hail", "target": v["offer"]["hail"][0]}, r.sim.state["tick"]),
+                           client="c1", scope="inhabitant", f=0)
+            assert ack is None
+            (got, ack, seen, view), = r.take_due()
+            assert got == iid and ack["status"] == "applied" and view is not None
+            sight = {p["id"] for p in view["present"] + view["seen"]}
+            for e in seen:
+                if e["actor"] in (aid, None) or aid in [e["data"].get(n) for n in inhabitant.NAMES]:
+                    continue
+                assert e["actor"] in sight and set(e["data"]) <= set(inhabitant.SEEN_NAMING[e["kind"]]), e
+                halts += e["kind"] == "halt"
+        if halts >= 2:
+            break
+        r.step()
+    assert halts >= 2
 
 
 def test_an_act_that_never_reached_the_villager_is_not_witnessed_and_the_village_s_names_are_known():
