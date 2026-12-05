@@ -166,7 +166,7 @@ static func lines(book: Dictionary, me_id: int, names: Dictionary, tick: int) ->
 			var what := goods(c)
 			var come: bool = c["kind"] == "come"
 			var key := int(c["due"]) if c["due"] != null else 1 << 30
-			var said := str(c.get("said", ""))
+			var said := str(c.get("said", "")).replace("[", "[lb]")  # a villager's words, never BBCode (as inhabit_ui's)
 			if c["state"] == "open" and int(c["by"]) == me_id:
 				mine.append([key, "You owe %s %s %s." % [who, what, by(c, tick)]])
 			elif c["state"] == "open" and come and said != "":  # come-2: the time they named, in their words

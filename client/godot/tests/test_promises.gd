@@ -173,6 +173,12 @@ func _words() -> String:
 	Promises.take(vq, told_vow, 3)
 	if Promises.lines(vq, 3, names, 81) != ["Ari owes you a visit, at the latest by bedtime tomorrow. They said: \"I'll come by this evening, Me.\""]:
 		return "the list reads %s for a promise to come with its words" % [Promises.lines(vq, 3, names, 81)]
+	var bb := {}
+	var tagged: Dictionary = vow[0].duplicate(true)
+	tagged["data"]["said"] = "I'll come by [b]after work[/b][/color]."
+	Promises.take(bb, tagged, 3)
+	if Promises.lines(bb, 3, names, 81) != ["Ari owes you a visit, at the latest by bedtime tomorrow. They said: \"I'll come by [lb]b]after work[lb]/b][lb]/color].\""]:
+		return "a villager's words in brackets read %s, not as said" % [Promises.lines(bb, 3, names, 81)]
 	Promises.take(vq, vow[1], 3)
 	if Promises.lines(vq, 3, names, 250) != ["[color=#80d080]Ari came to find you at 17:40, as promised.[/color]"]:
 		return "the list reads %s for a promise to come kept" % [Promises.lines(vq, 3, names, 250)]
