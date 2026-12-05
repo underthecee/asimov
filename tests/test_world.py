@@ -255,7 +255,7 @@ GOLDEN = {"1": "fa6d1e9898c97fe570590e1ad322d952375b2941c4828001b5ea933c6e4d369b
           "61": "e62b38c0f8550fab1c18712f93be3f3420f47893c05c03eee1d10fd48c26acbe",  # relay-3c, after contract-1d: the soul-free readings `asks` and `owe` are asked at temperature 0; this world differs from 60 by the engine name alone
           "62": "aca26be063e824df4631271cf7b7106262dee19b562839a37d6a25cd55a62fd5",  # contract-2, after relay-3c: in a world whose contracts stake holds `propose`, a villager with no food to spare but food coming promises the player 1 food later on a draw on its nature, and a villager that broke its word makes good; this world differs from 61 by the engine name alone
           "63": "8ffd2ad75a98299473bfc5758e56b6e36fb7b99f0e2337e9064c708d0a169221",  # heard-1, after contract-2: a line said aloud that lands out of reach of its listener is written apart, unheard and unanswered; this world (no voice stake) differs from 62 by the engine name alone
-          "64": "4cbf0622465f85bb048b1106fe725d3aeeab4a1bb9742a9fab82732a2107318c"}  # deliberate-fly, after heard-1: in a held world with a player, a villager's deliberation lands two ticks after it is filed; this world (no player held) differs from 63 by the engine name alone
+          "65": "63f705376c30ee2d385c193e4cf6f68f091b6f082bb76c76ba77bbd3e1a01398"}  # deliberate-fly, after contract-2b (64, #149): in a held world with a player, a villager's deliberation lands two ticks after it is filed; this world (no player held) differs from 63 by the engine name alone
 
 
 def test_log_changes_bump_the_engine_version():

@@ -852,7 +852,11 @@ def session(seed, check=True, switch=False):
     return sim
 
 
-@pytest.mark.parametrize("seed", [1, 2, 3])
+# seed 11 replaced 3 on engine 65 (deliberate-fly): in seed 3 the body no longer meets a party it broke its word to
+# while holding what it owes, so no `mended` is written (seeds 1 to 20: 13 mends in 10 seeds with deliberations held, 11 in 8 with them flown;
+# Steering 2026-12-05 11:57Z). Mending itself is driven by constructed tests: test_a_late_settle_makes_good_a_broken_word
+# here, and test_a_villager_that_couldnt_makes_good_when_it_next_meets_them_with_the_goods in test_contract2.py
+@pytest.mark.parametrize("seed", [1, 2, 11])
 def test_a_played_world_holds_every_invariant_and_replays(seed):
     sim = session(seed)
     ev = sim.events

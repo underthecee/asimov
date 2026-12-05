@@ -557,6 +557,9 @@ ENGINE_55_PLAYED = {  # written by engine 55's own code (main ea2e11e) for playe
 @pytest.mark.parametrize("seed", [1, 2, 3])
 def test_a_played_world_without_the_stake_is_engine_55s(monkeypatch, seed):
     monkeypatch.setattr(S, "ENGINE_VERSION", "55")
+    # deliberate-fly (65) lets a held player world's deliberations fly from t to t+2, which these pins predate; set
+    # aside here (tests/test_deliberate_fly.py covers the rule itself)
+    monkeypatch.setattr(S, "FLOWN", ("plan", "reflect"))
     monkeypatch.setattr(S.Sim, "_far", lambda self, a, o: self._apart(a, o))  # but for heard-1's lines (test_heard1)
     sim = played(seed, False)
     assert not of(sim.events, *COME_KINDS) and not any("ask" in e.data for e in of(sim.events, "tell"))
