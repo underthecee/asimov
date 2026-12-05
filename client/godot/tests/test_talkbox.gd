@@ -101,6 +101,37 @@ func _process(_delta: float) -> bool:
 	_key(KEY_N, "N".unicode_at(0), false)
 	check(box.text == "N", "typing over a selected line doesn't replace it: " + box.text)
 
+	# C1 after 67's AI playtest: twice a line opening with one villager's name went to another (a click on the
+	# wrong row of the list). A line addressed by name to someone other than the listener waits; Say again sends it.
+	var town := {3: "Ari Vota", 4: "Isba Isneor", 7: "Riri Deka", 9: "Lulu Roelmi", 12: "Deanis Kael", 20: "Mimi Sasa"}
+	check(TalkBox.addressed("Lulu, would you like to see my home sometime today?", town) == [9], "an opening name")
+	check(TalkBox.addressed("Lulu Roelmi: come by at dusk.", town) == [9], "an opening full name")
+	check(TalkBox.addressed("Hey Lulu! Got a minute?", town) == [9], "a name after a greeting")
+	check(TalkBox.addressed("good evening, Riri, how are you?", town) == [7], "a name after a lowercase greeting")
+	check(TalkBox.addressed("Would you drop by later, Lulu?", town) == [9], "a closing name")
+	check(TalkBox.addressed("Thanks for the bread, Deanis Kael.", town) == [12], "a closing full name")
+	check(TalkBox.addressed("Tell Lulu to come find me.", town).is_empty(), "a name inside the line read as addressed")
+	check(TalkBox.addressed("Could you tell Riri, my friend, to come?", town).is_empty(), "a name mid-line read as addressed")
+	check(TalkBox.addressed("Would you pass by my home this evening for a talk?", town).is_empty(), "a line with no name")
+	check(TalkBox.addressed("Well, I think so.", town).is_empty() and TalkBox.addressed("Sure, friend.", town).is_empty(),
+			"a word that is nobody's name read as addressed")
+	check(TalkBox.addressed("Mimi, here.", town, 20).is_empty(), "your own name read as someone addressed")
+	var tb := TalkBox.new()
+	var t0 := 50000
+	var line := "Lulu, would you like to see my home sometime today?"
+	var why := tb.hold_back(line, 12, town, t0)
+	check(why == "Not said yet: your line speaks to Lulu Roelmi but would go to Deanis Kael. Pick Lulu Roelmi from the list, or press Say again to send it to Deanis Kael.",
+			"the mismatch isn't said: " + why)
+	check(tb.hold_back(line, 12, town, t0 + 2000) == "", "Say again within the time didn't send it")
+	check(tb.hold_back(line, 12, town, t0 + 2100) != "", "after it went, the same line to the wrong one went at once")
+	check(tb.hold_back(line, 12, town, t0 + 2100 + TalkBox.WARN_MS + 1) != "", "a Say after the time sent it")
+	check(tb.hold_back(line, 9, town, t0 + 9000) == "", "a line to the one it names waited")
+	check(tb.hold_back("Tell Lulu to come find me.", 12, town, t0) == "", "a relayed name held the line back")
+	tb.hold_back(line, 12, town, t0)
+	check(tb.hold_back("Lulu, would you come by tonight?", 12, town, t0 + 1000) != "", "an edited line went on the old line's Say")
+	tb.hold_back(line, 12, town, t0)
+	check(tb.hold_back(line, 3, town, t0 + 1000) != "", "a line went to a third one on the Say armed for another")
+
 	for b in bad:
 		printerr("talk box: " + b)
 	print("talk box: %s" % ("ok" if bad.is_empty() else "%d failed" % bad.size()))

@@ -223,7 +223,7 @@ func _init() -> void:
 			"data": {"action": "give_coin", "coin": 3, "ok": true, "why": "gave", "to": 3}}, {"id": 3, "name": "Me"}, {4: "Ari"})
 	var sold := Words.describe({"kind": "receipt", "actor": 4, "origin": "chance",
 			"data": {"action": "buy_from", "ok": true, "why": "sold", "to": 3}}, {"id": 3, "name": "Me"}, {4: "Ari"})
-	if gift != "Ari gave you food." or coin != "Ari gave you a coin." \
+	if gift != "Ari gave you food." or coin != "Ari gave you 3 coin." \
 			or sold != "Ari wanted to buy food from you: you didn't answer, so your habits did: you sold them 1 food.":
 		printerr("a gift to you reads as an answer of yours: %s | %s | %s" % [gift, coin, sold])
 		quit(1)
@@ -247,7 +247,7 @@ func _init() -> void:
 			"You asked Ari for food. Ari gave you some.", "Ari caught you stealing.", "You gave 3 coin to Ari.",
 			"You set off for the woods; you'll be there in about 30 minutes.", "You're already at your home, so you stay.",
 			"", "Didn't work: ask for food, because you were asleep.", "You stole food from Ari and got away with it.",
-			"Didn't work: give a coin to Ari, because you have no coin to give."]
+			"Didn't work: give coin to Ari, because you have no coin to give."]
 	if lines != want:
 		printerr("your own outcomes don't read right:\n%s" % "\n".join(lines))
 		quit(1)

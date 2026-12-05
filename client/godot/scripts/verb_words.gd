@@ -10,7 +10,7 @@ const ACTION := {
 		"buy_from": "Buy food from %s",
 		"steal": "Steal food from %s",
 		"give_food": "Give food to %s",
-		"give_coin": "Give a coin to %s",
+		"give_coin": "Give coin to %s",
 		"seek": "Go and find %s",
 		"avoid": "Keep away from %s",
 		"work": "Go to work",
@@ -30,7 +30,7 @@ const SHORT := {
 		"buy_from": "buy food",
 		"steal": "steal food",
 		"give_food": "give food",
-		"give_coin": "give a coin",
+		"give_coin": "give coin",
 		"seek": "go to them",
 		"avoid": "keep away",
 		"agree": "give",
@@ -47,7 +47,7 @@ const DOING := {
 		"buy_from": "buy food",
 		"steal": "steal",
 		"give_food": "give food",
-		"give_coin": "give a coin",
+		"give_coin": "give coin",
 		"seek": "find someone",
 		"avoid": "keep away",
 		"work": "go to work",
@@ -72,7 +72,7 @@ const DOING_WHOM := {
 		"buy_from": "buy food from %s",
 		"steal": "steal from %s",
 		"give_food": "give food to %s",
-		"give_coin": "give a coin to %s",
+		"give_coin": "give coin to %s",
 		"seek": "find %s",
 		"avoid": "keep away from %s",
 		"agree": "say yes to %s",
@@ -88,14 +88,14 @@ const ASKING := {
 		"buy_from": "You tried to buy food from %s",
 		"steal": "You tried to steal food from %s",
 		"give_food": "You gave food to %s",
-		"give_coin": "You gave a coin to %s"}
+		"give_coin": "You gave coin to %s"}
 const ASKED := {
 		"ask_kin": "asked you for food",
 		"ask_food": "asked you for food",
 		"buy_from": "wanted to buy food from you",
 		"steal": "tried to steal from you",
 		"give_food": "gave you food",
-		"give_coin": "gave you a coin",
+		"give_coin": "gave you coin",
 		"seek": "came to see you"}
 const VERB := {
 		"work": "work",

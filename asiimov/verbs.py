@@ -110,8 +110,10 @@ VERBS = {
     "give_coin": _row(BOTH, "_do_step", takes="person", among="people", needs=BODY + ("reach", "coin"), kind="reach",
                       step=10, reasons=("started", "gave", "no coin to give", "time ran out", "not in talk"),
                       menu="give_coin hands them {price} coin",
-                      label="Give a coin to %s", short="give a coin", doing="give a coin", whom="give a coin to %s",
-                      asking="You gave a coin to %s", asked="gave you a coin",
+                      # 67's AI playtest (C3): it hands over a meal's price (Sim._gift_coin), so no word says "a
+                      # coin"; the client's button and confirm name the live count (inhabit_ui.short_for, confirm_line)
+                      label="Give coin to %s", short="give coin", doing="give coin", whom="give coin to %s",
+                      asking="You gave coin to %s", asked="gave you coin",
                       told={"gave": ("standout", "{a} gave coin to {who}")}),
     "seek": _row(BOTH, "_do_step", takes="person", among="people", needs=BODY + ("reach",), kind="reach", step=7,
                  reasons=("started", "time ran out"),
