@@ -729,7 +729,8 @@ class Contracts:
                    else f"handed {w['name']} the {said} I had promised, late")
         self._note(w["id"], f"{o['name']} came to find me as they had promised, late" if come
                    else f"{o['name']} handed me the {said} they had promised, late")
-        self._occasion(w, "repaid", 300 + w["traits"]["agreeableness"] // 4, o["id"], mid, said)
+        self._occasion(w, "came_late" if come else "repaid", 300 + w["traits"]["agreeableness"] // 4, o["id"], mid,
+                       "" if come else said)
         if self._relay() is not None:
             due = clause["due"]  # (the due time the contract was made with: a missed one's later due isn't kept)
             self._claim(w, o, "late_come" if come else "late", mid, self._due(due) if come else f"{said} {self._due(due)}")
@@ -757,7 +758,8 @@ class Contracts:
         self._note(o["id"], f"went to find {w['name']}, as I promised" if come else f"handed {w['name']} the {what} I owed")
         self._note(w["id"], f"{o['name']} came to find me, as they promised" if come
                    else f"{o['name']} handed me the {what} they owed me")
-        self._occasion(w, "repaid", 300 + w["traits"]["agreeableness"] // 4, o["id"], kid, what)
+        self._occasion(w, "came" if come else "repaid", 300 + w["traits"]["agreeableness"] // 4, o["id"], kid,
+                       "" if come else what)
         # news as any act is (relay-1): what the one it was kept to holds, and may pass on. Never a body a player
         # holds (Claims._claim: a villager's act on the player's body makes no claim; the player saw it)
         self._claim(w, o, "kept_come" if come else "kept", kid, self._due(c["due"]) if come else f"{what} {self._due(c['due'])}")
@@ -841,7 +843,8 @@ class Contracts:
                    else f"{o['name']} promised me {what} {due} and didn't hand it over")
         self._note(o["id"], f"didn't go to find {w['name']} as I promised {due}" if come
                    else f"didn't hand {w['name']} the {what} I promised {due}")
-        self._occasion(w, "let_down", 500 + w["traits"]["emotionality"] // 3, o["id"], bid, what)
+        self._occasion(w, "no_show" if come else "let_down", 500 + w["traits"]["emotionality"] // 3, o["id"], bid,
+                       "" if come else what)
         # the breach becomes a claim the wronged side holds, and relay-1 carries it from there. A body a player holds
         # takes none (Claims._claim): its belief, its cooling and its note are the record, and the player saw it
         self._claim(w, o, "broke_come" if come else "broke", bid, due if come else f"{what} {due}")
@@ -975,7 +978,10 @@ class Contracts:
     def _vow_made(self, a: dict, sp: dict, rid: int, eid: int) -> int:
         """G2: `a` said (reply `rid`, read yes in `eid`) that it would come to `sp` later: a `contract` the villager
         made (`proposed`, `vow`), its one clause a `come` with nothing handed over, due at a's bedtime tomorrow, or the
-        next one after it should that fall under a day after the reply (Steering 15:14Z: a "tomorrow" isn't broken tonight)."""
+        next one after it should that fall under a day after the reply (Steering 15:14Z: a "tomorrow" isn't broken tonight).
+        come-2 (68): the contract carries the reply's words (`said`), so the player's list can quote the time the
+        villager named beside the world's own, later, deadline (the 67 AI playtest: "this evening" read "by bedtime
+        tomorrow")."""
         from .sim import TICKS_PER_DAY
         said = self.events[rid].tick
         due = a["sleep_tick"] + TICKS_PER_DAY
@@ -983,7 +989,8 @@ class Contracts:
             due += TICKS_PER_DAY
         clause = {"by": a["id"], "to": sp["id"], "kind": "come", "what": {}, "due": due, "state": "open", "event": None}
         cid = self._emit("contract", "rule", a["id"], {"parties": [a["id"], sp["id"]], "with": sp["id"],
-                                                       "clauses": [dict(clause)], "proposed": 1, "vow": rid}, [rid, eid])
+                                                       "clauses": [dict(clause)], "proposed": 1, "vow": rid,
+                                                       "said": self.events[rid].data["says"]}, [rid, eid])
         self.state.setdefault("contracts", {"open": []})["open"].append(
             {"id": cid, "made": self.state["tick"], "parties": [a["id"], sp["id"]], "clauses": [clause]})
         self._note(a["id"], f"promised {sp['name']} to come and find them {self._due(due)}")

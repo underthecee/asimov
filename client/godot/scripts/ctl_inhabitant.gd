@@ -1155,7 +1155,7 @@ func _refresh_promises() -> void:
 	for line in Promises.due_soon(promises, int(client.me["id"]), names, now, promises_soon):
 		_append(ui["feed"], "[color=#8a93a6]%s[/color]  %s\n" % [Words.clock(now, client.ticks_per_day()).split(", ")[1], line])
 	var said := Promises.lines(promises, int(client.me["id"]), names, now)
-	ui["promises"].visible = not said.is_empty()  # shown only while a promise stands or a broken word is unmended
+	ui["promises"].visible = not said.is_empty()  # shown while a promise stands, a broken word is unmended, or one was kept today
 	ui["promises_head"].visible = not said.is_empty()
 	ui["promises"].text = "\n".join(said)
 
