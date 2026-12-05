@@ -217,8 +217,10 @@ class Voice:
         may have walked off meanwhile (in stub worlds on the play flags, 47 of 100 such lines). Such a line is
         written `apart`, as hold-2 writes an answer to a body that walked off: it stays out of the listener's view
         (inhabitant.witnessed, scrub), and a pass so said queues no answer turn. The claim itself moved at the talk,
-        in person, so news travels as before; only the words about it don't cross town."""
-        return self._apart(a, o) or not self.reach(a, o)
+        in person, so news travels as before; only the words about it don't cross town. Out of reach is the engine's
+        own test for a line between the two (Movement._near; Review of #148): together at one place between two
+        villagers, as talk needs, and reach where a player's body is on either side (hold-2's `_apart`)."""
+        return not self._near(a, o)
 
     def _said_pass(self, a: dict, q: dict, eid: int, out: dict | None):
         """The teller's line: a `voiced` event, its causes the call, the talk or `told` it was passed in and the

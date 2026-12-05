@@ -24,7 +24,7 @@ def test_a_pass_that_lands_after_the_listener_walked_off_is_apart_and_gets_no_an
     sim, a, t, x, mind, talk = scene()
     c0 = held(t)[0]
     x["place"] = elsewhere(sim, t)
-    assert not sim.reach(t, x)
+    assert not sim._near(t, x)
     (m, v) = fly(sim)
     assert (m.kind, v.kind) == ("mind_pass", "voiced")
     assert v.data == {"to": x["id"], "says": json.loads(m.mind["raw_output"])["says"], "claim": c0["origin"],
@@ -42,7 +42,7 @@ def test_a_pass_that_lands_after_the_listener_walked_off_is_apart_and_gets_no_an
 
 def test_a_pass_in_reach_is_heard_and_answered_as_before():
     sim, a, t, x, mind, talk = scene()
-    assert sim.reach(t, x)
+    assert sim._near(t, x)
     (_, v) = fly(sim)
     assert "apart" not in v.data and sim.state["voice"][0]["k"] == "heard"
     (_, w) = fly(sim)
@@ -84,7 +84,7 @@ def test_in_a_played_world_no_line_said_aloud_lands_out_of_reach_unmarked(seed, 
     def watched(self, kind, origin, actor, data, parents=(), mind=None):
         if kind == "voiced":
             ag = self.state["agents"]
-            seen.append((bool(data.get("apart")), not self.reach(ag[actor], ag[data["to"]])))
+            seen.append((bool(data.get("apart")), not self._near(ag[actor], ag[data["to"]])))
         return emit(self, kind, origin, actor, data, parents, mind)
 
     monkeypatch.setattr(Sim, "_emit", watched)
