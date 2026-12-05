@@ -441,7 +441,7 @@ class Contracts:
 
     def _mends_due(self):
         """contract-2: a villager that means to make good a broken word hands over what the breach left owed by rule
-        the next time the two are in reach and awake and it holds it, for `mend_days` after the breach (owed's
+        from the tick after the breach, the next time the two are in reach and awake and it holds it, for `mend_days` after the breach (owed's
         path; a `mended`, as the player's late `settle` writes). Not while a player holds it within the hour of an
         order (hold-1), and not once the wrong is gone some other way."""
         from .sim import TICKS_PER_DAY
@@ -453,6 +453,9 @@ class Contracts:
         for m in held:
             b = self.events[m["breach"]]
             o, w = agents[b.actor], agents[b.data["to"]]
+            if b.tick == tick:  # from the tick after: a "wouldn't" doesn't break and make good at once (Review of #145)
+                keep.append(m)
+                continue
             if tick > b.tick + days * TICKS_PER_DAY or self._broken_to(w, o["id"]) != b.id:
                 continue
             if o["asleep"] or w["asleep"] or not self._near(o, w) or (self._possessed(o) and not self._idle(o)) \

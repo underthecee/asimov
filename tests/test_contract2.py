@@ -172,10 +172,20 @@ def test_a_villager_that_couldnt_makes_good_when_it_next_meets_them_with_the_goo
     t["inv"]["food"] = 2
     food = me["inv"]["food"]
     sim._mends_due()
+    assert not [e for e in sim.events if e.kind == "mended"]  # the breach's own tick: not at once (Review of #145)
+    sim.state["tick"] += 1
+    sim._mends_due()
     m = [e for e in sim.events if e.kind == "mended"]
     assert len(m) == 1 and m[0].parents == [b.id] and me["inv"]["food"] == food + 1
     assert sim._broken_to(me, t["id"]) is None and f"late:{t['id']}" in me["beliefs"]
     assert not sim.state["contracts"]["mending"] and not promise_violations(sim.events)
+    # the log's check of a mend by rule: its breach meant to make good, and it came from the tick after
+    b.data["mend"] = 0
+    assert any("mended by rule" in v for v in promise_violations(sim.events))
+    b.data["mend"], m[0].tick = 1, b.tick
+    assert any("mended by rule" in v for v in promise_violations(sim.events))
+    m[0].tick = b.tick + 2 * TICKS_PER_DAY + 1
+    assert any("mended by rule" in v for v in promise_violations(sim.events))
 
 
 def test_wouldnt_is_one_keyed_draw_at_half_its_keep_odds_and_mending_ends_after_two_days():
