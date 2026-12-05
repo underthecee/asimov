@@ -211,18 +211,31 @@ class Voice:
         else:
             self._said_back(a, q, eid, out)
 
+    def _far(self, a: dict, o: dict) -> bool:
+        """heard-1 (Steering 2026-12-05 10:09Z, plan/relay-2b-notes.md): a line said aloud lands out of reach of the
+        one it is said to. The two talked in reach, but pace-2's call is in the air for two ticks, and one of them
+        may have walked off meanwhile (in stub worlds on the play flags, 47 of 100 such lines). Such a line is
+        written `apart`, as hold-2 writes an answer to a body that walked off: it stays out of the listener's view
+        (inhabitant.witnessed, scrub), and a pass so said queues no answer turn. The claim itself moved at the talk,
+        in person, so news travels as before; only the words about it don't cross town."""
+        return self._apart(a, o) or not self.reach(a, o)
+
     def _said_pass(self, a: dict, q: dict, eid: int, out: dict | None):
         """The teller's line: a `voiced` event, its causes the call, the talk or `told` it was passed in and the
-        claim's first cause; and the listener's turn waits. No words, no `voiced` and no turn; nor where a player
-        took either of the two while the call was out (pace-2)."""
+        claim's first cause; and the listener's turn waits, unless the line landed out of reach (heard-1: `apart`,
+        no turn). No words, no `voiced` and no turn; nor where a player took either of the two while the call was
+        out (pace-2)."""
         says, o = self._voice_says(out), self.state["agents"][q["to"]]
         mute = "body" if self._possessed(a) or self._possessed(o) else None if says else "no words"
         if mute:  # an `unvoiced` reason, not a receipt's `why`
             self._emit("unvoiced", "rule", a["id"], {"to": q["to"], "turn": "pass", "why": mute}, [eid])
             return
+        far = self._far(a, o)
         vid = self._emit("voiced", "rule", a["id"], {"to": q["to"], "says": says, "claim": q["origin"], "turn": "pass",
-                                                     **({"apart": True} if self._apart(a, o) else {})},
+                                                     **({"apart": True} if far else {})},
                          [eid, q["event"], q["origin"]])
+        if far:  # said across town: the listener didn't hear it, so it has nothing to answer (its share stays spent)
+            return
         self.state.setdefault("voice", []).append({"k": "heard", "by": q["to"], "to": a["id"], "origin": q["origin"],
                                                    "event": vid, **({"come": q["come"]} if q.get("come") else {})})
 
@@ -237,5 +250,5 @@ class Voice:
             self._emit("unvoiced", "rule", a["id"], {"to": teller["id"], "turn": "heard", "why": mute}, [eid])
             return
         self._emit("voiced", "rule", a["id"], {"to": teller["id"], "says": says, "claim": q["origin"], "turn": "heard",
-                                                **({"apart": True} if self._apart(a, teller) else {})},
+                                                **({"apart": True} if self._far(a, teller) else {})},
                    [eid, q["event"], q["origin"]])
