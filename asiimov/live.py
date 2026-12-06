@@ -1033,7 +1033,15 @@ class Hub:
                         for it in narrate.items(self.runner.sim, events, c.agent, self.recent):
                             t = asyncio.create_task(self._narrate(c, it))
                             self.narr_tasks.add(t)
-                            t.add_done_callback(self.narr_tasks.discard)
+                            t.add_done_callback(self._narrated)
+
+    def _narrated(self, t: asyncio.Task):
+        """A narration task ended: let it go, and say why if it failed (its exception is retrieved here, not left
+        for the garbage collector's "never retrieved"; it touches no other narration and no tick)."""
+        self.narr_tasks.discard(t)
+        if not t.cancelled() and t.exception() is not None:
+            e = t.exception()
+            print(f"narration failed: {type(e).__name__}: {str(e)[:200]}", file=sys.stderr, flush=True)
 
     async def _narrate(self, conn: "Conn", it: dict):
         async with self.narr_slots:

@@ -1,5 +1,6 @@
 """A misbehaving model server: every bad body falls back (or is retried, then a RuntimeError, as a dead server is);
 nothing raises a TypeError/KeyError/AttributeError/IndexError/RecursionError out of a mind or the narrator."""
+import asyncio
 import errno
 import http.client
 import io
@@ -187,3 +188,22 @@ def test_deep_nesting_in_an_answer_after_a_debt_reading_goes_back_as_it_came(mon
     r = MindRequest("answer", 1, 10, "a prompt", prompt_hash("a prompt"), {}, owe=owe)
     got = LLMMind("http://x", "m").decide(r)
     assert got.raw_output == DEEP and got.sampling["owe"]["model"] == "m"
+
+
+def test_a_failed_narration_task_is_retrieved_and_said(capsys):
+    from types import SimpleNamespace
+
+    from asiimov import live
+
+    async def main():
+        async def boom():
+            raise ValueError("bad words")
+        hub = SimpleNamespace(narr_tasks=set())
+        t = asyncio.create_task(boom())
+        hub.narr_tasks.add(t)
+        await asyncio.gather(t, return_exceptions=True)
+        live.Hub._narrated(hub, t)
+        return hub
+
+    assert asyncio.run(main()).narr_tasks == set()
+    assert "narration failed: ValueError: bad words" in capsys.readouterr().err
