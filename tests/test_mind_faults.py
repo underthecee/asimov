@@ -1,0 +1,129 @@
+"""A misbehaving model server: every bad body falls back (or is retried, then a RuntimeError, as a dead server is);
+nothing raises a TypeError/KeyError/AttributeError/IndexError/RecursionError out of a mind or the narrator."""
+import http.client
+import json
+import socket
+
+import pytest
+
+from asiimov import llm, narrate
+from asiimov.llm import Hearer, LLMMind
+from asiimov.memory import prompt_hash
+from asiimov.minds import MindReply, MindRequest
+
+DEEP = "[" * 100_000 + "]" * 100_000  # json.loads raises RecursionError on it
+
+
+class Resp:
+    def __init__(self, data):
+        self.data = data
+
+    def read(self):
+        if isinstance(self.data, BaseException):
+            raise self.data
+        return self.data
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def serve(monkeypatch, *bodies):
+    """urlopen answers each call with the next body (bytes, a JSON-able object, or an exception read() raises)."""
+    it = iter(bodies)
+
+    def urlopen(req, timeout):
+        b = next(it)
+        return Resp(b if isinstance(b, (bytes, BaseException)) else json.dumps(b).encode())
+
+    monkeypatch.setattr(llm.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(llm.time, "sleep", lambda s: None)
+
+
+def completion(content, **extra):
+    return {"model": "m", "choices": [{"message": {"content": content}, "finish_reason": "stop"}], **extra}
+
+
+def req(kind="plan", view=None, told=None):
+    p = "a prompt"
+    return MindRequest(kind, 1, 10, p, prompt_hash(p), view or {}, told=told)
+
+
+BAD_SHAPES = [{"choices": "x"}, {"choices": {"a": 1}}, {"choices": [5]}, {"choices": [{}]},
+              {"choices": [{"message": None}]}, {"choices": [{"message": []}]}, {"choices": [{"message": "hi"}]},
+              b"<html>502 Bad Gateway</html>", b"\xff\xfe\x00garbage", b"", b'{"choices": [{"message": {"cont',
+              http.client.IncompleteRead(b'{"cho'), http.client.RemoteDisconnected("closed"),
+              socket.timeout("timed out"), ConnectionResetError(104, "reset")]
+
+
+@pytest.mark.parametrize("bad", BAD_SHAPES, ids=range(len(BAD_SHAPES)))
+def test_a_bad_body_is_retried_then_a_runtime_error(monkeypatch, bad):
+    serve(monkeypatch, bad, bad)
+    with pytest.raises(RuntimeError, match="unreachable after 2 tries"):
+        LLMMind("http://x", "m", retries=1).decide(req())
+
+
+@pytest.mark.parametrize("bad", BAD_SHAPES[:7], ids=range(7))
+def test_a_bad_body_then_a_good_one_is_the_good_one(monkeypatch, bad):
+    serve(monkeypatch, bad, completion('{"plan": []}'))
+    assert LLMMind("http://x", "m", retries=1).decide(req()).raw_output == '{"plan": []}'
+
+
+@pytest.mark.parametrize("content", [None, 5, 0, [1], {"says": "x"}, True, ""])
+def test_content_that_is_not_a_string_is_no_words(monkeypatch, content):
+    serve(monkeypatch, completion(content))
+    assert LLMMind("http://x", "m").decide(req()).raw_output == ""
+
+
+@pytest.mark.parametrize("usage", ["x", [1], 5, None])
+def test_usage_that_is_not_an_object_is_no_counts(monkeypatch, usage):
+    serve(monkeypatch, completion('{"plan": []}', usage=usage))
+    mind = LLMMind("http://x", "m")
+    assert mind.decide(req()).raw_output == '{"plan": []}'
+    assert mind.calls[-1]["prompt_tokens"] is None
+
+
+def test_the_hearer_falls_back_on_a_bad_body(monkeypatch):
+    monkeypatch.setattr(llm, "hear_prompt", lambda p: p)
+    serve(monkeypatch, {"choices": [{"message": None}]}, {"choices": [{"message": None}]})
+    gives, how = Hearer(LLMMind("http://x", "m", retries=1))(req("answer", {"gives": ["food", "nothing"]}))
+    assert gives is None and how["error"].startswith("RuntimeError")
+
+
+@pytest.mark.parametrize("content", [DEEP, '{"gives": 5}', '{"gives": ["food"]}', '{"gives": {"a": 1}}', "[1]"])
+def test_the_hearer_falls_back_on_odd_words(monkeypatch, content):
+    monkeypatch.setattr(llm, "hear_prompt", lambda p: p)
+    serve(monkeypatch, completion(content))
+    gives, how = Hearer(LLMMind("http://x", "m"))(req("answer", {"gives": ["food", "nothing"]}))
+    assert gives is None and "not an answer prompt" not in how.get("error", "")
+
+
+def test_deep_nesting_in_a_heard_answer_goes_back_as_it_came(monkeypatch):
+    serve(monkeypatch, completion(DEEP))
+    mind = LLMMind("http://x", "m")
+    mind.hear = lambda r: ("nothing", {"model": "m"})
+    got = mind.decide(req("answer", {"gives": ["food", "nothing"]}, told={"food": "p1", "nothing": "p2"}))
+    assert got.raw_output == DEEP and got.sampling["told"] == "nothing"
+
+
+def test_deep_nesting_in_an_asked_answer_goes_back_as_it_came():
+    mind = LLMMind("http://x", "m")
+    r = req("answer", {"asks": ["nothing", "food"], "asks_line": {"who": "A", "to": "B", "line": "hi"}})
+    reply = MindReply(DEEP, "m", {}, "stop")
+    assert mind._asked(r, reply) is reply
+
+
+@pytest.mark.parametrize("bad", [{"choices": [{"message": []}]}, {"choices": "x"}, completion(DEEP), completion(5),
+                                 completion('{"lines": [{"who": ["x"], "text": "hi"}]}'),
+                                 completion('{"lines": [{"who": "x", "text": 5, "to": ["y"]}]}'),
+                                 completion('{"lines": 5}'), completion("NaN")])
+def test_the_narrator_falls_back_on_a_bad_body(monkeypatch, bad):
+    serve(monkeypatch, bad, bad)
+    n = narrate.LLMNarrator("http://x", "m")
+    it = {"speakers": [1], "people": [1]}
+    monkeypatch.setattr(narrate, "_who", lambda it, p: "x")
+    assert n._ask("p", it) is None
+    serve(monkeypatch, bad, bad)
+    assert n._voice("p", 10, set())[0] is None

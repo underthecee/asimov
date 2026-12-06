@@ -223,6 +223,11 @@ class LLMMind:
                     out = json.loads(resp.read())
                 if not isinstance(out, dict) or not out.get("choices"):
                     raise ValueError(f"no choices in server reply: {str(out)[:200]}")
+                # a 200 whose choices aren't a list of objects with a message object is a bad body too (retried),
+                # not a TypeError/KeyError/AttributeError at the caller's choices[0]["message"].get
+                if not isinstance(out["choices"], list) or not isinstance(out["choices"][0], dict) \
+                        or not isinstance(out["choices"][0].get("message"), dict):
+                    raise ValueError(f"malformed choices in server reply: {str(out)[:200]}")
                 return out
             # HTTPException: truncated body (IncompleteRead). ValueError: a 200 whose body isn't a completion.
             except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException, ValueError) as e:
@@ -251,7 +256,7 @@ class LLMMind:
         aren't a JSON object go back as they came, so the world reads no request from them."""
         try:
             out = json.loads(reply.raw_output)
-        except ValueError:
+        except (ValueError, RecursionError):  # JSONDecodeError, or nesting deep enough to blow the stack
             out = None
         if not isinstance(out, dict):
             return reply
@@ -313,7 +318,7 @@ class LLMMind:
         reply = self.decide(ask)
         try:
             out = json.loads(reply.raw_output)
-        except ValueError:
+        except (ValueError, RecursionError):  # JSONDecodeError, or nesting deep enough to blow the stack
             out = None
         sampling = {**reply.sampling, "owe": how}
         if not isinstance(out, dict):
@@ -332,7 +337,7 @@ class LLMMind:
                                       {k: v for k, v in req.view.items() if k != "gives"}, seed=req.seed))
         try:
             out = json.loads(reply.raw_output)
-        except ValueError:
+        except (ValueError, RecursionError):  # JSONDecodeError, or nesting deep enough to blow the stack
             out = None
         if not isinstance(out, dict):
             return MindReply(reply.raw_output, reply.model, {**reply.sampling, "hear": how, "told": gives},
@@ -354,8 +359,9 @@ class LLMMind:
             if lane is not None:
                 lane.release()
         choice = resp["choices"][0]
-        text = choice["message"].get("content") or ""
-        usage = resp.get("usage") or {}
+        text = choice["message"].get("content")
+        text = text if isinstance(text, str) else ""  # null (or a non-string) content: no words, as None always was
+        usage = resp.get("usage") if isinstance(resp.get("usage"), dict) else {}
         self.calls.append({"kind": req.kind, "latency_s": round(dt, 4),
                            "prompt_tokens": usage.get("prompt_tokens"),
                            "completion_tokens": usage.get("completion_tokens"),
