@@ -55,6 +55,8 @@ PULL_MIN_S = 1.0           # E3: an inhabitant's act runs the next tick at least
 MAX_FRAME = 1 << 20        # client frames
 BACKLOG_CHUNK = 500        # events per backlog message
 SEND_QUEUE = 4096          # messages a slow client may fall behind before it is dropped
+LIVE_CALL_S = 60.0         # 73 (Steering 2026-12-06): a live model call's whole wall time, 2 tries, drip included;
+                           # about 3x the slowest successful call of the 62 and 67 playtests (6.2 s), floored at 60
 
 
 def _atomic_write(path: str, text: str):
@@ -1223,6 +1225,15 @@ def warm_up(clients, log=lambda *a: print(*a, file=sys.stderr, flush=True),
     return out
 
 
+def bound_calls(*clients) -> None:
+    """73: every model client of a live world gets LIVE_CALL_S for a whole call and 2 tries. A call past it is a
+    failed call (no words, finish_reason "error"), and the world goes on; before, one hung call held its tick for
+    up to 4 x 120 s, and a dripping server for ever."""
+    for c in clients:
+        if c is not None and hasattr(c, "deadline"):
+            c.deadline, c.retries = LIVE_CALL_S, 1
+
+
 def model_window(c, timeout: float = 5.0) -> dict | None:
     """73 (Steering 2026-12-06): each model's context window as its server reports it (vLLM's /v1/models carries
     max_model_len), for runner.jsonl at open, so a read of prompt sizes against the window needn't assume the pod's
@@ -1465,6 +1476,8 @@ def main(argv=None):
         if args.reply_delays:
             with open(args.reply_delays) as f:
                 hold = ReplyHold(json.load(f), f"{args.seed}-{runner.sim.state['tick']}")
+    bound_calls(mind if kind == "llm" else None, getattr(getattr(mind, "hear", None), "client", None),
+                getattr(narrator, "client", None))
     if not args.no_warm_up:
         held = []
         if runner.sim._talk_held():  # text-1's two grammars, compiled before the first line is said

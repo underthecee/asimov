@@ -140,3 +140,156 @@ def test_a_refusing_model_server_gives_error_events_the_world_goes_on_and_replay
     assert errs and all(e.mind["raw_output"] == "" and "rejected request: 400" in e.mind["sampling"]["error"]
                         for e in errs)
     assert replay(events).state_hash() == events[-1].data["hash"]
+
+
+# ---------------------------------------------------------------- 73 (2): a live call's whole wall time
+import json as _json  # noqa: E402
+import socketserver  # noqa: E402
+import threading as _threading  # noqa: E402
+import time as _time  # noqa: E402
+
+import pytest  # noqa: E402
+
+GOOD = _json.dumps({"model": "m", "choices": [{"message": {"content": '{"plan": []}'}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 3, "completion_tokens": 2}}).encode()
+
+
+def _server(script):
+    """A raw HTTP server whose every connection runs `script(wfile)`: a scripted, possibly endless, reply."""
+    class H(socketserver.StreamRequestHandler):
+        def handle(self):
+            self.rfile.readline()
+            while self.rfile.readline() not in (b"\r\n", b"\n", b""):
+                pass
+            try:
+                script(self.wfile)
+            except OSError:
+                pass
+
+    class S(socketserver.ThreadingTCPServer):
+        daemon_threads, allow_reuse_address = True, True
+    srv = S(("127.0.0.1", 0), H)
+    _threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def _good(w):
+    w.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(GOOD) + GOOD)
+
+
+def _drip_headers(w):
+    w.write(b"HTTP/1.1 200 OK\r\n")
+    while True:
+        w.write(b"X: y\r\n")
+        w.flush()
+        _time.sleep(0.1)
+
+
+def _drip_body(w):
+    w.write(b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n")
+    while True:
+        w.write(b" ")
+        w.flush()
+        _time.sleep(0.1)
+
+
+def _silent(w):
+    _time.sleep(30)
+
+
+def _mind(srv, deadline):
+    from asiimov.llm import LLMMind
+    m = LLMMind(f"http://127.0.0.1:{srv.server_address[1]}", "m", timeout=10, retries=1)
+    m.deadline = deadline
+    return m
+
+
+def _req():
+    from asiimov.memory import prompt_hash
+    from asiimov.minds import MindRequest
+    return MindRequest("plan", 0, 0, "p", prompt_hash("p"), {})
+
+
+def test_a_call_inside_its_deadline_is_the_servers_reply():
+    srv = _server(_good)
+    try:
+        r = _mind(srv, 5).decide(_req())
+        assert r.raw_output == '{"plan": []}' and r.finish_reason == "stop"
+    finally:
+        srv.shutdown()
+
+
+@pytest.mark.parametrize("script", [_drip_headers, _drip_body, _silent], ids=["drip-headers", "drip-body", "silent"])
+def test_a_dripping_or_silent_server_ends_at_the_calls_deadline_as_a_failed_call(script):
+    srv = _server(script)
+    try:
+        t0 = _time.monotonic()
+        r = _mind(srv, 1.0).decide(_req())
+        dt = _time.monotonic() - t0
+        assert r.raw_output == "" and r.finish_reason == "error", r
+        assert dt < 2.5, dt  # the deadline (1 s) and the cut's own slack; a drip used to hold the call for ever
+    finally:
+        srv.shutdown()
+
+
+def test_live_gives_every_model_client_the_call_bound_and_two_tries():
+    from asiimov.llm import LLMMind
+    a, b = LLMMind("http://x", "m"), LLMMind("http://y", "m", retries=3)
+    live.bound_calls(a, None, b, object())
+    assert (a.deadline, a.retries, b.deadline, b.retries) == (live.LIVE_CALL_S, 1, live.LIVE_CALL_S, 1)
+    assert live.LIVE_CALL_S == 60.0
+
+
+def test_a_dead_server_is_a_failed_call_inside_the_deadline():
+    from asiimov.llm import LLMMind
+    m = LLMMind("http://127.0.0.1:9", "m", timeout=10, retries=1)  # nothing listens on the discard port
+    m.deadline = 3.0
+    t0 = _time.monotonic()
+    r = m.decide(_req())
+    assert r.finish_reason == "error" and "unreachable" in r.sampling["error"] and _time.monotonic() - t0 < 3.5
+
+
+def test_the_served_world_steps_on_through_a_refusing_model_server(tmp_path, monkeypatch):
+    """73 (1), served: every model call refused; a god client steps the world and gets every tick, and the
+    server still welcomes a fresh client after them. Before 73 the first refused call ended the server."""
+    import io
+    import urllib.error
+
+    from asiimov import llm
+    from test_live import WS
+
+    def urlopen(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 400, "Bad Request", {}, io.BytesIO(b"too long"))
+    monkeypatch.setattr(llm.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(llm.time, "sleep", lambda s: None)
+    runner = live.LiveRunner(str(tmp_path / "w"), llm.LLMMind("http://x", "m"), 4, 8, mind_kind="llm")
+
+    async def main():
+        ready = asyncio.get_running_loop().create_future()
+        task = asyncio.ensure_future(live.serve(runner, port=0, paused=True,
+                                                started=lambda p, hub: ready.set_result(p)))
+        port = await ready
+        god = await WS.connect(port)
+        god.send({"type": "hello", "protocol": live.PROTOCOL, "scope": "god"})
+        assert (await god.recv())["type"] == "welcome"
+        ticks = 0
+        for _ in range(40):
+            god.send({"type": "control", "op": "step"})
+            while (m := await asyncio.wait_for(god.recv(), 10))["type"] != "tick":
+                pass
+            ticks += 1
+        again = await WS.connect(port)
+        again.send({"type": "hello", "protocol": live.PROTOCOL, "scope": "god"})
+        assert (await asyncio.wait_for(again.recv(), 10))["type"] == "welcome"
+        assert not task.done()
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        return ticks
+
+    assert asyncio.run(main()) == 40
+    errs = [c for c in runner.mind.calls if c["finish_reason"] == "error"]
+    runner.close()
+    assert errs
