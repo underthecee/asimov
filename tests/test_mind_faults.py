@@ -1,8 +1,13 @@
 """A misbehaving model server: every bad body falls back (or is retried, then a RuntimeError, as a dead server is);
 nothing raises a TypeError/KeyError/AttributeError/IndexError/RecursionError out of a mind or the narrator."""
+import errno
 import http.client
+import io
 import json
 import socket
+import threading
+import urllib.error
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
@@ -36,6 +41,8 @@ def serve(monkeypatch, *bodies):
 
     def urlopen(req, timeout):
         b = next(it)
+        if isinstance(b, urllib.error.HTTPError):
+            raise b
         return Resp(b if isinstance(b, (bytes, BaseException)) else json.dumps(b).encode())
 
     monkeypatch.setattr(llm.urllib.request, "urlopen", urlopen)
@@ -55,7 +62,8 @@ BAD_SHAPES = [{"choices": "x"}, {"choices": {"a": 1}}, {"choices": [5]}, {"choic
               {"choices": [{"message": None}]}, {"choices": [{"message": []}]}, {"choices": [{"message": "hi"}]},
               b"<html>502 Bad Gateway</html>", b"\xff\xfe\x00garbage", b"", b'{"choices": [{"message": {"cont',
               http.client.IncompleteRead(b'{"cho'), http.client.RemoteDisconnected("closed"),
-              socket.timeout("timed out"), ConnectionResetError(104, "reset")]
+              socket.timeout("timed out"), ConnectionResetError(104, "reset"),
+              OSError(errno.EHOSTUNREACH, "No route to host")]
 
 
 @pytest.mark.parametrize("bad", BAD_SHAPES, ids=range(len(BAD_SHAPES)))
@@ -127,3 +135,47 @@ def test_the_narrator_falls_back_on_a_bad_body(monkeypatch, bad):
     assert n._ask("p", it) is None
     serve(monkeypatch, bad, bad)
     assert n._voice("p", 10, set())[0] is None
+
+
+class Broken(io.RawIOBase):
+    def read(self, *a):
+        raise http.client.IncompleteRead(b"{", 99)
+
+    readinto = read
+
+
+def test_a_rejection_whose_body_breaks_off_is_still_a_runtime_error(monkeypatch):
+    serve(monkeypatch, urllib.error.HTTPError("http://x", 400, "Bad Request", {}, Broken()))
+    with pytest.raises(RuntimeError, match="rejected request: 400"):
+        LLMMind("http://x", "m").decide(req())
+
+
+CUT = {"n": 0}
+
+
+class Cut(BaseHTTPRequestHandler):
+    """A real socket: the first reply breaks off mid-body (IncompleteRead), the next is whole."""
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        data = json.dumps(completion('{"plan": []}')).encode()
+        CUT["n"] += 1
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data if CUT["n"] > 1 else data[:15])
+
+
+def test_a_reply_cut_mid_body_on_a_real_socket_is_retried(monkeypatch):
+    monkeypatch.setattr(llm.time, "sleep", lambda s: None)
+    srv = ThreadingHTTPServer(("127.0.0.1", 18241), Cut)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        CUT["n"] = 0
+        assert LLMMind("http://127.0.0.1:18241", "m", retries=1, timeout=5).decide(req()).raw_output == '{"plan": []}'
+        assert CUT["n"] == 2
+    finally:
+        srv.shutdown()
+        srv.server_close()

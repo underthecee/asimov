@@ -230,9 +230,14 @@ class LLMMind:
                     raise ValueError(f"malformed choices in server reply: {str(out)[:200]}")
                 return out
             # HTTPException: truncated body (IncompleteRead). ValueError: a 200 whose body isn't a completion.
-            except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException, ValueError) as e:
+            # OSError: any socket error a read raises raw (URLError, TimeoutError, ConnectionError are all OSErrors).
+            except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as e:
                 if isinstance(e, urllib.error.HTTPError) and 400 <= e.code < 500 and e.code != 429:
-                    raise RuntimeError(f"LLM server rejected request: {e.code} {e.read()[:500]!r}") from e
+                    try:
+                        detail = e.read()[:500]
+                    except (OSError, http.client.HTTPException):  # a rejection whose body breaks off is still one
+                        detail = b""
+                    raise RuntimeError(f"LLM server rejected request: {e.code} {detail!r}") from e
                 last = e
                 time.sleep(2 ** attempt)
         raise RuntimeError(f"LLM server unreachable after {self.retries + 1} tries: {last}")
