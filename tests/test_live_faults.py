@@ -83,3 +83,33 @@ def test_keepalive_skips_a_missing_socket_and_one_that_refuses_an_option():
         def setsockopt(self, *a):
             raise OSError("not here")
     live.keepalive(Refuses())
+
+
+def test_the_model_servers_window_is_read_from_v1_models_and_none_when_it_cant_say():
+    import http.server
+    import json
+    import threading
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            ok = self.path == "/v1/models" and self.headers.get("Authorization") == "Bearer k"
+            body = json.dumps({"object": "list", "data": [{"id": "Qwen/Qwen3-32B", "max_model_len": 8192}]}).encode()
+            self.send_response(200 if ok else 401)
+            self.end_headers()
+            self.wfile.write(body if ok else b"no")
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        class C:
+            base_url, api_key = f"http://127.0.0.1:{srv.server_address[1]}", "k"
+        assert live.model_window(C()) == {"Qwen/Qwen3-32B": 8192}
+        C.api_key = "wrong"
+        assert live.model_window(C()) is None
+        C.base_url = "http://127.0.0.1:9"  # nothing listens: None, not an error
+        assert live.model_window(C(), timeout=1) is None
+    finally:
+        srv.shutdown()

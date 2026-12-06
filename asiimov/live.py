@@ -31,6 +31,7 @@ import struct
 import sys
 import threading
 import time
+import urllib.request
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
@@ -1221,6 +1222,21 @@ def warm_up(clients, log=lambda *a: print(*a, file=sys.stderr, flush=True),
     return out
 
 
+def model_window(c, timeout: float = 5.0) -> dict | None:
+    """73 (Steering 2026-12-06): each model's context window as its server reports it (vLLM's /v1/models carries
+    max_model_len), for runner.jsonl at open, so a read of prompt sizes against the window needn't assume the pod's
+    launch default. None when the server doesn't say. Not a mind call: the world log doesn't see it."""
+    try:
+        h = {"User-Agent": "asiimov-mind/0.1"}
+        if getattr(c, "api_key", None):
+            h["Authorization"] = f"Bearer {c.api_key}"
+        with urllib.request.urlopen(urllib.request.Request(c.base_url + "/v1/models", headers=h), timeout=timeout) as r:
+            out = json.loads(r.read())
+        return {str(d.get("id")): d.get("max_model_len") for d in out.get("data", []) if isinstance(d, dict)}
+    except Exception:  # noqa: BLE001 - a server that can't say still serves
+        return None
+
+
 def talk_params(consent: str | None, typed: bool, think: int = 0) -> dict | None:
     """A new world's talk parameters as genesis records them: only what was asked for, so a world started with
     neither flag has none and is a default world (its log is engine 35's but for the engine field). A held world
@@ -1461,6 +1477,9 @@ def main(argv=None):
             held.append(("asks", schema_for(MindRequest("asks", 0, 0, "", "", {}))))
         warm_up([mind if kind == "llm" else None, getattr(narrator, "client", None),
                  getattr(getattr(mind, "hear", None), "client", None)], grammars=held)
+    for c in (mind if kind == "llm" else None, getattr(narrator, "client", None)):
+        if c is not None and hasattr(c, "base_url"):
+            runner._side("server", model=c.model, max_model_len=model_window(c))
     try:
         asyncio.run(serve(runner, args.host, args.port, args.tps, args.paused, token=args.token,
                           pull_min=None if args.pull_min < 0 else args.pull_min, narrator=narrator,
