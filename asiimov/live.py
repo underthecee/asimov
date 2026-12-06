@@ -910,6 +910,8 @@ class Hub:
                 self._welcome(conn, m.get("since", 0))
             elif t == "leave":
                 self.runner.leave(conn.name)
+            elif not conn.ready:
+                pass  # its hello was refused just above (body_taken, bad_since): nothing it sent after is taken
             elif t == "intent":
                 ack = self.runner.submit(m, client=conn.name, scope=conn.scope, f=self.stamp())
                 if ack is None:
