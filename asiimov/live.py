@@ -32,6 +32,7 @@ import sys
 import threading
 import time
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 
 from . import inhabitant, narrate, persist
 from .contracts import SLOTS, later_ok
@@ -104,6 +105,7 @@ class LiveRunner:
         # early(iid, ack, events): set by the Hub. An intent scheduled before the tick is acked at the fixed
         # point too, with its receipt, not at the tick's end (E4).
         self.early = None
+        self.failed = False  # a tick raised: its state may be half-applied, so close() takes no snapshot of it
         self._tick_n0 = len(self.sim.events)  # where the coming tick's events start: those taken early, then its step's
         self._calls_logged = len(getattr(mind, "calls", ()))  # F5: the mind's calls written to the sidecar so far
         self._reconcile(lines)
@@ -559,7 +561,11 @@ class LiveRunner:
             if self.inhabitant is None and self._held():
                 self._internal({"kind": "release"})  # reopened with a body held and nobody came back for it
         n0, c0, t0 = self._tick_n0, len(getattr(self.mind, "calls", ())), time.time()  # from what was taken early
-        self.run.advance(tick + 1, during=self._during)
+        try:
+            self.run.advance(tick + 1, during=self._during)
+        except BaseException:
+            self.failed = True
+            raise
         events = sim.events[n0:]
         self._tick_n0 = len(sim.events)
         lat = [c["latency_s"] for c in getattr(self.mind, "calls", [])[c0:]]
@@ -595,7 +601,8 @@ class LiveRunner:
     def close(self):
         """Stop serving; the world stays open. A snapshot at the current tick lets reopen continue right here
         instead of taking resume's crash path, which re-runs the last recorded tick."""
-        if not os.path.exists(self.run._snap_path(self.sim.state["tick"])) and len(self.sim.events) == self.run.hashed:
+        if not self.failed and not os.path.exists(self.run._snap_path(self.sim.state["tick"])) and \
+                len(self.sim.events) == self.run.hashed:
             self.run._snapshot()  # not over actions taken early (time-1a): they aren't in the log before their tick
         os.fsync(self.run.log.fileno())
         self.run.log.close()
@@ -676,8 +683,8 @@ def _unmask(data: bytes, mask: bytes) -> bytes:
 async def handshake(reader, writer) -> bool:
     try:
         req = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 10)
-    except (asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
-        return False
+    except (asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, ConnectionError):
+        return False  # ConnectionError: a client that resets before its request is done
     lines = req.decode("latin-1").split("\r\n")
     headers = {k.strip().lower(): v.strip() for k, _, v in (l.partition(":") for l in lines[1:] if l)}
     key = headers.get("sec-websocket-key")
@@ -790,6 +797,9 @@ class Hub:
         self.narrator = narrator
         self.narr = open(os.path.join(runner.out, "narration.jsonl"), "a") if narrator is not None else None
         self.narr_slots = asyncio.Semaphore(8)
+        # Narrations run on threads of their own: asyncio.to_thread's default pool has min(32, CPUs + 4) threads, 8 on
+        # a 4-CPU host, so eight narrations waiting on a slow narrator server held every thread runner.step needs.
+        self.narr_pool = ThreadPoolExecutor(8, thread_name_prefix="narrate")
         self.narr_tasks: set = set()  # held, so a pending narration isn't collected (review of #61)
         self.recent = narrate.Recent()  # each villager's own events of the last day: the words' topics (E2c)
         self.conns: set[Conn] = set()
@@ -820,7 +830,7 @@ class Hub:
                     m = None
                 if conn.scope is None:
                     err = _hello_error(m) or (self.token is not None and not (isinstance(m.get("token"), str) and
-                        hmac.compare_digest(m["token"].encode(), self.token.encode())) and "bad_token")
+                        hmac.compare_digest(m["token"].encode("utf-8", "surrogatepass"), self.token.encode())) and "bad_token")
                     if err:
                         m = m or {}
                         self.runner._side("refused", reason=err, client=conn.name,  # clipped: unauthenticated input
@@ -910,6 +920,8 @@ class Hub:
                 self._welcome(conn, m.get("since", 0))
             elif t == "leave":
                 self.runner.leave(conn.name)
+            elif not conn.ready:
+                pass  # its hello was refused just above (body_taken, bad_since): nothing it sent after is taken
             elif t == "intent":
                 ack = self.runner.submit(m, client=conn.name, scope=conn.scope, f=self.stamp())
                 if ack is None:
@@ -1027,11 +1039,19 @@ class Hub:
                         for it in narrate.items(self.runner.sim, events, c.agent, self.recent):
                             t = asyncio.create_task(self._narrate(c, it))
                             self.narr_tasks.add(t)
-                            t.add_done_callback(self.narr_tasks.discard)
+                            t.add_done_callback(self._narrated)
+
+    def _narrated(self, t: asyncio.Task):
+        """A narration task ended: let it go, and say why if it failed (its exception is retrieved here, not left
+        for the garbage collector's "never retrieved"; it touches no other narration and no tick)."""
+        self.narr_tasks.discard(t)
+        if not t.cancelled() and t.exception() is not None:
+            e = t.exception()
+            print(f"narration failed: {type(e).__name__}: {str(e)[:200]}", file=sys.stderr, flush=True)
 
     async def _narrate(self, conn: "Conn", it: dict):
         async with self.narr_slots:
-            lines = await asyncio.to_thread(self.narrator.lines, it)
+            lines = await asyncio.get_running_loop().run_in_executor(self.narr_pool, self.narrator.lines, it)
         agents = self.runner.sim.state["agents"]
         # pt8: each line says whom it is to (an id) or that it is thinking aloud ("self", shown apart, no bubble)
         out = [{"who": x["who"], "name": agents[x["who"]]["name"], "text": x["text"], "to": x["to"],
@@ -1108,6 +1128,16 @@ async def serve(runner: LiveRunner, host: str = "127.0.0.1", port: int = 8765, t
         started(server.sockets[0].getsockname()[1], hub)
     try:
         await hub.tick_loop()
+    except Exception as e:
+        # A tick raised: its state may be half-applied, so the world is never stepped on and the error goes up
+        # (main's finally closes the runner). First every client is told why, and the reason goes out before
+        # the writers close below (they would drop it unsent).
+        for c in list(hub.conns):
+            c.close("engine_error")
+        if hub.conns:
+            await asyncio.wait([c.task for c in hub.conns], timeout=1)
+        runner._side("engine_error", tick=runner.sim.state["tick"], error=repr(e)[:200])
+        raise
     finally:
         hub.stopping = True
         server.close()  # not wait_closed(): it would wait on every open client's read
