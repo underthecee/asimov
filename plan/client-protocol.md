@@ -273,7 +273,8 @@ speaks. The words are never part of the world: no event, no replay, no memory. T
 `error`, then the server closes: a first message that isn't a valid `hello`, an unknown protocol, an
 unknown scope (`bad_scope`), an inhabitant hello with a bad `agent` (`bad_agent`) or for a body it can't
 take (`body_taken`), a `since` past the log (`bad_since`), a missing or wrong `token` when the server was
-started with `--token` (`bad_token`), or a malformed frame. The
+started with `--token` (`bad_token`), or a malformed frame. A tick that raises in the engine ends the
+session for every client with `engine_error`: the server never steps that world on, and exits. The
 close frame repeats the reason with code 4000, since a client can drop a message that arrives just
 before a close (Godot does).
 
