@@ -31,6 +31,7 @@ import struct
 import sys
 import threading
 import time
+import urllib.request
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
@@ -47,11 +48,15 @@ PROTOCOL = 3               # 2 adds the inhabitant scope (plan/player-body-spec.
                            # answered the moment it arrives, and its `early` message carries the body's new view
 SCOPES = ("god", "inhabitant")
 MAX_LAG = TICKS_PER_DAY    # an intent seen more than a day ago is stale
+ID_MAX = 2 ** 31 - 1       # 73: a thing id, a price or a promise's due tick past this is refused (bad_args), so
+                           # no client puts a number into the log that a JavaScript reader can't hold exactly
 ORPHAN_TICKS = 36          # a body still held on reopen is released this long after, unless an inhabitant claims it
 PULL_MIN_S = 1.0           # E3: an inhabitant's act runs the next tick at least this long after the last one started
 MAX_FRAME = 1 << 20        # client frames
 BACKLOG_CHUNK = 500        # events per backlog message
 SEND_QUEUE = 4096          # messages a slow client may fall behind before it is dropped
+LIVE_CALL_S = 60.0         # 73 (Steering 2026-12-06): a live model call's whole wall time, 2 tries, drip included;
+                           # about 3x the slowest successful call of the 62 and 67 playtests (6.2 s), floored at 60
 
 
 def _atomic_write(path: str, text: str):
@@ -304,16 +309,17 @@ class LiveRunner:
                                "later"} \
                 and (give is not None or want is not None) == offer \
                 and (later is None or offer and "contracts" in self.sim.state.get("stakes", {})
-                     and later_ok(later, TICKS_PER_DAY)) \
+                     and later_ok(later, TICKS_PER_DAY) and later["due"] <= ID_MAX) \
                 and (not offer or t is not None and offer_side_ok(give) and offer_side_ok(want)
+                     and all(i <= ID_MAX for side in (give, want) for i in side.get("things", ()))
                      and not (offer_empty(give) and offer_empty(want) and later is None)) \
                 and (thing is not None) == (args.get("action") in THING_ACTS) \
-                and (thing is None or _is_int(thing) and thing >= 0 and (t is not None) == (args["action"] in HAND_ACTS)) \
+                and (thing is None or _is_int(thing) and 0 <= thing <= ID_MAX and (t is not None) == (args["action"] in HAND_ACTS)) \
                 and isinstance(args.get("action"), str) \
                 and (to is not None) == walk and (not walk or (t is None and on_map(self.sim.map, to))) \
                 and ((move is None and price is None) or say and isinstance(move, str) and move in TALK_MOVES
                      and (move == "wants_to_buy_food") == (price is not None)
-                     and (price is None or _is_int(price) and price >= 0)) \
+                     and (price is None or _is_int(price) and 0 <= price <= ID_MAX)) \
                 and (text is not None) == say and (not say or (_is_int(t) and isinstance(text, str)
                                                              and 0 < len(text) <= SAY_MAX and text.strip() != ""
                                                              and text.isprintable())) \
@@ -738,6 +744,26 @@ async def read_message(reader, send) -> str | None:
                 raise WSError("text frame is not UTF-8") from e
 
 
+def keepalive(sock, idle: int = 30, interval: int = 10, count: int = 3, unacked_ms: int = 60_000) -> None:
+    """73 (Steering 2026-12-06): a player whose connection dies without a FIN (Wi-Fi gone, lid shut) held the body
+    until the kernel gave up, about 15 min. With TCP keepalive on an idle socket, and TCP_USER_TIMEOUT on one with
+    ticks still unacknowledged, the socket errors within about a minute, the read loop ends and the body is let go.
+    Options a platform lacks are skipped. Through a proxy this watches the proxy's connection, not the player's."""
+    import socket
+    if sock is None:
+        return
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        for name, v in (("TCP_KEEPIDLE", idle), ("TCP_KEEPINTVL", interval), ("TCP_KEEPCNT", count),
+                        ("TCP_USER_TIMEOUT", unacked_ms)):
+            if hasattr(socket, name):
+                sock.setsockopt(socket.IPPROTO_TCP, getattr(socket, name), v)
+        if not hasattr(socket, "TCP_KEEPIDLE") and hasattr(socket, "TCP_KEEPALIVE"):  # macOS names the idle time so
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPALIVE, idle)
+    except OSError:
+        pass  # a socket that refuses an option still plays; it only falls back to the kernel's defaults
+
+
 class Conn:
     """One client: its scope once it has said hello, and a send queue drained by its own task."""
     count = 0
@@ -818,6 +844,7 @@ class Hub:
             self.runner._side("refused", reason="handshake")  # pt10: a join that never arrived left no trace
             writer.close()
             return
+        keepalive(writer.get_extra_info("socket"))
         conn = Conn(writer)
         self.conns.add(conn)
         try:
@@ -1140,6 +1167,7 @@ async def serve(runner: LiveRunner, host: str = "127.0.0.1", port: int = 8765, t
         raise
     finally:
         hub.stopping = True
+        hub.narr_pool.shutdown(wait=False)  # Review of #161 (nit): the narrations' own threads are let go too
         server.close()  # not wait_closed(): it would wait on every open client's read
         for c in list(hub.conns):
             c.close()
@@ -1195,6 +1223,30 @@ def warm_up(clients, log=lambda *a: print(*a, file=sys.stderr, flush=True),
                 c.retries = retries
         out.append((c.model, dt))
     return out
+
+
+def bound_calls(*clients) -> None:
+    """73: every model client of a live world gets LIVE_CALL_S for a whole call and 2 tries, and is marked live: a
+    call that fails or runs past it is a failed call (no words, finish_reason "error"), and the world goes on; before, one hung call held its tick for
+    up to 4 x 120 s, and a dripping server for ever."""
+    for c in clients:
+        if c is not None and hasattr(c, "deadline"):
+            c.deadline, c.retries, c.live = LIVE_CALL_S, 1, True
+
+
+def model_window(c, timeout: float = 5.0) -> dict | None:
+    """73 (Steering 2026-12-06): each model's context window as its server reports it (vLLM's /v1/models carries
+    max_model_len), for runner.jsonl at open, so a read of prompt sizes against the window needn't assume the pod's
+    launch default. None when the server doesn't say. Not a mind call: the world log doesn't see it."""
+    try:
+        h = {"User-Agent": "asiimov-mind/0.1"}
+        if getattr(c, "api_key", None):
+            h["Authorization"] = f"Bearer {c.api_key}"
+        with urllib.request.urlopen(urllib.request.Request(c.base_url + "/v1/models", headers=h), timeout=timeout) as r:
+            out = json.loads(r.read())
+        return {str(d.get("id")): d.get("max_model_len") for d in out.get("data", []) if isinstance(d, dict)}
+    except Exception:  # noqa: BLE001 - a server that can't say still serves
+        return None
 
 
 def talk_params(consent: str | None, typed: bool, think: int = 0) -> dict | None:
@@ -1424,6 +1476,8 @@ def main(argv=None):
         if args.reply_delays:
             with open(args.reply_delays) as f:
                 hold = ReplyHold(json.load(f), f"{args.seed}-{runner.sim.state['tick']}")
+    bound_calls(mind if kind == "llm" else None, getattr(getattr(mind, "hear", None), "client", None),
+                getattr(narrator, "client", None))
     if not args.no_warm_up:
         held = []
         if runner.sim._talk_held():  # text-1's two grammars, compiled before the first line is said
@@ -1437,6 +1491,9 @@ def main(argv=None):
             held.append(("asks", schema_for(MindRequest("asks", 0, 0, "", "", {}))))
         warm_up([mind if kind == "llm" else None, getattr(narrator, "client", None),
                  getattr(getattr(mind, "hear", None), "client", None)], grammars=held)
+    for c in (mind if kind == "llm" else None, getattr(narrator, "client", None)):
+        if c is not None and hasattr(c, "base_url"):
+            runner._side("server", model=c.model, max_model_len=model_window(c))
     try:
         asyncio.run(serve(runner, args.host, args.port, args.tps, args.paused, token=args.token,
                           pull_min=None if args.pull_min < 0 else args.pull_min, narrator=narrator,

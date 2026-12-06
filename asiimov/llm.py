@@ -7,6 +7,7 @@ world still validates every field and issues receipts, because a schema can't ch
 """
 import http.client
 import json
+import socket
 import threading
 import time
 import urllib.error
@@ -160,6 +161,88 @@ READING_KINDS = ("asks", "owe", "vow")
 LANE_KINDS = ("plan", "reflect", "pass", "heard")
 
 
+def _shut(sock) -> None:
+    """Shut a socket where a call waits on it. socket.socket's own shutdown, so an SSL socket's is never cleared
+    under the read in another thread (SSLSocket.shutdown drops its SSL object first)."""
+    try:
+        socket.socket.shutdown(sock, socket.SHUT_RDWR)
+    except (OSError, TypeError):
+        pass
+
+
+class _Cut:
+    """73: the sockets one try opened, shut when the call's time is up, wherever the try is waiting on the server
+    (its status line, a dripped header, or a dripped body), so the read ends at once with an error post retries or
+    raises. A TLS handshake in progress is bounded only by the per-operation timeout."""
+
+    def __init__(self, left: float):
+        self.socks, self.lock, self.done = [], threading.Lock(), False
+        self.timer = threading.Timer(max(left, 0.0), self.cut)
+        self.timer.daemon = True
+
+    def add(self, sock) -> None:
+        with self.lock:
+            self.socks.append(sock)
+            if self.done:
+                _shut(sock)
+
+    def cut(self) -> None:
+        with self.lock:
+            self.done = True
+            for sock in self.socks:
+                _shut(sock)
+
+
+def _watched(base, cut: _Cut):
+    class Watched(base):
+        def connect(self):
+            super().connect()
+            cut.add(self.sock)
+    return Watched
+
+
+class _Cuts(urllib.request.HTTPHandler, urllib.request.HTTPSHandler):
+    def __init__(self, cut: _Cut):
+        urllib.request.HTTPHandler.__init__(self)
+        urllib.request.HTTPSHandler.__init__(self)
+        self.cut = cut
+
+    def http_open(self, req):
+        return self.do_open(_watched(http.client.HTTPConnection, self.cut), req)
+
+    def https_open(self, req):
+        return self.do_open(_watched(http.client.HTTPSConnection, self.cut), req, context=self._context)
+
+
+class _opened:
+    """urlopen for one try. With no deadline, urllib's as always; with one, each socket operation waits at most
+    what is left of the call, and a timer shuts the try's socket when that runs out, drip or no drip."""
+
+    def __init__(self, r, timeout: float, left: float | None):
+        self.r, self.timeout, self.left, self.cut, self.resp = r, timeout, left, None, None
+
+    def __enter__(self):
+        if self.left is None:
+            self.resp = urllib.request.urlopen(self.r, timeout=self.timeout)
+        else:
+            self.cut = _Cut(self.left)
+            self.cut.timer.start()
+            try:
+                self.resp = urllib.request.build_opener(_Cuts(self.cut)).open(
+                    self.r, timeout=max(0.001, min(self.timeout, self.left)))
+            except BaseException:
+                self.cut.timer.cancel()
+                raise
+        return self.resp.__enter__()
+
+    def __exit__(self, *a):
+        try:
+            return self.resp.__exit__(*a)
+        finally:
+            if self.cut is not None:
+                self.cut.timer.cancel()
+
+
 class LLMMind:
     """Calls /v1/chat/completions. Thread-safe; keeps simple per-call stats for cost reports."""
 
@@ -179,6 +262,13 @@ class LLMMind:
         self.model = model
         self.temperature, self.top_p, self.max_tokens = temperature, top_p, max_tokens
         self.timeout, self.retries, self.structured = timeout, retries, structured
+        # 73 (Steering 2026-12-06): a call's whole wall time, every try and a dripped reply included; None: no bound
+        # past `timeout`, which urllib applies to each socket operation alone. live sets it (LIVE_CALL_S, 2 tries).
+        self.deadline: float | None = None
+        # 73: a live world's client (set by live.bound_calls). Only there does a failed call give no words and the
+        # world go on; a batch or pod run still raises, so a dead server stops it with crash.jsonl and --resume
+        # instead of filling the run with empty calls (Review of #162).
+        self.live = False
         self.api_key = api_key
         self.calls: list[dict] = []  # {kind, latency_s, prompt_tokens, completion_tokens}
         # text-1, after the first pilot (Steering 2026-11-19 12:36Z): hear(req) -> ("food" | "nothing" | None, how), a
@@ -215,11 +305,14 @@ class LLMMind:
         headers = {"Content-Type": "application/json", "User-Agent": "asiimov-mind/0.1"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
-        last = None
+        last, end = None, None if self.deadline is None else time.monotonic() + self.deadline
         for attempt in range(self.retries + 1):
+            left = None if end is None else end - time.monotonic()
+            if left is not None and left <= 0:
+                raise RuntimeError(f"LLM server past the call's {self.deadline} s after {attempt} tries: {last}")
             try:
                 r = urllib.request.Request(self.base_url + path, data=data, headers=headers)
-                with urllib.request.urlopen(r, timeout=self.timeout) as resp:
+                with _opened(r, self.timeout, left) as resp:
                     out = json.loads(resp.read())
                 if not isinstance(out, dict) or not out.get("choices"):
                     raise ValueError(f"no choices in server reply: {str(out)[:200]}")
@@ -240,10 +333,30 @@ class LLMMind:
                         detail = b""
                     raise RuntimeError(f"LLM server rejected request: {e.code} {detail!r}") from e
                 last = e
-                time.sleep(2 ** attempt)
+                if end is None:
+                    time.sleep(2 ** attempt)
+                elif attempt < self.retries:  # 73: the wait between tries comes out of the call's own time
+                    time.sleep(max(0.0, min(2 ** attempt, end - time.monotonic())))
         raise RuntimeError(f"LLM server unreachable after {self.retries + 1} tries: {last}")
 
     def decide(self, req: MindRequest) -> MindReply:
+        """73 (Steering 2026-12-06, plan/live-hardening-rulings.md): in a live world (self.live), a server that is dead,
+        hung past its tries or refuses the request (a 4xx, such as a prompt past the context window) gives this call no
+        words, and the world goes on: the engine reads None, as it does for words that aren't a JSON object. The
+        call's mind event is the one error event a reader counts (L53): finish_reason "error", the reason under
+        sampling["error"]; replay serves it from the record like any reply. Before 73 the RuntimeError ended the live
+        server. Anywhere else (a batch or pod run) it still raises."""
+        t0 = time.monotonic()
+        try:
+            return self._decide(req)
+        except RuntimeError as e:
+            if not self.live:
+                raise
+            self.calls.append({"kind": req.kind, "latency_s": round(time.monotonic() - t0, 4), "prompt_tokens": None,
+                               "completion_tokens": None, "finish_reason": "error"})
+            return MindReply("", self.model, {"error": f"{type(e).__name__}: {str(e)[:200]}"}, "error")
+
+    def _decide(self, req: MindRequest) -> MindReply:
         if req.kind == "answer" and req.owe is not None:
             return self._owe_read(req)
         if req.kind == "answer" and self.hear is not None and req.view.get("gives") and req.told:
@@ -473,6 +586,8 @@ class Hearer:
             prompt = hear_prompt(req.hear if req.hear is not None else req.prompt)  # contract-2: T1's, the plain one
             reply = self.client.decide(MindRequest("hear", req.agent_id, req.tick, prompt, prompt_hash(prompt),
                                                    {"gives": list(req.view["gives"])}))
+            if reply.finish_reason == "error":  # 73: the server failed; its reason, not a parse error of no words
+                return None, {"model": reply.model, **reply.sampling}
             out = json.loads(reply.raw_output)
             gives = out.get("gives") if isinstance(out, dict) else None
             return (gives if isinstance(gives, str) else None), {"model": reply.model, **reply.sampling}
