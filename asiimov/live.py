@@ -1165,6 +1165,7 @@ async def serve(runner: LiveRunner, host: str = "127.0.0.1", port: int = 8765, t
         raise
     finally:
         hub.stopping = True
+        hub.narr_pool.shutdown(wait=False)  # Review of #161 (nit): the narrations' own threads are let go too
         server.close()  # not wait_closed(): it would wait on every open client's read
         for c in list(hub.conns):
             c.close()
