@@ -105,6 +105,7 @@ class LiveRunner:
         # early(iid, ack, events): set by the Hub. An intent scheduled before the tick is acked at the fixed
         # point too, with its receipt, not at the tick's end (E4).
         self.early = None
+        self.failed = False  # a tick raised: its state may be half-applied, so close() takes no snapshot of it
         self._tick_n0 = len(self.sim.events)  # where the coming tick's events start: those taken early, then its step's
         self._calls_logged = len(getattr(mind, "calls", ()))  # F5: the mind's calls written to the sidecar so far
         self._reconcile(lines)
@@ -560,7 +561,11 @@ class LiveRunner:
             if self.inhabitant is None and self._held():
                 self._internal({"kind": "release"})  # reopened with a body held and nobody came back for it
         n0, c0, t0 = self._tick_n0, len(getattr(self.mind, "calls", ())), time.time()  # from what was taken early
-        self.run.advance(tick + 1, during=self._during)
+        try:
+            self.run.advance(tick + 1, during=self._during)
+        except BaseException:
+            self.failed = True
+            raise
         events = sim.events[n0:]
         self._tick_n0 = len(sim.events)
         lat = [c["latency_s"] for c in getattr(self.mind, "calls", [])[c0:]]
@@ -596,7 +601,8 @@ class LiveRunner:
     def close(self):
         """Stop serving; the world stays open. A snapshot at the current tick lets reopen continue right here
         instead of taking resume's crash path, which re-runs the last recorded tick."""
-        if not os.path.exists(self.run._snap_path(self.sim.state["tick"])) and len(self.sim.events) == self.run.hashed:
+        if not self.failed and not os.path.exists(self.run._snap_path(self.sim.state["tick"])) and \
+                len(self.sim.events) == self.run.hashed:
             self.run._snapshot()  # not over actions taken early (time-1a): they aren't in the log before their tick
         os.fsync(self.run.log.fileno())
         self.run.log.close()
@@ -1122,6 +1128,16 @@ async def serve(runner: LiveRunner, host: str = "127.0.0.1", port: int = 8765, t
         started(server.sockets[0].getsockname()[1], hub)
     try:
         await hub.tick_loop()
+    except Exception as e:
+        # A tick raised: its state may be half-applied, so the world is never stepped on and the error goes up
+        # (main's finally closes the runner). First every client is told why, and the reason goes out before
+        # the writers close below (they would drop it unsent).
+        for c in list(hub.conns):
+            c.close("engine_error")
+        if hub.conns:
+            await asyncio.wait([c.task for c in hub.conns], timeout=1)
+        runner._side("engine_error", tick=runner.sim.state["tick"], error=repr(e)[:200])
+        raise
     finally:
         hub.stopping = True
         server.close()  # not wait_closed(): it would wait on every open client's read
