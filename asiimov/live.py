@@ -676,8 +676,8 @@ def _unmask(data: bytes, mask: bytes) -> bytes:
 async def handshake(reader, writer) -> bool:
     try:
         req = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 10)
-    except (asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
-        return False
+    except (asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, ConnectionError):
+        return False  # ConnectionError: a client that resets before its request is done
     lines = req.decode("latin-1").split("\r\n")
     headers = {k.strip().lower(): v.strip() for k, _, v in (l.partition(":") for l in lines[1:] if l)}
     key = headers.get("sec-websocket-key")

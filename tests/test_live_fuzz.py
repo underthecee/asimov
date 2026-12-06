@@ -338,3 +338,34 @@ def test_what_a_refused_hello_sent_after_it_is_not_taken(tmp_path):
     assert r.inhabitant == {"client": r.inhabitant["client"], "agent": 1} and r._held_agent() == 1
     side = [json.loads(l) for l in open(tmp_path / "w" / "runner.jsonl")]
     assert not [s for s in side if s["kind"] in ("received", "rejected") and str(s.get("id")).startswith("x")]
+
+
+def test_a_client_that_resets_during_the_handshake_is_refused_not_unhandled(tmp_path):
+    """handshake() read the request with no guard for a reset: ConnectionResetError escaped Hub.handle."""
+    import socket
+    r = world(str(tmp_path / "w"))
+    unhandled = []
+
+    async def main():
+        loop = asyncio.get_running_loop()
+        loop.set_exception_handler(lambda _, ctx: unhandled.append(ctx))
+        ready = loop.create_future()
+        task = asyncio.ensure_future(live.serve(r, port=0, paused=True,
+                                                started=lambda port, hub: ready.set_result(port)))
+        port = await ready
+        for part in (b"", b"GET / HTTP/1.1\r\n"):
+            s = socket.socket()
+            s.connect(("127.0.0.1", port))
+            s.sendall(part)
+            await asyncio.sleep(0.05)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))  # close with a reset
+            s.close()
+            await asyncio.sleep(0.05)
+        c = await WS.connect(port)
+        c.send({"type": "hello", "protocol": 3})
+        await c.until("welcome")
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(main())
+    assert not unhandled, unhandled
