@@ -179,3 +179,11 @@ def test_a_reply_cut_mid_body_on_a_real_socket_is_retried(monkeypatch):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_deep_nesting_in_an_answer_after_a_debt_reading_goes_back_as_it_came(monkeypatch):
+    serve(monkeypatch, completion("{}"), completion(DEEP))  # the reading: no; then the answer's words
+    owe = {"line": {"who": "A", "to": "B", "line": "you owe me"}}
+    r = MindRequest("answer", 1, 10, "a prompt", prompt_hash("a prompt"), {}, owe=owe)
+    got = LLMMind("http://x", "m").decide(r)
+    assert got.raw_output == DEEP and got.sampling["owe"]["model"] == "m"

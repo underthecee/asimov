@@ -407,7 +407,8 @@ class LLMNarrator:
         try:
             text = self.client.post("/v1/chat/completions", body)["choices"][0]["message"].get("content") or ""
             return clean(it, json.loads(text))
-        except (RuntimeError, ValueError, KeyError, IndexError, TypeError, AttributeError, RecursionError):
+        # RecursionError (nesting too deep for json.loads) is a RuntimeError; AttributeError: a message that's no object
+        except (RuntimeError, ValueError, KeyError, IndexError, TypeError, AttributeError):
             return None
 
     @property
@@ -483,7 +484,7 @@ class LLMNarrator:
             says = json.loads(text)["says"]
         except RuntimeError:
             return None, [], "unreachable"
-        except (ValueError, KeyError, IndexError, TypeError, AttributeError, RecursionError):
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError):
             return None, [], "malformed"
         if not isinstance(says, str) or not says.strip():
             return None, [], "malformed"
