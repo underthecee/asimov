@@ -244,6 +244,20 @@ class LLMMind:
         raise RuntimeError(f"LLM server unreachable after {self.retries + 1} tries: {last}")
 
     def decide(self, req: MindRequest) -> MindReply:
+        """73 (Steering 2026-12-06, plan/live-hardening-rulings.md): a server that is dead, hung past its tries or
+        refuses the request (a 4xx, such as a prompt past the context window) gives this call no words, and the world
+        goes on: the engine reads None, as it does for words that aren't a JSON object. The call's mind event is the
+        one error event a reader counts (L53): finish_reason "error", the reason under sampling["error"]; replay
+        serves it from the record like any reply. Before 73 the RuntimeError ended the live server."""
+        t0 = time.monotonic()
+        try:
+            return self._decide(req)
+        except RuntimeError as e:
+            self.calls.append({"kind": req.kind, "latency_s": round(time.monotonic() - t0, 4), "prompt_tokens": None,
+                               "completion_tokens": None, "finish_reason": "error"})
+            return MindReply("", self.model, {"error": f"{type(e).__name__}: {str(e)[:200]}"}, "error")
+
+    def _decide(self, req: MindRequest) -> MindReply:
         if req.kind == "answer" and req.owe is not None:
             return self._owe_read(req)
         if req.kind == "answer" and self.hear is not None and req.view.get("gives") and req.told:
@@ -473,6 +487,8 @@ class Hearer:
             prompt = hear_prompt(req.hear if req.hear is not None else req.prompt)  # contract-2: T1's, the plain one
             reply = self.client.decide(MindRequest("hear", req.agent_id, req.tick, prompt, prompt_hash(prompt),
                                                    {"gives": list(req.view["gives"])}))
+            if reply.finish_reason == "error":  # 73: the server failed; its reason, not a parse error of no words
+                return None, {"model": reply.model, **reply.sampling}
             out = json.loads(reply.raw_output)
             gives = out.get("gives") if isinstance(out, dict) else None
             return (gives if isinstance(gives, str) else None), {"model": reply.model, **reply.sampling}

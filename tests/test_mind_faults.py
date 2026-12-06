@@ -4,6 +4,7 @@ import asyncio
 import errno
 import http.client
 import io
+import re
 import json
 import socket
 import threading
@@ -70,8 +71,8 @@ BAD_SHAPES = [{"choices": "x"}, {"choices": {"a": 1}}, {"choices": [5]}, {"choic
 @pytest.mark.parametrize("bad", BAD_SHAPES, ids=range(len(BAD_SHAPES)))
 def test_a_bad_body_is_retried_then_a_runtime_error(monkeypatch, bad):
     serve(monkeypatch, bad, bad)
-    with pytest.raises(RuntimeError, match="unreachable after 2 tries"):
-        LLMMind("http://x", "m", retries=1).decide(req())
+    r = LLMMind("http://x", "m", retries=1).decide(req())  # 73: the failure is the call's error reply, not a raise out of the step
+    assert r.raw_output == "" and r.finish_reason == "error" and re.search("unreachable after 2 tries", r.sampling["error"])
 
 
 @pytest.mark.parametrize("bad", BAD_SHAPES[:7], ids=range(7))
@@ -147,8 +148,8 @@ class Broken(io.RawIOBase):
 
 def test_a_rejection_whose_body_breaks_off_is_still_a_runtime_error(monkeypatch):
     serve(monkeypatch, urllib.error.HTTPError("http://x", 400, "Bad Request", {}, Broken()))
-    with pytest.raises(RuntimeError, match="rejected request: 400"):
-        LLMMind("http://x", "m").decide(req())
+    r = LLMMind("http://x", "m").decide(req())  # 73: the failure is the call's error reply, not a raise out of the step
+    assert r.raw_output == "" and r.finish_reason == "error" and re.search("rejected request: 400", r.sampling["error"])
 
 
 CUT = {"n": 0}

@@ -113,3 +113,30 @@ def test_the_model_servers_window_is_read_from_v1_models_and_none_when_it_cant_s
         assert live.model_window(C(), timeout=1) is None
     finally:
         srv.shutdown()
+
+
+def test_a_refusing_model_server_gives_error_events_the_world_goes_on_and_replays(tmp_path, monkeypatch):
+    """73 (1): every call refused (a 400, as vLLM answers a prompt past the context window): no raise out of the
+    step, each failed call is one mind event with finish_reason "error", and the log replays to the same hash."""
+    import io
+    import os
+    import urllib.error
+
+    from asiimov import llm
+    from asiimov.events import read_jsonl
+    from asiimov.replay import replay
+
+    def urlopen(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 400, "Bad Request", {}, io.BytesIO(b"too long"))
+    monkeypatch.setattr(llm.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(llm.time, "sleep", lambda s: None)
+    out = str(tmp_path / "w")
+    runner = live.LiveRunner(out, llm.LLMMind("http://x", "m"), 4, 8, mind_kind="llm")
+    for _ in range(60):
+        runner.step()
+    runner.finish()
+    events = read_jsonl(os.path.join(out, "events.jsonl"))
+    errs = [e for e in events if e.mind is not None and e.mind.get("finish_reason") == "error"]
+    assert errs and all(e.mind["raw_output"] == "" and "rejected request: 400" in e.mind["sampling"]["error"]
+                        for e in errs)
+    assert replay(events).state_hash() == events[-1].data["hash"]
