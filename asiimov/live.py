@@ -820,7 +820,7 @@ class Hub:
                     m = None
                 if conn.scope is None:
                     err = _hello_error(m) or (self.token is not None and not (isinstance(m.get("token"), str) and
-                        hmac.compare_digest(m["token"].encode(), self.token.encode())) and "bad_token")
+                        hmac.compare_digest(m["token"].encode("utf-8", "surrogatepass"), self.token.encode())) and "bad_token")
                     if err:
                         m = m or {}
                         self.runner._side("refused", reason=err, client=conn.name,  # clipped: unauthenticated input
