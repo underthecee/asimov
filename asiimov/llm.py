@@ -231,7 +231,8 @@ class LLMMind:
                 return out
             # HTTPException: truncated body (IncompleteRead). ValueError: a 200 whose body isn't a completion.
             # OSError: any socket error a read raises raw (URLError, TimeoutError, ConnectionError are all OSErrors).
-            except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as e:
+            # RecursionError: a body nested too deep for json.loads, a bad body like any other.
+            except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError, RecursionError) as e:
                 if isinstance(e, urllib.error.HTTPError) and 400 <= e.code < 500 and e.code != 429:
                     try:
                         detail = e.read()[:500]

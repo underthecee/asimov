@@ -64,7 +64,7 @@ BAD_SHAPES = [{"choices": "x"}, {"choices": {"a": 1}}, {"choices": [5]}, {"choic
               b"<html>502 Bad Gateway</html>", b"\xff\xfe\x00garbage", b"", b'{"choices": [{"message": {"cont',
               http.client.IncompleteRead(b'{"cho'), http.client.RemoteDisconnected("closed"),
               socket.timeout("timed out"), ConnectionResetError(104, "reset"),
-              OSError(errno.EHOSTUNREACH, "No route to host")]
+              OSError(errno.EHOSTUNREACH, "No route to host"), DEEP.encode()]
 
 
 @pytest.mark.parametrize("bad", BAD_SHAPES, ids=range(len(BAD_SHAPES)))
