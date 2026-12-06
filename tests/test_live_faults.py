@@ -1,0 +1,85 @@
+"""Engine 73, live-faults (Steering 2026-12-06, plan/live-hardening-rulings.md): the amounts an intent carries are
+bounded, so no client puts a number into the log that a JavaScript reader can't hold exactly; and a player's socket
+has TCP keepalive and TCP_USER_TIMEOUT, so a connection that dies without a FIN lets the body go within about a
+minute instead of the kernel's ~15."""
+import asyncio
+import socket
+
+from asiimov import live
+from asiimov.sim import TICKS_PER_DAY
+from test_live import WS
+from test_live_fuzz import bases, world
+
+
+def _due(near: int) -> int:
+    """The due tick nearest `near` from below that falls on the same slot as the base offer's (+72 in a day)."""
+    return near - (near - 72) % TICKS_PER_DAY
+
+
+def _with(base: dict, field: str, v):
+    if field == "due":
+        return {**base, "later": {**base["later"], "due": v}}
+    if field == "things":
+        return {**base, "give": {"things": [v]}}
+    return {**base, field: v}
+
+
+def test_an_amount_past_the_bound_is_refused_with_a_receipt_and_one_at_it_is_taken(tmp_path):
+    r = world(str(tmp_path / "w"))
+    for _ in range(3):
+        r.step()
+    assert r.inhabit(1, "c1") is None
+    r.step()
+    by_field = {"thing": "take", "price": "say", "due": "offer", "things": "offer"}
+    n = 0
+    for field, action in by_field.items():
+        base = next(b for b in bases(r) if b["action"] == action and (field != "price" or "price" in b))
+        at, past = (_due(live.ID_MAX), _due(live.ID_MAX) + TICKS_PER_DAY) if field == "due" else (live.ID_MAX, live.ID_MAX + 1)
+        for v, ok in ((at, True), (past, False)):
+            n += 1
+            m = {"type": "intent", "id": f"b{n}", "seen_tick": r.sim.state["tick"], "verb": "act",
+                 "args": _with(base, field, v)}
+            act, why = r._check(m, "inhabitant")
+            assert (why is None) == ok, (field, v, why)
+            if not ok:
+                ack = r.submit(m, client="c1", scope="inhabitant", f=0)
+                assert ack["status"] == "rejected" and ack["reason"] == "bad_args", ack
+    r.finish()
+
+
+def test_a_players_socket_gets_keepalive_and_a_bound_on_unacknowledged_data(tmp_path):
+    runner = world(str(tmp_path / "w"))
+
+    async def main():
+        ready = asyncio.get_running_loop().create_future()
+        task = asyncio.ensure_future(live.serve(runner, port=0, paused=True,
+                                                started=lambda p, hub: ready.set_result((p, hub))))
+        port, hub = await ready
+        c = await WS.connect(port)
+        c.send({"type": "hello", "protocol": live.PROTOCOL, "scope": "god"})
+        assert (await c.recv())["type"] == "welcome"
+        (conn,) = hub.conns
+        sock = conn.writer.get_extra_info("socket")
+        assert sock.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE) != 0
+        if hasattr(socket, "TCP_USER_TIMEOUT"):
+            assert sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT) == 60_000
+        if hasattr(socket, "TCP_KEEPIDLE"):
+            assert sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE) == 30
+            assert sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT) == 3
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+    asyncio.run(main())
+    runner.close()
+
+
+def test_keepalive_skips_a_missing_socket_and_one_that_refuses_an_option():
+    live.keepalive(None)
+
+    class Refuses:
+        def setsockopt(self, *a):
+            raise OSError("not here")
+    live.keepalive(Refuses())
