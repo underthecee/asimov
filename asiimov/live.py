@@ -32,6 +32,7 @@ import sys
 import threading
 import time
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 
 from . import inhabitant, narrate, persist
 from .contracts import SLOTS, later_ok
@@ -790,6 +791,9 @@ class Hub:
         self.narrator = narrator
         self.narr = open(os.path.join(runner.out, "narration.jsonl"), "a") if narrator is not None else None
         self.narr_slots = asyncio.Semaphore(8)
+        # Narrations run on threads of their own: asyncio.to_thread's default pool has min(32, CPUs + 4) threads, 8 on
+        # a 4-CPU host, so eight narrations waiting on a slow narrator server held every thread runner.step needs.
+        self.narr_pool = ThreadPoolExecutor(8, thread_name_prefix="narrate")
         self.narr_tasks: set = set()  # held, so a pending narration isn't collected (review of #61)
         self.recent = narrate.Recent()  # each villager's own events of the last day: the words' topics (E2c)
         self.conns: set[Conn] = set()
@@ -1033,7 +1037,7 @@ class Hub:
 
     async def _narrate(self, conn: "Conn", it: dict):
         async with self.narr_slots:
-            lines = await asyncio.to_thread(self.narrator.lines, it)
+            lines = await asyncio.get_running_loop().run_in_executor(self.narr_pool, self.narrator.lines, it)
         agents = self.runner.sim.state["agents"]
         # pt8: each line says whom it is to (an id) or that it is thinking aloud ("self", shown apart, no bubble)
         out = [{"who": x["who"], "name": agents[x["who"]]["name"], "text": x["text"], "to": x["to"],
