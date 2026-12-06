@@ -126,7 +126,7 @@ def test_in_a_running_world_a_body_is_taken_once_left_mid_tick_and_rejoined(tmp_
         await a2.until("tick")
         assert runner.sim.state["player"]["agent"] == 2
         a2.w.close()
-        while runner.sim.state.get("player", {}).get("agent") is not None:  # its leaving releases the body
+        while (runner.sim.state.get("player") or {}).get("agent") is not None:  # its leaving releases the body
             await god.until("tick")
         assert runner.inhabitant is None and not any(isinstance(i, str) and i.startswith("a") for i in hub.waiters)
         a3, _ = await _hello(18302, scope="inhabitant", agent=3)  # and the world takes a player again
