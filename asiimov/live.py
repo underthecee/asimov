@@ -1226,12 +1226,12 @@ def warm_up(clients, log=lambda *a: print(*a, file=sys.stderr, flush=True),
 
 
 def bound_calls(*clients) -> None:
-    """73: every model client of a live world gets LIVE_CALL_S for a whole call and 2 tries. A call past it is a
-    failed call (no words, finish_reason "error"), and the world goes on; before, one hung call held its tick for
+    """73: every model client of a live world gets LIVE_CALL_S for a whole call and 2 tries, and is marked live: a
+    call that fails or runs past it is a failed call (no words, finish_reason "error"), and the world goes on; before, one hung call held its tick for
     up to 4 x 120 s, and a dripping server for ever."""
     for c in clients:
         if c is not None and hasattr(c, "deadline"):
-            c.deadline, c.retries = LIVE_CALL_S, 1
+            c.deadline, c.retries, c.live = LIVE_CALL_S, 1, True
 
 
 def model_window(c, timeout: float = 5.0) -> dict | None:

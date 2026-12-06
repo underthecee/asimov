@@ -131,7 +131,9 @@ def test_a_refusing_model_server_gives_error_events_the_world_goes_on_and_replay
     monkeypatch.setattr(llm.urllib.request, "urlopen", urlopen)
     monkeypatch.setattr(llm.time, "sleep", lambda s: None)
     out = str(tmp_path / "w")
-    runner = live.LiveRunner(out, llm.LLMMind("http://x", "m"), 4, 8, mind_kind="llm")
+    mind = llm.LLMMind("http://x", "m")
+    mind.live = True  # as live.bound_calls marks a live world's clients (its deadline needs a real server)
+    runner = live.LiveRunner(out, mind, 4, 8, mind_kind="llm")
     for _ in range(60):
         runner.step()
     runner.finish()
@@ -200,7 +202,7 @@ def _silent(w):
 def _mind(srv, deadline):
     from asiimov.llm import LLMMind
     m = LLMMind(f"http://127.0.0.1:{srv.server_address[1]}", "m", timeout=10, retries=1)
-    m.deadline = deadline
+    m.deadline, m.live = deadline, True
     return m
 
 
@@ -237,13 +239,14 @@ def test_live_gives_every_model_client_the_call_bound_and_two_tries():
     a, b = LLMMind("http://x", "m"), LLMMind("http://y", "m", retries=3)
     live.bound_calls(a, None, b, object())
     assert (a.deadline, a.retries, b.deadline, b.retries) == (live.LIVE_CALL_S, 1, live.LIVE_CALL_S, 1)
+    assert a.live and b.live and not LLMMind("http://z", "m").live
     assert live.LIVE_CALL_S == 60.0
 
 
 def test_a_dead_server_is_a_failed_call_inside_the_deadline():
     from asiimov.llm import LLMMind
     m = LLMMind("http://127.0.0.1:9", "m", timeout=10, retries=1)  # nothing listens on the discard port
-    m.deadline = 3.0
+    m.deadline, m.live = 3.0, True
     t0 = _time.monotonic()
     r = m.decide(_req())
     assert r.finish_reason == "error" and "unreachable" in r.sampling["error"] and _time.monotonic() - t0 < 3.5
@@ -262,7 +265,9 @@ def test_the_served_world_steps_on_through_a_refusing_model_server(tmp_path, mon
         raise urllib.error.HTTPError(req.full_url, 400, "Bad Request", {}, io.BytesIO(b"too long"))
     monkeypatch.setattr(llm.urllib.request, "urlopen", urlopen)
     monkeypatch.setattr(llm.time, "sleep", lambda s: None)
-    runner = live.LiveRunner(str(tmp_path / "w"), llm.LLMMind("http://x", "m"), 4, 8, mind_kind="llm")
+    mind = llm.LLMMind("http://x", "m")
+    mind.live = True
+    runner = live.LiveRunner(str(tmp_path / "w"), mind, 4, 8, mind_kind="llm")
 
     async def main():
         ready = asyncio.get_running_loop().create_future()
@@ -293,3 +298,22 @@ def test_the_served_world_steps_on_through_a_refusing_model_server(tmp_path, mon
     errs = [c for c in runner.mind.calls if c["finish_reason"] == "error"]
     runner.close()
     assert errs
+
+
+def test_a_batch_run_still_stops_on_a_dead_model_server(tmp_path, monkeypatch):
+    """Review of #162: outside a live world a failed call still raises, so a pod run against a dead server ends at
+    once with crash.jsonl and --resume, instead of filling the run with empty calls it can't take back."""
+    import io
+    import urllib.error
+
+    from asiimov import llm
+    from asiimov.sim import Sim
+
+    def urlopen(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 400, "Bad Request", {}, io.BytesIO(b"too long"))
+    monkeypatch.setattr(llm.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(llm.time, "sleep", lambda s: None)
+    sim = Sim(4, 8, llm.LLMMind("http://x", "m"))
+    with pytest.raises(RuntimeError, match="rejected request: 400"):
+        for _ in range(60):
+            sim.step()

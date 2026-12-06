@@ -265,6 +265,10 @@ class LLMMind:
         # 73 (Steering 2026-12-06): a call's whole wall time, every try and a dripped reply included; None: no bound
         # past `timeout`, which urllib applies to each socket operation alone. live sets it (LIVE_CALL_S, 2 tries).
         self.deadline: float | None = None
+        # 73: a live world's client (set by live.bound_calls). Only there does a failed call give no words and the
+        # world go on; a batch or pod run still raises, so a dead server stops it with crash.jsonl and --resume
+        # instead of filling the run with empty calls (Review of #162).
+        self.live = False
         self.api_key = api_key
         self.calls: list[dict] = []  # {kind, latency_s, prompt_tokens, completion_tokens}
         # text-1, after the first pilot (Steering 2026-11-19 12:36Z): hear(req) -> ("food" | "nothing" | None, how), a
@@ -336,15 +340,18 @@ class LLMMind:
         raise RuntimeError(f"LLM server unreachable after {self.retries + 1} tries: {last}")
 
     def decide(self, req: MindRequest) -> MindReply:
-        """73 (Steering 2026-12-06, plan/live-hardening-rulings.md): a server that is dead, hung past its tries or
-        refuses the request (a 4xx, such as a prompt past the context window) gives this call no words, and the world
-        goes on: the engine reads None, as it does for words that aren't a JSON object. The call's mind event is the
-        one error event a reader counts (L53): finish_reason "error", the reason under sampling["error"]; replay
-        serves it from the record like any reply. Before 73 the RuntimeError ended the live server."""
+        """73 (Steering 2026-12-06, plan/live-hardening-rulings.md): in a live world (self.live), a server that is dead,
+        hung past its tries or refuses the request (a 4xx, such as a prompt past the context window) gives this call no
+        words, and the world goes on: the engine reads None, as it does for words that aren't a JSON object. The
+        call's mind event is the one error event a reader counts (L53): finish_reason "error", the reason under
+        sampling["error"]; replay serves it from the record like any reply. Before 73 the RuntimeError ended the live
+        server. Anywhere else (a batch or pod run) it still raises."""
         t0 = time.monotonic()
         try:
             return self._decide(req)
         except RuntimeError as e:
+            if not self.live:
+                raise
             self.calls.append({"kind": req.kind, "latency_s": round(time.monotonic() - t0, 4), "prompt_tokens": None,
                                "completion_tokens": None, "finish_reason": "error"})
             return MindReply("", self.model, {"error": f"{type(e).__name__}: {str(e)[:200]}"}, "error")
