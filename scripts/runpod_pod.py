@@ -80,6 +80,7 @@ HF_CACHE = "/root/.cache/huggingface"
 
 
 STALL_MARK = "/root/.asiimov-stall-restarted"  # on the container disk: survives the container's restart
+VLLM_LOG, VLLM_EXITED = "/vllm.log", "VLLM_EXITED"  # --keep-log: the server's output, and the line its exit leaves
 
 
 def stall_cmd(stall_s: int, every: int = 30, mark: str = STALL_MARK) -> str:
@@ -132,19 +133,31 @@ def up(args):
                  "(e.g. --tcp-port 8766, with scripts/tcp_relay.py 8766 8765 on the pod)")
     key = secrets.token_urlsafe(24)
     expires = int(time.time() + args.ttl_hours * 3600)
-    serve = (f"exec vllm serve {args.model} --host 0.0.0.0 --port 8000 --api-key {key} "
-             f"--max-model-len {args.max_len} --gpu-memory-utilization 0.92 --enable-prefix-caching "
-             f"--served-model-name {args.model} {args.vllm_args}").rstrip()
+    serve = (f"vllm serve {args.model} --host 0.0.0.0 --port 8000 --api-key {key} "
+             f"--max-model-len {args.max_len} --gpu-memory-utilization {getattr(args, 'gpu_mem', 0.92)} "
+             f"--enable-prefix-caching --served-model-name {args.model} {args.vllm_args}").rstrip()
+    if getattr(args, "keep_log", False):
+        # A model or image not served before (2026-12-03, Qwen3.8-27B, $1.84): a server that quits at startup makes
+        # the container restart for ever, the download watchdog never fires and the reason is lost. Here the server's
+        # output stays in VLLM_LOG and the container stays up after it exits, so the reason can be read through the
+        # job agent and the server started again in place, weights kept. The TTL still ends the pod. The download
+        # watchdog's one restart after a first freeze (stall_cmd) is kept: with no container restart to bring the
+        # server back, it is run once more here when the watchdog's mark is what ended it.
+        once = f"({serve}) 2>&1 | tee -a {VLLM_LOG}; echo {VLLM_EXITED} >> {VLLM_LOG}"
+        serve = f"{once}; if [ -e {STALL_MARK} ]; then {once}; fi; sleep infinity"
+    else:
+        serve = "exec " + serve
     cmd = ttl_cmd(expires) + (stall_cmd(args.stall_s) if args.stall_s else "") + agent_cmd(key, args.model) + serve
     body = {
         "name": f"{NAME_PREFIX}{args.name or args.model.split('/')[-1].lower()}"[:60],
-        "image": IMAGE,
+        "image": getattr(args, "image", None) or IMAGE,
         "cloud": args.cloud,
-        "disk": 80,
+        "disk": getattr(args, "disk", 80),
         "ports": ["8000/http", f"{AGENT_PORT}/http"] + [f"{p}/http" for p in args.port] + [f"{p}/tcp" for p in getattr(args, "tcp_port", [])],
         "entrypoint": ["bash", "-c"],
         "cmd": [cmd],
-        "env": {"HF_HUB_ENABLE_HF_TRANSFER": "0" if getattr(args, "no_hf_transfer", False) else "1"},
+        "env": {"HF_HUB_ENABLE_HF_TRANSFER": "0" if getattr(args, "no_hf_transfer", False) else "1",
+                **dict(kv.split("=", 1) for kv in getattr(args, "env", None) or [])},
     }
     # v2 takes one GPU type per create, so the old priority list becomes a loop: the next type on any refusal
     # (no capacity), and the last refusal ends it.
@@ -161,7 +174,8 @@ def up(args):
     if pod is None:
         sys.exit("no GPU type could be placed:\n" + "\n".join(tried))
     os.makedirs(POD_DIR, exist_ok=True)
-    rec = {"id": pod["id"], "model": args.model, "vllm_args": args.vllm_args, "api_key": key, "created": time.time(),
+    rec = {"id": pod["id"], "model": args.model, "image": body["image"], "vllm_args": args.vllm_args, "api_key": key,
+           "created": time.time(),
            "url": f"https://{pod['id']}-8000.proxy.runpod.net",
            "jobs_url": f"https://{pod['id']}-{AGENT_PORT}.proxy.runpod.net", "cost_per_hr": pod.get("cost"),
            "gpu": (pod.get("gpu") or {}).get("id"),
@@ -313,6 +327,14 @@ def main():
     p.add_argument("--ttl-hours", type=float, default=6.0, help="pod terminates itself this long after launch; size it to the planned run")
     p.add_argument("--stall-s", type=int, default=180,
                    help="pod terminates itself when its weight download makes no progress this long (0: off)")
+    p.add_argument("--image", default=IMAGE,
+                   help="the server's image, for a model the default doesn't serve (Qwen4: vllm/vllm-openai:qwen4)")
+    p.add_argument("--disk", type=int, default=80, help="container disk in GB; the weights land on it (Qwen4 FP8: 60)")
+    p.add_argument("--gpu-mem", type=float, default=0.92, help="vLLM's --gpu-memory-utilization")
+    p.add_argument("--env", action="append", default=[], metavar="KEY=VALUE", help="an environment variable for the pod")
+    p.add_argument("--keep-log", action="store_true",
+                   help=f"keep the server's output in {VLLM_LOG} and the container up after the server exits, for a "
+                        "model or image not served before: read the log with a podjob and restart in place")
     p.add_argument("--no-hf-transfer", action="store_true",
                    help="download with the plain Hugging Face client (slower, resumes cleanly) instead of hf_transfer")
     p.set_defaults(fn=up)

@@ -1,5 +1,6 @@
 """Spend safety of scripts/runpod_pod.py, with the RunPod API faked."""
 import importlib.util
+import json
 import os
 from types import SimpleNamespace
 
@@ -275,3 +276,34 @@ def test_after_the_restart_the_watchdog_keeps_watching_and_a_second_freeze_termi
     out = _run_stall(rp.stall_cmd(2, every=1, mark=str(mark)).rstrip().rstrip("&"), timeout=9)
     assert out.count("restarting the server once") == 1 and mark.exists(), out
     assert "TERMINATE" in out and out.index("restarting") < out.index("terminating"), out
+
+
+def test_up_serves_another_image_and_keeps_the_server_log(monkeypatch, tmp_path):
+    """A model the default image doesn't serve (Qwen4-35B-A3B, 2026-12-07): its image, disk, memory share and
+    environment go to the pod as given, and --keep-log keeps the server's output and the container after the server
+    exits (a server that quits at startup otherwise restarts for ever with its reason lost: Qwen3.8-27B, $1.84).
+    The defaults are what every earlier pod was started with."""
+    seen = []
+
+    def call(method, path, body=None):
+        seen.append(body)
+        return {"id": f"p{len(seen)}", "cost": 1.0, "gpu": {"id": body["gpu"]["id"]}}
+
+    monkeypatch.setattr(rp, "call", call)
+    monkeypatch.setattr(rp, "POD_DIR", str(tmp_path))
+    base = dict(model="m/x", gpu=["G1"], cloud="SECURE", max_len=8192, vllm_args="--trust-remote-code", name="t",
+                port=[], ttl_hours=0.1, stall_s=180)
+    rp.up(SimpleNamespace(**base))
+    rp.up(SimpleNamespace(**base, image="vllm/vllm-openai:qwen4", disk=120, gpu_mem=0.9, env=["A=1", "B=x=y"],
+                          keep_log=True))
+    old, new = seen
+    assert (old["image"], old["disk"]) == (rp.IMAGE, 80) and old["env"] == {"HF_HUB_ENABLE_HF_TRANSFER": "1"}
+    assert "& exec vllm serve m/x " in old["cmd"][0] and "--gpu-memory-utilization 0.92 " in old["cmd"][0]
+    assert old["cmd"][0].endswith("--served-model-name m/x --trust-remote-code") and "tee" not in old["cmd"][0]
+    assert (new["image"], new["disk"]) == ("vllm/vllm-openai:qwen4", 120)
+    assert new["env"] == {"HF_HUB_ENABLE_HF_TRANSFER": "1", "A": "1", "B": "x=y"}
+    cmd = new["cmd"][0]
+    assert "exec vllm" not in cmd and "--gpu-memory-utilization 0.9 " in cmd and cmd.endswith("; sleep infinity")
+    once = f"--trust-remote-code) 2>&1 | tee -a {rp.VLLM_LOG}; echo {rp.VLLM_EXITED} >> {rp.VLLM_LOG}"
+    assert cmd.count(once) == 2 and f"if [ -e {rp.STALL_MARK} ]; then (vllm serve m/x " in cmd
+    assert json.load(open(tmp_path / "p2.json"))["image"] == "vllm/vllm-openai:qwen4"
