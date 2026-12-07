@@ -295,8 +295,9 @@ def test_up_serves_another_image_and_keeps_the_server_log(monkeypatch, tmp_path)
                 port=[], ttl_hours=0.1, stall_s=180)
     rp.up(SimpleNamespace(**base))
     rp.up(SimpleNamespace(**base, image="vllm/vllm-openai:qwen4", disk=120, gpu_mem=0.9, env=["A=1", "B=x=y"],
-                          keep_log=True))
+                          keep_log=True, min_cuda="13.2"))
     old, new = seen
+    assert old["gpu"] == {"id": "G1", "count": 1} and new["gpu"] == {"id": "G1", "count": 1, "minCudaVersion": "13.2"}
     assert (old["image"], old["disk"]) == (rp.IMAGE, 80) and old["env"] == {"HF_HUB_ENABLE_HF_TRANSFER": "1"}
     assert "& exec vllm serve m/x " in old["cmd"][0] and "--gpu-memory-utilization 0.92 " in old["cmd"][0]
     assert old["cmd"][0].endswith("--served-model-name m/x --trust-remote-code") and "tee" not in old["cmd"][0]

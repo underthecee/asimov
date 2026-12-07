@@ -161,10 +161,13 @@ def up(args):
     }
     # v2 takes one GPU type per create, so the old priority list becomes a loop: the next type on any refusal
     # (no capacity), and the last refusal ends it.
+    # A placement filter on the host's CUDA driver (v2: gpu.minCudaVersion). An image built for a newer CUDA than the
+    # host reports (vllm/vllm-openai:qwen4 is cu132; H100 NVL hosts reported 12.8 on 2026-12-07) can't see the GPU.
+    host = {"minCudaVersion": args.min_cuda} if getattr(args, "min_cuda", None) else {}
     pod, tried = None, []
     for gpu in args.gpu or GPU_TYPES:
         try:
-            pod = call("POST", "/pods", {**body, "gpu": {"id": gpu, "count": 1}})
+            pod = call("POST", "/pods", {**body, "gpu": {"id": gpu, "count": 1, **host}})
             break
         except RunPodError as e:
             if e.code in (401, 403):
@@ -178,7 +181,7 @@ def up(args):
            "created": time.time(),
            "url": f"https://{pod['id']}-8000.proxy.runpod.net",
            "jobs_url": f"https://{pod['id']}-{AGENT_PORT}.proxy.runpod.net", "cost_per_hr": pod.get("cost"),
-           "gpu": (pod.get("gpu") or {}).get("id"),
+           "gpu": (pod.get("gpu") or {}).get("id"), "cuda": pod.get("cudaVersion"),
            "expires": expires}
     with open(os.path.join(POD_DIR, f"{pod['id']}.json"), "w") as f:
         json.dump(rec, f, indent=2)
@@ -331,6 +334,8 @@ def main():
                    help="the server's image, for a model the default doesn't serve (Qwen4: vllm/vllm-openai:qwen4)")
     p.add_argument("--disk", type=int, default=80, help="container disk in GB; the weights land on it (Qwen4 FP8: 60)")
     p.add_argument("--gpu-mem", type=float, default=0.92, help="vLLM's --gpu-memory-utilization")
+    p.add_argument("--min-cuda", default=None, metavar="MAJOR.MINOR",
+                   help="place the pod only on a host whose CUDA is at least this (the qwen4 image needs 13.2)")
     p.add_argument("--env", action="append", default=[], metavar="KEY=VALUE", help="an environment variable for the pod")
     p.add_argument("--keep-log", action="store_true",
                    help=f"keep the server's output in {VLLM_LOG} and the container up after the server exits, for a "
