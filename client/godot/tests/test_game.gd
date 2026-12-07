@@ -57,6 +57,19 @@ func _init() -> void:
 	# your own name names nobody
 	a = Game.aim("Mimi, that's me.", hear, [], names, 1, 5, -1)
 	check(a["how"] == "say" and a["to"] == 5, "the player's own name took the line: %s" % [a])
+	# two in earshot share a first name (review of #163): the line goes to the nearer, the one ringed, whatever
+	# their ids; a full name still picks its one; with neither the nearest of all, the nearer of the two
+	var twins := {1: "Mimi Sasa", 14: "Riri Vota", 40: "Bo Deka", 89: "Riri Roelmi"}
+	var at := {14: Vector2(10, 0), 40: Vector2(3, 0), 89: Vector2(1, 0)}
+	a = Game.aim("Riri, could you spare some food?", [14, 40, 89], [], twins, 1, 89, -1, at, Vector2.ZERO)
+	check(a["how"] == "say" and a["to"] == 89, "a shared first name didn't go to the nearest one: %s" % [a])
+	a = Game.aim("Riri Vota, a word?", [14, 40, 89], [], twins, 1, 89, -1, at, Vector2.ZERO)
+	check(a["to"] == 14, "a full name didn't pick its one: %s" % [a])
+	at[89] = Vector2(6, 0)
+	a = Game.aim("Riri, a word?", [14, 40, 89], [], twins, 1, 40, -1, at, Vector2.ZERO)
+	check(a["to"] == 89, "of two named, neither the nearest of all, the farther one got the line: %s" % [a])
+	a = Game.aim("Riri, wait!", [40], [14, 89], twins, 1, 40, 14, at, Vector2.ZERO)
+	check(a["how"] == "hail" and a["to"] == 14, "of two named passers the one already nearest wasn't called: %s" % [a])
 	check(Game.aim_label({"how": "say", "to": 6}, names) == "To Cal Vota:", "the chat line doesn't say whom it is for")
 	check(Game.aim_label({"how": "hail", "to": 9}, names) == "Call out to Dena Roelmi:", "the chat line doesn't say it calls out")
 	check(Game.aim_label({"how": "", "to": -1}, names) == "Nobody hears:", "the chat line doesn't say nobody hears")

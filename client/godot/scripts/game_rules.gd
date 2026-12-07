@@ -45,19 +45,38 @@ static func nearest(spots: Dictionary, me: Vector2, keep := -1) -> int:
 	return best
 
 
-static func aim(text: String, hearers: Array, passers: Array, names: Dictionary, me_id: int, near: int, near_passer: int) -> Dictionary:
+static func _of(named: Array, among: Array, pref: int, spots: Dictionary, me: Vector2) -> int:
+	## Which of those `named` and `among` a line is for: `pref` (the nearest of all, the one ringed) if it is one
+	## of them, else the nearest of them (`spots`: id -> tile; without a tile, the lowest id). -1 for none.
+	var ids := named.filter(func(id): return among.has(id))
+	if ids.is_empty():
+		return -1
+	if ids.has(pref):
+		return pref
+	var at := {}
+	for id in ids:
+		if spots.has(id):
+			at[id] = spots[id]
+	ids.sort()
+	return nearest(at, me) if not at.is_empty() else int(ids[0])
+
+
+static func aim(text: String, hearers: Array, passers: Array, names: Dictionary, me_id: int, near: int, near_passer: int,
+		spots := {}, me := Vector2.ZERO) -> Dictionary:
 	## Whom a typed line is for: {how, to, why}. `how` is "say" (the line goes to `to`), "hail" (`to` is walking by,
 	## too far for a line: call out, they stop and wait) or "" (nobody: `why` says so, and the line is kept).
 	## A line that speaks to someone by name (talk_box.addressed: the name opening or closing it) goes to them if
 	## they can hear, wherever they stand among the hearers. Any other line goes to `near`, the nearest hearer.
+	## First names repeat, and the map shows first names: of two in earshot who share the name said, the line
+	## goes to the nearer one (`spots`: id -> tile, `me`: your tile), who is the one ringed (review of #163).
 	## `hearers`: who can hear a line now; `passers`: whom the server lets you call out to.
 	var named := TalkBox.addressed(text, names, me_id)
-	for id in named:
-		if hearers.has(id):
-			return {"how": "say", "to": int(id), "why": ""}
-	for id in named:
-		if passers.has(id):
-			return {"how": "hail", "to": int(id), "why": ""}
+	var to := _of(named, hearers, near, spots, me)
+	if to >= 0:
+		return {"how": "say", "to": to, "why": ""}
+	to = _of(named, passers, near_passer, spots, me)
+	if to >= 0:
+		return {"how": "hail", "to": to, "why": ""}
 	if not named.is_empty():
 		return {"how": "", "to": -1, "why": "%s isn't close enough to hear you." % str(names.get(named[0], "They"))}
 	if near >= 0 and hearers.has(near):

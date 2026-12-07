@@ -536,8 +536,10 @@ func _aim() -> void:
 	if not (text.strip_edges() != "" and spots.has(near_to)):
 		near_to = Game.nearest(spots, me, near_to)
 	var pass_by := hailable()
-	near_passer = Game.nearest(_spots(pass_by), me, near_passer)
-	aim_now = Game.aim(text, hear, pass_by, names, int(client.me.get("id", -1)), near_to, near_passer)
+	var by := _spots(pass_by)
+	near_passer = Game.nearest(by, me, near_passer)
+	by.merge(spots)
+	aim_now = Game.aim(text, hear, pass_by, names, int(client.me.get("id", -1)), near_to, near_passer, by, me)
 	talk_to = int(aim_now["to"])
 	reach = near_to  # whom E's list is about
 
