@@ -62,6 +62,30 @@ static func _luminance(c: Color) -> float:
 	return out
 
 
+# The feed's own colours (inhabit_ui.gd, ctl_inhabitant.gd), which the chat's lines arrive in, and the kit's colour
+# of the same meaning. They were picked for the panels' grey; on a plate two of them fall under 4.5:1 (Review of #164).
+const FEED := {"#e07070": BAD, "#8a93a6": MUTED, "#f0c060": WARM, "#e0b050": WARM, "#80d080": GOOD, "#c3c8d6": MUTED,
+		"#8ce6ff": YOU, "#9fb4d8": MUTED}
+
+static var _colour_tag: RegEx = null
+
+
+static func chat_line(line: String) -> String:
+	## A line as the chat shows it: each colour it came in is swapped for the kit's colour of the same meaning, and
+	## any other colour that wouldn't clear 4.5:1 on a plate is made the quiet one. So no line in the chat is
+	## fainter than the bar, whatever wrote it.
+	if _colour_tag == null:
+		_colour_tag = RegEx.create_from_string("\\[color=(#[0-9a-fA-F]{6})\\]")
+	var out := line
+	for m in _colour_tag.search_all(line):
+		var hex := m.get_string(1).to_lower()
+		var to: Color = FEED.get(hex, Color.html(hex))
+		if contrast(to, plate_under()) < 4.5:
+			to = MUTED
+		out = out.replace(m.get_string(0), "[color=#%s]" % to.to_html(false))
+	return out
+
+
 static func bold() -> Font:
 	## The default font, emboldened: for a name or a number that should be found first.
 	if _bold == null:

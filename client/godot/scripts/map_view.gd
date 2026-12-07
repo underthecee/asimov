@@ -36,6 +36,8 @@ var _me_last := Vector2.ZERO  # clean view: where your body was drawn last frame
 var _e_at := -1.0           # clean view: when the E list opened, for its ease
 var _ask_from := -1         # clean view: whose ask is on the screen, and since when
 var _ask_at := 0.0
+var _ask_line := ""          # clean view: the ask's words as shaped in _ask_para
+var _ask_para: TextParagraph = null
 
 
 func _ready() -> void:
@@ -564,11 +566,15 @@ func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
 			_ask_from = int(ask["from"])
 			_ask_at = now
 		var a := Look.ease_out((now - _ask_at) / 0.2)
-		var tp := TextParagraph.new()
-		tp.width = minf(520.0, size.x - 80.0)
-		tp.max_lines_visible = 3
-		tp.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		tp.add_string(str(ask["line"]), ThemeDB.fallback_font, Look.FS)
+		var wide := minf(520.0, size.x - 80.0)
+		if _ask_para == null or _ask_line != str(ask["line"]) or _ask_para.width != wide:  # shaped once a line, not each frame
+			_ask_line = str(ask["line"])
+			_ask_para = TextParagraph.new()
+			_ask_para.width = wide
+			_ask_para.max_lines_visible = 3
+			_ask_para.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			_ask_para.add_string(_ask_line, ThemeDB.fallback_font, Look.FS)
+		var tp := _ask_para
 		var ts := tp.get_size()
 		var pairs := [["Y", "give"], ["N", "not now"]]
 		var aw := maxf(ts.x, Look.keys_width(pairs)) + 28.0

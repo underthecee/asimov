@@ -507,7 +507,7 @@ func _chat_show() -> void:
 func _chat_add(line: String) -> void:
 	if line == "":
 		return
-	chat_lines.append(line)
+	chat_lines.append(Look.chat_line(line))  # in the kit's colours, whatever colours the feed gave it
 	if chat_lines.size() > 60:
 		chat_lines.pop_front()
 	chat_at = Time.get_ticks_msec() / 1000.0

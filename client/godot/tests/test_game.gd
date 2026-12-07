@@ -154,6 +154,21 @@ func _init() -> void:
 		check(Look.contrast(Look.PAPER_INK, paper) >= 7.0, "a bubble's words: %.1f to 1" % Look.contrast(Look.PAPER_INK, paper))
 		check(Look.contrast(Look.PAPER_NAME, paper) >= 4.5, "a bubble's speaker name: %.1f to 1" % Look.contrast(Look.PAPER_NAME, paper))
 	check(Look.contrast(Look.KEY_INK, Look.KEY) >= 7.0, "a keycap's letter: %.1f to 1" % Look.contrast(Look.KEY_INK, Look.KEY))
+	# ... and so does every line that reaches the chat, in whatever colour the feed wrote it (Review of #164: the
+	# feed's red and grey were 3.8 to 1 on a plate). Every colour the client's scripts write is tried, and a new one.
+	var tag := RegEx.create_from_string("color=(#[0-9a-fA-F]{6})")
+	var feed := {"#123456": true}
+	for f in ["inhabit_ui", "ctl_inhabitant", "talk_box", "promise_list", "offer_box", "verb_words"]:
+		for m in tag.search_all(FileAccess.get_file_as_string("res://scripts/%s.gd" % f)):
+			feed[m.get_string(1)] = true
+	check(feed.size() >= 5, "the feed's colours weren't found: %s" % [feed.keys()])
+	for hex in feed:
+		var shown := Look.chat_line("[color=%s]X is asleep and didn't hear you.[/color]" % hex)
+		var got := tag.search(shown)
+		check(got != null and "X is asleep and didn't hear you." in shown and Look.contrast(Color.html(got.get_string(1)), plate) >= 4.5,
+				"a chat line that came in %s is shown as %s" % [hex, shown])
+	check(Look.chat_line("[color=#e07070]no[/color]") == "[color=#%s]no[/color]" % Look.BAD.to_html(false)
+			and Look.chat_line("plain [b]words[/b]") == "plain [b]words[/b]", "a chat line's colour isn't the kit's of the same meaning")
 	check(Look.FS >= 15 and Look.FS_SMALL >= 13, "the clean view's text got smaller")
 	check(is_equal_approx(Look.ease_back(0.0), 0.0) and is_equal_approx(Look.ease_back(1.0), 1.0) and Look.ease_back(0.7) > 1.0
 			and is_equal_approx(Look.ease_out(1.0), 1.0), "the eases don't start at 0, end at 1 and overshoot on the way")
