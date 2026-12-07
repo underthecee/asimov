@@ -12,7 +12,11 @@ const LiveClient := preload("res://scripts/live_client.gd")
 const VIEW_TILES := 13.0   # tiles from the top of the screen to its foot at zoom 1: worldmap.SEE each way and your own
 const SEE := 6.0           # worldmap.SEE: how far a body in the open sees
 const WALK_TILES_S := 5.0  # the keys walk the body this fast at most (the engine allows more; walk_keys.speed)
-const NAME_TILES := 6.0    # those this near are named over their heads
+const NAME_TILES := 2.5    # those this near are named over their heads; a whole plaza of names is noise, and
+						   # whoever speaks to you or listens to you is named wherever they stand
+const BUBBLE_W := 300.0    # a speech bubble's widest line, about 40 letters: what subtitles keep a line to
+const BUBBLE_LINES := 3    # ... and its lines when it is other people's talk (the chat has the whole line)
+const BUBBLE_LINES_YOURS := 6  # a line of yours or to you is read where it is said: almost always whole
 const HEAR_TILES := 4.0    # the chat takes other people's talk from this near; further off it is a bubble on the map
 const KEEP_TILES := 1.0    # the listener changes only for someone nearer by more than this
 const ZOOM := [0.75, 1.6]  # the wheel's range: never out to the whole map
@@ -158,27 +162,40 @@ static func items(v: Dictionary, target: int, names: Dictionary) -> Array:
 	return out.slice(0, 9)
 
 
-static func status(v: Dictionary, me: Dictionary, per_day: int) -> Array:
-	## The status lines at the top left: who and when, what you carry, and (in the ask colour) what your body needs.
-	var out := ["%s  ·  %s" % [str(me.get("name", "")), Words.clock(int(v["tick"]), per_day)]]
-	var carry := "%d food  ·  %d coin" % [int(v.get("food", 0)), int(v.get("coin", 0))]
+static func status_parts(v: Dictionary, me: Dictionary, per_day: int) -> Dictionary:
+	## What the status plate at the top left shows, piece by piece: {name, clock, hour, food, coin, held, hunger,
+	## note}. `held`: what is in your hands, in words, or ""; `hunger`: a word once your body is hungry, else "";
+	## `note`: what your body is doing when that isn't standing here awake, else "".
 	var held := []
 	for c in v.get("carried", []):
 		held.append(str(Words.THING_GIFT.get(str(c["kind"]), c["kind"])))
-	if not held.is_empty():
-		carry += "  ·  holding " + ", ".join(held)
-	if int(v.get("hunger", 0)) >= 550:
-		carry += "  ·  " + Words.hunger_word(int(v["hunger"]))
-	out.append(carry)
+	var note := ""
 	if v.get("asleep", false):
-		out.append("Asleep.")
+		note = "Asleep."
 	elif v.get("route") != null:
-		out.append("Walking to %s." % Words.place(v["route"]["to"], me))
+		note = "Walking to %s." % Words.place(v["route"]["to"], me)
+	return {"name": str(me.get("name", "")), "clock": Words.clock(int(v["tick"]), per_day),
+			"hour": (int(v["tick"]) % per_day) * 24.0 / per_day, "food": int(v.get("food", 0)), "coin": int(v.get("coin", 0)),
+			"held": "holding " + ", ".join(held) if not held.is_empty() else "",
+			"hunger": Words.hunger_word(int(v["hunger"])) if int(v.get("hunger", 0)) >= 550 else "", "note": note}
+
+
+static func status(v: Dictionary, me: Dictionary, per_day: int) -> Array:
+	## The same in plain lines: who and when, what you carry, and what your body is doing.
+	var p := status_parts(v, me, per_day)
+	var carry := "%d food  ·  %d coin" % [p["food"], p["coin"]]
+	for k in ["held", "hunger"]:
+		if p[k] != "":
+			carry += "  ·  " + p[k]
+	var out := ["%s  ·  %s" % [p["name"], p["clock"]], carry]
+	if p["note"] != "":
+		out.append(p["note"])
 	return out
 
 
 static func ask_prompt(v: Dictionary) -> Dictionary:
-	## The ask waiting on your yes or no, soonest first: {from, text}, or {} with none. Y gives, N doesn't.
+	## The ask waiting on your yes or no, soonest first: {from, line, text}, or {} with none. Y gives, N doesn't.
+	## `line` is who asked what and their words; `text` is the same with its two keys, in one line.
 	var best := {}
 	for q in v.get("asks", []):
 		if best.is_empty() or int(q["until"]) < int(best["until"]):
@@ -186,8 +203,9 @@ static func ask_prompt(v: Dictionary) -> Dictionary:
 	if best.is_empty():
 		return {}
 	var said := str(best.get("says", "")) if best.get("says") != null else ""
-	return {"from": int(best["from"]), "text": "%s %s.%s   Y: give   N: not now" % [str(best["name"]),
-			Words.ASKED.get(str(best["action"]), "asked you something"), " “%s”" % said if said != "" else ""]}
+	var line := "%s %s.%s" % [str(best["name"]), Words.ASKED.get(str(best["action"]), "asked you something"),
+			" “%s”" % said if said != "" else ""]
+	return {"from": int(best["from"]), "line": line, "text": line + "   Y: give   N: not now"}
 
 
 static func clear_tiles(v: Dictionary, places: Dictionary, me: Vector2) -> float:
@@ -202,6 +220,13 @@ static func clear_tiles(v: Dictionary, places: Dictionary, me: Vector2) -> float
 				Vector2(rect[0] + rect[2], rect[1] + rect[3])]:
 			r = maxf(r, me.distance_to(c - Vector2(0.5, 0.5)) + 0.5)
 	return r
+
+
+static func bubble_whole(mine: bool, to_me: bool, tiles: float) -> bool:
+	## Whether a line said on the map is shown in words over its speaker: yours, one to you, and talk within
+	## HEAR_TILES. Further off a speaker gets a small mark that they are talking, so a busy plaza's chatter
+	## doesn't cover the people in it.
+	return mine or to_me or tiles <= HEAR_TILES
 
 
 static func bubble_s(text: String) -> float:

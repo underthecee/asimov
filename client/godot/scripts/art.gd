@@ -47,9 +47,18 @@ static func ground(ci: CanvasItem, area: Rect2, tile_px: float, clip := Rect2())
 		ci.draw_rect(area, Color(0.2, 0.26, 0.2))
 		return
 	var c := _cells(area, tile_px, clip)
+	var soft := clip.size != Vector2.ZERO and tex("soft_grass_0") != null
 	for y in range(c.position.y, c.end.y):
 		for x in range(c.position.x, c.end.x):
-			ci.draw_texture_rect(g, Rect2(area.position + Vector2(x, y) * tile_px, Vector2.ONE * tile_px), false)
+			var t := tex("soft_grass_%d" % grass_kind(x, y)) if soft else g
+			ci.draw_texture_rect(t, Rect2(area.position + Vector2(x, y) * tile_px, Vector2.ONE * tile_px), false)
+
+
+static func grass_kind(x: int, y: int) -> int:
+	## Which of the close-up's five grass tiles lies at a tile: steady by its place on the map, mostly the two
+	## plain ones, a few with tufts, fewer with flowers, so the ground has no pattern that repeats tile after tile.
+	var h := absi(hash(Vector2i(x, y))) % 24
+	return 3 if h == 0 else (4 if h == 1 else (2 if h <= 4 else (1 if h <= 13 else 0)))
 
 
 static func path(ci: CanvasItem, a: Vector2, b: Vector2, width: float) -> void:
@@ -59,6 +68,8 @@ static func path(ci: CanvasItem, a: Vector2, b: Vector2, width: float) -> void:
 
 static func _fill(ci: CanvasItem, rect: Rect2, name: String, tile_px: float, clip := Rect2()) -> void:
 	var t := tex(name)
+	if clip.size != Vector2.ZERO and tex("soft_" + name) != null:
+		t = tex("soft_" + name)  # the close-up's calmer ground (make_art.py soft_tile): people and words read over it
 	if t == null:
 		return
 	var c := _cells(rect, tile_px, clip)
@@ -104,7 +115,7 @@ static func place(ci: CanvasItem, name: String, rect: Rect2, tile_px: float, cli
 	elif name == "field":
 		_fill(ci, rect, "crops", tile_px, clip)
 	elif name == "woods":
-		_fill(ci, rect, "woodsfloor", tile_px, clip)
+		_fill(ci, rect, "woods" if clip.size != Vector2.ZERO and tex("soft_woods") != null else "woodsfloor", tile_px, clip)
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 7  # the same trees every frame
 		var tp := tile_px * 1.2
@@ -137,6 +148,34 @@ static func villager(ci: CanvasItem, at: Vector2, role: String, px: float, mine 
 		_sprite(ci, "marker", c - Vector2(0, px * 0.75), px * 0.6)
 	if asleep:
 		label(ci, c + Vector2(px * 0.3, -px * 0.45), "z", 10)
+
+
+# The clean view's people (joon 2026-12-07 "polish"): the engine gives a villager no looks, so each gets a skin
+# tone, a hair colour and a hair style from its id, steady for the whole world, under the tunic of its role.
+# Nintendo's CEDEC 2020 talk on Animal Crossing's villagers: give each a look that tells them apart at a distance.
+const SKIN := [Color8(247, 205, 168), Color8(232, 184, 146), Color8(198, 146, 108), Color8(150, 104, 76)]
+const HAIR := [Color8(74, 50, 42), Color8(40, 34, 44), Color8(150, 84, 48), Color8(226, 186, 96), Color8(112, 74, 52)]
+const HAIR_OLD := Color8(200, 200, 208)
+
+
+static func person(ci: CanvasItem, at: Vector2, role: String, px: float, id: int, asleep := false, lift := 0.0) -> void:
+	## One villager of the clean view standing at `at` (its feet), `lift` pixels off the ground mid-step. A child
+	## is drawn smaller and an elder grey: both are the server's own `role`. Drawing only.
+	if tex("person_base") == null:
+		villager(ci, at, role, px, false, asleep)
+		return
+	if role == "child":
+		px *= 0.82
+	var h := absi(hash(id * 7919 + 101))
+	var c := at - Vector2(0, px * 0.44 + lift)
+	ci.draw_set_transform(at, 0.0, Vector2(1.0, 0.45))  # a soft shadow: an ellipse on the ground, smaller mid-step
+	ci.draw_circle(Vector2.ZERO, px * (0.26 - minf(lift, 4.0) * 0.008), Color(0.05, 0.06, 0.1, 0.28))
+	ci.draw_set_transform(Vector2.ZERO)
+	var dim := Color(0.72, 0.72, 0.86) if asleep else Color.WHITE
+	_sprite(ci, "person_skin", c, px, SKIN[h % SKIN.size()] * dim)
+	_sprite(ci, "person_tunic", c, px, ROLE_TINT.get(role, Color(0.9, 0.9, 0.9)) * dim)
+	_sprite(ci, "person_hair_%d" % ((h / 7) % 3), c, px, (HAIR_OLD if role == "elder" else HAIR[(h / 31) % HAIR.size()]) * dim)
+	_sprite(ci, "person_base", c, px, dim)
 
 
 static func thing(ci: CanvasItem, at: Vector2, kind: String, px: float, reach := false, yours := false) -> void:

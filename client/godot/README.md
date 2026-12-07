@@ -21,7 +21,8 @@ only what the server sent that villager. There are no panels and nothing to clic
 
 - **WASD or the arrows** walk, at 5 tiles a second at most (the engine allows more, so it always follows).
 - **Enter or T** opens the chat line. A line goes to **whoever stands nearest** among those who can hear you (the
-  ringed one, named in a tag; the engine's own reach: at your place, or within a tile in the open). A line that
+  one with the breathing ring at their feet and their full name over their head; the engine's own reach: at your
+  place, or within a tile in the open). A line that
   **speaks to someone by name** ("Vori, ...", "hey Vori!", "..., Vori?") goes to that one if they can hear,
   wherever they stand. The chat line says whom before you send. Someone named who is walking by in sight is called
   out to and stops; someone named who is out of earshot gets nothing, and neither does anyone else: the line is
@@ -29,18 +30,29 @@ only what the server sent that villager. There are no panels and nothing to clic
   my bread") is not talk to them.
 - **The chat**, lower left, shows what was said to you and by you, other people's talk from within 4 tiles, what
   changed hands, promises made, kept and broken, and why something of yours didn't work. It fades after a while;
-  Enter brings it back. Words also show over their speakers.
+  Enter brings it back. Words also show over their speakers: a bubble with the speaker's first name, warm when
+  it is to you, three lines at most for other people's talk, and only a small mark over talk further off than 4 tiles.
 - **E** lists what has no other way to be done: hand food or coin to the one beside you, hand over what you owe,
   pick up, use or put down a thing, buy at the market, go to work. **1 to 9** pick. A give still takes two picks.
 - **Y / N** answer a villager who asked you for something.
-- The top left says who you are, the time, what you carry and what your body needs.
+- The top left says who you are, the time, what you carry and what your body needs. A count that changes turns
+  green or red for a moment, and "+1 food" rises beside your body. The bottom left shows the keys that work now.
+
+**The look** is one small kit, `scripts/game_look.gd`: a dark plate under everything the client says and cream
+paper under everything a person says, with one set of colours and two text sizes. Its header says what it follows
+and why (text always on a backing that clears 4.5:1, names and words drawn at the person and not in a corner,
+short eases instead of cuts, nothing told by colour alone); `tests/test_game.gd` holds every colour pair to the
+contrast ratio. People get a skin tone, hair and hair style from their id (`art.gd` `person`), so a crowd is not
+one face; a child is smaller and an elder grey, from the server's `role`. The close-up's ground is calmer than
+the panels' (`soft_*` tiles) so people and words read over it. All art is drawn by `tools/make_art.py`.
 
 Left off the screen for now: the action menu, the plan queue, the Trade panel and the Promises list, the "ask
 for" chips (a world started with `--sandbox` gives on plain words) and click-to-walk. `--panels 1` shows all of
 them, and the AI playtest harness (`scripts/aiplay.py`) launches with it.
 
-`scripts/game_rules.gd` holds the rules (whom a line is for, the chat's lines, the E list, the status line),
-`ctl_inhabitant.gd` the state and the chat's widgets, and `map_view.gd` (`_draw_game`) the drawing. The panels
+`scripts/game_rules.gd` holds the rules (whom a line is for, the chat's lines, the E list, the status line, which
+talk is shown in words), `ctl_inhabitant.gd` the state and the chat's widgets, and `map_view.gd` (`_draw_game`
+and the `_draw_game_*` it calls) the drawing. The panels
 are still built and kept hidden, so the lines they would show are still followed. `tests/test_game.gd` checks the
 rules; `tests/test_game_live.gd` says a line in the real client to the nearest villager and to a named one, against
 a live world, and with `--shots DIR` under a display saves a frame of each step.

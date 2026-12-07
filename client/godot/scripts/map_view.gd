@@ -14,6 +14,7 @@ const Words := preload("res://scripts/inhabit_ui.gd")
 const Art := preload("res://scripts/art.gd")
 const Keys := preload("res://scripts/walk_keys.gd")
 const Game := preload("res://scripts/game_rules.gd")
+const Look := preload("res://scripts/game_look.gd")
 const COLORS := {"sleep": Color(0.35, 0.35, 0.5), "home": Color(0.6, 0.6, 0.7), "work": Color(0.85, 0.6, 0.2),
 		"shop": Color(0.3, 0.7, 0.4), "socialize": Color(0.8, 0.4, 0.7), "rest": Color(0.5, 0.7, 0.9),
 		"explore": Color(0.9, 0.9, 0.5)}  # sim.py ACTIVITIES plus sleep; anything newer is drawn white
@@ -27,6 +28,14 @@ var ctl: Ctl                # the controller in charge: the tick to show
 var playback: Playback = null  # recorded mode: the place picked, and where a click lands
 var player: Inhabitant = null  # inhabitant mode: what the player's body knows and holds
 var drawn_at := {}          # inhabitant: id -> where that villager was drawn this frame (for bubbles)
+
+
+var _game_t := 0.0          # clean view: when the last frame was drawn, in seconds
+var _glide := {}            # clean view: id -> where someone at your place is drawn, in tiles, on their way to the engine's tile
+var _me_last := Vector2.ZERO  # clean view: where your body was drawn last frame: it steps while it moves
+var _e_at := -1.0           # clean view: when the E list opened, for its ease
+var _ask_from := -1         # clean view: whose ask is on the screen, and since when
+var _ask_at := 0.0
 
 
 func _ready() -> void:
@@ -242,9 +251,13 @@ func _draw_game() -> void:
 	## The clean view (joon 2026-12-07): the map fills the screen, centred on your body and drawn close up, a
 	## little further each way than a body sees (worldmap.SEE). Only what the server sent this villager is on it:
 	## the people at its place and in sight, each on the engine's tile. Past what it can see the map dims. The
-	## nearest one who can hear you is ringed and named: a typed line goes to them unless it names someone else.
+	## nearest one who can hear you has a ring at their feet and their full name: a typed line goes to them unless
+	## it names someone else. Everything on it is drawn with game_look.gd's kit, which says why it looks as it does.
 	if client.places.is_empty() or client.view.is_empty():
 		return
+	var now := Time.get_ticks_msec() / 1000.0
+	var dt := clampf(now - _game_t, 0.0, 0.1)
+	_game_t = now
 	var size := get_viewport_rect().size
 	var screen := Rect2(Vector2.ZERO, size)
 	var v: Dictionary = client.view
@@ -255,12 +268,11 @@ func _draw_game() -> void:
 	var me := player.me_tiles()
 	var origin: Vector2 = Keys.origin(me + Vector2(0.5, 0.5), lo, hi, k, size, 2.0, 0.0)  # follows you; stops at the map's edges
 	var to_screen := func(p: Vector2) -> Vector2: return (p - lo) * k + origin
-	var font := ThemeDB.fallback_font
 	_draw_ground(client.places, to_screen, lo, hi, k, k, screen)
 	var kin_homes := {}
 	for m in client.view.get("kin", []):
 		kin_homes[str(m["home"])] = true
-	var tags := []  # [label, rect]: drawn last, over the people
+	var tags := []  # [label, rect]: drawn over the people
 	for name in client.places:
 		var r = client.places[name]["rect"]
 		var rect := Rect2(to_screen.call(Vector2(r[0], r[1])), Vector2(r[2], r[3]) * k)
@@ -268,6 +280,7 @@ func _draw_game() -> void:
 			continue
 		if not Art.place(self, name, rect, k, screen):
 			draw_rect(rect, Color(0.25, 0.3, 0.25) if name.begins_with("home") else Color(0.3, 0.35, 0.45))
+		draw_rect(rect.grow(1.0), Color(0.16, 0.2, 0.14, 0.22), false, 2.0)  # a place's edge, so it sits in the grass
 		var mine: bool = name == str(client.me.get("home", ""))
 		var label: String = "your home" if mine else ("family" if kin_homes.has(name) else ("" if name.begins_with("home") else name.replace("_", " ")))
 		if label != "":
@@ -277,72 +290,304 @@ func _draw_game() -> void:
 	for t in v.get("things", []):
 		Art.thing(self, to_screen.call(Vector2(t["pos"][0], t["pos"][1]) + Vector2(0.5, 0.5)), str(t["kind"]), px * 1.4,
 				bool(t.get("reach", false)), bool(t.get("yours", false)))
+	# Who stands where. Someone at your place is on the engine's tile; when the engine moves them, the drawing
+	# walks there within a moment instead of jumping (as your own body does: ctl_inhabitant._glide).
 	drawn_at = {}
 	var feet := {}    # id -> where they stand on screen
+	var tiles := {}   # id -> the engine's tile
+	var people := []  # [feet, id, role, asleep, how far off the ground mid-step]: drawn from the back of the screen forward
 	var named := []   # those near enough to be named over their heads
 	var shared := {}  # tile -> how many are drawn on it: two on one tile fan out, for drawing only
+	var glides := {}
 	for p in v["present"]:
+		var id := int(p["id"])
 		var tile := Vector2(p["pos"][0], p["pos"][1])
-		var spot: Vector2 = to_screen.call(tile + Vector2(0.5, 0.5)) + Vector2(px * 0.35, 0) * int(shared.get(tile, 0))
+		var g: Vector2 = _glide.get(id, tile)
+		var d := g.distance_to(tile)
+		g = tile if d > 8.0 else g.move_toward(tile, maxf(4.0, d * 5.0) * dt)
+		glides[id] = g
+		var spot: Vector2 = to_screen.call(g + Vector2(0.5, 0.5)) + Vector2(px * 0.35, 0) * int(shared.get(tile, 0))
 		shared[tile] = int(shared.get(tile, 0)) + 1
-		feet[int(p["id"])] = spot
-		drawn_at[int(p["id"])] = spot - Vector2(0, px * 0.92)
-		Art.villager(self, spot, str(p.get("role", "")), px, false, bool(p.get("asleep", false)))
+		feet[id] = spot
+		tiles[id] = tile
+		people.append([spot, id, str(p.get("role", "")), bool(p.get("asleep", false)), _step(now, id, px) if d > 0.02 else 0.0])
 		if tile.distance_to(me) <= Game.NAME_TILES:
-			named.append(int(p["id"]))
+			named.append(id)
+	_glide = glides
 	# Those in sight across open ground, as _draw_inhabitant draws them: a walker along the tiles the server says
 	# it is seen on, for as long as it is in sight this tick.
 	var f := (client.display_tick() - float(v["tick"])) * 600.0
 	var hail := player.hailable()
 	var stopped := Words.waiting(v, player.halts)
 	for p in v.get("seen", []):
+		var id := int(p["id"])
 		var tile = Vector2(p["pos"][0], p["pos"][1])
 		if p.has("track"):
 			tile = Keys.track_tile(p, f)
 			if tile == null:
 				continue  # not in sight yet, or already past
 		var spot: Vector2 = to_screen.call(tile + Vector2(0.5, 0.5))
-		feet[int(p["id"])] = spot
-		drawn_at[int(p["id"])] = spot - Vector2(0, px * 0.92)
-		Art.villager(self, spot, str(p.get("role", "")), px, false, bool(p.get("asleep", false)))
-		if p.get("reach", false) or hail.has(int(p["id"])) or stopped.has(int(p["id"])):
-			named.append(int(p["id"]))
-	Art.villager(self, at, str(client.me.get("role", "")), px * 1.05, true, bool(v["asleep"]))
-	drawn_at[int(client.me["id"])] = at - Vector2(0, px * 1.15)
+		feet[id] = spot
+		tiles[id] = tile
+		people.append([spot, id, str(p.get("role", "")), bool(p.get("asleep", false)),
+				_step(now, id, px) if p.has("track") and not stopped.has(id) else 0.0])
+		if p.get("reach", false) or hail.has(id) or stopped.has(id):
+			named.append(id)
+	var me_id := int(client.me["id"])
+	people.append([at, me_id, str(client.me.get("role", "")), bool(v["asleep"]), _step(now, me_id, px) if me.distance_to(_me_last) > 0.0005 else 0.0])
+	_me_last = me
+	# On the ground, under everyone: you (a steady pale ring), whom Enter's line would go to (a ring that
+	# breathes, in your colour) and whoever is speaking to you (a warm one). Three shapes of motion, not three hues.
+	var to: int = int(player.aim_now.get("to", -1)) if player.chat_open else player.near_to
+	Look.ring(self, at, px * 0.36, Color(1, 1, 1, 0.75), 2.0, 0.22)
+	if feet.has(to):
+		var beat := 0.5 + 0.5 * sin(now * 3.2)
+		Look.ring(self, feet[to], px * (0.4 + 0.04 * beat), Color(Look.YOU, 0.7 + 0.3 * beat), 2.5, 0.18)
+	var to_me := {}
+	for b in player.bubbles:
+		if b["to_me"] and now >= b["born"] and feet.has(int(b["who"])):
+			to_me[int(b["who"])] = true
+			if int(b["who"]) != to:
+				Look.ring(self, feet[int(b["who"])], px * 0.4, Color(Look.WARM, 0.9), 2.5, 0.15)
+	people.sort_custom(func(a, b): return a[0].y < b[0].y)
+	for q in people:
+		var tall: float = px * (1.05 if q[1] == me_id else 1.0)
+		Art.person(self, q[0], q[2], tall, q[1], q[3], q[4])
+		drawn_at[q[1]] = q[0] - Vector2(0, tall * 0.94 + q[4])  # the top of their head
+		if q[3]:
+			Look.tag(self, drawn_at[q[1]] + Vector2(tall * 0.42, -6), "z z", 10, Look.MUTED, Look.EDGE, 0.8)
 	# Past what your body can see the map dims; then the night, over the ground and the people, under every word.
 	_draw_fog(at, Game.clear_tiles(v, client.places, me) * k, 1.5 * k, 0.45, size)
 	var night := night_shade(fmod(client.display_tick(), float(client.ticks_per_day())) * 24.0 / client.ticks_per_day())
 	if night > 0.0:
 		draw_rect(screen, Color(0.04, 0.06, 0.2, night))
-	# Whom Enter's line would go to: ringed at their feet and named in a tag. Everyone else near you has a name.
-	var to: int = int(player.aim_now.get("to", -1)) if player.chat_open else player.near_to
-	for id in named:
-		if id != to and drawn_at.has(id):
-			var nm := str(player.names.get(id, "")).split(" ")[0]  # the first name: what you would call them by
-			var extra := "  (walking by)" if hail.has(id) and not player.hearers().has(id) else ("  waits for you" if stopped.has(id) else "")
-			var w := font.get_string_size(nm + extra, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
-			Art.label(self, drawn_at[id] + Vector2(-w / 2.0, -4), nm + extra, 13, Color(1, 0.97, 0.88, 0.92))
-	if feet.has(to):
-		draw_arc(feet[to], px * 0.42, 0.0, TAU, 28, Color(0.55, 0.9, 1.0, 0.95), 2.0)
-		tags.append([str(player.names.get(to, "")), Rect2(drawn_at[to] - Vector2(0, 4), Vector2.ZERO)])
-	_draw_tags(tags)
-	_draw_bubbles()
-	_draw_e_list()
-	# The status line, top left; whoever waits on your yes or no, top centre; the keys, bottom left.
-	var y := 26.0 if str(ui["status"].text) == "" else 52.0
-	for line in Game.status(v, client.me, client.ticks_per_day()):
-		Art.label(self, Vector2(14, y), line, 16)
-		y += 23.0
+	for t in tags:  # a place's name on its top edge, kept on the screen
+		var tw := Look.width(t[0], Look.FS_SMALL) + 14.0
+		var top: Vector2 = Vector2(clampf(t[1].get_center().x, tw / 2.0 + 6.0, size.x - tw / 2.0 - 6.0),
+				clampf(t[1].position.y - Look.FS_SMALL - 12.0, 6.0, size.y - 70.0))
+		Look.tag(self, top, t[0], Look.FS_SMALL, Look.MUTED)
+	# Names, over heads: a first name for those beside you, the full name of whom your line goes to. A bubble
+	# hangs from the top of the name, so words and names never share a spot.
+	var tips := {}    # id -> where a bubble's tail ends: over the name if they have one, else over the head
+	var placed := []  # name plates already drawn: a new one that would cover one moves up
+	var marker: Vector2 = drawn_at[me_id] - Vector2(0, px * 0.34 + 2.0 * sin(now * 3.0))
+	Art._sprite(self, "marker", marker, px * 0.5)  # the small arrow over your own head, bobbing
+	tips[me_id] = marker - Vector2(0, px * 0.16)
+	var mine := Rect2(marker - Vector2(px * 0.2, px * 0.2), Vector2(px * 0.4, px * 0.4))  # no name covers your arrow
+	for id in drawn_at:
+		if id != me_id:
+			tips[id] = drawn_at[id] - Vector2(0, 3)
+	named.sort_custom(func(a, b): return drawn_at[a].y > drawn_at[b].y)
+	for id in named + ([to] if drawn_at.has(to) and not named.has(to) else []) + to_me.keys().filter(func(x): return not named.has(x) and x != to):
+		if not drawn_at.has(id) or id == me_id:
+			continue
+		var full: bool = id == to
+		var nm := str(player.names.get(id, "")) if full else str(player.names.get(id, "")).split(" ")[0]  # the first name: what you would call them by
+		nm += "  (walking by)" if hail.has(id) and not player.hearers().has(id) else ("  waits for you" if stopped.has(id) else "")
+		var fs := Look.FS_SMALL + (1 if full else 0)
+		var top: Vector2 = drawn_at[id] - Vector2(0, fs + 12)
+		var box := Rect2(top - Vector2(Look.width(nm, fs, Look.bold() if full else null) / 2.0 + 7, 0), Vector2(Look.width(nm, fs, Look.bold() if full else null) + 14, fs + 8))
+		if box.intersects(mine):  # beside your arrow, on their own side of it
+			box.position.x = mine.position.x - box.size.x - 2.0 if drawn_at[id].x < marker.x else mine.end.x + 2.0
+		for i in 6:
+			var hit := placed.filter(func(o): return o.grow(1).intersects(box))
+			if hit.is_empty():
+				break
+			box.position.y = hit[0].position.y - box.size.y - 2
+		placed.append(box)
+		Look.tag(self, Vector2(box.get_center().x, box.position.y), nm, fs, Look.TEXT, Look.YOU if full else (Look.WARM if to_me.has(id) else Look.EDGE),
+				1.0, Look.bold() if full else null)
+		tips[id] = Vector2(drawn_at[id].x, box.position.y - 2)
+	# No bubble but their own covers you or whom you are talking to: other people's words stack above the two.
+	var keep := {me_id: Rect2(marker - Vector2(px * 0.4, px * 0.2), Vector2(px * 0.8, px * 1.5))}
+	if drawn_at.has(to):
+		keep[to] = Rect2(Vector2(drawn_at[to].x - px * 0.4, tips[to].y), Vector2(px * 0.8, drawn_at[to].y - tips[to].y + px))
+	_draw_game_bubbles(now, tips, tiles, me, size, keep)
+	for i in player.floaters.size():  # what you just got or gave rises beside your body and fades, one over another
+		var fl: Dictionary = player.floaters[i]
+		var age: float = now - float(fl["born"])
+		if age >= 0.0 and age < 1.8:
+			Look.tag(self, at + Vector2(px * 0.95, -px * 0.6 - i * 24.0 - 26.0 * Look.ease_out(age / 1.8)), str(fl["text"]), Look.FS,
+					Look.GOOD if fl["good"] else Look.BAD, Look.EDGE, clampf((1.8 - age) / 0.4, 0.0, 1.0) * Look.ease_out(age / 0.1), Look.bold())
+	player.floaters = player.floaters.filter(func(x): return now - float(x["born"]) < 1.8)
+	_draw_game_e_list(now, size)
+	_draw_game_hud(now, v, size)
+
+
+static func _step(now: float, id: int, px: float) -> float:
+	## How far off the ground a walker is drawn this instant: a small hop a step, each walker on its own beat.
+	return absf(sin(now * 11.0 + id * 1.7)) * px * 0.07
+
+
+func _draw_game_bubbles(now: float, tips: Dictionary, tiles: Dictionary, me: Vector2, size: Vector2, keep: Dictionary) -> void:
+	## What is being said, over whoever says it: paper with a tail down to the speaker, their first name on it, a
+	## line to you warm with a heavier edge, your own in your colour. At most BUBBLE_LINES lines of other people's
+	## talk (the chat has every word) and four bubbles at once; talk further off than you could follow is a
+	## small mark over the speaker. A bubble pops in and fades out (Juice it or lose it: ease, never cut).
+	player.bubbles = player.bubbles.filter(func(b): return now - b["born"] < float(b.get("life", BUBBLE_S)))
+	var screen := Rect2(Vector2.ZERO, size)
+	var shown := player.bubbles.filter(func(b): return now >= b["born"] and tips.has(b["who"]) and screen.has_point(tips[b["who"]]))
+	shown.sort_custom(func(x, y): return [int(x["to_me"]), int(x["mine"]), x["born"]] > [int(y["to_me"]), int(y["mine"]), y["born"]])
+	var font := ThemeDB.fallback_font
+	var placed := []
+	var whole := 0
+	for b in shown:
+		var who := int(b["who"])
+		var age: float = now - b["born"]
+		var alpha := clampf((float(b.get("life", BUBBLE_S)) - age) / 0.6, 0.0, 1.0) * Look.ease_out(age / 0.12)
+		var tip: Vector2 = tips[who]
+		if whole >= 4 or not Game.bubble_whole(b["mine"], b["to_me"], me.distance_to(tiles.get(who, me))):
+			_draw_talk_mark(tip, now + who, alpha)
+			continue
+		whole += 1
+		if not b.has("para"):  # shaped once: wrapped at BUBBLE_W, cut with an ellipsis past its lines
+			var tp := TextParagraph.new()
+			tp.width = Game.BUBBLE_W
+			tp.max_lines_visible = Game.BUBBLE_LINES_YOURS if b["mine"] or b["to_me"] else Game.BUBBLE_LINES
+			tp.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			tp.add_string(str(b["text"]), font, Look.FS)
+			b["para"] = tp
+		var para: TextParagraph = b["para"]
+		var ts := para.get_size()
+		var who_name := "" if b["mine"] else str(player.names.get(who, "")).split(" ")[0]
+		var head := 15.0 if who_name != "" else 0.0
+		var box := Rect2(Vector2.ZERO, Vector2(maxf(ts.x, Look.width(who_name, 12, Look.bold())) + 20.0, ts.y + head + 12.0))
+		box.position = Vector2(clampf(tip.x - box.size.x / 2.0, 6.0, maxf(6.0, size.x - box.size.x - 6.0)), tip.y - 9.0 - box.size.y)
+		var y0 := box.position.y
+		for i in 6:  # stack upward past any bubble already drawn and past the two in `keep`, never over them
+			var hit := placed.filter(func(o): return o.grow(3).intersects(box))
+			for id in keep:
+				if id != who and keep[id].intersects(box):
+					hit.append(keep[id])
+			if hit.is_empty():
+				break
+			box.position.y = hit[0].position.y - box.size.y - 5
+		box.position.y = maxf(box.position.y, 6.0)
+		placed.append(box)
+		var fill: Color = Look.PAPER_WARM if b["to_me"] else (Look.PAPER_YOU if b["mine"] else Look.PAPER)
+		var edge := Color(Look.PAPER_INK, 0.8 * alpha)
+		var s := 0.75 + 0.25 * Look.ease_back(age / 0.22)
+		draw_set_transform(tip, 0.0, Vector2(s, s))  # it grows out of the speaker
+		var rel := Rect2(box.position - tip, box.size)
+		draw_style_box(Look.box(Color(fill, 0.97 * alpha), edge, 9, 2 if b["to_me"] else 1, 3), rel)
+		if box.position.y == y0:  # a stacked bubble's tail would cross the ones below it
+			var tx := clampf(0.0, rel.position.x + 14.0, rel.end.x - 14.0)
+			var foot := rel.end.y - (2.0 if b["to_me"] else 1.0)
+			draw_colored_polygon(PackedVector2Array([Vector2(tx - 6, foot), Vector2(tx + 6, foot), Vector2(tx, foot + 9)]), Color(fill, 0.97 * alpha))
+			draw_polyline(PackedVector2Array([Vector2(tx - 6, foot + 0.5), Vector2(tx, foot + 9), Vector2(tx + 6, foot + 0.5)]), edge, 1.2, true)
+		if who_name != "":
+			draw_string(Look.bold(), rel.position + Vector2(10, 17), who_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(Look.PAPER_NAME, alpha))
+		para.draw(get_canvas_item(), rel.position + Vector2(10, 6 + head), Color(Look.PAPER_INK, alpha))
+		draw_set_transform(Vector2.ZERO)
+
+
+func _draw_talk_mark(tip: Vector2, t: float, alpha: float) -> void:
+	## Someone talking too far off to follow: a scrap of paper over them with three dots, one after another dark.
+	var box := Rect2(tip - Vector2(13, 20), Vector2(26, 14))
+	draw_style_box(Look.box(Color(Look.PAPER, 0.92 * alpha), Color(Look.PAPER_INK, 0.6 * alpha), 7, 1, 0), box)
+	for i in 3:
+		var on := int(t * 3.0) % 3 == i
+		draw_circle(box.position + Vector2(7 + i * 6, 7), 1.8, Color(Look.PAPER_INK, (0.85 if on else 0.35) * alpha))
+
+
+func _draw_game_e_list(now: float, size: Vector2) -> void:
+	## The E list at the lower right (the chat has the lower left): what the server offers here, a key each. It
+	## slides up into place when E opens it.
+	if player.e_items.is_empty():
+		_e_at = -1.0
+		return
+	if _e_at < 0.0:
+		_e_at = now
+	var a := Look.ease_out((now - _e_at) / 0.16)
+	var head := "With %s" % str(player.names.get(player.reach, "")) if player.reach >= 0 and int(player.e_items[0]["target"]) == player.reach else "Here"
+	var w := Look.width(head, Look.FS_SMALL)
+	for it in player.e_items:
+		w = maxf(w, 30.0 + Look.width(str(it["label"]), Look.FS))
+	var box := Rect2(Vector2.ZERO, Vector2(w + 28.0, 34.0 + player.e_items.size() * 27.0 + 8.0))
+	box.position = size - box.size - Vector2(14, 50 - 12.0 * (1.0 - a))
+	Look.plate(self, box, Look.EDGE, a)
+	Look.text(self, box.position + Vector2(14, 22), head, Look.FS_SMALL, Color(Look.MUTED, a))
+	for i in player.e_items.size():
+		var y := box.position.y + 34.0 + i * 27.0
+		Look.keycap(self, Vector2(box.position.x + 14, y), str(i + 1), a)
+		Look.text(self, Vector2(box.position.x + 44, y + 15), str(player.e_items[i]["label"]), Look.FS, Color(Look.TEXT, a))
+
+
+func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
+	## What stays on the screen's edges, each on a plate: who you are, the hour and what you carry (top left),
+	## whoever waits on your yes or no (top centre), and the keys that work right now (bottom left).
+	var st := Game.status_parts(v, client.me, client.ticks_per_day())
 	var need := Words.needs(v)
+	var day: bool = float(st["hour"]) >= 6.0 and float(st["hour"]) < 19.0
+	var counts := [["icon_food", "food", int(st["food"])], ["icon_coin", "coin", int(st["coin"])]]
+	var name_w := Look.width(st["name"], Look.FS + 1, Look.bold())
+	var row2 := 0.0
+	for c in counts:
+		row2 += 21.0 + Look.width(str(c[2]), Look.FS, Look.bold()) + 16.0
+	var tail: String = "  ·  ".join([st["held"], st["hunger"]].filter(func(x): return x != ""))
+	row2 += Look.width(tail, Look.FS_SMALL)
+	var w := maxf(name_w + 16.0 + 18.0 + Look.width(st["clock"], Look.FS_SMALL + 1), row2)
+	for extra in [st["note"], need]:
+		w = maxf(w, Look.width(extra, Look.FS_SMALL))
+	var rows := 2 + int(st["note"] != "") + int(need != "")
+	var box := Rect2(Vector2(12, 12.0 if str(ui["status"].text) == "" else 38.0), Vector2(w + 28.0, 14.0 + rows * 24.0 + 6.0))
+	Look.plate(self, box)
+	var x := box.position.x + 14.0
+	var y := box.position.y + 28.0
+	Look.text(self, Vector2(x, y), st["name"], Look.FS + 1, Look.TEXT, Look.bold())
+	Look.icon(self, "icon_sun" if day else "icon_moon", Vector2(box.end.x - 14.0 - Look.width(st["clock"], Look.FS_SMALL + 1) - 19.0, y - 13.0), 14.0)
+	Look.text(self, Vector2(box.end.x - 14.0 - Look.width(st["clock"], Look.FS_SMALL + 1), y - 1.0), st["clock"], Look.FS_SMALL + 1, Look.MUTED)
+	y += 24.0
+	var cx := x
+	for c in counts:
+		Look.icon(self, c[0], Vector2(cx, y - 14.0), 16.0)
+		# a count that just changed shows it: green or red, and a little larger, for a moment (player.goods_at)
+		var since: float = now - float(player.goods_at.get(c[1], [-9.0, 0])[0])
+		var up: bool = int(player.goods_at.get(c[1], [-9.0, 1])[1]) > 0
+		var hot := since < 1.2
+		cx += 21.0 + Look.text(self, Vector2(cx + 21.0, y), str(c[2]), Look.FS + (2 if since < 0.25 else 0),
+				(Look.GOOD if up else Look.BAD) if hot else Look.TEXT, Look.bold()) + 16.0
+	if tail != "":
+		Look.text(self, Vector2(cx, y - 1.0), tail, Look.FS_SMALL, Look.WARM if st["hunger"] != "" else Look.MUTED)
+	if st["note"] != "":
+		y += 24.0
+		Look.text(self, Vector2(x, y - 1.0), st["note"], Look.FS_SMALL, Look.MUTED)
 	if need != "":
-		Art.label(self, Vector2(14, y), need, 15, Color(0.94, 0.75, 0.38))
+		y += 24.0
+		Look.text(self, Vector2(x, y - 1.0), need, Look.FS_SMALL, Look.WARM)
+	# Whoever asked you for something: their ask and the two keys that answer it, top centre, its edge breathing.
 	var ask := Game.ask_prompt(v)
-	if not ask.is_empty():
-		_draw_tags([[ask["text"], Rect2(Vector2(size.x / 2.0, 64), Vector2.ZERO)]], Color(0.94, 0.75, 0.38))
-	if not player.chat_open:
-		var kept := str(ui["talk_line"].text).strip_edges() != ""
-		Art.label(self, Vector2(14, size.y - 12), "Enter: your line is kept" if kept else "Enter: talk    WASD: walk    E: use",
-				13, Color(0.8, 0.86, 0.95, 0.8))
+	if ask.is_empty():
+		_ask_from = -1
+	else:
+		if int(ask["from"]) != _ask_from:
+			_ask_from = int(ask["from"])
+			_ask_at = now
+		var a := Look.ease_out((now - _ask_at) / 0.2)
+		var tp := TextParagraph.new()
+		tp.width = minf(520.0, size.x - 80.0)
+		tp.max_lines_visible = 3
+		tp.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		tp.add_string(str(ask["line"]), ThemeDB.fallback_font, Look.FS)
+		var ts := tp.get_size()
+		var pairs := [["Y", "give"], ["N", "not now"]]
+		var aw := maxf(ts.x, Look.keys_width(pairs)) + 28.0
+		var abox := Rect2(Vector2((size.x - aw) / 2.0, 14.0 - 14.0 * (1.0 - a)), Vector2(aw, ts.y + 52.0))
+		Look.plate(self, abox, Color(Look.WARM, 0.6 + 0.4 * (0.5 + 0.5 * sin(now * 3.2))), a)
+		tp.draw(get_canvas_item(), abox.position + Vector2(14, 10), Color(Look.TEXT, a))
+		Look.keys(self, abox.position + Vector2(14, ts.y + 20.0), pairs, a)
+	# The keys that do something now, bottom left under the chat.
+	var kept := str(ui["talk_line"].text).strip_edges() != ""
+	var hints := [["Enter", "talk"], ["WASD", "walk"], ["E", "use"]]
+	if player.chat_open:
+		hints = [["Enter", "say it"], ["Esc", "back"]]
+	elif not player.e_items.is_empty():
+		hints = [["1-%d" % player.e_items.size() if player.e_items.size() > 1 else "1", "pick"], ["E", "close"]]
+	elif kept:
+		hints[0][1] = "say your kept line"
+	var hbox := Rect2(Vector2(12, size.y - 42.0), Vector2(Look.keys_width(hints) + 24.0, 32.0))
+	Look.plate(self, hbox, Look.EDGE, 0.9)
+	Look.keys(self, hbox.position + Vector2(12, 5), hints)
 
 
 func _draw_fog(centre: Vector2, clear: float, fade: float, alpha: float, size: Vector2) -> void:
@@ -374,8 +619,6 @@ func _draw_e_list() -> void:
 	var view := _map_view()
 	var box := Rect2(Vector2(6, 0), Vector2(minf(w + 20, player.map_w - 12.0), (player.e_items.size() + 1) * (fs + 6) + 10))
 	box.position.y = maxf(4.0, view.end.y - box.size.y - 4.0)
-	if player.game:  # the chat has the lower left: the list sits at the lower right
-		box.position = view.end - box.size - Vector2(12, 12)
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.08, 0.09, 0.13, 0.94)
 	sb.border_color = Color(0.55, 0.9, 1.0, 0.9)
@@ -402,7 +645,7 @@ static func night_shade(hour: float) -> float:
 	return DARK
 
 
-func _draw_tags(tags: Array, colour := Color(1, 0.97, 0.88)) -> void:
+func _draw_tags(tags: Array) -> void:
 	## P-pass (aipt2: "label map places in full"): a place's name in full on a dark tag over its top edge, kept
 	## inside the map's column, never cut to the place's width or hidden under the crowd.
 	var font := ThemeDB.fallback_font
@@ -420,22 +663,20 @@ func _draw_tags(tags: Array, colour := Color(1, 0.97, 0.88)) -> void:
 		sb.bg_color = Color(0.1, 0.1, 0.14, 0.78)
 		sb.set_corner_radius_all(4)
 		draw_style_box(sb, box)
-		draw_string(font, box.position + Vector2(5, fs + 1), t[0], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, colour)
+		draw_string(font, box.position + Vector2(5, fs + 1), t[0], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1, 0.97, 0.88))
 
 
 func _map_view() -> Rect2:
-	if player.game:
-		return get_viewport_rect()  # the clean view: the map is the screen
 	return Rect2(0, 0, player.map_w, get_viewport_rect().size.y - 30)  # the map's column above its hint line
 
 
 func _draw_bubbles() -> void:
-	## V3: each line over its speaker for BUBBLE_S seconds, fading out; a line to you is warm yellow.
+	## V3: each line over its speaker for BUBBLE_S seconds, fading out; a line to you is warm yellow. (The panels'
+	## bubbles; the clean view draws its own, _draw_game_bubbles.)
 	var now := Time.get_ticks_msec() / 1000.0
 	player.bubbles = player.bubbles.filter(func(b): return now - b["born"] < float(b.get("life", BUBBLE_S)))
 	var font := ThemeDB.fallback_font
-	var fs := 15 if player.game else 13
-	var wide := 300.0 if player.game else 200.0
+	var fs := 13
 	# At most 4 at once, so a busy plaza stays readable: lines to you first, then yours, then the newest.
 	var seen := _map_view()
 	# Only over a speaker drawn inside the map's column (review of #76): the line is in "Said near you" anyway.
@@ -450,12 +691,11 @@ func _draw_bubbles() -> void:
 		var age: float = now - b["born"]
 		var alpha := clampf((float(b.get("life", BUBBLE_S)) - age) / 1.0, 0.0, 1.0)
 		var text: String = b["text"]
-		if text.length() > 90 and not player.game:  # the clean view shows a line whole: it is where talk is read
+		if text.length() > 90:
 			text = text.substr(0, 88) + "\u2026"
-		var w := minf(font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x, wide)
+		var w := minf(font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x, 200.0)
 		var lines := font.get_multiline_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, w, fs)
-		var lift := 22.0 if player.game else 0.0  # the clean view names people over their heads: the words go above the name
-		var box := Rect2(drawn_at[b["who"]] - Vector2(w / 2.0 + 6, lines.y + 14 + lift), Vector2(w + 12, lines.y + 8))
+		var box := Rect2(drawn_at[b["who"]] - Vector2(w / 2.0 + 6, lines.y + 14), Vector2(w + 12, lines.y + 8))
 		box.position.x = clampf(box.position.x, 4.0, player.map_w - box.size.x - 4.0)
 		var y0 := box.position.y
 		for other in placed:  # stack upward past any bubble already drawn, never over it
@@ -464,7 +704,7 @@ func _draw_bubbles() -> void:
 		placed.append(box)
 		var stacked := box.position.y != y0  # a stacked bubble's tail would cross the ones below it
 		var fill := Color(1.0, 0.93, 0.62, 0.95 * alpha) if b["to_me"] else (Color(0.86, 0.93, 1.0, 0.95 * alpha) if b["mine"] else Color(1, 1, 1, 0.95 * alpha))
-		var tip: Vector2 = drawn_at[b["who"]] - Vector2(0, 4 + lift)
+		var tip: Vector2 = drawn_at[b["who"]] - Vector2(0, 4)
 		if not stacked:
 			draw_colored_polygon(PackedVector2Array([Vector2(tip.x - 5, box.end.y - 1), Vector2(tip.x + 5, box.end.y - 1), tip]), fill)
 		draw_style_box(_bubble_box(fill, alpha), box)

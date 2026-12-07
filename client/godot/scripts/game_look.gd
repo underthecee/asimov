@@ -1,0 +1,175 @@
+# The clean view's look (joon 2026-12-07: "polish up the ui ... it is too rough"): one small kit that every piece
+# of its screen is drawn with, so the HUD reads as one thing. Two surfaces only: a dark "plate" under everything
+# the client says (status, chat, keys, names, place tags, the E list, an ask) and cream "paper" under everything
+# a person says (speech bubbles). Drawing only; what is shown and to whom is game_rules.gd and the server's.
+#
+# What it follows, each a published source (the PR cites them):
+# - Text is never bare on the map: it sits on a solid backing and clears 4.5:1 against it, 7:1 for body text
+#   (Xbox Accessibility Guidelines 101 text display and 102 contrast; Game Accessibility Guidelines, "high
+#   contrast between text/UI and background"). tests/test_game.gd holds every pair below to that.
+# - What belongs to someone in the world is drawn at them, not in a corner: names, words, who listens
+#   (Fagerholt and Lorentzon, "Beyond the HUD", 2009: spatial UI). What is left on the HUD is one plate.
+# - Things arrive and leave with a short ease, never a cut, and a change answers at once
+#   (Jonasson and Purho, "Juice it or lose it", 2012; Swink, "Game Feel", 2008). Kept short and small.
+# - Not by colour alone: you, your listener and someone speaking to you differ in shape and motion too
+#   (Game Accessibility Guidelines, "ensure no essential information is conveyed by a colour alone").
+extends RefCounted
+
+const Art := preload("res://scripts/art.gd")
+
+const INK := Color(0.086, 0.09, 0.13)          # a plate
+const PLATE_ALPHA := 0.86
+const EDGE := Color(1, 1, 1, 0.14)             # a plate's hairline edge
+const TEXT := Color(0.97, 0.94, 0.86)          # words on a plate
+const MUTED := Color(0.72, 0.75, 0.83)         # the quieter words on a plate: a time, a hint, other people's talk
+const YOU := Color(0.56, 0.88, 1.0)            # yours: whom your line goes to, your own words
+const WARM := Color(1.0, 0.82, 0.42)           # toward you: someone speaking to you, an ask waiting on you
+const GOOD := Color(0.56, 0.88, 0.56)          # you got something
+const BAD := Color(0.97, 0.56, 0.52)           # a line not said, something gone
+const PAPER := Color(0.99, 0.97, 0.91)         # a speech bubble
+const PAPER_WARM := Color(1.0, 0.93, 0.68)     # ... of a line to you
+const PAPER_YOU := Color(0.87, 0.94, 1.0)      # ... of your own line
+const PAPER_INK := Color(0.15, 0.12, 0.17)     # words on paper
+const PAPER_NAME := Color(0.4, 0.31, 0.36)     # the speaker's name on paper
+const KEY := Color(0.93, 0.91, 0.86)           # a keycap
+const KEY_INK := Color(0.13, 0.12, 0.17)
+
+const FS := 15        # body text: chat, bubbles, status (in the client's units: times --ui-scale and the screen's own)
+const FS_SMALL := 13  # names, hints, keycaps
+
+static var _bold: Font = null
+
+
+static func contrast(a: Color, b: Color) -> float:
+	## The WCAG contrast ratio of two opaque colours, 1 to 21.
+	var la := _luminance(a)
+	var lb := _luminance(b)
+	return (maxf(la, lb) + 0.05) / (minf(la, lb) + 0.05)
+
+
+static func plate_under(behind := Color.WHITE) -> Color:
+	## A plate's colour as it is seen over `behind`: it lets a little of the map through. White is the worst case
+	## for words on it (XAG 102: measure text over a background that changes against its least contrasting part).
+	return INK.lerp(behind, 1.0 - PLATE_ALPHA)
+
+
+static func _luminance(c: Color) -> float:
+	var out := 0.0
+	var w := [0.2126, 0.7152, 0.0722]
+	for i in 3:
+		var v: float = c[i]
+		out += w[i] * (v / 12.92 if v <= 0.03928 else pow((v + 0.055) / 1.055, 2.4))
+	return out
+
+
+static func bold() -> Font:
+	## The default font, emboldened: for a name or a number that should be found first.
+	if _bold == null:
+		var f := FontVariation.new()
+		f.base_font = ThemeDB.fallback_font
+		f.variation_embolden = 0.7
+		_bold = f
+	return _bold
+
+
+static func width(text: String, fs: int, font: Font = null) -> float:
+	return (font if font != null else ThemeDB.fallback_font).get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+
+
+static func box(fill: Color, edge: Color, radius := 8, border := 1, shadow := 4) -> StyleBoxFlat:
+	## The one box every surface is: rounded, a hairline edge, a soft shadow under it so it sits over the map.
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = fill
+	sb.border_color = edge
+	sb.set_border_width_all(border)
+	sb.set_corner_radius_all(radius)
+	sb.anti_aliasing = true
+	if shadow > 0:
+		sb.shadow_color = Color(0, 0, 0, 0.22 * fill.a)
+		sb.shadow_size = shadow
+		sb.shadow_offset = Vector2(0, 2)
+	return sb
+
+
+static func plate_box(edge := EDGE, alpha := 1.0, radius := 8) -> StyleBoxFlat:
+	return box(Color(INK, PLATE_ALPHA * alpha), Color(edge, edge.a * alpha), radius)
+
+
+static func plate(ci: CanvasItem, rect: Rect2, edge := EDGE, alpha := 1.0, radius := 8) -> void:
+	ci.draw_style_box(plate_box(edge, alpha, radius), rect)
+
+
+static func text(ci: CanvasItem, at: Vector2, s: String, fs := FS, col := TEXT, font: Font = null) -> float:
+	## One line with its baseline at `at.y`; returns its width.
+	var f := font if font != null else ThemeDB.fallback_font
+	ci.draw_string(f, at, s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+	return f.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+
+
+static func tag(ci: CanvasItem, centre_top: Vector2, s: String, fs := FS_SMALL, col := TEXT, edge := EDGE, alpha := 1.0,
+		font: Font = null) -> Rect2:
+	## A small plate with one line, centred on `centre_top.x` with its top at `centre_top.y`; returns its rect.
+	var w := width(s, fs, font)
+	var rect := Rect2(centre_top - Vector2(w / 2.0 + 7, 0), Vector2(w + 14, fs + 8))
+	ci.draw_style_box(box(Color(INK, PLATE_ALPHA * alpha), Color(edge, edge.a * alpha), 5, 1, 0), rect)
+	text(ci, rect.position + Vector2(7, fs + 2), s, fs, Color(col, col.a * alpha), font)
+	return rect
+
+
+static func keycap(ci: CanvasItem, at: Vector2, key: String, alpha := 1.0) -> float:
+	## A key as a key: a light cap with a darker foot, its letter in ink. `at` is its top left; returns its width.
+	var fs := FS_SMALL - 1
+	var w := maxf(width(key, fs, bold()) + 12.0, 22.0)
+	var cap := Rect2(at, Vector2(w, 20))
+	var foot := StyleBoxFlat.new()
+	foot.bg_color = Color(0.55, 0.53, 0.5, alpha)
+	foot.set_corner_radius_all(5)
+	ci.draw_style_box(foot, Rect2(at + Vector2(0, 2), cap.size))
+	var top := StyleBoxFlat.new()
+	top.bg_color = Color(KEY, alpha)
+	top.set_corner_radius_all(5)
+	ci.draw_style_box(top, cap)
+	ci.draw_string(bold(), at + Vector2((w - width(key, fs, bold())) / 2.0, 15), key, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(KEY_INK, alpha))
+	return w
+
+
+static func keys_width(pairs: Array) -> float:
+	var w := 0.0
+	for p in pairs:
+		w += maxf(width(str(p[0]), FS_SMALL - 1, bold()) + 12.0, 22.0) + 7.0 + width(str(p[1]), FS_SMALL) + 18.0
+	return w - 18.0
+
+
+static func keys(ci: CanvasItem, at: Vector2, pairs: Array, alpha := 1.0) -> void:
+	## A row of [key, what it does] from `at` (its top left): "Enter" talk, "E" use.
+	var x := at.x
+	for p in pairs:
+		x += keycap(ci, Vector2(x, at.y), str(p[0]), alpha) + 7.0
+		x += text(ci, Vector2(x, at.y + 15), str(p[1]), FS_SMALL, Color(TEXT, alpha)) + 18.0
+
+
+static func icon(ci: CanvasItem, name: String, at: Vector2, px := 16.0, mod := Color.WHITE) -> void:
+	## One of make_art.py's small pictures with its top left at `at`; nothing if the art is missing.
+	var t := Art.tex(name)
+	if t != null:
+		ci.draw_texture_rect(t, Rect2(at, Vector2(px, px)), false, mod)
+
+
+static func ring(ci: CanvasItem, feet: Vector2, r: float, col: Color, thick := 2.0, fill := 0.0) -> void:
+	## A ring lying on the ground around someone's feet (an ellipse: the ground is seen from above and ahead).
+	ci.draw_set_transform(feet, 0.0, Vector2(1.0, 0.5))
+	if fill > 0.0:
+		ci.draw_circle(Vector2.ZERO, r, Color(col, col.a * fill))
+	ci.draw_arc(Vector2.ZERO, r, 0.0, TAU, 40, col, thick, true)
+	ci.draw_set_transform(Vector2.ZERO)
+
+
+static func ease_out(t: float) -> float:
+	t = clampf(t, 0.0, 1.0)
+	return 1.0 - pow(1.0 - t, 3.0)
+
+
+static func ease_back(t: float) -> float:
+	## Out past the end and back: what makes a thing pop in instead of appearing (Juice it or lose it).
+	t = clampf(t, 0.0, 1.0)
+	return 1.0 + 2.70158 * pow(t - 1.0, 3.0) + 1.70158 * pow(t - 1.0, 2.0)
