@@ -16,6 +16,7 @@ const Keys := preload("res://scripts/walk_keys.gd")
 const Offer := preload("res://scripts/offer_box.gd")
 const Promises := preload("res://scripts/promise_list.gd")
 const Game := preload("res://scripts/game_rules.gd")
+const Look := preload("res://scripts/game_look.gd")
 
 const SIDE_SPLIT := 0.6  # the share of the right column above "What you can do": you, your day and who is here
 const WAIT_LINES := 2    # the line under "What you can do" keeps this many lines' height, whatever it says
@@ -88,6 +89,8 @@ var chat_at := -99.0         # when the chat last got a line, in seconds: it fad
 var chat_open := false       # the chat line is open and takes the keys
 var glide := Vector2.ZERO    # clean view: where your body is drawn when the keys don't have it, catching up with the engine's tile
 var glide_set := false
+var floaters := []           # clean view: what you just got or gave, rising off your body: {text, good, born}
+var goods_at := {}           # clean view: "food" / "coin" -> [when its count last changed, in seconds, +1 or -1]
 
 
 func setup(args: Dictionary) -> void:
@@ -432,16 +435,15 @@ func _build_game_ui() -> void:
 	chat.offset_left = 12
 	chat.offset_right = 520
 	chat.offset_top = 120
-	chat.offset_bottom = -34
 	chat.alignment = BoxContainer.ALIGNMENT_END
 	chat.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui["layer"].add_child(chat)
 	ui["chat"] = chat
-	var back := PanelContainer.new()  # a faint dark sheet under the lines, so they read over grass, cobbles and the night
-	var bsb := StyleBoxFlat.new()
-	bsb.bg_color = Color(0.05, 0.06, 0.09, 0.45)
-	bsb.set_corner_radius_all(5)
-	bsb.set_content_margin_all(6)
+	chat.offset_bottom = -50  # above the keys' plate
+	chat.add_theme_constant_override("separation", 6)
+	var back := PanelContainer.new()  # a plate under the lines (game_look.gd): they read over grass, cobbles and the night
+	var bsb := Look.plate_box()
+	bsb.set_content_margin_all(10)
 	back.add_theme_stylebox_override("panel", bsb)
 	back.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	chat.add_child(back)
@@ -451,28 +453,43 @@ func _build_game_ui() -> void:
 	log.fit_content = true
 	log.scroll_active = false
 	log.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	log.add_theme_constant_override("outline_size", 4)
-	log.add_theme_color_override("font_outline_color", Color(0.06, 0.06, 0.09, 0.95))
+	log.add_theme_color_override("default_color", Look.TEXT)
+	log.add_theme_font_size_override("normal_font_size", Look.FS)
+	log.add_theme_font_size_override("bold_font_size", Look.FS)
+	log.add_theme_font_override("bold_font", Look.bold())
+	log.add_theme_constant_override("line_separation", 3)
 	back.add_child(log)
 	ui["chat_log"] = log
-	var row := PanelContainer.new()
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.08, 0.09, 0.13, 0.9)
-	sb.set_corner_radius_all(5)
-	sb.set_content_margin_all(5)
+	var row := PanelContainer.new()  # the line you type: a plate edged in your colour, whom it goes to named on it
+	var sb := Look.plate_box(Color(Look.YOU, 0.9))
+	sb.bg_color.a = 0.94
+	sb.set_border_width_all(2)
+	sb.content_margin_left = 12
+	sb.content_margin_right = 8
+	sb.content_margin_top = 5
+	sb.content_margin_bottom = 5
 	row.add_theme_stylebox_override("panel", sb)
 	row.visible = false
 	chat.add_child(row)
 	ui["chat_row"] = row
 	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 6)
 	row.add_child(h)
 	var to := Label.new()
-	to.add_theme_color_override("font_color", Color(0.55, 0.9, 1.0))
+	to.add_theme_color_override("font_color", Look.YOU)
+	to.add_theme_font_override("font", Look.bold())
+	to.add_theme_font_size_override("font_size", Look.FS)
 	h.add_child(to)
 	ui["chat_to"] = to
 	var line: LineEdit = ui["talk_line"]
 	line.get_parent().remove_child(line)
-	line.placeholder_text = ""
+	line.placeholder_text = "say something"
+	for st in ["normal", "focus", "read_only"]:  # no box of its own inside the plate
+		line.add_theme_stylebox_override(st, StyleBoxEmpty.new())
+	line.add_theme_color_override("font_color", Look.TEXT)
+	line.add_theme_color_override("font_placeholder_color", Color(Look.MUTED, 0.7))
+	line.add_theme_color_override("caret_color", Look.YOU)
+	line.add_theme_font_size_override("font_size", Look.FS)
 	h.add_child(line)
 	line.focus_exited.connect(func():
 		chat_open = false
@@ -490,16 +507,16 @@ func _chat_show() -> void:
 func _chat_add(line: String) -> void:
 	if line == "":
 		return
-	chat_lines.append(line)
+	chat_lines.append(Look.chat_line(line))  # in the kit's colours, whatever colours the feed gave it
 	if chat_lines.size() > 60:
 		chat_lines.pop_front()
 	chat_at = Time.get_ticks_msec() / 1000.0
 
 
-func _chat_note(text: String, colour := "#8a93a6") -> void:
+func _chat_note(text: String, colour := Look.MUTED) -> void:
 	## A line of the client's own in the chat (and the hidden feed): why a line wasn't said, what a first press would give.
-	_append(ui["feed"], "[color=%s]%s[/color]\n" % [colour, text])
-	_chat_add("[color=%s]%s[/color]" % [colour, text])
+	_append(ui["feed"], "[color=#%s]%s[/color]\n" % [colour.to_html(false), text])
+	_chat_add("[color=#%s]%s[/color]" % [colour.to_html(false), text])
 
 
 func _chat_draw() -> void:
@@ -513,6 +530,7 @@ func _chat_draw() -> void:
 	ui["chat_back"].modulate.a = 0.0 if text == "" else (1.0 if chat_open else clampf((14.0 - idle) / 2.0, 0.0, 1.0))
 	if chat_open:
 		ui["chat_to"].text = "Waiting to be heard\u2026" if pending.has("say_to") else Game.aim_label(aim_now, names)
+		ui["chat_to"].add_theme_color_override("font_color", Look.YOU if str(aim_now.get("how", "")) != "" or pending.has("say_to") else Look.BAD)
 
 
 func _spots(ids: Array) -> Dictionary:
@@ -568,10 +586,10 @@ func _say_game() -> void:
 		box.release_focus()
 		return
 	if client.view.get("asleep", false):
-		_chat_note("You are asleep. Your line is kept.", "#e07070")
+		_chat_note("You are asleep. Your line is kept.", Look.BAD)
 		return
 	if not pending.is_empty():
-		_chat_note("Not said yet: your last line is still on its way. Press Enter again in a moment.", "#e07070")
+		_chat_note("Not said yet: your last line is still on its way. Press Enter again in a moment.", Look.BAD)
 		return
 	_aim()
 	var t := int(aim_now.get("to", -1))
@@ -589,7 +607,7 @@ func _say_game() -> void:
 			_chat_note("You call out to %s. Walk up to them: your line is kept." % who)
 			box.release_focus()
 		_:
-			_chat_note("%s Your line is kept." % str(aim_now.get("why", "")), "#e07070")
+			_chat_note("%s Your line is kept." % str(aim_now.get("why", "")), Look.BAD)
 
 
 func _ask_hint() -> void:
@@ -666,7 +684,7 @@ func _feed(evs: Array) -> void:
 				if Game.yours(e, int(client.me["id"])):
 					_chat_add(line)
 				elif _within(whose, Game.HEAR_TILES):  # other people's talk, from close by, in a quieter colour
-					_chat_add("[color=#c3c8d6]%s[/color]" % line)
+					_chat_add("[color=#%s]%s[/color]" % [Look.MUTED.to_html(false), line])
 			if e["kind"] == "reply" and str(e["data"].get("next", "")) == "leave" and e["data"].get("with") != null \
 					and int(e["data"]["with"]) == int(client.me["id"]):
 				leaving[int(e["actor"])] = int(e["tick"])  # pt11: not a Talk target while they walk off
@@ -685,7 +703,7 @@ func _pin_goods(tick: int, line: String) -> void:
 	goods_pin = goods_pin.slice(-2)
 	ui["goods"].text = "\n".join(goods_pin)
 	if game and _fresh(tick):
-		_chat_add("[color=#80d080]%s[/color]" % line)
+		_chat_add("[color=#%s]%s[/color]" % [Look.GOOD.to_html(false), line])
 
 
 func _within(id: int, tiles: float) -> bool:
@@ -706,6 +724,13 @@ func _check_goods(v: Dictionary) -> void:
 	var diff := Words.goods_diff(goods_seen, now)
 	if not goods_seen.is_empty() and diff != "" and goods_told == 0:
 		_pin_goods(int(v["tick"]), "What you carry changed: %s." % diff)
+	if game and not goods_seen.is_empty():  # clean view: a count that changed rises off your body and marks its number
+		for k in ["food", "coin"]:
+			var d: int = int(now[k]) - int(goods_seen[k])
+			if d != 0:
+				var t := Time.get_ticks_msec() / 1000.0
+				floaters.append({"text": "%+d %s" % [d, k], "good": d > 0, "born": t})
+				goods_at[k] = [t, signi(d)]
 	goods_seen = now
 	goods_told = 0
 
@@ -752,7 +777,7 @@ func _on_heard(m: Dictionary) -> void:
 		if game and (m.get("to_player", false) or Game.overheard(m.get("lines", []),
 				_spots(m.get("lines", []).map(func(x): return int(x.get("who", -1)))), me_tiles(), int(client.me["id"]))):
 			var words := line.substr(line.find("[/color]  ") + 10) if line.begins_with("[color=#8a93a6]") else line  # without its time
-			_chat_add(words.replace("\n         ", "\n") if m.get("to_player", false) else "[color=#c3c8d6]%s[/color]" % words.replace("\n         ", "\n"))
+			_chat_add(words.replace("\n         ", "\n") if m.get("to_player", false) else "[color=#%s]%s[/color]" % [Look.MUTED.to_html(false), words.replace("\n         ", "\n")])
 	var lines: Array = m.get("lines", [])
 	for i in lines.size():  # one after another, as a conversation is spoken; thinking aloud gets no bubble
 		if str(lines[i].get("to", "")) == "self":
@@ -837,7 +862,7 @@ func on_ack(m: Dictionary) -> void:
 	elif m["status"] == "rejected" and pending.get("id") == m["id"]:
 		_append(ui["feed"], "[color=#e07070]Not sent: %s (%s).[/color]\n" % [pending["label"], m.get("reason", "")])
 		if game:
-			_chat_add("[color=#e07070]Not sent: %s (%s).[/color]" % [pending["label"], m.get("reason", "")])
+			_chat_add("[color=#%s]Not sent: %s (%s).[/color]" % [Look.BAD.to_html(false), pending["label"], m.get("reason", "")])
 		if pending.get("step", false):
 			plan_state = "failed: " + str(m.get("reason", "rejected"))
 		if pending.has("say_to"):  # aipt3: a refused line isn't dropped either
@@ -1076,7 +1101,7 @@ func _choose(action: String, target: int, place: String, label: String, thing: i
 		var short: String = (Words.short_for(action, price) if Words.SHORT.has(action) else label) if thing < 0 else label
 		if game:
 			_chat_note(Words.confirm_line(action, short, str(names.get(target, "them")), price,
-					"Press E and pick it again to give it."), "#f0c060")
+					"Press E and pick it again to give it."), Look.WARM)
 		else:
 			_append(ui["feed"], "[color=#f0c060]%s[/color]\n" % Words.confirm_line(action, short,
 					str(names.get(target, "them")), price))

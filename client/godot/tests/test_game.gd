@@ -5,6 +5,7 @@
 extends SceneTree
 
 const Game := preload("res://scripts/game_rules.gd")
+const Look := preload("res://scripts/game_look.gd")
 
 var bad := []
 
@@ -126,6 +127,51 @@ func _init() -> void:
 	check(ask.get("from") == 4 and "Ari Kaor asked you for food." in ask["text"] and "Y: give   N: not now" in ask["text"]
 			and "nothing today" in ask["text"], "the ask waiting on you reads %s" % [ask])
 	check(Game.ask_prompt({"asks": []}).is_empty(), "an ask with nobody asking")
+	check(ask.get("line") == "Ari Kaor asked you for food. “I've had nothing today.”", "the ask's own line reads %s" % [ask.get("line")])
+	var parts := Game.status_parts({"tick": 60, "food": 0, "coin": 1, "hunger": 800, "asleep": false, "route": {"to": "market"},
+			"carried": [{"id": 3, "kind": "flower"}]}, me, 144)
+	check(parts["name"] == "Mimi Sasa" and parts["clock"] == "Day 1, 10:00" and is_equal_approx(parts["hour"], 10.0)
+			and parts["food"] == 0 and parts["coin"] == 1 and parts["held"].begins_with("holding ") and parts["hunger"] != ""
+			and parts["note"].begins_with("Walking to "), "the status plate's parts read %s" % [parts])
+	check(Game.status_parts({"tick": 0, "food": 2, "coin": 3, "hunger": 100, "asleep": false, "route": null}, me, 144)["hunger"] == "",
+			"a fed body is called hungry")
+
+	# words over heads: yours and those to you are whole wherever they are said; other people's only from close by
+	check(Game.bubble_whole(true, false, 99.0) and Game.bubble_whole(false, true, 99.0), "your own line or one to you is only a mark")
+	check(Game.bubble_whole(false, false, Game.HEAR_TILES) and not Game.bubble_whole(false, false, Game.HEAR_TILES + 0.5),
+			"other people's talk isn't whole within HEAR_TILES and a mark beyond")
+	check(Game.NAME_TILES <= Game.HEAR_TILES and Game.BUBBLE_LINES < Game.BUBBLE_LINES_YOURS, "names or bubbles reach further than talk does")
+
+	# the look (game_look.gd): words clear the surface they sit on, 4.5 to 1 at least and 7 to 1 for the body text
+	# (Xbox Accessibility Guideline 102; WCAG's ratio), a plate taken at its worst, over white
+	check(is_equal_approx(Look.contrast(Color.WHITE, Color.BLACK), 21.0) and is_equal_approx(Look.contrast(Color.RED, Color.RED), 1.0),
+			"the contrast ratio is off")
+	var plate := Look.plate_under(Color.WHITE)
+	for c in [["words", Look.TEXT, 7.0], ["quiet words", Look.MUTED, 4.5], ["your colour", Look.YOU, 4.5], ["the warm colour", Look.WARM, 4.5],
+			["the good colour", Look.GOOD, 4.5], ["the bad colour", Look.BAD, 4.5]]:
+		check(Look.contrast(c[1], plate) >= c[2], "%s on a plate: %.1f to 1, under %.1f" % [c[0], Look.contrast(c[1], plate), c[2]])
+	for paper in [Look.PAPER, Look.PAPER_WARM, Look.PAPER_YOU]:
+		check(Look.contrast(Look.PAPER_INK, paper) >= 7.0, "a bubble's words: %.1f to 1" % Look.contrast(Look.PAPER_INK, paper))
+		check(Look.contrast(Look.PAPER_NAME, paper) >= 4.5, "a bubble's speaker name: %.1f to 1" % Look.contrast(Look.PAPER_NAME, paper))
+	check(Look.contrast(Look.KEY_INK, Look.KEY) >= 7.0, "a keycap's letter: %.1f to 1" % Look.contrast(Look.KEY_INK, Look.KEY))
+	# ... and so does every line that reaches the chat, in whatever colour the feed wrote it (Review of #164: the
+	# feed's red and grey were 3.8 to 1 on a plate). Every colour the client's scripts write is tried, and a new one.
+	var tag := RegEx.create_from_string("color=(#[0-9a-fA-F]{6})")
+	var feed := {"#123456": true}
+	for f in ["inhabit_ui", "ctl_inhabitant", "talk_box", "promise_list", "offer_box", "verb_words"]:
+		for m in tag.search_all(FileAccess.get_file_as_string("res://scripts/%s.gd" % f)):
+			feed[m.get_string(1)] = true
+	check(feed.size() >= 5, "the feed's colours weren't found: %s" % [feed.keys()])
+	for hex in feed:
+		var shown := Look.chat_line("[color=%s]X is asleep and didn't hear you.[/color]" % hex)
+		var got := tag.search(shown)
+		check(got != null and "X is asleep and didn't hear you." in shown and Look.contrast(Color.html(got.get_string(1)), plate) >= 4.5,
+				"a chat line that came in %s is shown as %s" % [hex, shown])
+	check(Look.chat_line("[color=#e07070]no[/color]") == "[color=#%s]no[/color]" % Look.BAD.to_html(false)
+			and Look.chat_line("plain [b]words[/b]") == "plain [b]words[/b]", "a chat line's colour isn't the kit's of the same meaning")
+	check(Look.FS >= 15 and Look.FS_SMALL >= 13, "the clean view's text got smaller")
+	check(is_equal_approx(Look.ease_back(0.0), 0.0) and is_equal_approx(Look.ease_back(1.0), 1.0) and Look.ease_back(0.7) > 1.0
+			and is_equal_approx(Look.ease_out(1.0), 1.0), "the eases don't start at 0, end at 1 and overshoot on the way")
 
 	# how far the map is lit: what a body sees in the open, and to the far corner of the place it stands in
 	var places := {"plaza": {"rect": [-5, -5, 10, 10]}}
@@ -134,7 +180,7 @@ func _init() -> void:
 	check(Game.bubble_s("Hi.") == 5.0 and Game.bubble_s("x".repeat(140)) == 13.0, "a bubble's time doesn't follow its length")
 
 	if bad.is_empty():
-		print("game rules: ok (nearest listener, a name directs the line, the chat's lines, the E list, the status line)")
+		print("game rules: ok (nearest listener, a name directs the line, the chat's lines, the E list, the status line, the look's contrast)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)

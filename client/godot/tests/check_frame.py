@@ -27,7 +27,8 @@ def colours(img, box) -> int:
 
 def clean(path: str) -> int:
     """The clean view (joon 2026-12-07): art in every quarter of the frame, the grass and the status line at the top
-    left, and no panel: the panels' grey background fills no column of the frame."""
+    left on its plate, the keys as keycaps at the bottom left, and no panel: the panels' grey background fills no
+    column of the frame."""
     img = Image.open(path).convert("RGB")
     w, h = img.size
     fails = []
@@ -40,6 +41,14 @@ def clean(path: str) -> int:
         fails.append(f"the map has no grass ({greens} green pixels)")
     if text_pixels(img, (0, 0, 420, 70)) < 60:
         fails.append("no status line at the top left")
+    # the polish (game_look.gd): the status is on a dark plate, and the keys are drawn as keycaps on one at the foot
+    dark = lambda box: sum(n for n, (r, g, b) in _counts(img, box) if (r + g + b) / 3 < 80)
+    if dark((24, 24, 200, 84)) < 176 * 60 // 2:
+        fails.append("the status line has no plate under it")
+    foot = (20, h - 46, 160, h - 16)
+    caps = sum(n for n, (r, g, b) in _counts(img, foot) if r > 225 and g > 220 and 200 < b < 235)
+    if dark(foot) < 140 * 30 // 4 or caps < 300:
+        fails.append(f"no keycaps on a plate at the bottom left ({dark(foot)} dark, {caps} cap pixels)")
     grey = sum(n for n, (r, g, b) in _counts(img, (w * 2 // 3, 0, w, h)) if abs(r - g) < 4 and abs(g - b) < 4 and 60 < r < 90)
     if grey > (w // 3) * h // 2:
         fails.append("the right of the frame is the panels' grey background")
