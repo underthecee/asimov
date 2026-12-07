@@ -75,7 +75,15 @@ jobs:
           python -m asiimov.live --out "$RUNNER_TEMP/gives" --agents 100 --seed 17 --paused --port 8776 &
           for i in $(seq 50); do (echo > /dev/tcp/127.0.0.1/8776) 2>/dev/null && break; sleep 0.2; done
           python scripts/s16b.py op ws://127.0.0.1:8776/ "" step --until 60
-          godot --headless --path client/godot --script res://tests/test_gives_live.gd -- --url ws://127.0.0.1:8776/ --inhabit 29
+          godot --headless --path client/godot --script res://tests/test_gives_live.gd -- --url ws://127.0.0.1:8776/ --inhabit 29 --panels 1
+      - name: The clean view's rules, whom a typed line is for, what the chat and E show (no server)
+        run: godot --headless --path client/godot --script res://tests/test_game.gd
+      - name: In the real client's clean view, a plain line goes to the nearest villager and a name directs it
+        run: |
+          python -m asiimov.live --out "$RUNNER_TEMP/game" --agents 100 --seed 17 --sandbox --paused --port 8777 &
+          for i in $(seq 50); do (echo > /dev/tcp/127.0.0.1/8777) 2>/dev/null && break; sleep 0.2; done
+          python scripts/s16b.py op ws://127.0.0.1:8777/ "" step --until 60
+          godot --headless --path client/godot --script res://tests/test_game_live.gd -- --url ws://127.0.0.1:8777/ --inhabit 29
       - name: The player walks with the keys; the engine holds the tile and the E list is the server's offer (walk-1)
         run: |
           python -m asiimov.live --out "$RUNNER_TEMP/walk" --agents 25 --paused --port 8772 &
@@ -106,8 +114,11 @@ jobs:
           python -m asiimov.live --out "$RUNNER_TEMP/frame" --agents 100 --seed 17 --paused --port 8769 &
           for i in $(seq 50); do (echo > /dev/tcp/127.0.0.1/8769) 2>/dev/null && break; sleep 0.2; done
           python scripts/s16b.py op ws://127.0.0.1:8769/ "" step --until 60
-          xvfb-run -a -s "-screen 0 1600x900x24" godot --path client/godot -- --url ws://127.0.0.1:8769/ --inhabit 29 --screenshot "$RUNNER_TEMP/frame.png"
+          xvfb-run -a -s "-screen 0 1600x900x24" godot --path client/godot -- --url ws://127.0.0.1:8769/ --inhabit 29 --panels 1 --screenshot "$RUNNER_TEMP/frame.png"
           python client/godot/tests/check_frame.py "$RUNNER_TEMP/frame.png"
+          # the default launch is the clean view: the map is the whole frame, with its status line and no panels
+          xvfb-run -a -s "-screen 0 1600x900x24" godot --path client/godot -- --url ws://127.0.0.1:8769/ --inhabit 29 --screenshot "$RUNNER_TEMP/clean.png"
+          python client/godot/tests/check_frame.py "$RUNNER_TEMP/clean.png" --clean
       - name: The AI playtest harness sees the client and types into it (plan/ai-playtest.md)
         run: |
           pip install python-xlib pillow

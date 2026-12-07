@@ -1,5 +1,9 @@
-# Inhabitant mode: a live world as one villager. What the server sent that villager, in words and buttons: the
-# feed, the plan, who is here, what can be done, the Talk box, the Trade panel, and the keys that walk the body.
+# Inhabitant mode: a live world as one villager. Two looks over the same state:
+# - the clean view (the default, joon 2026-12-07): the map fills the screen around your body, a line typed is
+#   said to whoever stands nearest (or whoever it names), and the chat shows what was said. Its rules are
+#   game_rules.gd; the panels below are built and kept hidden, so every line they would show is still followed.
+# - the panels (--panels 1): what the server sent that villager, in words and buttons: the feed, the plan, who is
+#   here, what can be done, the Talk box, the Trade panel. The AI playtest harness and the older tests read these.
 # The rules of each piece are their own files (inhabit_ui.gd, plan_queue.gd, talk_box.gd, walk_keys.gd,
 # offer_box.gd); this holds the state and the widgets. map_view.gd draws the map from this state, and writes
 # map_rects and reach back as it draws.
@@ -11,6 +15,7 @@ const TalkBox := preload("res://scripts/talk_box.gd")
 const Keys := preload("res://scripts/walk_keys.gd")
 const Offer := preload("res://scripts/offer_box.gd")
 const Promises := preload("res://scripts/promise_list.gd")
+const Game := preload("res://scripts/game_rules.gd")
 
 const SIDE_SPLIT := 0.6  # the share of the right column above "What you can do": you, your day and who is here
 const WAIT_LINES := 2    # the line under "What you can do" keeps this many lines' height, whatever it says
@@ -74,6 +79,15 @@ var _menu_key := ""
 var _caught_up := false
 var _talk_key := ""
 var talk_to := -1            # whom the Talk box's line goes to now, or -1
+var game := true             # the clean view (the default); --panels 1 shows the panels instead
+var near_to := -1            # clean view: the nearest villager who can hear you, whom a line goes to by default
+var near_passer := -1        # clean view: the nearest villager walking by that you can call out to
+var aim_now := {}            # clean view: whom the line in the chat box would go to now (game_rules.aim)
+var chat_lines := []         # clean view: the chat's lines, oldest first
+var chat_at := -99.0         # when the chat last got a line, in seconds: it fades a while after
+var chat_open := false       # the chat line is open and takes the keys
+var glide := Vector2.ZERO    # clean view: where your body is drawn when the keys don't have it, catching up with the engine's tile
+var glide_set := false
 
 
 func setup(args: Dictionary) -> void:
@@ -84,6 +98,9 @@ func setup(args: Dictionary) -> void:
 	client.welcomed.connect(_on_inhabit_welcome)
 	client.heard.connect(_on_heard)
 	_build_inhabit_ui()
+	if game:
+		_build_game_ui()
+		zoom = 1.0  # the clean view's own scale (game_rules.VIEW_TILES); the wheel moves it a little
 	for k in ["family", "fire", "play", "menu_scroll", "slider", "clock"]:  # divine verbs and controls aren't an inhabitant's
 		ui[k].visible = false
 	say_once = str(args.get("say", ""))
@@ -93,6 +110,11 @@ func setup(args: Dictionary) -> void:
 func layout(width: float) -> void:
 	## The columns as shares of the (scaled) window, so the panels fit at any scale: the map a third, the right
 	## column about a third with room for its buttons, the feed the rest.
+	if game:  # the map is the screen; the chat keeps to its lower left
+		map_w = width
+		if ui.has("chat"):
+			ui["chat"].offset_right = clampf(width * 0.45, 320.0, 620.0)
+		return
 	map_w = clampf(width * 0.32, 280.0, 560.0)
 	side_w = clampf(width * 0.33, 330.0, 520.0)
 	if ui.has("side"):
@@ -103,6 +125,13 @@ func layout(width: float) -> void:
 
 func process(delta: float) -> void:
 	client.poll()
+	if game:
+		if ui.has("chat"):
+			_walk_keys(delta)
+			_glide(delta)
+			_aim()
+			_chat_draw()
+		return
 	if ui.has("wait"):
 		ui["wait"].text = _wait_text()
 		# two lines' height, whatever it says (measured here: the font isn't known yet when the label is built)
@@ -392,6 +421,177 @@ func _build_inhabit_ui() -> void:
 	ui["talk_note"] = note
 
 
+func _build_game_ui() -> void:
+	## The clean view: the panels are kept and hidden, and over the map sit a chat that fades when nothing is said
+	## and a line to type in, which Enter opens. The line is the Talk box's own, so a line that wasn't heard comes
+	## back to it as before.
+	ui["side"].visible = false
+	ui["feed_box"].visible = false
+	var chat := VBoxContainer.new()
+	chat.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
+	chat.offset_left = 12
+	chat.offset_right = 520
+	chat.offset_top = 120
+	chat.offset_bottom = -34
+	chat.alignment = BoxContainer.ALIGNMENT_END
+	chat.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui["layer"].add_child(chat)
+	ui["chat"] = chat
+	var back := PanelContainer.new()  # a faint dark sheet under the lines, so they read over grass, cobbles and the night
+	var bsb := StyleBoxFlat.new()
+	bsb.bg_color = Color(0.05, 0.06, 0.09, 0.45)
+	bsb.set_corner_radius_all(5)
+	bsb.set_content_margin_all(6)
+	back.add_theme_stylebox_override("panel", bsb)
+	back.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	chat.add_child(back)
+	ui["chat_back"] = back
+	var log := RichTextLabel.new()
+	log.bbcode_enabled = true
+	log.fit_content = true
+	log.scroll_active = false
+	log.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	log.add_theme_constant_override("outline_size", 4)
+	log.add_theme_color_override("font_outline_color", Color(0.06, 0.06, 0.09, 0.95))
+	back.add_child(log)
+	ui["chat_log"] = log
+	var row := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.08, 0.09, 0.13, 0.9)
+	sb.set_corner_radius_all(5)
+	sb.set_content_margin_all(5)
+	row.add_theme_stylebox_override("panel", sb)
+	row.visible = false
+	chat.add_child(row)
+	ui["chat_row"] = row
+	var h := HBoxContainer.new()
+	row.add_child(h)
+	var to := Label.new()
+	to.add_theme_color_override("font_color", Color(0.55, 0.9, 1.0))
+	h.add_child(to)
+	ui["chat_to"] = to
+	var line: LineEdit = ui["talk_line"]
+	line.get_parent().remove_child(line)
+	line.placeholder_text = ""
+	h.add_child(line)
+	line.focus_exited.connect(func():
+		chat_open = false
+		row.visible = false)
+
+
+func _chat_show() -> void:
+	## Enter or T: the chat line opens and takes the keys; Esc or a sent line gives them back to your feet.
+	chat_open = true
+	ui["chat_row"].visible = true
+	ui["talk_line"].grab_focus()
+	ui["talk_line"].caret_column = str(ui["talk_line"].text).length()
+
+
+func _chat_add(line: String) -> void:
+	if line == "":
+		return
+	chat_lines.append(line)
+	if chat_lines.size() > 60:
+		chat_lines.pop_front()
+	chat_at = Time.get_ticks_msec() / 1000.0
+
+
+func _chat_note(text: String, colour := "#8a93a6") -> void:
+	## A line of the client's own in the chat (and the hidden feed): why a line wasn't said, what a first press would give.
+	_append(ui["feed"], "[color=%s]%s[/color]\n" % [colour, text])
+	_chat_add("[color=%s]%s[/color]" % [colour, text])
+
+
+func _chat_draw() -> void:
+	## The chat's last lines; all of the recent ones while the line is open. It fades out 12 seconds after its
+	## last line, and comes back with the next one or with Enter.
+	var log: RichTextLabel = ui["chat_log"]
+	var text := "\n".join(chat_lines.slice(-(12 if chat_open else 6)))
+	if log.text != text:
+		log.text = text
+	var idle := Time.get_ticks_msec() / 1000.0 - chat_at
+	ui["chat_back"].modulate.a = 0.0 if text == "" else (1.0 if chat_open else clampf((14.0 - idle) / 2.0, 0.0, 1.0))
+	if chat_open:
+		ui["chat_to"].text = "Waiting to be heard\u2026" if pending.has("say_to") else Game.aim_label(aim_now, names)
+
+
+func _spots(ids: Array) -> Dictionary:
+	## id -> the tile each of `ids` stands on, from the view (those at your place, and those in sight).
+	var out := {}
+	for p in client.view.get("present", []) + client.view.get("seen", []):
+		if ids.has(int(p["id"])) and p.get("pos") != null:
+			out[int(p["id"])] = Vector2(p["pos"][0], p["pos"][1])
+	return out
+
+
+func _aim() -> void:
+	## Each frame: who stands nearest among those who can hear, and whom the line in the box would go to. While a
+	## line is being written its default listener stays who it was (aipt3: a line keeps whom it was written to).
+	if client.view.is_empty():
+		return
+	var me := me_tiles()
+	var hear := hearers()
+	var spots := _spots(hear)
+	var text := str(ui["talk_line"].text)
+	if not (text.strip_edges() != "" and spots.has(near_to)):
+		near_to = Game.nearest(spots, me, near_to)
+	var pass_by := hailable()
+	var by := _spots(pass_by)
+	near_passer = Game.nearest(by, me, near_passer)
+	by.merge(spots)
+	aim_now = Game.aim(text, hear, pass_by, names, int(client.me.get("id", -1)), near_to, near_passer, by, me)
+	talk_to = int(aim_now["to"])
+	reach = near_to  # whom E's list is about
+
+
+func _glide(delta: float) -> void:
+	## Where your body is drawn while the keys don't have it: it catches up with the engine's tile within a
+	## moment instead of jumping (its own day can walk it 40 tiles in a tick). Drawing only.
+	var engine := Vector2(client.view["pos"][0], client.view["pos"][1]) if not client.view.is_empty() else glide
+	if walking:
+		glide = walk_pos
+		return
+	var d := glide.distance_to(engine)
+	if not glide_set or d > 60.0:
+		glide = engine
+		glide_set = not client.view.is_empty()
+		return
+	glide = glide.move_toward(engine, maxf(Game.WALK_TILES_S, d * 3.0) * delta)
+
+
+func _say_game() -> void:
+	## Enter in the chat line: the line goes to whoever it names among those who can hear, else to whoever stands
+	## nearest. Nothing is picked from a list. With nobody to hear it the line is kept and the chat says why.
+	var box: LineEdit = ui["talk_line"]
+	var text := str(box.text).strip_edges()
+	if text == "":
+		box.release_focus()
+		return
+	if client.view.get("asleep", false):
+		_chat_note("You are asleep. Your line is kept.", "#e07070")
+		return
+	if not pending.is_empty():
+		_chat_note("Not said yet: your last line is still on its way. Press Enter again in a moment.", "#e07070")
+		return
+	_aim()
+	var t := int(aim_now.get("to", -1))
+	var who := str(names.get(t, "them"))
+	match str(aim_now.get("how", "")):
+		"say":
+			pending = {"id": client.act("say", t, "", text), "label": "Say to %s" % who,
+					"tick": int(client.view["tick"]), "say_to": t}
+			asked[t] = Words.reads_like_ask(text)
+			last_said[t] = text
+			box.text = ""
+			box.release_focus()
+		"hail":  # walking by, too far for a line: they stop and wait, and the line is kept for when you reach them
+			_choose("hail", t, "", Words.action_label("hail", who))
+			_chat_note("You call out to %s. Walk up to them: your line is kept." % who)
+			box.release_focus()
+		_:
+			_chat_note("%s Your line is kept." % str(aim_now.get("why", "")), "#e07070")
+
+
 func _ask_hint() -> void:
 	var hint: Label = ui["talk_hint"]
 	hint.text = Words.ask_hint(str(ui["talk_line"].text), int(ui["talk_chip"].selected), _typed())
@@ -460,6 +660,13 @@ func _feed(evs: Array) -> void:
 		if line != "":
 			var at := "[color=#8a93a6]%s[/color]  %s\n" % [Words.clock(int(e["tick"]), client.ticks_per_day()).split(", ")[1], line]
 			_append(ui["feed"], at)
+			# clean view: the chat takes the lines worth reading as they happen (a change to what you carry has
+			# its green line from _pin_goods); the day's backlog stays out of it
+			if game and moved == "" and _fresh(int(e["tick"])) and Game.in_chat(e, int(client.me["id"])):
+				if Game.yours(e, int(client.me["id"])):
+					_chat_add(line)
+				elif _within(whose, Game.HEAR_TILES):  # other people's talk, from close by, in a quieter colour
+					_chat_add("[color=#c3c8d6]%s[/color]" % line)
 			if e["kind"] == "reply" and str(e["data"].get("next", "")) == "leave" and e["data"].get("with") != null \
 					and int(e["data"]["with"]) == int(client.me["id"]):
 				leaving[int(e["actor"])] = int(e["tick"])  # pt11: not a Talk target while they walk off
@@ -477,6 +684,19 @@ func _pin_goods(tick: int, line: String) -> void:
 			Words.clock(tick, client.ticks_per_day()).split(", ")[1], line])
 	goods_pin = goods_pin.slice(-2)
 	ui["goods"].text = "\n".join(goods_pin)
+	if game and _fresh(tick):
+		_chat_add("[color=#80d080]%s[/color]" % line)
+
+
+func _within(id: int, tiles: float) -> bool:
+	## Whether villager `id` stands within `tiles` of your body, by the view's tiles.
+	var at := _spots([id])
+	return at.has(id) and me_tiles().distance_to(at[id]) <= tiles
+
+
+func _fresh(tick: int) -> bool:
+	## Whether an event of this tick is news: of the view's tick or the one before, not from the day's backlog.
+	return client.view.is_empty() or tick >= int(client.view["tick"]) - 1
 
 
 func _check_goods(v: Dictionary) -> void:
@@ -529,6 +749,10 @@ func _on_heard(m: Dictionary) -> void:
 	var line := Words.heard(m, client.ticks_per_day())
 	if line != "":
 		_append(ui["said"], line + "\n")
+		if game and (m.get("to_player", false) or Game.overheard(m.get("lines", []),
+				_spots(m.get("lines", []).map(func(x): return int(x.get("who", -1)))), me_tiles(), int(client.me["id"]))):
+			var words := line.substr(line.find("[/color]  ") + 10) if line.begins_with("[color=#8a93a6]") else line  # without its time
+			_chat_add(words.replace("\n         ", "\n") if m.get("to_player", false) else "[color=#c3c8d6]%s[/color]" % words.replace("\n         ", "\n"))
 	var lines: Array = m.get("lines", [])
 	for i in lines.size():  # one after another, as a conversation is spoken; thinking aloud gets no bubble
 		if str(lines[i].get("to", "")) == "self":
@@ -541,7 +765,7 @@ func _bubble(who: int, text: String, to_me: bool, delay: float) -> void:
 	## V3: words over their speaker, for BUBBLE_S seconds (drawing only; the log keeps every line).
 	bubbles = bubbles.filter(func(b): return b["who"] != who or b["born"] > Time.get_ticks_msec() / 1000.0)
 	bubbles.append({"who": who, "text": text, "mine": who == int(client.me["id"]), "to_me": to_me,
-			"born": Time.get_ticks_msec() / 1000.0 + delay})
+			"born": Time.get_ticks_msec() / 1000.0 + delay, "life": Game.bubble_s(text) if game else 6.0})
 
 
 func _on_inhabit_tick(m: Dictionary) -> void:
@@ -612,6 +836,8 @@ func on_ack(m: Dictionary) -> void:
 			_refresh_inhabit()
 	elif m["status"] == "rejected" and pending.get("id") == m["id"]:
 		_append(ui["feed"], "[color=#e07070]Not sent: %s (%s).[/color]\n" % [pending["label"], m.get("reason", "")])
+		if game:
+			_chat_add("[color=#e07070]Not sent: %s (%s).[/color]" % [pending["label"], m.get("reason", "")])
 		if pending.get("step", false):
 			plan_state = "failed: " + str(m.get("reason", "rejected"))
 		if pending.has("say_to"):  # aipt3: a refused line isn't dropped either
@@ -721,6 +947,8 @@ func hearers() -> Array:
 func _refresh_talk() -> void:
 	## Whom the line goes to is the Talk box's own rule (talk_box.gd): a pick stays the pick, and a line being
 	## written keeps its listener.
+	if game:  # the clean view has no list: whom a line goes to is worked out each frame (_aim)
+		return
 	var v: Dictionary = client.view
 	talk_order = Keys.stable(talk_order, hearers())  # hold-2: the list keeps its order as people come and go
 	var ids := talk_order
@@ -760,6 +988,9 @@ func _refresh_talk() -> void:
 
 
 func _say() -> void:
+	if game:
+		_say_game()
+		return
 	var box: LineEdit = ui["talk_line"]
 	var text := str(box.text).strip_edges()
 	if text == "":
@@ -799,6 +1030,14 @@ func _return_line(t: int) -> void:
 	if not last_said.has(t):
 		return
 	var box: LineEdit = ui["talk_line"]
+	if game:  # the feed's own line has said they didn't hear; the words go back in the chat line if it is empty
+		if str(box.text).strip_edges() == "":
+			box.text = str(last_said[t])
+			_chat_note("Your line is kept: press Enter twice to say it again.")
+		else:
+			_chat_note("What they didn't hear: \u201c%s\u201d" % str(last_said[t]).replace("[", "[lb]"))
+		last_said.erase(t)
+		return
 	var back := TalkBox.lost(str(box.text), str(last_said[t]), str(names.get(t, "them")))
 	if back["returned"]:
 		# aipt2 x12: a click put the caret inside the old line and new words went into its middle. The
@@ -835,8 +1074,12 @@ func _choose(action: String, target: int, place: String, label: String, thing: i
 		armed = {"action": action, "target": target, "thing": thing, "at": Time.get_ticks_msec()}
 		var price := int(client.view.get("food_price", 0))
 		var short: String = (Words.short_for(action, price) if Words.SHORT.has(action) else label) if thing < 0 else label
-		_append(ui["feed"], "[color=#f0c060]%s[/color]\n" % Words.confirm_line(action, short,
-				str(names.get(target, "them")), price))
+		if game:
+			_chat_note(Words.confirm_line(action, short, str(names.get(target, "them")), price,
+					"Press E and pick it again to give it."), "#f0c060")
+		else:
+			_append(ui["feed"], "[color=#f0c060]%s[/color]\n" % Words.confirm_line(action, short,
+					str(names.get(target, "them")), price))
 		_refresh_inhabit()
 		return
 	if planning:  # a thing is acted on now
@@ -988,7 +1231,9 @@ func can_walk() -> bool:
 
 func me_tiles() -> Vector2:
 	## Where your body is drawn, in tiles: where the keys have walked it, else where the engine has it.
-	return walk_pos if walking else Vector2(client.view["pos"][0], client.view["pos"][1])
+	if walking:
+		return walk_pos
+	return glide if game and glide_set else Vector2(client.view["pos"][0], client.view["pos"][1])
 
 
 func _walk_keys(delta: float) -> void:
@@ -1012,7 +1257,9 @@ func _walk_keys(delta: float) -> void:
 			walking = true
 			walk_pos = engine
 		e_items = []
-		walk_pos = Keys.step(walk_pos, dir, Keys.speed(per_tick, client.tps) * delta, client.welcome["verbs"]["act"]["to"])
+		# the clean view walks at a person's pace on its close-up map; the engine allows more, so it always follows
+		var tiles_s := minf(Keys.speed(per_tick, client.tps), Game.WALK_TILES_S) if game else Keys.speed(per_tick, client.tps)
+		walk_pos = Keys.step(walk_pos, dir, tiles_s * delta, client.welcome["verbs"]["act"]["to"])
 		if absf(walk_pos.x - engine.x) + absf(walk_pos.y - engine.y) > 2.5 * per_tick:
 			walk_pos = engine  # the engine fell far behind what the screen showed: its tile stands
 		_walk_want()
@@ -1058,6 +1305,11 @@ func _e_key() -> void:
 	if not e_items.is_empty():
 		e_items = []
 		return
+	if game:
+		e_items = Game.items(client.view, near_to, names)
+		if e_items.is_empty():
+			_chat_note("Nothing to pick up, hand over or use here.")
+		return
 	e_items = Keys.items(client.view, reach, names, hearers().has(reach))
 
 
@@ -1085,7 +1337,41 @@ func _talk_with(t: int) -> void:
 	ui["talk_line"].grab_focus()
 
 
+func _game_input(ev: InputEvent) -> void:
+	## The clean view's keys: Enter or T opens the chat line, E lists what can be done here and 1 to 9 pick from
+	## it, Y and N answer whoever asked you for something, the wheel zooms a little. Nothing is clicked.
+	if ev is InputEventKey and ev.pressed and not ev.echo and not (ev.ctrl_pressed or ev.meta_pressed or ev.alt_pressed):
+		var ask := Game.ask_prompt(client.view)
+		var handled := true
+		if ev.keycode in [KEY_ENTER, KEY_KP_ENTER] or ev.physical_keycode == KEY_T:
+			e_items = []
+			_chat_show()
+		elif ev.physical_keycode == KEY_E:
+			_e_key()
+		elif ev.keycode == KEY_ESCAPE:
+			e_items = []
+		elif ev.keycode >= KEY_1 and ev.keycode <= KEY_9 and not e_items.is_empty():
+			_e_pick(ev.keycode - KEY_1)
+		elif not ask.is_empty() and ev.physical_keycode in [KEY_Y, KEY_N]:
+			var act := "agree" if ev.physical_keycode == KEY_Y else "decline"
+			_choose(act, int(ask["from"]), "", Words.action_label(act, str(names.get(int(ask["from"]), "them"))))
+		else:
+			handled = false
+		if handled:
+			get_viewport().set_input_as_handled()
+	elif ev is InputEventMouseButton and ev.pressed:
+		if ev.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+			zoom = clampf(zoom * (1.1 if ev.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.1), Game.ZOOM[0], Game.ZOOM[1])
+		elif ev.button_index == MOUSE_BUTTON_LEFT:
+			get_viewport().gui_release_focus()  # a click on the map gives the keys back to your feet
+		get_viewport().set_input_as_handled()
+
+
 func unhandled_input(ev: InputEvent) -> void:
+	if game:
+		if not client.view.is_empty():
+			_game_input(ev)
+		return
 	if ev is InputEventKey and ev.pressed and not ev.echo \
 			and not (ev.ctrl_pressed or ev.meta_pressed or ev.alt_pressed) and can_walk():
 		var handled := true
@@ -1126,6 +1412,9 @@ func _refresh_inhabit() -> void:
 	var v: Dictionary = client.view
 	if v.is_empty():
 		return
+	if game:  # the clean view draws its status from the view each frame; only the promises' lines are followed
+		_refresh_promises()
+		return
 	var per_day := client.ticks_per_day()
 	if trade_once and not v.get("offer", {}).get("offer", []).is_empty():
 		trade_once = false
@@ -1159,6 +1448,8 @@ func _refresh_promises() -> void:
 	var now := int(client.view["tick"])
 	for line in Promises.due_soon(promises, int(client.me["id"]), names, now, promises_soon):
 		_append(ui["feed"], "[color=#8a93a6]%s[/color]  %s\n" % [Words.clock(now, client.ticks_per_day()).split(", ")[1], line])
+		if game:
+			_chat_add(line)
 	var said := Promises.lines(promises, int(client.me["id"]), names, now)
 	ui["promises"].visible = not said.is_empty()  # shown while a promise stands, a broken word is unmended, or one was kept today
 	ui["promises_head"].visible = not said.is_empty()

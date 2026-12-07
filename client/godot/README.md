@@ -10,6 +10,43 @@ The Python engine is the only source of truth, over protocol 3 (`plan/client-pro
     python client/godot/tools/make_playback.py runs/demo runs/demo/playback.json.gz   # a playback pack (G7)
     godot --path client/godot -- --log runs/demo/playback.json.gz     # the same world with holdings; click a place
 
+## Playing as a villager: the clean view (2026-12-07)
+
+    godot --path client/godot -- --url ws://127.0.0.1:8765/ --inhabit 29            # full screen (F11, or --windowed 1, for a window)
+    godot --path client/godot -- --url ws://127.0.0.1:8765/ --inhabit 29 --panels 1 # the panels below instead
+
+`--inhabit` opens the clean view: the map fills the screen around your body, drawn close up, 13 tiles from top to
+foot, which is what a body sees in the open (worldmap.SEE each way); past what it can see the map dims. It shows
+only what the server sent that villager. There are no panels and nothing to click.
+
+- **WASD or the arrows** walk, at 5 tiles a second at most (the engine allows more, so it always follows).
+- **Enter or T** opens the chat line. A line goes to **whoever stands nearest** among those who can hear you (the
+  ringed one, named in a tag; the engine's own reach: at your place, or within a tile in the open). A line that
+  **speaks to someone by name** ("Vori, ...", "hey Vori!", "..., Vori?") goes to that one if they can hear,
+  wherever they stand. The chat line says whom before you send. Someone named who is walking by in sight is called
+  out to and stops; someone named who is out of earshot gets nothing, and neither does anyone else: the line is
+  kept. A line still has one listener, as the engine has it (`sim_talk.py` `_say`); talk about someone ("Vori stole
+  my bread") is not talk to them.
+- **The chat**, lower left, shows what was said to you and by you, other people's talk from within 4 tiles, what
+  changed hands, promises made, kept and broken, and why something of yours didn't work. It fades after a while;
+  Enter brings it back. Words also show over their speakers.
+- **E** lists what has no other way to be done: hand food or coin to the one beside you, hand over what you owe,
+  pick up, use or put down a thing, buy at the market, go to work. **1 to 9** pick. A give still takes two picks.
+- **Y / N** answer a villager who asked you for something.
+- The top left says who you are, the time, what you carry and what your body needs.
+
+Left off the screen for now: the action menu, the plan queue, the Trade panel and the Promises list, the "ask
+for" chips (a world started with `--sandbox` gives on plain words) and click-to-walk. `--panels 1` shows all of
+them, and the AI playtest harness (`scripts/aiplay.py`) launches with it.
+
+`scripts/game_rules.gd` holds the rules (whom a line is for, the chat's lines, the E list, the status line),
+`ctl_inhabitant.gd` the state and the chat's widgets, and `map_view.gd` (`_draw_game`) the drawing. The panels
+are still built and kept hidden, so the lines they would show are still followed. `tests/test_game.gd` checks the
+rules; `tests/test_game_live.gd` says a line in the real client to the nearest villager and to a named one, against
+a live world, and with `--shots DIR` under a display saves a frame of each step.
+
+## The pieces
+
 - `scripts/world_model.gd` rebuilds who is where from events alone. The engine moves villagers only in
   `activity`, `arrive` and (a player's walked step, walk-1) `moved` events, and positions mirror the engine's (space-1): a villager at a place stands on its slot there (`slot`, worldmap.slot's arithmetic), a walker where worldmap.position puts it, at a tick boundary (`position`) or at a time inside a tick (`pos_at`). `test_positions.gd` holds both to the engine. The lerp between boundaries in a recorded world is for drawing only.
 - `scripts/live_client.gd` speaks protocol 3: in god scope hello, backlog, ticks, acks, `fire` and controls; in inhabitant scope (`--inhabit N`) its villager's view, witnessed events and `act`. The action menu is the server's `offer`, one button per action (and person it may name), never computed in GDScript.
@@ -25,8 +62,8 @@ The Python engine is the only source of truth, over protocol 3 (`plan/client-pro
 - `tests/test_inhabit.gd` (bar 6): inhabits a villager while a god client steps the world, presses menu buttons and checks every applied act's receipt arrives in its own stream.
 - `scripts/main.gd` is the window: the launch's arguments, the scale, the bar along the bottom (play/pause, the timeline's
   scrubber, the clock) and each frame. The launch picks one controller (`scripts/ctl.gd` is what main asks of it):
-  `ctl_playback.gd` for a log or a pack, `ctl_inhabitant.gd` with `--inhabit` (the feed, the plan, Talk, Trade, the
-  keys), else `ctl_god.gd` (the whole village, and fire). `scripts/map_view.gd` draws the map under the panels from
+  `ctl_playback.gd` for a log or a pack, `ctl_inhabitant.gd` with `--inhabit` (the clean view; with `--panels 1`
+  the feed, the plan, Talk, Trade, the keys), else `ctl_god.gd` (the whole village, and fire). `scripts/map_view.gd` draws the map under the panels from
   the controller's state. (One file, `main.gd`, until the split of 2026-12-03; the functions moved whole.)
 
 ## Tests (headless, also in CI: `.github/workflows/godot.yml`, the pinned binary, SHA-512 checked)

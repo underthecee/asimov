@@ -22,7 +22,9 @@ don't depend on how the tester played.
 2. **Tester:** `python scripts/aiplay.py start DIR --url wss://POD-8765.proxy.runpod.net/ --inhabit N
    --token T --size 1440x900 --record` (add `--relay` from a cloud container, whose TLS gateway Godot doesn't
    trust; the token is on godot's command line, visible in `ps`, which is fine on a private machine), then an agent that can read images follows the brief below, using
-   only `aiplay.py` on DIR. `aiplay.py stop DIR` ends the session (the player leaves).
+   only `aiplay.py` on DIR. `aiplay.py stop DIR` ends the session (the player leaves). The harness opens the
+   client with `--panels 1`: the brief below and past sessions read the panels, not the clean view a plain
+   `--inhabit` launch shows since 2026-12-07 (client/godot/README.md).
 3. **Report:** fetch the run directory, then `python scripts/aiplay_report.py RUN_DIR DIR` writes
    `rows.json` and `report.md`. A second agent grades `rows.json` by the rubric below into
    `DIR/grades.json`; run the report again to fold in the grades and the tester's `DIR/form.md`.

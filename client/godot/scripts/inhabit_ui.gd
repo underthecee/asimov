@@ -176,13 +176,14 @@ static func needs_confirm(armed: Dictionary, action: String, target: int, thing:
 			and int(armed.get("thing", -1)) == thing and now_ms - int(armed.get("at", 0)) <= CONFIRM_MS)
 
 
-static func confirm_line(action: String, label: String, who: String, price: int) -> String:
-	## What the first press of a give says: what would go, to whom, and how to send it.
+static func confirm_line(action: String, label: String, who: String, price: int, how := "") -> String:
+	## What the first press of a give says: what would go, to whom, and how to send it (`how`: the clean view's
+	## own words for that, where there is no button to press again).
 	var what := "%s %d coin, a meal's price" % [who, price] if action == "give_coin" else \
 			("%s 1 food" % who if action == "give_food" else "")
 	if what == "":
-		return "%s? Press it again to do it." % label
-	return "Give %s? Press \"%s\" again to give it." % [what, label]
+		return "%s? %s" % [label, how if how != "" else "Press it again to do it."]
+	return "Give %s? %s" % [what, how if how != "" else "Press \"%s\" again to give it." % label]
 
 
 static func short_for(action: String, price: int) -> String:

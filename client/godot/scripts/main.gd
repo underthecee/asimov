@@ -1,6 +1,9 @@
 # The client: draws the map from genesis, villagers from events, a timeline with a scrubber, and sends fire.
 #   godot --path client/godot -- --url ws://127.0.0.1:8765/     live, against python -m asiimov.live
-#   ... --url URL --inhabit 3 [--token T]                         live as villager 3: what it sees, in words, and
+#   ... --url URL --inhabit 3 [--token T]                         live as villager 3, full screen: the map around
+#                                                                 its body, and a chat line (Enter); F11 or
+#                                                                 --windowed 1 for a window
+#   ... --url URL --inhabit 3 --panels 1                          the same in panels: what it sees, in words, and
 #                                                                 its action menu
 #   ... --ui-scale 1.5                                            everything larger (default 1.25, times the screen's
 #                                                                 own scale); Ctrl/Cmd + and - change it while playing
@@ -49,12 +52,19 @@ func _ready() -> void:
 		ctl = Playback.new()
 	elif args.has("inhabit"):
 		ctl = Inhabitant.new()
+		ctl.game = not args.has("panels")  # before the first layout: the clean view, or the panels
 	else:
 		ctl = God.new()
 	add_child(ctl)
+	# The clean view (the default for --inhabit) takes the whole screen; --windowed 1 keeps a window, and so does
+	# a launch that saves one frame or shows the panels. F11 goes between the two.
+	var whole: bool = ctl is Inhabitant and not (args.has("panels") or args.has("windowed") or args.has("screenshot")) \
+			and DisplayServer.get_name() != "headless"
+	if whole:
+		get_window().mode = Window.MODE_FULLSCREEN
 	# A Retina screen gets a window sized to it; at scale 1 (CI, aiplay, most monitors) the window keeps its
 	# size, from the project or --resolution (Godot strips engine flags from the args, so they can't be read).
-	_apply_scale(DisplayServer.screen_get_scale() > 1.0)
+	_apply_scale(DisplayServer.screen_get_scale() > 1.0 and not whole)
 	get_window().size_changed.connect(_layout)  # the window, not the viewport: in canvas_items mode the viewport keeps its units
 	get_window().dpi_changed.connect(_layout)  # moved to a screen of another scale (review of #92)
 	_build_ui()
@@ -182,6 +192,11 @@ func _unhandled_input(ev: InputEvent) -> void:
 		# P-pass: Ctrl/Cmd + and - make everything larger or smaller, Ctrl/Cmd 0 goes back to the start size.
 		ui_scale = 1.25 if ev.keycode == KEY_0 else clampf(ui_scale * (1.1 if ev.keycode in [KEY_EQUAL, KEY_PLUS, KEY_KP_ADD] else 1 / 1.1), 0.6, 3.0)
 		_layout()
+		get_viewport().set_input_as_handled()
+		return
+	if ev is InputEventKey and ev.pressed and not ev.echo and ev.keycode == KEY_F11:
+		var w := get_window()
+		w.mode = Window.MODE_WINDOWED if w.mode == Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
 		get_viewport().set_input_as_handled()
 		return
 	ctl.unhandled_input(ev)

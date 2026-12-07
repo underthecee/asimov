@@ -99,7 +99,8 @@ def start(a):
         else:
             raise SystemExit(f"the relay did not start; see {a.dir}/client.log")
     cmd = ["godot", "--path", os.path.join(REPO, "client", "godot"), "--resolution", f"{w}x{h}", "--position", "0,0",
-           "--", "--url", url, "--inhabit", str(a.inhabit)]
+           "--", "--url", url, "--inhabit", str(a.inhabit),
+           "--panels", "1"]  # the harness's docs, smoke and past sessions read the panels; the clean view is the default launch
     env = {**os.environ, "DISPLAY": f":{n}"}
     pids["godot"] = run(cmd + (["--token", a.token] if a.token else []), env=env)
     if a.record:  # a small film of the whole session: what the agent saw, for a person to check
