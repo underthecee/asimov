@@ -2,6 +2,8 @@
 with its art and the state, plan and talk panels, not merely a non-blank frame.
 
     python client/godot/tests/check_frame.py SHOT.png
+    python client/godot/tests/check_frame.py SHOT.png --clean    the clean view (the default launch): the map is the
+                                                                 whole frame, with a status line and no panels
 
 Regions are the client's fixed layout at its default 1280x800 window: the map at the left, "What's happening"
 and "Said near you" in the middle, "You" / "Today's plan" / "Here with you" at the right."""
@@ -21,6 +23,30 @@ def text_pixels(img, box) -> int:
 
 def colours(img, box) -> int:
     return len(_counts(img, box))
+
+
+def clean(path: str) -> int:
+    """The clean view (joon 2026-12-07): art in every quarter of the frame, the grass and the status line at the top
+    left, and no panel: the panels' grey background fills no column of the frame."""
+    img = Image.open(path).convert("RGB")
+    w, h = img.size
+    fails = []
+    for name, box in {"top left": (0, 0, w // 2, h // 2), "top right": (w // 2, 0, w, h // 2),
+                      "bottom left": (0, h // 2, w // 2, h), "bottom right": (w // 2, h // 2, w, h)}.items():
+        if colours(img, box) < 40:
+            fails.append(f"no map art in the {name} quarter")
+    greens = sum(n for n, (r, g, b) in _counts(img, (0, 0, w, h)) if g > r + 30 and g > b + 30)
+    if greens < w * h // 10:
+        fails.append(f"the map has no grass ({greens} green pixels)")
+    if text_pixels(img, (0, 0, 420, 70)) < 60:
+        fails.append("no status line at the top left")
+    grey = sum(n for n, (r, g, b) in _counts(img, (w * 2 // 3, 0, w, h)) if abs(r - g) < 4 and abs(g - b) < 4 and 60 < r < 90)
+    if grey > (w // 3) * h // 2:
+        fails.append("the right of the frame is the panels' grey background")
+    for f in fails:
+        print("FAIL:", f)
+    print("clean frame ok" if not fails else f"{len(fails)} checks failed", f"({w}x{h})")
+    return 1 if fails else 0
 
 
 def main(path: str) -> int:
@@ -44,4 +70,4 @@ def main(path: str) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1]))
+    sys.exit(clean(sys.argv[1]) if "--clean" in sys.argv[2:] else main(sys.argv[1]))

@@ -30,14 +30,25 @@ static func roof_tint(name: String) -> Color:
 	return Color.from_hsv(float(h) / 12.0, 0.45, 0.92)
 
 
-static func ground(ci: CanvasItem, area: Rect2, tile_px: float) -> void:
+static func _cells(area: Rect2, tile_px: float, clip: Rect2) -> Rect2i:
+	## The tiles of `area` to draw, as [first, one past last) along x and y: all of them, or with a `clip` (a
+	## rect with a size) only those that touch it, so a close-up doesn't draw the whole map each frame.
+	var n := Vector2i(ceili(area.size.x / tile_px), ceili(area.size.y / tile_px))
+	if clip.size == Vector2.ZERO:
+		return Rect2i(Vector2i.ZERO, n)
+	var a := Vector2i(((clip.position - area.position) / tile_px).floor()).clamp(Vector2i.ZERO, n)
+	var b := Vector2i(((clip.end - area.position) / tile_px).ceil()).clamp(Vector2i.ZERO, n)
+	return Rect2i(a, b - a)
+
+
+static func ground(ci: CanvasItem, area: Rect2, tile_px: float, clip := Rect2()) -> void:
 	var g := tex("grass")
 	if g == null:
 		ci.draw_rect(area, Color(0.2, 0.26, 0.2))
 		return
-	var n := Vector2i(ceili(area.size.x / tile_px), ceili(area.size.y / tile_px))
-	for y in n.y:
-		for x in n.x:
+	var c := _cells(area, tile_px, clip)
+	for y in range(c.position.y, c.end.y):
+		for x in range(c.position.x, c.end.x):
 			ci.draw_texture_rect(g, Rect2(area.position + Vector2(x, y) * tile_px, Vector2.ONE * tile_px), false)
 
 
@@ -46,13 +57,13 @@ static func path(ci: CanvasItem, a: Vector2, b: Vector2, width: float) -> void:
 	ci.draw_line(a, b, Color(0.66, 0.52, 0.35), maxf(width * 0.35, 1.0))
 
 
-static func _fill(ci: CanvasItem, rect: Rect2, name: String, tile_px: float) -> void:
+static func _fill(ci: CanvasItem, rect: Rect2, name: String, tile_px: float, clip := Rect2()) -> void:
 	var t := tex(name)
 	if t == null:
 		return
-	var n := Vector2i(ceili(rect.size.x / tile_px), ceili(rect.size.y / tile_px))
-	for y in n.y:
-		for x in n.x:
+	var c := _cells(rect, tile_px, clip)
+	for y in range(c.position.y, c.end.y):
+		for x in range(c.position.x, c.end.x):
 			var cell := Rect2(rect.position + Vector2(x, y) * tile_px, Vector2.ONE * tile_px).intersection(rect)
 			if cell.size.x > 0 and cell.size.y > 0:
 				ci.draw_texture_rect_region(t, cell, Rect2(Vector2.ZERO, cell.size / tile_px * 16.0))
@@ -64,36 +75,43 @@ static func _sprite(ci: CanvasItem, name: String, centre: Vector2, px: float, mo
 		ci.draw_texture_rect(t, Rect2(centre - Vector2(px, px) / 2.0, Vector2(px, px)), false, mod)
 
 
-static func place(ci: CanvasItem, name: String, rect: Rect2, tile_px: float) -> bool:
-	## Draws one place; false if the art is missing (the caller draws its plain rect).
+static func place(ci: CanvasItem, name: String, rect: Rect2, tile_px: float, clip := Rect2()) -> bool:
+	## Draws one place; false if the art is missing (the caller draws its plain rect). `clip`: see _cells; given
+	## one, the place is drawn for a close-up.
 	if tex("grass") == null:
 		return false
 	var c := rect.get_center()
 	var s := minf(rect.size.x, rect.size.y)
-	if name.begins_with("home"):
+	if name.begins_with("home") and clip.size != Vector2.ZERO:
+		# close up, a home is its yard with the house at the back, so the family stands before it, not on its roof
+		_fill(ci, rect, "dirt", tile_px, clip)
+		var back := Vector2(c.x, rect.position.y + s * 0.3)
+		_sprite(ci, "house_base", back, s * 0.6)
+		_sprite(ci, "house_roof", back, s * 0.6, roof_tint(name))
+	elif name.begins_with("home"):
 		_sprite(ci, "house_base", c, s * 1.15)
 		_sprite(ci, "house_roof", c, s * 1.15, roof_tint(name))
 	elif name == "plaza":
-		_fill(ci, rect, "cobble", tile_px)
-		_sprite(ci, "well", c, s * 0.5)
+		_fill(ci, rect, "cobble", tile_px, clip)
+		_sprite(ci, "well", c, minf(s * 0.5, tile_px * 2.5))  # a close-up's tiles are large: the well stays a well
 	elif name == "market":
-		_fill(ci, rect, "dirt", tile_px)
+		_fill(ci, rect, "dirt", tile_px, clip)
 		for i in 3:
 			_sprite(ci, "stall", rect.position + Vector2(rect.size.x * (i + 0.5) / 3.0, rect.size.y * 0.5), minf(rect.size.x / 3.0, rect.size.y) * 0.95)
 	elif name == "workshop":
-		_fill(ci, rect, "dirt", tile_px)
+		_fill(ci, rect, "dirt", tile_px, clip)
 		_sprite(ci, "workshop", c, s * 1.1)
 	elif name == "field":
-		_fill(ci, rect, "crops", tile_px)
+		_fill(ci, rect, "crops", tile_px, clip)
 	elif name == "woods":
-		_fill(ci, rect, "woodsfloor", tile_px)
+		_fill(ci, rect, "woodsfloor", tile_px, clip)
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 7  # the same trees every frame
 		var tp := tile_px * 1.2
 		for i in int(rect.size.x * rect.size.y / (tp * tp) * 0.6):
 			_sprite(ci, "tree", rect.position + Vector2(rng.randf_range(tp / 2, rect.size.x - tp / 2), rng.randf_range(tp / 2, rect.size.y - tp / 2)), tp)
 	else:
-		_fill(ci, rect, "dirt", tile_px)
+		_fill(ci, rect, "dirt", tile_px, clip)
 	return true
 
 

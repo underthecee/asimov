@@ -1,0 +1,190 @@
+# The clean view's rules, apart from its widgets (joon 2026-12-07: "a clean, gamelike experience ... the nearest
+# person is the one who listens by default, people in proximity can also hear their name"). ctl_inhabitant.gd holds
+# the state and map_view.gd draws; this decides whom a typed line is for, which lines the chat shows, what E lists
+# and what the status line says. It reads what the server sent and decides nothing about the world: the engine
+# still checks every act, and a line still has one listener (sim_talk.py `_say`).
+extends RefCounted
+
+const Words := preload("res://scripts/inhabit_ui.gd")
+const TalkBox := preload("res://scripts/talk_box.gd")
+const LiveClient := preload("res://scripts/live_client.gd")
+
+const VIEW_TILES := 13.0   # tiles from the top of the screen to its foot at zoom 1: worldmap.SEE each way and your own
+const SEE := 6.0           # worldmap.SEE: how far a body in the open sees
+const WALK_TILES_S := 5.0  # the keys walk the body this fast at most (the engine allows more; walk_keys.speed)
+const NAME_TILES := 6.0    # those this near are named over their heads
+const HEAR_TILES := 4.0    # the chat takes other people's talk from this near; further off it is a bubble on the map
+const KEEP_TILES := 1.0    # the listener changes only for someone nearer by more than this
+const ZOOM := [0.75, 1.6]  # the wheel's range: never out to the whole map
+
+# What E lists in the clean view: handing something over to the one beside you, what lies in reach, and the two
+# acts that have no other way to be done. Asking, buying from someone and promising are said in words; walking is
+# the keys'. Everything else the server offers stays off the screen for now.
+const E_PERSON := ["give_food", "give_coin", "settle"]
+const E_HERE := ["buy_food", "work"]
+
+# The events whose line the chat shows: words said, what an ask or an offer came to, promises, and the few things
+# the world does to your body. People coming and going, meals and work are on the map or in the status line.
+const CHAT := ["said", "reply", "voiced", "ask", "offered", "deal", "contract", "kept", "breach", "missed", "mended",
+		"came", "handback", "halt", "fire", "sick", "recover"]
+
+
+static func nearest(spots: Dictionary, me: Vector2, keep := -1) -> int:
+	## The villager standing nearest `me` among `spots` (id -> its tile), or -1. `keep`, the one picked last, stays
+	## the pick while still among them unless another stands nearer by more than KEEP_TILES, so two people at
+	## about the same distance don't swap places as listener from frame to frame. Ties go to the lower id.
+	var best := -1
+	var best_d := INF
+	for id in spots:
+		var d: float = me.distance_to(spots[id])
+		if d < best_d or (d == best_d and int(id) < best):
+			best = int(id)
+			best_d = d
+	if spots.has(keep) and best != keep and me.distance_to(spots[keep]) - best_d <= KEEP_TILES:
+		return keep
+	return best
+
+
+static func aim(text: String, hearers: Array, passers: Array, names: Dictionary, me_id: int, near: int, near_passer: int) -> Dictionary:
+	## Whom a typed line is for: {how, to, why}. `how` is "say" (the line goes to `to`), "hail" (`to` is walking by,
+	## too far for a line: call out, they stop and wait) or "" (nobody: `why` says so, and the line is kept).
+	## A line that speaks to someone by name (talk_box.addressed: the name opening or closing it) goes to them if
+	## they can hear, wherever they stand among the hearers. Any other line goes to `near`, the nearest hearer.
+	## `hearers`: who can hear a line now; `passers`: whom the server lets you call out to.
+	var named := TalkBox.addressed(text, names, me_id)
+	for id in named:
+		if hearers.has(id):
+			return {"how": "say", "to": int(id), "why": ""}
+	for id in named:
+		if passers.has(id):
+			return {"how": "hail", "to": int(id), "why": ""}
+	if not named.is_empty():
+		return {"how": "", "to": -1, "why": "%s isn't close enough to hear you." % str(names.get(named[0], "They"))}
+	if near >= 0 and hearers.has(near):
+		return {"how": "say", "to": near, "why": ""}
+	if near_passer >= 0 and passers.has(near_passer):
+		return {"how": "hail", "to": near_passer, "why": ""}
+	return {"how": "", "to": -1, "why": "Nobody is close enough to hear you."}
+
+
+static func aim_label(a: Dictionary, names: Dictionary) -> String:
+	## The words beside the chat line: whom Enter sends it to.
+	match str(a.get("how", "")):
+		"say":
+			return "To %s:" % str(names.get(int(a["to"]), "them"))
+		"hail":
+			return "Call out to %s:" % str(names.get(int(a["to"]), "them"))
+	return "Nobody hears:"
+
+
+static func in_chat(e: Dictionary, me_id: int) -> bool:
+	## Whether the chat shows this event's line (the feed's own words, inhabit_ui.describe).
+	var kind := str(e.get("kind", ""))
+	var mine: bool = e.get("actor") != null and int(e["actor"]) == me_id
+	var d: Dictionary = e.get("data", {})
+	if kind == "receipt":  # an act of yours that didn't work, or someone's act on you
+		return (mine and not d.get("ok", false)) or not mine
+	if kind == "activity":  # only the world taking your body: bedtime, or its own day after an hour still
+		return mine and (d.get("bedtime", false) or d.get("idle", false))
+	if kind in ["sick", "recover"]:
+		return mine
+	return kind in CHAT
+
+
+static func yours(e: Dictionary, me_id: int) -> bool:
+	## Whether an event is your own or names you: said by you, to you, about a deal or a promise of yours. And what
+	## the whole village sees (a fire), wherever it is.
+	if (e.get("actor") != null and int(e["actor"]) == me_id) or str(e.get("kind", "")) == "fire":
+		return true
+	var d: Dictionary = e.get("data", {})
+	for k in ["with", "to", "target", "from"]:
+		if typeof(d.get(k)) in [TYPE_INT, TYPE_FLOAT] and int(d[k]) == me_id:
+			return true
+	return d.get("parties", []).any(func(x): return int(x) == me_id)
+
+
+static func overheard(lines: Array, spots: Dictionary, me: Vector2, me_id: int) -> bool:
+	## Whether a conversation near you (the server's `heard`: lines of {who, to, text}) belongs in the chat: one
+	## that is to you, or whose speakers stand within HEAR_TILES of you (`spots`: id -> tile). The rest of a busy
+	## plaza is seen talking on the map, and not read line by line.
+	for x in lines:
+		if typeof(x.get("to")) in [TYPE_INT, TYPE_FLOAT] and int(x["to"]) == me_id:
+			return true
+		var who = x.get("who")
+		if who != null and spots.has(int(who)) and me.distance_to(spots[int(who)]) <= HEAR_TILES:
+			return true
+	return false
+
+
+static func items(v: Dictionary, target: int, names: Dictionary) -> Array:
+	## The E list: the server's offer, cut to E_PERSON for the one beside you, the things in reach or in your
+	## hands, and E_HERE. Each {label, action, target[, thing]}. Nothing is added to the offer here.
+	var out := []
+	var menu := LiveClient.menu(v)
+	var present := Words.near(v)
+	if target >= 0 and present.has(target):
+		var who := str(names.get(target, "them"))
+		for it in menu:
+			if int(it["target"]) == target and it["action"] in E_PERSON:
+				var label := Words.action_label(it["action"], who)
+				if it["action"] == "give_coin":
+					label = "Give %s %d coin" % [who, int(v.get("food_price", 0))]
+				out.append({"label": label, "action": it["action"], "target": target})
+	for it in Words.thing_items(v, names):
+		if int(it["target"]) < 0 or int(it["target"]) == target:
+			out.append(it)
+	for it in menu:
+		if int(it["target"]) < 0 and it["action"] in E_HERE:
+			out.append({"label": Words.action_label(it["action"], ""), "action": it["action"], "target": -1})
+	return out.slice(0, 9)
+
+
+static func status(v: Dictionary, me: Dictionary, per_day: int) -> Array:
+	## The status lines at the top left: who and when, what you carry, and (in the ask colour) what your body needs.
+	var out := ["%s  ·  %s" % [str(me.get("name", "")), Words.clock(int(v["tick"]), per_day)]]
+	var carry := "%d food  ·  %d coin" % [int(v.get("food", 0)), int(v.get("coin", 0))]
+	var held := []
+	for c in v.get("carried", []):
+		held.append(str(Words.THING_GIFT.get(str(c["kind"]), c["kind"])))
+	if not held.is_empty():
+		carry += "  ·  holding " + ", ".join(held)
+	if int(v.get("hunger", 0)) >= 550:
+		carry += "  ·  " + Words.hunger_word(int(v["hunger"]))
+	out.append(carry)
+	if v.get("asleep", false):
+		out.append("Asleep.")
+	elif v.get("route") != null:
+		out.append("Walking to %s." % Words.place(v["route"]["to"], me))
+	return out
+
+
+static func ask_prompt(v: Dictionary) -> Dictionary:
+	## The ask waiting on your yes or no, soonest first: {from, text}, or {} with none. Y gives, N doesn't.
+	var best := {}
+	for q in v.get("asks", []):
+		if best.is_empty() or int(q["until"]) < int(best["until"]):
+			best = q
+	if best.is_empty():
+		return {}
+	var said := str(best.get("says", "")) if best.get("says") != null else ""
+	return {"from": int(best["from"]), "text": "%s %s.%s   Y: give   N: not now" % [str(best["name"]),
+			Words.ASKED.get(str(best["action"]), "asked you something"), " “%s”" % said if said != "" else ""]}
+
+
+static func clear_tiles(v: Dictionary, places: Dictionary, me: Vector2) -> float:
+	## How far from your body the map is drawn in full light, in tiles: what the engine lets a body see
+	## (inhabitant.sight_ids). Out in the open that is SEE tiles; at a place, everyone at it, so the light reaches
+	## its far corner too.
+	var r := SEE + 0.5
+	var p = v.get("place")
+	if p != null and places.has(str(p)):
+		var rect: Array = places[str(p)]["rect"]
+		for c in [Vector2(rect[0], rect[1]), Vector2(rect[0] + rect[2], rect[1]), Vector2(rect[0], rect[1] + rect[3]),
+				Vector2(rect[0] + rect[2], rect[1] + rect[3])]:
+			r = maxf(r, me.distance_to(c - Vector2(0.5, 0.5)) + 0.5)
+	return r
+
+
+static func bubble_s(text: String) -> float:
+	## How long a line stays over its speaker: long enough to read it.
+	return clampf(3.0 + text.length() / 14.0, 5.0, 13.0)

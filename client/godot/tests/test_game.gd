@@ -1,0 +1,128 @@
+# Headless, no server:  godot --headless --path client/godot --script res://tests/test_game.gd
+# The clean view's rules (game_rules.gd; joon 2026-12-07): a typed line goes to whoever stands nearest among those
+# who can hear, unless it speaks to someone by name; the chat takes the lines worth reading; E lists only what has
+# no other way to be done.
+extends SceneTree
+
+const Game := preload("res://scripts/game_rules.gd")
+
+var bad := []
+
+
+func check(ok: bool, what: String) -> void:
+	if not ok:
+		bad.append(what)
+
+
+func _init() -> void:
+	var names := {1: "Mimi Sasa", 4: "Ari Kaor", 5: "Bo Lumi", 6: "Cal Vota", 7: "Ari Deka", 9: "Dena Roelmi"}
+	# who stands nearest: by tiles, ties to the lower id, and the last pick stays unless someone is clearly nearer
+	var spots := {4: Vector2(3, 0), 5: Vector2(0, 2), 6: Vector2(0, -2)}
+	check(Game.nearest(spots, Vector2.ZERO) == 5, "nearest isn't the nearer of two at one distance by id: %d" % Game.nearest(spots, Vector2.ZERO))
+	check(Game.nearest(spots, Vector2.ZERO, 6) == 6, "the listener swapped with someone no nearer")
+	check(Game.nearest(spots, Vector2.ZERO, 4) == 4, "the listener swapped for someone a tile nearer")
+	check(Game.nearest(spots, Vector2(-2, 2), 4) == 5, "the listener stayed with someone much further off")
+	check(Game.nearest(spots, Vector2.ZERO, 8) == 5, "a listener who left was kept")
+	check(Game.nearest({}, Vector2.ZERO, 4) == -1, "nobody there, and someone was picked")
+
+	# whom a line is for
+	var hear := [4, 5, 6]
+	var a := Game.aim("Good morning.", hear, [], names, 1, 5, -1)
+	check(a["how"] == "say" and a["to"] == 5, "a plain line didn't go to the nearest: %s" % [a])
+	a = Game.aim("Cal, do you have a moment?", hear, [], names, 1, 5, -1)
+	check(a["how"] == "say" and a["to"] == 6, "a line that names a hearer didn't go to them: %s" % [a])
+	a = Game.aim("hey cal! over here", hear, [], names, 1, 5, -1)
+	check(a["how"] == "say" and a["to"] == 6, "a greeting and a name in small letters didn't reach them: %s" % [a])
+	a = Game.aim("Is that you, Bo?", hear, [], names, 1, 4, -1)
+	check(a["how"] == "say" and a["to"] == 5, "a name closing the line didn't reach them: %s" % [a])
+	# two share a first name: the one who can hear is meant
+	a = Game.aim("Ari, a word?", hear, [], names, 1, 5, -1)
+	check(a["how"] == "say" and a["to"] == 4, "of two of one name, the one out of earshot was picked: %s" % [a])
+	# talk about someone is not talk to them: gossip goes to the nearest, though the one named stands by
+	a = Game.aim("Cal stole my bread yesterday.", hear, [], names, 1, 5, -1)
+	check(a["how"] == "say" and a["to"] == 5, "a line about someone went to them: %s" % [a])
+	a = Game.aim("Tell Cal to come find me", hear, [], names, 1, 5, -1)
+	check(a["how"] == "say" and a["to"] == 5, "a message for someone went to them: %s" % [a])
+	# named, and out of earshot: nobody else gets the line (62's and 67's AI playtests: lines to the wrong villager)
+	a = Game.aim("Dena, are you there?", hear, [], names, 1, 5, -1)
+	check(a["how"] == "" and "Dena Roelmi isn't close enough" in a["why"], "a line to someone out of earshot went on: %s" % [a])
+	# named, walking by in sight: called out to
+	a = Game.aim("Dena, wait!", hear, [9], names, 1, 5, 9)
+	check(a["how"] == "hail" and a["to"] == 9, "someone walking by wasn't called to by name: %s" % [a])
+	# nobody can hear: the nearest passer is called to, else nobody
+	a = Game.aim("Hello there", [], [9], names, 1, -1, 9)
+	check(a["how"] == "hail" and a["to"] == 9, "with nobody in earshot the passer wasn't called to: %s" % [a])
+	a = Game.aim("Hello there", [], [], names, 1, -1, -1)
+	check(a["how"] == "" and a["why"] == "Nobody is close enough to hear you.", "a line to nobody: %s" % [a])
+	# your own name names nobody
+	a = Game.aim("Mimi, that's me.", hear, [], names, 1, 5, -1)
+	check(a["how"] == "say" and a["to"] == 5, "the player's own name took the line: %s" % [a])
+	check(Game.aim_label({"how": "say", "to": 6}, names) == "To Cal Vota:", "the chat line doesn't say whom it is for")
+	check(Game.aim_label({"how": "hail", "to": 9}, names) == "Call out to Dena Roelmi:", "the chat line doesn't say it calls out")
+	check(Game.aim_label({"how": "", "to": -1}, names) == "Nobody hears:", "the chat line doesn't say nobody hears")
+
+	# what the chat shows
+	var ev := func(kind: String, actor: int, data: Dictionary) -> Dictionary: return {"kind": kind, "actor": actor, "data": data}
+	for k in ["said", "reply", "voiced", "deal", "contract", "kept", "breach", "came", "handback", "halt"]:
+		check(Game.in_chat(ev.call(k, 4, {}), 1), "%s isn't in the chat" % k)
+	for k in ["wake", "arrive", "eat", "talk", "sell", "sleep", "moved", "meet", "plan_receipt"]:
+		check(not Game.in_chat(ev.call(k, 4, {}), 1), "%s is in the chat" % k)
+	check(not Game.in_chat(ev.call("activity", 4, {"activity": "work"}), 1), "someone going to work is in the chat")
+	check(not Game.in_chat(ev.call("activity", 1, {"activity": "work"}), 1), "your own walk to work is in the chat")
+	check(Game.in_chat(ev.call("activity", 1, {"activity": "home", "bedtime": true}), 1), "bedtime taking your body isn't said")
+	check(Game.in_chat(ev.call("activity", 1, {"activity": "work", "idle": true}), 1), "your body going on with its day isn't said")
+	check(Game.in_chat(ev.call("receipt", 1, {"action": "say", "ok": false, "why": "target asleep"}), 1), "a line that failed isn't said")
+	check(not Game.in_chat(ev.call("receipt", 1, {"action": "say", "ok": true, "why": "said"}), 1), "a line that went through is said twice")
+	check(Game.in_chat(ev.call("receipt", 4, {"action": "give_food", "ok": true, "why": "gave", "to": 1}), 1), "a gift to you isn't said")
+
+	# your own lines and what names you are always in the chat; other people's talk only from close by
+	check(Game.yours(ev.call("said", 1, {"with": 4}), 1) and Game.yours(ev.call("reply", 4, {"with": 1}), 1)
+			and Game.yours(ev.call("contract", 4, {"parties": [4, 1]}), 1) and Game.yours(ev.call("deal", 4, {"from": 4, "to": 1.0}), 1),
+			"an event of yours isn't yours")
+	check(Game.yours({"kind": "fire", "actor": null, "data": {"family": 3}}, 1), "a fire isn't everyone's")
+	check(not Game.yours(ev.call("voiced", 4, {"to": 5}), 1) and not Game.yours(ev.call("moved", 4, {"to": [1, 2]}), 1),
+			"someone else's talk is yours")
+	var talk := [{"who": 4, "to": 5, "text": "Hello."}, {"who": 5, "to": 4, "text": "Not bad."}]
+	check(Game.overheard(talk, {4: Vector2(3, 0), 5: Vector2(9, 0)}, Vector2.ZERO, 1), "talk three tiles off isn't overheard")
+	check(not Game.overheard(talk, {4: Vector2(8, 0), 5: Vector2(9, 0)}, Vector2.ZERO, 1), "talk across the plaza fills the chat")
+	check(not Game.overheard(talk, {}, Vector2.ZERO, 1), "talk by people out of sight fills the chat")
+	check(Game.overheard([{"who": 4, "to": 1.0, "text": "You there."}], {4: Vector2(9, 0)}, Vector2.ZERO, 1), "a line to you isn't in the chat")
+	check(not Game.overheard([{"who": 4, "to": "self", "text": "Hm."}], {4: Vector2(9, 0)}, Vector2.ZERO, 1), "someone far off thinking aloud is in the chat")
+
+	# E: only handing over, things, and the acts with no other way; never asking, taking or trading
+	var view := {"present": [{"id": 4, "name": "Ari Kaor", "kin": false}], "kin": [], "seen": [], "food_price": 3, "things": [],
+			"carried": [], "offer": {"ask_food": [4], "buy_from": [4], "steal": [4], "give_food": [4], "give_coin": [4],
+			"seek": [4], "avoid": [4], "offer": [4], "settle": [4], "buy_food": [], "go_market": [], "work": [], "home": [],
+			"rest": [], "socialize": []}}
+	var acts := Game.items(view, 4, names).map(func(x): return x["action"])
+	check(acts == ["give_food", "give_coin", "settle", "buy_food", "work"], "the E list holds %s" % [acts])
+	var labels := Game.items(view, 4, names).map(func(x): return x["label"])
+	check(labels.has("Give Ari Kaor 3 coin"), "give coin doesn't name the count it gives: %s" % [labels])
+	check(Game.items(view, -1, names).map(func(x): return x["action"]) == ["buy_food", "work"], "with nobody near, E lists a person's acts")
+	check(Game.items(view, 9, names).map(func(x): return x["action"]) == ["buy_food", "work"], "E lists acts on someone who isn't here")
+
+	# the status line and the ask waiting on you
+	var me := {"id": 1, "name": "Mimi Sasa", "home": "home3"}
+	var st := Game.status({"tick": 60, "food": 2, "coin": 17, "hunger": 170, "asleep": false, "route": null}, me, 144)
+	check(st == ["Mimi Sasa  ·  Day 1, 10:00", "2 food  ·  17 coin"], "the status line reads %s" % [st])
+	st = Game.status({"tick": 60, "food": 0, "coin": 1, "hunger": 800, "asleep": true, "route": null,
+			"carried": [{"id": 3, "kind": "flower"}]}, me, 144)
+	check(st.size() == 3 and "holding" in st[1] and st[2] == "Asleep.", "the status line of a hungry sleeper reads %s" % [st])
+	var ask := Game.ask_prompt({"asks": [{"from": 5, "name": "Bo Lumi", "action": "ask_food", "until": 70, "says": null},
+			{"from": 4, "name": "Ari Kaor", "action": "ask_food", "until": 64, "says": "I've had nothing today."}]})
+	check(ask.get("from") == 4 and "Ari Kaor asked you for food." in ask["text"] and "Y: give   N: not now" in ask["text"]
+			and "nothing today" in ask["text"], "the ask waiting on you reads %s" % [ask])
+	check(Game.ask_prompt({"asks": []}).is_empty(), "an ask with nobody asking")
+
+	# how far the map is lit: what a body sees in the open, and to the far corner of the place it stands in
+	var places := {"plaza": {"rect": [-5, -5, 10, 10]}}
+	check(is_equal_approx(Game.clear_tiles({"place": null}, places, Vector2.ZERO), Game.SEE + 0.5), "in the open the light isn't SEE tiles")
+	check(Game.clear_tiles({"place": "plaza"}, places, Vector2(-5, -5)) > 12.0, "at a corner of the plaza its far corner is dim")
+	check(Game.bubble_s("Hi.") == 5.0 and Game.bubble_s("x".repeat(140)) == 13.0, "a bubble's time doesn't follow its length")
+
+	if bad.is_empty():
+		print("game rules: ok (nearest listener, a name directs the line, the chat's lines, the E list, the status line)")
+	else:
+		for b in bad:
+			printerr("FAIL: ", b)
+	quit(0 if bad.is_empty() else 1)
