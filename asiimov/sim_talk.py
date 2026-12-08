@@ -202,6 +202,7 @@ class Talk:
             return self._receipt(a, eid, action, False, "no coin", extra=to)
         if t["inv"]["food"] <= 1:  # they keep one for themselves
             rid = self._receipt(a, eid, action, False, "nothing to spare", extra=to)
+            self._face(a, t)  # met-truth: asked face to face, so the two have met, whatever the answer
             self._none_claim(a, t, action, rid)
             return rid
         if self._awaits_answer(t):
@@ -508,6 +509,7 @@ class Talk:
             t["last_food_loss_event"] = rid
         if noticed:
             rel = self._met(t, a["id"])
+            self._face(a, t)  # met-truth: seen at it, so the thief has met its victim too
             rel["affinity"] = max(-1000, rel["affinity"] - 400)
             rel["note"] = "stole from me" if success else "tried to rob me"
             rel["cause"] = rid
@@ -564,6 +566,7 @@ class Talk:
                     self._note(b["id"], f"turned away from {a['name']}")
                     self._emit("snub", "chance", b["id"], {**draws, "with": aid},
                                [grudge["cause"]] if grudge.get("cause") is not None else [])
+                    self._face(a, b)  # met-truth: face to face, though no word passed
                     continue
                 # gossip: each may pass on what they believe about thieves (credulity decides uptake)
                 transfers, sources = [], []

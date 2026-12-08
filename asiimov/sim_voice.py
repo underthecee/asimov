@@ -215,7 +215,7 @@ class Voice:
             line, attempt = PASS_LINE, PASS_ATTEMPT
         else:
             said = _quotable(self.events[q["event"]].data["says"], SAY_MAX)
-            fact = f" You know {agents[c['by']]['name']}." if c["by"] in self._has_met(a) else \
+            fact = f" You know {agents[c['by']]['name']}." if c["by"] in self._met_in_person(a) else \
                 f" You have never met {agents[c['by']]['name']}."
             come = q.get("come")  # relay-3 (R3): what the engine drew at the `told` this turn answers, if it drew
             if come:  # come-held-at-turn: read again at the turn's own tick, which may be ticks after the `told`; a

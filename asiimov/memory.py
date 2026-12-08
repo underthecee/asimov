@@ -281,10 +281,19 @@ def sheet_lines(agent: dict) -> str:
     return "\n".join(unanchored(render_soul(agent)).split("\n")[3:])
 
 
+# met-truth (Review of #173; Steering 2026-12-08 01:53Z): a "People I know" line about someone known only by hearsay
+# says so, after the affinity and before the note
+NEVER_MET = ", never met"
+
+
 def _relationship_lines(agent: dict, state: dict, named: bool = False) -> list[tuple[int, str]]:
-    """`named` (talk-1, Steering 2026-11-19 00:42Z): an answer's prompt shows people by name only, no ids."""
+    """`named` (talk-1, Steering 2026-11-19 00:42Z): an answer's prompt shows people by name only, no ids.
+    met-truth: a record no meeting stamped ("last", Sim._met) of someone outside the family was made by hearsay alone
+    (Claims._met_in_person), and its line says "never met"."""
     names = {a["id"]: a["name"] for a in state["agents"]}
-    return [(int(other), f"- {names[int(other)]}{'' if named else f' (#{other})'}: affinity {rel['affinity']}, "
+    family = set(state["families"][agent["family"]]["members"]) if "families" in state and "family" in agent else set()
+    return [(int(other), f"- {names[int(other)]}{'' if named else f' (#{other})'}: affinity {rel['affinity']}"
+                         f"{'' if 'last' in rel or int(other) in family else NEVER_MET}, "
                          f"{rel.get('note', '')}".rstrip(", "))
             for other, rel in rank_relationships(agent)]
 
