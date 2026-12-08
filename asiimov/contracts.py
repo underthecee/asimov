@@ -129,7 +129,6 @@ HAND_NOW = ["you hand over now", "nothing"]
 OWED_TO = "owed to you"
 # own-promises (Steering 2026-12-08 08:15Z): an answer's section of the listener's own word to anyone (_own_promises)
 PROMISES_SHOWN = 3
-MY_PROMISES_NONE = "I owe no one anything now."
 
 
 def paid_ahead(held, why, give: dict, want: dict) -> bool:
@@ -303,10 +302,11 @@ class Contracts:
     def _own_promises(self, a: dict) -> list | None:
         """own-promises (Steering 2026-12-08 08:15Z, after the real-minds rerun on 78): the lines of an answer's
         "# My promises" section, what `a` itself owes anyone under open clauses and the words it broke to anyone and
-        hasn't made good, newest first, up to PROMISES_SHOWN, in contract-1's words; MY_PROMISES_NONE where there
-        is none. None in a world without promises. The answer's tail states only what the listener and the speaker
+        hasn't made good, newest first, up to PROMISES_SHOWN, in contract-1's words; empty where there is none, and
+        the prompt then has no section (Steering 08:46Z: no new engine sentence in every answer, L50). None in a
+        world without promises. The answer's tail states only what the listener and the speaker
         owe each other, so "Do you owe anyone anything?" got "no" beside a clause open to someone else (2 of the
-        rerun's misses). No reading of the line: every answer carries it."""
+        rerun's misses). No reading of the line."""
         from .sim import offer_side
         if self._contract_params() is None:
             return None
@@ -331,7 +331,7 @@ class Contracts:
         lines = [t for _, t in items[:PROMISES_SHOWN]]
         if len(items) > PROMISES_SHOWN:
             lines.append(f"And {len(items) - PROMISES_SHOWN} more.")
-        return lines or [MY_PROMISES_NONE]
+        return lines
 
     def _owe_settled(self, a: dict, sp: dict, tail: str) -> tuple | None:
         """contract-1c: (the tail, the field) an answer to `sp`'s typed line takes where a reading finds that the line

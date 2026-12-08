@@ -725,7 +725,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             heard = self._told_lines(a, kind, *((view["occasion"]["who"], parents[0] if parents else None,
                                                  self._in_line_order(view["occasion"]["detail"], named) if relay
                                                  else ()) if kind == "answer" else ()))
-        mine = self._own_promises(a) if kind == "answer" else None  # own-promises: its own word to anyone, every answer
+        mine = self._own_promises(a) if kind == "answer" else None  # own-promises: its own word to anyone, if any
         prompt, counts = assemble_prompt(a, self.state, kind, situation, actions=actions,
                                          move=kind == "answer" and bool(view.get("answers")),
                                          gives=kind == "answer" and bool(view.get("gives")), tell=tell, told=heard,

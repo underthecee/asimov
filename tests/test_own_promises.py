@@ -1,8 +1,9 @@
-"""own-promises (Steering 2026-12-08 08:15Z, after the real-minds rerun on 78): every answer in a world that holds
-promises carries "# My promises", what the listener itself owes anyone and the words it broke to anyone and hasn't
-made good, newest first, up to 3, in contract-1's words, with no reading of the line. The tail states only what the
+"""own-promises (Steering 2026-12-08 08:15Z and 08:46Z, after the real-minds rerun on 78): in a world that holds
+promises, an answer whose listener owes anyone, or broke its word to anyone and hasn't made good, carries "# My
+promises" with those, newest first, up to 3, in contract-1's words, with no reading of the line; with nothing to list
+there is no section. The tail states only what the
 two in the talk owe each other, so "Do you owe anyone anything?" got "no" beside a clause open to someone else."""
-from asiimov.contracts import MY_PROMISES_NONE, PROMISES_SHOWN
+from asiimov.contracts import PROMISES_SHOWN
 from asiimov.memory import PROMISES_HEADING
 from asiimov.sim import TICKS_PER_DAY, offer_side
 from test_between import village
@@ -24,12 +25,10 @@ def test_a_world_without_promises_has_no_section():
     assert sim._own_promises(t) is None
 
 
-def test_with_nothing_owed_the_section_says_so():
+def test_with_nothing_owed_there_is_no_section():
     sim, me, t, mind = pair()
     say(sim, t, ASK)
-    p = mind.of("answer", t["id"])[-1].prompt
-    assert section(p) == [f"- {MY_PROMISES_NONE}"]
-    assert p.index(PROMISES_HEADING) < p.index("# Now (answer)")
+    assert PROMISES_HEADING not in mind.of("answer", t["id"])[-1].prompt and sim._own_promises(t) == []
 
 
 def test_an_open_promise_and_then_a_broken_one_are_in_the_section():
@@ -37,7 +36,9 @@ def test_an_open_promise_and_then_a_broken_one_are_in_the_section():
     never(sim)  # t won't hand it over: its word is broken at the due time
     put(sim, promise(t, give={"coin": 3}, theirs={"food": 1}))
     say(sim, t, ASK)
-    assert section(mind.of("answer", t["id"])[-1].prompt) == [f"- I owe {me['name']} 1 food by dusk today."]
+    p = mind.of("answer", t["id"])[-1].prompt
+    assert section(p) == [f"- I owe {me['name']} 1 food by dusk today."]
+    assert p.index(PROMISES_HEADING) < p.index("# Now (answer)")
     run(sim, DUSK + 2)
     assert sim._wronged(me, t["id"])
     t["sleep_tick"] = sim.state["tick"] + 400

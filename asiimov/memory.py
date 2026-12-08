@@ -371,8 +371,8 @@ def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=No
     only when there is one, so a prompt without claims is what it was. relay-1b, contract-1: `states`, the answer line's first
     fields (schema_text). relay-2b: `line`, the SCHEMA line of a pass or a listener's turn; their prompts name people
     as an answer's does. own-promises: `promises`, an answer's lines of the listener's own word to anyone
-    (Contracts._own_promises), as their own section above the claims; None (a world without promises) leaves the
-    prompt as it was.
+    (Contracts._own_promises), as their own section above the claims, and only where there is one, so an answer
+    with nothing to list is what it was.
 
     `edit(sections) -> sections` may drop or replace sections before clipping; the world never
     passes one, so its prompts are unchanged. asiimov.probe uses it for input ablations."""
@@ -389,7 +389,7 @@ def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=No
         "beliefs": files["beliefs.md"],
         "episodes": "# Earlier\n" + "\n".join(f"- {e['text']}" for e in top_episodes),
         "recent": files["recent.md"],
-        **({"promises": "\n".join([PROMISES_HEADING] + [f"- {x}" for x in promises])} if promises is not None else {}),
+        **({"promises": "\n".join([PROMISES_HEADING] + [f"- {x}" for x in promises])} if promises else {}),
         **({"told": _fit_lines(TOLD_HEADING, list(told), TOLD_BUDGET)} if told else {}),
         "situation": f"# Now ({kind})\n{situation}",
     }
