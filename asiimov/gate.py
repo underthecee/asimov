@@ -92,8 +92,9 @@ def load_profile(path: str) -> dict:
         raise SystemExit(f"{path}: unknown mind switches {sorted(set(mind) - SWITCHES) if isinstance(mind, dict) else mind}")
     if "voice_tokens" in mind and "template" not in mind:
         raise SystemExit(f"{path}: voice_tokens goes with template")
-    if "template" in mind and not isinstance(mind["template"], dict):
-        raise SystemExit(f"{path}: template must be an object")
+    if "template" in mind and not (isinstance(mind["template"], dict) and mind["template"]):
+        # an empty one would send no thinking switch at all, and a template's own default (Qwen3: on) would apply
+        raise SystemExit(f"{path}: template must be a non-empty object")
     if "voice_tokens" in mind and not (type(mind["voice_tokens"]) is int and 0 < mind["voice_tokens"] <= 32768):
         raise SystemExit(f"{path}: voice_tokens must be a whole number from 1 to 32768")
     return p
@@ -445,8 +446,8 @@ def read(d: str, root: str = BANKS_ROOT, marks: list[str] | None = None) -> tupl
             for p in marks:
                 with open(p) as f:
                     loaded.append(json.load(f))
-            if len(loaded) < 2:
-                raise SystemExit("--marks takes two graders' marks (L51)")
+            if len({os.path.realpath(p) for p in marks}) < 2:
+                raise SystemExit("--marks takes two graders' marks (L51), from two files")
             quality = score_marks(key, loaded)
     earned = {}
     if setting["template"] is not None and readings_pass and latency and latency["pass"] and quality and quality["pass"]:
@@ -496,8 +497,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.cmd == "ask":
         from .sim import ENGINE_VERSION
-        if a.template is not None and not isinstance(a.template, dict):
-            raise SystemExit("--template is a JSON object")
+        if a.template is not None and not (isinstance(a.template, dict) and a.template):
+            raise SystemExit("--template is a non-empty JSON object")
         if a.voice_tokens is not None and a.template is None:
             raise SystemExit("--voice-tokens goes with --template")
         os.makedirs(a.out, exist_ok=True)

@@ -105,7 +105,7 @@ def test_a_profile_refuses_another_model_and_bad_switches(tmp_path):
         gate.apply_profile(mind, gate.load_profile(_profile(tmp_path)))
     assert mind.template is None
     for bad in ({"owe_words": 1}, {"voice_tokens": 900}, {"template": "low"},
-                {"template": {}, "voice_tokens": 0}, {"template": {}, "voice_tokens": True}):
+                {"template": {}}, {"template": {"x": 1}, "voice_tokens": 0}, {"template": {}, "voice_tokens": True}):
         with pytest.raises(SystemExit):
             gate.load_profile(_profile(tmp_path, bad))
     (tmp_path / "x.json").write_text(json.dumps({"gate": 99, "model": "m"}))
@@ -178,6 +178,8 @@ def test_thinking_is_earned_only_with_latency_and_two_graders(tmp_path, monkeypa
         (tmp_path / name).write_text(json.dumps(m))
     with pytest.raises(SystemExit, match="two graders"):
         gate.read(str(d), str(tmp_path), [str(tmp_path / "a.json")])
+    with pytest.raises(SystemExit, match="two files"):
+        gate.read(str(d), str(tmp_path), [str(tmp_path / "a.json"), str(tmp_path / "a.json")])
     v, prof = gate.read(str(d), str(tmp_path), [str(tmp_path / "a.json"), str(tmp_path / "b.json")])
     assert v["earned"] == ["template", "voice_tokens"] and prof["mind"] == {"template": tpl, "voice_tokens": 1200}
     v, prof = gate.read(str(d), str(tmp_path), [str(tmp_path / "a.json"), str(tmp_path / "w.json")])
