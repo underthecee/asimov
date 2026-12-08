@@ -32,6 +32,12 @@ class Claims:
         prompt has a `tell` field or a "told" section, and the log is what it was."""
         return self.state.get("stakes", {}).get("relay")
 
+    def _last_hop(self) -> int:
+        """The last hop a claim reaches in this world: the last quoted one (claims.RELAY's `quote`), or with relay-4's
+        `hearsay` part, its `hops`. A claim held at it isn't passed on."""
+        rl = self._relay()
+        return rl["hearsay"]["hops"] if "hearsay" in rl else len(rl["quote"]) - 1
+
     def claims(self, a: dict, about=None) -> list[dict]:
         """relay-1 (R6, R6a): the claims `a` holds, newest first, each with its id; `about` cuts them to those
         about any of these ids. The one reader: the prompts' "told" section, the talk pairs and any later
@@ -153,19 +159,23 @@ class Claims:
         taken up from another villager: returns whether `x` now holds it (False: it held one as good already)."""
         agents, q = self.state["agents"], self._relay()["quote"]
         h = c["hops"] + 1
+        hearsay = h >= len(q) and not relay  # relay-4: past the last quoted hop (a world without it passes none)
+        quote = c["quote"] if relay else cut_quote(c["quote"], q[min(h, len(q) - 1)])
         new = {"id": eid, "origin": c["origin"], "by": c["by"], "to": c["to"], "k": c["k"], "x": c["x"],
-               "quote": c["quote"] if relay else cut_quote(c["quote"], q[min(h, len(q) - 1)]),
+               "quote": quote if not hearsay or c["k"] == "said" else "",
                "about": list(c["about"]), "from": y["id"], "tick": self.state["tick"], "hops": h,
                "what": claim_words(c["k"], c["x"], agents[c["by"]]["name"], agents[c["to"]]["name"], h),
-               **({"relay": 1} if relay else {})}
+               **({"relay": 1} if relay else {}), **({"hearsay": 1} if hearsay else {})}
         asked = f", as {agents[c['by']]['name']} asked" if relay else ""
         about = "" if c["by"] in self._has_met(x) else f" about {agents[c['by']]['name']}, whom I've never met"
-        self._note(x["id"], f"{y['name']} told me{about}{asked}: {claim_said(new)}")
+        self._note(x["id"], f"heard people say{about}: {claim_said(new)}" if hearsay
+                   else f"{y['name']} told me{about}{asked}: {claim_said(new)}")
         took = self._hold_claim(x, new)
         if took and c["k"] in ("broke", "late", "broke_come", "late_come"):  # contract-1 (R4 left this to (e)): a
             self._heard_word(x, new, eid)  # broken word heard of counts with the hearer, and so does hearing it was
             # made good; G2's promise to come is a word like any other (Review of #154)
-        self._voice_queue(y, x, c, eid)  # relay-2b: the pass is made; saying it aloud comes after, and gates nothing
+        if not hearsay:  # relay-4: hearsay passes in silence (no teller to voice it, no turn for the listener)
+            self._voice_queue(y, x, c, eid)  # relay-2b: the pass is made; saying it aloud comes after, gates nothing
         return took
 
     def _body_between(self, y: dict, x: dict) -> bool:
@@ -188,13 +198,13 @@ class Claims:
         (_body_between)."""
         if self._body_between(y, x):
             return None
-        rl, known = self._relay(), self._has_met(x) | {self.state.get("player", {}).get("agent")}
+        last, known = self._last_hop(), self._has_met(x) | {self.state.get("player", {}).get("agent")}
         mine = {o["origin"]: o["hops"] for o in x.get("claims", [])}
         held = {r["origin"] for r in y.get("relays", [])}
         stale = self._made_good(y)  # contract-1: a broken word `y` holds was made good; "paid late" is the news of it
         cands = [c for c in y.get("claims", [])
-                 if c["hops"] + 1 < len(rl["quote"]) and c["by"] not in (x["id"], y["id"]) and c["to"] != x["id"]
-                 and c["by"] in known and mine.get(c["origin"], len(rl["quote"])) > c["hops"] + 1
+                 if c["hops"] < last and c["by"] not in (x["id"], y["id"]) and c["to"] != x["id"]
+                 and c["by"] in known and mine.get(c["origin"], last + 1) > c["hops"] + 1
                  and c["origin"] not in stale]
         if not cands:
             return None
@@ -230,6 +240,8 @@ class Claims:
         agents = self.state["agents"]
         if c is None:
             return "no claim"
+        if c.get("hearsay"):  # relay-4: what people say has no one to answer for it, and carries no message
+            return "hearsay"
         if not (_is_int(whom) and 0 <= whom < len(agents)) or whom in (a["id"], c["by"]) or self._possessed(agents[whom]):
             return "unknown target"
         if any(r["to"] == whom and r["for"] == c["by"] and (not named or r["origin"] == c["origin"])
