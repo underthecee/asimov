@@ -163,6 +163,17 @@ READING_KINDS = ("asks", "owe", "vow")
 # listener's answer wait there too, behind an answer-first call as plans do.
 LANE_KINDS = ("plan", "reflect", "pass", "heard", "plea", "plea_back")
 
+# The calls a reply to the player waits on: priority 0 under answer_first, and the ones answer-hold keeps the server
+# clear for.
+FIRST_KINDS = ("answer", "decide", "hear", "asks", "owe")
+# answer-hold (Steering 2026-12-08 08:18Z, after the realness-78 latency note): every other call waits to be sent
+# while one of these is at the server, and for HOLD_GRACE_S after the last one ends, so the decide -> answer gap
+# doesn't let the burst in; it is sent anyway after HOLD_MAX_S, so a player who keeps talking delays the world's
+# own calls by at most that. 78's answer decoded 41% slower per token beside the tick's background calls; the
+# queue was not the cause (priority 0 already skips it). Timing only: the request text is unchanged and replies
+# apply in the engine's order, so the world log is the same with or without it.
+HOLD_GRACE_S, HOLD_MAX_S = 0.3, 4.0
+
 # model gate (asiimov.gate; Steering 2026-12-08 00:14Z): the calls a profile may ask with thinking on, the voice: an
 # answer, a pass said aloud and its listener's turn, a plea and its answer (contract-3), and a plan. Readings, the
 # private decision and the hearing stay thinking off (Qwen4 with low thinking read owe's reminders 14 of 36, against
@@ -257,7 +268,8 @@ class LLMMind:
 
     def __init__(self, base_url: str, model: str, temperature: float = 0.7, top_p: float = 0.9,
                  max_tokens: int = 200, timeout: float = 120.0, retries: int = 3, structured: bool = True,
-                 api_key: str | None = None, answer_first: bool = False, plan_lane: int = 0):
+                 api_key: str | None = None, answer_first: bool = False, plan_lane: int = 0,
+                 answer_hold: bool = False):
         self.base_url = base_url.rstrip("/")
         # pt11 (Steering 2026-11-18 23:52Z): a spoken answer waited behind the morning's plan calls. With a vLLM
         # server started with --scheduling-policy priority, answers go first (priority 0, the rest 1). The request
@@ -268,6 +280,10 @@ class LLMMind:
         # plans decoding beside the player's reply. Timing only: replies apply in the engine's order, at the tick
         # they are due, so the world log is the same with or without it. 0: no lane.
         self._lane = threading.BoundedSemaphore(plan_lane) if plan_lane > 0 else None
+        self.answer_hold = answer_hold
+        self._hold = threading.Condition()
+        self._first = 0  # FIRST_KINDS calls at the server now
+        self._first_end = float("-inf")  # when the last of them ended (monotonic)
         self.model = model
         self.temperature, self.top_p, self.max_tokens = temperature, top_p, max_tokens
         self.timeout, self.retries, self.structured = timeout, retries, structured
@@ -309,7 +325,7 @@ class LLMMind:
             "chat_template_kwargs": dict(self.template) if self._voiced(req) else {"enable_thinking": False},
         }
         if self.answer_first:
-            b["priority"] = 0 if req.kind in ("answer", "decide", "hear", "asks", "owe") else 1  # text-1: the decision the next answer waits on
+            b["priority"] = 0 if req.kind in FIRST_KINDS else 1  # text-1: the decision the next answer waits on
         if req.frequency_penalty_milli:  # only the T21 reflect retry; every first ask is unchanged
             b["frequency_penalty"] = req.frequency_penalty_milli / 1000
         if self.structured:
@@ -481,17 +497,41 @@ class LLMMind:
         raw = json.dumps({"gives": gives, **{k: v for k, v in out.items() if k != "gives"}})  # only the hearing's
         return MindReply(raw, reply.model, {**reply.sampling, "hear": how, "told": gives}, reply.finish_reason)
 
+    def _held(self) -> float:
+        """answer-hold: wait while a FIRST_KINDS call is at the server (or ended under HOLD_GRACE_S ago), at most
+        HOLD_MAX_S. Returns the seconds waited."""
+        t = time.monotonic()
+        end = t + HOLD_MAX_S
+        with self._hold:
+            while True:
+                now = time.monotonic()
+                calm = self._first_end + HOLD_GRACE_S
+                if now >= end or (self._first == 0 and now >= calm):
+                    break
+                self._hold.wait(min(end, calm if self._first == 0 else end) - now)
+        return time.monotonic() - t
+
     def _ask(self, req: MindRequest) -> MindReply:
         body = self.body(req)
         lane = self._lane if req.kind in LANE_KINDS else None
+        first = self.answer_hold and req.kind in FIRST_KINDS
+        held = self._held() if self.answer_hold and not first else None
         tq = time.monotonic()
         if lane is not None:
             lane.acquire()
+        if first:
+            with self._hold:
+                self._first += 1
         try:
             t0 = time.monotonic()
             resp = self.post("/v1/chat/completions", body)
             dt = time.monotonic() - t0
         finally:
+            if first:
+                with self._hold:
+                    self._first -= 1
+                    self._first_end = time.monotonic()
+                    self._hold.notify_all()
             if lane is not None:
                 lane.release()
         choice = resp["choices"][0]
@@ -502,7 +542,8 @@ class LLMMind:
                            "prompt_tokens": usage.get("prompt_tokens"),
                            "completion_tokens": usage.get("completion_tokens"),
                            "finish_reason": choice.get("finish_reason"),
-                           **({"lane_wait_s": round(t0 - tq, 4)} if lane is not None else {})})
+                           **({"lane_wait_s": round(t0 - tq, 4)} if lane is not None else {}),
+                           **({"hold_s": round(held, 4)} if held is not None else {})})
         sampling = {"temperature": body["temperature"], "top_p": self.top_p, "max_tokens": body["max_tokens"],
                     "seed": body["seed"], "structured": self.structured}
         if self._voiced(req):  # model gate: only a profile's voice calls carry it, so a world without one is unchanged
