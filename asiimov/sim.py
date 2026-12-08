@@ -297,7 +297,8 @@ def deliberate_ask(offer, price: int = FOOD_PRICE) -> str:
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "79"  # 79 = come-timing, after met-truth (78, #173); Steering 2026-12-08 02:28Z and 03:39Z (check 1's tool, results/raw/realness/c1-ledger/standing/pr175*): a come's drawn answer is stated as it holds when it is said. A heard turn re-reads _come_held at its own tick (a G2 promise to come kept since the told no longer says "go and find them"), and _fall_asleep ends draws made while the reflection was in flight (65), so a no drawn then isn't stated the next day. Worlds without relay's `come` differ from 78 by the engine name alone.
+ENGINE_VERSION = "80"  # 80 = own-promises, after come-timing (79, #175); Steering 2026-12-08 08:15Z and 08:46Z (after the real-minds rerun on 78, results/raw/realness-78): in a world whose stakes hold `contracts`, an answer whose listener owes anyone under an open clause, or broke its word to anyone and hasn't made good, carries "# My promises" with those (Contracts._own_promises), newest first, up to 3, in contract-1's words; with nothing to list there is no section. No reading of the line. Worlds without contracts differ from 79 by the engine name alone.
+# 79 = come-timing, after met-truth (78, #173); Steering 2026-12-08 02:28Z and 03:39Z (check 1's tool, results/raw/realness/c1-ledger/standing/pr175*): a come's drawn answer is stated as it holds when it is said. A heard turn re-reads _come_held at its own tick (a G2 promise to come kept since the told no longer says "go and find them"), and _fall_asleep ends draws made while the reflection was in flight (65), so a no drawn then isn't stated the next day. Worlds without relay's `come` differ from 78 by the engine name alone.
 # 78 = met-truth, after contract-3 (77, #167); realness check 1's fix (Steering 2026-12-08 00:57Z ruling, 01:52Z number; results/raw/realness/c1-ledger/read.md): a face-to-face contact with nothing passing (an ask met with nothing to spare, a theft seen, a snub) stamps both records, and the words "whom I've never met", "You have never met X" and "You know X" read whom one met face to face, not every record; an answer's tail says "X is here." of one here it never met; no "owe nothing" beside a side's own unmended broken word; a stated tail's prompt keeps "and N others"; "People I know" says "never met" of one known only by hearsay (Review of #173, Steering 2026-12-08 01:53Z). The new stamps also reach Sickness._knows, which reads "last": one seen at an ask, a theft or a snub can now be the neighbour who answers for the sick (its recent_days).
 # 77 = contract-3, after answer-about (76, #170); Steering 2026-12-07 23:59Z approval, 2026-12-08 01:52Z number, renumbered 77 at 03:11Z (results/raw/realness/c4-after/read.md, c4-meet/read.md; plan/contract-3-design.md): in a world whose contracts stake holds `between` (with `propose`), a villager short of today's meals asks the one it talks with, once a day, by rule: a loan of 1 food now for its price by the next slot, or 1 food later from food coming; the asked one's yes is a keyed nature draw (between_base 350 + agreeableness/2 + affinity/4, scaled down on heard word of a broken promise); the promise is kept, broken and mended as contract-1/2's; the ask and its answer are said aloud as voice turns (`plea`, `plea_back`). Worlds without `between` differ from 76 by the engine name alone.
 # 76 = answer-about, after relay-4 (75, #174); Steering 2026-12-08 00:41Z (plan/realness-checks.md, after results/raw/realness-73: 5 of 13 check-6 misses were a held claim about the person a line names pushed out of the answer prompt by the speaker's own newer lines): in a world whose stakes hold `relay`, the answer to a line that names people shows the listener's claims about them first, newest first (counting at most claims.ANSWER_NAMED = 2 people, in the line's order), then its newest claims about the speaker, SHOWN_ANSWER (3) in all; an answer to a line that names nobody shows what 73 showed.
@@ -725,19 +726,21 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             heard = self._told_lines(a, kind, *((view["occasion"]["who"], parents[0] if parents else None,
                                                  self._in_line_order(view["occasion"]["detail"], named) if relay
                                                  else ()) if kind == "answer" else ()))
+        mine = self._own_promises(a) if kind == "answer" else None  # own-promises: its own word to anyone, if any
         prompt, counts = assemble_prompt(a, self.state, kind, situation, actions=actions,
                                          move=kind == "answer" and bool(view.get("answers")),
                                          gives=kind == "answer" and bool(view.get("gives")), tell=tell, told=heard,
-                                         states=states)
+                                         states=states, promises=mine)
         raw_told = told if kind == "answer" else {}  # contract-1c: the tails, before they become prompts
         if kind == "answer" and told:  # text-1: the same prompt with each thing a hearing can find stated in the tail
             # (each fits "Here:" to its own room, on a copy: what the request's own prompt showed stays the view's)
-            told = {g: assemble_prompt(a, self.state, kind, fit(t), tell=tell, told=heard, states=states)[0]
+            told = {g: assemble_prompt(a, self.state, kind, fit(t), tell=tell, told=heard, states=states,
+                                       promises=mine)[0]
                     for g, t in told.items()}
             view["typed"]["told"] = {g: prompt_hash(p) for g, p in told.items()}
         if kind == "answer" and hear is not None:  # contract-2: the hearing's prompt, as text-1's plain held yes is built
             hear = assemble_prompt(a, self.state, kind, self._situation(a, bare, kind, hear, free),
-                                   gives=True, tell=tell, told=heard, states=states)[0]
+                                   gives=True, tell=tell, told=heard, states=states, promises=mine)[0]
             view["typed"]["hear"] = prompt_hash(hear)
         owe = None
         if settled is not None and not self._contract_params()["owe_words"]:  # contract-1c (Steering on I9): on a
@@ -751,7 +754,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         elif settled is not None:  # contract-1c: the same prompts with the settled answer stated, for a reading's yes
             t_yes, field = settled
             ask = lambda t, gives: assemble_prompt(a, self.state, kind, fit(t), gives=gives, tell=tell, told=heard,
-                                                   states=states + [field])[0]
+                                                   states=states + [field], promises=mine)[0]
             owe = {"line": {"who": sp["name"], "to": a["name"], "line": occ["detail"]}, "hands": [field],
                    "prompt": ask(t_yes, bool(view.get("gives")))}
             if told:  # and each a hearing can find, as text-1 words them

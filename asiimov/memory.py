@@ -357,18 +357,22 @@ def assemble_decide(agent: dict, known: str, situation: str, think: bool = False
     return "\n\n".join(sections.values()), {name: tokens(text) for name, text in sections.items()}
 
 
+PROMISES_HEADING = "# My promises"  # own-promises: an answer's section of the listener's own word to anyone
+PROMISES_BUDGET = 200  # tokens: three promise lines and "And N more." never come near it
 TOLD_BUDGET = 200  # relay-1: the "What I've been told" section, in tokens: three claims with their quotes fit
 
 
 def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=None, actions=None,
                     move: bool = False, gives: bool = False, tell: bool = False, told=(), states=(),
-                    line: str | None = None) -> tuple[str, dict]:
+                    line: str | None = None, promises=None) -> tuple[str, dict]:
     """Stable sections first (prefix-cacheable), changing tail last. `actions`: a deliberation's offered
     actions, which its SCHEMA line lists. relay-1: `tell`, an answer's SCHEMA line has the tell field; `told`, the
     lines of claims the world shows this call (Sim._told_lines), as their own section just above "# Now", and
     only when there is one, so a prompt without claims is what it was. relay-1b, contract-1: `states`, the answer line's first
     fields (schema_text). relay-2b: `line`, the SCHEMA line of a pass or a listener's turn; their prompts name people
-    as an answer's does.
+    as an answer's does. own-promises: `promises`, an answer's lines of the listener's own word to anyone
+    (Contracts._own_promises), as their own section above the claims, and only where there is one, so an answer
+    with nothing to list is what it was.
 
     `edit(sections) -> sections` may drop or replace sections before clipping; the world never
     passes one, so its prompts are unchanged. asiimov.probe uses it for input ablations."""
@@ -385,12 +389,13 @@ def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=No
         "beliefs": files["beliefs.md"],
         "episodes": "# Earlier\n" + "\n".join(f"- {e['text']}" for e in top_episodes),
         "recent": files["recent.md"],
+        **({"promises": "\n".join([PROMISES_HEADING] + [f"- {x}" for x in promises])} if promises else {}),
         **({"told": _fit_lines(TOLD_HEADING, list(told), TOLD_BUDGET)} if told else {}),
         "situation": f"# Now ({kind})\n{situation}",
     }
     if edit is not None:
         sections = edit(dict(sections))
-    budgets = {**SECTION_BUDGETS, "situation": situation_budget(kind), "told": TOLD_BUDGET}
+    budgets = {**SECTION_BUDGETS, "situation": situation_budget(kind), "told": TOLD_BUDGET, "promises": PROMISES_BUDGET}
     # The situation is never tail-clipped: the world fits it to its budget by shortening "Here:" (Sim._situation), and
     # a cut there took "# Now", the time, the place and the holdings off busy places (Steering 2026-11-19 01:39Z).
     parts = [text if name == "situation" else _clip(text, budgets[name]) for name, text in sections.items()]

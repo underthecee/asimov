@@ -127,6 +127,8 @@ HAND_NOW = ["you hand over now", "nothing"]
 # with a debt the player made up in 68 of 72 (54 of 72 without them). A state-first field holds what is handed over
 # now; it does not hold who owes whom against the speaker's own line (reviews/lessons.md L48).
 OWED_TO = "owed to you"
+# own-promises (Steering 2026-12-08 08:15Z): an answer's section of the listener's own word to anyone (_own_promises)
+PROMISES_SHOWN = 3
 
 
 def paid_ahead(held, why, give: dict, want: dict) -> bool:
@@ -296,6 +298,40 @@ class Contracts:
         said = mine + ([STANDS] if mine else [] if i_broke else [f"You owe {sp['name']} nothing."]) \
             + (theirs or ([] if they_broke else [f"{sp['name']} owes you nothing."]))
         return tail.replace(OWE_NOTHING, " " + " ".join(said))
+
+    def _own_promises(self, a: dict) -> list | None:
+        """own-promises (Steering 2026-12-08 08:15Z, after the real-minds rerun on 78): the lines of an answer's
+        "# My promises" section, what `a` itself owes anyone under open clauses and the words it broke to anyone and
+        hasn't made good, newest first, up to PROMISES_SHOWN, in contract-1's words; empty where there is none, and
+        the prompt then has no section (Steering 08:46Z: no new engine sentence in every answer, L50). None in a
+        world without promises. The answer's tail states only what the listener and the speaker
+        owe each other, so "Do you owe anyone anything?" got "no" beside a clause open to someone else (2 of the
+        rerun's misses). No reading of the line."""
+        from .sim import offer_side
+        if self._contract_params() is None:
+            return None
+        agents, items = self.state["agents"], []
+        for r, i in self._owed(a["id"]):
+            c, w = r["clauses"][i], agents[r["clauses"][i]["to"]]["name"]
+            due = "when we next meet" if c.get("owed") else self._due(c["due"], said=True)
+            items.append((r["id"], f"I promised to come and find {w} {due}." if c["kind"] == "come"
+                          else f"I owe {w} {offer_side(c['what'])} {due}."))
+        for w in agents:
+            bid = self._broken_to(w, a["id"]) if w["id"] != a["id"] else None
+            b = self.events[bid] if bid is not None else None
+            if b is None or b.kind != "breach":
+                continue
+            c = self.events[b.data["contract"]].data["clauses"][b.data["clause"]]
+            due = self._due(c["due"])
+            items.append((bid, f"I broke my word to {w['name']}: I didn't go to find them {due} as I promised, and "
+                               "I haven't made good." if c["kind"] == "come" else
+                          f"I broke my word to {w['name']}: I didn't hand them the {offer_side(b.data['owed'])} I "
+                          f"promised {due}, and I haven't made good."))
+        items.sort(key=lambda x: -x[0])
+        lines = [t for _, t in items[:PROMISES_SHOWN]]
+        if len(items) > PROMISES_SHOWN:
+            lines.append(f"And {len(items) - PROMISES_SHOWN} more.")
+        return lines
 
     def _owe_settled(self, a: dict, sp: dict, tail: str) -> tuple | None:
         """contract-1c: (the tail, the field) an answer to `sp`'s typed line takes where a reading finds that the line
