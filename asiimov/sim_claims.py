@@ -199,12 +199,13 @@ class Claims:
         if self._body_between(y, x):
             return None
         last, known = self._last_hop(), self._has_met(x) | {self.state.get("player", {}).get("agent")}
+        unmet = set(self._relay().get("hearsay", {}).get("unmet", ()))  # relay-4: a wrong travels past acquaintance
         mine = {o["origin"]: o["hops"] for o in x.get("claims", [])}
         held = {r["origin"] for r in y.get("relays", [])}
         stale = self._made_good(y)  # contract-1: a broken word `y` holds was made good; "paid late" is the news of it
         cands = [c for c in y.get("claims", [])
                  if c["hops"] < last and c["by"] not in (x["id"], y["id"]) and c["to"] != x["id"]
-                 and c["by"] in known and mine.get(c["origin"], last + 1) > c["hops"] + 1
+                 and (c["by"] in known or c["k"] in unmet) and mine.get(c["origin"], last + 1) > c["hops"] + 1
                  and c["origin"] not in stale]
         if not cands:
             return None

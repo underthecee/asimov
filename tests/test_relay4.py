@@ -89,3 +89,22 @@ def test_the_flag_goes_with_relay_and_only_to_a_new_world(tmp_path, monkeypatch)
     assert "hearsay" not in serve.stakes["relay"]
     with pytest.raises(ValueError, match="hearsay is a part of the relay stake"):
         persist.start(str(tmp_path / "v"), 1, 8, StubMind(), hearsay=True)
+
+
+def test_news_of_a_wrong_passes_the_met_gate_and_other_news_does_not(tmp_path):
+    sim, bad, _ = world(tmp_path, True, days=1)
+    ag = sim.state["agents"]
+    y = next(a for a in ag if a.get("claims"))
+    x = next(a for a in ag if a["id"] != y["id"] and not sim._possessed(a) and not sim._possessed(y)
+             and any(o["id"] not in sim._has_met(a) | {a["id"], y["id"]} for o in ag))
+    who = next(o for o in ag if o["id"] not in sim._has_met(x) | {x["id"], y["id"]} and not sim._possessed(o))
+    x["cognition"]["credulity"] = 1000  # the take-up draw always says yes
+    for k in claims.HEARSAY["unmet"] + ["gave", "said"]:
+        c = {"id": 0, "origin": 0, "by": who["id"], "to": y["id"], "k": k, "x": "", "quote": "", "about": [who["id"]],
+             "from": who["id"], "tick": sim.state["tick"], "hops": 0, "what": "", "_test": 1}
+        y["claims"] = [c]
+        got = sim._gossip(y, x, sim.state["tick"])
+        assert (got is c) == (k in claims.HEARSAY["unmet"]), k
+    del sim.state["stakes"]["relay"]["hearsay"]  # without the part, a wrong keeps the gate too
+    c["k"] = "stole"
+    assert sim._gossip(y, x, sim.state["tick"]) is None
