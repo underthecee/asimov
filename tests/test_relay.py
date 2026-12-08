@@ -965,7 +965,7 @@ def test_the_holder_and_the_one_told_each_remember_it_in_their_own_words():
     assert t["recent"][-1].endswith(f"said I would pass {me['name']}'s words on to {b['name']}")
     assert t["relays"] == [{"to": b["id"], "origin": tell.data["claim"], "for": me["id"], "event": tell.id, "tick": tell.tick,
                             "day": tell.tick // TICKS_PER_DAY}]
-    about = "" if me["id"] in sim._has_met(b) else f" about {me['name']}, whom I've never met"
+    about = "" if me["id"] in sim._met_in_person(b) else f" about {me['name']}, whom I've never met"
     (talk, *_) = chat(sim, t, b)
     (told,) = [e for e in sim.events[talk.id:] if e.kind == "told"]
     assert told.parents == [talk.id, tell.id] and "claims" not in talk.data  # a talk with the target delivers it (R9.4)
