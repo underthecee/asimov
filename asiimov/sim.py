@@ -725,19 +725,21 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             heard = self._told_lines(a, kind, *((view["occasion"]["who"], parents[0] if parents else None,
                                                  self._in_line_order(view["occasion"]["detail"], named) if relay
                                                  else ()) if kind == "answer" else ()))
+        mine = self._own_promises(a) if kind == "answer" else None  # own-promises: its own word to anyone, every answer
         prompt, counts = assemble_prompt(a, self.state, kind, situation, actions=actions,
                                          move=kind == "answer" and bool(view.get("answers")),
                                          gives=kind == "answer" and bool(view.get("gives")), tell=tell, told=heard,
-                                         states=states)
+                                         states=states, promises=mine)
         raw_told = told if kind == "answer" else {}  # contract-1c: the tails, before they become prompts
         if kind == "answer" and told:  # text-1: the same prompt with each thing a hearing can find stated in the tail
             # (each fits "Here:" to its own room, on a copy: what the request's own prompt showed stays the view's)
-            told = {g: assemble_prompt(a, self.state, kind, fit(t), tell=tell, told=heard, states=states)[0]
+            told = {g: assemble_prompt(a, self.state, kind, fit(t), tell=tell, told=heard, states=states,
+                                       promises=mine)[0]
                     for g, t in told.items()}
             view["typed"]["told"] = {g: prompt_hash(p) for g, p in told.items()}
         if kind == "answer" and hear is not None:  # contract-2: the hearing's prompt, as text-1's plain held yes is built
             hear = assemble_prompt(a, self.state, kind, self._situation(a, bare, kind, hear, free),
-                                   gives=True, tell=tell, told=heard, states=states)[0]
+                                   gives=True, tell=tell, told=heard, states=states, promises=mine)[0]
             view["typed"]["hear"] = prompt_hash(hear)
         owe = None
         if settled is not None and not self._contract_params()["owe_words"]:  # contract-1c (Steering on I9): on a
@@ -751,7 +753,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         elif settled is not None:  # contract-1c: the same prompts with the settled answer stated, for a reading's yes
             t_yes, field = settled
             ask = lambda t, gives: assemble_prompt(a, self.state, kind, fit(t), gives=gives, tell=tell, told=heard,
-                                                   states=states + [field])[0]
+                                                   states=states + [field], promises=mine)[0]
             owe = {"line": {"who": sp["name"], "to": a["name"], "line": occ["detail"]}, "hands": [field],
                    "prompt": ask(t_yes, bool(view.get("gives")))}
             if told:  # and each a hearing can find, as text-1 words them
