@@ -1315,6 +1315,10 @@ def main(argv=None):
     ap.add_argument("--answer-first", action="store_true",
                     help="llm mind: spoken answers ahead of plans (the model pod needs --vllm-args "
                          "'--scheduling-policy priority')")
+    ap.add_argument("--answer-hold", action="store_true",
+                    help="llm mind: the world's other calls wait to be sent while a reply to the player (or its "
+                         "decide, owe, hear or asks reading) is at the model server, at most llm.HOLD_MAX_S each. "
+                         "Timing only (Steering 2026-12-08, the realness-78 latency note)")
     ap.add_argument("--plan-lane", type=int, default=8,
                     help="llm mind: at most this many plan and reflect calls at the model server at once; answers, "
                          "decisions and hearings skip the lane (Steering 2026-11-25, aipt4's dawn). 0: no lane")

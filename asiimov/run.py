@@ -34,7 +34,8 @@ def llm_from_args(args) -> tuple[LLMMind, dict | None]:
         raise SystemExit("LLM mind needs --pod, or --llm-url and --llm-model")
     return LLMMind(url, model, api_key=key, temperature=getattr(args, "temperature", 0.7),
                    answer_first=getattr(args, "answer_first", False),
-                   plan_lane=getattr(args, "plan_lane", 0) or 0), rec
+                   plan_lane=getattr(args, "plan_lane", 0) or 0,
+                   answer_hold=getattr(args, "answer_hold", False)), rec
 
 
 def main():
