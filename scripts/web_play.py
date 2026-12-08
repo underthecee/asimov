@@ -1179,6 +1179,7 @@ class Launcher:
         self.port = free_port()
         self.token = secrets.token_hex(24)
         self.proc = None
+        self.log_f = None
         self.url = f"ws://127.0.0.1:{self.port}/"
 
     def start(self):
@@ -1193,33 +1194,50 @@ class Launcher:
         self.proc = subprocess.Popen(cmd, cwd=REPO_ROOT, stdout=self.log_f, stderr=self.log_f, start_new_session=True,
                                      env={**os.environ, "PYTHONUNBUFFERED": "1"})
 
-    async def wait_ready(self, wait_s: float) -> bool:
+    async def wait_ready(self, wait_s: float, stop: asyncio.Event | None = None) -> bool:
         deadline = time.monotonic() + wait_s
         while time.monotonic() < deadline:
+            if stop is not None and stop.is_set():
+                return False
             if self.proc.poll() is not None:
                 return False
             try:
-                _, w = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", self.port), 1.0)
+                _, w = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", self.port), 0.5)
                 w.close()
                 return True
             except (OSError, asyncio.TimeoutError):
-                await asyncio.sleep(0.2)
+                if stop is not None:
+                    try:
+                        await asyncio.wait_for(stop.wait(), 0.2)
+                        return False
+                    except asyncio.TimeoutError:
+                        pass
+                else:
+                    await asyncio.sleep(0.2)
         return False
 
     async def stop(self):
         p = self.proc
-        if p is None or p.poll() is not None:
-            return
-        for sig, wait in ((signal.SIGINT, 20.0), (signal.SIGTERM, 5.0), (signal.SIGKILL, 5.0)):
-            try:
-                p.send_signal(sig)
-            except ProcessLookupError:
+        try:
+            if p is None or p.poll() is not None:
                 return
-            deadline = time.monotonic() + wait
-            while time.monotonic() < deadline:
-                if p.poll() is not None:
+            for sig, wait in ((signal.SIGINT, 20.0), (signal.SIGTERM, 5.0), (signal.SIGKILL, 5.0)):
+                try:
+                    p.send_signal(sig)
+                except ProcessLookupError:
                     return
-                await asyncio.sleep(0.1)
+                deadline = time.monotonic() + wait
+                while time.monotonic() < deadline:
+                    if p.poll() is not None:
+                        return
+                    await asyncio.sleep(0.1)
+        finally:
+            if self.log_f is not None:
+                try:
+                    self.log_f.close()
+                except OSError:
+                    pass
+                self.log_f = None
 
 
 def write_ready(path: str, data: dict):
@@ -1329,6 +1347,16 @@ async def _run(args, token, invite) -> int:
     launcher = None
     gw = None
     upstream = args.upstream
+    loop = asyncio.get_running_loop()
+    stop = asyncio.Event()
+    sigs = [signal.SIGINT, signal.SIGTERM]
+    if hasattr(signal, "SIGHUP"):
+        sigs.append(signal.SIGHUP)
+    for sig in sigs:
+        try:
+            loop.add_signal_handler(sig, stop.set)
+        except (NotImplementedError, RuntimeError):
+            pass
     try:
         if args.launch:
             launcher = Launcher(args.out, args.agents, args.seed, args.sandbox, args.tps, args.paused, args.live_log,
@@ -1336,7 +1364,9 @@ async def _run(args, token, invite) -> int:
             token, upstream = launcher.token, launcher.url
             launcher.start()
             log(f"asiimov.live starting on {launcher.url} (pid {launcher.proc.pid}, log {launcher.live_log})")
-            if not await launcher.wait_ready(args.live_wait):
+            if not await launcher.wait_ready(args.live_wait, stop=stop):
+                if stop.is_set():
+                    return 0
                 log(f"asiimov.live did not come up; the end of {launcher.live_log}:\n{tail(launcher.live_log)}")
                 return 3
         policy = Policy(allow_god=args.allow_god, agent=args.agent, invite=invite, token=token,
@@ -1344,16 +1374,6 @@ async def _run(args, token, invite) -> int:
         default = args.default_agent if args.default_agent is not None else 29
         gw = Gateway(upstream, policy, args.build, default_agent=default, public_urls=args.public_url,
                      observer=not args.no_observer, gzip_on=not args.no_gzip, debug_status=args.debug_status)
-        loop = asyncio.get_running_loop()
-        stop = asyncio.Event()
-        sigs = [signal.SIGINT, signal.SIGTERM]
-        if hasattr(signal, "SIGHUP"):
-            sigs.append(signal.SIGHUP)
-        for sig in sigs:
-            try:
-                loop.add_signal_handler(sig, stop.set)
-            except (NotImplementedError, RuntimeError):
-                pass
         try:
             port = await gw.start(args.host, args.port)
         except OSError as e:
@@ -1391,11 +1411,13 @@ async def _run(args, token, invite) -> int:
                     t.cancel()
         return code
     finally:
-        if gw is not None:
-            await gw.stop()
-        if launcher is not None:
-            await launcher.stop()
-        log("stopped")
+        try:
+            if gw is not None:
+                await gw.stop()
+        finally:
+            if launcher is not None:
+                await launcher.stop()
+            log("stopped")
 
 
 if __name__ == "__main__":

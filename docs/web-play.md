@@ -72,7 +72,9 @@ land in a reference run.
   visible to same-host local `ps`.)
 - The `god` scope (the whole world's view) is refused by default (`god_refused`, close code 4000).
 - With an invite, a browser needs the invite cookie; every websocket upgrade must come from the gateway's own
-  origin (another `Origin` gets 403, and loopback binds reject DNS-rebinding `Host` headers).
+  origin (another `Origin` gets 403, and loopback binds reject DNS-rebinding `Host` headers). If you reach a
+  loopback gateway through a port forward that changes the port (such as `ssh -L 9000:127.0.0.1:8080`), pass
+  `--public-url http://localhost:9000`.
 - One player per village at a time: a second tab gets `body_taken` and can press **R** to rejoin once the
   first player has left.
 - A tab that stops answering pings is dropped within 60 s, and its villager is released.

@@ -3,6 +3,7 @@ import asyncio
 import importlib.util
 import json
 import os
+import re
 import signal
 import struct
 import subprocess
@@ -866,6 +867,38 @@ def test_launch_stops_child_if_run_fails_after_start(tmp_path, monkeypatch):
     assert seen_pid.get("pid") is not None
     assert subprocess.run(["ps", "-p", str(seen_pid["pid"])], capture_output=True).returncode != 0
     assert orig_write is not None
+
+
+def test_launch_sigterm_during_wait_ready_stops_child(tmp_path):
+    out = tmp_path / "world"
+    # Run a real web_play.py subprocess and send SIGTERM the moment the child pid is printed (during wait_ready).
+    p = subprocess.Popen([sys.executable, SCRIPT, "--launch", "--out", str(out), "--agents", "8", "--paused",
+                          "--port", "0", "--build", str(tmp_path / "nobuild")],
+                         cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    child_pid = None
+    try:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            line = p.stderr.readline()
+            if not line:
+                break
+            m = re.search(r"\(pid (\d+),", line)
+            if m:
+                child_pid = int(m.group(1))
+                p.send_signal(signal.SIGTERM)
+                break
+        assert child_pid is not None, "never saw child pid line"
+        rc = p.wait(timeout=30)
+        assert rc == 0
+        assert subprocess.run(["ps", "-p", str(child_pid)], capture_output=True).returncode != 0
+    finally:
+        if p.poll() is None:
+            p.kill()
+        if child_pid is not None:
+            try:
+                os.kill(child_pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
 
 
 def test_bump_caps_distinct_keys():
