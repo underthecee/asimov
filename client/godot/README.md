@@ -66,6 +66,20 @@ are still built and kept hidden, so the lines they would show are still followed
 rules; `tests/test_game_live.gd` says a line in the real client to the nearest villager and to a named one, against
 a live world, and with `--shots DIR` under a display saves a frame of each step.
 
+## In a browser
+
+    python scripts/build_web.py      # export the Web preset (no bundled world) for live play
+    python scripts/web_play.py       # serve that build and a live world on one origin, the socket at /ws
+
+A web build reads its arguments from the page's address (`scripts/web_args.gd`): `?inhabit=N` plays villager N,
+`?panels=1` shows the panels, `?ui-scale=S` sizes everything, `?live=1` joins as god. With no `url` it joins the
+page's own host at `/ws` (`wss://` on https). Only `live`, `url`, `inhabit`, `panels` and `ui-scale` are read;
+a token, a log or a screenshot never comes from a link. A page with no query behaves as before (the bundled world,
+if any). A bad address, or a page with nothing to play, shows one line saying so. When the connection ends, the
+bottom line says why in words (`scripts/conn_words.gd`: someone else is playing, an invite is needed, the server
+went away...) and R reloads the page. In a browser the view doesn't go full screen and the window isn't resized:
+the canvas fills the page. `tests/test_web_args.gd` checks both files headless. More in `docs/web-play.md`.
+
 ## The pieces
 
 - `scripts/world_model.gd` rebuilds who is where from events alone. The engine moves villagers only in
