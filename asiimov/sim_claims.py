@@ -74,10 +74,12 @@ class Claims:
         name); ties and the unfound keep their given order. Review of #170: the first two named are the line's."""
         low, agents = str(text).lower(), self.state["agents"]
 
-        def at(i):
+        def at(i):  # the first name only where neither the #id nor the full name is in the line
             name = agents[i]["name"].lower()
-            hits = [m.start() for pat in (rf"#{i}\b", rf"\b{re.escape(name)}\b", rf"\b{re.escape(name.split()[0])}\b")
-                    for m in [re.search(pat, low)] if m]
+            hits = [m.start() for pat in (rf"#{i}\b", rf"\b{re.escape(name)}\b") for m in [re.search(pat, low)] if m]
+            if not hits:
+                m = re.search(rf"\b{re.escape(name.split()[0])}\b", low)
+                hits = [m.start()] if m else []
             return min(hits) if hits else len(low)
         return sorted(ids, key=at)  # sorted is stable
 

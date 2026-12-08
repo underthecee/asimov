@@ -61,3 +61,15 @@ def test_the_named_people_counted_are_the_first_two_the_line_names():
     assert sim._in_line_order(text, named) == [short1["id"], short2["id"], longest["id"]]
     first = f"#{short2['id']} and then {short1['name'].split()[0]}"
     assert sim._in_line_order(first, [short1["id"], short2["id"]]) == [short2["id"], short1["id"]]
+
+
+def test_a_namesakes_first_name_does_not_move_someone_named_in_full():
+    """Review of #170 (2): a person named in full ranks where their full name is, not where a namesake's first name is."""
+    sim, me, t, x, lie = lie_then_chatter(n=0)
+    ag = sim.state["agents"]
+    a, b, c = [o for o in ag if o["id"] not in (me["id"], t["id"])][:3]  # c is given a's first name
+    c_name = c["name"]
+    c["name"] = a["name"].split()[0] + " " + c_name.split()[-1] + "x"
+    text = f"Did {a['name']} talk to {b['name']}? I heard {c['name']} did too."
+    assert sim._in_line_order(text, [c["id"], b["id"], a["id"]]) == [a["id"], b["id"], c["id"]]
+    c["name"] = c_name
