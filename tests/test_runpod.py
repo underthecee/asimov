@@ -312,3 +312,41 @@ def test_up_serves_another_image_and_keeps_the_server_log(monkeypatch, tmp_path)
     assert "dataCenterIds" not in old and "dataCenterIds" not in new
     rp.up(SimpleNamespace(**base, data_center=["EU-FR-1"]))
     assert seen[2]["dataCenterIds"] == ["EU-FR-1"] and {k: v for k, v in seen[2].items() if k != "dataCenterIds"}.keys() == old.keys()
+
+
+def test_up_mounts_a_volume_over_the_hf_cache_in_its_data_center(monkeypatch, tmp_path):
+    seen = []
+
+    def call(method, path, body=None):
+        if method == "GET":
+            return {"networkVolumes": [{"id": "v1", "dataCenter": "US-KS-2", "size": 40}], "pagination": {}}
+        seen.append(body)
+        return {"id": "p1", "cost": 1.0, "gpu": {"id": body["gpu"]["id"]}}
+
+    monkeypatch.setattr(rp, "call", call)
+    monkeypatch.setattr(rp, "POD_DIR", str(tmp_path))
+    args = dict(model="m/x", gpu=["G1"], cloud="SECURE", max_len=8192, vllm_args="", name="t", port=[],
+                ttl_hours=0.1, stall_s=180)
+    rp.up(SimpleNamespace(**args, volume="v1"))
+    assert seen[0]["mounts"] == {"network": [{"volumeId": "v1", "path": rp.HF_CACHE}]}
+    assert seen[0]["dataCenterIds"] == ["US-KS-2"]
+    rec = json.load(open(tmp_path / "p1.json"))
+    assert rec["volume"] == "v1" and rec["data_center"] == "US-KS-2"
+    rp.up(SimpleNamespace(**args))  # no volume: no mounts, placement left to the scheduler
+    assert "mounts" not in seen[1] and "dataCenterIds" not in seen[1]
+
+
+def test_up_refuses_a_volume_the_account_does_not_have(monkeypatch, tmp_path):
+    monkeypatch.setattr(rp, "call", lambda m, p, b=None: {"networkVolumes": [], "pagination": {}})
+    monkeypatch.setattr(rp, "POD_DIR", str(tmp_path))
+    with pytest.raises(SystemExit):
+        rp.up(SimpleNamespace(model="m/x", gpu=["G1"], cloud="SECURE", max_len=8192, vllm_args="", name="t",
+                              port=[], ttl_hours=0.1, stall_s=180, volume="nope"))
+
+
+def test_volume_creates_with_the_v2_fields(monkeypatch):
+    seen = []
+    monkeypatch.setattr(rp, "call", lambda m, p, b=None: seen.append((m, p, b)) or {"id": "v1"})
+    rp.volume_up(SimpleNamespace(name="weights", size=40, data_center="US-KS-2", type="STANDARD"))
+    assert seen == [("POST", "/network-volumes", {"name": rp.NAME_PREFIX + "weights", "size": 40,
+                                                  "dataCenter": "US-KS-2", "type": "STANDARD"})]
