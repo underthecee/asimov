@@ -156,6 +156,8 @@ RANK = {"stole": 0, "rob_tried": 0, "broke": 0, "broke_come": 0, "kept_come": 2,
         "offer_yes": 3, "offer_no": 3, "offer_gone": 3, "want_gone": 3, "bought_yes": 3, "bought_no": 3,
         "buy_met": 3, "buy_refused": 3, "buy_none": 3, "trade_met": 3, "trade_refused": 3}
 assert set(RANK) == set(WORDS)
+# record-lines (b): the kinds that say a word was broken. To the one it was broken to, they say "me" at any hop
+BROKEN = ("broke", "broke_come", "late", "late_come")
 
 
 def words(k: str, x: str, by: str, to: str, hops: int) -> str:
