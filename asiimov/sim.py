@@ -1316,6 +1316,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         a["plan"] = []
         a["asleep"], a["slept_at"] = True, tick
         a["activity"], a["place"], a["override"] = "sleep", a["home"], None
+        a.pop("drawn", None)  # come-timing: a draw made while the reflection was in flight (65) ends with the day too
         self._emit("sleep", "rule", a["id"], {"promoted": len(promoted), "rejected": rejected,
                                                  "unknown_person": unknown}, [eid])
         self._schedule_wake(a, tick)
