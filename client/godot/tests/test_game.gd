@@ -103,7 +103,7 @@ func _init() -> void:
 	check(Game.overheard([{"who": 4, "to": 1.0, "text": "You there."}], {4: Vector2(9, 0)}, Vector2.ZERO, 1), "a line to you isn't in the chat")
 	check(not Game.overheard([{"who": 4, "to": "self", "text": "Hm."}], {4: Vector2(9, 0)}, Vector2.ZERO, 1), "someone far off thinking aloud is in the chat")
 
-	# E: only handing over, things, and the acts with no other way; never asking, taking or trading
+	# E: only handing over, things, and the acts with no other way; never asking or taking
 	var view := {"present": [{"id": 4, "name": "Ari Kaor", "kin": false}], "kin": [], "seen": [], "food_price": 3, "things": [],
 			"carried": [], "offer": {"ask_food": [4], "buy_from": [4], "steal": [4], "give_food": [4], "give_coin": [4],
 			"seek": [4], "avoid": [4], "offer": [4], "settle": [4], "buy_food": [], "go_market": [], "work": [], "home": [],
@@ -114,6 +114,62 @@ func _init() -> void:
 	check(labels.has("Give Ari Kaor 3 coin"), "give coin doesn't name the count it gives: %s" % [labels])
 	check(Game.items(view, -1, names).map(func(x): return x["action"]) == ["buy_food", "work"], "with nobody near, E lists a person's acts")
 	check(Game.items(view, 9, names).map(func(x): return x["action"]) == ["buy_food", "work"], "E lists acts on someone who isn't here")
+
+	# "Offer a deal": on the E list for whoever a line would go to, where the server lets you trade with them
+	acts = Game.items(view, 4, names, 4).map(func(x): return x["action"])
+	check(acts == ["give_food", "give_coin", "settle", "offer", "buy_food", "work"], "with a deal the E list holds %s" % [acts])
+	check(Game.items(view, 4, names, 4)[3]["label"] == "Offer Ari Kaor a deal", "the deal's entry doesn't name them")
+	check(not Game.items(view, 4, names, 9).map(func(x): return x["action"]).has("offer"), "a deal is offered to someone the server doesn't list")
+	# the terms, a pick at a time. No promises held: buy and sell only, hand to hand, and no time to pick
+	var dv := {"tick": 60, "food": 2, "coin": 7, "food_price": 3}
+	var dm := Game.deal_menu({"to": 4}, dv, false, "Ari Kaor")
+	check(dm["head"] == "A deal with Ari Kaor" and dm["items"].map(func(x): return x["set"]["shape"]) == ["buy", "sell"], "the shapes without promises: %s" % [dm])
+	dm = Game.deal_menu({"to": 4, "shape": "buy"}, dv, false, "Ari Kaor")
+	check(dm["head"] == "How much food do you want?" and dm["items"].size() == 9 and dm["items"][1]["set"] == {"a": 2}, "buying skips the time without promises: %s" % [dm])
+	dm = Game.deal_menu({"to": 4, "shape": "buy", "a": 2}, dv, false, "Ari Kaor")
+	var picks: Array = dm["items"].map(func(x): return x["set"]["b"])
+	check(picks == [3, 5, 6], "2 food at 3 coin each with 7 coin in hand offers %s" % [picks])
+	check(dm["items"][2]["label"] == "6 coin  (the market's price)", "the market's price isn't marked: %s" % [dm["items"]])
+	dm = Game.deal_menu({"to": 4, "shape": "buy", "a": 2, "b": 5}, dv, false, "Ari Kaor")
+	check(dm["head"] == "Offer Ari Kaor 5 coin for 2 food." and dm["items"].size() == 1 and dm["items"][0].has("send"), "the last pick: %s" % [dm])
+	check(Game.deal_act(dm["items"][0]["send"]) == [{"coin": 5}, {"food": 2}, null], "buying sends %s" % [Game.deal_act(dm["items"][0]["send"])])
+	dm = Game.deal_menu({"to": 4, "shape": "sell"}, dv, false, "Ari Kaor")
+	check(dm["items"].size() == 2, "you sell more food than the 2 you hold: %s" % [dm["items"]])
+	check(Game.deal_act({"shape": "sell", "due": 0, "a": 2, "b": 6}) == [{"food": 2}, {"coin": 6}, null], "selling sends the wrong sides")
+	dm = Game.deal_menu({"to": 4, "shape": "sell"}, {"tick": 60, "food": 0, "coin": 7, "food_price": 3}, false, "Ari Kaor")
+	check(dm["items"].is_empty() and dm["note"] == "You have no food to sell.", "selling with no food: %s" % [dm])
+	dm = Game.deal_menu({"to": 4, "shape": "buy"}, {"tick": 60, "food": 0, "coin": 0, "food_price": 3}, false, "Ari Kaor")
+	check(dm["items"].is_empty() and dm["note"] == "You have no coin to pay with now.", "buying now with no coin: %s" % [dm])
+	dm = Game.deal_menu({"to": 4, "shape": "buy", "a": 1}, {"tick": 60, "food": 0, "coin": 1, "food_price": 3}, false, "Ari Kaor")
+	check(dm["items"].map(func(x): return x["set"]["b"]) == [1], "one coin in hand can't be offered: %s" % [dm["items"]])
+	# where promises are held: your side now, by dusk today or by dusk tomorrow; a loan only there
+	check(Game.deal_dues(60, true) == [108, 252] and Game.deal_dues(60, false) == [], "the dusks at 10:00: %s" % [Game.deal_dues(60, true)])
+	check(Game.deal_dues(103, true) == [252], "a dusk under an hour off can still be promised: %s" % [Game.deal_dues(103, true)])
+	dm = Game.deal_menu({"to": 4}, dv, true, "Ari Kaor")
+	check(dm["items"].map(func(x): return x["set"]["shape"]) == ["buy", "sell", "loan"], "the shapes with promises: %s" % [dm["items"]])
+	dm = Game.deal_menu({"to": 4, "shape": "buy"}, dv, true, "Ari Kaor")
+	check(dm["items"].map(func(x): return x["label"]) == ["Now, hand to hand", "Pay by dusk today", "Pay by dusk tomorrow"], "when a buyer pays: %s" % [dm["items"]])
+	dm = Game.deal_menu({"to": 4, "shape": "loan"}, dv, true, "Ari Kaor")
+	check(dm["items"].map(func(x): return x["set"]["due"]) == [108, 252], "a loan is paid back at once: %s" % [dm["items"]])
+	dm = Game.deal_menu({"to": 4, "shape": "buy", "due": 108, "a": 9}, {"tick": 60, "food": 0, "coin": 0, "food_price": 3}, true, "Ari Kaor")
+	check(dm["items"].map(func(x): return x["set"]["b"]) == [14, 21, 27], "coin promised for 9 food, 30 at most: %s" % [dm["items"]])
+	dm = Game.deal_menu({"to": 4, "shape": "sell", "due": 252}, dv, true, "Ari Kaor")
+	check(dm["items"].size() == 3, "food promised for later, 3 at most: %s" % [dm["items"]])
+	dm = Game.deal_menu({"to": 4, "shape": "loan", "due": 108, "a": 20}, dv, true, "Ari Kaor")
+	check(dm["items"].map(func(x): return x["set"]["b"]) == [20, 25, 30] and dm["items"][0]["label"] == "20 coin  (the same back)", "paying back 20: %s" % [dm["items"]])
+	dm = Game.deal_menu({"to": 4, "shape": "buy", "due": 108, "a": 2, "b": 6}, dv, true, "Ari Kaor")
+	check(dm["head"] == "Offer Ari Kaor 6 coin by dusk today for 2 food now.", "a buy paid later reads: %s" % [dm["head"]])
+	check(Game.deal_act(dm["items"][0]["send"]) == [{}, {"food": 2}, {"give": {"coin": 6}, "want": {}, "due": 108}], "a buy paid later sends %s" % [Game.deal_act(dm["items"][0]["send"])])
+	check(Game.deal_act({"shape": "sell", "due": 252, "a": 2, "b": 6}) == [{}, {"coin": 6}, {"give": {"food": 2}, "want": {}, "due": 252}], "food brought later sends the wrong sides")
+	check(Game.deal_act({"shape": "loan", "due": 108, "a": 10, "b": 13}) == [{}, {"coin": 10}, {"give": {"coin": 13}, "want": {}, "due": 108}], "a loan sends the wrong sides")
+	check(Game.deal_sofar({"shape": "buy", "a": 2}, 108, "Ari Kaor", 60) == "Buying 2 food from Ari Kaor, paying by dusk today", "what is picked so far reads: %s" % Game.deal_sofar({"shape": "buy", "a": 2}, 108, "Ari Kaor", 60))
+	check(Game.deal_menu({"to": 4, "shape": "loan", "due": 252, "a": 10}, dv, true, "Ari Kaor")["sofar"] == "Borrowing 10 coin from Ari Kaor, paid back by dusk tomorrow", "a loan so far reads wrongly")
+	check(Game.deal_menu({"to": 4, "shape": "sell"}, dv, false, "Ari Kaor")["sofar"] == "Selling food to Ari Kaor", "a sale so far reads wrongly")
+	# a dusk that came too near while the terms were picked is asked again; Backspace forgets the last pick
+	dm = Game.deal_menu({"to": 4, "shape": "buy", "due": 108, "a": 2}, {"tick": 104, "food": 2, "coin": 7, "food_price": 3}, true, "Ari Kaor")
+	check(dm["head"] == "When do you hand yours over?" and dm["items"].size() == 2, "a lapsed dusk isn't picked again: %s" % [dm])
+	var dd := {"to": 4, "shape": "buy", "a": 2, "b": 6}
+	check(Game.deal_back(dd) and dd == {"to": 4, "shape": "buy", "a": 2} and Game.deal_back(dd) and Game.deal_back(dd) and dd == {"to": 4} and not Game.deal_back(dd), "Backspace walks back wrongly: %s" % [dd])
 
 	# the status line and the ask waiting on you
 	var me := {"id": 1, "name": "Mimi Sasa", "home": "home3"}
@@ -180,7 +236,7 @@ func _init() -> void:
 	check(Game.bubble_s("Hi.") == 5.0 and Game.bubble_s("x".repeat(140)) == 13.0, "a bubble's time doesn't follow its length")
 
 	if bad.is_empty():
-		print("game rules: ok (nearest listener, a name directs the line, the chat's lines, the E list, the status line, the look's contrast)")
+		print("game rules: ok (nearest listener, a name directs the line, the chat's lines, the E list, a deal's terms, the status line, the look's contrast)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)
