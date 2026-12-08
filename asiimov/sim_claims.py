@@ -4,8 +4,9 @@ A part of Sim (asiimov/sim.py). The claims' words, and what a claim record is, a
 later bet builds on are here: _new_claim, _pass, _errand_free. The methods were moved here whole from sim.py on
 2026-12-03; the log and every prompt are byte for byte what they were.
 """
+from . import claims as claim_rules
 from .claims import (
-    RANK, SHOWN_ANSWER, SHOWN_DAY, TELL_STATES, line as claim_line, said as claim_said, tell_key, words as claim_words,
+    ANSWER_NAMED, RANK, SHOWN_ANSWER, SHOWN_DAY, TELL_STATES, line as claim_line, said as claim_said, tell_key, words as claim_words,
     cut as cut_quote,
 )
 from .memory import named_people
@@ -76,7 +77,19 @@ class Claims:
             return []
         met = self._has_met(a)
         if kind == "answer":
-            shown = [c for c in self.claims(a, {who, *named}) if c["origin"] != line][:SHOWN_ANSWER]
+            # answer-about (Steering 2026-12-08 00:41Z, after results/raw/realness-73): the listener's claims about
+            # the people the line names (at most ANSWER_NAMED of them, by the line's order) come first, newest first,
+            # then its newest claims about the speaker fill the rest. Only the newest one each was not enough: the
+            # speaker's own earlier question about X is itself the newest claim about X, and it hid the news.
+            # A line that names nobody shows what 73 showed.
+            if claim_rules.ANSWER_ABOUT:
+                them = set(list(named)[:ANSWER_NAMED])
+                pool = [c for c in self.claims(a) if c["origin"] != line]
+                shown = [c for c in pool if them & set(c["about"])]
+                shown += [c for c in pool if who in c["about"] and c not in shown]
+                shown = shown[:SHOWN_ANSWER]
+            else:  # 73's rule (the earlier engines' pins set it back)
+                shown = [c for c in self.claims(a, {who, *named}) if c["origin"] != line][:SHOWN_ANSWER]
         else:
             seen = {int(k) for k, r in a["relationships"].items() if r.get("last", -1) > tick - TICKS_PER_DAY}
             shown = [c for c in self.claims(a) if seen & set(c["about"])

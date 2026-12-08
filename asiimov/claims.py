@@ -92,6 +92,8 @@ HEARD_STATE = ("you do now", "nothing")
 CUT = "…"  # how a cut quote ends, so a mind reads it as partial (Steering 2026-12-03 03:58Z)
 HEADING = "# What I've been told"
 SHOWN_ANSWER, SHOWN_DAY = 3, 2  # R7: the most claims an answer's prompt shows, and a plan's or a reflection's
+ANSWER_ABOUT = True  # answer-about (74): an answer shows claims about the people its line names first; False is 73's rule
+ANSWER_NAMED = 2  # answer-about: how many of the people a line names have their claims shown first in its answer, before the speaker's
 
 # The engine's sentence for each kind. {p}: who it is about. {w}, {W}, {wv}: the villager it was said or done to, as
 # an object, at a sentence's start, and as a later subject: "me", "I", "I" to that villager itself; its name one hop
