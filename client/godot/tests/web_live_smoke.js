@@ -73,7 +73,7 @@ function foreignUpgrade(port) {
   const fail = msg => { console.error('FAIL: ' + msg); ok = false; };
   const log = fs.openSync(logFile, 'w');
   gateway = spawn(PYTHON, ['scripts/web_play.py', '--launch', '--out', path.join(tmp, 'world'), '--agents', '25',
-    '--seed', '17', '--sandbox', '--tps', '2', '--build', build, '--port', '0', '--debug-status',
+    '--seed', '17', '--sandbox', '--tps', '6', '--build', build, '--port', '0', '--debug-status',
     '--ready-file', readyFile], {cwd: ROOT, stdio: ['ignore', log, log]});
   gateway.on('exit', (code, signal) => { exited = code === null ? signal : code; });
   try {
@@ -151,9 +151,12 @@ function foreignUpgrade(port) {
       p1.getByRole('button', {name: /Enter Village/i}).click()]);
     await seen(lines1, /^live: welcome, scope inhabitant, villager 3, view tick \d+/, 90000);
 
-    // 5. ticks arrive, and the walk keys become intents the world takes
-    await until('an open session at up.tick >= 3',
-      async () => sessions(await status()).some(d => d.up && d.up.tick >= 3), 60000, 500);
+    // 5. ticks arrive and the village reaches waking hours, then walk keys become intents the world takes
+    await until('an open session at up.tick >= 3 and waking hour (view_tick >= 45)',
+      async () => {
+        const s = await status();
+        return s.world && s.world.view_tick >= 45 && sessions(s).some(d => d.up && d.up.tick >= 3);
+      }, 60000, 500);
     await p1.click('canvas');
     for (const key of ['KeyD', 'KeyS']) {
       await p1.keyboard.down(key);
