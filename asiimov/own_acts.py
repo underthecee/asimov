@@ -15,10 +15,14 @@ An own act is one of five kinds, each from the events that hold it:
   mended   made good a word it broke (`mended`)
 Each is said in the words of the note the engine writes the actor for it, "day N HH:MM" first as Earlier's lines are,
 so a note of the same act among Earlier's other lines is the same line and is shown once (Sim._own_lines). A no, which
-writes the one who said it no note but a plea's, is said as a claim says it at hop 0 ("X asked me for food, and I said
-no"). Not own acts here: a sale or a trade (both sides hand something over), an agreement with a promise in it (its
+writes the one who said it no note but a plea's, is said as its claim says it at hop 0 ("X asked me for food, and I said
+no"; an offer's no as offer_no and want_no do). A refused sale is "X asked to buy food from me, and I said no": the
+claim a villager holds of a sale it refused the player (bought_no) names the price, which the refusal's own events don't
+hold. Not own acts here: a sale or a trade (both sides hand something over), an agreement with a promise in it (its
 promise is "# My promises", and its end is kept, broke or mended), a thing handed (only a player's body hands things),
-the engine's own no ("nothing to spare", or a yes that couldn't be had), and a promise made.
+the engine's own no ("nothing to spare", or a yes that couldn't be had), a no forced inside talk-1's wait (uncounted, as
+the answer's record line has it), a typed line's held no (text-1 holds a decision for the day; no ask is read from
+typed words), and a promise made.
 """
 from . import claims as claim_rules
 from .contracts import T1_FOOD, due_words
