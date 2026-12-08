@@ -218,6 +218,9 @@ class Voice:
             fact = f" You know {agents[c['by']]['name']}." if c["by"] in self._has_met(a) else \
                 f" You have never met {agents[c['by']]['name']}."
             come = q.get("come")  # relay-3 (R3): what the engine drew at the `told` this turn answers, if it drew
+            if come:  # come-held-at-turn: read again at the turn's own tick, which may be ticks after the `told`; a
+                # promise to come kept meanwhile (G2), or a draw that ended at a bedtime, no longer holds
+                come = self._come_held(a, c["by"])
             asked = HEARD_COME[come].format(asker=agents[c["by"]]["name"]) if come else ""
             situation = self._situation(a, view, "heard", heard_tail(o["name"], said, claim, fact, asked))
             if come:  # the reply's first field, and its one value (llm.schema_for)
