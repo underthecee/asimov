@@ -265,7 +265,7 @@ GOLDEN = {"1": "fa6d1e9898c97fe570590e1ad322d952375b2941c4828001b5ea933c6e4d369b
           "71": "41610f111d1070cc08248aae5f2f216f51973079bce4b0b197eef6579275cc8d",  # fetch-retry + today-heading, after core-day: a displaced fetch goes again, "couldn't" only when true, a clipped section keeps its heading
           "72": "10b59eb7c8f2ef2dc07f870fd252a8ca1f5d3a7c324d16f964800e59934e8cbf",  # fetch-short, after fetch-retry: a fetch is short only when its buy left the villager short
           "73": "ed8c6d74c902bc5171f32c352819439f7da91bf7fe5e7e3817431586e8fcafee",  # live-faults, after fetch-short: a failed model call gives no words and the world goes on; intent amounts bounded; this world (no faults) differs from 72 by the engine name alone
-          "meet-1": "3726d3b4282865f396010634f67c3e2ab4c63a42464bc108dade34ca54e47fff"}  # talk at work behind the `meet` stake, on 73: this world (no stake) differs from 73 by the engine name alone
+          "74": "20177babfc73a073a7d0f9a1b1fa75b3961d02052417a19d2ec1b6d473a4ed9a"}  # meet-1, after #169: talk at work behind the `meet` stake; this world (no stake) differs from 73 by the engine name alone
 
 
 def test_log_changes_bump_the_engine_version():
