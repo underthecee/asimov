@@ -9,7 +9,7 @@ broken word. Met in person is now its own set: family, and the records a contact
 reading every record (Claims._has_met: whom a claim may pass to, whom an answer may tell)."""
 import re
 
-from asiimov import contracts
+from asiimov import contracts, memory
 from asiimov import sim as S
 from asiimov.contracts import OWE_NOTHING
 from asiimov.minds import StubMind
@@ -87,6 +87,25 @@ def test_a_record_hearsay_alone_made_is_someone_known_of_not_met():
     assert b["id"] in sim._met_in_person(a)
     kin = next(i for i in sim.state["families"][a["family"]]["members"] if i != a["id"])
     assert kin in sim._met_in_person(a) and str(kin) not in a["relationships"]  # family is met, record or not
+
+
+def people(a, sim, named=False):
+    return dict(memory._relationship_lines(a, sim.state, named))
+
+
+def test_people_i_know_says_never_met_of_one_only_heard_of_and_of_no_one_met():
+    """Review of #173: the section listed hearsay's records as people one knows, beside "You have never met X"."""
+    sim, a, b = share_world(True)
+    kin = next(i for i in sim.state["families"][a["family"]]["members"] if i != a["id"])
+    sim._rel(a, b["id"])["affinity"] = -150  # gossip of a thief (Sim._talk_pairs): a record, and no meeting
+    sim._rel(a, kin)  # a record of one's family, with no meeting stamped in it
+    lines = people(a, sim)
+    assert lines[b["id"]] == f"- {b['name']} (#{b['id']}): affinity -150, never met"
+    assert lines[kin].endswith("affinity 0")
+    a["relationships"][str(b["id"])]["note"] = "stole from me"  # the tag goes before the note
+    assert people(a, sim, named=True)[b["id"]] == f"- {b['name']}: affinity -150, never met, stole from me"
+    sim._met(a, b["id"])
+    assert people(a, sim)[b["id"]] == f"- {b['name']} (#{b['id']}): affinity -150, stole from me"
 
 
 # ------------------------------------------------------------------ A(b), A(c): the words read whom one met in person
@@ -193,4 +212,5 @@ def test_the_fixture_for_earlier_engines_sets_all_of_it_aside(met_by_record):
     assert strangers(sim, a, b) and not S.TOLD_HERE_ALL
     sim._rel(a, b["id"])["affinity"] = -150
     assert sim._met_in_person(a) == sim._has_met(a)
+    assert "never met" not in people(a, sim)[b["id"]]
     assert contracts.OWE_NOTHING == OWE_NOTHING

@@ -50,8 +50,10 @@ def met_by_record(monkeypatch):
     """Until met-truth (realness check 1) three face-to-face contacts stamped no contact (an ask met with nothing to
     spare, a theft seen on the thief's side, a snub), the words read any relationship record, hearsay's
     too, as a meeting, an answer's tail said "You know X." of anyone its line named who was here, and the prompts of
-    its stated tails fit "Here:" from its own cut list. A test that pins an earlier engine's bytes asks for that."""
-    from asiimov import sim as S, sim_claims
+    its stated tails fit "Here:" from its own cut list, and "People I know" didn't say "never met" of anyone. A test
+    that pins an earlier engine's bytes asks for that."""
+    from asiimov import memory, sim as S, sim_claims
+    monkeypatch.setattr(memory, "NEVER_MET", "")
     monkeypatch.setattr(S, "TOLD_HERE_ALL", False)
     monkeypatch.setattr(S.Sim, "_face", lambda self, a, b: None)
     monkeypatch.setattr(S.Sim, "_met_in_person", S.Sim._has_met)
