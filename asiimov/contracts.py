@@ -36,6 +36,12 @@ DEFAULTS = {
                           # (llm.vow_prompt) and held as a `come` clause (_vow_land); needs `propose` and relay's `come`
     "propose_base": 350,  # contract-2: of 1000, T1's yes drawn on the villager's nature before its agreeableness and
                           # affinity (_t1_limit; Steering 2026-12-05 05:30Z, from the $0 sizing on 40 seeds)
+    "between": 0,         # contract-3 (plan/contract-3-design.md): 1, a villager short of today's meals asks the one it
+                          # talks with, by rule, and that one's nature answers: a loan (1 food now for the price by the
+                          # next slot) or food later (1 food by the next slot); needs `propose`
+    "between_base": 350,  # contract-3: of 1000, the yes drawn on the asked one's nature before its agreeableness and
+                          # affinity (_between_limit; Steering 2026-12-07 23:59Z: 350, once to 450 if the stub arm's
+                          # after-measure is under 1 per 10 villager-days)
 }
 SLOTS = {72: "noon", 108: "dusk"}  # the ticks of a day a promise may fall due at: 12:00 and 18:00
 DUE_MIN = 6            # a due time is at least an hour off when the offer lands
@@ -63,6 +69,8 @@ VOW_WHAT = "a visit"  # a come clause's goods in the words that name goods (occa
 # stall's price in hand: the widened T1), promises 1 food by the next slot at least PROPOSE_LEAST off. T2 and T3 are
 # parked until a world makes coin scarce. The mind proposes nothing of its own: the decision was made apart from the
 # words (text-1), and the answer's `gives` field reads only whether the words ask for food, as on a held yes.
+BETWEEN_RULES = ("lend", "later")  # contract-3: the two promises a plea can open (Contracts._between_ask)
+PLEA_STATE = "you answer"  # contract-3: the asked one's turn states the drawn answer first, as a come's (claims.COME_STATE)
 PROPOSE_LEAST = DUE_MIN + 2  # ticks: the sizing's (research/contract2/sizing.py, scripts/contract_sizing.slot)
 T1_FOOD = 1
 # Why a clause was broken, as the log keeps it. The wronged side's belief never says why: it can't see it.
@@ -481,6 +489,94 @@ class Contracts:
         self._note(a["id"], f"promised {sp['name']} {what} {due}")
         self._note(sp["id"], f"{a['name']} promised me {what} {due}")
         return cid
+
+    # ------------------------------------------------------------------ contract-3: a promise between two villagers
+    def _betweening(self) -> bool:
+        cfg = self._contract_params()
+        return cfg is not None and bool(cfg["between"])
+
+    def _between_limit(self, y: dict, x: dict) -> int:
+        """contract-3: under what roll (of 1000) `y`'s nature says yes to `x`'s plea, as T1 is drawn (_t1_limit): the
+        stake's base, half its agreeableness and a quarter of how it feels about `x`; `heard_credit` percent of that
+        where `y` holds that `x` broke a word (heard of it, or broke it to `y` and paid late), as _credit has it."""
+        from .sim import _clamp
+        cfg = self._contract_params()
+        limit = _clamp(cfg["between_base"] + y["traits"]["agreeableness"] // 2
+                       + y["relationships"].get(str(x["id"]), {}).get("affinity", 0) // 4)
+        marked = f"broke:{x['id']}" in y["beliefs"] or f"late:{x['id']}" in y["beliefs"]
+        return limit * cfg["heard_credit"] // 100 if marked else limit
+
+    def _between_talk(self, a: dict, b: dict, tid: int):
+        """contract-3: the talk `tid` between `a` and `b` has just happened; each may plead with the other."""
+        for x, y in ((a, b), (b, a)):
+            self._between_ask(x, y, tid)
+
+    def _between_ask(self, x: dict, y: dict, tid: int):
+        """contract-3 (plan/contract-3-design.md; Steering 2026-12-07 23:59Z): `x`, short of food today, asks `y`, whom
+        it is talking with, by rule. No mind is asked whether to ask or whether to agree. The need is the world's:
+        `x` holds fewer meals than it will eat before bed (_meals_left_today), it has asked nobody today, and neither
+        is a child or a body a player holds. The terms are contract-1's: `y` bears it no grudge and no promise is
+        open between them. What is asked follows `y`'s goods: one that can spare food lends 1 now for the stall's
+        price in coin by the next noon or dusk at least PROPOSE_LEAST off ("lend"); one with none to spare but food
+        coming by then promises 1 food then ("later"); with neither, `x` asks nothing. The answer is one keyed draw
+        on `y`'s nature (_between_limit), except to one that broke its word to `y` and hasn't made good: no. A
+        `plea` event holds it all; a yes opens the record (`between`, a villager's own word on both sides), and its
+        words are said after, by rule (Voice._plea_queue)."""
+        from .sim import TICKS_PER_DAY, offer_side
+        from .sim_deals import OFFER_KEEP_FOOD, OFFER_MIN_AFFINITY
+        if "child" in (x["role"], y["role"]) or x["asleep"] or y["asleep"] or self._possessed(x) or self._possessed(y):
+            return
+        tick = self.state["tick"]
+        day, rec = tick // TICKS_PER_DAY, self.state.setdefault("contracts", {"open": []})
+        if rec.get("asked", {}).get(str(x["id"])) == day or x["inv"]["food"] >= self._meals_left_today(x):
+            return
+        if y["relationships"].get(str(x["id"]), {}).get("affinity", 0) < OFFER_MIN_AFFINITY \
+                or self._between(x["id"], y["id"]):
+            return
+        due = next_slot(tick, TICKS_PER_DAY)
+        while due - tick < PROPOSE_LEAST:
+            due = next_slot(due, TICKS_PER_DAY)
+        rule = "lend" if y["inv"]["food"] - T1_FOOD >= OFFER_KEEP_FOOD else "later" if self._food_coming(y, due) else None
+        if rule is None:
+            return
+        rec["asked"] = {k: v for k, v in rec.get("asked", {}).items() if v == day} | {str(x["id"]): day}
+        price = self._price()
+        data = {"to": y["id"], "rule": rule, "due": due, "price": price}
+        if self._wronged(y, x["id"]):
+            data |= {"yes": 0, "why": "broke word"}
+        else:
+            stream = f"between:{y['id']}:{x['id']}"
+            roll, limit = self.rng.at(stream, tick, 0, 999), self._between_limit(y, x)
+            data |= {"yes": int(roll < limit), "stream": stream, "index": tick, "roll": roll, "limit": limit}
+        if data["yes"] and rule == "lend":
+            y["inv"]["food"] -= T1_FOOD
+            x["inv"]["food"] += T1_FOOD
+        pid = self._emit("plea", "rule", x["id"], data, [tid])
+        when = self._due(due)
+        if not data["yes"]:
+            self._note(x["id"], f"asked {y['name']} for food, and they said no")
+            self._note(y["id"], f"{x['name']} asked me for food, and I said no")
+            self._claim(x, y, "ask_refused", pid)
+        else:
+            food, coin = {"food": T1_FOOD}, {"coin": price}
+            clauses = ([{"by": y["id"], "to": x["id"], "kind": "hand", "what": food, "due": None, "state": "done",
+                         "event": pid},
+                        {"by": x["id"], "to": y["id"], "kind": "hand", "what": coin, "due": due, "state": "open",
+                         "event": None}] if rule == "lend"
+                       else [{"by": y["id"], "to": x["id"], "kind": "hand", "what": food, "due": due, "state": "open",
+                              "event": None}])
+            cid = self._emit("contract", "rule", x["id"], {"parties": [x["id"], y["id"]], "with": y["id"],
+                                                           "clauses": [dict(c) for c in clauses], "proposed": 1,
+                                                           "between": pid}, [tid, pid])
+            rec["open"].append({"id": cid, "made": tick, "parties": [x["id"], y["id"]], "clauses": clauses})
+            if rule == "lend":
+                self._note(x["id"], f"borrowed {offer_side(food)} from {y['name']}; I owe them {offer_side(coin)} {when}")
+                self._note(y["id"], f"lent {offer_side(food)} to {x['name']}; they owe me {offer_side(coin)} {when}")
+                self._claim(x, y, "ask_met", pid)
+            else:
+                self._note(x["id"], f"{y['name']} promised me {offer_side(food)} {when}")
+                self._note(y["id"], f"promised {x['name']} {offer_side(food)} {when}")
+        self._plea_queue(x, y, pid)
 
     def _mend_will(self, rec: dict, i: int, o: dict, w: dict) -> dict:
         """contract-2 (V2, Steering 2026-12-03 08:25Z ruling 3): whether a villager that broke its word means to make

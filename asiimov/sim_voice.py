@@ -28,9 +28,10 @@ import json
 from dataclasses import asdict
 
 from . import claims as claim_rules
-from .claims import HEARD_ATTEMPT, PASS_ATTEMPT, RANK, yours as claim_yours
+from .claims import HEARD_ATTEMPT, PASS_ATTEMPT, PLEA_ATTEMPT, PLEA_BACK_ATTEMPT, RANK, yours as claim_yours
 from .events import canonical
-from .memory import PASS_LINE, assemble_prompt, heard_line, prompt_hash
+from .memory import PASS_LINE, PLEA_LINE, assemble_prompt, heard_line, plea_back_line, prompt_hash
+from .contracts import PLEA_STATE
 from .minds import MindRequest, ReplayDivergence
 from .sim_base import SAY_MAX, TICKS_PER_DAY, _quotable
 from .sim_talk import ID_REF, clip_reply
@@ -58,6 +59,42 @@ def pass_tail(who: str, claim: str, source: str = "", asker: str = "") -> str:
 HEARD_COME = {"yes": " {asker} asks you to come to them. You will: you go and find {asker} when you next have time of"
                      " your own.",
               "no": " {asker} asks you to come to them. You will not go, now or later."}
+
+
+# contract-3: a plea said aloud, and the asked one's answer. The asker's turn states its ask as the engine holds it;
+# the asked one's turn quotes the line and states the answer the engine drew, first, in its own field (as a come's).
+PLEA_ASK = (" says is what you say to {who} now, aloud, in one line: ask them in your own words, and add nothing"
+            " that is not written here.")
+PLEAS = ("plea", "plea_back")
+
+
+def plea_said(who: str, rule: str, price: int, due: str) -> str:
+    """The asker's ask, as the engine holds it, to `who`: a loan, or food."""
+    return (f"you are short of food today, so you ask {who} to lend you 1 food now, and you offer to pay them {price}"
+            f" coin {due}" if rule == "lend" else f"you are short of food today, so you ask {who} for 1 food")
+
+
+def plea_words(rule: str, price: int, due: str) -> str:
+    """The plea in the asker's own first person: what a stub says, and the view's `what`."""
+    return (f"Could you lend me 1 food now? I'll pay you {price} coin {due}." if rule == "lend"
+            else "Could you spare me 1 food?")
+
+
+def plea_answer(who: str, rule: str, yes: int, price: int, due: str) -> str:
+    """The asked one's answer, as the engine drew it: the value of its PLEA_STATE field."""
+    if not yes:
+        return "no: you give them nothing"
+    return (f"yes: you hand {who} 1 food now, and they owe you {price} coin {due}" if rule == "lend"
+            else f"yes: you have no food to spare now, but you will bring {who} 1 food {due}")
+
+
+def plea_tail(who: str, ask: str) -> str:
+    return f" You are talking with {who}. Your ask: {ask}." + PLEA_ASK.format(who=who)
+
+
+def plea_back_tail(who: str, line: str, answer: str) -> str:
+    return (f' {who} just said to you: "{line}" They ask you for food. Your answer, as it stands: {answer}.'
+            + HEARD_ASK.format(who=who))
 
 
 def heard_tail(who: str, line: str, claim: str, fact: str, come: str = "") -> str:
@@ -97,7 +134,9 @@ class Voice:
             return "body"
         if key in st.get("sick", {}).get("ill", {}):
             return "sick"
-        if not any(c["origin"] == q["origin"] for c in a.get("claims", [])):
+        if q["k"] == "plea" and o["asleep"]:  # contract-3: a plea needs no claim; its listener still awake
+            return "gone"
+        if q["k"] not in PLEAS and not any(c["origin"] == q["origin"] for c in a.get("claims", [])):
             return "no claim"
         if q["k"] == "pass":
             said, c = a.get("voiced", {}), next(c for c in a["claims"] if c["origin"] == q["origin"])
@@ -161,6 +200,8 @@ class Voice:
         prompt is the villager's own, people by name as an answer's, with the SCHEMA line and the tail of its kind."""
         st, agents, tick = self.state, self.state["agents"], self.state["tick"]
         o = agents[q["to"]]
+        if q["k"] in PLEAS:
+            return self._plea_request(a, o, q)
         c = next(c for c in a["claims"] if c["origin"] == q["origin"])
         claim = claim_yours(c, agents[c["by"]]["name"])
         view = self._view(a, self._occupancy)
@@ -208,8 +249,10 @@ class Voice:
         eid = self._emit_mind(req, reply, data, [q["event"]], f["prompt_tokens"])
         if q["k"] == "pass":
             self._said_pass(a, q, eid, out)
-        else:
+        elif q["k"] == "heard":
             self._said_back(a, q, eid, out)
+        else:
+            self._said_plea(a, q, eid, out)
 
     def _far(self, a: dict, o: dict) -> bool:
         """heard-1 (Steering 2026-12-05 10:09Z, plan/relay-2b-notes.md): a line said aloud lands out of reach of the
@@ -254,3 +297,49 @@ class Voice:
         self._emit("voiced", "rule", a["id"], {"to": teller["id"], "says": says, "claim": q["origin"], "turn": "heard",
                                                 **({"apart": True} if self._far(a, teller) else {})},
                    [eid, q["event"], q["origin"]])
+
+    # ------------------------------------------------------------------ contract-3: a plea said aloud, and its answer
+    def _plea_queue(self, x: dict, y: dict, pid: int):
+        """contract-3: `x`'s plea `pid` to `y` was settled by rule; its words wait to be said (asker first)."""
+        if self._voice() is not None:
+            self.state.setdefault("voice", []).append({"k": "plea", "by": x["id"], "to": y["id"], "origin": pid,
+                                                       "event": pid})
+
+    def _plea_request(self, a: dict, o: dict, q: dict) -> tuple[MindRequest, int]:
+        """The asker's line (`plea`: `a` asked `o`) or the asked one's answer (`plea_back`: `a` was asked by `o`),
+        their tails stating the plea and its drawn answer as the `plea` event holds them."""
+        st, tick, p = self.state, self.state["tick"], self.events[q["origin"]]
+        d = p.data
+        due = self._due(d["due"])
+        view = self._view(a, self._occupancy)
+        if q["k"] == "plea":
+            said = plea_said(o["name"], d["rule"], d["price"], due)
+            view["voice"] = {"turn": "plea", "with": o["id"], "plea": p.id, "what": plea_words(d["rule"], d["price"], due)}
+            situation = self._situation(a, view, "plea", plea_tail(o["name"], said))
+            line, attempt = PLEA_LINE, PLEA_ATTEMPT
+        else:
+            heard = _quotable(self.events[q["event"]].data["says"], SAY_MAX)
+            answer = plea_answer(o["name"], d["rule"], d["yes"], d["price"], due)
+            view["voice"] = {"turn": "plea_back", "with": o["id"], "plea": p.id, "state": [PLEA_STATE, answer]}
+            situation = self._situation(a, view, "plea_back", plea_back_tail(o["name"], heard, answer))
+            line, attempt = plea_back_line(view["voice"]["state"]), PLEA_BACK_ATTEMPT
+        prompt, counts = assemble_prompt(a, st, q["k"], situation, line=line)
+        view = json.loads(json.dumps(view))
+        return MindRequest(q["k"], a["id"], tick, prompt, prompt_hash(prompt), view, attempt=attempt), sum(counts.values())
+
+    def _said_plea(self, a: dict, q: dict, eid: int, out: dict | None):
+        """A plea's words land: a `voiced` event, turn `plea` or `plea_back`, citing its call, the line it answers
+        (for an answer) and the plea. Words only, as a pass's: the plea was settled by rule as it was made. A plea
+        said out of reach (heard-1) gets no answer."""
+        says, o = self._voice_says(out), self.state["agents"][q["to"]]
+        mute = "body" if self._possessed(a) or self._possessed(o) else None if says else "no words"
+        if mute:
+            self._emit("unvoiced", "rule", a["id"], {"to": q["to"], "turn": q["k"], "why": mute}, [eid])
+            return
+        far = self._far(a, o)
+        parents = [eid, q["origin"]] if q["k"] == "plea" else [eid, q["event"], q["origin"]]
+        vid = self._emit("voiced", "rule", a["id"], {"to": q["to"], "says": says, "plea": q["origin"], "turn": q["k"],
+                                                     **({"apart": True} if far else {})}, parents)
+        if q["k"] == "plea" and not far:
+            self.state.setdefault("voice", []).append({"k": "plea_back", "by": q["to"], "to": a["id"],
+                                                       "origin": q["origin"], "event": vid})

@@ -368,7 +368,7 @@ def contract_violations(sim: Sim) -> list[str]:
     errands = [(a["id"], a["override"]) for a in st["agents"] if (a["override"] or {}).get("do") == "deliver"]
     if cfg is None:
         return ["contracts in a world whose stakes have none"] if "contracts" in st or errands else []
-    ends = {"done": ("deal", "kept"), "broken": ("breach",)}
+    ends = {"done": ("deal", "kept", "plea"), "broken": ("breach",)}  # contract-3: a lend's food moved in its plea
     for r in recs:
         ev = sim.events[r["id"]] if type(r["id"]) is int and 0 <= r["id"] < len(sim.events) else None
         ok = (ev is not None and ev.kind == "contract" and ev.data["parties"] == r["parties"] and ev.tick == r["made"]
@@ -457,6 +457,34 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
                         "by": e.actor, "to": d["with"], "kind": "come", "what": {}, "state": "open", "event": None} \
                     or not d["clauses"][0]["due"] - rep.tick >= TICKS_PER_DAY:
                 out.append(f"event {e.id}: a promise to come without the villager's reply and its reading's yes")
+        elif e.kind == "contract" and d.get("between") is not None:
+            # contract-3: a promise between two villagers cites the talk and the asker's `plea` it answers, a yes,
+            # and holds the plea's own terms: a lend (the food handed in the plea, the price owed by the asker at
+            # the due time) or food later (owed by the one asked)
+            p = events[d["between"]] if 0 <= d["between"] < len(events) else None
+            pd = p.data if p is not None else {}
+            if p is not None and pd.get("rule") == "lend":
+                want = [{"by": pd["to"], "to": p.actor, "kind": "hand", "what": {"food": 1}, "due": None,
+                         "state": "done", "event": p.id},
+                        {"by": p.actor, "to": pd["to"], "kind": "hand", "what": {"coin": pd["price"]}, "due": pd["due"],
+                         "state": "open", "event": None}]
+            else:
+                want = [{"by": pd.get("to"), "to": e.actor, "kind": "hand", "what": {"food": 1}, "due": pd.get("due"),
+                         "state": "open", "event": None}]
+            if p is None or p.kind != "plea" or pd.get("yes") != 1 or p.actor != e.actor or e.parents[-1] != p.id \
+                    or events[e.parents[0]].kind != "talk" or d["parties"] != [e.actor, pd["to"]] \
+                    or d["with"] != pd["to"] or d.get("proposed") != 1 or d["clauses"] != want:
+                out.append(f"event {e.id}: a promise between villagers without its plea's yes and terms")
+        elif e.kind == "plea":
+            # contract-3: a plea answers a talk its asker was in, to the other; a drawn answer is the roll's, and a
+            # no without a draw is to one that broke its word to the one asked
+            t = events[e.parents[0]] if e.parents else None
+            drawn = "roll" in d
+            if t is None or t.kind != "talk" or {e.actor, d.get("to")} != {t.actor, t.data.get("with")} \
+                    or d.get("rule") not in ("lend", "later") or d.get("yes") not in (0, 1) \
+                    or (drawn and d["yes"] != int(d["roll"] < d["limit"])) \
+                    or (not drawn and (d["yes"] != 0 or d.get("why") != "broke word")):
+                out.append(f"event {e.id}: plea {d}")
         elif e.kind == "contract" and d.get("proposed"):
             # contract-2: a promise a villager made on its own (T1) cites its answer to the player's typed line, which
             # offered that term and heard an ask for food, and its own held yes to that speaker, made before; its one
@@ -803,13 +831,21 @@ def voice_violations(sim: Sim, start: int = 0) -> list[str]:
     st, events = sim.state, sim.events
     vc = st.get("stakes", {}).get("relay", {}).get("voice")
     n, out = len(st["agents"]), []
-    kinds = ("mind_pass", "mind_heard", "voiced", "unvoiced")
+    kinds = ("mind_pass", "mind_heard", "mind_plea", "mind_plea_back", "voiced", "unvoiced")
     if vc is None:
         if "voice" in st or "voicing" in st:
             out.append("a pass waits to be said aloud, or a voice call is out, without the voice stake")
         return out + [f"event {e.id}: {e.kind} without the voice stake" for e in events[start:] if e.kind in kinds]
     who = lambda i: type(i) is int and 0 <= i < n  # noqa: E731
     for q in list(st.get("voice", [])) + [f["q"] for f in st.get("voicing", {}).values()]:
+        if q.get("k") in ("plea", "plea_back"):  # contract-3: a plea's line waits on its plea, an answer on the line
+            ev = events[q["event"]] if type(q.get("event")) is int and 0 <= q["event"] < len(events) else None
+            if not (set(q) == {"k", "by", "to", "origin", "event"} and who(q["by"]) and who(q["to"]) and q["by"] != q["to"]
+                    and ev is not None and (ev.kind, q["origin"]) == (("plea", ev.id) if q["k"] == "plea" else
+                                                                      ("voiced", ev.data.get("plea")))
+                    and not ev.data.get("apart")):
+                out.append(f"voice entry {q}")
+            continue
         if not (set(q) - {"come"} == {"k", "by", "to", "origin", "event"} and q.get("come", "yes") in ("yes", "no")
                 and q["k"] in ("pass", "heard") and who(q["by"])
                 and who(q["to"]) and q["by"] != q["to"] and 0 <= q["origin"] < q["event"] < len(events)
@@ -843,6 +879,32 @@ def voice_violations(sim: Sim, start: int = 0) -> list[str]:
                   and not any(x.kind == "mind_heard" and x.parents[0] == src.id for x in events[src.id:e.id]))
             if not ok:
                 out.append(f"event {e.id}: mind_heard {d} on {src.kind} {src.data}")
+        elif e.kind in ("mind_plea", "mind_plea_back"):
+            # contract-3: an asker's line cites its plea, and is its asker's; an answer cites the line said to it
+            src = events[e.parents[0]]
+            ok = (src.kind == "plea" and src.actor == e.actor and d.get("attempt") == 6) if e.kind == "mind_plea" else \
+                (src.kind == "voiced" and src.data.get("turn") == "plea" and src.data["to"] == e.actor
+                 and not src.data.get("apart") and d.get("attempt") == 7)
+            ok = ok and set(d) <= {"kind", "attempt", "filed"} and not any(
+                x.kind == e.kind and x.parents[0] == src.id for x in events[src.id:e.id])
+            if not ok:
+                out.append(f"event {e.id}: {e.kind} {d} on {src.kind} {src.data}")
+        elif e.kind == "voiced" and d.get("turn") in ("plea", "plea_back"):
+            m = events[e.parents[0]]
+            p = events[d["plea"]] if type(d.get("plea")) is int and 0 <= d["plea"] < len(events) else None
+            ok = (p is not None and p.kind == "plea" and m.kind == f"mind_{d['turn']}" and m.actor == e.actor
+                  and m.id == e.id - 1 and isinstance(d["says"], str) and d["says"] != "" and who(d["to"])
+                  and set(d) - {"apart"} == {"to", "says", "plea", "turn"} and e.parents[-1] == p.id)
+            if ok and d["turn"] == "plea":
+                ok = (e.actor, d["to"]) == (p.actor, p.data["to"]) and e.parents == [m.id, p.id]
+            elif ok:
+                line = events[e.parents[1]]
+                ok = (e.actor, d["to"]) == (p.data["to"], p.actor) and len(e.parents) == 3 and line.kind == "voiced" \
+                    and line.data.get("turn") == "plea" and m.parents[0] == line.id
+            if not ok:
+                out.append(f"event {e.id}: voiced {d}")
+            if bodies[e.id] is not None and bodies[e.id] in (e.actor, d.get("to")):
+                out.append(f"event {e.id}: a line said aloud by a player's body, or to it")
         elif e.kind == "voiced":
             m, src = events[e.parents[0]], events[e.parents[1]]
             ok = (len(e.parents) == 3 and m.actor == e.actor and who(d["to"]) and d["to"] != e.actor
@@ -870,14 +932,15 @@ def voice_violations(sim: Sim, start: int = 0) -> list[str]:
         elif e.kind == "unvoiced":
             src = events[e.parents[0]]
             landed = src.kind == f"mind_{d.get('turn')}"  # the reply came and was not said: no words, or a body by then
-            want = ("talk", "told") if d.get("turn") == "pass" else ("voiced",)
-            ok = (set(d) == {"to", "turn", "why"} and d["why"] in VOICE_WHYS and d["turn"] in ("pass", "heard")
+            want = {"pass": ("talk", "told"), "plea": ("plea",)}.get(d.get("turn"), ("voiced",))
+            ok = (set(d) == {"to", "turn", "why"} and d["why"] in VOICE_WHYS
+                  and d["turn"] in ("pass", "heard", "plea", "plea_back")
                   and who(d["to"]) and d["to"] != e.actor
                   and ((landed and d["why"] in ("no words", "body") and src.actor == e.actor and src.id == e.id - 1)
                        or (not landed and d["why"] != "no words" and src.kind in want)))
             if not ok:
                 out.append(f"event {e.id}: unvoiced {d} on {src.kind}")
-        elif e.parents and events[e.parents[0]].kind in ("mind_pass", "mind_heard"):
+        elif e.parents and events[e.parents[0]].kind in ("mind_pass", "mind_heard", "mind_plea", "mind_plea_back"):
             out.append(f"event {e.id}: {e.kind} on a voice call, whose words start nothing")
     return out
 

@@ -43,6 +43,9 @@ SCHEMAS = {
     # relay-2b: a pass said aloud is one line and nothing else
     "pass": {"type": "object", "properties": {"says": {"type": "string"}}, "required": ["says"],
              "additionalProperties": False},
+    # contract-3: a plea said aloud is one line and nothing else, as a pass is
+    "plea": {"type": "object", "properties": {"says": {"type": "string"}}, "required": ["says"],
+             "additionalProperties": False},
     "plan": {
         "type": "object",
         # minItems: a whole waking day, not one short block (one-block plans were 700/700 at eccd95d).
@@ -102,7 +105,7 @@ def schema_for(req: MindRequest) -> dict:
         for key in rest:
             props[key] = {"type": "string", "enum": list(tell)} if key == "tell" else base["properties"][key]
         return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
-    if req.kind == "heard":
+    if req.kind in ("heard", "plea_back"):  # contract-3: the asked one's turn has the drawn answer's field first
         # relay-2b: a listener's turn is its words. Where its request carries the turn's state (claims.HEARD_STATE,
         # with claims.HEARD_STATES_NOTHING), that field opens the reply, with its one value.
         state = req.view["voice"].get("state")
@@ -158,12 +161,13 @@ READING_KINDS = ("asks", "owe", "vow")
 
 # The calls the plan lane holds back; the player's reply never waits on them. relay-2b: a pass said aloud and its
 # listener's answer wait there too, behind an answer-first call as plans do.
-LANE_KINDS = ("plan", "reflect", "pass", "heard")
+LANE_KINDS = ("plan", "reflect", "pass", "heard", "plea", "plea_back")
 
 # model gate (asiimov.gate; Steering 2026-12-08 00:14Z): the calls a profile may ask with thinking on, the voice: an
-# answer, a pass said aloud and its listener's turn, and a plan. Readings, the private decision and the hearing stay
-# thinking off (Qwen4 with low thinking read owe's reminders 14 of 36, against 28 with it off).
-VOICE_KINDS = ("answer", "pass", "heard", "plan")
+# answer, a pass said aloud and its listener's turn, a plea and its answer (contract-3), and a plan. Readings, the
+# private decision and the hearing stay thinking off (Qwen4 with low thinking read owe's reminders 14 of 36, against
+# 28 with it off).
+VOICE_KINDS = ("answer", "pass", "heard", "plea", "plea_back", "plan")
 
 
 def _shut(sock) -> None:
