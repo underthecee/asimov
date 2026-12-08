@@ -51,8 +51,11 @@ COME = {"base": 250}
 # stakes["relay"]["hearsay"], for a world where a claim passes on past its last quoted hop as hearsay: from hop
 # len(quote) on, it keeps no teller's name ("People say") and no quote, but a `said` claim keeps its last hop's cut
 # words, which are all it carries. hops: the last hop a claim reaches; one held there isn't passed on. A hearsay
-# claim keeps its origin, carries no tell and is never voiced. A relay world without it is engine 73's.
-HEARSAY = {"hops": 7}
+# claim keeps its origin, carries no tell and is never voiced. unmet: the kinds that pass the met-gate at every hop
+# (Steering 2026-12-08 00:36Z, the one registered try after the 48% read): news of a theft or a broken word may reach
+# someone who has never met the one it is about; every other kind, and a `said` line above all, keeps the gate.
+# A relay world without the part is engine 73's.
+HEARSAY = {"hops": 7, "unmet": ["stole", "rob_tried", "broke"]}
 COME_ASK = "come"  # the one request a tell can hold, as the log has it (the `tell` event's `ask`)
 # An answer's `asks` field: the plain case first, said as what it is, and the visit named with whom it is to. It is
 # no word of the villager's (Steering 2026-12-04 02:04Z, after two words reads: asked of the villager in its own
