@@ -308,3 +308,7 @@ def test_up_serves_another_image_and_keeps_the_server_log(monkeypatch, tmp_path)
     once = f"--trust-remote-code) 2>&1 | tee -a {rp.VLLM_LOG}; echo {rp.VLLM_EXITED} >> {rp.VLLM_LOG}"
     assert cmd.count(once) == 2 and f"if [ -e {rp.STALL_MARK} ]; then (vllm serve m/x " in cmd
     assert json.load(open(tmp_path / "p2.json"))["image"] == "vllm/vllm-openai:qwen4"
+    # --data-center pins the placement (v2 dataCenterIds); without it the body carries no such field
+    assert "dataCenterIds" not in old and "dataCenterIds" not in new
+    rp.up(SimpleNamespace(**base, data_center=["EU-FR-1"]))
+    assert seen[2]["dataCenterIds"] == ["EU-FR-1"] and {k: v for k, v in seen[2].items() if k != "dataCenterIds"}.keys() == old.keys()

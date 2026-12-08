@@ -163,6 +163,11 @@ READING_KINDS = ("asks", "owe", "vow")
 # listener's answer wait there too, behind an answer-first call as plans do.
 LANE_KINDS = ("plan", "reflect", "pass", "heard", "plea", "plea_back")
 
+# model gate (asiimov.gate; Steering 2026-12-08 00:14Z): the calls a profile may ask with thinking on, the voice: an
+# answer, a pass said aloud and its listener's turn, and a plan. Readings, the private decision and the hearing stay
+# thinking off (Qwen4 with low thinking read owe's reminders 14 of 36, against 28 with it off).
+VOICE_KINDS = ("answer", "pass", "heard", "plan")
+
 
 def _shut(sock) -> None:
     """Shut a socket where a call waits on it. socket.socket's own shutdown, so an SSL socket's is never cleared
@@ -279,6 +284,14 @@ class LLMMind:
         # the mind, and then the words, on the engine's prompt for what was heard (req.told). None: one call, `gives`
         # first in the answer's own reply.
         self.hear = None
+        # model gate: what a profile this model earned sets for VOICE_KINDS calls, the chat template's arguments in
+        # place of thinking off and the room for the thought. None: as every model before the gate. Client only: no
+        # world rule reads it, and only such a call's `sampling` names it, so a world without a profile is unchanged.
+        self.template: dict | None = None
+        self.voice_tokens: int | None = None
+
+    def _voiced(self, req: MindRequest) -> bool:
+        return self.template is not None and req.kind in VOICE_KINDS
 
     def body(self, req: MindRequest) -> dict:
         b = {
@@ -286,13 +299,13 @@ class LLMMind:
             "messages": [{"role": "user", "content": req.prompt}],
             # relay-3c: a soul-free reading is a classification, not a voice, so it is asked at temperature 0.
             "temperature": 0 if req.kind in READING_KINDS else self.temperature, "top_p": self.top_p,
-            "max_tokens": self.max_tokens,
+            "max_tokens": self.voice_tokens if self._voiced(req) and self.voice_tokens else self.max_tokens,
             # Per-request seed from the prompt. vLLM does not promise identical samples across different
             # batch compositions, so this is not a reproducibility guarantee; replay uses the recording.
             # asiimov.probe sets req.seed to re-ask one prompt with independent samples.
             "seed": req.seed if req.seed is not None else int(req.prompt_hash[:8], 16),
             # Qwen3 hybrid models: no <think> block; deliberation is the answer itself.
-            "chat_template_kwargs": {"enable_thinking": False},
+            "chat_template_kwargs": dict(self.template) if self._voiced(req) else {"enable_thinking": False},
         }
         if self.answer_first:
             b["priority"] = 0 if req.kind in ("answer", "decide", "hear", "asks", "owe") else 1  # text-1: the decision the next answer waits on
@@ -489,8 +502,10 @@ class LLMMind:
                            "completion_tokens": usage.get("completion_tokens"),
                            "finish_reason": choice.get("finish_reason"),
                            **({"lane_wait_s": round(t0 - tq, 4)} if lane is not None else {})})
-        sampling = {"temperature": body["temperature"], "top_p": self.top_p, "max_tokens": self.max_tokens,
+        sampling = {"temperature": body["temperature"], "top_p": self.top_p, "max_tokens": body["max_tokens"],
                     "seed": body["seed"], "structured": self.structured}
+        if self._voiced(req):  # model gate: only a profile's voice calls carry it, so a world without one is unchanged
+            sampling["template"] = dict(self.template)
         if "frequency_penalty" in body:
             sampling["frequency_penalty"] = body["frequency_penalty"]
         return MindReply(text.strip(), resp.get("model", self.model), sampling, choice.get("finish_reason"))
