@@ -529,11 +529,20 @@ class Talk:
         if "sick" in self.state:
             self._catch_in_talk(n0)
 
+    def _meet_work(self) -> bool:
+        """meet-1 (results/raw/realness/c3-ripple/read.md; Steering 2026-12-08 00:03Z): whether this world's `meet`
+        stake lets a villager at work, in a place that isn't its home, be drawn for talk like anyone else there. A
+        world without the stake leaves workers out, as before. In the 36 pre-play worlds the player's hearers were
+        mostly traders at their stalls, who talked 0 to 2 times in 4 days, so 23% of the player's lines never left
+        the one told. The talk draw and its rate are unchanged: only who is in the room changes."""
+        return bool(self.state.get("stakes", {}).get("meet", {}).get("work"))
+
     def _talk_pairs(self):
         agents = self.state["agents"]
         by_place = defaultdict(list)
+        at_work = self._meet_work()
         for a in agents:
-            if not a["asleep"] and a["place"] not in (a["home"], None) and a["activity"] != "work":
+            if not a["asleep"] and a["place"] not in (a["home"], None) and (at_work or a["activity"] != "work"):
                 by_place[a["place"]].append(a["id"])
         for place in sorted(by_place):
             ids = by_place[place]

@@ -341,6 +341,8 @@ func _draw_game() -> void:
 	# On the ground, under everyone: you (a steady pale ring), whom Enter's line would go to (a ring that
 	# breathes, in your colour) and whoever is speaking to you (a warm one). Three shapes of motion, not three hues.
 	var to: int = int(player.aim_now.get("to", -1)) if player.chat_open else player.near_to
+	if not player.e_items.is_empty() and player.e_head != "" and player.deal.has("to"):
+		to = int(player.deal["to"])  # while a deal's terms are picked, the ring stays on whom it is with
 	Look.ring(self, at, px * 0.36, Color(1, 1, 1, 0.75), 2.0, 0.22)
 	if feet.has(to):
 		var beat := 0.5 + 0.5 * sin(now * 3.2)
@@ -502,15 +504,21 @@ func _draw_game_e_list(now: float, size: Vector2) -> void:
 		_e_at = now
 	var a := Look.ease_out((now - _e_at) / 0.16)
 	var head := "With %s" % str(player.names.get(player.reach, "")) if player.reach >= 0 and int(player.e_items[0]["target"]) == player.reach else "Here"
-	var w := Look.width(head, Look.FS_SMALL)
+	if player.e_head != "":  # a deal's terms, a pick at a time: the heading asks what this pick is
+		head = player.e_head
+	var sofar: String = player.e_sofar if player.e_head != "" else ""  # what is picked already, over the question
+	var top := 20.0 if sofar != "" else 0.0
+	var w := maxf(Look.width(head, Look.FS_SMALL), Look.width(sofar, Look.FS_SMALL))
 	for it in player.e_items:
 		w = maxf(w, 30.0 + Look.width(str(it["label"]), Look.FS))
-	var box := Rect2(Vector2.ZERO, Vector2(w + 28.0, 34.0 + player.e_items.size() * 27.0 + 8.0))
+	var box := Rect2(Vector2.ZERO, Vector2(w + 28.0, top + 34.0 + player.e_items.size() * 27.0 + 8.0))
 	box.position = size - box.size - Vector2(14, 50 - 12.0 * (1.0 - a))
 	Look.plate(self, box, Look.EDGE, a)
-	Look.text(self, box.position + Vector2(14, 22), head, Look.FS_SMALL, Color(Look.MUTED, a))
+	if sofar != "":
+		Look.text(self, box.position + Vector2(14, 22), sofar, Look.FS_SMALL, Color(Look.YOU, a))
+	Look.text(self, box.position + Vector2(14, 22 + top), head, Look.FS_SMALL, Color(Look.MUTED if player.e_head == "" else Look.TEXT, a))
 	for i in player.e_items.size():
-		var y := box.position.y + 34.0 + i * 27.0
+		var y := box.position.y + top + 34.0 + i * 27.0
 		Look.keycap(self, Vector2(box.position.x + 14, y), str(i + 1), a)
 		Look.text(self, Vector2(box.position.x + 44, y + 15), str(player.e_items[i]["label"]), Look.FS, Color(Look.TEXT, a))
 
@@ -589,6 +597,8 @@ func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
 		hints = [["Enter", "say it"], ["Esc", "back"]]
 	elif not player.e_items.is_empty():
 		hints = [["1-%d" % player.e_items.size() if player.e_items.size() > 1 else "1", "pick"], ["E", "close"]]
+		if player.e_head != "":
+			hints.insert(1, ["Backspace", "back"])
 	elif kept:
 		hints[0][1] = "say your kept line"
 	var hbox := Rect2(Vector2(12, size.y - 42.0), Vector2(Look.keys_width(hints) + 24.0, 32.0))

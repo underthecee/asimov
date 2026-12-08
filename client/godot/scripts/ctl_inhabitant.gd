@@ -49,6 +49,11 @@ var walk_at := -99.0         # when the last walk was sent, in seconds
 var walk_place = ""          # the place the engine last said you walked into (null: the open), for the log line
 var reach := -1              # the villager within reach of E, by where they are drawn
 var e_items := []            # the E list while it is open: [{label, action, target}]
+var e_head := ""             # the clean view: the list's heading while a deal's terms are being picked ("" otherwise)
+var e_sofar := ""            # ... and, over it, what is picked already
+var deal := {}               # ... and the deal so far: {to, shape, due, a, b} (game_rules.deal_menu)
+var deal_tick := -1          # ... and the view tick its pick on the list was made for: the list follows the clock
+var deal_once := false       # --deal 1 (dev, screenshots): open the deal list once on whoever would hear you
 var halts := {}              # villager id -> the tick they walk on: those who stopped for you (a `halt` event)
 var got_past := false        # an act of yours went through since your last one that failed: its "could not" is old news
 var row_order := []          # hold-2: the people rows of "What you can do" and the Things buttons, in an order that doesn't jump
@@ -108,6 +113,7 @@ func setup(args: Dictionary) -> void:
 		ui[k].visible = false
 	say_once = str(args.get("say", ""))
 	trade_once = args.has("trade")
+	deal_once = args.has("deal")
 
 
 func layout(width: float) -> void:
@@ -558,6 +564,12 @@ func _aim() -> void:
 	near_passer = Game.nearest(by, me, near_passer)
 	by.merge(spots)
 	aim_now = Game.aim(text, hear, pass_by, names, int(client.me.get("id", -1)), near_to, near_passer, by, me)
+	if not deal.is_empty() and not e_items.is_empty() and e_head != "" and int(client.view["tick"]) != deal_tick:
+		_deal_show()  # a new tick while a deal's terms are open: what can be picked, and the times, follow the clock
+	if deal_once and Offer.can(client.view, near_to):
+		deal_once = false
+		deal = {"to": near_to, "shape": "buy", "due": 0, "a": 2}  # shown, not sent
+		_deal_show()
 	talk_to = int(aim_now["to"])
 	reach = near_to  # whom E's list is about
 
@@ -1327,11 +1339,16 @@ func _walk_lines(evs: Array) -> void:
 
 func _e_key() -> void:
 	## E: what can be done here, with whoever stands nearest and at this place, picked with 1 to 9.
+	e_head = ""
+	e_sofar = ""
+	deal = {}
 	if not e_items.is_empty():
 		e_items = []
 		return
 	if game:
-		e_items = Game.items(client.view, near_to, names)
+		# a deal goes to whoever a typed line would go to now: the nearest in earshot, or the one your line names
+		var to: int = int(aim_now.get("to", -1)) if str(aim_now.get("how", "")) == "say" else near_to
+		e_items = Game.items(client.view, near_to, names, to)
 		if e_items.is_empty():
 			_chat_note("Nothing to pick up, hand over or use here.")
 		return
@@ -1343,10 +1360,93 @@ func _e_pick(i: int) -> void:
 		return
 	var it: Dictionary = e_items[i]
 	e_items = []
-	if it["action"] == "talk":
+	if game and (it["action"] == "offer" or it.has("set") or it.has("send")):
+		_deal_pick(it)
+	elif it["action"] == "talk":
 		_talk_with(int(it["target"]))
 	else:
 		_choose(it["action"], int(it["target"]), "", it["label"], int(it.get("thing", -1)))
+
+
+func _deal_pick(it: Dictionary) -> void:
+	## A pick on the way to a deal: the E list's "Offer ... a deal", then one of its terms, then "Offer it".
+	if it.has("send"):
+		_deal_send(it["send"])
+		return
+	if it["action"] == "offer":
+		deal = {"to": int(it["target"])}
+	else:
+		deal.merge(it["set"], true)
+	_deal_show()
+
+
+func _deal_show() -> void:
+	## The E list becomes the deal's next pick; it closes with a line in the chat when the deal can't go on.
+	e_items = []
+	e_head = ""
+	e_sofar = ""
+	if deal.is_empty():
+		return
+	var to := int(deal["to"])
+	var who := str(names.get(to, "them"))
+	if not Offer.can(client.view, to):
+		deal = {}
+		_chat_note("%s isn't close enough to deal with now." % who, Look.BAD)
+		return
+	var held := Promises.held(client.welcome.get("verbs", {}).get("act", {}))
+	deal_tick = int(client.view["tick"])
+	if Game.deal_lapsed(deal, deal_tick, held):  # the dusk picked has come too near: the time is asked again
+		deal.erase("due")
+		_chat_note("That dusk is too near to promise now. Pick the time again.", Look.WARM)
+	var m := Game.deal_menu(deal, client.view, held, who)
+	if m["items"].is_empty():
+		deal = {}
+		_chat_note(str(m["note"]), Look.BAD)
+		return
+	e_head = str(m["head"])
+	e_sofar = str(m.get("sofar", ""))
+	for x in m["items"]:
+		var item: Dictionary = x.duplicate()
+		item["action"] = "deal"
+		item["target"] = to
+		e_items.append(item)
+
+
+func _deal_back() -> void:
+	## Backspace: one pick back; from the deal's first pick, back to the E list.
+	if deal.is_empty() or e_items.is_empty():
+		return
+	if Game.deal_back(deal):
+		_deal_show()
+	else:
+		e_items = []
+		_e_key()
+
+
+func _deal_send(d: Dictionary) -> void:
+	## "Offer it": the engine's `offer` act, as the Trade panel sends it. The engine checks it, the villager's
+	## nature decides, and what they say comes back in the chat; a refusal comes back with its reason.
+	var to := int(d["to"])
+	var who := str(names.get(to, "them"))
+	if not pending.is_empty():
+		_chat_note("Your last act hasn't landed yet. Offer it again in a moment.")
+		_deal_show()
+		return
+	if not Offer.can(client.view, to):
+		deal = {}
+		_chat_note("%s isn't close enough to deal with now." % who, Look.BAD)
+		return
+	# judged again as it is sent (review of #172): the terms were picked at an earlier tick, and a dusk that has
+	# come too near since goes back to the time's pick and is not sent
+	if not Game.deal_ready(d, client.view, Promises.held(client.welcome.get("verbs", {}).get("act", {})), who):
+		deal = d.duplicate()
+		_deal_show()
+		return
+	deal = {}
+	var act := Game.deal_act(d)
+	pending = {"id": client.act("offer", to, "", "", "", -1, -1, act[0], act[1], act[2]),
+			"label": Words.action_label("offer", str(names.get(to, "them"))), "tick": int(client.view["tick"])}
+	offer_out[to] = true  # they answer an offer that asks for something or promises
 
 
 func _talk_with(t: int) -> void:
@@ -1375,6 +1475,8 @@ func _game_input(ev: InputEvent) -> void:
 			_e_key()
 		elif ev.keycode == KEY_ESCAPE:
 			e_items = []
+		elif ev.keycode == KEY_BACKSPACE and not e_items.is_empty() and e_head != "":
+			_deal_back()
 		elif ev.keycode >= KEY_1 and ev.keycode <= KEY_9 and not e_items.is_empty():
 			_e_pick(ev.keycode - KEY_1)
 		elif not ask.is_empty() and ev.physical_keycode in [KEY_Y, KEY_N]:
