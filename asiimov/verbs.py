@@ -204,7 +204,7 @@ VERBS = {
     # name it, and no prompt of theirs changes.
     "tell": _row(("mind",), "_do_tell", takes="claim", needs=("reach",), kind="reach",
                  reasons=("told", "unknown target", "not met", "no claim", "already telling", "already passed", "too many tells",
-                          "time ran out")),
+                          "time ran out", "hearsay")),
     # Only a rule starts these.
     "trade": _row(("rule",), "_trade", takes="person", needs=("reach", "coin"), kind="reach",
                   reasons=("supplied", "no coin", "refused", "time ran out"),
@@ -316,6 +316,7 @@ REASONS = {
     "already telling": {"you": "you've already said you'll tell them"},
     "already passed": {"you": "that message has already passed between you and them"},
     "too many tells": {"you": "you already carry as many messages as you can"},
+    "hearsay": {"you": "it's only what people say: there's no message of theirs to pass on"},  # relay-4
     # contract-1
     "settled": {"you": "you hand over what you owed", "to_you": "they handed you what they owed"},
     "made good": {"you": "you hand over what you owed, late", "to_you": "they handed you what they owed, late"},
