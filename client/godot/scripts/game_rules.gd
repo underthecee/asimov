@@ -8,6 +8,8 @@ extends RefCounted
 const Words := preload("res://scripts/inhabit_ui.gd")
 const TalkBox := preload("res://scripts/talk_box.gd")
 const LiveClient := preload("res://scripts/live_client.gd")
+const Offer := preload("res://scripts/offer_box.gd")
+const Promises := preload("res://scripts/promise_list.gd")
 
 const VIEW_TILES := 13.0   # tiles from the top of the screen to its foot at zoom 1: worldmap.SEE each way and your own
 const SEE := 6.0           # worldmap.SEE: how far a body in the open sees
@@ -26,6 +28,16 @@ const ZOOM := [0.75, 1.6]  # the wheel's range: never out to the whole map
 # the keys'. Everything else the server offers stays off the screen for now.
 const E_PERSON := ["give_food", "give_coin", "settle"]
 const E_HERE := ["buy_food", "work"]
+
+# "Offer a deal" on the E list (joon's card 2026-12-08 01:10Z, with typed deals off on 32B): the terms are picked
+# a key at a time and sent as the engine's `offer` act, the one the Trade panel sends (offer_box.gd, and
+# promise_list.gd for a part handed over later). Only shapes the engine takes: their side is handed over now, yours
+# now or by a dusk. The engine checks every offer, the villager's nature decides, and its mind says the outcome.
+const DEAL_SHAPES := ["buy", "sell", "loan"]
+const DEAL_SHAPE := {"buy": "Buy food with your coin", "sell": "Sell your food for coin", "loan": "Borrow coin and pay it back"}
+const DEAL_MINE := {"buy": "Pay", "sell": "Bring the food", "loan": "Pay it back"}  # your side, before its time
+const DEAL_FOOD := 9       # the most food one deal names here: a key each, 1 to 9
+const DEAL_LOAN := [2, 5, 10, 15, 20, 30]  # the coin a loan may be for; a promise holds 30 at most (contracts.DEFAULTS)
 
 # The events whose line the chat shows: words said, what an ask or an offer came to, promises, and the few things
 # the world does to your body. People coming and going, meals and work are on the map or in the status line.
@@ -139,9 +151,10 @@ static func overheard(lines: Array, spots: Dictionary, me: Vector2, me_id: int) 
 	return false
 
 
-static func items(v: Dictionary, target: int, names: Dictionary) -> Array:
+static func items(v: Dictionary, target: int, names: Dictionary, deal_to := -1) -> Array:
 	## The E list: the server's offer, cut to E_PERSON for the one beside you, the things in reach or in your
-	## hands, and E_HERE. Each {label, action, target[, thing]}. Nothing is added to the offer here.
+	## hands, and E_HERE. Each {label, action, target[, thing]}. Nothing is added to the offer here. `deal_to`:
+	## whom a typed line would go to now (aim), offered a deal where the server lets you trade with them.
 	var out := []
 	var menu := LiveClient.menu(v)
 	var present := Words.near(v)
@@ -153,6 +166,8 @@ static func items(v: Dictionary, target: int, names: Dictionary) -> Array:
 				if it["action"] == "give_coin":
 					label = "Give %s %d coin" % [who, int(v.get("food_price", 0))]
 				out.append({"label": label, "action": it["action"], "target": target})
+	if deal_to >= 0 and Offer.can(v, deal_to):
+		out.append({"label": "Offer %s a deal" % str(names.get(deal_to, "them")), "action": "offer", "target": deal_to})
 	for it in Words.thing_items(v, names):
 		if int(it["target"]) < 0 or int(it["target"]) == target:
 			out.append(it)
@@ -160,6 +175,146 @@ static func items(v: Dictionary, target: int, names: Dictionary) -> Array:
 		if int(it["target"]) < 0 and it["action"] in E_HERE:
 			out.append({"label": Words.action_label(it["action"], ""), "action": it["action"], "target": -1})
 	return out.slice(0, 9)
+
+
+static func deal_dues(tick: int, held: bool) -> Array:
+	## When your side of a deal may fall due, apart from now: dusk today and dusk tomorrow, each only while the
+	## engine would still take it (promise_list.dues), soonest first. [] in a world that holds no promises.
+	var out := []
+	if held:
+		for due in Promises.dues(tick):
+			if str(Promises.SLOTS.get(int(due) % Promises.DAY, "")) == "dusk" and int(due) / Promises.DAY - tick / Promises.DAY <= 1:
+				out.append(int(due))
+	return out
+
+
+static func deal_coins(base: int, cap: int, least := 1) -> Array:
+	## The coin counts to pick from, least first: from half of `base` to twice it (`base`: the market's price
+	## for the food, or the coin borrowed), none under `least` or over `cap`. Without a price, a plain ladder.
+	var picks := [1, 2, 3, 5, 8, 10, 15, 20, 30]
+	if base > 0:
+		picks = [(base + 1) / 2, (base * 3 + 3) / 4, base, (base * 5 + 3) / 4, (base * 3 + 1) / 2, base * 2]
+	var out := []
+	for n in picks:
+		if n >= least and n <= cap and not out.has(n):
+			out.append(n)
+	return out
+
+
+static func deal_sofar(d: Dictionary, due: int, who: String, tick: int) -> String:
+	## What has been picked so far, in a line over the next pick: "Buying 2 food from Ari Kaor, paying by dusk today".
+	if not d.has("shape"):
+		return ""
+	var shape := str(d["shape"])
+	var n := "%d " % int(d["a"]) if d.has("a") else ""
+	var out: String = {"buy": "Buying %sfood from %s", "sell": "Selling %sfood to %s", "loan": "Borrowing %scoin from %s"}[shape] % [n, who]
+	if due > 0:
+		out += ", %s %s" % [{"buy": "paying", "sell": "bringing it", "loan": "paid back"}[shape], Promises.when(due, tick)]
+	return out
+
+
+static func deal_menu(d: Dictionary, v: Dictionary, held: bool, who: String) -> Dictionary:
+	## The next thing to pick for the deal `d` ({to, shape, due, a, b}, filled a key at a time): {head, items, note}
+	## and, from the second pick on, `sofar`: what is picked already, in a line.
+	## Each item is {label, set: what picking it adds to `d`}, the last one {label, send: the deal, whole}. No items and a
+	## `note`: this deal can't be made as things stand (nothing of yours to hand over). `due` is 0 for now, or a
+	## tick from deal_dues; `a` is the food (the coin borrowed, in a loan) and `b` the coin.
+	var tick := int(v["tick"])
+	var dues := deal_dues(tick, held)
+	var items := []
+	if not d.has("shape"):
+		for s in DEAL_SHAPES:
+			if s != "loan" or not dues.is_empty():
+				items.append({"label": DEAL_SHAPE[s], "set": {"shape": s}})
+		return {"head": "A deal with %s" % who, "items": items, "note": ""}
+	var shape := str(d["shape"])
+	var due := int(d.get("due", 0 if shape != "loan" and dues.is_empty() else -1))
+	if due > 0 and not dues.has(due):
+		due = -1  # that dusk has come too near while you picked: pick the time again
+	if due < 0:
+		if shape != "loan":
+			items.append({"label": "Now, hand to hand", "set": {"due": 0}})
+		for t in dues:
+			items.append({"label": "%s %s" % [DEAL_MINE[shape], Promises.when(t, tick)], "set": {"due": t}})
+		return {"head": "When do you hand yours over?", "sofar": deal_sofar(d, 0, who, tick), "items": items,
+				"note": "" if not items.is_empty() else "It is too late in the day to promise that."}
+	var later := due > 0
+	var price := int(v.get("food_price", 0))
+	if not d.has("a"):
+		var head: String = {"buy": "How much food do you want?", "sell": "How much food do you sell?", "loan": "How much coin do you borrow?"}[shape]
+		if shape == "loan":
+			for n in DEAL_LOAN:
+				items.append({"label": "%d coin" % n, "set": {"a": n}})
+			return {"head": head, "sofar": deal_sofar(d, due, who, tick), "items": items, "note": ""}
+		var most := DEAL_FOOD
+		if shape == "sell":
+			most = mini(most, int(Promises.MAX["food"]) if later else int(v.get("food", 0)))
+		elif not later and int(v.get("coin", 0)) <= 0:
+			most = 0
+		for n in range(1, most + 1):
+			items.append({"label": "%d food" % n, "set": {"a": n}})
+		return {"head": head, "sofar": deal_sofar(d, due, who, tick), "items": items, "note": "" if most > 0 else ("You have no food to sell." if shape == "sell" else "You have no coin to pay with now.")}
+	var a := int(d["a"])
+	if not d.has("b"):
+		var coins := []
+		if shape == "loan":
+			coins = deal_coins(a, int(Promises.MAX["coin"]), a)
+		elif shape == "buy":
+			coins = deal_coins(price * a, int(Promises.MAX["coin"]) if later else int(v.get("coin", 0)))
+			if coins.is_empty() and not later:  # too poor for even half the price: what you have is what you can offer
+				coins = [int(v.get("coin", 0))]
+		else:
+			coins = deal_coins(price * a, Offer.MAX)
+		for n in coins:
+			var tail: String = "  (the same back)" if shape == "loan" and n == a else ("  (the market's price)" if shape != "loan" and n == price * a else "")
+			items.append({"label": "%d coin%s" % [n, tail], "set": {"b": n}})
+		return {"head": "How much do you pay back?" if shape == "loan" else "For how much coin?",
+				"sofar": deal_sofar(d, due, who, tick), "items": items, "note": ""}
+	var full := d.duplicate()
+	full["due"] = due
+	return {"head": deal_line(full, who, tick), "items": [{"label": "Offer it", "send": full}], "note": ""}
+
+
+static func deal_ready(d: Dictionary, v: Dictionary, held: bool, who: String) -> bool:
+	## Whether the whole deal `d` may still be sent as it stands in this view: the menu, asked again now, ends in
+	## the same deal. False when its dusk has come too near since it was picked (review of #172: "Offer it" sent
+	## the due time of an earlier tick, and the engine refused it as due too soon).
+	for k in ["to", "shape", "due", "a", "b"]:
+		if not d.has(k):
+			return false
+	var m := deal_menu(d, v, held, who)
+	return m["items"].size() == 1 and m["items"][0].has("send") and m["items"][0]["send"] == d
+
+
+static func deal_lapsed(d: Dictionary, tick: int, held: bool) -> bool:
+	## Whether the dusk picked for `d` can no longer be promised at `tick`.
+	return int(d.get("due", 0)) > 0 and not deal_dues(tick, held).has(int(d["due"]))
+
+
+static func deal_act(d: Dictionary) -> Array:
+	## [give, want, later] as the `offer` act carries them (offer_box.side, promise_list.later) for a deal with
+	## its shape, due, a and b picked. Their side is always handed over now; yours now, or promised by `due`.
+	var shape := str(d["shape"])
+	var mine: Dictionary = {"food": int(d["a"])} if shape == "sell" else {"coin": int(d["b"])}
+	var theirs: Dictionary = {"food": int(d["a"])} if shape == "buy" else {"coin": int(d["b"] if shape == "sell" else d["a"])}
+	if int(d["due"]) > 0:
+		return [{}, Offer.side(theirs, {}), Promises.later(Promises.side(mine), {}, int(d["due"]))]
+	return [Offer.side(mine, {}), Offer.side(theirs, {}), null]
+
+
+static func deal_line(d: Dictionary, who: String, tick: int) -> String:
+	## The deal in a line, in the Trade panel's own words: "Offer Ari Kaor 4 coin for 2 food."
+	var act := deal_act(d)
+	return Promises.summary(act[0], act[1], act[2], who, tick, {})
+
+
+static func deal_back(d: Dictionary) -> bool:
+	## One step back: the last thing picked is forgotten. False when nothing but the listener is left.
+	for k in ["b", "a", "due", "shape"]:
+		if d.has(k):
+			d.erase(k)
+			return true
+	return false
 
 
 static func status_parts(v: Dictionary, me: Dictionary, per_day: int) -> Dictionary:
