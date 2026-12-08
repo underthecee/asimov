@@ -78,12 +78,18 @@ jobs:
           godot --headless --path client/godot --script res://tests/test_gives_live.gd -- --url ws://127.0.0.1:8776/ --inhabit 29 --panels 1
       - name: The clean view's rules, whom a typed line is for, what the chat and E show (no server)
         run: godot --headless --path client/godot --script res://tests/test_game.gd
-      - name: In the real client's clean view, a plain line goes to the nearest villager and a name directs it
+      - name: In the real client's clean view, a plain line goes to the nearest villager and a name directs it (a --sandbox world; the deal is made now, hand to hand)
         run: |
-          python -m asiimov.live --out "$RUNNER_TEMP/game" --agents 100 --seed 17 --things --hold --typed --consent private --relay --relay-voice --paused --port 8777 &
+          python -m asiimov.live --out "$RUNNER_TEMP/game" --agents 100 --seed 17 --sandbox --paused --port 8777 &
           for i in $(seq 50); do (echo > /dev/tcp/127.0.0.1/8777) 2>/dev/null && break; sleep 0.2; done
           python scripts/s16b.py op ws://127.0.0.1:8777/ "" step --until 60
           godot --headless --path client/godot --script res://tests/test_game_live.gd -- --url ws://127.0.0.1:8777/ --inhabit 29
+      - name: ... and in a world that holds no promises (--sandbox's flags until 2026-12-08), where the deal asks no time
+        run: |
+          python -m asiimov.live --out "$RUNNER_TEMP/game-now" --agents 100 --seed 17 --things --hold --typed --consent private --relay --relay-voice --paused --port 8780 &
+          for i in $(seq 50); do (echo > /dev/tcp/127.0.0.1/8780) 2>/dev/null && break; sleep 0.2; done
+          python scripts/s16b.py op ws://127.0.0.1:8780/ "" step --until 60
+          godot --headless --path client/godot --script res://tests/test_game_live.gd -- --url ws://127.0.0.1:8780/ --inhabit 29
       - name: In a --sandbox world, which holds promises, a deal picked on the E list promises its coin by dusk (the engine's offer act, later)
         run: |
           python -m asiimov.live --out "$RUNNER_TEMP/game-later" --agents 100 --seed 17 --sandbox --paused --port 8778 &
