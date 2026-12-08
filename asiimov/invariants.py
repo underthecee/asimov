@@ -620,7 +620,11 @@ def claim_violations(sim: Sim, a: dict) -> list[str]:
                                  and said["day"] <= today and type(said["n"]) is int and 1 <= said["n"] <= vc["a_day"]):
         out.append(f"agent {aid} lines said aloud {said}")
     for c in cs:
-        ok = (set(c) - {"relay"} == CLAIM_KEYS and c["k"] in WORDS and 0 <= c["hops"] < len(rl["quote"]) + bool(c.get("relay"))
+        last = rl["hearsay"]["hops"] if "hearsay" in rl else len(rl["quote"]) - 1  # relay-4
+        ok = (set(c) - {"relay", "hearsay"} == CLAIM_KEYS and c["k"] in WORDS
+              and 0 <= c["hops"] <= last + bool(c.get("relay"))
+              and bool(c.get("hearsay")) == (c["hops"] >= len(rl["quote"]) and not c.get("relay"))
+              and c.get("hearsay", 1) == 1 and (not c.get("hearsay") or c["k"] == "said" or c["quote"] == "")
               and all(type(c[k]) is int and 0 <= c[k] < n for k in ("by", "to", "from")) and c["about"][:1] == [c["by"]]
               and len(set(c["about"])) == len(c["about"]) and all(type(i) is int and 0 <= i < n for i in c["about"])
               and 0 <= c["origin"] <= c["id"] < len(sim.events) and sim.events[c["id"]].tick == c["tick"]

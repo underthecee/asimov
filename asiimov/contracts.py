@@ -1022,12 +1022,13 @@ class Contracts:
         key, late = f"broke:{by}", f"late:{by}"
         held = [h for h in x.get("claims", []) if h["by"] == by]
         mended = {self.events[h["origin"]].data["breach"] for h in held if self.events[h["origin"]].kind == "mended"}
-        name, teller = agents[by]["name"], agents[c["from"]]["name"]
+        name = agents[by]["name"]
+        heard = "people say" if c.get("hearsay") else f"heard from {agents[c['from']]['name']}"  # relay-4: no teller
         rr = self._rel(x, by)
         if kind == "breach":
             if key in x["beliefs"] or c["origin"] in mended:
                 return
-            x["beliefs"][key] = f"{name} broke their word (heard from {teller})"
+            x["beliefs"][key] = f"{name} broke their word ({heard})"
             x["belief_causes"][key] = eid
             rr["affinity"], rr["cause"] = max(-1000, rr["affinity"] - BREACH_HEARD), eid
             return
@@ -1035,7 +1036,7 @@ class Contracts:
         if key not in x["beliefs"] or self._broken_to(x, by) is not None or not known <= mended:
             return  # nothing heard to lift; or a wrong of its own, which only its own repair lifts; or another stands
         del x["beliefs"][key], x["belief_causes"][key]
-        x["beliefs"][late] = f"{name} broke their word and paid late (heard from {teller})"
+        x["beliefs"][late] = f"{name} broke their word and paid late ({heard})"
         x["belief_causes"][late] = eid
         rr["affinity"], rr["cause"] = min(1000, rr["affinity"] + BREACH_HEARD // 2), eid
 

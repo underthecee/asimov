@@ -197,6 +197,7 @@ const WHY := {
 		"already telling": "you've already said you'll tell them",
 		"already passed": "that message has already passed between you and them",
 		"too many tells": "you already carry as many messages as you can",
+		"hearsay": "it's only what people say: there's no message of theirs to pass on",
 		"settled": "you hand over what you owed",
 		"made good": "you hand over what you owed, late",
 		"kept": "you hand over what you owed",
