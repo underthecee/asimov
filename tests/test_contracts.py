@@ -1089,10 +1089,13 @@ def test_the_flag_starts_a_new_world_only_and_the_runner_takes_a_promise(tmp_pat
     monkeypatch.setattr(live, "serve", serve)
     with pytest.raises(SystemExit, match="started without --contracts"):
         live.main(["--out", plain, "--no-warm-up", "--contracts"])
-    live.main(["--out", str(tmp_path / "s"), "--no-warm-up", "--agents", "8", "--sandbox"])
-    assert "contracts" not in serve.stakes  # not part of --sandbox until a play read has asked for it
-    live.main(["--out", str(tmp_path / "sc"), "--no-warm-up", "--agents", "8", "--sandbox", "--relay", "--contracts"])
+    build_2 = ["--things", "--hold", "--typed", "--consent", "private", "--relay", "--relay-voice"]  # --sandbox to 2026-12-08
+    live.main(["--out", str(tmp_path / "s"), "--no-warm-up", "--agents", "8"] + build_2)
+    assert "contracts" not in serve.stakes  # the stake is set by its flag or by the preset, never by the other flags
+    live.main(["--out", str(tmp_path / "sc"), "--no-warm-up", "--agents", "8", "--contracts"] + build_2)
     assert serve.stakes["contracts"] == {} and {"things", "hold", "relay"} <= set(serve.stakes)
+    live.main(["--out", str(tmp_path / "sb"), "--no-warm-up", "--agents", "8", "--sandbox"])
+    assert serve.stakes["contracts"] == {"propose": 1, "vows": 1, "between": 1}  # part of --sandbox since 2026-12-08
 
 
 def test_the_clients_promise_rules_are_the_engines():

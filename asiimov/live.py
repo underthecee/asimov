@@ -1283,14 +1283,19 @@ def narrator_from_args(args, kind: str):
 
 
 # The play surface as one preset. Build 1's (Steering 2026-12-02): things, hold, typed, private consent. relay and its
-# voice joined on 2026-12-04, when joon's play kept the relay bet. How the minds are served (--answer-first,
-# --plan-lane) is not a world flag and stays out of it.
-SANDBOX = {"things": True, "hold": True, "typed": True, "consent": "private", "relay": True, "relay_voice": True}
+# voice joined on 2026-12-04, when joon's play kept the relay bet. On 2026-12-08 (Steering 17:04Z, plan/realness-checks.md
+# "Steering on the engine 81 after-measure"), the stakes the engine 81 real-minds worlds ran with and passed line 7 on
+# joined as that exact set: relay's come and hearsay, contracts with propose, vows and between, and meet's work. How the
+# minds are served (--answer-first, --plan-lane) is not a world flag and stays out of it.
+SANDBOX = {"things": True, "hold": True, "typed": True, "consent": "private", "relay": True, "relay_voice": True,
+           "relay_come": True, "relay_hearsay": True, "contracts": True, "contracts_propose": True,
+           "contracts_vows": True, "contracts_between": True, "meet_work": True}
 
 
 def apply_sandbox(args) -> None:
     """--sandbox: the play session's world flags as one preset, so none can be left off (things, hold, typed, private
-    consent, relay and its voice). On a reopen, the usual checks refuse a world that was started without any of
+    consent, relay with its voice, come and hearsay, contracts with propose, vows and between, and meet's work). On a
+    reopen, the usual checks refuse a world that was started without any of
     them: such a world reopens without --sandbox, as the world it is."""
     if not args.sandbox:
         return
@@ -1329,11 +1334,11 @@ def main(argv=None):
     ap.add_argument("--things", action="store_true",
                     help="things-1, a new world only: things lie in the world from the first possess (berries and "
                          "flowers in the woods, the stall, a bench at each workplace, a bed in each home), and a player "
-                         "can pick them up, put them down, use them and hand them over")
+                         "can pick them up, put them down, use them and hand them over. Part of --sandbox")
     ap.add_argument("--hold", action="store_true",
                     help="hold-1, a new world only: the body you hold is yours for an hour after each thing you "
                          "do. Its own plan, habit and intent start nothing in that hour; after an hour with no act "
-                         "it goes on with its day, and the log says so")
+                         "it goes on with its day, and the log says so. Part of --sandbox")
     ap.add_argument("--relay", action="store_true",
                     help="relay-1, a new world only: what you say and do becomes claims that villagers hold and pass "
                          "on when they talk, and a villager who says it will tell someone is held to it: it goes and "
@@ -1345,37 +1350,38 @@ def main(argv=None):
     ap.add_argument("--relay-come", action="store_true",
                     help="relay-3, a new world only, with --relay: a message you ask a villager to pass on may ask "
                          "the one it is for to come to you. The world draws on their nature whether they do; one "
-                         "who will comes to find you in their free time, and the feed says so. Not yet part of "
+                         "who will comes to find you in their free time, and the feed says so. Part of "
                          "--sandbox")
     ap.add_argument("--contracts", action="store_true",
                     help="contract-1, a new world only: an offer may carry a promise (`later`: what each side hands "
                          "over by noon or dusk of a day). The world holds it: a villager comes to hand over what it "
                          "owes or breaks its word, you hand over yours with `settle`, and a broken word is "
-                         "remembered and heard of. Not yet part of --sandbox")
+                         "remembered and heard of. Part of --sandbox")
     ap.add_argument("--contracts-propose", action="store_true",
                     help="contract-2, a new world only, with --contracts and --typed: a villager you ask for food that "
                          "has none to spare, but would give and has food coming, may promise you 1 food by the next "
-                         "noon or dusk; a villager that breaks its word makes good when it can. Not yet part of --sandbox")
+                         "noon or dusk; a villager that breaks its word makes good when it can. Part of --sandbox")
     ap.add_argument("--contracts-vows", action="store_true",
                     help="G2, a new world only, with --contracts-propose and --relay-come: a villager that tells you "
                          "face to face it will come by later is held to it: it comes to you by its bedtime tomorrow, or "
-                         "has broken its word, and may make good by coming the day after. Not yet part of --sandbox")
+                         "has broken its word, and may make good by coming the day after. Part of --sandbox")
     ap.add_argument("--relay-hearsay", action="store_true",
                     help="relay-4, a new world only, with --relay: news passes on past its second hop as what "
-                         "\"people say\", with no teller named, up to 7 hops. Not yet part of --sandbox")
+                         "\"people say\", with no teller named, up to 7 hops. Part of --sandbox")
     ap.add_argument("--meet-work", action="store_true",
                     help="meet-1, a new world only: a villager at work, away from home, may stop to talk with whoever "
-                         "is there, so what it hears travels on. Not yet part of --sandbox")
+                         "is there, so what it hears travels on. Part of --sandbox")
     ap.add_argument("--contracts-between", action="store_true",
                     help="contract-3, a new world only, with --contracts-propose: a villager short of food today asks "
                          "the one it talks with, by rule, to lend it 1 food or to bring it 1 food later, and that "
-                         "one's nature answers; the promise is kept, broken and made good as any. Not yet part of --sandbox")
+                         "one's nature answers; the promise is kept, broken and made good as any. Part of --sandbox")
     ap.add_argument("--typed", action="store_true",
                     help="text-1, a new world only: a line typed with no chip may be given 1 food, on the decision "
-                         "already held (consent private or nature). A script mind needs --hear-url to hear an ask")
+                         "already held (consent private or nature). A script mind needs --hear-url to hear an ask. Part of --sandbox")
     ap.add_argument("--sandbox", action="store_true",
                     help="the sandbox's play preset: --things --hold --typed --consent private --relay "
-                         "--relay-voice, together")
+                         "--relay-voice --relay-come --relay-hearsay --contracts --contracts-propose --contracts-vows "
+                         "--contracts-between --meet-work, together")
     ap.add_argument("--think", type=int, choices=[1, 2], default=0,
                     help="think-1, a new world with --consent private: the private decision thinks first, in one "
                          "short sentence (1) or two or three (2); the thought is logged and never shown")
@@ -1454,7 +1460,7 @@ def main(argv=None):
                         hearsay=args.relay_hearsay, between=args.contracts_between)
     preset = "; --sandbox sets it, so reopen this world without --sandbox" if args.sandbox else ""
     if args.contracts and "contracts" not in runner.sim.state.get("stakes", {}):
-        raise SystemExit(f"{args.out} was started without --contracts; it applies to a new world")
+        raise SystemExit(f"{args.out} was started without --contracts; it applies to a new world{preset}")
     if args.things and "things" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --things; it applies to a new world{preset}")
     if args.hold and "hold" not in runner.sim.state.get("stakes", {}):
@@ -1464,17 +1470,17 @@ def main(argv=None):
     if args.relay_voice and "voice" not in runner.sim.state.get("stakes", {}).get("relay", {}):
         raise SystemExit(f"{args.out} was started without --relay-voice; it applies to a new world{preset}")
     if args.relay_come and "come" not in runner.sim.state.get("stakes", {}).get("relay", {}):
-        raise SystemExit(f"{args.out} was started without --relay-come; it applies to a new world")
+        raise SystemExit(f"{args.out} was started without --relay-come; it applies to a new world{preset}")
     if args.contracts_propose and not runner.sim.state.get("stakes", {}).get("contracts", {}).get("propose"):
-        raise SystemExit(f"{args.out} was started without --contracts-propose; it applies to a new world")
+        raise SystemExit(f"{args.out} was started without --contracts-propose; it applies to a new world{preset}")
     if args.relay_hearsay and "hearsay" not in runner.sim.state.get("stakes", {}).get("relay", {}):
-        raise SystemExit(f"{args.out} was started without --relay-hearsay; it applies to a new world")
+        raise SystemExit(f"{args.out} was started without --relay-hearsay; it applies to a new world{preset}")
     if args.meet_work and not runner.sim.state.get("stakes", {}).get("meet", {}).get("work"):
-        raise SystemExit(f"{args.out} was started without --meet-work; it applies to a new world")
+        raise SystemExit(f"{args.out} was started without --meet-work; it applies to a new world{preset}")
     if args.contracts_vows and not runner.sim.state.get("stakes", {}).get("contracts", {}).get("vows"):
-        raise SystemExit(f"{args.out} was started without --contracts-vows; it applies to a new world")
+        raise SystemExit(f"{args.out} was started without --contracts-vows; it applies to a new world{preset}")
     if args.contracts_between and not runner.sim.state.get("stakes", {}).get("contracts", {}).get("between"):
-        raise SystemExit(f"{args.out} was started without --contracts-between; it applies to a new world")
+        raise SystemExit(f"{args.out} was started without --contracts-between; it applies to a new world{preset}")
     params = runner.sim._talk_params()
     consent = params["consent"]
     if args.consent and args.consent != consent:
@@ -1493,9 +1499,11 @@ def main(argv=None):
                                    answer_first=args.answer_first))
         print(f"script hearing: {mind.hear.model}", file=sys.stderr, flush=True)
     relay = runner.sim.state.get("stakes", {}).get("relay")
+    contracts = runner.sim.state.get("stakes", {}).get("contracts")
     print(f"{'reopened' if runner.reopened else 'new world'} {args.out} at tick {runner.sim.state['tick']}, "
           f"engine {ENGINE_VERSION}, consent {consent}{', typed' if params['typed'] else ''}"
           f"{', relay' + ''.join(w for k, w in (('voice', ' with voice'), ('come', ' and come'), ('hearsay', ' and hearsay')) if k in relay) if relay else ''}"
+          f"{', contracts' + ''.join(w for k, w in (('propose', ' with propose'), ('vows', ' and vows'), ('between', ' and between')) if contracts.get(k)) if contracts is not None else ''}"
           f"{', talk at work' if runner.sim._meet_work() else ''}, "
           f"ws://{args.host}:{args.port}/", file=sys.stderr, flush=True)
     narrator = narrator_from_args(args, kind)

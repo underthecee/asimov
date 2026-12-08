@@ -636,5 +636,7 @@ def test_the_launchers_flag_goes_with_relay_and_only_to_a_new_world(tmp_path, mo
         live.main(["--out", plain, "--no-warm-up", "--relay", "--relay-come"])
     live.main(["--out", str(tmp_path / "n"), "--no-warm-up", "--agents", "8", "--sandbox", "--relay-come"])
     assert serve.stakes["relay"]["come"] == C and "relay with voice and come" in capsys.readouterr().err
-    live.main(["--out", str(tmp_path / "s"), "--no-warm-up", "--agents", "8", "--sandbox"])
-    assert "come" not in serve.stakes["relay"]  # not part of the preset until it has been played
+    live.main(["--out", str(tmp_path / "s"), "--no-warm-up", "--agents", "8", "--relay", "--relay-voice"])
+    assert "come" not in serve.stakes["relay"]  # only its flag or the preset sets it
+    live.main(["--out", str(tmp_path / "sb"), "--no-warm-up", "--agents", "8", "--sandbox"])
+    assert serve.stakes["relay"]["come"] == C  # part of the preset since 2026-12-08

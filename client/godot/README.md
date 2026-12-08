@@ -41,7 +41,8 @@ only what the server sent that villager. There are no panels and nothing to clic
   twice it; then "Offer it". Backspace goes back a pick. It sends the engine's `offer` act with the same sides and
   `later` the Trade panel builds (`offer_box.gd`, `promise_list.gd`; the steps are `game_rules.gd` `deal_menu`).
   Their side is always handed over now. The engine checks it, the villager's nature decides and they say the
-  outcome in the chat; a refusal comes back with its reason. `--deal 1` opens the list for screenshots.
+  outcome in the chat; a refusal comes back with its reason. `--deal 1` opens the list for screenshots, and `--deal loan` opens it on a loan's time step (in a
+  world that holds promises, as a `--sandbox` world does: "Pay it back by dusk").
 - **Y / N** answer a villager who asked you for something.
 - The top left says who you are, the time, what you carry and what your body needs. A count that changes turns
   green or red for a moment, and "+1 food" rises beside your body. The bottom left shows the keys that work now.

@@ -1705,7 +1705,8 @@ def test_the_stake_is_recorded_in_genesis_and_the_flag_starts_a_new_world_only(t
     live.main(["--out", str(tmp_path / "sr"), "--no-warm-up", "--agents", "8", "--relay"] + build_1)
     assert serve.stakes["relay"] == RELAY and {"things", "hold"} <= set(serve.stakes)
     live.main(["--out", str(tmp_path / "sb"), "--no-warm-up", "--agents", "8", "--sandbox"])
-    assert {k: v for k, v in serve.stakes["relay"].items() if k != "voice"} == RELAY and {"things", "hold"} <= set(serve.stakes)
+    assert {k: v for k, v in serve.stakes["relay"].items() if k not in ("voice", "come", "hearsay")} == RELAY  # its parts
+    assert {"things", "hold"} <= set(serve.stakes)  # since 2026-12-04 and 2026-12-08 are tested where they are built
 
 
 def test_the_stakes_parameters_are_the_worlds_own():

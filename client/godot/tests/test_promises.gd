@@ -1,4 +1,4 @@
-# Headless, against a running live server started paused with --sandbox --contracts and stepped to a waking hour:
+# Headless, against a running live server started paused with --sandbox (which holds --contracts) and stepped to a waking hour:
 #   godot --headless --path client/godot --script res://tests/test_promises.gd -- ws://127.0.0.1:8775/ AGENT
 # contract-1: the Trade panel's "later" part and the list of promises (promise_list.gd), the words for an offer
 # with a promise in it and for what happens to a promise (inhabit_ui.gd), with no server; then a live round with

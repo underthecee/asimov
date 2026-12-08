@@ -54,6 +54,7 @@ var e_sofar := ""            # ... and, over it, what is picked already
 var deal := {}               # ... and the deal so far: {to, shape, due, a, b} (game_rules.deal_menu)
 var deal_tick := -1          # ... and the view tick its pick on the list was made for: the list follows the clock
 var deal_once := false       # --deal 1 (dev, screenshots): open the deal list once on whoever would hear you
+var deal_loan := false       # --deal loan: ... on a loan's time step, where "later" shows (a world with promises)
 var halts := {}              # villager id -> the tick they walk on: those who stopped for you (a `halt` event)
 var got_past := false        # an act of yours went through since your last one that failed: its "could not" is old news
 var row_order := []          # hold-2: the people rows of "What you can do" and the Things buttons, in an order that doesn't jump
@@ -114,6 +115,7 @@ func setup(args: Dictionary) -> void:
 	say_once = str(args.get("say", ""))
 	trade_once = args.has("trade")
 	deal_once = args.has("deal")
+	deal_loan = str(args.get("deal", "")) == "loan"
 
 
 func layout(width: float) -> void:
@@ -568,7 +570,7 @@ func _aim() -> void:
 		_deal_show()  # a new tick while a deal's terms are open: what can be picked, and the times, follow the clock
 	if deal_once and Offer.can(client.view, near_to):
 		deal_once = false
-		deal = {"to": near_to, "shape": "buy", "due": 0, "a": 2}  # shown, not sent
+		deal = {"to": near_to, "shape": "loan"} if deal_loan else {"to": near_to, "shape": "buy", "due": 0, "a": 2}  # shown, not sent
 		_deal_show()
 	talk_to = int(aim_now["to"])
 	reach = near_to  # whom E's list is about
