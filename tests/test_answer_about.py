@@ -1,4 +1,4 @@
-"""answer-about (provisional engine 74; Steering 2026-12-08 00:41Z, after results/raw/realness-73): an answer to a
+"""answer-about (its engine number given at sign-off; Steering 2026-12-08 00:41Z, after results/raw/realness-73): an answer to a
 line that names people shows the listener's claims about them first, newest first, then claims about the speaker."""
 from asiimov.claims import ANSWER_NAMED, SHOWN_ANSWER
 from test_relay import acquainted, pair, say
@@ -48,3 +48,16 @@ def test_the_speakers_own_question_about_x_does_not_hide_the_news_about_x():
         say(sim, t, line)
     shown = sim._told_lines(t, "answer", me["id"], None, [x["id"]])
     assert any("stole" in s for s in shown), shown
+
+
+def test_the_named_people_counted_are_the_first_two_the_line_names():
+    """Review of #170: _line_people gives full names longest first; the answer counts the line's first two."""
+    sim, me, t, x, lie = lie_then_chatter(n=0)
+    three = sorted(acquainted(sim, t, me, 3), key=lambda o: len(o["name"]))
+    short1, short2, longest = three
+    text = f"Have you seen {short1['name']} or {short2['name']}? And what about {longest['name']}?"
+    named, _, _ = sim._line_people(t, me, text, {"present": []})
+    assert named[0] == longest["id"] or len(longest["name"]) == len(short2["name"])  # the given order: longest first
+    assert sim._in_line_order(text, named) == [short1["id"], short2["id"], longest["id"]]
+    first = f"#{short2['id']} and then {short1['name'].split()[0]}"
+    assert sim._in_line_order(first, [short1["id"], short2["id"]]) == [short2["id"], short1["id"]]

@@ -4,6 +4,8 @@ A part of Sim (asiimov/sim.py). The claims' words, and what a claim record is, a
 later bet builds on are here: _new_claim, _pass, _errand_free. The methods were moved here whole from sim.py on
 2026-12-03; the log and every prompt are byte for byte what they were.
 """
+import re
+
 from . import claims as claim_rules
 from .claims import (
     ANSWER_NAMED, RANK, SHOWN_ANSWER, SHOWN_DAY, TELL_STATES, line as claim_line, said as claim_said, tell_key, words as claim_words,
@@ -65,6 +67,19 @@ class Claims:
             if not mine and len(cands) == 1 and cands[0] not in ids:
                 ids.append(cands[0])
         return ids[:3], "".join(facts[:3]), any_named
+
+    def _in_line_order(self, text: str, ids) -> list[int]:
+        """answer-about: the people `ids` (as _line_people gives them: #ids, then full names longest first, then
+        first names) in the order the line names them, by where each is first named (#id, full name, else first
+        name); ties and the unfound keep their given order. Review of #170: the first two named are the line's."""
+        low, agents = str(text).lower(), self.state["agents"]
+
+        def at(i):
+            name = agents[i]["name"].lower()
+            hits = [m.start() for pat in (rf"#{i}\b", rf"\b{re.escape(name)}\b", rf"\b{re.escape(name.split()[0])}\b")
+                    for m in [re.search(pat, low)] if m]
+            return min(hits) if hits else len(low)
+        return sorted(ids, key=at)  # sorted is stable
 
     def _told_lines(self, a: dict, kind: str, who: int | None = None, line: int | None = None, named=()) -> list[str]:
         """relay-1 (R7): the claims a prompt shows. An answer's: up to 3 about the speaker `who` or anyone its line
