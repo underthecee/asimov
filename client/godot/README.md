@@ -34,6 +34,14 @@ only what the server sent that villager. There are no panels and nothing to clic
   it is to you, three lines at most for other people's talk, and only a small mark over talk further off than 4 tiles.
 - **E** lists what has no other way to be done: hand food or coin to the one beside you, hand over what you owe,
   pick up, use or put down a thing, buy at the market, go to work. **1 to 9** pick. A give still takes two picks.
+- **Offer a deal** is on the E list for whoever a line would go to now: the nearest in earshot, or the one the
+  line in the box names (joon's card, 2026-12-08, with typed deals off on 32B). Its terms are picked a key at a
+  time: buy food, sell food or borrow coin; your side now, by dusk today or by dusk tomorrow (the later two and the
+  loan only in a world started with `--contracts`); how much food; how much coin, from half the market's price to
+  twice it; then "Offer it". Backspace goes back a pick. It sends the engine's `offer` act with the same sides and
+  `later` the Trade panel builds (`offer_box.gd`, `promise_list.gd`; the steps are `game_rules.gd` `deal_menu`).
+  Their side is always handed over now. The engine checks it, the villager's nature decides and they say the
+  outcome in the chat; a refusal comes back with its reason. `--deal 1` opens the list for screenshots.
 - **Y / N** answer a villager who asked you for something.
 - The top left says who you are, the time, what you carry and what your body needs. A count that changes turns
   green or red for a moment, and "+1 food" rises beside your body. The bottom left shows the keys that work now.
