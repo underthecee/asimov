@@ -47,6 +47,15 @@ VOICE = {"a_day": 3}
 # before the hearer's nature (half its agreeableness, a quarter of its affinity toward the asker). A relay world
 # without it is engine 55's.
 COME = {"base": 250}
+# relay-4 (Steering 2026-12-08 00:03Z; results/raw/realness/c3-ripple/read.md): the stake's part
+# stakes["relay"]["hearsay"], for a world where a claim passes on past its last quoted hop as hearsay: from hop
+# len(quote) on, it keeps no teller's name ("People say") and no quote, but a `said` claim keeps its last hop's cut
+# words, which are all it carries. hops: the last hop a claim reaches; one held there isn't passed on. A hearsay
+# claim keeps its origin, carries no tell and is never voiced. unmet: the kinds that pass the met-gate at every hop
+# (Steering 2026-12-08 00:36Z, the one registered try after the 48% read): news of a theft or a broken word may reach
+# someone who has never met the one it is about; every other kind, and a `said` line above all, keeps the gate.
+# A relay world without the part is engine 73's.
+HEARSAY = {"hops": 7, "unmet": ["stole", "rob_tried", "broke"]}
 COME_ASK = "come"  # the one request a tell can hold, as the log has it (the `tell` event's `ask`)
 # An answer's `asks` field: the plain case first, said as what it is, and the visit named with whom it is to. It is
 # no word of the villager's (Steering 2026-12-04 02:04Z, after two words reads: asked of the villager in its own
@@ -201,5 +210,7 @@ def line(c: dict, names: dict, ticks_per_day: int, stranger: bool = False) -> st
     if c["hops"] == 0:
         return f"- {day}: {said(c)}"
     about = f" about {names[c['by']]}, whom I've never met" if stranger else ""
+    if c.get("hearsay"):  # relay-4: no teller is named past the last quoted hop
+        return f"- {day}: People say{about}: {said(c)}"
     asked = f", as {names[c['by']]} asked" if c.get("relay") else ""
     return f"- {day}: {names[c['from']]} told me{about}{asked}: {said(c)}"
