@@ -1,4 +1,4 @@
-"""answer-about (its engine number given at sign-off; Steering 2026-12-08 00:41Z, after results/raw/realness-73): an answer to a
+"""answer-about (engine 76; Steering 2026-12-08 00:41Z, after results/raw/realness-73): an answer to a
 line that names people shows the listener's claims about them first, newest first, then claims about the speaker."""
 from asiimov.claims import ANSWER_NAMED, SHOWN_ANSWER
 from test_relay import acquainted, pair, say

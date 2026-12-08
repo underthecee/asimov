@@ -3,6 +3,8 @@
 #   ... --url URL --inhabit 3 [--token T]                         live as villager 3, full screen: the map around
 #                                                                 its body, and a chat line (Enter); F11 or
 #                                                                 --windowed 1 for a window
+#   ... --url URL --inhabit 3 --deal 1                            (dev, screenshots) with "Offer a deal" open on
+#                                                                 its terms; nothing is sent
 #   ... --url URL --inhabit 3 --panels 1                          the same in panels: what it sees, in words, and
 #                                                                 its action menu
 #   ... --ui-scale 1.5                                            everything larger (default 1.25, times the screen's

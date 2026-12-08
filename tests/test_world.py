@@ -265,7 +265,9 @@ GOLDEN = {"1": "fa6d1e9898c97fe570590e1ad322d952375b2941c4828001b5ea933c6e4d369b
           "71": "41610f111d1070cc08248aae5f2f216f51973079bce4b0b197eef6579275cc8d",  # fetch-retry + today-heading, after core-day: a displaced fetch goes again, "couldn't" only when true, a clipped section keeps its heading
           "72": "10b59eb7c8f2ef2dc07f870fd252a8ca1f5d3a7c324d16f964800e59934e8cbf",  # fetch-short, after fetch-retry: a fetch is short only when its buy left the villager short
           "73": "ed8c6d74c902bc5171f32c352819439f7da91bf7fe5e7e3817431586e8fcafee",  # live-faults, after fetch-short: a failed model call gives no words and the world goes on; intent amounts bounded; this world (no faults) differs from 72 by the engine name alone
-          "answer-about": "1d6b9bb6d6a061a3bdc14ffa51565c64837c6ff116d888474b1b7a644f490d78"}  # answer-about, after live-faults: an answer to a line that names people shows the claims about them first; this world (no relay) differs from 73 by the engine name alone
+          "74": "20177babfc73a073a7d0f9a1b1fa75b3961d02052417a19d2ec1b6d473a4ed9a",  # meet-1, after #169: talk at work behind the `meet` stake; this world (no stake) differs from 73 by the engine name alone
+          "75": "8ea31ed75a9f3b2409320b580d4d8c28e76acee40172923821886e9d4dad7e03",  # relay-4, after meet-1: hearsay past hop 2 behind the relay stake's `hearsay` part; this world (no part) differs from 74 by the engine name alone
+          "76": "542d3c1ed7aa2b70b9cda3b942faf6c7aa41ef53c789f75dba697260bb20126b"}  # answer-about, after relay-4: an answer to a line that names people shows the claims about them first; this world (no relay) differs from 75 by the engine name alone
 
 
 def test_log_changes_bump_the_engine_version():
