@@ -164,9 +164,10 @@ READING_KINDS = ("asks", "owe", "vow")
 LANE_KINDS = ("plan", "reflect", "pass", "heard", "plea", "plea_back")
 
 # model gate (asiimov.gate; Steering 2026-12-08 00:14Z): the calls a profile may ask with thinking on, the voice: an
-# answer, a pass said aloud and its listener's turn, and a plan. Readings, the private decision and the hearing stay
-# thinking off (Qwen4 with low thinking read owe's reminders 14 of 36, against 28 with it off).
-VOICE_KINDS = ("answer", "pass", "heard", "plan")
+# answer, a pass said aloud and its listener's turn, a plea and its answer (contract-3), and a plan. Readings, the
+# private decision and the hearing stay thinking off (Qwen4 with low thinking read owe's reminders 14 of 36, against
+# 28 with it off).
+VOICE_KINDS = ("answer", "pass", "heard", "plea", "plea_back", "plan")
 
 
 def _shut(sock) -> None:
