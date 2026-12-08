@@ -613,6 +613,8 @@ class Talk:
                     rr["cause"] = tid
                 self._note(aid, f"talked with {b['name']} at the {place}")
                 self._note(b["id"], f"talked with {a['name']} at the {place}")
+                if self._betweening():  # contract-3: one short of food today may ask the other, by rule
+                    self._between_talk(a, b, tid)
 
     # ------------------------------------------------------------------ say-1, say-3, reach-1: a line said to a villager, and its answer
     def _hail(self, a: dict, eid: int, target):

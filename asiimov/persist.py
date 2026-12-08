@@ -105,7 +105,7 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
           mind_kind: str | None = None, talk: dict | None = None, things: dict | None = None,
           hold: bool = False, relay: bool = False, voice: bool = False, contracts: bool = False,
           come: bool = False, propose: bool = False, vows: bool = False, meet: bool = False,
-          hearsay: bool = False) -> Run:
+          hearsay: bool = False, between: bool = False) -> Run:
     """Start a new world in `out`. Refuses a directory that already holds a log. `talk`: talk-1's parameters
     (sim.TALK_DEFAULTS) where they differ, recorded in genesis; a world without them is a default world.
     `things`: things-1's parameters (things.DEFAULTS), recorded in genesis; a world without them has no things.
@@ -122,11 +122,15 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
     `propose` and `come`: a villager's reply that promises to come to the player later is held as a promise. `meet`:
     meet-1's stake (sim.MEET), recorded in genesis: a villager at work in a place that isn't its home may be drawn for
     talk; a world without it is as before. `hearsay`: relay-4's part of the relay stake (claims.HEARSAY), so only with
-    `relay`: a claim passes on past its last quoted hop as what "people say", to its `hops`."""
+    `relay`: a claim passes on past its last quoted hop as what "people say", to its `hops`.
+    `between`: contract-3's part of the contracts stake, with `propose`: a villager short of food asks the one it
+    talks with, by rule, for a loan or food later, and that one's nature answers."""
     if propose and not contracts:
         raise ValueError("propose is a part of the contracts stake: start the world with contracts too")
     if vows and not (propose and come):
         raise ValueError("vows needs propose and come: start the world with contracts, propose, relay and come too")
+    if between and not propose:
+        raise ValueError("between needs propose: start the world with contracts and propose too")
     if voice and not relay:
         raise ValueError("voice is a part of the relay stake: start the world with relay too")
     if hearsay and not relay:
@@ -135,7 +139,8 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
         raise ValueError("come is a part of the relay stake: start the world with relay too")
     stake = {**json.loads(json.dumps(RELAY)), **({"voice": dict(VOICE)} if voice else {}),
              **({"come": dict(COME)} if come else {}), **({"hearsay": dict(HEARSAY)} if hearsay else {})}
-    cstake = {**({"propose": 1} if propose else {}), **({"vows": 1} if vows else {})}
+    cstake = {**({"propose": 1} if propose else {}), **({"vows": 1} if vows else {}),
+              **({"between": 1} if between else {})}
     player = player or {}
     if os.path.exists(os.path.join(out, "events.jsonl")):
         raise FileExistsError(f"{out} already holds a run; resume it or pick another directory")
