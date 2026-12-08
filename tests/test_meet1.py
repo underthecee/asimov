@@ -53,5 +53,7 @@ def test_the_launchers_flag_applies_to_a_new_world_only(tmp_path, monkeypatch, c
         live.main(["--out", plain, "--no-warm-up", "--meet-work"])
     live.main(["--out", str(tmp_path / "n"), "--no-warm-up", "--agents", "8", "--sandbox", "--meet-work"])
     assert serve.stakes["meet"] == S.MEET and "talk at work" in capsys.readouterr().err
-    live.main(["--out", str(tmp_path / "s"), "--no-warm-up", "--agents", "8", "--sandbox"])
-    assert "meet" not in serve.stakes  # not part of the preset
+    live.main(["--out", str(tmp_path / "s"), "--no-warm-up", "--agents", "8", "--things", "--relay"])
+    assert "meet" not in serve.stakes  # only its flag or the preset sets it
+    live.main(["--out", str(tmp_path / "sb"), "--no-warm-up", "--agents", "8", "--sandbox"])
+    assert serve.stakes["meet"] == S.MEET  # part of the preset since 2026-12-08

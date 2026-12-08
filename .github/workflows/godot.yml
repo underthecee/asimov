@@ -78,18 +78,32 @@ jobs:
           godot --headless --path client/godot --script res://tests/test_gives_live.gd -- --url ws://127.0.0.1:8776/ --inhabit 29 --panels 1
       - name: The clean view's rules, whom a typed line is for, what the chat and E show (no server)
         run: godot --headless --path client/godot --script res://tests/test_game.gd
-      - name: In the real client's clean view, a plain line goes to the nearest villager and a name directs it
+      - name: In the real client's clean view, a plain line goes to the nearest villager and a name directs it (a --sandbox world; the deal is made now, hand to hand)
         run: |
           python -m asiimov.live --out "$RUNNER_TEMP/game" --agents 100 --seed 17 --sandbox --paused --port 8777 &
           for i in $(seq 50); do (echo > /dev/tcp/127.0.0.1/8777) 2>/dev/null && break; sleep 0.2; done
           python scripts/s16b.py op ws://127.0.0.1:8777/ "" step --until 60
           godot --headless --path client/godot --script res://tests/test_game_live.gd -- --url ws://127.0.0.1:8777/ --inhabit 29
-      - name: In a world that holds promises, a deal picked on the E list promises its coin by dusk (the engine's offer act, later)
+      - name: ... and in a world that holds no promises (--sandbox's flags until 2026-12-08), where the deal asks no time
         run: |
-          python -m asiimov.live --out "$RUNNER_TEMP/game-later" --agents 100 --seed 17 --sandbox --contracts --paused --port 8778 &
+          python -m asiimov.live --out "$RUNNER_TEMP/game-now" --agents 100 --seed 17 --things --hold --typed --consent private --relay --relay-voice --paused --port 8780 &
+          for i in $(seq 50); do (echo > /dev/tcp/127.0.0.1/8780) 2>/dev/null && break; sleep 0.2; done
+          python scripts/s16b.py op ws://127.0.0.1:8780/ "" step --until 60
+          godot --headless --path client/godot --script res://tests/test_game_live.gd -- --url ws://127.0.0.1:8780/ --inhabit 29
+      - name: In a --sandbox world, which holds promises, a deal picked on the E list promises its coin by dusk (the engine's offer act, later)
+        run: |
+          python -m asiimov.live --out "$RUNNER_TEMP/game-later" --agents 100 --seed 17 --sandbox --paused --port 8778 &
           for i in $(seq 50); do (echo > /dev/tcp/127.0.0.1/8778) 2>/dev/null && break; sleep 0.2; done
           python scripts/s16b.py op ws://127.0.0.1:8778/ "" step --until 60
           godot --headless --path client/godot --script res://tests/test_game_live.gd -- --url ws://127.0.0.1:8778/ --inhabit 29 --later 1
+      - name: The clean view of a fresh --sandbox world, the E list open on a loan's time step (the loan, paid back later)
+        run: |
+          pip install pillow
+          python -m asiimov.live --out "$RUNNER_TEMP/sandbox-loan" --agents 100 --seed 17 --sandbox --paused --port 8779 &
+          for i in $(seq 50); do (echo > /dev/tcp/127.0.0.1/8779) 2>/dev/null && break; sleep 0.2; done
+          python scripts/s16b.py op ws://127.0.0.1:8779/ "" step --until 60
+          xvfb-run -a -s "-screen 0 1600x900x24" godot --path client/godot -- --url ws://127.0.0.1:8779/ --inhabit 29 --deal loan --screenshot "$RUNNER_TEMP/sandbox-loan.png"
+          python client/godot/tests/check_frame.py "$RUNNER_TEMP/sandbox-loan.png" --clean --deal
       - name: The player walks with the keys; the engine holds the tile and the E list is the server's offer (walk-1)
         run: |
           python -m asiimov.live --out "$RUNNER_TEMP/walk" --agents 25 --paused --port 8772 &
@@ -110,7 +124,7 @@ jobs:
           godot --headless --path client/godot --script res://tests/test_offer.gd -- ws://127.0.0.1:8774/ 3
       - name: The Trade panel's later rows and the Promises list; an offer is put with its promise, a yes makes a contract (contract-1)
         run: |
-          python -m asiimov.live --out "$RUNNER_TEMP/promises" --agents 25 --sandbox --contracts --paused --port 8775 &
+          python -m asiimov.live --out "$RUNNER_TEMP/promises" --agents 25 --sandbox --paused --port 8775 &
           for i in $(seq 50); do (echo > /dev/tcp/127.0.0.1/8775) 2>/dev/null && break; sleep 0.2; done
           python scripts/s16b.py op ws://127.0.0.1:8775/ "" step --until 60
           godot --headless --path client/godot --script res://tests/test_promises.gd -- ws://127.0.0.1:8775/ 3

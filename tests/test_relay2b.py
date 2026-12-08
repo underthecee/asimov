@@ -753,7 +753,8 @@ def test_the_voice_stake_is_a_part_of_relays_and_the_flag_starts_a_new_world_onl
     live.main(["--out", str(tmp_path / "sv"), "--no-warm-up", "--agents", "8", "--relay", "--relay-voice"] + build_1)
     assert serve.stakes["relay"] == both
     live.main(["--out", str(tmp_path / "sb"), "--no-warm-up", "--agents", "8", "--sandbox"])
-    assert serve.stakes["relay"] == both  # the preset sets both since joon's play kept the bet
+    assert {k: v for k, v in serve.stakes["relay"].items() if k not in ("come", "hearsay")} == both  # since joon's
+    # play kept the bet; come and hearsay joined the preset on 2026-12-08 (tested where they are built)
 
 
 # ------------------------------------------------------------------ the invariants catch what they are for
