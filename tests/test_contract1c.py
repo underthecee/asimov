@@ -6,6 +6,7 @@ model's read, the villager's answer is written instead on the engine's prompt th
 tail and field). Where the record holds a debt, nothing is read: 55's tail already states it."""
 import json
 import random
+import re
 
 import pytest
 
@@ -34,6 +35,23 @@ def e2(sim):
 
 def said(name):
     return {x.format(who=name) for x in OWE_LINES}
+
+
+# The "Here:" list of a prompt, and the number it stands for: those listed and the count of the rest it names.
+HERE = r" Here: (.*?)(?:( and \d+ others)|)\.(?= [A-Z])"
+
+
+def here(prompt):
+    """The prompt with its "Here:" list taken out."""
+    return re.sub(HERE, " Here: ...", prompt, count=1)
+
+
+def present(prompt):
+    """How many people the prompt's "Here:" says are here: those it lists and the rest it counts."""
+    m = re.search(HERE, prompt)
+    if re.fullmatch(r"\d+ people", m.group(1)):  # a crowd with nobody listed
+        return int(m.group(1).split()[0])
+    return len(re.findall(r" \(", " " + m.group(1))) + (int(m.group(2).split()[1]) if m.group(2) else 0)
 
 
 def field(name):
@@ -65,7 +83,10 @@ def test_behind_the_switch_a_typed_line_carries_the_prompt_that_settles_a_claime
     assert set(owe["told"]) == set(req.told) == {"food", "nothing"}
     for g, p in owe["told"].items():
         assert OWE_CLAIMED in p and field(me["name"]) in p
-        assert p.replace(OWE_CLAIMED, OWE_NOTHING).replace(field(me["name"]) + ",", "") == req.told[g]
+        # met-truth: each fits "Here:" from everyone here to its own room, so a longer tail may list one fewer, and
+        # says how many it left out; apart from that list, the same prompt
+        assert here(p.replace(OWE_CLAIMED, OWE_NOTHING).replace(field(me["name"]) + ",", "")) == here(req.told[g])
+        assert present(p) == present(req.told[g]) == present(req.prompt) > 0
     ans = next(e for e in reversed(sim.events) if e.kind == "mind_answer" and e.actor == t["id"])
     assert ans.data["typed"]["owe"] == {"yes": prompt_hash(owe["prompt"]),
                                         "told": {g: prompt_hash(p) for g, p in owe["told"].items()}}
