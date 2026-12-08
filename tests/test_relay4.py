@@ -85,8 +85,10 @@ def test_the_flag_goes_with_relay_and_only_to_a_new_world(tmp_path, monkeypatch)
         live.main(["--out", plain, "--no-warm-up", "--relay", "--relay-hearsay"])
     live.main(["--out", str(tmp_path / "n"), "--no-warm-up", "--agents", "8", "--sandbox", "--relay-hearsay"])
     assert serve.stakes["relay"]["hearsay"] == claims.HEARSAY
-    live.main(["--out", str(tmp_path / "s"), "--no-warm-up", "--agents", "8", "--sandbox"])
-    assert "hearsay" not in serve.stakes["relay"]
+    live.main(["--out", str(tmp_path / "s"), "--no-warm-up", "--agents", "8", "--relay", "--relay-voice"])
+    assert "hearsay" not in serve.stakes["relay"]  # only its flag or the preset sets it
+    live.main(["--out", str(tmp_path / "sb"), "--no-warm-up", "--agents", "8", "--sandbox"])
+    assert serve.stakes["relay"]["hearsay"] == claims.HEARSAY  # part of the preset since 2026-12-08
     with pytest.raises(ValueError, match="hearsay is a part of the relay stake"):
         persist.start(str(tmp_path / "v"), 1, 8, StubMind(), hearsay=True)
 
