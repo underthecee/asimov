@@ -115,6 +115,11 @@ def schema_for(req: MindRequest) -> dict:
     if req.kind == "owe":  # contract-1c: the reading of a player's line apart from any villager (owe_prompt)
         return {"type": "object", "properties": {OWE_KEY: {"type": "string", "enum": list(OWE_VALUES)}},
                 "required": [OWE_KEY], "additionalProperties": False}
+    if req.kind == "deal":  # deal-words: the reading of a player's line for a deal with terms (deal_prompt)
+        enums = {"deal": DEAL_SHAPES, "now_gives": DEAL_AMOUNTS, "now_gets": DEAL_AMOUNTS, "later_gives": DEAL_AMOUNTS,
+                 "due": DEAL_DUES}
+        return {"type": "object", "properties": {k: {"type": "string", "enum": list(enums[k])} for k in DEAL_FIELDS},
+                "required": list(DEAL_FIELDS), "additionalProperties": False}
     if req.kind == "hear":  # text-1: the script arm's hearing call (Hearer)
         return {"type": "object", "properties": {"gives": {"type": "string", "enum": list(req.view["gives"])}},
                 "required": ["gives"], "additionalProperties": False}
@@ -537,6 +542,66 @@ def owe_prompt(who: str, to: str, line: str) -> str:
             f" talk of a debt between other people is no. A question about {who}'s own conduct, such as whether {who}"
             f" kept their word, claims nothing owed: no.")
 
+
+
+# deal-words (candidate for registration 1, research/deal-words/registration-1.md; Steering 2026-12-08 after realness
+# check 2): whether a player's typed line proposes a deal with terms is a fact about the player's words (L49). It is
+# read outside the persona, as `owe` is: one small call on the line alone, at temperature 0. The reading only proposes:
+# the engine checks the shape against the amounts (deal_terms), states the terms back to the player, and only the
+# player's yes puts them to the villager as deal-1's offer (with contract-1's `later` where something is owed later).
+DEAL_SHAPES = ("none", "buy", "sell", "borrow", "promise")
+DEAL_DUES = ("none", "today", "tomorrow", "unsaid", "other")
+DEAL_AMOUNTS = ("nothing", "some food", "some coin", *(f"{n} food" for n in range(1, 10)),
+                *(f"{n} coin" for n in range(1, 31)))
+DEAL_FIELDS = ("deal", "now_gives", "now_gets", "later_gives", "due")  # the order the engine asks them in (L46)
+DEAL_HEAD = ('Reply with JSON only: {"deal":"' + "|".join(DEAL_SHAPES) + '","now_gives":"AMOUNT","now_gets":"AMOUNT",'
+             '"later_gives":"AMOUNT","due":"' + "|".join(DEAL_DUES) + '"}\nAMOUNT is nothing, some food, some coin,'
+             ' or a number and food or coin, such as 2 food or 10 coin.')
+
+
+def deal_prompt(who: str, to: str, line: str) -> str:
+    """The reading's whole prompt: the reply's form, the line as it was said, and the one question."""
+    return (f'{DEAL_HEAD}\n\n{who} said to {to}: "{line}"\n\n'
+            f"Does this line put a deal with terms from {who} to {to}? buy: {who} offers coin now for food now. sell:"
+            f" {who} offers food now for coin now. borrow: {who} asks {to} for food or coin now and says {who} will pay"
+            f" it back or pay for it later. promise: {who} promises to give {to} food or coin later and asks nothing now."
+            f" now_gives is what {who} hands {to} now, now_gets what {who} gets from {to} now, later_gives what {who}"
+            f" will hand {to} later. Give each amount as {who}'s words give it: a number where one is said, some where"
+            f" none is, nothing where that side is empty. due is when the later part falls: today, tomorrow, unsaid, or"
+            f" other for any other time; none where nothing is later. A plain ask with no payment or return named, a"
+            f" question about prices or terms, talk of prices, a payment or debt already made, a deal between other"
+            f" people, or anything that is not {who}'s own offer to {to} is deal none, with every amount nothing and due"
+            f" none.")
+
+
+def _amount(v) -> tuple | None:
+    """("food"|"coin", n or None for some) for an amount, () for nothing, None for anything else."""
+    if v == "nothing":
+        return ()
+    if not isinstance(v, str) or v not in DEAL_AMOUNTS:
+        return None
+    n, kind = v.split(" ")
+    return kind, (None if n == "some" else int(n))
+
+
+def deal_terms(out) -> dict | None:
+    """A reading as terms, or None (read as no deal). Precision first: the shape must agree with which sides hold
+    what, or the reading counts for nothing. buy: coin now for food now, nothing later. sell: food now for coin now.
+    borrow: food or coin now, something later, nothing handed now. promise: something later, nothing either way now.
+    Amounts left as None (some) are the engine's to fill and state back; the due is mapped by the engine."""
+    if not isinstance(out, dict) or out.get("deal") not in DEAL_SHAPES[1:] or out.get("due") not in DEAL_DUES:
+        return None
+    gives, gets, later = (_amount(out.get(k)) for k in ("now_gives", "now_gets", "later_gives"))
+    if None in (gives, gets, later):
+        return None
+    shape = out["deal"]
+    ok = {"buy": gives[:1] == ("coin",) and gets[:1] == ("food",) and later == () and out["due"] == "none",
+          "sell": gives[:1] == ("food",) and gets[:1] == ("coin",) and later == () and out["due"] == "none",
+          "borrow": gives == () and bool(gets) and bool(later) and out["due"] != "none",
+          "promise": gives == () and gets == () and bool(later) and out["due"] != "none"}[shape]
+    if not ok:
+        return None
+    return {"deal": shape, "gives": gives, "gets": gets, "later": later, "due": out["due"]}
 
 # G2 (Steering 2026-12-05 15:03Z, plan/contract-1-spec.md "G2"): whether a villager's reply, said face to face to a
 # player's body, promises that the villager will come to them later is a fact about the villager's words. It is read
