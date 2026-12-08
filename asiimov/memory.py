@@ -64,7 +64,13 @@ assert all(line.count(SAYS_FIELD) == 1 for line in (ANSWER_LINE, MOVE_ANSWER_LIN
 # answers (kind heard): words back and nothing else (Steering 2026-12-03 11:26Z). Each stands in the deliberate
 # line's place, as the answer's.
 PASS_LINE = 'For kind=pass: {"says":"..."}'
-NAMED_KINDS = ("answer", "pass", "heard")  # say-3b: words said aloud never see an id, so these prompts show none
+PLEA_LINE = 'For kind=plea: {"says":"..."}'  # contract-3: a plea said aloud, one line
+NAMED_KINDS = ("answer", "pass", "heard", "plea", "plea_back")  # say-3b: words said aloud never see an id, so these prompts show none
+
+
+def plea_back_line(state) -> str:
+    """contract-3: the SCHEMA line of the asked one's turn: the drawn answer's one-value field, then its words."""
+    return 'For kind=plea_back: {' + '"{}":"{}",'.format(*state) + SAYS_FIELD + "}"
 
 
 def heard_line(state=None) -> str:

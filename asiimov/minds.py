@@ -80,6 +80,11 @@ class StubMind:
             out = {"says": "Good to hear from you." if warm else "I've got things to do.", "next": "carry_on"}
         elif req.kind == "pass":  # relay-2b: a stub can't word a claim; it says the engine's own sentence
             out = {"says": f"Have you heard? {v['voice']['what']}."}
+        elif req.kind == "plea":  # contract-3: a stub can't word a plea; it says the engine's own sentence
+            out = {"says": v["voice"]["what"]}
+        elif req.kind == "plea_back":  # and the asked one answers behind the drawn answer's field
+            state = v["voice"]["state"]
+            out = {state[0]: state[1], "says": "Yes, here." if state[1].startswith("yes") else "Sorry, no."}
         elif req.kind == "vow":  # G2: a stub can't read a promise to come in a reply; it reads none
             out = {"come": "no"}
         elif req.kind == "heard":  # and a listener answers in a line (behind the turn's state field, where it has one)

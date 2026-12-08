@@ -81,6 +81,8 @@ def come_state(drawn: str, asker: str) -> str:
 # How a recorded voice call is found beside its villager's own request of the tick (0), a reflection's retry (1)
 # and a private decision (2): the teller's line, and the listener's turn.
 PASS_ATTEMPT, HEARD_ATTEMPT = 3, 4
+# contract-3: a plea said aloud (the asker's line) and the asked one's answer, after contracts.VOW_ATTEMPT's 5
+PLEA_ATTEMPT, PLEA_BACK_ATTEMPT = 6, 7
 # relay-2b (Steering 2026-12-03 11:26Z, after the words read): a listener's turn is words only, and the engine holds
 # no act for it. The turn says so, state first, as an answer states a message's (F-a): the tail says "You do nothing
 # more about it now." with the facts, before the ask, and the reply opens with HEARD_STATE, a field with one value. The
