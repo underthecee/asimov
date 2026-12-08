@@ -84,6 +84,20 @@ def test_a_no_holds_until_the_hearers_bedtime_whatever_line_carries_it():
     assert sim._come_draw(b, r, told.id) == "yes" and b["drawn"][0]["drawn"] == "yes"  # a later day draws fresh
 
 
+def test_a_draw_made_while_the_reflection_is_in_flight_ends_when_it_sleeps():
+    """come-timing (Steering 2026-12-08 03:39Z): a told can land after the hearer's bedtime filing (_sleep, which
+    ends its draws) and before its reflection lands (65's flight). The draw it makes then ends when the hearer
+    falls asleep, and isn't stated the next day (check 1's tool: tell/come_no_not_asked, seed 6)."""
+    sim, me, t, b, mind, told = told_no(NO)
+    sim._come_lapse(b)  # its bedtime filing
+    assert "drawn" not in b
+    r = {"for": me["id"], "origin": told.id, "event": told.id}  # another line lands during the flight
+    assert sim._come_draw(b, r, told.id) == "no" and b["drawn"]
+    sim._fall_asleep(b, told.id, None)  # its reflection lands
+    assert b["asleep"] and "drawn" not in b and sim._come_held(b, me["id"]) is None
+    assert not state_violations(sim)
+
+
 def test_a_yes_still_open_after_bedtime_answers_yes_again_and_draws_nothing():
     """Review at #141: a yes whose errand outlives the bedtime that ended its draw still stands. A later day's line
     from the same asker holds yes again, rolls nothing, and never sits a no beside the open request."""

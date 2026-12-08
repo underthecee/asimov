@@ -492,6 +492,37 @@ def test_a_voiced_hearer_is_told_what_was_drawn_and_states_it_first(agree, state
     assert not bad, bad
 
 
+def test_a_turn_reads_what_holds_at_its_own_tick():
+    """come-held-at-turn (Steering 2026-12-08 02:28Z): the hearer's turn is said ticks after the `told` it answers.
+    A draw that no longer holds by then (here a no that ended at a bedtime; on check 1's world, a G2 promise to come
+    kept in between) states nothing: the turn reads _come_held at its own tick, not the value queued at the told."""
+    mind = Asks(None)
+    sim, me = world(come=C, voice=dict(VOICE), mind=mind)
+    t = listener(sim, me)
+    b = known(sim, t, me, away=False)
+    b["traits"]["agreeableness"] = NO
+    mind.whom = b["name"]
+    n = len(sim.events)
+    say(sim, t, f"Tell {b['name']} to come find me.")
+    mind.whom = "nobody"
+    for o in (t, b):
+        o["cooldown_until"] = o["sleep_tick"] = sim.state["tick"] + 400
+    chat(sim, t, b, place=t["place"])
+    stay(t["place"], t, b)
+    assert sim.state["voice"][-1].get("come") == "no"
+    sim._come_lapse(b)  # the draw ends before the turn is said
+    assert sim._come_held(b, me["id"]) is None
+    for _ in range(8):
+        sim.step([])
+        if mind.of("heard", b["id"]):
+            break
+    req = mind.of("heard", b["id"])[-1]
+    assert req.view["voice"]["state"] == ["you do now", "nothing"] and HEARD_NOTHING in req.prompt
+    assert " asks you to come to them." not in req.prompt and COME_STATE not in llm.schema_for(req)["properties"]
+    bad = state_violations(sim) + voice_violations(sim, n) + relay_violations(sim.events, n) + come_violations(sim.events, n)
+    assert not bad, bad
+
+
 def test_a_turn_without_a_request_is_the_turn_it_was():
     mind = Asks(None, ASKS_HEAR)
     sim, me = world(come=C, voice=dict(VOICE), mind=mind)
