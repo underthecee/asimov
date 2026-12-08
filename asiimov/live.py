@@ -1388,6 +1388,8 @@ def main(argv=None):
     ap.add_argument("--narrate-model")
     ap.add_argument("--narrate-key")
     ap.add_argument("--no-warm-up", action="store_true", help="skip the one short call to each model server at start")
+    ap.add_argument("--profile", help="a model gate profile (python -m asiimov.gate read): what this --mind llm model "
+                                      "earned; refused for any other model. None: as before the gate")
     args = ap.parse_args(argv)
     apply_sandbox(args)
     if args.token is None and args.host not in ("127.0.0.1", "localhost", "::1"):
@@ -1402,6 +1404,15 @@ def main(argv=None):
         mind = llm_from_args(args)[0]
     else:
         mind = {"stub": StubMind, "noisy": NoisyMind, "script": ScriptMind}[kind]()
+    profile = None
+    if args.profile:  # model gate: client switches only, so no world rule and no genesis sees it
+        from . import gate
+        if kind != "llm":
+            raise SystemExit("--profile is for --mind llm")
+        profile = gate.profile_id(args.profile)
+        profile["switches"] = gate.apply_profile(mind, gate.load_profile(args.profile))
+        print(f"profile {profile['name']}: {', '.join(profile['switches']) or 'nothing earned'}", file=sys.stderr,
+              flush=True)
     if args.typed and args.consent == "mind":
         raise SystemExit("--typed goes with consent private or nature: with mind, the call that reads the words would choose")
     if args.think and args.consent != "private":
@@ -1494,6 +1505,8 @@ def main(argv=None):
     for c in (mind if kind == "llm" else None, getattr(narrator, "client", None)):
         if c is not None and hasattr(c, "base_url"):
             runner._side("server", model=c.model, max_model_len=model_window(c))
+    if profile is not None:
+        runner._side("profile", **profile)
     try:
         asyncio.run(serve(runner, args.host, args.port, args.tps, args.paused, token=args.token,
                           pull_min=None if args.pull_min < 0 else args.pull_min, narrator=narrator,
