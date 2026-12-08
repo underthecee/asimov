@@ -42,6 +42,9 @@ DEFAULTS = {
     "between_base": 350,  # contract-3: of 1000, the yes drawn on the asked one's nature before its agreeableness and
                           # affinity (_between_limit; Steering 2026-12-07 23:59Z: 350, once to 450 if the stub arm's
                           # after-measure is under 1 per 10 villager-days)
+    "plea_words": 0,      # plea-lines (Steering 2026-12-08 14:55Z; model gate A13): 0, a plea and its answer are the
+                          # engine's own lines (sim_voice.plea_says, plea_back_says), no voice call; 1, each worded by
+                          # the villager's mind on a voice turn (`plea`, `plea_back`), as engines 77 to 80 did
 }
 SLOTS = {72: "noon", 108: "dusk"}  # the ticks of a day a promise may fall due at: 12:00 and 18:00
 DUE_MIN = 6            # a due time is at least an hour off when the offer lands

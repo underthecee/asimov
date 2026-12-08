@@ -9,12 +9,12 @@ import pytest
 from asiimov import persist
 from asiimov.claims import COME, VOICE
 from asiimov.contracts import PLEA_STATE
-from asiimov.invariants import Checker
+from asiimov.invariants import Checker, voice_violations
 from asiimov.minds import StubMind
 from asiimov.params import generate_population
 from asiimov.replay import replay
 from asiimov.sim import TICKS_PER_DAY, Sim
-from asiimov.sim_voice import plea_answer, plea_words
+from asiimov.sim_voice import plea_answer, plea_back_says, plea_says, plea_words
 from test_contracts import stakes
 
 
@@ -91,19 +91,75 @@ def test_a_loan_moves_food_now_and_owes_the_price(day2):
     assert (c["by"], c["to"], c["what"], c["due"]) == (q.data["to"], q.actor, {"food": 1}, q.data["due"])
 
 
-def test_its_words_are_said_after_the_asker_first(day2):
-    sim, _ = day2
+def _said_in_order(sim):
+    """The plea lines and answers of a run, each answer after the asker's line it answers: (asked, back)."""
     lines = [e for e in sim.events if e.kind == "voiced" and e.data["turn"] in ("plea", "plea_back")]
     asked = [e for e in lines if e.data["turn"] == "plea"]
     back = [e for e in lines if e.data["turn"] == "plea_back"]
     assert asked and back
     for b in back:
-        line = sim.events[b.parents[1]]
+        line = sim.events[b.parents[-2]]
         assert line.data["turn"] == "plea" and line.data["plea"] == b.data["plea"] and b.data["to"] == line.actor
+        assert line.id < b.id
+    return asked, back
+
+
+def test_its_words_are_the_engines_own_with_no_call(day2):
+    """plea-lines (Steering 2026-12-08 14:55Z): with `plea_words` 0, the default, a plea and its answer are said in
+    fixed words from the plea alone: no voice call, and each line cites its plea (an answer, the line too)."""
+    sim, _ = day2
+    assert not any(e.kind in ("mind_plea", "mind_plea_back") for e in sim.events)
+    asked, back = _said_in_order(sim)
+    names = [a["name"] for a in sim.state["agents"]]
+    for e in asked + back:
+        p = sim.events[e.data["plea"]]
+        due = sim._due(p.data["due"])
+        want = plea_says(names[e.data["to"]], p.data["rule"], p.data["price"], due) if e.data["turn"] == "plea" else \
+            plea_back_says(names[e.data["to"]], p.data["rule"], p.data["yes"], p.data["price"], due)
+        assert e.data["says"] == want
+        assert e.parents == ([p.id] if e.data["turn"] == "plea" else [e.parents[0], p.id])
+    yes = next(e for e in back if sim.events[e.data["plea"]].data["yes"])
+    no = next(e for e in back if not sim.events[e.data["plea"]].data["yes"])
+    assert yes.data["says"].startswith(("Yes, ", "I've no food to spare now")) and no.data["says"].startswith("No, ")
+
+
+def test_a_line_that_says_other_than_its_plea_is_caught(day2):
+    sim, _ = day2
+    e = next(e for e in sim.events if e.kind == "voiced" and e.data["turn"] == "plea_back")
+    said = e.data["says"]
+    try:
+        e.data["says"] = "Yes, here." if said.startswith("No") else "Sorry, no."
+        assert any(f"event {e.id}: voiced" in v for v in voice_violations(sim))
+    finally:
+        e.data["says"] = said
+    assert not voice_violations(sim)
+
+
+def test_the_engines_words_state_the_terms():
+    assert plea_says("Lenis", "lend", 5, "by noon on Day 2") == \
+        "I'm short of food today, Lenis. Could you lend me 1 food now? I'll pay you 5 coin by noon on Day 2."
+    assert plea_says("Lenis", "later", 5, "by dusk on Day 2") == "I'm short of food today, Lenis. Could you spare me 1 food?"
+    assert plea_back_says("Lenis", "lend", 1, 5, "by noon on Day 2") == \
+        "Yes, Lenis. Here's 1 food now. You owe me 5 coin by noon on Day 2."
+    assert plea_back_says("Lenis", "later", 1, 5, "by dusk on Day 2") == \
+        "I've no food to spare now, Lenis, but I'll bring you 1 food by dusk on Day 2."
+    assert plea_back_says("Lenis", "lend", 0, 5, "by noon on Day 2") == "No, Lenis. I won't give you any food."
+
+
+def test_the_minds_words_stay_behind_the_switch():
+    """`plea_words` 1 keeps 77 to 80's form: each line a voice call, the asker's line the stub's own sentence and
+    the answer behind the drawn answer's field (model gate A13)."""
+    sim = village(plea_words=1)
+    bad = run_checked(sim, 2 * TICKS_PER_DAY)
+    sim.finish()
+    assert bad == []
+    asked, back = _said_in_order(sim)
     p = sim.events[asked[0].data["plea"]]
+    assert sim.events[asked[0].parents[0]].kind == "mind_plea"
     assert asked[0].data["says"] == plea_words(p.data["rule"], p.data["price"], sim._due(p.data["due"]))
     m = sim.events[back[0].parents[0]]
     assert m.kind == "mind_plea_back" and PLEA_STATE in json.loads(m.mind["raw_output"])
+    replay(list(sim.events))
 
 
 def test_the_answer_the_turn_states_is_the_drawn_one():

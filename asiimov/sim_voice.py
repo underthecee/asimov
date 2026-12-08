@@ -88,6 +88,24 @@ def plea_answer(who: str, rule: str, yes: int, price: int, due: str) -> str:
             else f"yes: you have no food to spare now, but you will bring {who} 1 food {due}")
 
 
+# plea-lines (Steering 2026-12-08 14:55Z): the engine 80 after-measure missed line 7 (answer p95 3.56 s, bar 3.27 s),
+# and a plea and its answer were ~326 voice calls a rerun. Behind `plea_words` 0, each is said in fixed words, as the
+# settled lines are (contracts.OWE_LINES): the ask and its terms, then the drawn answer and its terms, with no mind
+# call. The voiced form (plea_tail, plea_back_tail) stays behind `plea_words` 1 for a model that earns it (gate A13).
+def plea_says(who: str, rule: str, price: int, due: str) -> str:
+    """The asker's line, in the engine's words: its ask and the terms the `plea` event holds."""
+    return (f"I'm short of food today, {who}. Could you lend me 1 food now? I'll pay you {price} coin {due}."
+            if rule == "lend" else f"I'm short of food today, {who}. Could you spare me 1 food?")
+
+
+def plea_back_says(who: str, rule: str, yes: int, price: int, due: str) -> str:
+    """The asked one's line, in the engine's words: the answer its nature drew, and the terms a yes opened."""
+    if not yes:
+        return f"No, {who}. I won't give you any food."
+    return (f"Yes, {who}. Here's 1 food now. You owe me {price} coin {due}." if rule == "lend"
+            else f"I've no food to spare now, {who}, but I'll bring you 1 food {due}.")
+
+
 def plea_tail(who: str, ask: str) -> str:
     return f" You are talking with {who}. Your ask: {ask}." + PLEA_ASK.format(who=who)
 
@@ -164,13 +182,20 @@ class Voice:
         applies them in _order, after every other reply of the tick. One not asked is an `unvoiced` event with its
         reason. A call a restart lost is asked again here; replay serves it from the record."""
         st, tick = self.state, self.state["tick"]
+        self._vlines = []
         if self._voice() is None:
             return {}
+        lines = self._plea_lines()
         for q in st.pop("voice", []):
             a = st["agents"][q["by"]]
             no = self._voice_no(a, q)
+            if lines and q["k"] in PLEAS and no in ("in flight", "busy"):
+                no = None  # plea-lines: a line in fixed words waits on no call of its own
             if no is not None:
                 self._emit("unvoiced", "rule", a["id"], {"to": q["to"], "turn": q["k"], "why": no}, [q["event"]])
+                continue
+            if lines and q["k"] in PLEAS:  # said in the engine's words, after the tick's replies (_commit)
+                self._vlines.append(q)
                 continue
             req, prompt_tokens = self._voice_request(a, q)
             if q["k"] == "pass":  # its day's share is counted as it is asked, like its own calls
@@ -302,6 +327,26 @@ class Voice:
                    [eid, q["event"], q["origin"]])
 
     # ------------------------------------------------------------------ contract-3: a plea said aloud, and its answer
+    def _plea_lines(self) -> bool:
+        """plea-lines: a plea and its answer are said in the engine's own words (`plea_words` 0), not asked of a mind."""
+        cp = self._contract_params()
+        return cp is not None and not cp["plea_words"]
+
+    def _plea_says(self, a: dict, q: dict) -> str:
+        """plea-lines: the words of `a`'s queued plea line or answer `q`, from its `plea` event alone."""
+        d, o = self.events[q["origin"]].data, self.state["agents"][q["to"]]
+        due = self._due(d["due"])
+        return plea_says(o["name"], d["rule"], d["price"], due) if q["k"] == "plea" else \
+            plea_back_says(o["name"], d["rule"], d["yes"], d["price"], due)
+
+    def _voice_lines(self):
+        """plea-lines: the plea lines filed this tick (_voice_fly) are said, after every voice call's reply lands, in
+        _order of who says them and, for one villager, in the order queued."""
+        qs, self._vlines = self._vlines, []
+        for aid in self._order(sorted({q["by"] for q in qs})):
+            for q in (q for q in qs if q["by"] == aid):
+                self._said_plea(self.state["agents"][aid], q, None, {"says": self._plea_says(self.state["agents"][aid], q)})
+
     def _plea_queue(self, x: dict, y: dict, pid: int):
         """contract-3: `x`'s plea `pid` to `y` was settled by rule; its words wait to be said (asker first)."""
         if self._voice() is not None:
@@ -333,14 +378,15 @@ class Voice:
     def _said_plea(self, a: dict, q: dict, eid: int, out: dict | None):
         """A plea's words land: a `voiced` event, turn `plea` or `plea_back`, citing its call, the line it answers
         (for an answer) and the plea. Words only, as a pass's: the plea was settled by rule as it was made. A plea
-        said out of reach (heard-1) gets no answer."""
+        said out of reach (heard-1) gets no answer. plea-lines: an engine line (`eid` None) cites no call."""
         says, o = self._voice_says(out), self.state["agents"][q["to"]]
         mute = "body" if self._possessed(a) or self._possessed(o) else None if says else "no words"
         if mute:
-            self._emit("unvoiced", "rule", a["id"], {"to": q["to"], "turn": q["k"], "why": mute}, [eid])
+            self._emit("unvoiced", "rule", a["id"], {"to": q["to"], "turn": q["k"], "why": mute},
+                       [q["event"] if eid is None else eid])
             return
         far = self._far(a, o)
-        parents = [eid, q["origin"]] if q["k"] == "plea" else [eid, q["event"], q["origin"]]
+        parents = ([] if eid is None else [eid]) + ([q["origin"]] if q["k"] == "plea" else [q["event"], q["origin"]])
         vid = self._emit("voiced", "rule", a["id"], {"to": q["to"], "says": says, "plea": q["origin"], "turn": q["k"],
                                                      **({"apart": True} if far else {})}, parents)
         if q["k"] == "plea" and not far:

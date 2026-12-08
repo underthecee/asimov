@@ -271,7 +271,8 @@ GOLDEN = {"1": "fa6d1e9898c97fe570590e1ad322d952375b2941c4828001b5ea933c6e4d369b
           "77": "549bd267dd3765cfce7c0f785c91aeb0a23df8caf4633e5d1598da3faf8b6429",  # contract-3, after answer-about: promises between villagers behind the contracts stake's `between` part; this world (no part) differs from 76 by the engine name alone
           "78": "1ae3d42588dfd6ca9b5594d7b01e19901a45a02f988b27e435ccef810b678009",  # met-truth, after contract-3 (realness check 1): a face-to-face contact with nothing passing stamps both records, the met words read whom one met face to face, no "owe nothing" beside one's own broken word, a stated tail's prompt keeps "and N others"; this world differs from 77 by the engine name alone
           "79": "dd9f6878bd4952f5e2d66ab5f1c71394aa0c9f7af2dd6c0117165fe8675c9829",  # come-timing, after met-truth: a come's drawn answer is read when it is said and ends when its hearer sleeps; this world (no come) differs from 78 by the engine name alone
-          "80": "3519ca494b307bb50cc845bb9dbab4677bcb14f1853e30a8bc42bf0aa0c97f8b"}  # own-promises, after come-timing: an answer lists the listener's own open promises and unmended broken words to anyone; this world (no contracts) differs from 79 by the engine name alone
+          "80": "3519ca494b307bb50cc845bb9dbab4677bcb14f1853e30a8bc42bf0aa0c97f8b",  # own-promises, after come-timing: an answer lists the listener's own open promises and unmended broken words to anyone; this world (no contracts) differs from 79 by the engine name alone
+          "81": "d23dd61389d853b3323f1beabba6c8e1b4bab82143a45e41b0692a4d20eff183"}  # plea-lines, after own-promises: a plea between villagers and its answer are the engine's own lines, no voice call; this world (no contracts) differs from 80 by the engine name alone
 
 
 def test_log_changes_bump_the_engine_version():
