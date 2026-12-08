@@ -318,9 +318,9 @@ class Contracts:
                           else f"I owe {w} {offer_side(c['what'])} {due}."))
         for w in agents:
             bid = self._broken_to(w, a["id"]) if w["id"] != a["id"] else None
-            if bid is None:
+            b = self.events[bid] if bid is not None else None
+            if b is None or b.kind != "breach":
                 continue
-            b = self.events[bid]
             c = self.events[b.data["contract"]].data["clauses"][b.data["clause"]]
             due = self._due(c["due"])
             items.append((bid, f"I broke my word to {w['name']}: I didn't go to find them {due} as I promised, and "
