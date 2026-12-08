@@ -19,6 +19,10 @@ from .sim_base import (
 TELL_ENDED = {"told": " You told {who} what {asker} asked you to pass on.",
               "lapsed": " You never got to tell {who} what {asker} asked you to pass on."}
 
+# met-truth (realness check 1): the answer tail's fact for one its line names who is here and whom its listener has
+# never met face to face (it had said "You know X." of them)
+HERE_FACT = " {name} is here."
+
 
 def listed(names: list) -> str:
     """Names as a sentence lists them: "A", "A and B", "A, B and C"."""
@@ -41,17 +45,33 @@ class Claims:
                       key=lambda c: (-c["tick"], -c["id"]))
 
     def _has_met(self, a: dict) -> set:
-        """relay-1: whom `a` has met: its family and everyone it has a relationship with."""
+        """relay-1: whom `a` knows of: its family and everyone it has a relationship with, hearsay's records too.
+        The gates read this (which claims a plan shows, whom an answer may tell); the words read _met_in_person."""
         return set(self.state["families"][a["family"]]["members"]) | {int(k) for k in a["relationships"]}
 
+    def _face(self, a: dict, b: dict):
+        """met-truth (realness check 1): `a` and `b` stood face to face, whatever passed between them (an ask met with
+        nothing to spare, a theft seen, a snub): each has met the other, and its record says when (Sim._met)."""
+        self._met(a, b["id"])
+        self._met(b, a["id"])
+
+    def _met_in_person(self, a: dict) -> set:
+        """met-truth (realness check 1): whom `a` has met face to face: its family and everyone a contact stamped
+        (Sim._met). A record hearsay alone made (a thief named in gossip, a come brought, a broken word heard of)
+        is someone `a` only knows of, so "whom I've never met" and "You have never met X" stay true of them."""
+        return set(self.state["families"][a["family"]]["members"]) \
+            | {int(k) for k, r in a["relationships"].items() if "last" in r}
+
     def _line_people(self, a: dict, sp: dict, text: str, view: dict) -> tuple[list, str, bool]:
-        """relay-1 (R5, R7): the villagers a line names, as its listener `a` may be asked to tell them: the ids it has
-        met or sees here, with one fact each for the answer's tail ("You know X."), and (relay-1b, F-d) anyone else
-        the line names by a name only they hold, with no fact: a stranger can be told, and the errand finds them. A
-        bare first name several villagers share means those of them it knows. Last (F-f): whether the line names
-        anyone at all but the two of them, be it by a first name it can't settle on one person."""
+        """relay-1 (R5, R7): the villagers a line names, as its listener `a` may be asked to tell them: the ids it
+        knows of or sees here, with one fact each for the answer's tail ("You know X." of one it has met face to
+        face, met-truth: "X is here." of one here it never met, none of one it only heard of), and (relay-1b, F-d)
+        anyone else the line names by a name only they hold, with no fact: a stranger can be told, and the errand
+        finds them. A bare first name several villagers share means those of them it knows. Last (F-f): whether
+        the line names anyone at all but the two of them, be it by a first name it can't settle on one person."""
         agents = self.state["agents"]
-        known = self._has_met(a) | {p["id"] for p in view["present"]}
+        here = {p["id"] for p in view["present"]}
+        known, met = self._has_met(a) | here, self._met_in_person(a)
         ids, facts, any_named = [], [], False
         for group in named_people(text, agents, sp["id"]):
             cands = sorted(group - {a["id"], sp["id"]})
@@ -60,7 +80,10 @@ class Claims:
             for i in mine:
                 if i not in ids:
                     ids.append(i)
-                    facts.append(f" You know {agents[i]['name']}.")
+                    fact = f" You know {agents[i]['name']}." if i in met else \
+                        HERE_FACT.format(name=agents[i]["name"]) if i in here else ""
+                    if fact:
+                        facts.append(fact)
             if not mine and len(cands) == 1 and cands[0] not in ids:
                 ids.append(cands[0])
         return ids[:3], "".join(facts[:3]), any_named
@@ -74,14 +97,14 @@ class Claims:
         tick, agents = self.state["tick"], self.state["agents"]
         if not a.get("claims"):
             return []
-        met = self._has_met(a)
+        met, face = self._has_met(a), self._met_in_person(a)  # met-truth: the gate reads the one, the words the other
         if kind == "answer":
             shown = [c for c in self.claims(a, {who, *named}) if c["origin"] != line][:SHOWN_ANSWER]
         else:
             seen = {int(k) for k, r in a["relationships"].items() if r.get("last", -1) > tick - TICKS_PER_DAY}
             shown = [c for c in self.claims(a) if seen & set(c["about"])
                      or (c["by"] not in met and c["tick"] > tick - TICKS_PER_DAY)][:SHOWN_DAY]
-        return [claim_line(c, {i: agents[i]["name"] for i in (c["by"], c["from"])}, TICKS_PER_DAY, c["by"] not in met)
+        return [claim_line(c, {i: agents[i]["name"] for i in (c["by"], c["from"])}, TICKS_PER_DAY, c["by"] not in face)
                 for c in shown]
 
     def _claim(self, w: dict, by: dict, k: str, eid: int, x: str = "", text: str | None = None):
@@ -159,7 +182,7 @@ class Claims:
                "what": claim_words(c["k"], c["x"], agents[c["by"]]["name"], agents[c["to"]]["name"], h),
                **({"relay": 1} if relay else {})}
         asked = f", as {agents[c['by']]['name']} asked" if relay else ""
-        about = "" if c["by"] in self._has_met(x) else f" about {agents[c['by']]['name']}, whom I've never met"
+        about = "" if c["by"] in self._met_in_person(x) else f" about {agents[c['by']]['name']}, whom I've never met"
         self._note(x["id"], f"{y['name']} told me{about}{asked}: {claim_said(new)}")
         took = self._hold_claim(x, new)
         if took and c["k"] in ("broke", "late", "broke_come", "late_come"):  # contract-1 (R4 left this to (e)): a

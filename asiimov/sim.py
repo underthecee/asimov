@@ -297,7 +297,7 @@ def deliberate_ask(offer, price: int = FOOD_PRICE) -> str:
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "73"  # 73 = live-faults, after fetch-short (72, #160); Steering 2026-12-06 00:44Z (plan/live-hardening-rulings.md): a model call that fails (a dead, hung, dripping or refusing server, past a live call's 60 s and 2 tries) gives no words, its mind event marked finish_reason "error", and the world goes on; an intent's thing id, price and due past 2**31-1 is refused. Fault-free worlds differ from 72 by the engine field alone.
+ENGINE_VERSION = "met-truth-1"  # met-truth = realness check 1's fix (Steering 2026-12-08 00:57Z; results/raw/realness/c1-ledger/read.md), on 73: a face-to-face contact with nothing passing (an ask met with nothing to spare, a theft seen, a snub) stamps both records, and the words "whom I've never met", "You have never met X" and "You know X" read whom one met face to face, not every record; an answer's tail says "X is here." of one here it never met; no "owe nothing" beside a side's own unmended broken word; a stated tail's prompt keeps "and N others". Its number comes at sign-off.
 # 71 = fetch-retry + today-heading, after core-day (70, #158); Steering 2026-12-05 20:13Z (plan/contract-1-spec.md "Steering on the pre-play check on 70"; results/raw/preplay-70/read.md; the number is provisional, set at sign-off): (a) a fetch for a promised clause counts once it reaches the market (Contracts._fetch_reached), so one a deliberation displaced before that goes again in the villager's next free time inside the window; marked as it set out, it never went again and the clause broke as "couldn't". (b) A breach is "couldn't" only when it couldn't have been kept (Contracts._short: its fetch came back short, it lacks the coin it owes, or the stall lacks the food or it the price; the breach says which, `short`), else "late", which it makes good. (c) memory._clip keeps a section's "# " heading and cuts at a whole line: a busy day's "# Today" lost it, and its HH:MM notes read as Earlier's. In the 36 pre-play worlds: displaced-fetch "couldn't" 3 to 0, untrue "couldn't" 3 to 0, prompts with Today's heading clipped off 438 to 0 (research/fetch-retry/check.py). Contract worlds and every world whose sections clip differ from 70.
 # 70 = core-day, after day-label (69, #157); Steering 2026-12-05 19:11Z (plan/contract-1-spec.md "Steering on core lines' times"; the number is provisional, set at sign-off): a core line a reflection promotes that leads with a bare HH:MM takes the day of the note it matches ("day N HH:MM ..."), else the day the villager woke (Sim._core_day). On the replayed 67 log 262 of 556 promoted core lines led with a bare time, shown in 612 of 1,817 prompts; 0 and 0 now (research/day-label/corecount.py). Every world whose reflections write such a line differs from 69.
 # 69 = day-label, after come-2 (68, #155); Steering 2026-12-05 18:40Z (plan/contract-1-spec.md "Steering on the kept-come field read"; results/raw/kept-field/read-1.md; the number is provisional, set at sign-off): each note keeps its tick beside it (`recent_ticks`), and the bedtime reflection files it into "# Earlier" under the day it was made, not the day the reflection lands on (70 of 300 reflections in the 67 AI playtest landed after midnight, so their whole day read as the next: 2020 wrong-day and 731 after-now Earlier lines over that log's prompts, 0 and 0 now; research/day-label/check.py). A "# Today" note from another day than now (made before midnight, read before the fold) leads with its day, "day N HH:MM" (Steering 18:45Z; 847 such lines read as later today, 0 now). Every world with a reflection after midnight differs from 68, and every world's agents carry `recent_ticks`.
@@ -319,6 +319,10 @@ ENGINE_VERSION = "73"  # 73 = live-faults, after fetch-short (72, #160); Steerin
 # 31 = say-3 (#78): a spoken answer's words are its own `says` field, the reason stays private; a 3-tick listening hold; on 30.
 # 30 = say-2 (#75): a talk window bars a theft from the speaker too, and holds a running gift or theft; on 29.
 # 28 = G1-r supply-1: inputs last a day longer, supply runs wait for time off work, none when sick, a 3% gain held; on 27
+# met-truth: the prompts of an answer's stated tails (text-1's told, contract-1c's settled) fit "Here:" from everyone
+# here, as the request's own prompt does; False (a pin of an earlier engine) fits them from that prompt's cut list,
+# which dropped its "and N others"
+TOLD_HERE_ALL = True
 FLOWN = ("plan", "reflect", "deliberate")  # pace-2's kinds, and deliberate-fly's (L7, Steering 2026-12-05 11:34Z)
 ORDERS = ("id", "shuffle")  # id: low ids go first (the original behavior); shuffle: a keyed priority per tick
 # The world's stakes (B5, joon 2026-11-09, plan/b5-build-spec.md). Their parameters live in the population that
@@ -661,6 +665,10 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         # 2026-11-19 01:39Z: a tail-clip had cut "# Now", the time, the place and the holdings on busy places).
         bare = json.loads(json.dumps(view)) if hear is not None else None  # contract-2: as a plain held yes sees it,
         # before this prompt's own "Here:" cuts the people (T1's longer tail can cut more)
+        present = view["present"]  # met-truth: and so do the stated tails' prompts below (each fits "Here:" to its
+        # own room, on a copy, from everyone here: one fit from this prompt's cut list had dropped its "and N others")
+        fit = lambda t: self._situation(a, json.loads(json.dumps({**view, "present": present} if TOLD_HERE_ALL else view)),
+                                        kind, t, free)
         situation = self._situation(a, view, kind, tail, free)
         if actions is not None and actions != self._offer(a, view):  # a crowd cut to nobody shown (rare)
             actions = view["offer"] = self._offer(a, view)
@@ -714,8 +722,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         raw_told = told if kind == "answer" else {}  # contract-1c: the tails, before they become prompts
         if kind == "answer" and told:  # text-1: the same prompt with each thing a hearing can find stated in the tail
             # (each fits "Here:" to its own room, on a copy: what the request's own prompt showed stays the view's)
-            told = {g: assemble_prompt(a, self.state, kind, self._situation(a, json.loads(json.dumps(view)), kind, t, free),
-                                       tell=tell, told=heard, states=states)[0]
+            told = {g: assemble_prompt(a, self.state, kind, fit(t), tell=tell, told=heard, states=states)[0]
                     for g, t in told.items()}
             view["typed"]["told"] = {g: prompt_hash(p) for g, p in told.items()}
         if kind == "answer" and hear is not None:  # contract-2: the hearing's prompt, as text-1's plain held yes is built
@@ -733,9 +740,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             view["typed"]["owe"] = {"line": pick, **({"kept": kept.id} if kept is not None else {})}
         elif settled is not None:  # contract-1c: the same prompts with the settled answer stated, for a reading's yes
             t_yes, field = settled
-            ask = lambda t, gives: assemble_prompt(a, self.state, kind, self._situation(a, json.loads(json.dumps(view)),
-                                                                                        kind, t, free),
-                                                   gives=gives, tell=tell, told=heard, states=states + [field])[0]
+            ask = lambda t, gives: assemble_prompt(a, self.state, kind, fit(t), gives=gives, tell=tell, told=heard,
+                                                   states=states + [field])[0]
             owe = {"line": {"who": sp["name"], "to": a["name"], "line": occ["detail"]}, "hands": [field],
                    "prompt": ask(t_yes, bool(view.get("gives")))}
             if told:  # and each a hearing can find, as text-1 words them

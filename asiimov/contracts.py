@@ -273,17 +273,20 @@ class Contracts:
         line's "you owe them nothing" gives way to what is owed, each way, and to "nothing" said of the side that
         owes nothing. A held no to the speaker's line is then a no to anything beyond what the listener owes them:
         "you won't give them food" beside its own promise of food reads as calling the promise off (the words
-        read, 5 of 24). Any other tail is untouched."""
-        if self._contract_params() is None:
+        read, 5 of 24). met-truth (realness check 1): nothing says a side owes nothing while it broke its word to
+        the other and hasn't made good; that line is dropped, and no words are put in its place. Any other tail is
+        untouched."""
+        if self._contract_params() is None or OWE_NOTHING not in tail:
             return tail
         mine = [f"You owe {sp['name']} {x}." for x in self._owed_said(a["id"], sp["id"])]
         theirs = [f"{sp['name']} owes you {x}." for x in self._owed_said(sp["id"], a["id"])]
-        if not (mine or theirs) or OWE_NOTHING not in tail:
-            return tail
+        i_broke, they_broke = self._wronged(sp, a["id"]), self._wronged(a, sp["id"])
+        if not (mine or theirs):
+            return tail.replace(OWE_NOTHING, "") if i_broke else tail
         if mine:
             tail = tail.replace(HELD_NO, HELD_NO_OWING)
-        said = mine + ([STANDS] if mine else [f"You owe {sp['name']} nothing."]) \
-            + (theirs or [f"{sp['name']} owes you nothing."])
+        said = mine + ([STANDS] if mine else [] if i_broke else [f"You owe {sp['name']} nothing."]) \
+            + (theirs or ([] if they_broke else [f"{sp['name']} owes you nothing."]))
         return tail.replace(OWE_NOTHING, " " + " ".join(said))
 
     def _owe_settled(self, a: dict, sp: dict, tail: str) -> tuple | None:
