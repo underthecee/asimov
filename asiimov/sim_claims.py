@@ -4,8 +4,11 @@ A part of Sim (asiimov/sim.py). The claims' words, and what a claim record is, a
 later bet builds on are here: _new_claim, _pass, _errand_free. The methods were moved here whole from sim.py on
 2026-12-03; the log and every prompt are byte for byte what they were.
 """
+import re
+
+from . import claims as claim_rules
 from .claims import (
-    RANK, SHOWN_ANSWER, SHOWN_DAY, TELL_STATES, line as claim_line, said as claim_said, tell_key, words as claim_words,
+    ANSWER_NAMED, RANK, SHOWN_ANSWER, SHOWN_DAY, TELL_STATES, line as claim_line, said as claim_said, tell_key, words as claim_words,
     cut as cut_quote,
 )
 from .memory import named_people
@@ -71,6 +74,21 @@ class Claims:
                 ids.append(cands[0])
         return ids[:3], "".join(facts[:3]), any_named
 
+    def _in_line_order(self, text: str, ids) -> list[int]:
+        """answer-about: the people `ids` (as _line_people gives them: #ids, then full names longest first, then
+        first names) in the order the line names them, by where each is first named (#id, full name, else first
+        name); ties and the unfound keep their given order. Review of #170: the first two named are the line's."""
+        low, agents = str(text).lower(), self.state["agents"]
+
+        def at(i):  # the first name only where neither the #id nor the full name is in the line
+            name = agents[i]["name"].lower()
+            hits = [m.start() for pat in (rf"#{i}\b", rf"\b{re.escape(name)}\b") for m in [re.search(pat, low)] if m]
+            if not hits:
+                m = re.search(rf"\b{re.escape(name.split()[0])}\b", low)
+                hits = [m.start()] if m else []
+            return min(hits) if hits else len(low)
+        return sorted(ids, key=at)  # sorted is stable
+
     def _told_lines(self, a: dict, kind: str, who: int | None = None, line: int | None = None, named=()) -> list[str]:
         """relay-1 (R7): the claims a prompt shows. An answer's: up to 3 about the speaker `who` or anyone its line
         names, but for the line being answered (the `said` event `line`, which the tail quotes). A plan's or a
@@ -82,7 +100,19 @@ class Claims:
             return []
         met = self._has_met(a)
         if kind == "answer":
-            shown = [c for c in self.claims(a, {who, *named}) if c["origin"] != line][:SHOWN_ANSWER]
+            # answer-about (Steering 2026-12-08 00:41Z, after results/raw/realness-73): the listener's claims about
+            # the people the line names (at most ANSWER_NAMED of them, by the line's order) come first, newest first,
+            # then its newest claims about the speaker fill the rest. Only the newest one each was not enough: the
+            # speaker's own earlier question about X is itself the newest claim about X, and it hid the news.
+            # A line that names nobody shows what 73 showed.
+            if claim_rules.ANSWER_ABOUT:
+                them = set(list(named)[:ANSWER_NAMED])
+                pool = [c for c in self.claims(a) if c["origin"] != line]
+                shown = [c for c in pool if them & set(c["about"])]
+                shown += [c for c in pool if who in c["about"] and c not in shown]
+                shown = shown[:SHOWN_ANSWER]
+            else:  # 73's rule (the earlier engines' pins set it back)
+                shown = [c for c in self.claims(a, {who, *named}) if c["origin"] != line][:SHOWN_ANSWER]
         else:
             seen = {int(k) for k, r in a["relationships"].items() if r.get("last", -1) > tick - TICKS_PER_DAY}
             shown = [c for c in self.claims(a) if seen & set(c["about"])
