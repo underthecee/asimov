@@ -126,6 +126,43 @@ def agent_cmd(key: str, model: str) -> str:
             f"{AGENT_PORT} {key} {model}; sleep 5; done) & ")
 
 
+def volume_get(vid: str) -> dict:
+    for v in volumes_list():
+        if v.get("id") == vid:
+            return v
+    sys.exit(f"no network volume {vid} on this account (see `volumes`)")
+
+
+def volume_dc(v: dict) -> str:
+    dc = v.get("dataCenter") or v.get("dataCenterId")
+    dc = dc.get("id") if isinstance(dc, dict) else dc
+    if not dc:
+        sys.exit(f"network volume {v.get('id')}: no data center in {sorted(v)}")
+    return dc
+
+
+def volumes_list() -> list:
+    out, cursor = [], None
+    while True:
+        r = call("GET", "/network-volumes" + (f"?cursor={cursor}" if cursor else "")) or {}
+        out += r.get("networkVolumes") or []
+        cursor = (r.get("pagination") or {}).get("nextCursor")
+        if not cursor:
+            return out
+
+
+def volume_up(args):
+    """Creates a network volume (v2: POST /network-volumes {name, size GB, dataCenter, type}). It bills monthly by
+    size until deleted, whether or not a pod uses it; deleting it is joon's call and has no subcommand here."""
+    v = call("POST", "/network-volumes", {"name": f"{NAME_PREFIX}{args.name}"[:60], "size": args.size,
+                                          "dataCenter": args.data_center, "type": args.type})
+    print(json.dumps(v, indent=2))
+
+
+def volumes(args):
+    print(json.dumps(volumes_list(), indent=2))
+
+
 def up(args):
     clash = set(args.port) & set(getattr(args, "tcp_port", []))
     if clash:  # L42 (aipt4, 2026-11-22): 8765/http with 8765/tcp left neither route reachable for 10 minutes
@@ -169,6 +206,14 @@ def up(args):
     # where EU-FR-1 had served the same image 4.6 min after the start the day before.
     if getattr(args, "data_center", None):
         body["dataCenterIds"] = list(args.data_center)
+    # A network volume holding the weights (joon's card 2026-12-08 14:25Z, after 32B boots of 6 to 30+ min): mounted
+    # over the Hugging Face cache, so vLLM, the job agent's /cache read and the download watchdog all see it unchanged;
+    # a cached model skips the download. A volume lives in one data center, so the pod is placed there.
+    vol = None
+    if getattr(args, "volume", None):
+        vol = volume_get(args.volume)
+        body["mounts"] = {"network": [{"volumeId": args.volume, "path": HF_CACHE}]}
+        body["dataCenterIds"] = [volume_dc(vol)]
     pod, tried = None, []
     for gpu in args.gpu or GPU_TYPES:
         try:
@@ -187,7 +232,8 @@ def up(args):
            "url": f"https://{pod['id']}-8000.proxy.runpod.net",
            "jobs_url": f"https://{pod['id']}-{AGENT_PORT}.proxy.runpod.net", "cost_per_hr": pod.get("cost"),
            "gpu": (pod.get("gpu") or {}).get("id"), "cuda": pod.get("cudaVersion"),
-           "data_center": pod.get("dataCenterId"),
+           "data_center": pod.get("dataCenterId") or (volume_dc(vol) if vol else None),
+           "volume": getattr(args, "volume", None),
            "expires": expires}
     with open(os.path.join(POD_DIR, f"{pod['id']}.json"), "w") as f:
         json.dump(rec, f, indent=2)
@@ -351,7 +397,16 @@ def main():
                         "model or image not served before: read the log with a podjob and restart in place")
     p.add_argument("--no-hf-transfer", action="store_true",
                    help="download with the plain Hugging Face client (slower, resumes cleanly) instead of hf_transfer")
+    p.add_argument("--volume", default=None, metavar="VOLUME_ID",
+                   help=f"mount this network volume at {HF_CACHE} (cached weights) and place the pod in its data center")
     p.set_defaults(fn=up)
+    p = sub.add_parser("volume", help="create a network volume (monthly cost until deleted)")
+    p.add_argument("--data-center", required=True, metavar="ID", help="e.g. US-KS-2 (STANDARD volumes; see the catalog)")
+    p.add_argument("--size", type=int, default=40, help="GB (32B FP8 is about 33 GB); can grow later, never shrink")
+    p.add_argument("--name", default="weights")
+    p.add_argument("--type", default="STANDARD", choices=["STANDARD", "HIGH_PERFORMANCE"])
+    p.set_defaults(fn=volume_up)
+    sub.add_parser("volumes", help="list network volumes").set_defaults(fn=volumes)
     p = sub.add_parser("wait")
     p.add_argument("pod")
     # 45 min: a 32B download (~33 GB) and load took ~17 min on 2026-11-17; a stall is the watchdog's to catch
