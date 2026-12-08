@@ -275,6 +275,22 @@ static func deal_menu(d: Dictionary, v: Dictionary, held: bool, who: String) -> 
 	return {"head": deal_line(full, who, tick), "items": [{"label": "Offer it", "send": full}], "note": ""}
 
 
+static func deal_ready(d: Dictionary, v: Dictionary, held: bool, who: String) -> bool:
+	## Whether the whole deal `d` may still be sent as it stands in this view: the menu, asked again now, ends in
+	## the same deal. False when its dusk has come too near since it was picked (review of #172: "Offer it" sent
+	## the due time of an earlier tick, and the engine refused it as due too soon).
+	for k in ["to", "shape", "due", "a", "b"]:
+		if not d.has(k):
+			return false
+	var m := deal_menu(d, v, held, who)
+	return m["items"].size() == 1 and m["items"][0].has("send") and m["items"][0]["send"] == d
+
+
+static func deal_lapsed(d: Dictionary, tick: int, held: bool) -> bool:
+	## Whether the dusk picked for `d` can no longer be promised at `tick`.
+	return int(d.get("due", 0)) > 0 and not deal_dues(tick, held).has(int(d["due"]))
+
+
 static func deal_act(d: Dictionary) -> Array:
 	## [give, want, later] as the `offer` act carries them (offer_box.side, promise_list.later) for a deal with
 	## its shape, due, a and b picked. Their side is always handed over now; yours now, or promised by `due`.

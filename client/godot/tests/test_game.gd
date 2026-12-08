@@ -168,6 +168,16 @@ func _init() -> void:
 	# a dusk that came too near while the terms were picked is asked again; Backspace forgets the last pick
 	dm = Game.deal_menu({"to": 4, "shape": "buy", "due": 108, "a": 2}, {"tick": 104, "food": 2, "coin": 7, "food_price": 3}, true, "Ari Kaor")
 	check(dm["head"] == "When do you hand yours over?" and dm["items"].size() == 2, "a lapsed dusk isn't picked again: %s" % [dm])
+	# "Offer it" held across that lapse isn't sent as it was (review of #172): the whole deal is judged again
+	var whole := {"to": 4, "shape": "buy", "due": 108, "a": 2, "b": 6}
+	var soon := {"tick": 104, "food": 2, "coin": 7, "food_price": 3}
+	check(Game.deal_ready(whole, {"tick": 101, "food": 2, "coin": 7, "food_price": 3}, true, "Ari Kaor"), "a deal due at dusk, 7 ticks off, can't be sent")
+	check(not Game.deal_ready(whole, soon, true, "Ari Kaor") and Game.deal_lapsed(whole, 104, true), "a deal whose dusk is 4 ticks off is still sent")
+	check(not Game.deal_ready(whole, {"tick": 110, "food": 2, "coin": 7, "food_price": 3}, true, "Ari Kaor"), "a deal due at a dusk already past is still sent")
+	check(Game.deal_ready({"to": 4, "shape": "buy", "due": 0, "a": 2, "b": 6}, soon, true, "Ari Kaor") and not Game.deal_lapsed({"due": 0}, 104, true), "a deal hand to hand lapses with the dusk")
+	check(Game.deal_ready({"to": 4, "shape": "buy", "due": 252, "a": 2, "b": 6}, soon, true, "Ari Kaor"), "tomorrow's dusk lapses with today's")
+	check(not Game.deal_ready({"to": 4, "shape": "buy", "a": 2, "b": 6}, soon, true, "Ari Kaor"), "a deal with no time picked is sent")
+	check(not Game.deal_ready(whole, {"tick": 60, "food": 2, "coin": 7, "food_price": 3}, false, "Ari Kaor"), "a promise is sent to a world that holds none")
 	var dd := {"to": 4, "shape": "buy", "a": 2, "b": 6}
 	check(Game.deal_back(dd) and dd == {"to": 4, "shape": "buy", "a": 2} and Game.deal_back(dd) and Game.deal_back(dd) and dd == {"to": 4} and not Game.deal_back(dd), "Backspace walks back wrongly: %s" % [dd])
 

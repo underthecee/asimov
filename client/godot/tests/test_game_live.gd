@@ -253,6 +253,24 @@ func _process(_delta: float) -> bool:
 			if ctl.e_items.size() != 1 or not ctl.e_items[0].has("send") or ctl.e_head != terms:
 				_fail("the deal's last pick is %s: %s" % [ctl.e_head, ctl.e_items])
 				return true
+			if later:
+				# "Offer it" pressed when the dusk picked has come too near (review of #172): nothing is sent, the
+				# time is asked again, and the food and coin picked are kept. The clock is this client's view only.
+				var real_tick: int = int(ctl.client.view["tick"])
+				ctl.client.view["tick"] = real_tick - real_tick % 144 + 104
+				ctl._e_pick(0)
+				if not ctl.pending.is_empty() or ctl.e_head != "When do you hand yours over?" or not _chat_has("That dusk is too near to promise now."):
+					_fail("a deal due at a dusk 4 ticks off: pending %s, the list asks %s" % [ctl.pending, ctl.e_head])
+					return true
+				if ctl.e_items.any(func(x): return str(x["label"]) == "Pay " + when):
+					_fail("the dusk that is too near is still offered: %s" % [ctl.e_items.map(func(x): return x["label"])])
+					return true
+				ctl.client.view["tick"] = real_tick
+				ctl._deal_show()
+				ctl._e_pick(1)
+				if ctl.e_head != terms:
+					_fail("with the time picked again the deal reads: %s" % ctl.e_head)
+					return true
 			ctl._e_pick(0)
 			if not ctl.e_items.is_empty() or str(ctl.pending.get("label", "")) == "":
 				_fail("the offer wasn't sent: pending %s, list %s" % [ctl.pending, ctl.e_items])
