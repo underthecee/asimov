@@ -51,8 +51,9 @@ land in a reference run.
 
 2. **The gateway on a RunPod pod**, next to the world: start the pod with the gateway's port exposed over
    HTTP (`python scripts/runpod_pod.py up ... --port 8080`), copy `build/web-live/` to it, and run `web_play.py`
-   there with `--host 0.0.0.0`. Players use `https://POD-8080.proxy.runpod.net/`. Never expose one port as
-   both http and tcp (L42: neither route answered); a tcp fallback gets its own port.
+   there with `--host 0.0.0.0 --invite auto --public-url https://POD-8080.proxy.runpod.net`. Players open the
+   printed invite link. Never expose one port as both http and tcp (L42: neither route answered); a tcp fallback
+   gets its own port.
 
 3. **Cloudflare Quick Tunnel** (no account):
 
@@ -66,13 +67,15 @@ land in a reference run.
 
 ## What the gateway enforces
 
-- The runner's upstream token is added by the gateway on its side; it is never sent to a browser.
+- The runner's upstream token is added by the gateway on its side; it is never sent to a browser. (Note: in
+  `--launch` mode, `asiimov.live` only accepts `--token` on its command line, so the generated loopback token is
+  visible to same-host local `ps`.)
 - The `god` scope (the whole world's view) is refused by default (`god_refused`, close code 4000).
 - With an invite, a browser needs the invite cookie; every websocket upgrade must come from the gateway's own
-  origin (another `Origin` gets 403).
+  origin (another `Origin` gets 403, and loopback binds reject DNS-rebinding `Host` headers).
 - One player per village at a time: a second tab gets `body_taken` and can press **R** to rejoin once the
   first player has left.
-- A tab that stops answering pings is dropped, and its villager is released.
+- A tab that stops answering pings is dropped within 60 s, and its villager is released.
 
 ## Automated checks
 

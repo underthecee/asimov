@@ -1,11 +1,12 @@
 # A web build's launch arguments, read from the page's address: ?inhabit=3&panels=1 as --inhabit 3 --panels 1.
-# Only the keys in KEYS are read; a token, a log or a screenshot path never comes from a link. With no query the
-# arguments are the command line's, unchanged (desktop, and web_smoke.js on a bare /). A live launch with no url
-# joins the page's own host at /ws (wss on https). Pure functions, so tests/test_web_args.gd runs headless; the
-# browser is reached only through Engine.get_singleton, so a desktop or CI parse never depends on it.
+# Only the keys in KEYS are read; a url, a token, a log or a screenshot path never comes from a link (preventing a
+# crafted link from pointing a gateway-hosted build at another server). With no query the arguments are the command
+# line's, unchanged (desktop, and web_smoke.js on a bare /). A live launch joins the page's own host at /ws (wss on
+# https). Pure functions, so tests/test_web_args.gd runs headless; the browser is reached only through
+# Engine.get_singleton, so a desktop or CI parse never depends on it.
 extends RefCounted
 
-const KEYS := ["live", "url", "inhabit", "panels", "ui-scale"]  # never "token", "log", "screenshot"
+const KEYS := ["live", "inhabit", "panels", "ui-scale"]  # never "url", "token", "log", "screenshot"
 
 
 static func location() -> Dictionary:

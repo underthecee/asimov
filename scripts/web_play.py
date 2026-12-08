@@ -248,10 +248,14 @@ def parse_request(head: bytes) -> Request:
     if len(head) > HEAD_MAX:
         raise ValueError("request head too large")
     lines = head.decode("latin-1").split("\r\n")
+    if "\n" in lines[0] or "\r" in lines[0]:
+        raise ValueError("bad request line")
     parts = lines[0].split(" ")
     if len(parts) != 3 or not parts[2].startswith("HTTP/"):
         raise ValueError("bad request line")
     method, target = parts[0], parts[1]
+    if any(ord(c) < 32 or ord(c) == 127 for c in target):
+        raise ValueError("control character in request target")
     path, _, q = target.partition("?")
     headers = {}
     for l in lines[1:]:
@@ -289,6 +293,8 @@ def cookies(headers: dict) -> dict:
 
 def origin_key(scheme: str, host: str, port: int | None) -> str:
     host = host.lower()
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
     if port is None or port == {"http": 80, "https": 443, "ws": 80, "wss": 443}.get(scheme):
         return host
     return f"{host}:{port}"
@@ -355,6 +361,8 @@ class Policy:
 
 
 def _bump(d: dict, k, n: int = 1):
+    if k not in d and len(d) >= 32:
+        k = "_other"
     d[k] = d.get(k, 0) + n
 
 
@@ -466,7 +474,11 @@ class Session:
         tasks = [asyncio.ensure_future(t) for t in (self._b2u(), self._u2b(), self._ping(), self._stopped())]
         try:
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-            end = next(iter(done)).result()
+            try:
+                end = next(iter(done)).result()
+            except Exception as e:
+                log(f"session {self.id}: unexpected relay error ({type(e).__name__}: {e})")
+                end = ("browser_error", 1011, "internal_error")
         finally:
             for t in tasks:
                 t.cancel()
@@ -502,35 +514,41 @@ class Session:
         def ping(d):
             self._touch()
             self._to_browser(10, d)
-        try:
-            while True:
+        while True:
+            try:
                 op, p = await read_message(self.br, masked=True, max_size=MAX_UP, on_ping=ping, on_pong=self._touch)
-                self._touch()
-                if op == 8:
-                    return ("browser_close", *parse_close(p))
-                self._count_down(p)
+            except WSProtoError as e:
+                return ("browser_error", e.code, str(e))
+            except (asyncio.IncompleteReadError, ConnectionError, OSError):
+                return ("browser_gone",)
+            self._touch()
+            if op == 8:
+                return ("browser_close", *parse_close(p))
+            self._count_down(p)
+            try:
                 self._to_upstream(1, p)
                 await self.uw.drain()
-        except WSProtoError as e:
-            return ("browser_error", e.code, str(e))
-        except (asyncio.IncompleteReadError, ConnectionError, OSError):
-            return ("browser_gone",)
+            except (ConnectionError, OSError):
+                return ("upstream_lost",)
 
     async def _u2b(self):
-        try:
-            while True:
+        while True:
+            try:
                 op, p = await read_message(self.ur, masked=False, max_size=MAX_DOWN,
                                            on_ping=lambda d: self._to_upstream(10, d))
-                if op == 8:
-                    return ("upstream_close", *parse_close(p))
-                self._count_up(p)
+            except WSProtoError as e:
+                log(f"session {self.id}: upstream broke the protocol: {e}")
+                return ("upstream_lost",)
+            except (asyncio.IncompleteReadError, ConnectionError, OSError):
+                return ("upstream_lost",)
+            if op == 8:
+                return ("upstream_close", *parse_close(p))
+            self._count_up(p)
+            try:
                 self._to_browser(1, p)
                 await self.bw.drain()
-        except WSProtoError as e:
-            log(f"session {self.id}: upstream broke the protocol: {e}")
-            return ("upstream_lost",)
-        except (asyncio.IncompleteReadError, ConnectionError, OSError):
-            return ("upstream_lost",)
+            except (ConnectionError, OSError):
+                return ("browser_gone",)
 
     async def _ping(self):
         gw = self.gw
@@ -702,11 +720,17 @@ class Gateway:
         self.default_agent = policy.agent if policy.agent is not None else default_agent
         self.public_urls = list(public_urls)
         self.public_origins = set()
+        self.public_https_origins = set()
         for u in self.public_urls:
             s = urlsplit(u)
             if s.hostname:
-                self.public_origins.add(origin_key(s.scheme, s.hostname, s.port))
-        self.secure = any(u.startswith("https://") for u in self.public_urls)
+                k = origin_key(s.scheme, s.hostname, s.port)
+                self.public_origins.add(k)
+                if s.scheme.lower() == "https":
+                    self.public_https_origins.add(k)
+        self.listen_host = "127.0.0.1"
+        self.listen_port = None
+        self.max_conns = max(64, policy.max_sessions * 8)
         self.observer = Observer(upstream, policy.token, ping_s) if observer else None
         self.gzip_on, self.debug_status = gzip_on, debug_status
         self.ping_s, self.pong_timeout_s = ping_s, pong_timeout_s
@@ -721,10 +745,12 @@ class Gateway:
         self.conns: set = set()
 
     async def start(self, host: str = "127.0.0.1", port: int = 8080) -> int:
+        self.listen_host = host
         self.server = await asyncio.start_server(self._handle, host, port, limit=1 << 16)
+        self.listen_port = self.server.sockets[0].getsockname()[1]
         if self.observer is not None:
             self.observer.start()
-        return self.server.sockets[0].getsockname()[1]
+        return self.listen_port
 
     async def stop(self):
         if self.server is not None:
@@ -787,6 +813,14 @@ class Gateway:
 
     # -- HTTP
     async def _handle(self, reader, writer):
+        if len(self.conns) >= self.max_conns:
+            try:
+                await self._respond(writer, 503, {"Content-Type": "text/plain"}, b"too many connections\n")
+            except (ConnectionError, OSError):
+                pass
+            finally:
+                writer.close()
+            return
         task = asyncio.current_task()
         self.conns.add(task)
         try:
@@ -857,7 +891,10 @@ class Gateway:
         if "invite" in req.query and p.invite is not None:
             got = req.query["invite"].strip()
             if hmac.compare_digest(got.encode("utf-8", "replace"), p.invite.encode()):
-                secure = req.headers.get("x-forwarded-proto", "").lower() == "https" or self.secure
+                req_host = host_key(req.headers.get("x-forwarded-host", "").split(",")[0]
+                                    or req.headers.get("host", ""))
+                secure = (req.headers.get("x-forwarded-proto", "").lower() == "https"
+                          or req_host in self.public_https_origins)
                 cookie = (f"{COOKIE}={p.invite_cookie_value()}; HttpOnly; SameSite=Lax; Path=/; Max-Age={COOKIE_AGE}"
                           + ("; Secure" if secure else ""))
                 await self._respond(writer, 303, {"Location": "/", "Set-Cookie": cookie, "Cache-Control": "no-store"},
@@ -939,10 +976,26 @@ class Gateway:
         except ValueError:
             return False
         allowed = set(self.public_origins)
-        if headers.get("host"):
-            allowed.add(host_key(headers["host"]))
-        if headers.get("x-forwarded-host"):
-            allowed.add(host_key(headers["x-forwarded-host"].split(",")[0]))
+        if self.listen_host in LOOPBACK:
+            # Bound to loopback: allow only known loopback names on this port plus configured --public-url origins,
+            # never an arbitrary Host header (prevents DNS rebinding).
+            for lb in LOOPBACK:
+                if self.listen_port is not None:
+                    allowed.add(origin_key("http", lb, self.listen_port))
+                    allowed.add(origin_key("https", lb, self.listen_port))
+                else:
+                    allowed.add(origin_key("http", lb, None))
+        elif self.listen_host in ("0.0.0.0", "::", ""):
+            if headers.get("host"):
+                allowed.add(host_key(headers["host"]))
+            if headers.get("x-forwarded-host"):
+                allowed.add(host_key(headers["x-forwarded-host"].split(",")[0]))
+        else:
+            if self.listen_port is not None:
+                allowed.add(origin_key("http", self.listen_host, self.listen_port))
+                allowed.add(origin_key("https", self.listen_host, self.listen_port))
+            else:
+                allowed.add(origin_key("http", self.listen_host, None))
         return got in allowed
 
     async def _ws(self, reader, writer, req: Request):
@@ -1124,7 +1177,7 @@ class Launcher:
         self.live_log = live_log or os.path.join(out, "live.log")
         self.extra = list(extra)
         self.port = free_port()
-        self.token = secrets.token_urlsafe(24)
+        self.token = secrets.token_hex(24)
         self.proc = None
         self.url = f"ws://127.0.0.1:{self.port}/"
 
@@ -1227,7 +1280,9 @@ def parse_args(argv):
             ap.error("--launch needs --out")
         if args.upstream_token or args.upstream_token_file:
             ap.error("--launch makes its own upstream token: drop --upstream-token / --upstream-token-file")
-        bad = [a for a in extra if a.split("=")[0] in ("--host", "--port", "--token", "--out")]
+        reserved = ("--host", "--port", "--token", "--out")
+        bad = [a for a in extra if (f := a.split("=")[0]).startswith("--") and len(f) >= 3
+               and any(r.startswith(f) for r in reserved)]
         if bad:
             ap.error(f"the gateway sets these for asiimov.live itself: {' '.join(bad)}")
     elif extra:
@@ -1266,67 +1321,81 @@ def main(argv=None) -> int:
 
 
 async def _run(args, token, invite) -> int:
-    launcher = None
-    upstream = args.upstream
-    if args.launch:
-        launcher = Launcher(args.out, args.agents, args.seed, args.sandbox, args.tps, args.paused, args.live_log,
-                            args.extra)
-        token, upstream = launcher.token, launcher.url
-        launcher.start()
-        log(f"asiimov.live starting on {launcher.url} (pid {launcher.proc.pid}, log {launcher.live_log})")
-        if not await launcher.wait_ready(args.live_wait):
-            log(f"asiimov.live did not come up; the end of {launcher.live_log}:\n{tail(launcher.live_log)}")
-            await launcher.stop()
-            return 3
-    policy = Policy(allow_god=args.allow_god, agent=args.agent, invite=invite, token=token,
-                    max_sessions=args.max_sessions)
-    default = args.default_agent if args.default_agent is not None else 29
-    gw = Gateway(upstream, policy, args.build, default_agent=default, public_urls=args.public_url,
-                 observer=not args.no_observer, gzip_on=not args.no_gzip, debug_status=args.debug_status)
-    loop = asyncio.get_running_loop()
-    stop = asyncio.Event()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        try:
-            loop.add_signal_handler(sig, stop.set)
-        except (NotImplementedError, RuntimeError):
-            pass
-    try:
-        port = await gw.start(args.host, args.port)
-    except OSError as e:
-        log(f"cannot listen on {args.host}:{args.port}: {e}")
-        if launcher:
-            await launcher.stop()
-        return 2
-    hostpart = f"[{args.host}]" if ":" in args.host else args.host
-    url = f"http://{hostpart}:{port}/"
-    log(f"serving {url} -> {safe_url(upstream)} (build {args.build})")
-    if invite is not None and args.invite == "auto":
-        for base in (args.public_url or [url]):
-            print(f"share: {base.rstrip('/')}/?invite={invite}", flush=True)
     if args.ready_file:
-        write_ready(args.ready_file, {"port": port, "url": url, "upstream": upstream if launcher else safe_url(upstream),
-                                      "live_pid": launcher.proc.pid if launcher else None})
-    code = 0
-    waiter = asyncio.ensure_future(stop.wait())
-    watch = None
-    if launcher is not None:
-        async def child():
-            while launcher.proc.poll() is None:
-                await asyncio.sleep(0.5)
-        watch = asyncio.ensure_future(child())
-    done, _ = await asyncio.wait([t for t in (waiter, watch) if t], return_when=asyncio.FIRST_COMPLETED)
-    if watch is not None and watch in done:
-        log(f"asiimov.live exited ({launcher.proc.returncode}); the end of {launcher.live_log}:\n"
-            f"{tail(launcher.live_log)}")
-        code = 3
-    for t in (waiter, watch):
-        if t:
-            t.cancel()
-    await gw.stop()
-    if launcher is not None:
-        await launcher.stop()
-    log("stopped")
-    return code
+        rd = os.path.dirname(os.path.abspath(args.ready_file))
+        if not os.path.isdir(rd) or not os.access(rd, os.W_OK):
+            log(f"--ready-file directory is not writable: {rd}")
+            return 2
+    launcher = None
+    gw = None
+    upstream = args.upstream
+    try:
+        if args.launch:
+            launcher = Launcher(args.out, args.agents, args.seed, args.sandbox, args.tps, args.paused, args.live_log,
+                                args.extra)
+            token, upstream = launcher.token, launcher.url
+            launcher.start()
+            log(f"asiimov.live starting on {launcher.url} (pid {launcher.proc.pid}, log {launcher.live_log})")
+            if not await launcher.wait_ready(args.live_wait):
+                log(f"asiimov.live did not come up; the end of {launcher.live_log}:\n{tail(launcher.live_log)}")
+                return 3
+        policy = Policy(allow_god=args.allow_god, agent=args.agent, invite=invite, token=token,
+                        max_sessions=args.max_sessions)
+        default = args.default_agent if args.default_agent is not None else 29
+        gw = Gateway(upstream, policy, args.build, default_agent=default, public_urls=args.public_url,
+                     observer=not args.no_observer, gzip_on=not args.no_gzip, debug_status=args.debug_status)
+        loop = asyncio.get_running_loop()
+        stop = asyncio.Event()
+        sigs = [signal.SIGINT, signal.SIGTERM]
+        if hasattr(signal, "SIGHUP"):
+            sigs.append(signal.SIGHUP)
+        for sig in sigs:
+            try:
+                loop.add_signal_handler(sig, stop.set)
+            except (NotImplementedError, RuntimeError):
+                pass
+        try:
+            port = await gw.start(args.host, args.port)
+        except OSError as e:
+            log(f"cannot listen on {args.host}:{args.port}: {e}")
+            return 2
+        hostpart = f"[{args.host}]" if ":" in args.host else args.host
+        url = f"http://{hostpart}:{port}/"
+        log(f"serving {url} -> {safe_url(upstream)} (build {args.build})")
+        if invite is not None and args.invite == "auto":
+            for base in (args.public_url or [url]):
+                note = "  (replace 0.0.0.0/:: with this machine's LAN IP)" if (
+                    not args.public_url and args.host in ("0.0.0.0", "::")) else ""
+                print(f"share: {base.rstrip('/')}/?invite={invite}{note}", flush=True)
+        if args.ready_file:
+            write_ready(args.ready_file, {"port": port, "url": url,
+                                          "upstream": upstream if launcher else safe_url(upstream),
+                                          "live_pid": launcher.proc.pid if launcher else None})
+        code = 0
+        waiter = asyncio.ensure_future(stop.wait())
+        watch = None
+        if launcher is not None:
+            async def child():
+                while launcher.proc.poll() is None:
+                    await asyncio.sleep(0.5)
+            watch = asyncio.ensure_future(child())
+        try:
+            done, _ = await asyncio.wait([t for t in (waiter, watch) if t], return_when=asyncio.FIRST_COMPLETED)
+            if watch is not None and watch in done:
+                log(f"asiimov.live exited ({launcher.proc.returncode}); the end of {launcher.live_log}:\n"
+                    f"{tail(launcher.live_log)}")
+                code = 3
+        finally:
+            for t in (waiter, watch):
+                if t:
+                    t.cancel()
+        return code
+    finally:
+        if gw is not None:
+            await gw.stop()
+        if launcher is not None:
+            await launcher.stop()
+        log("stopped")
 
 
 if __name__ == "__main__":

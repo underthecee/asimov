@@ -30,23 +30,23 @@ func _init() -> void:
 	check(WebArgs.location() == {}, "a location off the web")
 
 	# 2. Only the known keys, and the first of a repeated one.
-	var q := WebArgs.parse_query("?token=abc&log=runs/x&screenshot=a.png&foo=1&inhabit=3&inhabit=5&panels&ui-scale=1.5")
+	var q := WebArgs.parse_query("?token=abc&url=wss://evil/ws&log=runs/x&screenshot=a.png&foo=1&inhabit=3&inhabit=5&panels&ui-scale=1.5")
 	check(q == {"inhabit": "3", "panels": "1", "ui-scale": "1.5"}, "parse_query: " + str(q))
 	check(WebArgs.parse_query("inhabit=4") == {"inhabit": "4"}, "a query without its ?")
 	check(WebArgs.parse_query("?=3&&live") == {"live": "1"}, "an empty key or item")
-	check(WebArgs.parse_query("?url=ws%3A%2F%2Fa+b%20c%2Fws")["url"] == "ws://a b c/ws", "+ and %20 decoding: "
-			+ str(WebArgs.parse_query("?url=ws%3A%2F%2Fa+b%20c%2Fws")))
+	check(WebArgs.parse_query("?ui-scale=1+5%20x")["ui-scale"] == "1 5 x", "+ and %20 decoding: "
+			+ str(WebArgs.parse_query("?ui-scale=1+5%20x")))
 	check(WebArgs.parse_query("?ui%2Dscale=2") == {"ui-scale": "2"}, "an encoded key")
-	check(WebArgs.parse_query("?url=wss://h/p?x=1") == {"url": "wss://h/p?x=1"}, "split on the first = only")
+	check(WebArgs.parse_query("?ui-scale=1=2") == {"ui-scale": "1=2"}, "split on the first = only")
 
 	# 3. The command line wins over the query.
 	var m := WebArgs.merge({"inhabit": "7", "url": "ws://127.0.0.1:8765/"}, WebArgs.parse_query("?inhabit=3&url=wss://x/ws&panels=1"),
 			"https:", "example.ts.net")
 	check(m == {"inhabit": "7", "url": "ws://127.0.0.1:8765/", "panels": "1"}, "command line precedence: " + str(m))
 
-	# 4. Same-origin /ws for a live launch with no url.
-	m = WebArgs.merge({}, WebArgs.parse_query("?inhabit=3"), "http:", "localhost:8080")
-	check(m == {"inhabit": "3", "url": "ws://localhost:8080/ws"}, "http inhabit: " + str(m))
+	# 4. Same-origin /ws for a live launch (and query url= is ignored so links can't redirect to another server).
+	m = WebArgs.merge({}, WebArgs.parse_query("?inhabit=3&url=wss://evil.example/ws"), "http:", "localhost:8080")
+	check(m == {"inhabit": "3", "url": "ws://localhost:8080/ws"}, "http inhabit ignores query url: " + str(m))
 	m = WebArgs.merge({}, WebArgs.parse_query("?inhabit=3"), "https:", "example.ts.net")
 	check(m == {"inhabit": "3", "url": "wss://example.ts.net/ws"}, "https inhabit: " + str(m))
 	m = WebArgs.merge({}, WebArgs.parse_query("?live=1"), "https:", "example.ts.net")
@@ -60,12 +60,12 @@ func _init() -> void:
 	m = WebArgs.merge({}, WebArgs.parse_query("?inhabit=3"), "http:", "")
 	check(m == {"web-error": NOT_HTTP}, "no host: " + str(m))
 
-	# 5. An explicit url, good and bad.
-	m = WebArgs.merge({}, WebArgs.parse_query("?inhabit=2&url=wss://host/path"), "http:", "localhost:8080")
-	check(m == {"inhabit": "2", "url": "wss://host/path"}, "an explicit url: " + str(m))
-	m = WebArgs.merge({}, WebArgs.parse_query("?url=ftp://bad"), "http:", "localhost:8080")
+	# 5. A command-line url, good and bad (query url= is dropped before merge).
+	m = WebArgs.merge({"url": "wss://host/path"}, WebArgs.parse_query("?inhabit=2"), "http:", "localhost:8080")
+	check(m == {"inhabit": "2", "url": "wss://host/path"}, "an explicit cmd url: " + str(m))
+	m = WebArgs.merge({"url": "ftp://bad"}, WebArgs.parse_query("?inhabit=2"), "http:", "localhost:8080")
 	check(m == {"web-error": BAD_URL}, "ftp url: " + str(m))
-	m = WebArgs.merge({}, WebArgs.parse_query("?url=http://x/ws"), "http:", "localhost:8080")
+	m = WebArgs.merge({"url": "http://x/ws"}, WebArgs.parse_query("?inhabit=2"), "http:", "localhost:8080")
 	check(m == {"web-error": BAD_URL}, "http url: " + str(m))
 
 	# 6. A villager number that isn't one.
@@ -87,6 +87,7 @@ func _init() -> void:
 	check(ConnWords.why("closed 1000 ") == "The world closed the connection.", "1000")
 	check(ConnWords.why("closed 1001 ") == "The server went away.", "1001")
 	check(ConnWords.why("closed 1006 ") == "Connection lost.", "1006")
+	check(ConnWords.why("closed 1011 ") == "The server hit an error.", "1011")
 	check(ConnWords.why("closed -1 ") == "Connection lost.", "-1")
 	check(ConnWords.why("closed 1006") == "Connection lost.", "1006 with no space after")
 	check(ConnWords.why("closed 4000 something new") == "disconnected: closed 4000 something new",

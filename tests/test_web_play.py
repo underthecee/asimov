@@ -776,15 +776,100 @@ def test_launch_comes_ready_and_stops_cleanly(tmp_path):
         assert subprocess.run(["ps", "-p", str(info["live_pid"])], capture_output=True).returncode != 0
     finally:
         if p.poll() is None:
-            p.kill()
+            p.send_signal(signal.SIGINT)
+            try:
+                p.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                p.kill()
 
 
 def test_launch_argument_checks():
     for argv in (["--launch"], ["--launch", "--out", "x", "--upstream-token", "t"],
                  ["--launch", "--out", "x", "--", "--port", "1"], ["--launch", "--upstream", "ws://x/"],
+                 ["--launch", "--out", "x", "--", "--hos", "0.0.0.0"],
+                 ["--launch", "--out", "x", "--", "--tok=abc"],
                  ["--upstream", "ws://x/", "--", "--sandbox"], []):
         with pytest.raises(SystemExit) as e:
             wp.parse_args(argv)
         assert e.value.code == 2, argv
     a = wp.parse_args(["--launch", "--out", "x", "--", "--mind", "noisy"])
     assert a.extra == ["--mind", "noisy"]
+
+
+def test_launch_refuses_missing_ready_dir_without_orphaning_child(tmp_path):
+    out = tmp_path / "world"
+    bad_ready = tmp_path / "no-such-dir" / "ready.json"
+    r = subprocess.run([sys.executable, SCRIPT, "--launch", "--out", str(out), "--agents", "8", "--paused",
+                        "--port", "0", "--ready-file", str(bad_ready), "--build", str(tmp_path / "nobuild")],
+                       cwd=ROOT, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 2
+    assert not out.exists()
+
+
+def test_dns_rebinding_rejected_and_ipv6_origin_normalized(tmp_path):
+    gw = wp.Gateway("ws://127.0.0.1:8765/", wp.Policy(), str(tmp_path), public_urls=["https://play.example.org"])
+    gw.listen_host, gw.listen_port = "127.0.0.1", 8080
+    # DNS rebinding: attacker's Origin matches their spoofed Host header, still refused on loopback
+    assert not gw._origin_ok({"origin": "http://evil.com:8080", "host": "evil.com:8080"})
+    assert gw._origin_ok({"origin": "http://127.0.0.1:8080", "host": "127.0.0.1:8080"})
+    assert gw._origin_ok({"origin": "http://localhost:8080", "host": "localhost:8080"})
+    assert gw._origin_ok({"origin": "https://play.example.org", "host": "127.0.0.1:8080"})
+    # IPv6 loopback normalization matches both origin_key and host_key
+    gw.listen_host, gw.listen_port = "::1", 8080
+    assert gw._origin_ok({"origin": "http://[::1]:8080", "host": "[::1]:8080"})
+    assert wp.origin_key("http", "::1", 8080) == "[::1]:8080"
+
+
+def test_request_target_rejects_control_characters():
+    with pytest.raises(ValueError):
+        wp.parse_request(b"GET /play?a\nSet-Cookie:x=1 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+    with pytest.raises(ValueError):
+        wp.parse_request(b"GET /play?a\x00b HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+
+
+def test_invite_cookie_secure_flag_is_per_request(tmp_path):
+    async def main():
+        runner, task, uport, _ = await upstream(tmp_path)
+        gw, port = await gateway(f"ws://127.0.0.1:{uport}/", wp.Policy(invite="letmein"),
+                                 public_urls=["https://play.example.org"])
+        try:
+            # Plain local HTTP omits Secure so local testers aren't locked in a redirect loop
+            s, h, _ = await http(port, "/?invite=letmein")
+            assert s == 303 and "secure" not in h["set-cookie"].lower()
+            # Proxied HTTPS sets Secure
+            s, h, _ = await http(port, "/?invite=letmein", headers={"X-Forwarded-Proto": "https"})
+            assert s == 303 and "secure" in h["set-cookie"].lower()
+            # Matching HTTPS public-url Host sets Secure
+            s, h, _ = await http(port, "/?invite=letmein", headers={"Host": "play.example.org"})
+            assert s == 303 and "secure" in h["set-cookie"].lower()
+        finally:
+            await gw.stop()
+            await down(runner, task)
+    asyncio.run(main())
+
+
+def test_launch_stops_child_if_run_fails_after_start(tmp_path, monkeypatch):
+    out = tmp_path / "world"
+    ready = tmp_path / "ready.json"
+    seen_pid = {}
+    orig_write = wp.write_ready
+
+    def boom(path, data):
+        seen_pid["pid"] = data["live_pid"]
+        raise RuntimeError("boom after launch")
+
+    monkeypatch.setattr(wp, "write_ready", boom)
+    args = wp.parse_args(["--launch", "--out", str(out), "--agents", "8", "--paused", "--port", "0",
+                          "--ready-file", str(ready), "--build", str(tmp_path / "nobuild")])
+    with pytest.raises(RuntimeError, match="boom after launch"):
+        asyncio.run(wp._run(args, None, None))
+    assert seen_pid.get("pid") is not None
+    assert subprocess.run(["ps", "-p", str(seen_pid["pid"])], capture_output=True).returncode != 0
+    assert orig_write is not None
+
+
+def test_bump_caps_distinct_keys():
+    d = {}
+    for i in range(60):
+        wp._bump(d, f"k{i}")
+    assert len(d) == 33 and d["_other"] == 28
