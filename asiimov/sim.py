@@ -487,6 +487,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         self._own_tiles: dict[str, list] = {}  # place -> its own tiles, filled as bodies stand there (derived from the map)
         self.decides: dict[int, tuple] = {}  # text-1: listener id -> (request, parents, prompt tokens, data, apply)
         self._fut: dict[int, Future] = {}  # pace-2: agent id -> its in-flight call's reply (state["inflight"] holds the rest)
+        self._vlines: list = []  # plea-lines: the plea lines filed this commit, said after its voice replies
         self._vfut: dict[int, Future] = {}  # relay-2b: villager id -> its voice call's reply (state["voicing"] holds the rest)
         self._wfut: dict[int, Future] = {}  # G2: reply event -> its `vow` reading's reply (state["vowing"] holds the rest)
         self._bg: ThreadPoolExecutor | None = None
@@ -924,6 +925,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         for aid in self._order(sorted(voiced)):
             flight, req, reply = voiced[aid]
             self._voice_land(self.state["agents"][aid], flight, req, reply, _parse(reply))
+        self._voice_lines()  # plea-lines: and then the plea lines said in the engine's words
         # G2: the readings of replies, last, in _order of the villagers who said them (and a villager's in reply order)
         landing = [rid for aid in self._order(sorted({vows[r][0].agent_id for r in vows}))
                    for rid in sorted(vows) if vows[rid][0].agent_id == aid]

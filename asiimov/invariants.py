@@ -5,12 +5,13 @@ unattended run (asiimov/soak.py, which counts them and keeps going). Each check 
 violation strings instead of raising, so a long run can report every one it hits.
 """
 from .claims import COME_ASK, CUT, RANK, WORDS, words
-from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, SLOTS, counts_ok
+from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, SLOTS, counts_ok, due_words
 from .events import ORIGINS, Event
 from .sim import (
     DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
     offer_empty, offer_side_ok,
 )
+from .sim_voice import plea_back_says, plea_says
 from .things import FIXTURES, GROWN, THINGS
 from .worldmap import REACH, SEE, near, on_map, own_tiles, place_at, slot, tile_at, travel_ticks
 
@@ -837,6 +838,8 @@ def voice_violations(sim: Sim, start: int = 0) -> list[str]:
             out.append("a pass waits to be said aloud, or a voice call is out, without the voice stake")
         return out + [f"event {e.id}: {e.kind} without the voice stake" for e in events[start:] if e.kind in kinds]
     who = lambda i: type(i) is int and 0 <= i < n  # noqa: E731
+    cs = st.get("stakes", {}).get("contracts")
+    lines = cs is not None and not {**CONTRACT_DEFAULTS, **cs}["plea_words"]  # plea-lines: pleas in the engine's words
     for q in list(st.get("voice", [])) + [f["q"] for f in st.get("voicing", {}).values()]:
         if q.get("k") in ("plea", "plea_back"):  # contract-3: a plea's line waits on its plea, an answer on the line
             ev = events[q["event"]] if type(q.get("event")) is int and 0 <= q["event"] < len(events) else None
@@ -886,21 +889,27 @@ def voice_violations(sim: Sim, start: int = 0) -> list[str]:
                 (src.kind == "voiced" and src.data.get("turn") == "plea" and src.data["to"] == e.actor
                  and not src.data.get("apart") and d.get("attempt") == 7)
             ok = ok and set(d) <= {"kind", "attempt", "filed"} and not any(
-                x.kind == e.kind and x.parents[0] == src.id for x in events[src.id:e.id])
+                x.kind == e.kind and x.parents[0] == src.id for x in events[src.id:e.id]) and not lines
             if not ok:
                 out.append(f"event {e.id}: {e.kind} {d} on {src.kind} {src.data}")
         elif e.kind == "voiced" and d.get("turn") in ("plea", "plea_back"):
-            m = events[e.parents[0]]
+            # plea-lines: in the engine's words a line cites no call, and says exactly the words its plea holds
+            m = None if lines else events[e.parents[0]]
             p = events[d["plea"]] if type(d.get("plea")) is int and 0 <= d["plea"] < len(events) else None
-            ok = (p is not None and p.kind == "plea" and m.kind == f"mind_{d['turn']}" and m.actor == e.actor
-                  and m.id == e.id - 1 and isinstance(d["says"], str) and d["says"] != "" and who(d["to"])
-                  and set(d) - {"apart"} == {"to", "says", "plea", "turn"} and e.parents[-1] == p.id)
+            ok = (p is not None and p.kind == "plea" and isinstance(d["says"], str) and d["says"] != "" and who(d["to"])
+                  and set(d) - {"apart"} == {"to", "says", "plea", "turn"} and e.parents[-1] == p.id
+                  and (m is None or (m.kind == f"mind_{d['turn']}" and m.actor == e.actor and m.id == e.id - 1)))
+            if ok and lines:
+                pd, names = p.data, [a["name"] for a in st["agents"]]
+                due = due_words(pd["due"], TICKS_PER_DAY)
+                ok = d["says"] == (plea_says(names[d["to"]], pd["rule"], pd["price"], due) if d["turn"] == "plea" else
+                                   plea_back_says(names[d["to"]], pd["rule"], pd["yes"], pd["price"], due))
             if ok and d["turn"] == "plea":
-                ok = (e.actor, d["to"]) == (p.actor, p.data["to"]) and e.parents == [m.id, p.id]
+                ok = (e.actor, d["to"]) == (p.actor, p.data["to"]) and e.parents == [x.id for x in (m, p) if x]
             elif ok:
-                line = events[e.parents[1]]
-                ok = (e.actor, d["to"]) == (p.data["to"], p.actor) and len(e.parents) == 3 and line.kind == "voiced" \
-                    and line.data.get("turn") == "plea" and m.parents[0] == line.id
+                line = events[e.parents[-2]]
+                ok = (e.actor, d["to"]) == (p.data["to"], p.actor) and len(e.parents) == 3 - lines \
+                    and line.kind == "voiced" and line.data.get("turn") == "plea" and (m is None or m.parents[0] == line.id)
             if not ok:
                 out.append(f"event {e.id}: voiced {d}")
             if bodies[e.id] is not None and bodies[e.id] in (e.actor, d.get("to")):
