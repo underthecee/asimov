@@ -36,6 +36,9 @@ byte for byte).
    and `at`. The villager sets out in time to arrive by `at`, from work too, and waits an hour. The player's
    body there: `kept`. Nobody came: still `kept` (it was there), with a note on both sides that it waited
    alone. Never there by the end of the hour: `breach`, mended by going to find them, as today.
+   After Review of #183: being at the place at or after the time is what keeps the word, whatever takes the
+   villager away within the hour; and a time it would sleep through (before it is surely up, or with its hour
+   running past its bedtime) is not a real slot.
 4. **Words.** Notes, "# My promises", claims and the player's list say "meet at the woods at dusk today"
    where they said "come and find ... by bedtime tomorrow".
 
@@ -72,3 +75,10 @@ clause in order ("fetch bread, then meet me at the plaza").
 - **Line agreement:** test_plans.py's played world plus invariants.promise_violations are accepted as step 1's line rule. **No v3g now.** Check 1's stub minds can't make a planned clause, so a v3g would need a planning mind and new parsers. That cost comes back only if `plans` is proposed for `--sandbox` with lines the test doesn't reach. The full 48-world v3f run must still end at 0 in every class before sign-off.
 - **Blind writer:** the thread "Make the client a clean full-screen game", which wrote deal-words' blind rows and has never seen a vow or plan prompt. It writes rows.jsonl beside rows-spec.md from that page alone and posts the sha256. Then the plans thread posts joon's card (about $1 and one host-cached boot), and the real-minds thread runs it with its pod tools.
 - **Sign-off** waits on: Review PASS, the full v3f run at 0, and green CI. The words read gates `--sandbox` only, not the merge, because `plans` is off by default and off worlds hash as 82 by name.
+- **Blind rows in, 02:21Z:** research/plans/rows.jsonl, sha256 cbe1a81f…be93, 180 rows. They were written from rows-spec.md alone by the clean-game thread; its generator is rows-make.py, sha256 83f69d17…, with hand-written rows. Steering's check: 179 distinct line shapes and 176 distinct reply shapes once names and places are masked. **The writer's four calls stand** (Steering, 02:21Z):
+  - a bare noon or dusk means today;
+  - "this afternoon", midnight and the like mean no time said;
+  - places off the map mean anywhere, and the row's other half keeps its value;
+  - a maybe means come no.
+  The bars are as fixed at 01:57Z. The plans thread posts joon's card, and the real-minds thread runs it.
+- **Steering's sign-off, 02:27Z: engine 83 = plans-1, #183, after #181** (#182, the browser access point, carries no number; main 8305e8d is still 82). It's conditional on Review PASS and green CI at 80115e8 or a later head with the same code. The full v3f run with plans, meet, hearsay and between gave 48/48 replays, 0 invariant breaches and 0 in every class (standing/pr183/). Off worlds hash as 82 by name alone (golden cc49ee4f). It merges on joon's card. `plans` stays off and out of `--sandbox` until the words read passes its bars (joon's read card, cap $3, rows cbe1a81f).

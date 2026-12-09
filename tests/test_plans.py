@@ -122,6 +122,34 @@ def test_it_waits_an_hour_alone_and_has_kept_its_word():
     assert sim._rel(me, t["id"])["affinity"] == warm  # step 2 prices a stand-up; step 1 changes nothing
 
 
+def test_being_there_at_the_time_keeps_the_word_whatever_takes_it_away_within_the_hour():
+    """Review of #183, F1: a step of its own mind's, or its bedtime walk, that replaces the wait on the hour's last
+    tick doesn't turn a kept word into a breach."""
+    sim, me, t, mind = planning()
+    c = planned(sim, me, t)
+    run_to(sim, c["due"] - 1)
+    assert t["place"] == "woods" and t["override"]["vow"] is not None and c["at"] <= c["there"] <= c["at"] + 1
+    t["override"] = {"do": "home", "target": None, "left": 12, "event": 0}  # something else takes it home
+    evs = run_to(sim, c["due"] + 2)
+    (k,) = kinds(evs, "kept")
+    assert k.data["alone"] == 1 and not kinds(evs, "breach")
+
+
+@pytest.mark.parametrize("when,why", [("tomorrow morning", "wakes late"), ("today at dusk", "early to bed")])
+def test_a_time_it_sleeps_through_is_no_time(when, why):
+    """Review of #183, F2: a slot the villager can't be up for, through its hour, is dropped like any unreal one."""
+    sim, me, t, mind = planning(Plans(None, when))
+    if why == "wakes late":
+        t["rhythm"]["chronotype_min"] = 120  # up at 08:30 at the earliest: 08:00 is slept through
+    c0 = sim.state["tick"]
+    say(sim, t, LINE)
+    t["sleep_tick"] = c0 + 20 if why == "early to bed" else t["sleep_tick"]  # in bed before dusk's hour is out
+    for _ in range(3):
+        sim.step([])
+    c = sim._between(t["id"], me["id"])[0]["clauses"][0]
+    assert "at" not in c and "place" not in c  # 67's promise to come is what is left
+
+
 def test_one_that_wouldnt_never_sets_out_and_has_broken_its_word_an_hour_after_the_time():
     sim, me, t, mind = planning()
     c = planned(sim, me, t)

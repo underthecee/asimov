@@ -1034,12 +1034,16 @@ class Contracts:
                         else:
                             self._breach(rec, i)
                     continue
+                if "place" in c and "there" not in c and c["at"] <= tick <= c["due"] and o["place"] == c["place"]:
+                    # plans-1: it stood at the place at or after the time. That is what keeps the word, whatever
+                    # takes it away within the hour (its mind's own step, its bedtime; Review of #183, F1)
+                    c["there"] = tick
                 if tick <= c["due"]:
                     continue
-                if "place" in c and o["place"] == c["place"] and (o["override"] or {}).get("vow") == [rec["id"], i]:
-                    c["alone"] = 1  # plans-1: it came and waited its hour: the word is kept, alone
-                    o["override"] = None
-                    self._perform(rec, i, [c["weighed"]])
+                if c.get("there") is not None:
+                    c["alone"] = 1  # plans-1: it came, and the other didn't within the hour: the word is kept, alone
+                    self._errand_over(o, rec, i)
+                    self._perform(rec, i, [c["weighed"]] if "weighed" in c else [])
                     continue
                 own = self._own_word(rec, c)
                 why = "held" if not own and self._rule_waits(o, rec, c) else "sick" if str(o["id"]) in ill else None
@@ -1266,11 +1270,28 @@ class Contracts:
         walk = travel_ticks(self._pos(a), places[place]["anchor"]) if place else 0
         slot = PLAN_WHEN.get(when) if isinstance(when, str) and when in view["when"] else None
         at = (tick // TICKS_PER_DAY + slot[0]) * TICKS_PER_DAY + slot[1] if slot else None
-        if at is not None and at < tick + walk + 1:
+        if at is not None and (at < tick + walk + 1 or not self._plan_awake(a, at, place)):
             at = None
         if at is None and place:
             at = tick + max(walk, travel_ticks(self._pos(sp), places[place]["anchor"])) + 1
+            if not self._plan_awake(a, at, place):  # too near its bedtime to go and wait: no place either
+                place = at = None
         return place, at
+
+    def _plan_awake(self, a: dict, at: int, place: str | None) -> bool:
+        """plans-1 (Review of #183, F2): whether `a` is up to be there at `at` and through the hour after: today,
+        before its bedtime; on a later day, after the latest it wakes (its rhythm's jitter) and the walk from its
+        home, and before the earliest it goes to bed. A time it sleeps through isn't a real slot."""
+        from .sim import TICKS_PER_DAY, VILLAGE_WAKE_MIN
+        from .worldmap import travel_ticks
+        if at // TICKS_PER_DAY == self.state["tick"] // TICKS_PER_DAY:
+            return a["sleep_tick"] is None or at + PLAN_WAIT <= a["sleep_tick"]
+        r, places = a["rhythm"], self.map["places"]
+        wake = VILLAGE_WAKE_MIN + r["chronotype_min"]
+        walk = travel_ticks(places[a["home"]]["anchor"], places[place]["anchor"]) if place else 0
+        up = (wake + r["jitter_max_min"]) // 10 + 2 + walk
+        down = (wake - r["jitter_max_min"]) // 10 + (1440 - r["sleep_need_min"]) // 10
+        return up <= at % TICKS_PER_DAY and at % TICKS_PER_DAY + PLAN_WAIT <= down
 
     def _plan_state(self, a: dict, to: int) -> str | None:
         """plans-1: the one value of an answer's COME_STATE field while `a` owes `to` an open come with a time: what
