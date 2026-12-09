@@ -1295,7 +1295,8 @@ def narrator_from_args(args, kind: str):
 SANDBOX = {"things": True, "hold": True, "typed": True, "consent": "private", "relay": True, "relay_voice": True,
            "relay_come": True, "relay_hearsay": True, "contracts": True, "contracts_propose": True,
            "contracts_vows": True, "contracts_between": True, "meet_work": True,
-           "contracts_plans": True}  # plans-1c (engine 85): plans joins with its guard, on words read 4 (Steering 2026-12-09 05:13Z)
+           "contracts_plans": True,  # plans-1c (engine 85): plans joins with its guard, on words read 4 (Steering 2026-12-09 05:13Z)
+           "contracts_plans_mine": True}  # plans-2a (engine 86): the player's half joins on joon's card, 2026-12-09 07:23Z
 
 
 TOKEN_ENV = "ASIIMOV_LIVE_TOKEN"
@@ -1320,7 +1321,7 @@ def token_from(flag: str | None, path: str | None, env=None) -> str | None:
 
 def apply_sandbox(args) -> None:
     """--sandbox: the play session's world flags as one preset, so none can be left off (things, hold, typed, private
-    consent, relay with its voice, come and hearsay, contracts with propose, vows, between and plans, and meet's work). On a
+    consent, relay with its voice, come and hearsay, contracts with propose, vows, between, plans and the player's half of a meeting, and meet's work). On a
     reopen, the usual checks refuse a world that was started without any of
     them: such a world reopens without --sandbox, as the world it is."""
     if not args.sandbox:
@@ -1398,7 +1399,7 @@ def main(argv=None):
     ap.add_argument("--contracts-plans-mine", action="store_true",
                     help="plans-2a, a new world only, with --contracts-plans: a meeting at a place your own line names "
                          "is your word too: a villager that waits its hour alone holds your broken word, which you "
-                         "make good by meeting them before the end of the next day. Not part of --sandbox")
+                         "make good by meeting them before the end of the next day. Part of --sandbox")
     ap.add_argument("--relay-hearsay", action="store_true",
                     help="relay-4, a new world only, with --relay: news passes on past its second hop as what "
                          "\"people say\", with no teller named, up to 7 hops. Part of --sandbox")
@@ -1532,7 +1533,7 @@ def main(argv=None):
     if args.contracts_plans and not runner.sim.state.get("stakes", {}).get("contracts", {}).get("plans"):
         raise SystemExit(f"{args.out} was started without --contracts-plans; it applies to a new world{preset}")
     if args.contracts_plans_mine and not runner.sim.state.get("stakes", {}).get("contracts", {}).get("plans_mine"):
-        raise SystemExit(f"{args.out} was started without --contracts-plans-mine; it applies to a new world")
+        raise SystemExit(f"{args.out} was started without --contracts-plans-mine; it applies to a new world{preset}")
     if args.contracts_between and not runner.sim.state.get("stakes", {}).get("contracts", {}).get("between"):
         raise SystemExit(f"{args.out} was started without --contracts-between; it applies to a new world{preset}")
     params = runner.sim._talk_params()
