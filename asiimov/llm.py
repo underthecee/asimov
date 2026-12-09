@@ -315,13 +315,15 @@ class LLMMind:
         self.server: dict | None = None
 
     def _voiced(self, req: MindRequest) -> bool:
-        return self.template is not None and req.kind in VOICE_KINDS
+        # a hosted server (`server`) takes no chat template arguments: no call is voiced there, so none records one
+        return self.template is not None and self.server is None and req.kind in VOICE_KINDS
 
     def served(self, body: dict) -> dict:
         """The body as this server takes it: with `server` set, its fields stand in for vLLM's own two."""
         if self.server is None:
             return body
-        return {**{k: v for k, v in body.items() if k not in ("chat_template_kwargs", "priority")}, **self.server}
+        # the body's own fields win: a server's can't restate the sampling the log records (live refuses them up front)
+        return {**self.server, **{k: v for k, v in body.items() if k not in ("chat_template_kwargs", "priority")}}
 
     def body(self, req: MindRequest) -> dict:
         b = {

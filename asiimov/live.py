@@ -1180,10 +1180,18 @@ async def serve(runner: LiveRunner, host: str = "127.0.0.1", port: int = 8765, t
             c.writer.close()
 
 
+# what LLMMind.body sets itself: the prompt, the sampling the log records, and vLLM's two that --llm-body replaces
+LLM_BODY_OWN = {"model", "messages", "temperature", "top_p", "max_tokens", "seed", "frequency_penalty",
+                "response_format", "chat_template_kwargs", "priority"}
+
+
 def _json_object(text: str) -> dict:
     out = json.loads(text)
     if not isinstance(out, dict) or not out:
         raise argparse.ArgumentTypeError("a non-empty JSON object")
+    taken = sorted(set(out) & LLM_BODY_OWN)
+    if taken:  # these are the request the world logs in `sampling`; a server's body may not restate them
+        raise argparse.ArgumentTypeError(f"{', '.join(taken)}: the mind's own field(s), not a server's")
     return out
 
 
@@ -1492,6 +1500,10 @@ def main(argv=None):
         from . import gate
         if kind != "llm":
             raise SystemExit("--profile is for --mind llm")
+        if args.llm_body:  # a profile's template is a chat template's argument, which --llm-body drops from what is
+            # sent while `sampling` would still name it (Review of #193)
+            raise SystemExit("--profile and --llm-body don't go together: a hosted server takes no chat template "
+                             "arguments, so a profile's template would be logged and never sent")
         profile = gate.profile_id(args.profile)
         profile["switches"] = gate.apply_profile(mind, gate.load_profile(args.profile))
         print(f"profile {profile['name']}: {', '.join(profile['switches']) or 'nothing earned'}", file=sys.stderr,

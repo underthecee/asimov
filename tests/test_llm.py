@@ -236,3 +236,17 @@ def test_a_hosted_servers_body_fields_stand_in_for_vllms_two_and_the_reply_is_re
     assert hosted["reasoning"] == {"enabled": False} and hosted["provider"] == {"only": ["deepinfra"]}
     rest = {k: v for k, v in plain.items() if k not in ("chat_template_kwargs", "priority")}
     assert {k: hosted[k] for k in rest} == rest  # the prompt, sampling, seed and schema are the ones the pod is sent
+
+
+def test_a_servers_body_may_not_restate_the_minds_own_fields_or_ride_with_a_profile(tmp_path):
+    # Review of #193: a colliding field would change what the world logs in `sampling`; a profile's template would be
+    # logged and never sent
+    import argparse
+    from asiimov import live
+    for own in ("temperature", "max_tokens", "seed", "model", "messages", "response_format", "chat_template_kwargs"):
+        with pytest.raises(argparse.ArgumentTypeError):
+            live._json_object(json.dumps({own: 1, "reasoning": {"enabled": False}}))
+    assert live._json_object('{"reasoning": {"enabled": false}}') == {"reasoning": {"enabled": False}}
+    with pytest.raises(SystemExit, match="don't go together"):
+        live.main(["--out", str(tmp_path / "w"), "--mind", "llm", "--llm-url", "http://127.0.0.1:9", "--llm-model", "m",
+                   "--profile", str(tmp_path / "p.json"), "--llm-body", '{"reasoning": {"enabled": false}}'])
