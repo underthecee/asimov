@@ -208,13 +208,16 @@ PLAN_PLACES = {"market": "at the market", "plaza": "at the plaza", "woods": "in 
                "workshop": "at the workshop"}
 PLAN_NO_TIME, PLAN_NOW = "no time said", "right away"
 # The reading's way out (words read 1, Steering 2026-12-09 02:46Z: 5 of 20 off-map places were read as a listed one):
-# a place or a time the words name that the lists lack has a value of its own, which the engine holds as no slot. A
-# time the engine can't hold takes the place with it (the woods the day after tomorrow isn't the woods now).
-PLAN_ELSEWHERE, PLAN_OTHER_TIME = "somewhere not on this list", "another time"
-PLAN_WHEN = {PLAN_NO_TIME: None, PLAN_NOW: None, "today at noon": (0, 72), "today at dusk": (0, 108),
-             "tomorrow morning": (1, 48), "tomorrow at noon": (1, 72), "tomorrow at dusk": (1, 108),
-             PLAN_OTHER_TIME: None}
-PLAN_TIMES = {48: "in the morning", 72: "at noon", 108: "at dusk"}
+# a place the words name that the list lacks has a value of its own, which the engine holds as no place.
+PLAN_ELSEWHERE = "somewhere not on this list"
+# plans-1b (engine 84; words read 2, Steering 2026-12-09 03:06Z: 5 of 20 times between the listed ones were read as
+# the nearest listed one): the time is two fields, a day and a time of day, on a grid fine enough that a time has a
+# home. `day`: days from today, or None for a day the engine can't hold, which leaves no slot at all (the woods the
+# day after tomorrow isn't the woods now). `time`: the tick of the day.
+PLAN_NO_DAY, PLAN_OTHER_DAY = "no day said", "another day"
+PLAN_DAY = {PLAN_NO_DAY: 0, "today": 0, "tomorrow": 1, PLAN_OTHER_DAY: None}
+PLAN_TIME = {PLAN_NO_TIME: None, PLAN_NOW: None, "morning": 48, "noon": 72, "afternoon": 90, "dusk": 108, "night": 120}
+PLAN_TIMES = {48: "in the morning", 72: "at noon", 90: "in the afternoon", 108: "at dusk", 120: "at night"}
 PLAN_WAIT = 6  # ticks past `at` the one who came waits, and the clause's due time: an hour
 
 
@@ -225,9 +228,10 @@ def plan_where(to: str, places) -> list:
 
 def plan_prompt(who: str, to: str, line: str, reply: str, where: list) -> str:
     """plans-1: the `vow` reading's whole prompt in a world with `plans`: the player's line, the villager's reply to
-    it, and the three questions. `come` is G2's question, with a meeting agreed to; `where` and `when` are read from
+    it, and the questions. `come` is G2's question, with a meeting agreed to; `where`, `day` and `time` are read from
     both lines, since the place is often in the one the reply agrees to."""
-    return (f'Reply with JSON only: {{"{VOW_KEY}":"no|yes","where":"{"|".join(where)}","when":"{"|".join(PLAN_WHEN)}"}}'
+    return (f'Reply with JSON only: {{"{VOW_KEY}":"no|yes","where":"{"|".join(where)}","day":"{"|".join(PLAN_DAY)}",'
+            f'"time":"{"|".join(PLAN_TIME)}"}}'
             f'\n\n{to} said to {who}: "{line}"\n{who} answered: "{reply}"\n\n'
             f"{VOW_KEY}: does {who}'s answer promise that {who} will come to {to} or meet {to} later? A promise is"
             f" {who} saying that {who} will come to {to}, find, visit or meet {to}, be somewhere for {to}, stop by or"
@@ -238,11 +242,14 @@ def plan_prompt(who: str, to: str, line: str, reply: str, where: list) -> str:
             f"where: the place {who} is to come to, as the two lines name it and {who}'s answer leaves it. With no"
             f" place named it is \"{where[0]}\". A place named that is none of the listed ones is"
             f" \"{PLAN_ELSEWHERE}\": never the nearest listed one.\n"
-            f"when: the time {who} is to be there, as the two lines name it and {who}'s answer leaves it. Now, at"
-            f" once or straight away is \"{PLAN_NOW}\". Midday is noon; evening, sundown, sunset or nightfall is"
-            f" dusk. A time with no day is today. With no time named it is \"{PLAN_NO_TIME}\". A time named that is"
-            f" none of the listed ones is \"{PLAN_OTHER_TIME}\": never the nearest listed one.\n"
-            f"If {VOW_KEY} is no, where is \"{where[0]}\" and when is \"{PLAN_NO_TIME}\".")
+            f"day: the day {who} is to be there, as the two lines name it and {who}'s answer leaves it. \"today\""
+            f" where the words say today, this evening or tonight, \"tomorrow\" where they say tomorrow, and"
+            f" \"{PLAN_OTHER_DAY}\" for any other day named. With no day named it is \"{PLAN_NO_DAY}\".\n"
+            f"time: the time of day {who} is to be there, as the two lines name it and {who}'s answer leaves it. Now,"
+            f" at once or straight away is \"{PLAN_NOW}\". Midday is noon; evening, sundown, sunset or nightfall is"
+            f" dusk; tonight, after supper or after dark is night. With no time of day named it is"
+            f" \"{PLAN_NO_TIME}\".\n"
+            f"If {VOW_KEY} is no, where is \"{where[0]}\", day is \"{PLAN_NO_DAY}\" and time is \"{PLAN_NO_TIME}\".")
 
 
 def next_slot(due: int, ticks_per_day: int) -> int:
@@ -1228,7 +1235,7 @@ class Contracts:
         prompt = vow_prompt(a["name"], sp["name"], says)
         if self._contract_params()["plans"]:  # plans-1: the line it answers is read too, for the place and the time
             where = plan_where(sp["name"], self.map["places"])
-            view.update(where=where, when=list(PLAN_WHEN))
+            view.update(where=where, day=list(PLAN_DAY), time=list(PLAN_TIME))
             prompt = plan_prompt(a["name"], sp["name"], line, says, where)
         req = MindRequest("vow", a["id"], tick, prompt, prompt_hash(prompt), {"vow": view}, attempt=VOW_ATTEMPT)
         fields = {k: v for k, v in asdict(req).items() if k not in ("told", "owe", "hear") or v is not None}
@@ -1285,14 +1292,19 @@ class Contracts:
         from .sim import TICKS_PER_DAY
         from .worldmap import travel_ticks
         tick, places = self.state["tick"], self.map["places"]
-        where, when = out.get("where"), out.get("when")
-        if when == PLAN_OTHER_TIME:  # a time named that the engine can't hold: no slot at all, 67's promise
+        where, day, time = out.get("where"), out.get("day"), out.get("time")
+        days = PLAN_DAY.get(day, 0) if isinstance(day, str) and day in view["day"] else 0
+        tod = PLAN_TIME.get(time) if isinstance(time, str) and time in view["time"] else None
+        if days is None or (days and tod is None):
+            # a day the engine can't hold, or tomorrow with no time of day: no slot at all, 67's promise (the woods
+            # tomorrow isn't the woods now)
             return None, None
         place = where if isinstance(where, str) and where in view["where"][1:] and where in places else None
         walk = travel_ticks(self._pos(a), places[place]["anchor"]) if place else 0
-        slot = PLAN_WHEN.get(when) if isinstance(when, str) and when in view["when"] else None
-        at = (tick // TICKS_PER_DAY + slot[0]) * TICKS_PER_DAY + slot[1] if slot else None
+        at = (tick // TICKS_PER_DAY + days) * TICKS_PER_DAY + tod if tod is not None else None
         if at is not None and (at < tick + walk + 1 or not self._plan_awake(a, at, place)):
+            if days:  # Review of #184, F1: a later day's time it sleeps through takes the place with it, as tomorrow
+                return None, None  # with no time does: the woods tomorrow morning isn't the woods now
             at = None
         if at is None and place:
             at = tick + max(walk, travel_ticks(self._pos(sp), places[place]["anchor"])) + 1

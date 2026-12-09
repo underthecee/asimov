@@ -5,7 +5,7 @@ unattended run (asiimov/soak.py, which counts them and keeps going). Each check 
 violation strings instead of raising, so a long run can report every one it hits.
 """
 from .claims import COME_ASK, CUT, RANK, WORDS, words
-from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, PLAN_PLACES, PLAN_WAIT, PLAN_WHEN, SLOTS, counts_ok, due_words
+from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, PLAN_DAY, PLAN_PLACES, PLAN_TIME, PLAN_WAIT, SLOTS, counts_ok, due_words
 from .events import ORIGINS, Event
 from .sim import (
     DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
@@ -466,10 +466,10 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
                 # plans-1: a come's place is the one its reading named, and its time the slot the reading named, a day
                 # at most ahead, or, where the reading named none that holds, a walk to the place from now; it falls
                 # due an hour after
-                c, slot = d["clauses"][0], PLAN_WHEN.get(_field(mind, "when"))
+                c, tod, days = d["clauses"][0], PLAN_TIME.get(_field(mind, "time")), PLAN_DAY.get(_field(mind, "day"), 0)
                 at = c.get("at")
-                named = slot is not None and type(at) is int and at % TICKS_PER_DAY == slot[1] \
-                    and at // TICKS_PER_DAY == e.tick // TICKS_PER_DAY + slot[0]
+                named = tod is not None and days is not None and type(at) is int and at % TICKS_PER_DAY == tod \
+                    and at // TICKS_PER_DAY == e.tick // TICKS_PER_DAY + days
                 if type(at) is not int or at <= e.tick or c["due"] != at + PLAN_WAIT \
                         or ("place" in c and c["place"] != _field(mind, "where")) \
                         or not (named or ("place" in c and at - e.tick < TICKS_PER_DAY // 2)):
