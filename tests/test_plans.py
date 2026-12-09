@@ -234,13 +234,14 @@ def test_a_world_without_plans_asks_67s_reading_and_holds_67s_clause():
 
 @pytest.mark.parametrize("seed", [1, 2])
 def test_a_played_world_of_plans_holds_the_invariants_and_replays(seed):
-    rng = random.Random(seed)
+    rng, read = random.Random(seed), []
 
     class Any(Plans):
         def decide(self, req):
             if req.kind == "vow":  # keyed on the prompt, so a replay's served reading is the same
                 r = random.Random(req.prompt_hash)
                 self.where, self.day, self.time = (r.choice(req.view["vow"][k]) for k in ("where", "day", "time"))
+                read.append((req.agent_id, req.tick, self.day, self.time))
             return super().decide(req)
     pop = generate_population(seed, 30)
     pop["stakes"] = stakes(propose=1, vows=1, plans=1)
@@ -265,6 +266,18 @@ def test_a_played_world_of_plans_holds_the_invariants_and_replays(seed):
     assert any("at" not in c for c in made) and kept and kinds(sim.events, "breach") is not None
     assert any(k.data.get("alone") for k in kept) or any(k.data.get("place") for k in kept)
     assert replay([Event(**json.loads(e.to_json())) for e in sim.events]).state_hash() == sim.state_hash()
+    # plans-1b (Steering 2026-12-09 03:30Z): afternoon, night and another-day readings were made, and a clause's time
+    # of day and day are those of a reading its villager gave, never one of another day
+    assert {"afternoon", "night"} <= {t for *_, t in read} and any(d == "another day" for _, _, d, _ in read)
+    hours = set()
+    for e in sim.events:
+        if e.kind == "contract" and e.data.get("vow") is not None and e.data["clauses"][0].get("at", 0) % TICKS_PER_DAY in contracts.PLAN_TIMES:
+            c = e.data["clauses"][0]
+            hours.add(c["at"] % TICKS_PER_DAY)
+            assert any(a == c["by"] and t <= e.tick and contracts.PLAN_TIME[time] == c["at"] % TICKS_PER_DAY
+                       and contracts.PLAN_DAY[day] == c["at"] // TICKS_PER_DAY - t // TICKS_PER_DAY
+                       for a, t, day, time in read) or ("place" in c and c["at"] - e.tick < 24), (e.tick, c, read)  # or gone to at once
+    assert {90, 120} & hours, hours
     # every prompt line that names a meeting's place and time agrees with a clause the log holds for that villager
     # (Steering 2026-12-09 01:57Z): the place is the clause's, and the time and day are its `at`
     times = {v: k for k, v in contracts.PLAN_TIMES.items()}
