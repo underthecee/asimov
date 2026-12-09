@@ -29,17 +29,19 @@ during the export, the script puts the original bytes back and says so.
 tick 0, asleep). A reopened world (the same `--out`) already at or past that tick is never re-stepped: it carries on
 where it stopped. `--warm-wait S` (default 600) caps the warm-up's wall time; past it the gateway says so and serves
 the world wherever it got to. `--start-tick` is for `--launch` only: a world the gateway didn't start isn't its to
-step. With `--mind llm` the warm-up calls the model for every villager, so keep it short.
+step. With `--mind llm` the warm-up calls the model for every waking villager (and warns past tick `144`), so keep it
+short.
 
-**Ready-to-play villagers.** The start page (`/`) shows a few spotlight cards above the full list: villagers with
-something going on right now, each with its name, role and one line
+**Ready-to-play villagers.** The start page (`/`) shows a few spotlight cards above the full list (hidden when
+`--agent` pins a single villager): villagers with something going on right now, each with its name, role and one line
 saying why. Every card is derived from the engine's own events, never from a client's guess or a narrator's words.
 Pick one, or anyone from the list below.
 
 **The arrival card.** On entering a villager, the clean view opens a card: who you are, where, who is awake here,
 what you carry, and up to three things waiting on you (an ask first). It is on by default in the browser (`?brief=0`
-in the URL turns it off) and off on the desktop unless `--brief 1`. **H** shows or hides it at any time; walking,
-talking or **E** puts it away. It never shows in a `--screenshot`, `--deal` or `--panels` launch.
+in the URL turns it off) and off on the desktop unless `--brief 1`. **H** or **?** shows or hides it at any time;
+walking, talking, **E**, **Esc**, or clicking the map puts it away. It never shows in a `--screenshot`, `--deal`,
+`--panels`, `--say`, or `--trade` launch.
 
 ## Attaching to a world that is already running
 

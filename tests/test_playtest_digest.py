@@ -266,3 +266,20 @@ def test_real_engine_smoke_leaves_run_dir_untouched(tmp_path_factory):
     assert d["sessions"][0]["agent"] == 2 and d["could_nots"]["receipts"][0]["why"]
     assert d["timing"]["act_latency_s"]["n"] == 1
     assert _tree(run) == before
+
+
+def test_refuses_case_variant_output_inside_run_dir(tmp_path):
+    run = tmp_path / "rundir"
+    run.mkdir()
+    ev = run / "events.jsonl"
+    orig = '{"id":0,"tick":0,"kind":"genesis","origin":"chance","actor":null,"data":{"engine":"82","seed":1,"order":"id","ticks_per_day":144,"map":{},"population":{"agents":[],"families":[],"stakes":{}}},"parents":[],"mind":null}\n'
+    ev.write_text(orig, encoding="utf-8")
+    upper_dir = tmp_path / "RUNDIR"
+    if upper_dir.exists() and os.path.samefile(upper_dir, run):
+        for flag, target in (("--out", upper_dir / "EVENTS.JSONL"), ("--out", upper_dir / "sub" / "d.md"),
+                             ("--pack", upper_dir / "P.JSON.GZ")):
+            r = _run(run, flag, target)
+            assert r.returncode == 2, (flag, target, r.stdout, r.stderr)
+        assert ev.read_text(encoding="utf-8") == orig
+    assert pd._inside(str(run / "sub" / "x.md"), str(run))
+    assert not pd._inside(str(tmp_path / "rundir-other" / "x.md"), str(run))

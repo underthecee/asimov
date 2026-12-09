@@ -622,7 +622,7 @@ func _draw_game_brief(now: float, size: Vector2, v: Dictionary) -> void:
 		a = 1.0 - el / 0.15
 	var w := minf(440.0, size.x * 0.42)
 	var inner := w - 28.0
-	var key := "%d|%s" % [int(inner), str(player.brief_lines)]
+	var key := "%d|%d" % [int(inner), player.brief_ver]
 	if key != _brief_key:  # shaped once a change, not each frame
 		_brief_key = key
 		_brief_paras = []

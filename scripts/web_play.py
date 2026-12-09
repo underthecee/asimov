@@ -743,7 +743,10 @@ class Observer:
             m = json.loads(p)
             for e in m.get("events") or ():
                 if isinstance(e, dict) and e.get("origin") != "mind":
-                    self._take(e)
+                    try:
+                        self._take(e)
+                    except (KeyError, TypeError, ValueError):
+                        pass
             if t == "tick" and isinstance(m.get("view"), dict):
                 self.agents = self._places(m["view"])
                 self.view_known = True
@@ -874,7 +877,8 @@ class Observer:
                 "place": place, "where": where, "company": company, "near": [nm(o) for o in near_ids[:4]],
                 "tags": tags, "facts": facts, "line": " · ".join([where, *facts][:4])}
 
-    def suggested(self, now: int, held: int | None, pinned: int | None) -> list[dict]:
+    def suggested(self, now: int, held: int | None, pinned: int | None,
+                  spots: dict[str, dict] | None = None) -> list[dict]:
         """Up to four awake villagers with the most at stake right now (none when the page pins one)."""
         if pinned is not None or not self.view_known:
             return []
@@ -884,7 +888,7 @@ class Observer:
             aid = v["id"]
             if aid == held:
                 continue
-            s = self.situation(aid, now)
+            s = spots[str(aid)] if (spots is not None and str(aid) in spots) else self.situation(aid, now)
             if not s["awake"]:
                 continue
             score = sum(w[t] for t in set(s["tags"]) if t in w) + min(s["company"], 4)
@@ -969,6 +973,8 @@ class Gateway:
         ob = self.observer
         held = ob.held if ob is not None else None
         web = next((s for s in self.active if s.scope == "inhabitant" and s.agent == held), None)
+        who = ({str(v["id"]): ob.situation(v["id"], ob.view_tick or 0) for v in ob.villagers}
+               if (ob and ob.view_known) else {})
         out = {
             "gateway": {"version": VERSION, "allow_god": p.allow_god, "agent": p.agent,
                         "default_agent": self.default_agent, "invite": p.invite is not None, "invite_ok": ok,
@@ -987,9 +993,8 @@ class Gateway:
             "stakes": {
                 "known": bool(ob and ob.view_known),
                 "as_of": ob.view_tick if ob else None,
-                "suggested": ob.suggested(ob.view_tick or 0, held, p.agent) if ob else [],
-                "who": {str(v["id"]): ob.situation(v["id"], ob.view_tick or 0) for v in ob.villagers}
-                if (ob and ob.view_known) else {},
+                "suggested": ob.suggested(ob.view_tick or 0, held, p.agent, spots=who) if ob else [],
+                "who": who,
             },
         }
         if self.debug_status:
@@ -1374,7 +1379,7 @@ function spotlight(s, g) {
       b.className = "spot";
       b.dataset.id = String(x.id);
       const n = document.createElement("strong");
-      n.textContent = x.name + " (" + x.role + ")";
+      n.textContent = x.role ? x.name + " (" + x.role + ")" : x.name;
       const l = document.createElement("span");
       l.textContent = x.line;
       b.appendChild(n);
@@ -1744,6 +1749,13 @@ async def _run(args, token, invite) -> int:
                     "where it is")
                 if not args.paused:
                     await launcher.control("run")
+            except (asyncio.IncompleteReadError, ConnectionError, OSError, WSProtoError, WSHandshakeError,
+                    RuntimeError) as e:
+                if stop.is_set():
+                    return 0
+                log(f"warm-up failed ({type(e).__name__}: {e}); the end of {launcher.live_log}:\n"
+                    f"{tail(launcher.live_log)}")
+                return 3
             if stop.is_set():
                 return 0
             if launcher.proc.poll() is not None:

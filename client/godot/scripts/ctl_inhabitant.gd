@@ -103,6 +103,7 @@ var brief_open := false      # ... it is on the screen now (H shows or hides it;
 var brief_at := -99.0        # ... when it last opened or closed, in seconds, for its ease
 var brief_lines := []        # ... its lines [text, colour, bold], from the last view
 var brief_cues := []         # ... and the keys under it
+var brief_ver := 0           # ... bumped whenever brief_lines rebuilds (for map_view paragraph cache)
 var brief_shown := false     # ... it has opened once, on the welcome
 
 
@@ -564,6 +565,7 @@ func _brief_build() -> void:
 	var family: Array = client.welcome.get("world", {}).get("family", [])
 	brief_lines = Card.lines(client.me, family, client.view, client.seen_events, names, client.ticks_per_day())
 	brief_cues = Card.cues(client.view, str(names.get(near_to, "")))
+	brief_ver += 1
 
 
 func _spots(ids: Array) -> Dictionary:

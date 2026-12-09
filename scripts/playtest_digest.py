@@ -413,7 +413,24 @@ def markdown(d: dict) -> str:
 
 def _inside(path: str, root: str) -> bool:
     p, r = os.path.realpath(path), os.path.realpath(root)
-    return p == r or p.startswith(r.rstrip(os.sep) + os.sep)
+    if p == r or p.startswith(r.rstrip(os.sep) + os.sep):
+        return True
+    if not os.path.exists(r):
+        return False
+    # Identity check via os.path.samefile handles case-insensitive filesystems (macOS/Windows) where realpath
+    # preserves the caller's letter case instead of the on-disk case.
+    cur = p
+    while True:
+        if os.path.exists(cur):
+            try:
+                if os.path.samefile(cur, r):
+                    return True
+            except OSError:
+                pass
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            return False
+        cur = parent
 
 
 def main(argv=None) -> int:
