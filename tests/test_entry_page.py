@@ -95,6 +95,28 @@ def test_the_page_names_the_working_title_and_tells_the_story():
     assert "https://" not in p and "http://" not in p
 
 
+def test_the_controls_wait_in_a_drawer_and_the_valley_stays_open():
+    _, p = page()
+    drawers = re.findall(r'<details class="controls-drawer"><summary>Controls</summary>(.*?)</details>', p, re.S)
+    assert len(drawers) == 1 and p.count("<details") == 1
+    keys = drawers[0]
+    for key in ("<kbd>Enter</kbd>", "<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>", "<kbd>E</kbd>", "<kbd>M</kbd>",
+                "<kbd>J</kbd>", "<kbd>H</kbd>", "<kbd>Esc</kbd>"):
+        assert key in keys, key
+    outside = p.replace(drawers[0], "")
+    assert "<kbd>" not in outside and "<aside" not in p and "How to get around" not in outside
+    # one dock under the title; narrower while the gate is shut
+    css = re.search(r"<style[^>]*>(.*?)</style>", p, re.S).group(1)
+    assert re.search(r"(?m)^\.dock\{[^}]*max-width:680px", css) and ".dock.locked{max-width:460px}" in css
+    assert re.search(r'body\.vista \.hero\{[^}]*url\("/art/hill_vista\.jpg"\) center 62%/cover', css)
+    dock = p[p.index('<div class="dock" id="dock">'):p.index("</main>")]
+    for i in ("invitebox", "worldbox", "spotbox", "playbox", "situation", "spots", "who", "enter"):
+        assert f'id="{i}"' in dock, i
+    assert p.index("</header>") < p.index('id="dock"')
+    js = re.search(r"<script[^>]*>(.*?)</script>", p, re.S).group(1)
+    assert '$("dock").classList.toggle("locked", needInvite);' in js
+
+
 def test_the_cards_say_who_you_would_play_and_never_the_enter_button():
     js = re.search(r"<script[^>]*>(.*?)</script>", wp.START_PAGE, re.S).group(1)
     assert '"Play as " + x.name' in js
