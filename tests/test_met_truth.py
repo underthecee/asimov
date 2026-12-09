@@ -165,7 +165,9 @@ def test_no_owe_nothing_beside_the_listeners_own_broken_word_and_it_comes_back_w
     run(sim, DUSK + 2, free=[t])
     assert sim._broken_to(me, t["id"]) is not None and not sim._owed(t["id"], me["id"])
     assert sim._tail_owed(t, me, "A." + OWE_NOTHING + " B.") == "A. B."  # t broke its word to the body
-    assert sim._tail_owed(me, t, "A." + OWE_NOTHING + " B.") == "A." + OWE_NOTHING + " B."  # the body broke none
+    # the body broke none; record-lines (82, c): t's own broken word stands, so no "no promise stands between you",
+    # only the side that owes nothing
+    assert sim._tail_owed(me, t, "A." + OWE_NOTHING + " B.") == f"A. You owe {t['name']} nothing. B."
     breach = sim._broken_to(me, t["id"])
     me["beliefs"][f"late:{t['id']}"] = me["beliefs"].pop(f"broke:{t['id']}")  # (a test's shortcut) made good
     me["belief_causes"][f"late:{t['id']}"] = me["belief_causes"].pop(f"broke:{t['id']}")

@@ -564,13 +564,14 @@ def test_a_breach_travels_as_a_claim_and_counts_with_whoever_takes_it_up():
     (talk, *_) = chat(sim, t, x)
     (c1,) = held(x, "broke")
     assert c1["what"] == f"{me['name']} promised {t['name']} 5 coin by dusk on Day 1 and didn't hand it over"
-    assert x["beliefs"][f"broke:{me['id']}"] == f"{me['name']} broke their word (heard from {t['name']})"
+    # record-lines (82): the heard belief names whom the word was broken to (one hop on, by name)
+    assert x["beliefs"][f"broke:{me['id']}"] == f"{me['name']} broke their word to {t['name']} (heard from {t['name']})"
     assert x["belief_causes"][f"broke:{me['id']}"] == talk.id and br.id in talk.parents
     assert sim._rel(x, me["id"])["affinity"] == ax - BREACH_HEARD + 0 or sim._rel(x, me["id"])["affinity"] == ax - BREACH_HEARD
     chat(sim, x, z)
     (c2,) = held(z, "broke")
     assert c2["what"] == f"{me['name']} promised someone 5 coin by dusk on Day 1 and didn't hand it over"
-    assert f"broke:{me['id']}" in z["beliefs"]
+    assert z["beliefs"][f"broke:{me['id']}"] == f"{me['name']} broke their word to someone (heard from {x['name']})"
     # so someone the player never dealt with gives its word half the credit: hearsay closes no door, as a wrong does
     later = {"give": {"coin": 5}, "want": {}, "due": TICKS_PER_DAY + NOON}
     assert sim._later_limit(me, x, later) is None and sim._later_limit(me, t, later) == "broke word"
@@ -670,7 +671,8 @@ def test_those_who_heard_of_the_breach_keep_it_until_they_hear_it_was_made_good(
     (c,) = held(x, "late")
     assert c["what"] == f"{me['name']} promised {t['name']} 5 coin by dusk on Day 1 and handed it over late"
     assert f"broke:{me['id']}" not in x["beliefs"]
-    assert x["beliefs"][f"late:{me['id']}"] == f"{me['name']} broke their word and paid late (heard from {t['name']})"
+    assert x["beliefs"][f"late:{me['id']}"] == \
+        f"{me['name']} broke their word to {t['name']} and paid late (heard from {t['name']})"  # record-lines (82)
     assert x["belief_causes"][f"late:{me['id']}"] == talk.id
     assert sim._rel(x, me["id"])["affinity"] == ax + BREACH_HEARD // 2
     assert sim._credit(x, me) == (60 + sim._rel(x, me["id"])["affinity"] // 10) * DEFAULTS["heard_credit"] // 100

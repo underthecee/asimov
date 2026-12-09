@@ -86,7 +86,7 @@ DECIDE_ATTEMPT = 2  # a decide call's key beside the listener's own request that
 
 def talk_record_line(name: str, given: int, refused: int) -> str:
     return (f" Today you have given {name} {given} food and refused them {refused} times."
-            " Every yes of yours was handed over at once, so you owe them nothing.")
+            " No promise stands between you and them, so you owe them nothing.")  # record-lines (c): contracts.OWE_NOTHING
 
 
 def decide_ask(name: str, move: str, price, think: int = 0) -> str:

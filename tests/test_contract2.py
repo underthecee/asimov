@@ -13,7 +13,7 @@ import random
 import pytest
 
 from asiimov import persist
-from asiimov.contracts import DUE_MIN, PROPOSE_LEAST, SLOTS
+from asiimov.contracts import DUE_MIN, OWE_NOTHING, PROPOSE_LEAST, SLOTS
 from asiimov.events import Event
 from asiimov.memory import prompt_hash
 from asiimov.invariants import Checker, deal_violations, promise_violations, state_violations
@@ -104,7 +104,8 @@ def test_t1s_hearing_is_asked_on_text1s_plain_held_yes_prompt_byte_for_byte():
     sim, me, t, mind = short()
     say(sim, t, ASK)
     req = mind.of("answer", t["id"])[-1]
-    assert req.hear is not None and "promise" not in req.hear.split("# Now")[-1]
+    # (record-lines, 82: the plain tail's owe-nothing sentence says "No promise stands between you and them")
+    assert req.hear is not None and "promise" not in req.hear.split("# Now")[-1].replace(OWE_NOTHING, "")
     plain_sim, pme, pt, pmind = short(food=6)
     say(plain_sim, pt, ASK)
     preq = pmind.of("answer", pt["id"])[-1]

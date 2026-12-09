@@ -55,6 +55,11 @@ KEPT_WARMS = 50        # a kept word warms the one it was kept to, as a yes to a
 BREACH_BASE = 100      # a broken word costs this much affinity, plus as much again per meal's price the wronged
 BREACH_MAX = 400       # side had already handed over, up to a theft's 400
 BREACH_HEARD = 100     # what a broken word costs its breaker with someone who hears of it (a thief: 150)
+# record-lines (b; r013, Steering 2026-12-08 17:08Z): a heard broken word's belief, and the one it becomes when the
+# repair is heard of, name whom the word was broken to (Contracts._heard_word). Until 82 they named no one: "X broke
+# their word (people say)" beside "Y paid me late" read to 32B as a wrong to the holder
+HEARD_BROKE = "{name} broke their word to {to} ({heard})"
+HEARD_LATE = "{name} broke their word to {to} and paid late ({heard})"
 KINDS = {"hand": {"breach": "didn't hand over"},  # the clause kinds the engine understands
          "come": {"breach": "didn't come"}}  # G2: a villager's spoken promise to come to the player's body later
 # G2 (engine 67; Steering 2026-12-05 15:03Z, 15:14Z and 15:27Z, plan/contract-1-spec.md "G2"; read
@@ -83,7 +88,12 @@ LATER_WHY = {"broke word": "they have broken their word before",
              "already promised": "a promise between you two is still open",
              "too much to promise": "that is more than can be promised",
              "bad terms": "you are on bad terms with them"}
-OWE_NOTHING = " Every yes of yours was handed over at once, so you owe them nothing."
+# record-lines (c), engine 82 (Steering 2026-12-08 17:08Z, on L50): the answer tail's own words for a pair that owes
+# each other nothing. "Every yes of yours was handed over at once" read to 32B as a deal it had paid off (23 of 72,
+# I7) and stood in plain tails on main until 81 (r056: "as we had arranged", with no yes at all); the pair-record
+# wording L50 confirmed (0 of 72) says only what the record holds between the two. Where the speaker broke its word
+# to the listener and hasn't made good, a promise is still owed between them, and _tail_owed says the side instead.
+OWE_NOTHING = " No promise stands between you and them, so you owe them nothing."
 # text-1's held no to a line (sim.typed_choice), and what it becomes while the listener owes the speaker something
 HELD_NO = "you won't give them food. If they ask, tell them no."
 HELD_NO_OWING = "you give them nothing beyond what you owe them. If they ask for more, tell them no."
@@ -287,15 +297,21 @@ class Contracts:
         owes nothing. A held no to the speaker's line is then a no to anything beyond what the listener owes them:
         "you won't give them food" beside its own promise of food reads as calling the promise off (the words
         read, 5 of 24). met-truth (realness check 1): nothing says a side owes nothing while it broke its word to
-        the other and hasn't made good; that line is dropped, and no words are put in its place. Any other tail is
-        untouched."""
+        the other and hasn't made good; that line is dropped, and no words are put in its place. record-lines (c):
+        nor does a tail say no promise stands between the two while the speaker's broken word to the listener does;
+        it says only that the listener owes nothing. Any other tail is untouched."""
         if self._contract_params() is None or OWE_NOTHING not in tail:
             return tail
         mine = [f"You owe {sp['name']} {x}." for x in self._owed_said(a["id"], sp["id"])]
         theirs = [f"{sp['name']} owes you {x}." for x in self._owed_said(sp["id"], a["id"])]
         i_broke, they_broke = self._wronged(sp, a["id"]), self._wronged(a, sp["id"])
         if not (mine or theirs):
-            return tail.replace(OWE_NOTHING, "") if i_broke else tail
+            if i_broke:
+                return tail.replace(OWE_NOTHING, "")
+            # record-lines (c): "no promise stands between you and them" is false while the speaker's broken word to
+            # the listener stands unmended (contract-1d's reason for "no deal stands between us"); the side that owes
+            # nothing is said, as below
+            return tail.replace(OWE_NOTHING, f" You owe {sp['name']} nothing.") if they_broke else tail
         if mine:
             tail = tail.replace(HELD_NO, HELD_NO_OWING)
         said = mine + ([STANDS] if mine else [] if i_broke else [f"You owe {sp['name']} nothing."]) \
@@ -1066,11 +1082,14 @@ class Contracts:
         mended = {self.events[h["origin"]].data["breach"] for h in held if self.events[h["origin"]].kind == "mended"}
         name = agents[by]["name"]
         heard = "people say" if c.get("hearsay") else f"heard from {agents[c['from']]['name']}"  # relay-4: no teller
+        # record-lines (b): whom the word was broken to, never left out: "me" where `x` is the one it was broken to, at
+        # any hop; else as the claim's hop has it (claims.words: the name one hop on, "someone" further out)
+        to = "me" if c["to"] == x["id"] else agents[c["to"]]["name"] if c["hops"] <= 1 else "someone"
         rr = self._rel(x, by)
         if kind == "breach":
             if key in x["beliefs"] or c["origin"] in mended:
                 return
-            x["beliefs"][key] = f"{name} broke their word ({heard})"
+            x["beliefs"][key] = HEARD_BROKE.format(name=name, to=to, heard=heard)
             x["belief_causes"][key] = eid
             rr["affinity"], rr["cause"] = max(-1000, rr["affinity"] - BREACH_HEARD), eid
             return
@@ -1078,7 +1097,7 @@ class Contracts:
         if key not in x["beliefs"] or self._broken_to(x, by) is not None or not known <= mended:
             return  # nothing heard to lift; or a wrong of its own, which only its own repair lifts; or another stands
         del x["beliefs"][key], x["belief_causes"][key]
-        x["beliefs"][late] = f"{name} broke their word and paid late ({heard})"
+        x["beliefs"][late] = HEARD_LATE.format(name=name, to=to, heard=heard)
         x["belief_causes"][late] = eid
         rr["affinity"], rr["cause"] = min(1000, rr["affinity"] + BREACH_HEARD // 2), eid
 

@@ -1,0 +1,157 @@
+"""record-lines (a), engine 82 (Steering 2026-12-08 17:08Z, plan/realness-checks.md "Steering on [6]'s attribution";
+r041): a villager's own acts of today and yesterday, read from the log, as an answer's prompt shows them ahead of its
+other "# Earlier" lines. Asked "What did you do yesterday?", 32B put a gift of the day before on yesterday: that day's
+kept food and its no to a kinsman were in no line of the prompt (Earlier showed its 8 most important notes, and a no
+writes no note for the one who says it). The lines come from the log, never from notes (a note can be forgotten) and
+never from reading the line answered for a day word (the scaling lens: an engine rule over reading the line).
+
+An own act is one of five kinds, each from the events that hold it:
+  gave     handed someone food or coin for nothing, asked or not (ask_kin's or ask_food's yes, give_food, give_coin,
+           talk-1's and text-1's yes, deal-1's met ask or gift), or lent food on a plea (contract-3)
+  refused  said no to someone's ask, where the record holds a no: ask_kin's, ask_food's or buy_from's refusal, a
+           plea's no, talk-1's no as the answer's record line counts it, an offer's rolled no that was said
+  kept     handed over what it had promised, or came as it had promised (`kept`)
+  broke    a promise of its own fell due unkept (`breach`)
+  mended   made good a word it broke (`mended`)
+Each is said in the words of the note the engine writes the actor for it, "day N HH:MM" first as Earlier's lines are,
+so a note of the same act among Earlier's other lines is the same line and is shown once (Sim._own_lines). A no, which
+writes the one who said it no note but a plea's, is said as its claim says it at hop 0 ("X asked me for food, and I said
+no"; an offer's no as offer_no and want_no do). A refused sale is "X asked to buy food from me, and I said no": the
+claim a villager holds of a sale it refused the player (bought_no) names the price, which the refusal's own events don't
+hold. Not own acts here: a sale or a trade (both sides hand something over), an agreement with a promise in it (its
+promise is "# My promises", and its end is kept, broke or mended), a thing handed (only a player's body hands things),
+the engine's own no ("nothing to spare", or a yes that couldn't be had), a no forced inside talk-1's wait (uncounted, as
+the answer's record line has it), a typed line's held no (text-1 holds a decision for the day; no ask is read from
+typed words), and a promise made.
+"""
+from . import claims as claim_rules
+from .contracts import T1_FOOD, due_words
+from .sim_base import TALK_MOVES, TICKS_PER_DAY, offer_empty, offer_side
+
+OWN_ACTS = True  # False: 81's answers, with no own acts (a test that pins an earlier engine's bytes asks for that)
+# The most own acts an answer's Earlier shows, newest first; past it, "And N more." Sized on the 81-shaped worlds: the
+# most at any answer was 8 in the two real-mind worlds (realness-81 s17, s18: 113 answers, mean 1.4, p95 5), and 9 in
+# check 1's 48 stub, hears and fake worlds with every stake on (3,300 answers, mean 1.55, p95 5, p99 6; 6 over 8, which
+# say "And 1 more."). The longest whole block there was 574 characters (~145 tokens); p95 278 (~70).
+OWN_SHOWN = 8
+OWN_DAYS = 2  # today and yesterday
+# talk-1's nos that are no refusal, as the answer's record line counts them (Steering 2026-11-19 01:03Z): a no forced
+# by what can't be done, with no decision held, to one who had parted, or inside the wait after a no
+TALK_UNCOUNTED = ("food", "coin", "undecided", "apart", "wait")
+
+
+def _terms(give: dict, want: dict, later: dict) -> tuple:
+    """Contracts._terms with the day's name (said=False): each side of an offer with a promise in it, in words."""
+    due = due_words(later["due"], TICKS_PER_DAY)
+
+    def side(now, then):
+        return " and ".join(([] if offer_empty(now) else [offer_side(now) + " now"])
+                            + ([offer_side(then) + " " + due] if then else []))
+    return side(give, later["give"]), side(want, later["want"])
+
+
+def stamp(tick: int) -> str:
+    """"day N HH:MM": a note's day and time as Earlier's lines say them (Sim._note, Sim._fall_asleep)."""
+    m = (tick % TICKS_PER_DAY) * 10
+    return f"day {tick // TICKS_PER_DAY + claim_rules.FIRST_DAY} {m // 60:02d}:{m % 60:02d}"
+
+
+class OwnActs:
+    """Every body's own acts in a log that only grows, read once per event: `by[holder]` is [(event id, tick,
+    words)] in log order. Kept beside the Sim, never in its state: it is rebuilt from the log on a replay or a
+    resume, and the log alone decides it."""
+
+    def __init__(self, events: list):
+        self.events, self.n, self.by, self.due = events, 0, {}, {}
+
+    def read(self, agents: list) -> dict:
+        for e in self.events[self.n:]:
+            self._one(e, agents)
+        self.n = len(self.events)
+        return self.by
+
+    def _add(self, holder: int, e, text: str):
+        self.by.setdefault(holder, []).append((e.id, e.tick, text))
+
+    def _one(self, e, agents: list):
+        k, d, evs = e.kind, e.data, self.events
+        name = lambda i: agents[i]["name"]
+        if k == "contract":  # a clause's due time as it stands: a missed hand-over moves it on (Contracts._missed)
+            for i, c in enumerate(d["clauses"]):
+                self.due[(e.id, i)] = c.get("due")
+        elif k == "missed":
+            if d.get("due") is not None:
+                self.due[(d["contract"], d["clause"])] = d["due"]
+        elif k == "receipt":
+            act, why = d.get("action"), d.get("why")
+            if act == "ask_kin" and why == "kin gave food":
+                self._add(d["to"], e, f"gave food to {name(e.actor)}")
+            elif act == "ask_food" and why == "gave":
+                self._add(d["to"], e, f"gave 1 food to {name(e.actor)}, who asked")
+            elif (act, why) in (("ask_kin", "kin refused"), ("ask_food", "refused")):
+                self._add(d["to"], e, f"{name(e.actor)} asked me for food, and I said no")
+            elif act == "buy_from" and why == "refused":
+                self._add(d["to"], e, f"{name(e.actor)} asked to buy food from me, and I said no")
+            elif act in ("give_food", "give_coin") and why == "gave":
+                what = "food" if act == "give_food" else "coin"
+                self._add(e.actor, e, f"gave {d[what]} {what} to {name(d['to'])}")
+        elif k == "plea":  # contract-3: the asked one's answer, drawn
+            if not d["yes"]:
+                self._add(d["to"], e, f"{name(e.actor)} asked me for food, and I said no")
+            elif d["rule"] == "lend":
+                self._add(d["to"], e, f"lent {offer_side({'food': T1_FOOD})} to {name(e.actor)}; they owe me "
+                                      f"{offer_side({'coin': d['price']})} {due_words(d['due'], TICKS_PER_DAY)}")
+        elif k == "deal" and d.get("ok"):
+            if d["move"] == "asks_food":  # talk-1's and text-1's yes: the one asked hands 1 food
+                self._add(d["from"], e, f"gave 1 food to {name(d['to'])}, who asked")
+            elif d["move"] == "offer":
+                dec = next((evs[p] for p in e.parents if evs[p].kind == "decided"), None)
+                if dec is None:  # deal-1's gift (Deals._offer_gift): it wants nothing back
+                    if offer_empty(d["gets"]) and not d["gives"].get("things"):
+                        self._add(d["from"], e, f"gave {offer_side(d['gives'])} to {name(d['to'])}")
+                elif offer_empty(dec.data["gives"]) and "later" not in dec.data:  # a met ask, nothing promised
+                    self._add(d["to"], e, f"gave {offer_side(dec.data['gets'])} to {name(d['from'])}, who asked")
+        elif k == "reply" and d.get("answer") == "no":
+            ans = next((evs[p] for p in e.parents if evs[p].kind == "mind_answer"), None)
+            deal = (ans.data.get("deal") or {}) if ans is not None else {}
+            who = name(d["with"])
+            if deal.get("move") == "offer":  # deal-1: the rolled no, said to the one who offered (Deals._settle_offer)
+                dec = evs[deal["decided"]]
+                if d.get("apart") or dec.data.get("answer") != "no":
+                    return
+                gw, ww, later = dec.data["gives"], dec.data["gets"], dec.data.get("later")
+                if later:
+                    g, w = _terms(gw, ww, later)
+                    x = f"offered me {g} for {w or 'nothing'}" if g else f"asked me for {w}"
+                else:
+                    x = f"asked me for {offer_side(ww)}" if offer_empty(gw) else \
+                        f"offered me {offer_side(gw)} for {offer_side(ww)}"
+                self._add(e.actor, e, f"{who} {x}, and I said no")
+            elif deal.get("move") in TALK_MOVES and deal.get("withheld") not in TALK_UNCOUNTED:
+                self._add(e.actor, e, f"{who} asked me for food, and I said no" if deal["move"] == "asks_food"
+                          else f"{who} asked to buy food from me, and I said no")
+        elif k in ("kept", "breach", "mended"):
+            c = evs[d["contract"]].data["clauses"][d["clause"]]
+            come, w = c["kind"] == "come", name(d["to"])
+            if k == "kept":
+                text = f"went to find {w}, as I promised" if come else f"handed {w} the {offer_side(d['gives'])} I owed"
+            elif k == "breach":
+                due = due_words(self.due.get((d["contract"], d["clause"]), c["due"]), TICKS_PER_DAY)
+                text = f"didn't go to find {w} as I promised {due}" if come else \
+                    f"didn't hand {w} the {offer_side(d['owed'])} I promised {due}"
+            else:
+                text = f"went to find {w} as I had promised, late" if come else \
+                    f"handed {w} the {offer_side(d['gives'])} I had promised, late"
+            self._add(e.actor, e, text)
+
+
+def own_lines(acts: list, tick: int) -> list:
+    """The lines an answer at `tick` shows of `acts` (one holder's, in log order): those of today and yesterday,
+    newest first, up to OWN_SHOWN, then "And N more." for the rest."""
+    since = (tick // TICKS_PER_DAY - (OWN_DAYS - 1)) * TICKS_PER_DAY
+    mine = []
+    for eid, at, text in reversed(acts):
+        if at < since:
+            break
+        mine.append(f"{stamp(at)} {text}")
+    return mine[:OWN_SHOWN] + ([f"And {len(mine) - OWN_SHOWN} more."] if len(mine) > OWN_SHOWN else [])

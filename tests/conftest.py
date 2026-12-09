@@ -2,12 +2,13 @@ import pytest
 
 
 @pytest.fixture
-def days_from_0(monkeypatch, days_at_landing, tail_clip, met_by_record):
+def days_from_0(monkeypatch, days_at_landing, tail_clip, met_by_record, no_record_lines):
     """Until contract-1b the engine's words named the world's first day "Day 0"; from it on, "Day 1"
     (claims.FIRST_DAY). That moved every prompt and so every log. A test that pins an earlier engine's bytes asks
     for the old count, and so shows that nothing else has moved since. Every such engine also filed notes under the
-    day a reflection landed on (days_at_landing, below), clipped a long section's bare tail (tail_clip), and read
-    any relationship record as a meeting (met_by_record)."""
+    day a reflection landed on (days_at_landing, below), clipped a long section's bare tail (tail_clip), read
+    any relationship record as a meeting (met_by_record), and wrote record-lines' three lines as before
+    (no_record_lines)."""
     from asiimov import claims
     monkeypatch.setattr(claims, "FIRST_DAY", 0)
 
@@ -58,3 +59,23 @@ def met_by_record(monkeypatch):
     monkeypatch.setattr(S.Sim, "_face", lambda self, a, b: None)
     monkeypatch.setattr(S.Sim, "_met_in_person", S.Sim._has_met)
     monkeypatch.setattr(sim_claims, "HERE_FACT", " You know {name}.")
+
+
+@pytest.fixture
+def no_record_lines(monkeypatch):
+    """Until record-lines (engine 82) an answer's "# Earlier" led with no own acts of the listener's (own_acts), the
+    owe-nothing sentence of an answer's tail was "Every yes of yours was handed over at once, so you owe them
+    nothing.", and a heard broken word named no one it was broken to, nor said "me" to the one it was broken to. A
+    test that pins an earlier engine's bytes asks for that. (82's "You owe X nothing." beside the speaker's own
+    broken word is not set aside: no pin reaches it.)"""
+    from asiimov import contracts, own_acts, sim as S, sim_claims, sim_talk
+    old, new, line = " Every yes of yours was handed over at once, so you owe them nothing.", contracts.OWE_NOTHING, \
+        sim_talk.talk_record_line
+    monkeypatch.setattr(own_acts, "OWN_ACTS", False)
+    for mod in (contracts, S):
+        monkeypatch.setattr(mod, "OWE_NOTHING", old)
+    for mod in (sim_talk, S):  # the talk's own decide prompt, and every tail
+        monkeypatch.setattr(mod, "talk_record_line", lambda name, given, refused: line(name, given, refused).replace(new, old))
+    monkeypatch.setattr(contracts, "HEARD_BROKE", "{name} broke their word ({heard})")
+    monkeypatch.setattr(contracts, "HEARD_LATE", "{name} broke their word and paid late ({heard})")
+    monkeypatch.setattr(sim_claims, "BROKEN", ())

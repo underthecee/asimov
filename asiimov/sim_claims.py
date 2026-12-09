@@ -8,7 +8,7 @@ import re
 
 from . import claims as claim_rules
 from .claims import (
-    ANSWER_NAMED, RANK, SHOWN_ANSWER, SHOWN_DAY, TELL_STATES, line as claim_line, said as claim_said, tell_key, words as claim_words,
+    ANSWER_NAMED, BROKEN, RANK, SHOWN_ANSWER, SHOWN_DAY, TELL_STATES, line as claim_line, said as claim_said, tell_key, words as claim_words,
     cut as cut_quote,
 )
 from .memory import named_people
@@ -217,7 +217,8 @@ class Claims:
         new = {"id": eid, "origin": c["origin"], "by": c["by"], "to": c["to"], "k": c["k"], "x": c["x"],
                "quote": quote if not hearsay or c["k"] == "said" else "",
                "about": list(c["about"]), "from": y["id"], "tick": self.state["tick"], "hops": h,
-               "what": claim_words(c["k"], c["x"], agents[c["by"]]["name"], agents[c["to"]]["name"], h),
+               "what": claim_words(c["k"], c["x"], agents[c["by"]]["name"], agents[c["to"]]["name"],
+                                   0 if c["to"] == x["id"] and c["k"] in BROKEN else h),  # record-lines (b): "me"
                **({"relay": 1} if relay else {}), **({"hearsay": 1} if hearsay else {})}
         asked = f", as {agents[c['by']]['name']} asked" if relay else ""
         about = "" if c["by"] in self._met_in_person(x) else f" about {agents[c['by']]['name']}, whom I've never met"
