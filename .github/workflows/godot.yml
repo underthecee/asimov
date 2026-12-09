@@ -78,6 +78,10 @@ jobs:
           godot --headless --path client/godot --script res://tests/test_gives_live.gd -- --url ws://127.0.0.1:8776/ --inhabit 29 --panels 1
       - name: The clean view's rules, whom a typed line is for, what the chat and E show (no server)
         run: godot --headless --path client/godot --script res://tests/test_game.gd
+      - name: A web build's arguments from the page's address, and why a live connection ended, in words (no server)
+        run: godot --headless --path client/godot --script res://tests/test_web_args.gd
+      - name: The clean view's arrival card, when it shows and what it says (no server)
+        run: godot --headless --path client/godot --script res://tests/test_onboard_card.gd
       - name: In the real client's clean view, a plain line goes to the nearest villager and a name directs it (a --sandbox world; the deal is made now, hand to hand)
         run: |
           python -m asiimov.live --out "$RUNNER_TEMP/game" --agents 100 --seed 17 --sandbox --paused --port 8777 &

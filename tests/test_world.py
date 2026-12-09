@@ -275,7 +275,9 @@ GOLDEN = {"1": "fa6d1e9898c97fe570590e1ad322d952375b2941c4828001b5ea933c6e4d369b
           "81": "d23dd61389d853b3323f1beabba6c8e1b4bab82143a45e41b0692a4d20eff183",  # plea-lines, after own-promises: a plea between villagers and its answer are the engine's own lines, no voice call; this world (no contracts) differs from 80 by the engine name alone
           "82": "d6382d33e6bd42dbdb33db4573ff01dd5e06ba249e78b9451b1b3d8aecf5609d",  # record-lines, after plea-lines: an answer's Earlier leads with the listener's own acts of today and yesterday from the log, a heard broken word names whom it was broken to, and the owe-nothing sentence is the pair record's; this world has no answers and differs from 81 by the engine name alone
           "83": "cc49ee4fedbb3e009827f3e3dcc1c59fa6ff8b47b9b98e3104be999a9c78a22e",  # plans-1, after record-lines: a promise to come keeps the place and the time its words name, behind the contracts stake's `plans` part; this world (no contracts) differs from 82 by the engine name alone
-          "84": "542c30edde02dc351eab3eba3287bf088f6d403b6df529adae1029322c101ea0"}  # plans-1b, after plans-1: the reading names a day and a time of day apart, on a finer grid; this world (no contracts) differs from 83 by the engine name alone
+          "84": "542c30edde02dc351eab3eba3287bf088f6d403b6df529adae1029322c101ea0",  # plans-1b, after plans-1: the reading names a day and a time of day apart, on a finer grid; this world (no contracts) differs from 83 by the engine name alone
+          "85": "75e7be7ccb257190a94ec7fa6f6329d8eddde8648a58cf4eae9a6390d2368aaa",
+          "86": "500a7683e49451bad47e0825a41647c97a92a29ec25c64971acf3482e7f0765d"}  # plans-2a, the player's half of a meeting (plans_mine, off by default): this world (no contracts) differs from 85 by the engine name alone. Before, 85:  # plan-hours + plans-1c, after plans-1b: a planned time of day is held in the villager's own day, a place only when the words name it, and the day is today unless the words say otherwise; this world (no contracts) differs from 84 by the engine name alone
 
 
 def test_log_changes_bump_the_engine_version():

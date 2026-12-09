@@ -17,7 +17,7 @@ const VISIT := "a visit"                    # contracts.VOW_WHAT: G2's promise t
 # plans-1 (engine 83): a promise to come may hold a place and a time (contracts.PLAN_PLACES, PLAN_TIMES)
 const PLACES := {"market": "at the market", "plaza": "at the plaza", "woods": "in the woods", "field": "at the field",
 		"workshop": "at the workshop"}
-const TIMES := {48: "in the morning", 72: "at noon", 90: "in the afternoon", 108: "at dusk", 120: "at night"}
+const TIMES := {"morning": "in the morning", "noon": "at noon", "afternoon": "in the afternoon", "dusk": "at dusk", "night": "at night"}  # contracts.PLAN_SAID, by the clause's `time` (plan-hours, engine 85)
 
 
 static func held(act: Dictionary) -> bool:
@@ -65,7 +65,7 @@ static func by(c: Dictionary, tick: int) -> String:
 		var parts := []
 		if c.get("place") != null:
 			parts.append(str(PLACES.get(str(c["place"]), "at the %s" % str(c["place"]))))
-		parts.append("%s %s" % [TIMES[at % DAY], day] if TIMES.has(at % DAY) else day)
+		parts.append("%s %s" % [TIMES[str(c["time"])], day] if TIMES.has(str(c.get("time", ""))) else day)
 		return " ".join(parts)
 	return ("at the latest " if str(c.get("kind", "hand")) == "come" else "") + when(c.get("due"), tick)
 
@@ -146,7 +146,7 @@ static func take(book: Dictionary, e: Dictionary, me_id: int) -> void:
 				clauses.append({"by": int(c["by"]), "to": int(c["to"]), "what": c.get("what", {}), "due": c.get("due"),
 						"state": str(c.get("state", "open")), "kind": str(c.get("kind", "hand")),
 						"said": str(d.get("said", ""))})  # come-2: a vow's words, as the villager said them
-				for k in ["at", "place"]:  # plans-1
+				for k in ["at", "place", "time", "mine"]:  # plans-1, plan-hours; plans-2a: `mine`, the player's half
 					if c.get(k) != null:
 						clauses[-1][k] = c[k]
 			book[int(e["id"])] = clauses
@@ -165,9 +165,19 @@ static func take(book: Dictionary, e: Dictionary, me_id: int) -> void:
 						c["alone"] = 1
 				"breach":
 					c["state"] = "broken"
+					c["broke"] = int(e.get("tick", 0))
+					for x in book[cid]:  # plans-2a: the villager never came, so the player's half is void, unless a
+						if x != c and x.get("mine") != null and x["state"] == "open":  # `kept` (alone) follows
+							x["state"] = "done"
+							x["ended"] = int(e.get("tick", 0))
+							x["end"] = "void"
 				"missed":
 					if c.get("at") != null and d.get("due") != null:  # plans-1: the same hour, a day on
 						c["at"] = int(c["at"]) + int(d["due"]) - int(c["due"])
+					for x in book[cid]:  # plans-2a: the player's half follows the villager's hour
+						if x != c and x.get("mine") != null and x["state"] == "open":
+							x["at"] = c.get("at")
+							x["due"] = d.get("due")
 					c["due"] = d.get("due")  # it falls due again, or is handed over when the two next meet
 
 
@@ -193,12 +203,17 @@ static func lines(book: Dictionary, me_id: int, names: Dictionary, tick: int) ->
 				theirs.append([key, "%s owes you %s, %s. They said: \"%s\"" % [first, what, by(c, tick), said]])
 			elif c["state"] == "open":
 				theirs.append([key, "%s owes you %s %s." % [first, what, by(c, tick)]])
+			elif c["state"] == "done" and c.get("end", "kept") == "void":
+				pass  # plans-2a: they never came and nobody saw whether you did: nothing to say
 			elif c["state"] == "done" and int(c.get("ended", -DAY)) / DAY == tick / DAY:
 				var at := hhmm(int(c["ended"]))
 				var late: bool = c.get("end", "kept") == "mended"
 				var line := ""
 				if int(c["by"]) == me_id:
 					line = ("You went to find %s" % who) if come else ("You handed %s %s" % [who, what])
+					if come and c.get("place") != null and not late:  # plans-2a: your half of a meeting
+						line = ("You waited for %s %s" if c.get("alone") != null else "You met %s %s") % [
+								who, str(PLACES.get(str(c["place"]), "at the %s" % str(c["place"])))]
 				else:
 					line = ("%s came to find you" % first) if come else ("%s handed you %s" % [first, what])
 					if come and c.get("place") != null:  # plans-1
@@ -207,6 +222,11 @@ static func lines(book: Dictionary, me_id: int, names: Dictionary, tick: int) ->
 				line += (" late at %s and made good %s word." % [at, "your" if int(c["by"]) == me_id else "their"]) if late \
 						else " at %s, as promised." % at
 				ended.append([int(c["ended"]), "[color=#80d080]%s[/color]" % line])
+			elif c["state"] == "broken" and come and int(c["by"]) == me_id and c.get("mine") != null:
+				# plans-2a: made good by meeting them face to face before the end of the day after
+				var left: int = int(c.get("broke", 0)) / DAY + 1 - tick / DAY
+				var fix := "" if left < 0 else " Make good: find %s by %s." % [who, "tomorrow's bedtime" if left > 0 else "bedtime today"]
+				broken.append([key, "[color=#e07070]You broke your word to %s: you never came.%s[/color]" % [who, fix]])
 			elif c["state"] == "broken" and come and int(c["by"]) == me_id:
 				broken.append([key, "[color=#e07070]You broke your word to %s: you never came. Go to them and settle to make good.[/color]" % who])
 			elif c["state"] == "broken" and come:

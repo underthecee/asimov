@@ -1095,7 +1095,7 @@ def test_the_flag_starts_a_new_world_only_and_the_runner_takes_a_promise(tmp_pat
     live.main(["--out", str(tmp_path / "sc"), "--no-warm-up", "--agents", "8", "--contracts"] + build_2)
     assert serve.stakes["contracts"] == {} and {"things", "hold", "relay"} <= set(serve.stakes)
     live.main(["--out", str(tmp_path / "sb"), "--no-warm-up", "--agents", "8", "--sandbox"])
-    assert serve.stakes["contracts"] == {"propose": 1, "vows": 1, "between": 1}  # part of --sandbox since 2026-12-08
+    assert serve.stakes["contracts"] == {"propose": 1, "vows": 1, "between": 1, "plans": 1, "plans_mine": 1}  # part of --sandbox since 2026-12-08; plans since engine 85, the player's half since 86
 
 
 def test_the_clients_promise_rules_are_the_engines():

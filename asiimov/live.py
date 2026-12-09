@@ -84,7 +84,7 @@ class LiveRunner:
                  talk: dict | None = None, things: dict | None = None, hold: bool = False, relay: bool = False,
                  voice: bool = False, contracts: bool = False, come: bool = False, propose: bool = False,
                  vows: bool = False, meet: bool = False, hearsay: bool = False, between: bool = False,
-                 plans: bool = False):
+                 plans: bool = False, plans_mine: bool = False):
         self.out = out
         self.mind = mind
         if os.path.exists(os.path.join(out, "events.jsonl")):
@@ -94,7 +94,8 @@ class LiveRunner:
             self.run = persist.start(out, seed, agents, mind, order, {}, workers, snapshot_every=snapshot_every,
                                      mind_kind=mind_kind, talk=talk, things=things, hold=hold, relay=relay,
                                      voice=voice, contracts=contracts, come=come, propose=propose, vows=vows,
-                                     meet=meet, hearsay=hearsay, between=between, plans=plans)
+                                     meet=meet, hearsay=hearsay, between=between, plans=plans,
+                                     plans_mine=plans_mine)
             self.reopened = False
         self.sim = self.run.sim
         self.intents: dict[str, dict] = {}  # intent id -> {status, tick, slot, act, event | reason}
@@ -1293,7 +1294,9 @@ def narrator_from_args(args, kind: str):
 # minds are served (--answer-first, --plan-lane) is not a world flag and stays out of it.
 SANDBOX = {"things": True, "hold": True, "typed": True, "consent": "private", "relay": True, "relay_voice": True,
            "relay_come": True, "relay_hearsay": True, "contracts": True, "contracts_propose": True,
-           "contracts_vows": True, "contracts_between": True, "meet_work": True}
+           "contracts_vows": True, "contracts_between": True, "meet_work": True,
+           "contracts_plans": True,  # plans-1c (engine 85): plans joins with its guard, on words read 4 (Steering 2026-12-09 05:13Z)
+           "contracts_plans_mine": True}  # plans-2a (engine 86): the player's half joins on joon's card, 2026-12-09 07:23Z
 
 
 TOKEN_ENV = "ASIIMOV_LIVE_TOKEN"
@@ -1318,7 +1321,7 @@ def token_from(flag: str | None, path: str | None, env=None) -> str | None:
 
 def apply_sandbox(args) -> None:
     """--sandbox: the play session's world flags as one preset, so none can be left off (things, hold, typed, private
-    consent, relay with its voice, come and hearsay, contracts with propose, vows and between, and meet's work). On a
+    consent, relay with its voice, come and hearsay, contracts with propose, vows, between, plans and the player's half of a meeting, and meet's work). On a
     reopen, the usual checks refuse a world that was started without any of
     them: such a world reopens without --sandbox, as the world it is."""
     if not args.sandbox:
@@ -1392,7 +1395,11 @@ def main(argv=None):
     ap.add_argument("--contracts-plans", action="store_true",
                     help="plans-1, a new world only, with --contracts-vows: a villager's promise to come keeps the place "
                          "and the time the words name (\"meet me in the woods at dusk\"): it is there then and waits an "
-                         "hour. Not part of --sandbox until its words read passes")
+                         "hour. Part of --sandbox")
+    ap.add_argument("--contracts-plans-mine", action="store_true",
+                    help="plans-2a, a new world only, with --contracts-plans: a meeting at a place your own line names "
+                         "is your word too: a villager that waits its hour alone holds your broken word, which you "
+                         "make good by meeting them before the end of the next day. Part of --sandbox")
     ap.add_argument("--relay-hearsay", action="store_true",
                     help="relay-4, a new world only, with --relay: news passes on past its second hop as what "
                          "\"people say\", with no teller named, up to 7 hops. Part of --sandbox")
@@ -1409,7 +1416,7 @@ def main(argv=None):
     ap.add_argument("--sandbox", action="store_true",
                     help="the sandbox's play preset: --things --hold --typed --consent private --relay "
                          "--relay-voice --relay-come --relay-hearsay --contracts --contracts-propose --contracts-vows "
-                         "--contracts-between --meet-work, together")
+                         "--contracts-between --contracts-plans --meet-work, together")
     ap.add_argument("--think", type=int, choices=[1, 2], default=0,
                     help="think-1, a new world with --consent private: the private decision thinks first, in one "
                          "short sentence (1) or two or three (2); the thought is logged and never shown")
@@ -1493,12 +1500,15 @@ def main(argv=None):
         raise SystemExit("--contracts-between goes with --contracts-propose")
     if args.contracts_plans and not args.contracts_vows:
         raise SystemExit("--contracts-plans goes with --contracts-vows")
+    if args.contracts_plans_mine and not args.contracts_plans:
+        raise SystemExit("--contracts-plans-mine goes with --contracts-plans")
     runner = LiveRunner(args.out, mind, args.seed, args.agents, mind_kind=kind,
                         workers=args.workers or (64 if kind == "llm" else 1), talk=talk_params(args.consent, args.typed, args.think),
                         things=json.loads(json.dumps(THING_DEFAULTS)) if args.things else None, hold=args.hold,
                         relay=args.relay, voice=args.relay_voice, contracts=args.contracts, come=args.relay_come,
                         propose=args.contracts_propose, vows=args.contracts_vows, meet=args.meet_work,
-                        hearsay=args.relay_hearsay, between=args.contracts_between, plans=args.contracts_plans)
+                        hearsay=args.relay_hearsay, between=args.contracts_between, plans=args.contracts_plans,
+                        plans_mine=args.contracts_plans_mine)
     preset = "; --sandbox sets it, so reopen this world without --sandbox" if args.sandbox else ""
     if args.contracts and "contracts" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --contracts; it applies to a new world{preset}")
@@ -1522,6 +1532,8 @@ def main(argv=None):
         raise SystemExit(f"{args.out} was started without --contracts-vows; it applies to a new world{preset}")
     if args.contracts_plans and not runner.sim.state.get("stakes", {}).get("contracts", {}).get("plans"):
         raise SystemExit(f"{args.out} was started without --contracts-plans; it applies to a new world{preset}")
+    if args.contracts_plans_mine and not runner.sim.state.get("stakes", {}).get("contracts", {}).get("plans_mine"):
+        raise SystemExit(f"{args.out} was started without --contracts-plans-mine; it applies to a new world{preset}")
     if args.contracts_between and not runner.sim.state.get("stakes", {}).get("contracts", {}).get("between"):
         raise SystemExit(f"{args.out} was started without --contracts-between; it applies to a new world{preset}")
     params = runner.sim._talk_params()
@@ -1546,7 +1558,7 @@ def main(argv=None):
     print(f"{'reopened' if runner.reopened else 'new world'} {args.out} at tick {runner.sim.state['tick']}, "
           f"engine {ENGINE_VERSION}, consent {consent}{', typed' if params['typed'] else ''}"
           f"{', relay' + ''.join(w for k, w in (('voice', ' with voice'), ('come', ' and come'), ('hearsay', ' and hearsay')) if k in relay) if relay else ''}"
-          f"{', contracts' + ''.join(w for k, w in (('propose', ' with propose'), ('vows', ' and vows'), ('between', ' and between'), ('plans', ' and plans')) if contracts.get(k)) if contracts is not None else ''}"
+          f"{', contracts' + ''.join(w for k, w in (('propose', ' with propose'), ('vows', ' and vows'), ('between', ' and between'), ('plans', ' and plans'), ('plans_mine', ' and my half')) if contracts.get(k)) if contracts is not None else ''}"
           f"{', talk at work' if runner.sim._meet_work() else ''}, "
           f"ws://{args.host}:{args.port}/", file=sys.stderr, flush=True)
     narrator = narrator_from_args(args, kind)
