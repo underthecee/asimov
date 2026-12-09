@@ -750,7 +750,7 @@ def test_launch_comes_ready_and_stops_cleanly(tmp_path):
         assert oct(os.stat(ready).st_mode & 0o777) == "0o600"
         info = json.loads(ready.read_text())
         assert set(info) == {"port", "url", "upstream", "live_pid"}
-        cmd = subprocess.run(["ps", "-o", "command=", "-p", str(info["live_pid"])], capture_output=True,
+        cmd = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(info["live_pid"])], capture_output=True,
                              text=True).stdout
         token = cmd.split("--token ")[1].split()[0]
         assert len(token) >= 24 and token not in ready.read_text()
