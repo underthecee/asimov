@@ -188,6 +188,41 @@ func _words() -> String:
 	Promises.take(pb, plan[2], 3)
 	if Promises.lines(pb, 3, names, 116) != ["[color=#80d080]Ari waited for you in the woods at 19:10, as promised.[/color]"]:
 		return "the list reads %s for a promise kept alone" % [Promises.lines(pb, 3, names, 116)]
+	# plans-2a (engine 86): a meeting at a place your own line names is your word too
+	var half: Dictionary = meet[0].duplicate(true)
+	half.merge({"by": 3, "to": 4, "mine": 1}, true)
+	var both: Dictionary = ev.call(60, "contract", 4, 81, {"parties": [4, 3], "with": 3, "clauses": [meet[0], half], "proposed": 1, "vow": 49})
+	if Words.describe(both, who, names) != "[color=#80d080]Ari and you make a promise: Ari owes you a visit in the woods at dusk today; you owe Ari a visit in the woods at dusk today.[/color]":
+		return "a meeting with your half reads \"%s\"" % Words.describe(both, who, names)
+	var hb := {}
+	Promises.take(hb, both, 3)
+	if Promises.lines(hb, 3, names, 81) != ["You owe Ari a visit in the woods at dusk today.", "Ari owes you a visit in the woods at dusk today."]:
+		return "the list reads %s for a meeting with your half" % [Promises.lines(hb, 3, names, 81)]
+	var met := hb.duplicate(true)
+	Promises.take(met, ev.call(61, "kept", 4, 108, {"contract": 60, "clause": 0, "to": 3, "gives": {}, "place": "woods"}), 3)
+	Promises.take(met, ev.call(62, "kept", 3, 108, {"contract": 60, "clause": 1, "to": 4, "gives": {}, "place": "woods"}), 3)
+	if Promises.lines(met, 3, names, 109) != ["[color=#80d080]Ari met you in the woods at 18:00, as promised.[/color]",
+			"[color=#80d080]You met Ari in the woods at 18:00, as promised.[/color]"]:
+		return "the list reads %s for a meeting kept by both" % [Promises.lines(met, 3, names, 109)]
+	var stood := hb.duplicate(true)
+	Promises.take(stood, ev.call(63, "kept", 4, 112, {"contract": 60, "clause": 0, "to": 3, "gives": {}, "place": "woods", "alone": 1}), 3)
+	var mybreach: Dictionary = ev.call(64, "breach", 3, 112, {"contract": 60, "clause": 1, "to": 4, "owed": {}, "why": "wouldn't", "cost": 100, "mend": 1})
+	Promises.take(stood, mybreach, 3)
+	if Words.describe(mybreach, who, names) != "[color=#e07070]You broke your word to Ari: you never came.[/color]":
+		return "standing Ari up reads \"%s\"" % Words.describe(mybreach, who, names)
+	var red := "[color=#e07070]You broke your word to Ari: you never came.%s[/color]"
+	for want in [[113, red % " Make good: find Ari by tomorrow's bedtime."], [150, red % " Make good: find Ari by bedtime today."], [290, red % ""]]:
+		var seen: Array = Promises.lines(stood, 3, names, want[0])
+		if not seen.has(want[1]):
+			return "the list reads %s at tick %d after standing Ari up" % [seen, want[0]]
+	var never := hb.duplicate(true)
+	Promises.take(never, ev.call(65, "breach", 4, 112, {"contract": 60, "clause": 0, "to": 3, "owed": {}, "why": "wouldn't", "cost": 100}), 3)
+	if Promises.lines(never, 3, names, 113) != ["[color=#e07070]Ari broke their word to you: they never came.[/color]"]:
+		return "the list reads %s where Ari never came and you didn't either" % [Promises.lines(never, 3, names, 113)]
+	Promises.take(never, ev.call(66, "kept", 3, 112, {"contract": 60, "clause": 1, "to": 4, "gives": {}, "place": "woods", "alone": 1}), 3)
+	if Promises.lines(never, 3, names, 113) != ["[color=#e07070]Ari broke their word to you: they never came.[/color]",
+			"[color=#80d080]You waited for Ari in the woods at 18:40, as promised.[/color]"]:
+		return "the list reads %s where Ari never came and you waited" % [Promises.lines(never, 3, names, 113)]
 	# come-2: the list quotes the time the villager named beside the world's deadline, and says when it was kept
 	var vq := {}
 	var told_vow: Dictionary = vow[0].duplicate(true)

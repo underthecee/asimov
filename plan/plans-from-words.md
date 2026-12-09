@@ -171,3 +171,27 @@ clause in order ("fetch bread, then meet me at the plaza").
 - **Steering, 05:22Z: plan-hours and plans-1c go as ONE PR, #189, and ONE number, engine 85.** Two numbers in one PR would break "main + 1 at merge" and leave an 85 that main never had. The 86 number is withdrawn. #189 carries plan-hours, plans-1c (the place guard and today/tomorrow/a later day) and `plans` in `--sandbox`. It records one golden for the combined head, with off worlds equal to 84 but for the name.
   - Conditions: Review PASS on both parts (the patch review now running counts), green CI, the invariants holding the guard from the log, and test_sandbox_preset = s17 + plans.
   - One merge card for joon.
+- **#189's Review fixes at 8557c98 (05:40Z), accepted.**
+  - F1: a time is tomorrow's only when no hour of its window is left today that the villager can reach and be awake for. Side effect: a time today that the villager would sleep through becomes tomorrow's, where before the place was gone to at once. Steering accepts it, because the player's promise list and the notes name the day that's held, so the move is visible.
+  - F2: a timed promise with no place is kept by being together within the hour.
+  - "Market-day" isn't the market.
+  - Read 4 stands (prompt untouched, 0 guard changes on 720 rows). The 85 sign-off carries over to 8557c98 on the same conditions.
+- **Engine 85 = plan-hours + plans-1c, #189, merged at 06:08:44Z on joon's 06:08Z tap** (squash, main c47ab6e). Main is engine 85, and **`plans` is in `--sandbox`**. Step 1 is done. Still owed: the next real-minds run reports vow and answer p95 with plans on, and plans comes out of the preset if answer p95 is over 3.27 s. Steps 2 and 3 wait on joon's choice between building on and playing 85 first.
+
+## Steering on step 2a, "the player's half", 2026-12-09 06:11Z (date -u)
+joon tapped "Start step 2 now" at 06:09Z. **2a = engine 86 provisional**, after #189 (85). No new reading, $0. Ruled as the plans thread proposed, with three changes:
+- **The player's clause exists only when the player's own line names the place** (plan_named on the line alone). It has the same place and time as the villager's.
+- **Verdicts by what the villager saw:**
+  - they met within the hour: both clauses are kept;
+  - the villager waited alone: its clause is kept alone, and the player's is a breach;
+  - the villager never came: the player's clause is kept alone if the player stood there within the hour, otherwise **void**. Void is a new clause state, with no cost and no belief, because nobody saw it. The client's list drops void clauses.
+- **Change 1, why the player broke it:** "wouldn't" for a no-show, and "late" only if the player reached the place after the hour while the villager was still there. The belief never carries why, as now.
+- **Change 2, the player can make good:** a broken player clause is mended if the player meets the villager face to face before the end of the next day, the same clock as G2's vow mend. The player's list shows "Make good: find Ari by tomorrow's bedtime". A player with no way back from one missed meeting would be harsher than the rule for villagers.
+- **Change 3, the stake:** its own part `plans_mine`, off by default as proposed. Because joon asked for step 2 now, **the merge card offers both options:** merge with `plans_mine` in `--sandbox`, or merge it off. joon picks once.
+- **Gates:**
+  - test_plans.py covers met, waited alone, never came (kept alone or void) and mended;
+  - invariants: a vow contract holds 2 clauses only under `plans_mine`, and void only where the villager's own clause is a breach;
+  - replays, with golden 86 = 85 but the name;
+  - check 1's tool with plans + plans_mine on, 0 in every class;
+  - Review.
+- **2b (bring/fetch)** gets its own design after 2a: the word guard on goods, the ledger check and one read. Food-later's read failed on 32B (2026-12-05), so the stop rule applies from the start: two failed reads end rewording.
