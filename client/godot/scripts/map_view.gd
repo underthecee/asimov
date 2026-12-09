@@ -38,6 +38,7 @@ var _ask_from := -1         # clean view: whose ask is on the screen, and since 
 var _ask_at := 0.0
 var _ask_line := ""          # clean view: the ask's words as shaped in _ask_para
 var _ask_para: TextParagraph = null
+var _ask_bottom := -1.0  # clean view: where the ask's plate ends once eased in (the arrival card sits below)
 var _brief_key := ""         # clean view: the arrival card's lines and width as shaped in _brief_paras
 var _brief_paras := []
 
@@ -572,6 +573,7 @@ func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
 	var ask := Game.ask_prompt(v)
 	if ask.is_empty():
 		_ask_from = -1
+		_ask_bottom = -1.0
 	else:
 		if int(ask["from"]) != _ask_from:
 			_ask_from = int(ask["from"])
@@ -587,6 +589,7 @@ func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
 			_ask_para.add_string(_ask_line, ThemeDB.fallback_font, Look.FS)
 		var tp := _ask_para
 		var ts := tp.get_size()
+		_ask_bottom = 14.0 + ts.y + 52.0
 		var pairs := [["Y", "give"], ["N", "not now"]]
 		var aw := maxf(ts.x, Look.keys_width(pairs)) + 28.0
 		var abox := Rect2(Vector2((size.x - aw) / 2.0, 14.0 - 14.0 * (1.0 - a)), Vector2(aw, ts.y + 52.0))
@@ -609,7 +612,7 @@ func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
 	Look.keys(self, hbox.position + Vector2(12, 5), hints)
 
 
-func _draw_game_brief(now: float, size: Vector2, v: Dictionary) -> void:
+func _draw_game_brief(now: float, size: Vector2, _v: Dictionary) -> void:
 	## The arrival card (onboard_card.gd), top right on a plate edged in your colour: it eases down as it opens and
 	## fades as it goes. Only drawn, never a Control, so a click on it lands on the map.
 	if player == null or not player.brief_on or player.brief_lines.is_empty():
@@ -640,7 +643,7 @@ func _draw_game_brief(now: float, size: Vector2, v: Dictionary) -> void:
 	for tp in _brief_paras:
 		h += tp.get_size().y + 4.0
 	h += 8.0 + rows.size() * 28.0 + 6.0
-	var top := 132.0 if not Game.ask_prompt(v).is_empty() else 16.0
+	var top := _ask_bottom + 12.0 if _ask_bottom >= 0.0 else 16.0
 	var box := Rect2(Vector2(size.x - w - 16.0, top - 10.0 * (1.0 - a)), Vector2(w, h))
 	Look.plate(self, box, Color(Look.YOU, 0.55), a)
 	var y := box.position.y + 14.0
