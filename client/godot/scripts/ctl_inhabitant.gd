@@ -17,6 +17,7 @@ const Offer := preload("res://scripts/offer_box.gd")
 const Promises := preload("res://scripts/promise_list.gd")
 const Game := preload("res://scripts/game_rules.gd")
 const Look := preload("res://scripts/game_look.gd")
+const Card := preload("res://scripts/onboard_card.gd")
 
 const SIDE_SPLIT := 0.6  # the share of the right column above "What you can do": you, your day and who is here
 const WAIT_LINES := 2    # the line under "What you can do" keeps this many lines' height, whatever it says
@@ -97,6 +98,12 @@ var glide := Vector2.ZERO    # clean view: where your body is drawn when the key
 var glide_set := false
 var floaters := []           # clean view: what you just got or gave, rising off your body: {text, good, born}
 var goods_at := {}           # clean view: "food" / "coin" -> [when its count last changed, in seconds, +1 or -1]
+var brief_on := false        # clean view: the arrival card (onboard_card.gd) is shown in this launch at all
+var brief_open := false      # ... it is on the screen now (H shows or hides it; walking, talking or E puts it away)
+var brief_at := -99.0        # ... when it last opened or closed, in seconds, for its ease
+var brief_lines := []        # ... its lines [text, colour, bold], from the last view
+var brief_cues := []         # ... and the keys under it
+var brief_shown := false     # ... it has opened once, on the welcome
 
 
 func setup(args: Dictionary) -> void:
@@ -116,6 +123,7 @@ func setup(args: Dictionary) -> void:
 	trade_once = args.has("trade")
 	deal_once = args.has("deal")
 	deal_loan = str(args.get("deal", "")) == "loan"
+	brief_on = Card.enabled(args, OS.has_feature("web"), game)
 
 
 func layout(width: float) -> void:
@@ -506,6 +514,8 @@ func _build_game_ui() -> void:
 
 func _chat_show() -> void:
 	## Enter or T: the chat line opens and takes the keys; Esc or a sent line gives them back to your feet.
+	if brief_open:
+		_brief_set(false)
 	chat_open = true
 	ui["chat_row"].visible = true
 	ui["talk_line"].grab_focus()
@@ -539,6 +549,21 @@ func _chat_draw() -> void:
 	if chat_open:
 		ui["chat_to"].text = "Waiting to be heard\u2026" if pending.has("say_to") else Game.aim_label(aim_now, names)
 		ui["chat_to"].add_theme_color_override("font_color", Look.YOU if str(aim_now.get("how", "")) != "" or pending.has("say_to") else Look.BAD)
+
+
+func _brief_set(open: bool) -> void:
+	if brief_open != open:
+		brief_open = open
+		brief_at = Time.get_ticks_msec() / 1000.0
+
+
+func _brief_build() -> void:
+	## The arrival card's lines from the view now: shown or not, they follow the clock, so H brings back what is true.
+	if not brief_on or client == null or client.view.is_empty():
+		return
+	var family: Array = client.welcome.get("world", {}).get("family", [])
+	brief_lines = Card.lines(client.me, family, client.view, client.seen_events, names, client.ticks_per_day())
+	brief_cues = Card.cues(client.view, str(names.get(near_to, "")))
 
 
 func _spots(ids: Array) -> Dictionary:
@@ -653,6 +678,11 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 	walk_place = m["view"].get("place")
 	_refresh_inhabit()
 	get_tree().create_timer(1.0).timeout.connect(_catch_up)  # the backlog follows the welcome in chunks
+	if brief_on:
+		_brief_build()
+		if not brief_shown:
+			brief_shown = true
+			_brief_set(true)
 
 
 func _catch_up() -> void:
@@ -848,6 +878,8 @@ func _on_inhabit_tick(m: Dictionary) -> void:
 		pending = {}  # its receipt is in this tick's lines
 	_plan_run()
 	_refresh_inhabit()
+	if brief_on:
+		_brief_build()
 
 
 func _on_early(m: Dictionary) -> void:
@@ -862,6 +894,8 @@ func _on_early(m: Dictionary) -> void:
 	_lost_lines(m["events"])
 	_plan_run()
 	_refresh_inhabit()
+	if brief_on:
+		_brief_build()
 
 
 func on_ack(m: Dictionary) -> void:
@@ -1292,6 +1326,8 @@ func _walk_keys(delta: float) -> void:
 	var now := Time.get_ticks_msec() / 1000.0
 	var per_tick := int(client.welcome["world"]["map"]["walk"])
 	if dir != Vector2i.ZERO:
+		if brief_open:
+			_brief_set(false)
 		if not walking:
 			walking = true
 			walk_pos = engine
@@ -1341,6 +1377,8 @@ func _walk_lines(evs: Array) -> void:
 
 func _e_key() -> void:
 	## E: what can be done here, with whoever stands nearest and at this place, picked with 1 to 9.
+	if brief_open:
+		_brief_set(false)
 	e_head = ""
 	e_sofar = ""
 	deal = {}
@@ -1477,10 +1515,14 @@ func _game_input(ev: InputEvent) -> void:
 			_e_key()
 		elif ev.keycode == KEY_ESCAPE:
 			e_items = []
+			if brief_open:
+				_brief_set(false)
 		elif ev.keycode == KEY_BACKSPACE and not e_items.is_empty() and e_head != "":
 			_deal_back()
 		elif ev.keycode >= KEY_1 and ev.keycode <= KEY_9 and not e_items.is_empty():
 			_e_pick(ev.keycode - KEY_1)
+		elif brief_on and (ev.physical_keycode == KEY_H or ev.unicode == 63):  # H or ?: the arrival card again, or away
+			_brief_set(not brief_open)
 		elif not ask.is_empty() and ev.physical_keycode in [KEY_Y, KEY_N]:
 			var act := "agree" if ev.physical_keycode == KEY_Y else "decline"
 			_choose(act, int(ask["from"]), "", Words.action_label(act, str(names.get(int(ask["from"]), "them"))))
@@ -1493,6 +1535,8 @@ func _game_input(ev: InputEvent) -> void:
 			zoom = clampf(zoom * (1.1 if ev.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.1), Game.ZOOM[0], Game.ZOOM[1])
 		elif ev.button_index == MOUSE_BUTTON_LEFT:
 			get_viewport().gui_release_focus()  # a click on the map gives the keys back to your feet
+			if brief_open:
+				_brief_set(false)
 		get_viewport().set_input_as_handled()
 
 

@@ -38,6 +38,8 @@ var _ask_from := -1         # clean view: whose ask is on the screen, and since 
 var _ask_at := 0.0
 var _ask_line := ""          # clean view: the ask's words as shaped in _ask_para
 var _ask_para: TextParagraph = null
+var _brief_key := ""         # clean view: the arrival card's lines and width as shaped in _brief_paras
+var _brief_paras := []
 
 
 func _ready() -> void:
@@ -416,6 +418,7 @@ func _draw_game() -> void:
 	player.floaters = player.floaters.filter(func(x): return now - float(x["born"]) < 1.8)
 	_draw_game_e_list(now, size)
 	_draw_game_hud(now, v, size)
+	_draw_game_brief(now, size, v)
 
 
 static func _step(now: float, id: int, px: float) -> float:
@@ -604,6 +607,52 @@ func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
 	var hbox := Rect2(Vector2(12, size.y - 42.0), Vector2(Look.keys_width(hints) + 24.0, 32.0))
 	Look.plate(self, hbox, Look.EDGE, 0.9)
 	Look.keys(self, hbox.position + Vector2(12, 5), hints)
+
+
+func _draw_game_brief(now: float, size: Vector2, v: Dictionary) -> void:
+	## The arrival card (onboard_card.gd), top right on a plate edged in your colour: it eases down as it opens and
+	## fades as it goes. Only drawn, never a Control, so a click on it lands on the map.
+	if player == null or not player.brief_on or player.brief_lines.is_empty():
+		return
+	var el := now - player.brief_at
+	var a := Look.ease_out(el / 0.25)
+	if not player.brief_open:
+		if el >= 0.15:
+			return
+		a = 1.0 - el / 0.15
+	var w := minf(440.0, size.x * 0.42)
+	var inner := w - 28.0
+	var key := "%d|%s" % [int(inner), str(player.brief_lines)]
+	if key != _brief_key:  # shaped once a change, not each frame
+		_brief_key = key
+		_brief_paras = []
+		for l in player.brief_lines:
+			var tp := TextParagraph.new()
+			tp.width = inner
+			tp.add_string(str(l[0]), Look.bold() if l[2] else ThemeDB.fallback_font, Look.FS)
+			_brief_paras.append(tp)
+	var rows := [[]]  # the keys, in as many rows as the card's width needs
+	for c in player.brief_cues:
+		if not rows[-1].is_empty() and Look.keys_width(rows[-1] + [c]) > inner:
+			rows.append([])
+		rows[-1].append(c)
+	var h := 14.0
+	for tp in _brief_paras:
+		h += tp.get_size().y + 4.0
+	h += 8.0 + rows.size() * 28.0 + 6.0
+	var top := 132.0 if not Game.ask_prompt(v).is_empty() else 16.0
+	var box := Rect2(Vector2(size.x - w - 16.0, top - 10.0 * (1.0 - a)), Vector2(w, h))
+	Look.plate(self, box, Color(Look.YOU, 0.55), a)
+	var y := box.position.y + 14.0
+	for i in _brief_paras.size():
+		var tp: TextParagraph = _brief_paras[i]
+		var col: Color = player.brief_lines[i][1]
+		tp.draw(get_canvas_item(), Vector2(box.position.x + 14.0, y), Color(col, col.a * a))
+		y += tp.get_size().y + 4.0
+	y += 8.0
+	for r in rows:
+		Look.keys(self, Vector2(box.position.x + 14.0, y), r, a)
+		y += 28.0
 
 
 func _draw_fog(centre: Vector2, clear: float, fade: float, alpha: float, size: Vector2) -> void:
