@@ -166,6 +166,28 @@ func _words() -> String:
 	Promises.take(vb, vow[0], 3)
 	if Promises.lines(vb, 3, names, 81) != ["Ari owes you a visit at the latest by bedtime tomorrow."]:
 		return "the list reads %s for a promise to come" % [Promises.lines(vb, 3, names, 81)]
+	# plans-1 (engine 83): a promise to come with a place and a time says them, kept by meeting there or by waiting
+	var meet := [{"by": 4, "to": 3, "kind": "come", "what": {}, "due": 114, "state": "open", "event": null,
+			"at": 108, "place": "woods"}]
+	var plan := [
+		ev.call(50, "contract", 4, 81, {"parties": [4, 3], "with": 3, "clauses": meet, "proposed": 1, "vow": 49}),
+		ev.call(51, "kept", 4, 108, {"contract": 50, "clause": 0, "to": 3, "gives": {}, "place": "woods"}),
+		ev.call(52, "kept", 4, 115, {"contract": 50, "clause": 0, "to": 3, "gives": {}, "place": "woods", "alone": 1})]
+	var psaid: Array = plan.map(func(e): return Words.describe(e, who, names))
+	var pshould := [
+		"[color=#80d080]Ari and you make a promise: Ari owes you a visit in the woods at dusk today.[/color]",
+		"[color=#80d080]Ari met you in the woods, as promised.[/color]",
+		"[color=#80d080]Ari waited for you in the woods for an hour, as promised.[/color]"]
+	for i in pshould.size():
+		if psaid[i] != pshould[i]:
+			return "planned promise line %d reads \"%s\", not \"%s\"" % [i, psaid[i], pshould[i]]
+	var pb := {}
+	Promises.take(pb, plan[0], 3)
+	if Promises.lines(pb, 3, names, 81) != ["Ari owes you a visit in the woods at dusk today."]:
+		return "the list reads %s for a promise to meet" % [Promises.lines(pb, 3, names, 81)]
+	Promises.take(pb, plan[2], 3)
+	if Promises.lines(pb, 3, names, 116) != ["[color=#80d080]Ari waited for you in the woods at 19:10, as promised.[/color]"]:
+		return "the list reads %s for a promise kept alone" % [Promises.lines(pb, 3, names, 116)]
 	# come-2: the list quotes the time the villager named beside the world's deadline, and says when it was kept
 	var vq := {}
 	var told_vow: Dictionary = vow[0].duplicate(true)

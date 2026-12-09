@@ -83,7 +83,8 @@ class LiveRunner:
                  snapshot_every: int = TICKS_PER_DAY, mind_kind: str | None = None, workers: int = 1,
                  talk: dict | None = None, things: dict | None = None, hold: bool = False, relay: bool = False,
                  voice: bool = False, contracts: bool = False, come: bool = False, propose: bool = False,
-                 vows: bool = False, meet: bool = False, hearsay: bool = False, between: bool = False):
+                 vows: bool = False, meet: bool = False, hearsay: bool = False, between: bool = False,
+                 plans: bool = False):
         self.out = out
         self.mind = mind
         if os.path.exists(os.path.join(out, "events.jsonl")):
@@ -93,7 +94,7 @@ class LiveRunner:
             self.run = persist.start(out, seed, agents, mind, order, {}, workers, snapshot_every=snapshot_every,
                                      mind_kind=mind_kind, talk=talk, things=things, hold=hold, relay=relay,
                                      voice=voice, contracts=contracts, come=come, propose=propose, vows=vows,
-                                     meet=meet, hearsay=hearsay, between=between)
+                                     meet=meet, hearsay=hearsay, between=between, plans=plans)
             self.reopened = False
         self.sim = self.run.sim
         self.intents: dict[str, dict] = {}  # intent id -> {status, tick, slot, act, event | reason}
@@ -1388,6 +1389,10 @@ def main(argv=None):
                     help="G2, a new world only, with --contracts-propose and --relay-come: a villager that tells you "
                          "face to face it will come by later is held to it: it comes to you by its bedtime tomorrow, or "
                          "has broken its word, and may make good by coming the day after. Part of --sandbox")
+    ap.add_argument("--contracts-plans", action="store_true",
+                    help="plans-1, a new world only, with --contracts-vows: a villager's promise to come keeps the place "
+                         "and the time the words name (\"meet me in the woods at dusk\"): it is there then and waits an "
+                         "hour. Not part of --sandbox until its words read passes")
     ap.add_argument("--relay-hearsay", action="store_true",
                     help="relay-4, a new world only, with --relay: news passes on past its second hop as what "
                          "\"people say\", with no teller named, up to 7 hops. Part of --sandbox")
@@ -1484,12 +1489,14 @@ def main(argv=None):
         raise SystemExit("--contracts-vows goes with --contracts-propose and --relay-come")
     if args.contracts_between and not args.contracts_propose:
         raise SystemExit("--contracts-between goes with --contracts-propose")
+    if args.contracts_plans and not args.contracts_vows:
+        raise SystemExit("--contracts-plans goes with --contracts-vows")
     runner = LiveRunner(args.out, mind, args.seed, args.agents, mind_kind=kind,
                         workers=args.workers or (64 if kind == "llm" else 1), talk=talk_params(args.consent, args.typed, args.think),
                         things=json.loads(json.dumps(THING_DEFAULTS)) if args.things else None, hold=args.hold,
                         relay=args.relay, voice=args.relay_voice, contracts=args.contracts, come=args.relay_come,
                         propose=args.contracts_propose, vows=args.contracts_vows, meet=args.meet_work,
-                        hearsay=args.relay_hearsay, between=args.contracts_between)
+                        hearsay=args.relay_hearsay, between=args.contracts_between, plans=args.contracts_plans)
     preset = "; --sandbox sets it, so reopen this world without --sandbox" if args.sandbox else ""
     if args.contracts and "contracts" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --contracts; it applies to a new world{preset}")
@@ -1511,6 +1518,8 @@ def main(argv=None):
         raise SystemExit(f"{args.out} was started without --meet-work; it applies to a new world{preset}")
     if args.contracts_vows and not runner.sim.state.get("stakes", {}).get("contracts", {}).get("vows"):
         raise SystemExit(f"{args.out} was started without --contracts-vows; it applies to a new world{preset}")
+    if args.contracts_plans and not runner.sim.state.get("stakes", {}).get("contracts", {}).get("plans"):
+        raise SystemExit(f"{args.out} was started without --contracts-plans; it applies to a new world{preset}")
     if args.contracts_between and not runner.sim.state.get("stakes", {}).get("contracts", {}).get("between"):
         raise SystemExit(f"{args.out} was started without --contracts-between; it applies to a new world{preset}")
     params = runner.sim._talk_params()
@@ -1535,7 +1544,7 @@ def main(argv=None):
     print(f"{'reopened' if runner.reopened else 'new world'} {args.out} at tick {runner.sim.state['tick']}, "
           f"engine {ENGINE_VERSION}, consent {consent}{', typed' if params['typed'] else ''}"
           f"{', relay' + ''.join(w for k, w in (('voice', ' with voice'), ('come', ' and come'), ('hearsay', ' and hearsay')) if k in relay) if relay else ''}"
-          f"{', contracts' + ''.join(w for k, w in (('propose', ' with propose'), ('vows', ' and vows'), ('between', ' and between')) if contracts.get(k)) if contracts is not None else ''}"
+          f"{', contracts' + ''.join(w for k, w in (('propose', ' with propose'), ('vows', ' and vows'), ('between', ' and between'), ('plans', ' and plans')) if contracts.get(k)) if contracts is not None else ''}"
           f"{', talk at work' if runner.sim._meet_work() else ''}, "
           f"ws://{args.host}:{args.port}/", file=sys.stderr, flush=True)
     narrator = narrator_from_args(args, kind)
