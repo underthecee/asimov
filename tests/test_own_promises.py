@@ -3,6 +3,8 @@ promises, an answer whose listener owes anyone, or broke its word to anyone and 
 promises" with those, newest first, up to 3, in contract-1's words, with no reading of the line; with nothing to list
 there is no section. The tail states only what the
 two in the talk owe each other, so "Do you owe anyone anything?" got "no" beside a clause open to someone else."""
+import pytest
+
 from asiimov.contracts import PROMISES_SHOWN
 from asiimov.memory import PROMISES_HEADING
 from asiimov.sim import TICKS_PER_DAY, offer_side
@@ -71,3 +73,50 @@ def test_newest_first_up_to_three_and_how_many_more(monkeypatch):
     assert sim._own_promises(t) == [f"I owe {names[3]} 4 food by dusk tomorrow.",
                                     f"I owe {names[2]} 3 food by dusk tomorrow.",
                                     f"I owe {names[1]} 2 food by dusk tomorrow.", "And 1 more."]
+
+
+@pytest.fixture(scope="module")
+def twice():
+    """own-promises-2 (Steering 2026-12-09 13:54Z): a world where every promise is broken (keep_base 0), run until
+    villager 40 has broken its word twice to villager 11 and made good neither (contract-3: the wronged one lent
+    again, its yes halved)."""
+    from test_between import run_checked
+    sim = village(seed=7, n=60, keep_base=0)
+    assert run_checked(sim, 506) == []
+    return sim
+
+
+def test_every_unmended_breach_to_one_villager_is_listed(twice):
+    sim = twice
+    a, w = sim.state["agents"][40], sim.state["agents"][11]
+    two = [e.id for e in sim.events if e.kind == "breach" and (e.actor, e.data["to"]) == (40, 11)
+           and not any(m.kind == "mended" and m.data["breach"] == e.id for m in sim.events)]
+    assert len(two) >= 2 and sim._unmended(40, 11) == two and sim._broken_to(w, 40) == two[-1]
+    every = [e.id for e in sim.events if e.kind == "breach" and e.actor == 40
+             and not any(m.kind == "mended" and m.data["breach"] == e.id for m in sim.events)]
+    assert sim._unmended(40) == every
+    lines = sim._own_promises(a)
+    n = len(sim._owed(40)) + len(every)
+    assert len(lines) == min(n, PROMISES_SHOWN) + (n > PROMISES_SHOWN)
+    if n > PROMISES_SHOWN:
+        assert lines[-1] == f"And {n - PROMISES_SHOWN} more."
+    if n <= PROMISES_SHOWN:
+        assert sum(x.startswith(f"I broke my word to {w['name']}:") for x in lines) == len(two)
+
+
+def test_making_good_one_of_two_leaves_the_other_standing(twice):
+    import copy
+    sim = copy.deepcopy(twice)
+    o, w = sim.state["agents"][40], sim.state["agents"][11]
+    first, last = sim._unmended(40, 11)[:2]
+    for bid in (first, last):
+        for k, v in sim.events[bid].data["owed"].items():
+            o["inv"][k] += v
+    sim._mend(o, w, first, None)
+    assert sim._unmended(40, 11)[0] != first and sim._broken_to(w, 40) is not None
+    assert w["belief_causes"]["broke:40"] == sim._unmended(40, 11)[-1] and "late:40" in w["beliefs"]
+    for bid in list(sim._unmended(40, 11)):
+        for k, v in sim.events[bid].data["owed"].items():
+            o["inv"][k] += v
+        sim._mend(o, w, bid, None)
+    assert sim._broken_to(w, 40) is None and "broke:40" not in w["beliefs"]
