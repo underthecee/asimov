@@ -5,7 +5,7 @@ unattended run (asiimov/soak.py, which counts them and keeps going). Each check 
 violation strings instead of raising, so a long run can report every one it hits.
 """
 from .claims import COME_ASK, CUT, RANK, WORDS, words
-from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, SLOTS, counts_ok, due_words
+from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, PLAN_PLACES, PLAN_WAIT, PLAN_WHEN, SLOTS, counts_ok, due_words
 from .events import ORIGINS, Event
 from .sim import (
     DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
@@ -380,6 +380,10 @@ def contract_violations(sim: Sim) -> list[str]:
             come = c["kind"] == "come"  # G2: a promise to come hands nothing over and falls due at a bedtime
             ok = ok and c["kind"] in KINDS and {c["by"], c["to"]} == set(r["parties"]) and offer_side_ok(c["what"]) \
                 and offer_empty(c["what"]) == come and (not come or (cfg.get("vows") == 1 and len(r["clauses"]) == 1))
+            if "at" in c or "place" in c:  # plans-1: a come's slots, only with `plans`: a time, and a place of the map
+                ok = ok and come and cfg.get("plans") == 1 and type(c.get("at")) is int \
+                    and (c["state"] != "open" or c["due"] == c["at"] + PLAN_WAIT) \
+                    and ("place" not in c or (c["place"] in PLAN_PLACES and c["place"] in sim.map["places"]))
             if c["state"] == "open":
                 ok = ok and type(c["due"]) is int and (come or c["due"] % TICKS_PER_DAY in SLOTS) and c["event"] is None \
                     and (c["due"] >= st["tick"] - 1 or c.get("owed") == 1) and counts_ok(c["what"])
@@ -454,10 +458,22 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
                     or rep.data.get("with") != d["with"] or mind.kind != "mind_vow" or mind.actor != e.actor \
                     or mind.data.get("reply") != rep.id or _field(mind, "come") != "yes" or d.get("proposed") != 1 \
                     or d["parties"] != [e.actor, d["with"]] or len(d["clauses"]) != 1 \
-                    or {k: v for k, v in d["clauses"][0].items() if k != "due"} != {
+                    or {k: v for k, v in d["clauses"][0].items() if k not in ("due", "at", "place")} != {
                         "by": e.actor, "to": d["with"], "kind": "come", "what": {}, "state": "open", "event": None} \
-                    or not d["clauses"][0]["due"] - rep.tick >= TICKS_PER_DAY:
+                    or ("at" not in d["clauses"][0] and not d["clauses"][0]["due"] - rep.tick >= TICKS_PER_DAY):
                 out.append(f"event {e.id}: a promise to come without the villager's reply and its reading's yes")
+            elif "at" in d["clauses"][0] or "place" in d["clauses"][0]:
+                # plans-1: a come's place is the one its reading named, and its time the slot the reading named, a day
+                # at most ahead, or, where the reading named none that holds, a walk to the place from now; it falls
+                # due an hour after
+                c, slot = d["clauses"][0], PLAN_WHEN.get(_field(mind, "when"))
+                at = c.get("at")
+                named = slot is not None and type(at) is int and at % TICKS_PER_DAY == slot[1] \
+                    and at // TICKS_PER_DAY == e.tick // TICKS_PER_DAY + slot[0]
+                if type(at) is not int or at <= e.tick or c["due"] != at + PLAN_WAIT \
+                        or ("place" in c and c["place"] != _field(mind, "where")) \
+                        or not (named or ("place" in c and at - e.tick < TICKS_PER_DAY // 2)):
+                    out.append(f"event {e.id}: a promise to come whose place or time its reading didn't name")
         elif e.kind == "contract" and d.get("between") is not None:
             # contract-3: a promise between two villagers cites the talk and the asker's `plea` it answers, a yes,
             # and holds the plea's own terms: a lend (the food handed in the plea, the price owed by the asker at
@@ -574,8 +590,13 @@ def state_violations(sim: Sim) -> list[str]:
                 if not (s is a["override"] and s["target"] is None and s["place"] in sim.map["places"]):
                     out.append(f"agent {aid} stay step {s}")
             elif s["do"] == "go":  # the player's go_to (go-to-1): an override on the possessed body, to a place
+                # plans-1: or a villager's, to the place of an open come it owes, until that clause is settled
+                rec = next((r for r in sim.state.get("contracts", {}).get("open", []) if r["id"] == s["vow"][0]),
+                           None) if s.get("vow") is not None else None
+                c = rec["clauses"][s["vow"][1]] if rec is not None else None
                 if not (s is a["override"] and s["target"] is None and s["place"] in sim.map["places"]
-                        and sim.state.get("player", {}).get("agent") == aid):
+                        and (sim.state.get("player", {}).get("agent") == aid if s.get("vow") is None else
+                             c is not None and c["by"] == aid and c["state"] == "open" and c.get("place") == s["place"])):
                     out.append(f"agent {aid} go step {s}")
             elif s["do"] == "roam":  # walk-1: the possessed body stands where the player walked it
                 if not (s is a["override"] and s["target"] is None and "at" in a

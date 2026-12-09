@@ -516,6 +516,10 @@ static func promise_line(e: Dictionary, me_id: int, names: Dictionary) -> String
 		match e["kind"]:
 			"kept":
 				var line := "%s came to find %s, as promised." % [a, to]
+				if d.get("place") != null:  # plans-1: kept at the place the words named, met or after an hour alone
+					var at_place := str(Promises.PLACES.get(str(d["place"]), "at the %s" % str(d["place"])))
+					line = ("%s waited for %s %s for an hour, as promised." if int(d.get("alone", 0)) == 1
+							else "%s met %s %s, as promised.") % [a, to, at_place]
 				return "[color=#80d080]%s[/color]" % line if mine else line
 			"mended":
 				var line := "%s came to find %s late and made good a broken word." % [a, to]

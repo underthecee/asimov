@@ -14,6 +14,10 @@ const MAX_DAYS := 2                         # contracts.DEFAULTS: max_days, max_
 const MAX := {"food": 3, "coin": 30}
 const SOON := 12                            # contract-1b: two hours, in ticks; a clause you owe this near its due time is said once
 const VISIT := "a visit"                    # contracts.VOW_WHAT: G2's promise to come, where goods would be named
+# plans-1 (engine 83): a promise to come may hold a place and a time (contracts.PLAN_PLACES, PLAN_TIMES)
+const PLACES := {"market": "at the market", "plaza": "at the plaza", "woods": "in the woods", "field": "at the field",
+		"workshop": "at the workshop"}
+const TIMES := {48: "in the morning", 72: "at noon", 108: "at dusk"}
 
 
 static func held(act: Dictionary) -> bool:
@@ -54,6 +58,15 @@ static func by(c: Dictionary, tick: int) -> String:
 	## A clause's due time in words. come-2 (engine 68): a promise to come is held to the engine's own deadline, a
 	## day or more after the words, whatever time they named, so it says "at the latest" (the 67 AI playtest read
 	## "this evening" as "by bedtime tomorrow").
+	if c.get("at") != null:  # plans-1: the place and the time the words named: "in the woods at dusk today"
+		var at := int(c["at"])
+		var days: int = at / DAY - tick / DAY
+		var day := "today" if days == 0 else ("tomorrow" if days == 1 else "on Day %d" % [at / DAY + 1])
+		var parts := []
+		if c.get("place") != null:
+			parts.append(str(PLACES.get(str(c["place"]), "at the %s" % str(c["place"]))))
+		parts.append("%s %s" % [TIMES[at % DAY], day] if TIMES.has(at % DAY) else day)
+		return " ".join(parts)
 	return ("at the latest " if str(c.get("kind", "hand")) == "come" else "") + when(c.get("due"), tick)
 
 
@@ -133,6 +146,9 @@ static func take(book: Dictionary, e: Dictionary, me_id: int) -> void:
 				clauses.append({"by": int(c["by"]), "to": int(c["to"]), "what": c.get("what", {}), "due": c.get("due"),
 						"state": str(c.get("state", "open")), "kind": str(c.get("kind", "hand")),
 						"said": str(d.get("said", ""))})  # come-2: a vow's words, as the villager said them
+				for k in ["at", "place"]:  # plans-1
+					if c.get(k) != null:
+						clauses[-1][k] = c[k]
 			book[int(e["id"])] = clauses
 		"kept", "breach", "missed", "mended":
 			var cid := int(d.get("contract", -1))
@@ -145,9 +161,13 @@ static func take(book: Dictionary, e: Dictionary, me_id: int) -> void:
 					c["state"] = "done"
 					c["ended"] = int(e.get("tick", 0))
 					c["end"] = str(e["kind"])
+					if int(d.get("alone", 0)) == 1:  # plans-1: it waited its hour at the place and nobody came
+						c["alone"] = 1
 				"breach":
 					c["state"] = "broken"
 				"missed":
+					if c.get("at") != null and d.get("due") != null:  # plans-1: the same hour, a day on
+						c["at"] = int(c["at"]) + int(d["due"]) - int(c["due"])
 					c["due"] = d.get("due")  # it falls due again, or is handed over when the two next meet
 
 
@@ -181,6 +201,9 @@ static func lines(book: Dictionary, me_id: int, names: Dictionary, tick: int) ->
 					line = ("You went to find %s" % who) if come else ("You handed %s %s" % [who, what])
 				else:
 					line = ("%s came to find you" % first) if come else ("%s handed you %s" % [first, what])
+					if come and c.get("place") != null:  # plans-1
+						line = ("%s waited for you %s" if c.get("alone") != null else "%s met you %s") % [
+								first, str(PLACES.get(str(c["place"]), "at the %s" % str(c["place"])))]
 				line += (" late at %s and made good %s word." % [at, "your" if int(c["by"]) == me_id else "their"]) if late \
 						else " at %s, as promised." % at
 				ended.append([int(c["ended"]), "[color=#80d080]%s[/color]" % line])
