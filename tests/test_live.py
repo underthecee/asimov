@@ -445,3 +445,56 @@ def test_an_answer_first_warm_up_sends_a_priority_and_a_fcfs_server_stops_the_st
     assert ok.bodies[0]["priority"] == 1
     with pytest.raises(SystemExit, match="scheduling-policy priority"):
         warm_up([C(True)], log=lambda *a: None)
+
+
+def _served(monkeypatch, argv):
+    """live.main with serve() swapped for one that only notes what it was given."""
+    got = {}
+
+    async def serve(runner, host, port, tps, paused, token=None, **kw):
+        got.update(token=token, tick=runner.sim.state["tick"], reopened=runner.reopened)
+
+    monkeypatch.setattr(live, "serve", serve)
+    live.main(argv)
+    return got
+
+
+def test_the_token_comes_from_the_flag_then_a_file_then_the_environment(tmp_path, monkeypatch):
+    f = tmp_path / "tok"
+    f.write_text("from-file\nsecond line\n")
+    assert live.token_from("flag", None, {live.TOKEN_ENV: "env"}) == "flag"
+    assert live.token_from(None, str(f), {live.TOKEN_ENV: "env"}) == "from-file"
+    assert live.token_from(None, None, {live.TOKEN_ENV: "env"}) == "env"
+    assert live.token_from(None, None, {live.TOKEN_ENV: ""}) is None and live.token_from(None, None, {}) is None
+    (tmp_path / "empty").write_text("\n")
+    for bad in ("empty", "missing"):  # never a world silently left without the token its owner meant
+        with pytest.raises(SystemExit, match="--token-file"):
+            live.token_from(None, str(tmp_path / bad), {})
+    monkeypatch.delenv(live.TOKEN_ENV, raising=False)
+    assert _served(monkeypatch, ["--out", str(tmp_path / "a")])["token"] is None  # as before: no token on loopback
+    assert _served(monkeypatch, ["--out", str(tmp_path / "b"), "--token-file", str(f)])["token"] == "from-file"
+    with pytest.raises(SystemExit):
+        live.main(["--out", str(tmp_path / "c"), "--token", "x", "--token-file", str(f)])
+    monkeypatch.setenv(live.TOKEN_ENV, "from-env")
+    assert _served(monkeypatch, ["--out", str(tmp_path / "d"), "--host", "0.0.0.0"])["token"] == "from-env"
+    assert _served(monkeypatch, ["--out", str(tmp_path / "e"), "--token", "flag"])["token"] == "flag"
+
+
+def test_start_tick_steps_a_new_world_there_as_a_runner_would_and_is_refused_for_one_that_exists(tmp_path, monkeypatch):
+    monkeypatch.delenv(live.TOKEN_ENV, raising=False)
+    a, b = str(tmp_path / "a"), str(tmp_path / "b")
+    got = _served(monkeypatch, ["--out", a, "--agents", str(AGENTS), "--seed", str(SEED), "--start-tick", "48"])
+    assert got["tick"] == 48 and not got["reopened"]
+    assert _served(monkeypatch, ["--out", b, "--agents", str(AGENTS), "--seed", str(SEED)])["tick"] == 0  # default
+    runner = live.LiveRunner(b, StubMind(), SEED, AGENTS, mind_kind="stub")
+    for _ in range(48):
+        runner.step()
+    runner.close()
+    assert open(os.path.join(a, "events.jsonl"), "rb").read() == open(os.path.join(b, "events.jsonl"), "rb").read()
+    with pytest.raises(SystemExit, match="already holds a world"):  # never applied to a world that exists
+        live.main(["--out", a, "--start-tick", "100"])
+    got = _served(monkeypatch, ["--out", a])
+    assert got["tick"] == 48 and got["reopened"]
+    with pytest.raises(SystemExit, match="--start-tick"):
+        live.main(["--out", str(tmp_path / "c"), "--start-tick", "-1"])
+    assert not os.path.exists(tmp_path / "c")
