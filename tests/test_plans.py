@@ -30,7 +30,7 @@ DUSK = 108
 
 # the tests' short names for a day and a time of day
 WHEN = {"today at dusk": ("today", "dusk"), "today at noon": ("today", "noon"), "tomorrow morning": ("tomorrow", "morning"),
-        "tomorrow at noon": ("tomorrow", "noon"), "another day at dusk": ("another day", "dusk"),
+        "tomorrow at noon": ("tomorrow", "noon"), "a later day at dusk": ("a later day", "dusk"),
         "tomorrow": ("tomorrow", "no time said"), "this afternoon": ("today", "afternoon"), "tonight": ("today", "night")}
 
 
@@ -40,7 +40,7 @@ class Plans(Vows):
     def __init__(self, where="woods", when="today at dusk", says=SAYS, reads="yes"):
         super().__init__(says, reads)
         self.where = where
-        self.day, self.time = WHEN.get(when, ("no day said", when))
+        self.day, self.time = WHEN.get(when, ("today", when))
 
     def decide(self, req):
         reply = super().decide(req)  # the stub's, which records the request
@@ -163,16 +163,26 @@ def test_a_time_it_sleeps_through_is_no_time(when, why):
         assert "at" not in c and "place" not in c  # no hour of dusk is left: 67's promise to come
 
 
-def test_a_time_with_no_day_said_whose_hour_has_passed_is_tomorrows_and_todays_is_no_time():
-    """plan-hours (Steering 2026-12-09 03:46Z): "in the morning" said after the morning is tomorrow morning; "this
-    morning" said then is no time, and the place is gone to at once."""
-    for day, days in (("no day said", 1), ("today", 0)):
-        mind = Plans("woods")
-        mind.day, mind.time = day, "morning"
-        sim, me, t, mind = planning(mind)
-        assert sim.state["tick"] % TICKS_PER_DAY > PLAN_TIME["morning"]
-        c = planned(sim, me, t)
-        assert c["at"] // TICKS_PER_DAY - sim.state["tick"] // TICKS_PER_DAY == days and (c.get("time") == "morning") == bool(days)
+def test_a_time_of_day_whose_hour_has_passed_is_tomorrows():
+    """plan-hours, plans-1c (Steering 2026-12-09 04:01Z): "in the morning" said after the morning is tomorrow's."""
+    sim, me, t, mind = planning(Plans("woods", "morning"))
+    assert sim.state["tick"] % TICKS_PER_DAY > PLAN_TIME["morning"]
+    c = planned(sim, me, t)
+    assert c["at"] // TICKS_PER_DAY - sim.state["tick"] // TICKS_PER_DAY == 1 and c["time"] == "morning" and c["place"] == "woods"
+
+
+def test_a_place_is_held_only_when_the_words_name_it():
+    """plans-1c: the engine's own check on the reading's place (words read 3: 6 of 22 off-map places read as listed)."""
+    named = contracts.plan_named
+    assert named("woods", "Meet me in the woods at dusk.", "Sure.") and named("field", "", "I'll be by the fields.")
+    assert named("market", "come by", "The Market, then.") and not named("market", "Meet me at the docks.", "I'll come.")
+    assert not named("market", "Meet me at the bridge on market day.", "Market day at the bridge, I'll be there.")
+    assert not named("field", "Meet me on the battlefield.", "") and not named("woods", "", "")
+    sim, me, t, mind = planning(Plans("market"))  # the reading says the market; LINE and SAYS name the woods alone
+    c = planned(sim, me, t)
+    assert "place" not in c and c["time"] == "dusk"
+    (m,) = [e for e in sim.events if e.kind == "mind_vow"]
+    assert m.data["line"] == LINE
 
 
 def test_a_later_days_time_it_sleeps_through_takes_the_place_with_it():
@@ -221,16 +231,17 @@ def test_one_that_wouldnt_never_sets_out_and_has_broken_its_word_an_hour_after_t
 
 @pytest.mark.parametrize("where,when,left", [
     ("woods", "no time said", "place, at once"),      # a place without a time: gone to at once
-    ("woods", "today at noon", "place, at once"),     # a time already past is no time
+    ("woods", "today at noon", "tomorrow"),           # a time already past is tomorrow's (plans-1c)
     ("woods", "midnight", "place, at once"),          # nor is one the engine didn't list
     (None, "today at dusk", "time, no place"),        # a time without a place: it comes to find them then
     ("the moon", "today at dusk", "time, no place"),  # a place the map lacks is no place
     (None, "no time said", "67"),                     # neither: 67's promise to come by bedtime tomorrow
-    ("the moon", "today at noon", "67"),
+    ("the moon", "today at noon", "tomorrow"),
+    ("market", "today at dusk", "time, no place"),    # a listed place the words don't name is no place (plans-1c)
     ("somewhere not on this list", "today at dusk", "time, no place"),  # the reading's way out for an off-map place
-    ("woods", "another day at dusk", "67"),           # a day the engine can't hold takes everything with it
+    ("woods", "a later day at dusk", "67"),           # a day the engine can't hold takes everything with it
     ("woods", "tomorrow", "67"),                      # and so does tomorrow with no time of day
-    ("somewhere not on this list", "another day at dusk", "67"),
+    ("somewhere not on this list", "a later day at dusk", "67"),
 ])
 def test_a_slot_that_isnt_real_is_dropped_and_what_is_left_is_held(where, when, left):
     sim, me, t, mind = planning(Plans(where, when))
@@ -239,6 +250,8 @@ def test_a_slot_that_isnt_real_is_dropped_and_what_is_left_is_held(where, when, 
     if left == "67":
         assert "at" not in c and "place" not in c and c["due"] == t["sleep_tick"] + TICKS_PER_DAY
         assert f"{t['name']} promised to come and find me by bedtime on Day " in " ".join(me["recent"])
+    elif left == "tomorrow":
+        assert c["at"] == TICKS_PER_DAY + 72 and c["time"] == "noon" and (c.get("place") == "woods") == (where == "woods")
     elif left == "place, at once":
         assert c["place"] == "woods" and made < c["at"] <= made + 30 and c["due"] == c["at"] + PLAN_WAIT
         assert f"{t['name']} promised to meet me in the woods on Day 1" in " ".join(me["recent"])
@@ -284,7 +297,7 @@ def test_played_worlds_of_plans_hold_the_invariants_and_replay():
     seen = set()  # the readings and the held times of day, over the seeds
     for seed in (1, 2, 3):
         played(seed, seen)
-    assert {"afternoon", "night", "another day", ("held", "afternoon"), ("held", "night")} <= seen, seen
+    assert {"afternoon", "night", "a later day", ("held", "afternoon"), ("held", "night")} <= seen, seen
 
 
 def played(seed, READ):
@@ -295,8 +308,13 @@ def played(seed, READ):
             if req.kind == "vow":  # keyed on the prompt, so a replay's served reading is the same
                 r = random.Random(req.prompt_hash)
                 self.where, self.day, self.time = (r.choice(req.view["vow"][k]) for k in ("where", "day", "time"))
+                said = [p for p in contracts.PLAN_PLACES if p in req.view["vow"]["line"]]
+                if said and r.random() < .6:  # more often than not it reads the place the line names
+                    self.where = said[0]
                 read.append((req.agent_id, req.tick, self.day, self.time))
             return super().decide(req)
+    lines = [f"Meet me {x} at dusk." for x in contracts.PLAN_PLACES.values()] + ["Meet me at the docks."]  # plans-1c: a
+    # place is held only when the words name it, so the lines name every place, and one the map lacks
     pop = generate_population(seed, 30)
     pop["stakes"] = stakes(propose=1, vows=1, plans=1)
     pop["stakes"]["relay"]["come"] = dict(COME)
@@ -309,7 +327,7 @@ def played(seed, READ):
     assert not ck.step([{"kind": "possess", "agent": b}])
     for i in range(3 * TICKS_PER_DAY):
         near = [o["id"] for o in ag if o["id"] != b and sim.reach(ag[b], o) and not o["asleep"]]
-        acts = [{"kind": "act", "action": "say", "target": rng.choice(near), "text": LINE}] if near and i % 4 == 1 else \
+        acts = [{"kind": "act", "action": "say", "target": rng.choice(near), "text": rng.choice(lines)}] if near and i % 4 == 1 else \
             [{"kind": "act", "action": "go_to", "place": rng.choice(["woods", "plaza", "market"])}] if i % 37 == 0 else []
         bad = ck.step(acts)
         assert not bad, bad
@@ -330,8 +348,8 @@ def played(seed, READ):
             c = e.data["clauses"][0]
             words.add(c["time"])
             assert any(a == c["by"] and t <= e.tick and time == c["time"]
-                       and c["at"] // TICKS_PER_DAY - t // TICKS_PER_DAY in ((1,) if day == "tomorrow" else (0,) if day == "today" else (0, 1))
-                       for a, t, day, time in read if day != "another day"), (e.tick, c)
+                       and c["at"] // TICKS_PER_DAY - t // TICKS_PER_DAY in ((1,) if day == "tomorrow" else (0, 1))
+                       for a, t, day, time in read if day != "a later day"), (e.tick, c)
     READ.update(("held", w) for w in words)
     # every prompt line that names a meeting's place and time agrees with a clause the log holds for that villager
     # (Steering 2026-12-09 01:57Z): the place is the clause's, and the time and day are its `at`
@@ -347,7 +365,9 @@ def played(seed, READ):
         for spot, time, when, n in line.findall(req.prompt):
             want = None if not when else day if when == "today" else day + 1 if when == "tomorrow" else int(n) - 1
             ok = [at for place, at, word in held if place == spots.get(spot)
-                  and (want is None or at // TICKS_PER_DAY == want) and (not time or word == times[time])]
+                  and (want is None or at // TICKS_PER_DAY == want
+                       or (req.tick > at + PLAN_WAIT and want > at // TICKS_PER_DAY))  # missed: the same hour, a day on
+                  and (not time or word == times[time])]
             assert ok, (req.kind, req.tick, spot, time, when, held)
             seen += 1
     assert seen > 20, "not vacuous: prompts named meetings"

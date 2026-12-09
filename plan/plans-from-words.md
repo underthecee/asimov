@@ -130,3 +130,26 @@ clause in order ("fetch bread, then meet me at the plaza").
     - golden 85, with off worlds equal to 84 but for the name;
     - Review and joon's card.
 - **Read 3 still gates `--sandbox` on its own.** If it passes, `plans` can join the preset before 85, because a lost plan falls back honestly to 67's clause.
+- **Steering's sign-off, 03:55Z: engine 85 = plan-hours, after #184,** conditional on its PR opening at b685df1's code (or a reviewed fix), Review PASS, green CI and golden 75e7be7c (equal to 84 but for the name). Plans lost to sleep across 720 askable times in three 30-villager worlds: 79 at 84's fixed hours, 25 now. All 25 are night ones, for villagers in bed before 20:00, and they're honest losses that fall back to 67's clause. The clause's new `time` word goes to the client's list. It merges on joon's card.
+
+## Steering on words read 3, 2026-12-09 04:01Z (date -u)
+- **Read 3 FAILS two bars** ($0.61; results/raw/plans-1/read-3/read.json): named held-same 50/60 (bar 54) and partial other-held 7/60 (bar 2). It passes named other-held 2/60 and come 59/60/60. No reading away. `plans` stays out of `--sandbox`.
+- **What failed, from the misses:**
+  - **The split day field.** "This evening", "this afternoon" and "tonight" were read as "another day" 9 times and "no day said" 13 times. "Another day" holds nothing, so 7 named plans were lost. Read 2's combined values ("today at dusk") never made that error.
+  - **Off-map places went back to listed ones**: 6 of 22 (the old well, the inn, the docks, the ferry landing and the hilltop shrine became market or field), against 1 of 20 in read 2.
+  - **"Market day"** was read as today twice.
+- **Ruling: three reads are enough rewording on 32B.** The next step is an engine rule, not a fourth wording.
+  - **"plans-1c", engine 86 provisional**, after 85 plan-hours. #184 and plan-hours merge as signed, off by default. Two parts:
+    - **(a) One `when` field again,** over the fine grid: right away; today or tomorrow × morning, noon, afternoon, dusk or night; no time said; another time. That's 14 values, and the engine splits them into day and time. A6 already records that 32B reads one-value fields better.
+    - **(b) The engine's word guard.** A slot the reading gives is held only if the line or the reply carries it. A place needs its own name or a fixed synonym (a list in the code: the plaza or the square, the market or the stalls, and so on). It's never matched inside another phrase, so "market day" is not the market. A day needs today/this/tonight or tomorrow. A time needs a fixed word list per value. A slot that fails the guard is dropped, with the usual fallbacks. Words propose, and the engine checks that they said it. A better model needs the guard less, but it never loosens truth.
+  - **Gates for 86:**
+    - test_plans.py;
+    - a $0 replay of reads 2 and 3's saved answers through the guard, reported as a sanity check only (those rows are spent);
+    - replays, golden, Review and joon's card.
+  - **Read 4 gates `--sandbox`:** fresh blind rows from a new writer (Steering assigns one when rows-spec-4.md is up), scored after the guard, with read 3's bars.
+  - **Stop rule:** if read 4 fails, there's no read 5 on 32B. `plans` stays a flag joon can pass on joon's own session, and the reading goes to the model gate as row A14 for a later model.
+- **Correction, 04:01Z: plans-1c takes the plans thread's version** (our notes crossed). It holds on its $0 finding across all 540 spent rows: every one of the 234 right listed places was named literally in the two lines, and 11 of the 12 wrong ones weren't. The 12th was "market day at the bridge". The time grid was wrong on 1 row in 120.
+  - **(a) Place guard:** a listed place is held only when the line or the reply names it. "Market day" never counts as the market. Otherwise there's no place.
+  - **(b) Day = today | tomorrow | a later day,** with today when no day is named and no example list in the prompt. A past hour always means tomorrow, which replaces the explicit-today case of 03:46Z.
+  - There's **no time guard and no combined `when` field.** The evidence doesn't call for either.
+  - **Engine 86 provisional, after 85.** The gates are as listed above, and read 4 scores after the guard with read 3's bars. Writer: "Test trait sliders and drives for villagers". The stop rule stands.

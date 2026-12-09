@@ -15,6 +15,8 @@ broken, and `event` the event that settled it.
 Prototype, behind the `contracts` stake (population["stakes"]["contracts"]); a world without it never runs a line
 of this. The methods are a mixin of Sim so the hooks in sim.py stay a few lines while relay-1 is built beside it.
 """
+import re
+
 from .claims import day_name
 
 DEFAULTS = {
@@ -214,8 +216,13 @@ PLAN_ELSEWHERE = "somewhere not on this list"
 # the nearest listed one): the time is two fields, a day and a time of day, on a grid fine enough that a time has a
 # home. `day`: days from today, or None for a day the engine can't hold, which leaves no slot at all (the woods the
 # day after tomorrow isn't the woods now). `time`: the tick of the day.
-PLAN_NO_DAY, PLAN_OTHER_DAY = "no day said", "another day"
-PLAN_DAY = {PLAN_NO_DAY: 0, "today": 0, "tomorrow": 1, PLAN_OTHER_DAY: None}
+# plans-1c (engine 86; words read 3, Steering 2026-12-09 04:01Z: "this afternoon" and "tonight" were read as "another
+# day" 9 times in 120, and 6 of 22 off-map places as a listed one): the day is today unless the words say tomorrow or
+# name a later day, and a place is held only when the words name it (plan_named), a rule of the engine's, not of the
+# prompt's: over the three reads' 540 rows all 234 right listed places were named in the two lines, and 11 of the 12
+# wrong ones were not.
+PLAN_LATER = "a later day"
+PLAN_DAY = {"today": 0, "tomorrow": 1, PLAN_LATER: None}
 PLAN_TIME = {PLAN_NO_TIME: None, PLAN_NOW: None, "morning": 48, "noon": 72, "afternoon": 90, "dusk": 108, "night": 120}
 # plan-hours (engine 85; Steering 2026-12-09 03:46Z: night at 20:00 plus the hour's wait was slept through by 19 of 45
 # villagers, morning at 08:00 by 13 of 53): a time of day is held in the villager's own day. PLAN_TIME is its usual
@@ -225,6 +232,12 @@ PLAN_WINDOW = {"morning": (42, 66), "noon": (66, 78), "afternoon": (78, 102), "d
 PLAN_SAID = {"morning": "in the morning", "noon": "at noon", "afternoon": "in the afternoon", "dusk": "at dusk",
              "night": "at night"}
 PLAN_WAIT = 6  # ticks past `at` the one who came waits, and the clause's due time: an hour
+
+
+def plan_named(place: str, *lines: str) -> bool:
+    """plans-1c: whether any of `lines` names `place` as a place: its name as a word ("the woods", "fields"), and not
+    as a day's ("market day")."""
+    return any(re.search(rf"\b{re.escape(place)}s?\b(?!\s+day)", x or "", re.I) for x in lines)
 
 
 def plan_where(to: str, places) -> list:
@@ -248,14 +261,14 @@ def plan_prompt(who: str, to: str, line: str, reply: str, where: list) -> str:
             f"where: the place {who} is to come to, as the two lines name it and {who}'s answer leaves it. With no"
             f" place named it is \"{where[0]}\". A place named that is none of the listed ones is"
             f" \"{PLAN_ELSEWHERE}\": never the nearest listed one.\n"
-            f"day: the day {who} is to be there, as the two lines name it and {who}'s answer leaves it. \"today\""
-            f" where the words say today, this evening or tonight, \"tomorrow\" where they say tomorrow, and"
-            f" \"{PLAN_OTHER_DAY}\" for any other day named. With no day named it is \"{PLAN_NO_DAY}\".\n"
+            f"day: the day {who} is to be there, as the two lines name it and {who}'s answer leaves it: \"tomorrow\""
+            f" where the words say tomorrow, \"{PLAN_LATER}\" where they name a day after tomorrow, and otherwise"
+            f" \"today\".\n"
             f"time: the time of day {who} is to be there, as the two lines name it and {who}'s answer leaves it. Now,"
             f" at once or straight away is \"{PLAN_NOW}\". Midday is noon; evening, sundown, sunset or nightfall is"
             f" dusk; tonight, after supper or after dark is night. With no time of day named it is"
             f" \"{PLAN_NO_TIME}\".\n"
-            f"If {VOW_KEY} is no, where is \"{where[0]}\", day is \"{PLAN_NO_DAY}\" and time is \"{PLAN_NO_TIME}\".")
+            f"If {VOW_KEY} is no, where is \"{where[0]}\", day is \"today\" and time is \"{PLAN_NO_TIME}\".")
 
 
 def next_slot(due: int, ticks_per_day: int) -> int:
@@ -1241,7 +1254,7 @@ class Contracts:
         prompt = vow_prompt(a["name"], sp["name"], says)
         if self._contract_params()["plans"]:  # plans-1: the line it answers is read too, for the place and the time
             where = plan_where(sp["name"], self.map["places"])
-            view.update(where=where, day=list(PLAN_DAY), time=list(PLAN_TIME))
+            view.update(where=where, day=list(PLAN_DAY), time=list(PLAN_TIME), line=line)
             prompt = plan_prompt(a["name"], sp["name"], line, says, where)
         req = MindRequest("vow", a["id"], tick, prompt, prompt_hash(prompt), {"vow": view}, attempt=VOW_ATTEMPT)
         fields = {k: v for k, v in asdict(req).items() if k not in ("told", "owe", "hear") or v is not None}
@@ -1282,6 +1295,8 @@ class Contracts:
         data = {"kind": req.kind, "attempt": req.attempt, "reply": rid}
         if req.tick != self.state["tick"]:
             data["filed"] = req.tick
+        if "line" in req.view["vow"]:  # plans-1c: the line the reading read beside the reply, which the place guard reads
+            data["line"] = req.view["vow"]["line"]
         eid = self._emit_mind(req, reply, data, [rid], tokens(req.prompt))
         a, sp = self.state["agents"][req.agent_id], self.state["agents"][req.view["vow"]["to"]]
         if isinstance(out, dict) and out.get(VOW_KEY) == "yes" and not self._possessed(a) \
@@ -1295,8 +1310,8 @@ class Contracts:
         A time of day is held in the villager's own day (plan-hours: _plan_hour), far enough off to walk there, at
         least a tick; "right away" at a place is the longer of the two walks there and a tick on. A slot that isn't
         real is dropped: a place alone is gone to at once, a time alone is when it comes to find them, and neither
-        is 67's promise to come by bedtime tomorrow. A time with no day said whose usual hour has passed is
-        tomorrow's (plan-hours); said for today, it is no time."""
+        is 67's promise to come by bedtime tomorrow. A time of day whose usual hour has passed is tomorrow's
+        (plan-hours, plans-1c). A place is held only when the two lines name it (plans-1c: plan_named)."""
         from .sim import TICKS_PER_DAY
         from .worldmap import travel_ticks
         tick, places = self.state["tick"], self.map["places"]
@@ -1307,13 +1322,13 @@ class Contracts:
             # a day the engine can't hold, or tomorrow with no time of day: no slot at all, 67's promise (the woods
             # tomorrow isn't the woods now)
             return None, None, None
-        place = where if isinstance(where, str) and where in view["where"][1:] and where in places else None
+        place = where if isinstance(where, str) and where in view["where"][1:] and where in places \
+            and plan_named(where, view.get("line", ""), self.events[view["reply"]].data["says"]) else None
         walk = travel_ticks(self._pos(a), places[place]["anchor"]) if place else 0
         at, today = None, tick // TICKS_PER_DAY
         if word is not None:
             if not days and today * TICKS_PER_DAY + PLAN_TIME[word] < tick + walk + 1:  # its usual hour has passed
-                days = 0 if day == "today" else 1
-                word = word if days else None
+                days = 1  # plans-1c: a time of day that has passed is tomorrow's
             if word is not None:
                 at = self._plan_hour(a, today + days, word, place, tick + walk + 1)
                 if at is None and days:  # Review of #184, F1: a later day's time it sleeps through takes the place

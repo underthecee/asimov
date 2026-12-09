@@ -5,7 +5,7 @@ unattended run (asiimov/soak.py, which counts them and keeps going). Each check 
 violation strings instead of raising, so a long run can report every one it hits.
 """
 from .claims import COME_ASK, CUT, RANK, WORDS, words
-from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, PLAN_DAY, PLAN_PLACES, PLAN_TIME, PLAN_WAIT, PLAN_WINDOW, SLOTS, counts_ok, due_words
+from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, PLAN_DAY, PLAN_PLACES, PLAN_TIME, PLAN_WAIT, PLAN_WINDOW, SLOTS, counts_ok, due_words, plan_named
 from .events import ORIGINS, Event
 from .sim import (
     DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
@@ -475,9 +475,10 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
                 # with no day said, today or, its usual hour passed, tomorrow
                 named = PLAN_TIME.get(word) is not None and days is not None and type(at) is int and c.get("time") == word \
                     and PLAN_WINDOW[word][0] <= at % TICKS_PER_DAY < PLAN_WINDOW[word][1] \
-                    and at // TICKS_PER_DAY - today in ((days,) if days or day == "today" else (0, 1))
+                    and at // TICKS_PER_DAY - today in ((1,) if days else (0, 1))
                 if type(at) is not int or at <= e.tick or c["due"] != at + PLAN_WAIT \
-                        or ("place" in c and c["place"] != _field(mind, "where")) \
+                        or ("place" in c and (c["place"] != _field(mind, "where")
+                                              or not plan_named(c["place"], mind.data.get("line", ""), rep.data["says"]))) \
                         or not (named or ("place" in c and "time" not in c and at - e.tick < TICKS_PER_DAY // 2)):
                     out.append(f"event {e.id}: a promise to come whose place or time its reading didn't name")
         elif e.kind == "contract" and d.get("between") is not None:
