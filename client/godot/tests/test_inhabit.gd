@@ -266,11 +266,22 @@ func _init() -> void:
 			{"who": 4, "name": "Ari", "text": "Morning.", "to": 5, "to_name": "Bo", "to_me": false},
 			{"who": 5, "name": "Bo", "text": "Long day.", "to": "self", "to_name": null, "to_me": false},
 			{"who": 4, "name": "Ari", "text": "You too?", "to": 3, "to_name": "Mimi", "to_me": true}]}, 144)
-	if not ("[b]Ari[/b] \u2192 Bo: \u201cMorning.\u201d" in h3 and "[i]Bo, to themself: Long day.[/i]" in h3
-			and "[b]Ari[/b] \u2192 you:" in h3):
+	if not ("[b]Ari[/b] to Bo: \u201cMorning.\u201d" in h3 and "[i]Bo, to themself: Long day.[/i]" in h3
+			and "[b]Ari[/b] to you:" in h3):
 		printerr("addressees don't read right: %s" % h3)
 		quit(1)
 		return
+	# An arrow isn't in Godot 4.3's bundled font: it drew as a box on Web/Linux. The glyphs the scripts may use are
+	# (tests/test_client_glyphs.py keeps the scripts to them).
+	if "\u2192" in h3:
+		printerr("an arrow is back in the words heard: %s" % h3)
+		quit(1)
+		return
+	for c in "·…—–“”−’›×•":
+		if not ThemeDB.fallback_font.has_char(c.unicode_at(0)):
+			printerr("the fallback font lacks %s (U+%04X)" % [c, c.unicode_at(0)])
+			quit(1)
+			return
 	# AI playtest 1: no ids in the player's mind line; a lost line says so; a market trip that bought ends a queued buy.
 	var mind := Words.status({"tick": 50, "place": "plaza", "route": null, "activity": "work", "asleep": false, "hunger": 100,
 			"food": 1, "coin": 3, "role": "guard", "occasion": {"text": "Bane Deka (#0) asked you for food"}}, {"id": 3, "name": "Me"}, 144)

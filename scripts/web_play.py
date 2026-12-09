@@ -17,6 +17,7 @@ import base64
 import gzip
 import hashlib
 import hmac
+import importlib.util
 import json
 import os
 import re
@@ -745,7 +746,7 @@ class Observer:
                 if isinstance(e, dict) and e.get("origin") != "mind":
                     try:
                         self._take(e)
-                    except (KeyError, TypeError, ValueError):
+                    except (KeyError, TypeError, ValueError, AttributeError):
                         pass
             if t == "tick" and isinstance(m.get("view"), dict):
                 self.agents = self._places(m["view"])
@@ -1437,13 +1438,19 @@ def tail(path: str, n: int = 30) -> str:
 
 
 class Launcher:
-    """asiimov.live as a child on a free loopback port, with a token of its own the gateway puts in each hello."""
+    """asiimov.live as a child on a free loopback port, with a token of its own the gateway puts in each hello.
+    The token reaches the child as ASIIMOV_LIVE_TOKEN in its environment, never on its command line (ps).
+
+    A new world with `native` (any mind but the model's) is stepped by asiimov.live itself to start_tick - 1
+    before it serves (--start-tick), and warm() steps the last tick over the socket so the observer is seeded
+    with a view; a reopened world, or `native` False, is stepped over the socket from where it is."""
 
     def __init__(self, out: str, agents: int = 25, seed: int = 1, sandbox: bool = False, tps: float = 1.0,
                  paused: bool = False, live_log: str | None = None, extra=(), start_tick: int = 0,
-                 warm_wait: float = 600.0):
+                 warm_wait: float = 600.0, native: bool = True):
         self.out, self.agents, self.seed, self.sandbox, self.tps, self.paused = out, agents, seed, sandbox, tps, paused
-        self.start_tick, self.warm_wait = start_tick, warm_wait
+        self.start_tick, self.warm_wait, self.native = start_tick, warm_wait, native
+        self.native_to: int | None = None
         self.live_log = live_log or os.path.join(out, "live.log")
         self.extra = list(extra)
         self.port = free_port()
@@ -1452,17 +1459,26 @@ class Launcher:
         self.log_f = None
         self.url = f"ws://127.0.0.1:{self.port}/"
 
+    def command(self) -> list[str]:
+        """asiimov.live's argv (no token); sets native_to, the tick it steps a new world to before serving."""
+        new = not os.path.exists(os.path.join(self.out, "events.jsonl"))
+        self.native_to = self.start_tick - 1 if (self.native and new and self.start_tick >= 2) else None
+        return [sys.executable, "-m", "asiimov.live", "--out", self.out, "--agents", str(self.agents),
+                "--seed", str(self.seed), *(["--sandbox"] if self.sandbox else []), "--tps", str(self.tps),
+                *(["--paused"] if (self.paused or self.start_tick > 0) else []), "--host", "127.0.0.1",
+                "--port", str(self.port), *(["--start-tick", str(self.native_to)] if self.native_to is not None else []),
+                *self.extra]
+
+    def env(self) -> dict:
+        return {**os.environ, "PYTHONUNBUFFERED": "1", "ASIIMOV_LIVE_TOKEN": self.token}
+
     def start(self):
         os.makedirs(self.out, exist_ok=True)
         d = os.path.dirname(os.path.abspath(self.live_log))
         os.makedirs(d, exist_ok=True)
-        cmd = [sys.executable, "-m", "asiimov.live", "--out", self.out, "--agents", str(self.agents),
-               "--seed", str(self.seed), *(["--sandbox"] if self.sandbox else []), "--tps", str(self.tps),
-               *(["--paused"] if self.paused or self.start_tick > 0 else []), "--host", "127.0.0.1", "--port", str(self.port),
-               "--token", self.token, *self.extra]
         self.log_f = open(self.live_log, "ab")
-        self.proc = subprocess.Popen(cmd, cwd=REPO_ROOT, stdout=self.log_f, stderr=self.log_f, start_new_session=True,
-                                     env={**os.environ, "PYTHONUNBUFFERED": "1"})
+        self.proc = subprocess.Popen(self.command(), cwd=REPO_ROOT, stdout=self.log_f, stderr=self.log_f,
+                                     start_new_session=True, env=self.env())
 
     async def wait_ready(self, wait_s: float, stop: asyncio.Event | None = None) -> bool:
         deadline = time.monotonic() + wait_s
@@ -1488,7 +1504,9 @@ class Launcher:
 
     async def warm(self, stop: asyncio.Event | None = None) -> dict | None:
         """Step a paused world one tick at a time to --start-tick (a reopened world already there steps none),
-        then let it run unless --paused. Returns {"from", "to", "view"}, or None when stopped or nothing to do."""
+        then let it run unless --paused. Returns {"from", "to", "view"}, or None when stopped or nothing to do.
+        After asiimov.live stepped a new world to start_tick - 1 itself (native_to), this is the one step that
+        brings back a view for Observer.seed()."""
         if self.start_tick <= 0:
             return None
         deadline = time.monotonic() + self.warm_wait
@@ -1598,6 +1616,33 @@ class Launcher:
                 self.log_f = None
 
 
+DIGEST_SCRIPT = os.path.join(REPO_ROOT, "scripts", "playtest_digest.py")
+_DIGEST_MOD = None
+
+
+def _digest_mod():
+    """scripts/playtest_digest.py, loaded once by path (it is a script, not a package module)."""
+    global _DIGEST_MOD
+    if _DIGEST_MOD is None:
+        spec = importlib.util.spec_from_file_location("playtest_digest", DIGEST_SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _DIGEST_MOD = mod
+    return _DIGEST_MOD
+
+
+def write_digest(run_dir: str, path: str) -> str:
+    """The playtest digest of `run_dir` as markdown at `path`; returns a one-line summary."""
+    pd = _digest_mod()
+    d = pd.Digest(pd.load_run(run_dir), run_dir).build()
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(pd.markdown(d))
+    cn = d["could_nots"]
+    return (f"{len(d['sessions'])} sessions, {sum(len(s['moments']) for s in d['sessions'])} moments, "
+            f"{len(cn['receipts']) + len(cn['rejected']) + len(cn['engine_errors'])} could-nots")
+
+
 def write_ready(path: str, data: dict):
     d = os.path.dirname(os.path.abspath(path))
     fd, tmp = tempfile.mkstemp(dir=d, prefix=".ready-")
@@ -1652,8 +1697,13 @@ def parse_args(argv):
     ap.add_argument("--start-tick", type=int, default=None,
                     help="launch: step the world to this tick before serving (default 48, Day 1 08:00; 0: don't)")
     ap.add_argument("--warm-wait", type=float, default=600.0, help="launch: wall seconds the warm-up may take")
+    ap.add_argument("--digest", nargs="?", const="", default=None, metavar="FILE.md",
+                    help="launch: on stop, write the playtest digest here (bare: OUT.digest.md beside --out)")
     args = ap.parse_args(argv)
     args.extra = extra
+    args.llm = False
+    if args.digest is not None and not args.launch:
+        ap.error("--digest is for --launch")
     if args.start_tick is not None and args.start_tick < 0:
         ap.error("--start-tick must be 0 or more")
     if args.start_tick is not None and args.upstream:
@@ -1663,17 +1713,30 @@ def parse_args(argv):
     if args.launch:
         if not args.out:
             ap.error("--launch needs --out")
+        args.out = os.path.abspath(args.out)
         if args.upstream_token or args.upstream_token_file:
             ap.error("--launch makes its own upstream token: drop --upstream-token / --upstream-token-file")
-        reserved = ("--host", "--port", "--token", "--out")
+        reserved = ("--host", "--port", "--token", "--token-file", "--out", "--start-tick")
         bad = [a for a in extra if (f := a.split("=")[0]).startswith("--") and len(f) >= 3
                and any(r.startswith(f) for r in reserved)]
         if bad:
             ap.error(f"the gateway sets these for asiimov.live itself: {' '.join(bad)}")
-        llm = any(a == "--mind=llm" or (a == "--mind" and extra[i + 1:i + 2] == ["llm"]) for i, a in enumerate(extra))
+        def _is_mind_llm(i: int, a: str) -> bool:
+            flag, sep, val = a.partition("=")
+            if not (flag.startswith("--mi") and "--mind".startswith(flag)):
+                return False
+            return val == "llm" if sep else extra[i + 1:i + 2] == ["llm"]
+        llm = any(_is_mind_llm(i, a) for i, a in enumerate(extra))
+        args.llm = llm
         if llm and args.start_tick > TICKS_PER_DAY:
             print(f"warning: --start-tick {args.start_tick} with --mind llm calls the model for every villager on "
                   "every warm-up tick past the first day", file=sys.stderr, flush=True)
+        if args.digest == "":
+            args.digest = os.path.normpath(args.out) + ".digest.md"
+        elif args.digest is not None:
+            args.digest = os.path.abspath(args.digest)
+        if args.digest is not None and _digest_mod()._inside(args.digest, args.out):
+            ap.error(f"--digest {args.digest} is inside --out; nothing is written there")
     elif extra:
         ap.error("arguments after -- are for --launch")
     return args
@@ -1731,14 +1794,21 @@ async def _run(args, token, invite) -> int:
     try:
         if args.launch:
             launcher = Launcher(args.out, args.agents, args.seed, args.sandbox, args.tps, args.paused, args.live_log,
-                                args.extra, start_tick=args.start_tick or 0, warm_wait=args.warm_wait)
+                                args.extra, start_tick=args.start_tick or 0, warm_wait=args.warm_wait,
+                                native=not args.llm)
             token, upstream = launcher.token, launcher.url
             launcher.start()
             log(f"asiimov.live starting on {launcher.url} (pid {launcher.proc.pid}, log {launcher.live_log})")
-            if not await launcher.wait_ready(args.live_wait, stop=stop):
+            wait_budget = args.live_wait + (args.warm_wait if launcher.native_to is not None else 0)
+            if not await launcher.wait_ready(wait_budget, stop=stop):
                 if stop.is_set():
                     return 0
-                log(f"asiimov.live did not come up; the end of {launcher.live_log}:\n{tail(launcher.live_log)}")
+                if launcher.native_to is not None:
+                    log(f"asiimov.live did not come up in {wait_budget:g}s (stepping a new world to tick "
+                        f"{launcher.native_to} first); the same command continues it; the end of "
+                        f"{launcher.live_log}:\n{tail(launcher.live_log)}")
+                else:
+                    log(f"asiimov.live did not come up; the end of {launcher.live_log}:\n{tail(launcher.live_log)}")
                 return 3
         warmed = None
         if launcher is not None and launcher.start_tick > 0:
@@ -1750,7 +1820,7 @@ async def _run(args, token, invite) -> int:
                 if not args.paused:
                     await launcher.control("run")
             except (asyncio.IncompleteReadError, ConnectionError, OSError, WSProtoError, WSHandshakeError,
-                    RuntimeError) as e:
+                    RuntimeError, ValueError, KeyError, TypeError) as e:
                 if stop.is_set():
                     return 0
                 log(f"warm-up failed ({type(e).__name__}: {e}); the end of {launcher.live_log}:\n"
@@ -1762,7 +1832,9 @@ async def _run(args, token, invite) -> int:
                 log(f"asiimov.live exited during warm-up; the end of {launcher.live_log}:\n{tail(launcher.live_log)}")
                 return 3
             if warmed is not None:
-                log(f"warmed from tick {warmed['from']} to {warmed['to']}")
+                start_from = 0 if launcher.native_to is not None else warmed["from"]
+                extra_note = f" ({launcher.native_to} in asiimov.live)" if launcher.native_to is not None else ""
+                log(f"warmed from tick {start_from} to {warmed['to']}{extra_note}")
         policy = Policy(allow_god=args.allow_god, agent=args.agent, invite=invite, token=token,
                         max_sessions=args.max_sessions)
         default = args.default_agent if args.default_agent is not None else 29
@@ -1813,6 +1885,18 @@ async def _run(args, token, invite) -> int:
         finally:
             if launcher is not None:
                 await launcher.stop()
+            if launcher is not None and args.digest:
+                if not os.path.exists(os.path.join(args.out, "events.jsonl")):
+                    log(f"digest skipped: no events.jsonl in {args.out}")
+                elif _digest_mod()._inside(args.digest, args.out):
+                    log(f"digest refused: {args.digest} is inside {args.out}")
+                else:
+                    try:
+                        summary = write_digest(args.out, args.digest)
+                        log(f"digest: {args.digest} ({summary})")
+                    except Exception as e:
+                        log(f"digest failed ({type(e).__name__}: {e}); run: python3 scripts/playtest_digest.py "
+                            f"{args.out} --out {args.digest}")
             log("stopped")
 
 

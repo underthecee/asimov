@@ -24,10 +24,14 @@ during the export, the script puts the original bytes back and says so.
 
 ## The world players arrive in
 
-**Warm start.** With `--launch`, the gateway starts the world paused and steps it one tick at a time to
-`--start-tick` before it serves the page (default `48`, Day 1 08:00, when the village is awake; `0` serves it from
-tick 0, asleep). A reopened world (the same `--out`) already at or past that tick is never re-stepped: it carries on
-where it stopped. `--warm-wait S` (default 600) caps the warm-up's wall time; past it the gateway says so and serves
+**Warm start.** With `--launch`, the gateway starts the world paused and brings it to `--start-tick` before it
+serves the page (default `48`, Day 1 08:00, when the village is awake; `0` serves it from tick 0, asleep). A new
+world (no `events.jsonl` in `--out`) is stepped by `asiimov.live` itself to tick N-1 (its own `--start-tick`, before
+it listens), then the gateway takes the last step over the socket, which hands the status page a view to start from.
+A reopened world, or one with `--mind llm`, is stepped over the socket one tick at a time. A reopened world (the same
+`--out`) already at or past that tick is never re-stepped: it carries on where it stopped. A new world gets
+`--live-wait + --warm-wait` seconds to come up, since it steps before it listens; if that runs out, the same command
+continues it. `--warm-wait S` (default 600) caps the warm-up's wall time; past it the gateway says so and serves
 the world wherever it got to. `--start-tick` is for `--launch` only: a world the gateway didn't start isn't its to
 step. With `--mind llm` the warm-up calls the model for every waking villager (and warns past tick `144`), so keep it
 short.
@@ -88,9 +92,9 @@ land in a reference run.
 
 ## What the gateway enforces
 
-- The runner's upstream token is added by the gateway on its side; it is never sent to a browser. (Note: in
-  `--launch` mode, `asiimov.live` only accepts `--token` on its command line, so the generated loopback token is
-  visible to same-host local `ps`.)
+- The runner's upstream token is added by the gateway on its side; it is never sent to a browser. `--launch`
+  passes the token it generates to `asiimov.live` as `ASIIMOV_LIVE_TOKEN` in the child's environment, never on its
+  command line, so it does not show in `ps`.
 - The `god` scope (the whole world's view) is refused by default (`god_refused`, close code 4000).
 - With an invite, a browser needs the invite cookie; every websocket upgrade must come from the gateway's own
   origin (another `Origin` gets 403, and loopback binds reject DNS-rebinding `Host` headers). If you reach a
@@ -118,6 +122,19 @@ refuses an `--out` or `--pack` inside the run directory (exit 2). Without `--out
 prints the same data as JSON, and `--agent ID` keeps one villager's sessions. `--pack` also runs
 `client/godot/tools/make_playback.py`; if that fails, the digest is still written and the exit code is 3. A breach's
 private reckoning (why, what was paid, the cost, the mend) never appears in a digest.
+
+With `--launch`, `--digest [FILE.md]` writes the digest when the gateway stops (bare `--digest`: `OUT.digest.md`
+beside `--out`) and logs one line, `digest: FILE.md (N sessions, M moments, K could-nots)`. A path inside `--out`
+is refused (exit 2). A digest that fails is logged with the command to run by hand; it never changes the exit code.
+
+## A static demo anyone can open
+
+    python3 scripts/build_web.py --bundle runs/demo [--out build/web-demo]
+    node client/godot/tests/web_smoke.js build/web-demo shot.png
+
+`--bundle` packs a finished run into the web build as its playback: the full log minus mind records (typed lines
+included). The build needs no server beyond static files. Its `.asiimov-build.json` names only the run folder's
+basename and hashes, never an absolute path.
 
 ## Automated checks
 
