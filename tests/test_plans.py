@@ -531,3 +531,37 @@ def test_a_played_world_with_my_half_holds_the_invariants_and_replays():
     seen = set()
     played(4, seen, mine=True)
     assert {"mine kept", "mine broken"} <= seen, seen
+
+
+def test_two_who_miss_each_other_inside_the_hour_both_kept_their_word():
+    """Review of #191, F1: the villager stood in the woods and its own day took it off; the body came inside the same
+    hour. Nobody's word is broken."""
+    sim, me, t, mind = planning(mine=1)
+    v, c = halves(sim, me, t)
+    run_to(sim, v["at"] + 2)
+    assert v.get("there") is not None
+    t["override"] = {"do": "stay", "target": None, "place": "market", "event": 0, "left": 200}  # its own day takes it off
+    evs = run_to(sim, v["due"] + 3, {v["at"] + 2: GO})
+    assert v["at"] <= c["there"] <= v["due"] and not kinds(evs, "breach")
+    theirs, mine = kinds(evs, "kept")
+    assert (theirs.actor, mine.actor) == (t["id"], me["id"]) and theirs.data["alone"] == mine.data["alone"] == 1
+    assert f"broke:{me['id']}" not in t["beliefs"] and not sim.state["contracts"].get("mending")
+
+
+def test_standing_there_in_an_hour_that_moved_a_day_on_is_not_standing_there_in_the_new_one():
+    """Review of #191, F2: the villager is sick through day 1's hour, which moves to day 2; the body stood in the woods
+    on day 1 only. On day 2 the villager never comes and the body stays away: the player's half is void, not kept."""
+    sim, me, t, mind = planning(mine=1)
+    v, c = halves(sim, me, t)
+    at = v["at"]
+    sim.state["sick"]["ill"][str(t["id"])] = 10 ** 6
+    sim.state["sick"]["src"][str(t["id"])] = 0
+    t["override"] = {"do": "stay", "target": None, "place": t["place"], "event": 0, "left": 40}
+    evs = run_to(sim, v["due"] + 2, {at - 12: GO})
+    assert kinds(evs, "missed") and v["at"] == c["at"] == at + TICKS_PER_DAY and "there" not in c
+    sim.state["sick"]["ill"][str(t["id"])] = sim.state["tick"]
+    t["traits"]["honesty"], t["traits"]["conscientiousness"] = -4000, -4000
+    me["override"] = {"do": "stay", "target": None, "place": "field", "event": 0, "left": 2 * TICKS_PER_DAY}
+    evs = run_to(sim, v["due"] + 3)
+    (b,) = kinds(evs, "breach")
+    assert b.actor == t["id"] and c["state"] == "void" and not [k for k in kinds(evs, "kept") if k.actor == me["id"]]

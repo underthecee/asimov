@@ -1039,7 +1039,8 @@ class Contracts:
     def _mine_after(self, rec: dict, i: int, how: str, bid: int | None = None):
         """plans-2a (engine 86; Steering 2026-12-09 06:11Z): the villager's clause `i` of a meeting is settled, so the
         player's half is too, by what the villager saw. The two met: kept. The villager waited its hour alone
-        ("alone"): the player's word is broken, "late" where the body is at the place with the villager or on its
+        ("alone"): kept, alone too, where the body stood at the place within the hour and the two missed each
+        other; otherwise the player's word is broken, "late" where the body is at the place with the villager or on its
         way there as the hour ends (the verdict comes before the tick's steps, so a body that walks in on that tick
         is still on its way), and "wouldn't" for a no-show; it is made good by meeting the villager face to face before
         the end of the next day (_mends_due). The villager never came ("broke", its breach `bid`): kept, alone,
@@ -1051,6 +1052,11 @@ class Contracts:
         c, agents = rec["clauses"][j], self.state["agents"]
         o, w = agents[c["by"]], agents[c["to"]]
         if how == "met":
+            self._perform(rec, j, [])
+        elif how == "alone" and c.get("there") is not None:
+            # Review of #191, F1: the body stood at the place within the hour too, and the two missed each other
+            # (the villager's own day took it off, as #183's F1 allows): both waited, so both words are kept, alone
+            c["alone"] = 1
             self._perform(rec, j, [])
         elif how == "alone":
             go = o.get("override") or {}
@@ -1094,6 +1100,8 @@ class Contracts:
                     # hour when a miss moves it a day on, and marks the body standing at the place within the hour
                     v = rec["clauses"][0]
                     if v["state"] == "open":
+                        if c["at"] != v["at"]:  # Review of #191, F2: the hour moved (a miss): standing there in
+                            c.pop("there", None)  # the old one isn't standing there in the new
                         c["at"], c["due"] = v["at"], v["due"]
                         if "there" not in c and c["at"] <= tick <= c["due"] and o["place"] == c["place"] and not o["asleep"]:
                             c["there"] = tick
