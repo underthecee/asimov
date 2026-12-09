@@ -17,7 +17,7 @@ const VISIT := "a visit"                    # contracts.VOW_WHAT: G2's promise t
 # plans-1 (engine 83): a promise to come may hold a place and a time (contracts.PLAN_PLACES, PLAN_TIMES)
 const PLACES := {"market": "at the market", "plaza": "at the plaza", "woods": "in the woods", "field": "at the field",
 		"workshop": "at the workshop"}
-const TIMES := {48: "in the morning", 72: "at noon", 108: "at dusk"}
+const TIMES := {48: "in the morning", 72: "at noon", 90: "in the afternoon", 108: "at dusk", 120: "at night"}
 
 
 static func held(act: Dictionary) -> bool:
