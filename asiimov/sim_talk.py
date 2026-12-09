@@ -805,7 +805,7 @@ class Talk:
             self._note(a["id"], f'I told {self.state["agents"][occ["who"]]["name"]}: "{quoted}"')
             self._note(occ["who"], f'{a["name"]} said to me: "{quoted}"')
             if self._contract_params() is not None:  # G2: does it promise to come to them later? read off the path
-                self._vow_file(a, agents[occ["who"]], rid, says, apart)
+                self._vow_file(a, agents[occ["who"]], rid, says, apart, occ.get("detail", ""))
         return rid
 
     # ------------------------------------------------------------------ player-ask-1: an ask aimed at a player's body

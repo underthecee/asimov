@@ -113,8 +113,10 @@ def schema_for(req: MindRequest) -> dict:
         return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
     if req.kind in ("asks", "vow"):  # relay-3: the reading of a player's line apart from any villager (asks_prompt);
         # G2: and of a villager's reply (vow_prompt), in the same form
-        return {"type": "object", "properties": {ASKS_KEY: {"type": "string", "enum": list(ASKS_VALUES)}},
-                "required": [ASKS_KEY], "additionalProperties": False}
+        plan = req.view.get("vow", {}) if req.kind == "vow" else {}  # plans-1: and the promise's place and time
+        props = {ASKS_KEY: {"type": "string", "enum": list(ASKS_VALUES)},
+                 **({k: {"type": "string", "enum": list(plan[k])} for k in ("where", "when")} if "where" in plan else {})}
+        return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
     if req.kind == "owe":  # contract-1c: the reading of a player's line apart from any villager (owe_prompt)
         return {"type": "object", "properties": {OWE_KEY: {"type": "string", "enum": list(OWE_VALUES)}},
                 "required": [OWE_KEY], "additionalProperties": False}

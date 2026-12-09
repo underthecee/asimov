@@ -105,7 +105,7 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
           mind_kind: str | None = None, talk: dict | None = None, things: dict | None = None,
           hold: bool = False, relay: bool = False, voice: bool = False, contracts: bool = False,
           come: bool = False, propose: bool = False, vows: bool = False, meet: bool = False,
-          hearsay: bool = False, between: bool = False) -> Run:
+          hearsay: bool = False, between: bool = False, plans: bool = False) -> Run:
     """Start a new world in `out`. Refuses a directory that already holds a log. `talk`: talk-1's parameters
     (sim.TALK_DEFAULTS) where they differ, recorded in genesis; a world without them is a default world.
     `things`: things-1's parameters (things.DEFAULTS), recorded in genesis; a world without them has no things.
@@ -124,7 +124,10 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
     talk; a world without it is as before. `hearsay`: relay-4's part of the relay stake (claims.HEARSAY), so only with
     `relay`: a claim passes on past its last quoted hop as what "people say", to its `hops`.
     `between`: contract-3's part of the contracts stake, with `propose`: a villager short of food asks the one it
-    talks with, by rule, for a loan or food later, and that one's nature answers."""
+    talks with, by rule, for a loan or food later, and that one's nature answers. `plans`: plans-1's part of the
+    contracts stake, with `vows`: a promise to come keeps the place and the time its words name."""
+    if plans and not vows:
+        raise ValueError("plans needs vows: start the world with contracts, propose, vows, relay and come too")
     if propose and not contracts:
         raise ValueError("propose is a part of the contracts stake: start the world with contracts too")
     if vows and not (propose and come):
@@ -140,7 +143,7 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
     stake = {**json.loads(json.dumps(RELAY)), **({"voice": dict(VOICE)} if voice else {}),
              **({"come": dict(COME)} if come else {}), **({"hearsay": dict(HEARSAY)} if hearsay else {})}
     cstake = {**({"propose": 1} if propose else {}), **({"vows": 1} if vows else {}),
-              **({"between": 1} if between else {})}
+              **({"between": 1} if between else {}), **({"plans": 1} if plans else {})}
     player = player or {}
     if os.path.exists(os.path.join(out, "events.jsonl")):
         raise FileExistsError(f"{out} already holds a run; resume it or pick another directory")
