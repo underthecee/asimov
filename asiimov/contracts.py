@@ -236,8 +236,8 @@ PLAN_WAIT = 6  # ticks past `at` the one who came waits, and the clause's due ti
 
 def plan_named(place: str, *lines: str) -> bool:
     """plans-1c: whether any of `lines` names `place` as a place: its name as a word ("the woods", "fields"), and not
-    as a day's ("market day")."""
-    return any(re.search(rf"\b{re.escape(place)}s?\b(?!\s+day)", x or "", re.I) for x in lines)
+    as a day's ("market day", "market-day")."""
+    return any(re.search(rf"\b{re.escape(place)}s?\b(?![\s-]+day)", x or "", re.I) for x in lines)
 
 
 def plan_where(to: str, places) -> list:
@@ -1067,9 +1067,11 @@ class Contracts:
                         else:
                             self._breach(rec, i)
                     continue
-                if "place" in c and c["at"] <= tick <= c["due"] and o["place"] == c["place"] and not o["asleep"]:
+                if "at" in c and c["at"] <= tick <= c["due"] and o["place"] == c.get("place", o["place"]) and not o["asleep"]:
                     # plans-1 (Review of #183, F3): the two at the place and awake within the hour have met, whatever
-                    # step the one who promised is on: "alone" is only for one the other never came to
+                    # step the one who promised is on: "alone" is only for one the other never came to. And so have
+                    # the two together within the hour where no place was named (Review of #189, F2: its seek isn't
+                    # the only way to keep a time)
                     w = agents[c["to"]]
                     if not w["asleep"] and self._near(o, w) and not self._rule_waits(o, rec, c):
                         from .sim import LISTEN_TICKS
@@ -1327,10 +1329,14 @@ class Contracts:
         walk = travel_ticks(self._pos(a), places[place]["anchor"]) if place else 0
         at, today = None, tick // TICKS_PER_DAY
         if word is not None:
-            if not days and today * TICKS_PER_DAY + PLAN_TIME[word] < tick + walk + 1:  # its usual hour has passed
-                days = 1  # plans-1c: a time of day that has passed is tomorrow's
-            if word is not None:
+            at = self._plan_hour(a, today + days, word, place, tick + walk + 1)
+            if at is None and not days:
+                # plans-1c: a time of day that has passed is tomorrow's. Passed is no hour of its window left to
+                # reach and be up for today, not its usual hour gone by (Review of #189, F1: "tonight" said at
+                # 20:40 is tonight)
+                days = 1
                 at = self._plan_hour(a, today + days, word, place, tick + walk + 1)
+            if word is not None:
                 if at is None and days:  # Review of #184, F1: a later day's time it sleeps through takes the place
                     return None, None, None  # with it: the woods tomorrow morning isn't the woods now
                 word = word if at is not None else None

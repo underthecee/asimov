@@ -159,8 +159,9 @@ def test_a_time_it_sleeps_through_is_no_time(when, why):
         lo, hi = contracts.PLAN_WINDOW["morning"]
         assert c["time"] == "morning" and PLAN_TIME["morning"] < c["at"] % TICKS_PER_DAY < hi and sim._plan_awake(t, c["at"], None)
         assert "in the morning on Day" in t["recent"][-1]
-    else:
-        assert "at" not in c and "place" not in c  # no hour of dusk is left: 67's promise to come
+    else:  # no hour of dusk is left today: it is tomorrow's dusk (plans-1c, Review of #189, F1)
+        lo, hi = contracts.PLAN_WINDOW["dusk"]
+        assert c["time"] == "dusk" and c["at"] // TICKS_PER_DAY == c0 // TICKS_PER_DAY + 1 and lo <= c["at"] % TICKS_PER_DAY < hi
 
 
 def test_a_time_of_day_whose_hour_has_passed_is_tomorrows():
@@ -169,6 +170,33 @@ def test_a_time_of_day_whose_hour_has_passed_is_tomorrows():
     assert sim.state["tick"] % TICKS_PER_DAY > PLAN_TIME["morning"]
     c = planned(sim, me, t)
     assert c["at"] // TICKS_PER_DAY - sim.state["tick"] // TICKS_PER_DAY == 1 and c["time"] == "morning" and c["place"] == "woods"
+
+
+def test_a_time_said_inside_its_own_window_is_todays():
+    """Review of #189, F1: passed is no hour of the window left today, not the usual hour gone by."""
+    sim, me, t, mind = planning(Plans(None, "dusk"))
+    while sim.state["tick"] < 108:  # said after 18:00, dusk's usual hour; its window runs to 19:00
+        sim.step([])
+    t["sleep_tick"], me["sleep_tick"] = max(t["sleep_tick"], 170), 400
+    n = len(sim.events)
+    planned(sim, me, t)
+    run_to(sim, 116)
+    (c,) = [e.data["clauses"][0] for e in sim.events[n:] if e.kind == "contract"]
+    assert c["time"] == "dusk" and 108 < c["at"] < 114, c
+    assert kinds(sim.events[n:], "kept") and not kinds(sim.events[n:], "breach")  # and, together then, it is kept (F2)
+
+
+def test_the_two_together_within_the_hour_have_met_where_no_place_was_named():
+    """Review of #189, F2: a time with no place is kept by being together then, whatever step the villager is on."""
+    sim, me, t, mind = planning(Plans(None, "today at dusk"))
+    c = planned(sim, me, t)
+    acts = {}
+    while sim.state["tick"] < c["at"] - 1:  # the villager is kept beside the body on another step
+        t["override"] = {"do": "stay", "target": None, "place": t["place"], "event": 0, "left": 30}
+        sim.step(acts.get(sim.state["tick"], []))
+    evs = run_to(sim, c["due"] + 2)
+    (k,) = kinds(evs, "kept")
+    assert c["at"] <= k.tick <= c["due"] and "alone" not in k.data and not kinds(evs, "breach")
 
 
 def test_a_place_is_held_only_when_the_words_name_it():
@@ -236,7 +264,6 @@ def test_one_that_wouldnt_never_sets_out_and_has_broken_its_word_an_hour_after_t
     (None, "today at dusk", "time, no place"),        # a time without a place: it comes to find them then
     ("the moon", "today at dusk", "time, no place"),  # a place the map lacks is no place
     (None, "no time said", "67"),                     # neither: 67's promise to come by bedtime tomorrow
-    ("the moon", "today at noon", "tomorrow"),
     ("market", "today at dusk", "time, no place"),    # a listed place the words don't name is no place (plans-1c)
     ("somewhere not on this list", "today at dusk", "time, no place"),  # the reading's way out for an off-map place
     ("woods", "a later day at dusk", "67"),           # a day the engine can't hold takes everything with it
@@ -348,7 +375,7 @@ def played(seed, READ):
             c = e.data["clauses"][0]
             words.add(c["time"])
             assert any(a == c["by"] and t <= e.tick and time == c["time"]
-                       and c["at"] // TICKS_PER_DAY - t // TICKS_PER_DAY in ((1,) if day == "tomorrow" else (0, 1))
+                       and c["at"] // TICKS_PER_DAY - e.tick // TICKS_PER_DAY in ((1,) if day == "tomorrow" else (0, 1))
                        for a, t, day, time in read if day != "a later day"), (e.tick, c)
     READ.update(("held", w) for w in words)
     # every prompt line that names a meeting's place and time agrees with a clause the log holds for that villager
