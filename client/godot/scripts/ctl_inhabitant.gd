@@ -1462,7 +1462,7 @@ func _walk_keys(delta: float) -> void:
 		return
 	var engine := Vector2(v["pos"][0], v["pos"][1])
 	var dir := Vector2i.ZERO
-	if not typing() and not v.get("asleep", true) and not client.paused and not _modal():
+	if not typing() and not v.get("asleep", true) and not client.paused and not _overlay_open():
 		dir.x = int(Input.is_physical_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) \
 				- int(Input.is_physical_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT))
 		dir.y = int(Input.is_physical_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)) \
@@ -1474,7 +1474,7 @@ func _walk_keys(delta: float) -> void:
 			nav.cancel()
 			if convo.visible:
 				convo.close()
-		elif nav.active() and not typing() and not v.get("asleep", true) and not client.paused and not _modal():
+		elif nav.active() and not typing() and not v.get("asleep", true) and not client.paused and not _overlay_open():
 			var here := Keys.tile(walk_pos if walking else engine)
 			nav.follow(_spots(hearers() + v.get("seen", []).map(func(p): return int(p["id"]))))
 			var got: Dictionary = nav.arrived(here, hearers(), v.get("things", []))
@@ -1741,8 +1741,13 @@ func _modal() -> bool:
 	return arc != null and (arc.menu_open() or arc.recap_open())
 
 
+func _overlay_open() -> bool:
+	## Any full-screen panel (menu, recap, journal, village map) pauses world walking underneath.
+	return _modal() or (journal != null and journal.visible) or (vmap != null and vmap.visible)
+
+
 func _escape() -> void:
-	## Esc puts away one thing, the nearest at hand first; with nothing open, the menu.
+	## Esc puts away one thing, the topmost visible overlay first; with nothing open, the menu.
 	if arc == null:  # (never: the clean view builds slice C) as before it
 		e_items = []
 		if brief_open:
@@ -1752,14 +1757,14 @@ func _escape() -> void:
 		arc.hide_recap()
 	elif arc.menu_open():
 		arc.close_menu()
+	elif journal.visible or vmap.visible:
+		journal.close_page()
+		vmap.close()
 	elif not e_items.is_empty():
 		e_items = []
 		e_head = ""
 		e_sofar = ""
 		deal = {}
-	elif journal.visible or vmap.visible:
-		journal.close_page()
-		vmap.close()
 	elif convo.visible:
 		convo.close()
 	elif brief_open:

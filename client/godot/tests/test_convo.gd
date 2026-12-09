@@ -198,6 +198,15 @@ func _init() -> void:
 	stage._refresh()
 	check(stage._deal_head.visible and stage._deal_chips.get_child_count() == 2, "the deal's picks aren't chips on the stage")
 	check(_buttons(stage).all(func(b): return b.focus_mode == Control.FOCUS_NONE), "a deal chip takes the keys")
+	# plain E list (e_head == "") also renders inside the stage so it is never hidden behind it
+	ctl.deal = {}
+	ctl.e_head = ""
+	ctl.e_sofar = ""
+	ctl.e_items = [{"label": "Go to work"}, {"label": "Pick up flower"}]
+	stage._refresh()
+	check(stage._deal_head.visible and stage._deal_chips.get_child_count() == 3, "plain E list not rendered in stage: %d" % stage._deal_chips.get_child_count())
+	check("Go to work" in stage._deal_chips.get_child(0).text, "plain E list chip text wrong: %s" % stage._deal_chips.get_child(0).text)
+	check(_buttons(stage).all(func(b): return b.focus_mode == Control.FOCUS_NONE), "a plain E chip takes the keys")
 	stage.close()
 	check(not stage.visible and stage.target_id == -1 and back.visible, "close left the stage up")
 	check(chat.anchor_left == 0.0 and chat.anchor_bottom == 1.0 and chat.offset_left == 12 and chat.offset_right == 520

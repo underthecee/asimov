@@ -412,6 +412,8 @@ func _let_chat_go() -> void:
 		chat.offset_bottom = _saved["ob"]
 	_saved = {}
 	ctl.ui["chat_back"].visible = true
+	if ctl.has_method("layout") and get_viewport() != null:
+		ctl.layout(get_viewport_rect().size.x)
 
 
 func _place_chat() -> void:
@@ -489,12 +491,12 @@ func _refresh() -> void:
 		_strip_key = skey
 		_strip.text = "\n".join(strip_lines(Promises.lines(sub, me_id, ctl.names, now)))
 	var chips := chips_for(v.get("offer", {}), v.get("carried", []), v.get("asks", []), sub, them, me_id, ctl.hearers().has(them))
-	var dealing: bool = not ctl.e_items.is_empty() and str(ctl.e_head) != "" and int(ctl.deal.get("to", -1)) == them
-	var ckey := JSON.stringify([chips, dealing, ctl.e_items.map(func(x): return str(x["label"])) if dealing else [],
+	var has_e: bool = not ctl.e_items.is_empty()
+	var ckey := JSON.stringify([chips, has_e, ctl.e_items.map(func(x): return str(x["label"])) if has_e else [],
 			ctl.e_head, ctl.e_sofar, ctl.armed, ctl.pending.is_empty()])
 	if ckey != _chip_key:
 		_chip_key = ckey
-		_build_chips(chips, dealing)
+		_build_chips(chips, has_e)
 
 
 func _thread_lines(them: int) -> Array:
@@ -524,22 +526,33 @@ func _thread_lines(them: int) -> Array:
 			Words.clock(int(r[0]), per_day).split(", ")[1], r[2]])
 
 
-func _build_chips(chips: Array, dealing: bool) -> void:
+func _build_chips(chips: Array, has_e: bool) -> void:
 	for box in [_chips, _deal_chips]:
 		for c in box.get_children():
 			box.remove_child(c)
 			c.queue_free()
-	_deal_head.visible = dealing
-	_deal_chips.visible = dealing
-	if dealing:  # a deal's terms, a pick at a time (the E list's own picks), as chips
-		_deal_head.text = (str(ctl.e_sofar) + "\n" if str(ctl.e_sofar) != "" else "") + str(ctl.e_head)
+	_deal_head.visible = has_e
+	_deal_chips.visible = has_e
+	if has_e:  # any active E list (deal terms or plain Here list) renders in the stage so it is never hidden under it
+		var is_deal := str(ctl.e_head) != ""
+		if is_deal:
+			_deal_head.text = (str(ctl.e_sofar) + "\n" if str(ctl.e_sofar) != "" else "") + str(ctl.e_head)
+		else:
+			_deal_head.text = "Here (1\u2013%d, E to close)" % ctl.e_items.size() if ctl.e_items.size() > 1 else "Here (1, E to close)"
 		for i in ctl.e_items.size():
 			var b := Look.chip("%d  %s" % [i + 1, str(ctl.e_items[i]["label"])])
 			b.pressed.connect(func(): ctl._e_pick(i))
 			_deal_chips.add_child(b)
-		var back := Look.chip("Back")
-		back.pressed.connect(func(): ctl._deal_back())
-		_deal_chips.add_child(back)
+		if is_deal:
+			var back := Look.chip("Back")
+			back.pressed.connect(func(): ctl._deal_back())
+			_deal_chips.add_child(back)
+		else:
+			var done := Look.chip("Close")
+			done.pressed.connect(func():
+				ctl.e_items = []
+				_chip_key = "")
+			_deal_chips.add_child(done)
 	var busy: bool = not ctl.pending.is_empty()
 	for c in chips:
 		var b := Look.chip(str(c["label"]))

@@ -250,7 +250,14 @@ func _refresh() -> void:
 	_paper.offset_top = -h / 2.0 - 14.0
 	_paper.offset_bottom = h / 2.0 - 14.0
 	var now := int(ctl.client.view.get("tick", 0))
-	var key := JSON.stringify([tab, now, ctl.promises.size(), people.size(), heard_log.size(), ctl.promises_at])
+	var key := ""
+	match tab:
+		"promises":
+			key = JSON.stringify([tab, now, ctl.promises.size(), ctl.promises_at])
+		"log":
+			key = JSON.stringify([tab, heard_log.size(), heard_log.back() if not heard_log.is_empty() else ""])
+		_:
+			key = JSON.stringify([tab, people])
 	if key == _key:
 		return
 	_key = key
