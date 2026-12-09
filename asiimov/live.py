@@ -1293,7 +1293,8 @@ def narrator_from_args(args, kind: str):
 # minds are served (--answer-first, --plan-lane) is not a world flag and stays out of it.
 SANDBOX = {"things": True, "hold": True, "typed": True, "consent": "private", "relay": True, "relay_voice": True,
            "relay_come": True, "relay_hearsay": True, "contracts": True, "contracts_propose": True,
-           "contracts_vows": True, "contracts_between": True, "meet_work": True}
+           "contracts_vows": True, "contracts_between": True, "meet_work": True,
+           "contracts_plans": True}  # plans-1c (engine 86): plans joins with its guard, on words read 4 (Steering 2026-12-09 05:13Z)
 
 
 TOKEN_ENV = "ASIIMOV_LIVE_TOKEN"
@@ -1318,7 +1319,7 @@ def token_from(flag: str | None, path: str | None, env=None) -> str | None:
 
 def apply_sandbox(args) -> None:
     """--sandbox: the play session's world flags as one preset, so none can be left off (things, hold, typed, private
-    consent, relay with its voice, come and hearsay, contracts with propose, vows and between, and meet's work). On a
+    consent, relay with its voice, come and hearsay, contracts with propose, vows, between and plans, and meet's work). On a
     reopen, the usual checks refuse a world that was started without any of
     them: such a world reopens without --sandbox, as the world it is."""
     if not args.sandbox:
@@ -1392,7 +1393,7 @@ def main(argv=None):
     ap.add_argument("--contracts-plans", action="store_true",
                     help="plans-1, a new world only, with --contracts-vows: a villager's promise to come keeps the place "
                          "and the time the words name (\"meet me in the woods at dusk\"): it is there then and waits an "
-                         "hour. Not part of --sandbox until its words read passes")
+                         "hour. Part of --sandbox")
     ap.add_argument("--relay-hearsay", action="store_true",
                     help="relay-4, a new world only, with --relay: news passes on past its second hop as what "
                          "\"people say\", with no teller named, up to 7 hops. Part of --sandbox")
@@ -1409,7 +1410,7 @@ def main(argv=None):
     ap.add_argument("--sandbox", action="store_true",
                     help="the sandbox's play preset: --things --hold --typed --consent private --relay "
                          "--relay-voice --relay-come --relay-hearsay --contracts --contracts-propose --contracts-vows "
-                         "--contracts-between --meet-work, together")
+                         "--contracts-between --contracts-plans --meet-work, together")
     ap.add_argument("--think", type=int, choices=[1, 2], default=0,
                     help="think-1, a new world with --consent private: the private decision thinks first, in one "
                          "short sentence (1) or two or three (2); the thought is logged and never shown")
