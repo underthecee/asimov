@@ -308,9 +308,20 @@ class LLMMind:
         # world rule reads it, and only such a call's `sampling` names it, so a world without a profile is unchanged.
         self.template: dict | None = None
         self.voice_tokens: int | None = None
+        # A hosted API (live --llm-body): the body fields this server takes in place of vLLM's own two,
+        # chat_template_kwargs and priority. OpenRouter ignores chat_template_kwargs, so Qwen3 thinks (150-230
+        # tokens, 4-5 s on a 6-token reading, measured 2026-12-09); its thinking off is {"reasoning": {"enabled":
+        # false}}. Client only, like answer_first: not in `sampling`, so the world log and replay don't see it.
+        self.server: dict | None = None
 
     def _voiced(self, req: MindRequest) -> bool:
         return self.template is not None and req.kind in VOICE_KINDS
+
+    def served(self, body: dict) -> dict:
+        """The body as this server takes it: with `server` set, its fields stand in for vLLM's own two."""
+        if self.server is None:
+            return body
+        return {**{k: v for k, v in body.items() if k not in ("chat_template_kwargs", "priority")}, **self.server}
 
     def body(self, req: MindRequest) -> dict:
         b = {
@@ -333,7 +344,7 @@ class LLMMind:
         if self.structured:
             b["response_format"] = {"type": "json_schema", "json_schema": {
                 "name": req.kind, "schema": schema_for(req), "strict": True}}
-        return b
+        return self.served(b)
 
     def post(self, path: str, body: dict) -> dict:
         data = json.dumps(body).encode()

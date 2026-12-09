@@ -1180,6 +1180,13 @@ async def serve(runner: LiveRunner, host: str = "127.0.0.1", port: int = 8765, t
             c.writer.close()
 
 
+def _json_object(text: str) -> dict:
+    out = json.loads(text)
+    if not isinstance(out, dict) or not out:
+        raise argparse.ArgumentTypeError("a non-empty JSON object")
+    return out
+
+
 def warm_up(clients, log=lambda *a: print(*a, file=sys.stderr, flush=True),
             grammars=()) -> list[tuple[str, float | None]]:
     """One short call to each model server before the world opens (Steering 2026-11-18 05:42Z): aipt2's line-7
@@ -1206,6 +1213,7 @@ def warm_up(clients, log=lambda *a: print(*a, file=sys.stderr, flush=True),
         try:
             if retries is not None:
                 c.retries = 0  # one try: a dead server shouldn't hold the world shut for minutes (review of #89)
+            body = c.served(body) if hasattr(c, "served") else body
             c.post("/v1/chat/completions", body)
             dt = round(time.monotonic() - t0, 2)
         except Exception as e:  # noqa: BLE001 - a cold server must not keep the world shut
@@ -1284,7 +1292,10 @@ def narrator_from_args(args, kind: str):
         return narrate.TemplateNarrator()
     if not (url and model):
         raise SystemExit("--narrate model needs --narrate-url and --narrate-model (or an llm mind)")
-    return narrate.LLMNarrator(url, model, key)
+    out = narrate.LLMNarrator(url, model, key)
+    if kind == "llm" and not args.narrate_url:  # the mind's own server: asked as the mind asks it
+        out.client.server = getattr(args, "llm_body", None)
+    return out
 
 
 # The play surface as one preset. Build 1's (Steering 2026-12-02): things, hold, typed, private consent. relay and its
@@ -1343,6 +1354,11 @@ def main(argv=None):
     ap.add_argument("--llm-url")
     ap.add_argument("--llm-model")
     ap.add_argument("--llm-key")
+    ap.add_argument("--llm-body", type=_json_object, default=None, metavar="JSON",
+                    help="a hosted API: the body fields it takes in place of vLLM's chat_template_kwargs and "
+                         "priority, e.g. OpenRouter's thinking off and provider pin: "
+                         '\'{"reasoning": {"enabled": false}, "provider": {"only": ["deepinfra"]}}\'. '
+                         "Serving only: the world log is the same with or without it")
     ap.add_argument("--temperature", type=float, default=0.7)
     ap.add_argument("--answer-first", action="store_true",
                     help="llm mind: spoken answers ahead of plans (the model pod needs --vllm-args "

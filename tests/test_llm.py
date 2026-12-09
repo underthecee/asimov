@@ -221,3 +221,18 @@ def test_answer_first_puts_spoken_answers_ahead_without_changing_the_request():
     assert [first.body(r)["priority"] for r in reqs] == [0, 1]
     strip = lambda b: {k: v for k, v in b.items() if k != "priority"}
     assert [strip(first.body(r)) for r in reqs] == [plain.body(r) for r in reqs]
+
+
+def test_a_hosted_servers_body_fields_stand_in_for_vllms_two_and_the_reply_is_recorded_the_same():
+    # live --llm-body: OpenRouter ignores chat_template_kwargs (the model thinks), so its own switch is sent instead
+    from asiimov.llm import MindRequest, prompt_hash
+    req = MindRequest("answer", 1, 0, "p", prompt_hash("p"), {})
+    mind = LLMMind("http://x", "m", answer_first=True)
+    plain = mind.body(req)
+    assert plain["chat_template_kwargs"] == {"enable_thinking": False} and plain["priority"] == 0
+    mind.server = {"reasoning": {"enabled": False}, "provider": {"only": ["deepinfra"]}}
+    hosted = mind.body(req)
+    assert "chat_template_kwargs" not in hosted and "priority" not in hosted
+    assert hosted["reasoning"] == {"enabled": False} and hosted["provider"] == {"only": ["deepinfra"]}
+    rest = {k: v for k, v in plain.items() if k not in ("chat_template_kwargs", "priority")}
+    assert {k: hosted[k] for k in rest} == rest  # the prompt, sampling, seed and schema are the ones the pod is sent
