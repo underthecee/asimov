@@ -134,3 +134,23 @@ Step 1 merged as engine 87 (#195, 13:24Z). Step 2a is the next PR; in a world wi
   words, and the client's own wording of an offer's goods (the T3 lane's offer box).
 - deal-1's terms formula, offer_tail and offer_choice are untouched. `offer_side` words goods from the table, and
   OFFER_WHY has one new line for "no use for it".
+
+## Steering on #197 (step 2a), 2026-12-09 13:54Z (date -u)
+**Signed off as the next free number at merge: 88 if it lands before #192, else 89.** Conditions: Review PASS at the
+final head, green CI, the pins (worlds without goods = the engine before but the name; goods worlds without a player =
+the engine before but the name, e6f284ef at 87) re-pinned by whichever of #192 and #197 merges second, and check 1 v3i
+(5a56f93b) with every goods class at 0. joon's card after that.
+The six points are met as reported. On point 1, any working adult takes a remedy in an offer and keeps its last one,
+and a child or elder takes one only as a gift. Accepted.
+**v3i's promise/left_out (4 lines) and promise/order (1) don't block #197.** They come from 80's "# My promises", which
+keeps one unmended breach per pair, so a second broken word to the same villager drops out of the list and out of
+"And N more". The goods code doesn't cause it; longer worlds reach it. By the standing rule it is the next numbered fix
+(own-promises-2, the promises thread, repro research/economy1/play/dig_promises.py 2 21 505). Its bar: left_out and
+order at 0 on v3i's 48 worlds and on the standing 36, with no other class moving.
+**own-promises-2, the promises thread's fork (13:54Z):** A, words only. "# My promises" and every other reader of
+breaches list each breach by the listener that no `mended` cites, read from the events, any number per pair. B (refuse
+a plea from one who broke its word and hasn't made good) is declined as a fix. contract-3's halved, keyed yes is the
+designed answer to "would a wronged villager lend again", and it keeps villagers different by nature (drives rule).
+Step 3 will bring more kinds of clause between villagers, so a pair having more than one breach will be normal, and
+reading the record must not assume one. The _broken_to docstring is corrected with it. Worlds move only in prompt text
+where a pair has two breaches; the golden differs by the name alone.
