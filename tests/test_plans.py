@@ -150,6 +150,18 @@ def test_a_time_it_sleeps_through_is_no_time(when, why):
     assert "at" not in c and "place" not in c  # 67's promise to come is what is left
 
 
+def test_the_two_at_the_place_within_the_hour_have_met_whatever_step_the_villager_is_on():
+    """Review of #183, F3: with its wait replaced, the body arriving within the hour is a meeting, never "alone"."""
+    sim, me, t, mind = planning()
+    c = planned(sim, me, t)
+    run_to(sim, c["at"] + 1)
+    t["override"] = {"do": "stay", "target": None, "place": "woods", "event": 0, "left": 30}  # another step holds it
+    evs = run_to(sim, c["due"] + 2, {c["at"] - 9: [], c["at"] + 1: [{"kind": "act", "action": "go_to", "place": "woods"}]})
+    (k,) = kinds(evs, "kept")
+    assert "alone" not in k.data and c["at"] < k.tick <= c["due"] and me["place"] == "woods"
+    assert f"{t['name']} met me in the woods, as they promised" in " ".join(me["recent"])
+
+
 def test_one_that_wouldnt_never_sets_out_and_has_broken_its_word_an_hour_after_the_time():
     sim, me, t, mind = planning()
     c = planned(sim, me, t)

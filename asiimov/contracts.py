@@ -1034,6 +1034,19 @@ class Contracts:
                         else:
                             self._breach(rec, i)
                     continue
+                if "place" in c and c["at"] <= tick <= c["due"] and o["place"] == c["place"] and not o["asleep"]:
+                    # plans-1 (Review of #183, F3): the two at the place and awake within the hour have met, whatever
+                    # step the one who promised is on: "alone" is only for one the other never came to
+                    w = agents[c["to"]]
+                    if not w["asleep"] and self._near(o, w) and not self._rule_waits(o, rec, c):
+                        from .sim import LISTEN_TICKS
+                        self._errand_over(o, rec, i)
+                        self._meet(o, w, c.get("weighed", rec["id"]))
+                        kid = self._perform(rec, i, [c["weighed"]] if "weighed" in c else [])
+                        if self._possessed(w) and o["override"] is None:  # beside the body, as `came` stays
+                            o["override"] = {"do": "stay", "target": None, "place": self._dest(o), "event": kid,
+                                             "left": LISTEN_TICKS, "talk": True}
+                        continue
                 if "place" in c and "there" not in c and c["at"] <= tick <= c["due"] and o["place"] == c["place"]:
                     # plans-1: it stood at the place at or after the time. That is what keeps the word, whatever
                     # takes it away within the hour (its mind's own step, its bedtime; Review of #183, F1)
