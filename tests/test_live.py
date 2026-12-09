@@ -480,7 +480,7 @@ def test_the_token_comes_from_the_flag_then_a_file_then_the_environment(tmp_path
     assert _served(monkeypatch, ["--out", str(tmp_path / "e"), "--token", "flag"])["token"] == "flag"
 
 
-def test_start_tick_steps_a_new_world_there_as_a_runner_would_and_leaves_a_reopened_one(tmp_path, monkeypatch):
+def test_start_tick_steps_a_new_world_there_as_a_runner_would_and_is_refused_for_one_that_exists(tmp_path, monkeypatch):
     monkeypatch.delenv(live.TOKEN_ENV, raising=False)
     a, b = str(tmp_path / "a"), str(tmp_path / "b")
     got = _served(monkeypatch, ["--out", a, "--agents", str(AGENTS), "--seed", str(SEED), "--start-tick", "48"])
@@ -491,7 +491,9 @@ def test_start_tick_steps_a_new_world_there_as_a_runner_would_and_leaves_a_reope
         runner.step()
     runner.close()
     assert open(os.path.join(a, "events.jsonl"), "rb").read() == open(os.path.join(b, "events.jsonl"), "rb").read()
-    got = _served(monkeypatch, ["--out", a, "--start-tick", "100"])  # a world that exists stays where it is
+    with pytest.raises(SystemExit, match="already holds a world"):  # never applied to a world that exists
+        live.main(["--out", a, "--start-tick", "100"])
+    got = _served(monkeypatch, ["--out", a])
     assert got["tick"] == 48 and got["reopened"]
     with pytest.raises(SystemExit, match="--start-tick"):
         live.main(["--out", str(tmp_path / "c"), "--start-tick", "-1"])

@@ -1424,7 +1424,7 @@ def main(argv=None):
     tok.add_argument("--token-file", help=f"a file holding the token (its first line). With neither flag, env {TOKEN_ENV}")
     ap.add_argument("--start-tick", type=int, default=None,
                     help="a new world is stepped to this tick before it is served (48 = 08:00 of day 1); "
-                         "a reopened world stays where it is")
+                         "refused for a world that already exists")
     ap.add_argument("--tps", type=float, default=1.0, help="ticks per wall-clock second")
     ap.add_argument("--paused", action="store_true")
     ap.add_argument("--host", default="127.0.0.1")
@@ -1450,6 +1450,8 @@ def main(argv=None):
     args.token = token_from(args.token, args.token_file)
     if args.start_tick is not None and args.start_tick < 0:
         raise SystemExit("--start-tick is a tick from 0 on")
+    if args.start_tick is not None and os.path.exists(os.path.join(args.out, "events.jsonl")):
+        raise SystemExit(f"{args.out} already holds a world; --start-tick applies to a new world")
     if args.token is None and args.host not in ("127.0.0.1", "localhost", "::1"):
         raise SystemExit(f"--host {args.host} is not loopback: pass --token")
     kind = args.mind
@@ -1584,7 +1586,7 @@ def main(argv=None):
     if profile is not None:
         runner._side("profile", **profile)
     try:
-        if args.start_tick is not None and not runner.reopened:
+        if args.start_tick is not None:
             while runner.sim.state["tick"] < args.start_tick:
                 runner.step()
             print(f"stepped to tick {runner.sim.state['tick']}", file=sys.stderr, flush=True)
