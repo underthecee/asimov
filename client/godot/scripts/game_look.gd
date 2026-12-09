@@ -17,11 +17,16 @@ extends RefCounted
 
 const Art := preload("res://scripts/art.gd")
 
-const INK := Color(0.086, 0.09, 0.13)          # a plate
-const PLATE_ALPHA := 0.86
-const EDGE := Color(1, 1, 1, 0.14)             # a plate's hairline edge
-const TEXT := Color(0.97, 0.94, 0.86)          # words on a plate
-const MUTED := Color(0.72, 0.75, 0.83)         # the quieter words on a plate: a time, a hint, other people's talk
+# Pass 2 (Lane 6): the plates are dark walnut timber with a carved oak rim, the keys ivory with walnut letters, so
+# the HUD is of a piece with the parchment and the village (Stardew Valley's wood UI) instead of a cold slate.
+# check_frame.py --clean holds the plate dark (mean of r, g, b under 80) and the caps ivory (r > 225, g > 220,
+# 200 < b < 235); tests/test_game.gd holds both.
+const PLATE := Color(0.20, 0.13, 0.085, 0.94)  # a plate: walnut, RGB 51 33 22
+const INK := Color(0.20, 0.13, 0.085)          # ... opaque
+const PLATE_ALPHA := 0.94
+const EDGE := Color(0.58, 0.39, 0.21, 0.92)    # a plate's rim: carved oak
+const TEXT := Color(0.98, 0.94, 0.86)          # words on a plate: warm cream
+const MUTED := Color(0.80, 0.72, 0.58)         # the quieter words on a plate: a time, a hint, other people's talk
 const YOU := Color(0.56, 0.88, 1.0)            # yours: whom your line goes to, your own words
 const WARM := Color(1.0, 0.82, 0.42)           # toward you: someone speaking to you, an ask waiting on you
 const GOOD := Color(0.56, 0.88, 0.56)          # you got something
@@ -31,8 +36,11 @@ const PAPER_WARM := Color(1.0, 0.93, 0.68)     # ... of a line to you
 const PAPER_YOU := Color(0.87, 0.94, 1.0)      # ... of your own line
 const PAPER_INK := Color(0.15, 0.12, 0.17)     # words on paper
 const PAPER_NAME := Color(0.4, 0.31, 0.36)     # the speaker's name on paper
-const KEY := Color(0.93, 0.91, 0.86)           # a keycap
-const KEY_INK := Color(0.13, 0.12, 0.17)
+const CAP_BG := Color(0.96, 0.92, 0.84, 0.97)  # a keycap: ivory, RGB 245 235 214
+const CAP_INK := Color(0.20, 0.12, 0.07)       # its letter: walnut ink
+const KEY := Color(0.96, 0.92, 0.84)           # a keycap, opaque (CAP_BG)
+const KEY_INK := CAP_INK
+const KEY_FOOT := Color(0.46, 0.31, 0.18)      # the keycap's foot, a shade of the oak
 
 const FS := 15        # body text: chat, bubbles, status (in the client's units: times --ui-scale and the screen's own)
 const FS_SMALL := 13  # names, hints, keycaps
@@ -146,7 +154,7 @@ static func keycap(ci: CanvasItem, at: Vector2, key: String, alpha := 1.0) -> fl
 	var w := maxf(width(key, fs, bold()) + 12.0, 22.0)
 	var cap := Rect2(at, Vector2(w, 20))
 	var foot := StyleBoxFlat.new()
-	foot.bg_color = Color(0.55, 0.53, 0.5, alpha)
+	foot.bg_color = Color(KEY_FOOT, alpha)
 	foot.set_corner_radius_all(5)
 	ci.draw_style_box(foot, Rect2(at + Vector2(0, 2), cap.size))
 	var top := StyleBoxFlat.new()

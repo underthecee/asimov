@@ -118,7 +118,7 @@ func _draw_ground(places: Dictionary, to_screen: Callable, lo: Vector2, hi: Vect
 	for name in places:
 		if name != "plaza" and not name.begins_with("home"):  # homes sit on the grass: their paths were a web
 			var a = places[name]["anchor"]
-			Art.path(self, hub, to_screen.call(Vector2(a[0], a[1])), maxf(k * 1.2, 3.0))
+			Art.path(self, hub, to_screen.call(Vector2(a[0], a[1])), maxf(k * 1.2, 3.0), clip)
 
 
 func _draw_inhabitant() -> void:
@@ -289,17 +289,23 @@ func _draw_game() -> void:
 		kin_homes[str(m["home"])] = true
 	var tags := []  # [label, rect]: drawn over the people
 	var lit := []   # [name, rect]: the places on screen, for their own light after the hour's tint
+	# Pass 2 (Lane 6): the map is drawn in three layers. 1: the ground (grass, paths, each place's fill, its organic
+	# border and the shadows on it). 2: everything that stands, buildings, stalls, the well, lamps, props, trees,
+	# things and people, back to front by where its foot is, so nobody stands on a roof and a body behind a house
+	# is behind it. 3: what is over everything: the hour's light, windows, smoke, then the words and the HUD.
+	var stand := []  # layer 2: {y, rect, draw: func(ci, alpha)[, occludes]} or {y, person: [...]}
 	for name in client.places:
 		var r = client.places[name]["rect"]
 		var rect := Rect2(to_screen.call(Vector2(r[0], r[1])), Vector2(r[2], r[3]) * k)
 		if not rect.grow(k * 3.0).intersects(screen):  # a chimney's smoke rises past its place's edge
 			continue
 		lit.append([name, rect])
-		if not rect.grow(k).intersects(screen):
+		if not rect.grow(k * 2.0).intersects(screen):  # a roof rises past its yard's back edge
 			continue
-		if not Art.place(self, name, rect, k, screen):
+		if Art.place_ground(self, name, rect, k, screen):
+			stand += Art.place_sprites(name, rect, k, screen)
+		else:
 			draw_rect(rect, Color(0.25, 0.3, 0.25) if name.begins_with("home") else Color(0.3, 0.35, 0.45))
-		draw_rect(rect.grow(1.0), Color(0.16, 0.2, 0.14, 0.22), false, 2.0)  # a place's edge, so it sits in the grass
 		var mine: bool = name == str(client.me.get("home", ""))
 		var label: String = "your home" if mine else ("family" if kin_homes.has(name) else ("" if name.begins_with("home") else name.replace("_", " ")))
 		if label != "":
@@ -310,7 +316,11 @@ func _draw_game() -> void:
 	for t in v.get("things", []):
 		var tat: Vector2 = to_screen.call(Vector2(t["pos"][0], t["pos"][1]) + Vector2(0.5, 0.5))
 		thing_at[t.get("id", thing_at.size())] = tat
-		Art.thing(self, tat, str(t["kind"]), px * 1.4, bool(t.get("reach", false)), bool(t.get("yours", false)))
+		var kind := str(t["kind"])
+		var reach := bool(t.get("reach", false))
+		var yours := bool(t.get("yours", false))
+		stand.append({"y": tat.y + px * 0.3, "rect": Rect2(), "draw": func(ci: CanvasItem, _a: float):
+			Art.thing(ci, tat, kind, px * 1.4, reach, yours)})
 	# Who stands where. Someone at your place is on the engine's tile; when the engine moves them, the drawing
 	# walks there within a moment instead of jumping (as your own body does: ctl_inhabitant._glide).
 	drawn_at = {}
@@ -378,19 +388,37 @@ func _draw_game() -> void:
 			to_me[int(b["who"])] = true
 			if int(b["who"]) != to:
 				Look.ring(self, feet[int(b["who"])], px * 0.4, Color(Look.WARM, 0.9), 2.5, 0.15)
-	people.sort_custom(func(a, b): return a[0].y < b[0].y)
 	var hover := int(player.get("hover_id")) if player.get("hover_id") != null else -1
 	if feet.has(hover) or (hover == me_id):  # whoever the pointer is over: a warm ring at their feet
 		Look.ring(self, at if hover == me_id else feet[hover], px * 0.44, Color(1.0, 0.86, 0.55, 0.8), 1.5, 0.1)
+	# Layer 2, back to front. A house, a stall or a tree with someone standing behind it is drawn see-through, so
+	# no one is ever lost behind a roof (and E, T and a click still find them).
 	for q in people:
-		var tall: float = px * (1.05 if q[1] == me_id else 1.0)
-		Art.person(self, q[0], q[2], tall, q[1], q[3], q[4], int(_facing.get(q[1], 0)), float(_walk_phase.get(q[1], 0.0)), q[5])
-		drawn_at[q[1]] = q[0] - Vector2(0, tall * 0.94 + q[4])  # the top of their head
+		stand.append({"y": q[0].y, "person": q})
+	for i in stand.size():
+		stand[i]["i"] = i
+	stand.sort_custom(func(a, b): return a["y"] < b["y"] or (a["y"] == b["y"] and a["i"] < b["i"]))
+	for e in stand:
+		if e.has("person"):
+			var q: Array = e["person"]
+			var tall: float = px * (1.05 if q[1] == me_id else 1.0)
+			Art.person(self, q[0], q[2], tall, q[1], q[3], q[4], int(_facing.get(q[1], 0)), float(_walk_phase.get(q[1], 0.0)), q[5])
+			drawn_at[q[1]] = q[0] - Vector2(0, tall * 0.94 + q[4])  # the top of their head
+			continue
+		var alpha := 1.0
+		if e.get("occludes", false):
+			var box: Rect2 = e["rect"]
+			for q in people:
+				if q[0].y < e["y"] and box.has_point(q[0] - Vector2(0, px * 0.45)):
+					alpha = 0.5
+					break
+		e["draw"].call(self, alpha)
 	_draw_emotes(now, v, px, me_id)
-	# Past what your body can see the map dims; then the night, over the ground and the people, under every word.
-	_draw_fog(at, Game.clear_tiles(v, client.places, me) * k, 1.5 * k, 0.45, size)
+	# Past what your body can see the map dims (a soft warm shade by day, deeper by night); then the night, over the
+	# ground and the people, under every word.
 	var hour := fmod(client.display_tick(), float(client.ticks_per_day())) * 24.0 / client.ticks_per_day()
 	var night := night_shade(hour)
+	_draw_fog(at, Game.clear_tiles(v, client.places, me) * k * 1.08, 1.8 * k, fog_alpha(night), size, night / 0.42)
 	if night > 0.0:
 		draw_rect(screen, Color(0.04, 0.06, 0.2, night))
 	WorldFX.overlay(self, size, hour)
@@ -753,11 +781,19 @@ func _draw_game_brief(now: float, size: Vector2, _v: Dictionary) -> void:
 		y += 28.0
 
 
-func _draw_fog(centre: Vector2, clear: float, fade: float, alpha: float, size: Vector2) -> void:
-	## The map in full light to `clear` pixels from `centre`, dimming to `alpha` over the next `fade` and beyond.
+static func fog_alpha(night: float) -> float:
+	## How far past sight the map dims: a soft 0.28 by day, so the neighbourhood around you stays airy and warm,
+	## deepening to 0.45 with the night (night_shade's 0 to 0.42).
+	return lerpf(0.28, 0.45, clampf(night / 0.42, 0.0, 1.0))
+
+
+func _draw_fog(centre: Vector2, clear: float, fade: float, alpha: float, size: Vector2, dark := 1.0) -> void:
+	## The map in full light to `clear` pixels from `centre`, dimming to `alpha` over the next `fade` and beyond:
+	## a warm forest shade by day (`dark` 0), night blue by night (1).
 	var far := size.length() + clear + fade  # past every corner of the screen
-	var c0 := Color(0.03, 0.04, 0.08, 0.0)
-	var c1 := Color(0.03, 0.04, 0.08, alpha)
+	var shade := Color(0.09, 0.11, 0.05).lerp(Color(0.03, 0.04, 0.08), clampf(dark, 0.0, 1.0))
+	var c0 := Color(shade, 0.0)
+	var c1 := Color(shade, alpha)
 	const N := 48
 	for i in N:
 		var d0 := Vector2.from_angle(TAU * i / N)
