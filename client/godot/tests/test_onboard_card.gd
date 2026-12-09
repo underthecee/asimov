@@ -1,0 +1,168 @@
+# Headless, no server:  godot --headless --path client/godot --script res://tests/test_onboard_card.gd
+# The clean view's arrival card (onboard_card.gd): when it shows (on in a browser, off on the desktop unless
+# --brief 1, never in a launch that saves a frame or opens a deal, the panels, a say or a trade), what stands
+# between this body and others (promises open, words broken and not made good, fires), and its lines: who, where,
+# who is awake here, what you carry, at most three things waiting on you with an ask first, and colours that read.
+extends SceneTree
+
+const Card := preload("res://scripts/onboard_card.gd")
+const Look := preload("res://scripts/game_look.gd")
+
+const DAY := 144
+
+var bad := []
+
+
+func check(ok: bool, what: String) -> void:
+	if not ok:
+		bad.append(what)
+
+
+func _init() -> void:
+	# 1. When it shows.
+	check(Card.enabled({"inhabit": "3"}, true, true), "web clean view: off by default")
+	check(not Card.enabled({"inhabit": "3"}, false, true), "desktop clean view: on by default")
+	check(Card.enabled({"inhabit": "3", "brief": "1"}, false, true), "desktop --brief 1: off")
+	check(not Card.enabled({"inhabit": "3", "brief": "0"}, true, true), "web brief=0: on")
+	check(Card.enabled({"inhabit": "3", "brief": "yes"}, false, true), "--brief other than 0: off")
+	for k in ["screenshot", "deal", "panels", "say", "trade"]:
+		check(not Card.enabled({"inhabit": "3", k: "1"}, true, true), "web with %s: on" % k)
+		check(not Card.enabled({"inhabit": "3", k: "1", "brief": "1"}, false, true), "--brief 1 with %s: on" % k)
+	check(not Card.enabled({"inhabit": "3"}, true, false), "the panels' look: on")
+	check(not Card.enabled({"inhabit": "3", "brief": "1"}, false, false), "the panels' look with --brief 1: on")
+
+	# 2. What stands: me is 1, family 2.
+	var evs := [
+		{"id": 10, "kind": "contract", "tick": 5, "data": {"parties": [1, 4], "clauses": [
+			{"by": 1, "to": 4, "kind": "hand", "what": {"coin": 5}, "due": 108, "state": "open"},
+			{"by": 4, "to": 1, "kind": "hand", "what": {"food": 2}, "due": 72, "state": "open"}]}},
+		{"id": 11, "kind": "contract", "tick": 6, "data": {"parties": [6, 7], "clauses": [
+			{"by": 6, "to": 7, "kind": "hand", "what": {"coin": 9}, "due": 108, "state": "open"}]}},  # not mine
+		{"id": 12, "kind": "kept", "tick": 70, "actor": 4, "data": {"contract": 10, "clause": 1}},
+		{"id": 13, "kind": "contract", "tick": 7, "data": {"parties": [1, 5], "clauses": [
+			{"by": 5, "to": 1, "kind": "come", "what": {}, "due": 252, "state": "open"},
+			{"by": 1, "to": 5, "kind": "hand", "what": {"food": 1, "coin": 3}, "due": 108, "state": "open"}]}},
+		{"id": 14, "kind": "missed", "tick": 108, "actor": 1, "data": {"contract": 13, "clause": 1, "due": null}},
+		{"id": 15, "kind": "contract", "tick": 8, "data": {"parties": [1, 9], "clauses": [
+			{"by": 9, "to": 1, "kind": "hand", "what": {"coin": 2}, "due": 72, "state": "open"},
+			{"by": 1, "to": 9, "kind": "hand", "what": {"coin": 4}, "due": 72, "state": "open"}]}},
+		{"id": 16, "kind": "breach", "tick": 72, "actor": 9, "data": {"contract": 15, "clause": 0, "to": 1}},
+		{"id": 17, "kind": "breach", "tick": 72, "actor": 1, "data": {"contract": 15, "clause": 1, "to": 9}},
+		{"id": 18, "kind": "mended", "tick": 80, "actor": 1, "data": {"contract": 15, "clause": 1, "to": 9, "breach": 17}},
+		{"id": 19, "kind": "breach", "tick": 72, "actor": 6, "data": {"contract": 11, "clause": 0, "to": 7}},  # not mine
+		{"id": 20, "kind": "fire", "tick": 60, "actor": null, "data": {"family": 3}},
+	]
+	var st := Card.stakes(evs, 1, 2)
+	check(st["owe"].size() == 2 and st["owe"].all(func(c): return c["by"] == 1), "owe: " + str(st["owe"]))
+	check(st["owed"].size() == 1 and st["owed"][0]["by"] == 5 and st["owed"][0]["kind"] == "come",
+			"kept closes what 4 owed, and 5's visit is owed: " + str(st["owed"]))
+	check(st["owe"].any(func(c): return c["to"] == 5 and c["due"] == null), "missed{due:null} didn't clear the due")
+	check(not st["owe"].any(func(c): return c["to"] == 7) and not st["owed"].any(func(c): return c["by"] == 6),
+			"someone else's promise is yours")
+	check(st["broken_by"] == [9] and st["broke_to"] == [], "mended clears your breach, 9's stands: %s %s" % [st["broken_by"], st["broke_to"]])
+	check(st["fire_any"] == [60] and st["fire_mine"] == [], "another family's fire is yours: " + str(st))
+	evs.append({"id": 21, "kind": "fire", "tick": 61, "actor": null, "data": {"family": 2}})
+	st = Card.stakes(evs, 1, 2)
+	check(st["fire_mine"] == [61] and st["fire_any"] == [60, 61], "your family's fire: " + str(st))
+	check(Card.stakes(evs, 1)["fire_mine"].is_empty(), "no family, yet a fire of yours")
+
+	# 3. The lines.
+	var names := {1: "Mimi Sasa", 4: "Ari Kaor", 5: "Bo Lumi", 6: "Cal Vota", 7: "Ari Deka", 9: "Dena Roelmi"}
+	var me := {"id": 1, "name": "Mimi Sasa", "role": "farmer", "family": 2, "home": "house_3"}
+	var fam := [{"id": 2, "name": "Kiri Sasa"}, {"id": 3, "name": "Oti Sasa"}]
+	var present := [{"id": 4, "name": "Ari Kaor"}, {"id": 5, "name": "Bo Lumi", "asleep": true}, {"id": 6, "name": "Cal Vota"},
+			{"id": 7, "name": "Ari Deka", "asleep": true}, {"id": 9, "name": "Dena Roelmi"}]
+	var v := {"tick": 75, "place": "market", "asleep": false, "present": present, "food": 3, "coin": 12, "food_price": 4}
+	var ls := Card.lines(me, fam, v, [], names, DAY)
+	var t := ls.map(func(l): return l[0])
+	check(t[0] == "You are Mimi Sasa (farmer)." and ls[0][2], "who: " + str(t[0]))
+	check(t[1] == "Your family: Kiri Sasa, Oti Sasa.", "family: " + str(t[1]))
+	check(t[2] == "Day 1, 12:30. You are at the market.", "where: " + str(t[2]))
+	check(t[3] == "3 people here: Ari Kaor, Cal Vota, Dena Roelmi.", "who is here: " + str(t[3]))
+	check(t[4] == "You carry 3 food and 12 coin. Food sells for 4 coin.", "holdings: " + str(t[4]))
+	check(t[-1] == "All of this is what Mimi Sasa knows right now." and ls[-1][1] == Look.MUTED, "footer: " + str(t[-1]))
+	check(ls.size() == 6, "nothing waits, yet: " + str(t))
+	check("You live alone." in Card.lines(me, [], v, [], names, DAY).map(func(l): return l[0]), "alone")
+	var many := []
+	for i in 6:
+		many.append({"id": 30 + i, "name": "N%d" % i})
+	check(Card.lines(me, many, v, [], names, DAY)[1][0] == "Your family: N0, N1, N2, N3 and 2 more.", "a big family")
+	var four := present.duplicate()
+	four.append({"id": 8, "name": "Eli Moro"})
+	v["present"] = four
+	check(Card.lines(me, fam, v, [], names, DAY)[3][0] == "4 people here: Ari Kaor, Cal Vota, Dena Roelmi and 1 more.", "more than three")
+	v["present"] = [{"id": 4, "name": "Ari Kaor"}]
+	check(Card.lines(me, fam, v, [], names, DAY)[3][0] == "1 person here: Ari Kaor.", "one here")
+	v["present"] = []
+	check(Card.lines(me, fam, v, [], names, DAY)[3][0] == "Nobody is awake here with you.", "nobody")
+	v["present"] = present
+	var walk := v.duplicate()
+	walk["place"] = null
+	walk["route"] = {"to": "house_3"}
+	check(Card.lines(me, fam, walk, [], names, DAY)[2][0] == "Day 1, 12:30. You are walking to your home.", "walking to")
+	walk.erase("route")
+	check(Card.lines(me, fam, walk, [], names, DAY)[2][0] == "Day 1, 12:30. You are walking outside.", "walking")
+
+	# asleep: the sentence, the keys' line, and H alone
+	var sl := v.duplicate()
+	sl["asleep"] = true
+	sl["place"] = "house_3"
+	ls = Card.lines(me, fam, sl, [], names, DAY)
+	t = ls.map(func(l): return l[0])
+	check(t[2] == "Day 1, 12:30. You are asleep at your home; you'll wake on your own.", "asleep: " + str(t[2]))
+	check(t[-2] == "The keys work once you wake." and ls[-2][1] == Look.MUTED, "asleep keys line: " + str(t))
+	check(Card.cues(sl, "Ari Kaor") == [["H", "hide this"]], "asleep cues")
+	check(Card.cues(v, "Ari Kaor")[1] == ["Enter", "talk to Ari Kaor"] and Card.cues(v, "")[1] == ["Enter", "talk"]
+			and Card.cues(v, "")[-1] == ["H", "hide this"] and Card.cues(v, "").size() == 4, "awake cues")
+	check(not "The keys work once you wake." in Card.lines(me, fam, v, [], names, DAY).map(func(l): return l[0]), "awake keys line")
+
+	# what waits: an ask first, at most three, in order
+	var asked := v.duplicate()
+	asked["asks"] = [{"from": 4, "name": "Ari Kaor", "action": "ask_food", "until": 90, "says": "I'm hungry"}]
+	asked["occasion"] = {"text": "Ari Kaor (#4) owes you a visit"}
+	ls = Card.lines(me, fam, asked, evs, names, DAY)
+	var warm := ls.filter(func(l): return l[1] == Look.WARM).map(func(l): return l[0])
+	check(warm.size() == 3, "not three warm lines: " + str(warm))
+	check(str(warm[0]).ends_with(" Y gives, N doesn't.") and str(warm[0]).begins_with("Ari Kaor"), "the ask isn't first: " + str(warm))
+	check(warm[1] == "Dena Roelmi broke their word to you.", "a breach second: " + str(warm))
+	check(str(warm[2]).begins_with("You owe Ari Kaor 5 coin by dusk today."), "a promise third: " + str(warm))
+	ls = Card.lines(me, fam, v, evs, names, DAY)
+	warm = ls.filter(func(l): return l[1] == Look.WARM).map(func(l): return l[0])
+	check(warm == ["Dena Roelmi broke their word to you.", "You owe Ari Kaor 5 coin by dusk today.",
+			"You owe Bo Lumi 1 food and 3 coin when you next meet."], "without an ask: " + str(warm))
+	# a fire today and what is on your mind, when nothing else waits
+	var quiet := v.duplicate()
+	quiet["occasion"] = {"text": "Ari Kaor (#4) owes you a visit"}
+	var fires := [{"id": 1, "kind": "fire", "tick": 60, "data": {"family": 2}}, {"id": 2, "kind": "fire", "tick": 61, "data": {"family": 3}}]
+	warm = Card.lines(me, fam, quiet, fires, names, DAY).filter(func(l): return l[1] == Look.WARM).map(func(l): return l[0])
+	check(warm == ["A fire burned your family's food today.", "Ari Kaor owes you a visit."], "fire and occasion: " + str(warm))
+	warm = Card.lines(me, fam, quiet, fires.slice(1), names, DAY).filter(func(l): return l[1] == Look.WARM).map(func(l): return l[0])
+	check(warm[0] == "There was a fire in the village today.", "another family's fire: " + str(warm))
+	var late := quiet.duplicate()
+	late["tick"] = 75 + DAY
+	warm = Card.lines(me, fam, late, fires, names, DAY).filter(func(l): return l[1] == Look.WARM).map(func(l): return l[0])
+	check(warm == ["Ari Kaor owes you a visit."], "yesterday's fire is today's: " + str(warm))
+	quiet["occasion"] = {"text": "x".repeat(121)}
+	check(Card.lines(me, fam, quiet, [], names, DAY).size() == 6, "a long occasion was shown")
+
+	# 4. Every line: words, short enough, and colours that read on the plate over the brightest map.
+	var long_me := me.duplicate()
+	long_me["name"] = "M".repeat(200)
+	var all := [Card.lines(me, fam, asked, evs, names, DAY), Card.lines(me, fam, sl, evs, names, DAY),
+			Card.lines(long_me, many, v, evs, names, DAY), Card.lines({}, [], {}, [], {}, DAY)]
+	var under := Look.plate_under()
+	for set in all:
+		for l in set:
+			check(str(l[0]).strip_edges() != "", "an empty line in " + str(set))
+			check(str(l[0]).length() <= 160, "a line over 160: " + str(l[0]).left(40))
+			check(l[1] is Color and Look.contrast(l[1], under) >= 4.5, "a colour that doesn't read: " + str(l[1]))
+			check(l[2] is bool, "bold isn't a bool")
+	check(Look.contrast(Look.TEXT, under) >= 7.0, "the card's text under 7:1")
+	check(Card.lines({}, [], {}, [], {}, DAY)[0][0] == "You are Villager (villager).", "an empty welcome")
+
+	if bad.is_empty():
+		print("onboard card: ok (when it shows, promises and words broken, fires, the lines, their colours)")
+	else:
+		for b in bad:
+			printerr("FAIL: ", b)
+	quit(0 if bad.is_empty() else 1)

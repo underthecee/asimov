@@ -6,6 +6,7 @@ extends SceneTree
 
 const Game := preload("res://scripts/game_rules.gd")
 const Look := preload("res://scripts/game_look.gd")
+const OnboardCard := preload("res://scripts/onboard_card.gd")
 
 var bad := []
 
@@ -244,6 +245,13 @@ func _init() -> void:
 	check(is_equal_approx(Game.clear_tiles({"place": null}, places, Vector2.ZERO), Game.SEE + 0.5), "in the open the light isn't SEE tiles")
 	check(Game.clear_tiles({"place": "plaza"}, places, Vector2(-5, -5)) > 12.0, "at a corner of the plaza its far corner is dim")
 	check(Game.bubble_s("Hi.") == 5.0 and Game.bubble_s("x".repeat(140)) == 13.0, "a bubble's time doesn't follow its length")
+
+	# the arrival card (onboard_card.gd; tests/test_onboard_card.gd has the rest): on in a browser's clean view only,
+	# never in a launch that saves a frame, and its lines start with who you are
+	check(OnboardCard.enabled({"inhabit": "3"}, true, true) and not OnboardCard.enabled({"inhabit": "3"}, false, true)
+			and not OnboardCard.enabled({"inhabit": "3", "screenshot": "x.png"}, true, true), "the arrival card shows where it shouldn't")
+	var card := OnboardCard.lines({"id": 1, "name": "Mimi Sasa", "role": "farmer"}, [], {"tick": 0, "place": "market"}, [], names, 144)
+	check(card[0][0] == "You are Mimi Sasa (farmer)." and card[-1][1] == Look.MUTED, "the arrival card's lines: %s" % [card])
 
 	if bad.is_empty():
 		print("game rules: ok (nearest listener, a name directs the line, the chat's lines, the E list, a deal's terms, the status line, the look's contrast)")
