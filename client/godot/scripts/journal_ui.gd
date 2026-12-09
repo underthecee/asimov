@@ -1,0 +1,311 @@
+# Lane 4 slice C: the pocket journal (J or Tab), a page of paper over the clean view with three tabs: the promises
+# that stand (promise_list.gd's own lines, meetings with their place and hour), the people your body has met (seen
+# awake beside it, or spoken with: where you last saw them and how many words passed), and the last words heard
+# (a ring of HEARD_MAX lines, with their time). Everything in it came to this body: the views, the events and the
+# words the server sent it. The data half is plain functions over those, so tests/test_journal.gd runs headless.
+extends Control
+
+const Art := preload("res://scripts/art.gd")
+const Look := preload("res://scripts/game_look.gd")
+const Words := preload("res://scripts/inhabit_ui.gd")
+const Promises := preload("res://scripts/promise_list.gd")
+
+const TABS := ["promises", "people", "log"]
+const TAB_NAME := {"promises": "Promises", "people": "People Met", "log": "Heard Log"}
+const HEARD_MAX := 200
+const TALK := ["said", "reply", "talk"]
+
+var ctl = null              # ctl_inhabitant
+var people := {}            # id -> {name, role, first_tick, last_tick, last_place, exchanges}
+var heard_log := []         # [tick, line], oldest first, at most HEARD_MAX
+var tab := "promises"
+var _taken := {}            # event ids already taken in (the backlog and the ticks overlap)
+var _heard_keys := []       # the last heard lines' keys: a word-for-word repeat isn't logged twice
+var _paper: PanelContainer
+var _tabs := {}
+var _body: RichTextLabel
+var _people_box: VBoxContainer
+var _people_scroll: ScrollContainer
+var _key := ""
+
+
+# ---------------------------------------------------------------- data
+
+func take_view(v: Dictionary, me_id: int, names: Dictionary = {}) -> void:
+	## Those beside your body while it is awake: at its place, or within reach of it in the open.
+	if v.is_empty() or v.get("asleep", false):
+		return
+	var tick := int(v.get("tick", 0))
+	for p in v.get("present", []) + Words.in_reach(v):
+		var id := int(p["id"])
+		if id == me_id:
+			continue
+		_meet(id, str(p.get("name", names.get(id, ""))), str(p.get("role", "")), tick, v.get("place"))
+
+
+func _meet(id: int, name: String, role: String, tick: int, place) -> void:
+	if name == "":
+		return  # someone the body has no name for isn't written down
+	if not people.has(id):
+		people[id] = {"name": name, "role": role, "first_tick": tick, "last_tick": tick, "last_place": place, "exchanges": 0}
+	var p: Dictionary = people[id]
+	p["name"] = name
+	if role != "":
+		p["role"] = role
+	if tick >= int(p["last_tick"]):
+		p["last_tick"] = tick
+		if place != null or p["last_place"] == null:
+			p["last_place"] = place
+
+
+func take_events(evs: Array, me_id: int, names: Dictionary, roles: Dictionary = {}) -> void:
+	## Your talk: each line you said to someone and each answer to you counts an exchange with them; every line
+	## said aloud near you goes in the log.
+	for e in evs:
+		if e.get("id") != null:
+			if _taken.has(int(e["id"])):
+				continue
+			_taken[int(e["id"])] = true
+		var kind := str(e.get("kind", ""))
+		if not kind in TALK and kind != "voiced":
+			continue
+		var d: Dictionary = e.get("data", {})
+		var actor := int(e["actor"]) if e.get("actor") != null else -1
+		var with := int(d["with"]) if typeof(d.get("with")) in [TYPE_INT, TYPE_FLOAT] else -1
+		var other := with if actor == me_id else (actor if with == me_id else -1)
+		var tick := int(e.get("tick", 0))
+		if other >= 0 and kind in TALK and names.has(other):
+			_meet(other, str(names[other]), str(roles.get(other, "")), tick, null)
+			if kind != "talk":
+				people[other]["exchanges"] = int(people[other]["exchanges"]) + 1
+		var words := str(d.get("text" if kind == "said" else "says", "")) if kind != "talk" else ""
+		if words == "":
+			continue
+		var who := "You" if actor == me_id else str(names.get(actor, "Someone"))
+		var to_id := with if kind != "voiced" else (int(d["to"]) if typeof(d.get("to")) in [TYPE_INT, TYPE_FLOAT] else -1)
+		var to := "" if to_id < 0 else (" to you" if to_id == me_id else " to %s" % str(names.get(to_id, "someone")))
+		_log(tick, "[b]%s[/b]%s: “%s”" % [who.replace("[", "[lb]"), to.replace("[", "[lb]"), words.replace("[", "[lb]")])
+
+
+func take_heard(m: Dictionary) -> void:
+	## Words spoken near you (the server's `heard`): a line each, thinking aloud left out.
+	var key := JSON.stringify(m.get("lines", []))
+	if _heard_keys.has(key):
+		return
+	_heard_keys.append(key)
+	if _heard_keys.size() > 40:
+		_heard_keys.pop_front()
+	for x in m.get("lines", []):
+		if str(x.get("to", "")) == "self":
+			continue
+		var to := ""
+		if x.get("to_name") != null and str(x.get("to_name", "")) != "":
+			to = " to " + ("you" if bool(x.get("to_me", false)) else str(x["to_name"]))
+		_log(int(m.get("tick", 0)), "[b]%s[/b]%s: “%s”" % [str(x.get("name", "Someone")).replace("[", "[lb]"),
+				to.replace("[", "[lb]"), str(x.get("text", "")).replace("[", "[lb]")])
+
+
+func _log(tick: int, line: String) -> void:
+	heard_log.append([tick, line])
+	if heard_log.size() > HEARD_MAX:
+		heard_log = heard_log.slice(-HEARD_MAX)
+
+
+func people_rows(me: Dictionary) -> Array:
+	## The people met: those you spoke with first, then the rest, each the last seen first: [{id, name, role, place
+	## (in words), exchanges, line}]. Names, never ids.
+	var ids := people.keys()
+	var key := func(id): return [0 if int(people[id]["exchanges"]) > 0 else 1, -int(people[id]["last_tick"]), str(people[id]["name"])]
+	ids.sort_custom(func(a, b): return key.call(a) < key.call(b))
+	var out := []
+	for id in ids:
+		var p: Dictionary = people[id]
+		var place := Words.place(p["last_place"], me) if p["last_place"] != null else ""
+		var n := int(p["exchanges"])
+		var line := ("Last seen at %s" % place) if place != "" else "Met on the way"
+		line += "  ·  " + ("no words yet" if n == 0 else ("1 exchange" if n == 1 else "%d exchanges" % n))
+		out.append({"id": int(id), "name": str(p["name"]), "role": str(p["role"]), "place": place, "exchanges": n, "line": line})
+	return out
+
+
+func log_rows(per_day: int) -> Array:
+	## The log as lines, oldest first, each with its clock time: "08:20  [b]Ari[/b]: “...”".
+	return heard_log.map(func(x): return "[color=#%s]%s[/color]  %s" % [Look.PARCHMENT_MUTED.to_html(false),
+			Words.clock(int(x[0]), per_day).split(", ")[1], x[1]])
+
+
+# ---------------------------------------------------------------- the page
+
+func build() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	visible = false
+	var dim := ColorRect.new()
+	dim.color = Color(0.03, 0.03, 0.06, 0.45)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(dim)
+	_paper = PanelContainer.new()
+	_paper.add_theme_stylebox_override("panel", Look.parchment_panel())
+	_paper.set_anchors_preset(Control.PRESET_CENTER)
+	_paper.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(_paper)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 10)
+	_paper.add_child(col)
+	var head := HBoxContainer.new()
+	col.add_child(head)
+	var title := Label.new()
+	title.text = "Journal"
+	title.add_theme_color_override("font_color", Look.PARCHMENT_INK)
+	title.add_theme_font_override("font", Look.bold())
+	title.add_theme_font_size_override("font_size", Look.FS + 5)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	for t in TABS:
+		var b := Look.chip(TAB_NAME[t])
+		b.toggle_mode = true
+		b.pressed.connect(func(): show_tab(t))
+		head.add_child(b)
+		_tabs[t] = b
+	var close := Look.chip("×")
+	close.tooltip_text = "Close (J or Esc)"
+	close.pressed.connect(close_page)
+	head.add_child(close)
+	_body = RichTextLabel.new()
+	_body.bbcode_enabled = true
+	_body.scroll_active = true
+	_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_body.add_theme_color_override("default_color", Look.PARCHMENT_INK)
+	_body.add_theme_font_size_override("normal_font_size", Look.FS)
+	_body.add_theme_font_size_override("bold_font_size", Look.FS)
+	_body.add_theme_font_override("bold_font", Look.bold())
+	_body.add_theme_constant_override("line_separation", 5)
+	_body.focus_mode = Control.FOCUS_NONE
+	col.add_child(_body)
+	_people_scroll = ScrollContainer.new()
+	_people_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_people_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_people_scroll.focus_mode = Control.FOCUS_NONE
+	col.add_child(_people_scroll)
+	_people_box = VBoxContainer.new()
+	_people_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_people_box.add_theme_constant_override("separation", 6)
+	_people_scroll.add_child(_people_box)
+
+
+func open_page(which := "") -> void:
+	if which in TABS:
+		tab = which
+	var was := visible
+	visible = true
+	_key = ""
+	_refresh()
+	print("journal: open %s" % tab)
+	if not was and ctl != null and ctl.get("sfx") != null:
+		ctl.sfx.play("page")
+
+
+func close_page() -> void:
+	if visible:
+		visible = false
+		if ctl != null and ctl.get("sfx") != null:
+			ctl.sfx.play("page")
+
+
+func toggle(which := "") -> void:
+	if visible and (which == "" or which == tab):
+		close_page()
+	else:
+		open_page(which)
+
+
+func show_tab(which: String) -> void:
+	if which != tab or not visible:
+		open_page(which)
+	else:
+		_refresh()
+
+
+func _gui_input(ev: InputEvent) -> void:
+	if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+		close_page()  # a click off the page puts it away
+		accept_event()
+
+
+func _process(_delta: float) -> void:
+	if visible:
+		_refresh()
+
+
+func _refresh() -> void:
+	if ctl == null or ctl.client == null:
+		return
+	var view := get_viewport_rect().size
+	var w := minf(view.x - 48.0, 760.0)
+	var h := minf(view.y - 90.0, 560.0)
+	_paper.offset_left = -w / 2.0
+	_paper.offset_right = w / 2.0
+	_paper.offset_top = -h / 2.0 - 14.0
+	_paper.offset_bottom = h / 2.0 - 14.0
+	var now := int(ctl.client.view.get("tick", 0))
+	var key := JSON.stringify([tab, now, ctl.promises.size(), people.size(), heard_log.size(), ctl.promises_at])
+	if key == _key:
+		return
+	_key = key
+	for t in _tabs:
+		_tabs[t].set_pressed_no_signal(t == tab)
+	_body.visible = tab != "people"
+	_people_scroll.visible = tab == "people"
+	var me_id := int(ctl.client.me.get("id", -1))
+	match tab:
+		"promises":
+			var lines := Promises.lines(ctl.promises, me_id, ctl.names, now)
+			_body.text = "\n".join(lines.map(func(l): return Look.ink(str(l)))) if not lines.is_empty() else \
+					"[color=#%s]No promises stand between you and anyone. A deal on credit, a promise to meet: they are written here.[/color]" % Look.PARCHMENT_MUTED.to_html(false)
+		"log":
+			var rows := log_rows(ctl.client.ticks_per_day())
+			_body.text = "\n".join(rows) if not rows.is_empty() else \
+					"[color=#%s]Nothing heard yet. What is said near you is written here.[/color]" % Look.PARCHMENT_MUTED.to_html(false)
+			_body.scroll_to_line(maxi(0, _body.get_line_count() - 1))
+		"people":
+			for c in _people_box.get_children():
+				_people_box.remove_child(c)
+				c.queue_free()
+			var rows := people_rows(ctl.client.me)
+			if rows.is_empty():
+				var l := Label.new()
+				l.text = "Nobody met yet. Those you meet awake are written here."
+				l.add_theme_color_override("font_color", Look.PARCHMENT_MUTED)
+				_people_box.add_child(l)
+			for r in rows:
+				_people_box.add_child(_person_row(r))
+
+
+func _person_row(r: Dictionary) -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	var face := Control.new()
+	face.custom_minimum_size = Vector2(44, 44)
+	face.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	var role := str(r["role"])
+	var id := int(r["id"])
+	face.draw.connect(func():
+		face.draw_style_box(Look.box(Color(Look.PARCHMENT.darkened(0.08)), Color(Look.PARCHMENT_EDGE, 0.7), 6, 2, 0), Rect2(Vector2.ZERO, face.size))
+		Art.portrait(face, Rect2(Vector2(2, 2), face.size - Vector2(4, 4)), role, id))
+	row.add_child(face)
+	var text := RichTextLabel.new()
+	text.bbcode_enabled = true
+	text.fit_content = true
+	text.scroll_active = false
+	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	text.focus_mode = Control.FOCUS_NONE
+	text.add_theme_color_override("default_color", Look.PARCHMENT_INK)
+	text.add_theme_font_override("bold_font", Look.bold())
+	text.add_theme_font_size_override("normal_font_size", Look.FS_SMALL + 1)
+	text.add_theme_font_size_override("bold_font_size", Look.FS)
+	text.text = "[b]%s[/b]%s\n[color=#%s]%s[/color]" % [str(r["name"]).replace("[", "[lb]"),
+			"  ·  " + role if role != "" else "", Look.PARCHMENT_MUTED.to_html(false), str(r["line"])]
+	row.add_child(text)
+	return row

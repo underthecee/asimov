@@ -197,3 +197,68 @@ static func ease_back(t: float) -> float:
 	## Out past the end and back: what makes a thing pop in instead of appearing (Juice it or lose it).
 	t = clampf(t, 0.0, 1.0)
 	return 1.0 + 2.70158 * pow(t - 1.0, 3.0) + 1.70158 * pow(t - 1.0, 2.0)
+
+
+# Lane 4 slice C: the warm paper the conversation, the journal, the village map and the menu sit on (parchment
+# and timber), and the chips on it: words you can press. Ink on paper keeps the plates' 4.5:1 contrast.
+const PARCHMENT := Color(0.96, 0.91, 0.79)        # paper
+const PARCHMENT_EDGE := Color(0.47, 0.32, 0.18)   # its timber frame
+const PARCHMENT_INK := Color(0.22, 0.15, 0.1)     # words on paper
+const PARCHMENT_MUTED := Color(0.42, 0.33, 0.25)  # the quieter words on paper: a time, a hint
+const PARCHMENT_GOOD := Color(0.18, 0.45, 0.2)    # on paper: kept, got
+const PARCHMENT_BAD := Color(0.62, 0.18, 0.14)    # on paper: broken, gone
+const PARCHMENT_WARM := Color(0.55, 0.34, 0.04)   # on paper: due soon, waiting on you
+const CHIP := Color(0.99, 0.85, 0.55)             # a chip
+const CHIP_HOVER := Color(1.0, 0.9, 0.66)
+const CHIP_INK := Color(0.27, 0.16, 0.07)
+
+
+static func parchment_flat(radius := 10) -> StyleBoxFlat:
+	## Paper in a timber frame, drawn flat: for where the parchment picture is missing, or a plain panel.
+	var sb := box(PARCHMENT, PARCHMENT_EDGE, radius, 3, 8)
+	sb.shadow_color = Color(0, 0, 0, 0.35)
+	sb.set_content_margin_all(16)
+	return sb
+
+
+static func parchment_panel() -> StyleBox:
+	## The paper every slice-C surface is: the parchment picture as a nine-slice, else parchment_flat().
+	return Art.parchment_box() if Art.tex("parchment") != null else parchment_flat()
+
+
+static func chip_box(hover := false, pressed := false) -> StyleBoxFlat:
+	## A chip: a warm pill with a darker foot, so it reads as something to press.
+	var sb := box(CHIP_HOVER if hover else CHIP, Color(PARCHMENT_EDGE, 0.8), 12, 1, 0)
+	if pressed:
+		sb.bg_color = CHIP.darkened(0.12)
+	sb.border_width_bottom = 3
+	sb.content_margin_left = 12
+	sb.content_margin_right = 12
+	sb.content_margin_top = 5
+	sb.content_margin_bottom = 5
+	return sb
+
+
+static func chip(text: String) -> Button:
+	## A chip button that never takes the keys (Enter stays the chat's, WASD your feet's).
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_stylebox_override("normal", chip_box())
+	b.add_theme_stylebox_override("hover", chip_box(true))
+	b.add_theme_stylebox_override("pressed", chip_box(false, true))
+	b.add_theme_stylebox_override("disabled", chip_box())
+	for k in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+		b.add_theme_color_override(k, CHIP_INK)
+	b.add_theme_color_override("font_disabled_color", Color(CHIP_INK, 0.45))
+	b.add_theme_font_size_override("font_size", FS_SMALL + 1)
+	return b
+
+
+static func ink(line: String) -> String:
+	## A feed line's colours (made for the dark plates) as the same meanings in ink that reads on paper.
+	var out := line
+	for pair in [["#80d080", PARCHMENT_GOOD], ["#e07070", PARCHMENT_BAD], ["#e0b050", PARCHMENT_WARM], ["#f0c060", PARCHMENT_WARM],
+			["#8a93a6", PARCHMENT_MUTED], ["#c3c8d6", PARCHMENT_MUTED]]:
+		out = out.replace("[color=%s]" % pair[0], "[color=#%s]" % (pair[1] as Color).to_html(false))
+	return out

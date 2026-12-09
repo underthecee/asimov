@@ -682,7 +682,10 @@ func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
 		Look.keys(self, abox.position + Vector2(14, ts.y + 20.0), pairs, a)
 	# The keys that do something now, bottom left under the chat.
 	var kept := str(ui["talk_line"].text).strip_edges() != ""
-	var hints := [["Enter", "talk"], ["WASD", "walk"], ["E", "use"]]
+	var hints := [["Enter", "talk"], ["WASD", "walk"], ["E", "use"], ["M", "map"], ["J", "journal"]]
+	var convo = player.get("convo")
+	if convo != null and convo.visible and not player.chat_open and player.e_items.is_empty():
+		hints = [["Enter", "talk"], ["Esc", "leave"], ["WASD", "walk"], ["M", "map"], ["J", "journal"]]  # the stage is open (slice C)
 	if player.chat_open:
 		hints = [["Enter", "say it"], ["Esc", "back"]]
 	elif not player.e_items.is_empty():
