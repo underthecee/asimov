@@ -50,8 +50,9 @@ class Plans(Vows):
         return reply
 
 
-def planning(mind=None, plans=1):
-    sim, me, t, mind = pair(mind=mind or Plans(), propose=1, vows=1, **({"plans": 1} if plans else {}))
+def planning(mind=None, plans=1, mine=0):
+    sim, me, t, mind = pair(mind=mind or Plans(), propose=1, vows=1, **({"plans": 1} if plans else {}),
+                            **({"plans_mine": 1} if mine else {}))
     sim.state["stakes"]["relay"]["come"] = dict(COME)
     return sim, me, t, mind
 
@@ -330,7 +331,7 @@ def test_played_worlds_of_plans_hold_the_invariants_and_replay():
     assert {"afternoon", "night", "a later day", ("held", "afternoon"), ("held", "night")} <= seen, seen
 
 
-def played(seed, READ):
+def played(seed, READ, mine=False):
     rng, read = random.Random(seed), []
 
     class Any(Plans):
@@ -346,7 +347,7 @@ def played(seed, READ):
     lines = [f"Meet me {x} at dusk." for x in contracts.PLAN_PLACES.values()] + ["Meet me at the docks."]  # plans-1c: a
     # place is held only when the words name it, so the lines name every place, and one the map lacks
     pop = generate_population(seed, 30)
-    pop["stakes"] = stakes(propose=1, vows=1, plans=1)
+    pop["stakes"] = stakes(propose=1, vows=1, plans=1, **({"plans_mine": 1} if mine else {}))
     pop["stakes"]["relay"]["come"] = dict(COME)
     sim = Sim(seed, 30, Any(), genesis=pop)
     sim.run_until(TICKS_PER_DAY // 2 - 20)
@@ -363,6 +364,9 @@ def played(seed, READ):
         assert not bad, bad
     sim.finish()
     made = [e.data["clauses"][0] for e in sim.events if e.kind == "contract" and e.data.get("vow") is not None]
+    for e in sim.events:  # plans-2a: what became of the player's halves
+        if e.kind in ("kept", "breach") and sim.events[e.data["contract"]].data["clauses"][e.data["clause"]].get("mine"):
+            READ.add("mine kept" if e.kind == "kept" else "mine broken")
     kept = kinds(sim.events, "kept")
     assert any("place" in c for c in made) and any("at" in c and "place" not in c for c in made)
     assert any("at" not in c for c in made) and kept and kinds(sim.events, "breach") is not None
@@ -401,3 +405,163 @@ def played(seed, READ):
             assert ok, (req.kind, req.tick, spot, time, when, held)
             seen += 1
     assert seen > 20, "not vacuous: prompts named meetings"
+
+
+# ---------------------------------------------------------------- plans-2a (engine 86): the player's half of a meeting
+GO = [{"kind": "act", "action": "go_to", "place": "woods"}]
+
+
+def halves(sim, me, t):
+    """The open record between the two after LINE: (the villager's clause, the player's)."""
+    v = planned(sim, me, t)
+    (rec,) = sim._between(t["id"], me["id"])
+    assert len(rec["clauses"]) == 2 and rec["clauses"][0] is v
+    return v, rec["clauses"][1]
+
+
+def test_a_meeting_at_a_place_my_line_names_is_my_word_too_and_meeting_keeps_both():
+    sim, me, t, mind = planning(mine=1)
+    v, c = halves(sim, me, t)
+    assert c == {**v, "by": me["id"], "to": t["id"], "mine": 1}
+    con = next(e for e in sim.events if e.kind == "contract")
+    assert con.data["clauses"][1]["mine"] == 1 and sim._own_promises(me) == [f"I promised to meet {t['name']} in the woods at dusk today."]
+    warm = sim._rel(t, me["id"])["affinity"]
+    evs = run_to(sim, v["due"] + 2, {v["at"] - 12: GO})
+    theirs, mine = kinds(evs, "kept")
+    assert (theirs.actor, mine.actor) == (t["id"], me["id"]) and mine.data["clause"] == 1 and "alone" not in mine.data
+    assert theirs.tick == mine.tick <= v["due"] and not kinds(evs, "breach") and not sim._between(t["id"], me["id"])
+    assert sim._rel(t, me["id"])["affinity"] > warm
+    assert f"{me['name']} met me in the woods, as they promised" in " ".join(t["recent"])
+
+
+def test_standing_a_villager_up_is_my_broken_word_and_meeting_them_by_the_next_day_makes_it_good():
+    sim, me, t, mind = planning(mine=1)
+    v, c = halves(sim, me, t)
+    warm = sim._rel(t, me["id"])["affinity"]
+    evs = run_to(sim, v["due"] + 2)
+    (k,), (b,) = kinds(evs, "kept"), kinds(evs, "breach")
+    assert k.actor == t["id"] and k.data["alone"] == 1 and b.actor == me["id"] and b.tick == k.tick == v["due"] + 1
+    assert (b.data["why"], b.data["clause"], b.data["to"], b.data["mend"]) == ("wouldn't", 1, t["id"], 1)
+    assert sim._rel(t, me["id"])["affinity"] == warm - b.data["cost"] < warm
+    assert t["beliefs"][f"broke:{me['id']}"] == f"{me['name']} broke their word to me"
+    assert f"{me['name']} promised to meet me in the woods at dusk on Day 1 and didn't come" in " ".join(t["recent"])
+    assert sim.state["contracts"]["mending"] == [{"breach": b.id, "mine": 1}]
+    t["override"] = {"do": "stay", "target": None, "place": "woods", "event": 0, "left": 60}  # it lingers in the woods
+    evs = run_to(sim, v["due"] + 40, {v["due"] + 3: GO})
+    (m,) = kinds(evs, "mended")
+    assert m.actor == me["id"] and m.data["breach"] == b.id and len(m.parents) == 1
+    assert f"broke:{me['id']}" not in t["beliefs"] and t["beliefs"][f"late:{me['id']}"] == f"{me['name']} came round late"
+    assert m.data["back"] == b.data["cost"] // 2 and sim._rel(t, me["id"])["affinity"] >= warm - b.data["cost"] + m.data["back"]
+    assert not sim.state["contracts"]["mending"]
+
+
+def test_a_stand_up_not_made_good_by_the_end_of_the_next_day_stays_broken():
+    sim, me, t, mind = planning(mine=1)
+    v, c = halves(sim, me, t)
+    evs = run_to(sim, v["due"] + 2)
+    (b,) = kinds(evs, "breach")
+    t["override"] = {"do": "stay", "target": None, "place": "woods", "event": 0, "left": 2 * TICKS_PER_DAY}  # kept apart
+    evs += run_to(sim, 2 * TICKS_PER_DAY + 1)
+    assert not sim.state["contracts"]["mending"] and not kinds(evs, "mended")
+    t["override"] = {"do": "stay", "target": None, "place": "woods", "event": 0, "left": 60}
+    me["sleep_tick"], t["sleep_tick"], t["asleep"] = sim.state["tick"] + 400, sim.state["tick"] + 400, False
+    evs = run_to(sim, sim.state["tick"] + 40, {sim.state["tick"] + 1: GO})
+    assert not kinds(evs, "mended") and f"broke:{me['id']}" in t["beliefs"]
+
+
+def test_a_body_on_its_way_as_the_hour_ends_is_late_not_a_no_show():
+    """Steering 2026-12-09 06:11Z: "late" only where the body reaches the place after the hour, the villager still
+    there; a no-show is "wouldn't". The hour's verdict comes before the tick's steps, so that body is the one on
+    its way to the place as the hour ends."""
+    found = None
+    for back in range(1, 12):  # set out later and later, until the body arrives on the tick the hour is over
+        sim, me, t, mind = planning(mine=1)
+        v, c = halves(sim, me, t)
+        evs = run_to(sim, v["due"] + 3, {v["due"] - back: GO})
+        b = kinds(evs, "breach")
+        if b and b[0].data["why"] == "late":
+            found = (evs, b[0], t, me)
+            break
+    assert found, "no departure tick arrives as the hour ends"
+    evs, b, t, me = found
+    assert b.data["mend"] == 1 and b.actor == me["id"] and f"broke:{me['id']}" in t["beliefs"]
+
+
+@pytest.mark.parametrize("there", [True, False])
+def test_where_the_villager_never_came_my_half_is_kept_alone_or_void(there):
+    sim, me, t, mind = planning(mine=1)
+    v, c = halves(sim, me, t)
+    t["traits"]["honesty"], t["traits"]["conscientiousness"] = -4000, -4000
+    warm = sim._rel(t, me["id"])["affinity"]
+    evs = run_to(sim, v["due"] + 2, {v["at"] - 12: GO} if there else None)
+    (b,) = kinds(evs, "breach")
+    assert b.actor == t["id"] and b.data["why"] == "wouldn't" and b.data["clause"] == 0
+    kept = kinds(evs, "kept")
+    if there:
+        (k,) = kept
+        assert k.actor == me["id"] and k.data["alone"] == 1 and k.data["clause"] == 1 and k.tick == b.tick
+        assert f"waited for {t['name']} in the woods at dusk on Day 1 as I promised" in " ".join(me["recent"])
+    else:
+        assert not kept and (c["state"], c["event"]) == ("void", b.id)
+    assert sim._rel(t, me["id"])["affinity"] == warm and f"broke:{me['id']}" not in t["beliefs"]
+    assert not sim._between(t["id"], me["id"]) and not [m for m in sim.state["contracts"].get("mending", []) if "mine" in m]
+
+
+def test_a_place_only_the_villager_named_or_a_world_without_the_part_leaves_me_no_word():
+    sim, me, t, mind = planning(Plans("market", says="Not the woods. I'll meet you at the market at dusk."), mine=1)
+    c = planned(sim, me, t)
+    assert c["place"] == "market" and len(sim._between(t["id"], me["id"])[0]["clauses"]) == 1
+    sim, me, t, mind = planning()
+    planned(sim, me, t)
+    assert len(sim._between(t["id"], me["id"])[0]["clauses"]) == 1
+    sim, me, t, mind = planning(Plans(None), mine=1)  # a time and no place: the villager comes to find the body
+    planned(sim, me, t)
+    assert len(sim._between(t["id"], me["id"])[0]["clauses"]) == 1
+
+
+def test_settle_hands_over_no_meeting():
+    sim, me, t, mind = planning(mine=1)
+    v, c = halves(sim, me, t)
+    n = len(sim.events)
+    sim.step([{"kind": "act", "action": "settle", "target": t["id"]}])
+    assert not kinds(sim.events[n:], "kept") and c["state"] == "open"
+
+
+def test_a_played_world_with_my_half_holds_the_invariants_and_replays():
+    seen = set()
+    played(4, seen, mine=True)
+    assert {"mine kept", "mine broken"} <= seen, seen
+
+
+def test_two_who_miss_each_other_inside_the_hour_both_kept_their_word():
+    """Review of #191, F1: the villager stood in the woods and its own day took it off; the body came inside the same
+    hour. Nobody's word is broken."""
+    sim, me, t, mind = planning(mine=1)
+    v, c = halves(sim, me, t)
+    run_to(sim, v["at"] + 2)
+    assert v.get("there") is not None
+    t["override"] = {"do": "stay", "target": None, "place": "market", "event": 0, "left": 200}  # its own day takes it off
+    evs = run_to(sim, v["due"] + 3, {v["at"] + 2: GO})
+    assert v["at"] <= c["there"] <= v["due"] and not kinds(evs, "breach")
+    theirs, mine = kinds(evs, "kept")
+    assert (theirs.actor, mine.actor) == (t["id"], me["id"]) and theirs.data["alone"] == mine.data["alone"] == 1
+    assert f"broke:{me['id']}" not in t["beliefs"] and not sim.state["contracts"].get("mending")
+
+
+def test_standing_there_in_an_hour_that_moved_a_day_on_is_not_standing_there_in_the_new_one():
+    """Review of #191, F2: the villager is sick through day 1's hour, which moves to day 2; the body stood in the woods
+    on day 1 only. On day 2 the villager never comes and the body stays away: the player's half is void, not kept."""
+    sim, me, t, mind = planning(mine=1)
+    v, c = halves(sim, me, t)
+    at = v["at"]
+    sim.state["sick"]["ill"][str(t["id"])] = 10 ** 6
+    sim.state["sick"]["src"][str(t["id"])] = 0
+    t["override"] = {"do": "stay", "target": None, "place": t["place"], "event": 0, "left": 40}
+    evs = run_to(sim, v["due"] + 2, {at - 12: GO})
+    assert kinds(evs, "missed") and v["at"] == c["at"] == at + TICKS_PER_DAY and "there" not in c
+    sim.state["sick"]["ill"][str(t["id"])] = sim.state["tick"]
+    t["traits"]["honesty"], t["traits"]["conscientiousness"] = -4000, -4000
+    me["override"] = {"do": "stay", "target": None, "place": "field", "event": 0, "left": 2 * TICKS_PER_DAY}
+    evs = run_to(sim, v["due"] + 3)
+    (b,) = kinds(evs, "breach")
+    assert b.actor == t["id"] and c["state"] == "void" and not [k for k in kinds(evs, "kept") if k.actor == me["id"]]

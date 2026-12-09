@@ -44,6 +44,7 @@ DEFAULTS = {
     "between_base": 350,  # contract-3: of 1000, the yes drawn on the asked one's nature before its agreeableness and
                           # affinity (_between_limit; Steering 2026-12-07 23:59Z: 350, once to 450 if the stub arm's
                           # after-measure is under 1 per 10 villager-days)
+    "plans_mine": 0,      # plans-2a (engine 86): 1, a meeting at a place the player's own line names is the player's word too
     "plans": 0,           # plans-1 (engine 83; plan/plans-from-words.md): 1, the `vow` reading sees the player's line too
                           # and fills a promise to come's place and time (plan_prompt); the engine checks each slot and
                           # holds them on the `come` clause (`place`, `at`); needs `vows`
@@ -745,10 +746,13 @@ class Contracts:
             if b.tick == tick:  # from the tick after: a "wouldn't" doesn't break and make good at once (Review of #145)
                 keep.append(m)
                 continue
+            if "mine" in m and tick >= (b.tick // TICKS_PER_DAY + 2) * TICKS_PER_DAY:
+                continue  # plans-2a: the player's broken meeting is made good by the end of the next day, or not
             if tick > b.tick + days * TICKS_PER_DAY or self._broken_to(w, o["id"]) != b.id:
                 continue
-            if o["asleep"] or w["asleep"] or not self._near(o, w) or (self._possessed(o) and not self._idle(o)) \
-                    or not self._has(o, b.data["owed"]):
+            if o["asleep"] or w["asleep"] or not self._near(o, w) \
+                    or ("mine" not in m and self._possessed(o) and not self._idle(o)) \
+                    or not self._has(o, b.data["owed"]):  # (plans-2a: meeting them is the player's own act)
                 keep.append(m)
                 continue
             self._mend(o, w, b.id, None)
@@ -933,8 +937,8 @@ class Contracts:
             return self._receipt(a, eid, "settle", False, "unknown target")
         t, to = agents[target], {"to": target}
         on = self._contract_params() is not None
-        owed = self._owed(a["id"], target) if on else []
-        bid = self._broken_to(t, a["id"]) if on and not owed else None
+        owed = [(r, i) for r, i in self._owed(a["id"], target) if r["clauses"][i]["kind"] != "come"] if on else []
+        bid = self._broken_to(t, a["id"]) if on and not owed else None  # (plans-2a: a meeting isn't handed over)
         if not owed and bid is None:
             return self._receipt(a, eid, "settle", False, "nothing owed", extra=to)
         if not self._near(a, t):
@@ -1007,6 +1011,7 @@ class Contracts:
             x = self._plan_x(c)
             self._note(o["id"], f"waited for {w['name']} {x} as I promised, and {w['name']} didn't come")
             self._note(w["id"], f"{o['name']} waited for me {x} as they promised, and I didn't come")
+            self._mine_after(rec, i, "alone")
             self._contract_close(rec)
             return kid
         r = self._met(w, o["id"])
@@ -1027,12 +1032,48 @@ class Contracts:
         # holds (Claims._claim: a villager's act on the player's body makes no claim; the player saw it)
         self._claim(w, o, "kept_come" if come else "kept", kid, self._plan_x(c) if come else f"{what} {self._due(c['due'])}")
         self._close_contact(o, w, kid)
+        self._mine_after(rec, i, "met")
         self._contract_close(rec)
         return kid
 
+    def _mine_after(self, rec: dict, i: int, how: str, bid: int | None = None):
+        """plans-2a (engine 86; Steering 2026-12-09 06:11Z): the villager's clause `i` of a meeting is settled, so the
+        player's half is too, by what the villager saw. The two met: kept. The villager waited its hour alone
+        ("alone"): kept, alone too, where the body stood at the place within the hour and the two missed each
+        other; otherwise the player's word is broken, "late" where the body is at the place with the villager or on its
+        way there as the hour ends (the verdict comes before the tick's steps, so a body that walks in on that tick
+        is still on its way), and "wouldn't" for a no-show; it is made good by meeting the villager face to face before
+        the end of the next day (_mends_due). The villager never came ("broke", its breach `bid`): kept, alone,
+        where the body stood at the place within the hour; otherwise void, with no cost and no belief, since
+        nobody saw it."""
+        j = next((k for k, x in enumerate(rec["clauses"]) if x.get("mine") and x["state"] == "open"), None)
+        if j is None or j == i:
+            return
+        c, agents = rec["clauses"][j], self.state["agents"]
+        o, w = agents[c["by"]], agents[c["to"]]
+        if how == "met":
+            self._perform(rec, j, [])
+        elif how == "alone" and c.get("there") is not None:
+            # Review of #191, F1: the body stood at the place within the hour too, and the two missed each other
+            # (the villager's own day took it off, as #183's F1 allows): both waited, so both words are kept, alone
+            c["alone"] = 1
+            self._perform(rec, j, [])
+        elif how == "alone":
+            go = o.get("override") or {}
+            if not (o["place"] == c["place"] and not o["asleep"] and self._near(o, w)) \
+                    and not (go.get("do") == "go" and go.get("place") == c["place"]):
+                c["will"] = 0  # a no-show: "wouldn't". "late" is a body on its way there as the hour ends
+            self._breach(rec, j)
+        elif c.get("there") is not None:
+            c["alone"] = 1
+            self._perform(rec, j, [])
+        else:
+            c["state"], c["event"] = "void", bid
+
     def _contract_close(self, rec: dict):
-        if not any(c["state"] == "open" for c in rec["clauses"]):
-            self.state["contracts"]["open"].remove(rec)
+        live = self.state["contracts"]["open"]
+        if rec in live and not any(c["state"] == "open" for c in rec["clauses"]):
+            live.remove(rec)
 
     # ------------------------------------------------------------------ breaking it
     def _contracts_due(self):
@@ -1054,6 +1095,17 @@ class Contracts:
                 if c["state"] != "open":
                     continue
                 o = agents[c["by"]]
+                if c.get("mine"):
+                    # plans-2a: the player's half waits on the villager's clause (_mine_after). It follows that one's
+                    # hour when a miss moves it a day on, and marks the body standing at the place within the hour
+                    v = rec["clauses"][0]
+                    if v["state"] == "open":
+                        if c["at"] != v["at"]:  # Review of #191, F2: the hour moved (a miss): standing there in
+                            c.pop("there", None)  # the old one isn't standing there in the new
+                        c["at"], c["due"] = v["at"], v["due"]
+                        if "there" not in c and c["at"] <= tick <= c["due"] and o["place"] == c["place"] and not o["asleep"]:
+                            c["there"] = tick
+                    continue
                 if c.get("fetch_short") and self._has(o, c["what"]):
                     del c["fetch_short"]  # 72: seen holding it after a short fetch: it could keep it (Review of #160)
                 if not c.get("could") and not c.get("owed") and c["due"] - window <= tick <= c["due"] \
@@ -1120,13 +1172,16 @@ class Contracts:
                    if x["by"] == w["id"] and x["state"] == "done")
         cost = breach_cost(paid, self._price())
         # contract-2: whether a villager means to make good (never a player's own word, which `settle` makes good)
-        mend = self._mend_will(rec, i, o, w) if self._proposing() and not self._own_word(rec, c) else {}
+        mend = {"mend": 1} if c.get("mine") else \
+            self._mend_will(rec, i, o, w) if self._proposing() and not self._own_word(rec, c) else {}  # plans-2a: the
+        # player's half is made good by meeting them, by the end of the next day (_mends_due)
         bid = self._emit("breach", "rule", o["id"], {"contract": rec["id"], "clause": i, "to": w["id"],
                                                      "owed": c["what"], "why": why, "paid": paid, "cost": cost,
                                                      **({"short": short} if short else {}), **mend},
                          [rec["id"]] + ([c["weighed"]] if "weighed" in c else []) + self._price_cause())
         if mend.get("mend"):  # G2: a come's mend is one more walk, from the next day (_vow_due)
-            self.state["contracts"].setdefault("mending", []).append({"breach": bid, **({"walk": 1} if come else {})})
+            self.state["contracts"].setdefault("mending", []).append(
+                {"breach": bid, **({"mine": 1} if c.get("mine") else {"walk": 1} if come else {})})
         c["state"], c["event"] = "broken", bid
         self._errand_over(o, rec, i)
         r = self._rel(w, o["id"])
@@ -1146,6 +1201,7 @@ class Contracts:
         # the breach becomes a claim the wronged side holds, and relay-1 carries it from there. A body a player holds
         # takes none (Claims._claim): its belief, its cooling and its note are the record, and the player saw it
         self._claim(w, o, "broke_come" if come else "broke", bid, due if come else f"{what} {due}")
+        self._mine_after(rec, i, "broke", bid)
         self._contract_close(rec)
         return bid
 
@@ -1303,8 +1359,11 @@ class Contracts:
         a, sp = self.state["agents"][req.agent_id], self.state["agents"][req.view["vow"]["to"]]
         if isinstance(out, dict) and out.get(VOW_KEY) == "yes" and not self._possessed(a) \
                 and not self._vow_standing(a, sp):
-            self._vow_made(a, sp, rid, eid, *(self._plan_slots(a, sp, req.view["vow"], out)
-                                              if "where" in req.view["vow"] else ()))
+            slots = self._plan_slots(a, sp, req.view["vow"], out) if "where" in req.view["vow"] else ()
+            # plans-2a: the meeting is the player's word too where the player's own line names the place
+            mine = bool(slots and slots[0] and self._contract_params()["plans_mine"]
+                        and plan_named(slots[0], req.view["vow"].get("line", "")))
+            self._vow_made(a, sp, rid, eid, *slots, mine=mine)
 
     def _plan_slots(self, a: dict, sp: dict, view: dict, out: dict) -> tuple:
         """plans-1: the reading's `where`, `day` and `time` as the world can hold them: (place or None, at or None,
@@ -1395,7 +1454,7 @@ class Contracts:
         return f"meet {whom}" if "place" in c else f"come and find {whom}"
 
     def _vow_made(self, a: dict, sp: dict, rid: int, eid: int, place: str | None = None, at: int | None = None,
-                  time: str | None = None) -> int:
+                  time: str | None = None, mine: bool = False) -> int:
         """G2: `a` said (reply `rid`, read yes in `eid`) that it would come to `sp` later: a `contract` the villager
         made (`proposed`, `vow`), its one clause a `come` with nothing handed over, due at a's bedtime tomorrow, or the
         next one after it should that fall under a day after the reply (Steering 15:14Z: a "tomorrow" isn't broken tonight).
@@ -1412,11 +1471,17 @@ class Contracts:
         clause = {"by": a["id"], "to": sp["id"], "kind": "come", "what": {}, "due": due, "state": "open", "event": None,
                   **({"at": at} if at is not None else {}), **({"place": place} if place else {}),
                   **({"time": time} if time else {})}
+        clauses = [clause]
+        if mine and place and at is not None:
+            # plans-2a (engine 86; Steering 2026-12-09 06:11Z): the player's half of the meeting, a `come` the body
+            # owes the villager at the same place and time. It is judged by what the villager saw (_mine_after)
+            clauses.append({"by": sp["id"], "to": a["id"], "kind": "come", "what": {}, "due": due, "state": "open",
+                            "event": None, "at": at, "place": place, **({"time": time} if time else {}), "mine": 1})
         cid = self._emit("contract", "rule", a["id"], {"parties": [a["id"], sp["id"]], "with": sp["id"],
-                                                       "clauses": [dict(clause)], "proposed": 1, "vow": rid,
+                                                       "clauses": [dict(c) for c in clauses], "proposed": 1, "vow": rid,
                                                        "said": self.events[rid].data["says"]}, [rid, eid])
         self.state.setdefault("contracts", {"open": []})["open"].append(
-            {"id": cid, "made": self.state["tick"], "parties": [a["id"], sp["id"]], "clauses": [clause]})
+            {"id": cid, "made": self.state["tick"], "parties": [a["id"], sp["id"]], "clauses": clauses})
         x = self._plan_x(clause)
         self._note(a["id"], f"promised {sp['name']} to {self._plan_verb(clause, 'them')} {x}")
         self._note(sp["id"], f"{a['name']} promised to {self._plan_verb(clause, 'me')} {x}")
@@ -1437,8 +1502,8 @@ class Contracts:
         free, rl = self._errand_free(a), self._relay()
         for rec, i in self._owed(a["id"]):
             c = rec["clauses"][i]
-            if c["kind"] != "come" or self._rule_waits(a, rec, c) or tick > c["due"]:
-                continue
+            if c["kind"] != "come" or c.get("mine") or self._rule_waits(a, rec, c) or tick > c["due"]:
+                continue  # (plans-2a: the player's half is the player's to keep, never walked by rule)
             b = agents[c["to"]]
             if "will" not in c:
                 stream = f"keep:{a['id']}:{rec['id']}:{i}"
