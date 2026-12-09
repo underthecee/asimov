@@ -216,7 +216,7 @@ PLAN_ELSEWHERE = "somewhere not on this list"
 # the nearest listed one): the time is two fields, a day and a time of day, on a grid fine enough that a time has a
 # home. `day`: days from today, or None for a day the engine can't hold, which leaves no slot at all (the woods the
 # day after tomorrow isn't the woods now). `time`: the tick of the day.
-# plans-1c (engine 86; words read 3, Steering 2026-12-09 04:01Z: "this afternoon" and "tonight" were read as "another
+# plans-1c (engine 85; words read 3, Steering 2026-12-09 04:01Z: "this afternoon" and "tonight" were read as "another
 # day" 9 times in 120, and 6 of 22 off-map places as a listed one): the day is today unless the words say tomorrow or
 # name a later day, and a place is held only when the words name it (plan_named), a rule of the engine's, not of the
 # prompt's: over the three reads' 540 rows all 234 right listed places were named in the two lines, and 11 of the 12

@@ -1294,7 +1294,7 @@ def narrator_from_args(args, kind: str):
 SANDBOX = {"things": True, "hold": True, "typed": True, "consent": "private", "relay": True, "relay_voice": True,
            "relay_come": True, "relay_hearsay": True, "contracts": True, "contracts_propose": True,
            "contracts_vows": True, "contracts_between": True, "meet_work": True,
-           "contracts_plans": True}  # plans-1c (engine 86): plans joins with its guard, on words read 4 (Steering 2026-12-09 05:13Z)
+           "contracts_plans": True}  # plans-1c (engine 85): plans joins with its guard, on words read 4 (Steering 2026-12-09 05:13Z)
 
 
 TOKEN_ENV = "ASIIMOV_LIVE_TOKEN"

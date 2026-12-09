@@ -14,7 +14,7 @@ BUILD_1 = ["--things", "--hold", "--typed", "--consent", "private"]  # the prese
 BUILD_2 = BUILD_1 + ["--relay", "--relay-voice"]  # ... and until 2026-12-08
 MEASURED = ["--relay-come", "--relay-hearsay", "--contracts", "--contracts-propose", "--contracts-vows",
             "--contracts-between", "--meet-work"]  # what joined on 2026-12-08
-PLANS = ["--contracts-plans"]  # what joined with engine 86 (plans-1c), on words read 4 (Steering 2026-12-09 05:13Z)
+PLANS = ["--contracts-plans"]  # what joined with engine 85 (plans-1c), on words read 4 (Steering 2026-12-09 05:13Z)
 
 # The stakes of the engine 81 real-minds world (results/raw/realness-81/s17/world/events.jsonl, line 1,
 # data.population.stakes; seed 17, 100 villagers, Qwen3-32B), copied key for key: the preset is that set.
@@ -59,7 +59,7 @@ def test_the_preset_is_the_set_the_engine_81_worlds_were_measured_on(monkeypatch
     """Steering 2026-12-08 17:04Z: a stub --sandbox world's genesis stakes equal realness-81 s17's, key for key.
     Nothing unmeasured is in it and nothing measured is left out."""
     seen = started(monkeypatch, tmp_path / "s17", ["--sandbox", "--seed", "17", "--agents", "100"])
-    want = {**S17_STAKES, "contracts": {**S17_STAKES["contracts"], "plans": 1}}  # ... and, from engine 86, plans
+    want = {**S17_STAKES, "contracts": {**S17_STAKES["contracts"], "plans": 1}}  # ... and, from engine 85, plans
     assert json.loads(seen["genesis"])["data"]["population"]["stakes"] == want
     assert started(monkeypatch, tmp_path / "w", ["--sandbox"])["stakes"] == want  # whatever the seed and size
 
