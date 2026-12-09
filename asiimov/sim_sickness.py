@@ -30,12 +30,17 @@ class Sickness:
         """The tick's start: recoveries, the 06:00 chance case and forced cases, then catching at shared places
         (each hour) and in homes (at midnight, sleepers included). Draws are keyed by (who, tick)."""
         sk, tick, ag, cfg = self.state["sick"], self.state["tick"], self.state["agents"], self.state["stakes"]["sick"]
+        goods = self._goods()
+        if goods:
+            self._dose(goods)
         for aid in sorted(sk["ill"], key=int):
             if tick >= sk["ill"][aid]:
                 del sk["ill"][aid]
                 sk["immune"][aid] = tick
+                sk.get("dosed", {}).pop(aid, None)
                 self._note(int(aid), "got over the sickness")
-                if "trade" in self.state.get("stakes", {}):  # supply-1: its input kept while it was sick and made no runs
+                # supply-1: its input kept while it was sick and made no runs (economy-1: it kept its units)
+                if "trade" in self.state.get("stakes", {}) and not goods:
                     rec = self.state["agents"][int(aid)]
                     rec["supplied"] = {n: tick // TICKS_PER_DAY for n in self._trade_needs(rec)}
                 self._emit("recover", "rule", int(aid), {"agent": int(aid)}, [sk["src"][aid]])
@@ -68,6 +73,38 @@ class Sickness:
                     continue
                 if self.rng.at(f"catch:{b['id']}", tick, 0, 999) < p * len(sick):
                     self._make_sick(b, [sk["src"][str(src)]], place, src)
+
+    def _dose(self, goods: dict):
+        """economy-1: a sick villager takes a remedy (a good whose use is "sick") its household holds, its own first
+        and then the lowest id's, never from a body a player holds: once a sickness (`spent`, citing the sickness,
+        `from` whoever of the household held it), and it is well `cure_days` sooner. And where the stake sets
+        `immune_days`, a villager that long over a sickness can fall sick again."""
+        sk, tick, ag = self.state["sick"], self.state["tick"], self.state["agents"]
+        dosed = sk.setdefault("dosed", {})
+        for aid in sorted(sk["ill"], key=int):
+            a = ag[int(aid)]
+            if aid in dosed:
+                continue
+            house = [a["id"]] + [m for m in self.state["families"][a["family"]]["members"]
+                                 if m != a["id"] and not self._possessed(ag[m])]
+            got = next(((g, m) for g, row in goods["items"].items() if row["use"] == "sick"
+                        for m in house if ag[m]["inv"][g] > 0), None)
+            if got is None:
+                continue
+            good, m = got
+            ag[m]["inv"][good] -= 1
+            dosed[aid] = tick
+            sk["ill"][aid] = max(tick, sk["ill"][aid] - goods["cure_days"] * TICKS_PER_DAY)
+            self._emit("spent", "rule", a["id"], {"goods": {good: 1}, "on": "sick", **({} if m == a["id"] else {"from": m})},
+                       [sk["src"][aid]])
+            self._note(a["id"], "took a remedy for the sickness" if m == a["id"]
+                       else f"took a remedy {ag[m]['name']} had for the sickness")
+            if m != a["id"]:
+                self._note(m, f"gave {a['name']} my remedy for the sickness")
+        if goods["immune_days"]:
+            for aid in sorted(sk["immune"], key=int):
+                if tick - sk["immune"][aid] >= goods["immune_days"] * TICKS_PER_DAY:
+                    del sk["immune"][aid]
 
     def _catch_in_talk(self, n0: int):
         sk, p = self.state["sick"], self.state["stakes"]["sick"]["catch_talk_pm"]

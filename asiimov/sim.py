@@ -44,6 +44,7 @@ from . import claims as claim_rules
 from .claims import ASKS_HEAR, COME_STATE, RELAY, asks_come, come_state, SHOWN_ANSWER, SHOWN_DAY, cut as cut_quote, line as claim_line, said as claim_said, words as claim_words
 from .contracts import HAND_NOW, KEPT_LINES, OWE_CLAIMED, OWE_LINES, OWE_NOTHING, Contracts, later_ok, paid_ahead
 from .events import Event, canonical
+from .goods import DEFAULTS as GOODS_DEFAULTS, carried as goods_carried, check as goods_check
 from .memory import (NAMED_KINDS, REFLECT_ASK, assemble_decide, assemble_prompt, is_bare_value, known_people, named_people, prompt_hash,
                      render_soul, shown_relationships, situation_budget, tokens)
 from .minds import MindRequest, ReplayDivergence, dispatch
@@ -225,9 +226,10 @@ OFFER_WHY = {"nothing to spare": TALK_WHY["food"], "bad terms": TALK_WHY["terms"
              "target hands full": "your hands are full", "hands full": "their hands are full"}
 
 
-def carry_words(food: int, coin: int, things=()) -> str:
-    """What someone carries, as the prompts say it: "5 food and 30 coin", "5 food, 30 coin and a flower"."""
-    parts = [f"{food} food", f"{coin} coin"] + _things_words(things, False)
+def carry_words(food: int, coin: int, things=(), goods=()) -> str:
+    """What someone carries, as the prompts say it: "5 food and 30 coin", "5 food, 30 coin and a flower";
+    economy-1: its goods between ("5 food, 30 coin, 2 tools and a flower"; `goods` in words: goods.carried)."""
+    parts = [f"{food} food", f"{coin} coin"] + list(goods) + _things_words(things, False)
     return ", ".join(parts[:-1]) + " and " + parts[-1]
 
 
@@ -451,6 +453,11 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 self.state["sick"].update({"news": {}, "carry": {}})
         if "trade" in self.state.get("stakes", {}):  # DEP-a trade-1 (research): each supplier's customer count
             self.state["trade_load"] = {}
+        goods = self.state.get("stakes", {}).get("goods")  # economy-1: inputs are goods made, held, sold and used up
+        if goods is not None:
+            why = goods_check(goods) or (None if "trade" in self.state["stakes"] else "goods needs the trade stake")
+            if why:
+                raise ValueError(why)
         if "alms" in self.state.get("stakes", {}):  # the day each villager last had alms (B5 alms-1)
             self.state["alms"] = {}
         if "year" in self.state.get("stakes", {}):  # the stall's price and what last moved its stock (B5 year-1)
@@ -471,6 +478,10 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 "intent": None, "occasion": None, "market_seen": None, "noticed": {"day": -1, "ids": []}, "calls": {"day": -1, "n": 0},
             })
             self.state["agents"].append(a)
+            if goods is not None:  # day 0's units in hand for a trade that uses a good, and a maker's opening stock
+                for g, row in goods["items"].items():
+                    a["inv"][g] = min(goods["start"], row["hold"]) if a["role"] == row["maker"] else \
+                        goods["first"] if row["use"] == "work" and a["role"] in row["users"] else 0
         self.map = build_map([f["home"] for f in pop["families"]])
         if "stall" in self.state:
             self.state["stall"]["price"] = self._price_now()
@@ -1023,7 +1034,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         # so "your flower" or "your hands are full" rests on a fact it shows. Empty hands read as before.
         held = [r["kind"] for r in self.carried(a["id"])] if kind == "answer" and "things" in self.state else []
         head = (f"{claim_rules.day_name(self.state['tick'], TICKS_PER_DAY)}, {m // 60:02d}:{m % 60:02d}. {where} "
-                f"Hunger {a['needs']['hunger']}/1000. You carry {carry_words(a['inv']['food'], a['inv']['coin'], held)}. "
+                f"Hunger {a['needs']['hunger']}/1000. You carry {carry_words(a['inv']['food'], a['inv']['coin'], held, goods_carried(a['inv']))}. "
                 f"Here: ")
         # relay-1: `free` characters of the tail (the tell field's sentence and the line's people) are over and above
         # the budget, so the people listed here are the ones an answer without them lists
@@ -1432,9 +1443,11 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             if activity == "shop" and step is None and a["place"] == "market":  # a planned shop block buys
                 self._buy(a, parent)                                             # here, or on arrival
         if activity == "work" and a["role"] not in ("child", "elder") and a["place"] == WORKPLACE[a["role"]]:
+            self._use_inputs(a)  # economy-1: the day's unit of each input, before the pace is read
             a["work_progress"] += self._work_rate(a)
             if a["work_progress"] >= 3000:
                 a["work_progress"] -= 3000
+                self._make_good(a)
                 if a["role"] == "farmer":
                     food = self._harvest(a)
                     if food:
@@ -1496,7 +1509,9 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                     return self._end_step(a, author, *self._deliver(a, b, holder))
                 if do == "trade" and holder.get("asked") is not None:
                     return  # its buy waits on the player's answer (player-ask-1); _settle_ask ends the step
-                if do == "trade" and self._awaits_answer(b):
+                if do == "trade" and self._awaits_answer(b) and (
+                        not self._goods() or self._sellable(b, self._good_of(b["role"])) > 0):  # economy-1: none
+                    # to sell is no question for the player; the run fails at once (_goods_trade)
                     rid = self._hold_ask(a, b, "trade", holder["event"])
                     if self.events[rid].kind == "ask":
                         holder["asked"] = rid
@@ -1659,7 +1674,9 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         data = {"action": action, "ok": ok, "why": why}
         data.update(extra or {})
         rid = self._emit("receipt", origin, a["id"], data, [eid] + [p for p in parents if p != eid])
-        if not ok and why not in ("kin refused", "refused", "caught"):  # those have occasions of their own
+        # kin refused, refused and caught have occasions of their own. economy-1: "none to sell" has none: the rule
+        # picks another maker, and no act a mind is offered could mend it
+        if not ok and why not in ("kin refused", "refused", "caught", "none to sell"):
             self._occasion(a, "failed", 300 + a["traits"]["conscientiousness"] // 3, event=rid,
                            detail=f"{action.replace('_', ' ')} ({BUY_FAIL_TEXT.get(why, why)})")
         return rid
