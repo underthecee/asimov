@@ -277,7 +277,7 @@ func _init() -> void:
 		printerr("an arrow is back in the words heard: %s" % h3)
 		quit(1)
 		return
-	for c in "·…—–“”−’":
+	for c in "·…—–“”−’›×•":
 		if not ThemeDB.fallback_font.has_char(c.unicode_at(0)):
 			printerr("the fallback font lacks %s (U+%04X)" % [c, c.unicode_at(0)])
 			quit(1)

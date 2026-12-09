@@ -1,4 +1,5 @@
 """scripts/web_play.py: the browser gateway's frames, files, checks and proxy, against a real live world and a fake."""
+import ast
 import asyncio
 import importlib.util
 import json
@@ -8,7 +9,6 @@ import signal
 import struct
 import subprocess
 import sys
-import ast
 import time
 
 import pytest
@@ -1278,3 +1278,37 @@ def test_web_play_is_stdlib_only():
             assert n.level == 0, "a relative import"
             names.append(n.module or "")
     assert names and not [x for x in names if x == "asiimov" or x.startswith("asiimov.")]
+
+
+def test_launch_reopen_and_digest_work_from_another_cwd(tmp_path):
+    """Relative --out and --digest resolve against the caller's cwd, even though asiimov.live runs in REPO_ROOT."""
+    work = tmp_path / "elsewhere"
+    work.mkdir()
+    for step_to, ready_name in ((4, "r1.json"), (6, "r2.json")):
+        ready = work / ready_name
+        p = subprocess.Popen(
+            [sys.executable, SCRIPT, "--launch", "--out", "relworld", "--agents", "8", "--paused",
+             "--start-tick", str(step_to), "--port", "0", "--ready-file", str(ready),
+             "--build", str(tmp_path / "nobuild"), "--digest"],
+            cwd=str(work), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            deadline = time.monotonic() + 90
+            while not ready.exists() and p.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.1)
+            assert ready.exists(), p.communicate(timeout=5)
+            info = json.loads(ready.read_text())
+
+            async def check():
+                async def reached():
+                    st = json.loads((await http(info["port"], "/api/status"))[2])
+                    return st if st["upstream"]["up"] and st["world"]["view_tick"] == step_to else None
+                return await until(reached, 20, 0.1)
+            assert asyncio.run(check()) is not None
+        finally:
+            if p.poll() is None:
+                p.send_signal(signal.SIGINT)
+            assert p.wait(timeout=60) == 0
+    assert (work / "relworld" / "events.jsonl").exists()
+    assert (work / "relworld.digest.md").exists() and (work / "relworld.digest.md").read_text().startswith("# ")
+    assert wp.parse_args(["--launch", "--out", "x", "--", "--mi", "llm"]).llm is True
+    assert wp.parse_args(["--launch", "--out", "x", "--", "--min=llm"]).llm is True

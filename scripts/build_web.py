@@ -302,18 +302,20 @@ def bundled_pack(run_path: str, pack_path: str):
                "pack_sha256": sha256_file(pack_path),
                "pack_bytes": os.path.getsize(pack_path)}
     finally:
-        if prev is not None:
-            signal.signal(signal.SIGTERM, prev)
-        if old is not None:
-            with open(pack_path, "wb") as f:
-                f.write(old)
-        elif os.path.exists(pack_path):
-            os.unlink(pack_path)
-        if not had_dir and os.path.isdir(pack_dir):
-            try:
-                os.rmdir(pack_dir)
-            except OSError:
-                pass
+        try:
+            if old is not None:
+                with open(pack_path, "wb") as f:
+                    f.write(old)
+            elif os.path.exists(pack_path):
+                os.unlink(pack_path)
+            if not had_dir and os.path.isdir(pack_dir):
+                try:
+                    os.rmdir(pack_dir)
+                except OSError:
+                    pass
+        finally:
+            if prev is not None:
+                signal.signal(signal.SIGTERM, prev)
 
 
 def export_web(godot, project_dir, out_dir, stamp_extra=None):

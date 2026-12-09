@@ -1713,6 +1713,7 @@ def parse_args(argv):
     if args.launch:
         if not args.out:
             ap.error("--launch needs --out")
+        args.out = os.path.abspath(args.out)
         if args.upstream_token or args.upstream_token_file:
             ap.error("--launch makes its own upstream token: drop --upstream-token / --upstream-token-file")
         reserved = ("--host", "--port", "--token", "--token-file", "--out", "--start-tick")
@@ -1720,13 +1721,20 @@ def parse_args(argv):
                and any(r.startswith(f) for r in reserved)]
         if bad:
             ap.error(f"the gateway sets these for asiimov.live itself: {' '.join(bad)}")
-        llm = any(a == "--mind=llm" or (a == "--mind" and extra[i + 1:i + 2] == ["llm"]) for i, a in enumerate(extra))
+        def _is_mind_llm(i: int, a: str) -> bool:
+            flag, sep, val = a.partition("=")
+            if not (flag.startswith("--mi") and "--mind".startswith(flag)):
+                return False
+            return val == "llm" if sep else extra[i + 1:i + 2] == ["llm"]
+        llm = any(_is_mind_llm(i, a) for i, a in enumerate(extra))
         args.llm = llm
         if llm and args.start_tick > TICKS_PER_DAY:
             print(f"warning: --start-tick {args.start_tick} with --mind llm calls the model for every villager on "
                   "every warm-up tick past the first day", file=sys.stderr, flush=True)
         if args.digest == "":
-            args.digest = os.path.normpath(os.path.abspath(args.out)) + ".digest.md"
+            args.digest = os.path.normpath(args.out) + ".digest.md"
+        elif args.digest is not None:
+            args.digest = os.path.abspath(args.digest)
         if args.digest is not None and _digest_mod()._inside(args.digest, args.out):
             ap.error(f"--digest {args.digest} is inside --out; nothing is written there")
     elif extra:
@@ -1877,13 +1885,18 @@ async def _run(args, token, invite) -> int:
         finally:
             if launcher is not None:
                 await launcher.stop()
-            if launcher is not None and args.digest and os.path.exists(os.path.join(args.out, "events.jsonl")):
-                try:
-                    summary = write_digest(args.out, args.digest)
-                    log(f"digest: {args.digest} ({summary})")
-                except Exception as e:
-                    log(f"digest failed ({type(e).__name__}: {e}); run: python3 scripts/playtest_digest.py "
-                        f"{args.out} --out {args.digest}")
+            if launcher is not None and args.digest:
+                if not os.path.exists(os.path.join(args.out, "events.jsonl")):
+                    log(f"digest skipped: no events.jsonl in {args.out}")
+                elif _digest_mod()._inside(args.digest, args.out):
+                    log(f"digest refused: {args.digest} is inside {args.out}")
+                else:
+                    try:
+                        summary = write_digest(args.out, args.digest)
+                        log(f"digest: {args.digest} ({summary})")
+                    except Exception as e:
+                        log(f"digest failed ({type(e).__name__}: {e}); run: python3 scripts/playtest_digest.py "
+                            f"{args.out} --out {args.digest}")
             log("stopped")
 
 
