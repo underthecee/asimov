@@ -9,15 +9,16 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    # The suite (about 1,900 tests on 2026-12-09) takes about 11 minutes on main and 14 to 16 on a branch; a run
-    # past 30 is stuck, and ends instead of spinning. It runs in one process (no pytest-xdist): this public repo's
-    # ubuntu-latest runners have 4 cores, which the step below prints. Steering 2026-12-09: past 4, try -n auto.
+    # The suite (about 1,900 tests on 2026-12-09) took 11 to 16 minutes in one process. It runs in 4 (pytest-xdist,
+    # -n 4, one per core of this public repo's ubuntu-latest runner, which the step below prints): about 4 minutes
+    # locally on 4 cores (Steering 2026-12-09 03:55Z). A run past 30 is stuck, and ends instead of spinning; 30 also
+    # leaves room should the suite go back to one process.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install pytest hypothesis jsonschema
+      - run: pip install pytest pytest-xdist hypothesis jsonschema
       - run: echo "cores $(nproc)"
-      - run: python -m pytest -q
+      - run: python -m pytest -q -n 4
