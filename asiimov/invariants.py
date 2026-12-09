@@ -5,7 +5,7 @@ unattended run (asiimov/soak.py, which counts them and keeps going). Each check 
 violation strings instead of raising, so a long run can report every one it hits.
 """
 from .claims import COME_ASK, CUT, RANK, WORDS, words
-from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, PLAN_DAY, PLAN_PLACES, PLAN_TIME, PLAN_WAIT, PLAN_WINDOW, SLOTS, counts_ok, due_words, plan_named
+from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, PLAN_DAY, PLAN_PLACES, PLAN_TIME, PLAN_WAIT, PLAN_WINDOW, SLOTS, BRING_BACK, BRING_SLOT, BRING_WORDS, bring_count, bring_named, counts_ok, due_words, plan_named
 from .events import ORIGINS, Event
 from .sim import (
     DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
@@ -387,13 +387,14 @@ def contract_violations(sim: Sim) -> list[str]:
                                               and c["event"] == r["clauses"][0]["event"]))
             if "at" in c or "place" in c or "time" in c:  # plans-1: a come's slots, only with `plans`: a time, a place
                 # of the map, and (plan-hours) the time of day the words named, whose window holds the time
-                ok = ok and come and cfg.get("plans") == 1 and type(c.get("at")) is int \
+                # (plans-2b: and a promise to bring's, only with `plans_bring`)
+                ok = ok and (come or cfg.get("plans_bring") == 1) and cfg.get("plans") == 1 and type(c.get("at")) is int \
                     and ("time" not in c or (c["time"] in PLAN_WINDOW and PLAN_WINDOW[c["time"]][0]
                                              <= c["at"] % TICKS_PER_DAY < PLAN_WINDOW[c["time"]][1])) \
                     and (c["state"] != "open" or c["due"] == c["at"] + PLAN_WAIT) \
                     and ("place" not in c or (c["place"] in PLAN_PLACES and c["place"] in sim.map["places"]))
             if c["state"] == "open":
-                ok = ok and type(c["due"]) is int and (come or c["due"] % TICKS_PER_DAY in SLOTS) and c["event"] is None \
+                ok = ok and type(c["due"]) is int and (come or "at" in c or c["due"] % TICKS_PER_DAY in SLOTS) and c["event"] is None \
                     and (c["due"] >= st["tick"] - 1 or c.get("owed") == 1) and counts_ok(c["what"])
             else:
                 ok = ok and c["state"] in ends and type(c["event"]) is int and 0 <= c["event"] < len(sim.events) \
@@ -414,8 +415,10 @@ def _mine_ok(clauses, cfg) -> bool:
     if cfg.get("plans_mine") != 1 or len(clauses) != 2:
         return False
     v, c = clauses
-    return "mine" not in v and c.get("mine") == 1 and v["kind"] == c["kind"] == "come" and "place" in v \
-        and (c["by"], c["to"], c.get("place")) == (v["to"], v["by"], v["place"]) \
+    if "mine" in v or c.get("mine") != 1 or c["kind"] != "come" or (c["by"], c["to"]) != (v["to"], v["by"]) \
+            or not (v["kind"] == "come" or (cfg.get("plans_bring") == 1 and v["kind"] == "hand")):
+        return False
+    return "place" in v and c.get("place") == v["place"] \
         and ("open" not in (v["state"], c["state"]) or v["state"] != c["state"] or (c["at"], c["due"]) == (v["at"], v["due"]))
 
 
@@ -426,6 +429,68 @@ def _mine_made(d, mind, events) -> bool:
     v, c = d["clauses"]
     return cfg.get("plans_mine") == 1 and "place" in v and "at" in v \
         and c == {**v, "by": v["to"], "to": v["by"], "mine": 1} and plan_named(v["place"], mind.data.get("line", ""))
+
+
+def _bring_made(e, events) -> bool:
+    """plans-2b: a promise to bring a villager made is re-derived from the log: under `plans_bring`, it cites its own
+    reply to the player's body, which handed nothing over, and the `bring` reading of that reply; the reading's giver
+    is the villager, its good food or coin, named by the reply or else by the line, nothing asked back, the count 1 unless the two
+    lines say 2 or 3; its clause is a `hand` of that, with plans' place (the reading's, named in the two lines) and
+    time (in the window of the reading's time of day, on its day), due an hour after, or with neither, due at a
+    dusk under two days off. With a second clause, the player's half as a meeting's (2a)."""
+    d = e.data
+    pop = events[0].data.get("population", {})
+    cfg = pop.get("stakes", {}).get("contracts") or {}
+    cited = [events[p] for p in e.parents if 0 <= p < len(events)]
+    if len(cited) != 2 or cfg.get("plans_bring") != 1 or cfg.get("plans") != 1:
+        return False
+    rep, mind = cited
+    names = [a["name"] for a in pop.get("agents", [])]
+    if rep.kind != "reply" or rep.id != d["bring"] or rep.actor != e.actor or rep.data.get("with") != d["with"] \
+            or rep.data.get("gives", "nothing") != "nothing" or mind.kind != "mind_bring" or mind.actor != e.actor \
+            or mind.data.get("reply") != rep.id or d.get("proposed") != 1 or d["parties"] != [e.actor, d["with"]] \
+            or len(d["clauses"]) not in (1, 2) or not 0 <= e.actor < len(names):
+        return False
+    says, line, good = rep.data["says"], mind.data.get("line", ""), _field(mind, "what")
+    n = bring_count(_field(mind, "count"), line, says)
+    if _field(mind, "giver") != names[e.actor] or good not in BRING_WORDS or good not in bring_named(line, says) \
+            or _field(mind, "back") != BRING_BACK[0] or n is None:
+        return False
+    # Steering 2026-12-09 07:07Z: never beside a clause that still stands between the two, so the same coin or food
+    # is never on the record twice (an earlier contract of theirs has every clause kept or broken by now; the
+    # player's half of a meeting the villager broke is void with it)
+    for old in events[:e.id]:
+        if old.kind != "contract" or set(old.data["parties"]) != set(d["parties"]):
+            continue
+        ended = {x.data["clause"]: x.kind for x in events[old.id + 1:e.id]
+                 if x.kind in ("kept", "breach") and x.data.get("contract") == old.id}
+        if any(oc.get("state") == "open" and j not in ended and not (oc.get("mine") and ended.get(0) == "breach")
+               for j, oc in enumerate(old.data["clauses"])):
+            return False
+    c = d["clauses"][0]
+    if {k: v for k, v in c.items() if k not in ("due", "at", "place", "time")} != {
+            "by": e.actor, "to": d["with"], "kind": "hand", "what": {good: n}, "state": "open", "event": None}:
+        return False
+    word, days, today = _field(mind, "time"), PLAN_DAY.get(_field(mind, "day"), 0), e.tick // TICKS_PER_DAY
+    if days is None:
+        return False
+    if "at" not in c:
+        return "place" not in c and "time" not in c and len(d["clauses"]) == 1 and c["due"] % TICKS_PER_DAY == BRING_SLOT \
+            and PLAN_TIME.get(word) is None and 0 < c["due"] - e.tick < 2 * TICKS_PER_DAY + (days * TICKS_PER_DAY)
+    at = c["at"]
+    named = PLAN_TIME.get(word) is not None and type(at) is int and c.get("time") == word \
+        and PLAN_WINDOW[word][0] <= at % TICKS_PER_DAY < PLAN_WINDOW[word][1] \
+        and at // TICKS_PER_DAY - today in ((1,) if days else (0, 1))
+    if type(at) is not int or at <= e.tick or c["due"] != at + PLAN_WAIT \
+            or ("place" in c and (c["place"] != _field(mind, "where") or not plan_named(c["place"], line, says))) \
+            or not (named or ("place" in c and "time" not in c and at - e.tick < TICKS_PER_DAY // 2)):
+        return False
+    if len(d["clauses"]) == 2:
+        m = d["clauses"][1]
+        return cfg.get("plans_mine") == 1 and "place" in c and plan_named(c["place"], line) \
+            and m == {"by": c["to"], "to": c["by"], "kind": "come", "what": {}, "due": c["due"], "state": "open",
+                      "event": None, "at": at, "place": c["place"], **({"time": c["time"]} if "time" in c else {}), "mine": 1}
+    return True
 
 
 def _field(mind, key):
@@ -512,6 +577,9 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
                                               or not plan_named(c["place"], mind.data.get("line", ""), rep.data["says"]))) \
                         or not (named or ("place" in c and "time" not in c and at - e.tick < TICKS_PER_DAY // 2)):
                     out.append(f"event {e.id}: a promise to come whose place or time its reading didn't name")
+        elif e.kind == "contract" and d.get("bring") is not None:
+            if not _bring_made(e, events):
+                out.append(f"event {e.id}: a promise to bring that its reply and its reading's fields don't hold")
         elif e.kind == "contract" and d.get("between") is not None:
             # contract-3: a promise between two villagers cites the talk and the asker's `plea` it answers, a yes,
             # and holds the plea's own terms: a lend (the food handed in the plea, the price owed by the asker at

@@ -195,3 +195,124 @@ joon tapped "Start step 2 now" at 06:09Z. **2a = engine 86 provisional**, after 
   - check 1's tool with plans + plans_mine on, 0 in every class;
   - Review.
 - **2b (bring/fetch)** gets its own design after 2a: the word guard on goods, the ledger check and one read. Food-later's read failed on 32B (2026-12-05), so the stop rule applies from the start: two failed reads end rewording.
+- **Steering's sign-off, 06:38Z: engine 86 = plans-2a, #191, after #189,** conditional on Review PASS at 34ed4c4 or a reviewed fix, green CI and golden 500a7683 (= 85 but the name). test_plans.py has 38 tests and the suite 1,929. Check 1 with plans + plans_mine is 0 in every class, but that run says nothing about the new clause, because the tool's minds never plan. The in-repo tests are the line rule here, as with 83.
+  - **"Late" as built is accepted.** The player's body is at the place with the villager, or on its way there, as the hour ends; everything else is "wouldn't". The state Steering named can't occur, because the verdict runs before the tick's steps. The label only changes the breach's logged why.
+  - The merge card offers both options, in `--sandbox` or off.
+
+## Step 2b design: bring and fetch (plans thread, 2026-12-09 06:40Z, date -u; for Steering's ruling)
+
+**What joon gets.** "Can you bring me some bread to the plaza at noon?" "Aye, I'll bring a loaf." Today that is
+air: the reply is voiced and nothing is held (B's `bring` read failed 2026-12-05). With 2b the villager owes 1 food
+at the plaza at noon, buys it first if it has none, walks there, hands it over, and the record says kept or broken.
+
+**Why try again where B failed.** B was one yes/no with its exclusions in prose, and 32B read "food word + a time"
+as a promise whoever gave (false yeses only: someone else gives, the villager asks for food; every true promise was
+read, 120 of 120). Step 1 hit the same shape with places and passed on the fourth read by two changes: every slot a
+listed field with a way out, and an engine guard on the words. 2b uses the same two. It is still a bet: B's own
+write-up named the two-field reading as untested.
+
+**The reading: `bring`, a second reading beside `vow`**, so `vow`'s prompt stays byte for byte as read 4 read it.
+Asked only when the reply names a good (the gate below), with the player's line and the reply, at T0. Fields:
+- `giver`: `{who}` | `{to}` | `someone else` | `nobody`
+- `what`: `food` | `coin` | `something not on this list`
+- `count`: `1` | `2` | `3` | `more`
+- `back`: `nothing asked back` | `asks something back`
+- `where`, `day`, `time`: plans' own lists.
+
+**What the engine holds, and its checks (each drops the whole clause, not a field, unless noted):**
+1. Gate, before the call: the reply names a good, from a short list per good (food: food, bread, loaf, meal, stew,
+   grain, flour, fish, "something to eat"; coin: coin, money). A good the list lacks is unheld, as today. On the
+   realness-81 logs 27 of 113 replies to the player pass the gate, so about one reply in four costs a second
+   reading (after the reply, off the answer path); 1 of the 113 was a real promise to bring food.
+2. `giver` is the villager. Anything else: nothing held.
+3. `what` is food or coin and the reply names a word of that good's list.
+4. `count`: 1 unless the two lines say the number (digit or word); `more` is nothing held.
+5. `back` is `nothing asked back`. A price makes it a deal, which is the typed offer's ground (deal-words failed
+   two reads), so nothing is held.
+6. The reply's own `gives` is nothing (it didn't hand the food over in the same breath).
+7. `where`, `day`, `time`: plans' guards unchanged (plan_named, _plan_hour). A dropped place keeps the clause.
+
+**The clause.** A `hand` of `{food: n}` or `{coin: n}`, by the villager to the player, with plans' `place`, `at`,
+`time`; due `at` + the hour's wait, or 67's own-bedtime-tomorrow where no time was said. Carried out by what exists:
+the buy-first leg (`_fetch`, 71/72's "couldn't" rules), plans' walk to the place and wait, the hand-over. If `vow`
+also read the same reply as a come, the one `hand` clause stands for both: bringing it is coming.
+- Handed over at the place within the hour: kept.
+- The villager came with it and the player didn't: not broken; it becomes `owed` (55's rule) and is handed over
+  when the two next meet. Under `plans_mine`, where the player's line named the place, that is the player's breach
+  as in 2a.
+- The villager didn't come, or came without it: breach, with 71/72's whys; made good as any hand clause is.
+
+**Stake.** Part `plans_bring` (needs `plans`), off by default and out of `--sandbox` until its read passes.
+
+**$0 gates.** Tests for each check above and each outcome; invariants (a `bring` clause only from a logged
+reading whose fields and lines pass checks 1-7, re-derived from the log); replays; golden = previous but the name;
+check 1's tool at 0 with the part on, and this time with a tool mind that answers the reading so the lines are read.
+
+**The read (paid, about $0.50 on the next 32B card, joon's card).** Fresh blind rows, 60 a group, bar 57 as B's:
+promise held right (giver, what, count, place, time after the guards); and five no-families scored AFTER the
+engine's checks, since that is what the world would hold: refusal, maybe/someday, someone else gives, the villager
+asks for food, not a good or only a visit, plus food handed at once and food for a price. A false hold in any
+no-family above 3 of 60 fails. **Stop rule from the start: two failed reads end rewording**, and spoken
+food-later stays unheld.
+
+**Not in 2b.** Things other than food and coin; prices; the player promising to bring; villager to villager
+(step 3).
+
+## Steering on step 2b, 2026-12-09 06:41Z (date -u)
+**2b = engine 87 provisional, after #191 (86).** The $0 build starts now. The design is accepted, with these rulings:
+1. **A second reading, `bring`.** Don't widen `vow`, so read 4 still holds for `vow`'s prompt.
+2. **Food and coin**, under the same rule. Each good's word list is fixed in the code, and the gate and check 3 read it.
+3. **Rows and bars:**
+   - **Yes group:** 60 rows. Promise held right after the guards (giver, what, count, place, time) on ≥ 57/60. **A different held value (count, good, place or time) on ≤ 2/60**, because L60 counts the costly error everywhere it can happen.
+   - **No families:** 7 families of 30 rows: refusal; maybe/someday; someone else gives; the villager asks for food; not a good / only a visit; handed over at once; for a price. Scored after the engine's checks. **A false hold on ≤ 2 of 30 in each family and ≤ 5 of 210 in all.** A false hold puts a debt on the record that the villager never promised.
+   - **Two failed reads end rewording.** Spoken food-later then stays unheld on 32B and goes to the model gate.
+4. **Line 7 (L58):** `bring` adds about one background call per four replies. So `plans_bring` doesn't join `--sandbox` on the read alone. **One card, one pod** for both of these:
+   - (a) bring's read;
+   - (b) the real-minds after-measure owed since 85: two realness worlds with `--sandbox` (plans on) plus `plans_bring`. It reports answer p95 (bar 3.27 s), vow and bring p50/p95, and bring calls per reply.
+   `plans` stays in the preset if (b) passes. `plans_bring` joins if both (a) and (b) pass.
+5. **Writer:** "Write the frontier swarm research spec", which has never seen a vow, plan or bring prompt. "Evaluate local research and feature commits" can't take messages. The spec went out at 06:42Z (rows-spec-bring.md 018791dc).
+6. **Gates for 87:**
+   - tests for checks 1–7 and every outcome;
+   - invariants re-deriving each `bring` clause from its logged reading and lines;
+   - replays, with the golden equal to 86 but for the name;
+   - check 1's tool with a tool mind that answers the reading, 0 in every class;
+   - Review and joon's card.
+
+**2b build note (plans thread, 2026-12-09 07:07Z):** one change from the design above, found while building: the
+gate and check 3 accept a good named in the player's line OR the reply, as a place is, not the reply alone. The rows
+spec already labels "Bring me bread." "Aye, I will." as a hold, and joon's own example has the good in his line. Who
+gives stays the reading's field. On the realness-81 logs the wider gate sends 33 of 109 replies to the reading (24
+with the reply alone).
+
+## Steering on bring rows and the 2b build, 2026-12-09 07:07Z (date -u)
+**Rows in.** `research/plans/rows-bring.jsonl`, sha256 d74c2c27…e917, 270 rows, from "Write the frontier swarm research
+spec". Eight writer agents and one independent label checker worked from rows-spec-bring.md (018791dc) alone; the writer
+fixed what the checker found (between-times, no rows lacking a good word, shared frames, counts over 3).
+Checked here: no duplicate ids or line+reply pairs. Yes 60: 46 food, 14 coin; 38 with a place and a time (bar 20),
+11 with neither (10), 14 with a count of 2–3 (10). Each no family has 30 rows held no, and 27–30 of 30 name a good.
+The writer's nine labelling calls are accepted as written. They stay with Steering until the read scores, so the prompt
+is never fitted to them. Disclosure: memory's note on 2b's gate surfaced to the writer after the rows were written;
+only the checker's fixes came later, and none changed a label. The writer never saw a bring prompt. Blindness holds.
+
+**The good from the line or the reply: yes.** The gate and check 3 hold a good named in the reply; if the reply names
+none, the good named in the player's line. ("Bring me bread." / "Aye, I will." is a promise of bread.) When the reply
+names a different good from the line, the reply's wins. The giver stays the reading's field. The cost (33 of 109 replies
+read instead of 24 on the realness-81 logs) is what the after-measure in (b) measures. Freeze the word lists in the
+commit the read runs on and pin that sha in the read's notes; nobody on the plans side opens the rows before scoring.
+
+**own_acts "by bedtime Day N" fix stays in 87.** It's a line that was already false on 85 and bring reaches the same
+code. One PR, one number. Name it in the PR body with its own test. c1_ledger-v3g.py and c1_plans.py go under
+results/tools/c1-ledger/ with their sha in the standing table, and Review reads them with the PR.
+
+**One more engine test for 87.** A coin bring from a villager who already owes the player coin under a standing clause
+must never put the same coin on the record twice. Either the bring holds as that clause's hand-over time, or no second
+clause is made. The thread chooses which and the invariants check it.
+
+**Order.** #191 (86) waits for joon's card. 87 opens when 86 merges; then CI, Review, then ONE card and ONE pod for
+(a) the bring read and (b) the real-minds after-measure, as ruled at 06:41Z.
+
+## Steering, 2026-12-09 07:32Z (date -u): 86 goes in on
+joon chose "Merge, on in --sandbox" on #191's card at 07:23:30Z (checked in the plans thread). The 06:38Z sign-off
+covers 29ece2a + 3045253 (preset line and tests, no engine logic, golden 500a7683) on Review PASS + green CI. The
+latency condition from 85 now covers plans_mine too: the next real-minds run's answer p95 > 3.27 s takes plans (and so
+plans_mine) out of the preset. 87 opens after 86 merges.

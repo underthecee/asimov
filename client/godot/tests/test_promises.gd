@@ -223,6 +223,20 @@ func _words() -> String:
 	if Promises.lines(never, 3, names, 113) != ["[color=#e07070]Ari broke their word to you: they never came.[/color]",
 			"[color=#80d080]You waited for Ari in the woods at 18:40, as promised.[/color]"]:
 		return "the list reads %s where Ari never came and you waited" % [Promises.lines(never, 3, names, 113)]
+	# plans-2b (engine 87): a promise to bring food to a place at a time, waited for alone, then handed over
+	var bring := [{"by": 4, "to": 3, "kind": "hand", "what": {"food": 1}, "due": 114, "state": "open", "event": null,
+			"at": 108, "place": "plaza", "time": "dusk"}]
+	var bb2 := {}
+	var brought: Dictionary = ev.call(70, "contract", 4, 81, {"parties": [4, 3], "with": 3, "clauses": bring, "proposed": 1, "bring": 69, "said": "Aye, I'll bring you a loaf."})
+	Promises.take(bb2, brought, 3)
+	if Promises.lines(bb2, 3, names, 81) != ["Ari owes you 1 food at the plaza at dusk today."]:
+		return "the list reads %s for a promise to bring" % [Promises.lines(bb2, 3, names, 81)]
+	Promises.take(bb2, ev.call(71, "missed", 4, 115, {"contract": 70, "clause": 0, "to": 3, "due": null, "why": "alone"}), 3)
+	if Promises.lines(bb2, 3, names, 116) != ["Ari owes you 1 food when you next meet."]:
+		return "the list reads %s for food brought and not collected" % [Promises.lines(bb2, 3, names, 116)]
+	Promises.take(bb2, ev.call(72, "kept", 4, 120, {"contract": 70, "clause": 0, "to": 3, "gives": {"food": 1}, "place": "plaza"}), 3)
+	if Promises.lines(bb2, 3, names, 121) != ["[color=#80d080]Ari handed you 1 food at 20:00, as promised.[/color]"]:
+		return "the list reads %s for food handed over at the next meeting" % [Promises.lines(bb2, 3, names, 121)]
 	# come-2: the list quotes the time the villager named beside the world's deadline, and says when it was kept
 	var vq := {}
 	var told_vow: Dictionary = vow[0].duplicate(true)

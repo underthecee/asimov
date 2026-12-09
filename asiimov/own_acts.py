@@ -25,7 +25,7 @@ the answer's record line has it), a typed line's held no (text-1 holds a decisio
 typed words), and a promise made.
 """
 from . import claims as claim_rules
-from .contracts import T1_FOOD, due_words
+from .contracts import PLAN_WAIT, T1_FOOD, due_words, plan_words
 from .sim_base import TALK_MOVES, TICKS_PER_DAY, offer_empty, offer_side
 
 OWN_ACTS = True  # False: 81's answers, with no own acts (a test that pins an earlier engine's bytes asks for that)
@@ -136,7 +136,10 @@ class OwnActs:
             if k == "kept":
                 text = f"went to find {w}, as I promised" if come else f"handed {w} the {offer_side(d['gives'])} I owed"
             elif k == "breach":
-                due = due_words(self.due.get((d["contract"], d["clause"]), c["due"]), TICKS_PER_DAY)
+                due = self.due.get((d["contract"], d["clause"]), c["due"])
+                # plans: a clause with a time says its place and time, not a slot it never fell due at (its due
+                # time is an hour after it, and a miss moves both a day on)
+                due = plan_words(c, due - PLAN_WAIT, TICKS_PER_DAY) if "at" in c else due_words(due, TICKS_PER_DAY)
                 text = f"didn't go to find {w} as I promised {due}" if come else \
                     f"didn't hand {w} the {offer_side(d['owed'])} I promised {due}"
             else:
