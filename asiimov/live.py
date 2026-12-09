@@ -16,6 +16,9 @@ canonical run (plan/2d-env-eval.md). Test 16b's session is one (plan/next-push-2
         --host 0.0.0.0 --token SECRET --tps 0.05
 
 --token makes every hello carry that token: on a public port, nobody else attaches or steers the world.
+A token on the command line shows in ps, so on a shared host give it as --token-file PATH or in the
+environment as ASIIMOV_LIVE_TOKEN (--token, then --token-file, then the environment). --start-tick N steps a
+new world to tick N before it is served (48 is 08:00 of day 1); those ticks run and are logged as any others.
 Each tick's wall time and mind-call latencies go to the sidecar (`step`), next to each intent's received
 and applied times, so a session's reply latency is measured from runner.jsonl alone.
 """
@@ -1293,6 +1296,26 @@ SANDBOX = {"things": True, "hold": True, "typed": True, "consent": "private", "r
            "contracts_vows": True, "contracts_between": True, "meet_work": True}
 
 
+TOKEN_ENV = "ASIIMOV_LIVE_TOKEN"
+
+
+def token_from(flag: str | None, path: str | None, env=None) -> str | None:
+    """The world's token: --token, else the first line of --token-file, else the environment's. The file and
+    the environment keep it out of the process's command line, which ps shows to every user of the host."""
+    if flag is not None:
+        return flag
+    if path is not None:
+        try:
+            with open(path) as f:
+                token = f.readline().strip()
+        except (OSError, UnicodeDecodeError) as e:
+            raise SystemExit(f"--token-file {path}: {e}")
+        if not token:
+            raise SystemExit(f"--token-file {path} is empty")
+        return token
+    return (os.environ if env is None else env).get(TOKEN_ENV) or None
+
+
 def apply_sandbox(args) -> None:
     """--sandbox: the play session's world flags as one preset, so none can be left off (things, hold, typed, private
     consent, relay with its voice, come and hearsay, contracts with propose, vows and between, and meet's work). On a
@@ -1395,7 +1418,13 @@ def main(argv=None):
     ap.add_argument("--hear-model")
     ap.add_argument("--hear-key")
     ap.add_argument("--workers", type=int, default=None, help="concurrent mind calls (default 64 for llm, else 1)")
-    ap.add_argument("--token", default=None, help="every hello must carry this token (use it on a public port)")
+    tok = ap.add_mutually_exclusive_group()
+    tok.add_argument("--token", default=None, help="every hello must carry this token (use it on a public port). "
+                                                   f"Visible in ps: prefer --token-file or env {TOKEN_ENV}")
+    tok.add_argument("--token-file", help=f"a file holding the token (its first line). With neither flag, env {TOKEN_ENV}")
+    ap.add_argument("--start-tick", type=int, default=None,
+                    help="a new world is stepped to this tick before it is served (48 = 08:00 of day 1); "
+                         "refused for a world that already exists")
     ap.add_argument("--tps", type=float, default=1.0, help="ticks per wall-clock second")
     ap.add_argument("--paused", action="store_true")
     ap.add_argument("--host", default="127.0.0.1")
@@ -1418,6 +1447,11 @@ def main(argv=None):
                                       "earned; refused for any other model. None: as before the gate")
     args = ap.parse_args(argv)
     apply_sandbox(args)
+    args.token = token_from(args.token, args.token_file)
+    if args.start_tick is not None and args.start_tick < 0:
+        raise SystemExit("--start-tick is a tick from 0 on")
+    if args.start_tick is not None and os.path.exists(os.path.join(args.out, "events.jsonl")):
+        raise SystemExit(f"{args.out} already holds a world; --start-tick applies to a new world")
     if args.token is None and args.host not in ("127.0.0.1", "localhost", "::1"):
         raise SystemExit(f"--host {args.host} is not loopback: pass --token")
     kind = args.mind
@@ -1552,6 +1586,10 @@ def main(argv=None):
     if profile is not None:
         runner._side("profile", **profile)
     try:
+        if args.start_tick is not None:
+            while runner.sim.state["tick"] < args.start_tick:
+                runner.step()
+            print(f"stepped to tick {runner.sim.state['tick']}", file=sys.stderr, flush=True)
         asyncio.run(serve(runner, args.host, args.port, args.tps, args.paused, token=args.token,
                           pull_min=None if args.pull_min < 0 else args.pull_min, narrator=narrator,
                           reply_hold=hold))
