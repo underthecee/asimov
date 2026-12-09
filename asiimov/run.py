@@ -32,10 +32,12 @@ def llm_from_args(args) -> tuple[LLMMind, dict | None]:
     key = args.llm_key or (rec or {}).get("api_key")
     if not url or not model:
         raise SystemExit("LLM mind needs --pod, or --llm-url and --llm-model")
-    return LLMMind(url, model, api_key=key, temperature=getattr(args, "temperature", 0.7),
+    mind = LLMMind(url, model, api_key=key, temperature=getattr(args, "temperature", 0.7),
                    answer_first=getattr(args, "answer_first", False),
                    plan_lane=getattr(args, "plan_lane", 0) or 0,
-                   answer_hold=getattr(args, "answer_hold", False)), rec
+                   answer_hold=getattr(args, "answer_hold", False))
+    mind.server = getattr(args, "llm_body", None)
+    return mind, rec
 
 
 def main():
