@@ -1303,6 +1303,8 @@ class Contracts:
         walk = travel_ticks(self._pos(a), places[place]["anchor"]) if place else 0
         at = (tick // TICKS_PER_DAY + days) * TICKS_PER_DAY + tod if tod is not None else None
         if at is not None and (at < tick + walk + 1 or not self._plan_awake(a, at, place)):
+            if days:  # Review of #184, F1: a later day's time it sleeps through takes the place with it, as tomorrow
+                return None, None  # with no time does: the woods tomorrow morning isn't the woods now
             at = None
         if at is None and place:
             at = tick + max(walk, travel_ticks(self._pos(sp), places[place]["anchor"])) + 1

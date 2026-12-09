@@ -157,6 +157,17 @@ def test_a_time_it_sleeps_through_is_no_time(when, why):
     assert "at" not in c and "place" not in c  # 67's promise to come is what is left
 
 
+def test_a_later_days_time_it_sleeps_through_takes_the_place_with_it():
+    """Review of #184, F1: the woods tomorrow morning, slept through, isn't the woods now: 67's promise is left."""
+    sim, me, t, mind = planning(Plans("woods", "tomorrow morning"))
+    t["rhythm"]["chronotype_min"] = 120
+    say(sim, t, LINE)
+    for _ in range(3):
+        sim.step([])
+    c = sim._between(t["id"], me["id"])[0]["clauses"][0]
+    assert "at" not in c and "place" not in c and (t["override"] or {}).get("do") != "go"
+
+
 def test_the_two_at_the_place_within_the_hour_have_met_whatever_step_the_villager_is_on():
     """Review of #183, F3: with its wait replaced, the body arriving within the hour is a meeting, never "alone"."""
     sim, me, t, mind = planning()
