@@ -253,6 +253,17 @@ func _init() -> void:
 	var card := OnboardCard.lines({"id": 1, "name": "Mimi Sasa", "role": "farmer"}, [], {"tick": 0, "place": "market"}, [], names, 144)
 	check(card[0][0] == "You are Mimi Sasa (farmer)." and card[-1][1] == Look.MUTED, "the arrival card's lines: %s" % [card])
 
+	# the art's frozen looks and the hour's light (art.gd, world_fx.gd; tests/test_art.gd has the rest)
+	var Art = load("res://scripts/art.gd")
+	var WorldFX = load("res://scripts/world_fx.gd")
+	var looks := {0: [1, 0, 4], 1: [0, 2, 1], 2: [3, 0, 3], 3: [2, 0, 0], 4: [1, 1, 2], 5: [0, 0, 4], 29: [0, 0, 1], 99: [2, 1, 0]}
+	for id in looks:
+		var lk: Dictionary = Art.look(id)
+		check([lk["skin"], lk["style"], lk["hair"]] == looks[id], "look(%d) is %s, not %s" % [id, lk, looks[id]])
+	check(Art.facing_of(Vector2.ZERO) == 0 and Art.facing_of(Vector2(-1, 0)) == 1 and Art.facing_of(Vector2(1, 0)) == 2
+			and Art.facing_of(Vector2(0, -1)) == 3, "facing_of picks the wrong row")
+	check((WorldFX.grade(10.0)["tint"] as Color).a == 0.0, "10:00 has a tint over the map")
+
 	if bad.is_empty():
 		print("game rules: ok (nearest listener, a name directs the line, the chat's lines, the E list, a deal's terms, the status line, the look's contrast)")
 	else:

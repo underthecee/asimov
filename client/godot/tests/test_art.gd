@@ -1,0 +1,75 @@
+# Headless, no server:  godot --headless --path client/godot --script res://tests/test_art.gd
+# The art's contract (Lane 4 slice B): every picture make_art.py writes loads at its size, a villager's looks are
+# the frozen formula the entry page shares, and the hour's light leaves full day untouched.
+extends SceneTree
+
+const Art := preload("res://scripts/art.gd")
+const WorldFX := preload("res://scripts/world_fx.gd")
+const MapView := preload("res://scripts/map_view.gd")
+
+const SIZES := {
+	"char_base": Vector2i(256, 160), "char_skin": Vector2i(256, 160), "char_tunic": Vector2i(256, 160),
+	"char_hair_0": Vector2i(256, 160), "char_hair_1": Vector2i(256, 160), "char_hair_2": Vector2i(256, 160),
+	"person_base": Vector2i(32, 32), "person_skin": Vector2i(32, 32), "person_tunic": Vector2i(32, 32),
+	"person_hair_0": Vector2i(32, 32), "person_hair_1": Vector2i(32, 32), "person_hair_2": Vector2i(32, 32),
+	"villager_base": Vector2i(32, 32), "villager_tint": Vector2i(32, 32),
+	"portrait_base": Vector2i(320, 64), "portrait_skin": Vector2i(320, 64), "portrait_tunic": Vector2i(320, 64),
+	"portrait_hair_0": Vector2i(320, 64), "portrait_hair_1": Vector2i(320, 64), "portrait_hair_2": Vector2i(320, 64),
+	"emote": Vector2i(160, 16), "things": Vector2i(80, 16), "map_icons": Vector2i(112, 16),
+	"cottage_base": Vector2i(64, 64), "cottage_roof": Vector2i(64, 64), "cottage_glow": Vector2i(64, 64),
+	"stall": Vector2i(48, 48), "well": Vector2i(32, 32), "workshop": Vector2i(64, 64), "fence": Vector2i(32, 32),
+	"tree_trunk": Vector2i(48, 64), "tree_crown": Vector2i(48, 64), "lantern": Vector2i(16, 32),
+	"grass": Vector2i(32, 32), "soft_grass_0": Vector2i(32, 32), "soft_grass_1": Vector2i(32, 32),
+	"soft_grass_2": Vector2i(32, 32), "soft_grass_3": Vector2i(32, 32), "soft_grass_4": Vector2i(32, 32),
+	"dirt": Vector2i(32, 32), "soft_dirt": Vector2i(32, 32), "cobble": Vector2i(32, 32), "soft_cobble": Vector2i(32, 32),
+	"woodsfloor": Vector2i(32, 32), "soft_woods": Vector2i(32, 32), "crops": Vector2i(32, 32),
+	"parchment": Vector2i(48, 48), "map_pin": Vector2i(16, 24),
+	"icon_food": Vector2i(16, 16), "icon_coin": Vector2i(16, 16), "icon_sun": Vector2i(16, 16), "icon_moon": Vector2i(16, 16),
+}
+const LOOKS := {0: [1, 0, 4], 1: [0, 2, 1], 2: [3, 0, 3], 3: [2, 0, 0], 4: [1, 1, 2], 5: [0, 0, 4], 29: [0, 0, 1], 99: [2, 1, 0]}
+
+var bad := []
+
+
+func check(ok: bool, what: String) -> void:
+	if not ok:
+		bad.append(what)
+
+
+func _init() -> void:
+	for name in SIZES:
+		var t := Art.tex(name)
+		check(t != null, "%s.png doesn't load" % name)
+		if t != null:
+			check(Vector2i(t.get_width(), t.get_height()) == SIZES[name], "%s.png is %dx%d, not %s" % [name, t.get_width(), t.get_height(), SIZES[name]])
+	for id in LOOKS:
+		var lk := Art.look(id)
+		check([lk["skin"], lk["style"], lk["hair"]] == LOOKS[id], "look(%d) is %s, not %s" % [id, lk, LOOKS[id]])
+	check(Art.facing_of(Vector2.ZERO) == 0 and Art.facing_of(Vector2(0, 1)) == 0 and Art.facing_of(Vector2(-1, 0.2)) == 1
+			and Art.facing_of(Vector2(2, -1)) == 2 and Art.facing_of(Vector2(0.1, -1)) == 3, "facing_of picks the wrong row")
+	check(Art.EXPR.size() == 5 and Art.EMOTES.size() == 10 and Art.THINGS.size() == 5 and Art.MAP_ICONS.size() == 7, "a sheet's names changed")
+	var g := WorldFX.grade(10.0)
+	check((g["tint"] as Color).a == 0.0 and g["dark"] == 0.0 and g["glow"] == 0.0, "10:00 isn't plain daylight: %s" % [g])
+	for h in [5.6, 7.0, 8.4]:
+		check((WorldFX.grade(h)["tint"] as Color).a <= 0.14 + 1e-5, "the morning's tint at %s is too strong" % h)
+	for h in [16.6, 18.0, 19.4]:
+		check((WorldFX.grade(h)["tint"] as Color).a <= 0.18 + 1e-5, "the dusk's tint at %s is too strong" % h)
+	for h in [19.6, 23.0, 2.0, 5.4]:
+		check((WorldFX.grade(h)["tint"] as Color).a <= 0.34 + 1e-5 and WorldFX.grade(h)["glow"] == 1.0, "the night at %s is wrong" % h)
+	check(WorldFX.grade(17.0)["glow"] < WorldFX.grade(19.0)["glow"], "the lamps don't come on through dusk")
+	check(WorldFX.lamp("home_3") == WorldFX.lamp("home_3") and WorldFX.lamp("home_3") >= 0.75 and WorldFX.lamp("home_3") <= 1.0, "a home's lamp isn't steady")
+	var shades := {0.0: 0.42, 6.0: 0.28, 7.0: 0.0, 12.0: 0.0, 19.75: 0.21, 22.0: 0.42}
+	for h in shades:
+		check(is_equal_approx(MapView.night_shade(h), shades[h]), "night_shade(%s) is %s, not %s" % [h, MapView.night_shade(h), shades[h]])
+	var ci := Node2D.new()
+	check(not Art.thing_icon(ci, "dragon", Rect2(0, 0, 16, 16)), "an unknown thing got a picture")
+	check(not Art.map_icon(ci, "moon", Rect2(0, 0, 16, 16)), "an unknown place got a mark")
+	var sb := Art.parchment_box()
+	check(sb.texture != null and sb.get_texture_margin(SIDE_LEFT) == 16.0, "the parchment box has no 16 px edges")
+	ci.free()
+	if bad.is_empty():
+		print("art: ok (%d pictures at their sizes, looks, facing, the hour's light, night_shade, unknown things)" % SIZES.size())
+	else:
+		for b in bad:
+			printerr("FAIL: ", b)
+	quit(0 if bad.is_empty() else 1)
