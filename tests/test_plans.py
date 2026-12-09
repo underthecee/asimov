@@ -10,7 +10,7 @@ import pytest
 
 from asiimov import contracts, llm
 from asiimov.claims import COME
-from asiimov.contracts import PLAN_WAIT, PLAN_WHEN
+from asiimov.contracts import PLAN_DAY, PLAN_TIME, PLAN_WAIT
 from asiimov.events import Event
 from asiimov.invariants import Checker, contract_violations, promise_violations, state_violations
 from asiimov.memory import prompt_hash
@@ -27,17 +27,24 @@ SAYS = "Sure, I'll see you there."
 DUSK = 108
 
 
+# the tests' short names for a day and a time of day
+WHEN = {"today at dusk": ("today", "dusk"), "today at noon": ("today", "noon"), "tomorrow morning": ("tomorrow", "morning"),
+        "tomorrow at noon": ("tomorrow", "noon"), "another day at dusk": ("another day", "dusk"),
+        "tomorrow": ("tomorrow", "no time said"), "this afternoon": ("today", "afternoon"), "tonight": ("today", "night")}
+
+
 class Plans(Vows):
     """The stub, whose `vow` readings read a promise to come with this place and time."""
 
     def __init__(self, where="woods", when="today at dusk", says=SAYS, reads="yes"):
         super().__init__(says, reads)
-        self.where, self.when = where, when
+        self.where = where
+        self.day, self.time = WHEN.get(when, ("no day said", when))
 
     def decide(self, req):
         reply = super().decide(req)  # the stub's, which records the request
         if req.kind == "vow" and "where" in req.view["vow"]:
-            out = {"come": self.reads, "where": self.where or req.view["vow"]["where"][0], "when": self.when}
+            out = {"come": self.reads, "where": self.where or req.view["vow"]["where"][0], "day": self.day, "time": self.time}
             return MindReply(json.dumps(out), "reader", {"temperature": 0}, "stop")
         return reply
 
@@ -75,14 +82,14 @@ def test_the_reading_sees_the_line_and_the_reply_and_answers_three_listed_fields
     planned(sim, me, t)
     (req,) = mind.of("vow", t["id"])
     where = [f"wherever {me['name']} is", "market", "plaza", "woods", "field", "workshop", "somewhere not on this list"]
-    assert req.view["vow"]["where"] == where and req.view["vow"]["when"] == list(PLAN_WHEN)
+    assert req.view["vow"]["where"] == where and req.view["vow"]["day"] == list(PLAN_DAY) and req.view["vow"]["time"] == list(PLAN_TIME)
     assert req.prompt == contracts.plan_prompt(t["name"], me["name"], LINE, SAYS, where)
     assert f'{me["name"]} said to {t["name"]}: "{LINE}"\n{t["name"]} answered: "{SAYS}"' in req.prompt
     b = llm.LLMMind("http://x", "m", temperature=0.7).body(MindRequest("vow", 1, 0, req.prompt, prompt_hash(req.prompt),
                                                                        req.view))
     schema = b["response_format"]["json_schema"]["schema"]
-    assert b["temperature"] == 0 and list(schema["properties"]) == ["come", "where", "when"] == schema["required"]
-    assert schema["properties"]["where"]["enum"] == where and schema["properties"]["when"]["enum"] == list(PLAN_WHEN)
+    assert b["temperature"] == 0 and list(schema["properties"]) == ["come", "where", "day", "time"] == schema["required"]
+    assert schema["properties"]["where"]["enum"] == where and schema["properties"]["time"]["enum"] == list(PLAN_TIME)
 
 
 def test_meet_me_in_the_woods_at_dusk_is_a_come_with_that_place_and_time_and_is_kept_there():
@@ -162,6 +169,17 @@ def test_the_two_at_the_place_within_the_hour_have_met_whatever_step_the_village
     assert f"{t['name']} met me in the woods, as they promised" in " ".join(me["recent"])
 
 
+@pytest.mark.parametrize("when,tod", [("this afternoon", 90), ("tonight", 120)])
+def test_the_afternoon_and_the_night_are_times_it_can_hold(when, tod):
+    """plans-1b: words read 2's misses were times between 83's listed ones; they have a home now."""
+    sim, me, t, mind = planning(Plans("woods", when))
+    t["sleep_tick"] = sim.state["tick"] + 400
+    c = planned(sim, me, t)
+    assert c["place"] == "woods" and c["at"] == tod
+    words = {90: "in the afternoon", 120: "at night"}[tod]
+    assert f"{t['name']} promised to meet me in the woods {words} on Day 1" in " ".join(me["recent"])
+
+
 def test_one_that_wouldnt_never_sets_out_and_has_broken_its_word_an_hour_after_the_time():
     sim, me, t, mind = planning()
     c = planned(sim, me, t)
@@ -181,8 +199,9 @@ def test_one_that_wouldnt_never_sets_out_and_has_broken_its_word_an_hour_after_t
     (None, "no time said", "67"),                     # neither: 67's promise to come by bedtime tomorrow
     ("the moon", "today at noon", "67"),
     ("somewhere not on this list", "today at dusk", "time, no place"),  # the reading's way out for an off-map place
-    ("woods", "another time", "67"),                  # a time the engine can't hold takes the place with it
-    ("somewhere not on this list", "another time", "67"),
+    ("woods", "another day at dusk", "67"),           # a day the engine can't hold takes everything with it
+    ("woods", "tomorrow", "67"),                      # and so does tomorrow with no time of day
+    ("somewhere not on this list", "another day at dusk", "67"),
 ])
 def test_a_slot_that_isnt_real_is_dropped_and_what_is_left_is_held(where, when, left):
     sim, me, t, mind = planning(Plans(where, when))
@@ -221,7 +240,7 @@ def test_a_played_world_of_plans_holds_the_invariants_and_replays(seed):
         def decide(self, req):
             if req.kind == "vow":  # keyed on the prompt, so a replay's served reading is the same
                 r = random.Random(req.prompt_hash)
-                self.where, self.when = r.choice(req.view["vow"]["where"]), r.choice(req.view["vow"]["when"])
+                self.where, self.day, self.time = (r.choice(req.view["vow"][k]) for k in ("where", "day", "time"))
             return super().decide(req)
     pop = generate_population(seed, 30)
     pop["stakes"] = stakes(propose=1, vows=1, plans=1)
@@ -251,7 +270,7 @@ def test_a_played_world_of_plans_holds_the_invariants_and_replays(seed):
     times = {v: k for k, v in contracts.PLAN_TIMES.items()}
     spots = {v: k for k, v in contracts.PLAN_PLACES.items()}
     line = re.compile(r"(?:to meet|you meet|[Mm]et|waited for) (?:me|them|[A-Z]\w+ [A-Z]\w+) ((?:in|at) the \w+)"
-                      r"(?: (in the morning|at noon|at dusk))?(?: (today|tomorrow|on Day (\d+)))?")
+                      r"(?: (in the morning|at noon|in the afternoon|at dusk|at night))?(?: (today|tomorrow|on Day (\d+)))?")
     seen = 0
     for req in sim.mind.reqs:
         day = req.tick // TICKS_PER_DAY
