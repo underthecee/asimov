@@ -29,6 +29,8 @@ const Playback := preload("res://scripts/ctl_playback.gd")
 const God := preload("res://scripts/ctl_god.gd")
 const Inhabitant := preload("res://scripts/ctl_inhabitant.gd")
 const MapView := preload("res://scripts/map_view.gd")
+const WebArgs := preload("res://scripts/web_args.gd")
+const ConnWords := preload("res://scripts/conn_words.gd")
 const BUNDLED := "res://bundled/playback.json.gz"  # the world an export carries (CI puts it there before it exports)
 
 var model: WorldModel
@@ -39,15 +41,26 @@ var ui := {}
 var shot := {}              # --screenshot: {path, frames left}
 var ui_scale := 1.25        # P-pass (joon 2026-11-18 "very small and hard to see"): everything x this, on top of
 							# the screen's own scale (2 on a Retina Mac); --ui-scale S, and Ctrl/Cmd + / - live
+var web := OS.has_feature("web")  # a browser build: the page's address gives the arguments (web_args.gd)
+var down := ""              # the first reason the live connection ended
 
 
 func _ready() -> void:
 	var args := _args()
+	if web:
+		var loc := WebArgs.location()
+		args = WebArgs.merge(args, WebArgs.parse_query(loc.get("search", "")), loc.get("protocol", ""), loc.get("host", ""))
 	ui_scale = clampf(float(args.get("ui-scale", str(ui_scale))), 0.5, 4.0)
 	var log_path: String = args.get("log", "")
 	var bundled := log_path == "" and not args.has("url") and FileAccess.file_exists(BUNDLED)
 	if bundled:
 		log_path = BUNDLED  # an export with a world in it plays that world, with no engine to connect to
+	var halt: String = args.get("web-error", "")
+	if halt == "" and web and log_path == "" and not args.has("url"):
+		halt = "Nothing to play here. Open the village's start page."
+	if halt != "":
+		_halt(halt)
+		return
 	map = MapView.new()
 	add_child(map)
 	if log_path != "":
@@ -59,14 +72,16 @@ func _ready() -> void:
 		ctl = God.new()
 	add_child(ctl)
 	# The clean view (the default for --inhabit) takes the whole screen; --windowed 1 keeps a window, and so does
-	# a launch that saves one frame or shows the panels. F11 goes between the two.
+	# a launch that saves one frame or shows the panels. F11 goes between the two. Not in a browser: it blocks full
+	# screen without a click or key first, and the canvas already fills the page.
 	var whole: bool = ctl is Inhabitant and not (args.has("panels") or args.has("windowed") or args.has("screenshot")) \
-			and DisplayServer.get_name() != "headless"
+			and DisplayServer.get_name() != "headless" and not web
 	if whole:
 		get_window().mode = Window.MODE_FULLSCREEN
 	# A Retina screen gets a window sized to it; at scale 1 (CI, aiplay, most monitors) the window keeps its
 	# size, from the project or --resolution (Godot strips engine flags from the args, so they can't be read).
-	_apply_scale(DisplayServer.screen_get_scale() > 1.0 and not whole)
+	# In a browser the page sizes the canvas, so the window is never resized.
+	_apply_scale(not web and DisplayServer.screen_get_scale() > 1.0 and not whole)
 	get_window().size_changed.connect(_layout)  # the window, not the viewport: in canvas_items mode the viewport keeps its units
 	get_window().dpi_changed.connect(_layout)  # moved to a screen of another scale (review of #92)
 	_build_ui()
@@ -88,7 +103,9 @@ func _ready() -> void:
 		ctl.setup(args)
 		if ctl is Inhabitant:
 			map.player = ctl
-		client.failed.connect(func(r): ui["status"].text = "disconnected: " + r)
+		client.failed.connect(_on_down)
+		client.welcomed.connect(func(_m): print("live: welcome, scope %s, villager %d, view tick %d"
+				% [client.scope, client.agent, client.view_tick]))  # web_live_smoke.js reads this line
 		client.acked.connect(ctl.on_ack)
 		client.connect_to(args.get("url", "ws://127.0.0.1:8765/"))
 		ui["status"].text = "connecting"
@@ -105,6 +122,32 @@ func _args() -> Dictionary:
 		if a[i].begins_with("--"):
 			out[a[i].substr(2)] = a[i + 1]
 	return out
+
+
+func _on_down(r: String) -> void:
+	## The live connection ended. Only the first reason counts: the socket's own close that follows an error
+	## message from the server would otherwise word over it.
+	if down == "":
+		down = r
+		print("live: down " + r)  # web_live_smoke.js reads this line
+	ui["status"].text = ConnWords.why(down) + (" Press R to try again." if web else "")
+	ui["status"].add_theme_color_override("font_color", Color(1.0, 0.94, 0.85))
+	ui["status"].add_theme_color_override("font_outline_color", Color(0.08, 0.08, 0.08))
+	ui["status"].add_theme_constant_override("outline_size", 4)
+
+
+func _halt(text: String) -> void:
+	## Nothing to play (a web page opened with a bad or empty address): say why and do nothing else.
+	set_process(false)
+	set_process_input(false)
+	set_process_unhandled_input(false)
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	var lbl := Label.new()
+	lbl.position = Vector2(24, 24)
+	lbl.text = text
+	layer.add_child(lbl)
+	print("live: halt " + text)
 
 
 func _apply_scale(fit_window: bool) -> void:
@@ -189,6 +232,12 @@ func _input(ev: InputEvent) -> void:
 
 
 func _unhandled_input(ev: InputEvent) -> void:
+	if web and down != "" and ev is InputEventKey and ev.pressed and not ev.echo and ev.physical_keycode == KEY_R:
+		# In a browser, R after the connection ended reloads the page, which joins again.
+		if Engine.has_singleton("JavaScriptBridge"):
+			Engine.get_singleton("JavaScriptBridge").call("eval", "location.reload()", true)
+		get_viewport().set_input_as_handled()
+		return
 	if ev is InputEventKey and ev.pressed and (ev.ctrl_pressed or ev.meta_pressed) \
 			and ev.keycode in [KEY_EQUAL, KEY_PLUS, KEY_KP_ADD, KEY_MINUS, KEY_KP_SUBTRACT, KEY_0]:
 		# P-pass: Ctrl/Cmd + and - make everything larger or smaller, Ctrl/Cmd 0 goes back to the start size.
