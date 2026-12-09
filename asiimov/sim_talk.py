@@ -14,7 +14,7 @@ from .memory import assemble_decide, prompt_hash
 from .minds import MindRequest
 from .sim_base import (
     ASK_WAIT_TICKS, LISTEN_TICKS, OCCASION_TICKS, SAY_MAX, SHARE_BASE, SHARE_KIN, SHARE_MAX, SUB, TALK_MOVES,
-    TICKS_PER_DAY, TRADE_INPUT, _clamp, _is_int, _quotable,
+    TICKS_PER_DAY, _clamp, _is_int, _quotable,
 )
 
 # say-3c: a clipped reply backs up to a sentence end only if this much is kept. 93 until engine 54 (Steering
@@ -847,7 +847,7 @@ class Talk:
             rid = (self._trade(x, t, q["src"], cite) if yes != 0
                    else self._receipt(x, q["src"], action, False, "refused", extra=to, parents=cite))
             if yes is not None and (yes == 0 or self.events[rid].data["ok"]):  # the player's own yes or no
-                self._claim(x, t, "trade_met" if yes else "trade_refused", rid, TRADE_INPUT[t["role"]])
+                self._claim(x, t, "trade_met" if yes else "trade_refused", rid, self._input_words(t["role"]))
         elif action == "buy_from" and x["inv"]["coin"] < self._price():
             rid = self._receipt(x, q["src"], action, False, "no coin", extra=to, parents=cite)
         elif t["inv"]["food"] <= 1:

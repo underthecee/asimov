@@ -44,6 +44,7 @@ from . import claims as claim_rules
 from .claims import ASKS_HEAR, COME_STATE, RELAY, asks_come, come_state, SHOWN_ANSWER, SHOWN_DAY, cut as cut_quote, line as claim_line, said as claim_said, words as claim_words
 from .contracts import HAND_NOW, KEPT_LINES, OWE_CLAIMED, OWE_LINES, OWE_NOTHING, Contracts, later_ok, paid_ahead
 from .events import Event, canonical
+from .goods import DEFAULTS as GOODS_DEFAULTS, carried as goods_carried, check as goods_check
 from .memory import (NAMED_KINDS, REFLECT_ASK, assemble_decide, assemble_prompt, is_bare_value, known_people, named_people, prompt_hash,
                      render_soul, shown_relationships, situation_budget, tokens)
 from .minds import MindRequest, ReplayDivergence, dispatch
@@ -225,9 +226,10 @@ OFFER_WHY = {"nothing to spare": TALK_WHY["food"], "bad terms": TALK_WHY["terms"
              "target hands full": "your hands are full", "hands full": "their hands are full"}
 
 
-def carry_words(food: int, coin: int, things=()) -> str:
-    """What someone carries, as the prompts say it: "5 food and 30 coin", "5 food, 30 coin and a flower"."""
-    parts = [f"{food} food", f"{coin} coin"] + _things_words(things, False)
+def carry_words(food: int, coin: int, things=(), goods=()) -> str:
+    """What someone carries, as the prompts say it: "5 food and 30 coin", "5 food, 30 coin and a flower";
+    economy-1: its goods between ("5 food, 30 coin, 2 tools and a flower"; `goods` in words: goods.carried)."""
+    parts = [f"{food} food", f"{coin} coin"] + list(goods) + _things_words(things, False)
     return ", ".join(parts[:-1]) + " and " + parts[-1]
 
 
@@ -298,7 +300,7 @@ def deliberate_ask(offer, price: int = FOOD_PRICE) -> str:
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "86"  # 86 = plans-2a, the player's half of a meeting, after 85 (#189); Steering 2026-12-09 06:11Z (plan/plans-from-words.md "Steering on step 2a"; the number is provisional, set at sign-off). With `plans_mine` (needs `plans`; in --sandbox on joon's card of 2026-12-09 07:23Z), a planned come at a place the player's own line names carries a second `come` clause, the player's, judged by what the villager saw: met keeps both; a villager that waited its hour alone makes the player's word broken ("wouldn't", or "late" for a body at or on its way to the place as the hour ends), made good by meeting the villager face to face before the end of the next day; a villager that never came leaves it kept alone where the body stood there, else void. A world without `plans_mine` differs from 85 by the engine name alone. Before: 85 = plan-hours + plans-1c, after plans-1b (84, #184), one number for the two (Steering 2026-12-09 05:22Z). plan-hours: Steering 2026-12-09 03:46Z (plan/plans-from-words.md "Steering on #184's Review fix and the hours"; the number is provisional, set at sign-off): a planned time of day is held in the villager's own day: its usual hour, or the nearest hour of its window (contracts.PLAN_WINDOW) the villager is up for through the wait, and no slot only with none; the clause keeps the word (`time`). plans-1c: Steering 2026-12-09 04:01Z (plan/plans-from-words.md "Steering on words read 3"): in a world with `plans`, the reading's `day` is today, tomorrow or a later day (today where no day is named), a place is held only when the line or the reply names it (contracts.plan_named; the reading's event keeps the line), and a time of day whose usual hour has passed is tomorrow's. Words read 3 read "this afternoon" and "tonight" as another day 9 times in 120 and 6 of 22 off-map places as a listed one. A world without `plans` differs from 84 by the engine name alone.
+ENGINE_VERSION = "87"  # 87 = economy-1 step 1, after 86 (plans-2a, #191); Steering 2026-12-09 12:49Z (plan/economy-1-design.md "Steering on step 1": the next free number at merge, which is 87: joon's merge card of 13:09Z came while #192, plans-2b, was still open, so #192 re-pins to 88 if it merges). Behind the new `goods` stake (--goods, needs trade; off by default, outside --sandbox) a trade's input is a good from asiimov/goods.py that is made at work (`made`), held, sold from the maker's stock on the supply run (the receipt carries `goods` and `coin`; an empty maker is "none to sell") and used up a working day at a time (`spent`); healers make remedies a sick household buys and takes (well a day sooner), and a villager can fall sick again `immune_days` after it recovers. A world without the stake differs from 86 by the engine name alone. Before, 86 = plans-2a, the player's half of a meeting, after 85 (#189); Steering 2026-12-09 06:11Z (plan/plans-from-words.md "Steering on step 2a"; the number is provisional, set at sign-off). With `plans_mine` (needs `plans`; in --sandbox on joon's card of 2026-12-09 07:23Z), a planned come at a place the player's own line names carries a second `come` clause, the player's, judged by what the villager saw: met keeps both; a villager that waited its hour alone makes the player's word broken ("wouldn't", or "late" for a body at or on its way to the place as the hour ends), made good by meeting the villager face to face before the end of the next day; a villager that never came leaves it kept alone where the body stood there, else void. A world without `plans_mine` differs from 85 by the engine name alone. Before: 85 = plan-hours + plans-1c, after plans-1b (84, #184), one number for the two (Steering 2026-12-09 05:22Z). plan-hours: Steering 2026-12-09 03:46Z (plan/plans-from-words.md "Steering on #184's Review fix and the hours"; the number is provisional, set at sign-off): a planned time of day is held in the villager's own day: its usual hour, or the nearest hour of its window (contracts.PLAN_WINDOW) the villager is up for through the wait, and no slot only with none; the clause keeps the word (`time`). plans-1c: Steering 2026-12-09 04:01Z (plan/plans-from-words.md "Steering on words read 3"): in a world with `plans`, the reading's `day` is today, tomorrow or a later day (today where no day is named), a place is held only when the line or the reply names it (contracts.plan_named; the reading's event keeps the line), and a time of day whose usual hour has passed is tomorrow's. Words read 3 read "this afternoon" and "tonight" as another day 9 times in 120 and 6 of 22 off-map places as a listed one. A world without `plans` differs from 84 by the engine name alone.
 # 84 = plans-1b, after plans-1 (83, #183); Steering 2026-12-09 03:06Z (plan/plans-from-words.md "Steering on words read 2"; the number is provisional, set at sign-off): in a world with `plans`, the reading's time is two fields, `day` (no day said, today, tomorrow, another day) and `time` (no time said, right away, morning, noon, afternoon, dusk, night), in place of 83's one `when`; a day the engine can't hold, or tomorrow with no time of day, leaves no slot at all. Words read 2 found 5 of 20 times between 83's listed ones read as the nearest listed one. A world without `plans` differs from 83 by the engine name alone.
 # 83 = plans-1, after record-lines (82, #181); joon 2026-12-09 01:53Z, Steering 01:57Z (plan/plans-from-words.md; the number is provisional, set at sign-off): in a world whose `contracts` stake holds `plans` (with `vows`), the `vow` reading is shown the player's line and the villager's reply (contracts.plan_prompt) and answers `where` (a public place of the map, or wherever the player is) and `when` (nothing said, right away, or morning, noon or dusk of today or tomorrow) beside `come`. The engine drops a slot that isn't real (Contracts._plan_slots) and holds the rest on the `come` clause as `place` and `at`, due an hour after `at`. One that means to keep it sets out in time to be there at `at`, from work too (a `deliver_due`, then a `go` step to the place, or a `seek` where no place was named); with the body there it is `kept`, after an hour alone it is `kept` with `alone` (a note on both sides, nothing else), and never there is a `breach`, made good as 67's. Notes, "# My promises", the answer's come field and claims say the place and the time. A world without `plans` differs from 82 by the engine name alone.
 # 82 = record-lines, after plea-lines (81, #179); Steering 2026-12-08 17:08Z (plan/realness-checks.md "Steering on [6]'s attribution"; results/raw/realness-81/attribution.md): three prompt lines say only what the record holds. (a) an answer's "# Earlier" leads with the listener's own gives, refusals, kept, broke and mended of today and yesterday, read from the log (own_acts.py), newest first, up to 8, then "And N more.", each in the words of the note the engine wrote for it (a no in a claim's), so a note of it among Earlier's other lines is shown once (r041); (b) a broken word heard of names whom it was broken to, "me" where that is the holder, at any hop (r013); (c) the answer tail's owe-nothing sentence is the pair record's, "No promise stands between you and them, so you owe them nothing." (L50; r056, r047), and while the speaker's own broken word to the listener stands it says only "You owe X nothing.". All worlds with answers move.
@@ -451,6 +453,11 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 self.state["sick"].update({"news": {}, "carry": {}})
         if "trade" in self.state.get("stakes", {}):  # DEP-a trade-1 (research): each supplier's customer count
             self.state["trade_load"] = {}
+        goods = self.state.get("stakes", {}).get("goods")  # economy-1: inputs are goods made, held, sold and used up
+        if goods is not None:
+            why = goods_check(goods) or (None if "trade" in self.state["stakes"] else "goods needs the trade stake")
+            if why:
+                raise ValueError(why)
         if "alms" in self.state.get("stakes", {}):  # the day each villager last had alms (B5 alms-1)
             self.state["alms"] = {}
         if "year" in self.state.get("stakes", {}):  # the stall's price and what last moved its stock (B5 year-1)
@@ -471,6 +478,10 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 "intent": None, "occasion": None, "market_seen": None, "noticed": {"day": -1, "ids": []}, "calls": {"day": -1, "n": 0},
             })
             self.state["agents"].append(a)
+            if goods is not None:  # day 0's units in hand for a trade that uses a good, and a maker's opening stock
+                for g, row in goods["items"].items():
+                    a["inv"][g] = min(goods["start"], row["hold"]) if a["role"] == row["maker"] else \
+                        goods["first"] if row["use"] == "work" and a["role"] in row["users"] else 0
         self.map = build_map([f["home"] for f in pop["families"]])
         if "stall" in self.state:
             self.state["stall"]["price"] = self._price_now()
@@ -1023,7 +1034,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         # so "your flower" or "your hands are full" rests on a fact it shows. Empty hands read as before.
         held = [r["kind"] for r in self.carried(a["id"])] if kind == "answer" and "things" in self.state else []
         head = (f"{claim_rules.day_name(self.state['tick'], TICKS_PER_DAY)}, {m // 60:02d}:{m % 60:02d}. {where} "
-                f"Hunger {a['needs']['hunger']}/1000. You carry {carry_words(a['inv']['food'], a['inv']['coin'], held)}. "
+                f"Hunger {a['needs']['hunger']}/1000. You carry {carry_words(a['inv']['food'], a['inv']['coin'], held, goods_carried(a['inv']))}. "
                 f"Here: ")
         # relay-1: `free` characters of the tail (the tell field's sentence and the line's people) are over and above
         # the budget, so the people listed here are the ones an answer without them lists
@@ -1432,9 +1443,11 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             if activity == "shop" and step is None and a["place"] == "market":  # a planned shop block buys
                 self._buy(a, parent)                                             # here, or on arrival
         if activity == "work" and a["role"] not in ("child", "elder") and a["place"] == WORKPLACE[a["role"]]:
+            self._use_inputs(a)  # economy-1: the day's unit of each input, before the pace is read
             a["work_progress"] += self._work_rate(a)
             if a["work_progress"] >= 3000:
                 a["work_progress"] -= 3000
+                self._make_good(a)
                 if a["role"] == "farmer":
                     food = self._harvest(a)
                     if food:
@@ -1496,7 +1509,9 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                     return self._end_step(a, author, *self._deliver(a, b, holder))
                 if do == "trade" and holder.get("asked") is not None:
                     return  # its buy waits on the player's answer (player-ask-1); _settle_ask ends the step
-                if do == "trade" and self._awaits_answer(b):
+                if do == "trade" and self._awaits_answer(b) and (
+                        not self._goods() or self._sellable(b, self._good_of(b["role"])) > 0):  # economy-1: none
+                    # to sell is no question for the player; the run fails at once (_goods_trade)
                     rid = self._hold_ask(a, b, "trade", holder["event"])
                     if self.events[rid].kind == "ask":
                         holder["asked"] = rid
@@ -1659,7 +1674,9 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         data = {"action": action, "ok": ok, "why": why}
         data.update(extra or {})
         rid = self._emit("receipt", origin, a["id"], data, [eid] + [p for p in parents if p != eid])
-        if not ok and why not in ("kin refused", "refused", "caught"):  # those have occasions of their own
+        # kin refused, refused and caught have occasions of their own. economy-1: "none to sell" has none: the rule
+        # picks another maker, and no act a mind is offered could mend it
+        if not ok and why not in ("kin refused", "refused", "caught", "none to sell"):
             self._occasion(a, "failed", 300 + a["traits"]["conscientiousness"] // 3, event=rid,
                            detail=f"{action.replace('_', ' ')} ({BUY_FAIL_TEXT.get(why, why)})")
         return rid
