@@ -322,6 +322,55 @@ def test_the_household_gives_its_remedy_and_never_a_players_body():
     assert p["inv"]["remedy"] == 1 and not [e for e in sim2.events[n0:] if e.kind == "spent"]
 
 
+def held_household(sim):
+    """A household with two working adults up and no healer, the first of them held by a player, no remedy in it."""
+    ag, work = sim.state["agents"], ("farmer", "crafter", "guard", "trader")
+    fam = next(f for f in sim.state["families"]
+               if sum(ag[m]["role"] in work and not ag[m]["asleep"] for m in f["members"]) >= 2
+               and not any(ag[m]["role"] == "healer" for m in f["members"]))
+    p, q = [ag[m] for m in fam["members"] if ag[m]["role"] in work and not ag[m]["asleep"]][:2]
+    sim.step([{"kind": "possess", "agent": p["id"]}])
+    for m in fam["members"]:
+        ag[m]["inv"]["remedy"] = 0
+    return fam, p, q
+
+
+def test_a_remedy_in_the_players_hands_is_not_the_households():
+    """Review of #195, F1: _dose never takes from a held body, so its remedy can't count as the household's either,
+    or nobody runs for one and the sick one goes without."""
+    sim = world()
+    sim.run_until(TICKS_PER_DAY + 30)
+    fam, p, q = held_household(sim)
+    p["inv"]["remedy"] = 1
+    sim._make_sick(q, [])
+    assert sim._sick_needs(q) == ["healer"]
+    end, n0 = sim.state["sick"]["ill"][str(q["id"])], len(sim.events)
+    sim.run_until(end + 1)
+    new = sim.events[n0:]
+    assert any(e.kind == "trade_due" and e.data["need"] == "healer" and e.actor in fam["members"] for e in new)
+    assert any(e.kind == "spent" and e.actor == q["id"] and e.data["on"] == "sick" for e in new)
+    assert p["inv"]["remedy"] == 1  # the player's own, untouched
+
+
+def test_a_sick_body_a_player_holds_keeps_its_own_remedy_and_is_given_a_housemates():
+    """Review of #195, F2: the rule takes nothing from a held body's hands, its own sickness included."""
+    sim = world()
+    sim.run_until(TICKS_PER_DAY + 30)
+    fam, p, q = held_household(sim)
+    p["inv"]["remedy"] = 1
+    src = sim._make_sick(p, [])
+    n0 = len(sim.events)
+    sim.step()
+    assert p["inv"]["remedy"] == 1 and not [e for e in sim.events[n0:] if e.kind == "spent" and e.data["on"] == "sick"]
+    q["inv"]["remedy"] = 1  # a housemate's is given, as to anyone
+    n1 = len(sim.events)
+    sim.step()
+    spent = [e for e in sim.events[n1:] if e.kind == "spent" and e.data["on"] == "sick"]
+    assert [(e.actor, e.data, e.parents) for e in spent] == [
+        (p["id"], {"goods": {"remedy": 1}, "on": "sick", "from": q["id"]}, [src])]
+    assert (p["inv"]["remedy"], q["inv"]["remedy"]) == (1, 0)
+
+
 def test_a_household_with_someone_sick_and_no_remedy_sends_one_adult_to_a_healer():
     sim = world()
     sim.run_until(TICKS_PER_DAY + 60)

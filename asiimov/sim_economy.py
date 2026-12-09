@@ -186,8 +186,9 @@ class Economy:
 
     def _sick_needs(self, a: dict) -> list[str]:
         """The makers of the remedies (goods whose use is "sick") a's household lacks: someone in it is sick and has
-        taken none this sickness, nobody in it holds one, a's trade buys it, and no one else of the household is
-        on the way to buy it."""
+        taken none this sickness, nobody in it holds one (what a body a player holds has in hand is the player's,
+        not the household's: _dose never takes it), a's trade buys it, and no one else of the household is on the
+        way to buy it."""
         sk = self.state.get("sick")
         if not sk:
             return []
@@ -199,7 +200,7 @@ class Economy:
             going = any((ag[m]["override"] or {}).get("do") == "trade" and ag[m]["override"]["need"] == row["maker"]
                         for m in fam)
             if (row["use"] == "sick" and a["role"] in row["users"] and row["maker"] != a["role"] and not going
-                    and not any(ag[m]["inv"][good] > 0 for m in fam)):
+                    and not any(ag[m]["inv"][good] > 0 for m in fam if not self._possessed(ag[m]))):
                 out.append(row["maker"])
         return out
 

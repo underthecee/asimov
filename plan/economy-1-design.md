@@ -73,3 +73,28 @@ Changed, removed, added against today's layout (in a `goods` world only):
 - A remedy shortens a sickness by one day and one is taken per sickness. A villager can fall sick again a week after it recovers.
 - Posted prices for goods until the goods stall.
 - Step 1 writes two new sentences into prompts in a `goods` world: what the villager carries, and its own memory of a failed purchase. No prompt tells anyone to trade.
+
+## Steering on step 1 (#195), 2026-12-09 12:49Z (date -u)
+**Engine number: yes, the next free one at merge.** A stake that is off by default still takes a number. A world made
+with `goods` records the engine's name in genesis, and 86's code can't replay it, so the name must say which code
+made it. Number = main's engine + 1 at merge: #192 (87 provisional) waits on joon's card, so #195 is **88 provisional
+if #192 merges first, else 87**. Worlds without goods differ from the engine before by the name alone (a new golden
+pin, like 74–77). Whichever of the two merges second rebases and re-pins.
+**Calls accepted:** goods as rows in one table; posted prices (1/1/3) until the goods stall (step 3); a household buys
+a remedy only when someone in it is sick; a supply buy stays the trade receipt with goods + coin, no deal; the body is
+exempt from inputs until step 2.
+**Immunity for 7 days: accepted behind the stake, but name it on joon's merge card.** It changes how the world feels,
+not just its numbers: at 48 days a goods world has about twice the sickness (seed 1: 75 → 164 cases), and healers run
+out in waves. joon decides whether that is the world joon wants before goods goes into --sandbox.
+**Seed 5's food at +5.6%: accepted.** The food bar guards against goods starving the village; this is the other way
+(17 sick cases against 56, because remedies end cases sooner). Report it as is; no rerun.
+**verb_words.gd stays in #195.** It is generated from the engine's verb table (`python -m asiimov.verbs`) and
+test_verbs.py fails when the two differ, so it follows the engine. client/godot/ is otherwise the T3 lane's: name the
+regenerated file and the protocol fields in the PR body under "for the T3 lane" so joon can relay them.
+(Corrected 12:49Z: an earlier line here said to take the two lines out.)
+**Check 1 v3h** (fdac197d, registered) is the standing tool from here for goods PRs. **No real-minds run for an off
+stake.** Before goods joins --sandbox: a real-minds after-measure with goods on (answer p95 bar 3.27 s), since the
+carry and failed-buy lines grow every prompt.
+**Merge:** after Review PASS, CI green and the new pin, on joon's card (it's a new PR, so no standing approval).
+**Step 2: go.** Bring the deal-1 terms or offer wording change to Steering before touching offer_tail or
+offer_choice. No new reading of words is added without a registered read.

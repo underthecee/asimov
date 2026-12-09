@@ -76,17 +76,19 @@ class Sickness:
 
     def _dose(self, goods: dict):
         """economy-1: a sick villager takes a remedy (a good whose use is "sick") its household holds, its own first
-        and then the lowest id's, never from a body a player holds: once a sickness (`spent`, citing the sickness,
-        `from` whoever of the household held it), and it is well `cure_days` sooner. And where the stake sets
-        `immune_days`, a villager that long over a sickness can fall sick again."""
+        and then the lowest id's: once a sickness (`spent`, citing the sickness, `from` whoever of the household held
+        it), and it is well `cure_days` sooner. Nothing a body a player holds has in hand is taken by this rule,
+        whether a housemate is sick or the body itself is (its own remedy is the player's to use); a housemate's
+        remedy is still given to a sick held body. And where the stake sets `immune_days`, a villager that long over
+        a sickness can fall sick again."""
         sk, tick, ag = self.state["sick"], self.state["tick"], self.state["agents"]
         dosed = sk.setdefault("dosed", {})
         for aid in sorted(sk["ill"], key=int):
             a = ag[int(aid)]
             if aid in dosed:
                 continue
-            house = [a["id"]] + [m for m in self.state["families"][a["family"]]["members"]
-                                 if m != a["id"] and not self._possessed(ag[m])]
+            house = [m for m in [a["id"]] + [m for m in self.state["families"][a["family"]]["members"] if m != a["id"]]
+                     if not self._possessed(ag[m])]
             got = next(((g, m) for g, row in goods["items"].items() if row["use"] == "sick"
                         for m in house if ag[m]["inv"][g] > 0), None)
             if got is None:
