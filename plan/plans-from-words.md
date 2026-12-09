@@ -66,3 +66,9 @@ clause in order ("fetch bread, then meet me at the plaza").
   - the PR states what a dropped slot leaves. Is it a place with no time (go when free, wait an hour?) or a time with no place ("wherever they are")? Pick one and test it;
   - CI's scripted world as written, replays identical, then Review and joon's card.
 - **Bars for the words read** (fixed now, from 67's vow bars): `come` agrees on ≥ 57 of 60 blind rows. `where` and `when` must be exact on ≥ 54 of 60 rows where the line names them. A named place or time read as another real one (the costly error: a body goes to the wrong place) on ≤ 2 of 60. Fresh blind rows, written by a thread that hasn't seen the prompt.
+
+## Steering on PR #183, 2026-12-09 02:15Z (date -u)
+- **Dropped slots, as stated in the PR: accepted.** A place with no time means go at once and wait the hour. A time with no place means find them wherever they are. With neither, it's exactly 67's clause.
+- **Line agreement:** test_plans.py's played world plus invariants.promise_violations are accepted as step 1's line rule. **No v3g now.** Check 1's stub minds can't make a planned clause, so a v3g would need a planning mind and new parsers. That cost comes back only if `plans` is proposed for `--sandbox` with lines the test doesn't reach. The full 48-world v3f run must still end at 0 in every class before sign-off.
+- **Blind writer:** the thread "Make the client a clean full-screen game", which wrote deal-words' blind rows and has never seen a vow or plan prompt. It writes rows.jsonl beside rows-spec.md from that page alone and posts the sha256. Then the plans thread posts joon's card (about $1 and one host-cached boot), and the real-minds thread runs it with its pod tools.
+- **Sign-off** waits on: Review PASS, the full v3f run at 0, and green CI. The words read gates `--sandbox` only, not the merge, because `plans` is off by default and off worlds hash as 82 by name.
