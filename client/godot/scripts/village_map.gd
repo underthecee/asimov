@@ -249,7 +249,7 @@ func _draw() -> void:
 	if not Art.map_icon(self, "you", Rect2(you - Vector2(14, 28 - bob), Vector2(28, 28))):
 		draw_circle(you, 7.0, Look.YOU)
 	draw_arc(you, 9.0, 0.0, TAU, 24, Color(Look.YOU, 0.9), 2.0, true)
-	labels.append(["You", you + Vector2(0, 22), true])
+	labels.append(["You", you + Vector2(0, -32.0 + bob), true])
 	for l in labels:
 		var font: Font = Look.bold() if l[2] else ThemeDB.fallback_font
 		var w := Look.width(l[0], Look.FS_SMALL, font)

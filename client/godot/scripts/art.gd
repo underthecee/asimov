@@ -347,6 +347,8 @@ static func parchment_box() -> StyleBoxTexture:
 	## The journal's and the village map's paper: parchment.png as a nine-slice with 16 px edges.
 	var sb := StyleBoxTexture.new()
 	sb.texture = tex("parchment")
+	sb.axis_stretch_horizontal = StyleBoxTexture.AXIS_STRETCH_MODE_TILE
+	sb.axis_stretch_vertical = StyleBoxTexture.AXIS_STRETCH_MODE_TILE
 	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
 		sb.set_texture_margin(side, 16.0)
 		sb.set_content_margin(side, 18.0)
