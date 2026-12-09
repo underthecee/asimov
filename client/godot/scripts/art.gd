@@ -242,8 +242,9 @@ static func look(id: int) -> Dictionary:
 
 
 const EXPR := {"neutral": 0, "happy": 1, "thinking": 2, "worried": 3, "surprised": 4}
-const EMOTES := {"talk": 0, "heart": 1, "exclaim": 2, "question": 3, "zzz": 4, "coin": 5, "food": 6, "promise": 7, "broken": 8, "thinking": 9}
+const EMOTES := {"talk": 0, "heart": 1, "exclaim": 2, "question": 3, "zzz": 4, "coin": 5, "food": 6, "promise": 7, "broken": 8, "thinking": 9, "sick": 10}
 const THINGS := {"berries": 0, "flower": 1, "stall": 2, "bench": 3, "bed": 4}
+const GOODS := {"wood": 0, "tools": 1, "remedy": 2}  # economy-1: the goods with a picture; a new good row draws a badge
 const MAP_ICONS := {"plaza": 0, "market": 1, "workshop": 2, "field": 3, "woods": 4, "home": 5, "you": 6}
 
 
@@ -335,6 +336,11 @@ static func emote(ci: CanvasItem, at: Vector2, name: String, px: float, alpha :=
 static func thing_icon(ci: CanvasItem, kind: String, rect: Rect2) -> bool:
 	## A thing's picture (THINGS) in `rect`; false for a kind with none.
 	return THINGS.has(kind) and _cell(ci, "things", int(THINGS[kind]), rect)
+
+
+static func good_icon(ci: CanvasItem, kind: String, rect: Rect2) -> bool:
+	## A good's picture (GOODS) in `rect`; false for a good with none yet, for the caller's own badge.
+	return GOODS.has(kind) and _cell(ci, "goods", int(GOODS[kind]), rect)
 
 
 static func map_icon(ci: CanvasItem, name: String, rect: Rect2) -> bool:

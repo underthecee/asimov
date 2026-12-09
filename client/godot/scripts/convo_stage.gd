@@ -13,6 +13,7 @@ const Art := preload("res://scripts/art.gd")
 const Look := preload("res://scripts/game_look.gd")
 const Words := preload("res://scripts/inhabit_ui.gd")
 const Promises := preload("res://scripts/promise_list.gd")
+const GoodsTable := preload("res://scripts/goods_table.gd")
 
 const TALK_KINDS := ["said", "reply", "voiced", "ask", "offered", "deal", "contract", "kept", "breach", "missed", "mended"]
 const STRIP_MAX := 3          # promise lines on the stage; the rest are in the journal
@@ -22,6 +23,7 @@ const THREAD_MAX := 80        # thread lines kept
 const LANDMARKS := ["plaza", "market", "workshop", "field", "woods"]
 const GIVE_ACTS := ["give_food", "give_coin", "hand"]
 const FACE := 128.0
+const NARROW := 760.0         # a screen narrower than this: the stage keeps clear of the status plate
 
 var ctl = null                # ctl_inhabitant
 var target_id := -1
@@ -76,6 +78,17 @@ static func involves(e: Dictionary, id: int) -> bool:
 static func filter_events(events: Array, me: int, them: int) -> Array:
 	## What passed between you and `them`, of what your body witnessed: words, asks, offers, deals and promises.
 	return events.filter(func(e): return str(e.get("kind", "")) in TALK_KINDS and involves(e, me) and involves(e, them))
+
+
+static func goods_events(events: Array, me: int, them: int) -> Array:
+	## economy-1: your buys that name `them`, and those that found them with none to sell (receipts, which
+	## filter_events leaves to the feed).
+	var out := []
+	for e in events:
+		if str(e.get("kind", "")) == "receipt" and e.get("actor") != null and int(e["actor"]) == me and involves(e, them) \
+				and (GoodsTable.is_none_to_sell(e) or not GoodsTable.goods_of(e).is_empty()):
+			out.append(e)
+	return out
 
 
 static func thread_line(e: Dictionary, me: Dictionary, names: Dictionary, kinds := {}) -> String:
@@ -339,8 +352,22 @@ func _rich(expand: bool) -> RichTextLabel:
 
 
 static func width_for(view_w: float) -> float:
-	## The stage's width: 46% of the screen, 420 to 620 pixels (never wider than the screen leaves).
+	## The stage's width: 46% of the screen, 420 to 620 pixels (never wider than the screen leaves). Below NARROW
+	## it takes about half the screen and keeps its left edge (14 px in from the right, so view_w - 14 - width)
+	## right of the status plate at the top left (x 12 to about 214).
+	if view_w < NARROW:
+		return minf(maxf(300.0, view_w * 0.52), view_w - 230.0)
 	return minf(clampf(view_w * 0.46, 420.0, 620.0), maxf(view_w - 28.0, 200.0))
+
+
+static func e_heading(e_items: Array, them: int, near_to: int, names: Dictionary) -> String:
+	## The heading over a plain E list on the stage: whom it is with, when its first pick is on whom you talk with
+	## (or the one nearest), and its keys.
+	var keys := "1\u2013%d, E to close" % e_items.size() if e_items.size() > 1 else "1, E to close"
+	var on := int(e_items[0].get("target", -1)) if not e_items.is_empty() and typeof(e_items[0].get("target")) in [TYPE_INT, TYPE_FLOAT] else -1
+	if on >= 0 and (on == them or on == near_to) and names.has(on):
+		return "With %s (%s)" % [str(names[on]), keys]
+	return "Here (%s)" % keys
 
 
 func relayout() -> void:
@@ -514,6 +541,11 @@ func _thread_lines(them: int) -> Array:
 		rows.append([int(e.get("tick", 0)), rows.size(), line])
 		var d: Dictionary = e.get("data", {})
 		said[str(d.get("text" if str(e["kind"]) == "said" else "says", ""))] = true
+	for e in goods_events(ctl.client.seen_events, me_id, them):  # economy-1: a buy from them, or none to sell
+		var line := GoodsTable.describe_event(e, me_id, ctl.names, ctl.get("goods_tbl"))
+		if line != "":
+			rows.append([int(e.get("tick", 0)), rows.size(), "[color=#%s][i]%s[/i][/color]" % [Look.PARCHMENT_MUTED.to_html(false),
+					line.replace("[", "[lb]")]])
 	for h in heard:
 		if (int(h[1]) == them or int(h[2]) == them) and not said.has(str(h[3])):
 			var name := "You" if int(h[1]) == me_id else str(ctl.names.get(int(h[1]), "Someone"))
@@ -538,7 +570,8 @@ func _build_chips(chips: Array, has_e: bool) -> void:
 		if is_deal:
 			_deal_head.text = (str(ctl.e_sofar) + "\n" if str(ctl.e_sofar) != "" else "") + str(ctl.e_head)
 		else:
-			_deal_head.text = "Here (1\u2013%d, E to close)" % ctl.e_items.size() if ctl.e_items.size() > 1 else "Here (1, E to close)"
+			var near = ctl.get("near_to")
+			_deal_head.text = e_heading(ctl.e_items, target_id, int(near) if near != null else -1, ctl.names)
 		for i in ctl.e_items.size():
 			var b := Look.chip("%d  %s" % [i + 1, str(ctl.e_items[i]["label"])])
 			b.pressed.connect(func(): ctl._e_pick(i))

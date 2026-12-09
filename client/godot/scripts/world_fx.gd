@@ -9,7 +9,8 @@ const DUSK := Color(1.0, 0.58, 0.26)
 const NIGHT := Color(0.16, 0.2, 0.52)
 const LAMP := Color(1.0, 0.78, 0.42)
 const CALLOUT := {"food": Color(0.55, 0.9, 0.45), "coin": Color(1.0, 0.84, 0.36), "promise": Color(0.56, 0.8, 1.0),
-		"broken": Color(1.0, 0.5, 0.45), "good": Color(0.55, 0.9, 0.45), "bad": Color(1.0, 0.5, 0.45)}
+		"broken": Color(1.0, 0.5, 0.45), "good": Color(0.55, 0.9, 0.45), "bad": Color(1.0, 0.5, 0.45),
+		"goods": Color(0.95, 0.82, 0.42)}  # economy-1: goods made or used, a warm sunlit amber
 const CREAM := Color(1.0, 0.96, 0.86)
 
 static var _tex := {}
@@ -105,7 +106,7 @@ static func lantern_pool(ci: CanvasItem, at: Vector2, radius: float, alpha: floa
 
 static func callout(ci: CanvasItem, font: Font, at: Vector2, text: String, kind: String, age: float, size := 16) -> void:
 	## A word rising from `at` and fading, coloured by what it is about: food green, coin gold, a promise sky blue,
-	## a broken one coral, anything else cream. `age` in seconds; gone after 1.8.
+	## a broken one coral, goods amber, anything else cream. `age` in seconds; gone after 1.8.
 	if age < 0.0 or age >= 1.8 or font == null:
 		return
 	var rise := 1.0 - pow(1.0 - clampf(age / 1.8, 0.0, 1.0), 3.0)
