@@ -156,7 +156,7 @@ def test_a_working_day_uses_one_unit_of_each_input_and_work_is_slow_without():
     assert sim._work_rate(f) < full
 
 
-def test_a_sick_villager_keeps_its_unit_and_the_players_body_is_exempt():
+def test_a_sick_villager_keeps_its_unit():
     sim = world()
     sim.run_until(TICKS_PER_DAY + 60)
     f = one(sim, "farmer")
@@ -165,15 +165,6 @@ def test_a_sick_villager_keeps_its_unit_and_the_players_body_is_exempt():
     n0 = len(sim.events)
     sim._use_inputs(f)
     assert f["inv"]["tools"] == 1 and not [e for e in sim.events[n0:] if e.kind == "spent"]
-    sim2 = world()
-    sim2.run_until(TICKS_PER_DAY + 60)
-    g = one(sim2, "farmer")
-    sim2.step([{"kind": "possess", "agent": g["id"]}])
-    g["inv"]["tools"], g["inuse"] = 0, {}
-    assert sim2._supplied(g)  # the rule sends the player's body nowhere, so it needs no input (step 2 ends this)
-    g["inv"]["tools"], n0 = 1, len(sim2.events)
-    sim2._use_inputs(g)
-    assert g["inv"]["tools"] == 1 and not [e for e in sim2.events[n0:] if e.kind == "spent"]
 
 
 # ------------------------------------------------------------------ the supply run

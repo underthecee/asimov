@@ -98,3 +98,39 @@ carry and failed-buy lines grow every prompt.
 **Merge:** after Review PASS, CI green and the new pin, on joon's card (it's a new PR, so no standing approval).
 **Step 2: go.** Bring the deal-1 terms or offer wording change to Steering before touching offer_tail or
 offer_choice. No new reading of words is added without a registered read.
+
+## Steering on step 2a (before Review), 2026-12-09 13:25Z (date -u)
+87 = #195 merged 13:24Z (main 93eef55). 2a goes ahead as described, with these points:
+1. **A remedy can't be a dead good in trade.** As described, "no use for it" takes only a good the villager's trade uses,
+   and no trade uses a remedy, so no villager would ever take one in an offer. A remedy is of use to a villager whose
+   household holds none. The thread may pick "someone in the house is sick" instead, but say which in the PR body.
+2. **buy_good keeps the makers' hold-back rules** of a run: a maker that uses its own good keeps one, and a healer keeps
+   its last remedy. Test both against the player.
+3. **take_remedy is offered only while the body is sick and not yet dosed,** so the player can't waste one by mistake.
+4. **Worlds that move:** only goods worlds with a player. Off worlds and goods worlds without a player must equal 87 but
+   the name (pin both).
+5. **Check 1 v3h runs with a scripted player** who buys, gives and offers goods, so the new offer words and memory lines
+   are read. Every class must be 0.
+6. The view fields go in the PR body under "for the T3 lane". `later` stays food and coin; promises of goods come to
+   Steering as 2b. Number by merge order (88 or 89); merge on joon's card.
+
+## Step 2a as built: the player's side (2026-12-09 13:25Z, date -u)
+Step 1 merged as engine 87 (#195, 13:24Z). Step 2a is the next PR; in a world with goods:
+- **The body needs its inputs.** The body a player holds uses one unit of each input on a working day and works at
+  half pace without, as anyone. No rule runs errands for it: the buying is the player's.
+- **`buy_good`** (target: a maker in reach). One unit of the maker's own good at its posted price. It settles as a
+  villager's supply run does: no roll, no words, a receipt with `goods` and `coin`, or "none to sell" (a maker keeps
+  one unit of a good its own trade uses), "no coin", "makes nothing".
+- **`take_remedy`.** A sick body takes a remedy it holds, once a sickness. A held body's own remedy is never taken by
+  rule; a housemate's is still given to it.
+- **Goods in an offer.** `give` and `want` may count goods beside food and coin. Nothing wanted is a gift and moves at
+  once (a remedy handed to a sick villager is taken on the next tick). Anything else is weighed by the villager's
+  nature as before, a good at its posted price. Two limits refuse at once, in words: "nothing to spare" (a villager
+  keeps one unit of a good its trade uses) and "no use for it" (it takes in trade only a good its trade uses, so
+  goods can't be dumped on someone for coin).
+- **The view.** `need` (inputs the body lacks today), `half_pace`, `sick` (days left), `sick: true` on people in sight
+  who are ill, `offer.buy_good` (makers in reach) and `offer.take_remedy`. Nobody else's stock is sent.
+- **Not in 2a:** a promise of goods (`later` sides stay food and coin; that is 2b, with Steering), any reading of typed
+  words, and the client's own wording of an offer's goods (the T3 lane's offer box).
+- deal-1's terms formula, offer_tail and offer_choice are untouched. `offer_side` words goods from the table, and
+  OFFER_WHY has one new line for "no use for it".

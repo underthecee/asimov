@@ -4,6 +4,7 @@ The clock, the constants more than one part reads, and a few small pure helpers.
 this file imports no other part, so every part can import it. A name read by one part only lives in that part's
 file; one read by sim.py alone lives there. Every name is still importable from asiimov.sim.
 """
+from .goods import GOODS, bare, count_words
 from .verbs import REACH_STEPS
 
 TICKS_PER_DAY = 144
@@ -55,13 +56,15 @@ OFFER_MAX = 999        # the most of a count one side may name
 OFFER_THINGS = 8       # the most things one side may name
 
 
-def offer_side_ok(side) -> bool:
+def offer_side_ok(side, goods=()) -> bool:
     """Whether `side` is one side of an offer as an act may carry it: {"food": n, "coin": n, "things": [ids]},
-    each part optional, a count from 1 to OFFER_MAX, the things distinct ids. {} is the empty side."""
-    if not isinstance(side, dict) or not set(side) <= {*OFFER_COUNTS, "things"}:
+    each part optional, a count from 1 to OFFER_MAX, the things distinct ids. {} is the empty side. economy-1:
+    `goods` are the world's goods (its stake's items), each a count a side may also name: {"tools": 2}."""
+    counts = (*OFFER_COUNTS, *goods)
+    if not isinstance(side, dict) or not set(side) <= {*counts, "things"}:
         return False
     th = side.get("things")
-    return all(_is_int(side[k]) and 1 <= side[k] <= OFFER_MAX for k in OFFER_COUNTS if k in side) and (
+    return all(_is_int(side[k]) and 1 <= side[k] <= OFFER_MAX for k in counts if k in side) and (
         th is None or isinstance(th, list) and 0 < len(th) <= OFFER_THINGS
         and all(_is_int(i) and i >= 0 for i in th) and len(set(th)) == len(th))
 
@@ -78,15 +81,17 @@ def _things_words(kinds, yours: bool) -> list:
 
 
 def offer_side(side: dict, yours: bool = False) -> str:
-    """One side of an offer in words: "6 coin", "2 food and a flower"; the listener's own: "1 of your food"."""
+    """One side of an offer in words: "6 coin", "2 food and a flower"; the listener's own: "1 of your food".
+    economy-1: a good after food and coin, in the table's words and order: "2 tools", "1 of your remedies"."""
     parts = [f"{side[k]} of your {k}" if yours else f"{side[k]} {k}" for k in OFFER_COUNTS if side.get(k)]
+    parts += [f"{side[g]} of your {bare(g)}" if yours else count_words(g, side[g]) for g in GOODS if side.get(g)]
     parts += _things_words(side.get("things", ()), yours)
     assert parts, "an empty side has no words: a gift and a bare ask are worded by their own sentences"
     return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
 
 
 def offer_empty(side: dict) -> bool:
-    return not any(side.get(k) for k in OFFER_COUNTS) and not side.get("things")
+    return not any(side.get(k) for k in (*OFFER_COUNTS, *GOODS)) and not side.get("things")
 
 
 # The sick ask's own clauses and tail, as piloted (B5, pack sha 163da069...c5b5): rewording needs a new pilot.

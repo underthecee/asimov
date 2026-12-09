@@ -62,16 +62,24 @@ class Deals:
         return self._offer_act(a, eid, target)
 
     # ------------------------------------------------------------------ deal-1 (B5): the offer
+    def _counts(self) -> tuple:
+        """The counted parts a side of an offer may name in this world: food and coin, and with goods (economy-1
+        step 2) each of the world's goods, in the stake's order."""
+        g = self._goods()
+        return (*OFFER_COUNTS, *g["items"]) if g else OFFER_COUNTS
+
     def _side_words(self, side: dict) -> dict:
         """A side with its things as their kinds, sorted: the form its words and a held decision take."""
         kinds = sorted(self.thing(i)["kind"] for i in side.get("things", ()))
-        return {**{k: side[k] for k in OFFER_COUNTS if k in side}, **({"things": kinds} if kinds else {})}
+        return {**{k: side[k] for k in self._counts() if k in side}, **({"things": kinds} if kinds else {})}
 
     def _worth(self, words: dict) -> int:
         """What a side is worth in coin when an offer is weighed: food at the stall's price, a coin 1, a thing
-        its kind's worth (things.THINGS)."""
+        its kind's worth (things.THINGS), a good its posted price (economy-1)."""
+        goods = (self._goods() or {}).get("items", {})
         return (words.get("food", 0) * self._price() + words.get("coin", 0)
-                + sum(THINGS[k]["worth"] for k in words.get("things", ())))
+                + sum(THINGS[k]["worth"] for k in words.get("things", ()))
+                + sum(words.get(g, 0) * row["price"] for g, row in goods.items()))
 
     def _gift_warmth(self, worth: int) -> int:
         """How much a gift worth `worth` coin warms its receiver to the giver: one rule for every gift (Steering
@@ -86,13 +94,16 @@ class Deals:
             r = self.thing(i)
             if r is None or r["holder"] != x["id"]:
                 return False
-        return all(x["inv"][k] >= side.get(k, 0) for k in OFFER_COUNTS)
+        return all(x["inv"][k] >= side.get(k, 0) for k in self._counts())
 
     def _offer_limit(self, a: dict, t: dict, give: dict, want: dict) -> str | None:
         """Why `a`'s offer of `give` for `want` can't be put to `t`, or settled with it, as things stand (B5.7):
         the receipt's reason, or None. Out of reach, asleep, the giver lacks what it offers, the receiver lacks
         what is wanted, the receiver would keep under OFFER_KEEP_FOOD food, a grudge below OFFER_MIN_AFFINITY, or
         hands that would be over-full. A gift (nothing wanted) is held to reach, sleep, holdings and hands only.
+        economy-1, in a trade of goods: the receiver keeps what it sells no one (_sellable: one unit of a good its
+        own trade uses), "nothing to spare"; and it takes in trade only a good its trade uses, "no use for it" (a
+        gift of any good is taken).
         Read-only. Checked when the offer lands, when its answer is asked for, and after the answer's words."""
         if not self._near(a, t):
             return "target not here"
@@ -107,6 +118,11 @@ class Deals:
                 return "nothing to spare"
             if t["relationships"].get(str(a["id"]), {}).get("affinity", 0) < OFFER_MIN_AFFINITY:
                 return "bad terms"
+            for g, row in (self._goods() or {}).get("items", {}).items():
+                if want.get(g, 0) > self._sellable(t, g) + give.get(g, 0):
+                    return "nothing to spare"
+                if give.get(g, 0) > want.get(g, 0) and t["role"] not in row["users"]:
+                    return "no use for it"
         cap = self.state.get("stakes", {}).get("things", {}).get("carry", 0)
         more = len(give.get("things", ())) - len(want.get("things", ()))  # things the receiver ends up with, net
         if more > 0 and len(self.carried(t["id"])) + more > cap:
@@ -167,7 +183,7 @@ class Deals:
 
     def _move(self, frm: dict, to: dict, side: dict):
         """Hand a side over: its counts, and each thing into `to`'s hands."""
-        for k in OFFER_COUNTS:
+        for k in self._counts():
             frm["inv"][k] -= side.get(k, 0)
             to["inv"][k] += side.get(k, 0)
         for i in side.get("things", ()):

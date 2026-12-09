@@ -77,7 +77,7 @@ NARRATOR_DOING = {"work": "at work", "socialize": "passing the time", "home": "a
 def test_every_list_read_from_the_table_is_the_literal_it_replaced():
     for name, was in BEFORE.items():
         if name == "PLAYER_ACTIONS":  # things-1 added its four rows after them, deal-1 its one and contract-1 its one (`settle`)
-            assert S.PLAYER_ACTIONS == verbs.PLAYER_ACTIONS == was + verbs.THING_ACTS + verbs.OFFER_ACTS + verbs.SETTLE_ACTS
+            assert S.PLAYER_ACTIONS == verbs.PLAYER_ACTIONS == was + verbs.THING_ACTS + verbs.OFFER_ACTS + verbs.SETTLE_ACTS + verbs.GOODS_ACTS
             continue
         if name in RELAY_1:  # relay-1 added its one row, `tell`, before `trade`, and contract-1 `deliver` after it
             assert getattr(S, name) == getattr(verbs, name) == RELAY_1[name], name
