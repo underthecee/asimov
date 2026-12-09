@@ -42,6 +42,9 @@ DEFAULTS = {
     "between_base": 350,  # contract-3: of 1000, the yes drawn on the asked one's nature before its agreeableness and
                           # affinity (_between_limit; Steering 2026-12-07 23:59Z: 350, once to 450 if the stub arm's
                           # after-measure is under 1 per 10 villager-days)
+    "plans": 0,           # plans-1 (engine 83; plan/plans-from-words.md): 1, the `vow` reading sees the player's line too
+                          # and fills a promise to come's place and time (plan_prompt); the engine checks each slot and
+                          # holds them on the `come` clause (`place`, `at`); needs `vows`
     "plea_words": 0,      # plea-lines (Steering 2026-12-08 14:55Z; model gate A13): 0, a plea and its answer are the
                           # engine's own lines (sim_voice.plea_says, plea_back_says), no voice call; 1, each worded by
                           # the villager's mind on a voice turn (`plea`, `plea_back`), as engines 77 to 80 did
@@ -195,6 +198,53 @@ def vow_prompt(who: str, to: str, reply: str) -> str:
             f" already made, is no.")
 
 
+# plans-1 (engine 83; plan/plans-from-words.md, joon 2026-12-09 01:53Z): the mind fills a promise's slots from the
+# words, the engine checks each against the world and carries it out. Step 1's slots are a promise to come's place and
+# time. The reading's `where` is the first value below or a place of the map among PLAN_PLACES; its `when` a key of
+# PLAN_WHEN: nothing said, at once, or (days from today, tick of the day). A slot that isn't real is dropped
+# (Contracts._plan_slots); the clause is 67's `come` with `place` and `at`, due PLAN_WAIT after `at`.
+PLAN_ANYWHERE = "wherever {to} is"
+PLAN_PLACES = {"market": "at the market", "plaza": "at the plaza", "woods": "in the woods", "field": "at the field",
+               "workshop": "at the workshop"}
+PLAN_NO_TIME, PLAN_NOW = "no time said", "right away"
+# The reading's way out (words read 1, Steering 2026-12-09 02:46Z: 5 of 20 off-map places were read as a listed one):
+# a place or a time the words name that the lists lack has a value of its own, which the engine holds as no slot. A
+# time the engine can't hold takes the place with it (the woods the day after tomorrow isn't the woods now).
+PLAN_ELSEWHERE, PLAN_OTHER_TIME = "somewhere not on this list", "another time"
+PLAN_WHEN = {PLAN_NO_TIME: None, PLAN_NOW: None, "today at noon": (0, 72), "today at dusk": (0, 108),
+             "tomorrow morning": (1, 48), "tomorrow at noon": (1, 72), "tomorrow at dusk": (1, 108),
+             PLAN_OTHER_TIME: None}
+PLAN_TIMES = {48: "in the morning", 72: "at noon", 108: "at dusk"}
+PLAN_WAIT = 6  # ticks past `at` the one who came waits, and the clause's due time: an hour
+
+
+def plan_where(to: str, places) -> list:
+    """The `where` values a plan reading may answer in a world with these places."""
+    return [PLAN_ANYWHERE.format(to=to)] + [p for p in PLAN_PLACES if p in places] + [PLAN_ELSEWHERE]
+
+
+def plan_prompt(who: str, to: str, line: str, reply: str, where: list) -> str:
+    """plans-1: the `vow` reading's whole prompt in a world with `plans`: the player's line, the villager's reply to
+    it, and the three questions. `come` is G2's question, with a meeting agreed to; `where` and `when` are read from
+    both lines, since the place is often in the one the reply agrees to."""
+    return (f'Reply with JSON only: {{"{VOW_KEY}":"no|yes","where":"{"|".join(where)}","when":"{"|".join(PLAN_WHEN)}"}}'
+            f'\n\n{to} said to {who}: "{line}"\n{who} answered: "{reply}"\n\n'
+            f"{VOW_KEY}: does {who}'s answer promise that {who} will come to {to} or meet {to} later? A promise is"
+            f" {who} saying that {who} will come to {to}, find, visit or meet {to}, be somewhere for {to}, stop by or"
+            f" drop by, or agreeing to do so where {to} asked for it, whether or not a reason or a time is given. That"
+            f" is yes. A refusal, or only a maybe or a someday with no word that {who} will come, is no. {who}"
+            f" promising to do something else for {to}, saying that someone else will come, asking {to} to come to"
+            f" {who} with no word of when {who} will be there, or telling of a visit {who} already made, is no.\n"
+            f"where: the place {who} is to come to, as the two lines name it and {who}'s answer leaves it. With no"
+            f" place named it is \"{where[0]}\". A place named that is none of the listed ones is"
+            f" \"{PLAN_ELSEWHERE}\": never the nearest listed one.\n"
+            f"when: the time {who} is to be there, as the two lines name it and {who}'s answer leaves it. Now, at"
+            f" once or straight away is \"{PLAN_NOW}\". Midday is noon; evening, sundown, sunset or nightfall is"
+            f" dusk. A time with no day is today. With no time named it is \"{PLAN_NO_TIME}\". A time named that is"
+            f" none of the listed ones is \"{PLAN_OTHER_TIME}\": never the nearest listed one.\n"
+            f"If {VOW_KEY} is no, where is \"{where[0]}\" and when is \"{PLAN_NO_TIME}\".")
+
+
 def next_slot(due: int, ticks_per_day: int) -> int:
     """The due time after `due`."""
     slots = sorted(SLOTS)
@@ -333,7 +383,8 @@ class Contracts:
         for r, i in self._owed(a["id"]):
             c, w = r["clauses"][i], agents[r["clauses"][i]["to"]]["name"]
             due = "when we next meet" if c.get("owed") else self._due(c["due"], said=True)
-            items.append((r["id"], f"I promised to come and find {w} {due}." if c["kind"] == "come"
+            items.append((r["id"], f"I promised to {self._plan_verb(c, w)} {self._plan_x(c, True)}." if "at" in c
+                          else f"I promised to come and find {w} {due}." if c["kind"] == "come"
                           else f"I owe {w} {offer_side(c['what'])} {due}."))
         for w in agents:
             bid = self._broken_to(w, a["id"]) if w["id"] != a["id"] else None
@@ -341,7 +392,7 @@ class Contracts:
             if b is None or b.kind != "breach":
                 continue
             c = self.events[b.data["contract"]].data["clauses"][b.data["clause"]]
-            due = self._due(c["due"])
+            due = self._plan_x(c)
             items.append((bid, f"I broke my word to {w['name']}: I didn't go to find them {due} as I promised, and "
                                "I haven't made good." if c["kind"] == "come" else
                           f"I broke my word to {w['name']}: I didn't hand them the {offer_side(b.data['owed'])} I "
@@ -815,6 +866,8 @@ class Contracts:
         ov = o["override"]
         if ov and ov.get("do") == "deliver" and (ov["contract"], ov["clause"]) == (rec["id"], i):
             o["override"] = None
+        if ov and ov.get("do") == "go" and ov.get("vow") == [rec["id"], i]:  # plans-1: nor has its wait at the place
+            o["override"] = None
 
     def _deliver_ended(self, a: dict, ov: dict, ok: bool, why: str):
         """A delivery that ran out of time found nobody to hand over to: no fault of the one who owes. The clause
@@ -916,26 +969,37 @@ class Contracts:
         from .sim import offer_side
         c, agents = rec["clauses"][i], self.state["agents"]
         o, w = agents[c["by"]], agents[c["to"]]
+        alone = bool(c.get("alone"))  # plans-1: it was at the place for its hour, and the other never came
         kid = self._emit("kept", "rule", o["id"], {"contract": rec["id"], "clause": i, "to": w["id"],
-                                                   "gives": c["what"]}, [rec["id"]] + list(parents))
+                                                   "gives": c["what"], **({"place": c["place"]} if "place" in c else {}),
+                                                   **({"alone": 1} if alone else {})}, [rec["id"]] + list(parents))
         for k in COUNTS:
             o["inv"][k] -= c["what"].get(k, 0)
             w["inv"][k] += c["what"].get(k, 0)
         c["state"], c["event"] = "done", kid
+        if alone:  # no warming, occasion or claim: the one it was kept to wasn't there (its cost is step 2's)
+            x = self._plan_x(c)
+            self._note(o["id"], f"waited for {w['name']} {x} as I promised, and {w['name']} didn't come")
+            self._note(w["id"], f"{o['name']} waited for me {x} as they promised, and I didn't come")
+            self._contract_close(rec)
+            return kid
         r = self._met(w, o["id"])
         r["affinity"] = min(1000, r["affinity"] + KEPT_WARMS)
         r["cause"] = kid
         self._met(o, w["id"])
         come = c["kind"] == "come"  # G2: a promise to come is kept by coming
         what = VOW_WHAT if come else offer_side(c["what"])
-        self._note(o["id"], f"went to find {w['name']}, as I promised" if come else f"handed {w['name']} the {what} I owed")
-        self._note(w["id"], f"{o['name']} came to find me, as they promised" if come
+        place = PLAN_PLACES.get(c.get("place"))  # plans-1: a promise to meet at a place is kept by meeting there
+        self._note(o["id"], f"met {w['name']} {place}, as I promised" if place
+                   else f"went to find {w['name']}, as I promised" if come else f"handed {w['name']} the {what} I owed")
+        self._note(w["id"], f"{o['name']} met me {place}, as they promised" if place
+                   else f"{o['name']} came to find me, as they promised" if come
                    else f"{o['name']} handed me the {what} they owed me")
         self._occasion(w, "came" if come else "repaid", 300 + w["traits"]["agreeableness"] // 4, o["id"], kid,
                        "" if come else what)
         # news as any act is (relay-1): what the one it was kept to holds, and may pass on. Never a body a player
         # holds (Claims._claim: a villager's act on the player's body makes no claim; the player saw it)
-        self._claim(w, o, "kept_come" if come else "kept", kid, self._due(c["due"]) if come else f"{what} {self._due(c['due'])}")
+        self._claim(w, o, "kept_come" if come else "kept", kid, self._plan_x(c) if come else f"{what} {self._due(c['due'])}")
         self._close_contact(o, w, kid)
         self._contract_close(rec)
         return kid
@@ -977,12 +1041,36 @@ class Contracts:
                         else:
                             self._breach(rec, i)
                     continue
+                if "place" in c and c["at"] <= tick <= c["due"] and o["place"] == c["place"] and not o["asleep"]:
+                    # plans-1 (Review of #183, F3): the two at the place and awake within the hour have met, whatever
+                    # step the one who promised is on: "alone" is only for one the other never came to
+                    w = agents[c["to"]]
+                    if not w["asleep"] and self._near(o, w) and not self._rule_waits(o, rec, c):
+                        from .sim import LISTEN_TICKS
+                        self._errand_over(o, rec, i)
+                        self._meet(o, w, c.get("weighed", rec["id"]))
+                        kid = self._perform(rec, i, [c["weighed"]] if "weighed" in c else [])
+                        if self._possessed(w) and o["override"] is None:  # beside the body, as `came` stays
+                            o["override"] = {"do": "stay", "target": None, "place": self._dest(o), "event": kid,
+                                             "left": LISTEN_TICKS, "talk": True}
+                        continue
+                if "place" in c and "there" not in c and c["at"] <= tick <= c["due"] and o["place"] == c["place"]:
+                    # plans-1: it stood at the place at or after the time. That is what keeps the word, whatever
+                    # takes it away within the hour (its mind's own step, its bedtime; Review of #183, F1)
+                    c["there"] = tick
                 if tick <= c["due"]:
+                    continue
+                if c.get("there") is not None:
+                    c["alone"] = 1  # plans-1: it came, and the other didn't within the hour: the word is kept, alone
+                    self._errand_over(o, rec, i)
+                    self._perform(rec, i, [c["weighed"]] if "weighed" in c else [])
                     continue
                 own = self._own_word(rec, c)
                 why = "held" if not own and self._rule_waits(o, rec, c) else "sick" if str(o["id"]) in ill else None
                 if why and c.get("will") != 0 and not own:  # G2: a come falls due at the next bedtime
                     c["due"] = c["due"] + TICKS_PER_DAY if c["kind"] == "come" else next_slot(c["due"], TICKS_PER_DAY)
+                    if "at" in c:  # plans-1: the same hour, a day on
+                        c["at"] += TICKS_PER_DAY
                     self._emit("missed", "rule", o["id"], {"contract": rec["id"], "clause": i, "to": c["to"],
                                                            "due": c["due"], "why": why,
                                                            **({"come": 1} if c["kind"] == "come" else {})}, [rec["id"]])
@@ -1019,8 +1107,9 @@ class Contracts:
         key = f"broke:{o['id']}"
         w["beliefs"][key] = f"{o['name']} broke their word to me"
         w["belief_causes"][key] = bid
-        what, due = VOW_WHAT if come else offer_side(c["what"]), self._due(c["due"])
-        self._note(w["id"], f"{o['name']} promised to come and find me {due} and didn't come" if come
+        what, due = VOW_WHAT if come else offer_side(c["what"]), self._plan_x(c)
+        self._note(w["id"], f"{o['name']} promised to {self._plan_verb(c, 'me')} {due} and didn't come" if "at" in c
+                   else f"{o['name']} promised to come and find me {due} and didn't come" if come
                    else f"{o['name']} promised me {what} {due} and didn't hand it over")
         self._note(o["id"], f"didn't go to find {w['name']} as I promised {due}" if come
                    else f"didn't hand {w['name']} the {what} I promised {due}")
@@ -1121,7 +1210,7 @@ class Contracts:
         """G2: whether `a` owes `to` an open come clause: a promise to come, said and held, not yet kept or broken."""
         return any(r["clauses"][i]["kind"] == "come" for r, i in self._owed(a["id"], to))
 
-    def _vow_file(self, a: dict, sp: dict, rid: int, says: str, apart: bool):
+    def _vow_file(self, a: dict, sp: dict, rid: int, says: str, apart: bool, line: str = ""):
         """G2: villager `a` has just said `says` to the player's body `sp` (the `reply` event `rid`). Where nothing
         stands between them, its words are to be read for a promise to come, apart from it (vow_prompt, a call of kind
         `vow` at temperature 0), off the answer's path: filed here, sent by the next commit (_vow_fly) and landing two
@@ -1135,9 +1224,13 @@ class Contracts:
                 or self._vow_standing(a, sp):
             return
         tick = self.state["tick"]
+        view = {"reply": rid, "to": sp["id"]}
         prompt = vow_prompt(a["name"], sp["name"], says)
-        req = MindRequest("vow", a["id"], tick, prompt, prompt_hash(prompt), {"vow": {"reply": rid, "to": sp["id"]}},
-                          attempt=VOW_ATTEMPT)
+        if self._contract_params()["plans"]:  # plans-1: the line it answers is read too, for the place and the time
+            where = plan_where(sp["name"], self.map["places"])
+            view.update(where=where, when=list(PLAN_WHEN))
+            prompt = plan_prompt(a["name"], sp["name"], line, says, where)
+        req = MindRequest("vow", a["id"], tick, prompt, prompt_hash(prompt), {"vow": view}, attempt=VOW_ATTEMPT)
         fields = {k: v for k, v in asdict(req).items() if k not in ("told", "owe", "hear") or v is not None}
         self.state.setdefault("vowing", {})[str(rid)] = {"req": canonical(fields), "due": tick + (2 if self._pace2() else 1)}
 
@@ -1180,9 +1273,71 @@ class Contracts:
         a, sp = self.state["agents"][req.agent_id], self.state["agents"][req.view["vow"]["to"]]
         if isinstance(out, dict) and out.get(VOW_KEY) == "yes" and not self._possessed(a) \
                 and not self._vow_standing(a, sp):
-            self._vow_made(a, sp, rid, eid)
+            self._vow_made(a, sp, rid, eid, *(self._plan_slots(a, sp, req.view["vow"], out)
+                                              if "where" in req.view["vow"] else ()))
 
-    def _vow_made(self, a: dict, sp: dict, rid: int, eid: int) -> int:
+    def _plan_slots(self, a: dict, sp: dict, view: dict, out: dict) -> tuple:
+        """plans-1: the reading's `where` and `when` as the world can hold them: (place or None, at or None). A place
+        is one the reading was offered other than the first ("wherever they are"). A time is a slot far enough off
+        to walk there, at least a tick; "right away" at a place is the longer of the two walks there and a tick on.
+        A slot that isn't real is dropped: a place alone is gone to at once, a time alone is when it comes to find
+        them, and neither is 67's promise to come by bedtime tomorrow."""
+        from .sim import TICKS_PER_DAY
+        from .worldmap import travel_ticks
+        tick, places = self.state["tick"], self.map["places"]
+        where, when = out.get("where"), out.get("when")
+        if when == PLAN_OTHER_TIME:  # a time named that the engine can't hold: no slot at all, 67's promise
+            return None, None
+        place = where if isinstance(where, str) and where in view["where"][1:] and where in places else None
+        walk = travel_ticks(self._pos(a), places[place]["anchor"]) if place else 0
+        slot = PLAN_WHEN.get(when) if isinstance(when, str) and when in view["when"] else None
+        at = (tick // TICKS_PER_DAY + slot[0]) * TICKS_PER_DAY + slot[1] if slot else None
+        if at is not None and (at < tick + walk + 1 or not self._plan_awake(a, at, place)):
+            at = None
+        if at is None and place:
+            at = tick + max(walk, travel_ticks(self._pos(sp), places[place]["anchor"])) + 1
+            if not self._plan_awake(a, at, place):  # too near its bedtime to go and wait: no place either
+                place = at = None
+        return place, at
+
+    def _plan_awake(self, a: dict, at: int, place: str | None) -> bool:
+        """plans-1 (Review of #183, F2): whether `a` is up to be there at `at` and through the hour after: today,
+        before its bedtime; on a later day, after the latest it wakes (its rhythm's jitter) and the walk from its
+        home, and before the earliest it goes to bed. A time it sleeps through isn't a real slot."""
+        from .sim import TICKS_PER_DAY, VILLAGE_WAKE_MIN
+        from .worldmap import travel_ticks
+        if at // TICKS_PER_DAY == self.state["tick"] // TICKS_PER_DAY:
+            return a["sleep_tick"] is None or at + PLAN_WAIT <= a["sleep_tick"]
+        r, places = a["rhythm"], self.map["places"]
+        wake = VILLAGE_WAKE_MIN + r["chronotype_min"]
+        walk = travel_ticks(places[a["home"]]["anchor"], places[place]["anchor"]) if place else 0
+        up = (wake + r["jitter_max_min"]) // 10 + 2 + walk
+        down = (wake - r["jitter_max_min"]) // 10 + (1440 - r["sleep_need_min"]) // 10
+        return up <= at % TICKS_PER_DAY and at % TICKS_PER_DAY + PLAN_WAIT <= down
+
+    def _plan_state(self, a: dict, to: int) -> str | None:
+        """plans-1: the one value of an answer's COME_STATE field while `a` owes `to` an open come with a time: what
+        the clause holds, in place of H3's "when you have time of your own"."""
+        c = next((r["clauses"][i] for r, i in self._owed(a["id"], to) if "at" in r["clauses"][i]), None)
+        return None if c is None else f"yes: you {self._plan_verb(c, 'them')} {self._plan_x(c, True)}"
+
+    def _plan_x(self, c: dict, said: bool = False) -> str:
+        """A come clause's place and time in words, after "promised to come and find them" or "to meet them": 67's
+        due time for one with no `at`; "in the woods at dusk on Day 2", "at dusk today" (`said`), or the place alone
+        where `at` is no named time of day."""
+        from .sim import TICKS_PER_DAY
+        if "at" not in c:
+            return self._due(c["due"], said)
+        days = c["at"] // TICKS_PER_DAY - self.state["tick"] // TICKS_PER_DAY
+        day = "today" if said and days == 0 else "tomorrow" if said and days == 1 else f"on {day_name(c['at'], TICKS_PER_DAY)}"
+        time = PLAN_TIMES.get(c["at"] % TICKS_PER_DAY)
+        return " ".join(x for x in (PLAN_PLACES.get(c.get("place")), f"{time} {day}" if time else day) if x)
+
+    @staticmethod
+    def _plan_verb(c: dict, whom: str) -> str:
+        return f"meet {whom}" if "place" in c else f"come and find {whom}"
+
+    def _vow_made(self, a: dict, sp: dict, rid: int, eid: int, place: str | None = None, at: int | None = None) -> int:
         """G2: `a` said (reply `rid`, read yes in `eid`) that it would come to `sp` later: a `contract` the villager
         made (`proposed`, `vow`), its one clause a `come` with nothing handed over, due at a's bedtime tomorrow, or the
         next one after it should that fall under a day after the reply (Steering 15:14Z: a "tomorrow" isn't broken tonight).
@@ -1194,14 +1349,18 @@ class Contracts:
         due = a["sleep_tick"] + TICKS_PER_DAY
         while due - said < TICKS_PER_DAY:
             due += TICKS_PER_DAY
-        clause = {"by": a["id"], "to": sp["id"], "kind": "come", "what": {}, "due": due, "state": "open", "event": None}
+        if at is not None:  # plans-1: the time the words named, and an hour's wait
+            due = at + PLAN_WAIT
+        clause = {"by": a["id"], "to": sp["id"], "kind": "come", "what": {}, "due": due, "state": "open", "event": None,
+                  **({"at": at} if at is not None else {}), **({"place": place} if place else {})}
         cid = self._emit("contract", "rule", a["id"], {"parties": [a["id"], sp["id"]], "with": sp["id"],
                                                        "clauses": [dict(clause)], "proposed": 1, "vow": rid,
                                                        "said": self.events[rid].data["says"]}, [rid, eid])
         self.state.setdefault("contracts", {"open": []})["open"].append(
             {"id": cid, "made": self.state["tick"], "parties": [a["id"], sp["id"]], "clauses": [clause]})
-        self._note(a["id"], f"promised {sp['name']} to come and find them {self._due(due)}")
-        self._note(sp["id"], f"{a['name']} promised to come and find me {self._due(due)}")
+        x = self._plan_x(clause)
+        self._note(a["id"], f"promised {sp['name']} to {self._plan_verb(clause, 'them')} {x}")
+        self._note(sp["id"], f"{a['name']} promised to {self._plan_verb(clause, 'me')} {x}")
         return cid
 
     def _vow_due(self, a: dict):
@@ -1229,6 +1388,11 @@ class Contracts:
                 c["weighed"] = self._emit("weighed", "chance", a["id"], {
                     "contract": rec["id"], "clause": i, "to": b["id"], "keeps": c["will"], "stream": stream,
                     "index": c["due"], "roll": roll, "limit": limit}, [rec["id"]])
+            if c["will"] and "at" in c:  # plans-1: it sets out in time to be there at `at`, from work too
+                self._plan_go(a, b, rec, i)
+                if a["override"]:
+                    return
+                continue
             if c["will"] and not c.get("parted"):  # it goes to them only once the two have parted: a promise to
                 if self._near(a, b):  # come later isn't kept by staying where it was said (the G2 play read, $0)
                     continue
@@ -1252,6 +1416,42 @@ class Contracts:
             eid = self._emit("mend_due", "rule", a["id"], {"to": w["id"], "breach": b.id}, [b.id])
             a["override"] = {"do": "seek", "target": w["id"], "left": rl["step_ticks"], "event": eid, "mend": b.id}
             return
+
+    def _plan_go(self, a: dict, b: dict, rec: dict, i: int):
+        """plans-1: `a` means to keep a come with a time. A tick before it has to leave to be there at `at`, it sets
+        out: to the clause's place, where it stays until the clause is settled (a `go` step; Sim._progress meets
+        the body there, _contracts_due settles an hour's wait alone), or, with no place, to wherever the body is (a
+        `seek`, as 67's). Its work and its day wait."""
+        from .worldmap import travel_ticks
+        c, tick, places = rec["clauses"][i], self.state["tick"], self.map["places"]
+        to = c.get("place") or self._dest(b)
+        if tick < c["at"] - (travel_ticks(self._pos(a), places[to]["anchor"]) if to else 0) - 1:
+            return
+        if "place" not in c and (b["asleep"] or to is None):
+            return
+        eid = self._emit("deliver_due", "rule", a["id"], {"to": b["id"], "contract": rec["id"], "clause": i,
+                                                         **({"place": c["place"]} if "place" in c else {})},
+                         [rec["id"], c["weighed"]])
+        left = max(1, c["due"] - tick + 2)
+        a["override"] = {"do": "go", "target": None, "place": c["place"], "arrived": 1, "event": eid, "left": left,
+                         "vow": [rec["id"], i]} if "place" in c else \
+            {"do": "seek", "target": b["id"], "left": left, "event": eid, "vow": [rec["id"], i]}
+
+    def _plan_met(self, a: dict, holder: dict) -> bool:
+        """plans-1: `a` stands at its clause's place on its `go` step. With the one it promised there too and awake,
+        the two meet and the word is kept (as a seek that reached them). True once the step is over."""
+        rec = self._contract(holder["vow"][0])
+        c = rec["clauses"][holder["vow"][1]] if rec is not None else None
+        if c is None or c["state"] != "open":
+            a["override"] = None
+            return True
+        b = self.state["agents"][c["to"]]
+        if a["place"] != c["place"] or b["asleep"] or not self._near(a, b):
+            return False
+        self._meet(a, b, holder["event"])
+        a["override"] = None
+        self._vow_reached(a, b, holder)
+        return True
 
     def _vow_reached(self, a: dict, b: dict, holder: dict):
         """G2: a walk of `a`'s has reached `b`. For a come clause still open: `kept` (nothing changes hands). For a
