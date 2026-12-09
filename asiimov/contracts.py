@@ -207,15 +207,20 @@ PLAN_ANYWHERE = "wherever {to} is"
 PLAN_PLACES = {"market": "at the market", "plaza": "at the plaza", "woods": "in the woods", "field": "at the field",
                "workshop": "at the workshop"}
 PLAN_NO_TIME, PLAN_NOW = "no time said", "right away"
+# The reading's way out (words read 1, Steering 2026-12-09 02:46Z: 5 of 20 off-map places were read as a listed one):
+# a place or a time the words name that the lists lack has a value of its own, which the engine holds as no slot. A
+# time the engine can't hold takes the place with it (the woods the day after tomorrow isn't the woods now).
+PLAN_ELSEWHERE, PLAN_OTHER_TIME = "somewhere not on this list", "another time"
 PLAN_WHEN = {PLAN_NO_TIME: None, PLAN_NOW: None, "today at noon": (0, 72), "today at dusk": (0, 108),
-             "tomorrow morning": (1, 48), "tomorrow at noon": (1, 72), "tomorrow at dusk": (1, 108)}
+             "tomorrow morning": (1, 48), "tomorrow at noon": (1, 72), "tomorrow at dusk": (1, 108),
+             PLAN_OTHER_TIME: None}
 PLAN_TIMES = {48: "in the morning", 72: "at noon", 108: "at dusk"}
 PLAN_WAIT = 6  # ticks past `at` the one who came waits, and the clause's due time: an hour
 
 
 def plan_where(to: str, places) -> list:
     """The `where` values a plan reading may answer in a world with these places."""
-    return [PLAN_ANYWHERE.format(to=to)] + [p for p in PLAN_PLACES if p in places]
+    return [PLAN_ANYWHERE.format(to=to)] + [p for p in PLAN_PLACES if p in places] + [PLAN_ELSEWHERE]
 
 
 def plan_prompt(who: str, to: str, line: str, reply: str, where: list) -> str:
@@ -230,11 +235,13 @@ def plan_prompt(who: str, to: str, line: str, reply: str, where: list) -> str:
             f" is yes. A refusal, or only a maybe or a someday with no word that {who} will come, is no. {who}"
             f" promising to do something else for {to}, saying that someone else will come, asking {to} to come to"
             f" {who} with no word of when {who} will be there, or telling of a visit {who} already made, is no.\n"
-            f"where: the place {who} is to come to, as the two lines name it and {who}'s answer leaves it. A place"
-            f" that isn't listed, or no place named, is \"{where[0]}\".\n"
+            f"where: the place {who} is to come to, as the two lines name it and {who}'s answer leaves it. With no"
+            f" place named it is \"{where[0]}\". A place named that is none of the listed ones is"
+            f" \"{PLAN_ELSEWHERE}\": never the nearest listed one.\n"
             f"when: the time {who} is to be there, as the two lines name it and {who}'s answer leaves it. Now, at"
             f" once or straight away is \"{PLAN_NOW}\". Midday is noon; evening, sundown, sunset or nightfall is"
-            f" dusk. A time with no day is today. A time that isn't listed, or no time named, is \"{PLAN_NO_TIME}\".\n"
+            f" dusk. A time with no day is today. With no time named it is \"{PLAN_NO_TIME}\". A time named that is"
+            f" none of the listed ones is \"{PLAN_OTHER_TIME}\": never the nearest listed one.\n"
             f"If {VOW_KEY} is no, where is \"{where[0]}\" and when is \"{PLAN_NO_TIME}\".")
 
 
@@ -1279,6 +1286,8 @@ class Contracts:
         from .worldmap import travel_ticks
         tick, places = self.state["tick"], self.map["places"]
         where, when = out.get("where"), out.get("when")
+        if when == PLAN_OTHER_TIME:  # a time named that the engine can't hold: no slot at all, 67's promise
+            return None, None
         place = where if isinstance(where, str) and where in view["where"][1:] and where in places else None
         walk = travel_ticks(self._pos(a), places[place]["anchor"]) if place else 0
         slot = PLAN_WHEN.get(when) if isinstance(when, str) and when in view["when"] else None

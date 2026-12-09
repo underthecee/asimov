@@ -74,7 +74,7 @@ def test_the_reading_sees_the_line_and_the_reply_and_answers_three_listed_fields
     sim, me, t, mind = planning()
     planned(sim, me, t)
     (req,) = mind.of("vow", t["id"])
-    where = [f"wherever {me['name']} is", "market", "plaza", "woods", "field", "workshop"]
+    where = [f"wherever {me['name']} is", "market", "plaza", "woods", "field", "workshop", "somewhere not on this list"]
     assert req.view["vow"]["where"] == where and req.view["vow"]["when"] == list(PLAN_WHEN)
     assert req.prompt == contracts.plan_prompt(t["name"], me["name"], LINE, SAYS, where)
     assert f'{me["name"]} said to {t["name"]}: "{LINE}"\n{t["name"]} answered: "{SAYS}"' in req.prompt
@@ -180,6 +180,9 @@ def test_one_that_wouldnt_never_sets_out_and_has_broken_its_word_an_hour_after_t
     ("the moon", "today at dusk", "time, no place"),  # a place the map lacks is no place
     (None, "no time said", "67"),                     # neither: 67's promise to come by bedtime tomorrow
     ("the moon", "today at noon", "67"),
+    ("somewhere not on this list", "today at dusk", "time, no place"),  # the reading's way out for an off-map place
+    ("woods", "another time", "67"),                  # a time the engine can't hold takes the place with it
+    ("somewhere not on this list", "another time", "67"),
 ])
 def test_a_slot_that_isnt_real_is_dropped_and_what_is_left_is_held(where, when, left):
     sim, me, t, mind = planning(Plans(where, when))
