@@ -1,0 +1,594 @@
+# Lane 4 slice C: the conversation stage, the clean view's centerpiece. Enter (or a click on someone) opens a page of
+# warm paper at the right of the screen on the one you talk with: their face (its look from art.gd, its expression
+# from what stands between you), their name, role and what they were last seen doing; the promises between the
+# two of you (promise_list.gd's own lines); everything your body witnessed pass between you, as a scrolling thread;
+# "<Name> is thinking…" while your line or your offer waits on them; and chips for what the server offers you to do
+# with them now (yes or no to their ask, hand a thing, give, make good, a deal), each sent through the controller's
+# own _choose, so a give still asks for its second press (C3). The chat line moves into the stage's foot while it
+# is open (the same LineEdit: a line typed there goes where Enter's always goes, game_rules.aim).
+# What is shown came to this body: the view, the events and the words the server sent it.
+extends PanelContainer
+
+const Art := preload("res://scripts/art.gd")
+const Look := preload("res://scripts/game_look.gd")
+const Words := preload("res://scripts/inhabit_ui.gd")
+const Promises := preload("res://scripts/promise_list.gd")
+
+const TALK_KINDS := ["said", "reply", "voiced", "ask", "offered", "deal", "contract", "kept", "breach", "missed", "mended"]
+const STRIP_MAX := 3          # promise lines on the stage; the rest are in the journal
+const GONE_S := 2.0           # they are out of earshot this long: the stage closes
+const HAPPY_TICKS := 18       # a word kept or a gift within three hours of village time: they look happy
+const THREAD_MAX := 80        # thread lines kept
+const LANDMARKS := ["plaza", "market", "workshop", "field", "woods"]
+const GIVE_ACTS := ["give_food", "give_coin", "hand"]
+const FACE := 128.0
+
+var ctl = null                # ctl_inhabitant
+var target_id := -1
+var expr := "neutral"
+var heard := []               # [tick, who, to, text]: words heard near you, kept for the thread (to: id or -1)
+var _face: Control
+var _name: Label
+var _role: Label
+var _doing: Label
+var _strip: RichTextLabel
+var _thread: RichTextLabel
+var _thinking: Label
+var _deal_head: Label
+var _deal_chips: HFlowContainer
+var _chips: HFlowContainer
+var _slot: Control
+var _hint: Label
+var _saved := {}              # the chat's anchors and offsets, put back as the stage closes
+var _gone_at := -1.0
+var _thread_key := ""
+var _chip_key := ""
+var _strip_key := ""
+var _was_thinking := false
+var _their_n := -1           # their words to you in the thread, as last counted (-1: not yet, since it opened)
+
+
+# ---------------------------------------------------------------- what the stage shows (pure, tests/test_convo.gd)
+
+static func sub_book(promises: Dictionary, them: int) -> Dictionary:
+	## The contracts in your book that have a clause by `them` or to `them`: the promises between the two of you.
+	var out := {}
+	for cid in promises:
+		for c in promises[cid]:
+			if typeof(c) == TYPE_DICTIONARY and (int(c.get("by", -1)) == them or int(c.get("to", -1)) == them):
+				out[cid] = promises[cid]
+				break
+	return out
+
+
+static func involves(e: Dictionary, id: int) -> bool:
+	## Whether event `e` is by `id` or names them: with, to, from, target, or among a contract's parties.
+	if e.get("actor") != null and int(e["actor"]) == id:
+		return true
+	var d: Dictionary = e.get("data", {})
+	for k in ["with", "to", "from", "target"]:
+		if typeof(d.get(k)) in [TYPE_INT, TYPE_FLOAT] and int(d[k]) == id:
+			return true
+	var parties = d.get("parties", [])
+	return parties is Array and parties.any(func(p): return int(p) == id)
+
+
+static func filter_events(events: Array, me: int, them: int) -> Array:
+	## What passed between you and `them`, of what your body witnessed: words, asks, offers, deals and promises.
+	return events.filter(func(e): return str(e.get("kind", "")) in TALK_KINDS and involves(e, me) and involves(e, them))
+
+
+static func thread_line(e: Dictionary, me: Dictionary, names: Dictionary, kinds := {}) -> String:
+	## One event as a line of the thread, in ink for paper: words said as the speaker and their words, the rest
+	## as the feed says it (inhabit_ui.describe), quieter. "" for nothing to show.
+	var d: Dictionary = e.get("data", {})
+	var kind := str(e.get("kind", ""))
+	var me_id := int(me.get("id", -1))
+	var words := ""
+	if kind == "said":
+		words = str(d.get("text", ""))
+	elif kind in ["reply", "voiced"]:
+		words = str(d.get("says", ""))
+	if words != "":
+		var mine: bool = e.get("actor") != null and int(e["actor"]) == me_id
+		var who := "You" if mine else str(names.get(int(e["actor"]) if e.get("actor") != null else -1, "Someone"))
+		return "[color=#%s][b]%s[/b][/color]  \u201c%s\u201d" % [(Look.PARCHMENT_EDGE if mine else Look.PARCHMENT_INK).to_html(false),
+				who.replace("[", "[lb]"), words.replace("[", "[lb]")]
+	var line := Words.describe(e, me, names, kinds).strip_edges()
+	if line == "":
+		return ""
+	var tags := RegEx.create_from_string("\\[/?(color|i|b)[^\\]]*\\]")
+	return "[color=#%s][i]%s[/i][/color]" % [Look.PARCHMENT_MUTED.to_html(false), tags.sub(line, "", true).replace("\n    ", " ")]
+
+
+static func words_to(events: Array, heard_lines: Array, them: int, me: int) -> int:
+	## How many times `them` has spoken to you, of what your body witnessed: their said/reply/voiced events to you,
+	## and the heard lines from them to you that no such event already carries. The stage counts it to know an answer came.
+	var n := 0
+	var said := {}
+	for e in events:
+		var kind := str(e.get("kind", ""))
+		if kind in ["said", "reply", "voiced"] and e.get("actor") != null and int(e["actor"]) == them and involves(e, me):
+			n += 1
+			said[str(e.get("data", {}).get("text" if kind == "said" else "says", ""))] = true
+	for h in heard_lines:
+		if int(h[1]) == them and int(h[2]) == me and not said.has(str(h[3])):
+			n += 1
+	return n
+
+
+static func thinking(pending: Dictionary, offer_out: Dictionary, them: int) -> bool:
+	## Whether something of yours waits on `them`: a line on its way to them, or an offer they haven't answered.
+	return int(pending.get("say_to", -1)) == them or offer_out.has(them)
+
+
+static func expr_for(waiting: bool, sub: Dictionary, asks: Array, events: Array, them: int, me: int, now: int) -> String:
+	## Their face (art.gd EXPR): thinking while your line or offer waits on them; happy after a word kept or made
+	## good, or a gift, between you in the last HAPPY_TICKS; worried while a word is broken between you, or while
+	## they wait on your answer to an ask; else neutral.
+	if waiting:
+		return "thinking"
+	for e in events:
+		if now - int(e.get("tick", 0)) > HAPPY_TICKS or not (involves(e, me) and involves(e, them)):
+			continue
+		var d: Dictionary = e.get("data", {})
+		var kind := str(e.get("kind", ""))
+		if kind in ["kept", "mended"] or (kind == "deal" and d.get("ok", false)) \
+				or (kind == "receipt" and d.get("ok", false) and str(d.get("action", "")) in GIVE_ACTS):
+			return "happy"
+	for cid in sub:
+		for c in sub[cid]:
+			if str(c.get("state", "")) == "broken":
+				return "worried"
+	for q in asks:
+		if int(q.get("from", -1)) == them:
+			return "worried"
+	return "neutral"
+
+
+static func _offers(offer: Dictionary, act: String, them: int) -> bool:
+	var to = offer.get(act, [])
+	return to is Array and to.any(func(x): return int(x) == them)
+
+
+static func chips_for(offer: Dictionary, carried: Array, asks: Array, sub: Dictionary, them: int, me: int, hearing := true) -> Array:
+	## The chips under the thread: {label, act[, thing]}, only what the server offers with `them` now. Yes and No
+	## to their ask; a thing in your hands; food or coin; making good a word you broke to them; a deal; and, while
+	## they can hear you, suggesting a meeting (it fills the chat line, and sends nothing).
+	var out := []
+	if asks.any(func(q): return int(q.get("from", -1)) == them):
+		out.append({"label": "Yes", "act": "agree"})
+		out.append({"label": "No", "act": "decline"})
+	if _offers(offer, "hand", them):
+		var had := {}
+		for c in carried:
+			var kind := str(c.get("kind", ""))
+			if kind != "" and not had.has(kind):
+				had[kind] = true
+				out.append({"label": "Hand %s" % kind, "act": "hand", "thing": int(c["id"])})
+	if _offers(offer, "give_food", them):
+		out.append({"label": "Give food", "act": "give_food"})
+	if _offers(offer, "give_coin", them):
+		out.append({"label": "Give coin", "act": "give_coin"})
+	if _offers(offer, "settle", them):
+		var broke := false
+		for cid in sub:
+			for c in sub[cid]:
+				broke = broke or (str(c.get("state", "")) == "broken" and int(c.get("by", -1)) == me)
+		if broke:
+			out.append({"label": "Make good", "act": "settle"})
+	if _offers(offer, "offer", them):
+		out.append({"label": "Trade\u2026", "act": "offer"})
+	if hearing:
+		out.append({"label": "Suggest meeting", "act": "suggest"})
+	return out
+
+
+static func suggest_line(places: Dictionary, me_pos: Vector2) -> String:
+	## A meeting to suggest, at the landmark nearest your body: "Meet me at the plaza at dusk?"
+	var best := "plaza"
+	var far := INF
+	for name in LANDMARKS:
+		if places.has(name):
+			var a: Array = places[name].get("anchor", places[name]["rect"])
+			var d := me_pos.distance_to(Vector2(float(a[0]), float(a[1])))
+			if d < far:
+				far = d
+				best = name
+	return "Meet me %s at dusk?" % str(Promises.PLACES.get(best, "at the " + best))
+
+
+static func strip_lines(lines: Array) -> Array:
+	## The promise strip: at most STRIP_MAX lines, then how many more the journal has; or a quiet line for none.
+	if lines.is_empty():
+		return ["[color=#%s]No open promises between you.[/color]" % Look.PARCHMENT_MUTED.to_html(false)]
+	var out: Array = lines.slice(0, STRIP_MAX).map(func(l): return Look.ink(str(l)))
+	if lines.size() > STRIP_MAX:
+		out.append("[color=#%s]+%d more in Journal (J)[/color]" % [Look.PARCHMENT_MUTED.to_html(false), lines.size() - STRIP_MAX])
+	return out
+
+
+func take_heard(m: Dictionary) -> void:
+	## Words heard near you, kept (the last THREAD_MAX) for whomever the stage opens on.
+	for x in m.get("lines", []):
+		if str(x.get("to", "")) == "self" or x.get("who") == null:
+			continue
+		var to = x.get("to")
+		heard.append([int(m.get("tick", 0)), int(x["who"]), int(to) if typeof(to) in [TYPE_INT, TYPE_FLOAT] else -1, str(x.get("text", ""))])
+	if heard.size() > THREAD_MAX:
+		heard = heard.slice(-THREAD_MAX)
+
+
+# ---------------------------------------------------------------- the stage
+
+func build() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	add_theme_stylebox_override("panel", Look.parchment_panel())
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	visible = false
+	anchor_left = 1.0
+	anchor_right = 1.0
+	anchor_top = 0.0
+	anchor_bottom = 1.0
+	offset_top = 14.0
+	offset_right = -14.0
+	offset_bottom = -60.0  # clear of the pockets strip along the foot
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 8)
+	add_child(col)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 14)
+	col.add_child(head)
+	_face = Control.new()
+	_face.custom_minimum_size = Vector2(FACE + 8.0, FACE + 8.0)
+	_face.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_face.draw.connect(_draw_face)
+	head.add_child(_face)
+	var info := VBoxContainer.new()
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.alignment = BoxContainer.ALIGNMENT_CENTER
+	info.add_theme_constant_override("separation", 6)
+	head.add_child(info)
+	_name = Label.new()
+	_name.add_theme_color_override("font_color", Look.PARCHMENT_INK)
+	_name.add_theme_font_override("font", Look.bold())
+	_name.add_theme_font_size_override("font_size", Look.FS + 6)
+	_name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.add_child(_name)
+	var pill_row := HBoxContainer.new()
+	info.add_child(pill_row)
+	_role = Label.new()
+	var pill := Look.box(Color(Look.PARCHMENT_EDGE, 0.85), Color(Look.PARCHMENT_EDGE), 9, 1, 0)
+	pill.content_margin_left = 9
+	pill.content_margin_right = 9
+	pill.content_margin_top = 1
+	pill.content_margin_bottom = 2
+	_role.add_theme_stylebox_override("normal", pill)
+	_role.add_theme_color_override("font_color", Look.PARCHMENT)
+	_role.add_theme_font_size_override("font_size", Look.FS_SMALL)
+	pill_row.add_child(_role)
+	_doing = Label.new()
+	_doing.add_theme_color_override("font_color", Look.PARCHMENT_MUTED)
+	_doing.add_theme_font_size_override("font_size", Look.FS_SMALL + 1)
+	_doing.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.add_child(_doing)
+	var close_b := Look.chip("×")
+	close_b.tooltip_text = "Leave the conversation (Esc)"
+	close_b.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	close_b.pressed.connect(close)
+	head.add_child(close_b)
+	_strip = _rich(false)
+	var strip_box := PanelContainer.new()
+	var sb := Look.box(Color(Look.PARCHMENT.darkened(0.06)), Color(Look.PARCHMENT_EDGE, 0.4), 6, 1, 0)
+	sb.set_content_margin_all(8)
+	strip_box.add_theme_stylebox_override("panel", sb)
+	strip_box.add_child(_strip)
+	col.add_child(strip_box)
+	_thread = _rich(true)
+	col.add_child(_thread)
+	_thinking = Label.new()
+	_thinking.add_theme_color_override("font_color", Look.PARCHMENT_WARM)
+	_thinking.add_theme_font_size_override("font_size", Look.FS_SMALL + 1)
+	_thinking.visible = false
+	col.add_child(_thinking)
+	_deal_head = Label.new()
+	_deal_head.add_theme_color_override("font_color", Look.PARCHMENT_INK)
+	_deal_head.add_theme_font_override("font", Look.bold())
+	_deal_head.add_theme_font_size_override("font_size", Look.FS_SMALL + 1)
+	_deal_head.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_deal_head.visible = false
+	col.add_child(_deal_head)
+	_deal_chips = HFlowContainer.new()
+	_deal_chips.add_theme_constant_override("h_separation", 6)
+	_deal_chips.add_theme_constant_override("v_separation", 6)
+	col.add_child(_deal_chips)
+	_chips = HFlowContainer.new()
+	_chips.add_theme_constant_override("h_separation", 6)
+	_chips.add_theme_constant_override("v_separation", 6)
+	col.add_child(_chips)
+	_slot = Control.new()  # the chat line sits over this while the stage is open
+	_slot.custom_minimum_size = Vector2(0, 40)
+	_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(_slot)
+	_hint = Label.new()
+	_hint.text = "Enter to talk  ·  Esc to leave"
+	_hint.add_theme_color_override("font_color", Look.PARCHMENT_MUTED)
+	_hint.add_theme_font_size_override("font_size", Look.FS_SMALL)
+	_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT)
+	_hint.offset_left = 6
+	_slot.add_child(_hint)
+
+
+func _rich(expand: bool) -> RichTextLabel:
+	var r := RichTextLabel.new()
+	r.bbcode_enabled = true
+	r.fit_content = not expand
+	r.scroll_active = expand
+	r.focus_mode = Control.FOCUS_NONE
+	r.selection_enabled = false
+	r.add_theme_color_override("default_color", Look.PARCHMENT_INK)
+	r.add_theme_font_override("bold_font", Look.bold())
+	r.add_theme_font_size_override("normal_font_size", Look.FS if expand else Look.FS_SMALL + 1)
+	r.add_theme_font_size_override("bold_font_size", Look.FS if expand else Look.FS_SMALL + 1)
+	r.add_theme_font_size_override("italics_font_size", Look.FS_SMALL + 1)
+	r.add_theme_constant_override("line_separation", 5)
+	if expand:
+		r.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		r.scroll_following = true
+	return r
+
+
+static func width_for(view_w: float) -> float:
+	## The stage's width: 46% of the screen, 420 to 620 pixels (never wider than the screen leaves).
+	return minf(clampf(view_w * 0.46, 420.0, 620.0), maxf(view_w - 28.0, 200.0))
+
+
+func relayout() -> void:
+	if not is_inside_tree():
+		return
+	offset_left = -width_for(get_viewport_rect().size.x) - 14.0
+
+
+func is_open() -> bool:
+	return visible and target_id >= 0
+
+
+func open(id: int, focus_input: bool) -> void:
+	## The stage on villager `id`. focus_input: the chat line takes the keys (Enter); else they stay with your
+	## feet (a click), and Enter starts the line.
+	if id < 0 or ctl == null:
+		return
+	var fresh := not visible or id != target_id
+	target_id = id
+	_gone_at = -1.0
+	if not visible:
+		visible = true
+		relayout()
+		_hold_chat()
+		if ctl.get("sfx") != null:
+			ctl.sfx.play("talk_open")
+	if fresh:
+		_thread_key = ""
+		_chip_key = ""
+		_strip_key = ""
+		_was_thinking = false
+		_their_n = -1
+		print("convo: open %d" % id)
+	_refresh()
+	if focus_input:
+		ctl._chat_focus()
+
+
+func close() -> void:
+	if not visible:
+		return
+	visible = false
+	target_id = -1
+	_let_chat_go()
+	print("convo: close")
+	if ctl.get("sfx") != null:
+		ctl.sfx.play("talk_close")
+
+
+func _hold_chat() -> void:
+	## The chat line moves into the stage's foot; the chat's log under it is the thread's now.
+	var chat: Control = ctl.ui["chat"]
+	_saved = {"al": chat.anchor_left, "ar": chat.anchor_right, "at": chat.anchor_top, "ab": chat.anchor_bottom,
+			"ol": chat.offset_left, "or": chat.offset_right, "ot": chat.offset_top, "ob": chat.offset_bottom}
+	ctl.ui["chat_back"].visible = false
+	_place_chat()
+
+
+func _let_chat_go() -> void:
+	var chat: Control = ctl.ui["chat"]
+	if not _saved.is_empty():
+		chat.anchor_left = _saved["al"]
+		chat.anchor_right = _saved["ar"]
+		chat.anchor_top = _saved["at"]
+		chat.anchor_bottom = _saved["ab"]
+		chat.offset_left = _saved["ol"]
+		chat.offset_right = _saved["or"]
+		chat.offset_top = _saved["ot"]
+		chat.offset_bottom = _saved["ob"]
+	_saved = {}
+	ctl.ui["chat_back"].visible = true
+	if ctl.has_method("layout") and get_viewport() != null:
+		ctl.layout(get_viewport_rect().size.x)
+
+
+func _place_chat() -> void:
+	var chat: Control = ctl.ui["chat"]
+	var r := _slot.get_global_rect()
+	if r.size.x <= 0.0:
+		return
+	var want := [0.0, 0.0, 0.0, 0.0, r.position.x, r.end.x, r.position.y, r.end.y]
+	var now := [chat.anchor_left, chat.anchor_right, chat.anchor_top, chat.anchor_bottom, chat.offset_left, chat.offset_right,
+			chat.offset_top, chat.offset_bottom]
+	if want != now:
+		chat.anchor_left = 0.0
+		chat.anchor_right = 0.0
+		chat.anchor_top = 0.0
+		chat.anchor_bottom = 0.0
+		chat.offset_left = r.position.x
+		chat.offset_right = r.end.x
+		chat.offset_top = r.position.y
+		chat.offset_bottom = r.end.y
+
+
+func _process(_delta: float) -> void:
+	if not visible or ctl == null or ctl.client == null:
+		return
+	if ctl.client.view.is_empty():
+		return
+	var now := Time.get_ticks_msec() / 1000.0
+	if ctl.hearers().has(target_id):
+		_gone_at = -1.0
+	elif _gone_at < 0.0:
+		_gone_at = now
+	elif now - _gone_at > GONE_S:
+		close()
+		return
+	_place_chat()
+	_hint.visible = not ctl.chat_open
+	_refresh()
+	if _thinking.visible:
+		_thinking.modulate.a = 0.6 + 0.4 * sin(now * 4.0)
+	_face.queue_redraw()
+
+
+func _refresh() -> void:
+	var v: Dictionary = ctl.client.view
+	var me_id := int(ctl.client.me.get("id", -1))
+	var them := target_id
+	var now := int(v.get("tick", 0))
+	var who := str(ctl.names.get(them, "Someone"))
+	_name.text = who
+	var role := str(ctl.roles.get(them, ""))
+	_role.text = role
+	_role.visible = role != ""
+	var doing := str(ctl.doing.get(them, ""))
+	_doing.text = doing.left(1).to_upper() + doing.substr(1) if doing != "" else ("Here with you" if ctl.hearers().has(them) else "Out of earshot")
+	var sub := sub_book(ctl.promises, them)
+	var waiting := thinking(ctl.pending, ctl.offer_out, them)
+	if waiting != _was_thinking:
+		print(("convo: thinking %d" if waiting else "convo: answered %d") % them)
+		_was_thinking = waiting
+	_thinking.visible = waiting
+	_thinking.text = "%s is thinking\u2026" % who.split(" ")[0]
+	var seen: Array = ctl.client.seen_events
+	var recent: Array = seen.slice(maxi(0, seen.size() - 200))
+	expr = expr_for(waiting, sub, v.get("asks", []), recent, them, me_id, now)
+	var key := "%d|%d|%d|%d" % [them, seen.size(), heard.size(), ctl.promises_at]
+	if key != _thread_key:
+		_thread_key = key
+		_thread.text = "\n".join(_thread_lines(them))
+		var n := words_to(ctl.client.seen_events, heard, them, me_id)
+		if _their_n >= 0 and n > _their_n:
+			print("convo: reply %d" % them)  # web_convo_smoke.js waits on it: an answer, not just your line gone
+		_their_n = n
+	var skey := JSON.stringify([them, now, ctl.promises_at])
+	if skey != _strip_key:
+		_strip_key = skey
+		_strip.text = "\n".join(strip_lines(Promises.lines(sub, me_id, ctl.names, now)))
+	var chips := chips_for(v.get("offer", {}), v.get("carried", []), v.get("asks", []), sub, them, me_id, ctl.hearers().has(them))
+	var has_e: bool = not ctl.e_items.is_empty()
+	var ckey := JSON.stringify([chips, has_e, ctl.e_items.map(func(x): return str(x["label"])) if has_e else [],
+			ctl.e_head, ctl.e_sofar, ctl.armed, ctl.pending.is_empty()])
+	if ckey != _chip_key:
+		_chip_key = ckey
+		_build_chips(chips, has_e)
+
+
+func _thread_lines(them: int) -> Array:
+	## The thread: the events between you and the words heard from or to them, by tick, a heard line that
+	## repeats an event's words left out.
+	var me: Dictionary = ctl.client.me
+	var me_id := int(me.get("id", -1))
+	var rows := []
+	var said := {}
+	var evs := filter_events(ctl.client.seen_events, me_id, them)
+	for e in evs.slice(maxi(0, evs.size() - THREAD_MAX)):
+		var line := thread_line(e, me, ctl.names, ctl.kinds)
+		if line == "":
+			continue
+		rows.append([int(e.get("tick", 0)), rows.size(), line])
+		var d: Dictionary = e.get("data", {})
+		said[str(d.get("text" if str(e["kind"]) == "said" else "says", ""))] = true
+	for h in heard:
+		if (int(h[1]) == them or int(h[2]) == them) and not said.has(str(h[3])):
+			var name := "You" if int(h[1]) == me_id else str(ctl.names.get(int(h[1]), "Someone"))
+			rows.append([int(h[0]), rows.size(), "[b]%s[/b]  \u201c%s\u201d" % [name.replace("[", "[lb]"), str(h[3]).replace("[", "[lb]")]])
+	rows.sort_custom(func(a, b): return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))
+	if rows.is_empty():
+		return ["[color=#%s][i]Nothing has passed between you yet. Say something.[/i][/color]" % Look.PARCHMENT_MUTED.to_html(false)]
+	var per_day: int = ctl.client.ticks_per_day()
+	return rows.map(func(r): return "[color=#%s]%s[/color]  %s" % [Look.PARCHMENT_MUTED.to_html(false),
+			Words.clock(int(r[0]), per_day).split(", ")[1], r[2]])
+
+
+func _build_chips(chips: Array, has_e: bool) -> void:
+	for box in [_chips, _deal_chips]:
+		for c in box.get_children():
+			box.remove_child(c)
+			c.queue_free()
+	_deal_head.visible = has_e
+	_deal_chips.visible = has_e
+	if has_e:  # any active E list (deal terms or plain Here list) renders in the stage so it is never hidden under it
+		var is_deal := str(ctl.e_head) != ""
+		if is_deal:
+			_deal_head.text = (str(ctl.e_sofar) + "\n" if str(ctl.e_sofar) != "" else "") + str(ctl.e_head)
+		else:
+			_deal_head.text = "Here (1\u2013%d, E to close)" % ctl.e_items.size() if ctl.e_items.size() > 1 else "Here (1, E to close)"
+		for i in ctl.e_items.size():
+			var b := Look.chip("%d  %s" % [i + 1, str(ctl.e_items[i]["label"])])
+			b.pressed.connect(func(): ctl._e_pick(i))
+			_deal_chips.add_child(b)
+		if is_deal:
+			var back := Look.chip("Back")
+			back.pressed.connect(func(): ctl._deal_back())
+			_deal_chips.add_child(back)
+		else:
+			var done := Look.chip("Close")
+			done.pressed.connect(func():
+				ctl.e_items = []
+				_chip_key = "")
+			_deal_chips.add_child(done)
+	var busy: bool = not ctl.pending.is_empty()
+	for c in chips:
+		var b := Look.chip(str(c["label"]))
+		var act := str(c["act"])
+		if act in GIVE_ACTS and str(ctl.armed.get("action", "")) == act and int(ctl.armed.get("target", -2)) == target_id \
+				and int(ctl.armed.get("thing", -1)) == int(c.get("thing", -1)):
+			b.text += "  (press again)"  # C3: armed, the second press gives
+		b.disabled = busy and act != "suggest" and act != "offer"
+		b.pressed.connect(_chip.bind(c))
+		_chips.add_child(b)
+
+
+func _chip(c: Dictionary) -> void:
+	## A chip pressed: the act goes through the controller's own paths, as a key or a button would send it.
+	var them := target_id
+	var who := str(ctl.names.get(them, "them"))
+	match str(c["act"]):
+		"agree", "decline":
+			ctl._answer_ask(str(c["act"]) == "agree", them)
+		"offer":
+			ctl.deal = {"to": them}
+			ctl._deal_show()
+		"suggest":
+			ctl.ui["talk_line"].text = suggest_line(ctl.client.places, ctl.me_tiles())
+			ctl._chat_focus()
+		"hand":
+			ctl._choose("hand", them, "", str(Words.THING_HAND.get(str(c["label"]).trim_prefix("Hand "), "Hand it to %s")) % who,
+					int(c.get("thing", -1)))
+		_:
+			ctl._choose(str(c["act"]), them, "", Words.action_label(str(c["act"]), who))
+	_chip_key = ""
+
+
+func _draw_face() -> void:
+	## Their face at 2x, framed in timber: its look is theirs (art.gd), its expression what stands between you.
+	var r := Rect2(Vector2(4, 4), Vector2(FACE, FACE))
+	_face.draw_style_box(Look.box(Look.PARCHMENT.darkened(0.12), Look.PARCHMENT_EDGE, 8, 4, 3), Rect2(Vector2.ZERO, _face.size))
+	if target_id >= 0 and ctl != null:
+		Art.portrait(_face, r, str(ctl.roles.get(target_id, "")), target_id, int(Art.EXPR.get(expr, 0)))

@@ -15,6 +15,7 @@ const Art := preload("res://scripts/art.gd")
 const Keys := preload("res://scripts/walk_keys.gd")
 const Game := preload("res://scripts/game_rules.gd")
 const Look := preload("res://scripts/game_look.gd")
+const WorldFX := preload("res://scripts/world_fx.gd")
 const COLORS := {"sleep": Color(0.35, 0.35, 0.5), "home": Color(0.6, 0.6, 0.7), "work": Color(0.85, 0.6, 0.2),
 		"shop": Color(0.3, 0.7, 0.4), "socialize": Color(0.8, 0.4, 0.7), "rest": Color(0.5, 0.7, 0.9),
 		"explore": Color(0.9, 0.9, 0.5)}  # sim.py ACTIVITIES plus sleep; anything newer is drawn white
@@ -41,6 +42,15 @@ var _ask_para: TextParagraph = null
 var _ask_bottom := -1.0  # clean view: where the ask's plate ends once eased in (the arrival card sits below)
 var _brief_key := ""         # clean view: the arrival card's lines and width as shaped in _brief_paras
 var _brief_paras := []
+var _facing := {}            # clean view: id -> the way someone last walked (Art.facing_of), for drawing only
+var _walk_phase := {}        # clean view: id -> how far along a stride they are, in strides; 0 standing
+var _last_tile := {}         # clean view: id -> where they were drawn last frame, in tiles
+
+# The clean view's frame for what draws over the map (the village map, the journal): where the map was drawn this
+# frame (lo, pixels a tile k, origin), where each person's feet are and each thing lies, on screen.
+var frame := {"lo": Vector2.ZERO, "k": 1.0, "origin": Vector2.ZERO, "feet": {}, "things": {}}
+# Drawn after the hour's light and before the HUD, each called with this node: overlays.append(func(ci): ...)
+var overlays: Array[Callable] = []
 
 
 func _ready() -> void:
@@ -278,9 +288,13 @@ func _draw_game() -> void:
 	for m in client.view.get("kin", []):
 		kin_homes[str(m["home"])] = true
 	var tags := []  # [label, rect]: drawn over the people
+	var lit := []   # [name, rect]: the places on screen, for their own light after the hour's tint
 	for name in client.places:
 		var r = client.places[name]["rect"]
 		var rect := Rect2(to_screen.call(Vector2(r[0], r[1])), Vector2(r[2], r[3]) * k)
+		if not rect.grow(k * 3.0).intersects(screen):  # a chimney's smoke rises past its place's edge
+			continue
+		lit.append([name, rect])
 		if not rect.grow(k).intersects(screen):
 			continue
 		if not Art.place(self, name, rect, k, screen):
@@ -292,15 +306,17 @@ func _draw_game() -> void:
 			tags.append([label, rect])
 	var px := k * 0.9  # a villager stands about a tile tall, so two on neighbouring tiles stand apart
 	var at: Vector2 = to_screen.call(me + Vector2(0.5, 0.5))  # a whole coordinate is a tile's centre
+	var thing_at := {}
 	for t in v.get("things", []):
-		Art.thing(self, to_screen.call(Vector2(t["pos"][0], t["pos"][1]) + Vector2(0.5, 0.5)), str(t["kind"]), px * 1.4,
-				bool(t.get("reach", false)), bool(t.get("yours", false)))
+		var tat: Vector2 = to_screen.call(Vector2(t["pos"][0], t["pos"][1]) + Vector2(0.5, 0.5))
+		thing_at[t.get("id", thing_at.size())] = tat
+		Art.thing(self, tat, str(t["kind"]), px * 1.4, bool(t.get("reach", false)), bool(t.get("yours", false)))
 	# Who stands where. Someone at your place is on the engine's tile; when the engine moves them, the drawing
 	# walks there within a moment instead of jumping (as your own body does: ctl_inhabitant._glide).
 	drawn_at = {}
 	var feet := {}    # id -> where they stand on screen
 	var tiles := {}   # id -> the engine's tile
-	var people := []  # [feet, id, role, asleep, how far off the ground mid-step]: drawn from the back of the screen forward
+	var people := []  # [feet, id, role, asleep, how far off the ground mid-step, what they carry]: drawn back to front
 	var named := []   # those near enough to be named over their heads
 	var shared := {}  # tile -> how many are drawn on it: two on one tile fan out, for drawing only
 	var glides := {}
@@ -315,7 +331,8 @@ func _draw_game() -> void:
 		shared[tile] = int(shared.get(tile, 0)) + 1
 		feet[id] = spot
 		tiles[id] = tile
-		people.append([spot, id, str(p.get("role", "")), bool(p.get("asleep", false)), _step(now, id, px) if d > 0.02 else 0.0])
+		people.append([spot, id, str(p.get("role", "")), bool(p.get("asleep", false)), _step(now, id, px) if d > 0.02 else 0.0,
+				_carrying(p.get("carries", ""))])
 		if tile.distance_to(me) <= Game.NAME_TILES:
 			named.append(id)
 	_glide = glides
@@ -335,12 +352,17 @@ func _draw_game() -> void:
 		feet[id] = spot
 		tiles[id] = tile
 		people.append([spot, id, str(p.get("role", "")), bool(p.get("asleep", false)),
-				_step(now, id, px) if p.has("track") and not stopped.has(id) else 0.0])
+				_step(now, id, px) if p.has("track") and not stopped.has(id) else 0.0, _carrying(p.get("carries", ""))])
 		if p.get("reach", false) or hail.has(id) or stopped.has(id):
 			named.append(id)
 	var me_id := int(client.me["id"])
-	people.append([at, me_id, str(client.me.get("role", "")), bool(v["asleep"]), _step(now, me_id, px) if me.distance_to(_me_last) > 0.0005 else 0.0])
+	people.append([at, me_id, str(client.me.get("role", "")), bool(v["asleep"]), _step(now, me_id, px) if me.distance_to(_me_last) > 0.0005 else 0.0,
+			_carrying(v.get("carried", []))])
+	tiles[me_id] = me
 	_me_last = me
+	var walk_at := tiles.duplicate()
+	walk_at.merge(glides, true)  # someone at your place is drawn gliding to the engine's tile: they face that way
+	_track_walks(walk_at, dt)
 	# On the ground, under everyone: you (a steady pale ring), whom Enter's line would go to (a ring that
 	# breathes, in your colour) and whoever is speaking to you (a warm one). Three shapes of motion, not three hues.
 	var to: int = int(player.aim_now.get("to", -1)) if player.chat_open else player.near_to
@@ -357,17 +379,25 @@ func _draw_game() -> void:
 			if int(b["who"]) != to:
 				Look.ring(self, feet[int(b["who"])], px * 0.4, Color(Look.WARM, 0.9), 2.5, 0.15)
 	people.sort_custom(func(a, b): return a[0].y < b[0].y)
+	var hover := int(player.get("hover_id")) if player.get("hover_id") != null else -1
+	if feet.has(hover) or (hover == me_id):  # whoever the pointer is over: a warm ring at their feet
+		Look.ring(self, at if hover == me_id else feet[hover], px * 0.44, Color(1.0, 0.86, 0.55, 0.8), 1.5, 0.1)
 	for q in people:
 		var tall: float = px * (1.05 if q[1] == me_id else 1.0)
-		Art.person(self, q[0], q[2], tall, q[1], q[3], q[4])
+		Art.person(self, q[0], q[2], tall, q[1], q[3], q[4], int(_facing.get(q[1], 0)), float(_walk_phase.get(q[1], 0.0)), q[5])
 		drawn_at[q[1]] = q[0] - Vector2(0, tall * 0.94 + q[4])  # the top of their head
-		if q[3]:
-			Look.tag(self, drawn_at[q[1]] + Vector2(tall * 0.42, -6), "z z", 10, Look.MUTED, Look.EDGE, 0.8)
+	_draw_emotes(now, v, px, me_id)
 	# Past what your body can see the map dims; then the night, over the ground and the people, under every word.
 	_draw_fog(at, Game.clear_tiles(v, client.places, me) * k, 1.5 * k, 0.45, size)
-	var night := night_shade(fmod(client.display_tick(), float(client.ticks_per_day())) * 24.0 / client.ticks_per_day())
+	var hour := fmod(client.display_tick(), float(client.ticks_per_day())) * 24.0 / client.ticks_per_day()
+	var night := night_shade(hour)
 	if night > 0.0:
 		draw_rect(screen, Color(0.04, 0.06, 0.2, night))
+	WorldFX.overlay(self, size, hour)
+	for l in lit:  # lit windows, chimney smoke and lanterns, over the hour's tint: the hour and the home's name only
+		Art.place_night(self, l[0], l[1], k, hour, now, screen)
+	WorldFX.lantern_pool(self, at, k * 1.6, float(WorldFX.grade(hour)["glow"]) * 0.6)  # a little light to walk by
+	frame = {"lo": lo, "k": k, "origin": origin, "feet": feet.merged({me_id: at}), "things": thing_at}
 	for t in tags:  # a place's name on its top edge, kept on the screen
 		var tw := Look.width(t[0], Look.FS_SMALL) + 14.0
 		var top: Vector2 = Vector2(clampf(t[1].get_center().x, tw / 2.0 + 6.0, size.x - tw / 2.0 - 6.0),
@@ -413,13 +443,67 @@ func _draw_game() -> void:
 	for i in player.floaters.size():  # what you just got or gave rises beside your body and fades, one over another
 		var fl: Dictionary = player.floaters[i]
 		var age: float = now - float(fl["born"])
-		if age >= 0.0 and age < 1.8:
-			Look.tag(self, at + Vector2(px * 0.95, -px * 0.6 - i * 24.0 - 26.0 * Look.ease_out(age / 1.8)), str(fl["text"]), Look.FS,
-					Look.GOOD if fl["good"] else Look.BAD, Look.EDGE, clampf((1.8 - age) / 0.4, 0.0, 1.0) * Look.ease_out(age / 0.1), Look.bold())
+		var kind := str(fl.get("kind", "good" if fl.get("good", true) else "bad"))
+		WorldFX.callout(self, Look.bold(), at + Vector2(px * 0.95, -px * 0.6 - i * 24.0), str(fl["text"]), kind, age, Look.FS)
 	player.floaters = player.floaters.filter(func(x): return now - float(x["born"]) < 1.8)
 	_draw_game_e_list(now, size)
+	for o in overlays:
+		if o.is_valid():
+			o.call(self)
 	_draw_game_hud(now, v, size)
 	_draw_game_brief(now, size, v)
+
+
+static func _carrying(c) -> String:
+	## The kind of the first thing someone holds: a view's `carried` / `carries` list of {id, kind}, or a kind.
+	if c is Array:
+		return str(c[0].get("kind", "")) if not c.is_empty() and c[0] is Dictionary else ""
+	return str(c) if c != null else ""
+
+
+func _track_walks(tiles: Dictionary, dt: float) -> void:
+	## Which way each one faces and how far along a stride: from how they moved since the last frame (drawing only).
+	var phase := {}
+	var facing := {}
+	for id in tiles:
+		var was: Vector2 = _last_tile.get(id, tiles[id])
+		var d: Vector2 = tiles[id] - was
+		facing[id] = Art.facing_of(d) if d.length_squared() > 0.000001 else int(_facing.get(id, 0))
+		phase[id] = float(_walk_phase.get(id, 0.0)) + dt * 2.2 if d.length_squared() > 0.000001 else 0.0
+	_last_tile = tiles.duplicate()
+	_facing = facing
+	_walk_phase = phase
+
+
+func _draw_emotes(now: float, v: Dictionary, px: float, me_id: int) -> void:
+	## Little bubbles over heads, from what the view already says: asleep (zzz), asking you for something (!),
+	## the one whose answer you wait on (...), and any a controller sets on player.emotes {id: name}.
+	var marks := {}
+	for id in drawn_at:
+		if id != me_id and _is_asleep(v, id):
+			marks[id] = "zzz"
+	if bool(v.get("asleep", false)):
+		marks[me_id] = "zzz"
+	var ask := Game.ask_prompt(v)
+	if not ask.is_empty():
+		marks[int(ask["from"])] = "exclaim"
+	if player.pending.has("say_to"):
+		marks[int(player.pending["say_to"])] = "thinking"
+	var extra = player.get("emotes")
+	if extra is Dictionary:
+		for id in extra:
+			marks[int(id)] = str(extra[id])
+	for id in marks:
+		if drawn_at.has(id):
+			var bob := 1.5 * sin(now * 2.4 + float(id))
+			Art.emote(self, drawn_at[id] + Vector2(px * 0.3, -2.0 + bob), marks[id], px * 0.42, 0.95)
+
+
+func _is_asleep(v: Dictionary, id: int) -> bool:
+	for p in v.get("present", []) + v.get("seen", []):
+		if int(p["id"]) == id:
+			return bool(p.get("asleep", false))
+	return false
 
 
 static func _step(now: float, id: int, px: float) -> float:
@@ -598,7 +682,10 @@ func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
 		Look.keys(self, abox.position + Vector2(14, ts.y + 20.0), pairs, a)
 	# The keys that do something now, bottom left under the chat.
 	var kept := str(ui["talk_line"].text).strip_edges() != ""
-	var hints := [["Enter", "talk"], ["WASD", "walk"], ["E", "use"]]
+	var hints := [["Enter", "talk"], ["WASD", "walk"], ["E", "use"], ["M", "map"], ["J", "journal"]]
+	var convo = player.get("convo")
+	if convo != null and convo.visible and not player.chat_open and player.e_items.is_empty():
+		hints = [["Enter", "talk"], ["Esc", "leave"], ["WASD", "walk"], ["M", "map"], ["J", "journal"]]  # the stage is open (slice C)
 	if player.chat_open:
 		hints = [["Enter", "say it"], ["Esc", "back"]]
 	elif not player.e_items.is_empty():
