@@ -167,8 +167,8 @@ func _words() -> String:
 	if Promises.lines(vb, 3, names, 81) != ["Ari owes you a visit at the latest by bedtime tomorrow."]:
 		return "the list reads %s for a promise to come" % [Promises.lines(vb, 3, names, 81)]
 	# plans-1 (engine 83): a promise to come with a place and a time says them, kept by meeting there or by waiting
-	var meet := [{"by": 4, "to": 3, "kind": "come", "what": {}, "due": 114, "state": "open", "event": null,
-			"at": 108, "place": "woods"}]
+	var meet := [{"by": 4, "to": 3, "kind": "come", "what": {}, "due": 111, "state": "open", "event": null,
+			"at": 105, "place": "woods", "time": "dusk"}]  # plan-hours: the word is the clause's, its hour the villager's own
 	var plan := [
 		ev.call(50, "contract", 4, 81, {"parties": [4, 3], "with": 3, "clauses": meet, "proposed": 1, "vow": 49}),
 		ev.call(51, "kept", 4, 108, {"contract": 50, "clause": 0, "to": 3, "gives": {}, "place": "woods"}),

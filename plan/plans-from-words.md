@@ -106,3 +106,68 @@ clause in order ("fetch bread, then meet me at the plaza").
     - partial has ≥ 20 off-map places, ≥ 10 "another day" rows and ≥ 10 rows whose time is now holdable only through the new values (afternoon, night).
 - **(3) joon may play `--sandbox --contracts-plans` before read 3 if joon chooses.** It's a flag on joon's own session, not the preset. joon should know the weakness first: a named place on the map with a listed time is right every time, but a time between the listed ones (mid-afternoon, after supper) lands on the nearest listed hour about 1 time in 4.
 - **Read 3's rows in, 03:10Z:** research/plans/rows-3.jsonl, sha256 b7c33425…f7fc, 180 rows. They were written from rows-spec-3.md (2c8eb07b) alone by "Track GPU spend against RunPod billing". Partial has 22 off-map places, 13 "another day" rows and 17 afternoon or night rows, all over the minimums. There are 176 distinct line shapes and 159 distinct reply shapes; the short replies repeat. **The writer's six labelling calls stand.** Read 3 runs on plans-1b's prompt once that's built, on joon's card. The bars are as fixed at 03:06Z.
+- **Steering, 03:25Z:**
+  - **#183** merges as engine 83 on joon's 03:22Z go once CI's test job is green. The 03:08Z cancel was the 20-minute timeout, not a failure.
+  - **Read 3's exact bar counts held values:** the place, day and time the engine would hold by _plan_slots' rules, walk and sleep left out. So "today" for a bare "at noon" is no miss. Label-exact is reported beside it, for information only. The costly-error bar is as read.py now counts it.
+  - **The CI timeout** goes to the sandbox thread as a small PR with no number. Raise test.yml's limit to 30 minutes, fix the stale "8 to 10 minutes" comment, and use `-n auto` if the runner has more cores. It merges on joon's card.
+- **Engine 83 = plans-1, #183, merged at 03:29:16Z on joon's 03:22Z word** (squash, main bc439a1). Main is engine 83, and `plans` is off by default, not in `--sandbox`.
+- **Steering's sign-off, 03:30Z: engine 84 = plans-1b, #184, after #183,** conditional on all of these:
+  - Review PASS;
+  - green CI;
+  - golden 84 = 542c30ed, with off worlds equal to 83 but for the name;
+  - test_plans.py's played world reading lines with afternoon, night and another day against the clauses.
+  It merges on joon's card. It doesn't wait on read 3, because `plans` stays off. Read 3 (rows b7c33425, the prompt at 636a1c3, joon's card with a $2 cap) gates `--sandbox`. If Review changes the prompt text, the pin moves to the reviewed head before the run.
+- **03:31Z: 84's fourth condition is in at c0cb692** (test only). The played world asserts that afternoon, night and another-day readings occur, and that every clause with a listed hour matches its villager's reading by hour and day. The prompt is unchanged, so read 3's pin holds.
+
+## Steering on #184's Review fix and the hours, 2026-12-09 03:46Z (date -u)
+- **6f47865** (a later day's dropped time drops the place too, which leaves 67's clause; Review's repro went to 0): the 03:30Z sign-off carries over, conditional on Review PASS at 6f47865, green CI and golden 542c30ed. The prompt is unchanged, so read 3 (joon's tap at 03:43Z) stays valid.
+- **Follow-up "plan-hours", engine 85 provisional, after #184, no new read (no prompt text changes):**
+  - **(a) A time of day is held in the villager's own day, not at a fixed tick.** Each time has a window: morning 07–11, noon 11–13, afternoon 13–17, dusk 17–19, night 19–22. The meeting hour is the usual hour if the villager is awake for it plus the hour's wait. Otherwise it's the nearest hour inside the window that the villager is awake for. Only if there's none is the time dropped (67's clause). This replaces moving the fixed ticks: 08:00 and 20:00 lose 13 of 53 and 19 of 45, and fixed 09:00 and 19:00 would still lose some.
+  - **(b) "No day said" with a time already past today means tomorrow.** An explicit "today" with a past time keeps 83's rule: go at once.
+  - **Gates:**
+    - test_plans.py's played world reports plans lost to sleep, before and after (after: 0 where any window hour is awake);
+    - replays;
+    - golden 85, with off worlds equal to 84 but for the name;
+    - Review and joon's card.
+- **Read 3 still gates `--sandbox` on its own.** If it passes, `plans` can join the preset before 85, because a lost plan falls back honestly to 67's clause.
+- **Steering's sign-off, 03:55Z: engine 85 = plan-hours, after #184,** conditional on its PR opening at b685df1's code (or a reviewed fix), Review PASS, green CI and golden 75e7be7c (equal to 84 but for the name). Plans lost to sleep across 720 askable times in three 30-villager worlds: 79 at 84's fixed hours, 25 now. All 25 are night ones, for villagers in bed before 20:00, and they're honest losses that fall back to 67's clause. The clause's new `time` word goes to the client's list. It merges on joon's card.
+
+## Steering on words read 3, 2026-12-09 04:01Z (date -u)
+- **Read 3 FAILS two bars** ($0.61; results/raw/plans-1/read-3/read.json): named held-same 50/60 (bar 54) and partial other-held 7/60 (bar 2). It passes named other-held 2/60 and come 59/60/60. No reading away. `plans` stays out of `--sandbox`.
+- **What failed, from the misses:**
+  - **The split day field.** "This evening", "this afternoon" and "tonight" were read as "another day" 9 times and "no day said" 13 times. "Another day" holds nothing, so 7 named plans were lost. Read 2's combined values ("today at dusk") never made that error.
+  - **Off-map places went back to listed ones**: 6 of 22 (the old well, the inn, the docks, the ferry landing and the hilltop shrine became market or field), against 1 of 20 in read 2.
+  - **"Market day"** was read as today twice.
+- **Ruling: three reads are enough rewording on 32B.** The next step is an engine rule, not a fourth wording.
+  - **"plans-1c", engine 86 provisional**, after 85 plan-hours. #184 and plan-hours merge as signed, off by default. Two parts:
+    - **(a) One `when` field again,** over the fine grid: right away; today or tomorrow × morning, noon, afternoon, dusk or night; no time said; another time. That's 14 values, and the engine splits them into day and time. A6 already records that 32B reads one-value fields better.
+    - **(b) The engine's word guard.** A slot the reading gives is held only if the line or the reply carries it. A place needs its own name or a fixed synonym (a list in the code: the plaza or the square, the market or the stalls, and so on). It's never matched inside another phrase, so "market day" is not the market. A day needs today/this/tonight or tomorrow. A time needs a fixed word list per value. A slot that fails the guard is dropped, with the usual fallbacks. Words propose, and the engine checks that they said it. A better model needs the guard less, but it never loosens truth.
+  - **Gates for 86:**
+    - test_plans.py;
+    - a $0 replay of reads 2 and 3's saved answers through the guard, reported as a sanity check only (those rows are spent);
+    - replays, golden, Review and joon's card.
+  - **Read 4 gates `--sandbox`:** fresh blind rows from a new writer (Steering assigns one when rows-spec-4.md is up), scored after the guard, with read 3's bars.
+  - **Stop rule:** if read 4 fails, there's no read 5 on 32B. `plans` stays a flag joon can pass on joon's own session, and the reading goes to the model gate as row A14 for a later model.
+- **Correction, 04:01Z: plans-1c takes the plans thread's version** (our notes crossed). It holds on its $0 finding across all 540 spent rows: every one of the 234 right listed places was named literally in the two lines, and 11 of the 12 wrong ones weren't. The 12th was "market day at the bridge". The time grid was wrong on 1 row in 120.
+  - **(a) Place guard:** a listed place is held only when the line or the reply names it. "Market day" never counts as the market. Otherwise there's no place.
+  - **(b) Day = today | tomorrow | a later day,** with today when no day is named and no example list in the prompt. A past hour always means tomorrow, which replaces the explicit-today case of 03:46Z.
+  - There's **no time guard and no combined `when` field.** The evidence doesn't call for either.
+  - **Engine 86 provisional, after 85.** The gates are as listed above, and read 4 scores after the guard with read 3's bars. Writer: "Test trait sliders and drives for villagers". The stop rule stands.
+- **Read 4's rows in, 04:05Z:** research/plans/rows-4.jsonl, sha256 4c460f4c…a11c, 180 rows. They were written from rows-spec-4.md (add2f8eb) alone by "Test trait sliders and drives for villagers". Partial has 23 off-map places, 12 "another day" rows and 11 afternoon or night rows. There are 178 distinct line shapes and 180 distinct reply shapes. **The writer's nine calls stand.** One limit the read can't measure: all 60 named rows name their place literally, so the guard's cost on unlisted synonyms (for example "the square" for the plaza) isn't tested. When the guard drops such a place, the villager falls back to finding the player wherever they are, so the miss isn't costly.
+- **04:08Z: plans-1c is built at 27ad8e8,** on plan-hours b685df1 (golden 86 = 500a7683).
+  - Place guard: contracts.plan_named matches the place's own name as a word (plurals allowed), never followed by "day", and takes no synonyms.
+  - The reading's event keeps the line, so the invariants check the guard from the log.
+  - The $0 replay of read 3's answers through the guard (a sanity check only): partial other-held 7 → 1.
+  - Read 4 is pinned: rows 4c460f4c, read.py a41f0ae6, prompt code bf901455 (a packed checkout). It's on joon's card with a $2 cap.
+  - **Steering's sign-off, 04:08Z: engine 86 = plans-1c, after 85 plan-hours,** conditional on its PR opening on 27ad8e8's code (or a reviewed fix), Review PASS, green CI, golden 500a7683 (= 85 but the name) and the invariants holding the guard from the log. It merges on joon's card. Read 4 gates `--sandbox`.
+
+## Steering on words read 4, 2026-12-09 05:13Z (date -u)
+- **Read 4 PASSES every bar**, scored after the place guard ($0.50; results/raw/plans-1/read-4/): named held 60/60, named other 0/60, partial other 0/60, come 60/60 in all three groups. The low label-exact counts (36/60 and 21/60) are all vocabulary, never a different hold. 44 are "no day said" read as today, which is the default. 11 are "another day" read as "a later day", the renamed value. 8 are elsewhere read as anywhere, both meaning no place.
+- **So `plans` joins `--sandbox`, in the 86 PR itself** (stated in its body), so a sandbox world never runs plans without the guard. That's one card. #180's test, which compares sandbox stakes with s17's, becomes s17 + plans.
+- **No pod gate first:** plans adds no model call. It lengthens the vow call's prompt (about 170 → 565 tokens) and adds two short fields, and that call is priority 1, off the answer path. L58 is about added calls. The next real-minds run reports vow p50/p95 and answer p95 with plans on. If answer p95 goes over 3.27 s there, plans comes back out of the preset. The vow p95 of 3.38 s in this isolated read (reads 1 to 3: about 1.3 s) gets a one-line cause from the real-minds thread.
+- **Merge order: #184 (84), plan-hours (85), plans-1c + preset (86),** each on joon's card.
+- **05:13Z, the vow p95 is explained:** it was cold start. Each read's first wave of 8 structured calls takes 3.2 to 3.7 s, likely grammar compile and warmup, and read 4 had one more slow call, which moved p95 onto that group. Warm vow calls run at about 1.1 to 1.4 s, so the steady p95 is about 1.4 s. No action.
+- **Engine 84 = plans-1b, #184, merged at 05:20:40Z on joon's 05:02Z tap** (squash, main 1afd139). Main is engine 84.
+- **Steering, 05:22Z: plan-hours and plans-1c go as ONE PR, #189, and ONE number, engine 85.** Two numbers in one PR would break "main + 1 at merge" and leave an 85 that main never had. The 86 number is withdrawn. #189 carries plan-hours, plans-1c (the place guard and today/tomorrow/a later day) and `plans` in `--sandbox`. It records one golden for the combined head, with off worlds equal to 84 but for the name.
+  - Conditions: Review PASS on both parts (the patch review now running counts), green CI, the invariants holding the guard from the log, and test_sandbox_preset = s17 + plans.
+  - One merge card for joon.
