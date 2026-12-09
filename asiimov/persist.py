@@ -106,7 +106,7 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
           hold: bool = False, relay: bool = False, voice: bool = False, contracts: bool = False,
           come: bool = False, propose: bool = False, vows: bool = False, meet: bool = False,
           hearsay: bool = False, between: bool = False, plans: bool = False,
-          plans_mine: bool = False) -> Run:
+          plans_mine: bool = False, goods: dict | None = None) -> Run:
     """Start a new world in `out`. Refuses a directory that already holds a log. `talk`: talk-1's parameters
     (sim.TALK_DEFAULTS) where they differ, recorded in genesis; a world without them is a default world.
     `things`: things-1's parameters (things.DEFAULTS), recorded in genesis; a world without them has no things.
@@ -127,7 +127,9 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
     `between`: contract-3's part of the contracts stake, with `propose`: a villager short of food asks the one it
     talks with, by rule, for a loan or food later, and that one's nature answers. `plans`: plans-1's part of the
     contracts stake, with `vows`: a promise to come keeps the place and the time its words name. `plans_mine`:
-    plans-2a's part, with `plans`: a meeting at a place the player's own line names is the player's word too."""
+    plans-2a's part, with `plans`: a meeting at a place the player's own line names is the player's word too.
+    `goods`: economy-1's parameters (goods.DEFAULTS), recorded in genesis: a trade's input is a good that is made,
+    held, sold from stock and used up, and healers make remedies; a world without them has none."""
     if plans_mine and not plans:
         raise ValueError("plans_mine needs plans")
     if plans and not vows:
@@ -158,17 +160,18 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
            "days": days, "mind": mind_kind, "model": getattr(mind, "model", None), **({"talk": talk} if talk else {}),
            **({"things": things} if things else {}), **({"hold": HOLD} if hold else {}),
            **({"relay": stake} if relay else {}), **({"contracts": cstake} if contracts else {}),
-           **({"meet": MEET} if meet else {})}
+           **({"meet": MEET} if meet else {}), **({"goods": goods} if goods else {})}
     _atomic_write(os.path.join(out, "run.json"), json.dumps(cfg, indent=1))
     pop = None
-    if talk or things or hold or relay or contracts or meet:
+    if talk or things or hold or relay or contracts or meet or goods:
         pop = generate_population(seed, agents)
         pop["stakes"] = {**json.loads(json.dumps(DEFAULT_STAKES)), **({"talk": dict(talk)} if talk else {}),
                          **({"things": json.loads(json.dumps(things))} if things else {}),
                          **({"hold": dict(HOLD)} if hold else {}),
                          **({"relay": json.loads(json.dumps(stake))} if relay else {}),
                          **({"contracts": dict(cstake)} if contracts else {}),
-                         **({"meet": dict(MEET)} if meet else {})}
+                         **({"meet": dict(MEET)} if meet else {}),
+                         **({"goods": json.loads(json.dumps(goods))} if goods else {})}
     run = Run(out, Sim(seed, agents, mind, genesis=pop, order=order, workers=workers), player, 0, 0, snapshot_every,
               days)
     run._append()

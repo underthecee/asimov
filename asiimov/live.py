@@ -44,6 +44,7 @@ from .llm import SCHEMAS
 from .minds import NoisyMind, ScriptMind, StubMind
 from .sim import (CONSENTS, ENGINE_VERSION, GO_ACTS, HAIL_ACTS, HAND_ACTS, OFFER_ACTS, THING_ACTS, PLAYER_ACTIONS, SAY_ACTS, SAY_MAX, SUB, TALK_DEFAULTS, TALK_MOVES, WALK_ACTS,
                   TICKS_PER_DAY, act_cost, offer_empty, offer_side_ok)
+from .goods import DEFAULTS as GOODS_DEFAULTS
 from .things import DEFAULTS as THING_DEFAULTS
 from .worldmap import bounds, on_map
 
@@ -84,7 +85,7 @@ class LiveRunner:
                  talk: dict | None = None, things: dict | None = None, hold: bool = False, relay: bool = False,
                  voice: bool = False, contracts: bool = False, come: bool = False, propose: bool = False,
                  vows: bool = False, meet: bool = False, hearsay: bool = False, between: bool = False,
-                 plans: bool = False, plans_mine: bool = False):
+                 plans: bool = False, plans_mine: bool = False, goods: dict | None = None):
         self.out = out
         self.mind = mind
         if os.path.exists(os.path.join(out, "events.jsonl")):
@@ -95,7 +96,7 @@ class LiveRunner:
                                      mind_kind=mind_kind, talk=talk, things=things, hold=hold, relay=relay,
                                      voice=voice, contracts=contracts, come=come, propose=propose, vows=vows,
                                      meet=meet, hearsay=hearsay, between=between, plans=plans,
-                                     plans_mine=plans_mine)
+                                     plans_mine=plans_mine, goods=goods)
             self.reopened = False
         self.sim = self.run.sim
         self.intents: dict[str, dict] = {}  # intent id -> {status, tick, slot, act, event | reason}
@@ -1434,6 +1435,10 @@ def main(argv=None):
                     help="contract-3, a new world only, with --contracts-propose: a villager short of food today asks "
                          "the one it talks with, by rule, to lend it 1 food or to bring it 1 food later, and that "
                          "one's nature answers; the promise is kept, broken and made good as any. Part of --sandbox")
+    ap.add_argument("--goods", action="store_true",
+                    help="economy-1, a new world only: a trade's input is a good (wood, tools) that is made at work, "
+                         "held, sold from the maker's stock and used up a working day at a time, and healers make "
+                         "remedies that cut a sickness short. Not part of --sandbox")
     ap.add_argument("--typed", action="store_true",
                     help="text-1, a new world only: a line typed with no chip may be given 1 food, on the decision "
                          "already held (consent private or nature). A script mind needs --hear-url to hear an ask. Part of --sandbox")
@@ -1536,10 +1541,13 @@ def main(argv=None):
                         relay=args.relay, voice=args.relay_voice, contracts=args.contracts, come=args.relay_come,
                         propose=args.contracts_propose, vows=args.contracts_vows, meet=args.meet_work,
                         hearsay=args.relay_hearsay, between=args.contracts_between, plans=args.contracts_plans,
-                        plans_mine=args.contracts_plans_mine)
+                        plans_mine=args.contracts_plans_mine,
+                        goods=json.loads(json.dumps(GOODS_DEFAULTS)) if args.goods else None)
     preset = "; --sandbox sets it, so reopen this world without --sandbox" if args.sandbox else ""
     if args.contracts and "contracts" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --contracts; it applies to a new world{preset}")
+    if args.goods and "goods" not in runner.sim.state.get("stakes", {}):
+        raise SystemExit(f"{args.out} was started without --goods; it applies to a new world")
     if args.things and "things" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --things; it applies to a new world{preset}")
     if args.hold and "hold" not in runner.sim.state.get("stakes", {}):

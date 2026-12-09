@@ -48,6 +48,8 @@ An inhabitant sends only `act` (anything else gets `scope`). After an hour (6 ti
 villager's own mind deliberates again; the next `act` takes the body back (plan/player-body-spec.md).
 It gets:
 - `welcome`: `world` is `{map, ticks_per_day, me: {id, name, role, family, home}, family: [{id, name, role}], people: [{id, name, role}]}`,
+  and, only in a world that has goods (economy-1), `goods`: `[{id, label, plural, price, maker_role, use, user_roles}]`,
+  the world's goods as a table (`use` is `work` for a day's input or `sick` for a remedy), so a client hardcodes none;
   plus `view_tick`, `paused`, `tps`, `verbs` (`act` only), its first `view`, and `talk`: `{consent, typed}`
   (text-1). `typed: 1` means a line said with no `move` may be given 1 food, so the say box needs no chip hint;
   `consent` is `nature`, `mind` or `private` (who answers a line said with a chip). The villager's decision is
@@ -89,6 +91,8 @@ It gets:
   body in that place or beside it; one in the open, within 6 tiles. `carried` lists what is in the body's
   hands, `{id, kind}`. `offer` gains `take`, `use` and `drop` (the ids of the things each may name) and
   `hand` (who is in reach and awake, while something is carried). A world without things has none of these.
+  With economy-1, in a world that has goods: `goods` is the body's count of each of the world's goods,
+  `{"wood": n, "tools": n, "remedy": n}`, beside `food` and `coin`. A world without goods has no such field.
   With deal-1: `offer.offer` lists who an offer can be put to (anyone awake and in reach), and, in a world
   that has things, each `present` entry and each `seen` entry in reach carries `carries`, what is in that
   villager's hands, `[{id, kind}]` (what an offer may ask them for).
