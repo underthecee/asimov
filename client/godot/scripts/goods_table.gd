@@ -94,8 +94,8 @@ static func is_none_to_sell(ev: Dictionary) -> bool:
 
 
 static func _other(d: Dictionary, names: Dictionary) -> String:
-	## The name of whom a receipt was with, if the body knows it.
-	for k in ["target", "with", "from"]:
+	## The name of whom a receipt was with, if the body knows it. A supply buy's receipt names its seller `to`.
+	for k in ["to", "target", "with", "from"]:
 		if typeof(d.get(k)) in [TYPE_INT, TYPE_FLOAT] and names.has(int(d[k])):
 			return str(names[int(d[k])])
 	return ""

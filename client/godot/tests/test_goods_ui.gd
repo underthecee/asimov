@@ -44,9 +44,9 @@ func _init() -> void:
 	check(say.call({"kind": "made", "actor": 1, "data": {"goods": {"tools": 1}}}) == "Made 1 tools.", "made")
 	check(say.call({"kind": "spent", "actor": 1, "data": {"goods": {"wood": 1}}}) == "Used 1 wood.", "spent wood")
 	check(say.call({"kind": "spent", "actor": 1, "data": {"goods": {"remedy": 1}}}) == "Took 1 remedy.", "spent remedy")
-	check(say.call({"kind": "receipt", "actor": 1, "data": {"ok": true, "target": 4, "goods": {"tools": 1}}}) == "Bought 1 tools from Ari Kaor.", "a buy")
+	check(say.call({"kind": "receipt", "actor": 1, "data": {"action": "trade", "ok": true, "why": "supplied", "to": 4, "coin": 1, "goods": {"tools": 1}}}) == "Bought 1 tools from Ari Kaor.", "a buy, as the engine sends it")
 	check(say.call({"kind": "receipt", "actor": 1, "data": {"ok": true, "goods": {"wool": 2}}}) == "Bought 2 wool.", "a buy of a good from tomorrow")
-	var none := {"kind": "receipt", "actor": 1, "data": {"ok": false, "why": "none to sell", "target": 4}}
+	var none := {"kind": "receipt", "actor": 1, "data": {"action": "trade", "ok": false, "why": "none to sell", "to": 4}}
 	check(GoodsTable.is_none_to_sell(none) and say.call(none) == "Ari Kaor had none to sell.", "none to sell: %s" % say.call(none))
 	check(say.call({"kind": "receipt", "actor": 1, "data": {"ok": false, "why": "None to sell", "target": 9}}) == "None to sell.", "none to sell, unnamed")
 	check(not GoodsTable.is_none_to_sell({"kind": "deal", "data": {"ok": false, "why": "none to sell"}}), "a deal isn't a shortage")
@@ -91,7 +91,7 @@ func _init() -> void:
 	var evs := [
 		{"id": 10, "tick": 80, "kind": "made", "actor": 1, "data": {"goods": {"tools": 1}}},
 		{"id": 11, "tick": 81, "kind": "spent", "actor": 1, "data": {"goods": {"remedy": 1}}},
-		{"id": 12, "tick": 82, "kind": "receipt", "actor": 1, "data": {"ok": false, "why": "none to sell", "target": 4}},
+		{"id": 12, "tick": 82, "kind": "receipt", "actor": 1, "data": {"action": "trade", "ok": false, "why": "none to sell", "to": 4}},
 		{"id": 13, "tick": 83, "kind": "made", "actor": 4, "data": {"goods": {"wood": 1}}},
 	]
 	j.take_events(evs, 1, names, {}, tbl)
@@ -110,7 +110,7 @@ func _init() -> void:
 	j.free()
 
 	# the stage: a buy from them or their shortage is in the thread; the E list says whom it is with; narrow screens
-	var seen := [evs[2], {"id": 20, "tick": 85, "kind": "receipt", "actor": 1, "data": {"ok": true, "target": 4, "goods": {"tools": 1}}},
+	var seen := [evs[2], {"id": 20, "tick": 85, "kind": "receipt", "actor": 1, "data": {"action": "trade", "ok": true, "why": "supplied", "to": 4, "coin": 1, "goods": {"tools": 1}}},
 			{"id": 21, "tick": 86, "kind": "receipt", "actor": 1, "data": {"ok": true, "target": 5, "goods": {"tools": 1}}},
 			{"id": 22, "tick": 86, "kind": "receipt", "actor": 1, "data": {"ok": true, "action": "walk"}}]
 	check(ConvoStage.goods_events(seen, 1, 4).map(func(e): return int(e["id"])) == [12, 20], "the stage's goods lines with Ari")
