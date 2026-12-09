@@ -1,4 +1,5 @@
 """scripts/web_play.py: the browser gateway's frames, files, checks and proxy, against a real live world and a fake."""
+import ast
 import asyncio
 import importlib.util
 import json
@@ -752,8 +753,9 @@ def test_launch_comes_ready_and_stops_cleanly(tmp_path):
         assert set(info) == {"port", "url", "upstream", "live_pid"}
         cmd = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(info["live_pid"])], capture_output=True,
                              text=True).stdout
-        token = cmd.split("--token ")[1].split()[0]
-        assert len(token) >= 24 and token not in ready.read_text()
+        assert "--token" not in cmd and "asiimov.live" in cmd
+        HEX = re.compile(r"\b[0-9a-f]{48}\b")
+        assert not HEX.search(cmd) and not HEX.search(ready.read_text())
 
         async def check():
             port = info["port"]
@@ -765,15 +767,24 @@ def test_launch_comes_ready_and_stops_cleanly(tmp_path):
             st = await until(up, 20, 0.1)
             assert st and len(st["world"]["villagers"]) == 8 and st["world"]["paused"] is True
             for path in ("/", "/api/status"):
-                assert token.encode() not in (await http(port, path))[2]
+                assert not HEX.search((await http(port, path))[2].decode("utf-8", "replace"))
+            r, w = await wp.ws_connect(info["upstream"], 5)  # asiimov.live itself: no token, no entry
+            w.write(wp.encode_frame(1, json.dumps(hello(scope="god", since=0)).encode(), mask=True))
+            op, pl = await asyncio.wait_for(wp.read_message(r, masked=False, max_size=1 << 30), 10)
+            m = json.loads(pl)
+            assert op == 1 and (m["type"], m["reason"]) == ("error", "bad_token")
+            op, pl = await asyncio.wait_for(wp.read_message(r, masked=False, max_size=1 << 30), 10)
+            assert op == 8 and wp.parse_close(pl)[1] == "bad_token"
+            w.close()
             c = await Client.open(port)
             c.send(hello(scope="inhabitant", agent=2))
-            assert (await c.recv())["type"] == "welcome"
+            assert (await c.recv())["type"] == "welcome"  # the gateway holds the token asiimov.live checks
             c.close()
         asyncio.run(check())
         p.send_signal(signal.SIGINT)
         assert p.wait(timeout=60) == 0
         assert (out / "events.jsonl").exists()
+        assert any(r.get("kind") == "refused" and r.get("reason") == "bad_token" for r in side(out))
         assert subprocess.run(["ps", "-p", str(info["live_pid"])], capture_output=True).returncode != 0
     finally:
         if p.poll() is None:
@@ -789,7 +800,13 @@ def test_launch_argument_checks():
                  ["--launch", "--out", "x", "--", "--port", "1"], ["--launch", "--upstream", "ws://x/"],
                  ["--launch", "--out", "x", "--", "--hos", "0.0.0.0"],
                  ["--launch", "--out", "x", "--", "--tok=abc"],
-                 ["--upstream", "ws://x/", "--", "--sandbox"], []):
+                 ["--upstream", "ws://x/", "--", "--sandbox"], [],
+                 ["--launch", "--out", "x", "--", "--token-file", "f"],
+                 ["--launch", "--out", "x", "--", "--start-tick", "5"],
+                 ["--launch", "--out", "x", "--", "--start=5"],
+                 ["--launch", "--out", "x", "--", "--token-f=x"],
+                 ["--upstream", "ws://x/", "--digest"],
+                 ["--launch", "--out", "x", "--digest", "x/d.md"]):
         with pytest.raises(SystemExit) as e:
             wp.parse_args(argv)
         assert e.value.code == 2, argv
@@ -1185,3 +1202,113 @@ def test_start_page_spotlight_markup(tmp_path):
     f.write_text(js)
     node = subprocess.run(["node", "--check", str(f)], capture_output=True, text=True)
     assert node.returncode == 0, node.stderr
+
+
+def test_launcher_command_keeps_the_token_out_of_argv_and_steps_natively_only_when_new(tmp_path):
+    out = tmp_path / "world"
+    L = wp.Launcher(str(out), agents=8, start_tick=48)
+    cmd = L.command()
+    assert L.token not in " ".join(cmd) and "--token" not in cmd
+    assert L.env()["ASIIMOV_LIVE_TOKEN"] == L.token
+    assert cmd[cmd.index("--start-tick") + 1] == "47" and L.native_to == 47
+    out.mkdir()
+    (out / "events.jsonl").write_text("")
+    assert "--start-tick" not in L.command() and L.native_to is None
+    for L in (wp.Launcher(str(tmp_path / "w1"), start_tick=1), wp.Launcher(str(tmp_path / "w2"), start_tick=48,
+                                                                          native=False)):
+        assert "--start-tick" not in L.command() and L.native_to is None
+
+
+def test_launch_new_world_steps_natively_then_once_over_the_socket(tmp_path):
+    out = tmp_path / "world"
+    lw = _Launched(tmp_path, out, "--paused", "--start-tick", "12")
+    try:
+        st = lw.status(lambda s: s["upstream"]["up"] and s["stakes"]["known"])
+        assert st, "the observer never knew where people are"
+        assert st["world"]["view_tick"] == 12 and st["stakes"]["known"] is True
+    finally:
+        assert lw.stop() == 0
+    assert len(_steps(out)) == 12
+    assert len([r for r in side(out) if r.get("kind") == "control" and r.get("op") == "step"]) == 1
+    assert "stepped to tick 11" in (out / "live.log").read_text()
+    ref = str(tmp_path / "ref")
+    runner = live.LiveRunner(ref, StubMind(), 1, 8, mind_kind="stub")
+    for _ in range(12):
+        runner.step()
+    runner.close()
+    with open(os.path.join(ref, "events.jsonl"), "rb") as f:
+        assert (out / "events.jsonl").read_bytes() == f.read()
+    lw = _Launched(tmp_path, out, "--paused", "--start-tick", "15", name="ready2.json")
+    try:
+        st = lw.status(lambda s: s["upstream"]["up"] and s["world"]["view_tick"] == 15)
+        assert st and st["world"]["view_tick"] == 15
+    finally:
+        assert lw.stop() == 0
+    assert len(_steps(out)) == 15
+
+
+def test_launch_writes_the_digest_on_stop(tmp_path):
+    out = tmp_path / "world"
+    lw = _Launched(tmp_path, out, "--paused", "--start-tick", "6", "--digest")
+    try:
+        assert lw.status(lambda s: s["upstream"]["up"])
+
+        async def play():
+            c = await Client.open(lw.info["port"])
+            c.send(hello(scope="inhabitant", agent=2))
+            assert (await c.recv())["type"] == "welcome"
+            c.close()
+        asyncio.run(play())
+    finally:
+        assert lw.stop() == 0
+    err = lw.p.stderr.read().decode()
+    dg = tmp_path / "world.digest.md"
+    assert dg.exists() and dg.read_text().startswith("# "), err
+    assert re.search(r"digest: .*world\.digest\.md \(\d+ sessions, \d+ moments, \d+ could-nots\)", err), err
+    assert not list(out.rglob("*.digest.md"))
+
+
+def test_web_play_is_stdlib_only():
+    tree = ast.parse(open(SCRIPT, encoding="utf-8").read())
+    names = []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            names += [a.name for a in n.names]
+        elif isinstance(n, ast.ImportFrom):
+            assert n.level == 0, "a relative import"
+            names.append(n.module or "")
+    assert names and not [x for x in names if x == "asiimov" or x.startswith("asiimov.")]
+
+
+def test_launch_reopen_and_digest_work_from_another_cwd(tmp_path):
+    """Relative --out and --digest resolve against the caller's cwd, even though asiimov.live runs in REPO_ROOT."""
+    work = tmp_path / "elsewhere"
+    work.mkdir()
+    for step_to, ready_name in ((4, "r1.json"), (6, "r2.json")):
+        ready = work / ready_name
+        p = subprocess.Popen(
+            [sys.executable, SCRIPT, "--launch", "--out", "relworld", "--agents", "8", "--paused",
+             "--start-tick", str(step_to), "--port", "0", "--ready-file", str(ready),
+             "--build", str(tmp_path / "nobuild"), "--digest"],
+            cwd=str(work), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            deadline = time.monotonic() + 90
+            while not ready.exists() and p.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.1)
+            assert ready.exists(), p.communicate(timeout=5)
+            info = json.loads(ready.read_text())
+
+            async def check():
+                async def reached():
+                    st = json.loads((await http(info["port"], "/api/status"))[2])
+                    return st if st["upstream"]["up"] and st["world"]["view_tick"] == step_to else None
+                return await until(reached, 20, 0.1)
+            assert asyncio.run(check()) is not None
+        finally:
+            if p.poll() is None:
+                p.send_signal(signal.SIGINT)
+            assert p.wait(timeout=60) == 0
+    assert (work / "relworld" / "events.jsonl").exists()
+    assert (work / "relworld.digest.md").exists() and (work / "relworld.digest.md").read_text().startswith("# ")
+    assert wp.parse_args(["--launch", "--out", "x", "--", "--mi", "llm"]).llm is True
+    assert wp.parse_args(["--launch", "--out", "x", "--", "--min=llm"]).llm is True
