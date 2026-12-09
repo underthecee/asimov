@@ -106,3 +106,27 @@ clause in order ("fetch bread, then meet me at the plaza").
     - partial has ≥ 20 off-map places, ≥ 10 "another day" rows and ≥ 10 rows whose time is now holdable only through the new values (afternoon, night).
 - **(3) joon may play `--sandbox --contracts-plans` before read 3 if joon chooses.** It's a flag on joon's own session, not the preset. joon should know the weakness first: a named place on the map with a listed time is right every time, but a time between the listed ones (mid-afternoon, after supper) lands on the nearest listed hour about 1 time in 4.
 - **Read 3's rows in, 03:10Z:** research/plans/rows-3.jsonl, sha256 b7c33425…f7fc, 180 rows. They were written from rows-spec-3.md (2c8eb07b) alone by "Track GPU spend against RunPod billing". Partial has 22 off-map places, 13 "another day" rows and 17 afternoon or night rows, all over the minimums. There are 176 distinct line shapes and 159 distinct reply shapes; the short replies repeat. **The writer's six labelling calls stand.** Read 3 runs on plans-1b's prompt once that's built, on joon's card. The bars are as fixed at 03:06Z.
+- **Steering, 03:25Z:**
+  - **#183** merges as engine 83 on joon's 03:22Z go once CI's test job is green. The 03:08Z cancel was the 20-minute timeout, not a failure.
+  - **Read 3's exact bar counts held values:** the place, day and time the engine would hold by _plan_slots' rules, walk and sleep left out. So "today" for a bare "at noon" is no miss. Label-exact is reported beside it, for information only. The costly-error bar is as read.py now counts it.
+  - **The CI timeout** goes to the sandbox thread as a small PR with no number. Raise test.yml's limit to 30 minutes, fix the stale "8 to 10 minutes" comment, and use `-n auto` if the runner has more cores. It merges on joon's card.
+- **Engine 83 = plans-1, #183, merged at 03:29:16Z on joon's 03:22Z word** (squash, main bc439a1). Main is engine 83, and `plans` is off by default, not in `--sandbox`.
+- **Steering's sign-off, 03:30Z: engine 84 = plans-1b, #184, after #183,** conditional on all of these:
+  - Review PASS;
+  - green CI;
+  - golden 84 = 542c30ed, with off worlds equal to 83 but for the name;
+  - test_plans.py's played world reading lines with afternoon, night and another day against the clauses.
+  It merges on joon's card. It doesn't wait on read 3, because `plans` stays off. Read 3 (rows b7c33425, the prompt at 636a1c3, joon's card with a $2 cap) gates `--sandbox`. If Review changes the prompt text, the pin moves to the reviewed head before the run.
+- **03:31Z: 84's fourth condition is in at c0cb692** (test only). The played world asserts that afternoon, night and another-day readings occur, and that every clause with a listed hour matches its villager's reading by hour and day. The prompt is unchanged, so read 3's pin holds.
+
+## Steering on #184's Review fix and the hours, 2026-12-09 03:46Z (date -u)
+- **6f47865** (a later day's dropped time drops the place too, which leaves 67's clause; Review's repro went to 0): the 03:30Z sign-off carries over, conditional on Review PASS at 6f47865, green CI and golden 542c30ed. The prompt is unchanged, so read 3 (joon's tap at 03:43Z) stays valid.
+- **Follow-up "plan-hours", engine 85 provisional, after #184, no new read (no prompt text changes):**
+  - **(a) A time of day is held in the villager's own day, not at a fixed tick.** Each time has a window: morning 07–11, noon 11–13, afternoon 13–17, dusk 17–19, night 19–22. The meeting hour is the usual hour if the villager is awake for it plus the hour's wait. Otherwise it's the nearest hour inside the window that the villager is awake for. Only if there's none is the time dropped (67's clause). This replaces moving the fixed ticks: 08:00 and 20:00 lose 13 of 53 and 19 of 45, and fixed 09:00 and 19:00 would still lose some.
+  - **(b) "No day said" with a time already past today means tomorrow.** An explicit "today" with a past time keeps 83's rule: go at once.
+  - **Gates:**
+    - test_plans.py's played world reports plans lost to sleep, before and after (after: 0 where any window hour is awake);
+    - replays;
+    - golden 85, with off worlds equal to 84 but for the name;
+    - Review and joon's card.
+- **Read 3 still gates `--sandbox` on its own.** If it passes, `plans` can join the preset before 85, because a lost plan falls back honestly to 67's clause.

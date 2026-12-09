@@ -17,7 +17,7 @@ const VISIT := "a visit"                    # contracts.VOW_WHAT: G2's promise t
 # plans-1 (engine 83): a promise to come may hold a place and a time (contracts.PLAN_PLACES, PLAN_TIMES)
 const PLACES := {"market": "at the market", "plaza": "at the plaza", "woods": "in the woods", "field": "at the field",
 		"workshop": "at the workshop"}
-const TIMES := {48: "in the morning", 72: "at noon", 90: "in the afternoon", 108: "at dusk", 120: "at night"}
+const TIMES := {"morning": "in the morning", "noon": "at noon", "afternoon": "in the afternoon", "dusk": "at dusk", "night": "at night"}  # contracts.PLAN_SAID, by the clause's `time` (plan-hours, engine 85)
 
 
 static func held(act: Dictionary) -> bool:
@@ -65,7 +65,7 @@ static func by(c: Dictionary, tick: int) -> String:
 		var parts := []
 		if c.get("place") != null:
 			parts.append(str(PLACES.get(str(c["place"]), "at the %s" % str(c["place"]))))
-		parts.append("%s %s" % [TIMES[at % DAY], day] if TIMES.has(at % DAY) else day)
+		parts.append("%s %s" % [TIMES[str(c["time"])], day] if TIMES.has(str(c.get("time", ""))) else day)
 		return " ".join(parts)
 	return ("at the latest " if str(c.get("kind", "hand")) == "come" else "") + when(c.get("due"), tick)
 
@@ -146,7 +146,7 @@ static func take(book: Dictionary, e: Dictionary, me_id: int) -> void:
 				clauses.append({"by": int(c["by"]), "to": int(c["to"]), "what": c.get("what", {}), "due": c.get("due"),
 						"state": str(c.get("state", "open")), "kind": str(c.get("kind", "hand")),
 						"said": str(d.get("said", ""))})  # come-2: a vow's words, as the villager said them
-				for k in ["at", "place"]:  # plans-1
+				for k in ["at", "place", "time"]:  # plans-1, plan-hours
 					if c.get(k) != null:
 						clauses[-1][k] = c[k]
 			book[int(e["id"])] = clauses

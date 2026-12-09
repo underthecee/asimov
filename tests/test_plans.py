@@ -2,6 +2,7 @@
 the `vow` reading sees the player's line and the villager's reply and fills a promise to come's place and time; the
 engine checks each slot, holds them on the `come` clause (`place`, `at`), and carries it out: the villager is at the
 place at the time and waits an hour. A world without `plans` is 82's, engine name aside (tests/test_g2_vow.py)."""
+import collections
 import json
 import random
 import re
@@ -14,7 +15,7 @@ from asiimov.contracts import PLAN_DAY, PLAN_TIME, PLAN_WAIT
 from asiimov.events import Event
 from asiimov.invariants import Checker, contract_violations, promise_violations, state_violations
 from asiimov.memory import prompt_hash
-from asiimov.minds import MindReply, MindRequest
+from asiimov.minds import MindReply, MindRequest, StubMind
 from asiimov.params import generate_population
 from asiimov.replay import replay
 from asiimov.sim import TICKS_PER_DAY, WORKPLACE, Sim
@@ -154,13 +155,30 @@ def test_a_time_it_sleeps_through_is_no_time(when, why):
     for _ in range(3):
         sim.step([])
     c = sim._between(t["id"], me["id"])[0]["clauses"][0]
-    assert "at" not in c and "place" not in c  # 67's promise to come is what is left
+    if why == "wakes late":  # plan-hours: held at the nearest hour of the morning it is up for, still "the morning"
+        lo, hi = contracts.PLAN_WINDOW["morning"]
+        assert c["time"] == "morning" and PLAN_TIME["morning"] < c["at"] % TICKS_PER_DAY < hi and sim._plan_awake(t, c["at"], None)
+        assert "in the morning on Day" in t["recent"][-1]
+    else:
+        assert "at" not in c and "place" not in c  # no hour of dusk is left: 67's promise to come
+
+
+def test_a_time_with_no_day_said_whose_hour_has_passed_is_tomorrows_and_todays_is_no_time():
+    """plan-hours (Steering 2026-12-09 03:46Z): "in the morning" said after the morning is tomorrow morning; "this
+    morning" said then is no time, and the place is gone to at once."""
+    for day, days in (("no day said", 1), ("today", 0)):
+        mind = Plans("woods")
+        mind.day, mind.time = day, "morning"
+        sim, me, t, mind = planning(mind)
+        assert sim.state["tick"] % TICKS_PER_DAY > PLAN_TIME["morning"]
+        c = planned(sim, me, t)
+        assert c["at"] // TICKS_PER_DAY - sim.state["tick"] // TICKS_PER_DAY == days and (c.get("time") == "morning") == bool(days)
 
 
 def test_a_later_days_time_it_sleeps_through_takes_the_place_with_it():
     """Review of #184, F1: the woods tomorrow morning, slept through, isn't the woods now: 67's promise is left."""
     sim, me, t, mind = planning(Plans("woods", "tomorrow morning"))
-    t["rhythm"]["chronotype_min"] = 120
+    t["rhythm"]["chronotype_min"] = 400  # up after the morning is over
     say(sim, t, LINE)
     for _ in range(3):
         sim.step([])
@@ -243,8 +261,33 @@ def test_a_world_without_plans_asks_67s_reading_and_holds_67s_clause():
     assert set(c) == {"by", "to", "kind", "what", "due", "state", "event"}
 
 
-@pytest.mark.parametrize("seed", [1, 2])
-def test_a_played_world_of_plans_holds_the_invariants_and_replays(seed):
+def test_fewer_plans_are_lost_to_sleep_in_the_villagers_own_day():
+    """plan-hours (Steering 2026-12-09 03:46Z): of the times of day a village could be asked for, today and
+    tomorrow, how many each villager sleeps through at 84's fixed hour, and how many are left with no hour at all."""
+    lost = collections.Counter()
+    for seed in (1, 2, 3):
+        sim = Sim(seed, 30, StubMind(), genesis=generate_population(seed, 30))
+        sim.run_until(TICKS_PER_DAY // 2)
+        for a in sim.state["agents"]:
+            for word, days in [(w, d) for w in contracts.PLAN_WINDOW for d in (0, 1)]:
+                day = sim.state["tick"] // TICKS_PER_DAY + days
+                if day * TICKS_PER_DAY + PLAN_TIME[word] > sim.state["tick"]:
+                    lost["asked"] += 1
+                    lost["fixed", word] += not sim._plan_awake(a, day * TICKS_PER_DAY + PLAN_TIME[word], "woods")
+                    lost["own", word] += sim._plan_hour(a, day, word, "woods", sim.state["tick"] + 1) is None
+    fixed, own = (sum(v for k, v in lost.items() if k[0] == x) for x in ("fixed", "own"))
+    print(f"plans lost to sleep of {lost['asked']} asked: fixed hours {fixed}, own day {own}; {dict(lost)}")
+    assert own * 3 < fixed and not lost["own", "morning"] and not lost["own", "dusk"], lost  # 79 and 25 of 720
+
+
+def test_played_worlds_of_plans_hold_the_invariants_and_replay():
+    seen = set()  # the readings and the held times of day, over the seeds
+    for seed in (1, 2, 3):
+        played(seed, seen)
+    assert {"afternoon", "night", "another day", ("held", "afternoon"), ("held", "night")} <= seen, seen
+
+
+def played(seed, READ):
     rng, read = random.Random(seed), []
 
     class Any(Plans):
@@ -279,31 +322,32 @@ def test_a_played_world_of_plans_holds_the_invariants_and_replays(seed):
     assert replay([Event(**json.loads(e.to_json())) for e in sim.events]).state_hash() == sim.state_hash()
     # plans-1b (Steering 2026-12-09 03:30Z): afternoon, night and another-day readings were made, and a clause's time
     # of day and day are those of a reading its villager gave, never one of another day
-    assert {"afternoon", "night"} <= {t for *_, t in read} and any(d == "another day" for _, _, d, _ in read)
-    hours = set()
+    READ.update(t for *_, t in read)
+    READ.update(d for _, _, d, _ in read)
+    words = set()
     for e in sim.events:
-        if e.kind == "contract" and e.data.get("vow") is not None and e.data["clauses"][0].get("at", 0) % TICKS_PER_DAY in contracts.PLAN_TIMES:
+        if e.kind == "contract" and e.data.get("vow") is not None and "time" in e.data["clauses"][0]:
             c = e.data["clauses"][0]
-            hours.add(c["at"] % TICKS_PER_DAY)
-            assert any(a == c["by"] and t <= e.tick and contracts.PLAN_TIME[time] == c["at"] % TICKS_PER_DAY
-                       and contracts.PLAN_DAY[day] == c["at"] // TICKS_PER_DAY - t // TICKS_PER_DAY
-                       for a, t, day, time in read) or ("place" in c and c["at"] - e.tick < 24), (e.tick, c, read)  # or gone to at once
-    assert {90, 120} & hours, hours
+            words.add(c["time"])
+            assert any(a == c["by"] and t <= e.tick and time == c["time"]
+                       and c["at"] // TICKS_PER_DAY - t // TICKS_PER_DAY in ((1,) if day == "tomorrow" else (0,) if day == "today" else (0, 1))
+                       for a, t, day, time in read if day != "another day"), (e.tick, c)
+    READ.update(("held", w) for w in words)
     # every prompt line that names a meeting's place and time agrees with a clause the log holds for that villager
     # (Steering 2026-12-09 01:57Z): the place is the clause's, and the time and day are its `at`
-    times = {v: k for k, v in contracts.PLAN_TIMES.items()}
+    times = {v: k for k, v in contracts.PLAN_SAID.items()}
     spots = {v: k for k, v in contracts.PLAN_PLACES.items()}
     line = re.compile(r"(?:to meet|you meet|[Mm]et|waited for) (?:me|them|[A-Z]\w+ [A-Z]\w+) ((?:in|at) the \w+)"
                       r"(?: (in the morning|at noon|in the afternoon|at dusk|at night))?(?: (today|tomorrow|on Day (\d+)))?")
     seen = 0
     for req in sim.mind.reqs:
         day = req.tick // TICKS_PER_DAY
-        held = [(c.get("place"), c["at"]) for e in sim.events if e.kind == "contract" and e.tick <= req.tick
+        held = [(c.get("place"), c["at"], c.get("time")) for e in sim.events if e.kind == "contract" and e.tick <= req.tick
                 for c in e.data["clauses"] if "at" in c and req.agent_id in (c["by"], c["to"])]
         for spot, time, when, n in line.findall(req.prompt):
             want = None if not when else day if when == "today" else day + 1 if when == "tomorrow" else int(n) - 1
-            ok = [at for place, at in held if place == spots.get(spot)
-                  and (want is None or at // TICKS_PER_DAY == want) and (not time or at % TICKS_PER_DAY == times[time])]
+            ok = [at for place, at, word in held if place == spots.get(spot)
+                  and (want is None or at // TICKS_PER_DAY == want) and (not time or word == times[time])]
             assert ok, (req.kind, req.tick, spot, time, when, held)
             seen += 1
     assert seen > 20, "not vacuous: prompts named meetings"
