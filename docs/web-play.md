@@ -22,6 +22,27 @@ interrupted download resumes on the next run. Output goes to `build/web-live/` (
 `.asiimov-build.json` naming the commit it was built from. If Godot rewrites `client/godot/export_presets.cfg`
 during the export, the script puts the original bytes back and says so.
 
+## The world players arrive in
+
+**Warm start.** With `--launch`, the gateway starts the world paused and steps it one tick at a time to
+`--start-tick` before it serves the page (default `48`, Day 1 08:00, when the village is awake; `0` serves it from
+tick 0, asleep). A reopened world (the same `--out`) already at or past that tick is never re-stepped: it carries on
+where it stopped. `--warm-wait S` (default 600) caps the warm-up's wall time; past it the gateway says so and serves
+the world wherever it got to. `--start-tick` is for `--launch` only: a world the gateway didn't start isn't its to
+step. With `--mind llm` the warm-up calls the model for every waking villager (and warns past tick `144`), so keep it
+short.
+
+**Ready-to-play villagers.** The start page (`/`) shows a few spotlight cards above the full list (hidden when
+`--agent` pins a single villager): villagers with something going on right now, each with its name, role and one line
+saying why. Every card is derived from the engine's own events, never from a client's guess or a narrator's words.
+Pick one, or anyone from the list below.
+
+**The arrival card.** On entering a villager, the clean view opens a card: who you are, where, who is awake here,
+what you carry, and up to three things waiting on you (an ask first). It is on by default in the browser (`?brief=0`
+in the URL turns it off) and off on the desktop unless `--brief 1`. **H** or **?** shows or hides it at any time;
+walking, talking, **E**, **Esc**, or clicking the map puts it away. It never shows in a `--screenshot`, `--deal`,
+`--panels`, `--say`, or `--trade` launch.
+
 ## Attaching to a world that is already running
 
 Point the gateway at the runner instead of `--launch`:
@@ -79,10 +100,31 @@ land in a reference run.
   first player has left.
 - A tab that stops answering pings is dropped within 60 s, and its villager is released.
 
+## After a playtest: the digest
+
+    python3 scripts/playtest_digest.py runs/playtest-X --out runs/digests/playtest-X.md --pack runs/digests/playtest-X.json.gz
+
+The digest reads the run directory and writes one page: each session (the villager, from its `possess` to its
+`release`, in world time and wall time), timing (act received to applied, tick wall time, and the click on a line
+said to the villager's reply, p50/p95), the moments of each session in order (acts, with walks collapsed, lines said
+and heard, asks, offers, deals, promises made, kept, broken and mended, fires, meetings), the could-nots that may
+have broken immersion (acts the world refused with the engine's reason, intents the runner refused, engine errors,
+and the narrator's dropped and fallback lines, marked as narration, not world), and the commands that turn the run
+into a playback clip for the desktop client or the web build.
+
+It only reads the run directory (`events.jsonl` or `events.jsonl.gz`, and `runner.jsonl`, `run.json` and
+`narration.jsonl` when present) and skips a torn last line, so it is safe on a world that is still running. It
+refuses an `--out` or `--pack` inside the run directory (exit 2). Without `--out` it prints to stdout; `--json`
+prints the same data as JSON, and `--agent ID` keeps one villager's sessions. `--pack` also runs
+`client/godot/tools/make_playback.py`; if that fails, the digest is still written and the exit code is 3. A breach's
+private reckoning (why, what was paid, the cost, the mend) never appears in a digest.
+
 ## Automated checks
 
     godot --headless --path client/godot --script res://tests/test_web_args.gd   # the client's URL arguments
+    godot --headless --path client/godot --script res://tests/test_onboard_card.gd   # the arrival card
     python3 -m pytest -q tests/test_web_play.py tests/test_build_web.py          # gateway; build helper (offline)
+    python3 -m pytest -q tests/test_playtest_digest.py                           # the digest (read-only, no asiimov import)
     node client/godot/tests/web_live_smoke.js build/web-live [shot.png]          # the build, live, through the gateway
     node client/godot/tests/web_smoke.js build/web [shot.png]                    # the bundled (offline) build
 

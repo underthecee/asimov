@@ -906,3 +906,282 @@ def test_bump_caps_distinct_keys():
     for i in range(60):
         wp._bump(d, f"k{i}")
     assert len(d) == 33 and d["_other"] == 28
+
+
+# ---------------------------------------------------------------------- 13. morning warm-start and the stakes
+def _m(**kw):
+    return json.dumps(kw).encode()
+
+
+def _welcome(view_tick=48):
+    fams = [{"id": 0, "surname": "Reed", "home": "home_0", "members": [0, 1]},
+            {"id": 1, "surname": "Moss", "home": "home_1", "members": [2, 3]}]
+    agents = [{"id": i, "name": n, "role": "farmer", "family": i // 2, "traits": {"openness": 900},
+               "soul": "secret soul"} for i, n in enumerate(("Ann", "Bo", "Cy", "Di"))]
+    return _m(type="welcome", view_tick=view_tick, paused=True, tps=1.0, engine=82,
+              world={"ticks_per_day": 144, "population": {"families": fams, "agents": agents}})
+
+
+def _view(tick, places):
+    return {"tick": tick, "agents": [{"id": i, "place": p, "asleep": z, "activity": "idle", "pos": [0, 0],
+                                      "route": None if p is not None else {"from": "plaza", "to": "market"}}
+                                     for i, (p, z) in enumerate(places)]}
+
+
+def test_observer_follows_promises_places_and_fires():
+    ob = wp.Observer("ws://x/", None)
+    ob.feed(_welcome())
+    assert ob.villagers[0] == {"id": 0, "name": "Ann", "role": "farmer"} and not ob.view_known
+    assert ob.suggested(48, None, None) == []
+    ev = [
+        {"id": 10, "tick": 40, "kind": "contract", "origin": "rule", "actor": 0,
+         "data": {"parties": [0, 2], "clauses": [
+             {"by": 0, "to": 2, "kind": "hand", "what": {"coin": 5}, "due": 108, "state": "open"},
+             {"by": 2, "to": 0, "kind": "hand", "what": {"food": 2}, "due": 144 + 72, "state": "open"}]}},
+        {"id": 11, "tick": 41, "kind": "contract", "origin": "rule", "actor": 1,
+         "data": {"parties": [1, 3], "clauses": [
+             {"by": 1, "to": 3, "kind": "come", "what": {}, "due": 3 * 144 + 140, "state": "open"}]}},
+        {"id": 12, "tick": 42, "kind": "breach", "origin": "rule", "actor": 3,
+         "data": {"contract": 99, "clause": 0, "to": 1, "why": "nature", "paid": 1, "cost": 9}},
+        {"id": 13, "tick": 43, "kind": "fire", "origin": "player", "actor": None, "data": {"family": 1}},
+        {"id": 14, "tick": 44, "kind": "deal", "origin": "rule", "actor": 0,
+         "data": {"move": "offer", "from": 0, "to": 1, "ok": True}},
+        {"id": 15, "tick": 45, "kind": "said", "origin": "rule", "actor": 2, "data": {"with": 3, "says": "hi"}},
+        {"id": 16, "tick": 45, "kind": "said", "origin": "mind", "actor": 0, "data": {"with": 1}},
+    ]
+    ob.feed(_m(type="events", events=ev))
+    assert 12 not in ob.breaches  # its contract was never seen: nothing to mark
+    ob.feed(_m(type="events", events=[{"id": 17, "tick": 46, "kind": "contract", "origin": "rule", "actor": 3,
+                                       "data": {"parties": [3, 1], "clauses": [
+                                           {"by": 3, "to": 1, "kind": "hand", "what": {"food": 1, "coin": 2},
+                                            "due": 72, "state": "open"}]}},
+                                      {"id": 18, "tick": 46, "kind": "breach", "origin": "rule", "actor": 3,
+                                       "data": {"contract": 17, "clause": 0, "to": 1, "why": "nature"}}]))
+    assert 17 not in ob.contracts and ob.breaches[18] == {"by": 3, "to": 1, "mended": False}
+    assert 0 not in ob.last_talk  # a mind event is never read
+    ob.feed(_m(type="tick", tick=47, events=[],
+               view=_view(48, [("plaza", False), ("plaza", False), ("home_0", False), (None, False)])))
+    assert ob.view_known and ob.view_tick == 48
+    ann = ob.situation(0, 48)
+    assert ann["where"] == "Awake at the plaza" and ann["company"] == 1 and ann["near"] == ["Bo"]
+    assert ann["facts"] == ["owes Cy 5 coin by dusk today", "Cy owes them 2 food by noon tomorrow",
+                            "made a deal with Bo today", "1 person nearby"]
+    assert ann["line"] == "Awake at the plaza · owes Cy 5 coin by dusk today · Cy owes them 2 food by noon tomorrow" \
+                          " · made a deal with Bo today"
+    cy = ob.situation(2, 48)
+    assert cy["where"] == "Awake at the Reed home" and cy["company"] == 0
+    assert cy["facts"] == ["owes Ann 2 food by noon tomorrow", "Ann owes them 5 coin by dusk today",
+                           "a fire burned their family's food today", "talking with Di"]  # four at most
+    assert ob.situation(3, 48)["company"] == 0  # walking: nobody shares no place
+    di = ob.situation(3, 48)
+    assert di["where"] == "Walking to the market"
+    assert "Bo promised to visit them by bedtime on Day 4" in di["facts"] and "broke a promise to Bo" in di["facts"]
+    bo = ob.situation(1, 48)
+    assert bo["facts"][:3] == ["promised to visit Di by bedtime on Day 4", "Di broke a promise to them",
+                               "made a deal with Ann today"]
+    # owes+owed 8, deal 2, company 1 -> 11; Bo owes 4 + wronged 3 + deal 2 + company 1 -> 10;
+    # Cy owed+owes 8 + fire 3 + talking 1 -> 12; Di owed 4 + broke 3 + fire 3 + talking 1 -> 11
+    assert [s["id"] for s in ob.suggested(48, None, None)] == [2, 0, 3, 1]
+    assert [s["id"] for s in ob.suggested(48, 2, None)] == [0, 3, 1]
+    assert ob.suggested(48, None, 0) == []
+    # a missed hand-over falls to when they next meet; kept closes it; mended clears the breach
+    ob.feed(_m(type="tick", tick=48, view=_view(49, [("home_0", True), ("plaza", False), ("home_0", False),
+                                                     ("plaza", False)]),
+               events=[{"id": 20, "tick": 48, "kind": "missed", "origin": "rule", "actor": 0,
+                        "data": {"contract": 10, "clause": 0, "to": 2, "due": None}},
+                       {"id": 21, "tick": 48, "kind": "mended", "origin": "rule", "actor": 3,
+                        "data": {"breach": 18, "to": 1}}]))
+    ann = ob.situation(0, 49)
+    assert ann["where"] == "Asleep at home" and not ann["awake"]
+    assert ann["facts"][0] == "owes Cy 5 coin when they next meet"
+    assert not any("broke" in f for f in ob.situation(3, 49)["facts"])
+    assert 0 not in [s["id"] for s in ob.suggested(49, None, None)]
+    ob.feed(_m(type="events", events=[{"id": 22, "tick": 49, "kind": "kept", "origin": "rule", "actor": 0,
+                                       "data": {"contract": 10, "clause": 0, "to": 2}}]))
+    assert ob.contracts[10]["clauses"][0]["state"] == "done"
+    ob.feed(_m(type="events", events=[{"id": 23, "tick": 49, "kind": "kept", "origin": "rule", "actor": 2,
+                                       "data": {"contract": 10, "clause": 1, "to": 0}}]))
+    assert 10 not in ob.contracts
+    # the fire reads as yesterday a day on, and is gone the day after
+    assert "a fire burned their family's food yesterday" in ob.situation(2, 144 + 50)["facts"]
+    assert not any("fire" in f for f in ob.situation(2, 288 + 50)["facts"])
+    # a new welcome forgets the old record; a seed at its tick says where everyone is
+    ob.seed(_view(48, [("field", False)] * 4))
+    ob.feed(_welcome(48))
+    assert ob.view_known and ob.contracts == {} and ob.breaches == {} and ob.fires == []
+    assert ob.situation(0, 48)["line"] == "Awake at the field · 3 people nearby"
+    assert ob.situation(0, 48)["tags"] == ["company"] and ob.situation(0, 48)["near"] == ["Bo", "Cy", "Di"]
+    ob.seed(_view(48, [("woods", False), ("home_1", False), ("home_1", True), ("market", True)]))
+    ob.feed(_welcome(48))
+    assert ob.situation(0, 48)["line"] == "Awake at the woods · Nobody else here"
+    assert ob.situation(1, 48)["where"] == "Awake at the Moss home" and ob.situation(1, 48)["company"] == 0
+    assert ob.situation(2, 48)["line"] == "Asleep at home · 1 person nearby"  # Bo is awake in the Moss home
+    assert [s["id"] for s in ob.suggested(48, None, None)] == [0, 1]
+    ob.feed(_welcome(50))
+    assert not ob.view_known
+
+
+def test_status_never_carries_private_fields():
+    gw = wp.Gateway("ws://127.0.0.1:1/", wp.Policy(), None)
+    ob = gw.observer
+    ob.feed(_welcome())
+    ob.feed(_m(type="events", events=[
+        {"id": 1, "tick": 40, "kind": "contract", "origin": "rule", "actor": 0, "data": {"parties": [0, 1], "clauses": [
+            {"by": 0, "to": 1, "kind": "hand", "what": {"food": 1}, "due": 72, "state": "open"}]}},
+        {"id": 2, "tick": 41, "kind": "breach", "origin": "rule", "actor": 0,
+         "data": {"contract": 1, "clause": 0, "to": 1, "why": "nature", "paid": 7, "cost": 33, "mend": "secretmend"}},
+        {"id": 3, "tick": 42, "kind": "said", "origin": "mind", "actor": 2,
+         "data": {"with": 3, "raw_output": "RAWMINDOUT", "says": "privatewords"}},
+        {"id": 4, "tick": 42, "kind": "said", "origin": "rule", "actor": 2, "data": {"with": 3, "says": "saidwords"}}]))
+    ob.feed(_m(type="tick", tick=47, events=[], view=_view(48, [("plaza", False)] * 4)))
+    st = gw.status({})
+    text = json.dumps(st)
+    assert st["stakes"]["known"] is True and st["stakes"]["as_of"] == 48 and len(st["stakes"]["who"]) == 4
+    for bad in ("nature", "RAWMINDOUT", "privatewords", "saidwords", "secretmend", "openness", "traits",
+                "secret soul", "raw_output"):
+        assert bad not in text, bad
+
+
+def test_status_keeps_its_old_shape_and_invite_gate():
+    gw = wp.Gateway("ws://127.0.0.1:1/", wp.Policy(invite="code"), None)
+    gw.observer.feed(_welcome())
+    st = gw.status({})
+    assert st == {"gateway": {"invite": True, "invite_ok": False}}
+    st = gw.status({"cookie": f"{wp.COOKIE}={gw.policy.invite_cookie_value()}"})
+    assert set(st) == {"gateway", "upstream", "world", "occupancy", "sessions", "stakes"}
+    assert set(st["world"]["villagers"][0]) == {"id", "name", "role"}
+    assert set(st["world"]) == {"view_tick", "ticks_per_day", "paused", "tps", "villagers"}
+    assert st["stakes"] == {"known": False, "as_of": 48, "suggested": [], "who": {}}
+    assert "stakes" not in wp.Gateway("ws://127.0.0.1:1/", wp.Policy(invite="code"), None).status({})
+
+
+def test_slots_mirror_the_engine():
+    from asiimov import contracts, sim_base
+    assert wp.SLOTS == contracts.SLOTS
+    assert wp.TICKS_PER_DAY == sim_base.TICKS_PER_DAY
+    assert wp._when(108, 48) == "by dusk today" and wp._when(144 + 72, 48) == "by noon tomorrow"
+    assert wp._when(3 * 144 + 140, 48) == "by bedtime on Day 4" and wp._when(None, 48) == "when they next meet"
+
+
+class _Launched:
+    """A web_play.py --launch subprocess, up to its ready file."""
+
+    def __init__(self, tmp_path, out, *extra, name="ready.json"):
+        self.ready = tmp_path / name
+        self.p = subprocess.Popen([sys.executable, SCRIPT, "--launch", "--out", str(out), "--agents", "8",
+                                   "--port", "0", "--ready-file", str(self.ready),
+                                   "--build", str(tmp_path / "nobuild"), *extra],
+                                  cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        deadline = time.monotonic() + 120
+        while not self.ready.exists() and self.p.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.1)
+        if not self.ready.exists():
+            self.stop()
+            raise AssertionError(self.p.communicate(timeout=5))
+        self.info = json.loads(self.ready.read_text())
+
+    def status(self, pred, timeout=20):
+        async def go():
+            async def get():
+                st = json.loads((await http(self.info["port"], "/api/status"))[2])
+                return st if pred(st) else None
+            return await until(get, timeout, 0.1)
+        return asyncio.run(go())
+
+    def stop(self):
+        if self.p.poll() is None:
+            self.p.send_signal(signal.SIGINT)
+            try:
+                return self.p.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                self.p.kill()
+        return self.p.returncode
+
+
+def _steps(out):
+    return [r for r in side(out) if r.get("kind") == "step"]
+
+
+def test_launch_warm_starts_to_morning(tmp_path):
+    out = tmp_path / "world"
+    lw = _Launched(tmp_path, out, "--paused")
+    try:
+        st = lw.status(lambda s: s["upstream"]["up"] and s["stakes"]["known"])
+        assert st, "the observer never knew where people are"
+        assert st["world"]["view_tick"] == 48 and st["world"]["paused"] is True
+        sug = st["stakes"]["suggested"]
+        assert sug and len(sug) <= 4 and all(s["awake"] for s in sug)
+        assert set(st["world"]["villagers"][0]) == {"id", "name", "role"}
+        assert len(st["stakes"]["who"]) == 8
+    finally:
+        assert lw.stop() == 0
+    assert len(_steps(out)) == 48
+
+
+def test_launch_start_tick_0_and_reopen_are_not_stepped(tmp_path):
+    out = tmp_path / "world"
+    lw = _Launched(tmp_path, out, "--paused", "--start-tick", "6")
+    try:
+        assert lw.status(lambda s: s["upstream"]["up"])["world"]["view_tick"] == 6
+    finally:
+        assert lw.stop() == 0
+    n = len(_steps(out))
+    assert n == 6
+    lw = _Launched(tmp_path, out, "--paused", "--start-tick", "3", name="ready2.json")
+    try:
+        st = lw.status(lambda s: s["upstream"]["up"])
+        assert st["world"]["view_tick"] == 6 and st["world"]["paused"] is True
+    finally:
+        assert lw.stop() == 0
+    assert len(_steps(out)) == n
+    out0 = tmp_path / "world0"
+    lw = _Launched(tmp_path, out0, "--paused", "--start-tick", "0", name="ready3.json")
+    try:
+        st = lw.status(lambda s: s["upstream"]["up"])
+        assert st["world"]["view_tick"] == 0 and st["stakes"]["known"] is False and st["stakes"]["suggested"] == []
+    finally:
+        assert lw.stop() == 0
+    assert _steps(out0) == []
+
+
+def test_launch_warm_then_runs_when_not_paused(tmp_path):
+    out = tmp_path / "world"
+    lw = _Launched(tmp_path, out, "--start-tick", "12", "--tps", "5")
+    try:
+        st = lw.status(lambda s: s["upstream"]["up"] and s["world"]["view_tick"] is not None)
+        assert st["world"]["paused"] is False and st["world"]["view_tick"] >= 12
+    finally:
+        assert lw.stop() == 0
+
+
+def test_start_tick_argument_checks():
+    for argv in (["--upstream", "ws://x/", "--start-tick", "5"], ["--launch", "--out", "x", "--start-tick", "-1"]):
+        with pytest.raises(SystemExit) as e:
+            wp.parse_args(argv)
+        assert e.value.code == 2, argv
+    assert wp.parse_args(["--launch", "--out", "x"]).start_tick == 48
+    assert wp.parse_args(["--launch", "--out", "x", "--start-tick", "0"]).start_tick == 0
+    assert wp.parse_args(["--upstream", "ws://x/"]).start_tick is None
+
+
+def test_start_page_spotlight_markup(tmp_path):
+    async def main():
+        gw, port = await gateway("ws://127.0.0.1:1/")
+        try:
+            return await http(port, "/")
+        finally:
+            await gw.stop()
+    status, hdrs, body = asyncio.run(main())
+    page = body.decode()
+    assert status == 200
+    assert 'id="spots"' in page and 'id="situation"' in page and 'id="spotbox"' in page
+    assert "innerHTML" not in page and "onclick" not in page and " style=" not in page
+    assert page.count("<select") == 1 and page.count("Enter Village") == 1
+    assert "<kbd>H</kbd>" in page
+    for tag in re.findall(r"<(?:script|style)\b[^>]*>", page):
+        assert re.search(r'nonce="[^"{]+"', tag), tag
+    js = re.search(r"<script[^>]*>(.*?)</script>", page, re.S).group(1)
+    f = tmp_path / "page.js"
+    f.write_text(js)
+    node = subprocess.run(["node", "--check", str(f)], capture_output=True, text=True)
+    assert node.returncode == 0, node.stderr
