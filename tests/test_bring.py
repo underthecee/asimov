@@ -341,3 +341,32 @@ def test_played_worlds_of_bring_hold_the_invariants_and_replay():
 def test_a_played_world_of_bring_with_my_half_holds_the_invariants_and_replays():
     seen = played(3, mine=True)
     assert {"mine", "kept"} <= seen and {"mine kept", "mine breach"} & seen, seen
+
+
+def test_one_that_waited_alone_before_any_draw_to_keep_hands_over_when_they_meet():
+    """Review of #192, F1: seed 10's noon hand was missed alone by a villager that stood at the plaza on its own
+    day, before any draw to keep (no `weighed`); the meeting after it raised KeyError and would stop a live world."""
+    assert "missed alone" in played(10)
+
+
+def test_standing_there_with_the_goods_undoes_an_empty_handed_meeting_in_the_same_hour():
+    """Review of #192, F2: met empty-handed, the player walks off, it then has the food and stands at the place with
+    the hour still running: waited alone and owed, as without the meeting; not a broken word."""
+    sim, me, t, mind = bringing(food=0)
+    (rec,) = asked(sim, me, t)
+    c = rec["clauses"][0]
+    starved(sim, t, c["at"] + 1, {c["at"] - 12: GO}, market=0)
+    assert c.get("empty") == 1
+    n = len(sim.events)
+    me["override"] = {"do": "stay", "target": None, "place": "woods", "event": 0, "left": 100}
+    for _ in range(2):
+        t["inv"]["food"] = 0
+        sim.step([])
+    assert "there" not in c  # at the place without the goods is not standing there with them
+    t["inv"]["food"] = 1
+    t["override"] = {"do": "stay", "target": None, "place": "plaza", "event": 0, "left": 100}
+    while sim.state["tick"] <= c["due"] + 1:
+        sim.step([])
+    new = [e for e in sim.events[n:] if e.kind in ("breach", "missed")]
+    assert [(e.kind, e.data.get("why")) for e in new] == [("missed", "alone")]
+    assert c.get("owed") == 1 and "empty" not in c and me["beliefs"].get(f"broke:{t['id']}") is None

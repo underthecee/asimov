@@ -1191,7 +1191,8 @@ class Contracts:
                     w = agents[c["to"]]
                     if not o["asleep"] and not w["asleep"] and self._near(o, w) and not self._rule_waits(o, rec, c):
                         if self._has(o, c["what"]):
-                            self._perform(rec, i, [c["weighed"]])
+                            self._perform(rec, i, [c["weighed"]] if "weighed" in c else [])  # Review of #192, F1: one that
+                            # stood at the place on its own, before any draw to keep, has no `weighed`
                         else:
                             self._breach(rec, i)
                     continue
@@ -1213,10 +1214,15 @@ class Contracts:
                             o["override"] = {"do": "stay", "target": None, "place": self._dest(o), "event": kid,
                                              "left": LISTEN_TICKS, "talk": True}
                         continue
-                if "place" in c and "there" not in c and c["at"] <= tick <= c["due"] and o["place"] == c["place"]:
+                if "place" in c and "there" not in c and c["at"] <= tick <= c["due"] and o["place"] == c["place"] \
+                        and (c["kind"] == "come" or self._has(o, c["what"])):
                     # plans-1: it stood at the place at or after the time. That is what keeps the word, whatever
-                    # takes it away within the hour (its mind's own step, its bedtime; Review of #183, F1)
+                    # takes it away within the hour (its mind's own step, its bedtime; Review of #183, F1).
+                    # plans-2b (Review of #192, F1, F2): one that promised to bring stood there only if it stood
+                    # there with the goods; and standing there with them undoes an empty-handed meeting earlier in
+                    # the hour ("unless it has it by then")
                     c["there"] = tick
+                    c.pop("empty", None)
                 if tick <= c["due"]:
                     continue
                 if c.get("there") is not None and c["kind"] != "come" and not c.get("empty"):
