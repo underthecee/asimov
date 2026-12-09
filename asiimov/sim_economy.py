@@ -3,6 +3,7 @@
 A part of Sim (asiimov/sim.py). The stakes it reads are genesis's (population["stakes"]: economy, year, trade). The
 methods were moved here whole from sim.py on 2026-12-03; the log and every prompt are byte for byte what they were.
 """
+from .goods import bare, count_words
 from .sim_base import DEFAULT_STEP_TICKS, TICKS_PER_DAY, TRADE_FAILS, TRADE_INPUT, WORKPLACE, _clamp
 
 FOOD_PRICE = 3
@@ -150,15 +151,163 @@ class Economy:
 
     # ------------------------------------------------------------------ trade-1 (DEP-a)
     def _trade_needs(self, a: dict) -> list[str]:
+        """The trades whose input a's work needs. economy-1: in a world with goods, the makers of the work goods
+        a's trade uses (the goods stake's items, in their recorded order); the trade stake's `needs` are not read."""
+        g = self._goods()
+        if g:
+            return [row["maker"] for row in g["items"].values()
+                    if row["use"] == "work" and a["role"] in row["users"] and row["maker"] != a["role"]]
         return list(self.state.get("stakes", {}).get("trade", {}).get("needs", {}).get(a["role"], []))
 
     def _supplied(self, a: dict) -> bool:
         """Whether a holds every input its trade needs: one bought today or yesterday lasts (supply-1). The player's
-        body is exempt: the rule sends it nowhere."""
+        body is exempt: the rule sends it nowhere. economy-1: with goods, a unit in use today or one in hand."""
         if self._possessed(a):
             return True
+        if self._goods():
+            return all(self._ahead(a, n) >= 1 for n in self._trade_needs(a))
         day = self.state["tick"] // TICKS_PER_DAY
         return all(a.get("supplied", {}).get(n, 0) >= day - 1 for n in self._trade_needs(a))  # genesis stocks day 0's
+
+    # ------------------------------------------------------------------ economy-1: goods (asiimov/goods.py)
+    def _goods(self) -> dict | None:
+        """The goods stake (plan/economy-1-design.md), or None: a world where an input is trade-1's day stamp."""
+        return self.state.get("stakes", {}).get("goods")
+
+    def _good_of(self, role: str) -> str | None:
+        """The good a trade's work makes in this world, or None."""
+        g = self._goods()
+        return next((k for k, row in g["items"].items() if row["maker"] == role), None) if g else None
+
+    def _input_words(self, role: str) -> str:
+        """What a trade sells another, in words: its good in a world with goods, else trade-1's name for it."""
+        good = self._good_of(role)
+        return bare(good) if good is not None else TRADE_INPUT[role]
+
+    def _sick_needs(self, a: dict) -> list[str]:
+        """The makers of the remedies (goods whose use is "sick") a's household lacks: someone in it is sick and has
+        taken none this sickness, nobody in it holds one (what a body a player holds has in hand is the player's,
+        not the household's: _dose never takes it), a's trade buys it, and no one else of the household is on the
+        way to buy it."""
+        sk = self.state.get("sick")
+        if not sk:
+            return []
+        ag, fam = self.state["agents"], self.state["families"][a["family"]]["members"]
+        if not any(str(m) in sk["ill"] and str(m) not in sk.get("dosed", {}) for m in fam):
+            return []
+        out = []
+        for good, row in self._goods()["items"].items():
+            going = any((ag[m]["override"] or {}).get("do") == "trade" and ag[m]["override"]["need"] == row["maker"]
+                        for m in fam)
+            if (row["use"] == "sick" and a["role"] in row["users"] and row["maker"] != a["role"] and not going
+                    and not any(ag[m]["inv"][good] > 0 for m in fam if not self._possessed(ag[m]))):
+                out.append(row["maker"])
+        return out
+
+    def _ahead(self, a: dict, need: str) -> int:
+        """The working days of `need`'s good a has from today on: the units it holds, and today's once in use."""
+        good = self._good_of(need)
+        return a["inv"][good] + (1 if a.get("inuse", {}).get(good) == self.state["tick"] // TICKS_PER_DAY else 0)
+
+    def _sellable(self, b: dict, good: str) -> int:
+        """The units of its own good a maker sells: what it holds, less one held back where its trade uses it too."""
+        return max(0, b["inv"][good] - (1 if b["role"] in self._goods()["items"][good]["users"] else 0))
+
+    def _use_inputs(self, a: dict):
+        """At a day's first tick of work, one unit of each input a holds is used up for the day (`spent`). A sick
+        villager's unit is kept (it works at half pace and makes no runs, as under supply-1), and the player's body
+        is exempt, as it is from needing one."""
+        if not self._goods() or self._possessed(a) or str(a["id"]) in self.state.get("sick", {}).get("ill", {}):
+            return
+        day = self.state["tick"] // TICKS_PER_DAY
+        for need in self._trade_needs(a):
+            good = self._good_of(need)
+            if a.get("inuse", {}).get(good) != day and a["inv"][good] > 0:
+                a["inv"][good] -= 1
+                a.setdefault("inuse", {})[good] = day
+                self._emit("spent", "rule", a["id"], {"goods": {good: 1}, "on": "work"}, [])
+
+    def _make_good(self, a: dict):
+        """A finished unit of a maker's work goes toward its good while it holds fewer than the good's `hold`, and
+        every `work` units make one (`made`). It follows the work, not the yield, so a farmer cuts wood in winter
+        too."""
+        good = self._good_of(a["role"])
+        if good is None:
+            return
+        row = self._goods()["items"][good]
+        if a["inv"][good] >= row["hold"]:
+            return
+        a["making"] = a.get("making", 0) + 1
+        if a["making"] >= row["work"]:
+            a["making"] = 0
+            a["inv"][good] += 1
+            self._emit("made", "rule", a["id"], {"goods": {good: 1}},
+                       [a["plan_event"]] if a.get("plan_event") is not None else [])
+
+    def _goods_due(self, a: dict):
+        """trade-1's errand in a world with goods: a working adult with no one-off step running goes to its maker
+        for the first good it is short of, once that maker is up. Short of a work good means none for today at any
+        time, or fewer than `ahead` days' worth once outside a work block; a sick villager makes no run for its work
+        (supply-1). Short of a remedy is its household's (_sick_needs), at any time, sick or well. One finished try
+        per good a day; no mind is asked."""
+        tr, g = self.state["stakes"]["trade"], self._goods()
+        if a["override"] or self._possessed(a) or a["role"] in ("child", "elder"):
+            return
+        wants = []
+        if str(a["id"]) not in self.state.get("sick", {}).get("ill", {}):
+            short = 1 if self._in_work_block(a) else g["ahead"]
+            wants += [n for n in self._trade_needs(a) if self._ahead(a, n) < short]
+        wants += self._sick_needs(a)
+        day = self.state["tick"] // TICKS_PER_DAY
+        tried = a.setdefault("trade_try", {})
+        for need in wants:
+            if tried.get(need) == day:
+                continue
+            b = self._supplier(a, need)
+            if b is None or b["asleep"]:
+                continue
+            eid = self._emit("trade_due", "rule", a["id"], {"to": b["id"], "need": need},
+                             [a["plan_event"]] if a.get("plan_event") is not None else [])
+            a["override"] = {"do": "trade", "target": b["id"], "left": tr["step_ticks"], "event": eid, "need": need}
+            return
+
+    def _goods_trade(self, a: dict, b: dict, eid: int, parents=()) -> int:
+        """trade-1's buy in a world with goods: a buys b's good from what b holds, at the good's posted price a
+        unit: as many as bring a to `ahead` days of a work good (one remedy), as a can pay for and b sells
+        (_sellable). The receipt carries the units (`goods`) and the coin; they meet (close contact). With none to
+        sell the run fails "none to sell", which a remembers; while b is sick the receipt cites b's sickness, so a
+        sickness can be traced into a shortage."""
+        g, need = self._goods(), b["role"]
+        good = self._good_of(need)
+        row = g["items"][good]
+        price = row["price"]
+        if a["inv"]["coin"] < price:
+            return self._receipt(a, eid, "trade", False, "no coin", extra={"to": b["id"]}, parents=parents)
+        want = max(1, g["ahead"] - self._ahead(a, need)) if row["use"] == "work" else 1
+        n = min(want, a["inv"]["coin"] // price, self._sellable(b, good))
+        if n <= 0:
+            sk = self.state.get("sick", {})
+            src = sk.get("src", {}).get(str(b["id"])) if str(b["id"]) in sk.get("ill", {}) else None
+            self._note(a["id"], f"{b['name']} had no {bare(good)} to sell")
+            return self._receipt(a, eid, "trade", False, "none to sell", extra={"to": b["id"]},
+                                 parents=list(parents) + ([src] if src is not None else []))
+        coin = n * price
+        a["inv"]["coin"] -= coin
+        b["inv"]["coin"] += coin
+        a["inv"][good] += n
+        b["inv"][good] -= n
+        a.setdefault("supply_failed", {})[need] = 0
+        rid = self._receipt(a, eid, "trade", True, "supplied", extra={"to": b["id"], "coin": coin, "goods": {good: n}},
+                            parents=parents)
+        for x, y in ((a, b), (b, a)):
+            r = self._met(x, y["id"])
+            r["affinity"] = min(1000, r["affinity"] + 20)
+        self._note(a["id"], f"got {count_words(good, n)} from {b['name']} for {coin} coin")
+        self._note(b["id"], f"sold {count_words(good, n)} to {a['name']} for {coin} coin")
+        a["beliefs"][f"supplier:{need}"] = f"I get my {bare(good)} from {b['name']}"
+        a["belief_causes"][f"supplier:{need}"] = rid
+        self._close_contact(a, b, rid)
+        return rid
 
     def _in_work_block(self, a: dict) -> bool:
         """Whether what authors a's hour is work: the running intent step, else the plan block, else the habit."""
@@ -180,7 +329,9 @@ class Economy:
         cands = [o["id"] for o in ag if o["role"] == need and o["family"] != a["family"] and o["id"] != s]
         if not cands:
             return None
-        pick = min(cands, key=lambda o: (load.get(str(o), 0), self.rng.raw(f"supplier:{a['id']}:{need}", o), o))
+        good = self._good_of(need)  # economy-1: makers with a unit to sell come first (at 8B some barely work)
+        pick = min(cands, key=lambda o: (0 if good is None or self._sellable(ag[o], good) > 0 else 1,
+                                         load.get(str(o), 0), self.rng.raw(f"supplier:{a['id']}:{need}", o), o))
         if s is not None:
             load[str(s)] -= 1
         load[str(pick)] = load.get(str(pick), 0) + 1
@@ -194,6 +345,8 @@ class Economy:
         research/g1r/diagnosis.md): the run waits until the villager is outside a work block, unless its input has
         lapsed, and a sick villager makes none."""
         tr = self.state.get("stakes", {}).get("trade")
+        if tr and self._goods():
+            return self._goods_due(a)
         if (not tr or a["override"] or self._possessed(a) or str(a["id"]) in self.state.get("sick", {}).get("ill", {})
                 or (self._supplied(a) and self._in_work_block(a))):
             return
@@ -222,7 +375,9 @@ class Economy:
 
     def _trade(self, a: dict, b: dict, eid: int, parents=()) -> int:
         """trade-1: a buys an input from b, its supplier, for price coin; it lasts through tomorrow (supply-1); they
-        meet (close contact)."""
+        meet (close contact). economy-1: in a world with goods, _goods_trade."""
+        if self._goods():
+            return self._goods_trade(a, b, eid, parents)
         price, need = self.state["stakes"]["trade"]["price"], b["role"]
         if a["inv"]["coin"] < price:
             return self._receipt(a, eid, "trade", False, "no coin", extra={"to": b["id"]}, parents=parents)

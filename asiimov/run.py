@@ -11,6 +11,7 @@ import os
 import time
 
 from . import persist
+from .goods import DEFAULTS as GOODS_DEFAULTS
 from .memory import render_files
 from .metrics import summarize
 from .llm import LLMMind
@@ -32,10 +33,12 @@ def llm_from_args(args) -> tuple[LLMMind, dict | None]:
     key = args.llm_key or (rec or {}).get("api_key")
     if not url or not model:
         raise SystemExit("LLM mind needs --pod, or --llm-url and --llm-model")
-    return LLMMind(url, model, api_key=key, temperature=getattr(args, "temperature", 0.7),
+    mind = LLMMind(url, model, api_key=key, temperature=getattr(args, "temperature", 0.7),
                    answer_first=getattr(args, "answer_first", False),
                    plan_lane=getattr(args, "plan_lane", 0) or 0,
-                   answer_hold=getattr(args, "answer_hold", False)), rec
+                   answer_hold=getattr(args, "answer_hold", False))
+    mind.server = getattr(args, "llm_body", None)
+    return mind, rec
 
 
 def main():
@@ -45,6 +48,8 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--mind", choices=["stub", "noisy", "llm"], default=None, help="default stub; on --resume, the run's")
     ap.add_argument("--fire", type=str, default=None, help="player fire as FAMILY@DAY, e.g. 3@1")
+    ap.add_argument("--goods", action="store_true", help="economy-1, a new world only: trade inputs are goods "
+                    "(wood, tools) and healers make remedies (plan/economy-1-design.md)")
     ap.add_argument("--out", default="runs/demo")
     ap.add_argument("--resume", action="store_true", help="continue the run in --out (crashed or finished)")
     ap.add_argument("--pod", help="pod id from scripts/runpod_pod.py (url, model and key)")
@@ -74,7 +79,8 @@ def main():
             fam, day = (int(x) for x in args.fire.split("@"))
             player[day * TICKS_PER_DAY + 60] = [{"kind": "fire", "family": fam}]
         run = persist.start(args.out, args.seed, args.agents, mind, args.order, player, workers,
-                            days=args.days or 3, mind_kind=args.mind)
+                            days=args.days or 3, mind_kind=args.mind,
+                            goods=json.loads(json.dumps(GOODS_DEFAULTS)) if args.goods else None)
     if run.days is None:
         raise SystemExit(f"{args.out}/run.json records no planned length; pass --days")
     sim = run.sim

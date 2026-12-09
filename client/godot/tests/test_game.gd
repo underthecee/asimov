@@ -253,6 +253,39 @@ func _init() -> void:
 	var card := OnboardCard.lines({"id": 1, "name": "Mimi Sasa", "role": "farmer"}, [], {"tick": 0, "place": "market"}, [], names, 144)
 	check(card[0][0] == "You are Mimi Sasa (farmer)." and card[-1][1] == Look.MUTED, "the arrival card's lines: %s" % [card])
 
+	# the art's frozen looks and the hour's light (art.gd, world_fx.gd; tests/test_art.gd has the rest)
+	var Art = load("res://scripts/art.gd")
+	var WorldFX = load("res://scripts/world_fx.gd")
+	var looks := {0: [1, 0, 4], 1: [0, 2, 1], 2: [3, 0, 3], 3: [2, 0, 0], 4: [1, 1, 2], 5: [0, 0, 4], 29: [0, 0, 1], 99: [2, 1, 0]}
+	for id in looks:
+		var lk: Dictionary = Art.look(id)
+		check([lk["skin"], lk["style"], lk["hair"]] == looks[id], "look(%d) is %s, not %s" % [id, lk, looks[id]])
+	check(Art.facing_of(Vector2.ZERO) == 0 and Art.facing_of(Vector2(-1, 0)) == 1 and Art.facing_of(Vector2(1, 0)) == 2
+			and Art.facing_of(Vector2(0, -1)) == 3, "facing_of picks the wrong row")
+	check((WorldFX.grade(10.0)["tint"] as Color).a == 0.0, "10:00 has a tint over the map")
+
+	# Lane 4 slice C (tests/test_convo.gd, test_journal.gd, test_village_map.gd, test_pockets.gd, test_click_nav.gd
+	# and test_session_arc.gd have the rest): the stage's chips are only what the server offers, the pockets keep out
+	# of the E list's corner, a click walks x first, the map pins a meeting with its hour, the title is the start page's
+	var ConvoStage = load("res://scripts/convo_stage.gd")
+	var Pockets = load("res://scripts/pockets_bar.gd")
+	var ClickNav = load("res://scripts/click_nav.gd")
+	var VillageMap = load("res://scripts/village_map.gd")
+	var Arc = load("res://scripts/session_arc.gd")
+	var chips: Array = ConvoStage.chips_for({"give_food": [4], "offer": [5]}, [], [], {}, 4, 1)
+	check(chips.map(func(c): return c["act"]) == ["give_food", "suggest"], "the stage's chips for Ari: %s" % [chips])
+	check(ConvoStage.sub_book({1: [{"by": 4, "to": 1}], 2: [{"by": 5, "to": 1}]}, 4).keys() == [1], "the promises between you and Ari")
+	for vp in [Vector2(1280, 800), Vector2(1024, 640), Vector2(800, 600)]:
+		var pr: Rect2 = Pockets.layout_rect(vp)
+		check(pr.position.y >= vp.y - 52 and pr.position.x >= 180 and not pr.intersects(Rect2(vp - Vector2(330, 290), Vector2(316, 230))),
+				"the pockets strip at %s: %s" % [vp, pr])
+	check(ClickNav.dir(Vector2i(0, 0), Vector2i(2, 3)) == Vector2i(1, 0) and ClickNav.dir(Vector2i(2, 0), Vector2i(2, 3)) == Vector2i(0, 1),
+			"a click's walk isn't x first, then y")
+	var pins: Array = VillageMap.meeting_pins({9: [{"by": 4, "to": 1, "kind": "come", "state": "open", "place": "plaza", "at": 108,
+			"time": "dusk", "due": 143}]}, {"plaza": {"anchor": [1, 1], "rect": [0, 0, 3, 3]}}, 60)
+	check(pins.size() == 1 and pins[0]["label"] == "Plaza · at dusk today", "the map's pin: %s" % [pins])
+	check(Arc.GAME_TITLE == "VALLEY" and not Arc.beat_enabled({"inhabit": "3", "screenshot": "x.png"}, true), "the arrival beat")
+
 	if bad.is_empty():
 		print("game rules: ok (nearest listener, a name directs the line, the chat's lines, the E list, a deal's terms, the status line, the look's contrast)")
 	else:

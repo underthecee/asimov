@@ -7,13 +7,14 @@ the live runner calls it between ticks, and test_inhabitant checks the log still
 import json
 
 from .sim import ANSWER_ACTS, OCCASION_TICKS, PERSON_STEPS, SUB, TALK_WHY, TICKS_PER_DAY
+from .goods import GOODS
 from .things import THINGS
 from .worldmap import SEE, near
 
 # The per-tick view's keys, as the spec lists them. A new field needs a spec line, and bar 5 checks this.
 VIEW_KEYS = ("tick", "place", "route", "pos", "activity", "asleep", "hunger", "food", "coin", "plan", "recent",
              "present", "kin", "market_food", "occasion", "offer", "cooldown_until", "food_price", "intent", "asks",
-             "seen", "things", "carried")
+             "seen", "things", "carried", "goods")
 PUBLIC = frozenset({"fire"})            # events the whole village sees
 NAMES = ("with", "to", "target", "household")  # data fields that name the villager an event is about
 # Another villager's events it can see, and the fields of each: what it does in plain sight. Nothing that
@@ -116,10 +117,15 @@ def welcome_world(sim, aid: int) -> dict:
     """The map, its own villager and its family. No souls, traits or params, not even its own."""
     a, agents = sim.state["agents"][aid], sim.state["agents"]
     fam = sim.state["families"][a["family"]]
-    return {"map": sim.map, "ticks_per_day": TICKS_PER_DAY,
-            "me": {"id": aid, "name": a["name"], "role": a["role"], "family": a["family"], "home": a["home"]},
-            "people": [{"id": o["id"], "name": o["name"], "role": o["role"]} for o in agents],  # a village knows its names
-            "family": [{"id": m, "name": agents[m]["name"], "role": agents[m]["role"]} for m in fam["members"] if m != aid]}
+    out = {"map": sim.map, "ticks_per_day": TICKS_PER_DAY,
+           "me": {"id": aid, "name": a["name"], "role": a["role"], "family": a["family"], "home": a["home"]},
+           "people": [{"id": o["id"], "name": o["name"], "role": o["role"]} for o in agents],  # a village knows its names
+           "family": [{"id": m, "name": agents[m]["name"], "role": agents[m]["role"]} for m in fam["members"] if m != aid]}
+    if "goods" in sim.state.get("stakes", {}):  # economy-1: the world's goods as a table, so a client hardcodes none
+        out["goods"] = [{"id": g, "label": GOODS[g]["words"]["one"][2:], "plural": GOODS[g]["words"]["bare"],
+                         "price": row["price"], "maker_role": row["maker"], "use": row["use"], "user_roles": list(row["users"])}
+                        for g, row in sim.state["stakes"]["goods"]["items"].items()]
+    return out
 
 
 def view(sim, aid: int) -> dict:
@@ -209,6 +215,8 @@ def view(sim, aid: int) -> dict:
             for verb, ids in (("take", take), ("use", use), ("drop", [r["id"] for r in mine]), ("hand", hand)):
                 if ids:
                     out["offer"][verb] = ids
+    if "goods" in st.get("stakes", {}):  # economy-1: the body's counts of the world's goods, beside food and coin
+        out["goods"] = {g: a["inv"][g] for g in st["stakes"]["goods"]["items"]}
     if not a["asleep"]:  # deal-1: whom it can put an offer to: anyone awake in reach (the engine's limits say the rest)
         to = [o for o in near_ids(sim, aid) if not agents[o]["asleep"]]
         if to:

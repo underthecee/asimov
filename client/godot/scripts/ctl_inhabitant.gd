@@ -18,6 +18,13 @@ const Promises := preload("res://scripts/promise_list.gd")
 const Game := preload("res://scripts/game_rules.gd")
 const Look := preload("res://scripts/game_look.gd")
 const Card := preload("res://scripts/onboard_card.gd")
+const Sfx := preload("res://scripts/sfx.gd")
+const ConvoStage := preload("res://scripts/convo_stage.gd")
+const Journal := preload("res://scripts/journal_ui.gd")
+const VillageMap := preload("res://scripts/village_map.gd")
+const Pockets := preload("res://scripts/pockets_bar.gd")
+const Arc := preload("res://scripts/session_arc.gd")
+const ClickNav := preload("res://scripts/click_nav.gd")
 
 const SIDE_SPLIT := 0.6  # the share of the right column above "What you can do": you, your day and who is here
 const WAIT_LINES := 2    # the line under "What you can do" keeps this many lines' height, whatever it says
@@ -105,6 +112,19 @@ var brief_lines := []        # ... its lines [text, colour, bold], from the last
 var brief_cues := []         # ... and the keys under it
 var brief_ver := 0           # ... bumped whenever brief_lines rebuilds (for map_view paragraph cache)
 var brief_shown := false     # ... it has opened once, on the welcome
+# Lane 4 slice C, the clean view only (none of these exist with --panels 1): the sounds, the conversation stage, the
+# journal, the village map, the pockets strip, the session's beginning and end, and click-to-walk
+var sfx = null
+var convo = null
+var journal = null
+var vmap = null
+var pockets = null
+var arc = null
+var nav = null
+var hover_id := -1           # the villager under the pointer (map_view rings their feet), or -1
+var emotes := {}             # id -> an emote over their head for a moment (map_view._draw_emotes)
+var _emote_until := {}
+var _step_tile := Vector2i(1 << 30, 0)
 
 
 func setup(args: Dictionary) -> void:
@@ -125,6 +145,47 @@ func setup(args: Dictionary) -> void:
 	deal_once = args.has("deal")
 	deal_loan = str(args.get("deal", "")) == "loan"
 	brief_on = Card.enabled(args, OS.has_feature("web"), game)
+	if game:
+		_build_slice_c(args)
+
+
+func _build_slice_c(args: Dictionary) -> void:
+	## Lane 4 slice C over the clean view: built here, on the same layer as the chat, with this controller to read.
+	sfx = Sfx.new()
+	add_child(sfx)
+	if str(args.get("sfx", "1")) == "0":
+		sfx.set("_muted", true)  # --sfx 0 / ?sfx=0: silent for this launch, the saved setting left as it was
+	nav = ClickNav.new()
+	var layer: CanvasLayer = ui["layer"]
+	convo = ConvoStage.new()
+	convo.ctl = self
+	convo.build()
+	layer.add_child(convo)
+	layer.move_child(convo, ui["chat"].get_index())  # under the chat line, which moves into its foot
+	pockets = Pockets.new()
+	pockets.ctl = self
+	pockets.build()
+	layer.add_child(pockets)
+	journal = Journal.new()
+	journal.ctl = self
+	journal.build()
+	layer.add_child(journal)
+	vmap = VillageMap.new()
+	vmap.ctl = self
+	vmap.build()
+	layer.add_child(vmap)
+	arc = Arc.new()
+	arc.ctl = self
+	arc.beat_on = Arc.beat_enabled(args, game)
+	arc.build()
+	layer.add_child(arc)
+	client.failed.connect(func(_r): arc.show_recap(true))
+	var map = get_parent().get("map") if get_parent() != null else null
+	if map != null:  # a meeting near in time, somewhere else: a chevron at the screen's edge toward it
+		map.overlays.append(func(ci):
+			var now := int(client.view.get("tick", 0))
+			VillageMap.draw_edge_hint(ci, ci.get_viewport_rect().size, ci.frame, me_tiles(), str(client.view.get("place", "")),
+					VillageMap.meeting_pins(promises, client.places, now), now))
 
 
 func layout(width: float) -> void:
@@ -132,7 +193,9 @@ func layout(width: float) -> void:
 	## column about a third with room for its buttons, the feed the rest.
 	if game:  # the map is the screen; the chat keeps to its lower left
 		map_w = width
-		if ui.has("chat"):
+		if convo != null and convo.visible:
+			convo.relayout()  # the chat line is in the stage's foot; it goes back as the stage closes
+		elif ui.has("chat"):
 			ui["chat"].offset_right = clampf(width * 0.45, 320.0, 620.0)
 		return
 	map_w = clampf(width * 0.32, 280.0, 560.0)
@@ -151,6 +214,7 @@ func process(delta: float) -> void:
 			_glide(delta)
 			_aim()
 			_chat_draw()
+			_emotes_age()
 		return
 	if ui.has("wait"):
 		ui["wait"].text = _wait_text()
@@ -514,7 +578,15 @@ func _build_game_ui() -> void:
 
 
 func _chat_show() -> void:
-	## Enter or T: the chat line opens and takes the keys; Esc or a sent line gives them back to your feet.
+	## Enter or T: the chat line opens and takes the keys; Esc or a sent line gives them back to your feet. With
+	## someone in earshot, on the conversation stage with them (convo_stage.gd), which opens the line itself.
+	if convo != null and not client.view.is_empty() and hearers().has(near_to):
+		convo.open(near_to, true)
+		return
+	_chat_focus()
+
+
+func _chat_focus() -> void:
 	if brief_open:
 		_brief_set(false)
 	chat_open = true
@@ -588,6 +660,8 @@ func _aim() -> void:
 	var text := str(ui["talk_line"].text)
 	if not (text.strip_edges() != "" and spots.has(near_to)):
 		near_to = Game.nearest(spots, me, near_to)
+	if convo != null and convo.is_open() and spots.has(int(convo.target_id)):
+		near_to = int(convo.target_id)  # a line goes to whom the stage is open on, unless it names someone else
 	var pass_by := hailable()
 	var by := _spots(pass_by)
 	near_passer = Game.nearest(by, me, near_passer)
@@ -643,6 +717,8 @@ func _say_game() -> void:
 			last_said[t] = text
 			box.text = ""
 			box.release_focus()
+			if convo != null and convo.is_open() and int(convo.target_id) != t:
+				convo.open(t, false)  # a line that named someone else: the stage turns to them
 		"hail":  # walking by, too far for a line: they stop and wait, and the line is kept for when you reach them
 			_choose("hail", t, "", Words.action_label("hail", who))
 			_chat_note("You call out to %s. Walk up to them: your line is kept." % who)
@@ -685,6 +761,10 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 		if not brief_shown:
 			brief_shown = true
 			_brief_set(true)
+	if arc != null:
+		arc.take_view(m["view"], int(m["world"]["me"]["id"]))
+		journal.take_view(m["view"], int(m["world"]["me"]["id"]), names)
+		arc.arrive(str(m["world"]["me"]["name"]))
 
 
 func _catch_up() -> void:
@@ -739,6 +819,60 @@ func _feed(evs: Array) -> void:
 				var words := str(e["data"].get("text" if e["kind"] == "said" else "says", ""))
 				if words != "" and _caught_up:
 					_bubble(int(e["actor"]), words, e["data"].get("with") != null and int(e["data"]["with"]) == int(client.me["id"]), 0.0)
+	if journal != null:
+		_slice_c_feed(evs)
+
+
+func _slice_c_feed(evs: Array) -> void:
+	## Lane 4 slice C: the journal and the session's recap take each event in; a fresh one of yours has its sound,
+	## and a promise made rises off your body ("Promised") with a mark over the other's head.
+	var me_id := int(client.me["id"])
+	journal.take_events(evs, me_id, names, roles)
+	if arc.start_tick >= 0:
+		arc.take_events(evs, me_id, arc.start_tick, names)
+	if not _caught_up:
+		return
+	for e in evs:
+		if not _fresh(int(e["tick"])):
+			continue
+		var d: Dictionary = e.get("data", {})
+		var mine: bool = e.get("actor") != null and int(e["actor"]) == me_id
+		match str(e["kind"]):
+			"said":
+				if mine:
+					sfx.play("say")
+			"reply":
+				if typeof(d.get("with")) in [TYPE_INT, TYPE_FLOAT] and int(d["with"]) == me_id:
+					sfx.play("reply")
+			"contract":
+				var parties: Array = d.get("parties", [])
+				if parties.any(func(x): return int(x) == me_id):
+					sfx.play("promise")
+					floaters.append({"text": "Promised", "kind": "promise", "born": Time.get_ticks_msec() / 1000.0})
+					for x in parties:
+						if int(x) != me_id:
+							_emote(int(x), "promise", 3.0)
+			"kept", "mended":
+				if mine or (typeof(d.get("to")) in [TYPE_INT, TYPE_FLOAT] and int(d["to"]) == me_id):
+					sfx.play("kept")
+			"breach":
+				if mine or (typeof(d.get("to")) in [TYPE_INT, TYPE_FLOAT] and int(d["to"]) == me_id):
+					sfx.play("broken")
+					if not mine and e.get("actor") != null:
+						_emote(int(e["actor"]), "broken", 3.0)
+
+
+func _emote(id: int, name: String, secs: float) -> void:
+	emotes[id] = name
+	_emote_until[id] = Time.get_ticks_msec() / 1000.0 + secs
+
+
+func _emotes_age() -> void:
+	var now := Time.get_ticks_msec() / 1000.0
+	for id in _emote_until.keys():
+		if now > float(_emote_until[id]):
+			_emote_until.erase(id)
+			emotes.erase(id)
 
 
 func _pin_goods(tick: int, line: String) -> void:
@@ -777,6 +911,8 @@ func _check_goods(v: Dictionary) -> void:
 				var t := Time.get_ticks_msec() / 1000.0
 				floaters.append({"text": "%+d %s" % [d, k], "good": d > 0, "born": t})
 				goods_at[k] = [t, signi(d)]
+				if sfx != null:
+					sfx.play(k)
 	goods_seen = now
 	goods_told = 0
 
@@ -808,6 +944,9 @@ func _append(panel: RichTextLabel, text: String) -> void:
 
 
 func _on_heard(m: Dictionary) -> void:
+	if journal != null:
+		journal.take_heard(m)
+		convo.take_heard(m)
 	var said_lines := []
 	for x in m.get("lines", []):
 		said_lines.append([x.get("who"), x.get("text")])
@@ -853,6 +992,9 @@ func _on_inhabit_tick(m: Dictionary) -> void:
 		_caught_up = true
 		var day0 := int(v["tick"]) - int(v["tick"]) % client.ticks_per_day()
 		evs = client.seen_events.filter(func(e): return int(e["tick"]) >= day0)
+	if journal != null:
+		journal.take_view(v, int(client.me["id"]), names)
+		arc.take_view(v, int(client.me["id"]))
 	_feed(evs)
 	_check_goods(v)
 	_walk_lines(evs)
@@ -1320,13 +1462,31 @@ func _walk_keys(delta: float) -> void:
 		return
 	var engine := Vector2(v["pos"][0], v["pos"][1])
 	var dir := Vector2i.ZERO
-	if not typing() and not v.get("asleep", true) and not client.paused:
+	if not typing() and not v.get("asleep", true) and not client.paused and not _overlay_open():
 		dir.x = int(Input.is_physical_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) \
 				- int(Input.is_physical_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT))
 		dir.y = int(Input.is_physical_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)) \
 				- int(Input.is_physical_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP))
 	var now := Time.get_ticks_msec() / 1000.0
 	var per_tick := int(client.welcome["world"]["map"]["walk"])
+	if nav != null:  # slice C: a key takes the body back from a click's walk; with no key, the click walks it
+		if dir != Vector2i.ZERO:
+			nav.cancel()
+			if convo.visible:
+				convo.close()
+		elif nav.active() and not typing() and not v.get("asleep", true) and not client.paused and not _overlay_open():
+			var here := Keys.tile(walk_pos if walking else engine)
+			nav.follow(_spots(hearers() + v.get("seen", []).map(func(p): return int(p["id"]))))
+			var got: Dictionary = nav.arrived(here, hearers(), v.get("things", []))
+			if got.is_empty():
+				dir = nav.step_dir(here)
+			else:
+				nav.cancel()
+				_nav_arrived(got)
+		var at := Keys.tile(walk_pos if walking else engine)
+		if walking and at != _step_tile and dir != Vector2i.ZERO:
+			sfx.play("step")
+		_step_tile = at
 	if dir != Vector2i.ZERO:
 		if brief_open:
 			_brief_set(false)
@@ -1372,6 +1532,8 @@ func _walk_lines(evs: Array) -> void:
 		elif e["kind"] in ["arrive", "activity"] and e["data"].get("place") != null:
 			walk_place = e["data"]["place"] if int(e["data"].get("arrive", e["tick"])) == int(e["tick"]) else null
 		elif e["kind"] == "receipt" and str(e["data"].get("action", "")) == "walk" and not e["data"].get("ok", false):
+			if nav != null:
+				nav.cancel()  # a click's walk stops where the engine stopped it
 			walking = false  # asleep, or bedtime: the engine has the body
 			client.walk_want = null
 			client.walk_sent = null
@@ -1506,19 +1668,41 @@ func _talk_with(t: int) -> void:
 
 func _game_input(ev: InputEvent) -> void:
 	## The clean view's keys: Enter or T opens the chat line, E lists what can be done here and 1 to 9 pick from
-	## it, Y and N answer whoever asked you for something, the wheel zooms a little. Nothing is clicked.
+	## it, Y and N answer whoever asked you for something, the wheel zooms a little. Slice C: M the village map,
+	## J or Tab the journal, Esc puts away what is open (a deal's list, the journal or the map, the conversation,
+	## the arrival card) and else opens the menu; a click on someone walks up to them and talks, on a thing walks to
+	## it, on the ground walks there.
+	if sfx != null and (ev is InputEventKey or ev is InputEventMouseButton) and ev.pressed:
+		sfx.unlock()
 	if ev is InputEventKey and ev.pressed and not ev.echo and not (ev.ctrl_pressed or ev.meta_pressed or ev.alt_pressed):
 		var ask := Game.ask_prompt(client.view)
 		var handled := true
-		if ev.keycode in [KEY_ENTER, KEY_KP_ENTER] or ev.physical_keycode == KEY_T:
+		if ev.keycode == KEY_ESCAPE:
+			_escape()
+		elif _modal():
+			handled = ev.physical_keycode in [KEY_M, KEY_J] or ev.keycode == KEY_TAB
+			if handled:
+				arc.close_menu()
+				arc.hide_recap()
+				if ev.physical_keycode == KEY_M:
+					journal.close_page()
+					vmap.toggle()
+				else:
+					vmap.close()
+					journal.toggle()
+		elif ev.physical_keycode == KEY_M and vmap != null:
+			journal.close_page()
+			vmap.toggle()
+		elif (ev.physical_keycode == KEY_J or ev.keycode == KEY_TAB) and journal != null:
+			vmap.close()
+			journal.toggle()
+		elif journal != null and (journal.visible or vmap.visible):
+			handled = false  # the map or the journal is over the world: its keys wait until it is put away
+		elif ev.keycode in [KEY_ENTER, KEY_KP_ENTER] or ev.physical_keycode == KEY_T:
 			e_items = []
 			_chat_show()
 		elif ev.physical_keycode == KEY_E:
 			_e_key()
-		elif ev.keycode == KEY_ESCAPE:
-			e_items = []
-			if brief_open:
-				_brief_set(false)
 		elif ev.keycode == KEY_BACKSPACE and not e_items.is_empty() and e_head != "":
 			_deal_back()
 		elif ev.keycode >= KEY_1 and ev.keycode <= KEY_9 and not e_items.is_empty():
@@ -1526,12 +1710,20 @@ func _game_input(ev: InputEvent) -> void:
 		elif brief_on and (ev.physical_keycode == KEY_H or ev.unicode == 63):  # H or ?: the arrival card again, or away
 			_brief_set(not brief_open)
 		elif not ask.is_empty() and ev.physical_keycode in [KEY_Y, KEY_N]:
-			var act := "agree" if ev.physical_keycode == KEY_Y else "decline"
-			_choose(act, int(ask["from"]), "", Words.action_label(act, str(names.get(int(ask["from"]), "them"))))
+			_answer_ask(ev.physical_keycode == KEY_Y)
 		else:
 			handled = false
 		if handled:
 			get_viewport().set_input_as_handled()
+	elif ev is InputEventMouseMotion and nav != null:
+		var map = get_parent().get("map") if get_parent() != null else null
+		var was := hover_id
+		hover_id = -1
+		if map != null and not _modal():
+			var p := ClickNav.pick(ev.position, map.frame, int(client.me["id"]), hearers(), client.view.get("things", []))
+			hover_id = int(p["id"]) if str(p["kind"]) in ["person", "self"] else -1
+		if hover_id != was and hover_id >= 0 and hover_id != int(client.me["id"]):
+			print("hover: %d" % hover_id)  # web_convo_smoke.js finds a villager to click by this line
 	elif ev is InputEventMouseButton and ev.pressed:
 		if ev.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 			zoom = clampf(zoom * (1.1 if ev.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.1), Game.ZOOM[0], Game.ZOOM[1])
@@ -1539,11 +1731,108 @@ func _game_input(ev: InputEvent) -> void:
 			get_viewport().gui_release_focus()  # a click on the map gives the keys back to your feet
 			if brief_open:
 				_brief_set(false)
+			if nav != null and not _modal():
+				_click(ev.position)
 		get_viewport().set_input_as_handled()
+
+
+func _modal() -> bool:
+	## The menu or the recap is over the world: nothing under it is played.
+	return arc != null and (arc.menu_open() or arc.recap_open())
+
+
+func _overlay_open() -> bool:
+	## Any full-screen panel (menu, recap, journal, village map) pauses world walking underneath.
+	return _modal() or (journal != null and journal.visible) or (vmap != null and vmap.visible)
+
+
+func _escape() -> void:
+	## Esc puts away one thing, the topmost visible overlay first; with nothing open, the menu.
+	if arc == null:  # (never: the clean view builds slice C) as before it
+		e_items = []
+		if brief_open:
+			_brief_set(false)
+		return
+	if arc.recap_open():
+		arc.hide_recap()
+	elif arc.menu_open():
+		arc.close_menu()
+	elif journal.visible or vmap.visible:
+		journal.close_page()
+		vmap.close()
+	elif not e_items.is_empty():
+		e_items = []
+		e_head = ""
+		e_sofar = ""
+		deal = {}
+	elif convo.visible:
+		convo.close()
+	elif brief_open:
+		_brief_set(false)
+	else:
+		arc.toggle_menu()
+
+
+func _click(at: Vector2) -> void:
+	## A click on the map: on someone, walk up to them and talk (the line still waits for Enter); on a thing, walk
+	## to it and list what can be done with it; on the ground, walk there. Only where this world takes `walk`.
+	var map = get_parent().get("map") if get_parent() != null else null
+	if map == null or client.view.get("asleep", true):
+		return
+	var p := ClickNav.pick(at, map.frame, int(client.me["id"]), hearers(), client.view.get("things", []))
+	match str(p["kind"]):
+		"self":
+			nav.cancel()
+		"person":
+			if can_walk():
+				nav.set_goal(p)
+			if hearers().has(int(p["id"])):
+				convo.open(int(p["id"]), false)
+			elif not can_walk():
+				_chat_note("%s is too far off to talk to." % str(names.get(int(p["id"]), "They")))
+		_:
+			if can_walk():
+				nav.set_goal(p)
+
+
+func _nav_arrived(got: Dictionary) -> void:
+	match str(got.get("kind", "")):
+		"person":
+			if hearers().has(int(got["id"])):
+				convo.open(int(got["id"]), false)
+		"thing":
+			_e_for_thing(int(got["id"]))
+		"lost":
+			_chat_note("You lost them on the way.")
+
+
+func _answer_ask(yes: bool, from := -1) -> void:
+	## Y or N, or a chip: yes or no to the ask waiting on you (from `from`, or the soonest).
+	var ask := Game.ask_prompt(client.view)
+	var who := int(ask.get("from", -1)) if from < 0 else from
+	if who < 0 or not client.view.get("asks", []).any(func(q): return int(q["from"]) == who):
+		return
+	var act := "agree" if yes else "decline"
+	_choose(act, who, "", Words.action_label(act, str(names.get(who, "them"))))
+
+
+func _e_for_thing(id: int) -> void:
+	## The E list on one thing: what the server lets you do with it now (use, put down, hand to someone).
+	e_head = ""
+	e_sofar = ""
+	deal = {}
+	e_items = Words.thing_items(client.view, names).filter(func(x): return int(x.get("thing", -1)) == id)
+	if e_items.is_empty():
+		_chat_note("Nothing to do with that here.")
 
 
 func unhandled_input(ev: InputEvent) -> void:
 	if game:
+		if nav != null and ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT \
+				and nav.consume_web_focus(OS.has_feature("web")):
+			sfx.unlock()  # a browser's first press only gives the page the keys and its sound: it walks nowhere
+			get_viewport().set_input_as_handled()
+			return
 		if not client.view.is_empty():
 			_game_input(ev)
 		return

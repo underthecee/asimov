@@ -93,7 +93,7 @@ def offer_empty(side: dict) -> bool:
 SICK_ACTIONS = ("work", "home")
 SICK_CLAUSES = {"work": "work goes to your work today at half pace", "home": "home keeps you at home today, earning nothing"}
 # DEP-a trade-1 (research): what each supplying trade sells another
-TRADE_FAILS = ("time ran out", "no coin", "refused")  # a supply run's ends that count against the supplier
+TRADE_FAILS = ("time ran out", "no coin", "refused", "none to sell")  # a supply run's ends that count against the supplier (none to sell: economy-1)
 TRADE_INPUT = {"farmer": "seed and feed", "crafter": "tools", "trader": "goods", "healer": "care", "guard": "watch"}
 
 # Asking anyone here for food (engine 10, T19). Code decides, as for ask_kin, with a seeded draw: the

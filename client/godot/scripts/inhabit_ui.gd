@@ -662,7 +662,7 @@ static func intent(v: Dictionary, names: Dictionary) -> String:
 			txt = action_label(str(st["do"]), who)
 			txt = txt[0].to_lower() + txt.substr(1)
 		steps.append("[b]%s[/b]" % txt if i == int(it["i"]) else txt)
-	return "You meant to %s: %s." % [str(it["goal"]).trim_suffix("."), " → ".join(steps)]
+	return "You meant to %s: %s." % [str(it["goal"]).trim_suffix("."), ", then ".join(steps)]
 
 
 static func plan(v: Dictionary, per_day: int, names := {}) -> String:
@@ -796,7 +796,7 @@ static func heard(m: Dictionary, per_day: int) -> String:
 			continue
 		var to := ""
 		if x.get("to_name") != null and str(x.get("to_name", "")) != "":  # pt8: every line says whom it is to
-			to = " \u2192 " + ("you" if bool(x.get("to_me", false)) else str(x["to_name"]).replace("[", "[lb]"))
+			to = " to " + ("you" if bool(x.get("to_me", false)) else str(x["to_name"]).replace("[", "[lb]"))
 		var line := "[b]%s[/b]%s: \u201c%s\u201d" % [who, to, text]
 		out.append("[color=#f0c060]%s[/color]" % line if m.get("to_player", false) else line)
 	if out.is_empty():

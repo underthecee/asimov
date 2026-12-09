@@ -1,0 +1,134 @@
+# Lane 4 slice C: optional click-to-play in the clean view. A click on someone walks your body up to them and opens
+# the conversation; on a thing, walks to it and opens the E list on it; on open ground, walks there. The walk goes
+# out as the keys' own `walk` intents (ctl_inhabitant._walk_keys), one tile at a time, along x first and then y as
+# the engine's route_pos walks; the engine holds the tile, and any key a player presses takes the body back.
+# What can be clicked is what the map drew this frame (map_view.frame): the people and things the server sent.
+# In a browser the first press of a session only gives the page the keys (and the sound leave to play).
+extends RefCounted
+
+const BODY_W := 0.45   # half a person's width, in tiles: a click this near their feet's x is on them
+const BODY_H := 1.05   # a person's height, in tiles, up from their feet
+const THING_R := 0.55  # a click this many tiles from a thing is on it
+const MAX_S := 40.0    # a click's walk gives up after this long (someone walked off faster than you)
+
+var goal := {}         # {kind, id, tile} while walking, {} otherwise
+var started := 0.0
+var _web_focused := false
+
+
+static func tile_at(pos: Vector2, frame: Dictionary) -> Vector2i:
+	## The map tile under a screen point, as map_view drew this frame: (tile - lo) * k + origin, a whole number at
+	## a tile's corner.
+	var k := maxf(float(frame.get("k", 1.0)), 0.001)
+	var t: Vector2 = (pos - (frame.get("origin", Vector2.ZERO) as Vector2)) / k + (frame.get("lo", Vector2.ZERO) as Vector2)
+	return Vector2i(floori(t.x), floori(t.y))
+
+
+static func pick(pos: Vector2, frame: Dictionary, me_id: int, hearers: Array, things: Array) -> Dictionary:
+	## What a click at `pos` is on: {"kind": "self"|"person"|"thing"|"ground", "id", "tile"}. A person is their
+	## body as drawn (feet up BODY_H tiles); of two under the click, the one in front (lower on the screen), then
+	## one who can hear you, then the lower id. A thing is within THING_R of where it lies. Else the ground's tile.
+	var k := maxf(float(frame.get("k", 1.0)), 0.001)
+	var feet: Dictionary = frame.get("feet", {})
+	var best := -1
+	var best_key := []
+	for id in feet:
+		var f: Vector2 = feet[id]
+		var body := Rect2(f - Vector2(BODY_W * k, BODY_H * k), Vector2(2.0 * BODY_W * k, (BODY_H + 0.15) * k))
+		if not body.has_point(pos):
+			continue
+		var key := [-f.y, 0 if int(id) == me_id else 1, 0 if hearers.has(int(id)) else 1, int(id)]
+		if best < 0 or key < best_key:
+			best = int(id)
+			best_key = key
+	if best >= 0:
+		return {"kind": "self" if best == me_id else "person", "id": best, "tile": tile_at(feet[best], frame)}
+	var spots: Dictionary = frame.get("things", {})
+	for t in things:
+		var tid = t.get("id")
+		if tid == null or not spots.has(tid):
+			continue
+		if (spots[tid] as Vector2).distance_to(pos) <= THING_R * k:
+			return {"kind": "thing", "id": int(tid), "tile": Vector2i(int(t["pos"][0]), int(t["pos"][1]))}
+	return {"kind": "ground", "id": -1, "tile": tile_at(pos, frame)}
+
+
+static func dir(from: Vector2i, to: Vector2i) -> Vector2i:
+	## One step of the way from `from` to `to`: along x first, then y (the engine's route_pos walks so).
+	if from.x != to.x:
+		return Vector2i(signi(to.x - from.x), 0)
+	if from.y != to.y:
+		return Vector2i(0, signi(to.y - from.y))
+	return Vector2i.ZERO
+
+
+func set_goal(p: Dictionary, now := -1.0) -> void:
+	## Walk toward what `pick` found; the self is no goal.
+	if p.is_empty() or str(p.get("kind", "")) == "self":
+		cancel()
+		return
+	goal = p.duplicate()
+	started = now if now >= 0.0 else Time.get_ticks_msec() / 1000.0
+	if str(goal["kind"]) == "ground":
+		print("nav: to %d,%d" % [int(goal["tile"].x), int(goal["tile"].y)])
+	else:
+		print("nav: to %d" % int(goal["id"]))
+
+
+func active() -> bool:
+	return not goal.is_empty()
+
+
+func cancel() -> void:
+	goal = {}
+
+
+func follow(spots: Dictionary) -> void:
+	## Someone walked on: their goal tile is where the view has them now (`spots`: id -> tile).
+	if str(goal.get("kind", "")) == "person" and spots.has(int(goal["id"])):
+		var at: Vector2 = spots[int(goal["id"])]
+		goal["tile"] = Vector2i(roundi(at.x), roundi(at.y))
+
+
+func step_dir(me_tile: Vector2i) -> Vector2i:
+	## Which way to walk now: toward the goal tile, or a tile short of a person or a thing (you stand beside them).
+	if goal.is_empty():
+		return Vector2i.ZERO
+	var to: Vector2i = goal["tile"]
+	if str(goal["kind"]) != "ground" and absi(to.x - me_tile.x) + absi(to.y - me_tile.y) <= 1:
+		return Vector2i.ZERO
+	return dir(me_tile, to)
+
+
+func arrived(me_tile: Vector2i, hearers: Array, things: Array) -> Dictionary:
+	## The goal, once reached ({} before): a person beside you or who can hear you, a thing in reach or beside
+	## you, the ground's own tile. Long walks give up after MAX_S, as {"kind": "lost"}.
+	if goal.is_empty():
+		return {}
+	var to: Vector2i = goal["tile"]
+	var near := absi(to.x - me_tile.x) + absi(to.y - me_tile.y)
+	match str(goal["kind"]):
+		"person":
+			if hearers.has(int(goal["id"])) and near <= 2 or near <= 1:
+				return goal.duplicate()
+		"thing":
+			for t in things:
+				if t.get("id") != null and int(t["id"]) == int(goal["id"]) and t.get("reach", false):
+					return goal.duplicate()
+			if near <= 1:
+				return goal.duplicate()
+		_:
+			if near == 0:
+				return goal.duplicate()
+	if Time.get_ticks_msec() / 1000.0 - started > MAX_S:
+		return {"kind": "lost", "id": int(goal.get("id", -1)), "tile": to}
+	return {}
+
+
+func consume_web_focus(is_web: bool) -> bool:
+	## In a browser the first press of a session gives the page the keys and the sound; it walks nowhere. True
+	## for that press (swallow it), false for every other press and anywhere but a browser.
+	if not is_web or _web_focused:
+		return false
+	_web_focused = true
+	return true

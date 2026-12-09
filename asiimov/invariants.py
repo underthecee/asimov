@@ -7,6 +7,7 @@ violation strings instead of raising, so a long run can report every one it hits
 from .claims import COME_ASK, CUT, RANK, WORDS, words
 from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, PLAN_DAY, PLAN_PLACES, PLAN_TIME, PLAN_WAIT, PLAN_WINDOW, SLOTS, BRING_BACK, BRING_SLOT, BRING_WORDS, bring_count, bring_named, counts_ok, due_words, plan_named
 from .events import ORIGINS, Event
+from .goods import GOODS
 from .sim import (
     DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
     offer_empty, offer_side_ok,
@@ -1125,6 +1126,56 @@ def log_violations(events: list[Event], start: int = 0) -> list[str]:
     return out
 
 
+def goods_totals(sim: Sim) -> dict:
+    """economy-1: by good, the units the village holds (asiimov/goods.py: every row, whether or not the world has it)."""
+    return {g: sum(a["inv"].get(g, 0) for a in sim.state["agents"]) for g in GOODS}
+
+
+def goods_violations(sim: Sim) -> list[str]:
+    """economy-1: in a world with goods everyone holds a count of each of the world's goods, never under 0, and of
+    no other; in a world without, nobody holds any."""
+    items = (sim._goods() or {}).get("items", {})
+    out = []
+    for a in sim.state["agents"]:
+        held = {g: a["inv"][g] for g in GOODS if g in a["inv"]}
+        if set(held) != set(items) or not all(type(n) is int and n >= 0 for n in held.values()):
+            out.append(f"agent {a['id']} goods {held}")
+    return out
+
+
+def goods_log_violations(events: list[Event], start: int = 0) -> list[str]:
+    """economy-1: a `made` is the maker's own, of the one good its trade makes; a `spent` is one unit, on a working
+    day or a sickness; a supply buy's receipt carries at least one unit of the seller's good at its posted price."""
+    pop = events[0].data["population"]
+    cfg, roles = pop.get("stakes", {}).get("goods"), [a["role"] for a in pop["agents"]]
+    out = []
+    for e in events[start:]:
+        d = e.data
+        goods = d.get("goods") if e.kind in ("made", "spent") or (e.kind == "receipt" and d.get("action") == "trade") else None
+        if e.kind == "receipt" and goods is None:
+            if cfg and d.get("action") == "trade" and d["ok"]:
+                out.append(f"event {e.id}: a supply buy that moved no good")
+            continue
+        if goods is None:
+            continue
+        if not cfg or not (isinstance(goods, dict) and len(goods) == 1):
+            out.append(f"event {e.id}: {e.kind} {d}")
+            continue
+        (g, n), = goods.items()
+        row = cfg["items"].get(g)
+        if row is None or type(n) is not int or n < 1:
+            out.append(f"event {e.id}: {e.kind} {d}")
+        elif e.kind == "made":
+            if roles[e.actor] != row["maker"] or n != 1:
+                out.append(f"event {e.id}: made {d} by a {roles[e.actor]}")
+        elif e.kind == "spent":
+            if n != 1 or d.get("on") != row["use"]:
+                out.append(f"event {e.id}: spent {d}")
+        elif not (d["ok"] and roles[d["to"]] == row["maker"] and d.get("coin") == n * row["price"]):
+            out.append(f"event {e.id}: supply buy {d}")
+    return out
+
+
 def totals(sim: Sim) -> tuple[int, int]:
     ag = sim.state["agents"]
     return sum(a["inv"]["food"] for a in ag) + sim.state["market_food"], sum(a["inv"]["coin"] for a in ag)
@@ -1145,6 +1196,7 @@ class Checker:
         """Call right before sim.step(acts)."""
         sim = self.sim
         self._tick, self._n0, self._totals = sim.state["tick"], len(sim.events), totals(sim)
+        self._goods = goods_totals(sim)
         self._chest = sim.state.get("chest", 0)
         self._price, self._sell = sim._price(), sim._sell_price()  # in force for the whole step (B5 year-1)
         burned = {act["family"] for act in acts if act["kind"] == "fire"}  # two fires on one family burn once
@@ -1177,6 +1229,13 @@ class Checker:
         chest = sim.state.get("chest", 0)
         if chest - self._chest != tithed - spent - alms or chest < 0:
             out.append(f"chest ledger: {chest - self._chest} vs {tithed - spent - alms}")
+        for g, held in goods_totals(sim).items():  # economy-1: a good is made only at work and goes only by use
+            want = sum(e.data["goods"].get(g, 0) for e in new if e.kind == "made") \
+                - sum(e.data["goods"].get(g, 0) for e in new if e.kind == "spent")
+            if held - self._goods[g] != want:
+                out.append(f"{g} ledger: {held - self._goods[g]} vs {want}")
+        out += goods_violations(sim)
+        out += goods_log_violations(sim.events, n0)
         out += state_violations(sim)
         out += log_violations(sim.events, n0)
         out += presence_violations(sim.events, n0, self.where, self.bodies, self.things)

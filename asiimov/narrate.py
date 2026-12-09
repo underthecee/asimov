@@ -126,12 +126,13 @@ class Recent:
     def feed(self, sim, events):
         agents = sim.state["agents"]
         name = lambda i: agents[i]["name"]
+        goods = lambda role: sim._input_words(role) if role in TRADE_INPUT else "goods"  # economy-1: the good's word
         for e in events:
             d, a = e.data, e.actor
             if a is None:
                 continue
             if e.kind == "trade_due" and isinstance(d.get("to"), int):
-                self.due[a] = (e.tick, d["to"], TRADE_INPUT.get(agents[d["to"]]["role"], "goods"))
+                self.due[a] = (e.tick, d["to"], goods(agents[d["to"]]["role"]))
                 continue
             if e.kind != "receipt":
                 continue
@@ -146,7 +147,7 @@ class Recent:
                     self.due.pop(a, None)
                 role = agents[to]["role"] if who else ""
                 t = (line[1] if who or line[2] is None else line[2]).format(
-                    a=name(a), who=who, role=role, goods=TRADE_INPUT.get(role, "goods"))
+                    a=name(a), who=who, role=role, goods=goods(role))
                 w = WEIGHT[line[0]]
             if t:
                 q = self.by.setdefault(a, deque(maxlen=8))
@@ -386,6 +387,12 @@ class TemplateNarrator:
         return [{"who": s[0], "text": "I wanted to see you."}]
 
 
+def _served(client, body: dict) -> dict:
+    """The body as the client's server takes it (LLMMind.served: a hosted API's fields); a client without one, as is."""
+    served = getattr(client, "served", None)
+    return served(body) if served is not None else body
+
+
 class LLMNarrator:
     """The session's model, one call per item, JSON lines; falls back to the template on anything malformed."""
 
@@ -405,7 +412,7 @@ class LLMNarrator:
                 "chat_template_kwargs": {"enable_thinking": False},
                 "response_format": {"type": "json_object"}}
         try:
-            text = self.client.post("/v1/chat/completions", body)["choices"][0]["message"].get("content") or ""
+            text = self.client.post("/v1/chat/completions", _served(self.client, body))["choices"][0]["message"].get("content") or ""
             return clean(it, json.loads(text))
         # RecursionError (nesting too deep for json.loads) is a RuntimeError; AttributeError: a message that's no object
         except (RuntimeError, ValueError, KeyError, IndexError, TypeError, AttributeError):
@@ -480,7 +487,7 @@ class LLMNarrator:
                 "temperature": self.client.temperature, "top_p": 0.9, "max_tokens": 80,
                 "chat_template_kwargs": {"enable_thinking": False}, "response_format": {"type": "json_object"}}
         try:
-            text = self.client.post("/v1/chat/completions", body)["choices"][0]["message"].get("content") or ""
+            text = self.client.post("/v1/chat/completions", _served(self.client, body))["choices"][0]["message"].get("content") or ""
             says = json.loads(text)["says"]
         except RuntimeError:
             return None, [], "unreachable"

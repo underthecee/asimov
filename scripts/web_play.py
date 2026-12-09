@@ -17,6 +17,7 @@ import base64
 import gzip
 import hashlib
 import hmac
+import importlib.util
 import json
 import os
 import re
@@ -46,13 +47,26 @@ CHUNK = 1 << 20
 CLOSE_WAIT_S = 2.0
 VERSION = 1
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+GAME_TITLE = "VALLEY"  # a working title until the real one is chosen: the start page reads it from here only
+WEB_ART = os.path.join(REPO_ROOT, "client", "web")
+GODOT_ART = os.path.join(REPO_ROOT, "client", "godot", "art")
+# The only files /art/ serves (the start page's backdrop and the layers of its villager previews), and where from.
+ENTRY_ART = {
+    "hill_vista.jpg": (WEB_ART, "image/jpeg"),
+    "person_base.png": (GODOT_ART, "image/png"),
+    "person_skin.png": (GODOT_ART, "image/png"),
+    "person_tunic.png": (GODOT_ART, "image/png"),
+    "person_hair_0.png": (GODOT_ART, "image/png"),
+    "person_hair_1.png": (GODOT_ART, "image/png"),
+    "person_hair_2.png": (GODOT_ART, "image/png"),
+}
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
 COOKIE = "aw_invite"
 COOKIE_AGE = 7 * 24 * 3600
 
 MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".wasm": "application/wasm",
-        ".pck": "application/octet-stream", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon",
+        ".pck": "application/octet-stream", ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml", ".ico": "image/x-icon",
         ".json": "application/json", ".webmanifest": "application/manifest+json"}
 GZIP_EXT = (".wasm", ".pck")
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -745,7 +759,7 @@ class Observer:
                 if isinstance(e, dict) and e.get("origin") != "mind":
                     try:
                         self._take(e)
-                    except (KeyError, TypeError, ValueError):
+                    except (KeyError, TypeError, ValueError, AttributeError):
                         pass
             if t == "tick" and isinstance(m.get("view"), dict):
                 self.agents = self._places(m["view"])
@@ -1068,6 +1082,8 @@ class Gateway:
             body = json.dumps(self.status(req.headers)).encode()
             await self._respond(writer, 200, {"Content-Type": "application/json", "Cache-Control": "no-store"},
                                 body, head_only)
+        elif path.startswith("/art/"):
+            await self._art(writer, req, path[5:], head_only)
         elif path == "/healthz":
             await self._respond(writer, 200, {"Content-Type": "text/plain"}, b"ok", head_only)
         else:
@@ -1102,12 +1118,34 @@ class Gateway:
                 return
             bad = True
         nonce = secrets.token_urlsafe(16)
-        body = START_PAGE.replace("{{NONCE}}", nonce).replace(
+        vista = "vista" if os.path.isfile(os.path.join(WEB_ART, "hill_vista.jpg")) else ""
+        body = START_PAGE.replace("{{NONCE}}", nonce).replace("{{GAME_TITLE}}", GAME_TITLE).replace(
+            "{{VISTA}}", vista).replace(
             "{{BAD}}", '<p class="bad">That invite code is not valid.</p>' if bad else "").encode()
         csp = f"default-src 'self'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'"
         await self._respond(writer, 403 if bad else 200,
                             {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
                              "Content-Security-Policy": csp}, body, head_only)
+
+    async def _art(self, writer, req: Request, name: str, head_only: bool):
+        """The start page's own art: only the names in ENTRY_ART, from the repo, with or without a --build."""
+        entry = ENTRY_ART.get(name)
+        path = static_path(entry[0], name) if entry else None
+        if path is None:
+            await self._respond(writer, 404, {"Content-Type": "text/plain"}, b"not found\n", head_only)
+            return
+        st = os.stat(path)
+        etag = f'"{st.st_size}-{st.st_mtime_ns}"'
+        h = {"Content-Type": entry[1], "Cache-Control": "no-cache", "ETag": etag}
+        if req.headers.get("if-none-match") == etag:
+            await self._respond(writer, 304, h, head_only=True)
+            return
+        await self._respond(writer, 200, h, head_only=True, length=st.st_size)
+        if not head_only:
+            with open(path, "rb") as f:
+                while chunk := f.read(CHUNK):
+                    writer.write(chunk)
+                    await writer.drain()
 
     async def _static(self, writer, req: Request, name: str, head_only: bool):
         if not self.build or not os.path.isdir(self.build):
@@ -1220,54 +1258,104 @@ class Gateway:
 # ---------------------------------------------------------------------- the start page
 START_PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Asiimov village</title>
+<title>{{GAME_TITLE}}</title>
 <style nonce="{{NONCE}}">
-:root{color-scheme:dark;--bg:#111418;--card:#1a1f26;--line:#2a313b;--fg:#e6e9ee;--dim:#9aa4b2;--ok:#6fcf97;--warn:#f2c94c;--bad:#eb5757;--acc:#5b8def}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-main{max-width:640px;margin:0 auto;padding:32px 16px}h1{font-size:24px;margin:0 0 4px}.sub{color:var(--dim);margin:0 0 24px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin:0 0 16px}
-.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.dot{width:10px;height:10px;border-radius:50%;background:var(--dim);display:inline-block}
-.dot.on{background:var(--ok)}.dot.off{background:var(--bad)}.dim{color:var(--dim)}.bad{color:var(--bad)}.warn{color:var(--warn)}
-select,input{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:8px;font:inherit;min-width:0}
-button{background:var(--acc);color:#fff;border:0;border-radius:6px;padding:10px 18px;font:inherit;font-weight:600;cursor:pointer}
-button:disabled{background:var(--line);color:var(--dim);cursor:not-allowed}
-table{border-collapse:collapse;width:100%}td{padding:3px 8px 3px 0;vertical-align:top}td:first-child{white-space:nowrap;color:var(--dim)}
-kbd{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:0 5px;font:13px ui-monospace,monospace}
+:root{color-scheme:light;--ink:#3b2716;--dim:#7a5a3c;--paper:rgba(253,247,232,.92);--paper2:#fbf1da;--timber:#8b6239;--timber2:#6b4526;
+--gold:#e9b44c;--leaf:#5f8f3a;--leaf2:#4a7430;--ok:#4f9a3a;--warn:#b7791f;--bad:#b83a2e;--shade:0 10px 30px rgba(74,44,18,.28),0 2px 0 rgba(255,255,255,.5) inset}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{background:#f3dfa9;color:var(--ink);font:16px/1.5 "Trebuchet MS","Gill Sans","Segoe UI",system-ui,sans-serif;overflow-x:hidden}
+.hero{position:fixed;inset:0;z-index:0;
+background:
+ radial-gradient(ellipse 60% 22% at 50% 30%,rgba(255,244,214,.9),transparent 70%),
+ radial-gradient(ellipse 70% 30% at 15% 92%,#6f9a3f 0 60%,transparent 61%),
+ radial-gradient(ellipse 80% 34% at 85% 96%,#5c8a36 0 60%,transparent 61%),
+ radial-gradient(ellipse 90% 30% at 50% 78%,#9cbf63 0 58%,transparent 59%),
+ radial-gradient(ellipse 70% 26% at 30% 66%,#8fae7c 0 55%,transparent 56%),
+ radial-gradient(ellipse 70% 24% at 75% 64%,#9db88a 0 55%,transparent 56%),
+ linear-gradient(180deg,#a9cde0 0%,#f6e2ae 38%,#f8d08a 56%,#c9d38f 70%,#7ea24c 100%)}
+body.vista .hero{background:
+ linear-gradient(180deg,rgba(255,240,206,.82) 0%,rgba(255,236,196,.45) 24%,rgba(255,232,190,0) 46%,rgba(60,38,18,0) 80%,rgba(60,38,18,.25) 100%),
+ url("/art/hill_vista.jpg") center bottom/cover no-repeat,#f3dfa9}
+main{position:relative;z-index:1;max-width:1120px;margin:0 auto;padding:40px 16px 48px}
+.lockup{text-align:center;margin:0 auto 18px;max-width:760px}
+h1{margin:0;font:900 clamp(56px,11vw,112px)/1 Georgia,"Palatino Linotype","Book Antiqua",serif;letter-spacing:.08em;color:#fff4d6;
+text-shadow:0 3px 0 var(--timber2),3px 0 0 var(--timber2),-3px 0 0 var(--timber2),0 -3px 0 var(--timber2),
+ 2px 2px 0 var(--timber2),-2px 2px 0 var(--timber2),2px -2px 0 var(--timber2),-2px -2px 0 var(--timber2),0 9px 0 #4a2e16,0 14px 22px rgba(60,30,10,.35)}
+.badge{display:inline-block;margin:14px 0 0;padding:3px 12px;border:2px dashed var(--timber);border-radius:999px;background:rgba(253,247,232,.85);
+color:var(--timber2);font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase}
+.story{margin:16px auto 0;max-width:640px;font:italic 19px/1.55 Georgia,"Palatino Linotype",serif;color:#3a2412;text-shadow:0 1px 0 rgba(255,246,220,.9),0 0 14px rgba(255,240,205,.9)}
+.grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:18px;align-items:start;margin-top:26px}
+.panel{background:var(--paper);border:3px solid var(--timber);border-radius:14px;box-shadow:var(--shade);padding:18px 20px;margin:0 0 18px;
+outline:1px solid rgba(255,255,255,.55);outline-offset:-7px}
+.panel h2{margin:0 0 8px;font:700 21px/1.2 Georgia,serif;color:var(--timber2)}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.dot{width:12px;height:12px;border-radius:50%;background:#b9a283;display:inline-block;box-shadow:0 0 0 2px rgba(255,255,255,.7)}
+.dot.on{background:var(--ok)}.dot.off{background:var(--bad)}
+.dim{color:var(--dim)}.bad{color:var(--bad);font-weight:700}.warn{color:var(--warn);font-weight:600}
+.status{display:inline-flex;gap:8px;align-items:center;background:var(--paper2);border:2px solid var(--timber);border-radius:999px;padding:4px 14px}
+#clock{font-weight:700;color:var(--timber2)}
+select,input{background:#fffaf0;color:var(--ink);border:2px solid var(--timber);border-radius:8px;padding:8px 10px;font:inherit;min-width:0;max-width:100%}
+select{flex:1 1 220px}
+button{background:linear-gradient(180deg,#7fb04a,var(--leaf2));color:#fffbe8;border:2px solid #36561f;border-radius:10px;padding:10px 22px;
+font:700 17px/1.2 Georgia,serif;letter-spacing:.02em;cursor:pointer;box-shadow:0 3px 0 #36561f;text-shadow:0 1px 0 rgba(0,0,0,.25)}
+button:hover:not(:disabled){filter:brightness(1.06)}button:active:not(:disabled){transform:translateY(2px);box-shadow:0 1px 0 #36561f}
+button:disabled{background:#d9c9a8;border-color:#b39c78;color:#8a7458;cursor:not-allowed;box-shadow:none;text-shadow:none}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+#enter{font-size:20px;padding:12px 30px}
+.gate{text-align:center}.gate form{justify-content:center;margin-top:10px}.gate input{flex:1 1 200px;max-width:280px}
+kbd{display:inline-block;min-width:24px;text-align:center;background:#fffaf0;border:2px solid var(--timber);border-bottom-width:4px;border-radius:6px;
+padding:0 6px;font:700 13px/20px ui-monospace,Menlo,monospace;color:var(--timber2)}
+table{border-collapse:collapse;width:100%}td{padding:4px 10px 4px 0;vertical-align:middle}td:first-child{white-space:nowrap}
+.more{margin:10px 0 0;font-size:13px}
 .hidden{display:none}
-#spots{display:grid;gap:8px;margin-top:8px}
-.spot{display:block;width:100%;text-align:left;background:var(--bg);color:var(--fg);border:1px solid var(--line);font-weight:400;padding:10px 12px}
-.spot strong,.spot span{display:block}.spot span{color:var(--dim);font-size:14px}
-.spot.active{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
-#situation{margin:8px 0 0}#situation p{margin:2px 0}
-</style></head><body><main>
-<h1>Asiimov village</h1><p class="sub">Step into a villager's body and live a day among the others.</p>
+#spots{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;margin-top:10px}
+button.spot{display:flex;gap:12px;align-items:center;width:100%;text-align:left;background:#fffaf0;color:var(--ink);border:2px solid #c9a77c;
+box-shadow:0 3px 0 #c9a77c;border-radius:12px;font-family:inherit;font-weight:400;font-size:15px;line-height:1.35;letter-spacing:0;padding:10px 12px;text-shadow:none}
+button.spot:hover{border-color:var(--timber);background:#fff6e2}
+button.spot.active{border-color:var(--leaf);box-shadow:0 3px 0 var(--leaf2),0 0 0 3px rgba(127,176,74,.35)}
+.spot canvas{flex:0 0 48px;width:48px;height:48px;image-rendering:pixelated;image-rendering:crisp-edges;background:radial-gradient(circle at 50% 70%,#e7efc8,#c9dca0);
+border:2px solid #c9a77c;border-radius:10px}
+.spot .who{display:block;min-width:0}.spot strong,.spot span{display:block}.spot strong{font:700 16px/1.2 Georgia,serif;color:var(--timber2)}
+.spot em{font-style:normal;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--leaf2)}
+.spot span{color:var(--dim);font-size:14px}
+#situation{margin:10px 0 0;padding:8px 12px;border-left:4px solid var(--gold);background:rgba(255,246,222,.8);border-radius:0 8px 8px 0}
+#situation:empty{display:none}#situation p{margin:2px 0}
+#pick{margin-top:6px}
+@media (max-width:820px){.grid{grid-template-columns:minmax(0,1fr)}main{padding-top:28px}.story{font-size:17px}}
+@media (max-width:420px){.panel{padding:14px}#enter{width:100%}#spots{grid-template-columns:minmax(0,1fr)}td:first-child{white-space:normal}}
+@media (prefers-reduced-motion:no-preference){button{transition:filter .15s,transform .05s}}
+</style></head><body class="{{VISTA}}"><div class="hero" aria-hidden="true"></div><main>
+<header class="lockup"><h1>{{GAME_TITLE}}</h1><span class="badge">working title</span>
+<p class="story">Down in the valley, twenty-five neighbours keep their own count of every favour, debt and rumour.
+Step into one villager's boots for a day: walk the lanes, hear what people say, and talk your way through what they owe.
+Every promise you make stays on the books.</p></header>
 {{BAD}}
-<div class="card" id="invitebox"><p>This village is invite only. Open the link you were given, or enter the code:</p>
-<form method="get" action="/" class="row"><input name="invite" autocomplete="off" placeholder="invite code" aria-label="invite code"><button type="submit">Use code</button></form></div>
-<div class="card" id="worldbox"><div class="row"><span class="dot" id="dot"></span><strong id="live">Checking the village…</strong></div>
-<div class="dim" id="clock"></div><p id="occ"></p></div>
-<div class="card hidden" id="spotbox"><strong>Ready to play</strong><p class="dim" id="spotnote"></p><div id="spots"></div></div>
-<div class="card" id="playbox"><div class="row" id="pick"><label for="who" id="wholabel">Play as</label>
+<div class="grid"><div>
+<section class="panel gate" id="invitebox"><h2>An invitation opens the valley gate</h2>
+<p class="dim">Open the link you were given, or write the code here:</p>
+<form method="get" action="/" class="row"><input name="invite" autocomplete="off" placeholder="invite code" aria-label="invite code"><button type="submit">Open the gate</button></form></section>
+<section class="panel" id="worldbox"><div class="row"><span class="status"><span class="dot" id="dot"></span><strong id="live">Checking the village…</strong></span>
+<span id="clock"></span></div><p id="occ" class="dim"></p></section>
+<section class="panel hidden" id="spotbox"><h2>Who will you be today?</h2><p class="dim" id="spotnote"></p><div id="spots"></div></section>
+<section class="panel" id="playbox"><div class="row" id="pick"><label for="who" id="wholabel">Or step into anyone in the valley</label>
 <select id="who" class="hidden"></select><input id="whonum" class="hidden" type="number" min="0" step="1" aria-label="villager number">
 <strong id="pinned" class="hidden"></strong></div>
 <div id="situation" class="dim"></div>
 <p class="row"><button id="enter" disabled>Enter Village</button><span class="dim" id="why"></span></p>
-<p class="dim">Closing the tab releases your villager to live on by itself.</p>
-<p class="warn hidden" id="mobile">This needs a keyboard: on a phone or tablet it will not play well.</p></div>
-<div class="card"><strong>Controls</strong><table>
-<tr><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows</td><td>walk</td></tr>
-<tr><td><kbd>Enter</kbd> / <kbd>T</kbd></td><td>talk: type a line</td></tr>
-<tr><td><kbd>Esc</kbd></td><td>close a box, cancel</td></tr>
-<tr><td><kbd>E</kbd></td><td>act on what is near</td></tr>
-<tr><td><kbd>1</kbd>–<kbd>9</kbd></td><td>pick a choice</td></tr>
-<tr><td><kbd>Backspace</kbd></td><td>back</td></tr>
-<tr><td><kbd>Y</kbd> / <kbd>N</kbd></td><td>answer yes or no</td></tr>
-<tr><td>mouse wheel</td><td>zoom the map</td></tr>
-<tr><td><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> <kbd>+</kbd> <kbd>-</kbd></td><td>text size</td></tr>
-<tr><td><kbd>F11</kbd></td><td>full screen</td></tr>
-<tr><td><kbd>R</kbd></td><td>rejoin after a disconnect</td></tr>
+<p class="dim">Closing the tab releases your villager to live on by themselves.</p>
+<p class="warn hidden" id="mobile">This needs a keyboard: on a phone or tablet it will not play well.</p></section>
+</div><aside class="panel"><h2>How to get around</h2><table>
+<tr><td><kbd>Enter</kbd></td><td><strong>talk</strong>: the main way to act</td></tr>
+<tr><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows / click</td><td>walk</td></tr>
+<tr><td><kbd>E</kbd></td><td>use or take what is near</td></tr>
+<tr><td><kbd>M</kbd></td><td>map</td></tr>
+<tr><td><kbd>J</kbd></td><td>journal</td></tr>
 <tr><td><kbd>H</kbd></td><td>show or hide the arrival card</td></tr>
-</table></div>
+<tr><td><kbd>Esc</kbd></td><td>menu, close a box</td></tr>
+</table>
+<p class="more dim"><kbd>1</kbd>–<kbd>9</kbd> pick a choice · <kbd>Y</kbd>/<kbd>N</kbd> answer · <kbd>R</kbd> rejoin · wheel zooms · <kbd>F11</kbd> full screen</p>
+</aside></div>
 </main>
 <script nonce="{{NONCE}}">
 "use strict";
@@ -1276,6 +1364,58 @@ const show = (el, on) => el.classList.toggle("hidden", !on);
 let filled = false;
 let state = null;
 if (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) show($("mobile"), true);
+// A villager's looks, as the client draws them (art.gd): one integer hash of the id, frozen.
+const ROLE_TINT = { farmer: "#8cc759", guard: "#668ce6", trader: "#b880d9", crafter: "#f29e4d", child: "#fad966", elder: "#bfbfcc", healer: "#73d9cc" };
+const SKIN = ["#f7cda8", "#e8b892", "#c6926c", "#96684c"];
+const HAIR = ["#4a322a", "#28222c", "#965430", "#e2ba60", "#704a34"];
+const HAIR_OLD = "#c8c8d0";
+function look(id) {
+  const h = Math.imul(id * 7919 + 101, -1640531535) >>> 0;
+  return { skin: h % 4, style: (h >>> 8) % 3, hair: (h >>> 16) % 5 };
+}
+const layers = {};
+function layer(name) {
+  if (!layers[name]) {
+    layers[name] = new Promise((done) => {
+      const img = new Image();
+      img.onload = () => done(img);
+      img.onerror = () => done(null);
+      img.src = "/art/" + name + ".png";
+    });
+  }
+  return layers[name];
+}
+function tinted(img, color) {
+  const c = document.createElement("canvas");
+  c.width = img.naturalWidth; c.height = img.naturalHeight;
+  const x = c.getContext("2d");
+  x.imageSmoothingEnabled = false;
+  x.drawImage(img, 0, 0);
+  x.globalCompositeOperation = "multiply";
+  x.fillStyle = color;
+  x.fillRect(0, 0, c.width, c.height);
+  x.globalCompositeOperation = "destination-in";
+  x.drawImage(img, 0, 0);
+  return c;
+}
+async function portrait(canvas, id, role) {
+  try {
+    const k = look(id);
+    const parts = await Promise.all([layer("person_skin"), layer("person_tunic"), layer("person_hair_" + k.style), layer("person_base")]);
+    if (parts.some((p) => !p)) return;
+    const [skin, tunic, hair, base] = parts;
+    const x = canvas.getContext("2d");
+    x.imageSmoothingEnabled = false;
+    x.clearRect(0, 0, canvas.width, canvas.height);
+    const draw = (src) => x.drawImage(src, 0, 0, canvas.width, canvas.height);
+    draw(tinted(skin, SKIN[k.skin]));
+    draw(tinted(tunic, ROLE_TINT[role] || "#e6e6e6"));
+    draw(tinted(hair, role === "elder" ? HAIR_OLD : HAIR[k.hair]));
+    draw(base);
+  } catch (e) {
+    // no preview, the card still works
+  }
+}
 function chosen() {
   const g = state && state.gateway;
   if (!g) return null;
@@ -1312,6 +1452,7 @@ function render(s) {
   const vs = Array.isArray(w.villagers) ? w.villagers : [];
   if (g.agent !== null && g.agent !== undefined) {
     const v = vs.find((x) => x.id === g.agent);
+    $("wholabel").textContent = "You play";
     $("pinned").textContent = v ? v.name + " (" + v.role + ")" : "villager " + g.agent;
     show($("pinned"), true); show($("who"), false); show($("whonum"), false);
   } else if (vs.length) {
@@ -1372,18 +1513,32 @@ function spotlight(s, g) {
     spotKey = key;
     const box = $("spots");
     box.textContent = "";
-    $("spotnote").textContent = "Villagers with something going on right now. Pick one, or choose anyone below.";
+    $("spotnote").textContent = "These neighbours have something going on right now. Pick one, or choose anyone below.";
     for (const x of sug) {
       const b = document.createElement("button");
       b.type = "button";
       b.className = "spot";
       b.dataset.id = String(x.id);
+      b.setAttribute("aria-label", "Play as " + x.name);
+      const c = document.createElement("canvas");
+      c.width = 48; c.height = 48;
+      c.setAttribute("aria-hidden", "true");
+      portrait(c, x.id, x.role);
+      const t = document.createElement("span");
+      t.className = "who";
       const n = document.createElement("strong");
-      n.textContent = x.role ? x.name + " (" + x.role + ")" : x.name;
+      n.textContent = x.name;
+      t.appendChild(n);
+      if (x.role) {
+        const r = document.createElement("em");
+        r.textContent = x.role;
+        t.appendChild(r);
+      }
       const l = document.createElement("span");
       l.textContent = x.line;
-      b.appendChild(n);
-      b.appendChild(l);
+      t.appendChild(l);
+      b.appendChild(c);
+      b.appendChild(t);
       b.addEventListener("click", () => {
         const sel = $("who");
         if (!sel.classList.contains("hidden")) sel.value = String(x.id);
@@ -1437,13 +1592,19 @@ def tail(path: str, n: int = 30) -> str:
 
 
 class Launcher:
-    """asiimov.live as a child on a free loopback port, with a token of its own the gateway puts in each hello."""
+    """asiimov.live as a child on a free loopback port, with a token of its own the gateway puts in each hello.
+    The token reaches the child as ASIIMOV_LIVE_TOKEN in its environment, never on its command line (ps).
+
+    A new world with `native` (any mind but the model's) is stepped by asiimov.live itself to start_tick - 1
+    before it serves (--start-tick), and warm() steps the last tick over the socket so the observer is seeded
+    with a view; a reopened world, or `native` False, is stepped over the socket from where it is."""
 
     def __init__(self, out: str, agents: int = 25, seed: int = 1, sandbox: bool = False, tps: float = 1.0,
                  paused: bool = False, live_log: str | None = None, extra=(), start_tick: int = 0,
-                 warm_wait: float = 600.0):
+                 warm_wait: float = 600.0, native: bool = True):
         self.out, self.agents, self.seed, self.sandbox, self.tps, self.paused = out, agents, seed, sandbox, tps, paused
-        self.start_tick, self.warm_wait = start_tick, warm_wait
+        self.start_tick, self.warm_wait, self.native = start_tick, warm_wait, native
+        self.native_to: int | None = None
         self.live_log = live_log or os.path.join(out, "live.log")
         self.extra = list(extra)
         self.port = free_port()
@@ -1452,17 +1613,26 @@ class Launcher:
         self.log_f = None
         self.url = f"ws://127.0.0.1:{self.port}/"
 
+    def command(self) -> list[str]:
+        """asiimov.live's argv (no token); sets native_to, the tick it steps a new world to before serving."""
+        new = not os.path.exists(os.path.join(self.out, "events.jsonl"))
+        self.native_to = self.start_tick - 1 if (self.native and new and self.start_tick >= 2) else None
+        return [sys.executable, "-m", "asiimov.live", "--out", self.out, "--agents", str(self.agents),
+                "--seed", str(self.seed), *(["--sandbox"] if self.sandbox else []), "--tps", str(self.tps),
+                *(["--paused"] if (self.paused or self.start_tick > 0) else []), "--host", "127.0.0.1",
+                "--port", str(self.port), *(["--start-tick", str(self.native_to)] if self.native_to is not None else []),
+                *self.extra]
+
+    def env(self) -> dict:
+        return {**os.environ, "PYTHONUNBUFFERED": "1", "ASIIMOV_LIVE_TOKEN": self.token}
+
     def start(self):
         os.makedirs(self.out, exist_ok=True)
         d = os.path.dirname(os.path.abspath(self.live_log))
         os.makedirs(d, exist_ok=True)
-        cmd = [sys.executable, "-m", "asiimov.live", "--out", self.out, "--agents", str(self.agents),
-               "--seed", str(self.seed), *(["--sandbox"] if self.sandbox else []), "--tps", str(self.tps),
-               *(["--paused"] if self.paused or self.start_tick > 0 else []), "--host", "127.0.0.1", "--port", str(self.port),
-               "--token", self.token, *self.extra]
         self.log_f = open(self.live_log, "ab")
-        self.proc = subprocess.Popen(cmd, cwd=REPO_ROOT, stdout=self.log_f, stderr=self.log_f, start_new_session=True,
-                                     env={**os.environ, "PYTHONUNBUFFERED": "1"})
+        self.proc = subprocess.Popen(self.command(), cwd=REPO_ROOT, stdout=self.log_f, stderr=self.log_f,
+                                     start_new_session=True, env=self.env())
 
     async def wait_ready(self, wait_s: float, stop: asyncio.Event | None = None) -> bool:
         deadline = time.monotonic() + wait_s
@@ -1488,7 +1658,9 @@ class Launcher:
 
     async def warm(self, stop: asyncio.Event | None = None) -> dict | None:
         """Step a paused world one tick at a time to --start-tick (a reopened world already there steps none),
-        then let it run unless --paused. Returns {"from", "to", "view"}, or None when stopped or nothing to do."""
+        then let it run unless --paused. Returns {"from", "to", "view"}, or None when stopped or nothing to do.
+        After asiimov.live stepped a new world to start_tick - 1 itself (native_to), this is the one step that
+        brings back a view for Observer.seed()."""
         if self.start_tick <= 0:
             return None
         deadline = time.monotonic() + self.warm_wait
@@ -1598,6 +1770,33 @@ class Launcher:
                 self.log_f = None
 
 
+DIGEST_SCRIPT = os.path.join(REPO_ROOT, "scripts", "playtest_digest.py")
+_DIGEST_MOD = None
+
+
+def _digest_mod():
+    """scripts/playtest_digest.py, loaded once by path (it is a script, not a package module)."""
+    global _DIGEST_MOD
+    if _DIGEST_MOD is None:
+        spec = importlib.util.spec_from_file_location("playtest_digest", DIGEST_SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _DIGEST_MOD = mod
+    return _DIGEST_MOD
+
+
+def write_digest(run_dir: str, path: str) -> str:
+    """The playtest digest of `run_dir` as markdown at `path`; returns a one-line summary."""
+    pd = _digest_mod()
+    d = pd.Digest(pd.load_run(run_dir), run_dir).build()
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(pd.markdown(d))
+    cn = d["could_nots"]
+    return (f"{len(d['sessions'])} sessions, {sum(len(s['moments']) for s in d['sessions'])} moments, "
+            f"{len(cn['receipts']) + len(cn['rejected']) + len(cn['engine_errors'])} could-nots")
+
+
 def write_ready(path: str, data: dict):
     d = os.path.dirname(os.path.abspath(path))
     fd, tmp = tempfile.mkstemp(dir=d, prefix=".ready-")
@@ -1652,8 +1851,13 @@ def parse_args(argv):
     ap.add_argument("--start-tick", type=int, default=None,
                     help="launch: step the world to this tick before serving (default 48, Day 1 08:00; 0: don't)")
     ap.add_argument("--warm-wait", type=float, default=600.0, help="launch: wall seconds the warm-up may take")
+    ap.add_argument("--digest", nargs="?", const="", default=None, metavar="FILE.md",
+                    help="launch: on stop, write the playtest digest here (bare: OUT.digest.md beside --out)")
     args = ap.parse_args(argv)
     args.extra = extra
+    args.llm = False
+    if args.digest is not None and not args.launch:
+        ap.error("--digest is for --launch")
     if args.start_tick is not None and args.start_tick < 0:
         ap.error("--start-tick must be 0 or more")
     if args.start_tick is not None and args.upstream:
@@ -1663,17 +1867,30 @@ def parse_args(argv):
     if args.launch:
         if not args.out:
             ap.error("--launch needs --out")
+        args.out = os.path.abspath(args.out)
         if args.upstream_token or args.upstream_token_file:
             ap.error("--launch makes its own upstream token: drop --upstream-token / --upstream-token-file")
-        reserved = ("--host", "--port", "--token", "--out")
+        reserved = ("--host", "--port", "--token", "--token-file", "--out", "--start-tick")
         bad = [a for a in extra if (f := a.split("=")[0]).startswith("--") and len(f) >= 3
                and any(r.startswith(f) for r in reserved)]
         if bad:
             ap.error(f"the gateway sets these for asiimov.live itself: {' '.join(bad)}")
-        llm = any(a == "--mind=llm" or (a == "--mind" and extra[i + 1:i + 2] == ["llm"]) for i, a in enumerate(extra))
+        def _is_mind_llm(i: int, a: str) -> bool:
+            flag, sep, val = a.partition("=")
+            if not (flag.startswith("--mi") and "--mind".startswith(flag)):
+                return False
+            return val == "llm" if sep else extra[i + 1:i + 2] == ["llm"]
+        llm = any(_is_mind_llm(i, a) for i, a in enumerate(extra))
+        args.llm = llm
         if llm and args.start_tick > TICKS_PER_DAY:
             print(f"warning: --start-tick {args.start_tick} with --mind llm calls the model for every villager on "
                   "every warm-up tick past the first day", file=sys.stderr, flush=True)
+        if args.digest == "":
+            args.digest = os.path.normpath(args.out) + ".digest.md"
+        elif args.digest is not None:
+            args.digest = os.path.abspath(args.digest)
+        if args.digest is not None and _digest_mod()._inside(args.digest, args.out):
+            ap.error(f"--digest {args.digest} is inside --out; nothing is written there")
     elif extra:
         ap.error("arguments after -- are for --launch")
     return args
@@ -1731,14 +1948,21 @@ async def _run(args, token, invite) -> int:
     try:
         if args.launch:
             launcher = Launcher(args.out, args.agents, args.seed, args.sandbox, args.tps, args.paused, args.live_log,
-                                args.extra, start_tick=args.start_tick or 0, warm_wait=args.warm_wait)
+                                args.extra, start_tick=args.start_tick or 0, warm_wait=args.warm_wait,
+                                native=not args.llm)
             token, upstream = launcher.token, launcher.url
             launcher.start()
             log(f"asiimov.live starting on {launcher.url} (pid {launcher.proc.pid}, log {launcher.live_log})")
-            if not await launcher.wait_ready(args.live_wait, stop=stop):
+            wait_budget = args.live_wait + (args.warm_wait if launcher.native_to is not None else 0)
+            if not await launcher.wait_ready(wait_budget, stop=stop):
                 if stop.is_set():
                     return 0
-                log(f"asiimov.live did not come up; the end of {launcher.live_log}:\n{tail(launcher.live_log)}")
+                if launcher.native_to is not None:
+                    log(f"asiimov.live did not come up in {wait_budget:g}s (stepping a new world to tick "
+                        f"{launcher.native_to} first); the same command continues it; the end of "
+                        f"{launcher.live_log}:\n{tail(launcher.live_log)}")
+                else:
+                    log(f"asiimov.live did not come up; the end of {launcher.live_log}:\n{tail(launcher.live_log)}")
                 return 3
         warmed = None
         if launcher is not None and launcher.start_tick > 0:
@@ -1750,7 +1974,7 @@ async def _run(args, token, invite) -> int:
                 if not args.paused:
                     await launcher.control("run")
             except (asyncio.IncompleteReadError, ConnectionError, OSError, WSProtoError, WSHandshakeError,
-                    RuntimeError) as e:
+                    RuntimeError, ValueError, KeyError, TypeError) as e:
                 if stop.is_set():
                     return 0
                 log(f"warm-up failed ({type(e).__name__}: {e}); the end of {launcher.live_log}:\n"
@@ -1762,7 +1986,9 @@ async def _run(args, token, invite) -> int:
                 log(f"asiimov.live exited during warm-up; the end of {launcher.live_log}:\n{tail(launcher.live_log)}")
                 return 3
             if warmed is not None:
-                log(f"warmed from tick {warmed['from']} to {warmed['to']}")
+                start_from = 0 if launcher.native_to is not None else warmed["from"]
+                extra_note = f" ({launcher.native_to} in asiimov.live)" if launcher.native_to is not None else ""
+                log(f"warmed from tick {start_from} to {warmed['to']}{extra_note}")
         policy = Policy(allow_god=args.allow_god, agent=args.agent, invite=invite, token=token,
                         max_sessions=args.max_sessions)
         default = args.default_agent if args.default_agent is not None else 29
@@ -1813,6 +2039,18 @@ async def _run(args, token, invite) -> int:
         finally:
             if launcher is not None:
                 await launcher.stop()
+            if launcher is not None and args.digest:
+                if not os.path.exists(os.path.join(args.out, "events.jsonl")):
+                    log(f"digest skipped: no events.jsonl in {args.out}")
+                elif _digest_mod()._inside(args.digest, args.out):
+                    log(f"digest refused: {args.digest} is inside {args.out}")
+                else:
+                    try:
+                        summary = write_digest(args.out, args.digest)
+                        log(f"digest: {args.digest} ({summary})")
+                    except Exception as e:
+                        log(f"digest failed ({type(e).__name__}: {e}); run: python3 scripts/playtest_digest.py "
+                            f"{args.out} --out {args.digest}")
             log("stopped")
 
 
