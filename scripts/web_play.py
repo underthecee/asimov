@@ -59,6 +59,10 @@ NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 TYPE_RE = re.compile(rb'^\{"type":\s*"(\w+)"')
 TICK_RE = re.compile(rb'"tick":\s*(\d+)')
 HELD_RE = re.compile(rb'"kind":\s*"(possess|release)"')
+SLOTS = {72: "noon", 108: "dusk"}  # asiimov.contracts.SLOTS: the ticks of a day a promise falls due at
+TICKS_PER_DAY = 144                 # asiimov.sim_base.TICKS_PER_DAY
+TALK_KINDS = ("talk", "said", "reply", "voiced")
+TALKING_TICKS = 6                   # a talk this recent still reads as "talking with"
 STATUS = {101: "Switching Protocols", 200: "OK", 301: "Moved Permanently", 302: "Found", 303: "See Other",
           304: "Not Modified", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
           431: "Request Header Fields Too Large", 503: "Service Unavailable"}
@@ -601,6 +605,23 @@ class Session:
 
 
 # ---------------------------------------------------------------------- the observer
+def _when(due, now: int, tpd: int = TICKS_PER_DAY) -> str:
+    """A due tick in the engine's words, relative to `now`."""
+    if due is None:
+        return "when they next meet"
+    d_due, d_now, slot = due // tpd, now // tpd, SLOTS.get(due % tpd, "bedtime")
+    if d_due == d_now:
+        return f"by {slot} today"
+    if d_due == d_now + 1:
+        return f"by {slot} tomorrow"
+    return f"by {slot} on Day {d_due + 1}"
+
+
+def _goods(what: dict) -> str:
+    parts = [f"{what[k]} {k}" for k in ("food", "coin") if what.get(k)]
+    return " and ".join(parts) or "something"
+
+
 class Observer:
     """One god-scope socket of the gateway's own: who holds a body, the clock, the villagers."""
 
@@ -618,6 +639,18 @@ class Observer:
         self.held_since = None
         self.task = None
         self.writer = None
+        # the stakes on the public record (never a mind's words, a breach's why or anyone's traits)
+        self.by_id: dict[int, dict] = {}
+        self.agents: dict[int, dict] = {}  # id -> {"place", "asleep", "route_to"}
+        self.view_known = False
+        self.fam: dict[int, dict] = {}     # family id -> {"surname", "home"}
+        self.member_of: dict[int, int] = {}
+        self.contracts: dict[int, dict] = {}
+        self.breaches: dict[int, dict] = {}
+        self.fires: list[tuple[int, int]] = []
+        self.last_talk: dict[int, tuple[int, int]] = {}
+        self.last_deal: dict[int, tuple[int, int]] = {}
+        self._seed: tuple[int, dict] | None = None
 
     def start(self):
         self.task = asyncio.ensure_future(self._loop())
@@ -670,7 +703,7 @@ class Observer:
                     return
                 try:
                     self.feed(p)
-                except (ValueError, RecursionError, AttributeError, TypeError):
+                except (ValueError, RecursionError, AttributeError, TypeError, KeyError):
                     pass  # a message it can't read: the next one may still say who is playing
         finally:
             pt.cancel()
@@ -683,12 +716,22 @@ class Observer:
         if t == "welcome":
             m = json.loads(p)
             w = m.get("world") or {}
-            agents = ((w.get("population") or {}).get("agents")) or []
+            pop = w.get("population") or {}
+            agents = pop.get("agents") or []
             self.villagers = [{"id": a.get("id"), "name": a.get("name"), "role": a.get("role")} for a in agents]
+            self.by_id = {v["id"]: v for v in self.villagers}
             self.ticks_per_day = w.get("ticks_per_day")
             self.engine, self.paused, self.tps = m.get("engine"), m.get("paused"), m.get("tps")
             self.view_tick = m.get("view_tick")
             self.up, self.error = True, None
+            self.agents, self.view_known = {}, False
+            self.fam = {f["id"]: {"surname": f.get("surname", ""), "home": f.get("home", "")}
+                        for f in pop.get("families") or () if isinstance(f, dict) and "id" in f}
+            self.member_of = {a["id"]: a["family"] for a in agents if "id" in a and "family" in a}
+            self.contracts, self.breaches, self.fires = {}, {}, []
+            self.last_talk, self.last_deal = {}, {}
+            if self._seed is not None and self._seed[0] == self.view_tick:
+                self.agents, self.view_known = dict(self._seed[1]), True
         elif t == "status":
             m = json.loads(p)
             self.paused, self.tps, self.view_tick = m.get("paused"), m.get("tps"), m.get("view_tick", self.view_tick)
@@ -697,12 +740,157 @@ class Observer:
                 k = TICK_RE.search(p[:256])
                 if k:
                     self.view_tick = int(k.group(1)) + 1  # the tick just stepped: the view is now past it
-            if HELD_RE.search(p):
-                for e in json.loads(p).get("events") or ():
-                    if e.get("kind") == "possess":
-                        self.held, self.held_since = (e.get("data") or {}).get("agent", e.get("actor")), e.get("tick")
-                    elif e.get("kind") == "release":
-                        self.held, self.held_since = None, e.get("tick")
+            m = json.loads(p)
+            for e in m.get("events") or ():
+                if isinstance(e, dict) and e.get("origin") != "mind":
+                    self._take(e)
+            if t == "tick" and isinstance(m.get("view"), dict):
+                self.agents = self._places(m["view"])
+                self.view_known = True
+
+    @staticmethod
+    def _places(view: dict) -> dict:
+        out = {}
+        for a in view.get("agents") or ():
+            r = a.get("route")
+            out[int(a["id"])] = {"place": a.get("place"), "asleep": bool(a.get("asleep", False)),
+                                 "route_to": r.get("to") if isinstance(r, dict) else None}
+        return out
+
+    def seed(self, view: dict) -> None:
+        """Where everyone stood when --launch's warm-up left the world paused: a paused world sends no tick."""
+        self._seed = (int(view["tick"]), self._places(view))
+
+    def _take(self, e: dict):
+        k, d = e.get("kind"), e.get("data") or {}
+        if k == "possess":
+            self.held, self.held_since = d.get("agent", e.get("actor")), e.get("tick")
+        elif k == "release":
+            self.held, self.held_since = None, e.get("tick")
+        elif k == "contract":
+            self.contracts[e["id"]] = {"parties": list(d.get("parties", [])), "clauses": [
+                {"by": c.get("by"), "to": c.get("to"), "kind": c.get("kind"), "what": dict(c.get("what") or {}),
+                 "due": c.get("due"), "state": c.get("state", "open")} for c in d.get("clauses", [])]}
+        elif k in ("kept", "breach", "missed"):
+            rec = self.contracts.get(d.get("contract"))
+            i = d.get("clause")
+            if rec is None or not isinstance(i, int) or not 0 <= i < len(rec["clauses"]):
+                return
+            c = rec["clauses"][i]
+            if k == "missed":
+                c["due"] = d.get("due")
+                return
+            c["state"] = "done" if k == "kept" else "broken"
+            if k == "breach":
+                self.breaches[e["id"]] = {"by": e.get("actor"), "to": d.get("to"), "mended": False}
+            if not any(x["state"] == "open" for x in rec["clauses"]):
+                del self.contracts[d["contract"]]
+        elif k == "mended":
+            if d.get("breach") in self.breaches:
+                self.breaches[d["breach"]]["mended"] = True
+        elif k == "fire":
+            self.fires.append((int(e["tick"]), d.get("family")))
+        elif k in TALK_KINDS:
+            a, o = e.get("actor"), d.get("with", d.get("to"))
+            if type(a) is int and type(o) is int:
+                self.last_talk[a], self.last_talk[o] = (e.get("tick"), o), (e.get("tick"), a)
+        elif k == "deal":
+            a, o = d.get("from"), d.get("to")
+            if d.get("ok") and type(a) is int and type(o) is int:
+                self.last_deal[a], self.last_deal[o] = (e.get("tick"), o), (e.get("tick"), a)
+
+    def _place_words(self, aid: int, place) -> str:
+        if isinstance(place, str) and place.startswith("home_"):
+            fid = self.member_of.get(aid)
+            if fid is not None and self.fam.get(fid, {}).get("home") == place:
+                return "home"
+            for f in self.fam.values():
+                if f.get("home") == place and f.get("surname"):
+                    return f"the {f['surname']} home"
+            return place
+        return f"the {place}"
+
+    def situation(self, aid: int, now: int) -> dict:
+        """One villager's spot on the public record: where they are, who is near, what they owe and are owed."""
+        v = self.by_id.get(aid) or {}
+        me = self.agents.get(aid) or {}
+        place, asleep = me.get("place"), bool(me.get("asleep"))
+        if asleep:
+            where = f"Asleep at {self._place_words(aid, place)}"
+        elif place is None:
+            to = me.get("route_to")
+            where = f"Walking to {self._place_words(aid, to)}" if to else "Walking"
+        else:
+            where = f"Awake at {self._place_words(aid, place)}"
+        near_ids = sorted(o for o, a in self.agents.items()
+                          if o != aid and place is not None and a.get("place") == place and not a.get("asleep"))
+        company = len(near_ids)
+        facts, tags = [], []
+        day = now // TICKS_PER_DAY
+
+        def nm(x):
+            return (self.by_id.get(x) or {}).get("name") or f"villager {x}"
+        open_ = [c for rec in self.contracts.values() for c in rec["clauses"] if c["state"] == "open"]
+        for c in open_:
+            if c["by"] == aid:
+                when = _when(c["due"], now)
+                facts.append(f"promised to visit {nm(c['to'])} {when}" if c["kind"] == "come"
+                             else f"owes {nm(c['to'])} {_goods(c['what'])} {when}")
+                tags.append("owes")
+        for c in open_:
+            if c["to"] == aid and c["by"] != aid:
+                when = _when(c["due"], now)
+                facts.append(f"{nm(c['by'])} promised to visit them {when}" if c["kind"] == "come"
+                             else f"{nm(c['by'])} owes them {_goods(c['what'])} {when}")
+                tags.append("owed")
+        for b in self.breaches.values():
+            if b["mended"]:
+                continue
+            if b["by"] == aid:
+                facts.append(f"broke a promise to {nm(b['to'])}")
+                tags.append("broke")
+            elif b["to"] == aid:
+                facts.append(f"{nm(b['by'])} broke a promise to them")
+                tags.append("wronged")
+        fid = self.member_of.get(aid)
+        burned = [day - ft // TICKS_PER_DAY for ft, f in self.fires if f == fid and fid is not None]
+        if any(x in (0, 1) for x in burned):
+            facts.append("a fire burned their family's food " + ("today" if 0 in burned else "yesterday"))
+            tags.append("fire")
+        dl = self.last_deal.get(aid)
+        if dl is not None and isinstance(dl[0], int) and dl[0] // TICKS_PER_DAY == day:
+            facts.append(f"made a deal with {nm(dl[1])} today")
+            tags.append("dealt")
+        tk = self.last_talk.get(aid)
+        if tk is not None and isinstance(tk[0], int) and now - tk[0] <= TALKING_TICKS:
+            facts.append(f"talking with {nm(tk[1])}")
+            tags.append("talking")
+        facts.append("Nobody else here" if company == 0 else
+                     ("1 person nearby" if company == 1 else f"{company} people nearby"))
+        if company >= 1:
+            tags.append("company")
+        facts = facts[:4]
+        return {"id": aid, "name": v.get("name"), "role": v.get("role"), "awake": bool(me) and not asleep,
+                "place": place, "where": where, "company": company, "near": [nm(o) for o in near_ids[:4]],
+                "tags": tags, "facts": facts, "line": " · ".join([where, *facts][:4])}
+
+    def suggested(self, now: int, held: int | None, pinned: int | None) -> list[dict]:
+        """Up to four awake villagers with the most at stake right now (none when the page pins one)."""
+        if pinned is not None or not self.view_known:
+            return []
+        w = {"owes": 4, "owed": 4, "broke": 3, "wronged": 3, "fire": 3, "dealt": 2, "talking": 1}
+        scored = []
+        for v in self.villagers:
+            aid = v["id"]
+            if aid == held:
+                continue
+            s = self.situation(aid, now)
+            if not s["awake"]:
+                continue
+            score = sum(w[t] for t in set(s["tags"]) if t in w) + min(s["company"], 4)
+            scored.append((-score, aid, s))
+        scored.sort(key=lambda x: (x[0], x[1]))
+        return [s for _, _, s in scored[:4]]
 
     def name(self, aid):
         for v in self.villagers:
@@ -796,6 +984,13 @@ class Gateway:
                           "via": None if held is None else ("web" if web is not None else "other"),
                           "since": ob.held_since if held is not None else None},
             "sessions": {"open": len(self.active), "total": self.total, "refused": dict(self.refused)},
+            "stakes": {
+                "known": bool(ob and ob.view_known),
+                "as_of": ob.view_tick if ob else None,
+                "suggested": ob.suggested(ob.view_tick or 0, held, p.agent) if ob else [],
+                "who": {str(v["id"]): ob.situation(v["id"], ob.view_tick or 0) for v in ob.villagers}
+                if (ob and ob.view_known) else {},
+            },
         }
         if self.debug_status:
             out["detail"] = [s.to_dict() for s in sorted(self.sessions | self.active, key=lambda s: s.id)]
@@ -1034,6 +1229,11 @@ button:disabled{background:var(--line);color:var(--dim);cursor:not-allowed}
 table{border-collapse:collapse;width:100%}td{padding:3px 8px 3px 0;vertical-align:top}td:first-child{white-space:nowrap;color:var(--dim)}
 kbd{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:0 5px;font:13px ui-monospace,monospace}
 .hidden{display:none}
+#spots{display:grid;gap:8px;margin-top:8px}
+.spot{display:block;width:100%;text-align:left;background:var(--bg);color:var(--fg);border:1px solid var(--line);font-weight:400;padding:10px 12px}
+.spot strong,.spot span{display:block}.spot span{color:var(--dim);font-size:14px}
+.spot.active{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+#situation{margin:8px 0 0}#situation p{margin:2px 0}
 </style></head><body><main>
 <h1>Asiimov village</h1><p class="sub">Step into a villager's body and live a day among the others.</p>
 {{BAD}}
@@ -1041,9 +1241,11 @@ kbd{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:
 <form method="get" action="/" class="row"><input name="invite" autocomplete="off" placeholder="invite code" aria-label="invite code"><button type="submit">Use code</button></form></div>
 <div class="card" id="worldbox"><div class="row"><span class="dot" id="dot"></span><strong id="live">Checking the village…</strong></div>
 <div class="dim" id="clock"></div><p id="occ"></p></div>
+<div class="card hidden" id="spotbox"><strong>Ready to play</strong><p class="dim" id="spotnote"></p><div id="spots"></div></div>
 <div class="card" id="playbox"><div class="row" id="pick"><label for="who" id="wholabel">Play as</label>
 <select id="who" class="hidden"></select><input id="whonum" class="hidden" type="number" min="0" step="1" aria-label="villager number">
 <strong id="pinned" class="hidden"></strong></div>
+<div id="situation" class="dim"></div>
 <p class="row"><button id="enter" disabled>Enter Village</button><span class="dim" id="why"></span></p>
 <p class="dim">Closing the tab releases your villager to live on by itself.</p>
 <p class="warn hidden" id="mobile">This needs a keyboard: on a phone or tablet it will not play well.</p></div>
@@ -1059,6 +1261,7 @@ kbd{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:
 <tr><td><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> <kbd>+</kbd> <kbd>-</kbd></td><td>text size</td></tr>
 <tr><td><kbd>F11</kbd></td><td>full screen</td></tr>
 <tr><td><kbd>R</kbd></td><td>rejoin after a disconnect</td></tr>
+<tr><td><kbd>H</kbd></td><td>show or hide the arrival card</td></tr>
 </table></div>
 </main>
 <script nonce="{{NONCE}}">
@@ -1090,7 +1293,7 @@ function render(s) {
   show($("invitebox"), needInvite);
   show($("worldbox"), !needInvite);
   show($("playbox"), !needInvite);
-  if (needInvite) { $("enter").disabled = true; return; }
+  if (needInvite) { show($("spotbox"), false); $("enter").disabled = true; return; }
   const up = s.upstream || {}, w = s.world || {}, occ = s.occupancy || {};
   const live = up.up !== false;
   $("dot").className = "dot " + (up.up === true ? "on" : (up.up === false ? "off" : ""));
@@ -1124,12 +1327,71 @@ function render(s) {
     if ($("whonum").value === "") $("whonum").value = String(g.default_agent ?? 0);
     show($("whonum"), true); show($("who"), false); show($("pinned"), false);
   }
+  spotlight(s, g);
   let why = "";
   if (!live) why = "The village is offline.";
   else if (occ.playing) why = "Someone else is playing.";
   else if (chosen() === null) why = "Pick a villager.";
   $("enter").disabled = why !== "";
   $("why").textContent = why;
+}
+function situate(s, id) {
+  const box = $("situation");
+  box.textContent = "";
+  const k = (s && s.stakes) || {};
+  if (!k.known) { box.textContent = "Where people are shows once the village moves."; return; }
+  const who = (k.who || {})[String(id)];
+  if (!who) return;
+  const lines = [who.where];
+  if (Array.isArray(who.near) && who.near.length) lines.push("Near: " + who.near.join(", "));
+  for (const f of who.facts || []) lines.push(f);
+  for (const t of lines) {
+    const p = document.createElement("p");
+    p.textContent = t;
+    box.appendChild(p);
+  }
+}
+let spotKey = null;
+function mark(id) {
+  for (const b of $("spots").children) b.classList.toggle("active", b.dataset.id === String(id));
+}
+function spotlight(s, g) {
+  const k = s.stakes || {};
+  const pinned = g.agent !== null && g.agent !== undefined;
+  const sug = Array.isArray(k.suggested) ? k.suggested : [];
+  show($("spotbox"), !pinned && !!k.known && sug.length > 0);
+  if (pinned) { situate(s, g.agent); return; }
+  if (!k.known) { situate(s, null); return; }
+  const key = JSON.stringify(sug.map((x) => [x.id, x.line]));
+  if (key !== spotKey) {
+    spotKey = key;
+    const box = $("spots");
+    box.textContent = "";
+    $("spotnote").textContent = "Villagers with something going on right now. Pick one, or choose anyone below.";
+    for (const x of sug) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "spot";
+      b.dataset.id = String(x.id);
+      const n = document.createElement("strong");
+      n.textContent = x.name + " (" + x.role + ")";
+      const l = document.createElement("span");
+      l.textContent = x.line;
+      b.appendChild(n);
+      b.appendChild(l);
+      b.addEventListener("click", () => {
+        const sel = $("who");
+        if (!sel.classList.contains("hidden")) sel.value = String(x.id);
+        else $("whonum").value = String(x.id);
+        mark(x.id);
+        if (state) render(state);
+      });
+      box.appendChild(b);
+    }
+  }
+  const id = chosen();
+  mark(id);
+  situate(s, id);
 }
 async function poll() {
   try {
@@ -1145,6 +1407,7 @@ $("enter").addEventListener("click", () => {
   location.href = "/play/?inhabit=" + encodeURIComponent(String(id));
 });
 $("whonum").addEventListener("input", () => state && render(state));
+$("who").addEventListener("change", () => state && render(state));
 poll();
 setInterval(poll, 3000);
 </script></body></html>
@@ -1172,8 +1435,10 @@ class Launcher:
     """asiimov.live as a child on a free loopback port, with a token of its own the gateway puts in each hello."""
 
     def __init__(self, out: str, agents: int = 25, seed: int = 1, sandbox: bool = False, tps: float = 1.0,
-                 paused: bool = False, live_log: str | None = None, extra=()):
+                 paused: bool = False, live_log: str | None = None, extra=(), start_tick: int = 0,
+                 warm_wait: float = 600.0):
         self.out, self.agents, self.seed, self.sandbox, self.tps, self.paused = out, agents, seed, sandbox, tps, paused
+        self.start_tick, self.warm_wait = start_tick, warm_wait
         self.live_log = live_log or os.path.join(out, "live.log")
         self.extra = list(extra)
         self.port = free_port()
@@ -1188,7 +1453,7 @@ class Launcher:
         os.makedirs(d, exist_ok=True)
         cmd = [sys.executable, "-m", "asiimov.live", "--out", self.out, "--agents", str(self.agents),
                "--seed", str(self.seed), *(["--sandbox"] if self.sandbox else []), "--tps", str(self.tps),
-               *(["--paused"] if self.paused else []), "--host", "127.0.0.1", "--port", str(self.port),
+               *(["--paused"] if self.paused or self.start_tick > 0 else []), "--host", "127.0.0.1", "--port", str(self.port),
                "--token", self.token, *self.extra]
         self.log_f = open(self.live_log, "ab")
         self.proc = subprocess.Popen(cmd, cwd=REPO_ROOT, stdout=self.log_f, stderr=self.log_f, start_new_session=True,
@@ -1215,6 +1480,94 @@ class Launcher:
                 else:
                     await asyncio.sleep(0.2)
         return False
+
+    async def warm(self, stop: asyncio.Event | None = None) -> dict | None:
+        """Step a paused world one tick at a time to --start-tick (a reopened world already there steps none),
+        then let it run unless --paused. Returns {"from", "to", "view"}, or None when stopped or nothing to do."""
+        if self.start_tick <= 0:
+            return None
+        deadline = time.monotonic() + self.warm_wait
+        reader, writer = await ws_connect(self.url, CONNECT_S)
+        send = lambda m: writer.write(encode_frame(1, json.dumps(m).encode(), mask=True))  # noqa: E731
+        pong = lambda d: writer.write(encode_frame(10, d, mask=True))  # noqa: E731
+
+        async def recv() -> dict | None:
+            """The next text message, or None once `stop` is set; TimeoutError past the warm-up's deadline."""
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise asyncio.TimeoutError
+            rd = asyncio.ensure_future(read_message(reader, masked=False, max_size=MAX_DOWN, on_ping=pong))
+            tasks = [rd] + ([asyncio.ensure_future(stop.wait())] if stop is not None else [])
+            try:
+                done, _ = await asyncio.wait(tasks, timeout=left, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for x in tasks:
+                    if not x.done():
+                        x.cancel()
+            if rd not in done:
+                if stop is not None and stop.is_set():
+                    return None
+                raise asyncio.TimeoutError
+            op, p = rd.result()
+            if op == 8:
+                raise RuntimeError(f"asiimov.live closed during warm-up: {parse_close(p)}")
+            return json.loads(p)
+        try:
+            send({"type": "hello", "protocol": PROTOCOL, "scope": "god", "since": 0, "token": self.token})
+            while True:
+                m = await recv()
+                if m is None:
+                    return None
+                if m.get("type") == "error":
+                    raise RuntimeError(f"asiimov.live refused the warm-up: {m.get('reason')}")
+                if m.get("type") == "welcome":
+                    break
+            t0 = t = int(m["view_tick"])
+            last_view = None
+            while t < self.start_tick:
+                if (stop is not None and stop.is_set()) or self.proc.poll() is not None:
+                    return None
+                send({"type": "control", "op": "step"})  # exact: speed + run would overshoot
+                while True:
+                    m = await recv()
+                    if m is None:
+                        return None
+                    if m.get("type") == "error":
+                        raise RuntimeError(f"asiimov.live refused a warm-up step: {m.get('reason')}")
+                    if m.get("type") == "tick":
+                        break
+                t, last_view = int(m["view"]["tick"]), m["view"]
+                if t % 12 == 0:
+                    log(f"warming: tick {t}/{self.start_tick}")
+            if not self.paused:
+                send({"type": "control", "op": "run"})
+                while True:
+                    m = await recv()
+                    if m is None:
+                        return None
+                    if m.get("type") == "status" and m.get("paused") is False:
+                        break
+            writer.write(encode_frame(8, close_payload(1000), mask=True))
+            return {"from": t0, "to": t, "view": last_view}
+        finally:
+            writer.close()
+
+    async def control(self, op: str):
+        """Best effort: one god-scope control message (after a warm-up that ran out of time)."""
+        try:
+            reader, writer = await ws_connect(self.url, CONNECT_S)
+        except (OSError, WSHandshakeError, asyncio.TimeoutError):
+            return
+        try:
+            writer.write(encode_frame(1, json.dumps({"type": "hello", "protocol": PROTOCOL, "scope": "god",
+                                                     "since": 0, "token": self.token}).encode(), mask=True))
+            writer.write(encode_frame(1, json.dumps({"type": "control", "op": op}).encode(), mask=True))
+            writer.write(encode_frame(8, close_payload(1000), mask=True))
+            await asyncio.wait_for(writer.drain(), CONNECT_S)
+        except (OSError, asyncio.TimeoutError):
+            pass
+        finally:
+            writer.close()
 
     async def stop(self):
         p = self.proc
@@ -1291,8 +1644,17 @@ def parse_args(argv):
     ap.add_argument("--paused", action="store_true")
     ap.add_argument("--live-log", help="launch: asiimov.live's output (default OUT/live.log)")
     ap.add_argument("--live-wait", type=float, default=120.0, help="launch: seconds to wait for asiimov.live")
+    ap.add_argument("--start-tick", type=int, default=None,
+                    help="launch: step the world to this tick before serving (default 48, Day 1 08:00; 0: don't)")
+    ap.add_argument("--warm-wait", type=float, default=600.0, help="launch: wall seconds the warm-up may take")
     args = ap.parse_args(argv)
     args.extra = extra
+    if args.start_tick is not None and args.start_tick < 0:
+        ap.error("--start-tick must be 0 or more")
+    if args.start_tick is not None and args.upstream:
+        ap.error("--start-tick is for --launch: a world it didn't start is not the gateway's to step")
+    if args.launch and args.start_tick is None:
+        args.start_tick = 48
     if args.launch:
         if not args.out:
             ap.error("--launch needs --out")
@@ -1303,6 +1665,10 @@ def parse_args(argv):
                and any(r.startswith(f) for r in reserved)]
         if bad:
             ap.error(f"the gateway sets these for asiimov.live itself: {' '.join(bad)}")
+        llm = any(a == "--mind=llm" or (a == "--mind" and extra[i + 1:i + 2] == ["llm"]) for i, a in enumerate(extra))
+        if llm and args.start_tick > TICKS_PER_DAY:
+            print(f"warning: --start-tick {args.start_tick} with --mind llm calls the model for every villager on "
+                  "every warm-up tick past the first day", file=sys.stderr, flush=True)
     elif extra:
         ap.error("arguments after -- are for --launch")
     return args
@@ -1360,7 +1726,7 @@ async def _run(args, token, invite) -> int:
     try:
         if args.launch:
             launcher = Launcher(args.out, args.agents, args.seed, args.sandbox, args.tps, args.paused, args.live_log,
-                                args.extra)
+                                args.extra, start_tick=args.start_tick or 0, warm_wait=args.warm_wait)
             token, upstream = launcher.token, launcher.url
             launcher.start()
             log(f"asiimov.live starting on {launcher.url} (pid {launcher.proc.pid}, log {launcher.live_log})")
@@ -1369,11 +1735,29 @@ async def _run(args, token, invite) -> int:
                     return 0
                 log(f"asiimov.live did not come up; the end of {launcher.live_log}:\n{tail(launcher.live_log)}")
                 return 3
+        warmed = None
+        if launcher is not None and launcher.start_tick > 0:
+            try:
+                warmed = await launcher.warm(stop)
+            except (TimeoutError, asyncio.TimeoutError):
+                log(f"warm-up to tick {launcher.start_tick} took over {launcher.warm_wait:g}s; serving the world "
+                    "where it is")
+                if not args.paused:
+                    await launcher.control("run")
+            if stop.is_set():
+                return 0
+            if launcher.proc.poll() is not None:
+                log(f"asiimov.live exited during warm-up; the end of {launcher.live_log}:\n{tail(launcher.live_log)}")
+                return 3
+            if warmed is not None:
+                log(f"warmed from tick {warmed['from']} to {warmed['to']}")
         policy = Policy(allow_god=args.allow_god, agent=args.agent, invite=invite, token=token,
                         max_sessions=args.max_sessions)
         default = args.default_agent if args.default_agent is not None else 29
         gw = Gateway(upstream, policy, args.build, default_agent=default, public_urls=args.public_url,
                      observer=not args.no_observer, gzip_on=not args.no_gzip, debug_status=args.debug_status)
+        if warmed and warmed.get("view") is not None and gw.observer is not None:
+            gw.observer.seed(warmed["view"])
         try:
             port = await gw.start(args.host, args.port)
         except OSError as e:
