@@ -25,6 +25,7 @@ const VillageMap := preload("res://scripts/village_map.gd")
 const Pockets := preload("res://scripts/pockets_bar.gd")
 const Arc := preload("res://scripts/session_arc.gd")
 const ClickNav := preload("res://scripts/click_nav.gd")
+const GoodsTable := preload("res://scripts/goods_table.gd")
 
 const SIDE_SPLIT := 0.6  # the share of the right column above "What you can do": you, your day and who is here
 const WAIT_LINES := 2    # the line under "What you can do" keeps this many lines' height, whatever it says
@@ -121,6 +122,7 @@ var vmap = null
 var pockets = null
 var arc = null
 var nav = null
+var goods_tbl = GoodsTable.new()  # economy-1: the welcome's goods (goods_table.gd); empty in a world without goods
 var hover_id := -1           # the villager under the pointer (map_view rings their feet), or -1
 var emotes := {}             # id -> an emote over their head for a moment (map_view._draw_emotes)
 var _emote_until := {}
@@ -748,6 +750,7 @@ func _learn_names(v: Dictionary) -> void:
 
 func _on_inhabit_welcome(m: Dictionary) -> void:
 	ui["status"].text = ""
+	goods_tbl = GoodsTable.from_welcome(m)
 	names[int(m["world"]["me"]["id"])] = m["world"]["me"]["name"]
 	for f in m["world"]["family"] + m["world"].get("people", []):
 		names[int(f["id"])] = f["name"]
@@ -827,7 +830,7 @@ func _slice_c_feed(evs: Array) -> void:
 	## Lane 4 slice C: the journal and the session's recap take each event in; a fresh one of yours has its sound,
 	## and a promise made rises off your body ("Promised") with a mark over the other's head.
 	var me_id := int(client.me["id"])
-	journal.take_events(evs, me_id, names, roles)
+	journal.take_events(evs, me_id, names, roles, goods_tbl)
 	if arc.start_tick >= 0:
 		arc.take_events(evs, me_id, arc.start_tick, names)
 	if not _caught_up:
@@ -860,6 +863,21 @@ func _slice_c_feed(evs: Array) -> void:
 					sfx.play("broken")
 					if not mine and e.get("actor") != null:
 						_emote(int(e["actor"]), "broken", 3.0)
+			"made", "spent":  # economy-1: your goods, made or used, rise off your body
+				var g := GoodsTable.goods_of(e)
+				if mine and not g.is_empty():
+					var made := str(e["kind"]) == "made"
+					floaters.append({"text": GoodsTable.format_goods(g, goods_tbl, "+" if made else "-"), "kind": "goods",
+							"born": Time.get_ticks_msec() / 1000.0})
+					if made:
+						sfx.play("food")
+			"receipt":  # economy-1: a supply buy brings its goods; a seller with none says so
+				if mine and GoodsTable.is_none_to_sell(e):
+					floaters.append({"text": "None to sell", "kind": "bad", "born": Time.get_ticks_msec() / 1000.0})
+				elif mine and bool(d.get("ok", false)) and not GoodsTable.goods_of(e).is_empty():
+					floaters.append({"text": GoodsTable.format_goods(GoodsTable.goods_of(e), goods_tbl, "+"), "kind": "coin",
+							"born": Time.get_ticks_msec() / 1000.0})
+					sfx.play("coin")
 
 
 func _emote(id: int, name: String, secs: float) -> void:
@@ -1828,6 +1846,8 @@ func _e_for_thing(id: int) -> void:
 
 func unhandled_input(ev: InputEvent) -> void:
 	if game:
+		if nav != null and ev is InputEventKey and ev.pressed:
+			nav.consume_web_focus(OS.has_feature("web"))  # a key came, so the page has the keys: the first click walks
 		if nav != null and ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT \
 				and nav.consume_web_focus(OS.has_feature("web")):
 			sfx.unlock()  # a browser's first press only gives the page the keys and its sound: it walks nowhere

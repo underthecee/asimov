@@ -1375,8 +1375,8 @@ def marker():
 
 
 def bubble(img, ox, kind):
-    """One 16 px emote: a cream bubble with a tail, and its picture inside."""
-    paper, edge = (252, 246, 232), INK
+    """One 16 px emote: a cream bubble with a tail, and its picture inside (pale green for the sick)."""
+    paper, edge = ((226, 242, 214) if kind == "sick" else (252, 246, 232)), INK
     if kind == "thinking":  # a cloud and two little puffs
         for cx_, cy_, r in ((6, 6, 3.6), (10, 5, 3.6), (8, 8, 4.0), (11, 8, 3.0)):
             img_ell(img, ox, cx_, cy_, r, r * 0.9, paper)
@@ -1442,6 +1442,17 @@ def bubble(img, ox, kind):
     elif kind == "thinking":
         for x in (5, 8, 11):
             pic.rect(x, 6, x, 7, (110, 96, 110))
+    elif kind == "sick":  # a dizzy green swirl and a bead of sweat
+        swirl = (92, 150, 88)
+        for x, y in ((5, 3), (6, 3), (7, 3), (8, 3), (4, 4), (9, 4), (3, 5), (6, 5), (7, 5), (10, 5), (3, 6), (5, 6),
+                     (8, 6), (10, 6), (3, 7), (5, 7), (6, 7), (8, 7), (10, 7), (4, 8), (9, 8), (5, 9), (6, 9), (7, 9), (8, 9)):
+            pic.set(x, y, swirl)
+        pic.set(7, 5, (140, 196, 120))
+        pic.set(12, 4, (120, 176, 226))
+        pic.rect(11, 5, 13, 6, (120, 176, 226))
+        pic.set(12, 7, (88, 138, 200))
+        pic.set(13, 6, (88, 138, 200))
+        pic.set(11, 5, (214, 236, 252))
     img.blit(pic, ox, 0)
     # the bubble's edge
     sub = Img(16, 16)
@@ -1462,15 +1473,81 @@ def img_ell(img, ox, cx, cy, rx, ry, c):
                 img.set(ox + x, y, c)
 
 
-EMOTES = ("talk", "heart", "exclaim", "question", "zzz", "coin", "food", "promise", "broken", "thinking")
+EMOTES = ("talk", "heart", "exclaim", "question", "zzz", "coin", "food", "promise", "broken", "thinking", "sick")
 THINGS = ("berries", "flower", "stall", "bench", "bed")
+GOODS = ("wood", "tools", "remedy")
 MAP_ICONS = ("plaza", "market", "workshop", "field", "woods", "home", "you")
 
 
 def emote_sheet():
-    img = Img(160, 16)
+    img = Img(16 * len(EMOTES), 16)
     for i, k in enumerate(EMOTES):
         bubble(img, i * 16, k)
+    return img
+
+
+def goods_cell(kind):
+    """economy-1: a good's 16 px icon (art.gd GOODS), warm and outlined like the things."""
+    img = Img(16, 16)
+    if kind == "wood":  # three split logs, stacked, their round cut ends to the right, a rope round the middle
+        bark, bark_d, bark_l, gap = (150, 98, 60), (118, 74, 46), (186, 132, 82), (84, 52, 36)
+        face, ring = (236, 200, 138), (196, 148, 94)
+        for x0, x1, y0 in ((4, 10, 2), (2, 11, 6), (3, 12, 10)):
+            img.rect(x0, y0, x1, y0 + 3, bark)
+            img.rect(x0, y0, x1, y0, bark_l)
+            img.rect(x0, y0 + 3, x1, y0 + 3, gap if y0 < 10 else bark_d)
+            for x in range(x0 + 2, x1 - 1, 3):
+                img.set(x, y0 + 2, bark_d)
+            img.rect(x1 + 1, y0, x1 + 2, y0 + 3, face)
+            img.rect(x1 + 3, y0 + 1, x1 + 3, y0 + 2, face)
+            img.set(x1 + 2, y0 + 1, ring)
+            img.set(x1 + 2, y0 + 2, ring)
+            img.rect(x1 + 1, y0, x1 + 1, y0 + 3, ring)
+        for y in range(2, 14):
+            img.set(6, y, (212, 180, 112))
+            img.set(7, y, (156, 124, 72))
+    elif kind == "tools":  # a forged hammer: an ash handle up to an iron head, a glint on its face
+        handle, handle_d = (190, 136, 86), (134, 90, 54)
+        for y in range(16):
+            for x in range(16):
+                qx, qy = x + 0.5, y + 0.5
+                u, v = (qx - 3.5 - (13.0 - qy)) / 1.4142, (qx - 3.5 + (13.0 - qy)) / 1.4142  # across, along the handle
+                if abs(u) <= 0.95 and 0.0 <= v <= 11.0:
+                    img.set(x, y, handle if u < 0.2 else handle_d)
+                a, b = (qx - 10.5 + qy - 5.5) / 1.4142, (qx - 10.5 - (qy - 5.5)) / 1.4142  # along the head, along the handle
+                if abs(a) <= 4.3 and abs(b) <= 1.9:
+                    img.set(x, y, (204, 208, 220) if b > 0.7 else ((106, 110, 126) if b < -0.7 else (156, 160, 176)))
+        img.set(11, 3, (246, 248, 255))
+        img.set(12, 3, (226, 230, 244))
+        img.set(3, 12, (110, 72, 46))
+    elif kind == "remedy":  # a corked phial of green-gold elixir, a leaf and a sparkle
+        img.ellipse(7.5, 10.5, 4.6, 4.2, (206, 230, 226))
+        img.rect(6, 4, 8, 6, (206, 230, 226))
+        for y in range(9, 15):
+            for x in range(16):
+                if img.get(x, y) is not None:
+                    img.set(x, y, (150, 198, 72) if y > 10 else (196, 224, 104))
+        img.rect(5, 12, 9, 13, (124, 172, 60))
+        img.set(5, 10, (244, 252, 230))
+        img.set(4, 11, (244, 252, 230))
+        img.set(8, 11, (236, 246, 160))
+        img.rect(5, 2, 9, 3, (178, 124, 78))
+        img.rect(5, 3, 9, 3, (140, 94, 58))
+        img.set(11, 4, (96, 168, 72))
+        img.set(12, 3, (126, 196, 86))
+        img.set(11, 3, (126, 196, 86))
+        img.set(13, 8, (255, 246, 190))
+    img.outline()
+    if kind == "remedy":  # the sparkle sits on the outline, its own light
+        for x, y in ((13, 7), (13, 9), (12, 8), (14, 8)):
+            img.set(x, y, (250, 226, 120))
+    return img
+
+
+def goods_sheet():
+    img = Img(16 * len(GOODS), 16)
+    for i, k in enumerate(GOODS):
+        img.blit(goods_cell(k), i * 16, 0)
     return img
 
 
@@ -1636,6 +1713,7 @@ def build():
     out.update(portrait_sheets())
     out["emote"] = emote_sheet()
     out["things"] = things_sheet()
+    out["goods"] = goods_sheet()
     out["map_icons"] = map_icons_sheet()
     out["cottage_base"], out["cottage_roof"], out["cottage_glow"] = cottage()
     out["house_base"], out["house_roof"] = out["cottage_base"], out["cottage_roof"]  # the names older clients load
@@ -1701,7 +1779,7 @@ def contact(pics, path):
     vill.blit(tinted(pics["villager_tint"], (115, 140, 230)), 0, 0)
     vill.blit(pics["villager_base"], 0, 0)
     show.append(vill)
-    for n in ("tree", "workshop", "stall", "well", "fence", "lantern", "emote", "things", "map_icons", "map_pin",
+    for n in ("tree", "workshop", "stall", "well", "fence", "lantern", "emote", "things", "goods", "map_icons", "map_pin",
               "parchment", "icon_food", "icon_coin", "icon_sun", "icon_moon", "marker"):
         show.append(pics[n])
     ground = Img(32 * 8, 64)

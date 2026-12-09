@@ -1,18 +1,24 @@
 # Lane 4 slice C: your pockets, a small warm strip at the foot of the clean view: your food and coin, and each thing
 # in your hands (--things worlds), from the view the server sent your body. A thing is a chip: with a conversation
 # open on someone the server lets you hand things to, a press hands it to them (C3's second press still gives it);
-# otherwise it opens the E list on that thing. The strip keeps to the bottom 50 pixels, right of the keys' plate,
-# so the lower right stays clear for the E list (check_frame.py --clean).
+# otherwise it opens the E list on that thing. In a --goods world (economy-1) your goods follow your coin, each its
+# picture and count from the welcome's table (goods_table.gd; a good with no picture yet is a labelled badge); a
+# world without goods shows exactly what it did. The strip keeps to the bottom 50 pixels, right of the keys' plate,
+# so the lower right stays clear for the E list (check_frame.py --clean); on a narrow screen it slides left over the
+# keys' plate's tail and packs tighter rather than run off the right edge.
 extends PanelContainer
 
 const Art := preload("res://scripts/art.gd")
 const Look := preload("res://scripts/game_look.gd")
 const Words := preload("res://scripts/inhabit_ui.gd")
+const GoodsTable := preload("res://scripts/goods_table.gd")
 
 const H := 42.0           # the strip's height
 const FOOT := 8.0         # its gap to the bottom edge: it spans h - 50 to h - 8
 const LEFT_MIN := 180.0   # never left of this (the keys' plate, check_frame.py's bottom-left region)
 const WANT_W := 380.0
+const NARROW := 760.0     # a screen narrower than this: a 10 px right margin and tighter padding
+const SLIDE_ROOM := 200.0 # less room than this right of the keys' plate: the strip slides over its tail
 # the widest the keys' plate at the bottom left gets in the clean view (map_view._draw_game_hud): the strip starts right of it
 const KEY_HINTS := [["Enter", "say your kept line"], ["WASD", "walk"], ["E", "use"], ["M", "map"], ["J", "journal"]]
 
@@ -20,18 +26,46 @@ var ctl = null            # ctl_inhabitant
 var _row: HBoxContainer
 var _food: Label
 var _coin: Label
+var _goods: HBoxContainer  # economy-1: a badge a good, hidden in a world without goods
 var _key := ""
+var _narrow := false
 
 
 static func layout_rect(viewport: Vector2, want_w := WANT_W, left_min := LEFT_MIN) -> Rect2:
 	## Where the strip goes in a viewport of this size: centred along the foot, never left of `left_min` (nor of
-	## LEFT_MIN), kept on the screen, its top 50 pixels above the bottom edge.
+	## LEFT_MIN), kept on the screen, its top 50 pixels above the bottom edge. Where `left_min` leaves it less than
+	## SLIDE_ROOM (a narrow screen), it slides left over the keys' plate's tail as far as its want needs, never
+	## left of LEFT_MIN, rather than run off the right edge and cut its counts.
 	var lo := maxf(left_min, LEFT_MIN)
-	var w := clampf(want_w, 120.0, maxf(120.0, viewport.x - lo - 14.0))
+	var right := viewport.x - (10.0 if viewport.x < NARROW else 14.0)
+	if right - lo < minf(want_w, SLIDE_ROOM):
+		lo = maxf(LEFT_MIN, minf(lo, right - want_w))
+	var w := clampf(want_w, 120.0, maxf(120.0, right - lo))
 	var x := maxf(lo, (viewport.x - w) / 2.0)
-	if x + w > viewport.x - 14.0:
-		x = maxf(lo, viewport.x - 14.0 - w)
+	if x + w > right:
+		x = maxf(lo, right - w)
 	return Rect2(Vector2(x, viewport.y - FOOT - H), Vector2(w, H))
+
+
+static func good_texture(kind: String) -> Texture2D:
+	## A good's 16 px picture from art.gd's goods sheet, as a texture; null for a good with none yet.
+	var sheet := Art.tex("goods")
+	if sheet == null or not Art.GOODS.has(kind):
+		return null
+	var at := AtlasTexture.new()
+	at.atlas = sheet
+	at.region = Rect2(int(Art.GOODS[kind]) * 16, 0, 16, 16)
+	return at
+
+
+static func goods_items(goods: Dictionary, tbl) -> Array:
+	## Your goods as badges, in the table's order: [{id, n, label, icon (has a picture)}]; [] without goods.
+	var t = tbl if tbl != null else GoodsTable.new()
+	var out := []
+	for id in t.sorted_ids(goods):
+		var n := int(goods[id])
+		out.append({"id": id, "n": n, "label": t.label(id, n), "icon": good_texture(id) != null})
+	return out
 
 
 static func items(carried: Array) -> Array:
@@ -75,6 +109,11 @@ func build() -> void:
 	add_child(_row)
 	_food = _count(_row, "icon_food")
 	_coin = _count(_row, "icon_coin")
+	_goods = HBoxContainer.new()
+	_goods.add_theme_constant_override("separation", 6)
+	_goods.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_goods.visible = false
+	_row.add_child(_goods)
 	visible = false
 
 
@@ -103,12 +142,20 @@ func _process(_delta: float) -> void:
 	if not visible:
 		return
 	var carried: Array = v.get("carried", [])
-	var key := JSON.stringify([int(v.get("food", 0)), int(v.get("coin", 0)), carried])
+	var goods = v.get("goods", {})
+	var tbl = ctl.get("goods_tbl")
+	var narrow := get_viewport_rect().size.x < NARROW
+	if narrow != _narrow:
+		_narrow = narrow
+		_pad(narrow)
+	var key := JSON.stringify([int(v.get("food", 0)), int(v.get("coin", 0)), carried, goods,
+			tbl.rows.size() if tbl != null else 0])
 	if key != _key:
 		_key = key
 		_food.text = str(int(v.get("food", 0)))
 		_coin.text = str(int(v.get("coin", 0)))
-		for c in _row.get_children().slice(4):
+		show_goods(goods if goods is Dictionary else {}, tbl)
+		for c in _row.get_children().slice(5):
 			_row.remove_child(c)
 			c.queue_free()
 		for it in items(carried):
@@ -119,12 +166,63 @@ func _process(_delta: float) -> void:
 			_row.add_child(b)
 	var want := 0.0
 	for c in _row.get_children():
-		want += (c as Control).get_combined_minimum_size().x + 8.0
+		if (c as Control).visible:
+			want += (c as Control).get_combined_minimum_size().x + float(_row.get_theme_constant("separation"))
 	var keys_w: float = Look.keys_width(KEY_HINTS) + 24.0 + 12.0 + 14.0
 	var r := layout_rect(get_viewport_rect().size, want + 24.0, keys_w)
 	if position != r.position or size != r.size:
 		position = r.position
 		size = r.size
+
+
+func show_goods(goods: Dictionary, tbl) -> void:
+	## economy-1: a badge a good you have, after your coin: its picture and count, or for a good with no picture
+	## yet a small pill with its name and count. Nothing at all in a world without goods.
+	for c in _goods.get_children():
+		_goods.remove_child(c)
+		c.queue_free()
+	for it in goods_items(goods, tbl):
+		var tip := "%d %s" % [int(it["n"]), str(it["label"])]
+		if it["icon"]:
+			var t := TextureRect.new()
+			t.texture = good_texture(str(it["id"]))
+			t.custom_minimum_size = Vector2(18, 18)
+			t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			t.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			t.tooltip_text = tip
+			_goods.add_child(t)
+			var l := _label(str(int(it["n"])))
+			l.tooltip_text = tip
+			_goods.add_child(l)
+		else:
+			var pill := _label("%s %d" % [str(it["label"]), int(it["n"])])
+			var sb := Look.box(Color(Look.PARCHMENT.darkened(0.1)), Color(Look.PARCHMENT_EDGE, 0.6), 8, 1, 0)
+			sb.content_margin_left = 6
+			sb.content_margin_right = 6
+			pill.add_theme_stylebox_override("normal", sb)
+			pill.add_theme_font_size_override("font_size", Look.FS_SMALL)
+			pill.tooltip_text = tip
+			_goods.add_child(pill)
+	_goods.visible = _goods.get_child_count() > 0
+
+
+func _label(text: String) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_color_override("font_color", Look.PARCHMENT_INK)
+	l.add_theme_font_override("font", Look.bold())
+	l.add_theme_font_size_override("font_size", Look.FS)
+	l.mouse_filter = Control.MOUSE_FILTER_PASS
+	return l
+
+
+func _pad(narrow: bool) -> void:
+	## A narrow screen packs the strip a little tighter.
+	var sb := get_theme_stylebox("panel") as StyleBoxFlat
+	if sb != null:
+		sb.content_margin_left = 6 if narrow else 12
+		sb.content_margin_right = 6 if narrow else 12
+	_row.add_theme_constant_override("separation", 5 if narrow else 8)
 
 
 func _on_item(id: int, kind: String) -> void:

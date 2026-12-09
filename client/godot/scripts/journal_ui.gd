@@ -1,7 +1,8 @@
 # Lane 4 slice C: the pocket journal (J or Tab), a page of paper over the clean view with three tabs: the promises
 # that stand (promise_list.gd's own lines, meetings with their place and hour), the people your body has met (seen
 # awake beside it, or spoken with: where you last saw them and how many words passed), and the last words heard
-# (a ring of HEARD_MAX lines, with their time). Everything in it came to this body: the views, the events and the
+# (a ring of HEARD_MAX lines, with their time; in a --goods world also what you made, used and bought, and a seller
+# who had none, goods_table.gd's words). Everything in it came to this body: the views, the events and the
 # words the server sent it. The data half is plain functions over those, so tests/test_journal.gd runs headless.
 extends Control
 
@@ -9,6 +10,7 @@ const Art := preload("res://scripts/art.gd")
 const Look := preload("res://scripts/game_look.gd")
 const Words := preload("res://scripts/inhabit_ui.gd")
 const Promises := preload("res://scripts/promise_list.gd")
+const GoodsTable := preload("res://scripts/goods_table.gd")
 
 const TABS := ["promises", "people", "log"]
 const TAB_NAME := {"promises": "Promises", "people": "People Met", "log": "Heard Log"}
@@ -58,15 +60,20 @@ func _meet(id: int, name: String, role: String, tick: int, place) -> void:
 			p["last_place"] = place
 
 
-func take_events(evs: Array, me_id: int, names: Dictionary, roles: Dictionary = {}) -> void:
+func take_events(evs: Array, me_id: int, names: Dictionary, roles: Dictionary = {}, tbl = null) -> void:
 	## Your talk: each line you said to someone and each answer to you counts an exchange with them; every line
-	## said aloud near you goes in the log.
+	## said aloud near you goes in the log, and so does each change to your goods (economy-1; `tbl` the welcome's
+	## goods table, null for none).
 	for e in evs:
 		if e.get("id") != null:
 			if _taken.has(int(e["id"])):
 				continue
 			_taken[int(e["id"])] = true
 		var kind := str(e.get("kind", ""))
+		var goods := GoodsTable.describe_event(e, me_id, names, tbl)
+		if goods != "":
+			_log(int(e.get("tick", 0)), "[i]%s[/i]" % goods.replace("[", "[lb]"))
+			continue
 		if not kind in TALK and kind != "voiced":
 			continue
 		var d: Dictionary = e.get("data", {})
@@ -126,6 +133,12 @@ func people_rows(me: Dictionary) -> Array:
 		line += "  ·  " + ("no words yet" if n == 0 else ("1 exchange" if n == 1 else "%d exchanges" % n))
 		out.append({"id": int(id), "name": str(p["name"]), "role": str(p["role"]), "place": place, "exchanges": n, "line": line})
 	return out
+
+
+static func people_key(rows: Array) -> Array:
+	## What the People tab shows of its rows (people_rows): when it is the same the page isn't rebuilt, so a
+	## glimpse that only moves someone's last tick leaves it be.
+	return rows.map(func(r): return [r["id"], r["name"], r["role"], r["place"], r["exchanges"]])
 
 
 func log_rows(per_day: int) -> Array:
@@ -257,7 +270,7 @@ func _refresh() -> void:
 		"log":
 			key = JSON.stringify([tab, heard_log.size(), heard_log.back() if not heard_log.is_empty() else ""])
 		_:
-			key = JSON.stringify([tab, people])
+			key = JSON.stringify([tab, people_key(people_rows(ctl.client.me))])
 	if key == _key:
 		return
 	_key = key

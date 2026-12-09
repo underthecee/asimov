@@ -285,6 +285,14 @@ func _init() -> void:
 			"time": "dusk", "due": 143}]}, {"plaza": {"anchor": [1, 1], "rect": [0, 0, 3, 3]}}, 60)
 	check(pins.size() == 1 and pins[0]["label"] == "Plaza · at dusk today", "the map's pin: %s" % [pins])
 	check(Arc.GAME_TITLE == "VALLEY" and not Arc.beat_enabled({"inhabit": "3", "screenshot": "x.png"}, true), "the arrival beat")
+	# economy-1 (tests/test_goods_ui.gd has the rest): the welcome's goods as a table, their words, the strip on a narrow screen
+	var GoodsTable = load("res://scripts/goods_table.gd")
+	var gt = GoodsTable.from_welcome({"world": {"goods": {"wood": {"price": 1}, "tools": {"price": 1}, "remedy": {"price": 2}}}})
+	check(gt.order == ["wood", "tools", "remedy"] and GoodsTable.from_welcome({"world": {}}).is_empty(), "the goods table: %s" % [gt.order])
+	check(GoodsTable.describe_event({"kind": "receipt", "actor": 1, "data": {"ok": false, "why": "none to sell", "target": 4}}, 1, names, gt)
+			== "Ari Kaor had none to sell." and GoodsTable.format_goods({"tools": 1, "wool": 2}, gt, "+") == "+1 tools, +2 wool", "the goods' words")
+	var nr: Rect2 = Pockets.layout_rect(Vector2(640, 360), 220.0, 555.0)
+	check(nr.end.x <= 630.0 and nr.position.x >= 180.0 and nr.position.y >= 308.0, "the pockets strip runs off a narrow screen: %s" % nr)
 
 	if bad.is_empty():
 		print("game rules: ok (nearest listener, a name directs the line, the chat's lines, the E list, a deal's terms, the status line, the look's contrast)")

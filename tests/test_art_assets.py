@@ -21,7 +21,7 @@ SIZES.update({name: (32, 32) for name in ("person_base", "person_skin", "person_
                                           "dirt", "soft_dirt", "cobble", "soft_cobble", "woodsfloor", "soft_woods", "crops")})
 SIZES.update({name: (320, 64) for name in ("portrait_base", "portrait_skin", "portrait_tunic", "portrait_hair_0",
                                            "portrait_hair_1", "portrait_hair_2")})
-SIZES.update({"emote": (160, 16), "things": (80, 16), "map_icons": (112, 16), "cottage_base": (64, 64),
+SIZES.update({"emote": (176, 16), "things": (80, 16), "goods": (48, 16), "map_icons": (112, 16), "cottage_base": (64, 64),
               "cottage_roof": (64, 64), "cottage_glow": (64, 64), "stall": (48, 48), "workshop": (64, 64),
               "tree_trunk": (48, 64), "tree_crown": (48, 64), "lantern": (16, 32), "parchment": (48, 48),
               "map_pin": (16, 24), "icon_food": (16, 16), "icon_coin": (16, 16), "icon_sun": (16, 16), "icon_moon": (16, 16)})

@@ -15,7 +15,7 @@ const SIZES := {
 	"villager_base": Vector2i(32, 32), "villager_tint": Vector2i(32, 32),
 	"portrait_base": Vector2i(320, 64), "portrait_skin": Vector2i(320, 64), "portrait_tunic": Vector2i(320, 64),
 	"portrait_hair_0": Vector2i(320, 64), "portrait_hair_1": Vector2i(320, 64), "portrait_hair_2": Vector2i(320, 64),
-	"emote": Vector2i(160, 16), "things": Vector2i(80, 16), "map_icons": Vector2i(112, 16),
+	"emote": Vector2i(176, 16), "things": Vector2i(80, 16), "goods": Vector2i(48, 16), "map_icons": Vector2i(112, 16),
 	"cottage_base": Vector2i(64, 64), "cottage_roof": Vector2i(64, 64), "cottage_glow": Vector2i(64, 64),
 	"stall": Vector2i(48, 48), "well": Vector2i(32, 32), "workshop": Vector2i(64, 64), "fence": Vector2i(32, 32),
 	"tree_trunk": Vector2i(48, 64), "tree_crown": Vector2i(48, 64), "lantern": Vector2i(16, 32),
@@ -47,7 +47,7 @@ func _init() -> void:
 		check([lk["skin"], lk["style"], lk["hair"]] == LOOKS[id], "look(%d) is %s, not %s" % [id, lk, LOOKS[id]])
 	check(Art.facing_of(Vector2.ZERO) == 0 and Art.facing_of(Vector2(0, 1)) == 0 and Art.facing_of(Vector2(-1, 0.2)) == 1
 			and Art.facing_of(Vector2(2, -1)) == 2 and Art.facing_of(Vector2(0.1, -1)) == 3, "facing_of picks the wrong row")
-	check(Art.EXPR.size() == 5 and Art.EMOTES.size() == 10 and Art.THINGS.size() == 5 and Art.MAP_ICONS.size() == 7, "a sheet's names changed")
+	check(Art.EXPR.size() == 5 and Art.EMOTES.size() == 11 and Art.EMOTES["sick"] == 10 and Art.GOODS.size() == 3 and Art.THINGS.size() == 5 and Art.MAP_ICONS.size() == 7, "a sheet's names changed")
 	var g := WorldFX.grade(10.0)
 	check((g["tint"] as Color).a == 0.0 and g["dark"] == 0.0 and g["glow"] == 0.0, "10:00 isn't plain daylight: %s" % [g])
 	for h in [5.6, 7.0, 8.4]:
@@ -64,9 +64,20 @@ func _init() -> void:
 	var ci := Node2D.new()
 	check(not Art.thing_icon(ci, "dragon", Rect2(0, 0, 16, 16)), "an unknown thing got a picture")
 	check(not Art.map_icon(ci, "moon", Rect2(0, 0, 16, 16)), "an unknown place got a mark")
+	check(not Art.good_icon(ci, "unknown_good", Rect2(0, 0, 16, 16)), "an unknown good got a picture (it should get a badge)")
 	var sb := Art.parchment_box()
 	check(sb.texture != null and sb.get_texture_margin(SIDE_LEFT) == 16.0, "the parchment box has no 16 px edges")
 	ci.free()
+	# economy-1: each good's picture draws (inside a draw, where drawing is allowed)
+	var drawn := {}
+	var canvas := Node2D.new()
+	canvas.draw.connect(func():
+		for good in ["wood", "tools", "remedy", "unknown_good"]:
+			drawn[good] = Art.good_icon(canvas, good, Rect2(0, 0, 16, 16)))
+	root.add_child(canvas)
+	await process_frame
+	await process_frame
+	check(drawn == {"wood": true, "tools": true, "remedy": true, "unknown_good": false}, "the goods' pictures: %s" % [drawn])
 	if bad.is_empty():
 		print("art: ok (%d pictures at their sizes, looks, facing, the hour's light, night_shade, unknown things)" % SIZES.size())
 	else:
