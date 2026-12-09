@@ -1,6 +1,7 @@
 """Build the web client for the gateway (scripts/web_play.py) with the pinned Godot, on a Mac or Linux box.
 
     python scripts/build_web.py [--godot PATH] [--out build/web-live] [--install-template] [--keep-archive] [--any-version]
+    python scripts/build_web.py --bundle RUN_DIR [--out build/web-demo] ...
 
 The pins (GODOT_VERSION, TEMPLATES_URL, TEMPLATES_SHA512) are read from .github/workflows/godot.yml, so the
 local build uses exactly what CI uses. Godot is found from --godot, then $GODOT, then the macOS app bundle,
@@ -14,14 +15,21 @@ archive is deleted; run again to download it afresh).
 
 Godot may rewrite client/godot/export_presets.cfg while exporting; its exact bytes are restored afterwards.
 The build is unbundled (no client/godot/bundled/playback.json.gz needed): the gateway serves it live.
+
+--bundle RUN_DIR (a run directory, or its events.jsonl(.gz)) builds a static replay demo instead: the run is
+packed with client/godot/tools/make_playback.py into client/godot/bundled/playback.json.gz for the export only,
+and the project is left as it was (a pack that was there is restored byte for byte, one that wasn't is removed).
+The stamp names the run by its directory name and the hashes of the log and pack, never a local path.
 """
 import argparse
+import contextlib
 import datetime
 import hashlib
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -32,6 +40,7 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "godot.yml")
 PROJECT = os.path.join(ROOT, "client", "godot")
+MAKE_PLAYBACK = os.path.join(PROJECT, "tools", "make_playback.py")
 MAC_GODOT = "/Applications/Godot.app/Contents/MacOS/Godot"
 TEMPLATE_VERSION = "4.3.stable"
 # templates archive member -> name in the templates dir; nothing else is ever extracted
@@ -109,6 +118,14 @@ def missing_templates(dest_dir, version=TEMPLATE_VERSION):
     if not os.path.isfile(web) or os.path.getsize(web) == 0:
         bad.append("web_nothreads_release.zip is missing or empty")
     return bad
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(CHUNK):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def sha512_file(path):
@@ -219,8 +236,89 @@ def git_sha(cwd=ROOT):
     return p.stdout.strip() if p.returncode == 0 and p.stdout.strip() else "unknown"
 
 
-def export_web(godot, project_dir, out_dir):
-    """Export the Web preset to out_dir/index.html; export_presets.cfg keeps its exact bytes."""
+def _inside(path: str, root: str) -> bool:  # same as playtest_digest._inside
+    p, r = os.path.realpath(path), os.path.realpath(root)
+    if p == r or p.startswith(r.rstrip(os.sep) + os.sep):
+        return True
+    if not os.path.exists(r):
+        return False
+    # Identity check via os.path.samefile handles case-insensitive filesystems (macOS/Windows) where realpath
+    # preserves the caller's letter case instead of the on-disk case.
+    cur = p
+    while True:
+        if os.path.exists(cur):
+            try:
+                if os.path.samefile(cur, r):
+                    return True
+            except OSError:
+                pass
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            return False
+        cur = parent
+
+
+def run_events(run_path):
+    """(run_dir, events_file) for a run directory or a path to its events.jsonl(.gz); events_file is None
+    when there is no log."""
+    if os.path.isdir(run_path):
+        for name in ("events.jsonl", "events.jsonl.gz"):
+            if os.path.isfile(os.path.join(run_path, name)):
+                return run_path, os.path.join(run_path, name)
+        return run_path, None
+    run_dir = os.path.dirname(os.path.abspath(run_path))
+    if os.path.basename(run_path) in ("events.jsonl", "events.jsonl.gz") and os.path.isfile(run_path):
+        return run_dir, run_path
+    return run_dir, None
+
+
+@contextlib.contextmanager
+def bundled_pack(run_path: str, pack_path: str):
+    """Pack the run into pack_path for the length of the block; yields the stamp's bundled_from (no paths).
+    Afterwards pack_path holds its old bytes again, or is gone when there were none. The old bytes are kept in
+    memory, never beside the pack: everything in bundled/ is exported."""
+    run_dir, events_file = run_events(run_path)
+    if events_file is None:
+        raise BuildError(f"no events.jsonl or events.jsonl.gz in {run_dir}")
+    pack_dir = os.path.dirname(pack_path)
+    had_dir = os.path.isdir(pack_dir)
+    old = None
+    if os.path.exists(pack_path):
+        with open(pack_path, "rb") as f:
+            old = f.read()
+    prev = None
+    try:  # a SIGTERM still runs the cleanup below
+        prev = signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))
+    except ValueError:  # not the main thread
+        pass
+    try:
+        os.makedirs(pack_dir, exist_ok=True)
+        r = subprocess.run([sys.executable, MAKE_PLAYBACK, os.path.abspath(run_path), os.path.abspath(pack_path)],
+                           cwd=ROOT)
+        if r.returncode != 0:
+            raise BuildError(f"make_playback.py exited {r.returncode}")
+        yield {"run": os.path.basename(os.path.normpath(os.path.abspath(run_dir))),
+               "events_sha256": sha256_file(events_file),
+               "pack_sha256": sha256_file(pack_path),
+               "pack_bytes": os.path.getsize(pack_path)}
+    finally:
+        if prev is not None:
+            signal.signal(signal.SIGTERM, prev)
+        if old is not None:
+            with open(pack_path, "wb") as f:
+                f.write(old)
+        elif os.path.exists(pack_path):
+            os.unlink(pack_path)
+        if not had_dir and os.path.isdir(pack_dir):
+            try:
+                os.rmdir(pack_dir)
+            except OSError:
+                pass
+
+
+def export_web(godot, project_dir, out_dir, stamp_extra=None):
+    """Export the Web preset to out_dir/index.html; export_presets.cfg keeps its exact bytes. stamp_extra
+    adds keys to .asiimov-build.json."""
     out_dir = os.path.abspath(out_dir)
     presets = os.path.join(project_dir, "export_presets.cfg")
     with open(presets, "rb") as f:
@@ -247,6 +345,7 @@ def export_web(godot, project_dir, out_dir):
         raise BuildError(f"the export left these missing or empty in {out_dir}: {', '.join(bad)}")
     stamp = {"git_sha": git_sha(project_dir),
              "built_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    stamp.update(stamp_extra or {})
     with open(os.path.join(out_dir, ".asiimov-build.json"), "w", encoding="utf-8") as f:
         json.dump(stamp, f)
         f.write("\n")
@@ -256,12 +355,27 @@ def export_web(godot, project_dir, out_dir):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--godot", help="the Godot 4.3-stable binary (default: $GODOT, the macOS app, or godot on PATH)")
-    ap.add_argument("--out", default=os.path.join("build", "web-live"))
+    ap.add_argument("--out", help="the output directory (default: build/web-live, or build/web-demo with --bundle)")
+    ap.add_argument("--bundle", metavar="RUN_DIR",
+                    help="bundle this run (a run directory or its events.jsonl(.gz)) as a static replay demo")
     ap.add_argument("--install-template", action="store_true",
                     help="download and install the pinned web export template when it is missing")
     ap.add_argument("--keep-archive", action="store_true", help="keep the downloaded .tpz in the cache")
     ap.add_argument("--any-version", action="store_true", help="skip the Godot version check")
     a = ap.parse_args(argv)
+    out_dir = a.out or os.path.join("build", "web-demo" if a.bundle else "web-live")
+    if a.bundle:
+        run_dir, events_file = run_events(a.bundle)
+        if events_file is None:
+            ap.error(f"--bundle {a.bundle}: no events.jsonl or events.jsonl.gz there")
+        if _inside(out_dir, run_dir):
+            ap.error("--out is inside the run directory; refusing to write there")
+    if _inside(out_dir, PROJECT):
+        ap.error("--out is inside client/godot; refusing to export into the Godot project")
+    pack_path = os.path.join(PROJECT, "bundled", "playback.json.gz")
+    if not a.bundle and os.path.exists(pack_path):
+        print(f"warning: {pack_path} is there and will be included in this build (it is not live-only)",
+              file=sys.stderr)
     try:
         pins = parse_workflow_pins()
         godot = find_godot(a.godot)
@@ -282,8 +396,12 @@ def main(argv=None):
             install_web_template(pins["TEMPLATES_URL"], pins["TEMPLATES_SHA512"], dest, cache_dir(), a.keep_archive)
             if bad := missing_templates(dest):
                 raise BuildError(f"the installed templates in {dest} are not usable: {'; '.join(bad)}")
-        import_project(godot)
-        out = export_web(godot, PROJECT, a.out)
+        import_project(godot, PROJECT)
+        if a.bundle:
+            with bundled_pack(a.bundle, pack_path) as meta:
+                out = export_web(godot, PROJECT, out_dir, {"bundled_from": meta})
+        else:
+            out = export_web(godot, PROJECT, out_dir)
     except BuildError as e:
         print(f"build_web: {e}", file=sys.stderr)
         return e.code

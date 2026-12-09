@@ -30,7 +30,18 @@ for ext in ("html", "js", "wasm", "pck"):
     if ext != skip:
         with open(os.path.join(out, "index." + ext), "wb") as f:
             f.write(b"x")
+if os.environ.get("FAKE_GODOT_PACK") == "1":
+    pack = os.path.join(project, "bundled", "playback.json.gz")
+    with open(os.path.join(out, "index.pck"), "wb") as f:
+        f.write(open(pack, "rb").read() if os.path.exists(pack) else b"none")
 sys.exit(int(os.environ.get("FAKE_GODOT_RC", "0")))
+"""
+
+FAKE_MAKE_PLAYBACK = """import os, sys
+if os.environ.get("FAKE_MP_RC"):
+    sys.exit(int(os.environ["FAKE_MP_RC"]))
+with open(sys.argv[2], "wb") as f:
+    f.write(b"PACK:" + os.path.basename(sys.argv[1]).encode())
 """
 
 
@@ -169,3 +180,118 @@ def test_download_resumes_a_partial_file(tmp_path, ranges):
         srv.shutdown()
     assert seen == ["bytes=1000-"]
     assert path.read_bytes() == body and not (tmp_path / "t.tpz.part").exists()
+
+
+def _bundle_setup(tmp_path, monkeypatch):
+    """A project with the fake Godot and make_playback, a run directory, and main() wired to them."""
+    project, presets, godot = _project(tmp_path)
+    run = tmp_path / "runs" / "demo"
+    run.mkdir(parents=True)
+    (run / "events.jsonl").write_bytes(b'{"kind": "genesis"}\n')
+    mp = tmp_path / "make_playback.py"
+    mp.write_text(FAKE_MAKE_PLAYBACK)
+    monkeypatch.setattr(bw, "find_godot", lambda override=None: godot)
+    monkeypatch.setattr(bw, "godot_version", lambda g: bw.parse_workflow_pins()["GODOT_VERSION"])
+    monkeypatch.setattr(bw, "templates_dir", lambda: str(tmp_path / "templates"))
+    monkeypatch.setattr(bw, "missing_templates", lambda dest: [])
+    monkeypatch.setattr(bw, "import_project", lambda g, p=None: None)
+    monkeypatch.setattr(bw, "PROJECT", str(project))
+    monkeypatch.setattr(bw, "MAKE_PLAYBACK", str(mp))
+    monkeypatch.setenv("FAKE_GODOT_PACK", "1")
+    return project, presets, run
+
+
+def test_bundle_exports_the_pack_and_leaves_the_project_as_it_was(tmp_path, monkeypatch):
+    project, presets, run = _bundle_setup(tmp_path, monkeypatch)
+    out = tmp_path / "out"
+    assert bw.main(["--bundle", str(run), "--out", str(out)]) == 0
+    assert (out / "index.pck").read_bytes() == b"PACK:demo"
+    assert not (project / "bundled").exists()
+    assert (project / "export_presets.cfg").read_bytes() == presets
+    text = (out / ".asiimov-build.json").read_text()
+    stamp = json.loads(text)
+    assert set(stamp) == {"git_sha", "built_at", "bundled_from"}
+    assert stamp["bundled_from"] == {
+        "run": "demo",
+        "events_sha256": hashlib.sha256((run / "events.jsonl").read_bytes()).hexdigest(),
+        "pack_sha256": hashlib.sha256(b"PACK:demo").hexdigest(),
+        "pack_bytes": len(b"PACK:demo")}
+    assert str(tmp_path) not in text and os.path.realpath(tmp_path) not in text
+    # a direct path to the log names the same run
+    assert bw.main(["--bundle", str(run / "events.jsonl"), "--out", str(out)]) == 0
+    assert json.loads((out / ".asiimov-build.json").read_text())["bundled_from"]["run"] == "demo"
+    assert not (project / "bundled").exists()
+
+
+def test_bundle_restores_a_pack_that_was_there(tmp_path, monkeypatch):
+    project, presets, run = _bundle_setup(tmp_path, monkeypatch)
+    pack = project / "bundled" / "playback.json.gz"
+    pack.parent.mkdir()
+    pack.write_bytes(b"OLD")
+    out = tmp_path / "out"
+    assert bw.main(["--bundle", str(run), "--out", str(out)]) == 0
+    assert (out / "index.pck").read_bytes() == b"PACK:demo"
+    assert pack.read_bytes() == b"OLD" and os.listdir(pack.parent) == ["playback.json.gz"]
+    monkeypatch.setenv("FAKE_GODOT_RC", "1")
+    assert bw.main(["--bundle", str(run), "--out", str(out)]) == 1
+    assert pack.read_bytes() == b"OLD" and os.listdir(pack.parent) == ["playback.json.gz"]
+    monkeypatch.delenv("FAKE_GODOT_RC")
+    monkeypatch.setenv("FAKE_MP_RC", "2")
+    out2 = tmp_path / "out2"
+    assert bw.main(["--bundle", str(run), "--out", str(out2)]) == 1
+    assert not out2.exists()  # Godot never ran
+    assert pack.read_bytes() == b"OLD" and os.listdir(pack.parent) == ["playback.json.gz"]
+    assert (project / "export_presets.cfg").read_bytes() == presets
+
+
+def test_bundle_refusals(tmp_path, monkeypatch):
+    project, presets, run = _bundle_setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(bw, "export_web", lambda *a, **k: pytest.fail("must not export"))
+    with pytest.raises(SystemExit) as e:
+        bw.main(["--bundle", str(run), "--out", str(run / "web")])
+    assert e.value.code == 2
+    upper = tmp_path / "runs" / "DEMO"
+    if upper.exists() and os.path.samefile(upper, run):  # a case-insensitive filesystem
+        with pytest.raises(SystemExit) as e:
+            bw.main(["--bundle", str(run), "--out", str(upper / "web")])
+        assert e.value.code == 2
+    with pytest.raises(SystemExit) as e:
+        bw.main(["--bundle", str(run), "--out", str(project / "web")])
+    assert e.value.code == 2
+    with pytest.raises(SystemExit) as e:
+        bw.main(["--out", str(project / "web")])
+    assert e.value.code == 2
+    empty = tmp_path / "runs" / "empty"
+    empty.mkdir()
+    with pytest.raises(SystemExit) as e:
+        bw.main(["--bundle", str(empty), "--out", str(tmp_path / "out")])
+    assert e.value.code == 2
+    assert not (tmp_path / "out").exists() and not (project / "bundled").exists()
+    assert sorted(os.listdir(run)) == ["events.jsonl"]
+
+
+def test_bundle_default_out_is_web_demo(tmp_path, monkeypatch):
+    project, presets, run = _bundle_setup(tmp_path, monkeypatch)
+    seen = []
+    monkeypatch.setattr(bw, "export_web", lambda godot, project_dir, out_dir, stamp_extra=None:
+                        seen.append((out_dir, stamp_extra)) or out_dir)
+    monkeypatch.chdir(tmp_path)
+    assert bw.main(["--bundle", str(run)]) == 0
+    assert bw.main([]) == 0
+    assert [o for o, _ in seen] == [os.path.join("build", "web-demo"), os.path.join("build", "web-live")]
+    assert set(seen[0][1]) == {"bundled_from"} and seen[1][1] is None
+
+
+def test_build_web_is_stdlib_only():
+    import ast
+    with open(os.path.join(HERE, "..", "scripts", "build_web.py"), encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    names = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names += [n.name for n in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0, "relative import"
+            names.append(node.module)
+    assert names and not [n for n in names if n == "asiimov" or n.startswith("asiimov.")]
+    assert all(n.split(".")[0] in sys.stdlib_module_names for n in names)
