@@ -104,19 +104,35 @@ def test_every_unmended_breach_to_one_villager_is_listed(twice):
         assert sum(x.startswith(f"I broke my word to {w['name']}:") for x in lines) == len(two)
 
 
-def test_making_good_one_of_two_leaves_the_other_standing(twice):
+@pytest.mark.parametrize("first", ["older", "latest"])
+def test_making_good_one_of_two_leaves_the_other_standing(twice, first):
+    """Steering 2026-12-09 14:42Z: either breach may be made good first (before, only the latest could: the mending
+    loop compared against the belief's one cause), and broke:<by> ends on whichever is left; with none left it goes,
+    and the invariants pass on each `mended` against the breach it cites."""
     import copy
+
+    from asiimov.invariants import promise_violations
     sim = copy.deepcopy(twice)
     o, w = sim.state["agents"][40], sim.state["agents"][11]
-    first, last = sim._unmended(40, 11)[:2]
-    for bid in (first, last):
-        for k, v in sim.events[bid].data["owed"].items():
-            o["inv"][k] += v
-    sim._mend(o, w, first, None)
-    assert sim._unmended(40, 11)[0] != first and sim._broken_to(w, 40) is not None
-    assert w["belief_causes"]["broke:40"] == sim._unmended(40, 11)[-1] and "late:40" in w["beliefs"]
-    for bid in list(sim._unmended(40, 11)):
+    held = sim._unmended(40, 11)
+    one = held[0] if first == "older" else held[-1]
+    start = len(sim.events)
+
+    def make_good(bid):
         for k, v in sim.events[bid].data["owed"].items():
             o["inv"][k] += v
         sim._mend(o, w, bid, None)
-    assert sim._broken_to(w, 40) is None and "broke:40" not in w["beliefs"]
+    make_good(one)
+    left = [b for b in held if b != one]
+    assert sim._unmended(40, 11) == left and sim._broken_to(w, 40) == left[-1]
+    assert w["belief_causes"]["broke:40"] == left[-1] and "broke:40" in w["beliefs"] and "late:40" in w["beliefs"]
+    for bid in left:
+        make_good(bid)
+    assert sim._unmended(40, 11) == [] and sim._broken_to(w, 40) is None
+    assert "broke:40" not in w["beliefs"] and "broke:40" not in w["belief_causes"]
+    mends = [e for e in sim.events[start:] if e.kind == "mended"]
+    assert [e.data["breach"] for e in mends] == [one] + left
+    bad = [v for v in promise_violations(sim.events, start) if "mended {" in v]
+    assert bad == [], bad
+    make_good(one)  # and a second `mended` of a breach already made good is caught by the breach it cites
+    assert any(f"event {len(sim.events) - 1}: mended {{" in v for v in promise_violations(sim.events, start))
