@@ -162,6 +162,9 @@ def test_a_time_it_sleeps_through_is_no_time(when, why):
     else:  # no hour of dusk is left today: it is tomorrow's dusk (plans-1c, Review of #189, F1)
         lo, hi = contracts.PLAN_WINDOW["dusk"]
         assert c["time"] == "dusk" and c["at"] // TICKS_PER_DAY == c0 // TICKS_PER_DAY + 1 and lo <= c["at"] % TICKS_PER_DAY < hi
+        # the move is visible (Steering 2026-12-09 05:40Z): both sides' notes name the held day
+        day = f"at dusk on Day {c['at'] // TICKS_PER_DAY + 1}"
+        assert day in t["recent"][-1] and any(day in x for x in me["recent"]), (t["recent"][-1], me["recent"][-3:])
 
 
 def test_a_time_of_day_whose_hour_has_passed_is_tomorrows():
