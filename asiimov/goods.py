@@ -59,11 +59,42 @@ STALL_DEFAULTS = {"days": 2, "sick_per": 8}
 STALL_STEPS = 3  # the most a good's price stands above its posted price
 
 
+def stall_cap(cfg: dict, roles: list, good: str) -> tuple[int, int]:
+    """(the most of `good` the stall holds, a day's use of it), from the goods stake and every villager's role: a
+    work good's day is one unit for each of its users and its cap `days` of those; a remedy's cap is one for every
+    `sick_per` villagers and its "day" half of that."""
+    row, st = cfg["items"][good], cfg["stall"]
+    if row["use"] == "work":
+        n = max(1, sum(1 for r in roles if r in row["users"]))
+        return st["days"] * n, n
+    cap = max(2, len(roles) // st["sick_per"])
+    return cap, cap // 2
+
+
+def stall_price(row: dict, stock: int, day: int) -> int:
+    """The price a stall holding `stock` of a good calls for: posted with a day's use or more, one coin more at each
+    halving, STALL_STEPS at most."""
+    return row["price"] + (0 if stock >= day else 1 if 2 * stock >= day else 2 if 4 * stock >= day else STALL_STEPS)
+
+
+def stall_pays(row: dict, price: int, stock: int, day: int) -> int:
+    """What a stall holding `stock` pays for one more unit, with `price` in force: one coin less than it will ask for
+    the unit once it holds it (the ladder's price at stock + 1), never more than the price in force less one, never
+    under one. So the stall never pays for a unit more than its ladder then asks for it: it may take coin out of the
+    world, and puts none in beyond what a unit is worth to the next buyer (Steering 2026-12-10 02:35Z)."""
+    return max(1, min(price, stall_price(row, stock + 1, day)) - 1)
+
+
 def stake(stall: bool = False) -> dict:
     """A new world's goods stake: DEFAULTS, with the goods stall's STALL_DEFAULTS when asked for."""
     cfg = {k: ({g: {f: list(v) if f == "users" else v for f, v in row.items()} for g, row in v.items()}
                if k == "items" else v) for k, v in DEFAULTS.items()}
     return {**cfg, "stall": dict(STALL_DEFAULTS)} if stall else cfg
+
+
+def ordered(cfg: dict) -> dict:
+    """A checked stake with its items in the table's order, whatever order it came in."""
+    return {**cfg, "items": {g: cfg["items"][g] for g in GOODS if g in cfg["items"]}}
 
 
 def _is_int(v) -> bool:

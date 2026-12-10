@@ -42,6 +42,7 @@ from . import inhabitant, narrate, persist
 from .contracts import SLOTS, later_ok
 from .llm import SCHEMAS
 from .minds import NoisyMind, ScriptMind, StubMind
+from .verbs import STALL_ACTS
 from .sim import (CONSENTS, ENGINE_VERSION, GO_ACTS, HAIL_ACTS, HAND_ACTS, OFFER_ACTS, THING_ACTS, PLAYER_ACTIONS, SAY_ACTS, SAY_MAX, SUB, TALK_DEFAULTS, TALK_MOVES, WALK_ACTS,
                   TICKS_PER_DAY, act_cost, offer_empty, offer_side_ok)
 from .goods import stake as goods_stake
@@ -211,6 +212,9 @@ class LiveRunner:
                         "to": bounds(self.sim.map),  # to: walk's tile, within [x0, y0, x1, y1] (walk-1)
                         # give, want: an offer's two sides (deal-1), each {"food": n, "coin": n, "things": [ids]}
                         "give": ["food", "coin", "things"], "want": ["food", "coin", "things"],
+                        # good: the good a buy_at_stall or sell_at_stall names (economy-1 step 3a), in a world
+                        # whose goods have a stall
+                        **({"good": sorted(self.sim.state["goods_stall"])} if "goods_stall" in self.sim.state else {}),
                         # later: an offer's promise (contract-1), in a world that holds them: what each side hands
                         # over by `due`, a tick at one of the day's slots; counts of food and coin only
                         **({"later": {"give": ["food", "coin"], "want": ["food", "coin"],
@@ -312,8 +316,12 @@ class LiveRunner:
             give, want = args.get("give"), args.get("want")  # deal-1: the two sides of an offer
             offer = args.get("action") in OFFER_ACTS
             later = args.get("later")  # contract-1: the promise in an offer, only in a world that holds them
+            good = args.get("good")  # economy-1 step 3a: the good an act at the goods stall names, by its id
             ok = set(args) <= {"action", "target", "place", "text", "move", "price", "to", "thing", "give", "want",
-                               "later"} \
+                               "later", "good"} \
+                and (good is not None) == (args.get("action") in STALL_ACTS) \
+                and (good is None or t is None and isinstance(good, str)
+                     and good in self.sim.state.get("stakes", {}).get("goods", {}).get("items", {})) \
                 and (give is not None or want is not None) == offer \
                 and (later is None or offer and "contracts" in self.sim.state.get("stakes", {})
                      and later_ok(later, TICKS_PER_DAY) and later["due"] <= ID_MAX) \
@@ -345,6 +353,8 @@ class LiveRunner:
                 act["text"] = text
             if thing is not None:
                 act["thing"] = thing
+            if good is not None:
+                act["good"] = good
             if offer and ok:
                 act["give"], act["want"] = give, want
                 if later is not None:

@@ -95,6 +95,8 @@ def session_whys() -> set[str]:
                                want=rng.choice([{}, {"food": 1}, {"coin": 2}, {"food": 9}]))
                     if not act["give"] and not act["want"]:
                         act["want"] = {"food": 1}
+                elif S.VERBS[act["action"]]["takes"] == "good":  # economy-1 step 3a: an act at the goods stall
+                    act["good"] = "tools"
                 elif rng.random() < 0.8:
                     act["target"] = rng.randrange(24)
                 acts = [act] * (2 if rng.random() < 0.05 else 1)

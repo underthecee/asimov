@@ -3,7 +3,7 @@
 A part of Sim (asiimov/sim.py). The stakes it reads are genesis's (population["stakes"]: economy, year, trade). The
 methods were moved here whole from sim.py on 2026-12-03; the log and every prompt are byte for byte what they were.
 """
-from .goods import STALL_STEPS, bare, count_words
+from .goods import bare, count_words, stall_cap, stall_pays, stall_price
 from .sim_base import DEFAULT_STEP_TICKS, TICKS_PER_DAY, TRADE_FAILS, TRADE_INPUT, WORKPLACE, _clamp
 
 FOOD_PRICE = 3
@@ -200,14 +200,7 @@ class Economy:
         of that. Fixed by genesis (roles never change), so cached."""
         cache = self.__dict__.setdefault("_stall_cap_cache", {})
         if good not in cache:
-            g, ag = self._goods(), self.state["agents"]
-            row, cfg = g["items"][good], g["stall"]
-            if row["use"] == "work":
-                n = max(1, sum(1 for a in ag if a["role"] in row["users"]))
-                cache[good] = (cfg["days"] * n, n)
-            else:
-                cap = max(2, len(ag) // cfg["sick_per"])
-                cache[good] = (cap, cap // 2)
+            cache[good] = stall_cap(self._goods(), [a["role"] for a in self.state["agents"]], good)
         return cache[good]
 
     def _good_price(self, good: str) -> int:
@@ -222,8 +215,12 @@ class Economy:
 
     def _good_price_now(self, good: str) -> int:
         """The price `good`'s stall stock calls for, on the food stall's ladder (_price_now)."""
-        s, (_, n) = self.state["goods_stall"][good]["stock"], self._stall_cap(good)
-        return self._goods()["items"][good]["price"] + (0 if s >= n else 1 if 2 * s >= n else 2 if 4 * s >= n else STALL_STEPS)
+        return stall_price(self._goods()["items"][good], self.state["goods_stall"][good]["stock"], self._stall_cap(good)[1])
+
+    def _stall_pays(self, good: str) -> int:
+        """What the stall pays now for one more unit of `good` (goods.stall_pays), whoever sells it."""
+        return stall_pays(self._goods()["items"][good], self._good_price(good), self.state["goods_stall"][good]["stock"],
+                          self._stall_cap(good)[1])
 
     def _goods_stall_moved(self, good: str, side: str, eid: int):
         xs = self.state["goods_stall"][good][side]
@@ -268,9 +265,43 @@ class Economy:
         a["inv"]["coin"] -= n * price
         a["inv"][good] += n
         self._note(a["id"], f"bought {count_words(good, n)} at the market for {n * price} coin")
-        rid = self._receipt(a, eid, action, True, "bought", extra={"goods": {good: n}, "coin": n * price},
-                            parents=self._good_price_cause(good))
+        rid = self._receipt(a, eid, action, True, "bought" if units is None else "bought good",
+                            extra={"goods": {good: n}, "coin": n * price}, parents=self._good_price_cause(good))
         self._goods_stall_moved(good, "buys", rid)
+        return rid
+
+    def _do_buy_at_stall(self, a: dict, eid: int, action: str, target):
+        """economy-1 step 3a, the player's side: the body buys one unit of the good it names (`target`, a good's id)
+        at the goods stall, at today's price: a villager's fallback buy by hand (_stall_buy), with no roll and no
+        words. A world whose goods have no stall offers no such act."""
+        if target not in self.state.get("goods_stall", {}):
+            return self._receipt(a, eid, action, False, "not offered")
+        return self._stall_buy(a, eid, target, units=1, action=action)
+
+    def _do_sell_at_stall(self, a: dict, eid: int, action: str, target):
+        """economy-1 step 3a, the player's side: one unit the body holds of the good it names goes to the goods
+        stall while it is under its cap, of any good, since what is in a held body's hands is the player's. The stall
+        pays what it pays a maker (_stall_pays): one coin less than it will ask for the unit once it holds it, never
+        more than today's price less one, never under one. The coin is new. So a unit bought and sold back with no
+        one else's buy between loses a coin, or breaks even at a price of one: on a thin stall (a small village's
+        remedies: one unit is a day's use) the price in force is three steps up with the stall empty, and today's
+        price less one would pay 5 for the unit just bought at 3."""
+        stall = self.state.get("goods_stall", {}).get(target)
+        if stall is None:
+            return self._receipt(a, eid, action, False, "not offered")
+        if a["place"] != "market":
+            return self._receipt(a, eid, action, False, "not at market")
+        if a["inv"][target] <= 0:
+            return self._receipt(a, eid, action, False, "nothing to sell")
+        if stall["stock"] >= self._stall_cap(target)[0]:
+            return self._receipt(a, eid, action, False, "stall full", parents=list(stall["sells"]))
+        coin = self._stall_pays(target)
+        a["inv"][target] -= 1
+        a["inv"]["coin"] += coin
+        stall["stock"] += 1
+        rid = self._receipt(a, eid, action, True, "sold good", extra={"goods": {target: 1}, "coin": coin},
+                            parents=self._good_price_cause(target))
+        self._goods_stall_moved(target, "sells", rid)
         return rid
 
     def _input_words(self, role: str) -> str:
@@ -341,13 +372,15 @@ class Economy:
             mid = self._emit("made", "rule", a["id"], {"goods": {good: 1}},
                              [a["plan_event"]] if a.get("plan_event") is not None else [])
             if full:  # step 3a: with its own stock at `hold`, the unit goes to the stall, for the price less one
-                self._stall_sell(a, good, 1, [mid])
+                self._stall_sell(a, good, [mid])
 
-    def _stall_sell(self, a: dict, good: str, n: int, parents) -> int:
-        """n of a's units of `good` go to the stall, which pays the price less one a unit, never under one (`sell_good`; a farmer's `sell` is of food).
-        The coin is new, as a farmer's is at the food stall."""
-        stall = self.state["goods_stall"][good]
-        coin = n * max(1, self._good_price(good) - 1)
+    def _stall_sell(self, a: dict, good: str, parents) -> int:
+        """One of a's units of `good` goes to the stall (`sell_good`; a farmer's `sell` is of food), which pays one
+        coin less than it will ask for the unit once it holds it, never more than today's price less one, never
+        under one (_stall_pays; 92 paid today's price less one, which on a thin stall was more than it then asked:
+        Steering 2026-12-10 02:35Z). The coin is new, as a farmer's is at the food stall."""
+        stall, n = self.state["goods_stall"][good], 1
+        coin = self._stall_pays(good)
         a["inv"][good] -= n
         a["inv"]["coin"] += coin
         stall["stock"] += n
@@ -373,6 +406,8 @@ class Economy:
         wants += self._sick_needs(a)
         day = self.state["tick"] // TICKS_PER_DAY
         tried = a.setdefault("trade_try", {})
+        for need in [n for n, go in a.get("stall_go", {}).items() if go[0] != day]:
+            del a["stall_go"][need]  # a day gone by: the errand was for that day (Review of #201, scored 0)
         for need in wants:
             go = a.get("stall_go", {}).get(need)
             if go is not None and go[0] == day:  # step 3a: its maker had none to sell today, so it goes on to the
