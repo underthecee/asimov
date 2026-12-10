@@ -69,6 +69,7 @@ NOBODY = "nobody"
 TALK, REMIND = "talk", "remind"
 # a turn's actions that are done on the spot: one who speaks stays to hear the answer, so any other is not taken
 STAYS = ("wait", TALK, REMIND, "buy_food", "ask_kin", "ask_food", "buy_from", "steal")
+GIVES = ("give_food", "give_coin")  # handed to the one it speaks to, a gift goes with its words
 TURN_TOKENS = {"turn": 260, "dawn": 220}  # the room a life call's reply needs (llm.LLMMind.body)
 LIFE_KINDS = tuple(TURN_TOKENS)
 TURN_CLAUSES = {"wait": "wait carries on with what you are doing",
@@ -459,7 +460,10 @@ class Living:
         if says is not None and to is not None:
             # one who speaks stays to hear the answer: an action that would walk it off is not taken (the first paid
             # world lost its answers to "target not here"); what it gives, asks or buys where it stands still is
-            held = action if action in ctx["offer"] and action not in STAYS else None
+            # (the latent-state read, 2026-12-10: 90 lines like "Here's the 3 coin I promised you" came with a gift
+            # that was dropped). A gift to the one it speaks to walks nowhere, so it is made
+            held = action if action in ctx["offer"] and action not in STAYS \
+                and not (action in GIVES and target == to) else None
             sid = self._spoke(a, eid, to, says, ctx["depth"], ctx["re"], held)
             if sid is not None and held is not None:
                 return

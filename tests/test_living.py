@@ -249,6 +249,34 @@ def test_talk_says_the_words_and_moves_nothing():
     assert living_violations(sim, e0) == []
 
 
+def test_a_gift_to_the_one_it_speaks_to_is_made_with_its_words_and_one_to_another_is_held():
+    """The research layer dropped every act of a turn that spoke unless the act stood still, gifts included: "Here's
+    the 3 coin I promised you" moved nothing (the latent-state read, 2026-12-10)."""
+    def turn(to_other):
+        def f(req):
+            lf = req.view["life"]
+            if req.agent_id != who.get("t") or "give_coin" not in lf["offer"] or who["me"] not in lf["say_to"]:
+                return {}
+            other = next(n for n in lf["people"] if n != who["me"])
+            return {"say_to": who["me"], "say": "Here, this is for you.", "action": "give_coin",
+                    "target": other if to_other else who["me"]}
+        return f
+    for to_other in (False, True):
+        who = {}
+        sim, me, t = played(mind=Turns(turn(to_other)))
+        who.update(t=t["id"], me=me["name"])
+        coin = me["inv"]["coin"]
+        new = stepped(sim, n=3)
+        lines = [e for e in new if e.kind == "spoke" and e.actor == t["id"] and e.data["to"] == me["id"]]
+        gifts = [e for e in new if e.kind == "receipt" and e.actor == t["id"] and e.data["action"] == "give_coin"
+                 and e.data["ok"]]
+        assert lines
+        if to_other:
+            assert all(e.data.get("held") == "give_coin" for e in lines) and not gifts and me["inv"]["coin"] == coin
+        else:
+            assert not any("held" in e.data for e in lines) and gifts and me["inv"]["coin"] > coin
+
+
 def test_talk_with_no_words_is_refused_and_an_action_off_the_menu_is_unknown():
     acts = {"n": 0}
 
