@@ -9,7 +9,7 @@ from collections import defaultdict
 
 from .verbs import (
     ANSWER_ACTS, GIFTS, GO_ACTS, HAIL_ACTS, HAND_ACTS, INSTANT_STEPS, OFFER_ACTS, PERSON_STEPS, PLAYER_ACTIONS,
-    RATED_ACTS, SAY_ACTS, SETTLE_ACTS, THING_ACTS, VERBS, WALK_ACTS, cost as verb_cost,
+    GOODS_ACTS, RATED_ACTS, SAY_ACTS, SETTLE_ACTS, THING_ACTS, VERBS, WALK_ACTS, cost as verb_cost,
 )
 from .worldmap import on_map
 from .contracts import later_ok
@@ -132,7 +132,7 @@ class Player:
         # talk-1 (design §2.4): an active player who moves on has declined, so its nature no longer gives for it.
         for q in (list(self.state["player"].get("asks", [])) if action not in SAY_ACTS + HAIL_ACTS else []):
             self._settle_ask(q, 0, [eid])
-        if action in GO_ACTS + SAY_ACTS + HAIL_ACTS + THING_ACTS + OFFER_ACTS + SETTLE_ACTS:  # no offer, cooldown or people: checked when applied
+        if action in GO_ACTS + SAY_ACTS + HAIL_ACTS + THING_ACTS + OFFER_ACTS + SETTLE_ACTS + GOODS_ACTS:  # no offer, cooldown or people: checked when applied
             self.player_pending[a["id"]] = (eid, action, target, [], [])
             return
         if action in RATED_ACTS and self.state["tick"] < a["cooldown_until"]:
@@ -213,10 +213,11 @@ class Player:
                 raise ValueError("act: later goes only on an offer, in a world whose stakes hold contracts: "
                                  f"{{give, want, due}}, counts of food and coin, due at noon or dusk ({later!r})")
             if (action in OFFER_ACTS) != (give is not None or want is not None) or action in OFFER_ACTS and not (
-                    _is_int(target) and offer_side_ok(give) and offer_side_ok(want)
+                    _is_int(target) and offer_side_ok(give, self._counts()[2:]) and offer_side_ok(want, self._counts()[2:])
                     and not (offer_empty(give) and offer_empty(want) and later is None)):
                 raise ValueError(f"act: {action!r} names a target and two sides, give and want, each counts of food and "
-                                 f"coin and thing ids, not both empty, and nothing else does ({give!r}, {want!r})")
+                                 f"coin (and of the world's goods, if it has any) and thing ids, not both empty, and "
+                                 f"nothing else does ({give!r}, {want!r})")
             to = act.get("to")
             if (action in WALK_ACTS) != (to is not None) or action in WALK_ACTS and not (
                     target is None and on_map(self.map, to)):

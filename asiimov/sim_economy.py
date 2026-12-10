@@ -114,7 +114,7 @@ class Economy:
         tr = self.state.get("stakes", {}).get("trade")
         if tr and not self._supplied(a):
             r = r * tr["slow_pct"] // 100  # DEP-a trade-1: without inputs from its suppliers held (today's or yesterday's, supply-1)
-        elif tr and self._trade_needs(a) and not self._possessed(a):
+        elif tr and self._trade_needs(a) and (not self._possessed(a) or self._goods()):
             r = r * (100 + tr["gain_pct"]) // 100  # supply-1: a held input is worth something (steering 21:32Z)
         return r
 
@@ -161,11 +161,12 @@ class Economy:
 
     def _supplied(self, a: dict) -> bool:
         """Whether a holds every input its trade needs: one bought today or yesterday lasts (supply-1). The player's
-        body is exempt: the rule sends it nowhere. economy-1: with goods, a unit in use today or one in hand."""
-        if self._possessed(a):
-            return True
+        body is exempt: the rule sends it nowhere. economy-1: with goods, a unit in use today or one in hand, and the
+        player's body needs its inputs as anyone does (step 2: it buys them itself, buy_good)."""
         if self._goods():
             return all(self._ahead(a, n) >= 1 for n in self._trade_needs(a))
+        if self._possessed(a):
+            return True
         day = self.state["tick"] // TICKS_PER_DAY
         return all(a.get("supplied", {}).get(n, 0) >= day - 1 for n in self._trade_needs(a))  # genesis stocks day 0's
 
@@ -215,9 +216,9 @@ class Economy:
 
     def _use_inputs(self, a: dict):
         """At a day's first tick of work, one unit of each input a holds is used up for the day (`spent`). A sick
-        villager's unit is kept (it works at half pace and makes no runs, as under supply-1), and the player's body
-        is exempt, as it is from needing one."""
-        if not self._goods() or self._possessed(a) or str(a["id"]) in self.state.get("sick", {}).get("ill", {}):
+        villager's unit is kept (it works at half pace and makes no runs, as under supply-1). The player's body uses
+        its inputs as anyone does (step 2)."""
+        if not self._goods() or str(a["id"]) in self.state.get("sick", {}).get("ill", {}):
             return
         day = self.state["tick"] // TICKS_PER_DAY
         for need in self._trade_needs(a):
@@ -271,25 +272,48 @@ class Economy:
             a["override"] = {"do": "trade", "target": b["id"], "left": tr["step_ticks"], "event": eid, "need": need}
             return
 
-    def _goods_trade(self, a: dict, b: dict, eid: int, parents=()) -> int:
+    def _do_buy_good(self, a: dict, eid: int, action: str, target):
+        """economy-1 step 2: the player's body buys one unit of a maker's own good at its posted price from a maker
+        in reach. It settles as a villager's supply run does (_goods_trade): no roll, no words, the receipt carries
+        the unit and the coin, and a maker with none to sell (it holds back one of a good its own trade uses) says
+        so. A world without goods offers no such act."""
+        agents = self.state["agents"]
+        if not self._goods():
+            return self._receipt(a, eid, action, False, "not offered")
+        if not (type(target) is int and 0 <= target < len(agents)) or target == a["id"]:
+            return self._receipt(a, eid, action, False, "unknown target")
+        b, to = agents[target], {"to": target}
+        if not self._near(a, b):
+            return self._receipt(a, eid, action, False, "target not here", extra=to)
+        if b["asleep"]:
+            return self._receipt(a, eid, action, False, "target asleep", extra=to)
+        if self._good_of(b["role"]) is None:
+            return self._receipt(a, eid, action, False, "makes nothing", extra=to)
+        rid = self._goods_trade(a, b, eid, action=action, units=1)
+        self._keep(a, b, eid)
+        return rid
+
+    def _goods_trade(self, a: dict, b: dict, eid: int, parents=(), action: str = "trade",
+                     units: int | None = None) -> int:
         """trade-1's buy in a world with goods: a buys b's good from what b holds, at the good's posted price a
         unit: as many as bring a to `ahead` days of a work good (one remedy), as a can pay for and b sells
         (_sellable). The receipt carries the units (`goods`) and the coin; they meet (close contact). With none to
         sell the run fails "none to sell", which a remembers; while b is sick the receipt cites b's sickness, so a
-        sickness can be traced into a shortage."""
+        sickness can be traced into a shortage. Step 2: the player's buy_good is the same sale by hand (`action`), of
+        `units` (one), its yes worded "bought good"."""
         g, need = self._goods(), b["role"]
         good = self._good_of(need)
         row = g["items"][good]
         price = row["price"]
         if a["inv"]["coin"] < price:
-            return self._receipt(a, eid, "trade", False, "no coin", extra={"to": b["id"]}, parents=parents)
-        want = max(1, g["ahead"] - self._ahead(a, need)) if row["use"] == "work" else 1
+            return self._receipt(a, eid, action, False, "no coin", extra={"to": b["id"]}, parents=parents)
+        want = units if units is not None else max(1, g["ahead"] - self._ahead(a, need)) if row["use"] == "work" else 1
         n = min(want, a["inv"]["coin"] // price, self._sellable(b, good))
         if n <= 0:
             sk = self.state.get("sick", {})
             src = sk.get("src", {}).get(str(b["id"])) if str(b["id"]) in sk.get("ill", {}) else None
             self._note(a["id"], f"{b['name']} had no {bare(good)} to sell")
-            return self._receipt(a, eid, "trade", False, "none to sell", extra={"to": b["id"]},
+            return self._receipt(a, eid, action, False, "none to sell", extra={"to": b["id"]},
                                  parents=list(parents) + ([src] if src is not None else []))
         coin = n * price
         a["inv"]["coin"] -= coin
@@ -297,8 +321,8 @@ class Economy:
         a["inv"][good] += n
         b["inv"][good] -= n
         a.setdefault("supply_failed", {})[need] = 0
-        rid = self._receipt(a, eid, "trade", True, "supplied", extra={"to": b["id"], "coin": coin, "goods": {good: n}},
-                            parents=parents)
+        rid = self._receipt(a, eid, action, True, "supplied" if action == "trade" else "bought good",
+                            extra={"to": b["id"], "coin": coin, "goods": {good: n}}, parents=parents)
         for x, y in ((a, b), (b, a)):
             r = self._met(x, y["id"])
             r["affinity"] = min(1000, r["affinity"] + 20)

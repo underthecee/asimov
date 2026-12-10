@@ -93,20 +93,43 @@ class Sickness:
                         for m in house if ag[m]["inv"][g] > 0), None)
             if got is None:
                 continue
-            good, m = got
-            ag[m]["inv"][good] -= 1
-            dosed[aid] = tick
-            sk["ill"][aid] = max(tick, sk["ill"][aid] - goods["cure_days"] * TICKS_PER_DAY)
-            self._emit("spent", "rule", a["id"], {"goods": {good: 1}, "on": "sick", **({} if m == a["id"] else {"from": m})},
-                       [sk["src"][aid]])
-            self._note(a["id"], "took a remedy for the sickness" if m == a["id"]
-                       else f"took a remedy {ag[m]['name']} had for the sickness")
-            if m != a["id"]:
-                self._note(m, f"gave {a['name']} my remedy for the sickness")
+            self._take_dose(a, ag[got[1]], got[0])
         if goods["immune_days"]:
             for aid in sorted(sk["immune"], key=int):
                 if tick - sk["immune"][aid] >= goods["immune_days"] * TICKS_PER_DAY:
                     del sk["immune"][aid]
+
+    def _take_dose(self, a: dict, m: dict, good: str, parents=()) -> int:
+        """Sick `a` takes one `good` that `m` (itself, or one of its household) holds: the `spent`, the day sooner,
+        and both remember it."""
+        sk, tick, aid = self.state["sick"], self.state["tick"], str(a["id"])
+        m["inv"][good] -= 1
+        sk.setdefault("dosed", {})[aid] = tick
+        sk["ill"][aid] = max(tick, sk["ill"][aid] - self._goods()["cure_days"] * TICKS_PER_DAY)
+        sid = self._emit("spent", "rule", a["id"],
+                         {"goods": {good: 1}, "on": "sick", **({} if m is a else {"from": m["id"]})},
+                         [sk["src"][aid]] + list(parents))
+        self._note(a["id"], "took a remedy for the sickness" if m is a
+                   else f"took a remedy {m['name']} had for the sickness")
+        if m is not a:
+            self._note(m["id"], f"gave {a['name']} my remedy for the sickness")
+        return sid
+
+    def _do_take_remedy(self, a: dict, eid: int, action: str, target):
+        """economy-1 step 2: the player's sick body takes a remedy it holds, once a sickness, as a villager's is
+        taken by rule (_dose leaves a held body's own remedy to the player)."""
+        goods, sk, aid = self._goods(), self.state.get("sick"), str(a["id"])
+        if not goods or sk is None:
+            return self._receipt(a, eid, action, False, "not offered")
+        if aid not in sk["ill"]:
+            return self._receipt(a, eid, action, False, "not sick")
+        if aid in sk.get("dosed", {}):
+            return self._receipt(a, eid, action, False, "already taken")
+        good = next((g for g, row in goods["items"].items() if row["use"] == "sick" and a["inv"][g] > 0), None)
+        if good is None:
+            return self._receipt(a, eid, action, False, "no remedy")
+        sid = self._take_dose(a, a, good, [eid])
+        return self._receipt(a, eid, action, True, "took remedy", parents=[sid])
 
     def _catch_in_talk(self, n0: int):
         sk, p = self.state["sick"], self.state["stakes"]["sick"]["catch_talk_pm"]

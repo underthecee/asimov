@@ -317,7 +317,8 @@ class LiveRunner:
                 and (give is not None or want is not None) == offer \
                 and (later is None or offer and "contracts" in self.sim.state.get("stakes", {})
                      and later_ok(later, TICKS_PER_DAY) and later["due"] <= ID_MAX) \
-                and (not offer or t is not None and offer_side_ok(give) and offer_side_ok(want)
+                and (not offer or t is not None and offer_side_ok(give, self.sim._counts()[2:])
+                     and offer_side_ok(want, self.sim._counts()[2:])
                      and all(i <= ID_MAX for side in (give, want) for i in side.get("things", ()))
                      and not (offer_empty(give) and offer_empty(want) and later is None)) \
                 and (thing is not None) == (args.get("action") in THING_ACTS) \
