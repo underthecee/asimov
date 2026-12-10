@@ -54,8 +54,8 @@ WEB_MEMBERS = {"templates/version.txt": "version.txt",
                "templates/web_nothreads_release.zip": "web_nothreads_release.zip"}
 OUTPUTS = ("index.html", "index.js", "index.wasm", "index.pck")
 CHUNK = 1 << 20
-GAME_TITLE = "VALLEY"  # scripts/web_play.py GAME_TITLE: the start page and the loading screen say the same name
-LOADING_LABEL = '<div id="status-label">Entering the valley\u2026</div>'
+GAME_TITLE = "AORANGI"  # scripts/web_play.py GAME_TITLE: the start page and the loading screen say the same name
+LOADING_LABEL = '<div id="status-label">Entering Aorangi\u2026</div>'
 # Replaces the head <style> of Godot's shell. index.png (the boot splash, exported beside index.html) is the only
 # image; #status is removed by Godot once the game runs, taking the caption with it.
 LOADING_CSS = """
@@ -66,8 +66,8 @@ html, body, #canvas {
 }
 
 body {
-	color: #fbefd2;
-	background-color: #20140a;
+	color: #f2f6fb;
+	background-color: #4b86c4;
 	overflow: hidden;
 	touch-action: none;
 }
@@ -89,7 +89,7 @@ body {
 }
 
 #status {
-	background: linear-gradient(180deg, #f3d79e 0%, #e7c07b 55%, #5b7a3f 100%);
+	background: linear-gradient(180deg, #4b86c4 0%, #8fc2e6 55%, #3c5f50 100%);
 	display: flex;
 	flex-direction: column;
 	justify-content: center;
@@ -105,7 +105,7 @@ body {
 	right: 0;
 	bottom: 0;
 	height: 45%;
-	background: linear-gradient(180deg, rgba(40, 22, 8, 0) 0%, rgba(40, 22, 8, 0.28) 60%, rgba(40, 22, 8, 0.55) 100%);
+	background: linear-gradient(180deg, rgba(14, 28, 44, 0) 0%, rgba(14, 28, 44, 0.24) 58%, rgba(14, 28, 44, 0.56) 100%);
 	pointer-events: none;
 }
 
@@ -117,7 +117,7 @@ body {
 	margin: 0;
 	object-fit: cover;
 	object-position: center bottom;
-	image-rendering: auto;
+	image-rendering: pixelated;
 }
 
 #status-label, #status-progress {
@@ -127,17 +127,19 @@ body {
 
 #status-label {
 	left: 50%;
-	bottom: calc(11% + 40px);
+	bottom: calc(11% + 28px);
 	transform: translateX(-50%);
-	padding: 5px 18px;
-	background: linear-gradient(180deg, #7a4c27, #5c381c);
-	border: 2px solid #e8d5a8;
+	padding: 6px 20px;
+	background: rgba(15, 28, 42, 0.78);
+	backdrop-filter: blur(10px);
+	-webkit-backdrop-filter: blur(10px);
+	border: 1px solid rgba(218, 234, 248, 0.3);
 	border-radius: 999px;
-	box-shadow: 0 4px 12px rgba(32, 18, 8, 0.4), inset 0 1px 0 rgba(255, 236, 196, 0.35);
-	color: #fbefd2;
-	font: italic 600 15px/1.2 Georgia, 'Palatino Linotype', 'Book Antiqua', serif;
-	letter-spacing: 0.04em;
-	text-shadow: 0 1px 0 rgba(32, 18, 8, 0.6);
+	box-shadow: 0 8px 24px rgba(10, 24, 40, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+	color: #f4f8fc;
+	font: italic 400 14.5px/1.2 Georgia, 'Palatino Linotype', 'Book Antiqua', serif;
+	letter-spacing: 0.08em;
+	text-shadow: 0 1px 6px rgba(10, 24, 40, 0.6);
 	white-space: nowrap;
 }
 
@@ -155,37 +157,37 @@ body {
 	bottom: 11%;
 	width: min(76vw, 380px);
 	max-width: 380px;
-	height: 22px;
+	height: 10px;
 	margin: 0 auto;
 	-webkit-appearance: none;
 	-moz-appearance: none;
 	appearance: none;
-	background: #3a2314;
-	border: 3px solid #6b4324;
-	border-radius: 10px;
-	box-shadow: 0 6px 20px rgba(32, 18, 8, 0.45), inset 0 2px 4px rgba(0, 0, 0, 0.5);
-	color: #f2c85b;
+	background: rgba(15, 28, 42, 0.82);
+	border: 1px solid rgba(218, 234, 248, 0.32);
+	border-radius: 999px;
+	box-shadow: 0 6px 22px rgba(10, 24, 40, 0.46), inset 0 1px 3px rgba(0, 0, 0, 0.45);
+	color: #eab96e;
 	overflow: hidden;
 }
 
 #status-progress::-webkit-progress-bar {
-	background: #3a2314;
-	border-radius: 7px;
+	background: rgba(15, 28, 42, 0.82);
+	border-radius: 999px;
 }
 
 #status-progress::-webkit-progress-value {
-	background: linear-gradient(90deg, #d48c28, #f2c85b);
-	border-radius: 7px;
-	box-shadow: inset 0 1px 0 rgba(255, 246, 214, 0.55);
+	background: linear-gradient(90deg, #b87333, #eab96e);
+	border-radius: 999px;
+	box-shadow: 0 0 12px rgba(234, 185, 110, 0.48);
 }
 
 #status-progress::-moz-progress-bar {
-	background: linear-gradient(90deg, #d48c28, #f2c85b);
-	border-radius: 7px;
+	background: linear-gradient(90deg, #b87333, #eab96e);
+	border-radius: 999px;
 }
 
 #status-progress:indeterminate {
-	background: repeating-linear-gradient(135deg, #3a2314 0 12px, #4a2e19 12px 24px);
+	background: repeating-linear-gradient(135deg, rgba(16, 30, 46, 0.9) 0 12px, rgba(36, 60, 84, 0.9) 12px 24px);
 }
 
 #status-progress:indeterminate::-webkit-progress-bar {
@@ -198,13 +200,15 @@ body {
 	max-width: 520px;
 	margin: 0 2rem;
 	padding: 1rem 1.25rem;
-	background: #fbf1da;
-	border: 3px solid #6b4324;
-	border-radius: 10px;
-	box-shadow: inset 0 0 0 2px #e8d5a8, 0 8px 24px rgba(32, 18, 8, 0.45);
-	color: #3b2716;
+	background: rgba(15, 28, 42, 0.9);
+	backdrop-filter: blur(12px);
+	-webkit-backdrop-filter: blur(12px);
+	border: 1px solid rgba(218, 234, 248, 0.3);
+	border-radius: 12px;
+	box-shadow: 0 18px 44px rgba(10, 24, 40, 0.56);
+	color: #f4f8fc;
 	font-family: Georgia, 'Palatino Linotype', 'Book Antiqua', serif;
-	line-height: 1.4;
+	line-height: 1.45;
 	overflow: hidden;
 	text-align: center;
 }

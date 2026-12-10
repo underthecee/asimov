@@ -83,7 +83,7 @@ def test_the_page_names_the_working_title_and_tells_the_story():
     assert h1 == wp.GAME_TITLE
     assert "working title" in p[p.index("<h1>"):p.index("</header>")]
     assert f"<title>{wp.GAME_TITLE}</title>" in p
-    assert "Down in the valley" in p and "Every promise you make stays on the books." in p
+    assert "A hollow beneath the mist" in p and "What you promise is not forgotten." in p
     assert p.count("Enter Village") == 1 and wp.START_PAGE.count("Enter Village") == 1
     assert "innerHTML" not in p and "onclick" not in p and "style=" not in p
     for key in ("<kbd>Enter</kbd>", "<kbd>E</kbd>", "<kbd>M</kbd>", "<kbd>J</kbd>", "<kbd>H</kbd>", "<kbd>Esc</kbd>"):
@@ -192,4 +192,4 @@ def test_the_boot_splash_is_a_png_godot_points_at():
     proj = open(os.path.join(ROOT, "client", "godot", "project.godot")).read()
     app = proj[proj.index("[application]"):proj.index("\n[", proj.index("[application]"))]
     assert 'boot_splash/image="res://splash/boot_splash.png"' in app
-    assert "boot_splash/bg_color=Color(0.95, 0.87, 0.67, 1)" in app
+    assert "boot_splash/bg_color=Color(0.29, 0.53, 0.77, 1)" in app
