@@ -246,7 +246,7 @@ def view(sim, aid: int) -> dict:
         out["half_pace"] = bool(out["need"]) or ill is not None
         worn = {g: 100 - a.get("wear", {}).get(g, 0) * 100 // (row["lasts"] * EFFORT)  # step 3a: the life left in the
                 for g, row in sorted(sim._wear().items())                              # one in hand, in a hundred
-                if a["role"] in items[g]["users"] and a["inv"][g] > 0}
+                if (a["role"] in items[g]["users"] or g in a.get("wear", {})) and a["inv"][g] > 0}
         if worn:
             out["wear"] = worn
         if "goods_stall" in st:  # step 3a: what each good costs today, anywhere; the stall's stock, seen at the market

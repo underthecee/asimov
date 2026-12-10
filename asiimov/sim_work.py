@@ -151,11 +151,13 @@ class Work:
             mine[1] = self.state["tick"]
         if a.get("src") != r["id"]:  # progress is work done at this source: none comes along from another, or from
             a["src"], a["work_progress"] = r["id"], 0  # the body's own trade (a held guard's half-done watch cuts no wood)
-        self._use_inputs(a)  # the day's unit of each input its own trade uses, before the pace is read
+        if self._job_tools(a, row["job"]) is None:  # at another trade's source in a world where tools wear, the
+            self._use_inputs(a)  # pace is that work's tools' (Review of #216, F1); else the day's unit of each input
+            # its own trade uses, before the pace is read
         good = row.get("good")
         if good is not None and not self._can_make(a, good):
             return "all you can carry"  # it holds all it may and the stall has no room: the source keeps its stock
-        a["work_progress"] += self._work_rate(a)
+        a["work_progress"] += self._work_rate(a, row["job"])
         if a["work_progress"] < row["effort"]:
             return None
         a["work_progress"] -= row["effort"]
@@ -168,7 +170,7 @@ class Work:
                 self._emit("produce", "rule", a["id"], {"food": food, "source": r["id"]}, [a["plan_event"]])
                 if a["role"] == "farmer":
                     self._farmer_sells(a)
-        self._wear_unit(a, row["effort"])  # step 3a: the unit wears the tools it was done with
+        self._wear_unit(a, row["effort"], r)  # step 3a: the unit wears the tools it was done with
         return None
 
     def _can_make(self, a: dict, good: str) -> bool:

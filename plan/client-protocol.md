@@ -147,7 +147,10 @@ It gets:
   of a body whose trade uses such a good and holds one gains `wear`, `{"tools": n}`: the life left in the one in
   hand, in a hundred. When it breaks the count in `goods` drops by one (a `spent` event, `on: "worn"`), `need`
   lists the good and `half_pace` is true until the body has another: it buys one as before (`buy_good`,
-  `buy_at_stall`). A toolmaker's `need` lists wood when it holds too little to make one tool.
+  `buy_at_stall`). A toolmaker's `need` lists wood when it holds too little to make one tool. The tool follows the
+  work, not the body's trade: a body of any trade that does `work_at` a tree or a plot works at the bare-hand pace
+  with no tool in hand and wears the one it holds (its view then carries `wear` too, and a `spent` on "worn" from
+  work at a source names the `source`). `need` and `half_pace` still speak of the body's own trade.
   With deal-1: `offer.offer` lists who an offer can be put to (anyone awake and in reach), and, in a world
   that has things, each `present` entry and each `seen` entry in reach carries `carries`, what is in that
   villager's hands, `[{id, kind}]` (what an offer may ask them for).
