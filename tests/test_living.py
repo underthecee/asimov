@@ -1,5 +1,5 @@
 """living-1 (joon 2026-12-10 16:23Z; Steering 16:30Z, plan/living-main-steering.md): a villager's own turn, behind the
-`living` stake. A world without the stake is engine 98's but the name (the golden hash in test_world.py). With it: the
+`living` stake. A world without the stake is engine 99's but the name (the golden hash in test_world.py). With it: the
 turn and dawn calls go through _commit's second round and replay from the saved log; every act on the turn's menu is
 the engine's to check (`remind` only where the ledger holds a debt to the villager, `talk` moves nothing); no rule
 talk draws a villager inside an exchange; a line is answered once."""

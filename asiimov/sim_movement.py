@@ -229,7 +229,11 @@ class Movement:
         return self._receipt(a, eid, "go_to", True, "already here" if here else "heading there",
                              extra={"place": place, "arrive": arrive})
 
-    def _walk(self, a: dict, eid: int, to: list, late: bool, f: int = 0):
+    def _stride(self) -> int:
+        """stride-1: the tiles a real second a held body may walk in this world (its hold stake's `stride`), or 0."""
+        return self.state.get("stakes", {}).get("hold", {}).get("stride", 0)
+
+    def _walk(self, a: dict, eid: int, to: list, late: bool, f: int = 0, w: int | None = None):
         """walk-1: the player's body steps toward tile `to`, x first and then y as every walker does. The engine
         holds the tile it stands on (a["at"]) and says which place that is: the one whose rectangle holds the
         tile, or none in the open, where it is with nobody, as a walker is. It stands there for a step's time,
@@ -243,19 +247,33 @@ class Movement:
         while it stands (WALK tiles, which a body that hasn't walked yet has), and a walk spends a tile for a
         tile. It is clamped toward `to` and never refused for asking too far, so over any stretch it moves at
         most WALK tiles a tick plus what it had kept. p["walk"] = [the last walk's t in SUBths, what it kept
-        after it, in SUBths of a tile]. Walks stamped on whole ticks move exactly as walk-1's did."""
+        after it, in SUBths of a tile]. Walks stamped on whole ticks move exactly as walk-1's did.
+
+        stride-1: where the hold stake holds `stride` and the walk carries `w` (the live runner's clock, in
+        milliseconds), the bound is real time instead, so the body can follow what a player's screen shows at any
+        pace of the world, and while a tick computes: it earns `stride` tiles a real second, keeps at most one
+        second's walking while it stands (which a body that hasn't walked since the possess has), and a walk
+        spends a tile for a tile. p["stride"] = [the last such walk's w, what it kept after it, in 1000ths of a
+        tile]. A clock that went back earns nothing. A walk with no `w` keeps the bound above."""
         tick, p = self.state["tick"], self.state["player"]
         if a["asleep"]:
             return self._receipt(a, eid, "walk", False, "asleep")
         if (tick >= a["sleep_tick"] or a["needs"]["fatigue"] >= 1000) and not self._free(a):  # free-body: no bedtime
             return self._receipt(a, eid, "walk", False, "bedtime")  # the world walks it home, as for any act
-        now = tick * SUB + f
-        then, kept = p.get("walk", [now, WALK * SUB])
-        kept = min(kept + WALK * (now - then), WALK * SUB)
         frm = self.tile(a)  # space-1: its first step sets out from where it stands in the place, not the anchor
-        pos = step_toward(frm, to, kept // SUB)
+        stride = self._stride()
+        if stride and w is not None:
+            then, kept = p.get("stride", [w, stride * 1000])
+            kept = min(kept + stride * max(0, w - then), stride * 1000)
+            pos = step_toward(frm, to, kept // 1000)
+            p["stride"] = [w, kept - 1000 * (abs(pos[0] - frm[0]) + abs(pos[1] - frm[1]))]
+        else:
+            now = tick * SUB + f
+            then, kept = p.get("walk", [now, WALK * SUB])
+            kept = min(kept + WALK * (now - then), WALK * SUB)
+            pos = step_toward(frm, to, kept // SUB)
+            p["walk"] = [now, kept - SUB * (abs(pos[0] - frm[0]) + abs(pos[1] - frm[1]))]
         was, place = a["place"], place_at(self.map, pos)
-        p["walk"] = [now, kept - SUB * (abs(pos[0] - frm[0]) + abs(pos[1] - frm[1]))]
         a["place"], a["route"], a["at"], a["activity"] = place, None, pos, "visit"
         # hold-2: in a holding world the hold is what keeps the body where it was walked, for the one hour every act
         # buys. walk-1's own three-hour stand would outlast it and hand nothing back (the AI playtest, tick 82 to 94)

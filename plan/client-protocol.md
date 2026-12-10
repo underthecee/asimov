@@ -262,6 +262,14 @@ sent twice and none skipped.
     any act. Walking out of a place answers an ask held there as declined.
     **A walk is applied the moment it arrives (time-1a)**, between ticks or at a running tick's fixed point, and
     never pulls a tick forward: its `early` message and `ack` come at once (see `early`).
+    **stride-1 (a world started with `--hold-stride N`, which `--sandbox` sets at 12):** the bound is real time,
+    not the tick's. The runner stamps each walk with `w`, its clock in milliseconds (the act's event carries it; a
+    client never sends it), and the body earns N tiles a real second, keeps at most one second's walking while
+    it stands, and is cut short past that. The world's pace and a tick that is computing don't slow it, so a
+    client that draws the body at N tiles a second or less is always followed tile for tile, and the engine's
+    tile is where the screen put it when the key is let go. `welcome.world.stride` is N in such a world and
+    absent in any other, where a body drawn faster than `map.walk` x the pace is drawn back to the engine's tile
+    once a tick's reserve is spent (joon's play of 2026-12-10: 134 of 1184 day 2 walks cut short).
   - **The time inside the tick (time-1a).** The runner stamps every `act` with `f`, how far into its tick it
     arrived in 600ths of a tick (sim-seconds): the real time since the last tick started over the pace, below
     1; 599 for an act that joins a running tick; 0 in a paused world. An act's sim-time is `tick + f/600`. A
