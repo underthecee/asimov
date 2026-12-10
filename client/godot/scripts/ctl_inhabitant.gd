@@ -27,6 +27,7 @@ const Arc := preload("res://scripts/session_arc.gd")
 const ClickNav := preload("res://scripts/click_nav.gd")
 const GoodsTable := preload("res://scripts/goods_table.gd")
 const StallUI := preload("res://scripts/stall_ui.gd")
+const StoryThread := preload("res://scripts/story_thread.gd")
 
 const SIDE_SPLIT := 0.6  # the share of the right column above "What you can do": you, your day and who is here
 const WAIT_LINES := 2    # the line under "What you can do" keeps this many lines' height, whatever it says
@@ -177,6 +178,7 @@ func _build_slice_c(args: Dictionary) -> void:
 	var layer: CanvasLayer = ui["layer"]
 	convo = ConvoStage.new()
 	convo.ctl = self
+	convo.starter_provider = _starters_for
 	convo.build()
 	layer.add_child(convo)
 	layer.move_child(convo, ui["chat"].get_index())  # under the chat line, which moves into its foot
@@ -693,6 +695,19 @@ func _brief_set(open: bool) -> void:
 		brief_at = Time.get_ticks_msec() / 1000.0
 
 
+func _starters_for(them: int, them_name: String, sub: Dictionary, asks: Array, offer: Dictionary, view: Dictionary, me_id: int) -> Array:
+	return StoryThread.starters(thread_now, them, them_name, sub, asks, offer, view, me_id)
+
+
+func _update_thread() -> void:
+	## Lane 9: the player's one live morning thread from authoritative engine views and events.
+	if not game or client == null or client.me.is_empty() or client.view.is_empty():
+		thread_now = {}
+		return
+	thread_now = StoryThread.active_thread(client.me, client.view, client.seen_events, names,
+			client.ticks_per_day(), talked_to, thread_now)
+
+
 func _brief_build() -> void:
 	## The arrival card's lines from the view now: shown or not, they follow the clock, so H brings back what is true.
 	if not brief_on or client == null or client.view.is_empty():
@@ -794,6 +809,7 @@ func _send_line(t: int, text: String) -> void:
 	talked_to[t] = true
 	if unprompted_by == t:
 		unprompted_by = -1
+	_update_thread()
 	if convo != null and convo.is_open() and int(convo.target_id) != t:
 		convo.open(t, false)  # a line that named someone else: the stage turns to them
 	if convo != null:
@@ -866,6 +882,7 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 	_learn_names(m["view"])
 	walk_place = m["view"].get("place")
 	_refresh_inhabit()
+	_update_thread()
 	get_tree().create_timer(1.0).timeout.connect(_catch_up)  # the backlog follows the welcome in chunks
 	if brief_on:
 		_brief_build()
@@ -887,6 +904,7 @@ func _catch_up() -> void:
 	var v: Dictionary = client.view
 	var day0 := int(v["tick"]) - int(v["tick"]) % client.ticks_per_day()
 	_feed(client.seen_events.filter(func(e): return int(e["tick"]) >= day0))
+	_update_thread()
 
 
 func _feed(evs: Array) -> void:
@@ -1141,6 +1159,7 @@ func _spoken_to(who: int) -> void:
 	var awaited := int(pending.get("say_to", -1)) == who
 	if talked_to.has(who) or on_them or awaited:
 		talked_to[who] = true
+		_update_thread()
 	if not on_them and not awaited:
 		unprompted_by = who
 		unprompted_at = Time.get_ticks_msec() / 1000.0
@@ -1198,6 +1217,7 @@ func _on_inhabit_tick(m: Dictionary) -> void:
 		pending = {}  # its receipt is in this tick's lines
 	_plan_run()
 	_refresh_inhabit()
+	_update_thread()
 	if brief_on:
 		_brief_build()
 
@@ -1216,6 +1236,7 @@ func _on_early(m: Dictionary) -> void:
 	_lost_lines(m["events"])
 	_plan_run()
 	_refresh_inhabit()
+	_update_thread()
 	if brief_on:
 		_brief_build()
 
