@@ -28,6 +28,8 @@ var _recap_text: RichTextLabel
 var _recap_buttons: HBoxContainer
 var _mute: CheckButton
 var _volume: HSlider
+var _amb: CheckButton
+var _amb_vol: HSlider
 var _shown_recap := false
 var _taken := {}
 var _met := {}
@@ -169,27 +171,16 @@ func build() -> void:
 	_menu = _paper()
 	var mcol: VBoxContainer = _menu.get_child(0)
 	mcol.add_child(_title("Menu"))
-	var sound := HBoxContainer.new()
-	sound.add_theme_constant_override("separation", 10)
-	mcol.add_child(sound)
-	_mute = CheckButton.new()
-	_mute.text = "Sound"
-	_mute.focus_mode = Control.FOCUS_NONE
-	_mute.add_theme_color_override("font_color", Look.PARCHMENT_INK)
-	_mute.add_theme_color_override("font_hover_color", Look.PARCHMENT_INK)
-	_mute.add_theme_color_override("font_pressed_color", Look.PARCHMENT_INK)
+	var sound := _audio_row(mcol, "Sound", -40.0, 6.0)
+	_mute = sound[0]
 	_mute.toggled.connect(_set_sound)
-	sound.add_child(_mute)
-	_volume = HSlider.new()
-	_volume.min_value = -40.0
-	_volume.max_value = 6.0
-	_volume.step = 1.0
-	_volume.custom_minimum_size = Vector2(180, 0)
-	_volume.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_volume.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_volume.focus_mode = Control.FOCUS_NONE
+	_volume = sound[1]
 	_volume.value_changed.connect(_set_volume)
-	sound.add_child(_volume)
+	var amb := _audio_row(mcol, "Ambience", -40.0, 0.0)  # the day's breeze and birds, the night's crickets
+	_amb = amb[0]
+	_amb.toggled.connect(_set_ambience)
+	_amb_vol = amb[1]
+	_amb_vol.value_changed.connect(_set_ambience_db)
 	var keys := _text()
 	keys.text = "[b]WASD[/b] walk  ·  [b]Enter[/b] talk  ·  [b]E[/b] give, deal, use  ·  [b]Y[/b] / [b]N[/b] answer an ask\n" \
 			+ "[b]Click[/b] someone to walk up and talk  ·  [b]M[/b] map  ·  [b]J[/b] journal  ·  [b]Esc[/b] back"
@@ -210,6 +201,40 @@ func build() -> void:
 	_recap_buttons = HBoxContainer.new()
 	_recap_buttons.add_theme_constant_override("separation", 8)
 	rcol.add_child(_recap_buttons)
+
+
+func _audio_row(parent: VBoxContainer, text: String, lo: float, hi: float) -> Array:
+	## A menu row of a check and a slider in dB, neither taking the keys: [CheckButton, HSlider].
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	parent.add_child(row)
+	var check := CheckButton.new()
+	check.text = text
+	check.focus_mode = Control.FOCUS_NONE
+	check.add_theme_color_override("font_color", Look.PARCHMENT_INK)
+	check.add_theme_color_override("font_hover_color", Look.PARCHMENT_INK)
+	check.add_theme_color_override("font_pressed_color", Look.PARCHMENT_INK)
+	row.add_child(check)
+	var slider := HSlider.new()
+	slider.min_value = lo
+	slider.max_value = hi
+	slider.step = 1.0
+	slider.custom_minimum_size = Vector2(180, 0)
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	slider.focus_mode = Control.FOCUS_NONE
+	row.add_child(slider)
+	return [check, slider]
+
+
+func _set_ambience(on: bool) -> void:
+	if ctl != null and ctl.get("sfx") != null:
+		ctl.sfx.set_ambience_on(on)
+
+
+func _set_ambience_db(db: float) -> void:
+	if ctl != null and ctl.get("sfx") != null:
+		ctl.sfx.set_ambience_db(db)
 
 
 func _set_sound(on: bool) -> void:
@@ -330,6 +355,8 @@ func toggle_menu() -> void:
 	if ctl != null and ctl.get("sfx") != null:
 		_mute.set_pressed_no_signal(not ctl.sfx.is_muted())
 		_volume.set_value_no_signal(ctl.sfx.get_volume_db())
+		_amb.set_pressed_no_signal(ctl.sfx.is_ambience_on())
+		_amb_vol.set_value_no_signal(ctl.sfx.get_ambience_db())
 		ctl.sfx.play("page")
 	_menu.visible = true
 	_centre(_menu)
