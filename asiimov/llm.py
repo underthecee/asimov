@@ -177,7 +177,7 @@ def schema_for(req: MindRequest) -> dict:
 # with the no cases said as their own sentence; asked at 0 too; it ships only if its read passes at 0.
 # G2 (engine 67; Steering 2026-12-05 15:27Z): `vow`, the reading of a villager's own reply for a promise to come, passed
 # its read at 0 (results/raw/g2-vow/read-1.md: soft 60, nocome 60, hsoft 60, hno 57 of 60).
-# typed-acts (engine 99): `yesno` and `hands`, the readings of the player's own typed line, passed their blind reads at
+# typed-acts (engine 100): `yesno` and `hands`, the readings of the player's own typed line, passed their blind reads at
 # 0 (results/raw/typed-acts/read-1.md, read-2.md).
 READING_KINDS = ("asks", "owe", "vow", "bring", "yesno", "hands")  # plans-2b: `bring` at 0 too; it ships only if its read passes at 0
 

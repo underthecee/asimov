@@ -1,4 +1,4 @@
-"""typed-acts (engine 99; joon 2026-12-10 13:48Z: "remove the trade / buttons within interactions, everything purely
+"""typed-acts (engine 100; joon 2026-12-10 13:48Z: "remove the trade / buttons within interactions, everything purely
 through words / dialogue as we said, if feasible"; Steering 14:41Z and 14:52Z, research/typed-acts/registration.md): two
 keys of the talk stake, each off. `answers`: a typed yes or no to a villager's standing ask is the player's agree or
 decline. `hands`: a typed gift of food or coin is handed over as it is said. Each is read from the player's own line by

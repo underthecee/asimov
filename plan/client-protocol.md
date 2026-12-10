@@ -54,7 +54,7 @@ It gets:
   (text-1). `typed: 1` means a line said with no `move` may be given 1 food, so the say box needs no chip hint;
   `consent` is `nature`, `mind` or `private` (who answers a line said with a chip). The villager's decision is
   never sent: neither its `mind_decide` (a mind event) nor a `decided` roll.
-  typed-acts (engine 99): `talk` also holds `answers: 1` or `hands: 1` in a world started with that key, and
+  typed-acts (engine 100): `talk` also holds `answers: 1` or `hands: 1` in a world started with that key, and
   neither in any other. With `answers`, a line with no `move` said to a villager whose ask stands with the body is
   read as the player's yes or no: a yes arrives as the body's own `receipt` for `agree` ("said yes"), a no as one
   for `decline` ("said no"), and the asker's receipt follows as after the chip; any other line leaves the ask
@@ -276,6 +276,14 @@ sent twice and none skipped.
     any act. Walking out of a place answers an ask held there as declined.
     **A walk is applied the moment it arrives (time-1a)**, between ticks or at a running tick's fixed point, and
     never pulls a tick forward: its `early` message and `ack` come at once (see `early`).
+    **stride-1 (a world started with `--hold-stride N`, which `--sandbox` sets at 12):** the bound is real time,
+    not the tick's. The runner stamps each walk with `w`, its clock in milliseconds (the act's event carries it; a
+    client never sends it), and the body earns N tiles a real second, keeps at most one second's walking while
+    it stands, and is cut short past that. The world's pace and a tick that is computing don't slow it, so a
+    client that draws the body at N tiles a second or less is always followed tile for tile, and the engine's
+    tile is where the screen put it when the key is let go. `welcome.world.stride` is N in such a world and
+    absent in any other, where a body drawn faster than `map.walk` x the pace is drawn back to the engine's tile
+    once a tick's reserve is spent (joon's play of 2026-12-10: 134 of 1184 day 2 walks cut short).
   - **The time inside the tick (time-1a).** The runner stamps every `act` with `f`, how far into its tick it
     arrived in 600ths of a tick (sim-seconds): the real time since the last tick started over the pace, below
     1; 599 for an act that joins a running tick; 0 in a paused world. An act's sim-time is `tick + f/600`. A

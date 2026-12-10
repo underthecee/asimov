@@ -43,7 +43,7 @@ from .contracts import SLOTS, later_ok
 from .llm import SCHEMAS
 from .minds import NoisyMind, ScriptMind, StubMind
 from .verbs import STALL_ACTS, WORK_ACTS
-from .sim import (CONSENTS, ENGINE_VERSION, GO_ACTS, HAIL_ACTS, HAND_ACTS, OFFER_ACTS, THING_ACTS, PLAYER_ACTIONS, SAY_ACTS, SAY_MAX, SUB, TALK_DEFAULTS, TALK_MOVES, WALK_ACTS,
+from .sim import (STRIDE, CONSENTS, ENGINE_VERSION, GO_ACTS, HAIL_ACTS, HAND_ACTS, OFFER_ACTS, THING_ACTS, PLAYER_ACTIONS, SAY_ACTS, SAY_MAX, SUB, TALK_DEFAULTS, TALK_MOVES, WALK_ACTS,
                   TICKS_PER_DAY, act_cost, offer_empty, offer_side_ok)
 from .goods import stake as goods_stake
 from .things import DEFAULTS as THING_DEFAULTS
@@ -87,7 +87,7 @@ class LiveRunner:
                  voice: bool = False, contracts: bool = False, come: bool = False, propose: bool = False,
                  vows: bool = False, meet: bool = False, hearsay: bool = False, between: bool = False,
                  plans: bool = False, plans_mine: bool = False, plans_bring: bool = False, goods: dict | None = None,
-                 free: bool = False):
+                 free: bool = False, stride: int = 0):
         self.out = out
         self.mind = mind
         if os.path.exists(os.path.join(out, "events.jsonl")):
@@ -98,7 +98,8 @@ class LiveRunner:
                                      mind_kind=mind_kind, talk=talk, things=things, hold=hold, relay=relay,
                                      voice=voice, contracts=contracts, come=come, propose=propose, vows=vows,
                                      meet=meet, hearsay=hearsay, between=between, plans=plans,
-                                     plans_mine=plans_mine, plans_bring=plans_bring, goods=goods, free=free)
+                                     plans_mine=plans_mine, plans_bring=plans_bring, goods=goods, free=free,
+                                     stride=stride)
             self.reopened = False
         self.sim = self.run.sim
         self.intents: dict[str, dict] = {}  # intent id -> {status, tick, slot, act, event | reason}
@@ -388,10 +389,14 @@ class LiveRunner:
             return None, "no_body"
         return act, None
 
-    def _stamped(self, act: dict, tick: int, f: int | None) -> dict:
+    def _stamped(self, act: dict, tick: int, f: int | None, w: int | None = None) -> dict:
         """time-1a (B2.1): the act with its time inside `tick`, f in SUBths, which only the runner sets. Acts
         apply in order of t, so it is never earlier than the act scheduled before it (a change of pace
-        between two acts could say otherwise). Left out at 0. `f` None: no clock (a direct caller), no stamp."""
+        between two acts could say otherwise). Left out at 0. `f` None: no clock (a direct caller), no stamp.
+        stride-1: in a world whose hold stake holds `stride`, a walk also carries `w`, the real time it arrived
+        (the Hub's clock, in milliseconds; None: no clock, no stamp), which bounds how far it goes."""
+        if act["kind"] == "act" and act["action"] in WALK_ACTS and w is not None and self.sim._stride():
+            act = {**act, "w": max(0, int(w))}
         if act["kind"] != "act" or f is None:
             return act
         ahead = [a for a in self.run.player.get(tick, []) if a["kind"] == "act"]
@@ -405,11 +410,13 @@ class LiveRunner:
             f = min(max(f, free), SUB - 1)
         return {**act, "f": f} if f else act
 
-    def submit(self, msg: dict, client: str = "local", scope: str = "god", f: int | None = None) -> dict | None:
+    def submit(self, msg: dict, client: str = "local", scope: str = "god", f: int | None = None,
+               w: int | None = None) -> dict | None:
         """Take an intent. Returns its ack now if it is refused or already decided, or None if it will be
         applied by the next step() (which returns its ack once its event is durable), or sooner by take_due().
         `f`: how far into the coming tick it arrived, in SUBths (the Hub's clock; 0 for a paused world; None
-        for a caller with no clock, whose act is left unstamped)."""
+        for a caller with no clock, whose act is left unstamped). `w`: the real time it arrived, in
+        milliseconds (stride-1; a walk's, in a world that holds `stride`)."""
         iid = msg.get("id")
         if not isinstance(iid, str) or not 1 <= len(iid) <= 64 or iid.startswith("~"):
             return self._ack(iid if isinstance(iid, str) else None, {"status": "rejected", "reason": "bad_id"})
@@ -422,7 +429,7 @@ class LiveRunner:
             self._side("rejected", id=iid, client=client, reason=reason, msg=_clip(msg))
             return self._ack(iid, rec)
         tick = self.sim.state["tick"]
-        act = self._stamped(act, tick, f)
+        act = self._stamped(act, tick, f, w)
         rec = {"status": "pending", "tick": tick, "slot": len(self.run.player.get(tick, [])), "act": act,
                "client": client}
         self._side("received", sync=True, id=iid, client=client, tick=tick, slot=rec["slot"], act=act,
@@ -472,13 +479,14 @@ class LiveRunner:
                         inhabitant.view(sim, aid) if mine else None))
         return out
 
-    def queue_late(self, m: dict, client: str, scope: str, send, f: int | None = None):
+    def queue_late(self, m: dict, client: str, scope: str, send, f: int | None = None, w: int | None = None):
         """From the server thread while a tick runs (E4): an inhabitant's act for that tick's fixed point.
         `send(ack, events, view)` is called from the tick's thread with its ack, the events it made and, for a
         walk, the body's new view; or with (None, [], None) if it waits for the next tick, which it joins at
-        `f` (how far into that tick's window it arrived) and whose step() returns its ack as usual."""
+        `f` (how far into that tick's window it arrived) and whose step() returns its ack as usual. `w`: the
+        real time it arrived (stride-1), as submit's."""
         with self.late_lock:
-            self.late_q.append((m, client, scope, send, f))
+            self.late_q.append((m, client, scope, send, f, w))
         self.late_wake.set()
 
     def leftover_late(self) -> list:
@@ -495,8 +503,8 @@ class LiveRunner:
             with self.late_lock:
                 batch, self.late_q = self.late_q, []
                 self.late_wake.clear()
-            for m, client, scope, send, f in batch:
-                send(*self._take_late(m, client, scope, f))
+            for m, client, scope, send, f, w in batch:
+                send(*self._take_late(m, client, scope, f, w))
             if not batch and done():
                 with self.late_lock:
                     if not self.late_q:
@@ -537,7 +545,8 @@ class LiveRunner:
             mine = [e for e in evs if e.id == player[slot].id or (e.parents and e.parents[0] == player[slot].id)]
             self.early(iid, self._ack(iid, rec), self._seen(mine, aid))
 
-    def _take_late(self, m: dict, client: str, scope: str, f: int | None = None) -> tuple[dict | None, list, dict | None]:
+    def _take_late(self, m: dict, client: str, scope: str, f: int | None = None,
+                   w: int | None = None) -> tuple[dict | None, list, dict | None]:
         """submit(), at the fixed point: the act applies now if it can (Sim.takes_late), its `received`
         record durable first. Its outcome depends only on what came before the fixed point, so a resume
         re-runs it to the same event (Steering, 10:09Z). One that can't join waits for the next tick, at `f`.
@@ -557,7 +566,7 @@ class LiveRunner:
             return self._ack(iid, rec), [], None
         late = act["kind"] == "act" and sim.takes_late({**act, "f": SUB - 1})
         at = tick if late else tick + 1
-        act = self._stamped(act, at, SUB - 1 if late else f)
+        act = self._stamped(act, at, SUB - 1 if late else f, w)
         if late:
             act = {**act, "late": True}
         rec = {"status": "pending", "tick": at, "slot": len(self.run.player.get(at, [])), "act": act, "client": client}
@@ -921,7 +930,13 @@ class Hub:
 
         def send(ack, evs, view):
             loop.call_soon_threadsafe(self._early_ack, conn, ack, evs, m, view)
-        self.runner.queue_late(m, conn.name, conn.scope, send, self.stamp())
+        self.runner.queue_late(m, conn.name, conn.scope, send, self.stamp(), self.clock())
+
+    @staticmethod
+    def clock() -> int:
+        """stride-1: the real time an act arrived, in milliseconds, which the runner records on a walk (`w`) in
+        a world whose hold stake holds `stride`. The world's pace and a tick's computing don't touch it."""
+        return int(time.time() * 1000)
 
     def stamp(self) -> int:
         """time-1a (B2.1): f for an act arriving now, in SUBths of a tick: the real time since the last tick
@@ -979,7 +994,7 @@ class Hub:
             elif not conn.ready:
                 pass  # its hello was refused just above (body_taken, bad_since): nothing it sent after is taken
             elif t == "intent":
-                ack = self.runner.submit(m, client=conn.name, scope=conn.scope, f=self.stamp())
+                ack = self.runner.submit(m, client=conn.name, scope=conn.scope, f=self.stamp(), w=self.clock())
                 if ack is None:
                     self.waiters[m["id"]] = conn
                     if conn.scope == "inhabitant" and m.get("verb") == "act" and self.runner.pulls(m):
@@ -1066,8 +1081,8 @@ class Hub:
                 # pt8 (Steering 2026-11-16 10:40Z): a line said this tick is answered in the next one, so pull
                 # that tick too; the player's words would otherwise wait out the pace for their answer.
                 self.pull, self.pull_why = True, "reply"
-            for m, client, scope, _, f in self.runner.leftover_late():  # came as the fixed point closed
-                ack = self.runner.submit(m, client=client, scope=scope, f=f)
+            for m, client, scope, _, f, w in self.runner.leftover_late():  # came as the fixed point closed
+                ack = self.runner.submit(m, client=client, scope=scope, f=f, w=w)
                 if ack is None:
                     self.pull = self.pull or self.runner.pulls(m)
                 else:
@@ -1348,7 +1363,10 @@ SANDBOX = {"things": True, "hold": True, "typed": True, "consent": "private", "r
            "goods": True, "goods_stall": True, "goods_purse": True,
            # free-body (engine 97): the held body has no hour and no bedtime, on joon's word of 2026-12-10 13:48Z
            # ("the action planning and forcing is something that should be removed")
-           "hold_free": True}
+           "hold_free": True,
+           # stride-1: the held body walks by the real clock, so the engine follows the screen on a long walk
+           # (joon 2026-12-10 16:23Z, "rubber banding still existed in day two"; Steering 16:28Z)
+           "hold_stride": STRIDE}
 
 
 TOKEN_ENV = "ASIIMOV_LIVE_TOKEN"
@@ -1372,7 +1390,7 @@ def token_from(flag: str | None, path: str | None, env=None) -> str | None:
 
 
 def apply_sandbox(args) -> None:
-    """--sandbox: the play session's world flags as one preset, so none can be left off (things, hold and its free body, typed, private
+    """--sandbox: the play session's world flags as one preset, so none can be left off (things, hold and its free body and real-time stride, typed, private
     consent, relay with its voice, come and hearsay, contracts with propose, vows, between, plans and the player's half of a meeting, meet's work, and goods with the goods stall and the household's purse). On a
     reopen, the usual checks refuse a world that was started without any of
     them: such a world reopens without --sandbox, as the world it is."""
@@ -1427,6 +1445,10 @@ def main(argv=None):
                     help="free-body, a new world only, with --hold: the body you hold is yours until you leave it. "
                          "The world never walks it home, puts it to sleep or hands it back to its own mind, plan "
                          "or habit; a sleeping body gets up when you take it. Part of --sandbox")
+    ap.add_argument("--hold-stride", type=int, default=0, metavar="N",
+                    help="stride-1, a new world only, with --hold: your body walks at most N tiles a real second, "
+                         "whatever the world's pace and while a tick computes, so it is never drawn back after a "
+                         f"long walk. Without it a walk is bounded by the tick's time. --sandbox sets {STRIDE}")
     ap.add_argument("--relay", action="store_true",
                     help="relay-1, a new world only: what you say and do becomes claims that villagers hold and pass "
                          "on when they talk, and a villager who says it will tell someone is held to it: it goes and "
@@ -1510,7 +1532,7 @@ def main(argv=None):
                          "two coin\") is handed over as it is said, read from the line by its own call, one more call "
                          "a line. Not part of --sandbox")
     ap.add_argument("--sandbox", action="store_true",
-                    help="the sandbox's play preset: --things --hold --hold-free --typed --consent private --relay "
+                    help="the sandbox's play preset: --things --hold --hold-free --hold-stride 12 --typed --consent private --relay "
                          "--relay-voice --relay-come --relay-hearsay --contracts --contracts-propose --contracts-vows "
                          "--contracts-between --contracts-plans --contracts-plans-mine --meet-work --goods --goods-stall "
                          "--goods-purse, together")
@@ -1591,6 +1613,10 @@ def main(argv=None):
         raise SystemExit("--hear-url and --hear-model go together, for --mind script in a --typed world")
     if args.hold_free and not args.hold:
         raise SystemExit("--hold-free goes with --hold: it is a part of that stake")
+    if args.hold_stride and not args.hold:
+        raise SystemExit("--hold-stride goes with --hold: it is a part of that stake")
+    if args.hold_stride < 0:
+        raise SystemExit("--hold-stride is a number of tiles a real second, 1 or more")
     if args.relay_voice and not args.relay:
         raise SystemExit("--relay-voice goes with --relay: it is a part of that stake")
     if args.relay_come and not args.relay:
@@ -1623,7 +1649,7 @@ def main(argv=None):
                         plans_mine=args.contracts_plans_mine, plans_bring=args.contracts_plans_bring,
                         goods=goods_stake(args.goods_stall, args.goods_purse, args.goods_choose, args.goods_work,
                                           args.goods_wear) if args.goods else None,
-                        free=args.hold_free)
+                        free=args.hold_free, stride=args.hold_stride)
     preset = "; --sandbox sets it, so reopen this world without --sandbox" if args.sandbox else ""
     if args.contracts and "contracts" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --contracts; it applies to a new world{preset}")
@@ -1645,6 +1671,8 @@ def main(argv=None):
         raise SystemExit(f"{args.out} was started without --hold; it applies to a new world{preset}")
     if args.hold_free and not runner.sim.state.get("stakes", {}).get("hold", {}).get("free"):
         raise SystemExit(f"{args.out} was started without --hold-free; it applies to a new world{preset}")
+    if args.hold_stride and runner.sim._stride() != args.hold_stride:
+        raise SystemExit(f"{args.out} was started without --hold-stride {args.hold_stride}; it applies to a new world{preset}")
     if args.relay and "relay" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --relay; it applies to a new world{preset}")
     if args.relay_voice and "voice" not in runner.sim.state.get("stakes", {}).get("relay", {}):

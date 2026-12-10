@@ -60,7 +60,7 @@ TALK_WHY = {"food": "you have no food to spare", "coin": "they don't have {price
 # consent nature: today's roll answers, and the prompt offers only that answer; mind: the mind picks yes or no.
 TALK_DEFAULTS = {"consent": "nature", "min_food": 2, "min_affinity": -300, "yes_per_day": 1, "yes_per_day_kin": 2,
                  "no_wait_ticks": 12, "typed": 0, "hungry_at": 550, "think": 0, "answers": 0, "hands": 0}
-# typed-acts (engine 99): answers 1: a typed yes or no to a villager's standing ask is the player's agree or decline;
+# typed-acts (engine 100): answers 1: a typed yes or no to a villager's standing ask is the player's agree or decline;
 #   hands 1: a typed gift of food or coin is handed over as it is said (sim_typed.py). Each needs typed.
 # think-1 (joon 2026-11-19 20:39Z/20:47Z; Steering 20:50Z): with consent private, think 1 or 2 has the private decision
 #   think first, in its own character: its reply is {"thought", "answer"}, the thought written before the answer, in
