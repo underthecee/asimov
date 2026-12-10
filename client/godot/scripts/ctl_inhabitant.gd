@@ -135,6 +135,7 @@ var stall = null
 var has_goods_stall := false
 var hover := {}              # {kind, id, label, pos}: what is under the pointer and what a click there would do
 var stall_once := false
+var convo_once := false     # --convo 1 (dev, screenshots): open the conversation stage once on the nearest hearer
 var _stall_walk := -99       # the view tick a click's walk reached the goods stall: its page opens with the market's view
 var emotes := {}             # id -> an emote over their head for a moment (map_view._draw_emotes)
 # Lane 9 slice C: who spoke to you first, so Enter turns to them; whom you have talked with; and the story thread's
@@ -169,6 +170,7 @@ func setup(args: Dictionary) -> void:
 	deal_once = args.has("deal")
 	deal_loan = str(args.get("deal", "")) == "loan"
 	stall_once = args.has("stall")
+	convo_once = args.has("convo")
 	brief_on = Card.enabled(args, OS.has_feature("web"), game)
 	if game:
 		_build_slice_c(args)
@@ -601,10 +603,10 @@ func _build_game_ui() -> void:
 	log.add_theme_constant_override("line_separation", 3)
 	back.add_child(log)
 	ui["chat_log"] = log
-	var row := PanelContainer.new()  # the line you type: a walnut plate with a brass rim, whom it goes to named on it
-	var sb := Look.plate_box(Color(0.86, 0.66, 0.36, 0.95))
+	var row := PanelContainer.new()  # the line you type: twilight slate with a pale-gold rim, whom it goes to named on it
+	var sb := Look.plate_box(Color(Look.DOCK_BRACKET, 0.85))
 	sb.bg_color.a = 0.94
-	sb.set_border_width_all(2)
+	sb.set_border_width_all(1)
 	sb.content_margin_left = 12
 	sb.content_margin_right = 8
 	sb.content_margin_top = 5
@@ -770,6 +772,9 @@ func _aim() -> void:
 	aim_now = Game.aim(text, hear, pass_by, names, int(client.me.get("id", -1)), near_to, near_passer, by, me)
 	if not deal.is_empty() and not e_items.is_empty() and e_head != "" and int(client.view["tick"]) != deal_tick:
 		_deal_show()  # a new tick while a deal's terms are open: what can be picked, and the times, follow the clock
+	if convo_once and convo != null and near_to >= 0:
+		convo_once = false
+		convo.open(near_to, false)
 	if deal_once and Offer.can(client.view, near_to):
 		deal_once = false
 		deal = {"to": near_to, "shape": "loan"} if deal_loan else {"to": near_to, "shape": "buy", "due": 0, "a": 2}  # shown, not sent

@@ -165,9 +165,13 @@ func _init() -> void:
 	check(ConvoStage.suggest_line(places, Vector2(38, 21)) == "Meet me at the market at dusk?", ConvoStage.suggest_line(places, Vector2(38, 21)))
 	check(ConvoStage.suggest_line(places, Vector2(4, 39)) == "Meet me in the woods at dusk?", ConvoStage.suggest_line(places, Vector2(4, 39)))
 	check(ConvoStage.suggest_line({}, Vector2.ZERO) == "Meet me at the plaza at dusk?", "no places: %s" % ConvoStage.suggest_line({}, Vector2.ZERO))
-	# its width: 46% of the screen, 420 to 620
+	# its width: 46% of the screen, 420 to 620; and its bottom dock keeps generous margins at every viewport
 	check(ConvoStage.width_for(1000.0) == 460.0 and ConvoStage.width_for(2000.0) == 620.0 and ConvoStage.width_for(800.0) == 420.0,
 			"the stage's width: %s %s %s" % [ConvoStage.width_for(1000.0), ConvoStage.width_for(2000.0), ConvoStage.width_for(800.0)])
+	for vp in [Vector2(1280, 800), Vector2(1024, 640), Vector2(640, 480)]:
+		var dr := ConvoStage.dock_rect(vp)
+		check(dr.position.x >= 8.0 and dr.end.x <= vp.x - 8.0 and dr.end.y <= vp.y - 20.0 and dr.position.y >= 80.0,
+				"the bottom dock at %s: %s" % [vp, dr])
 
 	# the stage on a stand-in controller
 	var ctl := FakeCtl.new()
