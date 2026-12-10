@@ -79,7 +79,7 @@ def test_a_body_held_free_is_never_put_to_bed_handed_back_or_planned_for(act_eve
     sim, a, e0, bed, tile = held_two_days(True, act_every)
     assert forced(sim, a["id"], e0) == []
     mine = {e.kind for e in sim.events[e0:] if e.actor == a["id"]}
-    assert mine <= {"act", "moved", "eat", "receipt", "talk", "meet", "snub", "noticed", "tithe"}, mine  # tithe: the village's, on everyone
+    assert mine <= {"act", "moved", "eat", "receipt", "meet", "noticed", "tithe"}, mine  # tithe: the village's, on everyone
     if not act_every:
         assert sim.tile(a) == tile and not [e for e in sim.events[e0:] if e.actor == a["id"] and e.kind == "activity"]
     else:  # every walk landed, at 03:00 as at noon
@@ -312,3 +312,73 @@ def test_what_a_free_body_owed_before_it_was_taken_waits_for_the_player_past_the
     assert miss.actor == t["id"] and miss.data == {"contract": con.id, "clause": 1, "to": me["id"],
                                                     "due": TICKS_PER_DAY + NOON, "why": "held"}
     assert record(sim)["clauses"][1].get("misses", 0) == 0
+
+
+# ------------------------------------------------------------------ Steering 2026-12-10 14:08Z: talk and work
+def with_body(sim, b, start, kinds=("talk", "snub")):
+    return [e for e in sim.events[start:] if e.kind in kinds and b in (e.actor, e.data.get("with"))]
+
+
+@pytest.mark.parametrize("free", [True, False])
+def test_rule_talk_never_draws_a_body_held_free(free):
+    """A silent `talk` with the player's body is a conversation the player never had. Eight daytime hours in the
+    plaza among others, the player keeping the body (a wave every third tick): with the key nobody's rule talk is
+    with it, as speaker or partner; without it, it is drawn like anyone (so the test isn't vacuous)."""
+    n = 0
+    for seed in (4, 5):
+        sim = world(free, seed=seed, n=40)
+        sim.run_until(48)
+        a = next(a for a in sim.state["agents"] if not a["asleep"] and a["role"] in S.WORKPLACE
+                 and a["sleep_tick"] > 100)
+        check = Checker(sim)
+        assert check.step([{"kind": "possess", "agent": a["id"]}, {"kind": "act", "action": "go_to", "place": "plaza"}]) == []
+        e0 = len(sim.events)
+        while sim.state["tick"] < 96:
+            assert check.step([WAVE] if sim.state["tick"] % 3 == 0 else []) == []
+        assert a["place"] == "plaza" and len([e for e in sim.events[e0:] if e.kind == "talk"]) > 5  # others talk on
+        n += len(with_body(sim, a["id"], e0))
+        if not free and with_body(sim, a["id"], e0):  # and the log check names it, read as a free world's
+            sim.state["stakes"]["hold"]["free"] = 1
+            assert any("with a body held free" in v for v in free_violations(sim, e0))
+    assert (n == 0) == free, n
+
+
+def test_a_free_body_left_at_work_makes_nothing_outside_its_own_hours():
+    """With no bedtime to end it, a body left standing at its workplace would earn a wage all night. It makes its
+    goods or wage only inside the hours its own day would have had; a villager's work is untouched."""
+    sim = world(seed=4, n=40)
+    sim.run_until(60)
+    a = next(a for a in sim.state["agents"] if a["activity"] == "work" and a["place"] == S.WORKPLACE.get(a["role"])
+             and a["role"] != "farmer")  # a wage every few ticks, whatever the season
+    span, bed = sim._awake_ticks(a), a["sleep_tick"]
+    check = Checker(sim)
+    assert check.step([{"kind": "possess", "agent": a["id"]}]) == []
+    e0 = len(sim.events)
+    while sim.state["tick"] < bed + 2 * TICKS_PER_DAY:
+        assert check.step([]) == []
+    assert a["place"] == S.WORKPLACE[a["role"]] and a["activity"] == "work" and forced(sim, a["id"], e0) == []
+    made = [e.tick for e in sim.events[e0:] if e.actor == a["id"] and e.kind == "produce"]
+    days = [[t for t in made if bed + (d - 1) * TICKS_PER_DAY <= t < bed + d * TICKS_PER_DAY] for d in (0, 1, 2)]
+    assert all(days), "it works each of its days"
+    for d, ticks in zip((0, 1, 2), days):  # each day's work lies between its own morning and its own bedtime
+        assert bed + d * TICKS_PER_DAY - span <= min(ticks) and max(ticks) < bed + d * TICKS_PER_DAY, (d, ticks)
+    assert sim._own_hours(sim.state["agents"][(a["id"] + 1) % 40])  # anyone else: always
+
+
+def test_a_body_woken_by_the_possess_keeps_its_own_clock():
+    """Taken in its sleep, the body is up at once, but its day is its own: it makes nothing at work before the
+    morning it would have woken into, and its bedtime is the one that morning would have set."""
+    sim = world(seed=4, n=40)
+    sim.run_until(TICKS_PER_DAY + 6)
+    a = next(a for a in sim.state["agents"] if a["asleep"] and a["wake_tick"] > sim.state["tick"] + 18
+             and a["role"] in S.WORKPLACE and a["role"] != "farmer")
+    wake, check = a["wake_tick"], Checker(sim)
+    assert check.step([{"kind": "possess", "agent": a["id"]}, {"kind": "act", "action": "work"}]) == []
+    assert not a["asleep"] and a["sleep_tick"] == wake + sim._awake_ticks(a)
+    e0 = len(sim.events)
+    while sim.state["tick"] < wake + 30:
+        assert check.step([{"kind": "act", "action": "work"}] if sim.state["tick"] % 12 == 0 else []) == []
+        if sim.state["tick"] == wake - 1:
+            assert a["place"] == S.WORKPLACE[a["role"]] and a["activity"] == "work"  # there all night, making nothing
+    made = [e.tick for e in sim.events[e0:] if e.actor == a["id"] and e.kind == "produce"]
+    assert made and min(made) >= wake

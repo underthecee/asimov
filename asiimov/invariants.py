@@ -738,7 +738,8 @@ def free_violations(sim: Sim, start: int = 0) -> list[str]:
     """free-body: in a world whose hold is free, the body a player holds is awake, and since `start` the world has
     started nothing for it and ended nothing: no `handback`, no step of its own day or walk home to bed (an
     `activity` marked `idle` or `bedtime`), no act refused for the hour ("bedtime", "falling asleep"), and a `sleep`
-    of its own (a reflection that was out when the player took it) is followed at once by the `wake` that cites it.
+    of its own (a reflection that was out when the player took it) is followed at once by the `wake` that cites it;
+    and no rule `talk` or `snub` is with it (Steering 2026-12-10 14:08Z).
     A possess applies before its tick's turns, so every event of the body's in a tick it ends held is the held
     body's."""
     p = sim.state.get("player")
@@ -747,6 +748,8 @@ def free_violations(sim: Sim, start: int = 0) -> list[str]:
     b, events = p["agent"], sim.events
     out = [f"agent {b}: a body held free is asleep"] if sim.state["agents"][b]["asleep"] else []
     for e in events[max(start, p["event"]):]:
+        if e.kind in ("talk", "snub") and b in (e.actor, e.data.get("with")):
+            out.append(f"event {e.id}: a rule {e.kind} with a body held free")
         if e.actor != b:
             continue
         d = e.data

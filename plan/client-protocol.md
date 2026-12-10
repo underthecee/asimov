@@ -77,7 +77,10 @@ It gets:
   `bedtime` activity, no `handback` and no `sleep`; no act is refused as `asleep`, `bedtime` or `falling asleep`;
   its own mind is never asked, so nothing plans or acts for it. A sleeping body gets up at the hello (a `wake`
   with `"free": 1`). `view.plan` is what the villager planned before it was taken (empty for a body taken in
-  its sleep) and never runs; `view.asleep` stays false. Its own `eat` still arrives. A world started before
+  its sleep) and never runs; `view.asleep` stays false. Its own `eat` still arrives. No villager's rule `talk`
+  or `snub` is with it (it talks only by its own lines), and at its workplace its work makes something only in
+  the body's own waking hours (from its own morning to the bedtime that morning set; through its own night it
+  stands there and no `produce` comes). A world started before
   engine 96, or without the flag, keeps its hour and its bedtime.
   relay-1 (a world started with `--relay`): nothing new is sent. `tell`, `tell_due`, `told` and `lapsed`
   are no inhabitant's to see, and a `talk` or a `reply` reaches it without `claims`, `tell` or `tell_no`.

@@ -121,8 +121,21 @@ class Player:
         released) cites this wake: a body taken before its first morning has no plan event at all."""
         a["asleep"] = False
         a["activity"] = "home"
-        a["sleep_tick"] = self.state["tick"] + (1440 - a["rhythm"]["sleep_need_min"]) // 10
+        # its own clock is kept: the day it was woken into ends at the bedtime its own morning would have set
+        a["sleep_tick"] = max(self.state["tick"], a["wake_tick"]) + self._awake_ticks(a)
         a["plan_event"] = self._emit("wake", "rule", a["id"], {"place": a["place"], "free": 1}, [cause])
+
+    @staticmethod
+    def _awake_ticks(a: dict) -> int:
+        """How long `a`'s own day is, from its waking to its bedtime."""
+        return (1440 - a["rhythm"]["sleep_need_min"]) // 10
+
+    def _own_hours(self, a: dict) -> bool:
+        """free-body (Steering 2026-12-10 14:08Z): whether `a` is in its own waking hours. Anyone else is, awake;
+        a body held free has no bedtime to end its work, so at its workplace it makes its goods or its wage only in
+        the hours its own day would have had (from its own morning to the bedtime _bed_tick counts to), and outside
+        them it stands there and makes nothing. Without this a body left at work would earn all night."""
+        return not self._free(a) or self._bed_tick(a) - self.state["tick"] <= self._awake_ticks(a)
 
     def _bed_near(self, b: dict) -> bool:
         """Whether `b` is in its last waking hour, when no errand sets off to it (relay-3b E, G2). free-body: a
