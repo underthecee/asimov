@@ -54,3 +54,16 @@ re-ask, G a direct order), H trade, K1 to K3 controls.
 
 `living.BrainMind(inner, brain, name, threshold)`: `brain(req) -> (reply dict, confidence) | None` answers a `turn` in
 the big model's place when confident. `world.py --brain quiet` runs a stand-in rule to show the path.
+
+## A play world
+
+`play.py` is `asiimov.live` with the layer under it, for a person to play:
+
+    python research/living/play.py --living D23 --living-who 5 --sandbox --out runs/living-play --seed 17 \
+        --mind llm --llm-url URL --llm-model MODEL [any other asiimov.live flag]
+
+`--living-who N` gives the layer to N working adults of N households, picked by the seed, and prints their names at
+start. A villager's own line (`spoke` in the log) reaches a client in the shape of a line said aloud (`voiced`), which
+the Godot client already draws ("X tells you: ..."), so the client needs no change. A villager that speaks to the
+player's body stands there for the listening hold (3 ticks), so the player can answer; the tier-1 worlds of
+2026-12-10 ran before that hold. The same `--out` reopens the world with what it was started with.

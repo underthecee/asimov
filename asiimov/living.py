@@ -663,12 +663,13 @@ class LivingSim(Sim):
             x["needs"]["loneliness"] = _clamp(x["needs"]["loneliness"] - 100)
         self._note(target, f'{a["name"]} said to me: "{quoted}"')
         self._note(a["id"], f'I said to {t["name"]}: "{quoted}"')
-        if not self._possessed(t):
-            if depth < cfg["max_depth"]:
-                t["life"]["heard"] = {"who": a["id"], "text": quoted, "event": sid, "depth": depth,
-                                      "tick": self.state["tick"]}
-                self._listen(t, sid)
-                self._listen(a, sid)
+        if self._possessed(t):
+            self._listen(a, sid)  # it spoke to a player: it stands there a while, so the player can answer it
+        elif depth < cfg["max_depth"]:
+            t["life"]["heard"] = {"who": a["id"], "text": quoted, "event": sid, "depth": depth,
+                                  "tick": self.state["tick"]}
+            self._listen(t, sid)
+            self._listen(a, sid)
         return sid
 
     def _end_step(self, a: dict, author: str, ok: bool, why: str):
@@ -680,6 +681,15 @@ class LivingSim(Sim):
         if seek is not None and step.get("event") == seek["event"] and ok:
             a["life"]["arrived"] = {"who": seek["who"], "event": seek["event"], "do": seek["do"],
                                     "tick": self.state["tick"]}
+
+
+def shown(e: dict) -> dict:
+    """A villager's own line as an inhabitant's client gets it: in the shape of a line said aloud (`voiced`: to, says,
+    and turn "heard" for an answer), which the client already draws. The log keeps `spoke`."""
+    if e["kind"] != "spoke":
+        return e
+    d = e["data"]
+    return {**e, "kind": "voiced", "data": {"to": d["to"], "says": d["text"], **({"turn": "heard"} if d.get("depth") else {})}}
 
 
 def replay(events: list) -> LivingSim:
