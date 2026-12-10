@@ -1186,6 +1186,11 @@ def goods_log_violations(events: list[Event], start: int = 0, prices: dict | Non
                 price[d["good"]] = d["price"]
         if e.kind == "purse":
             bad += _purse_bad(e, events, cfg, pop["agents"], price)
+        if e.kind == "receipt" and d.get("action") in CHOSEN_ACTS:  # choose-1: a mind's own act, re-derived
+            bad += _chosen_bad(e, cfg, pop, price)
+            if e.id >= start:
+                out += bad
+            continue
         buy = e.kind == "receipt" and d.get("action") in ("trade", "buy_good")
         at_stall = e.kind == "receipt" and d.get("action") in STALL_BUYS + STALL_SELLS
         sale = e.kind == "sell_good"
@@ -1223,6 +1228,42 @@ def goods_log_violations(events: list[Event], start: int = 0, prices: dict | Non
         if e.id >= start:
             out += bad
     return out
+
+
+CHOSEN_ACTS = ("haggle", "barter", "kin_good")  # choose-1 receipts (sim_choose.Choose._choose_settle)
+
+
+def _chosen_bad(e: Event, cfg: dict | None, pop: dict, price: dict) -> list[str]:
+    """choose-1: a haggle, barter or ask of kin for a good, from what its receipt carries. Only a world whose goods
+    hold `choose` writes one. Every one names whom it went to and carries its roll and limit, settled by the roll
+    (a yes under the limit, a no at or over it, or no good to give). haggle: the maker of one good sells 1 unit for
+    the price in force less one, never under 1 coin; barter: the maker takes 1 food for 1 unit, no coin; kin_good:
+    one of the buyer's own family gives 1 unit, no coin, no food."""
+    d, who = e.data, f"event {e.id}: {e.data.get('action')}"
+    if not cfg or "choose" not in cfg:
+        return [f"{who} {d} in a world without choose"]
+    agents = pop["agents"]
+    b = d.get("to")
+    if not (type(b) is int and 0 <= b < len(agents)) or b == e.actor:
+        return [f"{who} names nobody: {d}"]
+    if d["ok"] is False:
+        if "roll" not in d:  # failed before any ask: the seller or the kin had none, or the asker couldn't pay
+            return [] if d["why"] in ("none to sell", "no coin", "no food to give") else [f"{who} {d}"]
+        return [] if d["roll"] >= d["limit"] else [f"{who} refused under its limit: {d}"]
+    goods = d.get("goods")
+    if not (isinstance(goods, dict) and len(goods) == 1 and list(goods.values()) == [1]) or d.get("roll", 1000) >= d.get("limit", 0):
+        return [f"{who} {d}"]
+    (g, _), = goods.items()
+    row = cfg["items"].get(g)
+    if row is None:
+        return [f"{who} of a good the world has not: {d}"]
+    if d["action"] == "kin_good":
+        ok = agents[b]["family"] == agents[e.actor]["family"] and "coin" not in d and "food" not in d
+    elif d["action"] == "haggle":
+        ok = agents[b]["role"] == row["maker"] and d.get("coin") == max(1, price[g] - 1) and "food" not in d
+    else:
+        ok = agents[b]["role"] == row["maker"] and d.get("food") == 1 and "coin" not in d
+    return [] if ok else [f"{who} {d}"]
 
 
 def _purse_bad(e: Event, events: list[Event], cfg: dict | None, agents: list, price: dict) -> list[str]:

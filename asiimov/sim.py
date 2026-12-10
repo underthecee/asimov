@@ -494,6 +494,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 for g, row in goods["items"].items():
                     a["inv"][g] = min(goods["start"], row["hold"]) if a["role"] == row["maker"] else \
                         goods["first"] if row["use"] == "work" and a["role"] in row["users"] else 0
+                if goods.get("coin_pct") is not None:  # choose-1 (feasibility): a poorer village, from the recorded stake
+                    a["inv"]["coin"] = a["inv"]["coin"] * goods["coin_pct"] // 100
         self.map = build_map([f["home"] for f in pop["families"]])
         if "stall" in self.state:
             self.state["stall"]["price"] = self._price_now()
@@ -519,6 +521,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         self.player_pending: dict[int, tuple] = {}  # agent id -> a player act to apply in _commit (no mind call)
         self._own_tiles: dict[str, list] = {}  # place -> its own tiles, filled as bodies stand there (derived from the map)
         self.decides: dict[int, tuple] = {}  # text-1: listener id -> (request, parents, prompt tokens, data, apply)
+        self.chooses: dict[int, tuple] = {}  # choose-1: villager id -> (request, prompt tokens, data, apply)
         self._fut: dict[int, Future] = {}  # pace-2: agent id -> its in-flight call's reply (state["inflight"] holds the rest)
         self._vlines: list = []  # plea-lines: the plea lines filed this commit, said after its voice replies
         self._vfut: dict[int, Future] = {}  # relay-2b: villager id -> its voice call's reply (state["voicing"] holds the rest)
@@ -541,7 +544,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
     def snapshot(self) -> dict:
         """Everything needed to continue this world from the next tick, as JSON. Taken between ticks.
         Serialize it without sort_keys, so a rule that iterates a dict sees the same order after restore."""
-        assert not self.pending and not self.player_pending and not self.decides, "snapshots are taken between ticks"
+        assert not self.pending and not self.player_pending and not self.decides and not self.chooses, \
+            "snapshots are taken between ticks"
         return {"engine": ENGINE_VERSION, "seed": self.seed, "order": self.order, "tick": self.state["tick"],
                 "n_events": len(self.events), "hash": self.state_hash(), "state": self.state,
                 "rng": self.rng.counters,
@@ -931,9 +935,12 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                                    frequency_penalty_milli=RETRY_PENALTY_MILLI)
         # text-1: the private decisions filed by this tick's lines (_talk_decide, from _play or a late act) are asked
         # here, in the same round as the retries, and applied after every other reply, in _order.
-        r_ids, d_ids = sorted(retry), sorted(self.decides)
-        second = dispatch(self.mind, [retry[i] for i in r_ids] + [self.decides[i][0] for i in d_ids], self.workers)
+        r_ids, d_ids, c_ids = sorted(retry), sorted(self.decides), sorted(self.chooses)  # choose-1: in this round too
+        second = dispatch(self.mind, [retry[i] for i in r_ids] + [self.decides[i][0] for i in d_ids]
+                          + [self.chooses[i][0] for i in c_ids], self.workers)
         retried, decided = dict(zip(r_ids, second)), dict(zip(d_ids, second[len(r_ids):]))
+        chosen = dict(zip(c_ids, second[len(r_ids) + len(d_ids):]))
+        chooses, self.chooses = self.chooses, {}
         self.pending = {}
         decides, self.decides = self.decides, {}
         for i, (_, _, aid, (req, parents, prompt_tokens, apply), reply) in enumerate(entries):
@@ -966,6 +973,9 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         for aid in self._order(d_ids):
             req, parents, prompt_tokens, data, apply = decides[aid]
             apply(self._emit_mind(req, decided[aid], data, parents, prompt_tokens), _parse(decided[aid]))
+        for aid in self._order(c_ids):  # choose-1: a villager's economic act, after the tick's decisions, in _order
+            req, prompt_tokens, data, apply = chooses[aid]
+            apply(req, chosen[aid], data, prompt_tokens)
         # relay-2b: a pass said aloud, or its listener's turn, lands after every other reply of the tick, in _order
         for aid in self._order(sorted(voiced)):
             flight, req, reply = voiced[aid]

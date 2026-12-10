@@ -499,7 +499,8 @@ class Economy:
         sickness can be traced into a shortage. Step 2: the player's buy_good is the same sale by hand (`action`), of
         `units` (one), its yes worded "bought good"."""
         held = a.get("override") or {}
-        if action == "trade" and held.get("how") in ("haggle", "barter", "ask_kin"):  # choose-1: the mind's own act
+        if action == "trade" and held.get("how") in ("haggle", "barter", "ask_kin", "ask_kin_food") \
+                and not self._possessed(b):  # choose-1: the mind's own act
             return self._choose_settle(a, b, eid, parents, held["how"], held["need"], held.get("says"))
         if action == "trade" and held.get("says"):
             self._note(b["id"], f'{a["name"]} came to me and said: "{held["says"]}"')
@@ -571,7 +572,7 @@ class Economy:
         good = self._good_of(need)  # economy-1: makers with a unit to sell come first (at 8B some barely work)
         pick = min(cands, key=lambda o: (0 if good is None or self._sellable(ag[o], good) > 0 else 1,
                                          load.get(str(o), 0), self.rng.raw(f"supplier:{a['id']}:{need}", o), o))
-        if s is not None:
+        if s is not None and load.get(str(s), 0) > 0:
             load[str(s)] -= 1
         load[str(pick)] = load.get(str(pick), 0) + 1
         sup[need], a.setdefault("supply_failed", {})[need] = pick, 0

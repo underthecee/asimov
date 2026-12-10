@@ -106,12 +106,14 @@ def _is_int(v) -> bool:
 def check(cfg) -> str | None:
     """Why `cfg` can't be a world's goods stake, or None."""
     counts = (("start", 0), ("first", 0), ("ahead", 1), ("cure_days", 0), ("immune_days", 0))
-    if not isinstance(cfg, dict) or set(cfg) - {"stall", "purse", "choose"} != {k for k, _ in counts} | {"items"}:
+    if not isinstance(cfg, dict) or set(cfg) - {"stall", "purse", "choose", "coin_pct"} != {k for k, _ in counts} | {"items"}:
         return "goods: start, first, ahead, cure_days, immune_days and items"
     stall = cfg.get("stall")
     if "stall" in cfg and not (isinstance(stall, dict) and set(stall) == set(STALL_DEFAULTS)
                                and all(_is_int(v) and v >= 1 for v in stall.values())):
         return "goods: stall needs days and sick_per of 1 or more"
+    if "coin_pct" in cfg and not (_is_int(cfg["coin_pct"]) and 1 <= cfg["coin_pct"] <= 100):
+        return "goods: coin_pct is 1 to 100, the share of starting coin each villager keeps (choose-1)"
     if "choose" in cfg and cfg["choose"] != 1:
         return "goods: choose is 1 where minds choose their economic acts (choose-1)"
     if "purse" in cfg and not (_is_int(cfg["purse"]) and cfg["purse"] == 1):

@@ -90,7 +90,9 @@ class StubMind:
         elif req.kind == "choose":  # choose-1: a stand-in by traits, to exercise every act; not a mind
             c, t = v["choose"], v["traits"]
             acts, makers, kin = c["acts"], c["makers"], c["kin"]
-            if "ask_kin" in acts and t["agreeableness"] > 600:
+            if "ask_kin_food" in acts and t["extraversion"] > 800:
+                act, who = "ask_kin_food", c["fed"][0]
+            elif "ask_kin" in acts and t["agreeableness"] > 600:
                 act, who = "ask_kin", kin[0]
             elif t["honesty"] < 350 and makers:
                 act, who = "haggle", makers[-1]
