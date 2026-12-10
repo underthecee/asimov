@@ -8,7 +8,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("train"); ap.add_argument("eval"); ap.add_argument("out")
 ap.add_argument("--epochs", type=int, default=3); ap.add_argument("--smoke", action="store_true")
 ap.add_argument("--base", default="convaiinnovations/laya"); ap.add_argument("--max-len", type=int, default=768)
-ap.add_argument("--head-max-len", type=int, default=256); ap.add_argument("--qid", default="act")
+ap.add_argument("--head-max-len", type=int, default=256)
 a = ap.parse_args()
 os.makedirs(a.out, exist_ok=True)
 T0 = time.time()
@@ -36,21 +36,24 @@ if d["valid_items"] < 0.98 * d["rows_read"]:
     say(step="abort", why="more than 2% of rows could not become items"); sys.exit(2)
 
 def score(agent, rows, path=None):
-    ok = n = 0; f = open(path, "w") if path else None
+    """Accuracy per question id (a dict), and the number of rows; every answer written to `path`."""
+    ok, n = {}, 0; f = open(path, "w") if path else None
     for r in rows:
         res = agent.predict(r["state"], r["questions"], max_len=a.max_len, head_max_len=a.head_max_len)
-        ans = res["answers"][a.qid]
-        n += 1; ok += ans.get("choice") == r["expected"][a.qid]
-        if f: f.write(json.dumps({"id": r.get("id"), "expected": r["expected"][a.qid], "choice": ans.get("choice"),
-                                  "probabilities": ans.get("probabilities"), "confidence": ans.get("confidence")}) + "\n")
+        n += 1; line = {"id": r.get("id"), "expected": r["expected"], "answers": {}}
+        for qid, want in r["expected"].items():
+            ans = res["answers"][qid]
+            ok[qid] = ok.get(qid, 0) + (ans.get("choice") == want)
+            line["answers"][qid] = {"choice": ans.get("choice"), "probabilities": ans.get("probabilities"), "confidence": ans.get("confidence")}
+        if f: f.write(json.dumps(line) + "\n")
     if f: f.close()
-    return ok / max(n, 1), n
+    return {q: v / max(n, 1) for q, v in ok.items()}, n
 
 dev = "cuda" if torch.cuda.is_available() else "cpu"
 base = laya.load(a.base, device=dev, vegaml=False)
 t = time.time(); acc0, n0 = score(base, rows[:300])
 json.dump({"accuracy": acc0, "n": n0}, open(os.path.join(a.out, "zero_shot.json"), "w"))
-say(step="zero_shot", accuracy=round(acc0, 4), n=n0, s=round(time.time() - t, 1))
+say(step="zero_shot", accuracy=acc0, n=n0, s=round(time.time() - t, 1))
 del base; torch.cuda.empty_cache() if dev == "cuda" else None
 
 t = time.time(); ck = os.path.join(a.out, "ckpt")
@@ -60,7 +63,7 @@ say(step="finetuned", s=round(time.time() - t, 1), epoch_loss=summary.get("epoch
 agent = laya.load(ck, device=dev, vegaml=False)
 t = time.time(); acc, n = score(agent, rows, os.path.join(a.out, "preds.jsonl"))
 gpu_ms = (time.time() - t) / max(n, 1) * 1e3
-say(step="eval", accuracy=round(acc, 4), n=n, ms_per_decision_gpu=round(gpu_ms, 1))
+say(step="eval", accuracy=acc, n=n, ms_per_decision_gpu=round(gpu_ms, 1))
 del agent
 torch.set_num_threads(4)
 cpu = laya.load(ck, device="cpu", vegaml=False)
