@@ -108,6 +108,27 @@ class StubMind:
                 act, who = "buy", makers[0] if makers else "nobody"
             out = {"thought": f"I'll {act.replace('_', ' ')}.", "act": act, "who": who,
                    "says": "Could you spare one?" if act != "go_without" else ""}
+        elif req.kind == "dawn":  # living-1: a stand-in by traits, to exercise the layer; not a mind
+            t, people = v["traits"], v["life"]["people"]
+            waits = [{"for": "dusk", "who": "nobody", "do": "see who is about"}]
+            if people and t["extraversion"] > 400:
+                waits.insert(0, {"for": "see", "who": people[req.agent_id % len(people)], "do": "say hello"})
+            if t["conscientiousness"] > 600:
+                waits.append({"for": "free", "who": "nobody", "do": "check on my family"})
+            out = {"waits": waits}
+        elif req.kind == "turn":  # and its own turn: a word to whoever the turn is about, or a walk to find someone
+            lf, t = v["life"], v["traits"]
+            why, people, here = lf["why"], lf["people"], lf["say_to"]
+            out = {"thought": why, "say_to": "nobody", "say": "", "action": "wait", "target": "nobody"}
+            if why == "spoken" and here and lf["depth"] < 2:
+                out.update({"say_to": here[0], "say": "I hear you."})
+            elif why in ("trigger", "arrived") and here:
+                out.update({"say_to": here[0], "say": lf.get("detail") or "Good to see you.",
+                            "action": "talk" if "talk" in lf["offer"] else "wait"})
+            elif why in ("trigger", "beat") and "seek" in lf["offer"] and people and t["extraversion"] > 500:
+                out.update({"action": "seek", "target": people[(req.agent_id + req.tick) % len(people)]})
+            if lf["wait"]:
+                out.update({"wait_for": "nothing", "wait_who": "nobody", "wait_do": ""})
         elif req.kind == "vow":  # G2: a stub can't read a promise to come in a reply; it reads none
             out = {"come": "no"}
         elif req.kind == "heard":  # and a listener answers in a line (behind the turn's state field, where it has one)

@@ -18,6 +18,7 @@ from .contracts import vow_prompt  # noqa: F401 - G2: the engine builds the read
 from .memory import prompt_hash
 from .minds import MindReply, MindRequest
 from .sim import ACTIVITIES as _ACTIVITIES, SAYS_NEXT, STEP_DOS
+from .sim_living import NOBODY as _NOBODY, TURN_TOKENS, WAITS as _WAITS
 from .verbs import NO_TARGET, PERSON_ACTIONS
 
 ACTIVITIES = list(_ACTIVITIES)
@@ -90,6 +91,19 @@ def schema_for(req: MindRequest) -> dict:
                 "properties": {"thought": {"type": "string"}, "act": {"type": "string", "enum": c["acts"]},
                                "who": {"type": "string", "enum": c["who"]}, "says": {"type": "string"}},
                 "required": ["thought", "act", "who", "says"], "additionalProperties": False}
+    if req.kind in TURN_TOKENS:  # living-1: a villager's own turn, and the moments it sets at dawn
+        lf, s = req.view["life"], {"type": "string"}
+        names = {"type": "string", "enum": [*lf["people"], _NOBODY]}
+        if req.kind == "dawn":
+            props = {"waits": {"type": "array", "maxItems": 3, "items": {
+                "type": "object", "properties": {"for": {"type": "string", "enum": list(_WAITS)}, "who": names, "do": s},
+                "required": ["for", "who", "do"], "additionalProperties": False}}}
+        else:
+            props = {"thought": s, "say_to": {"type": "string", "enum": [*lf["say_to"], _NOBODY]}, "say": s,
+                     "action": {"type": "string", "enum": list(lf["offer"])}, "target": names,
+                     **({"wait_for": {"type": "string", "enum": [*_WAITS, "nothing"]}, "wait_who": names, "wait_do": s}
+                        if lf["wait"] else {})}
+        return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
     if req.kind == "answer":
         # talk-1: yes or no first, from what the world offers. text-1: a typed line under a held yes; what was
         # heard, first. relay-1 (R5): whom it will tell, by name or "nobody"; the schema stays strict. relay-1b: the
@@ -341,7 +355,8 @@ class LLMMind:
             "messages": [{"role": "user", "content": req.prompt}],
             # relay-3c: a soul-free reading is a classification, not a voice, so it is asked at temperature 0.
             "temperature": 0 if req.kind in READING_KINDS else self.temperature, "top_p": self.top_p,
-            "max_tokens": self.voice_tokens if self._voiced(req) and self.voice_tokens else self.max_tokens,
+            "max_tokens": self.voice_tokens if self._voiced(req) and self.voice_tokens
+            else TURN_TOKENS.get(req.kind, self.max_tokens),  # living-1: a turn's reply holds more fields
             # Per-request seed from the prompt. vLLM does not promise identical samples across different
             # batch compositions, so this is not a reproducibility guarantee; replay uses the recording.
             # asiimov.probe sets req.seed to re-ask one prompt with independent samples.

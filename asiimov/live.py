@@ -87,7 +87,7 @@ class LiveRunner:
                  voice: bool = False, contracts: bool = False, come: bool = False, propose: bool = False,
                  vows: bool = False, meet: bool = False, hearsay: bool = False, between: bool = False,
                  plans: bool = False, plans_mine: bool = False, plans_bring: bool = False, goods: dict | None = None,
-                 free: bool = False):
+                 free: bool = False, living: dict | None = None):
         self.out = out
         self.mind = mind
         if os.path.exists(os.path.join(out, "events.jsonl")):
@@ -98,7 +98,8 @@ class LiveRunner:
                                      mind_kind=mind_kind, talk=talk, things=things, hold=hold, relay=relay,
                                      voice=voice, contracts=contracts, come=come, propose=propose, vows=vows,
                                      meet=meet, hearsay=hearsay, between=between, plans=plans,
-                                     plans_mine=plans_mine, plans_bring=plans_bring, goods=goods, free=free)
+                                     plans_mine=plans_mine, plans_bring=plans_bring, goods=goods, free=free,
+                                     living=living)
             self.reopened = False
         self.sim = self.run.sim
         self.intents: dict[str, dict] = {}  # intent id -> {status, tick, slot, act, event | reason}
@@ -1484,6 +1485,14 @@ def main(argv=None):
                     help="choose-1, a new world only, with --goods: where the goods rule would send a villager to buy, "
                          "its mind chooses the act (buy, stock up, haggle, barter, ask family, the stall, go without) "
                          "and the engine checks and settles it. Not part of --sandbox")
+    ap.add_argument("--living", action="store_true",
+                    help="living-1, a new world only: villagers get turns of their own at moments they set (a line to "
+                         "someone here, one action); no rule talk for a villager in an exchange (sim_living.py)")
+    ap.add_argument("--living-who", type=int, default=0,
+                    help="with --living: how many villagers have turns of their own (working adults, one a household, "
+                         "picked by the seed); 0 is everyone")
+    ap.add_argument("--living-triggers", choices=["self", "clock"], default="self",
+                    help="with --living: a turn at moments the villager sets (self), or every 3 hours (clock)")
     ap.add_argument("--goods-work", action="store_true",
                     help="make-work-real step 2, a new world only, with --goods: work is a timed act on a thing in the "
                          "world. Woodcutters (a new trade) cut wood from trees that regrow, farmers work field plots, "
@@ -1600,7 +1609,8 @@ def main(argv=None):
                         hearsay=args.relay_hearsay, between=args.contracts_between, plans=args.contracts_plans,
                         plans_mine=args.contracts_plans_mine, plans_bring=args.contracts_plans_bring,
                         goods=goods_stake(args.goods_stall, args.goods_purse, args.goods_choose, args.goods_work) if args.goods else None,
-                        free=args.hold_free)
+                        free=args.hold_free,
+                        living={"who": args.living_who, "triggers": args.living_triggers} if args.living else None)
     preset = "; --sandbox sets it, so reopen this world without --sandbox" if args.sandbox else ""
     if args.contracts and "contracts" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --contracts; it applies to a new world{preset}")
@@ -1618,6 +1628,8 @@ def main(argv=None):
         raise SystemExit(f"{args.out} was started without --things; it applies to a new world{preset}")
     if args.hold and "hold" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --hold; it applies to a new world{preset}")
+    if args.living and "living" not in runner.sim.state.get("stakes", {}):
+        raise SystemExit(f"{args.out} was started without --living; it applies to a new world{preset}")
     if args.hold_free and not runner.sim.state.get("stakes", {}).get("hold", {}).get("free"):
         raise SystemExit(f"{args.out} was started without --hold-free; it applies to a new world{preset}")
     if args.relay and "relay" not in runner.sim.state.get("stakes", {}):

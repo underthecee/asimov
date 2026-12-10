@@ -1,0 +1,516 @@
+"""living-1 (joon 2026-12-10 16:23Z, P0 of the living plan: "build now", on main behind a key): a villager's own turn.
+
+Behind the `living` stake (--living; off by default, outside --sandbox). A world without it never has a field, an
+event or a call of this module. It is the research layer of 2026-12-10 (branch claude/project-thread-ma680f; tier-1
+read results/raw/living/tier1/read.md: a villager's own turn is what read as alive, 70 of 84 blind pairs against 15
+of 36 for the arms without one) brought into the engine with what the loop analysis measured taken out or fixed
+(results/raw/living/latent-state/read.md):
+
+  turn      The one new way to act. A living villager gets a turn of its own when a moment it set for itself arrives
+            (triggers "self": seeing a person, noon, dusk, hungry, its work done; set at dawn and in any turn), or
+            every `beat` ticks (triggers "clock"). It may say one line to someone here and awake (`spoke`; a
+            villager spoken to gets a turn to answer while the exchange is short, a player's body is answered by
+            its player) and take one action from the engine's own menu, which the engine settles or refuses with a
+            receipt as ever. Words move nothing.
+  dawn      One call as it wakes (triggers "self"): up to three moments of the day it wants a turn at.
+  talk      A turn's menu has `talk`, which only says the turn's words, and `remind`, offered only when the ledger
+            holds something a person here owes the villager (an open clause, or a broken word not made good): the
+            words go to that person and the `spoke` event cites what is owed. Without them a follow-up on coin
+            borrowed the menu's one ask, ask_food (51 of 121 own turns in joon's play world, 4 about food).
+  lock      One writer a body. No rule talk draws a villager within `lock` ticks of a line said to it or by it
+            (the dice chatted for Karone at the ticks she told the player she was busy).
+  once      One responder a line. A villager's own turn waits `once` ticks after a line said to it or by it, and
+            while its answer is owed; and a turn filed before a line reached the villager that same tick lands
+            silent (receipt "spoken to first", its moment kept), so a line is answered by the answer alone, never
+            by the answer and an own turn a tick apart. A turn that answers another villager's line is that
+            exchange's own.
+  ledger    A turn's prompt states what the ledger holds between the villager and whoever the turn is about, each
+            way, as plain lines; where nothing is open it says "Open promises between you and X: none."
+
+Not brought over: the feeling call (`appraise`: 36 feelings about the player, none warm, each pasted into the next
+prompt as fact; dropping it was the one change blind readers preferred, 12 of 15), the self document and the night
+rewrite, the memory stream, and the second-brain hook (no small model takes a turn). A moment a villager set is
+shown in its own turn and dawn prompts only: it is the villager's own words and may be wrong (a wait read "collect
+the 4 coin he promised" where no amount was ever said), so it is never pasted into an answer.
+
+Private state is in a["life"]; every write is in a `life` event. Events: mind_turn, mind_dawn, life, trigger,
+spoke. Both calls are filed for the commit's second round (Sim._commit, as a choice's is), asked there with the
+tick's decisions and applied after them in _order, never where they are filed; replay finds each by its own attempt
+number. A turn is filed only for a villager with no request of its own that tick.
+"""
+import json
+
+from . import claims as claim_rules
+from .memory import _fit_lines, prompt_hash, render_files, shown_relationships, tokens
+from .minds import MindRequest
+from .rng import Rng
+from .sim_base import LISTEN_TICKS, OCCASION_TICKS, TICKS_PER_DAY, WORKPLACE, _clamp, _is_int, _quotable, offer_side
+from .verbs import DELIBERATE_ACTIONS, VERBS
+
+LIVING_DEFAULTS = {
+    "who": "all",       # "all", or the ids of the villagers that have turns of their own
+    "triggers": "self",  # "self": moments the villager sets; "clock": a turn every `beat` ticks; "none"
+    "beat": 18,         # triggers "clock": ticks between turns (18 = 3 hours)
+    "max_turns": 6,     # own turns per villager and day
+    "max_replies": 6,   # turns set off by another villager's line, per villager and day
+    "max_depth": 3,     # a line that answers a line that answers a line ... is heard, and gets no turn past this
+    "turn_gap": 3,      # ticks between a villager's own turns
+    "waits": 4,         # moments a villager may hold at once
+    "lock": LISTEN_TICKS,  # ticks after a line said to or by a villager in which no rule talk draws it
+    "once": LISTEN_TICKS,  # and in which its own turn waits: a line is answered once
+}
+TRIGGERS = ("self", "clock", "none")
+ATTEMPT = {"dawn": 12, "turn": 13}  # how replay finds the round's calls beside the villager's own request of the tick (minds.mind_key)
+WAITS = ("see", "noon", "dusk", "hungry", "free")
+WAIT_AT = {"noon": 72, "dusk": 108}
+WAIT_WORDS = {"noon": "at noon", "dusk": "at dusk", "hungry": "when I am hungry", "free": "when my work is done"}
+SAY_CHARS, DO_CHARS = 240, 120
+NOBODY = "nobody"
+TALK, REMIND = "talk", "remind"
+# a turn's actions that are done on the spot: one who speaks stays to hear the answer, so any other is not taken
+STAYS = ("wait", TALK, REMIND, "buy_food", "ask_kin", "ask_food", "buy_from", "steal")
+TURN_TOKENS = {"turn": 260, "dawn": 220}  # the room a life call's reply needs (llm.LLMMind.body)
+LIFE_KINDS = tuple(TURN_TOKENS)
+TURN_CLAUSES = {"wait": "wait carries on with what you are doing",
+                "seek": "seek goes to find a person, wherever they are, so you can speak with them",
+                TALK: "talk only says your words to the person in say_to, and nothing else happens",
+                REMIND: "remind asks the person in target, who is here, for what they owe you (say it in your words)"}
+NO_OPEN = "Open promises between you and {who}: none."
+
+
+def new_life() -> dict:
+    return {"triggers": [], "heard": None, "arrived": None, "seeking": None, "day": -1, "turns": 0, "replies": 0,
+            "next_turn": 0, "spoke_at": -TICKS_PER_DAY}
+
+
+def living_check(cfg) -> str | None:
+    """Why a `living` stake can't be a world's, or None."""
+    if not isinstance(cfg, dict) or set(cfg) != set(LIVING_DEFAULTS):
+        return f"living: the stake's keys are {sorted(LIVING_DEFAULTS)}"
+    who = cfg["who"]
+    if who != "all" and not (isinstance(who, list) and all(_is_int(i) and i >= 0 for i in who)
+                             and who == sorted(set(who))):
+        return 'living: who is "all" or a sorted list of villager ids'
+    if cfg["triggers"] not in TRIGGERS:
+        return f"living: triggers is one of {TRIGGERS}"
+    if not all(_is_int(cfg[k]) and cfg[k] >= 0 for k in LIVING_DEFAULTS if k not in ("who", "triggers")) \
+            or cfg["beat"] < 1 or cfg["waits"] < 1:
+        return "living: every count is a whole number, beat and waits at least 1"
+    return None
+
+
+def living_stake(pop: dict, seed: int, who=0, triggers: str = "self") -> dict:
+    """The stake a new world records: the defaults, with `who` a number of villagers (that many working adults, one a
+    household, those with the lowest scores on the world's own keyed stream `living:who`; 0 is everyone) or a list
+    of ids."""
+    cfg = {**LIVING_DEFAULTS, "triggers": triggers}
+    if isinstance(who, list):
+        cfg["who"] = sorted(set(who))
+    elif who:
+        rng, picked, fams = Rng(seed), [], set()
+        for a in sorted((a for a in pop["agents"] if a["role"] in WORKPLACE),
+                        key=lambda a: (rng.raw("living:who", a["id"]), a["id"])):
+            if a["family"] not in fams and len(picked) < who:
+                picked.append(a["id"])
+                fams.add(a["family"])
+        cfg["who"] = sorted(picked)
+    return cfg
+
+
+# ---------------------------------------------------------------------- prompts
+def how(kind: str, wait: bool) -> str:
+    """A life call's "How you act": the reply's shape. `wait`: the villager sets its own moments (triggers self)."""
+    lines = ["# How you act",
+             "You are one person living in a village. This is your own life: what you want, and what you do about it, "
+             "is up to you."]
+    if kind == "turn":
+        shape = ['"thought":"..."', '"say_to":"NAME or nobody"', '"say":"..."', '"action":"..."',
+                 '"target":"NAME or nobody"'] \
+            + (['"wait_for":"see|noon|dusk|hungry|free|nothing"', '"wait_who":"NAME or nobody"', '"wait_do":"..."']
+               if wait else [])
+        lines += ["Reply with JSON only: {" + ",".join(shape) + "}",
+                  "- say_to and say: to speak, name one person who is here and awake, and put your words in say. They "
+                  'hear exactly those words and may answer. To say nothing, use nobody and "".',
+                  "- action: the one thing you do now, from the list under Now. target names a person, or nobody. "
+                  "The world tells you what came of it.",
+                  "- Words move nothing: food and coin change hands only through an action. Speak only of things that "
+                  "happened; how you feel about them is yours to say."]
+        if wait:
+            lines.append("- wait_for: a moment you want a turn at, to act on this: see (when wait_who is where you "
+                         "are), noon, dusk, hungry, free (when your work is done), or nothing. wait_do: what you mean "
+                         "to do then.")
+    else:
+        lines += ['Reply with JSON only: {"waits":[{"for":"see|noon|dusk|hungry|free","who":"NAME or nobody","do":"..."}]}',
+                  "- waits: up to 3 moments today when you want to stop what you are doing and decide for yourself "
+                  "what to do. [] if there is none."]
+    lines.append("You only know what is written below. What people tell you may be true or not.")
+    return "\n".join(lines)
+
+
+def life_prompt(agent: dict, state: dict, kind: str, wait: bool, situation: str, block: str, told=(),
+                promises=None) -> tuple[str, dict]:
+    """A life call's prompt: the engine's sections with people by name, the moments it waits for, then "# Now"."""
+    files = render_files(agent, state, named=True)
+    eps = sorted(agent["episodes"], key=lambda e: (-e["importance"], -e["tick"]))[:8]
+    sections = {
+        "schema": how(kind, wait),
+        "soul": files["soul.md"],
+        "core": files["core.md"],
+        "goals": files["goals.md"],
+        "relationships": _fit_lines("# People I know", [x for x in files["relationships.md"].split("\n")[1:] if x], 150),
+        "beliefs": files["beliefs.md"],
+        "episodes": "# Earlier\n" + "\n".join(f"- {e['text']}" for e in eps),
+        "recent": files["recent.md"],
+        **({"promises": "\n".join(["# My promises"] + [f"- {x}" for x in promises])} if promises else {}),
+        **({"told": _fit_lines("# What I've been told", list(told), 200)} if told else {}),
+        **({"life": block} if block else {}),
+        "situation": f"# Now ({kind})\n{situation}",
+    }
+    prompt = "\n\n".join(sections.values())
+    return prompt, {name: tokens(text) for name, text in sections.items()}
+
+
+def shown(e: dict) -> dict:
+    """A villager's own line as an inhabitant's client gets it: in the shape of a line said aloud (`voiced`: to, says,
+    and turn "heard" for an answer), which a client already draws. The log keeps `spoke`."""
+    if e["kind"] != "spoke":
+        return e
+    d = e["data"]
+    return {**e, "kind": "voiced", "data": {"to": d["to"], "says": d["text"], **({"turn": "heard"} if d.get("depth") else {})}}
+
+
+# ---------------------------------------------------------------------- the layer
+class Living:
+    def _life(self) -> dict | None:
+        return self.state.get("stakes", {}).get("living")
+
+    def _alive(self, a: dict) -> bool:
+        """Whether `a` has turns of its own: named by the stake, and not a body a player holds."""
+        cfg = self._life()
+        return cfg is not None and (cfg["who"] == "all" or a["id"] in cfg["who"]) and not self._possessed(a)
+
+    def _self_set(self, a: dict) -> bool:
+        return self._life()["triggers"] == "self" and self._alive(a)
+
+    def _name_ids(self, ids) -> dict:
+        return {self.state["agents"][i]["name"]: i for i in ids}
+
+    # ------------------------------------------------------------------ one writer a body
+    def _exchange(self, *bodies):
+        """A line was just said to or by each of `bodies`: the dice and their own turns leave them be for `lock`."""
+        if self._life() is not None:
+            for a in bodies:
+                a["life"]["spoke_at"] = self.state["tick"]
+
+    def _in_exchange(self, a: dict, row: str = "lock") -> bool:
+        """Whether a line was said to or by `a` within the stake's `row` ticks (lock: the dice; once: its own turn)."""
+        cfg = self._life()
+        return cfg is not None and self.state["tick"] - a["life"]["spoke_at"] <= cfg[row]
+
+    # ------------------------------------------------------------------ private state, and its log
+    def _trigger(self, a: dict, when: str, who, do, eid: int) -> dict | None:
+        if when == "see" and (who is None or who == a["id"]):
+            return None
+        tr = {"when": when, "who": who if when == "see" else None,
+              "do": " ".join(do.split())[:DO_CHARS] if isinstance(do, str) else "", "tick": self.state["tick"],
+              "event": eid}
+        lf = a["life"]
+        lf["triggers"] = [t for t in lf["triggers"] if (t["when"], t["who"]) != (tr["when"], tr["who"])]
+        lf["triggers"] = (lf["triggers"] + [tr])[-self._life()["waits"]:]
+        return tr
+
+    def _fired(self, a: dict, tr: dict) -> bool:
+        tick, agents = self.state["tick"], self.state["agents"]
+        t, set_t = tick % TICKS_PER_DAY, tr["tick"]
+        if tr["when"] == "see":
+            o = agents[tr["who"]]
+            return not o["asleep"] and self._near(a, o)
+        if tr["when"] in WAIT_AT:
+            at = WAIT_AT[tr["when"]]
+            return t >= at and (tick // TICKS_PER_DAY > set_t // TICKS_PER_DAY or set_t % TICKS_PER_DAY < at)
+        if tr["when"] == "hungry":
+            return a["needs"]["hunger"] >= 600
+        return tick - set_t >= 6 and a["activity"] != "work" and a["override"] is None and a["intent"] is None
+
+    def _life_wake(self, a: dict):
+        """A new day: moments waited for two days lapse."""
+        if self._life() is None:
+            return
+        lf, tick = a["life"], self.state["tick"]
+        lapsed = [t["event"] for t in lf["triggers"] if tick - t["tick"] > 2 * TICKS_PER_DAY]
+        if lapsed:
+            lf["triggers"] = [t for t in lf["triggers"] if tick - t["tick"] <= 2 * TICKS_PER_DAY]
+            self._emit("life", "rule", a["id"], {"lapsed": lapsed}, lapsed)
+
+    def _waits_block(self, a: dict) -> str:
+        agents, trs = self.state["agents"], a["life"]["triggers"]
+        if not trs or not self._self_set(a):
+            return ""
+        moment = lambda t: f"when I see {agents[t['who']]['name']}" if t["when"] == "see" else WAIT_WORDS[t["when"]]  # noqa: E731
+        return "\n".join(["# What I am waiting for"] + [f"- {moment(t)}{': ' + t['do'] if t['do'] else ''}" for t in trs])
+
+    # ------------------------------------------------------------------ what a call is shown
+    def _ledger_said(self, a: dict, o: dict) -> list:
+        """What the ledger holds between `a` and `o`, each way, as it is said to `a`: open clauses, words broken and
+        not made good, and where there is neither, that nothing is open. Empty in a world without promises."""
+        if self._contract_params() is None:
+            return []
+        n = o["name"]
+        out = [f"{n} owes you {x}." for x in self._owed_said(o["id"], a["id"])]
+        out += [f"You owe {n} {x}." for x in self._owed_said(a["id"], o["id"])]
+        out += [f"{n} promised to come and find you {self._plan_x(r['clauses'][i], True)}." for r, i in self._owed(o["id"], a["id"])
+                if r["clauses"][i]["kind"] == "come"]
+        out += [f"You promised to come and find {n} {self._plan_x(r['clauses'][i], True)}." for r, i in self._owed(a["id"], o["id"])
+                if r["clauses"][i]["kind"] == "come"]
+        for by, to in ((o, a), (a, o)):
+            for bid in self._unmended(by["id"], to["id"])[-2:]:
+                owed = self.events[bid].data.get("owed")
+                if by is o:
+                    out.append(f"{n} promised you {offer_side(owed)} and has not handed it over." if owed else
+                               f"{n} promised to come and find you, and did not.")
+                else:
+                    out.append(f"You promised {n} {offer_side(owed)} and have not handed it over." if owed else
+                               f"You promised to come and find {n}, and did not.")
+        return out or [NO_OPEN.format(who=n)]
+
+    def _owes_me(self, a: dict, o: dict) -> list:
+        """What a `remind` to `o` rests on: the open clauses under which `o` owes `a` goods, and the `breach` events
+        by which `o` broke its word to `a` and hasn't made good, as event ids (contract events first)."""
+        if self._contract_params() is None:
+            return []
+        return sorted({r["id"] for r, i in self._owed(o["id"], a["id"]) if r["clauses"][i]["kind"] != "come"}) \
+            + self._unmended(o["id"], a["id"])
+
+    def _view_life(self, a: dict, occupancy: dict, extra=()) -> tuple[dict, dict]:
+        """A life call's view: the engine's, with the people it may name (by name) and the layer's own state."""
+        agents = self.state["agents"]
+        view = self._view(a, occupancy)
+        lf = a["life"]
+        ids = {k["id"] for k in view["kin"]} | {p["id"] for p in view["present"]} \
+            | set(shown_relationships(a, self.state, True)) \
+            | {t["who"] for t in lf["triggers"] if t["who"] is not None} | {i for i in extra if i is not None}
+        held = self.state.get("player", {}).get("agent")
+        if held is not None and self._near(a, agents[held]):
+            ids.add(held)
+        ids.discard(a["id"])
+        people = self._name_ids(sorted(ids))
+        view["people"] = sorted(ids)
+        view["life"] = {"wait": int(self._self_set(a)), "people": list(people),
+                        "triggers": json.loads(json.dumps(lf["triggers"])), "turns": lf["turns"],
+                        "alive": int(self._alive(a))}
+        return view, people
+
+    def _life_file(self, a: dict, kind: str, view: dict, situation: str, parents, apply):
+        told = self._told_lines(a, "plan") if self._relay() is not None else ()
+        mine = self._own_promises(a) if "contracts" in self.state else None
+        prompt, counts = life_prompt(a, self.state, kind, self._self_set(a), situation, self._waits_block(a), told, mine)
+        req = MindRequest(kind, a["id"], self.state["tick"], prompt, prompt_hash(prompt),
+                          json.loads(json.dumps(view)), attempt=ATTEMPT[kind])
+        return req, list(parents), sum(counts.values()), apply
+
+    def _life_head(self, a: dict, view: dict) -> str:
+        from .sim import carry_words
+        agents, tick = self.state["agents"], self.state["tick"]
+        m = (tick % TICKS_PER_DAY) * 10
+        where = f"You are at {a['place']}." if a["place"] else \
+            f"You are on your way to the {a['route']['to']}." if a["route"] else "You are out in the open, between places."
+        here = ", ".join(f"{agents[p['id']]['name']} ({p['role']}" + (", asleep" if agents[p["id"]]["asleep"] else "") + ")"
+                         for p in view["present"][:12])
+        return (f"{claim_rules.day_name(tick, TICKS_PER_DAY)}, {m // 60:02d}:{m % 60:02d}. {where} "
+                f"Hunger {a['needs']['hunger']}/1000. You carry {carry_words(a['inv']['food'], a['inv']['coin'])}.\n"
+                f"Here with you: {here or 'nobody'}.")
+
+    # ------------------------------------------------------------------ dawn
+    def _dawn_request(self, a: dict, occupancy: dict):
+        """As a living villager's plan is asked for: which moments of the day it wants a turn at (triggers self)."""
+        if self._life() is None or not self._self_set(a):
+            return
+        view, people = self._view_life(a, occupancy)
+        situation = self._life_head(a, view) + ("\nYou just woke. Which moments today do you want to stop at and "
+                                                "decide for yourself what to do? Name a person only if you have a "
+                                                "reason to see them.")
+        self.lives.append((a["id"], *self._life_file(
+            a, "dawn", view, situation, [a["rhythm_event"]],
+            lambda eid, out, a=a, people=people: self._dawn_apply(a, eid, out, people))))
+
+    def _dawn_apply(self, a: dict, eid: int, out: dict | None, people: dict):
+        set_ = []
+        waits = (out or {}).get("waits")
+        for w in (waits if isinstance(waits, list) else [])[:3]:
+            if isinstance(w, dict) and w.get("for") in WAITS:
+                who = people.get(w["who"]) if isinstance(w.get("who"), str) else None
+                tr = self._trigger(a, w["for"], who, w.get("do"), eid)
+                if tr is not None:
+                    set_.append(tr)
+        if set_:
+            self._emit("life", "rule", a["id"], {"waits": set_}, [eid])
+
+    # ------------------------------------------------------------------ the turn
+    def _maybe_turn(self, a: dict, occupancy: dict):
+        """After the engine's own occasions had their chance at this villager's one request of the tick."""
+        cfg = self._life()
+        if cfg is None or a["id"] in self.pending or self._possessed(a) \
+                or str(a["id"]) in self.state.get("inflight", {}):
+            return
+        from .sim import action_clauses
+        lf, tick, agents = a["life"], self.state["tick"], self.state["agents"]
+        day = tick // TICKS_PER_DAY
+        if lf["day"] != day:
+            lf.update({"day": day, "turns": 0, "replies": 0})
+        cause = who = detail = fired = None
+        parents, depth = [], 0
+        heard = lf["heard"]
+        if heard is not None:
+            lf["heard"] = None
+            if tick - heard["tick"] <= OCCASION_TICKS and lf["replies"] < cfg["max_replies"]:
+                cause, who, detail, parents, depth = "spoken", heard["who"], heard["text"], [heard["event"]], heard["depth"] + 1
+                lf["replies"] += 1
+        alive = self._alive(a)
+        # one responder a line: its own turn waits while a line said to it or by it is fresh, or its answer is owed
+        if cause is None and alive and cfg["triggers"] != "none" and lf["turns"] < cfg["max_turns"] \
+                and tick >= lf["next_turn"] and not self._in_exchange(a, "once") and (a["occasion"] or {}).get("why") != "spoken":
+            if lf["arrived"] is not None:
+                arr, lf["arrived"] = lf["arrived"], None
+                if tick - arr["tick"] <= OCCASION_TICKS:
+                    cause, who, parents = "arrived", arr["who"], [arr["event"]]
+                    detail = arr["do"]
+            if cause is None and cfg["triggers"] == "self":
+                fired = next((tr for tr in lf["triggers"] if self._fired(a, tr)), None)
+                if fired is not None:
+                    lf["triggers"] = [t for t in lf["triggers"] if t is not fired]
+                    tid = self._emit("trigger", "rule", a["id"], {"when": fired["when"], "who": fired["who"],
+                                                                  "do": fired["do"], "set": fired["event"]}, [fired["event"]])
+                    cause, who, detail, parents = "trigger", fired["who"], fired["do"], [tid]
+            if cause is None and cfg["triggers"] == "clock" and tick % cfg["beat"] == a["id"] % cfg["beat"]:
+                cause = "beat"
+            if cause is not None:
+                lf["turns"] += 1
+                lf["next_turn"] = tick + cfg["turn_gap"]
+        if cause is None:
+            return
+        view, people = self._view_life(a, occupancy, [who])
+        held = self.state.get("player", {}).get("agent")
+        say_ids = [p["id"] for p in view["present"] if not agents[p["id"]]["asleep"]]
+        if held is not None and held not in say_ids and held != a["id"] and self._near(a, agents[held]) and not agents[held]["asleep"]:
+            say_ids.append(held)
+        if not alive:
+            say_ids = [i for i in say_ids if i == who]
+        say_to = self._name_ids(say_ids)
+        owing = {i: self._owes_me(a, agents[i]) for i in say_ids} if alive else {}
+        owing = {i: ids for i, ids in owing.items() if ids}
+        if alive:
+            offer = [x for x in self._offer(a, view) if x in DELIBERATE_ACTIONS and x != "wait"]
+            offer += ([TALK] if say_ids else []) + ([REMIND] if owing else []) + ["wait"]
+        else:
+            offer = ["wait"]  # a called mind answers a line said to it, and no more
+        view["life"].update({"why": cause, "who": who, "detail": detail, "depth": depth, "offer": offer,
+                             "say_to": list(say_to)})
+        name = agents[who]["name"] if who is not None else ""
+        when = {"noon": "it is noon", "dusk": "it is dusk", "hungry": "you are hungry", "free": "your work is done",
+                "see": f"{name} is here with you"}
+        reason = {"spoken": f'{name} said to you: "{detail}"',
+                  "arrived": f"you set out to find {name}, and you are with them now" + (f" (you meant to: {detail})" if detail else ""),
+                  "trigger": (f"{when[fired['when']]}, a moment you were waiting for" + (f" (you meant to: {detail})" if detail else ""))
+                  if fired is not None else "",
+                  "beat": "time has passed, and it is your turn to decide what to do next"}[cause]
+        doing = VERBS.get(a["activity"], {}).get("words", {}).get("now", a["activity"].capitalize())
+        clauses = {**action_clauses(self._price()), **TURN_CLAUSES}
+        # the ledger's own word on what stands between it and whoever the turn is about, the player's body here, and
+        # anyone here who owes it (the re-ask probe, 2026-12-10: without it 10 of 45 free turns handed food over on
+        # an invented promise)
+        about = dict.fromkeys(i for i in (who, held if held in say_ids else None, *sorted(owing)) if i is not None)
+        ledger = "".join("\n" + " ".join(self._ledger_said(a, agents[i])) for i in about
+                         if self._contract_params() is not None)
+        situation = (self._life_head(a, view) + f"\nRight now: {doing}. " + self._economy(a).strip() + ledger
+                     + f"\nWhy it is your turn: {reason}.\nYour action happens now. "
+                     + ". ".join(clauses[x] for x in offer) + ".")
+        ctx = {"people": people, "say_to": say_to, "offer": offer, "depth": depth, "owing": owing, "tick": tick,
+               "re": parents[0] if cause == "spoken" else None, "do": detail if cause == "trigger" else "",
+               "fired": fired}
+        self.lives.append((a["id"], *self._life_file(a, "turn", view, situation, parents,
+                                                     lambda eid, out, a=a, ctx=ctx: self._turn_apply(a, eid, out, ctx))))
+
+    def _turn_apply(self, a: dict, eid: int, out: dict | None, ctx: dict):
+        out = out or {}
+        if self._possessed(a):  # a player took the body as the call was out: the turn is logged and nothing is done
+            return
+        if ctx["re"] is None and a["life"]["spoke_at"] >= ctx["tick"]:
+            # one responder a line: a line reached it (or it answered one) after this turn was filed. The turn lands
+            # silent and does nothing, and the moment it was for is kept for a later turn
+            if ctx["fired"] is not None:
+                a["life"]["triggers"] = (a["life"]["triggers"] + [ctx["fired"]])[-self._life()["waits"]:]
+            return self._receipt(a, eid, "turn", False, "spoken to first",
+                                 extra={"kept": ctx["fired"]["event"]} if ctx["fired"] is not None else None)
+        name = lambda k: out[k] if isinstance(out.get(k), str) else None  # noqa: E731
+        if self._self_set(a) and out.get("wait_for") in WAITS:
+            tr = self._trigger(a, out["wait_for"], ctx["people"].get(name("wait_who")), out.get("wait_do"), eid)
+            if tr is not None:
+                self._emit("life", "rule", a["id"], {"wait": tr}, [eid])
+        says, action = out.get("say"), out.get("action")
+        says = says if isinstance(says, str) and says.strip() else None
+        target = ctx["people"].get(name("target"))
+        if action == REMIND and action in ctx["offer"]:  # the words go to the one who owes, and cite what is owed
+            if target not in ctx["owing"]:
+                return self._receipt(a, eid, REMIND, False, "nothing owed by them")
+            if says is None:
+                return self._receipt(a, eid, REMIND, False, "no words")
+            return self._spoke(a, eid, target, says, ctx["depth"], ctx["re"], owed=ctx["owing"][target])
+        to = ctx["say_to"].get(name("say_to"))
+        if says is not None and to is not None:
+            # one who speaks stays to hear the answer: an action that would walk it off is not taken (the first paid
+            # world lost its answers to "target not here"); what it gives, asks or buys where it stands still is
+            held = action if action in ctx["offer"] and action not in STAYS else None
+            sid = self._spoke(a, eid, to, says, ctx["depth"], ctx["re"], held)
+            if sid is not None and held is not None:
+                return
+        if action not in ctx["offer"]:
+            self._receipt(a, eid, str(action), False, "unparseable or unknown action")
+        elif action == TALK:
+            if says is None or to is None:
+                self._receipt(a, eid, TALK, False, "no words")
+        elif action != "wait":  # a wait carries on: no receipt to read, and no step ends
+            self._resolve(a, {"action": action, "target": target}, eid, no_gift=self._talk_guard(a))
+            ov = a["override"]
+            if action == "seek" and ov is not None and ov.get("event") == eid:
+                a["life"]["seeking"] = {"who": target, "event": eid, "do": ctx["do"]}
+
+    def _spoke(self, a: dict, eid: int, target: int, text: str, depth: int, re_: int | None, held: str | None = None,
+               owed: list | None = None):
+        """One villager's line to someone here and awake: the listener hears those words, keeps them in its day, and
+        (but for a player's body, whose answer is the player's) gets a turn to answer while the exchange is short."""
+        agents, cfg = self.state["agents"], self._life()
+        t = agents[target]
+        if not self._near(a, t) and not self._inside(a, t):  # one that set off as the call was out is still in the place
+            return self._receipt(a, eid, "say", False, "target not here", extra={"to": target})
+        if t["asleep"]:
+            return self._receipt(a, eid, "say", False, "target asleep", extra={"to": target})
+        quoted = _quotable(" ".join(text.split()), SAY_CHARS)
+        sid = self._emit("spoke", "rule", a["id"], {"to": target, "text": quoted, "place": a["place"], "depth": depth,
+                                                     **({"re": re_} if re_ is not None else {}),
+                                                     **({"held": held} if held is not None else {}),
+                                                     **({"owed": list(owed)} if owed else {})},
+                         [eid] + (list(owed) if owed else []))
+        for x, y in ((a, t), (t, a)):
+            self._met(x, y["id"])
+            x["needs"]["loneliness"] = _clamp(x["needs"]["loneliness"] - 100)
+        self._note(target, f'{a["name"]} said to me: "{quoted}"')
+        self._note(a["id"], f'I said to {t["name"]}: "{quoted}"')
+        self._exchange(a, t)
+        if self._possessed(t):
+            self._listen(a, sid)  # it spoke to a player: it stands there a while, so the player can answer it
+        elif depth < cfg["max_depth"]:
+            t["life"]["heard"] = {"who": a["id"], "text": quoted, "event": sid, "depth": depth,
+                                  "tick": self.state["tick"]}
+            self._listen(t, sid)
+            self._listen(a, sid)
+        return sid
+
+    def _seek_ended(self, a: dict, step: dict, ok: bool):
+        """A deliberate step of a living villager has ended: where it is the seek its turn set out on and it found
+        them, it gets a turn there."""
+        if self._life() is None:
+            return
+        seek, a["life"]["seeking"] = a["life"]["seeking"], None
+        if seek is not None and step.get("event") == seek["event"] and ok:
+            a["life"]["arrived"] = {"who": seek["who"], "event": seek["event"], "do": seek["do"],
+                                    "tick": self.state["tick"]}

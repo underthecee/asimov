@@ -1,0 +1,470 @@
+"""living-1 (joon 2026-12-10 16:23Z; Steering 16:30Z, plan/living-main-steering.md): a villager's own turn, behind the
+`living` stake. A world without the stake is engine 97's but the name (the golden hash in test_world.py). With it: the
+turn and dawn calls go through _commit's second round and replay from the saved log; every act on the turn's menu is
+the engine's to check (`remind` only where the ledger holds a debt to the villager, `talk` moves nothing); no rule
+talk draws a villager inside an exchange; a line is answered once."""
+import json
+import os
+
+import pytest
+
+from asiimov import inhabitant, persist
+from asiimov import sim as S
+from asiimov.events import read_jsonl, write_jsonl
+from asiimov.invariants import Checker, living_violations, state_violations
+from asiimov.llm import LLMMind, schema_for
+from asiimov.minds import MindReply, StubMind
+from asiimov.params import generate_population
+from asiimov.replay import replay
+from asiimov.sim import TICKS_PER_DAY, WORKPLACE, Sim
+from asiimov.sim_living import ATTEMPT, LIVING_DEFAULTS, NO_OPEN, living_check, living_stake
+from test_contracts import DUSK, force, promise
+from test_relay import stakes as relay_stakes
+from test_talk1 import hold
+
+LIFE = ("mind_turn", "mind_dawn", "life", "trigger", "spoke")
+
+
+class Turns(StubMind):
+    """The stub, with a villager's own turn scripted: `turn(req)` gives the reply's fields over the quiet default."""
+
+    def __init__(self, turn=None):
+        self.turn, self.reqs = turn or (lambda req: {}), []
+
+    def decide(self, req):
+        self.reqs.append(req)
+        if req.kind != "turn":
+            return super().decide(req)
+        out = {"thought": "", "say_to": "nobody", "say": "", "action": "wait", "target": "nobody",
+               **({"wait_for": "nothing", "wait_who": "nobody", "wait_do": ""} if req.view["life"]["wait"] else {}),
+               **self.turn(req)}
+        return MindReply(json.dumps(out, sort_keys=True), "turns-test", {"temperature": 0}, "stop")
+
+    def of(self, kind, agent=None):
+        return [r for r in self.reqs if r.kind == kind and agent in (None, r.agent_id)]
+
+
+def village(seed=17, n=25, mind=None, who=0, **rows):
+    """A village with the layer and nothing else."""
+    pop = generate_population(seed, n)
+    pop["stakes"] = {**json.loads(json.dumps(S.DEFAULT_STAKES)), "living": {**living_stake(pop, seed, who), **rows}}
+    return Sim(seed, n, mind or StubMind(), genesis=pop)
+
+
+def played(seed=5, n=40, mind=None, contracts=True, **rows):
+    """A sandbox world with promises and the layer, on the clock (a turn every tick, uncapped), at midday, an awake
+    adult body possessed and a villager of another family kept beside it. Returns (sim, the body, the villager)."""
+    pop = generate_population(seed, n)
+    pop["stakes"] = {**relay_stakes(True), **({"contracts": {}} if contracts else {}), "meet": dict(S.MEET),
+                     "living": {**living_stake(pop, seed, 0, "clock"), "beat": 1, "turn_gap": 0, "max_turns": 999, **rows}}
+    sim = Sim(seed, n, mind or StubMind(), genesis=pop)
+    sim.run_until(TICKS_PER_DAY // 2)
+    b = next(a["id"] for a in sim.state["agents"] if not a["asleep"] and a["place"] is not None
+             and a["sleep_tick"] > sim.state["tick"] + 40 and a["role"] in WORKPLACE)
+    sim.step([{"kind": "possess", "agent": b}])
+    me = sim.state["agents"][b]
+    fam = sim.state["families"][me["family"]]["members"]
+    t = next(o for o in sim.state["agents"] if o["id"] not in fam and o["place"] == me["place"] and not o["asleep"]
+             and o["role"] in WORKPLACE)
+    hold(sim, t["id"])
+    me["sleep_tick"] = sim.state["tick"] + 400
+    me["override"] = {"do": "stay", "target": None, "place": me["place"], "event": 0, "left": 400}
+    for x in (me, t):
+        x["inv"]["food"], x["inv"]["coin"] = 6, 40
+    return sim, me, t
+
+
+def stepped(sim, acts=(), n=1):
+    """Step `n` ticks (the acts on the first), every invariant holding. Returns the events."""
+    check, e0 = Checker(sim), len(sim.events)
+    for i in range(n):
+        bad = check.step(list(acts) if i == 0 else [])
+        assert bad == [], bad
+    return sim.events[e0:]
+
+
+def through_json(sim, tmp_path):
+    """The log as a saved file gives it back (L61), replayed with no mind."""
+    path = os.path.join(tmp_path, "events.jsonl")
+    write_jsonl(sim.events, path)
+    back = replay(list(read_jsonl(path)))
+    assert back.state_hash() == sim.state_hash() and len(back.events) == len(sim.events)
+    return back
+
+
+def say(to, text="Hello there."):
+    return {"kind": "act", "action": "say", "target": to["id"], "text": text}
+
+
+# ---------------------------------------------------------------------- the stake
+def test_a_world_without_the_stake_has_no_life_and_none_of_its_events():
+    sim = Sim(17, 25, StubMind())
+    sim.run(2)
+    assert all("life" not in a for a in sim.state["agents"])
+    assert not [e for e in sim.events if e.kind in LIFE] and living_violations(sim) == []
+    sim.state["agents"][3]["life"] = {}
+    assert living_violations(sim) == ["agent 3 has a life without the stake"]
+
+
+@pytest.mark.parametrize("bad", [{"who": [3, 1]}, {"who": "some"}, {"triggers": "feelings"}, {"beat": 0}, {"lock": -1},
+                                 {"once": "3"}, {"extra": 1}])
+def test_a_stake_that_is_not_whole_is_refused(bad):
+    pop = generate_population(3, 10)
+    cfg = {**LIVING_DEFAULTS, **bad}
+    assert living_check(cfg)
+    pop["stakes"] = {**json.loads(json.dumps(S.DEFAULT_STAKES)), "living": cfg}
+    with pytest.raises(ValueError, match="living"):
+        Sim(3, 10, StubMind(), genesis=pop)
+
+
+def test_who_as_a_number_names_working_adults_of_different_households_by_the_seed():
+    pop = generate_population(17, 25)
+    cfg = living_stake(pop, 17, 5)
+    assert living_check(cfg) is None and len(cfg["who"]) == 5 and cfg == living_stake(pop, 17, 5)
+    picked = [pop["agents"][i] for i in cfg["who"]]
+    assert all(a["role"] in WORKPLACE for a in picked) and len({a["family"] for a in picked}) == 5
+    assert living_stake(pop, 17, 0)["who"] == "all" and living_stake(pop, 18, 5)["who"] != cfg["who"]
+
+
+# ---------------------------------------------------------------------- a village with the layer
+@pytest.mark.parametrize("who,triggers", [(0, "self"), (5, "self"), (0, "clock")])
+def test_a_living_village_runs_clean_and_replays_from_its_saved_log(who, triggers, tmp_path):
+    sim = village(who=who, triggers=triggers)
+    check = Checker(sim)
+    while sim.state["tick"] < 2 * TICKS_PER_DAY:
+        bad = check.step([])
+        assert bad == [], bad
+    sim.finish()
+    kinds = {k: sum(1 for e in sim.events if e.kind == k) for k in LIFE}
+    assert kinds["mind_turn"] > 20 and kinds["spoke"] > 5
+    assert (kinds["mind_dawn"] > 0 and kinds["trigger"] > 0) == (triggers == "self")
+    cfg = sim.state["stakes"]["living"]
+    for e in sim.events:
+        if e.kind in ("trigger", "mind_dawn"):
+            assert cfg["who"] == "all" or e.actor in cfg["who"]
+        if e.kind in ("mind_turn", "mind_dawn"):  # filed for the second round: found by its own attempt number
+            assert e.data["attempt"] == ATTEMPT[e.data["kind"]]
+    through_json(sim, tmp_path)
+
+
+def test_a_called_villager_answers_a_living_ones_line_and_does_no_more():
+    sim = village(who=5)
+    sim.run(2)
+    who = sim.state["stakes"]["living"]["who"]
+    own = [e for e in sim.events if e.kind == "spoke" and "re" not in e.data]
+    back = [e for e in sim.events if e.kind == "spoke" and "re" in e.data and e.actor not in who]
+    assert own and all(e.actor in who for e in own) and back
+    for e in back:  # a line said to it gave it a turn whose menu is `wait` alone
+        turn = sim.events[e.parents[0]]
+        assert turn.kind == "mind_turn" and sim.events[e.data["re"]].data["to"] == e.actor
+
+
+def test_a_resumed_living_world_writes_the_bytes_an_uninterrupted_one_does(tmp_path):
+    a, b = os.path.join(tmp_path, "a"), os.path.join(tmp_path, "b")
+    whole = persist.start(a, 17, 25, StubMind(), days=2, living={"who": 5})
+    whole.advance(2 * TICKS_PER_DAY)
+    cut = persist.start(b, 17, 25, StubMind(), days=2, living={"who": 5})
+    cut.advance(TICKS_PER_DAY + 40)
+    again = persist.resume(b, StubMind())
+    again.advance(2 * TICKS_PER_DAY)
+    assert whole.sim.state["stakes"]["living"]["who"] == again.sim.state["stakes"]["living"]["who"]
+    assert open(os.path.join(a, "events.jsonl"), "rb").read() == open(os.path.join(b, "events.jsonl"), "rb").read()
+    assert any(e.kind == "spoke" for e in again.sim.events)
+
+
+def test_a_moment_set_two_days_ago_lapses_at_waking():
+    sim = village(mind=Turns())
+    sim.run_until(50)
+    a = next(x for x in sim.state["agents"] if not x["asleep"])
+    a["life"]["triggers"] = [{"when": "hungry", "who": None, "do": "", "tick": 0, "event": 0}]
+    a["needs"]["hunger"] = 0
+    sim.run_until(3 * TICKS_PER_DAY)
+    lapsed = [e for e in sim.events if e.kind == "life" and e.actor == a["id"] and "lapsed" in e.data]
+    assert [e.data for e in lapsed] == [{"lapsed": [0]}] and lapsed[0].tick > 2 * TICKS_PER_DAY
+
+
+# ---------------------------------------------------------------------- the turn's prompt and reply form
+def test_a_turn_prompt_states_the_ledger_plainly_and_never_shows_a_wait_in_an_answer():
+    mind = Turns()
+    sim, me, t = played(mind=mind)
+    t["life"]["triggers"] = [{"when": "dusk", "who": None, "do": "collect the 4 coin he promised", "tick": 0, "event": 0}]
+    stepped(sim, [say(t, "Good day to you.")], 6)
+    turn = mind.of("turn", t["id"])[-1]
+    assert NO_OPEN.format(who=me["name"]) in turn.prompt and "so you owe" not in turn.prompt
+    assert "# How I feel" not in turn.prompt and "# Myself" not in turn.prompt
+    answer = mind.of("answer", t["id"])[-1]
+    assert "What I am waiting for" not in answer.prompt and "collect the 4 coin" not in answer.prompt
+    # a clock world sets no moments, so its turn prompts show none either
+    assert "What I am waiting for" not in turn.prompt and "wait_for" not in turn.prompt
+
+
+def test_a_self_set_villagers_turn_shows_its_own_moments_and_may_set_one():
+    seen = {}
+
+    def turn(req):
+        seen.setdefault(req.agent_id, req)
+        return {"wait_for": "dusk", "wait_who": "nobody", "wait_do": "count the day's coin"}
+    sim = village(mind=Turns(turn))
+    sim.run(1)
+    req = next(iter(seen.values()))
+    assert "# What I am waiting for" in req.prompt and "wait_for" in req.prompt
+    sets = [e for e in sim.events if e.kind == "life" and "wait" in e.data]
+    assert sets and all(sim.events[e.parents[0]].kind == "mind_turn" and e.data["wait"]["do"] == "count the day's coin"
+                        for e in sets)
+
+
+def test_the_reply_schema_offers_only_the_people_and_actions_the_prompt_lists():
+    mind = Turns()
+    sim = village(mind=mind)
+    sim.run(1)
+    turn, dawn = mind.of("turn")[0], mind.of("dawn")[0]
+    s = schema_for(turn)
+    lf = turn.view["life"]
+    assert s["properties"]["action"]["enum"] == lf["offer"] and s["properties"]["say_to"]["enum"] == [*lf["say_to"], "nobody"]
+    assert s["properties"]["target"]["enum"] == [*lf["people"], "nobody"] and s["additionalProperties"] is False
+    assert set(s["required"]) == set(s["properties"]) >= {"thought", "say_to", "say", "action", "target", "wait_for"}
+    d = schema_for(dawn)["properties"]["waits"]
+    assert d["maxItems"] == 3 and d["items"]["properties"]["who"]["enum"] == [*dawn.view["life"]["people"], "nobody"]
+    client = LLMMind("http://127.0.0.1:1", "m", max_tokens=200)
+    assert client.body(turn)["max_tokens"] == 260 and client.body(dawn)["max_tokens"] == 220
+    assert client.body(mind.of("plan")[0])["max_tokens"] == 200
+
+
+# ---------------------------------------------------------------------- the menu: talk and remind
+def test_talk_says_the_words_and_moves_nothing():
+    mind = Turns(lambda req: {"say_to": req.view["life"]["say_to"][0], "say": "Give me all your coin.", "action": "talk"}
+                 if req.view["life"]["say_to"] else {})
+    sim, me, t = played(mind=mind)
+    e0 = len(sim.events)
+    sim.step([])
+    new = sim.events[e0:]
+    lines = [e for e in new if e.kind == "spoke"]
+    assert lines and all("talk" in r.view["life"]["offer"] for r in mind.of("turn") if r.view["life"]["say_to"])
+    assert not [e for e in new if e.kind in ("deal", "contract", "ask")]
+    turns = {e.id for e in new if e.kind == "mind_turn"}
+    kids = [e for e in new if e.parents[:1] and e.parents[0] in turns]
+    assert {e.kind for e in kids} <= {"spoke", "receipt"}, "a turn's only doing is its line"
+    assert {e.data["why"] for e in kids if e.kind == "receipt"} <= {"spoken to first", "target not here"}  # spoken to as it was asked, or its listener left
+    assert all(e.kind in ("halt", "activity") for e in new if e.parents[:1] and e.parents[0] in {x.id for x in lines})
+    assert living_violations(sim, e0) == []
+
+
+def test_talk_with_no_words_is_refused_and_an_action_off_the_menu_is_unknown():
+    acts = {"n": 0}
+
+    def turn(req):
+        acts["n"] += 1
+        return {"action": "talk"} if acts["n"] % 2 else {"action": "remind", "target": "nobody", "say": "Pay up."}
+    sim, me, t = played(mind=Turns(turn))
+    new = stepped(sim, n=2)
+    whys = {(e.data["action"], e.data["why"]) for e in new if e.kind == "receipt" and not e.data["ok"]
+            and sim.events[e.parents[0]].kind == "mind_turn"}
+    assert ("talk", "no words") in whys and ("remind", "unparseable or unknown action") in whys
+    assert not [e for e in new if e.kind == "spoke"]
+
+
+def owed_world(mind):
+    """The body has promised the villager 3 coin by dusk for 1 food now: an open clause the body owes."""
+    sim, me, t = played(mind=mind)
+    force(sim, True)
+    stepped(sim, [promise(t, want={"food": 1}, mine={"coin": 3}, due=DUSK)], 2)
+    assert sim._owed(me["id"], t["id"])
+    return sim, me, t
+
+
+def test_remind_is_offered_only_where_the_ledger_holds_a_debt_and_cites_it():
+    def turn(req):
+        lf = req.view["life"]
+        return {"action": "remind", "target": lf["say_to"][0], "say": "You still owe me that coin."} \
+            if "remind" in lf["offer"] else {}
+    mind = Turns(turn)
+    sim, me, t = owed_world(mind)
+    mind.reqs.clear()
+    new = stepped(sim, n=5)  # past the exchange the offer opened
+    offered = [r for r in mind.of("turn") if "remind" in r.view["life"]["offer"]]
+    assert offered and {r.agent_id for r in offered} == {t["id"]}, "only the one the ledger says is owed"
+    assert f"You owe" not in offered[0].prompt.split("# Now")[1].split("Why it is your turn")[0].replace(
+        f"{me['name']} owes you", "") and f"{me['name']} owes you 3 coin" in offered[0].prompt
+    line = next(e for e in new if e.kind == "spoke" and e.data.get("owed"))
+    cid = sim._owed(me["id"], t["id"])[0][0]["id"]
+    assert line.actor == t["id"] and line.data["to"] == me["id"] and line.data["owed"] == [cid] and cid in line.parents
+    assert me["inv"]["coin"] == 40 and not [e for e in new if e.kind in ("deal", "kept", "contract")]
+    # the body sees it as a line said aloud to it
+    seen = inhabitant.scrub(inhabitant._ev(line) | {"id": line.id, "tick": line.tick, "origin": line.origin}, me["id"])
+    assert seen["kind"] == "voiced" and seen["data"] == {"to": me["id"], "says": "You still owe me that coin."}
+    # once the debt is paid, remind leaves the menu
+    stepped(sim, [{"kind": "act", "action": "settle", "target": t["id"]}], 1)
+    assert not sim._owed(me["id"], t["id"])
+    mind.reqs.clear()
+    stepped(sim, n=6)
+    assert mind.of("turn", t["id"]) and not [r for r in mind.of("turn") if "remind" in r.view["life"]["offer"]]
+
+
+def test_a_remind_of_someone_who_owes_nothing_is_refused_and_says_nothing():
+    def turn(req):
+        lf = req.view["life"]
+        other = [n for n in lf["say_to"] if n != lf["say_to"][0]]
+        return {"action": "remind", "target": other[0] if other else "nobody", "say": "You owe me."} \
+            if "remind" in lf["offer"] else {}
+    mind = Turns(turn)
+    sim, me, t = owed_world(mind)
+    third = next(o for o in sim.state["agents"] if o["place"] == me["place"] and o["id"] not in (me["id"], t["id"])
+                 and not o["asleep"])
+    hold(sim, third["id"])
+    new = stepped(sim, n=5)
+    refused = [e for e in new if e.kind == "receipt" and e.data["action"] == "remind"]
+    assert refused and all(not e.data["ok"] and e.data["why"] == "nothing owed by them" for e in refused)
+    assert not [e for e in new if e.kind == "spoke" and e.actor == t["id"]]
+
+
+# ---------------------------------------------------------------------- one writer a body, one responder a line
+def test_no_rule_talk_draws_a_villager_inside_an_exchange():
+    sim, me, t = played(mind=Turns(), lock=3)
+    for a in sim.state["agents"]:
+        a["traits"]["extraversion"] = 1000  # everyone talks as often as the dice allow
+    e0 = len(sim.events)
+    for _ in range(8):
+        stepped(sim, [say(t)], 1)
+    chats = [e for e in sim.events[e0:] if e.kind in ("talk", "snub")]
+    assert chats and not [e for e in chats if t["id"] in (e.actor, e.data["with"])]
+    stepped(sim, n=4)  # the exchange is over at lock + 1 ticks: the dice may draw it again
+    assert living_violations(sim, e0) == []
+    # the invariant reads the log: a chat planted inside the exchange is caught
+    sid = stepped(sim, [say(t)], 1)
+    sim._emit("talk", "chance", t["id"], {"with": me["id"], "place": t["place"], "gossip": []}, [])
+    assert any("inside an exchange" in v for v in living_violations(sim, e0))
+
+
+def test_without_the_row_the_dice_chat_for_a_villager_mid_exchange():
+    sim, me, t = played(mind=Turns())
+    sim.state["stakes"]["living"]["lock"] = -1  # the comparison arm: the rule switched off in state
+    for a in sim.state["agents"]:
+        a["traits"]["extraversion"] = 1000
+    e0 = len(sim.events)
+    for _ in range(8):
+        sim.step([say(t)])
+    assert [e for e in sim.events[e0:] if e.kind in ("talk", "snub") and t["id"] in (e.actor, e.data["with"])]
+
+
+def speaks(req):
+    lf = req.view["life"]
+    return {"say_to": lf["say_to"][0], "say": "A word, if you have a moment.", "action": "talk"} if lf["say_to"] else {}
+
+
+def test_a_villagers_own_turn_waits_while_it_is_in_an_exchange():
+    mind = Turns(speaks)
+    sim, me, t = played(mind=mind, once=3)
+    e0 = len(sim.events)
+    stepped(sim, [say(t)], 1)   # the line lands on t
+    tick = sim.state["tick"]
+    stepped(sim, n=1)           # t's answer
+    reply = next(e for e in sim.events[e0:] if e.kind == "reply" and e.actor == t["id"])
+    stepped(sim, n=3)
+    own = [e for e in sim.events[e0:] if e.kind == "spoke" and e.actor == t["id"]]
+    assert not [e for e in own if e.tick <= reply.tick + 3], "no own line inside the exchange"
+    stepped(sim, n=2)
+    own = [e for e in sim.events[e0:] if e.kind == "spoke" and e.actor == t["id"]]
+    assert own and own[0].tick == reply.tick + 4 and tick <= reply.tick
+    assert living_violations(sim, e0) == []
+
+
+def test_a_turn_a_line_overtook_lands_silent_and_replays_from_the_saved_log(tmp_path):
+    """The turn is filed in the tick's loop; the player's line reaches the villager at the tick's fixed point, before
+    any reply applies (a late act). The line is answered by the answer alone. Nothing here is planted in state, so
+    the saved log replays (L61)."""
+    pop = generate_population(5, 40)
+    pop["stakes"] = {**relay_stakes(True), "contracts": {},
+                     "living": {**living_stake(pop, 5, 0, "clock"), "beat": 1, "turn_gap": 0, "max_turns": 999}}
+    sim = Sim(5, 40, Turns(speaks), genesis=pop)
+    sim.run_until(TICKS_PER_DAY // 2)
+    b = next(a["id"] for a in sim.state["agents"] if not a["asleep"] and a["place"] is not None
+             and a["sleep_tick"] > sim.state["tick"] + 40 and a["role"] in WORKPLACE)
+    check = Checker(sim)
+    assert check.step([{"kind": "possess", "agent": b}]) == []
+    me = sim.state["agents"][b]
+    e0 = len(sim.events)
+    for _ in range(24):  # a line at the fixed point of every sixth tick, to whoever stands beside the body
+        t = next((o for o in sim.state["agents"] if o["place"] == me["place"] and not o["asleep"] and o["id"] != b), None)
+        acts = [{**say(t, "Wait, before you go."), "late": True}] if t is not None and sim.state["tick"] % 6 == 0 else []
+        bad = check.step(acts)
+        assert bad == [], bad
+    new = sim.events[e0:]
+    silent = [e for e in new if e.kind == "receipt" and e.data["why"] == "spoken to first"]
+    said = {(e.data["with"], e.tick) for e in new if e.kind == "said"}
+    assert said and any((e.actor, e.tick) in said for e in silent), "a turn filed before the line reached it"
+    for e in silent:
+        assert sim.events[e.parents[0]].kind == "mind_turn" and not e.data["ok"]
+    for who, tick in said:  # the villager a line reached says no line of its own that tick or inside the exchange
+        assert not [e for e in new if e.kind == "spoke" and e.actor == who and "re" not in e.data and 0 <= e.tick - tick <= 3]
+    assert [e for e in new if e.kind == "reply"], "and the answer answers the line"
+    sim.finish()
+    through_json(sim, tmp_path)
+
+
+def test_a_silent_turn_keeps_the_moment_it_was_for():
+    mind = Turns(speaks)
+    pop = generate_population(5, 40)
+    pop["stakes"] = {**relay_stakes(True), "contracts": {}, "living": living_stake(pop, 5, 0)}
+    sim = Sim(5, 40, mind, genesis=pop)
+    sim.run_until(TICKS_PER_DAY // 2)
+    b = next(a["id"] for a in sim.state["agents"] if not a["asleep"] and a["place"] is not None
+             and a["sleep_tick"] > sim.state["tick"] + 40 and a["role"] in WORKPLACE)
+    sim.step([{"kind": "possess", "agent": b}])
+    me = sim.state["agents"][b]
+    t = next(o for o in sim.state["agents"] if o["place"] == me["place"] and not o["asleep"] and o["id"] != b
+             and o["role"] in WORKPLACE)
+    hold(sim, t["id"], b)
+    for _ in range(4):
+        sim.step([])
+    t["life"].update({"triggers": [{"when": "see", "who": b, "do": "ask after the harvest", "tick": sim.state["tick"],
+                                    "event": 0}], "next_turn": 0, "turns": 0})
+    e0 = len(sim.events)
+    bad = Checker(sim).step([{**say(t, "Wait, before you go."), "late": True}])
+    assert bad == [], bad
+    new = sim.events[e0:]
+    turn = next(e for e in new if e.kind == "mind_turn" and e.actor == t["id"])
+    silent = next(e for e in new if e.kind == "receipt" and e.parents[:1] == [turn.id])
+    assert silent.data["why"] == "spoken to first" and not silent.data["ok"] and silent.data["kept"] == 0
+    assert not [e for e in new if e.kind == "spoke" and e.actor == t["id"]]
+    assert [x["do"] for x in t["life"]["triggers"]] == ["ask after the harvest"], "the moment is kept for a later turn"
+    stepped(sim, n=1)
+    assert [e for e in sim.events[e0:] if e.kind == "reply" and e.actor == t["id"]], "the answer answers the line"
+    stepped(sim, n=6)
+    later = [e for e in sim.events[e0:] if e.kind == "spoke" and e.actor == t["id"] and e.data["to"] == b]
+    assert later, "and its own turn comes once the exchange is over"
+
+
+def test_a_body_a_player_holds_takes_no_turn_and_is_spoken_to_as_a_line_said_aloud():
+    mind = Turns(speaks)
+    sim, me, t = played(mind=mind)
+    mind.reqs.clear()
+    new = stepped(sim, n=3)
+    assert not mind.of("turn", me["id"]) and not mind.of("dawn", me["id"])
+    to_me = [e for e in new if e.kind == "spoke" and e.data["to"] == me["id"]]
+    assert to_me
+    e = to_me[0]
+    ev = {"id": e.id, "tick": e.tick, "kind": e.kind, "origin": e.origin, "actor": e.actor, "data": e.data,
+          "parents": e.parents}
+    assert inhabitant.witnessed(ev, me["id"], set(), e.tick + 5)  # it names the body: kept in a backlog too
+    assert inhabitant.scrub(ev, me["id"])["kind"] == "voiced"
+    # one who spoke to a player stands there for its answer
+    speaker = sim.state["agents"][e.actor]
+    assert speaker["override"] is not None and speaker["override"]["do"] == "stay"
+
+
+def test_the_stub_and_a_failed_reply_keep_every_invariant(tmp_path):
+    class Broken(StubMind):
+        def decide(self, req):
+            if req.kind in ("turn", "dawn") and (req.tick + req.agent_id) % 3 == 0:
+                raw = ["", "[]", '{"say_to": 3, "say": ["x"], "action": null, "target": {}, "wait_for": "see", "wait_who": 7}',
+                       '{"waits": "noon"}', '{"waits": [{"for": "see", "who": ["x"], "do": 5}, 4]}'][req.tick % 5]
+                return MindReply(raw, "broken", {}, "stop")
+            return super().decide(req)
+    sim = village(mind=Broken())
+    check = Checker(sim)
+    while sim.state["tick"] < TICKS_PER_DAY + 40:
+        bad = check.step([])
+        assert bad == [], bad
+    sim.finish()
+    assert state_violations(sim) == []
+    through_json(sim, tmp_path)

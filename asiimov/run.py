@@ -57,6 +57,10 @@ def main():
                     "its economic act where the goods rule would buy (sim_choose.py)")
     ap.add_argument("--goods-work", action="store_true", help="make-work-real step 2, with --goods: work is a timed "
                     "act at a source (trees, field plots); woodcutters cut the wood (sim_work.py)")
+    ap.add_argument("--living", action="store_true", help="living-1, a new world only: villagers get turns of their "
+                    "own (sim_living.py)")
+    ap.add_argument("--living-who", type=int, default=0, help="with --living: how many villagers (0: everyone)")
+    ap.add_argument("--living-triggers", choices=["self", "clock"], default="self")
     ap.add_argument("--goods-coin-pct", type=int, default=None, help="choose-1: villagers start with this %% of coin")
     ap.add_argument("--goods-price", default=None, help="choose-1: posted prices, e.g. wood=3,tools=3,remedy=5")
     ap.add_argument("--out", default="runs/demo")
@@ -99,7 +103,8 @@ def main():
             player[day * TICKS_PER_DAY + 60] = [{"kind": "fire", "family": fam}]
         run = persist.start(args.out, args.seed, args.agents, mind, args.order, player, workers,
                             days=args.days or 3, mind_kind=args.mind,
-                            goods=goods)
+                            goods=goods,
+                            living={"who": args.living_who, "triggers": args.living_triggers} if args.living else None)
     if run.days is None:
         raise SystemExit(f"{args.out}/run.json records no planned length; pass --days")
     sim = run.sim
