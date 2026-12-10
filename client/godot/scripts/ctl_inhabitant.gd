@@ -136,6 +136,7 @@ var has_goods_stall := false
 var hover := {}              # {kind, id, label, pos}: what is under the pointer and what a click there would do
 var stall_once := false
 var convo_once := false     # --convo 1 (dev, screenshots): open the conversation stage once on the nearest hearer
+var words_only := false     # --words-only 1: hide person-directed action buttons (stage chips, E person items, pockets hand-over)
 var _stall_walk := -99       # the view tick a click's walk reached the goods stall: its page opens with the market's view
 var emotes := {}             # id -> an emote over their head for a moment (map_view._draw_emotes)
 # Lane 9 slice C: who spoke to you first, so Enter turns to them; whom you have talked with; and the story thread's
@@ -171,6 +172,7 @@ func setup(args: Dictionary) -> void:
 	deal_loan = str(args.get("deal", "")) == "loan"
 	stall_once = args.has("stall")
 	convo_once = args.has("convo")
+	words_only = str(args.get("words-only", "0")).to_lower() in ["1", "true", "yes"]
 	brief_on = Card.enabled(args, OS.has_feature("web"), game)
 	if game:
 		_build_slice_c(args)
@@ -1819,9 +1821,9 @@ func _e_key() -> void:
 			stall.close()
 		# a deal goes to whoever a typed line would go to now: the nearest in earshot, or the one your line names
 		var to: int = int(aim_now.get("to", -1)) if str(aim_now.get("how", "")) == "say" else near_to
-		e_items = Game.items(client.view, near_to, names, to, roles, goods_tbl)
+		e_items = Game.items(client.view, near_to, names, to, roles, goods_tbl, not words_only)
 		if e_items.is_empty():
-			_chat_note("Nothing to pick up, hand over or use here.")
+			_chat_note("Nothing to pick up or use here." if words_only else "Nothing to pick up, hand over or use here.")
 		return
 	e_items = Keys.items(client.view, reach, names, hearers().has(reach))
 
@@ -2121,7 +2123,8 @@ func _e_for_thing(id: int) -> void:
 	e_head = ""
 	e_sofar = ""
 	deal = {}
-	e_items = Words.thing_items(client.view, names).filter(func(x): return int(x.get("thing", -1)) == id)
+	e_items = Words.thing_items(client.view, names).filter(func(x):
+		return int(x.get("thing", -1)) == id and not (words_only and str(x.get("action", "")) == "hand"))
 	if e_items.is_empty():
 		_chat_note("Nothing to do with that here.")
 
@@ -2174,6 +2177,27 @@ func unhandled_input(ev: InputEvent) -> void:
 			return
 
 
+static func is_free_body(welcome: Dictionary, events: Array, me_id: int) -> bool:
+	## free-body (engine 96): whether this body has no hour and no bedtime. Reads an explicit flag on the welcome
+	## (if the server sends one) or a wake event for `me_id` carrying `free`.
+	var w = welcome.get("world", {})
+	if w is Dictionary and bool(w.get("free", false)):
+		return true
+	if bool(welcome.get("free", false)):
+		return true
+	var stakes = welcome.get("stakes", {})
+	if stakes is Dictionary:
+		var hold = stakes.get("hold", {})
+		if hold is Dictionary and bool(hold.get("free", false)):
+			return true
+	for e in events:
+		if str(e.get("kind", "")) == "wake" and e.get("actor") != null and int(e["actor"]) == me_id:
+			var d = e.get("data", {})
+			if d is Dictionary and bool(d.get("free", false)):
+				return true
+	return false
+
+
 func _refresh_inhabit() -> void:
 	var v: Dictionary = client.view
 	if v.is_empty():
@@ -2189,7 +2213,8 @@ func _refresh_inhabit() -> void:
 		trade_spin["want"]["food"].value = 1
 		ui["trade_later_on"].button_pressed = true  # the later row too, where the world holds promises
 	ui["you"].text = Words.status(v, client.me, per_day, got_past)
-	ui["plan"].text = Words.plan(v, per_day, names)
+	var free_now := is_free_body(client.welcome, client.seen_events, int(client.me.get("id", -1)))
+	ui["plan"].text = Words.plan(v, per_day, names, free_now)
 	here_at = Keys.tile(me_tiles())
 	ui["here"].text = Words.here(v, doing, halts, names, per_day, here_at)
 	ui["asked"].text = Words.asks(v, names, 1.0 / maxf(client.tps, 0.001))  # what waits on your answer, if anything

@@ -156,18 +156,21 @@ static func overheard(lines: Array, spots: Dictionary, me: Vector2, me_id: int) 
 	return false
 
 
-static func items(v: Dictionary, target: int, names: Dictionary, deal_to := -1, roles := {}, tbl = null) -> Array:
+static func items(v: Dictionary, target: int, names: Dictionary, deal_to := -1, roles := {}, tbl = null,
+		person_buttons := true) -> Array:
 	## The E list: the server's offer, cut to E_PERSON for the one beside you, the things in reach or in your
 	## hands, and E_HERE. Each {label, action, target[, thing]}. Nothing is added to the offer here. `deal_to`:
 	## whom a typed line would go to now (aim), offered a deal where the server lets you trade with them.
 	## economy-1 (`roles`: id -> trade; `tbl`: the goods table): buying a unit from the maker beside you at
 	## today's price, a remedy to take while sick, and the goods stall at the market, ahead of things in reach.
+	## When `person_buttons` is false (--words-only 1), person-directed acts (E_PERSON, buy_good, offer, hand) are
+	## omitted while world interactions (remedy, goods stall, take/drop/use things, buy_food, work) stay.
 	var t = tbl if tbl != null else GoodsTable.current
 	var offer: Dictionary = v.get("offer", {}) if v.get("offer") is Dictionary else {}
 	var out := []
 	var menu := LiveClient.menu(v)
 	var present := Words.near(v)
-	if target >= 0 and present.has(target):
+	if person_buttons and target >= 0 and present.has(target):
 		var who := str(names.get(target, "them"))
 		for it in menu:
 			if int(it["target"]) == target and it["action"] in E_PERSON:
@@ -183,7 +186,7 @@ static func items(v: Dictionary, target: int, names: Dictionary, deal_to := -1, 
 			else:
 				out.append({"label": "Buy 1 %s from %s · %d coin" % [t.label(gid, 1), who, GoodsTable.price(v, gid, t)],
 						"action": "buy_good", "target": target})
-	if deal_to >= 0 and Offer.can(v, deal_to):
+	if person_buttons and deal_to >= 0 and Offer.can(v, deal_to):
 		out.append({"label": "Offer %s a deal" % str(names.get(deal_to, "them")), "action": "offer", "target": deal_to})
 	if offer.has("take_remedy"):
 		var days := int(v.get("sick", 0))
@@ -191,6 +194,8 @@ static func items(v: Dictionary, target: int, names: Dictionary, deal_to := -1, 
 	if t != null and not t.is_empty() and v.get("stall") is Dictionary:
 		out.append({"label": "Goods stall: buy or sell", "action": "stall", "target": -1})
 	for it in Words.thing_items(v, names):
+		if not person_buttons and str(it.get("action", "")) == "hand":
+			continue
 		if int(it["target"]) < 0 or int(it["target"]) == target:
 			out.append(it)
 	for it in menu:

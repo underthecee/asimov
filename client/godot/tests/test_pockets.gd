@@ -227,6 +227,11 @@ func _init() -> void:
 	check(not bar.visible, "the strip shows before there is a view")
 	bar.free()
 
+	# words-only switch: suppresses pockets hand-over to a conversation partner
+	check(Pockets.can_hand(false, true, 4, {"hand": [4]}), "pockets can_hand off when buttons enabled")
+	check(not Pockets.can_hand(true, true, 4, {"hand": [4]}), "pockets can_hand stayed on under words-only")
+	check(not Pockets.can_hand(false, false, 4, {"hand": [4]}), "pockets can_hand without open convo")
+
 	_slice_b()
 
 	if bad.is_empty():
