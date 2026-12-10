@@ -190,7 +190,7 @@ func build() -> void:
 	row.add_theme_constant_override("v_separation", 8)
 	mcol.add_child(row)
 	for pair in [["Map (M)", "map"], ["Journal (J)", "journal"], ["Switch body", "switch"], ["Step out", "out"], ["Resume", "resume"]]:
-		var b := Look.chip(pair[0])
+		var b := Look.verb_button(pair[0], pair[1] == "resume", HORIZONTAL_ALIGNMENT_LEFT)
 		b.pressed.connect(_menu_pick.bind(pair[1]))
 		row.add_child(b)
 	_recap = _paper()
@@ -211,9 +211,9 @@ func _audio_row(parent: VBoxContainer, text: String, lo: float, hi: float) -> Ar
 	var check := CheckButton.new()
 	check.text = text
 	check.focus_mode = Control.FOCUS_NONE
-	check.add_theme_color_override("font_color", Look.PARCHMENT_INK)
-	check.add_theme_color_override("font_hover_color", Look.PARCHMENT_INK)
-	check.add_theme_color_override("font_pressed_color", Look.PARCHMENT_INK)
+	check.add_theme_color_override("font_color", Look.DOCK_TEXT)
+	check.add_theme_color_override("font_hover_color", Look.DOCK_TEXT)
+	check.add_theme_color_override("font_pressed_color", Look.DOCK_BRACKET)
 	row.add_child(check)
 	var slider := HSlider.new()
 	slider.min_value = lo
@@ -249,13 +249,14 @@ func _set_volume(db: float) -> void:
 
 func _paper() -> PanelContainer:
 	var p := PanelContainer.new()
-	p.add_theme_stylebox_override("panel", Look.parchment_panel())
+	p.add_theme_stylebox_override("panel", Look.dock_box(30.0, 26.0))
 	p.set_anchors_preset(Control.PRESET_CENTER)
 	p.mouse_filter = Control.MOUSE_FILTER_STOP
 	p.visible = false
+	p.draw.connect(func(): Look.brackets(p, Rect2(Vector2.ZERO, p.size), Look.DOCK_BRACKET, 8.0, 14.0, 2.0))
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 12)
-	col.custom_minimum_size = Vector2(440, 0)
+	col.add_theme_constant_override("separation", 14)
+	col.custom_minimum_size = Vector2(460, 0)
 	p.add_child(col)
 	add_child(p)
 	return p
@@ -264,7 +265,7 @@ func _paper() -> PanelContainer:
 func _title(text: String) -> Label:
 	var l := Label.new()
 	l.text = text
-	l.add_theme_color_override("font_color", Look.PARCHMENT_INK)
+	l.add_theme_color_override("font_color", Look.DOCK_TEXT)
 	l.add_theme_font_override("font", Look.bold())
 	l.add_theme_font_size_override("font_size", Look.FS + 6)
 	return l
@@ -276,7 +277,7 @@ func _text() -> RichTextLabel:
 	r.fit_content = true
 	r.scroll_active = false
 	r.focus_mode = Control.FOCUS_NONE
-	r.add_theme_color_override("default_color", Look.PARCHMENT_INK)
+	r.add_theme_color_override("default_color", Look.DOCK_MUTED)
 	r.add_theme_font_override("bold_font", Look.bold())
 	r.add_theme_font_size_override("normal_font_size", Look.FS_SMALL + 1)
 	r.add_theme_font_size_override("bold_font_size", Look.FS_SMALL + 1)
@@ -321,23 +322,25 @@ func _draw() -> void:
 	var a := beat_alpha(Time.get_ticks_msec() / 1000.0)
 	if a <= 0.0:
 		return
+	# Frameless arrival beat matching the Frame B landing screen: bare shadowed title, pale-gold hairline, premise.
 	var view := get_viewport_rect().size
-	var big := Look.FS + 23
+	var big := Look.FS + 25
 	var tw := Look.width(GAME_TITLE, big, Look.bold())
 	var sub := "%s  You are %s." % [PREMISE, _beat_name] if _beat_name != "" else PREMISE
 	var fs := Look.FS if Look.width(sub, Look.FS) <= view.x - 80.0 else Look.FS_SMALL
 	var sw := minf(Look.width(sub, fs), view.x - 80.0)
-	var w := maxf(tw, sw) + 48.0
-	var box := Rect2(Vector2((view.x - w) / 2.0, 70.0 - 10.0 * (1.0 - a)), Vector2(w, big + Look.FS + 46.0))
-	var sb := Look.parchment_flat(12)
-	sb.bg_color = Color(Look.PARCHMENT, 0.94 * a)
-	sb.border_color = Color(Look.PARCHMENT_EDGE, a)
-	sb.shadow_color = Color(0, 0, 0, 0.3 * a)
-	draw_style_box(sb, box)
-	draw_string(Look.bold(), Vector2((view.x - tw) / 2.0, box.position.y + big + 10.0), GAME_TITLE, HORIZONTAL_ALIGNMENT_LEFT, -1,
-			big, Color(Look.PARCHMENT_INK, a))
-	draw_string(ThemeDB.fallback_font, Vector2((view.x - sw) / 2.0, box.position.y + big + Look.FS + 26.0), sub,
-			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(Look.PARCHMENT_MUTED, a))
+	var top := 82.0 - 8.0 * (1.0 - a)
+	var sh := Color(0.03, 0.06, 0.09, 0.72 * a)
+	var tx := (view.x - tw) / 2.0
+	var ty := top + big
+	draw_string(Look.bold(), Vector2(tx, ty + 2.0), GAME_TITLE, HORIZONTAL_ALIGNMENT_LEFT, -1, big, sh)
+	draw_string(Look.bold(), Vector2(tx, ty), GAME_TITLE, HORIZONTAL_ALIGNMENT_LEFT, -1, big, Color(Look.DOCK_TEXT, a))
+	var rule_y := ty + 14.0
+	draw_line(Vector2(view.x / 2.0 - 36.0, rule_y), Vector2(view.x / 2.0 + 36.0, rule_y), Color(Look.DOCK_BRACKET, 0.85 * a), 1.5)
+	var sx := (view.x - sw) / 2.0
+	var sy := rule_y + Look.FS + 12.0
+	draw_string(ThemeDB.fallback_font, Vector2(sx, sy + 1.5), sub, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, sh)
+	draw_string(ThemeDB.fallback_font, Vector2(sx, sy), sub, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(Look.DOCK_TEXT, 0.94 * a))
 
 
 func menu_open() -> bool:
@@ -401,14 +404,14 @@ func show_recap(down: bool) -> void:
 	var head: Label = _recap.get_child(0).get_child(0)
 	head.text = "Your time as %s" % str(me.get("name", "a villager"))
 	var lines := recap_lines(stats if not stats.is_empty() else empty_stats(), ctl.names)
-	_recap_text.text = ("[color=#%s]The connection to the village ended.[/color]\n" % Look.PARCHMENT_BAD.to_html(false) if down else "") \
+	_recap_text.text = ("[color=#%s]The connection to the village ended.[/color]\n" % Look.BAD.to_html(false) if down else "") \
 			+ "\n".join(lines)
 	for c in _recap_buttons.get_children():
 		_recap_buttons.remove_child(c)
 		c.queue_free()
 	var web := OS.has_feature("web")
 	for pair in ([["Return to Aorangi", "leave"], ["Switch body", "leave"]] if web else [["Close", "quit"], ["Rejoin", "rejoin" if down else "back"]]):
-		var b := Look.chip(pair[0])
+		var b := Look.verb_button(pair[0], pair[1] in ["leave", "rejoin", "back"], HORIZONTAL_ALIGNMENT_LEFT)
 		b.pressed.connect(_recap_pick.bind(pair[1]))
 		_recap_buttons.add_child(b)
 	_recap.visible = true

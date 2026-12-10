@@ -457,6 +457,14 @@ const GOODS := {"wood": 0, "tools": 1, "remedy": 2}  # economy-1: the goods with
 const MAP_ICONS := {"plaza": 0, "market": 1, "workshop": 2, "field": 3, "woods": 4, "home": 5, "you": 6}
 
 
+static func face(mood: String) -> int:
+	## The EXPR face for a mood word (map_view.mood_of's, or EXPR's own names): sick looks worried, and one the
+	## sheet has no face for (tired, or a word it doesn't know) is the soft neutral face.
+	if EXPR.has(mood):
+		return int(EXPR[mood])
+	return int(EXPR["worried"]) if mood == "sick" else int(EXPR["neutral"])
+
+
 static func facing_of(delta: Vector2) -> int:
 	## The sheet's row for a step along `delta` (screen axes, y down): 0 south, 1 west, 2 east, 3 north.
 	if delta.length_squared() < 0.0001:

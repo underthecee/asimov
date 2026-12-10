@@ -2,11 +2,14 @@
 # Lane 9 slice B, the living world on the map (map_view.gd): talk between villagers is drawn quieter than a line
 # to you or your own, whom you wait on for an answer (a line or an offer) is known once each and in order, one
 # turns to face you along the larger axis, and an edge mark for something off the screen sits on the edge toward
-# it, inside the margin.
+# it, inside the margin. Lane 10A: one standing awake breathes (idle_bob), how someone feels is read from the view
+# (mood_of, Art.face), the edge mark keeps off the top left plate and the stage (clamp_compass), and slice 3's
+# awaiting_reply counts as waiting on someone.
 extends SceneTree
 
 const MapView := preload("res://scripts/map_view.gd")
 const Look := preload("res://scripts/game_look.gd")
+const Art := preload("res://scripts/art.gd")
 
 var bad := []
 
@@ -73,6 +76,98 @@ func _init() -> void:
 	var dir: Vector2 = Vector2(-500, 1500) - view / 2.0
 	check(absf(Vector2.from_angle(m["angle"]).cross(dir.normalized())) < 0.001, "the angle doesn't point at it")
 	check(absf((m["pos"] - view / 2.0).normalized().cross(dir.normalized())) < 0.001, "the mark isn't on the line to it")
+
+	# 5. Breathing: none asleep or walking; small, smooth, never under the ground, each on their own beat.
+	for px in [12.0, 30.0, 50.0, 90.0]:
+		var top := 0.0
+		var lo := INF
+		for i in 400:
+			var t := i * 0.013
+			var b := MapView.idle_bob(t, 7, px, false, false)
+			check(b >= 0.0 and b <= px * 0.025 + 0.0001 and b <= 1.0 + 0.0001, "bob out of range at px %s: %s" % [px, b])
+			check(absf(MapView.idle_bob(t + 0.016, 7, px, false, false) - b) < 0.05, "bob jumps at px %s t %s" % [px, t])
+			top = maxf(top, b)
+			lo = minf(lo, b)
+			check(MapView.idle_bob(t, 7, px, true, false) == 0.0, "a sleeper breathes")
+			check(MapView.idle_bob(t, 7, px, false, true) == 0.0, "a walker breathes on top of its step")
+			check(MapView.idle_bob(t, 7, px, true, true) == 0.0, "a sleepwalker breathes")
+		check(top - lo > 0.2, "no breath at px %s: %s..%s" % [px, lo, top])
+		if px >= 40.0:
+			check(top >= 0.55 and top <= 1.0 + 0.0001, "breath isn't 0.6 to 1px at px %s: %s" % [px, top])
+	check(not is_equal_approx(MapView.idle_bob(1.0, 3, 50.0, false, false), MapView.idle_bob(1.0, 4, 50.0, false, false)),
+			"two villagers breathe in step")
+
+	# 6. How someone looks to feel.
+	check(MapView.mood_of({}) == "", "a plain villager has a mood")
+	check(MapView.mood_of({"id": 3, "role": "farmer", "pos": [1, 2]}) == "", "a view entry with no cue has a mood")
+	for word in ["happy", "glad", "warm", "grateful", "Grateful", " glad "]:
+		check(MapView.mood_of({"mood": word}) == "happy", "%s isn't happy" % word)
+	for word in ["worried", "anxious", "upset", "tense", "angry", "ANXIOUS"]:
+		check(MapView.mood_of({"mood": word}) == "worried", "%s isn't worried" % word)
+	for word in ["tired", "weary"]:
+		check(MapView.mood_of({"feeling": word}) == "tired", "%s isn't tired" % word)
+	check(MapView.mood_of({"mood": "a little anxious, today"}) == "worried", "a mood phrase isn't read")
+	check(MapView.mood_of({"mood": "glad", "sick": true}) == "happy", "a said mood doesn't win")
+	check(MapView.mood_of({"mood": "", "feeling": "weary"}) == "tired", "feeling isn't read when mood is empty")
+	check(MapView.mood_of({"mood": "pensive", "sick": true}) == "sick", "an unknown word hides sickness")
+	check(MapView.mood_of({"mood": 5}) == "", "a number for a mood is a mood")
+	check(MapView.mood_of({"sick": true}) == "sick" and MapView.mood_of({"sick": 2}) == "sick", "sick isn't read")
+	check(MapView.mood_of({"sick": false}) == "" and MapView.mood_of({"sick": 0}) == "", "not sick reads sick")
+	check(MapView.mood_of({"hunger": MapView.HUNGRY_MOOD}) == "worried", "hungry isn't worried")
+	check(MapView.mood_of({"hunger": MapView.HUNGRY_MOOD - 1}) == "", "a little hungry is worried")
+	check(MapView.mood_of({"hunger": 70}) == "", "a full villager (the engine's 0-1000 meter) is worried")
+	check(MapView.mood_of({"hunger": 950.0}) == "worried", "a float hunger isn't read")
+	check(MapView.mood_of({"hunger": "lots"}) == "", "a word for hunger is read")
+	check(MapView.mood_of({"sick": true, "hunger": 900}) == "sick", "sick doesn't come before hungry")
+	check(Art.face("happy") == Art.EXPR["happy"] and Art.face("worried") == Art.EXPR["worried"], "a face isn't its EXPR")
+	check(Art.face("sick") == Art.EXPR["worried"], "sick doesn't look worried")
+	check(Art.face("tired") == Art.EXPR["neutral"] and Art.face("") == Art.EXPR["neutral"] and Art.face("?") == 0, "no face isn't neutral")
+	for mood in ["happy", "worried", "tired", "sick", ""]:
+		check(Art.face(mood) >= 0 and Art.face(mood) < Art.EXPR.size(), "%s's face isn't on the sheet" % mood)
+
+	# 7. The edge mark keeps off the top left plate and an open stage.
+	var hud := Rect2(12, 12, 300, 110)
+	check(MapView.clamp_compass(Vector2(640, 28), view, hud, 0.0) == Vector2(640, 28), "a clear mark moved")
+	check(MapView.clamp_compass(Vector2(1252, 360), view, hud, 0.0) == Vector2(1252, 360), "the right edge moved with no stage")
+	var under := MapView.clamp_compass(Vector2(1252, 360), view, hud, 420.0)
+	check(is_equal_approx(under.x, 1280 - 28 - 420.0) and under.y == 360.0, "under the stage: %s" % under)
+	var on_hud := MapView.clamp_compass(Vector2(28, 60), view, hud, 0.0)
+	check(on_hud.x == 28.0 and is_equal_approx(on_hud.y, hud.end.y + 18.0), "on the plate: %s" % on_hud)
+	check(not hud.grow(10.0).has_point(on_hud), "still on the plate: %s" % on_hud)
+	var top_left := MapView.clamp_compass(Vector2(-50, 28), view, hud, 0.0)
+	check(top_left.x == 28.0 and top_left.y >= hud.end.y + 18.0, "the top left corner: %s" % top_left)
+	check(MapView.clamp_compass(Vector2(320, 28), view, hud, 0.0).y > hud.end.y, "the plate's grown edge isn't kept")
+	check(MapView.clamp_compass(Vector2(400, 28), view, hud, 0.0) == Vector2(400, 28), "past the plate moved")
+	check(MapView.clamp_compass(Vector2(28, 300), view, hud, 0.0) == Vector2(28, 300), "below the plate moved")
+	check(MapView.clamp_compass(Vector2(28, 40), view, Rect2(), 0.0) == Vector2(28, 40), "no plate moved it")
+	var tiny := MapView.clamp_compass(Vector2(300, 200), Vector2(400, 300), Rect2(), 500.0, 20.0)
+	check(tiny.x == 20.0, "a stage wider than the screen pushed it off: %s" % tiny)
+	check(MapView.clamp_compass(Vector2(5, 200), view, Rect2(), 0.0, 40.0).x == 40.0, "the margin isn't kept")
+
+	# 8. Slice 3's awaiting_reply counts as waiting, and two arguments still work.
+	check(Array(MapView.waiting_on({}, {}, {})) == [], "an empty awaiting waits")
+	check(Array(MapView.waiting_on({}, {}, {6: 120})) == [6], "awaiting alone isn't waited on")
+	check(Array(MapView.waiting_on({"say_to": 6}, {3: true}, {6: 1, 11: 2, -1: 0})) == [3, 6, 11], "awaiting isn't merged once and in order")
+	check(Array(MapView.waiting_on({"say_to": 4}, {}, {})) == Array(MapView.waiting_on({"say_to": 4}, {})), "two and three arguments differ")
+	var w3 := MapView.waiting_on({}, {}, {9: true})
+	check(w3[0] is int, "awaiting's ids aren't ints")
+
+	# 9. Unprompted whisper clears the bottom-docked conversation stage (and its 40px portrait popup).
+	var hints := Rect2(12, 758, 360, 32)
+	var closed := MapView.unprompted_cue_pos(view, hints, Rect2(), 110.0)
+	check(closed["pos"].x > hints.end.x and is_equal_approx(closed["pos"].y, hints.position.y + 21.0), "whisper without convo: %s" % [closed])
+	var dock := Rect2(124, 550, 1032, 224)
+	var open_c := MapView.unprompted_cue_pos(view, Rect2(), dock, 110.0)
+	check(open_c["pos"].y <= dock.position.y - 50.0 and open_c["pos"].y > 110.0, "whisper didn't clear bottom dock + portrait popup: %s" % [open_c])
+	check(open_c["pos"].x >= 16.0 and float(open_c["room"]) >= 200.0, "whisper width over dock: %s" % [open_c])
+	var tight := MapView.unprompted_cue_pos(Vector2(640, 480), Rect2(), Rect2(20, 260, 600, 194), 100.0)
+	check(tight["pos"].y <= 260.0 - 50.0 and tight["pos"].y >= 100.0, "whisper on narrow screen with dock: %s" % [tight])
+	# 640x480 with tall deal dock open: never lands inside the 40px portrait popup (x 78.8..182.8, y 111..215) or dock
+	var deal_dock := Rect2(60.8, 151.0, 518.4, 303.0)
+	for hb in [80.0, 130.0]:
+		var dp := MapView.unprompted_cue_pos(Vector2(640, 480), Rect2(), deal_dock, hb)
+		check(dp["pos"].y < deal_dock.position.y - 8.0 and dp["pos"].x > 183.0 and float(dp["room"]) >= 200.0,
+				"whisper at 640x480 deal (hud_bottom=%.0f) collided with portrait or dock: %s" % [hb, dp])
 
 	if bad.is_empty():
 		print("test_living_world: OK")

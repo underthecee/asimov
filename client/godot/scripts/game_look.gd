@@ -17,30 +17,39 @@ extends RefCounted
 
 const Art := preload("res://scripts/art.gd")
 
-# Pass 2 (Lane 6): the plates are dark walnut timber with a carved oak rim, the keys ivory with walnut letters, so
-# the HUD is of a piece with the parchment and the village (Stardew Valley's wood UI) instead of a cold slate.
-# check_frame.py --clean holds the plate dark (mean of r, g, b under 80) and the caps ivory (r > 225, g > 220,
-# 200 < b < 235); tests/test_game.gd holds both.
-const PLATE := Color(0.20, 0.13, 0.085, 0.94)  # a plate: walnut, RGB 51 33 22
-const INK := Color(0.20, 0.13, 0.085)          # ... opaque
+# Lane 10A (Twilight Brackets): deep alpine twilight slate with pale-gold hairlines and warm ivory keycaps,
+# matching Aorangi's Frame B landing screen. check_frame.py --clean holds the plate dark (mean of r, g, b under 80)
+# and the caps ivory (r > 225, g > 220, 200 < b < 235); tests/test_game.gd holds both and WCAG contrast.
+const PLATE := Color(0.071, 0.118, 0.173, 0.94)  # a plate: alpine twilight slate, RGB 18 30 44
+const INK := Color(0.071, 0.118, 0.173)          # ... opaque
 const PLATE_ALPHA := 0.94
-const EDGE := Color(0.58, 0.39, 0.21, 0.92)    # a plate's rim: carved oak
-const TEXT := Color(0.98, 0.94, 0.86)          # words on a plate: warm cream
-const MUTED := Color(0.80, 0.72, 0.58)         # the quieter words on a plate: a time, a hint, other people's talk
-const YOU := Color(0.56, 0.88, 1.0)            # yours: whom your line goes to, your own words
-const WARM := Color(1.0, 0.82, 0.42)           # toward you: someone speaking to you, an ask waiting on you
-const GOOD := Color(0.56, 0.88, 0.56)          # you got something
-const BAD := Color(0.97, 0.56, 0.52)           # a line not said, something gone
-const PAPER := Color(0.99, 0.97, 0.91)         # a speech bubble
-const PAPER_WARM := Color(1.0, 0.93, 0.68)     # ... of a line to you
-const PAPER_YOU := Color(0.87, 0.94, 1.0)      # ... of your own line
-const PAPER_INK := Color(0.15, 0.12, 0.17)     # words on paper
-const PAPER_NAME := Color(0.4, 0.31, 0.36)     # the speaker's name on paper
-const CAP_BG := Color(0.96, 0.92, 0.84, 0.97)  # a keycap: ivory, RGB 245 235 214
-const CAP_INK := Color(0.20, 0.12, 0.07)       # its letter: walnut ink
-const KEY := Color(0.96, 0.92, 0.84)           # a keycap, opaque (CAP_BG)
+const EDGE := Color(0.851, 0.769, 0.588, 0.52)   # a plate's rim: pale alpine gold hairline
+const TEXT := Color(0.980, 0.965, 0.925)         # words on a plate: warm cream (#faf6ec)
+const MUTED := Color(0.718, 0.784, 0.859)        # quieter words on a plate: alpine sky-slate (#b7c8db)
+const YOU := Color(0.62, 0.88, 1.0)              # yours: whom your line goes to, your own words
+const WARM := Color(0.95, 0.84, 0.56)            # toward you: someone speaking to you, an ask waiting on you
+const GOOD := Color(0.56, 0.88, 0.64)            # you got something
+const BAD := Color(0.97, 0.56, 0.52)             # a line not said, something gone
+const PAPER := Color(0.99, 0.97, 0.91)           # a speech bubble
+const PAPER_WARM := Color(1.0, 0.93, 0.68)       # ... of a line to you
+const PAPER_YOU := Color(0.87, 0.94, 1.0)        # ... of your own line
+const PAPER_INK := Color(0.11, 0.14, 0.19)       # words on paper
+const PAPER_NAME := Color(0.32, 0.37, 0.44)      # the speaker's name on paper
+const CAP_BG := Color(0.96, 0.93, 0.85, 0.97)    # a keycap: warm ivory, RGB 245 237 217
+const CAP_INK := Color(0.071, 0.118, 0.173)      # its letter: alpine twilight ink
+const KEY := Color(0.96, 0.93, 0.85)             # a keycap, opaque (CAP_BG)
 const KEY_INK := CAP_INK
-const KEY_FOOT := Color(0.46, 0.31, 0.18)      # the keycap's foot, a shade of the oak
+const KEY_FOOT := Color(0.54, 0.49, 0.39)        # the keycap's foot, muted warm stone
+
+# Twilight Brackets stage tokens (3C + 3B portrait popup): bottom-docked conversation, menu, recap and pockets.
+const DOCK_BG := Color(0.071, 0.118, 0.173, 0.94)
+const DOCK_INK := Color(0.071, 0.118, 0.173)
+const DOCK_BRACKET := Color(0.851, 0.769, 0.588) # #d9c496 pale alpine gold corner brackets & accent
+const DOCK_TEXT := Color(0.980, 0.965, 0.925)    # #faf6ec warm cream dialogue
+const DOCK_MUTED := Color(0.718, 0.784, 0.859)   # #b7c8db secondary copy & starters
+const DOCK_DIM := Color(0.545, 0.643, 0.749)     # #8ba4bf quiet timestamps, roles, hints
+const DOCK_LINE := Color(0.851, 0.769, 0.588, 0.42)
+const PORTRAIT_BG := Color(0.796, 0.714, 0.565)  # #cbb690 warm stone portrait well
 
 const FS := 15        # body text: chat, bubbles, status (in the client's units: times --ui-scale and the screen's own)
 const FS_SMALL := 13  # names, hints, keycaps
@@ -108,8 +117,8 @@ static func width(text: String, fs: int, font: Font = null) -> float:
 	return (font if font != null else ThemeDB.fallback_font).get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 
 
-static func box(fill: Color, edge: Color, radius := 8, border := 1, shadow := 4) -> StyleBoxFlat:
-	## The one box every surface is: rounded, a hairline edge, a soft shadow under it so it sits over the map.
+static func box(fill: Color, edge: Color, radius := 2, border := 1, shadow := 4) -> StyleBoxFlat:
+	## Clean sharp-cornered surface with a hairline edge and a quiet shadow under it over the map.
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = fill
 	sb.border_color = edge
@@ -117,18 +126,100 @@ static func box(fill: Color, edge: Color, radius := 8, border := 1, shadow := 4)
 	sb.set_corner_radius_all(radius)
 	sb.anti_aliasing = true
 	if shadow > 0:
-		sb.shadow_color = Color(0, 0, 0, 0.22 * fill.a)
+		sb.shadow_color = Color(0.03, 0.05, 0.09, 0.32 * fill.a)
 		sb.shadow_size = shadow
-		sb.shadow_offset = Vector2(0, 2)
+		sb.shadow_offset = Vector2(0, 3)
 	return sb
 
 
-static func plate_box(edge := EDGE, alpha := 1.0, radius := 8) -> StyleBoxFlat:
+static func plate_box(edge := EDGE, alpha := 1.0, radius := 2) -> StyleBoxFlat:
 	return box(Color(INK, PLATE_ALPHA * alpha), Color(edge, edge.a * alpha), radius)
 
 
-static func plate(ci: CanvasItem, rect: Rect2, edge := EDGE, alpha := 1.0, radius := 8) -> void:
+static func plate(ci: CanvasItem, rect: Rect2, edge := EDGE, alpha := 1.0, radius := 2) -> void:
 	ci.draw_style_box(plate_box(edge, alpha, radius), rect)
+
+
+static func brackets(ci: CanvasItem, rect: Rect2, col := DOCK_BRACKET, inset := 8.0, arm := 14.0, thick := 2.0, alpha := 1.0) -> void:
+	## Four L-shaped corner brackets inset inside `rect`: the signature Twilight Brackets frame, no heavy box edge.
+	var c := Color(col, col.a * alpha)
+	var l := rect.position.x + inset
+	var r := rect.end.x - inset
+	var t := rect.position.y + inset
+	var b := rect.end.y - inset
+	var a := minf(arm, minf((r - l) * 0.35, (b - t) * 0.35))
+	if a <= 1.0:
+		return
+	ci.draw_line(Vector2(l, t), Vector2(l + a, t), c, thick)
+	ci.draw_line(Vector2(l, t), Vector2(l, t + a), c, thick)
+	ci.draw_line(Vector2(r - a, t), Vector2(r, t), c, thick)
+	ci.draw_line(Vector2(r, t), Vector2(r, t + a), c, thick)
+	ci.draw_line(Vector2(l, b), Vector2(l + a, b), c, thick)
+	ci.draw_line(Vector2(l, b - a), Vector2(l, b), c, thick)
+	ci.draw_line(Vector2(r - a, b), Vector2(r, b), c, thick)
+	ci.draw_line(Vector2(r, b - a), Vector2(r, b), c, thick)
+
+
+static func dock_box(pad_x := 28.0, pad_y := 22.0, alpha := 1.0) -> StyleBoxFlat:
+	## Deep alpine-slate stage surface with zero continuous border (framed by brackets()) and airy padding.
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(DOCK_INK, DOCK_BG.a * alpha)
+	sb.set_border_width_all(0)
+	sb.set_corner_radius_all(0)
+	sb.content_margin_left = pad_x
+	sb.content_margin_right = pad_x
+	sb.content_margin_top = pad_y
+	sb.content_margin_bottom = pad_y
+	sb.shadow_color = Color(0.035, 0.063, 0.102, 0.44 * alpha)
+	sb.shadow_size = 16
+	sb.shadow_offset = Vector2(0, 8)
+	return sb
+
+
+static func _verb_style(underlined: bool, subtle := false) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0, 0, 0, 0)
+	sb.set_border_width_all(0)
+	if underlined:
+		sb.border_width_bottom = 2
+		sb.border_color = DOCK_BRACKET if not subtle else Color(DOCK_BRACKET, 0.55)
+	sb.content_margin_left = 2
+	sb.content_margin_right = 2
+	sb.content_margin_top = 3
+	sb.content_margin_bottom = 4
+	return sb
+
+
+static func verb_button(label: String, highlight := false, align := HORIZONTAL_ALIGNMENT_RIGHT) -> Button:
+	## A borderless command verb on a twilight surface: warm pale-gold underline on hover/highlight, never takes keys.
+	var b := Button.new()
+	b.text = label
+	b.focus_mode = Control.FOCUS_NONE
+	b.alignment = align
+	b.flat = false
+	b.add_theme_stylebox_override("normal", _verb_style(highlight))
+	b.add_theme_stylebox_override("hover", _verb_style(true))
+	b.add_theme_stylebox_override("pressed", _verb_style(true))
+	b.add_theme_stylebox_override("disabled", _verb_style(false))
+	b.add_theme_stylebox_override("focus", _verb_style(highlight))
+	b.add_theme_color_override("font_color", DOCK_TEXT if highlight else DOCK_MUTED)
+	b.add_theme_color_override("font_hover_color", DOCK_TEXT)
+	b.add_theme_color_override("font_pressed_color", DOCK_BRACKET)
+	b.add_theme_color_override("font_focus_color", DOCK_TEXT)
+	b.add_theme_color_override("font_disabled_color", Color(DOCK_DIM, 0.5))
+	b.add_theme_font_size_override("font_size", FS_SMALL + 1)
+	if highlight:
+		b.add_theme_font_override("font", bold())
+	return b
+
+
+static func dock_ink(line: String) -> String:
+	## A feed line's colours mapped for a dark twilight stage (keeps WCAG >= 4.5:1 over DOCK_BG).
+	var out := line
+	for pair in [["#80d080", GOOD], ["#e07070", BAD], ["#e0b050", WARM], ["#f0c060", WARM],
+			["#8a93a6", DOCK_MUTED], ["#c3c8d6", DOCK_MUTED], ["#8ce6ff", YOU], ["#9fb4d8", DOCK_MUTED]]:
+		out = out.replace("[color=%s]" % pair[0], "[color=#%s]" % (pair[1] as Color).to_html(false))
+	return out
 
 
 static func text(ci: CanvasItem, at: Vector2, s: String, fs := FS, col := TEXT, font: Font = null) -> float:
