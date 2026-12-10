@@ -9,7 +9,7 @@ from collections import defaultdict
 
 from .verbs import (
     ANSWER_ACTS, GIFTS, GO_ACTS, HAIL_ACTS, HAND_ACTS, INSTANT_STEPS, OFFER_ACTS, PERSON_STEPS, PLAYER_ACTIONS,
-    GOODS_ACTS, RATED_ACTS, SAY_ACTS, SETTLE_ACTS, STALL_ACTS, THING_ACTS, VERBS, WALK_ACTS, WORK_ACTS, cost as verb_cost,
+    BUY_ACTS, GOODS_ACTS, RATED_ACTS, SAY_ACTS, SETTLE_ACTS, STALL_ACTS, THING_ACTS, VERBS, WALK_ACTS, WORK_ACTS, cost as verb_cost,
 )
 from .worldmap import on_map
 from .contracts import later_ok
@@ -272,7 +272,12 @@ class Player:
                                  f"coin (and of the world's goods, if it has any) and thing ids, not both empty, and "
                                  f"nothing else does ({give!r}, {want!r})")
             good = act.get("good")  # economy-1 step 3a: the good an act at the goods stall names, by its id
-            if (action in STALL_ACTS) != (good is not None) or action in STALL_ACTS and not (
+            if action in BUY_ACTS and good is not None and "split" in (self._goods() or {}):
+                # step 3b: where a maker makes two goods, a buy from it may name which
+                if not (_is_int(target) and isinstance(good, str) and good in self._goods()["items"]):
+                    raise ValueError(f"act: {action!r} names a maker and may name one of the world's goods by its id "
+                                     f"({good!r}, {target!r})")
+            elif (action in STALL_ACTS) != (good is not None) or action in STALL_ACTS and not (
                     target is None and isinstance(good, str) and (not self._goods() or good in self._goods()["items"])):
                 raise ValueError(f"act: {action!r} names one of the world's goods by its id and nothing else does "
                                  f"({good!r}, {target!r})")
@@ -299,7 +304,9 @@ class Player:
                 data["text"] = text
             if thing is not None:
                 data["thing"] = thing
-            if good is not None:
+            if good is not None and action in BUY_ACTS:
+                data["good"] = good  # step 3b: the maker stays the target, the good rides beside it
+            elif good is not None:
                 data["good"], target = good, good  # a stall act carries its good where a person act's target is
             if source is not None:
                 data["source"], target = source, source  # as a stall act's good

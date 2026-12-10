@@ -196,8 +196,8 @@ VERBS = {
     # unit of a maker's own good, at its posted price, from a maker in reach: a villager's supply run by hand, with
     # no roll and no words. take_remedy: a sick body takes a remedy it holds (a villager's is taken by rule).
     "buy_good": _row(("player",), "_do_buy_good", takes="person", needs=BODY + ("reach", "coin"),
-                     reasons=("bought good", "none to sell", "no coin", "makes nothing", "not offered", "unknown target",
-                              "target not here", "target asleep"),
+                     reasons=("bought good", "none to sell", "no coin", "makes nothing", "not their good", "not offered",
+                              "unknown target", "target not here", "target asleep"),
                      label="Buy from %s", short="buy their goods", doing="buy their goods", whom="buy from %s"),
     "take_remedy": _row(("player",), "_do_take_remedy", needs=BODY,
                         reasons=("took remedy", "not sick", "no remedy", "already taken", "not offered"),
@@ -298,6 +298,7 @@ REASONS = {
     "no room": {"you": "there is no room to work here"},
     "all you can carry": {"you": "you hold all of it you can carry"},
     "makes nothing": {"you": "they make nothing to sell"},
+    "not their good": {"you": "they don't make that"},  # step 3b: a buy that names a good its maker doesn't make
     "no use for it": {"you": "they have no use for it", "to_you": "you had no use for it"},
     "took remedy": {"you": "you take a remedy"},
     "not sick": {"you": "you aren't sick"},
@@ -411,6 +412,7 @@ OFFER_ACTS = _names(lambda r: r["takes"] == "offer")                      # deal
 SETTLE_ACTS = _names(lambda r: r["handler"] == "_do_settle")              # contract-1: the player hands over what it owes
 STALL_ACTS = _names(lambda r: r["takes"] == "good")                       # economy-1 step 3a: an act that names a good
 WORK_ACTS = _names(lambda r: r["takes"] == "source")                      # make-work-real: an act that names a source
+BUY_ACTS = _names(lambda r: r["handler"] == "_do_buy_good")               # step 3b: an act on a person that may name a good too
 # The steps only a player's act starts on its body (go_to's, walk's, work_at's): none outlives the player
 # (Talk._release drops it), so a freed villager never goes on by the player's order.
 PLAYER_STEPS = ("go", "roam") + WORK_ACTS
