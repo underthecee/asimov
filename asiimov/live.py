@@ -1327,7 +1327,10 @@ SANDBOX = {"things": True, "hold": True, "typed": True, "consent": "private", "r
            "relay_come": True, "relay_hearsay": True, "contracts": True, "contracts_propose": True,
            "contracts_vows": True, "contracts_between": True, "meet_work": True,
            "contracts_plans": True,  # plans-1c (engine 85): plans joins with its guard, on words read 4 (Steering 2026-12-09 05:13Z)
-           "contracts_plans_mine": True}  # plans-2a (engine 86): the player's half joins on joon's card, 2026-12-09 07:23Z
+           "contracts_plans_mine": True,  # plans-2a (engine 86): the player's half joins on joon's card, 2026-12-09 07:23Z
+           # economy-1 (engines 87 to 94): goods, the goods stall and the household's purse join on joon's go of
+           # 2026-12-10 06:17Z, after the real-minds speed run (results/raw/economy-1/real-minds/)
+           "goods": True, "goods_stall": True, "goods_purse": True}
 
 
 TOKEN_ENV = "ASIIMOV_LIVE_TOKEN"
@@ -1352,7 +1355,7 @@ def token_from(flag: str | None, path: str | None, env=None) -> str | None:
 
 def apply_sandbox(args) -> None:
     """--sandbox: the play session's world flags as one preset, so none can be left off (things, hold, typed, private
-    consent, relay with its voice, come and hearsay, contracts with propose, vows, between, plans and the player's half of a meeting, and meet's work). On a
+    consent, relay with its voice, come and hearsay, contracts with propose, vows, between, plans and the player's half of a meeting, meet's work, and goods with the goods stall and the household's purse). On a
     reopen, the usual checks refuse a world that was started without any of
     them: such a world reopens without --sandbox, as the world it is."""
     if not args.sandbox:
@@ -1453,22 +1456,23 @@ def main(argv=None):
     ap.add_argument("--goods", action="store_true",
                     help="economy-1, a new world only: a trade's input is a good (wood, tools) that is made at work, "
                          "held, sold from the maker's stock and used up a working day at a time, and healers make "
-                         "remedies that cut a sickness short. Not part of --sandbox")
+                         "remedies that cut a sickness short. Part of --sandbox")
     ap.add_argument("--goods-stall", action="store_true",
                     help="economy-1 step 3a, a new world only, with --goods: a goods stall at the market that makers "
                          "fill from spare work and buyers fall back on, each good's price following its stock, and "
-                         "a dear good pulling its makers to work. Not part of --sandbox")
+                         "a dear good pulling its makers to work. Part of --sandbox")
     ap.add_argument("--goods-purse", action="store_true",
                     help="economy-1 step 3b, a new world only, with --goods: a villager short of the price of a good "
                          "is handed the shortfall by the family member carrying the most coin, who keeps a meal's "
-                         "price. Not part of --sandbox")
+                         "price. Part of --sandbox")
     ap.add_argument("--typed", action="store_true",
                     help="text-1, a new world only: a line typed with no chip may be given 1 food, on the decision "
                          "already held (consent private or nature). A script mind needs --hear-url to hear an ask. Part of --sandbox")
     ap.add_argument("--sandbox", action="store_true",
                     help="the sandbox's play preset: --things --hold --typed --consent private --relay "
                          "--relay-voice --relay-come --relay-hearsay --contracts --contracts-propose --contracts-vows "
-                         "--contracts-between --contracts-plans --meet-work, together")
+                         "--contracts-between --contracts-plans --contracts-plans-mine --meet-work --goods --goods-stall "
+                         "--goods-purse, together")
     ap.add_argument("--think", type=int, choices=[1, 2], default=0,
                     help="think-1, a new world with --consent private: the private decision thinks first, in one "
                          "short sentence (1) or two or three (2); the thought is logged and never shown")
@@ -1572,11 +1576,11 @@ def main(argv=None):
     if args.contracts and "contracts" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --contracts; it applies to a new world{preset}")
     if args.goods and "goods" not in runner.sim.state.get("stakes", {}):
-        raise SystemExit(f"{args.out} was started without --goods; it applies to a new world")
+        raise SystemExit(f"{args.out} was started without --goods; it applies to a new world{preset}")
     if args.goods_stall and "goods_stall" not in runner.sim.state:
-        raise SystemExit(f"{args.out} was started without --goods --goods-stall; they apply to a new world")
+        raise SystemExit(f"{args.out} was started without --goods --goods-stall; they apply to a new world{preset}")
     if args.goods_purse and "purse" not in runner.sim.state.get("stakes", {}).get("goods", {}):
-        raise SystemExit(f"{args.out} was started without --goods --goods-purse; they apply to a new world")
+        raise SystemExit(f"{args.out} was started without --goods --goods-purse; they apply to a new world{preset}")
     if args.things and "things" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --things; it applies to a new world{preset}")
     if args.hold and "hold" not in runner.sim.state.get("stakes", {}):

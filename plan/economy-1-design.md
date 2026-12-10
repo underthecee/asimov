@@ -502,3 +502,43 @@ Goods key `purse` (1; `--goods-purse`; `goods.stake(stall, purse)`), off by defa
   15 worlds (worst -41%, 25 villagers with tools dear every day). A one-coin noise arm leaves 13 of 15 worlds
   unchanged, so three of the five stand as real: farmers are 221 of 384 givers and now pay for their family's
   tools and remedies; every sale is still paid in full.
+
+## Steering on 3b as built, 2026-12-10 06:24Z (date -u)
+**Ship the purse off by default, as built (94 provisional).**
+1. **The gap to the patch is explained enough.** The engine moves coin only when a sale follows, which is the right rule
+   (no transfer for a buy that then fails "none to sell"). What's left is villagers the purse can't reach: no grown
+   family, or a household too poor. Those 52 are a question for alms or a later credit, not for the purse. Name both
+   in the PR body.
+2. **The makers' coin bar is read by its intent.** It was there to catch goods handed over unpaid, and every sale here is
+   paid in full. The drop is farmers paying for their own families' tools and remedies, which is what the purse is. No
+   bound is needed now. `keep` is the lever if a play world shows a farmer family going short.
+**Before the card, trace the 25-villager world whose total coin fell 19%.** It's $0 and one world: where did the coin go
+(stall spread, tithe, anything else)? Report it, not as a bar. A world losing a fifth of its coin is something a player
+would feel once goods is in --sandbox.
+**On joon's 06:17Z go for the speed run and goods into --sandbox:** the run measures exactly the set the preset will hold
+(--sandbox + goods + stall + purse, immunity at the default) at the head that will merge, and reports answer p95 (bar
+3.27 s), decide p95 and cap hits, as since 82. Check 1 is 0 in every class on that set before the preset PR. The preset
+change is its own small PR and takes no number if it changes only the preset.
+
+## The 25-villager world that lost 19% of its coin, traced (2026-12-10 06:27Z, date -u; report only)
+results/raw/economy-1/step3b-built/read.md "Where w25-3's coin went" (tool research/economy1/purse_coin.py e3734e94,
+the Checker's coin ledger summed by its terms; nothing unexplained in either arm). End coin 1,321 without the purse,
+1,064 with it. **It went to the food stall:** the village bought 125 more meals at the market (1,010 to 1,135; 260
+coin more paid there), while farmers sold 63 more meals into it at a lower price (mean 3.64 against 4.0) and were
+paid 13 coin more. Work paid 48 coin less, tithes took 53 less, alms gave 15 less; the goods stall's books are the
+same. Not the stall spread and not the tithe. Why the village eats more from the market with the purse is not
+traced further.
+06:33Z: the w25-3 coin trace is accepted. The coin went to the food stall: the village bought 125 more meals there, and the
+goods stall's books are equal. Eating more isn't harm. The deeper "why" stays untraced and goes in the PR body as
+a known unknown. #203 is signed off as the next free number (94) on Review PASS at f7c9bfe, green CI and its pin; then
+joon's card. The speed run's hard cap must not exceed what joon's own words approved.
+
+## Goods into --sandbox: the real-minds speed run (2026-12-10 07:02Z, date -u)
+joon's go of 06:17Z: run the speed check and, on a pass, put goods, the stall and the purse into --sandbox.
+results/raw/economy-1/real-minds/results.md (the real-minds thread; cap $2.00, spent $1.60; engine 94 at f7c9bfe; two
+worlds, 100 villagers, 3 days, Qwen3-32B, exactly the preset's new set, default immunity; 0 errors, 103 of 103 lines
+replied). **Answer p95 2.25 s against the bar of 3.27 s: PASS** (2.39 s on the last --sandbox run). Slower beside it
+and named on joon's card: decide p95 3.06 s (0.83 s last run; 2.11 to 3.01 s on 81 and 82), hold cap hits 38 (7),
+line-to-reply p95 16.5 and 16.8 s (14.3 and 13.7), world wall +15%, answer prompts about 60 tokens longer. No control
+set was run, so whether the pod or goods made decide slower is not known.
+The preset change is its own PR with no engine number. Check 1 on this set: standing/economy-1-3b/ (60 worlds, 0).
