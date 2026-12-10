@@ -17,7 +17,7 @@ func check(ok: bool, what: String) -> void:
 
 
 func _init() -> void:
-	check(Arc.GAME_TITLE == "VALLEY", "the title isn't the start page's")
+	check(Arc.GAME_TITLE == "AORANGI", "the title isn't the start page's")
 	# the arrival beat: in the clean view, off wherever the arrival card is kept off
 	check(Arc.beat_enabled({"inhabit": "3"}, true) and not Arc.beat_enabled({"inhabit": "3"}, false), "the beat outside the clean view")
 	check(not Arc.beat_enabled({"inhabit": "3", "brief": "0"}, true), "the beat with --brief 0")

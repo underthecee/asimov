@@ -12,7 +12,7 @@ const TalkBox := preload("res://scripts/talk_box.gd")
 const Card := preload("res://scripts/onboard_card.gd")
 const GoodsTable := preload("res://scripts/goods_table.gd")
 
-const GAME_TITLE := "VALLEY"  # scripts/web_play.py's GAME_TITLE: a working title until the real one is chosen
+const GAME_TITLE := "AORANGI"  # scripts/web_play.py's GAME_TITLE: a working title until the real one is chosen
 const PREMISE := "A small valley village. Everyone here keeps their own day, their own word and their own memory."
 const BEAT_S := 3.0
 

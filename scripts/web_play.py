@@ -47,7 +47,7 @@ CHUNK = 1 << 20
 CLOSE_WAIT_S = 2.0
 VERSION = 1
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GAME_TITLE = "VALLEY"  # a working title until the real one is chosen: the start page reads it from here only
+GAME_TITLE = "AORANGI"  # a working title until the real one is chosen: the start page reads it from here only
 WEB_ART = os.path.join(REPO_ROOT, "client", "web")
 GODOT_ART = os.path.join(REPO_ROOT, "client", "godot", "art")
 # The only files /art/ serves (the start page's backdrop and the layers of its villager previews), and where from.
@@ -1260,117 +1260,111 @@ START_PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{GAME_TITLE}}</title>
 <style nonce="{{NONCE}}">
-:root{color-scheme:light;--ink:#3b2716;--dim:#7a5a3c;--oak:#5c381c;--oak2:#7a4c27;--oak3:#3f2511;--cream:#e8d5a8;--parch:#fdf6e3;--parch2:#f5e6c3;
---gold:#e9b44c;--leaf:#5f8f3a;--leaf2:#4a7430;--leaf3:#36561f;--ok:#4f9a3a;--warn:#b7791f;--bad:#b83a2e}
+:root{color-scheme:dark;--bg:#4b86c4;--ink:#f2f6fb;--dim:#a8bfd4;--glass:rgba(15,28,42,.8);--glass2:rgba(10,20,32,.88);
+--line:rgba(218,234,248,.26);--line2:rgba(232,242,252,.48);--amber:#de9a52;--amber2:#b06c2c;--amber3:#754417;
+--ok:#7fd05a;--warn:#ebb062;--bad:#ea7a6e}
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%}
-body{background:#f3dfa9;color:var(--ink);font:16px/1.5 "Trebuchet MS","Gill Sans","Segoe UI",system-ui,sans-serif;overflow-x:hidden}
-.hero{position:fixed;inset:0;z-index:0;
+body{background:var(--bg);color:var(--ink);font:15px/1.55 "Trebuchet MS","Gill Sans","Segoe UI",system-ui,sans-serif;overflow-x:hidden}
+.hero{position:fixed;inset:0;z-index:0;image-rendering:pixelated;image-rendering:crisp-edges;
 background:
- radial-gradient(ellipse 60% 22% at 50% 30%,rgba(255,244,214,.9),transparent 70%),
- radial-gradient(ellipse 70% 30% at 15% 92%,#6f9a3f 0 60%,transparent 61%),
- radial-gradient(ellipse 80% 34% at 85% 96%,#5c8a36 0 60%,transparent 61%),
- radial-gradient(ellipse 90% 30% at 50% 78%,#9cbf63 0 58%,transparent 59%),
- radial-gradient(ellipse 70% 26% at 30% 66%,#8fae7c 0 55%,transparent 56%),
- radial-gradient(ellipse 70% 24% at 75% 64%,#9db88a 0 55%,transparent 56%),
- linear-gradient(180deg,#a9cde0 0%,#f6e2ae 38%,#f8d08a 56%,#c9d38f 70%,#7ea24c 100%)}
+ radial-gradient(ellipse 68% 20% at 50% 62%,rgba(232,245,254,.55),transparent 72%),
+ radial-gradient(ellipse 74% 30% at 14% 94%,#3c5f50 0 60%,transparent 61%),
+ radial-gradient(ellipse 84% 34% at 86% 96%,#345549 0 60%,transparent 61%),
+ radial-gradient(ellipse 92% 30% at 50% 80%,#5e82a6 0 58%,transparent 59%),
+ linear-gradient(180deg,#4b86c4 0%,#77b0de 38%,#b6dbf0 62%,#6d93b5 80%,#3c5f50 100%)}
 body.vista .hero{background:
- linear-gradient(180deg,rgba(255,238,200,.72) 0%,rgba(255,236,196,.32) 20%,rgba(255,232,190,0) 36%,rgba(50,30,12,0) 70%,rgba(50,30,12,.32) 100%),
- url("/art/hill_vista.jpg") center 62%/cover no-repeat,#f3dfa9}
+ linear-gradient(180deg,rgba(24,54,92,.16) 0%,rgba(24,54,92,.04) 24%,rgba(24,54,92,0) 44%,rgba(14,28,44,.06) 68%,rgba(14,28,44,.44) 100%),
+ url("/art/hill_vista.jpg") center 62%/cover no-repeat,#4b86c4}
 main{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;min-height:100vh;min-height:100dvh;
-max-width:1120px;margin:0 auto;padding:22px 16px 18px}
-.lockup{text-align:center;max-width:760px}
-h1{margin:0;padding-left:.1em;font:900 clamp(50px,8vw,88px)/1 Georgia,"Palatino Linotype","Book Antiqua",serif;letter-spacing:.1em;color:#fff1cc;
-text-shadow:0 3px 0 var(--oak),3px 0 0 var(--oak),-3px 0 0 var(--oak),0 -3px 0 var(--oak),
- 2px 2px 0 var(--oak),-2px 2px 0 var(--oak),2px -2px 0 var(--oak),-2px -2px 0 var(--oak),0 8px 0 var(--oak3),0 0 28px rgba(255,200,96,.75),0 12px 22px rgba(60,30,10,.3)}
-.badge{display:inline-block;margin:10px 0 0;color:var(--oak2);font:700 11px/1 Georgia,serif;letter-spacing:.32em;text-transform:uppercase;
-text-shadow:0 0 10px rgba(255,240,205,.95)}
-.badge::before,.badge::after{content:"";display:inline-block;width:22px;height:1px;margin:0 10px;vertical-align:middle;background:var(--oak2);opacity:.6}
-.story{margin:8px auto 0;max-width:720px;font:italic 17px/1.5 Georgia,"Palatino Linotype",serif;color:#3a2412;
-text-shadow:0 1px 0 rgba(255,246,220,.9),0 0 12px rgba(255,240,205,.95),0 0 24px rgba(255,236,196,.8)}
-.vale{flex:1 0 clamp(64px,12vh,300px)}
-.dock{position:relative;width:100%;max-width:680px;background:linear-gradient(180deg,var(--parch),var(--parch2));border:4px solid var(--oak);border-radius:12px;
-box-shadow:inset 0 0 0 3px var(--cream),inset 0 0 0 4px rgba(92,56,28,.35),inset 0 2px 10px rgba(122,76,39,.18),
- 0 0 0 2px #9a6a3a,0 6px 0 var(--oak3),0 18px 36px rgba(40,22,8,.42)}
+max-width:1120px;margin:0 auto;padding:34px 16px 24px}
+.lockup{text-align:center;max-width:680px}
+h1{margin:0;padding-left:.28em;font:400 clamp(44px,7.2vw,76px)/1.04 Georgia,"Palatino Linotype","Book Antiqua",serif;letter-spacing:.28em;color:#ffffff;
+text-shadow:0 2px 18px rgba(18,44,78,.44),0 1px 2px rgba(18,44,78,.36)}
+.badge{display:inline-block;margin:12px 0 0;color:rgba(248,252,255,.88);font:400 10px/1 Georgia,"Palatino Linotype",serif;letter-spacing:.34em;text-transform:uppercase;
+text-shadow:0 1px 10px rgba(18,44,78,.46)}
+.badge::before,.badge::after{content:"";display:inline-block;width:26px;height:1px;margin:0 12px;vertical-align:middle;background:rgba(255,255,255,.58)}
+.story{margin:14px auto 0;max-width:580px;font:italic 16px/1.6 Georgia,"Palatino Linotype",serif;color:#f7fbff;
+text-shadow:0 1px 14px rgba(16,42,74,.55),0 1px 2px rgba(16,42,74,.38)}
+.vale{flex:1 0 clamp(68px,15vh,300px)}
+.dock{position:relative;width:100%;max-width:680px;background:linear-gradient(180deg,var(--glass),var(--glass2));
+border:1px solid var(--line);border-radius:14px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 20px 54px rgba(10,24,40,.46)}
 .dock.locked{max-width:460px}
-.dock::before,.dock::after{content:"";position:absolute;z-index:2;top:-11px;width:14px;height:14px;border-radius:50%;
-background:radial-gradient(circle at 35% 35%,#f1d9a8,#b8873f 45%,#5c381c 80%);box-shadow:0 1px 0 rgba(0,0,0,.35)}
-.dock::before{left:18px}.dock::after{right:18px}
-.dock h2{margin:0;font:700 19px/1.25 Georgia,serif;color:var(--oak)}
+.dock h2{margin:0;font:400 18px/1.3 Georgia,"Palatino Linotype",serif;letter-spacing:.04em;color:#f4f8fc}
 .dock .bad{margin:0;padding:12px 20px 0;text-align:center}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.dot{width:11px;height:11px;border-radius:50%;background:#b9a283;display:inline-block;box-shadow:0 0 0 2px rgba(255,240,205,.75)}
-.dot.on{background:#7fd05a}.dot.off{background:#e0614f}
-.dim{color:var(--dim)}.bad{color:var(--bad);font-weight:700}.warn{color:var(--warn);font-weight:600}
-.ribbon{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 14px;margin:0;padding:8px 22px 7px;
-background:linear-gradient(180deg,var(--oak2),var(--oak));color:#fbefd2;border-bottom:3px solid var(--cream);border-radius:7px 7px 0 0;
-font-size:14px;text-shadow:0 1px 0 rgba(32,18,8,.5)}
+.dot{width:9px;height:9px;border-radius:50%;background:#7e96ad;display:inline-block;box-shadow:0 0 0 2px rgba(255,255,255,.12)}
+.dot.on{background:var(--ok);box-shadow:0 0 10px rgba(127,208,90,.55)}.dot.off{background:var(--bad)}
+.dim{color:var(--dim)}.bad{color:var(--bad);font-weight:600}.warn{color:var(--warn);font-weight:600}
+.ribbon{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 14px;margin:0;padding:10px 22px 9px;
+background:rgba(255,255,255,.05);color:#eaf2fa;border-bottom:1px solid rgba(218,234,248,.16);border-radius:13px 13px 0 0;font-size:13.5px}
 .status{display:inline-flex;gap:8px;align-items:center}
-#clock{font:700 14px/1.3 Georgia,serif;color:#f6d98e;letter-spacing:.02em}
-#occ{flex:1 0 100%;margin:0;color:var(--cream);font-size:13px;line-height:1.35}
+#clock{font:400 13.5px/1.3 Georgia,serif;color:#f0c684;letter-spacing:.04em}
+#occ{flex:1 0 100%;margin:2px 0 0;color:var(--dim);font-size:12.5px;line-height:1.4}
 #occ:empty{display:none}
-select,input{background:#fffaf0;color:var(--ink);border:2px solid var(--oak2);border-radius:8px;padding:8px 10px;font:inherit;min-width:0;max-width:100%;
-box-shadow:inset 0 2px 3px rgba(92,56,28,.15)}
-button{background:linear-gradient(180deg,#8cbb55,var(--leaf2));color:#fffbe8;border:2px solid var(--leaf3);border-radius:10px;padding:10px 22px;
-font:700 17px/1.2 Georgia,serif;letter-spacing:.02em;cursor:pointer;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 3px 0 var(--leaf3);text-shadow:0 1px 0 rgba(0,0,0,.25)}
-button:hover:not(:disabled){filter:brightness(1.06)}button:active:not(:disabled){transform:translateY(2px);box-shadow:0 1px 0 var(--leaf3)}
-button:disabled{background:#d9c9a8;border-color:#b39c78;color:#8a7458;cursor:not-allowed;box-shadow:none;text-shadow:none}
-button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
-.gate{padding:18px 22px 20px;text-align:center}
-.gate p{margin:2px 0 12px;font:italic 15px/1.4 Georgia,serif}
-.gate form{flex-wrap:nowrap}.gate input{flex:1 1 auto;width:100%}.gate button{flex:0 0 auto;padding:9px 16px;font-size:16px}
-.spotbox{padding:12px 20px 2px}
+select,input{background:rgba(9,18,29,.76);color:var(--ink);border:1px solid rgba(218,234,248,.26);border-radius:9px;padding:9px 12px;font:inherit;min-width:0;max-width:100%}
+select option{background:#101f30;color:var(--ink)}
+input::placeholder{color:#7c95ac}
+button{background:linear-gradient(180deg,#d8944c,var(--amber2));color:#fffaf2;border:1px solid rgba(250,222,174,.48);border-radius:10px;padding:10px 20px;
+font:600 15px/1.2 Georgia,"Palatino Linotype",serif;letter-spacing:.05em;cursor:pointer;
+box-shadow:inset 0 1px 0 rgba(255,248,232,.3),0 4px 16px rgba(176,108,44,.34);text-shadow:0 1px 2px rgba(24,14,5,.42)}
+button:hover:not(:disabled){filter:brightness(1.07)}button:active:not(:disabled){transform:translateY(1px)}
+button:disabled{background:rgba(30,48,68,.65);border-color:rgba(218,234,248,.14);color:#758ca2;cursor:not-allowed;box-shadow:none;text-shadow:none}
+button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+.gate{padding:20px 24px 22px;text-align:center}
+.gate p{margin:6px 0 14px;font:italic 14.5px/1.5 Georgia,serif;color:var(--dim)}
+.gate form{flex-wrap:nowrap}.gate input{flex:1 1 auto;width:100%}.gate button{flex:0 0 auto;padding:9px 18px;font-size:14.5px}
+.spotbox{padding:14px 20px 4px}
 .spotbox h2{display:inline;margin-right:8px}
-#spotnote{display:inline;margin:0;font-size:13px}
-#spots{margin-top:8px}
-#spots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;max-height:236px;overflow-y:auto;padding:2px 2px 4px}
-button.spot{display:flex;gap:10px;align-items:center;width:100%;min-width:0;text-align:left;background:#fffaf0;color:var(--ink);border:2px solid #c9a77c;
-box-shadow:0 3px 0 #c9a77c;border-radius:10px;font-family:inherit;font-weight:400;font-size:14px;line-height:1.3;letter-spacing:0;padding:8px 10px;text-shadow:none}
-button.spot:hover{border-color:var(--oak2);background:#fff6e2}
-button.spot.active{border-color:var(--leaf);background:#f6fbe9;box-shadow:0 3px 0 var(--leaf2),0 0 0 3px rgba(127,176,74,.35)}
-.spot canvas{flex:0 0 44px;width:44px;height:44px;image-rendering:pixelated;image-rendering:crisp-edges;background:radial-gradient(circle at 50% 70%,#e7efc8,#c9dca0);
-border:2px solid #c9a77c;border-radius:8px}
-.spot .who{display:block;min-width:0;overflow-wrap:anywhere}.spot strong{display:inline;font:700 15px/1.2 Georgia,serif;color:var(--oak)}
-.spot em{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;background:#e5efd2;color:var(--leaf3);font:700 10px/16px "Trebuchet MS",sans-serif;
+#spotnote{display:inline;margin:0;font-size:12.5px}
+#spots{margin-top:10px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;max-height:236px;overflow-y:auto;padding:2px 2px 4px}
+button.spot{display:flex;gap:10px;align-items:center;width:100%;min-width:0;text-align:left;background:rgba(22,38,56,.68);color:var(--ink);
+border:1px solid rgba(218,234,248,.18);box-shadow:none;border-radius:10px;font-family:inherit;font-weight:400;font-size:13.5px;line-height:1.32;
+letter-spacing:0;padding:8px 10px;text-shadow:none}
+button.spot:hover{border-color:rgba(232,188,124,.5);background:rgba(30,50,72,.84);filter:none}
+button.spot.active{border-color:rgba(236,184,112,.88);background:rgba(58,48,34,.74);box-shadow:0 0 0 1px rgba(236,184,112,.38),0 6px 20px rgba(222,154,82,.18)}
+.spot canvas{flex:0 0 44px;width:44px;height:44px;image-rendering:pixelated;image-rendering:crisp-edges;
+background:radial-gradient(circle at 50% 62%,rgba(164,206,236,.26),rgba(14,27,42,.92) 74%);border:1px solid rgba(218,234,248,.28);border-radius:8px}
+.spot .who{display:block;min-width:0;overflow-wrap:anywhere}.spot strong{display:inline;font:600 14.5px/1.2 Georgia,serif;color:#f5f9fd}
+.spot em{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;background:rgba(218,234,248,.14);color:#cde0f2;font:600 10px/16px "Trebuchet MS",sans-serif;
 letter-spacing:.08em;text-transform:uppercase;vertical-align:2px}
-.spot span span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin-top:2px;color:var(--dim);font-size:13px}
-.play{padding:10px 20px 12px}
-#situation{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin:0 0 10px;padding:5px 10px;border-left:4px solid var(--gold);
-background:rgba(255,246,222,.85);border-radius:0 8px 8px 0;font-size:13.5px;line-height:1.4}
+.spot span span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin-top:2px;color:var(--dim);font-size:12.5px}
+.play{padding:12px 20px 14px}
+#situation{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin:0 0 10px;padding:6px 11px;border-left:2px solid var(--amber);
+background:rgba(222,154,82,.1);border-radius:0 8px 8px 0;font-size:13px;line-height:1.42;color:#e4edf6}
 #situation:empty{display:none}#situation p{display:inline;margin:0}#situation p+p::before{content:" · "}
-#wholabel{display:block;margin:0 0 4px;font:italic 14px/1.3 Georgia,serif;color:var(--dim)}
+#wholabel{display:block;margin:0 0 5px;font:italic 13.5px/1.3 Georgia,serif;color:var(--dim)}
 .bar{display:flex;gap:10px;align-items:center}
 .bar select,.bar input{flex:1 1 auto;width:100%}
-#pinned{flex:1 1 auto;font:700 17px/1.3 Georgia,serif;color:var(--oak)}
-#enter{flex:0 0 auto;font-size:19px;padding:11px 26px;background:linear-gradient(180deg,#93c35a,#5d8f36 55%,var(--leaf2));
-box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 4px 0 var(--leaf3),0 6px 12px rgba(54,86,31,.3)}
-#enter::before{content:"\\2766";display:inline-block;margin-right:8px;font-size:15px;color:#e6f3c6;vertical-align:1px}
-#enter:disabled::before{color:#a58f6e}
-.fine{margin:8px 0 0;font-size:12.5px;line-height:1.4;color:var(--dim)}
-#why{color:var(--warn);font-weight:700}#why:not(:empty)::after{content:" "}
-#mobile{margin:6px 0 0;font-size:13px}
-.controls-drawer{position:absolute;top:14px;right:14px;z-index:5;max-width:calc(100vw - 28px)}
-.controls-drawer summary{display:block;width:max-content;margin-left:auto;list-style:none;cursor:pointer;padding:6px 14px 6px 8px;border-radius:999px;
-background:linear-gradient(180deg,var(--oak2),var(--oak));border:2px solid var(--cream);color:#fbefd2;font:700 14px/20px Georgia,serif;letter-spacing:.04em;
-box-shadow:0 0 0 2px var(--oak3),0 4px 10px rgba(40,22,8,.35);text-shadow:0 1px 0 rgba(32,18,8,.5)}
+#pinned{flex:1 1 auto;font:600 16px/1.3 Georgia,serif;color:#f4f8fc}
+#enter{flex:0 0 auto;font-size:16px;padding:10px 24px;letter-spacing:.06em}
+.fine{margin:9px 0 0;font-size:12px;line-height:1.45;color:var(--dim)}
+#why{color:var(--warn);font-weight:600}#why:not(:empty)::after{content:" "}
+#mobile{margin:6px 0 0;font-size:12.5px}
+.controls-drawer{position:absolute;top:16px;right:16px;z-index:5;max-width:calc(100vw - 32px)}
+.controls-drawer summary{display:block;width:max-content;margin-left:auto;list-style:none;cursor:pointer;padding:6px 14px 6px 9px;border-radius:999px;
+background:rgba(18,38,60,.58);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.34);color:#f7fbff;
+font:400 13.5px/20px Georgia,serif;letter-spacing:.05em;box-shadow:0 8px 24px rgba(14,34,58,.28)}
 .controls-drawer summary::-webkit-details-marker{display:none}
-.controls-drawer summary::before{content:"?";display:inline-block;width:20px;height:20px;margin-right:7px;border-radius:50%;background:var(--cream);color:var(--oak);
-text-align:center;font:900 13px/20px Georgia,serif;text-shadow:none}
-.controls-drawer[open] summary{background:linear-gradient(180deg,#8a5a30,var(--oak2))}
-.keys{width:min(360px,calc(100vw - 28px));margin-top:8px;padding:12px 16px 14px;background:linear-gradient(180deg,var(--parch),var(--parch2));
-border:3px solid var(--oak);border-radius:10px;box-shadow:inset 0 0 0 2px var(--cream),0 0 0 2px #9a6a3a,0 12px 28px rgba(40,22,8,.4);font-size:14px}
-.keys h2{margin:0 0 6px;font:700 17px/1.25 Georgia,serif;color:var(--oak)}
-kbd{display:inline-block;min-width:24px;text-align:center;background:#fffaf0;border:2px solid var(--oak2);border-bottom-width:4px;border-radius:6px;
-padding:0 6px;font:700 13px/20px ui-monospace,Menlo,monospace;color:var(--oak)}
+.controls-drawer summary::before{content:"?";display:inline-block;width:19px;height:19px;margin-right:7px;border-radius:50%;
+border:1px solid rgba(255,255,255,.46);color:#f0c684;text-align:center;font:600 12px/17px Georgia,serif}
+.controls-drawer[open] summary{border-color:rgba(255,255,255,.55);background:rgba(16,32,50,.84)}
+.keys{width:min(360px,calc(100vw - 32px));margin-top:8px;padding:14px 16px 15px;background:linear-gradient(180deg,rgba(15,28,42,.92),rgba(10,20,32,.96));
+backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:12px;
+box-shadow:0 18px 44px rgba(10,24,40,.52);font-size:13.5px}
+.keys h2{margin:0 0 8px;font:400 16px/1.25 Georgia,serif;letter-spacing:.04em;color:#f4f8fc}
+kbd{display:inline-block;min-width:24px;text-align:center;background:rgba(26,44,64,.92);border:1px solid rgba(218,234,248,.32);border-bottom-width:2px;border-radius:5px;
+padding:0 6px;font:600 12px/19px ui-monospace,Menlo,monospace;color:#f1f6fb}
 table{border-collapse:collapse;width:100%}td{padding:3px 10px 3px 0;vertical-align:middle}td:first-child{white-space:nowrap}
-.more{margin:8px 0 0;font-size:12.5px}
+.more{margin:9px 0 0;font-size:12px}
 .hidden{display:none!important}
-@media (max-width:620px){main{padding-top:64px}.story{font-size:15.5px}.story br{display:none}.spotbox h2,#spotnote{display:block}
+@media (max-width:620px){main{padding-top:64px}.story{font-size:14.5px}.story br{display:none}.spotbox h2,#spotnote{display:block}
 #spots{grid-template-columns:minmax(0,1fr);max-height:none}
 .vale{flex-basis:clamp(60px,14vh,200px)}}
 @media (max-width:420px){.gate{padding:16px 14px 18px}.gate form{flex-wrap:wrap}.gate button{width:100%}.spotbox,.play{padding-left:14px;padding-right:14px}
-.ribbon{padding:8px 14px 7px}.bar{flex-wrap:wrap}#enter{width:100%}td:first-child{white-space:normal}}
-@media (prefers-reduced-motion:no-preference){button{transition:filter .15s,transform .05s}}
+.ribbon{padding:9px 14px 8px}.bar{flex-wrap:wrap}#enter{width:100%}td:first-child{white-space:normal}}
+@media (prefers-reduced-motion:no-preference){button{transition:filter .15s,transform .05s,border-color .15s,background-color .15s}}
 </style></head><body class="{{VISTA}}"><div class="hero" aria-hidden="true"></div>
 <details class="controls-drawer"><summary>Controls</summary><div class="keys"><h2>How to get around</h2><table>
 <tr><td><kbd>Enter</kbd></td><td><strong>talk</strong>: the main way to act</td></tr>
@@ -1385,18 +1379,18 @@ table{border-collapse:collapse;width:100%}td{padding:3px 10px 3px 0;vertical-ali
 </div></details>
 <main>
 <header class="lockup"><h1>{{GAME_TITLE}}</h1><span class="badge">working title</span>
-<p class="story">Down in the valley, twenty-five neighbours keep count of every favour, debt and rumour.<br>
-Step into one villager's boots for a day. Every promise you make stays on the books.</p></header>
+<p class="story">A hollow beneath the mist, where twenty-five lives keep their own counsel.<br>
+Walk among them for a while. What you promise is not forgotten.</p></header>
 <div class="vale" aria-hidden="true"></div>
 <div class="dock" id="dock">{{BAD}}
-<section class="gate" id="invitebox"><h2>Speak the valley word</h2>
-<p class="dim">An invitation opens the valley gate: open the link you were given, or write its code here.</p>
-<form method="get" action="/" class="row"><input name="invite" autocomplete="off" placeholder="invite code" aria-label="invite code"><button type="submit">Open the gate</button></form></section>
-<div class="ribbon" id="worldbox"><span class="status"><span class="dot" id="dot"></span><strong id="live">Checking the village…</strong></span>
+<section class="gate" id="invitebox"><h2>An invitation is required</h2>
+<p class="dim">Follow your link, or enter a code to pass the mist.</p>
+<form method="get" action="/" class="row"><input name="invite" autocomplete="off" placeholder="invite code" aria-label="invite code"><button type="submit">Enter</button></form></section>
+<div class="ribbon" id="worldbox"><span class="status"><span class="dot" id="dot"></span><strong id="live">Listening for the village…</strong></span>
 <span id="clock"></span><p id="occ"></p></div>
-<section class="spotbox hidden" id="spotbox"><h2>Who will you be today?</h2><p class="dim" id="spotnote"></p><div id="spots"></div></section>
+<section class="spotbox hidden" id="spotbox"><h2>Step into a life</h2><p class="dim" id="spotnote"></p><div id="spots"></div></section>
 <section class="play" id="playbox"><div id="situation" class="dim"></div>
-<label for="who" id="wholabel">Or step into anyone in the valley</label>
+<label for="who" id="wholabel">Or choose anyone in the hollow</label>
 <div class="bar" id="pick"><select id="who" class="hidden"></select><input id="whonum" class="hidden" type="number" min="0" step="1" aria-label="villager number">
 <strong id="pinned" class="hidden"></strong><button id="enter" disabled>Enter Village</button></div>
 <p class="fine"><span id="why"></span>Closing the tab releases your villager to live on by themselves.</p>
