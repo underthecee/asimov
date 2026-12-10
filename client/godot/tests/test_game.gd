@@ -9,6 +9,7 @@ const Look := preload("res://scripts/game_look.gd")
 const OnboardCard := preload("res://scripts/onboard_card.gd")
 const Keys := preload("res://scripts/walk_keys.gd")
 const MapView := preload("res://scripts/map_view.gd")
+const GoodsTable := preload("res://scripts/goods_table.gd")
 
 var bad := []
 
@@ -183,6 +184,62 @@ func _init() -> void:
 	check(not Game.deal_ready(whole, {"tick": 60, "food": 2, "coin": 7, "food_price": 3}, false, "Ari Kaor"), "a promise is sent to a world that holds none")
 	var dd := {"to": 4, "shape": "buy", "a": 2, "b": 6}
 	check(Game.deal_back(dd) and dd == {"to": 4, "shape": "buy", "a": 2} and Game.deal_back(dd) and Game.deal_back(dd) and dd == {"to": 4} and not Game.deal_back(dd), "Backspace walks back wrongly: %s" % [dd])
+
+	# economy-1: a world without goods lists and deals as before, whatever table is in play
+	var gtab = GoodsTable.from_welcome({"world": {"goods": [{"id": "wood", "label": "wood", "plural": "wood", "price": 1, "maker_role": "farmer", "use": "work", "user_roles": ["crafter"]},
+			{"id": "tools", "label": "tool", "plural": "tools", "price": 1, "maker_role": "crafter", "use": "work", "user_roles": ["farmer"]},
+			{"id": "remedy", "label": "remedy", "plural": "remedies", "price": 3, "maker_role": "healer", "use": "sick", "user_roles": ["farmer"]}]}})
+	var plain_e := JSON.stringify(Game.items(view, 4, names, 4))
+	var plain_d := JSON.stringify([Game.deal_menu({"to": 4}, dv, true, "Ari Kaor"), Game.deal_menu({"to": 4, "shape": "buy", "a": 2}, dv, false, "Ari Kaor")])
+	GoodsTable.use(gtab)
+	check(JSON.stringify(Game.items(view, 4, names, 4)) == plain_e and JSON.stringify(Game.items(view, 4, names, 4, {4: "crafter"}, gtab)) == plain_e,
+			"a table in play changed a world without goods' E list")
+	check(JSON.stringify([Game.deal_menu({"to": 4}, dv, true, "Ari Kaor"), Game.deal_menu({"to": 4, "shape": "buy", "a": 2}, dv, false, "Ari Kaor")]) == plain_d,
+			"a table in play changed a world without goods' deal")
+	GoodsTable.use(null)
+	# the goods E list: buy from the maker beside you at today's price, take a remedy, the stall at the market
+	var gv := view.duplicate(true)
+	gv["present"] = [{"id": 4, "name": "Ari Kaor", "kin": false, "role": "crafter"}, {"id": 5, "name": "Bo Lumi", "kin": false, "role": "guard"}]
+	gv.merge({"goods": {"wood": 2, "tools": 0, "remedy": 1}, "prices": {"wood": 1, "tools": 2, "remedy": 3}, "stall": {"wood": 4, "tools": 0, "remedy": 1}, "sick": 1}, true)
+	gv["offer"].merge({"buy_good": [4, 5], "take_remedy": [], "buy_at_stall": ["wood"], "sell_at_stall": ["wood"]}, true)
+	for th in range(8):  # things enough to fill the list: the goods rows come before them
+		gv["things"].append({"id": 20 + th, "kind": "flower", "pos": [0, 0], "beside": true})
+	var ge := Game.items(gv, 4, names, 4, {4: "crafter", 5: "guard"}, gtab)
+	var gl: Array = ge.map(func(x): return x["label"])
+	check(gl.has("Buy 1 tool from Ari Kaor · 2 coin") and gl.has("Take a remedy (1 day left)") and gl.has("Goods stall: buy or sell"), "the goods E list: %s" % [gl])
+	check(ge.size() <= 9 and ge.filter(func(x): return x["action"] == "stall")[0]["target"] == -1, "the stall fell off the E list: %s" % [gl])
+	check(Game.items(gv, 4, names, 4, {}, gtab).map(func(x): return x["label"]).has("Buy 1 tool from Ari Kaor · 2 coin"), "the maker's trade from the view")
+	check(Game.items(gv, 5, names, -1, {5: "guard"}, gtab).map(func(x): return x["label"]).has("Buy goods from Bo Lumi"), "a maker of nothing")
+	gv["sick"] = 2
+	check(Game.items(gv, -1, names, -1, {}, gtab).map(func(x): return x["label"]).has("Take a remedy (2 days left)"), "days left")
+	# a goods deal: the good, how many, the coin, hand to hand; selling needs one in hand
+	var gd := {"tick": 60, "food": 2, "coin": 7, "food_price": 3, "goods": {"wood": 2, "tools": 0, "remedy": 0}, "prices": {"wood": 1, "tools": 2, "remedy": 3}}
+	dm = Game.deal_menu({"to": 4}, gd, false, "Ari Kaor", gtab)
+	check(dm["items"].map(func(x): return x["set"]["shape"]) == ["buy", "sell", "goods_buy", "goods_sell"] and dm["items"][2]["label"] == "Buy goods from Ari Kaor"
+			and dm["items"][3]["label"] == "Sell goods to Ari Kaor", "the goods shapes: %s" % [dm["items"]])
+	gd["goods"]["wood"] = 0
+	check(Game.deal_menu({"to": 4}, gd, false, "Ari Kaor", gtab)["items"].map(func(x): return x["set"]["shape"]) == ["buy", "sell", "goods_buy"], "selling goods with none in hand")
+	gd["goods"]["wood"] = 2
+	dm = Game.deal_menu({"to": 4, "shape": "goods_buy"}, gd, false, "Ari Kaor", gtab)
+	check(dm["head"] == "Which good?" and dm["items"].map(func(x): return x["set"]["g"]) == ["wood", "tools", "remedy"] and dm["items"][1]["label"] == "tools  (2 coin each)", "which good: %s" % [dm])
+	dm = Game.deal_menu({"to": 4, "shape": "goods_sell"}, gd, false, "Ari Kaor", gtab)
+	check(dm["items"].map(func(x): return x["set"]["g"]) == ["wood"], "which good to sell: %s" % [dm["items"]])
+	dm = Game.deal_menu({"to": 4, "shape": "goods_sell", "g": "wood"}, gd, false, "Ari Kaor", gtab)
+	check(dm["items"].size() == 2 and dm["head"] == "How many wood do you sell?", "how many to sell: %s" % [dm])
+	dm = Game.deal_menu({"to": 4, "shape": "goods_buy", "g": "tools"}, gd, false, "Ari Kaor", gtab)
+	check(dm["items"].size() == 9 and dm["items"][0]["label"] == "1 tool" and dm["sofar"] == "Buying tools from Ari Kaor", "how many to buy: %s" % [dm])
+	dm = Game.deal_menu({"to": 4, "shape": "goods_buy", "g": "tools", "a": 2}, gd, false, "Ari Kaor", gtab)
+	check(dm["items"].map(func(x): return x["set"]["b"]) == [2, 3, 4, 5, 6] and dm["items"][2]["label"] == "4 coin  (today's price)", "the coin for 2 tools: %s" % [dm["items"]])
+	dm = Game.deal_menu({"to": 4, "shape": "goods_buy", "g": "tools", "a": 2, "b": 4}, gd, false, "Ari Kaor", gtab)
+	var gsend: Dictionary = dm["items"][0]["send"]
+	check(gsend["due"] == 0 and Game.deal_act(gsend) == [{"coin": 4}, {"tools": 2}, null], "a goods buy sends %s" % [Game.deal_act(gsend)])
+	GoodsTable.use(gtab)
+	check(dm["head"] == "Offer Ari Kaor 4 coin for 2 tools." and Game.deal_ready(gsend, gd, true, "Ari Kaor", gtab), "the goods deal's line: %s" % dm["head"])
+	GoodsTable.use(null)
+	check(Game.deal_act({"shape": "goods_sell", "g": "wood", "a": 1, "b": 2, "due": 0}) == [{"wood": 1}, {"coin": 2}, null], "a goods sale's sides")
+	var gb := {"to": 4, "shape": "goods_buy", "g": "tools", "a": 2, "b": 4}
+	check(Game.deal_back(gb) and Game.deal_back(gb) and gb == {"to": 4, "shape": "goods_buy", "g": "tools"} and Game.deal_back(gb) and gb == {"to": 4, "shape": "goods_buy"}, "Backspace in a goods deal: %s" % [gb])
+	check(Game.deal_menu({"to": 4, "shape": "goods_buy"}, dv, false, "Ari Kaor", gtab)["items"].is_empty(), "a goods deal in a view without goods")
 
 	# the status line and the ask waiting on you
 	var me := {"id": 1, "name": "Mimi Sasa", "home": "home3"}

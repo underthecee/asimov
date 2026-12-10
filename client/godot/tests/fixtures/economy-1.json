@@ -1,0 +1,806 @@
+{
+ "agents": 30,
+ "engine": "94",
+ "price_shift": {
+  "good": "tools",
+  "price": 4,
+  "was": 1
+ },
+ "seed": 1,
+ "stall_pays": [
+  {
+   "cap": 22,
+   "day": 11,
+   "good": "wood",
+   "pays": 1,
+   "price": 1,
+   "stock": 0
+  },
+  {
+   "cap": 22,
+   "day": 11,
+   "good": "wood",
+   "pays": 1,
+   "price": 1,
+   "stock": 1
+  },
+  {
+   "cap": 22,
+   "day": 11,
+   "good": "wood",
+   "pays": 1,
+   "price": 1,
+   "stock": 5
+  },
+  {
+   "cap": 22,
+   "day": 11,
+   "good": "wood",
+   "pays": 1,
+   "price": 1,
+   "stock": 10
+  },
+  {
+   "cap": 22,
+   "day": 11,
+   "good": "wood",
+   "pays": 1,
+   "price": 1,
+   "stock": 11
+  },
+  {
+   "cap": 22,
+   "day": 11,
+   "good": "wood",
+   "pays": 1,
+   "price": 1,
+   "stock": 21
+  },
+  {
+   "cap": 22,
+   "day": 11,
+   "good": "wood",
+   "pays": 1,
+   "price": 2,
+   "stock": 0
+  },
+  {
+   "cap": 22,
+   "day": 11,
+   "good": "wood",
+   "pays": 1,
+   "price": 2,
+   "stock": 1
+  },
+  {
+   "cap": 22,
+   "day": 11,
+   "good": "wood",
+   "pays": 1,
+   "price": 2,
+   "stock": 5
+  },
+  {
+   "cap": 22,
+   "day": 11,
+   "good": "wood",
+   "pays": 1,
+   "price": 2,
+   "stock": 10
+  },
+  {
+   "cap": 22,
+   "day": 11,
+   "good": "wood",
+   "pays": 1,
+   "price": 2,
+   "stock": 11
+  },
+  {
+   "cap": 22,
+   "day": 11,
+   "good": "wood",
+   "pays": 1,
+   "price": 2,
+   "stock": 21
+  },
+  {
+   "cap": 22,
+   "day": 11,
+   "good": "wood",
+   "pays": 2,
+   "price": 3,
+   "stock": 0
+  },
+  {
+   "cap": 22,
+   "day": 11,
+   "good": "wood",
+   "pays": 2,
+   "price": 3,
+   "stock": 1
+  },
+  {
+   "cap": 22,
+   "day": 11,
+   "good": "wood",
+   "pays": 1,
+   "price": 3,
+   "stock": 5
+  },
+  {
+   "cap": 22,
+   "day": 11,
+   "good": "wood",
+   "pays": 1,
+   "price": 3,
+   "stock": 10
+  },
+  {
+   "cap": 22,
+   "day": 11,
+   "good": "wood",
+   "pays": 1,
+   "price": 3,
+   "stock": 11
+  },
+  {
+   "cap": 22,
+   "day": 11,
+   "good": "wood",
+   "pays": 1,
+   "price": 3,
+   "stock": 21
+  },
+  {
+   "cap": 22,
+   "day": 11,
+   "good": "wood",
+   "pays": 3,
+   "price": 4,
+   "stock": 0
+  },
+  {
+   "cap": 22,
+   "day": 11,
+   "good": "wood",
+   "pays": 3,
+   "price": 4,
+   "stock": 1
+  },
+  {
+   "cap": 22,
+   "day": 11,
+   "good": "wood",
+   "pays": 1,
+   "price": 4,
+   "stock": 5
+  },
+  {
+   "cap": 22,
+   "day": 11,
+   "good": "wood",
+   "pays": 1,
+   "price": 4,
+   "stock": 10
+  },
+  {
+   "cap": 22,
+   "day": 11,
+   "good": "wood",
+   "pays": 1,
+   "price": 4,
+   "stock": 11
+  },
+  {
+   "cap": 22,
+   "day": 11,
+   "good": "wood",
+   "pays": 1,
+   "price": 4,
+   "stock": 21
+  },
+  {
+   "cap": 30,
+   "day": 15,
+   "good": "tools",
+   "pays": 1,
+   "price": 1,
+   "stock": 0
+  },
+  {
+   "cap": 30,
+   "day": 15,
+   "good": "tools",
+   "pays": 1,
+   "price": 1,
+   "stock": 1
+  },
+  {
+   "cap": 30,
+   "day": 15,
+   "good": "tools",
+   "pays": 1,
+   "price": 1,
+   "stock": 7
+  },
+  {
+   "cap": 30,
+   "day": 15,
+   "good": "tools",
+   "pays": 1,
+   "price": 1,
+   "stock": 14
+  },
+  {
+   "cap": 30,
+   "day": 15,
+   "good": "tools",
+   "pays": 1,
+   "price": 1,
+   "stock": 15
+  },
+  {
+   "cap": 30,
+   "day": 15,
+   "good": "tools",
+   "pays": 1,
+   "price": 1,
+   "stock": 29
+  },
+  {
+   "cap": 30,
+   "day": 15,
+   "good": "tools",
+   "pays": 1,
+   "price": 2,
+   "stock": 0
+  },
+  {
+   "cap": 30,
+   "day": 15,
+   "good": "tools",
+   "pays": 1,
+   "price": 2,
+   "stock": 1
+  },
+  {
+   "cap": 30,
+   "day": 15,
+   "good": "tools",
+   "pays": 1,
+   "price": 2,
+   "stock": 7
+  },
+  {
+   "cap": 30,
+   "day": 15,
+   "good": "tools",
+   "pays": 1,
+   "price": 2,
+   "stock": 14
+  },
+  {
+   "cap": 30,
+   "day": 15,
+   "good": "tools",
+   "pays": 1,
+   "price": 2,
+   "stock": 15
+  },
+  {
+   "cap": 30,
+   "day": 15,
+   "good": "tools",
+   "pays": 1,
+   "price": 2,
+   "stock": 29
+  },
+  {
+   "cap": 30,
+   "day": 15,
+   "good": "tools",
+   "pays": 2,
+   "price": 3,
+   "stock": 0
+  },
+  {
+   "cap": 30,
+   "day": 15,
+   "good": "tools",
+   "pays": 2,
+   "price": 3,
+   "stock": 1
+  },
+  {
+   "cap": 30,
+   "day": 15,
+   "good": "tools",
+   "pays": 1,
+   "price": 3,
+   "stock": 7
+  },
+  {
+   "cap": 30,
+   "day": 15,
+   "good": "tools",
+   "pays": 1,
+   "price": 3,
+   "stock": 14
+  },
+  {
+   "cap": 30,
+   "day": 15,
+   "good": "tools",
+   "pays": 1,
+   "price": 3,
+   "stock": 15
+  },
+  {
+   "cap": 30,
+   "day": 15,
+   "good": "tools",
+   "pays": 1,
+   "price": 3,
+   "stock": 29
+  },
+  {
+   "cap": 30,
+   "day": 15,
+   "good": "tools",
+   "pays": 3,
+   "price": 4,
+   "stock": 0
+  },
+  {
+   "cap": 30,
+   "day": 15,
+   "good": "tools",
+   "pays": 3,
+   "price": 4,
+   "stock": 1
+  },
+  {
+   "cap": 30,
+   "day": 15,
+   "good": "tools",
+   "pays": 1,
+   "price": 4,
+   "stock": 7
+  },
+  {
+   "cap": 30,
+   "day": 15,
+   "good": "tools",
+   "pays": 1,
+   "price": 4,
+   "stock": 14
+  },
+  {
+   "cap": 30,
+   "day": 15,
+   "good": "tools",
+   "pays": 1,
+   "price": 4,
+   "stock": 15
+  },
+  {
+   "cap": 30,
+   "day": 15,
+   "good": "tools",
+   "pays": 1,
+   "price": 4,
+   "stock": 29
+  },
+  {
+   "cap": 3,
+   "day": 1,
+   "good": "remedy",
+   "pays": 2,
+   "price": 3,
+   "stock": 0
+  },
+  {
+   "cap": 3,
+   "day": 1,
+   "good": "remedy",
+   "pays": 2,
+   "price": 3,
+   "stock": 1
+  },
+  {
+   "cap": 3,
+   "day": 1,
+   "good": "remedy",
+   "pays": 2,
+   "price": 3,
+   "stock": 2
+  },
+  {
+   "cap": 3,
+   "day": 1,
+   "good": "remedy",
+   "pays": 2,
+   "price": 4,
+   "stock": 0
+  },
+  {
+   "cap": 3,
+   "day": 1,
+   "good": "remedy",
+   "pays": 2,
+   "price": 4,
+   "stock": 1
+  },
+  {
+   "cap": 3,
+   "day": 1,
+   "good": "remedy",
+   "pays": 2,
+   "price": 4,
+   "stock": 2
+  },
+  {
+   "cap": 3,
+   "day": 1,
+   "good": "remedy",
+   "pays": 2,
+   "price": 5,
+   "stock": 0
+  },
+  {
+   "cap": 3,
+   "day": 1,
+   "good": "remedy",
+   "pays": 2,
+   "price": 5,
+   "stock": 1
+  },
+  {
+   "cap": 3,
+   "day": 1,
+   "good": "remedy",
+   "pays": 2,
+   "price": 5,
+   "stock": 2
+  },
+  {
+   "cap": 3,
+   "day": 1,
+   "good": "remedy",
+   "pays": 2,
+   "price": 6,
+   "stock": 0
+  },
+  {
+   "cap": 3,
+   "day": 1,
+   "good": "remedy",
+   "pays": 2,
+   "price": 6,
+   "stock": 1
+  },
+  {
+   "cap": 3,
+   "day": 1,
+   "good": "remedy",
+   "pays": 2,
+   "price": 6,
+   "stock": 2
+  }
+ ],
+ "views": {
+  "away": {
+   "coin": 9,
+   "food": 3,
+   "goods": {
+    "remedy": 1,
+    "tools": 0,
+    "wood": 0
+   },
+   "half_pace": true,
+   "need": [
+    "wood"
+   ],
+   "offer": {
+    "buy_good": [
+     11,
+     13,
+     15,
+     20,
+     22,
+     23
+    ]
+   },
+   "place": "plaza",
+   "prices": {
+    "remedy": 3,
+    "tools": 4,
+    "wood": 1
+   },
+   "sick": 0,
+   "tick": 226
+  },
+  "market": {
+   "coin": 9,
+   "food": 3,
+   "goods": {
+    "remedy": 1,
+    "tools": 0,
+    "wood": 2
+   },
+   "half_pace": false,
+   "need": [],
+   "offer": {
+    "buy_at_stall": [
+     "wood",
+     "remedy"
+    ],
+    "sell_at_stall": [
+     "remedy"
+    ]
+   },
+   "place": "market",
+   "prices": {
+    "remedy": 3,
+    "tools": 4,
+    "wood": 1
+   },
+   "sick": 0,
+   "stall": {
+    "remedy": 1,
+    "tools": 0,
+    "wood": 22
+   },
+   "tick": 226
+  },
+  "sick": {
+   "coin": 9,
+   "food": 3,
+   "goods": {
+    "remedy": 1,
+    "tools": 0,
+    "wood": 2
+   },
+   "half_pace": true,
+   "need": [],
+   "offer": {
+    "buy_at_stall": [
+     "wood",
+     "remedy"
+    ],
+    "sell_at_stall": [
+     "remedy"
+    ],
+    "take_remedy": []
+   },
+   "place": "market",
+   "prices": {
+    "remedy": 3,
+    "tools": 4,
+    "wood": 1
+   },
+   "sick": 2,
+   "stall": {
+    "remedy": 1,
+    "tools": 0,
+    "wood": 22
+   },
+   "tick": 226
+  }
+ },
+ "welcome": {
+  "verbs": {
+   "act": {
+    "good": [
+     "remedy",
+     "tools",
+     "wood"
+    ]
+   }
+  },
+  "world": {
+   "goods": [
+    {
+     "id": "wood",
+     "label": "wood",
+     "maker_role": "farmer",
+     "plural": "wood",
+     "price": 1,
+     "use": "work",
+     "user_roles": [
+      "crafter",
+      "guard"
+     ]
+    },
+    {
+     "id": "tools",
+     "label": "tool",
+     "maker_role": "crafter",
+     "plural": "tools",
+     "price": 1,
+     "use": "work",
+     "user_roles": [
+      "farmer",
+      "trader",
+      "healer"
+     ]
+    },
+    {
+     "id": "remedy",
+     "label": "remedy",
+     "maker_role": "healer",
+     "plural": "remedies",
+     "price": 3,
+     "use": "sick",
+     "user_roles": [
+      "farmer",
+      "crafter",
+      "trader",
+      "healer",
+      "guard"
+     ]
+    }
+   ],
+   "me": {
+    "family": 0,
+    "home": "home_0",
+    "id": 0,
+    "name": "Anis Kaorri",
+    "role": "crafter"
+   },
+   "people": [
+    {
+     "id": 0,
+     "name": "Anis Kaorri",
+     "role": "crafter"
+    },
+    {
+     "id": 1,
+     "name": "Demine Kaorri",
+     "role": "farmer"
+    },
+    {
+     "id": 2,
+     "name": "Talen Kaorri",
+     "role": "trader"
+    },
+    {
+     "id": 3,
+     "name": "Roellen Kaorri",
+     "role": "elder"
+    },
+    {
+     "id": 4,
+     "name": "Barovo Kaorri",
+     "role": "elder"
+    },
+    {
+     "id": 5,
+     "name": "Nean Talenba",
+     "role": "crafter"
+    },
+    {
+     "id": 6,
+     "name": "Saro Talenba",
+     "role": "guard"
+    },
+    {
+     "id": 7,
+     "name": "Tariel Talenba",
+     "role": "child"
+    },
+    {
+     "id": 8,
+     "name": "Rior Talenba",
+     "role": "child"
+    },
+    {
+     "id": 9,
+     "name": "Ista Lenlenlu",
+     "role": "crafter"
+    },
+    {
+     "id": 10,
+     "name": "Voor Lenlenlu",
+     "role": "farmer"
+    },
+    {
+     "id": 11,
+     "name": "Rosari Lenlenlu",
+     "role": "farmer"
+    },
+    {
+     "id": 12,
+     "name": "Islende Lenlenlu",
+     "role": "trader"
+    },
+    {
+     "id": 13,
+     "name": "Tata Tavo",
+     "role": "farmer"
+    },
+    {
+     "id": 14,
+     "name": "Netaor Anlu",
+     "role": "guard"
+    },
+    {
+     "id": 15,
+     "name": "Elisro Anlu",
+     "role": "farmer"
+    },
+    {
+     "id": 16,
+     "name": "Orlune Anlu",
+     "role": "farmer"
+    },
+    {
+     "id": 17,
+     "name": "Ordeis Anlu",
+     "role": "crafter"
+    },
+    {
+     "id": 18,
+     "name": "Orlu Dean",
+     "role": "farmer"
+    },
+    {
+     "id": 19,
+     "name": "Orne Dean",
+     "role": "crafter"
+    },
+    {
+     "id": 20,
+     "name": "Tasata Dean",
+     "role": "farmer"
+    },
+    {
+     "id": 21,
+     "name": "Isrita Dean",
+     "role": "trader"
+    },
+    {
+     "id": 22,
+     "name": "Istade Isba",
+     "role": "farmer"
+    },
+    {
+     "id": 23,
+     "name": "Orka Isba",
+     "role": "crafter"
+    },
+    {
+     "id": 24,
+     "name": "Desaba Isba",
+     "role": "farmer"
+    },
+    {
+     "id": 25,
+     "name": "Neorka Kane",
+     "role": "crafter"
+    },
+    {
+     "id": 26,
+     "name": "Neanis Kane",
+     "role": "trader"
+    },
+    {
+     "id": 27,
+     "name": "Bakade Kane",
+     "role": "crafter"
+    },
+    {
+     "id": 28,
+     "name": "Vokalen Kane",
+     "role": "farmer"
+    },
+    {
+     "id": 29,
+     "name": "Eltari Kane",
+     "role": "crafter"
+    }
+   ]
+  }
+ }
+}
