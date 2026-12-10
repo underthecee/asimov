@@ -87,6 +87,27 @@ class StubMind:
             out = {state[0]: state[1], "says": "Yes, here." if state[1].startswith("yes") else "Sorry, no."}
         elif req.kind == "bring":  # plans-2b: nor a promise to bring
             out = {"giver": "nobody"}
+        elif req.kind == "choose":  # choose-1: a stand-in by traits, to exercise every act; not a mind
+            c, t = v["choose"], v["traits"]
+            acts, makers, kin = c["acts"], c["makers"], c["kin"]
+            if "ask_kin_food" in acts and t["extraversion"] > 800:
+                act, who = "ask_kin_food", c["fed"][0]
+            elif "ask_kin" in acts and t["agreeableness"] > 600:
+                act, who = "ask_kin", kin[0]
+            elif t["honesty"] < 350 and makers:
+                act, who = "haggle", makers[-1]
+            elif t["conscientiousness"] > 650 and makers:
+                act, who = "stock_up", makers[0]
+            elif t["openness"] > 650 and makers:
+                act, who = "barter", makers[0]
+            elif t["emotionality"] < 250:
+                act, who = "go_without", "nobody"
+            elif "stall" in acts and t["extraversion"] < 300:
+                act, who = "stall", "nobody"
+            else:
+                act, who = "buy", makers[0] if makers else "nobody"
+            out = {"thought": f"I'll {act.replace('_', ' ')}.", "act": act, "who": who,
+                   "says": "Could you spare one?" if act != "go_without" else ""}
         elif req.kind == "vow":  # G2: a stub can't read a promise to come in a reply; it reads none
             out = {"come": "no"}
         elif req.kind == "heard":  # and a listener answers in a line (behind the turn's state field, where it has one)

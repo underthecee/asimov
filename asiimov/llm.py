@@ -84,6 +84,12 @@ def schema_for(req: MindRequest) -> dict:
     family here for ask_kin, people here for steal, anyone listed for the other person actions. An action
     with nobody to aim at is left out. Intent steps may name anyone listed, or nobody; the world drops
     a person step without a target."""
+    if req.kind == "choose":  # choose-1: the act from the offered menu, a person the prompt listed or nobody
+        c = req.view["choose"]
+        return {"type": "object",
+                "properties": {"thought": {"type": "string"}, "act": {"type": "string", "enum": c["acts"]},
+                               "who": {"type": "string", "enum": c["who"]}, "says": {"type": "string"}},
+                "required": ["thought", "act", "who", "says"], "additionalProperties": False}
     if req.kind == "answer":
         # talk-1: yes or no first, from what the world offers. text-1: a typed line under a held yes; what was
         # heard, first. relay-1 (R5): whom it will tell, by name or "nobody"; the schema stays strict. relay-1b: the

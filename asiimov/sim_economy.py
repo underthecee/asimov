@@ -5,6 +5,7 @@ methods were moved here whole from sim.py on 2026-12-03; the log and every promp
 """
 from .goods import bare, count_words, stall_cap, stall_pays, stall_price
 from .sim_base import DEFAULT_STEP_TICKS, TICKS_PER_DAY, TRADE_FAILS, TRADE_INPUT, WORKPLACE, _clamp
+from .sim_choose import KIN_ACTS
 
 FOOD_PRICE = 3
 FARMER_SELL_PRICE = 2
@@ -455,6 +456,12 @@ class Economy:
                     return
             if tried.get(need) == day:
                 continue
+            if self._choosing():  # choose-1: the villager's mind picks the act; the rule only where it says nothing
+                how = self._choose_due(a, need)
+                if how == "go":
+                    return
+                if how in ("wait", "skip"):
+                    continue
             b = self._supplier(a, need)
             if b is None or b["asleep"]:
                 continue
@@ -492,6 +499,15 @@ class Economy:
         sell the run fails "none to sell", which a remembers; while b is sick the receipt cites b's sickness, so a
         sickness can be traced into a shortage. Step 2: the player's buy_good is the same sale by hand (`action`), of
         `units` (one), its yes worded "bought good"."""
+        held = a.get("override") or {}
+        if action == "trade" and (held.get("how") in KIN_ACTS or held.get("how") in ("haggle", "barter")
+                                  and not self._possessed(b)):  # choose-1: the mind's own act; a maker the player
+            # took meanwhile sells at the posted price as the rule's run does (haggle and barter fall back to a buy),
+            # an ask of kin the player took meanwhile ends unanswered (_choose_settle)
+            return self._choose_settle(a, b, eid, parents, held["how"], held["need"], held.get("says"))
+        if action == "trade" and held.get("says"):
+            self._note(b["id"], f'{a["name"]} came to me and said: "{held["says"]}"')
+            self._emit("said_choose", "rule", a["id"], {"to": b["id"], "says": held["says"], "act": held["how"]}, [eid])
         g, need = self._goods(), b["role"]
         good = self._good_of(need)
         row = g["items"][good]
@@ -504,6 +520,8 @@ class Economy:
             return self._receipt(a, eid, action, False, "no coin", extra={"to": b["id"]},
                                  parents=list(parents) + self._good_price_cause(good))
         ahead = 1 if self._good_dear(good) else g["ahead"]  # a dear good is bought for today only
+        if action == "trade" and held.get("how") == "stock_up":  # choose-1: two days more than the rule buys
+            ahead += 2
         want = units if units is not None else max(1, ahead - self._ahead(a, need)) if row["use"] == "work" else 1
         n = min(want, a["inv"]["coin"] // price, self._sellable(b, good))
         if n <= 0:
@@ -557,7 +575,7 @@ class Economy:
         good = self._good_of(need)  # economy-1: makers with a unit to sell come first (at 8B some barely work)
         pick = min(cands, key=lambda o: (0 if good is None or self._sellable(ag[o], good) > 0 else 1,
                                          load.get(str(o), 0), self.rng.raw(f"supplier:{a['id']}:{need}", o), o))
-        if s is not None:
+        if s is not None and load.get(str(s), 0) > 0:
             load[str(s)] -= 1
         load[str(pick)] = load.get(str(pick), 0) + 1
         sup[need], a.setdefault("supply_failed", {})[need] = pick, 0

@@ -52,12 +52,18 @@ def main():
                     "(wood, tools) and healers make remedies (plan/economy-1-design.md)")
     ap.add_argument("--goods-stall", action="store_true", help="economy-1 step 3a, with --goods: a goods stall at the "
                     "market, and each good's price follows its stock")
+    ap.add_argument("--goods-purse", action="store_true", help="economy-1 step 3b, with --goods: the household's purse")
+    ap.add_argument("--goods-choose", action="store_true", help="choose-1, with --goods: a villager's mind chooses "
+                    "its economic act where the goods rule would buy (sim_choose.py)")
+    ap.add_argument("--goods-coin-pct", type=int, default=None, help="choose-1: villagers start with this %% of coin")
+    ap.add_argument("--goods-price", default=None, help="choose-1: posted prices, e.g. wood=3,tools=3,remedy=5")
     ap.add_argument("--out", default="runs/demo")
     ap.add_argument("--resume", action="store_true", help="continue the run in --out (crashed or finished)")
     ap.add_argument("--pod", help="pod id from scripts/runpod_pod.py (url, model and key)")
     ap.add_argument("--llm-url")
     ap.add_argument("--llm-model")
     ap.add_argument("--llm-key")
+    ap.add_argument("--llm-body", type=json.loads, default=None, help="a hosted server's body fields (LLMMind.server)")
     ap.add_argument("--temperature", type=float, default=0.7)
     ap.add_argument("--order", choices=ORDERS, default="id", help="who acts first when agents contest")
     ap.add_argument("--workers", type=int, default=None,
@@ -66,6 +72,15 @@ def main():
     rec = None
     if args.mind is None:
         args.mind = (persist.config(args.out).get("mind") if args.resume else None) or "stub"
+    goods = None
+    if args.goods:
+        goods = goods_stake(args.goods_stall, args.goods_purse, args.goods_choose)
+        if args.goods_coin_pct is not None:
+            goods["coin_pct"] = args.goods_coin_pct
+        for kv in (args.goods_price or "").split(","):
+            if kv:
+                k, v = kv.split("=")
+                goods["items"][k]["price"] = int(v)
     if args.mind == "llm":
         mind, rec = llm_from_args(args)
     else:
@@ -82,7 +97,7 @@ def main():
             player[day * TICKS_PER_DAY + 60] = [{"kind": "fire", "family": fam}]
         run = persist.start(args.out, args.seed, args.agents, mind, args.order, player, workers,
                             days=args.days or 3, mind_kind=args.mind,
-                            goods=goods_stake(args.goods_stall) if args.goods else None)
+                            goods=goods)
     if run.days is None:
         raise SystemExit(f"{args.out}/run.json records no planned length; pass --days")
     sim = run.sim

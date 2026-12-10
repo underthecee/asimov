@@ -66,6 +66,7 @@ from .sim_base import (
     _things_words, offer_empty, offer_side, offer_side_ok,
 )
 from .sim_movement import Movement, ACTIVITY_PLACE
+from .sim_choose import KIN_ACTS, Choose
 from .sim_economy import (
     Economy, FARMER_SELL_PRICE, FARM_YIELD, FOOD_PRICE, GIFT_COIN, MARKET_KEEP_DAYS, STALL_PARENTS, WORK_WAGE,
 )
@@ -301,7 +302,7 @@ def deliberate_ask(offer, price: int = FOOD_PRICE) -> str:
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "94"  # 94 = economy-1 step 3b, the household's purse, after the player's side of the goods stall (93, #202); Steering 2026-12-10 05:31Z (plan/economy-1-design.md "Step 3b measured"; the next free number at merge). Behind the goods stake's new key `purse` (1; --goods-purse; off by default, outside --sandbox): a villager on its own supply run that stands before a unit for sale, at its maker or at the goods stall, and is short of the price is handed the shortfall by the family member carrying the most coin (ties by id; never a child, never a held body, and a held body draws none) who keeps a meal's price after it: Sim._purse, a new event kind `purse` of the buyer's (from, coin, good, had, keep, house), cited by the buy's receipt; nothing is asked and nothing is owed, as when a child eats from the household's food. Where the maker has none to sell, a household that can pay fails the run "none to sell" (not "no coin"), so it goes on to the stall. invariants._purse_bad re-derives the giver and the sum from the event and the log around it; the Checker holds `keep` to the meal's price in force. Goods on credit (a plea at the maker) was built and measured first and missed its bar (results/raw/economy-1/step3b/read.md); it is not in this engine. A world without the key differs from 93 only by the name; golden log in tests/test_world.py.
+ENGINE_VERSION = "95"  # 95 (provisional; the next free number at merge, Steering 2026-12-10 08:18Z, plan/choose-1-steering.md) = choose-1, a villager's mind chooses its economic act, after the household's purse (94, #203). Behind the goods stake's new key `choose` (1; --goods-choose; off by default, outside --sandbox): where the goods rule would send a villager to buy a good it is short of, it files a `choose` call (sim_choose.py) with what it feels and knows (its lack and what it costs, coin, food, the price, each maker and how it stands with them, the stall, kin holding one), asked in _commit's second round with the tick's decisions; the pick (buy, stock_up, haggle, barter, ask_kin, ask_kin_food, stall, go_without) is checked and settled by the engine: a haggle pays the price less one, never under 1 coin, a barter 1 food a unit, an ask of kin for a good a family gift, each on a keyed roll on the other's nature (receipts haggle, barter, kin_good, re-derived by invariants._chosen_bad); ask_kin_food is the villager's own ask_kin, once a day; anything unread leaves the errand to the rule. The goods stake also takes `coin_pct` (a poorer village, research). A world without the key differs from 94 only by the name. Before: 94 =  94 = economy-1 step 3b, the household's purse, after the player's side of the goods stall (93, #202); Steering 2026-12-10 05:31Z (plan/economy-1-design.md "Step 3b measured"; the next free number at merge). Behind the goods stake's new key `purse` (1; --goods-purse; off by default, outside --sandbox): a villager on its own supply run that stands before a unit for sale, at its maker or at the goods stall, and is short of the price is handed the shortfall by the family member carrying the most coin (ties by id; never a child, never a held body, and a held body draws none) who keeps a meal's price after it: Sim._purse, a new event kind `purse` of the buyer's (from, coin, good, had, keep, house), cited by the buy's receipt; nothing is asked and nothing is owed, as when a child eats from the household's food. Where the maker has none to sell, a household that can pay fails the run "none to sell" (not "no coin"), so it goes on to the stall. invariants._purse_bad re-derives the giver and the sum from the event and the log around it; the Checker holds `keep` to the meal's price in force. Goods on credit (a plea at the maker) was built and measured first and missed its bar (results/raw/economy-1/step3b/read.md); it is not in this engine. A world without the key differs from 93 only by the name; golden log in tests/test_world.py.
 # 93 = economy-1 step 3a, the player's side, after the goods stall (92, #201); Steering 2026-12-10 01:57Z and 02:35Z (plan/economy-1-design.md, end; provisional, the next free number at merge). In a world whose goods have a stall: (1) the player's own acts at it, buy_at_stall and sell_at_stall, one unit an act, at the market, naming a good by its id (`good`, a new act argument; verbs.STALL_ACTS). (2) One rule for what the stall pays, whoever sells (goods.stall_pays): one coin less than its ladder asks for the unit once it holds it, never more than today's price less one, never under one. 92 paid a maker today's price less one, which on a thin stall (a small village's remedies) was more than the stall then asked, new coin for nothing; with the player's acts it would have been a pump (buy at 3, sell back at 5). The log check follows each stall's stock from genesis and holds every sale to that rule. (3) A stall_go mark from a day gone by is dropped (Review of #201). A world without `stall` logs what 92 logged but the name; a stall world differs where a maker sold into a stall low enough that the two rules part, and in the end event's state hash where a stale mark was left.
 # 92 = economy-1 step 3a, the goods stall, after settle-come (91, #200, which merged first: this PR was pinned 91 too and re-pinned); plan/economy-1-design.md "Step 3 proposal"; Steering 2026-12-10 00:47Z, 01:04Z and 01:57Z (the next free number at merge). With `stall` in the goods stake (--goods --goods-stall; off by default, out of --sandbox): one capped stock of each good at the market, a day's use at genesis; a maker at `hold` keeps making while the stall is under its cap and that unit goes to it (`sell_good`, the price less one, never under one); a villager whose maker had none to sell goes on to the market and buys there (`stall_buy`, the coin leaves the world); each good's price follows its stall's stock on the food stall's ladder (`good_price`, up to 3 above posted) and a maker's own sale is at that price; a dear good is bought for today only, and pulls its makers to work their free hours by how much they care for wealth (_dear_pull). The view gains `prices` and, at the market, `stall`. A world without `stall` logs what 91 logged but the name.
 # 91 = settle-come, after plans-2b (90, #192); Steering 2026-12-10 01:09Z (plan/plans-from-words.md, end; provisional, the next free number at merge). A hole since 86 (Review of #192 at 6efae8d): the player's `settle` made good its broken half of a meeting (a `mine` come breach, which owes nothing to hand) after the window to make it good by meeting was over. Now that half (`mine`) is made good only by meeting (_mends_due); `settle` takes the latest unmended breach that is not such a half. A held villager's own broken vow to come is still made good by a `settle` beside the one it wronged, as in G2 (Review of #200, F1). A world without `plans_mine` differs from 90 by the engine name alone.
@@ -437,7 +438,7 @@ def valid_blocks(out: dict | None) -> tuple[list[dict], int]:
     return blocks, dropped
 
 
-class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voice, Contracts):
+class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voice, Contracts, Choose):
     def __init__(self, seed: int, n_agents: int, mind, genesis: dict | None = None,
                  expected: list[Event] | None = None, order: str = "id", workers: int = 1):
         self._setup(seed, mind, expected, order, workers)
@@ -493,6 +494,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 for g, row in goods["items"].items():
                     a["inv"][g] = min(goods["start"], row["hold"]) if a["role"] == row["maker"] else \
                         goods["first"] if row["use"] == "work" and a["role"] in row["users"] else 0
+                if goods.get("coin_pct") is not None:  # choose-1 (feasibility): a poorer village, from the recorded stake
+                    a["inv"]["coin"] = a["inv"]["coin"] * goods["coin_pct"] // 100
         self.map = build_map([f["home"] for f in pop["families"]])
         if "stall" in self.state:
             self.state["stall"]["price"] = self._price_now()
@@ -518,6 +521,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         self.player_pending: dict[int, tuple] = {}  # agent id -> a player act to apply in _commit (no mind call)
         self._own_tiles: dict[str, list] = {}  # place -> its own tiles, filled as bodies stand there (derived from the map)
         self.decides: dict[int, tuple] = {}  # text-1: listener id -> (request, parents, prompt tokens, data, apply)
+        self.chooses: dict[int, tuple] = {}  # choose-1: villager id -> (request, prompt tokens, data, apply)
         self._fut: dict[int, Future] = {}  # pace-2: agent id -> its in-flight call's reply (state["inflight"] holds the rest)
         self._vlines: list = []  # plea-lines: the plea lines filed this commit, said after its voice replies
         self._vfut: dict[int, Future] = {}  # relay-2b: villager id -> its voice call's reply (state["voicing"] holds the rest)
@@ -540,7 +544,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
     def snapshot(self) -> dict:
         """Everything needed to continue this world from the next tick, as JSON. Taken between ticks.
         Serialize it without sort_keys, so a rule that iterates a dict sees the same order after restore."""
-        assert not self.pending and not self.player_pending and not self.decides, "snapshots are taken between ticks"
+        assert not self.pending and not self.player_pending and not self.decides and not self.chooses, \
+            "snapshots are taken between ticks"
         return {"engine": ENGINE_VERSION, "seed": self.seed, "order": self.order, "tick": self.state["tick"],
                 "n_events": len(self.events), "hash": self.state_hash(), "state": self.state,
                 "rng": self.rng.counters,
@@ -930,9 +935,12 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                                    frequency_penalty_milli=RETRY_PENALTY_MILLI)
         # text-1: the private decisions filed by this tick's lines (_talk_decide, from _play or a late act) are asked
         # here, in the same round as the retries, and applied after every other reply, in _order.
-        r_ids, d_ids = sorted(retry), sorted(self.decides)
-        second = dispatch(self.mind, [retry[i] for i in r_ids] + [self.decides[i][0] for i in d_ids], self.workers)
+        r_ids, d_ids, c_ids = sorted(retry), sorted(self.decides), sorted(self.chooses)  # choose-1: in this round too
+        second = dispatch(self.mind, [retry[i] for i in r_ids] + [self.decides[i][0] for i in d_ids]
+                          + [self.chooses[i][0] for i in c_ids], self.workers)
         retried, decided = dict(zip(r_ids, second)), dict(zip(d_ids, second[len(r_ids):]))
+        chosen = dict(zip(c_ids, second[len(r_ids) + len(d_ids):]))
+        chooses, self.chooses = self.chooses, {}
         self.pending = {}
         decides, self.decides = self.decides, {}
         for i, (_, _, aid, (req, parents, prompt_tokens, apply), reply) in enumerate(entries):
@@ -965,6 +973,9 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         for aid in self._order(d_ids):
             req, parents, prompt_tokens, data, apply = decides[aid]
             apply(self._emit_mind(req, decided[aid], data, parents, prompt_tokens), _parse(decided[aid]))
+        for aid in self._order(c_ids):  # choose-1: a villager's economic act, after the tick's decisions, in _order
+            req, prompt_tokens, data, apply = chooses[aid]
+            apply(req, chosen[aid], data, prompt_tokens)
         # relay-2b: a pass said aloud, or its listener's turn, lands after every other reply of the tick, in _order
         for aid in self._order(sorted(voiced)):
             flight, req, reply = voiced[aid]
@@ -1529,7 +1540,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                     return self._end_step(a, author, *self._deliver(a, b, holder))
                 if do == "trade" and holder.get("asked") is not None:
                     return  # its buy waits on the player's answer (player-ask-1); _settle_ask ends the step
-                if do == "trade" and self._awaits_answer(b) and (
+                if do == "trade" and self._awaits_answer(b) and holder.get("how") not in KIN_ACTS and (
                         not self._goods() or self._sellable(b, self._good_of(b["role"])) > 0):  # economy-1: none
                     # to sell is no question for the player; the run fails at once (_goods_trade)
                     rid = self._hold_ask(a, b, "trade", holder["event"])
