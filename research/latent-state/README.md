@@ -24,7 +24,9 @@ sum in `LATENT_SPEND`. The arms are described at the top of `arms.py`; the state
 These run in the engine itself with the state layer `asiimov/mindstate.py` over the living layer, on this branch.
 
     python3 arcs.py --arm P|A|B --seed S --pick K --out DIR [--mind llm ...]    # test 1: one villager, a scripted arc
-    python3 arcgrade.py text RUNS text.json && python3 arcgrade.py grade ... && python3 arcgrade.py table ...
+    python3 arcgrade.py text RUNS text.json                                     # each arc as a transcript
+    python3 arcgrade.py seq text.json GRADES && python3 arcgrade.py pair text.json GRADES   # blind, paid
+    python3 arcgrade.py table text.json GRADES RUNS [--order=s1-p0,...] > tables.md
     python3 pulse.py --arm S|T|C|ST|TP --seed S --out DIR [--mind llm ...]      # test 2: a village, no player
     python3 pulsegrade.py lines RUNS lines.json && python3 pulsegrade.py grade lines.json GRADES   # blind, paid
     python3 pulsegrade.py table lines.json GRADES > tables.md
