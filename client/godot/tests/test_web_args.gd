@@ -95,8 +95,10 @@ func _init() -> void:
 	check(ConnWords.why("unknown protocol 2") == "disconnected: unknown protocol 2", "unknown, not closed")
 	check(ConnWords.why("") == "disconnected: ", "empty")
 
-	# 8. The arrival card's switch comes from a link.
+	# 8. The arrival card's switch and the words-only switch come from a link.
 	check(WebArgs.parse_query("?inhabit=3&brief=0") == {"inhabit": "3", "brief": "0"}, "brief=0: " + str(WebArgs.parse_query("?inhabit=3&brief=0")))
+	check(WebArgs.parse_query("?inhabit=3&words-only=1") == {"inhabit": "3", "words-only": "1"},
+			"words-only=1: " + str(WebArgs.parse_query("?inhabit=3&words-only=1")))
 
 	for b in bad:
 		printerr("web args: " + b)

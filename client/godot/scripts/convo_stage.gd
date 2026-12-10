@@ -196,11 +196,14 @@ static func _offers(offer: Dictionary, act: String, them: int) -> bool:
 
 
 static func chips_for(offer: Dictionary, carried: Array, asks: Array, sub: Dictionary, them: int, me: int, hearing := true,
-		buy_label := "") -> Array:
+		buy_label := "", person_buttons := true) -> Array:
 	## The chips under the thread: {label, act[, thing]}, only what the server offers with `them` now. Yes and No
 	## to their ask; a thing in your hands; food or coin; buying a unit of what they make (economy-1, `buy_label`
 	## its words, where the server offers it); making good a word you broke to them; a deal; and, while they can
-	## hear you, suggesting a meeting (it fills the chat line, and sends nothing).
+	## hear you, suggesting a meeting (it fills the chat line, and sends nothing). When `person_buttons` is false
+	## (--words-only 1), no action chips are shown; quiet starter lines stay because they are words.
+	if not person_buttons:
+		return []
 	var out := []
 	if asks.any(func(q): return int(q.get("from", -1)) == them):
 		out.append({"label": "Yes", "act": "agree"})
@@ -576,7 +579,8 @@ func relayout() -> void:
 	if _face != null:
 		_face.position = Vector2((lw - fbox) / 2.0, -pad_y - PORTRAIT_LIFT)
 	if _right != null:
-		_right.custom_minimum_size = Vector2(116.0 if compact else 152.0, 0.0)
+		var words_only := ctl != null and bool(ctl.get("words_only"))
+		_right.custom_minimum_size = Vector2(36.0 if words_only else (116.0 if compact else 152.0), 0.0)
 	anchor_left = 0.0
 	anchor_right = 0.0
 	anchor_top = 0.0
@@ -730,7 +734,7 @@ func _signature() -> Array:
 	return [target_id, int(v.get("tick", -1)), ctl.client.seen_events.size(), heard.size(), ctl.promises_at,
 			str(ctl.pending.get("id", "")), ctl.pending.is_empty(), ctl.offer_out.size(), _awaiting().has(target_id), ctl.e_items.size(), ctl.e_head,
 			ctl.e_sofar, str(ctl.armed.get("action", "")), int(ctl.armed.get("target", -2)), ctl.hearers().has(target_id),
-			str(ctl.doing.get(target_id, "")), _sent_ver]
+			str(ctl.doing.get(target_id, "")), _sent_ver, bool(ctl.get("words_only"))]
 
 
 func _awaiting() -> Dictionary:
@@ -787,7 +791,8 @@ func _refresh() -> void:
 		_face_key = fkey
 		_face.queue_redraw()
 	var buy := buy_label_for(v, str(ctl.roles.get(them, "")), ctl.get("goods_tbl"))
-	var chips := chips_for(v.get("offer", {}), v.get("carried", []), v.get("asks", []), sub, them, me_id, ctl.hearers().has(them), buy)
+	var chips := chips_for(v.get("offer", {}), v.get("carried", []), v.get("asks", []), sub, them, me_id, ctl.hearers().has(them),
+			buy, not bool(ctl.get("words_only")))
 	var has_e: bool = not ctl.e_items.is_empty()
 	starters = starters_for(v, sub, me_id) if ctl.hearers().has(them) and not waiting and ctl.pending.is_empty() and not has_e else []
 	var typing := bool(ctl.get("chat_open"))

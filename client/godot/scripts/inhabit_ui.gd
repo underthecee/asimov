@@ -717,7 +717,15 @@ static func intent(v: Dictionary, names: Dictionary) -> String:
 	return "You meant to %s: %s." % [str(it["goal"]).trim_suffix("."), ", then ".join(steps)]
 
 
-static func plan(v: Dictionary, per_day: int, names := {}) -> String:
+static func plan(v: Dictionary, per_day: int, names := {}, free_body := false) -> String:
+	if free_body:
+		if v["plan"].is_empty():
+			return "[color=#8a93a6]Your body is yours. No plan runs while you hold it.[/color]"
+		var old := ["[color=#8a93a6]Your body is yours \u2014 this earlier plan does not run.[/color]"]
+		for b in v["plan"]:
+			old.append("[color=#8a93a6]   %02d\u2013%02d  %s[/color]" % [int(b["start_h"]), int(b["end_h"]),
+					VERB.get(str(b["activity"]), b["activity"])])
+		return "\n".join(old)
 	var meant := intent(v, names)
 	if v["plan"].is_empty():
 		return (meant + "\n" if meant != "" else "") + "No plan for today yet."

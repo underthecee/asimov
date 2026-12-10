@@ -376,6 +376,31 @@ func _init() -> void:
 	check(MapView.fog_alpha(0.0) <= 0.3 and MapView.fog_alpha(0.42) >= 0.44, "the fog isn't light by day and deep by night: %s %s"
 			% [MapView.fog_alpha(0.0), MapView.fog_alpha(0.42)])
 
+	# --words-only 1 switch: strips person-directed items (E_PERSON, buy_good, offer, hand) while keeping world items
+	var wv := gv.duplicate(true)
+	wv["things"] = [{"id": 20, "kind": "flower", "pos": [0, 0], "beside": true}, {"id": 22, "kind": "berries", "pos": [0, 0], "beside": true}]
+	wv["carried"] = [{"id": 21, "kind": "flower"}]
+	wv["offer"].merge({"take": [20], "drop": [21], "use": [22], "hand": [4]}, true)
+	var wo_acts := Game.items(wv, 4, names, 4, {4: "crafter"}, gtab, false).map(func(x): return x["action"])
+	check(not wo_acts.has("give_food") and not wo_acts.has("give_coin") and not wo_acts.has("settle")
+			and not wo_acts.has("buy_good") and not wo_acts.has("offer") and not wo_acts.has("hand"),
+			"words-only kept person items in E list: %s" % [wo_acts])
+	check(wo_acts.has("take_remedy") and wo_acts.has("stall") and wo_acts.has("use") and wo_acts.has("take")
+			and wo_acts.has("drop") and wo_acts.has("buy_food") and wo_acts.has("work"),
+			"words-only dropped world items from E list: %s" % [wo_acts])
+	# free-body (engine 96): "Today's plan" panel notes the earlier plan does not run
+	var Words = load("res://scripts/inhabit_ui.gd")
+	var Inhabitant = load("res://scripts/ctl_inhabitant.gd")
+	check(not Inhabitant.is_free_body({}, [], 1), "plain world marked free-body")
+	check(Inhabitant.is_free_body({"world": {"free": true}}, [], 1), "welcome world.free not detected")
+	check(Inhabitant.is_free_body({"stakes": {"hold": {"free": true}}}, [], 1), "welcome stakes.hold.free not detected")
+	check(Inhabitant.is_free_body({}, [{"kind": "wake", "actor": 1, "data": {"free": 1}}], 1), "wake free event not detected")
+	check(not Inhabitant.is_free_body({}, [{"kind": "wake", "actor": 2, "data": {"free": 1}}], 1), "another villager's wake marked free")
+	var fp_empty: String = Words.plan({"tick": 60, "plan": []}, 144, names, true)
+	var fp_old: String = Words.plan({"tick": 60, "plan": [{"start_h": 8, "end_h": 12, "activity": "work"}]}, 144, names, true)
+	check("Your body is yours" in fp_empty and "does not run" in fp_old and "work" in fp_old,
+			"free-body plan wording: %s | %s" % [fp_empty, fp_old])
+
 	if bad.is_empty():
 		print("game rules: ok (nearest listener, a name directs the line, the chat's lines, the E list, a deal's terms, the status line, the look's contrast)")
 	else:
