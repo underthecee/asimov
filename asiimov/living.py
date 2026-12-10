@@ -61,7 +61,7 @@ STRENGTH = {"none": 0, "faint": 1, "clear": 2, "strong": 3}
 STRENGTH_WORDS = {1: "fading", 2: "clear", 3: "strong"}
 SAY_CHARS, NOTE_CHARS, DO_CHARS = 240, 200, 120
 NOBODY = "nobody"
-STAYS = ("wait", "buy_food", "ask_kin", "ask_food", "buy_from", "steal")  # a turn's actions that are done on the spot
+STAYS = ("wait", "talk", "buy_food", "ask_kin", "ask_food", "buy_from", "steal")  # a turn's actions done on the spot
 MAX_TOKENS = {"turn": 260, "appraise": 200, "dawn": 220, "night": 480}
 # what lands on a villager and is worth an appraisal, from the engine's own occasions (their words are OCCASIONS')
 APPRAISED = ("robbed", "rob_tried", "food_missing", "fire", "gift", "refused", "let_down", "repaid", "came",
@@ -588,6 +588,13 @@ class LivingSim(Sim):
                     tid = self._emit("trigger", "rule", a["id"], {"when": fired["when"], "who": fired["who"],
                                                                   "do": fired["do"], "set": fired["event"]}, [fired["event"]])
                     why, who, detail, parents = "trigger", fired["who"], fired["do"], [tid]
+            if why is None and cfg["triggers"] == "tension":  # mindstate: the engine reads the moment off the ledger
+                tn = self._tension(a, occupancy)
+                if tn is not None:
+                    tid = self._emit("trigger", "rule", a["id"], {"when": "tension", "who": tn["who"], "do": tn["do"],
+                                                                  **({"key": tn["key"]} if "key" in tn else {})},
+                                     tn["parents"])
+                    why, who, detail, parents = "tension", tn["who"], tn["do"], [tid]
             if why is None and cfg["triggers"] == "clock" and tick % cfg["beat"] == a["id"] % cfg["beat"]:
                 why = "beat"
             if why is not None:
@@ -597,7 +604,7 @@ class LivingSim(Sim):
             return
         view, people = self._view_life(a, occupancy, [who])
         if alive:
-            offer = [x for x in self._offer(a, view) if x in DELIBERATE_ACTIONS]
+            offer = [x for x in self._offer(a, view) if x in DELIBERATE_ACTIONS] + (["talk"] if cfg.get("talk") else [])
         else:
             offer = ["wait"]  # a called mind answers a line said to it, and no more
         held = self.state.get("player", {}).get("agent")
@@ -607,19 +614,22 @@ class LivingSim(Sim):
         if not alive:
             say_ids = [i for i in say_ids if i == who]
         say_to = self._name_ids(say_ids)
-        view["life"].update({"why": why, "who": who, "detail": detail, "depth": depth, "offer": offer,
-                             "say_to": list(say_to)})
         name = agents[who]["name"] if who is not None else ""
+        view["life"].update({"why": why, "who": who, "detail": detail, "depth": depth, "offer": offer,
+                             "say_to": list(say_to), **({"who_name": name} if why == "tension" else {})})
         when = {"noon": "it is noon", "dusk": "it is dusk", "hungry": "you are hungry", "free": "your work is done",
                 "see": f"{name} is here with you"}
         reason = {"spoken": f'{name} said to you: "{detail}"',
                   "arrived": f"you set out to find {name}, and you are with them now" + (f" (you meant to: {detail})" if detail else ""),
                   "trigger": (f"{when[fired['when']]}, a moment you were waiting for" + (f" (you meant to: {detail})" if detail else ""))
                   if fired is not None else "",
+                  "tension": detail or "",
                   "beat": "time has passed, and it is your turn to decide what to do next"}[why]
         doing = VERBS.get(a["activity"], {}).get("words", {}).get("now", a["activity"].capitalize())
         clauses = {**action_clauses(self._price()), "wait": "wait carries on with what you are doing",
-                   "seek": "seek goes to find a person, wherever they are, so you can speak with them"}
+                   "seek": "seek goes to find a person, wherever they are, so you can speak with them",
+                   "talk": "talk does nothing but say your words: use it to ask for anything that is not food, or for "
+                           "what you are owed"}
         # the ledger's own line on what stands between it and whoever the turn is about or the person's body here (the
         # re-ask probe, 2026-12-10: without it 10 of 45 free turns handed food over on an invented promise)
         owed = ""
@@ -638,6 +648,11 @@ class LivingSim(Sim):
                                            lambda eid, out, a=a, ctx=ctx: self._turn_apply(a, eid, out, ctx),
                                            f"{name} {detail or ''}")
 
+    def _tension(self, a: dict, occupancy: dict) -> dict | None:
+        """triggers "tension": what the engine wakes this villager for now ({who, do, parents}), or None. The layer
+        itself reads none; mindstate.StateSim reads the ledger and the body."""
+        return None
+
     def _turn_apply(self, a: dict, eid: int, out: dict | None, ctx: dict):
         out = out or {}
         if self._alive(a):
@@ -654,7 +669,7 @@ class LivingSim(Sim):
                 return
         if action not in ctx["offer"]:
             self._receipt(a, eid, str(action), False, "unparseable or unknown action")
-        elif action != "wait":  # a wait carries on: no receipt to read, and no step ends
+        elif action not in ("wait", "talk"):  # a wait carries on (and so do words alone): no receipt, no step ends
             self._resolve(a, {"action": action, "target": target}, eid, no_gift=self._talk_guard(a))
             ov = a["override"]
             if action == "seek" and ov is not None and ov.get("event") == eid:
