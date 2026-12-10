@@ -588,6 +588,11 @@ class Contracts:
         ix[1] = len(self.events)
         return [i for i in held.get(by, ()) if to is None or self.events[i].data["to"] == to]
 
+    def _breach_kind(self, bid: int) -> str:
+        """The kind of the clause that `breach` event `bid` broke, from the contract's own event."""
+        d = self.events[bid].data
+        return self.events[d["contract"]].data["clauses"][d["clause"]]["kind"]
+
     def _broken_to(self, t: dict, by: int) -> int | None:
         """The latest `breach` by which `by` broke its word to `t` itself and hasn't made good, or None (_unmended:
         a pair may hold more than one). A breach `t` only heard of is no such thing."""
@@ -1029,7 +1034,11 @@ class Contracts:
         t, to = agents[target], {"to": target}
         on = self._contract_params() is not None
         owed = [(r, i) for r, i in self._owed(a["id"], target) if r["clauses"][i]["kind"] != "come"] if on else []
-        bid = self._broken_to(t, a["id"]) if on and not owed else None  # (plans-2a: a meeting isn't handed over)
+        # plans-2a: a meeting isn't handed over, and neither is a missed one made good by a `settle` (Review of #192
+        # at 6efae8d): the player's broken half of a meeting is made good by meeting within its window, or not at
+        # all (_mends_due). So the word it makes good here is the latest unmended one that owed something to hand
+        held = [b for b in self._unmended(a["id"], target) if self._breach_kind(b) != "come"] if on and not owed else []
+        bid = held[-1] if held else None
         if not owed and bid is None:
             return self._receipt(a, eid, "settle", False, "nothing owed", extra=to)
         if not self._near(a, t):
