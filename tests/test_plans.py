@@ -565,3 +565,56 @@ def test_standing_there_in_an_hour_that_moved_a_day_on_is_not_standing_there_in_
     evs = run_to(sim, v["due"] + 3)
     (b,) = kinds(evs, "breach")
     assert b.actor == t["id"] and c["state"] == "void" and not [k for k in kinds(evs, "kept") if k.actor == me["id"]]
+
+
+def test_a_settle_does_not_make_good_a_missed_meeting_once_its_window_is_over():
+    """Review of #192 at 6efae8d (a hole since 86): the player's broken half of a meeting owes nothing to hand, and
+    is made good by meeting before the end of the next day or not at all. A `settle` after that mended it for {}."""
+    from test_bring import asked, bringing
+    sim, me, t, mind = bringing(mine=1)
+    (rec,) = asked(sim, me, t)
+    v = rec["clauses"][0]
+    sim.step([{"kind": "act", "action": "go_to", "place": "woods"}])
+    (b,) = kinds(run_to(sim, v["due"] + 2), "breach")
+    assert b.actor == me["id"] and b.data["owed"] == {}
+    end = (b.tick // TICKS_PER_DAY + 2) * TICKS_PER_DAY
+    while sim.state["tick"] < end + 2:
+        sim.step([{"kind": "act", "action": "go_to", "place": "woods"}] if sim.state["tick"] % 20 == 0 else [])
+    assert sim._unmended(me["id"], t["id"]) == [b.id]
+    for _ in range(400):
+        if t["asleep"] or not sim._near(me, t):
+            sim.step([{"kind": "act", "action": "go_to", "place": t["place"]}] if t["place"] else [])
+            continue
+        n = len(sim.events)
+        sim.step([{"kind": "act", "action": "settle", "target": t["id"]}])
+        (r,) = [e for e in sim.events[n:] if e.kind == "receipt" and e.data["action"] == "settle"]
+        assert (r.data["ok"], r.data["why"]) == (False, "nothing owed")
+        assert not kinds(sim.events[n:], "mended") and sim._unmended(me["id"], t["id"]) == [b.id]
+        break
+    else:
+        raise AssertionError("never reached the villager")
+
+
+def test_a_held_villager_still_makes_good_its_own_broken_vow_to_come_by_a_settle():
+    """Review of #200, F1: only the player's half of a meeting (`mine`) is out of a settle's reach. A villager's own
+    broken vow to come, with the player holding that villager beside the one it wronged, is made good as in G2."""
+    from test_g2_vow import promised, vowing
+    sim, me, t, mind = vowing()
+    promised(sim, me, t)
+    (rec,) = sim._between(t["id"], me["id"])
+    c = rec["clauses"][0]
+    c["will"], c["weighed"], c["due"] = 1, 0, sim.state["tick"] - 1
+    n = len(sim.events)
+    sim.step([])
+    (b,) = kinds(sim.events[n:], "breach")
+    assert c["kind"] == "come" and "mine" not in c
+    t["override"] = None
+    sim.step([{"kind": "release"}])
+    sim.step([{"kind": "possess", "agent": t["id"]}])
+    assert sim._near(t, me) and not me["asleep"]
+    n = len(sim.events)
+    sim.step([{"kind": "act", "action": "settle", "target": me["id"]}])
+    (r,) = [e for e in sim.events[n:] if e.kind == "receipt" and e.data["action"] == "settle"]
+    (m,) = kinds(sim.events[n:], "mended")
+    assert (r.data["ok"], r.data["why"]) == (True, "made good") and m.data["breach"] == b.id
+    assert sim._unmended(t["id"], me["id"]) == []
