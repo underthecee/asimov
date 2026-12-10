@@ -14,14 +14,14 @@ from .worldmap import SEE, near
 # The per-tick view's keys, as the spec lists them. A new field needs a spec line, and bar 5 checks this.
 VIEW_KEYS = ("tick", "place", "route", "pos", "activity", "asleep", "hunger", "food", "coin", "plan", "recent",
              "present", "kin", "market_food", "occasion", "offer", "cooldown_until", "food_price", "intent", "asks",
-             "seen", "things", "carried", "goods", "need", "half_pace", "sick")
+             "seen", "things", "carried", "goods", "need", "half_pace", "sick", "prices", "stall")
 PUBLIC = frozenset({"fire"})            # events the whole village sees
 NAMES = ("with", "to", "target", "household")  # data fields that name the villager an event is about
 # Another villager's events it can see, and the fields of each: what it does in plain sight. Nothing that
 # is that villager's mind (intent_*, plan_receipt), its body clock (day_rhythm) or its memory (sleep's counts).
 SEEN = {"activity": ("activity", "place", "arrive", "from"), "arrive": ("place",), "wake": ("place",),
         "sleep": (), "talk": ("with", "place", "gossip"), "meet": ("with", "place"), "snub": ("with",),
-        "eat": ("household",), "sell": ("food",), "fire": ("family",), "ask": ("action", "to"),
+        "eat": ("household",), "sell": ("food",), "sell_good": ("goods",), "fire": ("family",), "ask": ("action", "to"),
         "said": ("with", "text", "place", "move", "price"), "reply": ("with", "says", "answer"),  # say-1, talk-1
         "deal": ("move", "from", "to", "food", "coin", "gives", "gets", "ok", "why"),  # talk-1, deal-1: what a yes moved, in plain sight
         "offered": ("with", "gives", "gets", "place", "later"),  # deal-1: a keyed offer, put to someone in plain sight
@@ -231,6 +231,10 @@ def view(sim, aid: int) -> dict:
         out["need"] = [sim._good_of(n) for n in sim._trade_needs(a) if sim._ahead(a, n) < 1]
         out["sick"] = 0 if ill is None else max(1, -(-(ill - tick) // TICKS_PER_DAY))
         out["half_pace"] = bool(out["need"]) or ill is not None
+        if "goods_stall" in st:  # step 3a: what each good costs today, anywhere; the stall's stock, seen at the market
+            out["prices"] = {g: sim._good_price(g) for g in items}
+            if a["place"] == "market":
+                out["stall"] = {g: st["goods_stall"][g]["stock"] for g in items}
         if not a["asleep"]:
             makers = [o for o in near_ids(sim, aid) if not agents[o]["asleep"] and sim._good_of(agents[o]["role"])]
             if makers:  # whom in reach it can buy a unit of their own good from, at the posted price

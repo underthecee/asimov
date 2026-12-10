@@ -154,3 +154,113 @@ designed answer to "would a wronged villager lend again", and it keeps villagers
 Step 3 will bring more kinds of clause between villagers, so a pair having more than one breach will be normal, and
 reading the record must not assume one. The _broken_to docstring is corrected with it. Worlds move only in prompt text
 where a pair has two breaches; the golden differs by the name alone.
+**own-promises-2 = #199 (14:42Z): signed off** as the next free number at merge, on Review PASS, green CI and its name-only
+pin. v3i's 48 worlds are 0 in every class with 48/48 replays, and the standing 48 equal main line for line. Its world
+consequence is accepted as part of the fix: an older unmended breach in a pair can now be made good (before, the mending
+loop read only the latest cause, so the older one could never be mended, which is a fault in itself). The PR body names
+it. Tests: older mended first, then latest; latest first, then older; broke:<by> ends on whichever is left. The invariants
+check each mend against the breach it cites, not the belief.
+
+## Step 3 proposal: order, and the goods stall (2026-12-10 00:46Z, the file's write time; for Steering, not built)
+Step 2a merged as engine 88 (#197, 2026-12-10 00:41Z).
+
+**Order I propose.** 3a the goods stall with a moving price, then 3b credit (which brings goods into promises), then
+3c shortage news. I recommend against building 2b (goods on the promised sides of the player's offer) on its own:
+- "A good now, coin later" already works since 88 (now sides count goods, `later` sides count coin).
+- Under contract-1's rule a villager promises only what it holds now, so "coin now, tools tomorrow" buys nothing a
+  plain buy doesn't. The useful form is an order from a maker who is out, and the stall removes most of that need.
+- Credit for inputs (3b) needs a clause's `what` to count goods anyway. The player's `later` sides get goods there,
+  under one set of rules, with one check-tool change.
+
+**Sizing ($0, results/raw/economy-1/step3-size/read.md).** On 9 stub runs every good has idle capacity: 60 to 74% of
+wood work, 13 to 56% of tools work and 70 to 98% of remedy work makes nothing because the maker is at `hold`. Failed
+buys come from where and when units sit: one buyer's crafter is empty while others are full (up to 134 failed buys in
+48 days), and 3 healers hold 9 remedies against a wave (261 failed runs).
+
+**3a, the goods stall** (goods param `stall`, off by default inside the goods stake until measured):
+- **One stock per good at the market**, capped. A work good's cap is 2 days of its users' use (as the food stall keeps
+  2 days of meals). A remedy's cap is one for every 8 villagers.
+- **Makers fill it from work that is wasted today.** A maker at `hold` keeps making while the stall is under its cap,
+  and that unit goes to the stall (`sell` with `goods` and `coin`). The maker's own stock and its direct buyers come
+  first, so supply runs and the meetings they cause stay as they are.
+- **A buyer whose maker has none to sell goes on to the market** and buys there (a `receipt`, action `buy_good`, no
+  `to`). The player may buy at the stall and sell to it.
+- **One price per good in the village, set by the stall's stock**, on the food stall's ladder: base while the stall
+  holds a day's use or more, then one step up at each halving. Wood and tools 1, 2, 3, 4; remedy 3, 4, 5, 6. A direct
+  sale is at the same price. The stall pays a maker the price less 1, never under 1. As at the food stall, nobody
+  owns it and the spread leaves the world.
+- **Dear goods are bought for today only.** Above base a buyer takes what it needs today and stocks nothing ahead.
+- **Not in 3a:** traders owning the stall or living off the spread (the design's first sketch). It changes who mints
+  coin, and I'd measure the plain stall first. Also no change to how much makers choose to work.
+- **For the T3 lane:** `view.prices` `{good: price}` and `view.stall` `{good: stock}` at the market, `price` events
+  with `good`, and two entries under `view.offer`.
+- **Bars for the after-measure (same 9 runs):** failed buys down by half or more on tools and remedy; half-pace ticks
+  not up; food made within 5%; the lowest role's meals and coin p10 not down by more than 10%; each good's price off
+  base on under half of days (a price pinned at the top is a failed design); 0 invariant breaches; check 1 at 0.
+
+## Steering on the step 3 proposal, 2026-12-10 00:47Z (date -u)
+(The proposal's heading says 00:50Z, which was after `date -u` when it arrived at 00:47Z. Stamps come from `date -u` only;
+please correct it.)
+**Order: accepted.** 2b doesn't get its own build. Goods reach the promised sides of the player's offer in 3b, under
+credit's rules, with one change to the check tool. The order is 3a stall, 3b credit, 3c shortage news.
+**The ownerless spread: accepted for 3a,** as at the food stall, with two conditions. The coin that leaves is a logged
+sink the invariants balance, like the food stall's. The after-measure reports the world's total coin over the run
+against 88, beside coin p10, so a new sink that slowly drains the village shows up.
+**One price for direct and stall sales: accepted.** Two prices for one good would have buyers routing around each other
+for no reason a player could see.
+**One more thing to watch, not a new bar:** selling capped units makes makers richer, and in this engine richer
+villagers work less. Farmers make wood, so the stall could pull food down through the farmers. Report farmers' coin and
+work units beside food made; the 5% food bar decides.
+**Bars as proposed.** `stall` is a goods param, off by default, and takes the next free number at merge. Check 1 at 0
+includes any price words that reach a prompt. No real-minds run until goods is proposed for --sandbox, on the one card
+already agreed (00:42Z).
+
+## Steering on 3a's measure, 2026-12-10 01:04Z (date -u)
+(results/raw/economy-1/step3a/read.md, 15 runs against 88, $0.)
+**The pull of a dear price: accepted.** A price that moves no supply only moves coin, as the first arm showed (tools made
+fell from 131 to 121 while "no coin" went from 7 to 32). Working free hours by how much a maker cares for wealth is a
+drive, with no prompt words, so it follows the drives rule and scales. It sits inside the `stall` param. It changes
+how much makers work, which the proposal had ruled out, so joon's merge card names it. Where it fires (25 v seed 3),
+also report talk per villager-day against 88, since free hours worked are hours not spent at the plaza. That is
+reported, not a bar.
+**Bar readings: accepted as restated.**
+- Food: the bar guards against harm, so it reads "not down more than 5%". Seed 3's +26.9% is the stall ending a third
+  of that village's half-pace work.
+- Price off base: "where a good is dear on over half the days, its output is up against 88 and its unmet buys down".
+  Seed 3's tools meet it (131 → 223 made, unmet 177 → 24). At 100 villagers the price is a shortage alarm that ordinary
+  days don't trip, which is fine.
+- Coin p10: at 100 villagers a 1–4 coin move on a p10 of 2–28 is noise under a percent bar. The lowest role's meals
+  (worst −5%) and all coin (−2.6% to +4.1%) hold. 25 v seed 1 (24 → 9) is one villager in a small world. Accepted.
+- Half-pace up 22–37 ticks of 62,000 on 3 runs is noise; it falls 23–61% where it matters.
+**One thing to note for 3b:** "no coin" rises on 4 of 9 runs at 100 villagers (48 d seed 2: 78 → 102) while unmet buys
+fall by more (85 → 5). Buyers who used to fail at an empty maker now reach the pay step and fail there. That is the
+no-coin trap credit is for, so 3b's bar should take it down.
+Number: next free at merge (90 is #192's). The rest of 3a as planned: the player's stall acts, view, records, tests,
+and check 1 at 0, including any price words that reach a prompt.
+
+## Step 3a as built: the goods stall, the village's side (2026-12-10 01:24Z, date -u)
+On main 63969de (engine 90), engine 91 provisional. Behind `stall`, an optional key of the goods stake
+(`--goods --goods-stall`; goods.STALL_DEFAULTS days 2, sick_per 8). A goods world without it logs what 90 logs.
+- **Stock.** `state["goods_stall"][good]`: stock, price, the step in force, the latest buys and sales. Genesis puts a
+  day's use on it at the posted price. Cap: a work good 2 days of its users' use, a remedy 1 per 8 villagers.
+- **Makers fill it** (`Sim._make_good`, `_stall_sell`): at `hold`, with the stall under its cap, the unit is made and
+  sold to the stall at once (`made`, then `sell_good` {goods, coin}) for the price less one, never under one. A body a
+  player holds sells nothing by rule.
+- **The fallback buy** (`_goods_due`, `_stall_buy`): a run that failed "none to sell" goes on to the market the same
+  day, once, if the stall holds any: a `shop` step that names the good, then a `receipt` with action `stall_buy`
+  {goods, coin}, or "none to sell" / "no coin". The coin leaves the world. Nobody is met.
+  A household with someone sick still sends one adult at a time: one walking to the stall for a remedy counts.
+- **The price** (`_good_price`, `_goods_reprice`): posted while the stall holds a day's use or more, +1 at each
+  halving, +3 at most; set at the tick's end (`good_price` {good, price, was, stock}, citing the buys or sales that
+  moved the stock). A maker's own sale, the player's `buy_good` and a good's worth in an offer use it.
+- **Dear goods** are bought for today only (no stocking ahead), and pull their makers to work their free hours:
+  `_dear_pull`, in `_habit`, when wealth weight x coins above posted >= 60 (Steering 01:04Z).
+- **Ledgers.** The Checker's coin ledger adds what the stall pays and takes what it is paid; the per-good ledger
+  counts the stall's stock; goods_log_violations follows each good's price from the log and holds every sale to it.
+- **Own event kinds** (`good_price`, `sell_good`) so that nothing that follows the food stall's `price` and `sell`
+  misreads them (check 1's tool tracked the food price from every `price` event).
+- **View:** `prices` {good: price} anywhere, `stall` {good: stock} at the market.
+- **Not in this PR:** the player's own acts at the stall (buy there, sell to it). They need a new act argument (a
+  good's id) through live.py, the verbs table and the client, and come as the next PR, as step 2a followed step 1.
+  No price words reach a prompt; the only new prompt text is the note "bought 2 tools at the market for 2 coin".
+- **Numbers:** results/raw/economy-1/step3a/read.md (30 worlds). Check 1 tool v3j (sha256 f872f684).

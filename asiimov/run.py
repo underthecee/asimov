@@ -11,7 +11,7 @@ import os
 import time
 
 from . import persist
-from .goods import DEFAULTS as GOODS_DEFAULTS
+from .goods import stake as goods_stake
 from .memory import render_files
 from .metrics import summarize
 from .llm import LLMMind
@@ -50,6 +50,8 @@ def main():
     ap.add_argument("--fire", type=str, default=None, help="player fire as FAMILY@DAY, e.g. 3@1")
     ap.add_argument("--goods", action="store_true", help="economy-1, a new world only: trade inputs are goods "
                     "(wood, tools) and healers make remedies (plan/economy-1-design.md)")
+    ap.add_argument("--goods-stall", action="store_true", help="economy-1 step 3a, with --goods: a goods stall at the "
+                    "market, and each good's price follows its stock")
     ap.add_argument("--out", default="runs/demo")
     ap.add_argument("--resume", action="store_true", help="continue the run in --out (crashed or finished)")
     ap.add_argument("--pod", help="pod id from scripts/runpod_pod.py (url, model and key)")
@@ -80,7 +82,7 @@ def main():
             player[day * TICKS_PER_DAY + 60] = [{"kind": "fire", "family": fam}]
         run = persist.start(args.out, args.seed, args.agents, mind, args.order, player, workers,
                             days=args.days or 3, mind_kind=args.mind,
-                            goods=json.loads(json.dumps(GOODS_DEFAULTS)) if args.goods else None)
+                            goods=goods_stake(args.goods_stall) if args.goods else None)
     if run.days is None:
         raise SystemExit(f"{args.out}/run.json records no planned length; pass --days")
     sim = run.sim

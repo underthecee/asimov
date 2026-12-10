@@ -3,7 +3,7 @@
 A part of Sim (asiimov/sim.py). The stakes it reads are genesis's (population["stakes"]: economy, year, trade). The
 methods were moved here whole from sim.py on 2026-12-03; the log and every prompt are byte for byte what they were.
 """
-from .goods import bare, count_words
+from .goods import STALL_STEPS, bare, count_words
 from .sim_base import DEFAULT_STEP_TICKS, TICKS_PER_DAY, TRADE_FAILS, TRADE_INPUT, WORKPLACE, _clamp
 
 FOOD_PRICE = 3
@@ -19,6 +19,7 @@ MARKET_KEEP_DAYS = 2  # market stock above this many days of village need spoils
 
 GIFT_COIN = FOOD_PRICE      # give_coin hands over one meal's price: Sim._gift_coin, which reads the live price
 
+DEAR_PULL = 60  # _dear_pull: a wealth weight of 60 answers a good one coin dear
 STALL_PARENTS = 8  # a price step or failed buy cites at most this many of the latest stall buys (or sells)
 
 
@@ -74,12 +75,24 @@ class Economy:
             return "rest"
         if n["loneliness"] > 600 - t["extraversion"] // 3:
             return "socialize"
+        if self._dear_pull(a):
+            return "work"
         if (a["role"] not in ("child", "elder") and w["wealth"] >= w["belonging"]
                 and a["inv"]["coin"] < 10 + w["wealth"] // 5):
             return "work"
         if t["openness"] > 600 and w["novelty"] >= 100:
             return "explore"
         return "home"
+
+    def _dear_pull(self, a: dict) -> bool:
+        """economy-1 step 3a, the answer of supply to a price: a maker whose good stands above its posted price takes
+        its free hours to work, the more of them the dearer it is, by how much each cares for wealth (DEAR_PULL over
+        the coins above posted: 60 at one, 30 at two, 20 at three)."""
+        good = self._good_of(a["role"]) if "goods_stall" in self.state else None
+        if good is None:
+            return False
+        over = self._good_price(good) - self._goods()["items"][good]["price"]
+        return over > 0 and a["need_weights"]["wealth"] * over >= DEAR_PULL
 
     def _farmer_sells(self, a: dict):
         keep = 3 + a["cognition"]["planning_horizon_days"] // 2
@@ -180,6 +193,86 @@ class Economy:
         g = self._goods()
         return next((k for k, row in g["items"].items() if row["maker"] == role), None) if g else None
 
+    # ------------------------------------------------------------------ the goods stall (economy-1 step 3a)
+    def _stall_cap(self, good: str) -> tuple[int, int]:
+        """(the most of `good` the stall holds, a day's use of it): a work good's day is one unit for each of its
+        users and its cap `days` of those; a remedy's cap is one for every `sick_per` villagers and its "day" half
+        of that. Fixed by genesis (roles never change), so cached."""
+        cache = self.__dict__.setdefault("_stall_cap_cache", {})
+        if good not in cache:
+            g, ag = self._goods(), self.state["agents"]
+            row, cfg = g["items"][good], g["stall"]
+            if row["use"] == "work":
+                n = max(1, sum(1 for a in ag if a["role"] in row["users"]))
+                cache[good] = (cfg["days"] * n, n)
+            else:
+                cap = max(2, len(ag) // cfg["sick_per"])
+                cache[good] = (cap, cap // 2)
+        return cache[good]
+
+    def _good_price(self, good: str) -> int:
+        """What a unit of `good` costs this tick, from its maker or at the stall: the stall's price, set at the end of
+        the last tick, or the posted price in a world with no goods stall."""
+        st = self.state.get("goods_stall")
+        return st[good]["price"] if st else self._goods()["items"][good]["price"]
+
+    def _good_dear(self, good: str) -> bool:
+        """Whether `good` stands above its posted price: a buyer then buys for today only, and stocks nothing ahead."""
+        return self._good_price(good) > self._goods()["items"][good]["price"]
+
+    def _good_price_now(self, good: str) -> int:
+        """The price `good`'s stall stock calls for, on the food stall's ladder (_price_now)."""
+        s, (_, n) = self.state["goods_stall"][good]["stock"], self._stall_cap(good)
+        return self._goods()["items"][good]["price"] + (0 if s >= n else 1 if 2 * s >= n else 2 if 4 * s >= n else STALL_STEPS)
+
+    def _goods_stall_moved(self, good: str, side: str, eid: int):
+        xs = self.state["goods_stall"][good][side]
+        xs.append(eid)
+        del xs[:-STALL_PARENTS]
+
+    def _good_price_cause(self, good: str) -> list[int]:
+        """The price step in force for `good`, when it stands off its posted price: a sale at that price cites it."""
+        st = self.state.get("goods_stall")
+        if not st or not self._good_dear(good) or st[good]["step"] is None:
+            return []
+        return [st[good]["step"]]
+
+    def _goods_reprice(self):
+        """The tick's end: each good's price follows its stall's stock. A step cites the latest buys that drew the
+        stock down (a rise) or the latest sales to the stall that filled it (a fall)."""
+        for good, st in self.state["goods_stall"].items():
+            new = self._good_price_now(good)
+            if new != st["price"]:
+                st["step"] = self._emit("good_price", "rule", None,  # its own kind: `price` is the food stall's
+                                        {"good": good, "price": new, "was": st["price"], "stock": st["stock"]},
+                                        list(st["buys" if new > st["price"] else "sells"]))
+                st["price"] = new
+
+    def _stall_buy(self, a: dict, eid: int, good: str, units: int | None = None, action: str = "stall_buy") -> int:
+        """A buy at the goods stall: as many units as bring a to `ahead` days of a work good (today's alone while it
+        is dear; one remedy; `units` by a player's hand), as a can pay for and the stall holds. The coin leaves the
+        world, as at the food stall. Nobody is met."""
+        g, stall = self._goods(), self.state["goods_stall"][good]
+        row, price = g["items"][good], self._good_price(good)
+        if a["place"] != "market":
+            return self._receipt(a, eid, action, False, "not at market")
+        if stall["stock"] <= 0 or a["inv"]["coin"] < price:
+            why = "none to sell" if stall["stock"] <= 0 else "no coin"
+            return self._receipt(a, eid, action, False, why,
+                                 parents=list(stall["buys"]) if why == "none to sell" else self._good_price_cause(good))
+        need = row["maker"]
+        ahead = 1 if self._good_dear(good) else g["ahead"]
+        want = units if units is not None else max(1, ahead - self._ahead(a, need)) if row["use"] == "work" else 1
+        n = min(want, a["inv"]["coin"] // price, stall["stock"])
+        stall["stock"] -= n
+        a["inv"]["coin"] -= n * price
+        a["inv"][good] += n
+        self._note(a["id"], f"bought {count_words(good, n)} at the market for {n * price} coin")
+        rid = self._receipt(a, eid, action, True, "bought", extra={"goods": {good: n}, "coin": n * price},
+                            parents=self._good_price_cause(good))
+        self._goods_stall_moved(good, "buys", rid)
+        return rid
+
     def _input_words(self, role: str) -> str:
         """What a trade sells another, in words: its good in a world with goods, else trade-1's name for it."""
         good = self._good_of(role)
@@ -199,6 +292,7 @@ class Economy:
         out = []
         for good, row in self._goods()["items"].items():
             going = any((ag[m]["override"] or {}).get("do") == "trade" and ag[m]["override"]["need"] == row["maker"]
+                        or (ag[m]["override"] or {}).get("good") == good  # step 3a: or on its way to the stall for one
                         for m in fam)
             if (row["use"] == "sick" and a["role"] in row["users"] and row["maker"] != a["role"] and not going
                     and not any(ag[m]["inv"][good] > 0 for m in fam if not self._possessed(ag[m]))):
@@ -236,14 +330,31 @@ class Economy:
         if good is None:
             return
         row = self._goods()["items"][good]
-        if a["inv"][good] >= row["hold"]:
-            return
+        stall = self.state.get("goods_stall", {}).get(good)
+        full = a["inv"][good] >= row["hold"]
+        if full and (stall is None or stall["stock"] >= self._stall_cap(good)[0] or self._possessed(a)):
+            return  # a held body's hands sell nothing by rule: selling to the stall is the player's act
         a["making"] = a.get("making", 0) + 1
         if a["making"] >= row["work"]:
             a["making"] = 0
             a["inv"][good] += 1
-            self._emit("made", "rule", a["id"], {"goods": {good: 1}},
-                       [a["plan_event"]] if a.get("plan_event") is not None else [])
+            mid = self._emit("made", "rule", a["id"], {"goods": {good: 1}},
+                             [a["plan_event"]] if a.get("plan_event") is not None else [])
+            if full:  # step 3a: with its own stock at `hold`, the unit goes to the stall, for the price less one
+                self._stall_sell(a, good, 1, [mid])
+
+    def _stall_sell(self, a: dict, good: str, n: int, parents) -> int:
+        """n of a's units of `good` go to the stall, which pays the price less one a unit, never under one (`sell_good`; a farmer's `sell` is of food).
+        The coin is new, as a farmer's is at the food stall."""
+        stall = self.state["goods_stall"][good]
+        coin = n * max(1, self._good_price(good) - 1)
+        a["inv"][good] -= n
+        a["inv"]["coin"] += coin
+        stall["stock"] += n
+        sid = self._emit("sell_good", "rule", a["id"], {"goods": {good: n}, "coin": coin},
+                         list(parents) + self._good_price_cause(good))
+        self._goods_stall_moved(good, "sells", sid)
+        return sid
 
     def _goods_due(self, a: dict):
         """trade-1's errand in a world with goods: a working adult with no one-off step running goes to its maker
@@ -256,12 +367,20 @@ class Economy:
             return
         wants = []
         if str(a["id"]) not in self.state.get("sick", {}).get("ill", {}):
-            short = 1 if self._in_work_block(a) else g["ahead"]
-            wants += [n for n in self._trade_needs(a) if self._ahead(a, n) < short]
+            block = self._in_work_block(a)
+            wants += [n for n in self._trade_needs(a)
+                      if self._ahead(a, n) < (1 if block or self._good_dear(self._good_of(n)) else g["ahead"])]
         wants += self._sick_needs(a)
         day = self.state["tick"] // TICKS_PER_DAY
         tried = a.setdefault("trade_try", {})
         for need in wants:
+            go = a.get("stall_go", {}).get(need)
+            if go is not None and go[0] == day:  # step 3a: its maker had none to sell today, so it goes on to the
+                del a["stall_go"][need]            # market, once, if the stall holds any
+                if self.state["goods_stall"][self._good_of(need)]["stock"] > 0:
+                    a["override"] = {"do": "shop", "target": None, "left": DEFAULT_STEP_TICKS, "event": go[1],
+                                     "good": self._good_of(need)}
+                    return
             if tried.get(need) == day:
                 continue
             b = self._supplier(a, need)
@@ -304,17 +423,22 @@ class Economy:
         g, need = self._goods(), b["role"]
         good = self._good_of(need)
         row = g["items"][good]
-        price = row["price"]
+        price = self._good_price(good)  # step 3a: the stall's price is the village's, a maker's own sale too
         if a["inv"]["coin"] < price:
-            return self._receipt(a, eid, action, False, "no coin", extra={"to": b["id"]}, parents=parents)
-        want = units if units is not None else max(1, g["ahead"] - self._ahead(a, need)) if row["use"] == "work" else 1
+            return self._receipt(a, eid, action, False, "no coin", extra={"to": b["id"]},
+                                 parents=list(parents) + self._good_price_cause(good))
+        ahead = 1 if self._good_dear(good) else g["ahead"]  # a dear good is bought for today only
+        want = units if units is not None else max(1, ahead - self._ahead(a, need)) if row["use"] == "work" else 1
         n = min(want, a["inv"]["coin"] // price, self._sellable(b, good))
         if n <= 0:
             sk = self.state.get("sick", {})
             src = sk.get("src", {}).get(str(b["id"])) if str(b["id"]) in sk.get("ill", {}) else None
             self._note(a["id"], f"{b['name']} had no {bare(good)} to sell")
-            return self._receipt(a, eid, action, False, "none to sell", extra={"to": b["id"]},
-                                 parents=list(parents) + ([src] if src is not None else []))
+            rid = self._receipt(a, eid, action, False, "none to sell", extra={"to": b["id"]},
+                                parents=list(parents) + ([src] if src is not None else []))
+            if action == "trade" and "goods_stall" in self.state:  # a villager's run goes on to the market (_goods_due)
+                a.setdefault("stall_go", {})[need] = [self.state["tick"] // TICKS_PER_DAY, rid]
+            return rid
         coin = n * price
         a["inv"]["coin"] -= coin
         b["inv"]["coin"] += coin
@@ -322,7 +446,8 @@ class Economy:
         b["inv"][good] -= n
         a.setdefault("supply_failed", {})[need] = 0
         rid = self._receipt(a, eid, action, True, "supplied" if action == "trade" else "bought good",
-                            extra={"to": b["id"], "coin": coin, "goods": {good: n}}, parents=parents)
+                            extra={"to": b["id"], "coin": coin, "goods": {good: n}},
+                            parents=list(parents) + self._good_price_cause(good))
         for x, y in ((a, b), (b, a)):
             r = self._met(x, y["id"])
             r["affinity"] = min(1000, r["affinity"] + 20)

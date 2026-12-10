@@ -75,11 +75,11 @@ class Deals:
 
     def _worth(self, words: dict) -> int:
         """What a side is worth in coin when an offer is weighed: food at the stall's price, a coin 1, a thing
-        its kind's worth (things.THINGS), a good its posted price (economy-1)."""
+        its kind's worth (things.THINGS), a good its price (economy-1; the stall's, where there is a goods stall)."""
         goods = (self._goods() or {}).get("items", {})
         return (words.get("food", 0) * self._price() + words.get("coin", 0)
                 + sum(THINGS[k]["worth"] for k in words.get("things", ()))
-                + sum(words.get(g, 0) * row["price"] for g, row in goods.items()))
+                + sum(words.get(g, 0) * self._good_price(g) for g in goods))
 
     def _gift_warmth(self, worth: int) -> int:
         """How much a gift worth `worth` coin warms its receiver to the giver: one rule for every gift (Steering

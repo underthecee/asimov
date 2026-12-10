@@ -68,6 +68,7 @@ ACT_FIELDS = {
     "arrive": ("place",),
     "produce": ("food", "coin"),
     "sell": ("food",),
+    "sell_good": ("goods",),  # step 3a: a maker's unit sold to the goods stall
     "made": ("goods",),  # economy-1: a unit of work also makes the trade's good
 }
 NOT_ACTS = ("day_rhythm", "plan_receipt", "tithe", "stock", "sick", "recover", "alms", "sick_news", "trade_due", "spent")  # B5 rules: tithe takes coin; stock places

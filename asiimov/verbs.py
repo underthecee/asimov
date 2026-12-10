@@ -220,6 +220,10 @@ VERBS = {
     "trade": _row(("rule",), "_trade", takes="person", needs=("reach", "coin"), kind="reach",
                   reasons=("supplied", "no coin", "refused", "time ran out", "none to sell"),  # none to sell: economy-1
                   told={"supplied": ("routine", "{a} got {goods} from {who}, the {role}")}),
+    # economy-1 step 3a: a villager whose maker had none to sell goes on to the market and buys at the goods stall
+    # (Sim._goods_due starts a `shop` step that names the good; Sim._stall_buy settles it).
+    "stall_buy": _row(("rule",), "_stall_buy", needs=("market", "coin"),
+                      reasons=("bought", "none to sell", "no coin", "not at market")),
     # contract-1: a villager walks to the one it owes and hands over what a clause names (Sim._deliver_due).
     "deliver": _row(("rule",), "_deliver", takes="person", needs=("reach",), kind="reach",
                     reasons=("kept", "nothing owed", "nothing to give", "time ran out")),
