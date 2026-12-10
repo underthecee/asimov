@@ -1,0 +1,380 @@
+# Lane 9 slice A: the one thread the player's villager is living right now, in three beats (find them, hear them,
+# settle it), read off the engine's own view and the events this body was sent: an ask waiting on you, a promise
+# owed you or by you, a fire today, a fever, else a quiet day. Nothing here decides what a villager does; it only
+# says which of the body's open stakes to follow and what the next step toward it is. A thread the caller hands
+# back as `prior` is followed until it closes, then shows as settled for an hour of the clock before the next one
+# is picked, so the line never jumps away mid-errand. Pure functions, so tests/test_story_thread.gd runs headless.
+# `starters` gives the conversation stage two or three things to open with, from the same stakes.
+extends RefCounted
+
+const Words := preload("res://scripts/inhabit_ui.gd")
+const Card := preload("res://scripts/onboard_card.gd")
+
+const HEADLINE_MAX := 52   # a thread's headline is read at a glance
+const LABEL_MAX := 28
+const TEXT_MAX := 90
+const STARTERS_MAX := 3
+const KINDS := ["ask", "debt_owed", "debt_owe", "fire", "sick", "quiet_morning"]  # most pressing first
+const HELP_ACTS := ["give_food", "give_coin", "hand"]  # receipts of yours that lent a hand after a fire
+
+
+static func active_thread(me: Dictionary, v: Dictionary, events: Array, names: Dictionary, per_day: int,
+		talked_to: Dictionary, prior: Dictionary = {}) -> Dictionary:
+	## The thread to show: {id, kind, headline, beat (1-3), beat_text, target_id (-1: nobody), target_place
+	## ("" : nowhere), done, since (the tick it was settled, -1 while open)}. {} without a body, or asleep.
+	if me.is_empty() or v.is_empty() or v.get("asleep", false):
+		return {}
+	var cx := _context(me, v, events, names, per_day, talked_to)
+	if not prior.is_empty() and prior.has("id"):
+		if prior.get("done", false):
+			if int(cx["tick"]) - int(prior.get("since", -1)) < _hold(per_day):
+				return prior.duplicate()
+		elif str(prior.get("kind", "")) != "quiet_morning":  # a quiet day gives way to anything that comes up
+			var again := _follow(str(prior.get("kind", "")), str(prior["id"]), cx)
+			if not again.is_empty():
+				return again
+	return _fresh(cx)
+
+
+static func starters(thread: Dictionary, them_id: int, them_name: String, sub_promises: Dictionary, asks: Array,
+		offer: Dictionary, view: Dictionary, me_id: int) -> Array:
+	## Two or three things to open a talk with `them_id`: [{label, text}], most to the point first. `sub_promises`
+	## is the book between the two of you (convo_stage.sub_book); `offer` the view's.
+	var out := []
+	if asks.any(func(q): return q is Dictionary and int(q.get("from", -1)) == them_id):
+		_add(out, "Ask for details", "Tell me more about what you need.")
+	var owed := false
+	var owe := false
+	var broken := false
+	for cid in sub_promises:
+		for c in sub_promises[cid]:
+			if not c is Dictionary:
+				continue
+			var by := int(c.get("by", -1))
+			var to := int(c.get("to", -1))
+			if not ((by == them_id and to == me_id) or (by == me_id and to == them_id)):
+				continue
+			match str(c.get("state", "open")):
+				"open":
+					owed = owed or by == them_id
+					owe = owe or by == me_id
+				"broken":
+					broken = true
+	if owed:
+		_add(out, "About the debt", "About what you owe me — how are things looking?")
+	if owe:
+		_add(out, "About what I owe", "About what I owe you — can we work it out?")
+	if broken:
+		_add(out, "Make it right", "I want to clear the air between us.")
+	var kind := str(thread.get("kind", ""))
+	if kind == "fire":
+		_add(out, "About the fire", "Did the fire reach your place? Need anything?")
+	var them_sick := false
+	for p in view.get("present", []) + view.get("seen", []):
+		if p is Dictionary and int(p.get("id", -1)) == them_id and p.get("sick", false):
+			them_sick = true
+	if them_sick:
+		_add(out, "Check on them", "How are you holding up? Do you need remedy?")
+	elif kind == "sick":
+		_add(out, "Ask about remedy", "I could use some remedy. Do you know who has any?")
+	var can_offer = offer.get("offer", [])
+	if can_offer is Array and can_offer.any(func(x): return int(x) == them_id):
+		_add(out, "Offer a trade", "Are you looking to trade anything today?")
+	var first := them_name.strip_edges().split(" ")[0] if them_name.strip_edges() != "" else ""
+	_add(out, "Check in", "How is your day going so far%s?" % ((", " + first) if first != "" else ""))
+	_add(out, "Ask what's new", "Heard anything around Aorangi today?")
+	return out
+
+
+# ---------------------------------------------------------------- the threads
+
+static func _context(me: Dictionary, v: Dictionary, events: Array, names: Dictionary, per_day: int,
+		talked_to: Dictionary) -> Dictionary:
+	## What every thread reads, worked out once: who is awake within reach, what stands between you and others.
+	var me_id := int(me.get("id", -1))
+	var near := []      # awake and within reach: at your place, or a walker beside you
+	var people := {}    # id -> its entry in present or seen
+	for p in v.get("present", []):
+		if p is Dictionary:
+			people[int(p.get("id", -1))] = p
+			if not p.get("asleep", false):
+				near.append(int(p.get("id", -1)))
+	for p in v.get("seen", []):
+		if p is Dictionary:
+			if not people.has(int(p.get("id", -1))):
+				people[int(p.get("id", -1))] = p
+			if p.get("reach", false) and not p.get("asleep", false) and not near.has(int(p.get("id", -1))):
+				near.append(int(p.get("id", -1)))
+	var talked := {}
+	for k in talked_to:
+		talked[int(k)] = true
+	return {"me": me, "me_id": me_id, "v": v, "events": events, "names": names, "per_day": maxi(1, per_day),
+			"tick": int(v.get("tick", 0)), "near": near, "people": people, "talked": talked,
+			"stakes": Card.stakes(events, me_id, int(me.get("family", -1)))}
+
+
+static func _fresh(cx: Dictionary) -> Dictionary:
+	## The most pressing thread open now; a quiet day when nothing is.
+	var q := _soonest_ask(cx["v"])
+	if not q.is_empty():
+		return _ask(cx, q)
+	for side in ["owed", "owe"]:
+		var c := _soonest(cx["stakes"][side])
+		if not c.is_empty():
+			return _debt(cx, side, c)
+	var ft := _last_fire(cx)
+	if ft >= 0 and not _helped_since(cx, ft):
+		return _fire(cx, ft)
+	var sid := _sick_one(cx)
+	if sid >= 0:
+		return _sick(cx, sid)
+	return _quiet(cx)
+
+
+static func _follow(kind: String, id: String, cx: Dictionary) -> Dictionary:
+	## The thread `id` again as it stands now: its next beat while open, settled once closed; {} when it has
+	## faded without being settled (a fire a day old, a sick neighbour gone from sight).
+	var key := int(id.get_slice(":", 1)) if id.contains(":") else -1
+	match kind:
+		"ask":
+			for q in cx["v"].get("asks", []):
+				if q is Dictionary and int(q.get("from", -1)) == key:
+					return _ask(cx, q)
+			return _settled(cx, kind, id, "%s asked you" % _first(cx, key), "Answered %s" % _first(cx, key), key)
+		"debt_owed", "debt_owe":
+			var side := "owed" if kind == "debt_owed" else "owe"
+			var c := _soonest(cx["stakes"][side].filter(func(x): return int(x["by" if side == "owed" else "to"]) == key))
+			if not c.is_empty():
+				return _debt(cx, side, c)
+			return _settled(cx, kind, id, "Square with %s" % _first(cx, key), "Settled with %s" % _first(cx, key), key)
+		"fire":
+			if _helped_since(cx, key):
+				return _settled(cx, kind, id, _fire_head(cx, key), "A hand lent", -1)
+			if int(cx["tick"]) - key < int(cx["per_day"]):
+				return _fire(cx, key)
+		"sick":
+			if key == int(cx["me_id"]):
+				if _ill(cx["v"].get("sick", 0)):
+					return _sick(cx, key)
+				return _settled(cx, kind, id, "Fever", "Fever easing", -1)
+			if cx["people"].has(key):
+				if cx["people"][key].get("sick", false):
+					return _sick(cx, key)
+				return _settled(cx, kind, id, "%s is feverish" % _first(cx, key), "Fever easing", key)
+	return {}
+
+
+static func _ask(cx: Dictionary, q: Dictionary) -> Dictionary:
+	var from := int(q.get("from", -1))
+	var who := _first(cx, from, str(q.get("name", "")))
+	if cx["near"].has(from):
+		return _thread("ask:%d" % from, "ask", "%s is waiting on you" % who, 2, "Give %s an answer" % who, from, "")
+	var at := _last_place(cx, from)
+	return _thread("ask:%d" % from, "ask", "%s is waiting on you" % who, 1, _find(cx, who, at), from, at)
+
+
+static func _debt(cx: Dictionary, side: String, c: Dictionary) -> Dictionary:
+	## A promise open between you and someone: find them, talk it over, then settle it.
+	var owed := side == "owed"
+	var them := int(c["by"] if owed else c["to"])
+	var who := _first(cx, them)
+	var what := "a visit" if str(c.get("kind", "")) == "come" else _goods(c.get("what", {}))
+	var head := ("%s owes you %s" % [who, what]) if owed else ("You owe %s %s" % [who, what])
+	var by := _by(c.get("due"), int(cx["tick"]), int(cx["per_day"]))
+	if by != "" and (head + " " + by).length() <= HEADLINE_MAX:
+		head += " " + by
+	var id := ("owed:%d" if owed else "owe:%d") % them
+	var kind := "debt_owed" if owed else "debt_owe"
+	if cx["talked"].has(them):
+		return _thread(id, kind, head, 3, "Settle, trade, or let it slide" if owed else "Pay, trade, or ask for time",
+				them, "")
+	if cx["near"].has(them):
+		return _thread(id, kind, head, 2, ("Hear %s out" if owed else "Talk with %s") % who, them, "")
+	var at := _last_place(cx, them)
+	return _thread(id, kind, head, 1, _find(cx, who, at), them, at)
+
+
+static func _fire(cx: Dictionary, ft: int) -> Dictionary:
+	if cx["talked"].is_empty():
+		return _thread("fire:%d" % ft, "fire", _fire_head(cx, ft), 1, "Check on a neighbour", -1, "plaza")
+	return _thread("fire:%d" % ft, "fire", _fire_head(cx, ft), 2, "Share food or strike a deal", -1, "")
+
+
+static func _fire_head(cx: Dictionary, ft: int) -> String:
+	return "Your home saw fire" if cx["stakes"]["fire_mine"].has(ft) else "Smoke in Aorangi"
+
+
+static func _sick(cx: Dictionary, sid: int) -> Dictionary:
+	var me_ill := sid == int(cx["me_id"])
+	var head := "Fever" if me_ill else "%s is feverish" % _first(cx, sid)
+	var goods = cx["v"].get("goods", {})
+	if not (goods is Dictionary and int(goods.get("remedy", 0)) > 0):
+		return _thread("sick:%d" % sid, "sick", head, 1, "Find remedy at the market", -1, "market")
+	if me_ill:
+		return _thread("sick:%d" % sid, "sick", head, 2, "Take remedy", -1, "")
+	return _thread("sick:%d" % sid, "sick", head, 2, "Bring remedy to %s" % _first(cx, sid), sid, "")
+
+
+static func _quiet(cx: Dictionary) -> Dictionary:
+	## Nothing pressing: say hello to someone, then go where the day's trade is. Named for the hour, not the dawn.
+	var mins := (int(cx["tick"]) % int(cx["per_day"])) * 1440 / int(cx["per_day"])
+	var head := "Morning in Aorangi" if mins < 720 else ("Afternoon in Aorangi" if mins < 1080 else "Evening in Aorangi")
+	if not cx["talked"].is_empty():
+		return _thread("morning", "quiet_morning", head, 2, "Visit the market or strike a deal", -1, "market")
+	for p in cx["v"].get("present", []):
+		if p is Dictionary and not p.get("asleep", false) and int(p.get("id", -1)) != int(cx["me_id"]):
+			return _thread("morning", "quiet_morning", head, 1, "Greet someone nearby", int(p["id"]), "")
+	return _thread("morning", "quiet_morning", head, 1, "Greet someone nearby", -1, "plaza")
+
+
+static func _settled(cx: Dictionary, kind: String, id: String, head: String, text: String, target: int) -> Dictionary:
+	var t := _thread(id, kind, head, 3, text, target, "")
+	t["done"] = true
+	t["since"] = int(cx["tick"])
+	return t
+
+
+static func _thread(id: String, kind: String, head: String, beat: int, text: String, target: int, place: String) -> Dictionary:
+	return {"id": id, "kind": kind, "headline": _fit(head, HEADLINE_MAX), "beat": beat, "beat_text": text,
+			"target_id": target, "target_place": place, "done": false, "since": -1}
+
+
+# ---------------------------------------------------------------- what the view and the events say
+
+static func _soonest_ask(v: Dictionary) -> Dictionary:
+	## The ask waiting on you that lapses first (as game_rules.ask_prompt picks it).
+	var best := {}
+	for q in v.get("asks", []):
+		if q is Dictionary and (best.is_empty() or int(q.get("until", 0)) < int(best.get("until", 0))):
+			best = q
+	return best
+
+
+static func _soonest(cs: Array) -> Dictionary:
+	## The promise that falls due first; one with no due time left (it kept missing) after those that have one.
+	var best := {}
+	for c in cs:
+		if best.is_empty() or (c.get("due") != null and (best.get("due") == null or int(c["due"]) < int(best["due"]))):
+			best = c
+	return best
+
+
+static func _last_fire(cx: Dictionary) -> int:
+	## The tick of the latest fire within the last day, or -1.
+	var best := -1
+	for t in cx["stakes"]["fire_any"]:
+		if int(t) <= int(cx["tick"]) and int(cx["tick"]) - int(t) < int(cx["per_day"]):
+			best = maxi(best, int(t))
+	return best
+
+
+static func _helped_since(cx: Dictionary, ft: int) -> bool:
+	## Whether you have given, dealt or kept your word since the fire at `ft`.
+	var me_id := int(cx["me_id"])
+	for e in cx["events"]:
+		if not e is Dictionary or int(e.get("tick", -1)) < ft:
+			continue
+		var d: Dictionary = e.get("data", {}) if e.get("data") is Dictionary else {}
+		var mine: bool = e.get("actor") != null and int(e["actor"]) == me_id
+		match str(e.get("kind", "")):
+			"kept", "mended":
+				if mine:
+					return true
+			"deal":
+				var party := mine or int(d.get("from", -1)) == me_id or int(d.get("to", -1)) == me_id
+				if party and d.get("ok", false):
+					return true
+			"receipt":
+				if mine and d.get("ok", false) and str(d.get("action", "")) in HELP_ACTS:
+					return true
+	return false
+
+
+static func _sick_one(cx: Dictionary) -> int:
+	## Who has the fever: you first, else the first one awake and within reach.
+	if _ill(cx["v"].get("sick", 0)):
+		return int(cx["me_id"])
+	for id in cx["near"]:
+		if cx["people"][id].get("sick", false):
+			return id
+	return -1
+
+
+static func _ill(s) -> bool:
+	## The view's `sick` is the days the sickness has left; a bare true reads as ill too.
+	if s is bool:
+		return s
+	return typeof(s) in [TYPE_INT, TYPE_FLOAT] and int(s) > 0
+
+
+static func _last_place(cx: Dictionary, id: int) -> String:
+	## Where `id` was last seen to be: their entry in sight, else the last arrival, waking or talk of theirs.
+	var p = cx["people"].get(id, {}).get("place")
+	if p != null and str(p) != "":
+		return str(p)
+	for i in range(cx["events"].size() - 1, -1, -1):
+		var e = cx["events"][i]
+		if e is Dictionary and e.get("actor") != null and int(e["actor"]) == id \
+				and str(e.get("kind", "")) in ["arrive", "wake", "talk", "meet"]:
+			var d = e.get("data", {})
+			if d is Dictionary and d.get("place") != null:
+				return str(d["place"])
+	return ""
+
+
+static func _find(cx: Dictionary, who: String, at: String) -> String:
+	return "Find %s" % who if at == "" else "Find %s at %s" % [who, Words.place(at, cx["me"])]
+
+
+static func _by(due, tick: int, per_day: int) -> String:
+	## A due time in a few words: "by noon", "by dusk tomorrow", "by 21:00 on Day 4"; "" with none left.
+	if due == null:
+		return ""
+	var mins := (int(due) % per_day) * 1440 / per_day
+	var at := "noon" if mins == 720 else ("dusk" if mins == 1080 else Words.clock(int(due), per_day).get_slice(", ", 1))
+	var days := int(due) / per_day - tick / per_day
+	if days == 1:
+		return "by %s tomorrow" % at
+	if days > 1:
+		return "by %s on Day %d" % [at, int(due) / per_day + 1]
+	return "by %s" % at
+
+
+static func _goods(what) -> String:
+	## A promise's counts in words: "2 food", "1 food and 3 coin", "1 food, 2 wood and 3 coin".
+	var parts := []
+	if what is Dictionary:
+		var keys: Array = what.keys().filter(func(k): return not str(k) in ["food", "coin"])
+		keys.sort()
+		for k in ["food", "coin"] + keys:
+			if int(what.get(k, 0)) > 0:
+				parts.append("%d %s" % [int(what[k]), str(k)])
+	if parts.is_empty():
+		return "something"
+	if parts.size() == 1:
+		return parts[0]
+	return "%s and %s" % [", ".join(parts.slice(0, parts.size() - 1)), parts[-1]]
+
+
+static func _first(cx: Dictionary, id: int, fallback: String = "") -> String:
+	## A villager's first name: from the names you know, their entry in sight, or the ask they made.
+	var full := str(cx["names"].get(id, ""))
+	if full == "":
+		full = str(cx["people"].get(id, {}).get("name", fallback))
+	full = full.strip_edges()
+	return full.split(" ")[0] if full != "" else "Someone"
+
+
+static func _hold(per_day: int) -> int:
+	## How long a settled thread stays up: an hour of the clock.
+	return maxi(1, per_day / 24)
+
+
+static func _add(out: Array, label: String, text: String) -> void:
+	if out.size() >= STARTERS_MAX or out.any(func(s): return s["label"] == label or s["text"] == text):
+		return
+	out.append({"label": _fit(label, LABEL_MAX), "text": _fit(text, TEXT_MAX)})
+
+
+static func _fit(s: String, n: int) -> String:
+	return s if s.length() <= n else s.substr(0, n - 1) + "…"
