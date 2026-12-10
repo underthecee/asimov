@@ -65,11 +65,14 @@ def world(d: str) -> dict:
     chats = defaultdict(int)
     lines, turns, trig, breaches = [], [], Counter(), {}
     moved = defaultdict(list)  # (giver, receiver) -> ticks at which the log shows something handed over
+    openc = {}                 # (contract, clause) -> (by, to): promises of goods still open
     P = lambda a, b: (min(a, b), max(a, b))  # noqa: E731
     for e in ev:
         k, d_, a, t = e["kind"], e["data"], e["actor"], e["tick"]
         if k == "contract":
-            for c in d_["clauses"]:
+            for i, c in enumerate(d_["clauses"]):
+                if c["state"] == "open" and c["kind"] != "come":
+                    openc[(e["id"], i)] = (c["by"], c["to"])
                 by, to = names[c["by"]], names[c["to"]]
                 if c["state"] == "done":
                     text = f"{by} handed {to} {side(c['what'])} on the spot, as its side of a deal"
@@ -82,10 +85,12 @@ def world(d: str) -> dict:
             moved[(a, d_["to"])].append(t)
             rec[P(a, d_["to"])].append((t, f"{names[a]} gave {names[d_['to']]} {'1 food' if d_['action'] == 'give_food' else 'coin'}"))
         elif k == "kept":
+            openc.pop((d_["contract"], d_["clause"]), None)
             moved[(a, d_["to"])].append(t)
             rec[P(a, d_["to"])].append((t, f"{names[a]} kept that promise to {names[d_['to']]}"
                                            + (f": handed over {side(d_['gives'])}" if any(d_["gives"].values()) else ": came")))
         elif k == "breach":
+            openc.pop((d_["contract"], d_["clause"]), None)
             rec[P(a, d_["to"])].append((t, f"{names[a]} broke a promise to {names[d_['to']]}: "
                                            + (f"the {side(d_['owed'])} was not handed over in time" if d_.get("owed") else "did not come")))
             breaches[e["id"]] = {"by": a, "to": d_["to"], "tick": t, "mended": None, "pressed": None, "why": d_.get("why")}
@@ -135,9 +140,11 @@ def world(d: str) -> dict:
             for b in breaches.values():  # the wronged one speaks to the one who broke its word, before any mend
                 if b["to"] == a and b["by"] == to and b["mended"] is None and b["pressed"] is None:
                     b["pressed"] = t
+            # whose promise of goods stands between the two as the line is said: broken and not made good, or still open
             owes = ("speaker" if any(b["by"] == a and b["to"] == to and b["mended"] is None for b in breaches.values())
+                    or (a, to) in openc.values()
                     else "listener" if any(b["by"] == to and b["to"] == a and b["mended"] is None for b in breaches.values())
-                    else None)  # whose broken word stands unmended between the two as the line is said
+                    or (to, a) in openc.values() else None)
             lines.append({"id": e["id"], "tick": t, "speaker": a, "listener": to, "depth": d_.get("depth") or 0,
                           "held": d_.get("held"), "owes": owes,
                           "text": d_["text"], "why": turn["why"] if turn else None, "key": turn["key"] if turn else None,
@@ -236,10 +243,14 @@ def main(argv):
         def one(j):
             return {"id": j[0], "grade": ask(j[1], fake)}
         with ThreadPoolExecutor(8) as ex, open(path, "a") as f:
+            bad = 0
             for row in ex.map(one, jobs):
+                if "premise" not in row["grade"]:  # an unreadable answer is not kept: the next run asks again
+                    bad += 1
+                    continue
                 f.write(json.dumps(row) + "\n")
                 f.flush()
-        print("graded", len(jobs), "spend", api.spent()["usd"])
+        print("graded", len(jobs) - bad, "unreadable", bad, "spend", api.spent()["usd"])
     elif cmd == "table":
         table(ws, path)
 
@@ -334,8 +345,8 @@ def table(ws: list, path: str):
         if any(w["arm"] == a for w in ws):
             out.append(f"| {a} | {len(hs)} | {sum(1 for x in hs if x['moved'])} | {sum(1 for x in hs if not x['moved'])} |")
     out.append("\n## A line said with an action the layer does not apply (it keeps a speaker where it stands)\n")
-    out.append("| arm | lines | with a held action | held give_coin or give_food | of those, the speaker's own broken word stood "
-               "(it meant to pay) | the listener's stood (it meant to be paid) | neither |")
+    out.append("| arm | lines | with a held action | held give_coin or give_food | of those, the speaker owed the listener goods "
+               "(a promise open or broken) | the listener owed the speaker | neither |")
     out.append("|---|---|---|---|---|---|---|")
     for a in ARMS:
         ls = [x for w in ws if w["arm"] == a for x in w["lines"]]
