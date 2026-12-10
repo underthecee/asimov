@@ -61,6 +61,7 @@ STRENGTH = {"faint": 1, "clear": 2, "strong": 3}
 STRENGTH_WORDS = {1: "fading", 2: "clear", 3: "strong"}
 SAY_CHARS, NOTE_CHARS, DO_CHARS = 240, 200, 120
 NOBODY = "nobody"
+STAYS = ("wait", "buy_food", "ask_kin", "ask_food", "buy_from", "steal")  # a turn's actions that are done on the spot
 MAX_TOKENS = {"turn": 260, "appraise": 200, "dawn": 220, "night": 480}
 # what lands on a villager and is worth an appraisal, from the engine's own occasions (their words are OCCASIONS')
 APPRAISED = ("robbed", "rob_tried", "food_missing", "fire", "gift", "refused", "let_down", "repaid", "came",
@@ -627,9 +628,15 @@ class LivingSim(Sim):
         if self._alive(a):
             self._life_write(a, eid, out, ctx["people"])
         says, to = out.get("say"), ctx["say_to"].get(out.get("say_to"))
-        if isinstance(says, str) and says.strip() and to is not None:
-            self._spoke(a, eid, to, says, ctx["depth"], ctx["re"])
         action, target = out.get("action"), ctx["people"].get(out.get("target"))
+        sid = None
+        if isinstance(says, str) and says.strip() and to is not None:
+            # one who speaks stays to hear the answer: an action that would walk it off is not taken (the first paid
+            # world lost its answers to "target not here"); what it gives, asks or buys where it stands still is
+            held = action if action in ctx["offer"] and action not in STAYS else None
+            sid = self._spoke(a, eid, to, says, ctx["depth"], ctx["re"], held)
+            if sid is not None and held is not None:
+                return
         if action not in ctx["offer"]:
             self._receipt(a, eid, str(action), False, "unparseable or unknown action")
         elif action != "wait":  # a wait carries on: no receipt to read, and no step ends
@@ -638,7 +645,7 @@ class LivingSim(Sim):
             if action == "seek" and ov is not None and ov.get("event") == eid:
                 a["life"]["seeking"] = {"who": target, "event": eid, "do": ctx["do"]}
 
-    def _spoke(self, a: dict, eid: int, target: int, text: str, depth: int, re_: int | None):
+    def _spoke(self, a: dict, eid: int, target: int, text: str, depth: int, re_: int | None, held: str | None = None):
         """One villager's line to someone here and awake: the listener hears those words, keeps them in its day, and
         (but for a player's body, whose answer is the player's) gets a turn to answer while the exchange is short."""
         agents, cfg = self.state["agents"], self._life()
@@ -649,7 +656,8 @@ class LivingSim(Sim):
             return self._receipt(a, eid, "say", False, "target asleep", extra={"to": target})
         quoted = _quotable(" ".join(text.split()), SAY_CHARS)
         sid = self._emit("spoke", "rule", a["id"], {"to": target, "text": quoted, "place": a["place"], "depth": depth,
-                                                     **({"re": re_} if re_ is not None else {})}, [eid])
+                                                     **({"re": re_} if re_ is not None else {}),
+                                                     **({"held": held} if held is not None else {})}, [eid])
         for x, y in ((a, t), (t, a)):
             self._met(x, y["id"])
             x["needs"]["loneliness"] = _clamp(x["needs"]["loneliness"] - 100)
@@ -660,6 +668,7 @@ class LivingSim(Sim):
                 t["life"]["heard"] = {"who": a["id"], "text": quoted, "event": sid, "depth": depth,
                                       "tick": self.state["tick"]}
                 self._listen(t, sid)
+                self._listen(a, sid)
         return sid
 
     def _end_step(self, a: dict, author: str, ok: bool, why: str):

@@ -31,6 +31,7 @@ ARMS = {
     "D3": {"triggers": "self"},                  # initiative: turns at moments the villager set itself
     "D3c": {"triggers": "clock"},                # initiative on a clock, D3's control
     "D4": {"self": 1, "reflect": 1},             # a self document it rewrites each night
+    "D23": {"appraise": 1, "triggers": "self"},  # the smallest candidate: feelings in words + moments it sets itself
     "ALL": ALL,
     **{f"ALL-{k}": {**ALL, k: "none" if k == "triggers" else 0} for k in ALL},  # the ablation: each part off in turn
     "D2-nodecide": {"appraise": 1, "decide": 0},  # feelings never shown to the private give-or-not decision
@@ -126,7 +127,7 @@ def main(argv=None):
             cfg[k] = int(v) if v.lstrip("-").isdigit() else v
         if a.loop:
             cfg["who"] = [roles[r] for r in ROLES[:a.loop] if r in roles]
-    workers = a.workers or (48 if a.mind == "llm" else 1)
+    workers = a.workers or (24 if a.mind == "llm" else 1)
     persist.Sim = lambda seed, agents, mind_, genesis=None, order="id", workers=1: living.LivingSim(
         seed, agents, mind_, genesis=genesis, order=order, workers=workers, living=cfg)
     t_start = time.monotonic()
