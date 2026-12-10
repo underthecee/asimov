@@ -93,12 +93,63 @@ class Player:
 
     def _idle(self, a: dict) -> bool:
         """The possessed body has had no order (possess or act) for IDLE_TICKS: its own mind deliberates
-        again until the next order (joon, 2026-11-09, on the idle-body card)."""
-        return self.state["tick"] - self.state["player"]["order"] >= IDLE_TICKS
+        again until the next order (joon, 2026-11-09, on the idle-body card). free-body: never, where the hold
+        is free: the body is its player's until the release."""
+        return not self._free_hold() and self.state["tick"] - self.state["player"]["order"] >= IDLE_TICKS
 
     def _hold(self) -> bool:
         """hold-1: whether this world holds a possessed body for its player (its stakes hold `hold`)."""
         return "hold" in self.state.get("stakes", {})
+
+    def _free_hold(self) -> bool:
+        """free-body: whether this world's hold is free (its `hold` stake holds `free`)."""
+        return bool(self.state.get("stakes", {}).get("hold", {}).get("free"))
+
+    def _free(self, a: dict) -> bool:
+        """free-body (joon 2026-12-10: "the action planning and forcing is something that should be removed"): `a`
+        is the body a player holds in a world whose hold is free. The world starts nothing for it and ends nothing:
+        the hold has no hour (_idle), so its own mind, plan, habit and errands author nothing until the release; it
+        has no bedtime, so it is never walked home or put to sleep and no act of the player's is refused for the
+        hour; and it is awake from the possess on (_rouse). Its needs run on as any body's, and it still eats what
+        it carries when hungry."""
+        return self._free_hold() and self._possessed(a)
+
+    def _rouse(self, a: dict, cause: int):
+        """free-body: a sleeping body a player holds free gets up where it lies: a `wake` citing what woke it (the
+        possess, or the sleep its own reflection, out when the player took it, landed as). No plan is asked: the
+        day is the player's. What a day's plan would be cited for (work's produce, a habit's step once it is
+        released) cites this wake: a body taken before its first morning has no plan event at all."""
+        a["asleep"] = False
+        a["activity"] = "home"
+        # its own clock is kept: the day it was woken into ends at the bedtime its own morning would have set
+        a["sleep_tick"] = max(self.state["tick"], a["wake_tick"]) + self._awake_ticks(a)
+        a["plan_event"] = self._emit("wake", "rule", a["id"], {"place": a["place"], "free": 1}, [cause])
+
+    @staticmethod
+    def _awake_ticks(a: dict) -> int:
+        """How long `a`'s own day is, from its waking to its bedtime."""
+        return (1440 - a["rhythm"]["sleep_need_min"]) // 10
+
+    def _own_hours(self, a: dict) -> bool:
+        """free-body (Steering 2026-12-10 14:08Z): whether `a` is in its own waking hours. Anyone else is, awake;
+        a body held free has no bedtime to end its work, so at its workplace it makes its goods or its wage only in
+        the hours its own day would have had (from its own morning to the bedtime _bed_tick counts to), and outside
+        them it stands there and makes nothing. Without this a body left at work would earn all night."""
+        return not self._free(a) or self._bed_tick(a) - self.state["tick"] <= self._awake_ticks(a)
+
+    def _bed_near(self, b: dict) -> bool:
+        """Whether `b` is in its last waking hour, when no errand sets off to it (relay-3b E, G2). free-body: a
+        body a player holds free has no bedtime, so never."""
+        return b["sleep_tick"] is not None and not self._free(b) \
+            and b["sleep_tick"] - self.state["tick"] <= TICKS_PER_DAY // 24
+
+    def _bed_tick(self, a: dict) -> int:
+        """The tick `a`'s day ends at: its bedtime. free-body: a body a player holds free past its own has none the
+        world enforces; its day is counted to the hour that bedtime next falls on."""
+        bed, tick = a["sleep_tick"], self.state["tick"]
+        if self._free(a) and bed <= tick:
+            bed += ((tick - bed) // TICKS_PER_DAY + 1) * TICKS_PER_DAY
+        return bed
 
     def _held(self, a: dict) -> bool:
         """hold-1: `a` is the possessed body and the player gave it an order (possess or any act, a walk step
@@ -175,6 +226,8 @@ class Player:
             self.state["player"] = {"agent": aid, "event": eid, "order": self.state["tick"]}
             if "things" in self.state.get("stakes", {}) and "things" not in self.state:
                 self._make_things(eid)  # things-1 (B3.4): they appear at the first possess, and never without one
+            if self._free_hold() and self.state["agents"][aid]["asleep"]:
+                self._rouse(self.state["agents"][aid], eid)  # free-body: the body is up from the possess on
             return eid
         if kind == "release":
             if "player" not in self.state:
@@ -289,6 +342,8 @@ class Player:
         """Why the body takes no act as it stands, between ticks: what the tick's own turn would find."""
         if a["asleep"]:
             return "asleep"
+        if self._free(a):  # free-body: no bedtime
+            return None
         if self.state["tick"] >= a["sleep_tick"] or a["needs"]["fatigue"] >= 1000:
             return "falling asleep" if a["place"] == a["home"] else "bedtime"
         return None

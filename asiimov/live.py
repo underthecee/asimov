@@ -86,7 +86,8 @@ class LiveRunner:
                  talk: dict | None = None, things: dict | None = None, hold: bool = False, relay: bool = False,
                  voice: bool = False, contracts: bool = False, come: bool = False, propose: bool = False,
                  vows: bool = False, meet: bool = False, hearsay: bool = False, between: bool = False,
-                 plans: bool = False, plans_mine: bool = False, plans_bring: bool = False, goods: dict | None = None):
+                 plans: bool = False, plans_mine: bool = False, plans_bring: bool = False, goods: dict | None = None,
+                 free: bool = False):
         self.out = out
         self.mind = mind
         if os.path.exists(os.path.join(out, "events.jsonl")):
@@ -97,7 +98,7 @@ class LiveRunner:
                                      mind_kind=mind_kind, talk=talk, things=things, hold=hold, relay=relay,
                                      voice=voice, contracts=contracts, come=come, propose=propose, vows=vows,
                                      meet=meet, hearsay=hearsay, between=between, plans=plans,
-                                     plans_mine=plans_mine, plans_bring=plans_bring, goods=goods)
+                                     plans_mine=plans_mine, plans_bring=plans_bring, goods=goods, free=free)
             self.reopened = False
         self.sim = self.run.sim
         self.intents: dict[str, dict] = {}  # intent id -> {status, tick, slot, act, event | reason}
@@ -1337,7 +1338,10 @@ SANDBOX = {"things": True, "hold": True, "typed": True, "consent": "private", "r
            "contracts_plans_mine": True,  # plans-2a (engine 86): the player's half joins on joon's card, 2026-12-09 07:23Z
            # economy-1 (engines 87 to 94): goods, the goods stall and the household's purse join on joon's go of
            # 2026-12-10 06:17Z, after the real-minds speed run (results/raw/economy-1/real-minds/)
-           "goods": True, "goods_stall": True, "goods_purse": True}
+           "goods": True, "goods_stall": True, "goods_purse": True,
+           # free-body (engine 97): the held body has no hour and no bedtime, on joon's word of 2026-12-10 13:48Z
+           # ("the action planning and forcing is something that should be removed")
+           "hold_free": True}
 
 
 TOKEN_ENV = "ASIIMOV_LIVE_TOKEN"
@@ -1361,7 +1365,7 @@ def token_from(flag: str | None, path: str | None, env=None) -> str | None:
 
 
 def apply_sandbox(args) -> None:
-    """--sandbox: the play session's world flags as one preset, so none can be left off (things, hold, typed, private
+    """--sandbox: the play session's world flags as one preset, so none can be left off (things, hold and its free body, typed, private
     consent, relay with its voice, come and hearsay, contracts with propose, vows, between, plans and the player's half of a meeting, meet's work, and goods with the goods stall and the household's purse). On a
     reopen, the usual checks refuse a world that was started without any of
     them: such a world reopens without --sandbox, as the world it is."""
@@ -1412,6 +1416,10 @@ def main(argv=None):
                     help="hold-1, a new world only: the body you hold is yours for an hour after each thing you "
                          "do. Its own plan, habit and intent start nothing in that hour; after an hour with no act "
                          "it goes on with its day, and the log says so. Part of --sandbox")
+    ap.add_argument("--hold-free", action="store_true",
+                    help="free-body, a new world only, with --hold: the body you hold is yours until you leave it. "
+                         "The world never walks it home, puts it to sleep or hands it back to its own mind, plan "
+                         "or habit; a sleeping body gets up when you take it. Part of --sandbox")
     ap.add_argument("--relay", action="store_true",
                     help="relay-1, a new world only: what you say and do becomes claims that villagers hold and pass "
                          "on when they talk, and a villager who says it will tell someone is held to it: it goes and "
@@ -1484,7 +1492,7 @@ def main(argv=None):
                     help="text-1, a new world only: a line typed with no chip may be given 1 food, on the decision "
                          "already held (consent private or nature). A script mind needs --hear-url to hear an ask. Part of --sandbox")
     ap.add_argument("--sandbox", action="store_true",
-                    help="the sandbox's play preset: --things --hold --typed --consent private --relay "
+                    help="the sandbox's play preset: --things --hold --hold-free --typed --consent private --relay "
                          "--relay-voice --relay-come --relay-hearsay --contracts --contracts-propose --contracts-vows "
                          "--contracts-between --contracts-plans --contracts-plans-mine --meet-work --goods --goods-stall "
                          "--goods-purse, together")
@@ -1561,6 +1569,8 @@ def main(argv=None):
         raise SystemExit("--think goes with --consent private: only the private decision thinks")
     if (args.hear_url or args.hear_model) and (kind != "script" or not (args.hear_url and args.hear_model)):
         raise SystemExit("--hear-url and --hear-model go together, for --mind script in a --typed world")
+    if args.hold_free and not args.hold:
+        raise SystemExit("--hold-free goes with --hold: it is a part of that stake")
     if args.relay_voice and not args.relay:
         raise SystemExit("--relay-voice goes with --relay: it is a part of that stake")
     if args.relay_come and not args.relay:
@@ -1589,7 +1599,8 @@ def main(argv=None):
                         propose=args.contracts_propose, vows=args.contracts_vows, meet=args.meet_work,
                         hearsay=args.relay_hearsay, between=args.contracts_between, plans=args.contracts_plans,
                         plans_mine=args.contracts_plans_mine, plans_bring=args.contracts_plans_bring,
-                        goods=goods_stake(args.goods_stall, args.goods_purse, args.goods_choose, args.goods_work) if args.goods else None)
+                        goods=goods_stake(args.goods_stall, args.goods_purse, args.goods_choose, args.goods_work) if args.goods else None,
+                        free=args.hold_free)
     preset = "; --sandbox sets it, so reopen this world without --sandbox" if args.sandbox else ""
     if args.contracts and "contracts" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --contracts; it applies to a new world{preset}")
@@ -1607,6 +1618,8 @@ def main(argv=None):
         raise SystemExit(f"{args.out} was started without --things; it applies to a new world{preset}")
     if args.hold and "hold" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --hold; it applies to a new world{preset}")
+    if args.hold_free and not runner.sim.state.get("stakes", {}).get("hold", {}).get("free"):
+        raise SystemExit(f"{args.out} was started without --hold-free; it applies to a new world{preset}")
     if args.relay and "relay" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --relay; it applies to a new world{preset}")
     if args.relay_voice and "voice" not in runner.sim.state.get("stakes", {}).get("relay", {}):

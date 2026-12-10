@@ -543,7 +543,10 @@ class Talk:
         by_place = defaultdict(list)
         at_work = self._meet_work()
         for a in agents:
-            if not a["asleep"] and a["place"] not in (a["home"], None) and (at_work or a["activity"] != "work"):
+            # free-body (Steering 2026-12-10 14:08Z): a body held free is never in the room for rule talk, as
+            # speaker or partner: a silent talk with it is a conversation its player never had
+            if not a["asleep"] and a["place"] not in (a["home"], None) and (at_work or a["activity"] != "work") \
+                    and not self._free(a):
                 by_place[a["place"]].append(a["id"])
         for place in sorted(by_place):
             ids = by_place[place]

@@ -520,7 +520,7 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
     contract that body offered, is handed over only by the player's `settle` and has no `missed`; a clause its
     body owed before the player took it has, within IDLE_TICKS of the player's last order, no `kept` but by
     `settle`, no `missed` but why "held" and no `breach` but one its nature had decided; and a `missed` says
-    "held" only then."""
+    "held" only then. free-body: where the hold is free that hour never ends (_free_log)."""
     out = []
     whose, body, order = {}, None, 0  # by event id: whether a player held its actor, and for how long with no order
     if any(e.kind in ("kept", "breach", "missed") for e in events[start:]):
@@ -530,7 +530,7 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
             elif e.kind == "act" and e.origin == "player":
                 order = e.tick
             elif e.id >= start and e.kind in ("kept", "breach", "missed"):
-                whose[e.id] = (body == e.actor, e.tick - order < IDLE_TICKS)
+                whose[e.id] = (body == e.actor, e.tick - order < IDLE_TICKS or _free_log(events))
     for e in events[start:]:
         d = e.data
         if e.kind in ("kept", "breach", "missed"):
@@ -730,6 +730,43 @@ def state_violations(sim: Sim) -> list[str]:
 CLAIM_KEYS = {"id", "origin", "by", "to", "k", "x", "quote", "about", "from", "tick", "hops", "what"}
 
 
+def _free_log(events: list[Event]) -> bool:
+    """free-body: whether the log is a world's whose hold is free (its genesis holds the stake's `free`), where the
+    hour after an order, in which the rules leave a held body alone, never ends."""
+    g = events[0] if events else None
+    return g is not None and g.kind == "genesis" and bool(
+        g.data.get("population", {}).get("stakes", {}).get("hold", {}).get("free"))
+
+
+def free_violations(sim: Sim, start: int = 0) -> list[str]:
+    """free-body: in a world whose hold is free, the body a player holds is awake, and since `start` the world has
+    started nothing for it and ended nothing: no `handback`, no step of its own day or walk home to bed (an
+    `activity` marked `idle` or `bedtime`), no act refused for the hour ("bedtime", "falling asleep"), and a `sleep`
+    of its own (a reflection that was out when the player took it) is followed at once by the `wake` that cites it;
+    and no rule `talk` or `snub` is with it (Steering 2026-12-10 14:08Z).
+    A possess applies before its tick's turns, so every event of the body's in a tick it ends held is the held
+    body's."""
+    p = sim.state.get("player")
+    if p is None or not sim._free_hold():
+        return []
+    b, events = p["agent"], sim.events
+    out = [f"agent {b}: a body held free is asleep"] if sim.state["agents"][b]["asleep"] else []
+    for e in events[max(start, p["event"]):]:
+        if e.kind in ("talk", "snub") and b in (e.actor, e.data.get("with")):
+            out.append(f"event {e.id}: a rule {e.kind} with a body held free")
+        if e.actor != b:
+            continue
+        d = e.data
+        if e.kind == "handback" or e.kind == "activity" and (d.get("idle") or d.get("bedtime")) \
+                or e.kind == "receipt" and d.get("why") in ("bedtime", "falling asleep"):
+            out.append(f"event {e.id}: {e.kind} {d} of a body held free")
+        elif e.kind == "sleep":
+            nxt = next((x for x in events[e.id + 1:] if x.actor == b and x.kind != "day_rhythm"), None)  # its wake draw
+            if nxt is None or nxt.kind != "wake" or nxt.parents != [e.id] or not nxt.data.get("free"):
+                out.append(f"event {e.id}: a body held free slept and wasn't woken")
+    return out
+
+
 def claim_violations(sim: Sim, a: dict) -> list[str]:
     """relay-1: what a villager holds of claims and tells. No claim, relay or tell errand in a world without the
     stake. Each claim is whole and of a known kind, one per origin, at most the stake's hops out, its quote within
@@ -841,7 +878,7 @@ def come_violations(events: list[Event], start: int = 0) -> list[str]:
     `come_due`, a `came` and a `come_lapsed` belong to an open `come` of the same villager; a `came` ends the
     errand that reached; a `come_lapsed` comes a day or more after the yes; and a body a player holds walks no such
     errand: none sets off in it, and one under way when the player took it ends in no `came` within IDLE_TICKS of
-    the player's last order (Review at #138). An errand that a step of the villager's own cut short sets off
+    the player's last order, or ever where the hold is free (Review at #138). An errand that a step of the villager's own cut short sets off
     again, as a tell's does. That the two stand together at a `came` is presence_violations' (TOGETHER)."""
     out = []
     bodies = _body_at(events, start, lambda e: e.kind == "come_due")
@@ -852,7 +889,8 @@ def come_violations(events: list[Event], start: int = 0) -> list[str]:
                 body, order = (e.data.get("agent"), e.tick) if e.kind == "possess" else (None, order)
             elif e.kind == "act" and e.origin == "player":
                 order = e.tick
-            elif e.id >= start and e.kind == "came" and body == e.actor and e.tick - order < IDLE_TICKS:
+            elif e.id >= start and e.kind == "came" and body == e.actor and (e.tick - order < IDLE_TICKS
+                                                                             or _free_log(events)):
                 fresh.add(e.id)
     for e in events[start:]:
         d = e.data
@@ -1449,6 +1487,7 @@ class Checker:
         out += come_violations(sim.events, n0)
         out += voice_violations(sim, n0)
         out += answer_violations(sim.events, n0)
+        out += free_violations(sim, n0)
         if [a["traits"] for a in sim.state["agents"]] != self.traits:
             out.append("a mind changed someone's traits")
         return [f"tick {self._tick}: {v}" for v in out]
