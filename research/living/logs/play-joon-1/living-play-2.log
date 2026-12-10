@@ -1,0 +1,10 @@
+living: appraise 1, triggers self, self 0, reflect 0, stream 0; who: Vori Deka, Karone Kaor, Isne Lenel, Riri Vota, Anmi Elsaba
+hearing: qwen/qwen3-32b
+new world runs/living-play-2 at tick 0, engine 95, consent private, typed, relay with voice and come and hearsay, contracts with propose and vows and between and plans and my half, talk at work, ws://127.0.0.1:8765/
+narrator: qwen/qwen3-32b
+warm-up qwen/qwen3-32b: 3.78 s
+warm-up qwen/qwen3-32b (decide): 0.68 s
+warm-up qwen/qwen3-32b (answer): 1.08 s
+warm-up qwen/qwen3-32b (hear): 1.68 s
+warm-up qwen/qwen3-32b (asks): 1.64 s
+stepped to tick 46
