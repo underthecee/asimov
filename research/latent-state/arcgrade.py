@@ -204,7 +204,8 @@ def ask(label: str, prompt: str, fake: bool, max_tokens: int) -> dict:
     try:
         return json.loads(m.group(0))
     except (AttributeError, ValueError):
-        return {"error": (r.get("text") or r.get("error") or "")[:300]}
+        m = re.search(r'"pick"\s*:\s*"(1|2|same)"', r.get("text") or "")  # a pick whose reason was cut off still counts
+        return {"pick": m.group(1), "why": "(cut off)"} if m else {"error": (r.get("text") or r.get("error") or "")[:300]}
 
 
 def key(t: dict) -> str:
@@ -236,10 +237,14 @@ def main(argv):
                                                 text=t["text"]), fake, 400 + 60 * len(t["lines"]))
             return {"id": f"{t['arm']}-{key(t)}", "arm": t["arm"], "key": key(t), "grade": g}
         with ThreadPoolExecutor(8) as ex, open(path, "a") as f:
+            bad = 0
             for row in ex.map(one, todo):
+                if "lines" not in row["grade"]:  # an answer that did not parse is asked again on the next run
+                    bad += 1
+                    continue
                 f.write(json.dumps(row) + "\n")
                 f.flush()
-        print("seq graded", len(todo), "spend", api.spent()["usd"])
+        print("seq graded", len(todo) - bad, "unreadable", bad, "spend", api.spent()["usd"])
     elif cmd == "pair":
         path = os.path.join(gd, "pair.jsonl")
         have = {json.loads(x)["id"] for x in open(path)} if os.path.exists(path) else set()
@@ -263,10 +268,14 @@ def main(argv):
             return {"id": jid, "key": k, "first": t1["arm"], "second": t2["arm"], "pick": pick, "why": g.get("why"),
                     **({"error": g["error"]} if "error" in g else {})}
         with ThreadPoolExecutor(8) as ex, open(path, "a") as f:
+            bad = 0
             for row in ex.map(one, jobs):
+                if row["pick"] == "error":
+                    bad += 1
+                    continue
                 f.write(json.dumps(row) + "\n")
                 f.flush()
-        print("pairs judged", len(jobs), "spend", api.spent()["usd"])
+        print("pairs judged", len(jobs) - bad, "unreadable", bad, "spend", api.spent()["usd"])
     elif cmd == "table":
         rest = [x for x in argv[3:] if not x.startswith("--")]
         order = next((x.split("=", 1)[1].split(",") for x in argv if x.startswith("--order=")), None)

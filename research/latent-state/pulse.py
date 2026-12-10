@@ -9,6 +9,7 @@ menu) and differs only in what gives a villager a turn of its own:
   S  moments the villager sets itself (a dawn call and the waits its turns leave)
   T  tensions the engine reads off the ledger, the body and the day (StateSim._tension)
   C  a clock (every 3 hours), the reference
+  ST both S and T (an extra look, not in the registered test)
 Out: DIR/world/events.jsonl (replayable), DIR/calls.jsonl, DIR/summary.json.
 """
 import argparse
@@ -29,7 +30,9 @@ from world import cost  # noqa: E402
 
 TPD = S.TICKS_PER_DAY
 STATE = {"appraise": 1, "feel": "engine", "gate": 1, "lock": 1, "talk": 1}
-ARMS = {"S": {**STATE, "triggers": "self"}, "T": {**STATE, "triggers": "tension"}, "C": {**STATE, "triggers": "clock"}}
+ARMS = {"S": {**STATE, "triggers": "self"}, "T": {**STATE, "triggers": "tension"}, "C": {**STATE, "triggers": "clock"},
+        # not in the registered test: both sources at once (a tension goes ahead of a moment the villager set itself)
+        "ST": {**STATE, "triggers": "both"}}
 
 
 def main(argv=None):

@@ -62,6 +62,7 @@ STRENGTH_WORDS = {1: "fading", 2: "clear", 3: "strong"}
 SAY_CHARS, NOTE_CHARS, DO_CHARS = 240, 200, 120
 NOBODY = "nobody"
 STAYS = ("wait", "talk", "buy_food", "ask_kin", "ask_food", "buy_from", "steal")  # a turn's actions done on the spot
+SELF_SET = ("self", "both")  # triggers under which the villager names its own moments ("both": and the engine's tensions)
 MAX_TOKENS = {"turn": 260, "appraise": 200, "dawn": 220, "night": 480}
 # what lands on a villager and is worth an appraisal, from the engine's own occasions (their words are OCCASIONS')
 APPRAISED = ("robbed", "rob_tried", "food_missing", "fire", "gift", "refused", "let_down", "repaid", "came",
@@ -77,7 +78,7 @@ def new_life() -> dict:
 def how(kind: str, cfg: dict) -> str:
     """A life call's "How you act": the reply's shape, for the parts of the layer this world has."""
     note = bool(cfg["self"])
-    wait = cfg["triggers"] == "self"
+    wait = cfg["triggers"] in SELF_SET
     lines = ["# How you act",
              "You are one person living in a village. This is your own life: what you want, and what you do about it, "
              "is up to you."]
@@ -172,7 +173,7 @@ def life_schema(req: MindRequest) -> dict:
     if req.kind in ("turn", "appraise"):
         if lf["cfg"]["self"]:
             extra["note"] = s
-        if lf["cfg"]["triggers"] == "self":
+        if lf["cfg"]["triggers"] in SELF_SET:
             extra.update({"wait_for": {"type": "string", "enum": list(WAITS) + ["nothing"]},
                           "wait_who": {"type": "string", "enum": _names(v, "people")}, "wait_do": s})
     if req.kind == "turn":
@@ -254,7 +255,7 @@ class LivingSim(Sim):
             note = " ".join(note.split())[:NOTE_CHARS]
             lf["notes"] = (lf["notes"] + [note])[-cfg["notes"]:]
             wrote["note"] = note
-        if cfg["triggers"] == "self" and out.get("wait_for") in WAITS:
+        if cfg["triggers"] in SELF_SET and out.get("wait_for") in WAITS:
             tr = self._trigger(a, out["wait_for"], people.get(out.get("wait_who")), out.get("wait_do"), eid)
             if tr is not None:
                 wrote["wait"] = tr
@@ -323,7 +324,7 @@ class LivingSim(Sim):
             lines = self._recall(a, query, skip)
             if lines:
                 parts.append("\n".join(["# What comes to mind"] + [f"- {x}" for x in lines]))
-        if cfg["triggers"] == "self" and lf["triggers"]:
+        if cfg["triggers"] in SELF_SET and lf["triggers"]:
             def moment(t):
                 return f"when I see {agents[t['who']]['name']}" if t["when"] == "see" else \
                     {"noon": "at noon", "dusk": "at dusk", "hungry": "when I am hungry", "free": "when my work is done"}[t["when"]]
@@ -450,7 +451,7 @@ class LivingSim(Sim):
     def _plan_request(self, a: dict, occupancy: dict):
         super()._plan_request(a, occupancy)
         cfg = self._life()
-        if cfg is not None and cfg["triggers"] == "self" and self._alive(a):
+        if cfg is not None and cfg["triggers"] in SELF_SET and self._alive(a):
             view, people = self._view_life(a, occupancy)
             situation = self._head(a, view) + ("\nYou just woke. Which moments today do you want to stop at and decide "
                                                "for yourself what to do? Name a person only if you have a reason to "
@@ -578,7 +579,15 @@ class LivingSim(Sim):
                 if tick - arr["tick"] <= OCCASION_TICKS:
                     why, who, parents = "arrived", arr["who"], [arr["event"]]
                     detail = arr["do"]
-            if why is None and cfg["triggers"] == "self":
+            if why is None and cfg["triggers"] in ("tension", "both"):  # mindstate: the engine reads the moment off the
+                # ledger; under "both" it goes ahead of a moment the villager set itself (a day has few turns)
+                tn = self._tension(a, occupancy)
+                if tn is not None:
+                    tid = self._emit("trigger", "rule", a["id"], {"when": "tension", "who": tn["who"], "do": tn["do"],
+                                                                  **({"key": tn["key"]} if "key" in tn else {})},
+                                     tn["parents"])
+                    why, who, detail, parents = "tension", tn["who"], tn["do"], [tid]
+            if why is None and cfg["triggers"] in SELF_SET:
                 for tr in lf["triggers"]:
                     if self._fired(a, tr, occupancy):
                         fired = tr
@@ -588,13 +597,6 @@ class LivingSim(Sim):
                     tid = self._emit("trigger", "rule", a["id"], {"when": fired["when"], "who": fired["who"],
                                                                   "do": fired["do"], "set": fired["event"]}, [fired["event"]])
                     why, who, detail, parents = "trigger", fired["who"], fired["do"], [tid]
-            if why is None and cfg["triggers"] == "tension":  # mindstate: the engine reads the moment off the ledger
-                tn = self._tension(a, occupancy)
-                if tn is not None:
-                    tid = self._emit("trigger", "rule", a["id"], {"when": "tension", "who": tn["who"], "do": tn["do"],
-                                                                  **({"key": tn["key"]} if "key" in tn else {})},
-                                     tn["parents"])
-                    why, who, detail, parents = "tension", tn["who"], tn["do"], [tid]
             if why is None and cfg["triggers"] == "clock" and tick % cfg["beat"] == a["id"] % cfg["beat"]:
                 why = "beat"
             if why is not None:
@@ -773,7 +775,7 @@ class LifeStub(StubMind):
                    "because": lf["items"][0][:120]}
             if lf["cfg"]["self"]:
                 out["note"] = f"{who}: {'be careful' if bad else 'good to me'}"
-            if lf["cfg"]["triggers"] == "self":
+            if lf["cfg"]["triggers"] in SELF_SET:
                 out.update({"wait_for": "see" if (bad or good) and who != NOBODY and who in people else "nothing", "wait_who": who if who in people else NOBODY,
                             "wait_do": "bring it up" if bad else "thank them"})
         else:
@@ -788,7 +790,7 @@ class LifeStub(StubMind):
                 out.update({"action": "seek", "target": people[(req.agent_id + req.tick) % len(people)]})
             if lf["cfg"]["self"]:
                 out["note"] = ""
-            if lf["cfg"]["triggers"] == "self":
+            if lf["cfg"]["triggers"] in SELF_SET:
                 out.update({"wait_for": "nothing", "wait_who": NOBODY, "wait_do": ""})
         return MindReply(json.dumps(out, sort_keys=True), self.model, {"temperature": 0}, "stop")
 
@@ -823,7 +825,7 @@ def quiet_brain(req: MindRequest):
         out = {"thought": "", "say_to": NOBODY, "say": "", "action": "wait", "target": NOBODY}
         if lf["cfg"]["self"]:
             out["note"] = ""
-        if lf["cfg"]["triggers"] == "self":
+        if lf["cfg"]["triggers"] in SELF_SET:
             out.update({"wait_for": "nothing", "wait_who": NOBODY, "wait_do": ""})
         return out, 1.0
     return None

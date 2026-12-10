@@ -654,7 +654,8 @@ class StateSim(LivingSim):
         """What the engine wakes this villager for now, read off the ledger, its body and its day, the most pressing
         first: someone here broke their word to it or is late with what they owe it; its own word to someone here falls
         due within three hours and it does not hold what it owes; someone here gave it something or was rude to it today
-        and it has not spoken to them since; it is hungry with no food and not the coin for a meal; then the first two again for
+        and it has not spoken to them since; it is hungry with no food and not the coin for a meal, or holds fewer meals
+        than it will eat before bed and not the coin to buy the rest (the outside review's "pre-dusk shortfall"); then the first two again for
         someone who is not here, whom it could go and find when nothing else holds it. One tension is raised at most
         every 18 ticks."""
         agents, tick, lf = self.state["agents"], self.state["tick"], a["life"]
@@ -694,6 +695,14 @@ class StateSim(LivingSim):
                               f"and {n} is here with you", [op["event"]]))
         if a["needs"]["hunger"] >= 600 and a["inv"]["food"] == 0 and a["inv"]["coin"] < self._price():
             cands.append((3, a["id"], "hungry", None, "you are hungry, and you have no food and not the coin for a meal", []))
+        # a shortfall before bed it cannot buy its way out of: the plea rule's own count of meals (_between_ask), and
+        # the coin for the ones it lacks. A shortfall the market trip of its day covers is no tension.
+        meals = self._meals_left_today(a)
+        lack = meals - a["inv"]["food"]
+        if lack > 0 and a["inv"]["coin"] < self._price() * lack and not (a["needs"]["hunger"] >= 600 and a["inv"]["food"] == 0):
+            cands.append((3, a["id"], "short", None, f"you have {a['inv']['food']} food and {a['inv']['coin']} coin, you will "
+                          f"want {meals} meal{'s' if meals != 1 else ''} before you sleep, and food costs {self._price()} "
+                          "coin", []))
         for _, _, key, who, text, parents in sorted(cands, key=lambda c: c[:3]):
             if tick - lf["raised"].get(key, -999) >= 18:
                 lf["raised"][key] = tick
