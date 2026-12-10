@@ -2,12 +2,14 @@
 with one left off. It sets --things --hold --typed --consent private and, since joon's play kept the relay bet
 (2026-12-04), --relay --relay-voice; since the engine 81 real-minds after-measure passed line 7 (Steering 2026-12-08
 17:04Z, plan/realness-checks.md), the exact set those worlds ran with: --relay-come --relay-hearsay --contracts
---contracts-propose --contracts-vows --contracts-between --meet-work. A reopen keeps the usual refusals."""
+--contracts-propose --contracts-vows --contracts-between --meet-work; since joon's go of 2026-12-10 06:17Z and the
+real-minds speed run on that set (results/raw/economy-1/real-minds/), economy-1's goods with the goods stall and the
+household's purse: --goods --goods-stall --goods-purse. A reopen keeps the usual refusals."""
 import json
 
 import pytest
 
-from asiimov import live
+from asiimov import goods, live
 from asiimov.claims import RELAY, VOICE
 
 BUILD_1 = ["--things", "--hold", "--typed", "--consent", "private"]  # the preset as it was until relay joined it
@@ -16,6 +18,7 @@ MEASURED = ["--relay-come", "--relay-hearsay", "--contracts", "--contracts-propo
             "--contracts-between", "--meet-work"]  # what joined on 2026-12-08
 PLANS = ["--contracts-plans"]  # what joined with engine 85 (plans-1c), on words read 4 (Steering 2026-12-09 05:13Z)
 MINE = ["--contracts-plans-mine"]  # what joined with engine 86 (plans-2a), on joon's card (2026-12-09 07:23Z)
+GOODS = ["--goods", "--goods-stall", "--goods-purse"]  # what joined after engine 94, on joon's go (2026-12-10 06:17Z)
 
 # The stakes of the engine 81 real-minds world (results/raw/realness-81/s17/world/events.jsonl, line 1,
 # data.population.stakes; seed 17, 100 villagers, Qwen3-32B), copied key for key: the preset is that set.
@@ -61,7 +64,9 @@ def test_the_preset_is_the_set_the_engine_81_worlds_were_measured_on(monkeypatch
     Nothing unmeasured is in it and nothing measured is left out."""
     seen = started(monkeypatch, tmp_path / "s17", ["--sandbox", "--seed", "17", "--agents", "100"])
     # ... and, from engine 85, plans; from 86, the player's half of a meeting
-    want = {**S17_STAKES, "contracts": {**S17_STAKES["contracts"], "plans": 1, "plans_mine": 1}}
+    # ... and, after engine 94, goods with the goods stall and the household's purse (economy-1)
+    want = {**S17_STAKES, "contracts": {**S17_STAKES["contracts"], "plans": 1, "plans_mine": 1},
+            "goods": goods.stake(True, True)}
     assert json.loads(seen["genesis"])["data"]["population"]["stakes"] == want
     assert started(monkeypatch, tmp_path / "w", ["--sandbox"])["stakes"] == want  # whatever the seed and size
 
@@ -70,7 +75,7 @@ def test_the_preset_is_its_flags_written_out(monkeypatch, tmp_path):
     """Steering 10:36Z: the genesis a --sandbox world records is byte for byte the one its flags set by hand
     record, so the preset can't drift from what it stands for."""
     a = started(monkeypatch, tmp_path / "a", ["--sandbox"])
-    b = started(monkeypatch, tmp_path / "b", BUILD_2 + MEASURED + PLANS + MINE)
+    b = started(monkeypatch, tmp_path / "b", BUILD_2 + MEASURED + PLANS + MINE + GOODS)
     g = json.loads(a["genesis"])
     assert g["kind"] == "genesis" and {"things", "hold", "talk", "relay"} <= set(g["data"]["population"]["stakes"]), g["data"].keys()
     assert a == b
@@ -127,3 +132,20 @@ def test_a_world_started_under_the_last_preset_reopens_as_itself_and_the_preset_
         started(monkeypatch, tmp_path / "old", ["--sandbox"])
     again = started(monkeypatch, tmp_path / "old", [])
     assert again == first and "contracts" not in again["stakes"] and "meet" not in again["stakes"]
+
+
+def test_a_world_started_under_the_preset_of_engine_94_reopens_as_itself_and_the_preset_says_how(monkeypatch, tmp_path):
+    """Goods joined the preset in the launcher alone. A play world started before that has no goods, and a stake
+    applies to a new world only: the preset refuses it and says to reopen without --sandbox; so reopened, it is the
+    world it was."""
+    last = BUILD_2 + MEASURED + PLANS + MINE
+    first = started(monkeypatch, tmp_path / "old", last)
+    assert "goods" not in first["stakes"]
+    with pytest.raises(SystemExit, match="started without --goods; it applies to a new world; --sandbox sets it, "
+                                         "so reopen this world without --sandbox"):
+        started(monkeypatch, tmp_path / "old", ["--sandbox"])
+    again = started(monkeypatch, tmp_path / "old", [])
+    assert again == first and again == started(monkeypatch, tmp_path / "old", last)
+    new = started(monkeypatch, tmp_path / "new", ["--sandbox"])
+    assert new["stakes"]["goods"] == goods.stake(True, True)
+    assert new == started(monkeypatch, tmp_path / "new", ["--sandbox"])  # and a new one reopens under the preset
