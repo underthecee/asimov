@@ -253,6 +253,7 @@ class Economy:
         row, price = g["items"][good], self._good_price(good)
         if a["place"] != "market":
             return self._receipt(a, eid, action, False, "not at market")
+        gift = self._purse(a, good, price, eid) if units is None and stall["stock"] > 0 else None
         if stall["stock"] <= 0 or a["inv"]["coin"] < price:
             why = "none to sell" if stall["stock"] <= 0 else "no coin"
             return self._receipt(a, eid, action, False, why,
@@ -266,9 +267,45 @@ class Economy:
         a["inv"][good] += n
         self._note(a["id"], f"bought {count_words(good, n)} at the market for {n * price} coin")
         rid = self._receipt(a, eid, action, True, "bought" if units is None else "bought good",
-                            extra={"goods": {good: n}, "coin": n * price}, parents=self._good_price_cause(good))
+                            extra={"goods": {good: n}, "coin": n * price},
+                            parents=self._good_price_cause(good) + ([gift] if gift is not None else []))
         self._goods_stall_moved(good, "buys", rid)
         return rid
+
+    def _purse_of(self, a: dict, price: int) -> tuple[dict, list] | None:
+        """Who of a's household pays what a lacks of `price`, and the grown family members the rule read: the one
+        carrying the most coin, ties by id, among those who keep a meal's price after it. None when a holds the
+        price, the world has no purse, a body is held (a's own: it draws nothing; a member's: its coin is the
+        player's) or no one can."""
+        short = price - a["inv"]["coin"]
+        if "purse" not in self._goods() or short <= 0 or self._possessed(a):
+            return None
+        agents = self.state["agents"]
+        house = [agents[m] for m in self.state["families"][a["family"]]["members"] if m != a["id"]]
+        house = [m for m in house if m["role"] != "child" and not self._possessed(m)]
+        able = [m for m in house if m["inv"]["coin"] >= short + self._price()]
+        return (max(able, key=lambda m: (m["inv"]["coin"], -m["id"])), house) if able else None
+
+    def _purse(self, a: dict, good: str, price: int, eid: int) -> int | None:
+        """economy-1 step 3b, the household's purse (the goods stake's `purse`; Steering 2026-12-10 05:31Z): a
+        villager on its own supply run that stands before a unit for sale, at its maker or at the goods stall, and
+        is short of the price, is handed the shortfall by its household (_purse_of). Never a child's coin, and a
+        held body neither gives nor draws. No one is asked and nothing is owed, as when a child eats from the
+        household's food (_eat). The `purse` event is the buyer's and carries what the rule read: what the buyer
+        held (`had`), the meal's price kept back (`keep`) and each grown family member's coin (`house`), so the log
+        alone shows that the giver and the sum are the rule's. The event, or None when no coin moved."""
+        found = self._purse_of(a, price)
+        if found is None:
+            return None
+        (m, house), short = found, price - a["inv"]["coin"]
+        data = {"from": m["id"], "coin": short, "good": good, "had": a["inv"]["coin"], "keep": self._price(),
+                "house": [[h["id"], h["inv"]["coin"]] for h in house]}
+        m["inv"]["coin"] -= short
+        a["inv"]["coin"] += short
+        pid = self._emit("purse", "rule", a["id"], data, [eid] + self._good_price_cause(good))
+        self._note(a["id"], f"{m['name']} paid {short} coin toward my {bare(good)}")
+        self._note(m["id"], f"paid {short} coin toward {a['name']}'s {bare(good)}")
+        return pid
 
     def _do_buy_at_stall(self, a: dict, eid: int, action: str, target):
         """economy-1 step 3a, the player's side: the body buys one unit of the good it names (`target`, a good's id)
@@ -459,7 +496,11 @@ class Economy:
         good = self._good_of(need)
         row = g["items"][good]
         price = self._good_price(good)  # step 3a: the stall's price is the village's, a maker's own sale too
-        if a["inv"]["coin"] < price:
+        # step 3b: a household that can pay draws its purse only before a unit for sale; where the maker has none,
+        # the run fails for that ("none to sell") and goes on to the stall, where the purse pays
+        mine = action == "trade"
+        gift = self._purse(a, good, price, eid) if mine and self._sellable(b, good) >= 1 else None
+        if a["inv"]["coin"] < price and not (mine and self._purse_of(a, price) is not None):
             return self._receipt(a, eid, action, False, "no coin", extra={"to": b["id"]},
                                  parents=list(parents) + self._good_price_cause(good))
         ahead = 1 if self._good_dear(good) else g["ahead"]  # a dear good is bought for today only
@@ -482,7 +523,7 @@ class Economy:
         a.setdefault("supply_failed", {})[need] = 0
         rid = self._receipt(a, eid, action, True, "supplied" if action == "trade" else "bought good",
                             extra={"to": b["id"], "coin": coin, "goods": {good: n}},
-                            parents=list(parents) + self._good_price_cause(good))
+                            parents=list(parents) + self._good_price_cause(good) + ([gift] if gift is not None else []))
         for x, y in ((a, b), (b, a)):
             r = self._met(x, y["id"])
             r["affinity"] = min(1000, r["affinity"] + 20)

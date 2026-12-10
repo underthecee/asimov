@@ -1184,6 +1184,8 @@ def goods_log_violations(events: list[Event], start: int = 0, prices: dict | Non
                 bad.append(f"event {e.id}: good_price {d}")
             if row is not None:
                 price[d["good"]] = d["price"]
+        if e.kind == "purse":
+            bad += _purse_bad(e, events, cfg, pop["agents"], price)
         buy = e.kind == "receipt" and d.get("action") in ("trade", "buy_good")
         at_stall = e.kind == "receipt" and d.get("action") in STALL_BUYS + STALL_SELLS
         sale = e.kind == "sell_good"
@@ -1220,6 +1222,35 @@ def goods_log_violations(events: list[Event], start: int = 0, prices: dict | Non
                 bad.append(f"event {e.id}: supply buy {d}")
         if e.id >= start:
             out += bad
+    return out
+
+
+def _purse_bad(e: Event, events: list[Event], cfg: dict | None, agents: list, price: dict) -> list[str]:
+    """economy-1 step 3b: a `purse` event re-derived from what it carries and the log around it. Only a world whose
+    goods hold `purse` writes one. The buyer and everyone in `house` are one family, none of them a child, the buyer
+    not among them; the sum is the good's price in force less what the buyer held (`had`), and more than nothing;
+    the giver is the one of `house` carrying the most coin, ties by id, among those who keep `keep` after it; and
+    the very next event is the buyer's own buy of one unit of that good at that price, at a maker or at the stall,
+    which cites it. That `keep` is the meal's price in force is the Checker's to see (it holds the tick's price)."""
+    d, who = e.data, f"event {e.id}: purse"
+    if not cfg or "purse" not in cfg or d.get("good") not in cfg["items"]:
+        return [f"{who} {d} in a world without it"]
+    out, fam = [], agents[e.actor]["family"]
+    house = d.get("house")
+    if not (isinstance(house, list) and house and all(isinstance(h, list) and len(h) == 2 for h in house)) \
+            or len({h[0] for h in house}) != len(house) \
+            or any(h[0] == e.actor or agents[h[0]]["family"] != fam or agents[h[0]]["role"] == "child" for h in house):
+        return [f"{who} house {house}"]
+    if d["coin"] < 1 or d["had"] < 0 or d["coin"] != price[d["good"]] - d["had"]:
+        out.append(f"{who} of {d['coin']} coin for {d['good']} at {price[d['good']]}, the buyer holding {d['had']}")
+    able = [(coin, -i) for i, coin in house if coin >= d["coin"] + d["keep"]]
+    if d["keep"] < 1 or not able or -max(able)[1] != d["from"]:
+        out.append(f"{who} from {d['from']}, of a house holding {house} that keeps {d['keep']}")
+    nxt = events[e.id + 1] if e.id + 1 < len(events) else None
+    if not (nxt is not None and nxt.kind == "receipt" and nxt.actor == e.actor and nxt.data["ok"]
+            and nxt.data["action"] in ("trade", "stall_buy") and nxt.data.get("goods") == {d["good"]: 1}
+            and nxt.data.get("coin") == price[d["good"]] and e.id in nxt.parents):
+        out.append(f"{who} with no buy of one {d['good']} after it")
     return out
 
 
@@ -1289,6 +1320,8 @@ class Checker:
                 out.append(f"{g} ledger: {held - self._goods[g]} vs {want}")
         out += goods_violations(sim)
         out += goods_log_violations(sim.events, n0, self._good_prices, self._good_stocks if self._good_stocks else None)
+        out += [f"event {e.id}: purse keeps {e.data['keep']}, a meal costs {self._price}"  # step 3b: the meal's price
+                for e in new if e.kind == "purse" and e.data["keep"] != self._price]         # in force this step
         out += state_violations(sim)
         out += log_violations(sim.events, n0)
         out += presence_violations(sim.events, n0, self.where, self.bodies, self.things)

@@ -85,11 +85,12 @@ def stall_pays(row: dict, price: int, stock: int, day: int) -> int:
     return max(1, min(price, stall_price(row, stock + 1, day)) - 1)
 
 
-def stake(stall: bool = False) -> dict:
-    """A new world's goods stake: DEFAULTS, with the goods stall's STALL_DEFAULTS when asked for."""
+def stake(stall: bool = False, purse: bool = False) -> dict:
+    """A new world's goods stake: DEFAULTS, with the goods stall's STALL_DEFAULTS and the household purse (step 3b,
+    `purse`: 1) when asked for."""
     cfg = {k: ({g: {f: list(v) if f == "users" else v for f, v in row.items()} for g, row in v.items()}
                if k == "items" else v) for k, v in DEFAULTS.items()}
-    return {**cfg, "stall": dict(STALL_DEFAULTS)} if stall else cfg
+    return {**cfg, **({"stall": dict(STALL_DEFAULTS)} if stall else {}), **({"purse": 1} if purse else {})}
 
 
 def ordered(cfg: dict) -> dict:
@@ -104,12 +105,14 @@ def _is_int(v) -> bool:
 def check(cfg) -> str | None:
     """Why `cfg` can't be a world's goods stake, or None."""
     counts = (("start", 0), ("first", 0), ("ahead", 1), ("cure_days", 0), ("immune_days", 0))
-    if not isinstance(cfg, dict) or set(cfg) - {"stall"} != {k for k, _ in counts} | {"items"}:
+    if not isinstance(cfg, dict) or set(cfg) - {"stall", "purse"} != {k for k, _ in counts} | {"items"}:
         return "goods: start, first, ahead, cure_days, immune_days and items"
     stall = cfg.get("stall")
     if "stall" in cfg and not (isinstance(stall, dict) and set(stall) == set(STALL_DEFAULTS)
                                and all(_is_int(v) and v >= 1 for v in stall.values())):
         return "goods: stall needs days and sick_per of 1 or more"
+    if "purse" in cfg and not (_is_int(cfg["purse"]) and cfg["purse"] == 1):
+        return "goods: purse is 1 where a household shares its coin for goods"
     if not all(_is_int(cfg[k]) and cfg[k] >= lo for k, lo in counts) or cfg["first"] > cfg["ahead"]:
         return "goods: counts, with first within ahead"
     items = cfg["items"]
