@@ -838,13 +838,11 @@ func say_to_target(t: int, text: String) -> bool:
 
 
 func _talk_line_key(ev: InputEvent) -> void:
-	## The chat line has the keys: while it is empty on the stage, 1 to 3 say a starter, and an arrow gives your feet
-	## the keys back (the stage closes and you walk). A letter is always a letter.
+	## The chat line has the keys: plain text (including digits) always types into it; while empty on the stage, an
+	## arrow gives your feet the keys back (the stage closes and you walk).
 	if convo == null or not convo.is_open() or not (ev is InputEventKey) or not ev.pressed or str(ui["talk_line"].text) != "":
 		return
-	if convo.starter_key(ev, ""):
-		ui["talk_line"].accept_event()
-	elif ev.keycode in [KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT] and not ev.echo and e_items.is_empty():
+	if ev.keycode in [KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT] and not ev.echo and e_items.is_empty():
 		ui["talk_line"].accept_event()
 		if ui["talk_line"].has_focus():
 			ui["talk_line"].release_focus()
@@ -2035,7 +2033,7 @@ func _nav_arrived(got: Dictionary) -> void:
 		"person":
 			if hearers().has(int(got["id"])):
 				hover = {}
-				convo.open(int(got["id"]), true)  # walked up to them: type, or 1 to 3 for a starter, at once
+				convo.open(int(got["id"]), false)  # keys stay with your feet: 1 to 3 start, Enter types, WASD walks away
 		"thing":
 			_e_for_thing(int(got["id"]))
 		"goods_stall":

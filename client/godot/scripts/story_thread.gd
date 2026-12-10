@@ -140,13 +140,17 @@ static func _follow(kind: String, id: String, cx: Dictionary) -> Dictionary:
 			for q in cx["v"].get("asks", []):
 				if q is Dictionary and int(q.get("from", -1)) == key:
 					return _ask(cx, q)
-			return _settled(cx, kind, id, "%s asked you" % _first(cx, key), "Answered %s" % _first(cx, key), key)
+			if _answered_ask(cx, key):
+				return _settled(cx, kind, id, "%s asked you" % _first(cx, key), "Answered %s" % _first(cx, key), key)
+			return {}
 		"debt_owed", "debt_owe":
 			var side := "owed" if kind == "debt_owed" else "owe"
 			var c := _soonest(cx["stakes"][side].filter(func(x): return int(x["by" if side == "owed" else "to"]) == key))
 			if not c.is_empty():
 				return _debt(cx, side, c)
-			return _settled(cx, kind, id, "Square with %s" % _first(cx, key), "Settled with %s" % _first(cx, key), key)
+			if _debt_settled(cx, side, key):
+				return _settled(cx, kind, id, "Square with %s" % _first(cx, key), "Settled with %s" % _first(cx, key), key)
+			return {}
 		"fire":
 			if _helped_since(cx, key):
 				return _settled(cx, kind, id, _fire_head(cx, key), "A hand lent", -1)
@@ -162,6 +166,61 @@ static func _follow(kind: String, id: String, cx: Dictionary) -> Dictionary:
 					return _sick(cx, key)
 				return _settled(cx, kind, id, "%s is feverish" % _first(cx, key), "Fever easing", key)
 	return {}
+
+
+static func _answered_ask(cx: Dictionary, from_id: int) -> bool:
+	## True only when your own agree/decline receipt for `from_id` landed recently (not when an ask lapsed unanswered).
+	var me_id := int(cx["me_id"])
+	var since := int(cx["tick"]) - int(cx["per_day"])
+	for e in cx["events"]:
+		if not e is Dictionary or str(e.get("kind", "")) != "receipt":
+			continue
+		if e.get("actor") == null or int(e["actor"]) != me_id or int(e.get("tick", -1)) < since:
+			continue
+		var d = e.get("data", {})
+		if d is Dictionary and d.get("ok", false) and str(d.get("action", "")) in ["agree", "decline"] \
+				and int(d.get("target", -1)) == from_id:
+			return true
+	return false
+
+
+static func _debt_settled(cx: Dictionary, side: String, them: int) -> bool:
+	## True only when a contract between you and `them` on `side` ended in `kept` or `mended`, never on a `breach`.
+	var me_id := int(cx["me_id"])
+	var want_by := them if side == "owed" else me_id
+	var want_to := me_id if side == "owed" else them
+	var clauses := {}  # contract id -> {clause index -> [by, to]}
+	var breaches := {}  # breach id -> [by, to]
+	var resolved := ""  # latest resolution for (want_by, want_to): "kept" | "mended" | "breach"
+	for e in cx["events"]:
+		if not e is Dictionary:
+			continue
+		var d = e.get("data", {})
+		if not d is Dictionary:
+			continue
+		match str(e.get("kind", "")):
+			"contract":
+				var cs = d.get("clauses", [])
+				if cs is Array:
+					var cid := int(e.get("id", -1))
+					if not clauses.has(cid):
+						clauses[cid] = {}
+					for i in cs.size():
+						if cs[i] is Dictionary:
+							clauses[cid][i] = [int(cs[i].get("by", -1)), int(cs[i].get("to", -1))]
+			"kept", "breach":
+				var pair = clauses.get(int(d.get("contract", -1)), {}).get(int(d.get("clause", -1)))
+				var by := int(pair[0]) if pair != null else (int(e["actor"]) if e.get("actor") != null else -1)
+				var to := int(pair[1]) if pair != null else int(d.get("to", -1))
+				if str(e.get("kind", "")) == "breach":
+					breaches[int(e.get("id", -1))] = [by, to]
+				if by == want_by and to == want_to:
+					resolved = str(e.get("kind", ""))
+			"mended":
+				var b = breaches.get(int(d.get("breach", -1)))
+				if b != null and int(b[0]) == want_by and int(b[1]) == want_to:
+					resolved = "mended"
+	return resolved in ["kept", "mended"]
 
 
 static func _ask(cx: Dictionary, q: Dictionary) -> Dictionary:

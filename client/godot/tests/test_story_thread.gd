@@ -81,13 +81,17 @@ func _init() -> void:
 	var answered := base.duplicate()
 	answered["tick"] = 33
 	answered["asks"] = [asked["asks"][0]]
-	var done := thread(me, answered, [], {}, t)
+	# an ask that lapsed without an agree/decline receipt drops cleanly rather than claiming "Answered"
+	var lapsed := thread(me, answered, [], {}, t)
+	check(lapsed["id"] == "ask:6" and not lapsed["done"], "a lapsed ask claimed to be answered: " + str(lapsed))
+	var agree_rcpt := [{"id": 9, "kind": "receipt", "tick": 33, "actor": 1, "data": {"action": "agree", "target": 4, "ok": true}}]
+	var done := thread(me, answered, agree_rcpt, {}, t)
 	check(done["id"] == "ask:4" and done["kind"] == "ask" and done["done"] and done["beat"] == 3
 			and done["beat_text"] == "Answered Ari" and done["since"] == 33, "the ask answered: " + str(done))
 	answered["tick"] = 38
-	check(thread(me, answered, [], {}, done) == done, "a settled thread didn't hold for the hour")
+	check(thread(me, answered, agree_rcpt, {}, done) == done, "a settled thread didn't hold for the hour")
 	answered["tick"] = 39
-	t = thread(me, answered, [], {}, done)
+	t = thread(me, answered, agree_rcpt, {}, done)
 	check(t["id"] == "ask:6" and not t["done"], "after the hour, the next ask: " + str(t))
 
 	# 4. A promise owed you: find them (where they were seen), hear them out, settle it; kept, settled.
@@ -113,6 +117,15 @@ func _init() -> void:
 	done = thread(me, v, kept, {4: true}, t)
 	check(done["done"] and done["id"] == "owed:4" and done["beat_text"] == "Settled with Ari", "owed, kept: " + str(done))
 	check(thread(me, v, kept, {4: true})["kind"] == "quiet_morning", "a kept promise still a thread with no prior")
+	# a broken promise (either way) must never claim "Settled"
+	var broken := evs + [{"id": 12, "kind": "breach", "tick": 31, "actor": 4, "data": {"contract": 10, "clause": 0}}]
+	var after_breach := thread(me, v, broken, {4: true}, t)
+	check(not after_breach["done"] and after_breach["id"] != "owed:4", "broken owed promise claimed settled: " + str(after_breach))
+	var owe_c := [contract(22, 5, 1, 5, {"coin": 2}, 72)]
+	var owe_t := thread(me, base, owe_c, {5: true})
+	var owe_breach := owe_c + [{"id": 23, "kind": "breach", "tick": 31, "actor": 1, "data": {"contract": 22, "clause": 0}}]
+	var after_owe_breach := thread(me, v, owe_breach, {5: true}, owe_t)
+	check(not after_owe_breach["done"] and after_owe_breach["id"] != "owe:5", "broken owe promise claimed settled: " + str(after_owe_breach))
 	var due := [contract(10, 5, 4, 1, {"coin": 3}, DAY + 108), contract(13, 5, 9, 1, {}, 2 * DAY + 130, "come")]
 	t = thread(me, base, due, {})
 	check(t["headline"] == "Ari owes you 3 coin by dusk tomorrow", "the sooner of two, due tomorrow: " + str(t))

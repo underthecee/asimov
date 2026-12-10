@@ -370,6 +370,7 @@ func _draw_game() -> void:
 	var f := (client.display_tick() - float(v["tick"])) * 600.0
 	var hail := player.hailable()
 	var stopped := Words.waiting(v, player.halts)
+	var moving := {}
 	for p in v.get("seen", []):
 		var id := int(p["id"])
 		var tile = Vector2(p["pos"][0], p["pos"][1])
@@ -377,6 +378,8 @@ func _draw_game() -> void:
 			tile = Keys.track_tile(p, f)
 			if tile == null:
 				continue  # not in sight yet, or already past
+			if not stopped.has(id):
+				moving[id] = true
 		var spot: Vector2 = to_screen.call(tile + Vector2(0.5, 0.5))
 		feet[id] = spot
 		tiles[id] = tile
@@ -408,17 +411,17 @@ func _draw_game() -> void:
 			if int(b["who"]) != to:
 				Look.ring(self, feet[int(b["who"])], px * 0.4, Color(Look.WARM, 0.9), 2.5, 0.15)
 	var called := _called_by(now, CALL_S)
-	if called >= 0 and feet.has(called) and not _convo_on(called):  # who called out to you: a soft warm ring, pulsing
+	if called >= 0 and feet.has(called) and not _convo_on(called) and not player.chat_open:  # who called out to you: a soft warm ring, pulsing
 		var pulse := 0.5 + 0.5 * sin(now * 4.0)
 		Look.ring(self, feet[called], px * (0.46 + 0.08 * pulse), Color(Look.WARM, 0.45 + 0.4 * pulse), 2.0, 0.12 * pulse)
-	# Lane 9: whoever you wait on, and whoever just spoke to you unprompted, turns to face you (drawing only).
+	# Lane 9: whoever you wait on, and whoever just spoke to you unprompted (while standing), turns to face you.
 	var turned := {}
 	var facers := waiting_on(player.pending, player.offer_out)
 	var turner := _called_by(now, TURN_S)
 	if turner >= 0 and not facers.has(turner):
 		facers.append(turner)
 	for id in facers:
-		if id != me_id and walk_at.has(id):
+		if id != me_id and walk_at.has(id) and not moving.has(id):
 			var was: String = FACING_WAY[clampi(int(_facing.get(id, 0)), 0, 3)]
 			turned[id] = int(FACING_ROW[face_toward(walk_at[id], me, was)])
 	var hover := int(player.get("hover_id")) if player.get("hover_id") != null else -1
@@ -741,12 +744,14 @@ static func compass_point(target_screen: Vector2, view_size: Vector2, margin: fl
 
 
 func _called_by(now: float, within: float) -> int:
-	## Whoever spoke to you unprompted in the last `within` seconds (the controller's unprompted_by), or -1.
+	## Whoever spoke to you unprompted in the last `within` seconds and can still hear you, or -1.
 	var who = player.get("unprompted_by")
 	var at = player.get("unprompted_at")
-	if who == null or at == null or int(who) < 0:
+	if who == null or at == null or int(who) < 0 or now - float(at) >= within:
 		return -1
-	return int(who) if now - float(at) < within else -1
+	if player.has_method("hearers") and not player.hearers().has(int(who)):
+		return -1
+	return int(who)
 
 
 func _convo_on(id: int) -> bool:
@@ -802,7 +807,7 @@ func _draw_unprompted_cue(now: float, size: Vector2, feet: Dictionary) -> void:
 	## Lane 9: someone called out to you of their own accord: a whisper beside the keys says who, and that Enter
 	## answers, fading out over its last 2 seconds (the ring at their feet is drawn with the others, under people).
 	var who := _called_by(now, CALL_S)
-	if who < 0 or not feet.has(who) or _convo_on(who):
+	if who < 0 or not feet.has(who) or _convo_on(who) or player.chat_open:
 		return
 	var left: float = CALL_S - (now - float(player.get("unprompted_at")))
 	var a := clampf(left / 2.0, 0.0, 1.0) * Look.ease_out((CALL_S - left) / 0.25)

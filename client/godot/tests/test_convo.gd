@@ -377,12 +377,14 @@ func _init() -> void:
 	check(ci.unprompted_by == -1 and ci.talked_to.has(4), "a word on the stage's own person was taken as them speaking first")
 	ci._spoken_to(5)
 	check(ci.unprompted_by == 5 and not ci.talked_to.has(5), "someone else speaking first while the stage is open")
-	# the chat line's keys while it is empty: 1 to 3 say a starter, an arrow gives your feet the keys back
+	# the chat line's keys while focused: digits always type into it (never fire a starter); an arrow while empty lets you walk
 	ctl.pending = {}
 	line.text = ""
 	var n_said: int = ctl.said.size()
 	ci._talk_line_key(_key(KEY_2))
-	check(ctl.said.size() == n_said + 1 and ctl.said[-1] == [4, "About what you owe me \u2014 how are things looking?"], "2 in the empty chat line: %s" % [ctl.said])
+	check(ctl.said.size() == n_said, "2 in a focused chat line fired a starter instead of typing: %s" % [ctl.said])
+	check(stage.starter_key(_key(KEY_2), "") and ctl.said.size() == n_said + 1
+			and ctl.said[-1] == [4, "About what you owe me \u2014 how are things looking?"], "unfocused 2 starter: %s" % [ctl.said])
 	ctl.pending = {}
 	line.text = "w"
 	ci._talk_line_key(_key(KEY_1))
