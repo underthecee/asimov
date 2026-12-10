@@ -71,7 +71,7 @@ ACT_FIELDS = {
     "sell_good": ("goods",),  # step 3a: a maker's unit sold to the goods stall
     "made": ("goods",),  # economy-1: a unit of work also makes the trade's good
 }
-NOT_ACTS = ("day_rhythm", "plan_receipt", "tithe", "stock", "sick", "recover", "alms", "sick_news", "trade_due", "spent")  # B5 rules: tithe takes coin; stock places
+NOT_ACTS = ("day_rhythm", "plan_receipt", "tithe", "stock", "sick", "recover", "alms", "sick_news", "trade_due", "spent", "purse")  # B5 rules: tithe takes coin; stock places
 # the harvest day's winter order, whose shop trip and buy are the acts; sick, recover and alms happen to the agent
 CHATS = ("talk", "snub")  # chance encounters: whom an agent happens to talk to where it is
 CATEGORIES = ("act", "act_besides_chats", "thought")

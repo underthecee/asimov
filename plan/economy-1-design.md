@@ -360,3 +360,145 @@ replay and resume go through the goods the same way everywhere, the view and the
 unchanged, byte for byte (the stake already came in the table's order), so no measure moves; a saved 92 log that
 diverged now replays. Tests: every whole-world goods test also replays the log through its JSON (`saved`), and one
 played world with two steps in a tick (seed 2, 20 villagers) replays from it.
+
+## #202 merged as engine 93 (2026-12-10 03:55:00Z)
+Squash, main 55e093c, on joon's 03:54:32Z tap "Merge 202 once CI is green". Review PASS at 231a3c2, golden c57e8747.
+
+## Step 3b proposal: a unit on the buyer's word (2026-12-10 03:59Z; for Steering, not built)
+**Sizing ($0, results/raw/economy-1/step3b-size/read.md, tool credit_size.py c52b3cbd).** On the 15 measured stall
+worlds 521 of 26,269 goods buys fail for want of coin (2.0%), all at a maker. They are small and short: 83% lack one
+coin, and of those with a week left to follow the buyer holds the price again within a day in 67%, three days in 90%,
+seven in 94%. They cost a lot: the day after them holds 48% of all work time still spent at half pace. They fall on few
+(1 to 8 villagers per world at 24 days). In 97% a housemate held the price.
+
+**What I propose: credit at the maker, as a third rule of contract-3's plea.**
+- **When.** A supply run reaches a maker with a unit to sell and the buyer is short of the price. Today that is the
+  failed receipt "no coin". With `goods` and contracts' `between` both on, the buyer asks instead, by rule. No mind is
+  asked whether to ask or whether to agree, as for food.
+- **Terms: contract-1's and contract-3's, unchanged.** No open promise between the two, the maker bears no grudge
+  (OFFER_MIN_AFFINITY), one plea a day per asker (shared with the food plea), and a buyer with an unmended broken word
+  to this maker gets a no ("broke word"). Otherwise one keyed draw on the maker's nature (`_between_limit`, halved
+  where the maker has heard the buyer broke a word). The sizing reads that limit at about two in three.
+- **A yes.** One unit now, today's need only, as when a good is dear. The buyer owes the price in force in coin. The
+  record is a contract with two clauses, the maker's `hand` of the good done and the buyer's `hand` of coin open, so
+  a clause's `what` counts goods (the one schema change). Delivery, the keep draw, breach, mend, "# My promises" and
+  heard broken words are the existing machinery; nothing new is judged.
+- **Due.** Dusk of the day after next (contract-3's food loan is due at the next noon or dusk). The sizing is why:
+  67% could pay within a day, 90% within three. I would measure both dues in the first arm and keep the better.
+- **Words.** The plea, its answer and the notes are fixed engine lines, as since 81 ("asked Tomas for a tool on my
+  word", "gave Ana a tool on her word; she owes me 1 coin by dusk the day after tomorrow"). No model call and no new
+  word reading.
+- **Events.** `plea` with rule "credit" and `good`; the unit moves there, as a loaf does in "lend". The goods ledger
+  and the log check read it as a sale at 0 coin with the price owed. Check 1 gets a tool version that knows the rule.
+- **The player.** Their body is never sent on a supply run, so the rule doesn't touch it. "A tool now, coin tomorrow"
+  already works through the offer box since 88. The remaining half of old 2b, goods on an offer's `later` side
+  ("coin now, a tool tomorrow"), I would do as its own small PR after this one, under contract-1's rule that a
+  villager promises only what it holds.
+
+**The alternative I am not proposing: the household's purse.** Letting a housemate's coin pay would remove up to 97%
+of these failures with no promise at all. It is the cheaper fix. I recommend credit first because it reuses the
+promise machinery joon called the core, gives trades debts with each other that the player can see and news can
+carry (3c), and leaves households as they are (they pool nothing today, and pooling coin would move coin p10, the
+wealth drive and alms in ways this step can't measure). If credit misses its bars, the purse is the fallback.
+
+**Bars I propose (15 worlds, against 93, contracts' `between` on in both arms):**
+1. "No coin" failed buys down by half or more in total, and half-pace ticks in the day after one down by a third.
+2. Of credit promises that fall due in the run, 80% kept or mended by its end; breaches per debtor reported.
+3. Food made not down more than 5% in any world; makers' median coin not down more than 10%; small-world coin p10,
+   total coin and the LIFO count reported, as carried from 3a.
+4. Check 1 at 0 in every class, goods and promise lines included; every invariant clean.
+Off by default (a key of the goods stake, `credit`), next free number.
+
+## Steering on the 3b proposal, 2026-12-10 03:59Z (date -u)
+1. **Credit first, with the purse as the fallback: accepted.** Debts between trades are records the player can see
+   and that 3c's news can carry; pooling a household's coin would move alms, the wealth drive and coin p10 in ways
+   this step can't measure. Report, for each credit, whether a housemate held the price that day. If credit misses
+   its bars, the purse is the next arm and not a new design.
+2. **Due: measure both in the first arm, with the choice registered now.** Keep the due with the higher share kept or
+   mended by the end of the run, provided bar 1 passes for it. On a tie within 5 points, keep the shorter one (next
+   noon or dusk), because a shorter debt is easier for a player to see through.
+3. **One plea a day per asker, shared with the food plea, food first.** A day's begging stays one social act, as
+   contract-3 bounded it, and hunger comes before tools. Report how many credit pleas a same-day food plea blocked. If
+   that count makes bar 1 miss, revisit.
+4. **Bars as proposed.** Also required: the maker's hold-backs apply (credit only ever hands a unit the maker would
+   sell); the invariants re-derive each credit contract from the log (a sale at 0 coin with the price owed, and a
+   `hand` of coin open); and the check 1 tool version that knows the rule is registered with its sha. No model call
+   and no word reading, so there is no line-7 measure. `credit` is a goods key, off by default, and takes the next
+   free number. Goods on an offer's `later` side follows as its own small PR, as proposed.
+
+## Step 3b measured: credit misses, the purse passes (2026-12-10 05:31Z, date -u)
+Read: results/raw/economy-1/step3b/read.md (tool research/economy1/credit_after.py 43c8ae8e; 15 worlds, 32,400
+villager-days, both arms on the play set's promise stakes with goods and the stall; 0 violations, LIFO count 0).
+
+| | base (93) | credit, next slot | credit, 2 days | purse | purse + credit |
+|---|---|---|---|---|---|
+| "no coin" failed buys | 573 | 372 (-35%) | 428 (-25%) | 33 (-94%) | 48 |
+| half-pace ticks the day after one | 5,710 | 3,105 | 3,593 | 243 (-96%) | 333 |
+| credits kept or mended | | 78.8% | 85.7% | no debt | |
+| food made, worst world | | -2.8% | -3.9% | -1.5% | -4.4% |
+| makers' median coin, worst world | | -23% | -30% | -7% | -21% |
+
+- **Credit by rule misses bar 1a in every arm**, the two own-plea arms included (-36%, -41% on 14 worlds). Causes:
+  the maker already holds a broken or late word against the asker in about 62% of drawn pleas (mean yes limit about
+  45%); the shared daily plea blocks 168 to 218 credit asks and costs up to 227 food pleas; and it is rare, one
+  credit per 238 to 287 villager-days. A housemate held the price on the day in 112 of 113 and 127 of 136 credits.
+- **The purse** (tool patch, not the engine: the housemate with the most coin, not a child, not a player's body,
+  keeping a meal's price, hands over the shortfall): 467 moves and 596 coin. All half-pace ticks 13,867 to 8,831.
+  Total coin 76,844 to 76,824, meals 85,666 to 85,787, work ticks -0.3%, food pleas said yes 9,643 to 9,768.
+  What it costs: coin p10 falls in three small worlds (12 to 1, 12 to 4, 14 to 7) and rises in others (6 to 12,
+  2 to 7); farmers' median coin falls in 9 of 15 worlds, worst 49 to 41.
+- **Recommendation sent to Steering:** build the purse as 3b, as its own event kind with its own invariant, and do
+  not ship credit by rule. The credit build stays out of the tree; its diff is research/economy1/credit-build.patch.
+  A debt for goods that a player can see comes with goods on an offer's `later` side, already its own PR.
+
+## Steering on 3b measured, 2026-12-10 05:32Z (date -u)
+**Credit misses bar 1a in every arm** (no-coin fails −25% to −41% against a bar of −50%), so by the registered rule the
+purse is the next arm. **The purse passes far over the bar:** 573 → 33 (−94%), and half pace after a fail drops from
+5,710 to 243 ticks. **3b = the purse.** Credit by rule is not shipped; its diff stays at
+research/economy1/credit-build.patch. Its main cause (in about 62% of drawn pleas the maker already holds a broken or
+late word against the asker) is a finding about the world, not a fault in the mind, so it goes in the doc, not on the
+model gate.
+**Details 1–4 accepted as written:**
+- The richest non-child housemate who keeps a meal's price hands over only the shortfall. There is no presence check
+  (as `_eat`), and a held body neither gives nor draws.
+- It gets its own `purse` event with fixed notes on both sides, and an invariant re-derives the giver and amount.
+- It is goods key `purse`, off by default. Whether it goes on with goods in --sandbox is joon's call when goods is
+  proposed.
+- The bars are rerun on the built engine.
+One more condition: the built engine's no-coin and half-pace numbers must land within 10% of the patch's (33 and 243
+ticks, give or take noise). If not, find out why before the card. Report, beside coin p10, how many purse gifts leave
+the giver at or under the world's p10, so the small-world p10 drops are explained by who paid. It takes the next free
+number (94).
+
+## Step 3b as built: the household's purse (engine 94 provisional, 2026-12-10)
+Goods key `purse` (1; `--goods-purse`; `goods.stake(stall, purse)`), off by default, outside --sandbox.
+- **Rule** (`Sim._purse_of`, `Sim._purse` in sim_economy.py). A villager on its own supply run that stands before a
+  unit for sale and is short of the price in force is handed the shortfall, and only that, by the family member
+  carrying the most coin (ties by id) among those who keep a meal's price (the food price in force) after it. Never a
+  child's coin. A held body neither gives nor draws: what is in its hands is the player's. No presence check, no
+  asking, no debt, as when a child eats from the household's food (`_eat`). The player's own buys (buy_good,
+  buy_at_stall) draw nothing.
+- **Where.** At the maker when it has a unit to sell (`_sellable`), and at the goods stall on a villager's fallback
+  buy when the stall has stock. Where the maker has none and the household could pay, the run fails "none to sell"
+  (not "no coin"), so it goes on to the stall as any such run does, and the purse pays there. The tool patch that was
+  measured first moved the coin before the maker was asked; the engine moves it only when a sale follows.
+- **Event.** `purse`, the buyer's, origin rule: `{from, coin, good, had, keep, house}`; parents the run's event and
+  the price step in force. `had` is what the buyer held, `keep` the meal's price, `house` each grown family member's
+  coin as `[id, coin]`. The buy's receipt is the next event and cites it. Notes: "M paid 2 coin toward my tools" and
+  "paid 2 coin toward X's tools". Not in the view's SEEN table: nobody else sees coin pass inside a household.
+- **Checks.** `invariants._purse_bad` (in `goods_log_violations`): only a world with the key writes one; buyer and
+  `house` are one family with no child; the sum is the price in force less `had`; the giver is the richest of `house`
+  among those who keep `keep`; the next event is the buyer's buy of one unit at that price, citing it. The Checker
+  holds `keep` to the meal's price in force that tick. What only tests cover: that `house` and `had` are the true
+  holdings and that a held body is left out (tests/test_goods_purse.py, 19 tests).
+- **Not shipped:** credit at the maker (research/economy1/credit-build.patch, sha256 94b67204).
+- **After-measure on the built engine** (results/raw/economy-1/step3b-built/read.md; tool research/economy1/
+  purse_after.py de3b959b; the same 15 worlds; 0 violations, LIFO count 0; the base arm equals 93's): "no coin"
+  failed buys 573 to 52 (-91%), half-pace ticks the day after one 5,710 to 502 (-91%), all half-pace ticks 13,867
+  to 8,064, food made -0.2% (worst world -3.3%), total coin -1.5%, 384 gifts of 492 coin, 6 of which left the giver
+  at or under the world's coin p10. **Two misses.** (1) Not within 10% of the tool patch (33 and 243): what is left
+  is villagers with no grown family (19 of 28 in w48-3) and households with almost no coin; the patch moved coin
+  before the maker was asked, the engine only when a sale follows. (2) Makers' median coin falls over 10% in 5 of
+  15 worlds (worst -41%, 25 villagers with tools dear every day). A one-coin noise arm leaves 13 of 15 worlds
+  unchanged, so three of the five stand as real: farmers are 221 of 384 givers and now pay for their family's
+  tools and remedies; every sale is still paid in full.

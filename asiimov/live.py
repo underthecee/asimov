@@ -1458,6 +1458,10 @@ def main(argv=None):
                     help="economy-1 step 3a, a new world only, with --goods: a goods stall at the market that makers "
                          "fill from spare work and buyers fall back on, each good's price following its stock, and "
                          "a dear good pulling its makers to work. Not part of --sandbox")
+    ap.add_argument("--goods-purse", action="store_true",
+                    help="economy-1 step 3b, a new world only, with --goods: a villager short of the price of a good "
+                         "is handed the shortfall by the family member carrying the most coin, who keeps a meal's "
+                         "price. Not part of --sandbox")
     ap.add_argument("--typed", action="store_true",
                     help="text-1, a new world only: a line typed with no chip may be given 1 food, on the decision "
                          "already held (consent private or nature). A script mind needs --hear-url to hear an ask. Part of --sandbox")
@@ -1563,7 +1567,7 @@ def main(argv=None):
                         propose=args.contracts_propose, vows=args.contracts_vows, meet=args.meet_work,
                         hearsay=args.relay_hearsay, between=args.contracts_between, plans=args.contracts_plans,
                         plans_mine=args.contracts_plans_mine, plans_bring=args.contracts_plans_bring,
-                        goods=goods_stake(args.goods_stall) if args.goods else None)
+                        goods=goods_stake(args.goods_stall, args.goods_purse) if args.goods else None)
     preset = "; --sandbox sets it, so reopen this world without --sandbox" if args.sandbox else ""
     if args.contracts and "contracts" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --contracts; it applies to a new world{preset}")
@@ -1571,6 +1575,8 @@ def main(argv=None):
         raise SystemExit(f"{args.out} was started without --goods; it applies to a new world")
     if args.goods_stall and "goods_stall" not in runner.sim.state:
         raise SystemExit(f"{args.out} was started without --goods --goods-stall; they apply to a new world")
+    if args.goods_purse and "purse" not in runner.sim.state.get("stakes", {}).get("goods", {}):
+        raise SystemExit(f"{args.out} was started without --goods --goods-purse; they apply to a new world")
     if args.things and "things" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --things; it applies to a new world{preset}")
     if args.hold and "hold" not in runner.sim.state.get("stakes", {}):
