@@ -57,6 +57,9 @@ var trade_once := false     # --trade 1 (dev, screenshots): open the Trade panel
 var walk_pos := Vector2.ZERO # inhabitant, walk-1: where your body is drawn while the keys walk it, in tiles
 var walking := false         # the keys have the body: it is drawn at walk_pos, ahead of the engine's next tick
 var walk_at := -99.0         # when the last walk was sent, in seconds
+var _walk_start := Vector2i.ZERO  # tile where the current key-press started (for quick single-tile taps)
+var _walk_dir := Vector2i.ZERO    # last direction held during the current walk
+var _walk_stop = null             # target Vector2i while smoothly easing to rest after key release
 var walk_place = ""          # the place the engine last said you walked into (null: the open), for the log line
 var reach := -1              # the villager within reach of E, by where they are drawn
 var e_items := []            # the E list while it is open: [{label, action, target}]
@@ -1690,18 +1693,22 @@ func _walk_keys(delta: float) -> void:
 		if walking and at != _step_tile and dir != Vector2i.ZERO:
 			sfx.play("step")
 		_step_tile = at
+	var tiles_s := minf(Keys.live_speed(per_tick, client.tps), Game.WALK_TILES_S) if game else Keys.speed(per_tick, client.tps)
+	var bounds: Array = client.welcome["verbs"]["act"]["to"]
 	if dir != Vector2i.ZERO:
 		if brief_open:
 			_brief_set(false)
+		_walk_stop = null
 		if not walking:
 			walking = true
-			walk_pos = engine
+			walk_pos = glide if (game and glide_set and glide.distance_to(engine) <= 4.0) else engine
+			_walk_start = Keys.tile(walk_pos)
 			walk_at = -99.0  # from rest, the first tile goes the moment the body reaches it
+		_walk_dir = dir
 		e_items = []
 		# the clean view walks at a person's pace on its close-up map, even in a slow world: a walk lands at once
 		# (time-1a) and the world keeps a tick a second while you act (E3), so the engine always follows
-		var tiles_s := minf(Keys.live_speed(per_tick, client.tps), Game.WALK_TILES_S) if game else Keys.speed(per_tick, client.tps)
-		walk_pos = Keys.step(walk_pos, dir, tiles_s * delta, client.welcome["verbs"]["act"]["to"])
+		walk_pos = Keys.step(walk_pos, dir, tiles_s * delta, bounds)
 		if absf(walk_pos.x - engine.x) + absf(walk_pos.y - engine.y) > 2.5 * per_tick:
 			walk_pos = engine  # the engine fell far behind what the screen showed: its tile stands
 		_walk_want()
@@ -1709,13 +1716,20 @@ func _walk_keys(delta: float) -> void:
 			client.flush_walk()
 			walk_at = now
 	elif walking:
-		walk_pos = Vector2(Keys.tile(walk_pos))  # it stops on a tile
-		_walk_want()
-		if client.walk_want != null:
-			client.flush_walk()
-			walk_at = now
-		elif client.walks.is_empty():
-			walking = false  # every step is answered: the engine's tile is where it stands
+		if _walk_stop == null:
+			_walk_stop = Keys.stop_tile(walk_pos, _walk_start, _walk_dir, bounds)
+			var last = client.walk_sent if client.walk_sent != null else Keys.tile(engine)
+			if _walk_stop != last:
+				client.walk_want = _walk_stop
+				client.flush_walk()
+				walk_at = now
+		var stop_v := Vector2(_walk_stop)
+		walk_pos = walk_pos.move_toward(stop_v, maxf(tiles_s * 1.15, 6.0) * delta)
+		if walk_pos.distance_to(stop_v) <= 0.01 and client.walks.is_empty():
+			walk_pos = stop_v
+			glide = stop_v
+			walking = false  # every step is answered and eased onto its tile
+			_walk_stop = null
 			client.walk_sent = null
 
 
@@ -1740,6 +1754,7 @@ func _walk_lines(evs: Array) -> void:
 			if nav != null:
 				nav.cancel()  # a click's walk stops where the engine stopped it
 			_stall_walk = -99
+			_walk_stop = null
 			walking = false  # asleep, or bedtime: the engine has the body
 			client.walk_want = null
 			client.walk_sent = null

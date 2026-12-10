@@ -359,6 +359,10 @@ func _init() -> void:
 	check(is_equal_approx(Keys.live_speed(8, 2.0), 12.0) and is_equal_approx(Keys.live_speed(8, 0.1, 0.0), 0.8), "live_speed past its pace: %s %s"
 			% [Keys.live_speed(8, 2.0), Keys.live_speed(8, 0.1, 0.0)])
 	check(is_equal_approx(Keys.speed(40, 0.05), 2.0) and Keys.PULL_SEND_S < Keys.SEND_S, "speed() changed, or the clean view sends no sooner")
+	# Lane 8: quick tap moves one crisp tile instead of snapping back; long walk settles on its tile; bounds clamped
+	check(Keys.stop_tile(Vector2(2.2, 3.0), Vector2i(2, 3), Vector2i(1, 0), [-10, -10, 10, 10]) == Vector2i(3, 3), "quick tap snapped back")
+	check(Keys.stop_tile(Vector2(3.6, 3.0), Vector2i(2, 3), Vector2i(1, 0), [-10, -10, 10, 10]) == Vector2i(4, 3), "walk stop tile")
+	check(Keys.stop_tile(Vector2(10.0, 3.0), Vector2i(10, 3), Vector2i(1, 0), [-10, -10, 10, 10]) == Vector2i(10, 3), "stop tile left map bounds")
 	var p8 := Color8(roundi(Look.PLATE.r * 255), roundi(Look.PLATE.g * 255), roundi(Look.PLATE.b * 255))
 	check((p8.r8 + p8.g8 + p8.b8) / 3.0 < 80.0 and Look.PLATE.a >= 0.9, "the plate isn't dark enough for check_frame.py: %s" % Look.PLATE)
 	var over_grass := Look.INK.lerp(Color8(150, 220, 110), 1.0 - Look.PLATE_ALPHA)  # over the brightest grass

@@ -14,7 +14,7 @@ const GoodsTable := preload("res://scripts/goods_table.gd")
 
 const VIEW_TILES := 13.0   # tiles from the top of the screen to its foot at zoom 1: worldmap.SEE each way and your own
 const SEE := 6.0           # worldmap.SEE: how far a body in the open sees
-const WALK_TILES_S := 5.0  # the keys walk the body this fast at most (the engine allows more; walk_keys.speed)
+const WALK_TILES_S := 7.0  # the keys walk the body this fast at most (the engine allows more; walk_keys.speed)
 const NAME_TILES := 2.5    # those this near are named over their heads; a whole plaza of names is noise, and
 						   # whoever speaks to you or listens to you is named wherever they stand
 const BUBBLE_W := 300.0    # a speech bubble's widest line, about 40 letters: what subtitles keep a line to
