@@ -3,6 +3,8 @@
 # meetings you promised (a pin at the place, with its hour). Nobody else's whereabouts: a body knows where it is
 # itself, not where the others are. And over the clean view, a chevron at the screen's edge toward a meeting that
 # is near in time and somewhere else, so a promise to meet can be kept without opening the map.
+# Lane 7 slice B: what you owe soonest, said on the status plate (due_line), and a warm ring pulsing on the ground
+# at a meeting's place as its hour comes near, the place you stand at too (draw_place_pulse).
 extends Control
 
 const Art := preload("res://scripts/art.gd")
@@ -124,6 +126,67 @@ static func draw_edge_hint(ci: CanvasItem, size: Vector2, frame: Dictionary, me_
 		tag.y = clampf(tag.y - 10.0, 6.0, size.y - 80.0)
 		Look.tag(ci, tag, text, Look.FS_SMALL, Look.WARM, Color(Look.WARM, 0.6))
 		shown += 1
+
+
+static func _when_due(at: int) -> String:
+	## A deadline within the next hours, in a word: "by dusk", "by noon", else its time, "by 14:20".
+	var slot = Promises.SLOTS.get(at % Promises.DAY)
+	return "by %s" % str(slot) if slot != null else "by %s" % Promises.hhmm(at)
+
+
+static func due_line(promises: Dictionary, me_id: int, names: Dictionary, now: int) -> String:
+	## The soonest thing you owe that falls due within Promises.SOON ticks, as one line for the status plate:
+	## "Due by dusk: 2 food to Ari", "Due by 18:00: meet Ari at the plaza". From your own book only; "" for none.
+	var best := {}
+	var best_at := 1 << 30
+	for cid in promises:
+		for c in promises[cid]:
+			if typeof(c) != TYPE_DICTIONARY or str(c.get("state", "")) != "open" or int(c.get("by", -1)) != me_id:
+				continue
+			var kind := str(c.get("kind", "hand"))
+			if not kind in ["hand", "come"]:
+				continue
+			var at = c.get("at") if c.get("at") != null else c.get("due")
+			if at == null:
+				continue
+			var left := int(at) - now
+			if left < 0 or left > Promises.SOON or int(at) >= best_at:
+				continue
+			best = c
+			best_at = int(at)
+	if best.is_empty():
+		return ""
+	var who := str(names.get(int(best.get("to", -1)), "someone")).split(" ")[0]
+	if str(best.get("kind", "hand")) == "come":
+		var where := ""
+		if best.get("place") != null:
+			where = " " + str(Promises.PLACES.get(str(best["place"]), "at the %s" % str(best["place"]).replace("_", " ")))
+		return "Due %s: meet %s%s" % [_when_due(best_at), who, where]
+	return "Due %s: %s to %s" % [_when_due(best_at), Promises.goods(best), who]
+
+
+static func pulse_pins(pins: Array, now: int) -> Array:
+	## The meeting pins whose hour is within Promises.SOON ticks (not past): those whose place pulses.
+	return pins.filter(func(p): return int(p["at"]) - now >= 0 and int(p["at"]) - now <= Promises.SOON)
+
+
+static func draw_place_pulse(ci: CanvasItem, frame: Dictionary, pins: Array, me_place: String, now: int, t := 0.0) -> void:
+	## Over the clean view (map_view.overlays): a soft amber ring breathing on the ground at the place of each
+	## meeting due within Promises.SOON ticks, the place you already stand at included (the edge's chevron leaves
+	## that one out: here, it says this is the spot). `t` is the time in seconds, for the breath.
+	if frame.is_empty():
+		return
+	var k := float(frame.get("k", 1.0))
+	var lo: Vector2 = frame.get("lo", Vector2.ZERO)
+	var origin: Vector2 = frame.get("origin", Vector2.ZERO)
+	var beat := 0.5 + 0.5 * sin(t * 2.6)
+	for pin in pulse_pins(pins, now):
+		var c: Vector2 = ((pin["anchor"] as Vector2) + Vector2(0.5, 0.5) - lo) * k + origin
+		var here := str(pin["place"]) == me_place
+		var r := k * (1.5 + 0.25 * beat)
+		var col := Color(1.0, 0.78, 0.36, (0.55 if here else 0.4) + 0.3 * beat)
+		Look.ring(ci, c, r, col, 3.0, 0.12 + 0.08 * beat)
+		Look.ring(ci, c, r * 0.72, Color(col, col.a * 0.6), 2.0)
 
 
 func build() -> void:

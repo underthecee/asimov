@@ -172,10 +172,12 @@ static func _offers(offer: Dictionary, act: String, them: int) -> bool:
 	return to is Array and to.any(func(x): return int(x) == them)
 
 
-static func chips_for(offer: Dictionary, carried: Array, asks: Array, sub: Dictionary, them: int, me: int, hearing := true) -> Array:
+static func chips_for(offer: Dictionary, carried: Array, asks: Array, sub: Dictionary, them: int, me: int, hearing := true,
+		buy_label := "") -> Array:
 	## The chips under the thread: {label, act[, thing]}, only what the server offers with `them` now. Yes and No
-	## to their ask; a thing in your hands; food or coin; making good a word you broke to them; a deal; and, while
-	## they can hear you, suggesting a meeting (it fills the chat line, and sends nothing).
+	## to their ask; a thing in your hands; food or coin; buying a unit of what they make (economy-1, `buy_label`
+	## its words, where the server offers it); making good a word you broke to them; a deal; and, while they can
+	## hear you, suggesting a meeting (it fills the chat line, and sends nothing).
 	var out := []
 	if asks.any(func(q): return int(q.get("from", -1)) == them):
 		out.append({"label": "Yes", "act": "agree"})
@@ -191,6 +193,8 @@ static func chips_for(offer: Dictionary, carried: Array, asks: Array, sub: Dicti
 		out.append({"label": "Give food", "act": "give_food"})
 	if _offers(offer, "give_coin", them):
 		out.append({"label": "Give coin", "act": "give_coin"})
+	if buy_label != "" and _offers(offer, "buy_good", them):
+		out.append({"label": buy_label, "act": "buy_good"})
 	if _offers(offer, "settle", them):
 		var broke := false
 		for cid in sub:
@@ -203,6 +207,18 @@ static func chips_for(offer: Dictionary, carried: Array, asks: Array, sub: Dicti
 	if hearing:
 		out.append({"label": "Suggest meeting", "act": "suggest"})
 	return out
+
+
+static func buy_label_for(v: Dictionary, role: String, tbl) -> String:
+	## The buy chip's words for a maker of `role`: "Buy 1 tools · 3 coin" at today's price; "Buy goods" for a
+	## trade the table doesn't name; "" without goods.
+	var t = tbl if tbl != null else GoodsTable.current
+	if t == null or t.is_empty():
+		return ""
+	var gid: String = t.maker_good(role)
+	if gid == "":
+		return "Buy goods"
+	return "Buy 1 %s · %d coin" % [t.label(gid, 1), GoodsTable.price(v, gid, t)]
 
 
 static func suggest_line(places: Dictionary, me_pos: Vector2) -> String:
@@ -435,6 +451,9 @@ func open(id: int, focus_input: bool) -> void:
 	if id < 0 or ctl == null:
 		return
 	var fresh := not visible or id != target_id
+	var stall = ctl.get("stall")
+	if stall != null and stall.is_open():
+		stall.close()  # slice B: the stall's page and the stage share the right of the screen; one at a time
 	target_id = id
 	_gone_at = -1.0
 	if not visible:
@@ -587,7 +606,8 @@ func _refresh() -> void:
 	if fkey != _face_key:  # the face is drawn again only when it changes
 		_face_key = fkey
 		_face.queue_redraw()
-	var chips := chips_for(v.get("offer", {}), v.get("carried", []), v.get("asks", []), sub, them, me_id, ctl.hearers().has(them))
+	var buy := buy_label_for(v, str(ctl.roles.get(them, "")), ctl.get("goods_tbl"))
+	var chips := chips_for(v.get("offer", {}), v.get("carried", []), v.get("asks", []), sub, them, me_id, ctl.hearers().has(them), buy)
 	var has_e: bool = not ctl.e_items.is_empty()
 	var ckey := JSON.stringify([chips, has_e, ctl.e_items.map(func(x): return str(x["label"])) if has_e else [],
 			ctl.e_head, ctl.e_sofar, ctl.armed, ctl.pending.is_empty()])

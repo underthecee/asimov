@@ -26,6 +26,7 @@ const Pockets := preload("res://scripts/pockets_bar.gd")
 const Arc := preload("res://scripts/session_arc.gd")
 const ClickNav := preload("res://scripts/click_nav.gd")
 const GoodsTable := preload("res://scripts/goods_table.gd")
+const StallUI := preload("res://scripts/stall_ui.gd")
 
 const SIDE_SPLIT := 0.6  # the share of the right column above "What you can do": you, your day and who is here
 const WAIT_LINES := 2    # the line under "What you can do" keeps this many lines' height, whatever it says
@@ -124,6 +125,13 @@ var arc = null
 var nav = null
 var goods_tbl = GoodsTable.new()  # economy-1: the welcome's goods (goods_table.gd); empty in a world without goods
 var hover_id := -1           # the villager under the pointer (map_view rings their feet), or -1
+# Lane 7 slice B: the goods stall's page, whether this world's goods have one, what the pointer is over, and
+# --stall 1 (dev, screenshots): open the page once the body stands at the market
+var stall = null
+var has_goods_stall := false
+var hover := {}              # {kind, id, label, pos}: what is under the pointer and what a click there would do
+var stall_once := false
+var _stall_walk := -99       # the view tick a click's walk reached the goods stall: its page opens with the market's view
 var emotes := {}             # id -> an emote over their head for a moment (map_view._draw_emotes)
 var _emote_until := {}
 var _step_tile := Vector2i(1 << 30, 0)
@@ -146,6 +154,7 @@ func setup(args: Dictionary) -> void:
 	trade_once = args.has("trade")
 	deal_once = args.has("deal")
 	deal_loan = str(args.get("deal", "")) == "loan"
+	stall_once = args.has("stall")
 	brief_on = Card.enabled(args, OS.has_feature("web"), game)
 	if game:
 		_build_slice_c(args)
@@ -172,6 +181,14 @@ func _build_slice_c(args: Dictionary) -> void:
 	journal.ctl = self
 	journal.build()
 	layer.add_child(journal)
+	stall = StallUI.new()
+	stall.ctl = self
+	stall.build()
+	layer.add_child(stall)
+	layer.move_child(stall, convo.get_index())  # with the stage, under the chat line
+	sfx.ground_at = _ground_here
+	sfx.hour_at = func() -> float:
+		return -1.0 if client.view.is_empty() else fmod(client.display_tick(), float(client.ticks_per_day())) * 24.0 / client.ticks_per_day()
 	vmap = VillageMap.new()
 	vmap.ctl = self
 	vmap.build()
@@ -188,6 +205,27 @@ func _build_slice_c(args: Dictionary) -> void:
 			var now := int(client.view.get("tick", 0))
 			VillageMap.draw_edge_hint(ci, ci.get_viewport_rect().size, ci.frame, me_tiles(), str(client.view.get("place", "")),
 					VillageMap.meeting_pins(promises, client.places, now), now))
+		map.overlays.append(func(ci):  # slice B: and its place pulses on the ground as its hour comes near
+			var now := int(client.view.get("tick", 0))
+			VillageMap.draw_place_pulse(ci, ci.frame, VillageMap.meeting_pins(promises, client.places, now),
+					str(client.view.get("place", "")), now, Time.get_ticks_msec() / 1000.0))
+		map.props.append(func(v, places, things, to_screen, k, screen):  # slice B: the goods stall's crates of wares
+			return StallUI.props(v, places, things, to_screen, k, screen) if has_goods_stall else [])
+
+
+func _ground_here() -> String:
+	## Slice C's footsteps: the ground under your body, from the welcome's map. Cobbles at the plaza and the market,
+	## dirt in a yard or the workshop's, grass in the field, the woods and the open meadow.
+	var me := Keys.tile(me_tiles())
+	for name in client.places:
+		var r: Array = client.places[name]["rect"]
+		if Rect2i(int(r[0]), int(r[1]), int(r[2]), int(r[3])).has_point(me):
+			if name in ["plaza", "market"]:
+				return "stone"
+			if name in ["field", "woods"]:
+				return "grass"
+			return "dirt"
+	return "grass"
 
 
 func layout(width: float) -> void:
@@ -753,6 +791,8 @@ func _learn_names(v: Dictionary) -> void:
 func _on_inhabit_welcome(m: Dictionary) -> void:
 	ui["status"].text = ""
 	goods_tbl = GoodsTable.from_welcome(m)
+	GoodsTable.use(goods_tbl)  # the table in play, for what draws without one to hand (the stall's crates)
+	has_goods_stall = GoodsTable.has_stall(m) and not goods_tbl.is_empty()
 	names[int(m["world"]["me"]["id"])] = m["world"]["me"]["name"]
 	for f in m["world"]["family"] + m["world"].get("people", []):
 		names[int(f["id"])] = f["name"]
@@ -769,6 +809,7 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 	if arc != null:
 		arc.take_view(m["view"], int(m["world"]["me"]["id"]))
 		journal.take_view(m["view"], int(m["world"]["me"]["id"]), names)
+		_take_prices(m["view"])
 		arc.arrive(str(m["world"]["me"]["name"]))
 
 
@@ -860,26 +901,54 @@ func _slice_c_feed(evs: Array) -> void:
 			"kept", "mended":
 				if mine or (typeof(d.get("to")) in [TYPE_INT, TYPE_FLOAT] and int(d["to"]) == me_id):
 					sfx.play("kept")
+					if str(e["kind"]) == "kept":  # slice B: a word kept rises off your body
+						floaters.append({"text": "Kept your word" if mine else "They kept their word", "kind": "promise",
+								"born": Time.get_ticks_msec() / 1000.0})
 			"breach":
 				if mine or (typeof(d.get("to")) in [TYPE_INT, TYPE_FLOAT] and int(d["to"]) == me_id):
 					sfx.play("broken")
+					floaters.append({"text": "Promise broken", "kind": "broken", "born": Time.get_ticks_msec() / 1000.0})
 					if not mine and e.get("actor") != null:
 						_emote(int(e["actor"]), "broken", 3.0)
-			"made", "spent":  # economy-1: your goods, made or used, rise off your body
-				var g := GoodsTable.goods_of(e)
-				if mine and not g.is_empty():
-					var made := str(e["kind"]) == "made"
-					floaters.append({"text": GoodsTable.format_goods(g, goods_tbl, "+" if made else "-"), "kind": "goods",
-							"born": Time.get_ticks_msec() / 1000.0})
-					if made:
-						sfx.play("food")
-			"receipt":  # economy-1: a supply buy brings its goods; a seller with none says so
-				if mine and GoodsTable.is_none_to_sell(e):
-					floaters.append({"text": "None to sell", "kind": "bad", "born": Time.get_ticks_msec() / 1000.0})
-				elif mine and bool(d.get("ok", false)) and not GoodsTable.goods_of(e).is_empty():
-					floaters.append({"text": GoodsTable.format_goods(GoodsTable.goods_of(e), goods_tbl, "+"), "kind": "coin",
-							"born": Time.get_ticks_msec() / 1000.0})
-					sfx.play("coin")
+			"made", "spent", "sell_good", "receipt":  # economy-1: your goods, made, used, bought or sold, rise off your body
+				var fl := GoodsTable.floater(e, me_id, goods_tbl)
+				if not fl.is_empty():
+					fl["born"] = Time.get_ticks_msec() / 1000.0
+					floaters.append(fl)
+				var snd := GoodsTable.sound_for(e, me_id)
+				if snd != "":
+					sfx.play(snd)
+
+
+func _take_prices(v: Dictionary) -> void:
+	## Slice B: a view's prices. The journal logs a shift; the stall's page follows the view (and closes away from
+	## the market); a shift rises off your body while you stand at the market or have the page open.
+	journal.take_prices(v, goods_tbl)
+	var open: bool = stall.is_open()
+	var shifts: Array = stall.take_view(v)
+	if open or str(v.get("place", "")) == "market":
+		for x in shifts:
+			var many: String = goods_tbl.label(str(x["id"]), 2)
+			floaters.append({"text": "%s: %d coin" % [many.left(1).to_upper() + many.substr(1), int(x["now"])], "kind": "price",
+					"born": Time.get_ticks_msec() / 1000.0})
+	if v.has("stall") and (stall_once or int(v.get("tick", 0)) - _stall_walk <= 3):
+		stall_once = false
+		_stall_walk = -99
+		stall.open()
+
+
+func _choose_good(action: String, good: String, label: String) -> void:
+	## Slice B: a buy or a sale at the goods stall, a good by its id (live_client.act's `good`), sent now: one at a
+	## time, as every act is.
+	if not pending.is_empty():
+		_chat_note("Your last act hasn't landed yet. Try again in a moment.")
+		return
+	armed = {}
+	pending = {"id": client.act(action, -1, "", "", "", -1, -1, null, null, null, good), "label": label,
+			"tick": int(client.view["tick"])}
+	if sfx != null:
+		sfx.play("click")
+	_refresh_inhabit()
 
 
 func _emote(id: int, name: String, secs: float) -> void:
@@ -921,7 +990,9 @@ func _check_goods(v: Dictionary) -> void:
 	## hold-2: the view is the engine's own count of what you carry. If it changed and no event's line said so
 	## since the last view, the change is said plainly, so no change goes without its line.
 	var now := {"food": int(v.get("food", 0)), "coin": int(v.get("coin", 0)), "things": v.get("carried", []).size()}
-	var diff := Words.goods_diff(goods_seen, now)
+	if v.get("goods") is Dictionary:  # economy-1: and each good
+		now["goods"] = (v["goods"] as Dictionary).duplicate()
+	var diff := Words.goods_diff(goods_seen, now, goods_tbl)
 	if not goods_seen.is_empty() and diff != "" and goods_told == 0:
 		_pin_goods(int(v["tick"]), "What you carry changed: %s." % diff)
 	if game and not goods_seen.is_empty():  # clean view: a count that changed rises off your body and marks its number
@@ -929,7 +1000,9 @@ func _check_goods(v: Dictionary) -> void:
 			var d: int = int(now[k]) - int(goods_seen[k])
 			if d != 0:
 				var t := Time.get_ticks_msec() / 1000.0
-				floaters.append({"text": "%+d %s" % [d, k], "good": d > 0, "born": t})
+				var text := "%+d %s" % [d, k]
+				if not floaters.any(func(f): return str(f.get("text", "")) == text and t - float(f["born"]) < 1.0):
+					floaters.append({"text": text, "good": d > 0, "born": t})  # once: a sale at the stall floats its own
 				goods_at[k] = [t, signi(d)]
 				if sfx != null:
 					sfx.play(k)
@@ -1015,6 +1088,7 @@ func _on_inhabit_tick(m: Dictionary) -> void:
 	if journal != null:
 		journal.take_view(v, int(client.me["id"]), names)
 		arc.take_view(v, int(client.me["id"]))
+		_take_prices(v)
 	_feed(evs)
 	_check_goods(v)
 	_walk_lines(evs)
@@ -1050,6 +1124,8 @@ func _on_early(m: Dictionary) -> void:
 	## E4: the player's act applied mid-tick; its receipt is here now, not with the tick.
 	if m.has("view"):  # protocol 3: a walk's answer, with who is here now
 		_learn_names(m["view"])
+		if stall != null:
+			_take_prices(m["view"])
 	if not _caught_up:
 		return  # the catch-up on the first tick reads seen_events, these included
 	_feed(m["events"])
@@ -1501,7 +1577,7 @@ func _walk_keys(delta: float) -> void:
 		elif nav.active() and not typing() and not v.get("asleep", true) and not client.paused and not _overlay_open():
 			var here := Keys.tile(walk_pos if walking else engine)
 			nav.follow(_spots(hearers() + v.get("seen", []).map(func(p): return int(p["id"]))))
-			var got: Dictionary = nav.arrived(here, hearers(), v.get("things", []))
+			var got: Dictionary = nav.arrived(here, hearers(), v.get("things", []), v.has("stall"))
 			if got.is_empty():
 				dir = nav.step_dir(here)
 			else:
@@ -1578,7 +1654,7 @@ func _e_key() -> void:
 	if game:
 		# a deal goes to whoever a typed line would go to now: the nearest in earshot, or the one your line names
 		var to: int = int(aim_now.get("to", -1)) if str(aim_now.get("how", "")) == "say" else near_to
-		e_items = Game.items(client.view, near_to, names, to)
+		e_items = Game.items(client.view, near_to, names, to, roles, goods_tbl)
 		if e_items.is_empty():
 			_chat_note("Nothing to pick up, hand over or use here.")
 		return
@@ -1594,6 +1670,8 @@ func _e_pick(i: int) -> void:
 		_deal_pick(it)
 	elif it["action"] == "talk":
 		_talk_with(int(it["target"]))
+	elif it["action"] == "stall":
+		stall.open()  # slice B: the goods stall's page
 	else:
 		_choose(it["action"], int(it["target"]), "", it["label"], int(it.get("thing", -1)))
 
@@ -1628,7 +1706,7 @@ func _deal_show() -> void:
 	if Game.deal_lapsed(deal, deal_tick, held):  # the dusk picked has come too near: the time is asked again
 		deal.erase("due")
 		_chat_note("That dusk is too near to promise now. Pick the time again.", Look.WARM)
-	var m := Game.deal_menu(deal, client.view, held, who)
+	var m := Game.deal_menu(deal, client.view, held, who, goods_tbl)
 	if m["items"].is_empty():
 		deal = {}
 		_chat_note(str(m["note"]), Look.BAD)
@@ -1668,7 +1746,7 @@ func _deal_send(d: Dictionary) -> void:
 		return
 	# judged again as it is sent (review of #172): the terms were picked at an earlier tick, and a dusk that has
 	# come too near since goes back to the time's pick and is not sent
-	if not Game.deal_ready(d, client.view, Promises.held(client.welcome.get("verbs", {}).get("act", {})), who):
+	if not Game.deal_ready(d, client.view, Promises.held(client.welcome.get("verbs", {}).get("act", {})), who, goods_tbl):
 		deal = d.duplicate()
 		_deal_show()
 		return
@@ -1703,7 +1781,9 @@ func _game_input(ev: InputEvent) -> void:
 	if ev is InputEventKey and ev.pressed and not ev.echo and not (ev.ctrl_pressed or ev.meta_pressed or ev.alt_pressed):
 		var ask := Game.ask_prompt(client.view)
 		var handled := true
-		if ev.keycode == KEY_ESCAPE:
+		if stall != null and stall.is_open() and not _modal() and not journal.visible and not vmap.visible and stall.key(ev):
+			pass  # slice B: the goods stall's page has the keys it uses (1 to 9, Shift with them, E, Esc)
+		elif ev.keycode == KEY_ESCAPE:
 			_escape()
 		elif _modal():
 			handled = ev.physical_keycode in [KEY_M, KEY_J] or ev.keycode == KEY_TAB
@@ -1745,9 +1825,13 @@ func _game_input(ev: InputEvent) -> void:
 		var map = get_parent().get("map") if get_parent() != null else null
 		var was := hover_id
 		hover_id = -1
-		if map != null and not _modal():
-			var p := ClickNav.pick(ev.position, map.frame, int(client.me["id"]), hearers(), client.view.get("things", []))
+		hover = {}
+		if map != null and not _overlay_open():
+			var things: Array = client.view.get("things", [])
+			var p := ClickNav.pick(ev.position, map.frame, int(client.me["id"]), hearers(), things, map.frame.get("goods_stall", Rect2()))
 			hover_id = int(p["id"]) if str(p["kind"]) in ["person", "self"] else -1
+			hover = {"kind": str(p["kind"]), "id": int(p["id"]), "pos": ev.position,
+					"label": ClickNav.hover_label(p, names, hearers(), hailable(), things)}
 		if hover_id != was and hover_id >= 0 and hover_id != int(client.me["id"]):
 			print("hover: %d" % hover_id)  # web_convo_smoke.js finds a villager to click by this line
 	elif ev is InputEventMouseButton and ev.pressed:
@@ -1786,6 +1870,8 @@ func _escape() -> void:
 	elif journal.visible or vmap.visible:
 		journal.close_page()
 		vmap.close()
+	elif stall != null and stall.is_open():
+		stall.close()
 	elif not e_items.is_empty():
 		e_items = []
 		e_head = ""
@@ -1805,10 +1891,19 @@ func _click(at: Vector2) -> void:
 	var map = get_parent().get("map") if get_parent() != null else null
 	if map == null or client.view.get("asleep", true):
 		return
-	var p := ClickNav.pick(at, map.frame, int(client.me["id"]), hearers(), client.view.get("things", []))
+	var p := ClickNav.pick(at, map.frame, int(client.me["id"]), hearers(), client.view.get("things", []),
+			map.frame.get("goods_stall", Rect2()))
 	match str(p["kind"]):
 		"self":
 			nav.cancel()
+		"goods_stall":  # slice B: at the market, its page at once; else walk there and it opens as you arrive
+			if client.view.has("stall"):
+				nav.cancel()
+				stall.open()
+			elif can_walk():
+				nav.set_goal(p)
+			else:
+				_chat_note("The goods stall is at the market.")
 		"person":
 			if can_walk():
 				nav.set_goal(p)
@@ -1828,6 +1923,11 @@ func _nav_arrived(got: Dictionary) -> void:
 				convo.open(int(got["id"]), false)
 		"thing":
 			_e_for_thing(int(got["id"]))
+		"goods_stall":
+			if client.view.has("stall"):
+				stall.open()
+			else:
+				_stall_walk = int(client.view.get("tick", 0))  # the market's view is on its way
 		"lost":
 			_chat_note("You lost them on the way.")
 
