@@ -281,6 +281,6 @@ Three conditions:
    
    Bar 4's tools part is reported here and gates at step 4.
 
-## Step 3a as built (2026-12-10T16:40Z)
+## Step 3a as built (2026-12-10T16:37Z)
 
 Goods key `wear` (off): a tool wears by the effort of each finished unit and is gone after `lasts` 12 plot units; no tool means the bare-hand pace; a toolmaker's unit takes 1 wood and a bench without wood makes nothing; its run buys wood for `stock` 4 tools. Farmers and woodcutters use tools; traders and healers none. Measure and cold start: `results/raw/economy-1/balance/step3a/read.md`. Hunger holds at both sizes. Open for Steering: the cold start restarts (tools back in users' hands in 4 to 5 days) but misses the 12-day bar on 4 of 6 seeds at 100 villagers and 3 of 6 at 25, because wood stays short for guards and toolmakers while stocks refill; a 30% woodcutter share or guards burning no wood brings it inside about a week (both are step 4 search settings). Tools now turn over at a sixth of the old rate, which cuts the woodcutter's pay (0.91 to 4.40 coin an hour at 100 villagers).
