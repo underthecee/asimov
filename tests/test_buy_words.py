@@ -228,7 +228,7 @@ def test_the_key_needs_typed_and_is_0_or_1():
         pop["stakes"] = {"talk": talk}
         with pytest.raises(ValueError, match="buy is 0 or 1, and needs typed"):
             Sim(3, 8, StubMind(), genesis=pop)
-    assert live.talk_params("private", True, 0, True) == {"consent": "private", "typed": 1, "hungry_at": 550, "buy": 1}
+    assert live.talk_params("private", True, buy=True) == {"consent": "private", "typed": 1, "hungry_at": 550, "buy": 1}
     assert live.talk_params("private", True) == {"consent": "private", "typed": 1, "hungry_at": 550}
 
 
