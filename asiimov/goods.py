@@ -92,6 +92,11 @@ def stake(stall: bool = False) -> dict:
     return {**cfg, "stall": dict(STALL_DEFAULTS)} if stall else cfg
 
 
+def ordered(cfg: dict) -> dict:
+    """A checked stake with its items in the table's order, whatever order it came in."""
+    return {**cfg, "items": {g: cfg["items"][g] for g in GOODS if g in cfg["items"]}}
+
+
 def _is_int(v) -> bool:
     return type(v) is int
 

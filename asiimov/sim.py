@@ -44,7 +44,7 @@ from . import claims as claim_rules
 from .claims import ASKS_HEAR, COME_STATE, RELAY, asks_come, come_state, SHOWN_ANSWER, SHOWN_DAY, cut as cut_quote, line as claim_line, said as claim_said, words as claim_words
 from .contracts import HAND_NOW, KEPT_LINES, OWE_CLAIMED, OWE_LINES, OWE_NOTHING, Contracts, later_ok, paid_ahead
 from .events import Event, canonical
-from .goods import DEFAULTS as GOODS_DEFAULTS, carried as goods_carried, check as goods_check
+from .goods import DEFAULTS as GOODS_DEFAULTS, carried as goods_carried, check as goods_check, ordered as goods_ordered
 from .memory import (NAMED_KINDS, REFLECT_ASK, assemble_decide, assemble_prompt, is_bare_value, known_people, named_people, prompt_hash,
                      render_soul, shown_relationships, situation_budget, tokens)
 from .minds import MindRequest, ReplayDivergence, dispatch
@@ -465,6 +465,9 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             why = goods_check(goods) or (None if "trade" in self.state["stakes"] else "goods needs the trade stake")
             if why:
                 raise ValueError(why)
+            # one order for the goods, the table's: a saved log gives genesis back with sorted keys, and a rule that
+            # goes through the goods in turn must go the same way live, on replay from the file and on resume
+            goods = self.state["stakes"]["goods"] = goods_ordered(goods)
         if "alms" in self.state.get("stakes", {}):  # the day each villager last had alms (B5 alms-1)
             self.state["alms"] = {}
         if "year" in self.state.get("stakes", {}):  # the stall's price and what last moved its stock (B5 year-1)

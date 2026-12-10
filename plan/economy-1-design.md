@@ -336,3 +336,27 @@ argument: sim_player, live.py, the verbs table's `takes: "good"`).
   one seller can use it (a player has one act a tick). The re-measure counts it (`asked_less_units`, last in, first
   out).
 
+
+## Steering on #202 (player's stall acts), 2026-12-10 03:16Z (date -u)
+**Signed off as the next free number at merge (93 provisional),** on Review PASS at the final head, green CI and the pin
+(14 of 15 worlds end on 92's state hash; the one that moved holds 2 coin less).
+**Known limit 1 (a ladder step crossed inside one tick): accepted as is.** 0 units on 30 runs. Keep the LIFO count in the
+economy report so it shows if a busier world starts to hit it. Pricing each buy off the live stock would change 92's
+semantics for nothing measured.
+**Known limit 2 (the stall pays out more than it takes while it stocks up): accepted.** My 02:35Z line was too strict. The
+rule that matters is that no round trip makes coin, and the per-unit invariant now holds that. Coin the stall pays a
+maker for a unit made by work is pay for work, as the food stall pays farmers. It stands against goods on the shelf,
+and total coin stays within ±4.5% of 88 at 100 villagers. If a later run shows the stall's shelf coin pushing prices or
+coin p10, the lever is the opening stock or the cap.
+
+## Review's F1 on #202: one order for the goods (2026-12-10 03:3xZ)
+Review found that a stall world could fail its replay from a saved log. A live run built `goods_stall` in the stake's
+own order (wood, tools, remedy). A log file is written with sorted keys, so a replay or a resume from the file built it
+as remedy, tools, wood, and when two goods' prices stepped in one tick the two `good_price` events came out in the other
+order. The fault came in with 92 (#201); it needs two steps in one tick, which the player's stall acts make common. The
+tests missed it because they replayed the events in memory, where the order is the live one.
+Fix: genesis puts the stake's items in the table's order (`goods.ordered`), whatever order they came in, so live,
+replay and resume go through the goods the same way everywhere, the view and the prompt included. A live world is
+unchanged, byte for byte (the stake already came in the table's order), so no measure moves; a saved 92 log that
+diverged now replays. Tests: every whole-world goods test also replays the log through its JSON (`saved`), and one
+played world with two steps in a tick (seed 2, 20 villagers) replays from it.

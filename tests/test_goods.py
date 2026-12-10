@@ -7,6 +7,7 @@ import pytest
 
 from asiimov import goods as G
 from asiimov import persist
+from asiimov.events import Event
 from asiimov.inhabitant import view, welcome_world
 from asiimov.invariants import Checker, goods_log_violations, goods_violations
 from asiimov.minds import StubMind
@@ -26,6 +27,12 @@ def stakes(**over):
         else:
             cfg[k] = v
     return {**json.loads(json.dumps(DEFAULT_STAKES)), "goods": cfg}
+
+
+def saved(events):
+    """The log as a saved file gives it back: every event through its JSON, keys sorted. A replay or a resume starts
+    from this, so a rule that goes through a dict of genesis in turn must find the same order here as live."""
+    return [Event(**json.loads(e.to_json())) for e in events]
 
 
 def world(seed=1, agents=100, **over):
@@ -454,6 +461,7 @@ def test_a_goods_world_runs_clean_balances_every_good_and_replays(seed, agents):
     assert ok and all(len(e.data["goods"]) == 1 for e in ok)
     assert goods_log_violations(sim.events) == [] and goods_violations(sim) == []
     assert replay(sim.events).state_hash() == sim.state_hash()
+    assert replay(saved(sim.events)).state_hash() == sim.state_hash()  # and from the log as a file holds it
 
 
 def test_a_sickness_wave_is_met_with_remedies():

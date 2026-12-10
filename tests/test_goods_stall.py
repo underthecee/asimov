@@ -15,6 +15,7 @@ from asiimov.minds import StubMind
 from asiimov.params import generate_population
 from asiimov.replay import replay
 from asiimov.sim import DEFAULT_STAKES, TICKS_PER_DAY, Sim
+from test_goods import saved
 
 ITEMS = G.DEFAULTS["items"]
 
@@ -361,6 +362,7 @@ def test_a_stall_world_runs_clean_balances_coin_and_goods_and_replays(seed, agen
     sales = [e for e in sim.events if e.kind == "sell_good"]
     assert len(sales) > 5 and all(e.data["coin"] >= 1 for e in sales)
     assert replay(sim.events).state_hash() == sim.state_hash()
+    assert replay(saved(sim.events)).state_hash() == sim.state_hash()  # and from the log as a file holds it
     if agents == 25:  # seed 3's village is short of crafters: tools stay dear and buyers go on to the stall
         buys = [e for e in sim.events if e.kind == "receipt" and e.data["action"] == "stall_buy"]
         steps = [e for e in sim.events if e.kind == "good_price" and e.data["good"] == "tools"]

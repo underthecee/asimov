@@ -13,7 +13,7 @@ from asiimov.minds import StubMind
 from asiimov.replay import replay
 from asiimov.sim import TICKS_PER_DAY, Sim
 from asiimov.sim_base import offer_side, offer_side_ok
-from test_goods import CFG, ITEMS, world
+from test_goods import CFG, ITEMS, saved, world
 from test_talk1 import hold
 
 NOON = TICKS_PER_DAY // 2 + 6
@@ -299,3 +299,4 @@ def test_a_goods_world_with_a_player_buying_giving_and_offering_runs_clean_and_r
     assert ("buy_good", "bought good") in kinds and ("offer", "gave") in kinds, kinds
     sim.finish()
     assert replay(sim.events).state_hash() == sim.state_hash()
+    assert replay(saved(sim.events)).state_hash() == sim.state_hash()  # and from the log as a file holds it

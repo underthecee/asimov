@@ -11,7 +11,7 @@ from asiimov.minds import StubMind
 from asiimov.replay import replay
 from asiimov.sim import TICKS_PER_DAY
 from asiimov.verbs import GOODS_ACTS, PLAYER_ACTIONS, STALL_ACTS, VERBS
-from test_goods_stall import ITEMS, dear, held, world
+from test_goods_stall import ITEMS, dear, held, saved, world
 
 NOON = TICKS_PER_DAY // 2 + 6
 
@@ -224,6 +224,37 @@ def test_a_stall_world_with_a_player_trading_at_the_stall_runs_clean_and_replays
     assert goods_log_violations(sim.events) == []
     sim.finish()
     assert replay(sim.events).state_hash() == sim.state_hash()
+    assert replay(saved(sim.events)).state_hash() == sim.state_hash()  # and from the log as a file holds it
+
+
+def test_a_tick_with_two_price_steps_replays_from_the_saved_log():
+    """Review's F1 on #202: the stall was built in the stake's own order live (wood, tools, remedy) and in the saved
+    log's sorted order on replay, so two goods stepping in one tick were written in two orders and the replay of a
+    saved log diverged. Genesis now holds the goods in the table's order, whatever order the stake came in."""
+    sim = world(2, 20)
+    sim.run_until(NOON)
+    me = next(a for a in sim.state["agents"] if a["role"] == "farmer" and not a["asleep"])
+    sim.step([{"kind": "possess", "agent": me["id"]}])
+    while sim.state["tick"] < NOON + TICKS_PER_DAY:  # the body buys whatever is at its posted price
+        if me["place"] != "market" and me["route"] is None and not me["asleep"]:
+            sim.step([{"kind": "act", "action": "go_to", "place": "market"}])
+            continue
+        g = next((g for g in view(sim, me["id"])["offer"].get("buy_at_stall", [])
+                  if sim._good_price(g) == ITEMS[g]["price"] <= me["inv"]["coin"]), None)
+        sim.step([{"kind": "act", "action": "buy_at_stall", "good": g}] if g else [])
+    sim.finish()
+    steps = {}
+    for e in sim.events:
+        if e.kind == "good_price":
+            steps.setdefault(e.tick, []).append(e.data["good"])
+    two = [gs for gs in steps.values() if len(gs) > 1]
+    assert two and all(gs == [g for g in G.GOODS if g in gs] for gs in two), steps
+    log = saved(sim.events)  # the genesis a file holds has its keys sorted, so its goods come in another order
+    assert list(log[0].data["population"]["stakes"]["goods"]["items"]) == sorted(ITEMS) != list(G.GOODS)
+    back = replay(log)
+    assert back.state_hash() == sim.state_hash() and goods_log_violations(log) == []
+    for s in (sim, back):
+        assert list(s.state["goods_stall"]) == list(s._goods()["items"]) == list(G.GOODS)
 
 
 def test_the_stake_table_is_unchanged_by_the_players_acts():
