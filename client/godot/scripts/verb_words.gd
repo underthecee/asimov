@@ -27,7 +27,8 @@ const ACTION := {
 		"buy_good": "Buy from %s",
 		"take_remedy": "Take a remedy",
 		"buy_at_stall": "Buy at the goods stall",
-		"sell_at_stall": "Sell to the goods stall"}
+		"sell_at_stall": "Sell to the goods stall",
+		"work_at": "Work here"}
 const SHORT := {
 		"ask_kin": "ask family for food",
 		"ask_food": "ask for food",
@@ -74,7 +75,8 @@ const DOING := {
 		"buy_good": "buy their goods",
 		"take_remedy": "take a remedy",
 		"buy_at_stall": "buy at the goods stall",
-		"sell_at_stall": "sell to the goods stall"}
+		"sell_at_stall": "sell to the goods stall",
+		"work_at": "work here"}
 const DOING_WHOM := {
 		"ask_kin": "ask %s for food",
 		"ask_food": "ask %s for food",
@@ -156,6 +158,9 @@ const WHY := {
 		"sold good": "you sell it",
 		"nothing to sell": "you have none to sell",
 		"stall full": "the stall has all it can hold",
+		"nothing left": "there is nothing left to take here",
+		"no room": "there is no room to work here",
+		"all you can carry": "you hold all of it you can carry",
 		"makes nothing": "they make nothing to sell",
 		"no use for it": "they have no use for it",
 		"took remedy": "you take a remedy",
@@ -261,7 +266,7 @@ const BY_THEM := {
 		"caught": "%s caught you stealing."}
 const HERE_ONLY := ["ask_kin", "ask_food", "buy_from", "steal"]
 const RATED := ["ask_kin", "ask_food", "buy_from", "steal", "buy_food"]
-const PLAYER_ACTIONS := ["buy_food", "go_market", "ask_kin", "ask_food", "buy_from", "steal", "give_food", "give_coin", "seek", "avoid", "work", "socialize", "home", "rest", "explore", "wait", "agree", "decline", "go_to", "say", "walk", "hail", "take", "drop", "use", "hand", "offer", "settle", "buy_good", "take_remedy", "buy_at_stall", "sell_at_stall"]
+const PLAYER_ACTIONS := ["buy_food", "go_market", "ask_kin", "ask_food", "buy_from", "steal", "give_food", "give_coin", "seek", "avoid", "work", "socialize", "home", "rest", "explore", "wait", "agree", "decline", "go_to", "say", "walk", "hail", "take", "drop", "use", "hand", "offer", "settle", "buy_good", "take_remedy", "buy_at_stall", "sell_at_stall", "work_at"]
 const THING_ACTS := ["take", "drop", "use", "hand"]
 const OFFER_ACTS := ["offer"]
 const THING_NAME := {

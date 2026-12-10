@@ -55,6 +55,8 @@ def main():
     ap.add_argument("--goods-purse", action="store_true", help="economy-1 step 3b, with --goods: the household's purse")
     ap.add_argument("--goods-choose", action="store_true", help="choose-1, with --goods: a villager's mind chooses "
                     "its economic act where the goods rule would buy (sim_choose.py)")
+    ap.add_argument("--goods-work", action="store_true", help="make-work-real step 2, with --goods: work is a timed "
+                    "act at a source (trees, field plots); woodcutters cut the wood (sim_work.py)")
     ap.add_argument("--goods-coin-pct", type=int, default=None, help="choose-1: villagers start with this %% of coin")
     ap.add_argument("--goods-price", default=None, help="choose-1: posted prices, e.g. wood=3,tools=3,remedy=5")
     ap.add_argument("--out", default="runs/demo")
@@ -74,7 +76,7 @@ def main():
         args.mind = (persist.config(args.out).get("mind") if args.resume else None) or "stub"
     goods = None
     if args.goods:
-        goods = goods_stake(args.goods_stall, args.goods_purse, args.goods_choose)
+        goods = goods_stake(args.goods_stall, args.goods_purse, args.goods_choose, args.goods_work)
         if args.goods_coin_pct is not None:
             goods["coin_pct"] = args.goods_coin_pct
         for kv in (args.goods_price or "").split(","):

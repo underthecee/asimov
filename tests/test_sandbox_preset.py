@@ -19,7 +19,7 @@ MEASURED = ["--relay-come", "--relay-hearsay", "--contracts", "--contracts-propo
 PLANS = ["--contracts-plans"]  # what joined with engine 85 (plans-1c), on words read 4 (Steering 2026-12-09 05:13Z)
 MINE = ["--contracts-plans-mine"]  # what joined with engine 86 (plans-2a), on joon's card (2026-12-09 07:23Z)
 GOODS = ["--goods", "--goods-stall", "--goods-purse"]  # what joined after engine 94, on joon's go (2026-12-10 06:17Z)
-FREE = ["--hold-free"]  # what joined with engine 96 (free-body), on joon's word (2026-12-10 13:48Z)
+FREE = ["--hold-free"]  # what joined with engine 97 (free-body), on joon's word (2026-12-10 13:48Z)
 
 # The stakes of the engine 81 real-minds world (results/raw/realness-81/s17/world/events.jsonl, line 1,
 # data.population.stakes; seed 17, 100 villagers, Qwen3-32B), copied key for key: the preset is that set.
@@ -66,7 +66,7 @@ def test_the_preset_is_the_set_the_engine_81_worlds_were_measured_on(monkeypatch
     seen = started(monkeypatch, tmp_path / "s17", ["--sandbox", "--seed", "17", "--agents", "100"])
     # ... and, from engine 85, plans; from 86, the player's half of a meeting
     # ... and, after engine 94, goods with the goods stall and the household's purse (economy-1)
-    # ... and, from engine 96, the hold's free body
+    # ... and, from engine 97, the hold's free body
     want = {**S17_STAKES, "contracts": {**S17_STAKES["contracts"], "plans": 1, "plans_mine": 1},
             "goods": goods.stake(True, True), "hold": {"on": 1, "free": 1}}
     assert json.loads(seen["genesis"])["data"]["population"]["stakes"] == want
@@ -154,7 +154,7 @@ def test_a_world_started_under_the_preset_of_engine_94_reopens_as_itself_and_the
 
 
 def test_a_world_started_before_the_free_body_reopens_as_itself_and_the_flag_needs_hold(monkeypatch, tmp_path):
-    """free-body (engine 96): a play world started under the preset as it was through engine 95 has an hour and a
+    """free-body (engine 97): a play world started under the preset as it was through engine 96 has an hour and a
     bedtime for the held body, and keeps them: the preset refuses it and says how to reopen it."""
     first = started(monkeypatch, tmp_path / "old", BUILD_2 + MEASURED + PLANS + MINE + GOODS)
     assert first["stakes"]["hold"] == {"on": 1}

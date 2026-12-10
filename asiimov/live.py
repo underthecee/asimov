@@ -42,7 +42,7 @@ from . import inhabitant, narrate, persist
 from .contracts import SLOTS, later_ok
 from .llm import SCHEMAS
 from .minds import NoisyMind, ScriptMind, StubMind
-from .verbs import STALL_ACTS
+from .verbs import STALL_ACTS, WORK_ACTS
 from .sim import (CONSENTS, ENGINE_VERSION, GO_ACTS, HAIL_ACTS, HAND_ACTS, OFFER_ACTS, THING_ACTS, PLAYER_ACTIONS, SAY_ACTS, SAY_MAX, SUB, TALK_DEFAULTS, TALK_MOVES, WALK_ACTS,
                   TICKS_PER_DAY, act_cost, offer_empty, offer_side_ok)
 from .goods import stake as goods_stake
@@ -216,6 +216,8 @@ class LiveRunner:
                         # good: the good a buy_at_stall or sell_at_stall names (economy-1 step 3a), in a world
                         # whose goods have a stall
                         **({"good": sorted(self.sim.state["goods_stall"])} if "goods_stall" in self.sim.state else {}),
+                        # source: the source a work_at names (make-work-real), in a world whose goods have the work key
+                        **({"source": [0, len(self.sim.state["sources"]["list"]) - 1]} if "sources" in self.sim.state else {}),
                         # later: an offer's promise (contract-1), in a world that holds them: what each side hands
                         # over by `due`, a tick at one of the day's slots; counts of food and coin only
                         **({"later": {"give": ["food", "coin"], "want": ["food", "coin"],
@@ -318,8 +320,11 @@ class LiveRunner:
             offer = args.get("action") in OFFER_ACTS
             later = args.get("later")  # contract-1: the promise in an offer, only in a world that holds them
             good = args.get("good")  # economy-1 step 3a: the good an act at the goods stall names, by its id
+            source = args.get("source")  # make-work-real: the source a work_at names, by its id
             ok = set(args) <= {"action", "target", "place", "text", "move", "price", "to", "thing", "give", "want",
-                               "later", "good"} \
+                               "later", "good", "source"} \
+                and (source is not None) == (args.get("action") in WORK_ACTS) \
+                and (source is None or t is None and type(source) is int and 0 <= source <= ID_MAX) \
                 and (good is not None) == (args.get("action") in STALL_ACTS) \
                 and (good is None or t is None and isinstance(good, str)
                      and good in self.sim.state.get("stakes", {}).get("goods", {}).get("items", {})) \
@@ -356,6 +361,8 @@ class LiveRunner:
                 act["thing"] = thing
             if good is not None:
                 act["good"] = good
+            if source is not None:
+                act["source"] = source
             if offer and ok:
                 act["give"], act["want"] = give, want
                 if later is not None:
@@ -1332,7 +1339,7 @@ SANDBOX = {"things": True, "hold": True, "typed": True, "consent": "private", "r
            # economy-1 (engines 87 to 94): goods, the goods stall and the household's purse join on joon's go of
            # 2026-12-10 06:17Z, after the real-minds speed run (results/raw/economy-1/real-minds/)
            "goods": True, "goods_stall": True, "goods_purse": True,
-           # free-body (engine 96): the held body has no hour and no bedtime, on joon's word of 2026-12-10 13:48Z
+           # free-body (engine 97): the held body has no hour and no bedtime, on joon's word of 2026-12-10 13:48Z
            # ("the action planning and forcing is something that should be removed")
            "hold_free": True}
 
@@ -1477,6 +1484,10 @@ def main(argv=None):
                     help="choose-1, a new world only, with --goods: where the goods rule would send a villager to buy, "
                          "its mind chooses the act (buy, stock up, haggle, barter, ask family, the stall, go without) "
                          "and the engine checks and settles it. Not part of --sandbox")
+    ap.add_argument("--goods-work", action="store_true",
+                    help="make-work-real step 2, a new world only, with --goods: work is a timed act on a thing in the "
+                         "world. Woodcutters (a new trade) cut wood from trees that regrow, farmers work field plots, "
+                         "and a player's body can work any of them (work_at). Not part of --sandbox")
     ap.add_argument("--typed", action="store_true",
                     help="text-1, a new world only: a line typed with no chip may be given 1 food, on the decision "
                          "already held (consent private or nature). A script mind needs --hear-url to hear an ask. Part of --sandbox")
@@ -1578,6 +1589,9 @@ def main(argv=None):
         raise SystemExit("--contracts-plans-mine goes with --contracts-plans")
     if args.contracts_plans_bring and not args.contracts_plans:
         raise SystemExit("--contracts-plans-bring goes with --contracts-plans")
+    for part in ("stall", "purse", "choose", "work"):  # before a world is made: a refusal leaves no folder behind
+        if getattr(args, f"goods_{part}") and not args.goods:
+            raise SystemExit(f"--goods-{part} goes with --goods: it is a part of that stake")
     runner = LiveRunner(args.out, mind, args.seed, args.agents, mind_kind=kind,
                         workers=args.workers or (64 if kind == "llm" else 1), talk=talk_params(args.consent, args.typed, args.think),
                         things=json.loads(json.dumps(THING_DEFAULTS)) if args.things else None, hold=args.hold,
@@ -1585,7 +1599,7 @@ def main(argv=None):
                         propose=args.contracts_propose, vows=args.contracts_vows, meet=args.meet_work,
                         hearsay=args.relay_hearsay, between=args.contracts_between, plans=args.contracts_plans,
                         plans_mine=args.contracts_plans_mine, plans_bring=args.contracts_plans_bring,
-                        goods=goods_stake(args.goods_stall, args.goods_purse, args.goods_choose) if args.goods else None,
+                        goods=goods_stake(args.goods_stall, args.goods_purse, args.goods_choose, args.goods_work) if args.goods else None,
                         free=args.hold_free)
     preset = "; --sandbox sets it, so reopen this world without --sandbox" if args.sandbox else ""
     if args.contracts and "contracts" not in runner.sim.state.get("stakes", {}):
@@ -1598,6 +1612,8 @@ def main(argv=None):
         raise SystemExit(f"{args.out} was started without --goods --goods-purse; they apply to a new world{preset}")
     if args.goods_choose and "choose" not in runner.sim.state.get("stakes", {}).get("goods", {}):
         raise SystemExit(f"{args.out} was started without --goods --goods-choose; they apply to a new world{preset}")
+    if args.goods_work and "work" not in runner.sim.state.get("stakes", {}).get("goods", {}):
+        raise SystemExit(f"{args.out} was started without --goods --goods-work; they apply to a new world{preset}")
     if args.things and "things" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --things; it applies to a new world{preset}")
     if args.hold and "hold" not in runner.sim.state.get("stakes", {}):

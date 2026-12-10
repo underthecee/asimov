@@ -16,6 +16,7 @@ from .sim_base import (
     ASK_WAIT_TICKS, LISTEN_TICKS, OCCASION_TICKS, SAY_MAX, SHARE_BASE, SHARE_KIN, SHARE_MAX, SUB, TALK_MOVES,
     TICKS_PER_DAY, _clamp, _is_int, _quotable,
 )
+from .verbs import PLAYER_STEPS
 
 # say-3c: a clipped reply backs up to a sentence end only if this much is kept. 93 until engine 54 (Steering
 # 2026-12-03 15:16Z): the relay AI playtest heard "…and I won't be…" from a reply that was whole at 157 characters,
@@ -893,6 +894,6 @@ class Talk:
         for eid, action, _ in self._acts.pop(a["id"], []):
             self._receipt(a, eid, action, False, "released")
         a["occasion"] = None  # the player handled whatever it was; the mind isn't asked about it later
-        if (a["override"] or {}).get("do") in ("go", "roam"):  # a player-only step never outlives the player
+        if (a["override"] or {}).get("do") in PLAYER_STEPS:  # a player-only step never outlives the player
             a["override"] = None
         return self._emit("release", "player", a["id"], {"agent": a["id"]}, [p["event"]])

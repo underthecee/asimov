@@ -1,4 +1,4 @@
-"""free-body (engine 96; joon 2026-12-10 13:48Z: "i start sleeping at 5pm for some reason. the action planning and
+"""free-body (engine 97; joon 2026-12-10 13:48Z: "i start sleeping at 5pm for some reason. the action planning and
 forcing is something that should be removed"): in a world whose hold stake holds `free`, the body a player holds is the
 player's until the release. The world never walks it home, puts it to sleep, hands it back to its own mind or runs its
 plan, habit or errands; a sleeping body gets up at the possess. A world without the key is as it was (the golden hash
@@ -382,3 +382,44 @@ def test_a_body_woken_by_the_possess_keeps_its_own_clock():
             assert a["place"] == S.WORKPLACE[a["role"]] and a["activity"] == "work"  # there all night, making nothing
     made = [e.tick for e in sim.events[e0:] if e.actor == a["id"] and e.kind == "produce"]
     assert made and min(made) >= wake
+
+
+def test_in_a_work_world_the_free_body_cuts_wood_at_night_by_its_players_act_and_its_trade_work_keeps_its_hours():
+    """With engine 96's sources (`work` in the goods stake): the own-hours rule holds the body's work at its own
+    workplace, as in any world. The player's own work_at at a tree is the player's act, at any hour: nothing of the
+    body's day refuses it."""
+    from asiimov import goods as G
+    from test_goods_work import TREE, do, trees, walk_to
+    pop = generate_population(1, 25)
+    pop["stakes"] = {**json.loads(json.dumps(S.DEFAULT_STAKES)), "hold": {"on": 1, "free": 1},
+                     "goods": G.stake(True, True, work=True)}
+    sim = Sim(1, 25, StubMind(), genesis=pop)
+    sim.run_until(TICKS_PER_DAY // 2)
+    me = next(a for a in sim.state["agents"] if a["role"] == "guard" and not a["asleep"])
+    check = Checker(sim)
+    assert check.step([{"kind": "possess", "agent": me["id"]}]) == []
+    bed, span = me["sleep_tick"], sim._awake_ticks(me)
+    while sim.state["tick"] < bed + 6:  # well past its own bedtime: awake, and its own hours are over
+        assert check.step([]) == []
+    assert not me["asleep"] and not sim._own_hours(me) and bed + TICKS_PER_DAY - span > sim.state["tick"] + 40
+    t = trees(sim)[-1]
+    walk_to(sim, me, t)
+    t.pop("by", None)
+    had = me["inv"].get("wood", 0)
+    r = do(sim, t["id"])
+    assert r.data["ok"] and r.data["why"] == "started"
+    for _ in range(40):
+        if me["inv"].get("wood", 0) > had:
+            break
+        assert check.step([]) == []
+    assert me["inv"]["wood"] == had + TREE["gives"] and not sim._own_hours(me)
+    e0 = len(sim.events)  # back at its own post for the rest of the night: a guard's watch pays nothing until morning
+    while not (me["place"] == S.WORKPLACE["guard"] and me["activity"] == "work"):
+        assert check.step([{"kind": "act", "action": "work"}] if sim.state["tick"] % 6 == 0 else []) == []
+        assert sim.state["tick"] < bed + TICKS_PER_DAY - span - 12, "the walk back took the whole night"
+    while sim.state["tick"] < bed + TICKS_PER_DAY - span - 1:
+        assert check.step([{"kind": "act", "action": "work"}] if sim.state["tick"] % 12 == 0 else []) == []
+    assert not [e for e in sim.events[e0:] if e.actor == me["id"] and e.kind == "produce"]
+    while sim.state["tick"] < bed + TICKS_PER_DAY - span + 40:
+        assert check.step([{"kind": "act", "action": "work"}] if sim.state["tick"] % 12 == 0 else []) == []
+    assert [e for e in sim.events[e0:] if e.actor == me["id"] and e.kind == "produce"], "its morning pays again"

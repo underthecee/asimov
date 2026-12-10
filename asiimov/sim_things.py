@@ -3,6 +3,7 @@
 A part of Sim (asiimov/sim.py). The kinds of things are the table in asiimov/things.py. The methods were moved here
 whole from sim.py on 2026-12-03; the log and every prompt are byte for byte what they were.
 """
+from .goods import JOBS
 from .things import FIXTURES, GROWN, THINGS
 from .worldmap import REACH, SEE, near, own_tiles, place_at
 from .sim_base import TICKS_PER_DAY, WORKPLACE, _is_int
@@ -87,7 +88,9 @@ class Things:
         made = []
         for kind in FIXTURES:
             where, (dx, dy) = THINGS[kind]["stands"]
-            for place in {"work": sorted(set(WORKPLACE.values())), "home": homes}.get(where, [where]):
+            # a bench at each workplace that has one: a trade of the work key (goods.JOBS) works at its sources
+            for place in {"work": sorted(set(WORKPLACE.values()) - {row["place"] for row in JOBS.values()}),
+                          "home": homes}.get(where, [where]):
                 ax, ay = self.map["places"][place]["anchor"]
                 at = [ax + dx, ay + dy]
                 made.append(self._new_thing(kind, at if place_at(self.map, at) == place else [ax, ay]))
