@@ -11,7 +11,7 @@ import argparse, json, os, secrets, sys, time
 import runpod_pod as rp
 
 IMAGE = "pytorch/pytorch:2.14.1-cuda12.6-cudnn9-runtime"
-CARDS = {"NVIDIA GeForce RTX 4090": 0.80, "NVIDIA RTX A5000": 0.45, "NVIDIA RTX A6000": 0.80, "NVIDIA A40": 0.60,
+CARDS = {"NVIDIA GeForce RTX 4090": 0.90, "NVIDIA RTX A5000": 0.45, "NVIDIA RTX A6000": 0.80, "NVIDIA A40": 0.60,
          "NVIDIA L4": 0.60}  # upper $/h
 
 
