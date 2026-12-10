@@ -767,6 +767,47 @@ def free_violations(sim: Sim, start: int = 0) -> list[str]:
     return out
 
 
+def stride_violations(events: list[Event], start: int = 0, carry: dict | None = None) -> list[str]:
+    """stride-1: in a world whose hold stake holds `stride`, every walk that carries `w` (the live runner's clock,
+    in milliseconds) went no farther than real time allows, re-derived from the log alone: from each possess the
+    body has one second's walking kept, earns `stride` tiles a real second between stamped walks that moved it
+    and keeps a second's at most, and each `moved` that cites such a walk spends a tile for a tile (a refused
+    walk moves nothing and leaves the clock where it was, as Movement._walk does). A `w` in a world without the
+    key, or on anything but a walk, is the log's fault too. What is kept at `start` depends on the walks before
+    it, so the log is read from its beginning and events from `start` on are reported; or, with a `carry` (the
+    Checker's, updated here), from where the last call left off, and all of that is reported, which takes in the
+    walks a live world took between two steps (Sim.take), before the Checker's own window opened."""
+    g = events[0] if events else None
+    stride = g.data.get("population", {}).get("stakes", {}).get("hold", {}).get("stride", 0) \
+        if g is not None and g.kind == "genesis" else 0
+    c = carry if carry is not None else {}
+    if c:
+        start = c["n"]
+    else:
+        c.update(n=0, then=None, kept=stride * 1000)
+    out = []
+    for e in events[c["n"]:]:
+        if e.kind == "possess":
+            c["then"], c["kept"] = None, stride * 1000
+        elif e.kind == "act" and e.origin == "player" and "w" in e.data:
+            if not stride or e.data.get("action") != "walk":
+                if e.id >= start:
+                    out.append(f"event {e.id}: a real-time stamp on {e.data.get('action')!r} in a world "
+                               f"{'with' if stride else 'without'} stride")
+                continue
+            m = events[e.id + 1] if e.id + 1 < len(events) else None
+            if m is None or m.kind != "moved" or m.parents != [e.id]:
+                continue  # refused (asleep, bedtime): nothing moved, nothing spent, the clock stays
+            w = e.data["w"]
+            kept = min(c["kept"] + stride * max(0, w - (w if c["then"] is None else c["then"])), stride * 1000)
+            gone = abs(m.data["pos"][0] - m.data["from"][0]) + abs(m.data["pos"][1] - m.data["from"][1])
+            if gone * 1000 > kept and e.id >= start:
+                out.append(f"event {m.id}: walked {gone} tiles on {kept / 1000:g} tiles of real time (stride {stride})")
+            c["then"], c["kept"] = w, kept - 1000 * gone
+    c["n"] = len(events)
+    return out
+
+
 def claim_violations(sim: Sim, a: dict) -> list[str]:
     """relay-1: what a villager holds of claims and tells. No claim, relay or tell errand in a world without the
     stake. Each claim is whole and of a known kind, one per origin, at most the stake's hops out, its quote within
@@ -1421,6 +1462,7 @@ class Checker:
         self.traits = [dict(a["traits"]) for a in sim.state["agents"]]
         self.where = {a["id"]: a["place"] for a in sim.state["agents"]}
         self.bodies = Bodies(sim)  # reach-1: where each one stands, followed from the log
+        self._stride: dict = {}  # stride-1: what the held body has kept of its real-time walking (stride_violations)
         self.things = Things(sim)  # things-1: the ledger of things, followed from the log
 
     def before(self, acts=()):
@@ -1488,6 +1530,7 @@ class Checker:
         out += voice_violations(sim, n0)
         out += answer_violations(sim.events, n0)
         out += free_violations(sim, n0)
+        out += stride_violations(sim.events, n0, self._stride)
         if [a["traits"] for a in sim.state["agents"]] != self.traits:
             out.append("a mind changed someone's traits")
         return [f"tick {self._tick}: {v}" for v in out]

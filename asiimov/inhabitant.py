@@ -140,6 +140,8 @@ def welcome_world(sim, aid: int) -> dict:
             out["jobs"] = [{"role": j, "place": WORKPLACE[j], **row} for j, row in sorted(work["jobs"].items())]
     if sim._free_hold():  # free-body (engine 97): the body is its inhabitant's until it leaves; its old plan never runs
         out["free"] = True
+    if sim._stride():  # stride-1: the tiles a real second the engine follows a walk at, so a client draws no faster
+        out["stride"] = sim._stride()
     return out
 
 

@@ -284,6 +284,10 @@ class Player:
             if (action in WALK_ACTS) != (to is not None) or action in WALK_ACTS and not (
                     target is None and on_map(self.map, to)):
                 raise ValueError(f"act: walk takes a tile on the map, [x, y], and only walk does ({action!r}, {to!r})")
+            w = act.get("w")  # stride-1: a walk's real time, the runner's clock in milliseconds; the runner's stamp
+            if w is not None and not (action in WALK_ACTS and _is_int(w) and w >= 0):
+                raise ValueError(f"act: w is a walk's real time in whole milliseconds, and only a walk carries it "
+                                 f"({action!r}, {w!r})")
             f = act.get("f", 0)  # time-1a (B2.1): its time inside the tick, t = tick + f/SUB; the runner's stamp
             if not (_is_int(f) and 0 <= f < SUB) or f < self._f:
                 raise ValueError(f"act: f is a whole number of {SUB}ths of the tick, from 0 to {SUB - 1}, and never "
@@ -313,12 +317,14 @@ class Player:
                     data["price"] = price
             if f:
                 data["f"] = f  # recorded, so batch and replay use it; left out at 0 (a paused world, a batch act)
+            if w is not None:
+                data["w"] = w  # recorded, as f is: batch and replay bound the walk by the same clock
             if late:
                 data["late"] = True  # it arrived mid-tick and applied at the fixed point (E4); replay keeps it there
             eid = self._emit("act", "player", aid, data, [self.state["player"]["event"]])
             self.state["player"]["order"] = self.state["tick"]
             if action in WALK_ACTS:  # walk-1: a step is taken as it's recorded, and isn't the tick's one act
-                self._walk(self.state["agents"][aid], eid, to, late, f)
+                self._walk(self.state["agents"][aid], eid, to, late, f, w)
                 return eid
             if action in SAY_ACTS and not late:  # words keep the tick's fixed point, one line a tick (see _land)
                 self._acts.setdefault(aid, []).append((eid, action, target))
