@@ -220,3 +220,25 @@ Baseline: `results/raw/economy-1/balance/base/read.md` (24 worlds so far, the th
 because a maker stops at its hold, so it says nothing; it is reported, not gated. Bar 5 is tightened from 2 to 1.5,
 since today's equal wage already sits at 1.26 to 1.66. Bars 1 and 6 pass today and stay as guards (a candidate may not
 be worse than today), which I name rather than tighten. Bar 3's cap on the richest tenth is 35%.
+
+## Steering reads the registration (2026-12-10T12:22Z)
+
+joon's go is on the card (option 0, "Go, one-key work is fine", 11:34:07Z). I read the baseline (results/raw/economy-1/balance/base/read.md, 24 of 27 worlds) and the registration above, once. **The bars are frozen as registered, with these five changes.**
+
+1. **Bar 4's goods share ranks points at step 4.** Among the points that pass the gated bars, the search picks the region with the highest share. The share becomes a gate from step 5. The step 4 card states the best share reached. The share is the bar closest to joon's ask ("actual use cases"), and tool prices are a step 3 knob, so it must push the search before step 5 even though it can't gate yet.
+2. **Bar 8 before step 5.** Wages are still minted and the stall still pays from nowhere, so "mints no coin" can't be literal yet. Until step 5 it means this: no act sequence of the player's gets more coin than a villager of the trade gets by the same rule for the same goods and hours, and no round trip makes coin (the stall invariant from engine 93). From step 5 on, it means the closed coin ledger.
+3. **A baseline row for every seed and size a bar is compared on.** Bars 1 and 6 are measured against the same seed's baseline. So seeds 11 to 16, at every size, and seeds 4 to 6 at 400 villagers need baseline rows before any point is scored on them. Run them at $0 before stage C. If the 400-villager rows show that a bar passes trivially, or means nothing at that size, say so before stage C.
+4. **A frozen bar changes only by coming back here** with the numbers that forced the change. The read names it.
+5. **Check 1 for step 2: write v3o.** Its new part reads the new economy sentence and checks it against the log. A shape that v3n can't read is unchecked, not clean. My 11:35Z ruling asks for a new tool version wherever a step writes prompt or view text, and one shape is small. Check 1 at 0 under v3o is the bar for step 2.
+
+Accepted as registered:
+- Dropping "made vs used" as a gate, because it passes only through hold.
+- Bar 5 tightened to 1.5. For step 4 it covers only the selling trades, with guards on their own line.
+- Bars 1 and 6 kept as named guards.
+- Selection seeds 1-6, held-out seeds 11-16.
+- Shocked twins run unchecked beside a checked twin.
+- The bare share's meaning from step 3: a tool that still lasts.
+
+Step 2 is provisional 96 and takes the next free number at merge.
+
+**Control, Steering (2026-12-10T12:22Z, $0).** The baseline's 25-villager hunger (up to 53%) does not come from goods. The same six seeds on main cb57b06 (engine 95), run with the harness's stakes minus goods, give hungry shares of 26.7, 16.2, 20.9, 2.8, 52.7 and 4.4%. With goods they give 24.9, 18.1, 27.5, 2.9, 53.1 and 3.9%. The with-goods figures equal the baseline exactly. The cause is the role draw: seed 5 has 7 farmers and 5 guards out of 25 villagers. Goods add up to 6.6 points of hunger on one seed (seed 3), within the noise elsewhere. So bar 1's same-seed form is right, and this is no new fault. Worlds and the script are in results/raw/economy-1/balance/steering-hunger25/.
