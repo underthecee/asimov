@@ -318,6 +318,8 @@ class Player:
                 data["late"] = True  # it arrived mid-tick and applied at the fixed point (E4); replay keeps it there
             eid = self._emit("act", "player", aid, data, [self.state["player"]["event"]])
             self.state["player"]["order"] = self.state["tick"]
+            if _is_int(data.get("target")) and action not in SAY_ACTS:  # typed-acts: an act toward someone, landed or
+                self._tap(self.state["agents"][aid], data["target"], None)  # refused, ends a chip's mark; a line is _say's
             if action in WALK_ACTS:  # walk-1: a step is taken as it's recorded, and isn't the tick's one act
                 self._walk(self.state["agents"][aid], eid, to, late, f)
                 return eid

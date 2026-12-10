@@ -491,6 +491,8 @@ class Talk:
         self._note(a["id"], f"gave {n} {what} to {b['name']}")
         self._note(b["id"], f"{a['name']} gave me {n} {what}")
         self._claim(b, a, "gave", rid, f"{n} {what}")
+        if self.events[eid].kind == "act":  # typed-acts: the player's own chip handed it over (Typed._tap)
+            self._tap(a, b["id"], what)
         self._occasion(b, "gift", 400 + b["traits"]["agreeableness"] // 4, a["id"], rid, f"{n} {what}")
         self._close_contact(a, b, rid)
         return rid
@@ -693,8 +695,9 @@ class Talk:
             if price is not None:
                 t["occasion"]["price"] = price
         self._talk_decide(t, a, sid, move, price)  # text-1: its private decision, before any call reads the words
-        if move is None:  # typed-acts: a typed line is read for the yes, the no or the gift it may be
-            self._typed_file(a, t, sid, text)
+        tapped = self._tap(a, target, None)  # typed-acts: a line said to them, after whatever a chip handed them
+        if move is None:  # a typed line is read for the yes, the no or the gift it may be
+            self._typed_file(a, t, sid, text, tapped)
         return self._receipt(a, eid, "say", True, "said", extra={"to": target}, parents=[sid])
 
     def _listen(self, t: dict, sid: int):
@@ -847,10 +850,6 @@ class Talk:
         p["asks"].remove(q)
         if not p["asks"]:
             del p["asks"]
-        if yes is not None:  # typed-acts: the player's own answer; a line it says to the asker this tick sends no more
-            if self._answered[0] != self.state["tick"]:
-                self._answered = (self.state["tick"], set())
-            self._answered[1].add(q["asker"])
         x, t, action = self.state["agents"][q["asker"]], self.state["agents"][p["agent"]], q["action"]
         cite, to = [q["event"]] + list(parents), {"to": t["id"]}
         if not self._near(x, t):
@@ -890,7 +889,9 @@ class Talk:
         else:
             rid = self._receipt(a, eid, action, True, "said yes" if action == "agree" else "said no",
                                 extra={"to": target})
-        self._settle_ask(q, 1 if action == "agree" else 0, [rid])
+        out = self._settle_ask(q, 1 if action == "agree" else 0, [rid])
+        if action == "agree" and self.events[eid].kind == "act" and q["action"] != "trade" and self.events[out].data["ok"]:
+            self._tap(a, target, "food")  # typed-acts: the chip's yes handed the asker food (Typed._tap)
         return rid
 
     def _release(self) -> int:

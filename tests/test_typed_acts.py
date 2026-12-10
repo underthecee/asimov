@@ -258,14 +258,15 @@ def test_an_answer_is_never_sent_twice():
     line(check, a, "Yes, take it.")
     (r,) = mine(chip(check, "agree", a), b)
     assert (r.data["ok"], r.data["why"]) == (False, "no ask") and b["inv"]["food"] == 4
-    # the chip, and a typed yes beside it in the same tick: the line is read for nothing, a gift neither
+    # the chip, and a typed gift of food beside it in the same tick: the words of the chip's yes, so nothing more moves
     mind = Reads()
     sim, a, b, ask, check = asked(mind=mind)
     n = len(sim.events)
     assert check.step([{"kind": "act", "action": "agree", "target": a["id"]},
                        {"kind": "act", "action": "say", "target": a["id"], "text": "Here, take 2 food"}]) == []
     assert [e.data["why"] for e in mine(sim.events[n:], b)] == ["said yes"]
-    assert not mind.of("yesno") and not mind.of("hands") and b["inv"]["food"] == 4
+    (m,) = of(sim.events[n:], "mind_hands")
+    assert not mind.of("yesno") and m.data["tapped"] == "food" and b["inv"]["food"] == 4
     # the typed yes, and the chip landing after it in the same tick: the reading finds no ask and is refused
     sim, a, b, ask, check = asked()
     evs = line(check, a, "Yes, take it.", late=[{"kind": "act", "action": "agree", "target": a["id"], "late": True}])
@@ -273,6 +274,77 @@ def test_an_answer_is_never_sent_twice():
     assert [(e.data["action"], e.data["why"], e.parents[0] == m.id) for e in mine(evs, b)] \
         == [("agree", "said yes", False), ("agree", "no ask", True)]
     assert b["inv"]["food"] == 4
+
+
+def test_the_words_of_a_chips_yes_give_nothing_more():
+    """Steering 2026-12-10 15:24Z: a player who taps Yes and then types "sure, have some bread" is speaking the
+    answer, not giving twice. The next line to them is a line like any other."""
+    sim, a, b, ask, check = asked(mind=Reads(hands=GIFT))
+    chip(check, "agree", a)
+    assert b["inv"]["food"] == 4 and sim.state["player"]["tapped"] == {str(a["id"]): "food"}
+    check.step([])  # the mark is of the last act toward them, however long ago
+    evs = line(check, a, "Sure, have some bread.")
+    (m,) = of(evs, "mind_hands")
+    assert m.data["tapped"] == "food" and m.data["read"] == GIFT and not mine(evs, b) and b["inv"]["food"] == 4
+    assert "tapped" not in sim.state["player"]
+    evs = line(check, a, "And another loaf for the road.")
+    (m,) = of(evs, "mind_hands")
+    assert "tapped" not in m.data and mine(evs, b)[0].data["why"] == "gave" and b["inv"]["food"] == 3
+
+
+@pytest.mark.parametrize("tap, good", [("give_food", "food"), ("give_coin", "coin")])
+def test_the_words_of_a_chips_gift_give_nothing_more_and_a_gift_of_another_good_does(tap, good):
+    other = {"food": "coin", "coin": "food"}[good]
+    sim, me, t, check = pair()
+    assert mine(chip(check, tap, t), me)[-1].data["why"] == "gave"
+    had = dict(me["inv"])
+    evs = line(check, t, f"Here, take 1 {good}")  # the chip's own words
+    (m,) = of(evs, "mind_hands")
+    assert m.data["tapped"] == good and not mine(evs, me) and me["inv"] == had
+    evs = line(check, t, f"Here, take 1 {good}")  # said again: a gift
+    assert "tapped" not in of(evs, "mind_hands")[0].data and me["inv"][good] == had[good] - 1
+    chip(check, tap, t)
+    had = dict(me["inv"])
+    evs = line(check, t, f"Here, take 1 {other}")  # the chip handed the other good: these words give
+    (m,) = of(evs, "mind_hands")
+    assert m.data["tapped"] == good and mine(evs, me)[0].data["why"] == "gave" and me["inv"][other] == had[other] - 1
+
+
+def test_a_chip_after_typed_words_gives_as_a_chip_always_did():
+    """The other order: the words gave, and a tap after them is its own act."""
+    sim, me, t, check = pair()
+    line(check, t, "Here, take 1 food")
+    assert me["inv"]["food"] == 5 and "tapped" not in sim.state["player"]
+    assert mine(chip(check, "give_food", t), me)[-1].data["why"] == "gave" and me["inv"]["food"] == 4
+
+
+def test_only_the_last_act_toward_them_and_only_one_that_handed_the_good_over_marks_the_words():
+    sim, me, t, check = pair()
+    other = next(o for o in sim.state["agents"] if o["id"] not in (me["id"], t["id"]) and o["place"] == me["place"])
+    # an act toward someone else in between changes nothing between these two
+    chip(check, "give_food", t)
+    chip(check, "give_coin", other)
+    evs = line(check, t, "Here, take 1 food")
+    assert of(evs, "mind_hands")[0].data["tapped"] == "food" and not mine(evs, me)
+    # another act toward them in between, landed or refused, ends the mark
+    chip(check, "give_food", t)
+    assert mine(chip(check, "decline", t), me)[-1].data["ok"] is False  # no ask stands: refused
+    had = me["inv"]["food"]
+    evs = line(check, t, "Here, take 1 food")
+    assert "tapped" not in of(evs, "mind_hands")[0].data and me["inv"]["food"] == had - 1
+    # a chip that was refused handed nothing over: its words are not swallowed
+    line(check, t, "Here, take all coin")
+    assert me["inv"]["coin"] == 0
+    assert mine(chip(check, "give_coin", t), me)[-1].data["ok"] is False
+    assert sim.state["player"]["tapped"] == {str(other["id"]): "coin"}  # the other villager's, still
+    evs = line(check, t, "Here, take 1 coin")
+    assert "tapped" not in of(evs, "mind_hands")[0].data and mine(evs, me)[0].data["why"] == "no coin to give"
+
+
+def test_without_hands_no_mark_is_kept():
+    sim, a, b, ask, check = asked({"answers": 1})
+    chip(check, "agree", a)
+    assert "tapped" not in sim.state["player"]
 
 
 def test_with_hands_alone_a_line_to_one_whose_ask_stands_sends_nothing():
@@ -413,6 +485,31 @@ def test_the_log_check_catches_an_act_its_reading_did_not_send():
     assert len(typed_violations(sim)) == 2
 
 
+def test_the_log_check_follows_what_a_chip_handed_from_the_log():
+    sim, me, t, check = pair()
+    chip(check, "give_food", t)
+    evs = line(check, t, "Here, take 1 food")
+    (m,) = of(evs, "mind_hands")
+    assert typed_violations(sim) == []
+    del m.data["tapped"]  # a reading that forgot the chip
+    assert any("`tapped`" in v for v in typed_violations(sim))
+    m.data["tapped"] = "food"
+    evs = line(check, t, "Here, take 1 food")  # a gift
+    (m,) = of(evs, "mind_hands")
+    m.data["tapped"] = "food"  # a mark no chip left, and a gift sent under it
+    bad = typed_violations(sim)
+    assert any("`tapped`" in v for v in bad) and any("sent by reading" in v for v in bad)
+    del m.data["tapped"]
+    assert typed_violations(sim) == []
+    sim, me, t, check = pair()
+    sim._tap = lambda a, to, good: None  # an engine that forgot the rule: the words give a second time
+    n = len(sim.events)
+    sim.step([{"kind": "act", "action": "give_food", "target": t["id"]}])
+    sim.step([{"kind": "act", "action": "say", "target": t["id"], "text": "Here, take 1 food"}])
+    del sim._tap
+    assert me["inv"]["food"] == 4 and any("`tapped`" in v for v in typed_violations(sim))
+
+
 def test_the_log_check_holds_a_typed_gift_to_the_rule_of_the_ledger():
     sim, me, t, check = pair()
     C.put(sim, C.promise(t, want={"food": 1}, mine={"coin": 5}))
@@ -457,12 +554,15 @@ def typing_player(sim, me, r):
         return [{"kind": "act", "action": "go_to", "place": "market"}] if r.random() < 0.1 else []
     to = r.choice(asks) if asks and r.random() < 0.8 else r.choice(here)
     x = r.random()
+    marked = [int(k) for k in sim.state["player"].get("tapped", {}) if int(k) in here]
+    if marked and x < 0.6:  # it tapped a gift, and now says the gift's words (or another gift's)
+        return [{"kind": "act", "action": "say", "target": marked[0], "text": r.choice(LINES[2:4])}]
     if to in asks and x < 0.8:  # it answers an ask in words
         return [{"kind": "act", "action": "say", "target": to, "text": r.choice(LINES[:2])}]
     if x < 0.5:
         return [{"kind": "act", "action": "say", "target": to, "text": r.choice(LINES)}]
     if x < 0.56:
-        return [{"kind": "act", "action": r.choice(["agree", "decline", "give_food", "settle"]), "target": to}]
+        return [{"kind": "act", "action": r.choice(["agree", "decline", "give_food", "give_coin", "settle"]), "target": to}]
     if x < 0.62:
         return [{"kind": "act", "action": "offer", "target": to, "give": {}, "want": {"food": 1},
                  "later": {"give": {"coin": 5}, "want": {}, "due": (sim.state["tick"] // TICKS_PER_DAY + 1) * TICKS_PER_DAY + C.NOON}}]
@@ -492,6 +592,9 @@ def test_a_typing_player_keeps_every_invariant_and_replays_from_the_saved_log(se
     assert {e.data["action"] for e in sent if e.data["ok"]} & set(GIVES.values()), "vacuous: no typed gift"
     assert any(not e.data["ok"] for e in sent), "vacuous: no typed act refused"
     assert typed_violations(sim) == []
+    marks = [e.data["tapped"] for e in sim.events if e.kind == "mind_hands" and "tapped" in e.data]
+    assert marks, "vacuous: no words said after a chip's gift"
+    assert check.taps.skipped == 0  # Steering 15:24Z: the soak counts the converse checks it skipped
     sim.finish()
     path = str(tmp_path / "log.jsonl")
     write_jsonl(sim.events, path)

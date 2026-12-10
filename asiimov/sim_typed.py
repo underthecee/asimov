@@ -16,6 +16,12 @@ Two keys of the talk stake, each off by default and each only in a world with `t
            14:52Z): a typed give, to someone the body owes, of exactly the good and count `settle` would hand over is
            that settle, citing the reading's event; anything else is a gift.
 
+One gift is never two (Steering 2026-12-10 15:24Z): a player who taps a chip that hands a villager food or coin (a
+yes to its ask, Give food, Give coin) and then types "sure, have some bread" is speaking that gift, not giving twice.
+So while the chip's gift is the player's last act toward that villager and the player has said them no line since
+(`tapped`, kept on the player's record in a `hands` world), a typed gift of that same good to them moves nothing more;
+the reading's event says so (`tapped`).
+
 Both readings are of the player's words, not the villager's to decide (L49), so they are asked apart from any
 villager: no soul, no memory, temperature 0, one call, in the commit round of the tick the line lands in, with the
 line's private decision. The listener's answer is built a tick later from the world as the act left it, so its
@@ -110,13 +116,26 @@ class Typed:
     def _typed_key(self, key: str) -> bool:
         return bool(self._talk_params()[key])
 
-    def _typed_file(self, a: dict, t: dict, sid: int, text: str):
+    def _tap(self, a: dict, to: int, good: str | None):
+        """The player's own act toward villager `to`, by a chip, has just handed them `good` (food or coin), or
+        (None) was any other act toward them or a line said to them: kept only in a `hands` world, on the player's
+        record, until the next one. Returns what stood before."""
+        if not self._possessed(a) or not self._typed_key("hands"):
+            return None
+        p = self.state["player"]
+        was = p.get("tapped", {}).pop(str(to), None)
+        if good is not None:
+            p.setdefault("tapped", {})[str(to)] = good
+        elif "tapped" in p and not p["tapped"]:
+            del p["tapped"]
+        return was
+
+    def _typed_file(self, a: dict, t: dict, sid: int, text: str, tapped: str | None):
         """The player's typed line `sid` has landed on `t`: file the one reading it gets, for this tick's commit
-        round (Sim._commit asks it with the line's private decision and lands it after, in _order)."""
+        round (Sim._commit asks it with the line's private decision and lands it after, in _order). `tapped`: the
+        good a chip of the player's handed `t` just before this line, if that was its last act toward them."""
         if not self._possessed(a) or (not self._typed_key("answers") and not self._typed_key("hands")):
             return
-        if self._answered[0] == self.state["tick"] and t["id"] in self._answered[1]:
-            return  # the player answered this one's ask this tick, by the chip: the line beside it sends nothing more
         assert t["id"] not in self.reads, "one line lands on a listener per tick"
         q = next((q for q in self.state["player"].get("asks", []) if q["asker"] == t["id"]), None)
         if q is not None:  # its ask stands: the line is read as an answer to it, and as nothing else
@@ -134,7 +153,7 @@ class Typed:
             view = {"read": {"who": a["name"], "to": t["name"], "line": text}}
             req = MindRequest("hands", t["id"], self.state["tick"], prompt, prompt_hash(prompt), view,
                               attempt=HANDS_ATTEMPT)
-            data = {"kind": "hands", "attempt": HANDS_ATTEMPT, "with": a["id"]}
+            data = {"kind": "hands", "attempt": HANDS_ATTEMPT, "with": a["id"], **({"tapped": tapped} if tapped else {})}
             self.reads[t["id"]] = (req, [sid], tokens(prompt), data, self._hands_land)
 
     def _typed_body(self, data: dict) -> dict | None:
@@ -165,7 +184,7 @@ class Typed:
         read = hands_read(out)
         eid = self._emit_mind(req, reply, {**data, "read": read or {}}, parents, prompt_tokens)
         a, t, gives = self._typed_body(data), self.state["agents"][req.agent_id], hands_gives(read)
-        if gives is None or a is None:
+        if gives is None or a is None or data.get("tapped") == gives[0]:  # the words of the chip's gift: no more moves
             return
         what, count = gives
         have, to = a["inv"][what], {"to": t["id"]}
