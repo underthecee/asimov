@@ -317,7 +317,8 @@ def _offer_deal_violations(events: list[Event], e: Event) -> list[str]:
     # contract-1: an offer with a promise in it (its `offered` carries `later`) may hand over nothing now, on one
     # side or on both, and is never a gift: it is answered like any other offer
     later = any(c.kind == "offered" and "later" in c.data for c in cited)
-    sides_ok = offer_side_ok(d.get("gives")) and offer_side_ok(d.get("gets")) \
+    goods = tuple((events[0].data["population"].get("stakes", {}).get("goods") or {}).get("items", ()))  # economy-1
+    sides_ok = offer_side_ok(d.get("gives"), goods) and offer_side_ok(d.get("gets"), goods) \
         and (later or not (offer_empty(d["gives"]) and offer_empty(d["gets"])))
     if not sides_ok or e.actor != d["from"] or d["from"] == d["to"]:
         return [f"event {e.id}: deal {d}"]
@@ -1145,15 +1146,17 @@ def goods_violations(sim: Sim) -> list[str]:
 
 def goods_log_violations(events: list[Event], start: int = 0) -> list[str]:
     """economy-1: a `made` is the maker's own, of the one good its trade makes; a `spent` is one unit, on a working
-    day or a sickness; a supply buy's receipt carries at least one unit of the seller's good at its posted price."""
+    day or a sickness; a supply buy's receipt carries at least one unit of the seller's good at its posted price, and
+    the player's buy_good (step 2) exactly one."""
     pop = events[0].data["population"]
     cfg, roles = pop.get("stakes", {}).get("goods"), [a["role"] for a in pop["agents"]]
     out = []
     for e in events[start:]:
         d = e.data
-        goods = d.get("goods") if e.kind in ("made", "spent") or (e.kind == "receipt" and d.get("action") == "trade") else None
+        buy = e.kind == "receipt" and d.get("action") in ("trade", "buy_good")
+        goods = d.get("goods") if e.kind in ("made", "spent") or buy else None
         if e.kind == "receipt" and goods is None:
-            if cfg and d.get("action") == "trade" and d["ok"]:
+            if cfg and buy and d["ok"]:
                 out.append(f"event {e.id}: a supply buy that moved no good")
             continue
         if goods is None:
@@ -1171,7 +1174,8 @@ def goods_log_violations(events: list[Event], start: int = 0) -> list[str]:
         elif e.kind == "spent":
             if n != 1 or d.get("on") != row["use"]:
                 out.append(f"event {e.id}: spent {d}")
-        elif not (d["ok"] and roles[d["to"]] == row["maker"] and d.get("coin") == n * row["price"]):
+        elif not (d["ok"] and roles[d["to"]] == row["maker"] and d.get("coin") == n * row["price"]
+                  and (d["action"] == "trade" or n == 1)):
             out.append(f"event {e.id}: supply buy {d}")
     return out
 
