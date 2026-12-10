@@ -161,13 +161,14 @@ class Work:
         a["work_progress"] -= row["effort"]
         if good is not None:
             self._make_good(a, r)
-            return None
-        food = self._harvest(a)
-        if food:
-            a["inv"]["food"] += food
-            self._emit("produce", "rule", a["id"], {"food": food, "source": r["id"]}, [a["plan_event"]])
-            if a["role"] == "farmer":
-                self._farmer_sells(a)
+        else:
+            food = self._harvest(a)
+            if food:
+                a["inv"]["food"] += food
+                self._emit("produce", "rule", a["id"], {"food": food, "source": r["id"]}, [a["plan_event"]])
+                if a["role"] == "farmer":
+                    self._farmer_sells(a)
+        self._wear_unit(a, row["effort"])  # step 3a: the unit wears the tools it was done with
         return None
 
     def _can_make(self, a: dict, good: str) -> bool:

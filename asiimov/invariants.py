@@ -7,7 +7,7 @@ violation strings instead of raising, so a long run can report every one it hits
 from .claims import COME_ASK, CUT, RANK, WORDS, words
 from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, PLAN_DAY, PLAN_PLACES, PLAN_TIME, PLAN_WAIT, PLAN_WINDOW, SLOTS, BRING_BACK, BRING_SLOT, BRING_WORDS, bring_count, bring_named, counts_ok, due_words, plan_named
 from .events import ORIGINS, Event
-from .goods import GOODS, STALL_STEPS, stall_cap, stall_pays, stall_price
+from .goods import EFFORT, GOODS, STALL_STEPS, stall_cap, stall_pays, stall_price
 from .sim import (
     DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
     offer_empty, offer_side_ok,
@@ -1187,6 +1187,30 @@ def goods_violations(sim: Sim) -> list[str]:
     return out
 
 
+def wear_violations(sim: Sim, before: dict, new: list[Event]) -> list[str]:
+    """step 3a: the wear on the tool each villager has in hand, against what it was as the tick began (`before`, by
+    villager and good) and the tick's events. Only a trade that uses a wearing good carries wear on it, from 0 to
+    just under what one lasts; in a tick it stays, or grows by one unit's effort (a bench's, or a source's), or a
+    `spent` on "worn" by its holder takes it back to 0, and no such event comes without that. A world without the
+    key carries none."""
+    cfg = sim._goods() or {}
+    wear, out = cfg.get("wear", {}), []
+    efforts = {EFFORT} | {row["effort"] for row in cfg.get("work", {}).get("sources", {}).values()}
+    broke = {(e.actor, g) for e in new if e.kind == "spent" and e.data.get("on") == "worn" for g in e.data["goods"]}
+    for a in sim.state["agents"]:
+        for g, worn in sorted(a.get("wear", {}).items()):
+            was, row = before.get((a["id"], g), 0), wear.get(g)
+            ok = (row is not None and a["role"] in cfg["items"][g]["users"] and type(worn) is int
+                  and 0 <= worn < row["lasts"] * EFFORT
+                  and (worn == 0 and any(was + x >= row["lasts"] * EFFORT for x in efforts) if (a["id"], g) in broke
+                       else worn - was in efforts | {0}))
+            if not ok:
+                out.append(f"agent {a['id']} wear on {g}: {was} to {worn}")
+        out += [f"agent {a['id']}: {g} worn through with no wear on it" for i, g in sorted(broke)
+                if i == a["id"] and g not in a.get("wear", {})]
+    return out
+
+
 def source_violations(sim: Sim) -> list[str]:
     """make-work-real: a world with the work key has its sources, each on its own tile of its kind's place, a kind
     with a stock holding from 0 to its `stock`, with no more bodies at work on it than its `room`; a world without
@@ -1276,6 +1300,9 @@ def goods_log_violations(events: list[Event], start: int = 0, prices: dict | Non
     items = (cfg or {}).get("items", {})
     caps = {g: stall_cap(cfg, roles, g) for g in items} if stall else {}
     from_source = {row["good"] for row in (cfg or {}).get("work", {}).get("sources", {}).values() if "good" in row}
+    wear = (cfg or {}).get("wear", {})  # step 3a: goods that wear, and what each is made of
+    made_of = {items[g]["maker"]: row["takes"] for g, row in wear.items()}  # by the maker's trade
+    taken = {}  # by maker: what its `spent` events on "made" have taken toward the unit its next `made` makes
     given = prices is not None
     assert not stall or given == (stocks is not None), "in a stall world prices and stocks go together"
     price = dict(prices) if given else {g: row["price"] for g, row in items.items()}
@@ -1320,8 +1347,19 @@ def goods_log_violations(events: list[Event], start: int = 0, prices: dict | Non
             elif e.kind == "made":
                 if roles[e.actor] != row["maker"] or n != 1 or g in from_source:
                     bad.append(f"event {e.id}: made {d} by a {roles[e.actor]}")
+                if taken.pop(e.actor, {}) != wear.get(g, {}).get("takes", {}):  # step 3a: made of what it takes
+                    bad.append(f"event {e.id}: made {d} without what it is made of")
+            elif e.kind == "spent" and d.get("on") == "made":  # step 3a: into a unit its maker makes next
+                if made_of.get(roles[e.actor], {}).get(g) != n or g in taken.get(e.actor, {}):
+                    bad.append(f"event {e.id}: spent {d} by a {roles[e.actor]}")
+                else:
+                    taken.setdefault(e.actor, {})[g] = n
+            elif e.kind == "spent" and d.get("on") == "worn":  # step 3a: a tool worn through by one who uses it
+                if n != 1 or g not in wear or roles[e.actor] not in row["users"]:
+                    bad.append(f"event {e.id}: spent {d} by a {roles[e.actor]}")
             elif e.kind == "spent":
-                if n != 1 or d.get("on") != row["use"]:
+                if n != 1 or d.get("on") != row["use"] or (d["on"] == "work" and (
+                        g in wear or g in made_of.get(roles[e.actor], {}))):  # neither is a day's stamp any more
                     bad.append(f"event {e.id}: spent {d}")
             elif sale or d.get("action") in STALL_SELLS:  # one unit, for what the stall pays at the stock it holds
                 if n != 1 or "to" in d or stock[g] >= caps[g][0] \
@@ -1337,6 +1375,7 @@ def goods_log_violations(events: list[Event], start: int = 0, prices: dict | Non
                 bad.append(f"event {e.id}: supply buy {d}")
         if e.id >= start:
             out += bad
+    out += [f"agent {i}: took {t} for a unit it never made" for i, t in sorted(taken.items())]
     return out
 
 
@@ -1431,6 +1470,7 @@ class Checker:
         self._good_prices = {g: sim._good_price(g) for g in (sim._goods() or {}).get("items", {})}  # in force this step
         self._good_stocks = {g: st["stock"] for g, st in sim.state.get("goods_stall", {}).items()}  # held as it starts
         self._src_stocks = {r["id"]: r.get("stock") for r in sim.state.get("sources", {}).get("list", [])}
+        self._worn = {(a["id"], g): n for a in sim.state["agents"] for g, n in a.get("wear", {}).items()}
         self._chest = sim.state.get("chest", 0)
         self._price, self._sell = sim._price(), sim._sell_price()  # in force for the whole step (B5 year-1)
         burned = {act["family"] for act in acts if act["kind"] == "fire"}  # two fires on one family burn once
@@ -1474,6 +1514,7 @@ class Checker:
                 out.append(f"{g} ledger: {held - self._goods[g]} vs {want}")
         out += goods_violations(sim)
         out += source_violations(sim) + source_log_violations(sim.events, n0, self._src_stocks if n0 > 1 else None)
+        out += wear_violations(sim, self._worn, new)
         out += goods_log_violations(sim.events, n0, self._good_prices, self._good_stocks if self._good_stocks else None)
         out += [f"event {e.id}: purse keeps {e.data['keep']}, a meal costs {self._price}"  # step 3b: the meal's price
                 for e in new if e.kind == "purse" and e.data["keep"] != self._price]         # in force this step

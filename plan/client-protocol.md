@@ -141,6 +141,13 @@ It gets:
   `work_at` receipt when the source runs out or the body's place there is lost. Like any order to a held body it
   lasts until the body's own mind takes the next hour; send it again to keep working. `source` goes on this act
   only; `verbs.act.source` gives the id range. A `regrew` event `{sources: {id: stock}}` is the dawn's regrowth.
+  Make work real, step 3a, only in a world whose goods have the wear key too (`--goods --goods-work --goods-wear`):
+  tools are no longer used up one a working day. `welcome.world.wear` is the table of goods that wear, `[{good,
+  lasts, takes}]` (`lasts` units of bench work before one breaks; `takes` what one is made of, `{"wood": 1}`). A view
+  of a body whose trade uses such a good and holds one gains `wear`, `{"tools": n}`: the life left in the one in
+  hand, in a hundred. When it breaks the count in `goods` drops by one (a `spent` event, `on: "worn"`), `need`
+  lists the good and `half_pace` is true until the body has another: it buys one as before (`buy_good`,
+  `buy_at_stall`). A toolmaker's `need` lists wood when it holds too little to make one tool.
   With deal-1: `offer.offer` lists who an offer can be put to (anyone awake and in reach), and, in a world
   that has things, each `present` entry and each `seen` entry in reach carries `carries`, what is in that
   villager's hands, `[{id, kind}]` (what an offer may ask them for).

@@ -7,7 +7,7 @@ the live runner calls it between ticks, and test_inhabitant checks the log still
 import json
 
 from .sim import ANSWER_ACTS, OCCASION_TICKS, PERSON_STEPS, SUB, TALK_WHY, TICKS_PER_DAY
-from .goods import GOODS, SOURCE_WORDS
+from .goods import EFFORT, GOODS, SOURCE_WORDS
 from .things import THINGS
 from .sim_base import WORKPLACE
 from .worldmap import REACH, SEE, near, place_at
@@ -15,7 +15,8 @@ from .worldmap import REACH, SEE, near, place_at
 # The per-tick view's keys, as the spec lists them. A new field needs a spec line, and bar 5 checks this.
 VIEW_KEYS = ("tick", "place", "route", "pos", "activity", "asleep", "hunger", "food", "coin", "plan", "recent",
              "present", "kin", "market_food", "occasion", "offer", "cooldown_until", "food_price", "intent", "asks",
-             "seen", "things", "carried", "goods", "need", "half_pace", "sick", "prices", "stall", "sources", "work")
+             "seen", "things", "carried", "goods", "need", "half_pace", "sick", "prices", "stall", "sources", "work",
+             "wear")
 PUBLIC = frozenset({"fire"})            # events the whole village sees
 NAMES = ("with", "to", "target", "household")  # data fields that name the villager an event is about
 # Another villager's events it can see, and the fields of each: what it does in plain sight. Nothing that
@@ -138,6 +139,10 @@ def welcome_world(sim, aid: int) -> dict:
             out["sources"] = [{"kind": k, "name": SOURCE_WORDS[k]["name"], "label": SOURCE_WORDS[k]["work"],
                                "doing": SOURCE_WORDS[k]["doing"], **row} for k, row in sorted(work["sources"].items())]
             out["jobs"] = [{"role": j, "place": WORKPLACE[j], **row} for j, row in sorted(work["jobs"].items())]
+        wear = sim.state["stakes"]["goods"].get("wear")
+        if wear:  # step 3a: the goods that wear, as a table: the bench work one lasts, what one is made of
+            out["wear"] = [{"good": g, "lasts": row["lasts"], "takes": dict(sorted(row["takes"].items()))}
+                           for g, row in sorted(wear.items())]
     if sim._free_hold():  # free-body (engine 97): the body is its inhabitant's until it leaves; its old plan never runs
         out["free"] = True
     return out
@@ -236,9 +241,14 @@ def view(sim, aid: int) -> dict:
         # step 2: the goods its trade's work needs and it has none of for today; whether work would go at half pace
         # now (an input missing, or sick); the days its sickness has left (0: well)
         ill = st.get("sick", {}).get("ill", {}).get(str(aid))
-        out["need"] = [sim._good_of(n) for n in sim._trade_needs(a) if sim._ahead(a, n) < 1]
+        out["need"] = [sim._good_of(n) for n in sim._trade_needs(a) if sim._lacks(a, n)]
         out["sick"] = 0 if ill is None else max(1, -(-(ill - tick) // TICKS_PER_DAY))
         out["half_pace"] = bool(out["need"]) or ill is not None
+        worn = {g: 100 - a.get("wear", {}).get(g, 0) * 100 // (row["lasts"] * EFFORT)  # step 3a: the life left in the
+                for g, row in sorted(sim._wear().items())                              # one in hand, in a hundred
+                if a["role"] in items[g]["users"] and a["inv"][g] > 0}
+        if worn:
+            out["wear"] = worn
         if "goods_stall" in st:  # step 3a: what each good costs today, anywhere; the stall's stock, seen at the market
             out["prices"] = {g: sim._good_price(g) for g in items}
             if a["place"] == "market":
