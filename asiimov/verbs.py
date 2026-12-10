@@ -411,6 +411,9 @@ OFFER_ACTS = _names(lambda r: r["takes"] == "offer")                      # deal
 SETTLE_ACTS = _names(lambda r: r["handler"] == "_do_settle")              # contract-1: the player hands over what it owes
 STALL_ACTS = _names(lambda r: r["takes"] == "good")                       # economy-1 step 3a: an act that names a good
 WORK_ACTS = _names(lambda r: r["takes"] == "source")                      # make-work-real: an act that names a source
+# The steps only a player's act starts on its body (go_to's, walk's, work_at's): none outlives the player
+# (Talk._release drops it), so a freed villager never goes on by the player's order.
+PLAYER_STEPS = ("go", "roam") + WORK_ACTS
 GOODS_ACTS = _names(lambda r: r["handler"] in ("_do_buy_good", "_do_take_remedy")) + STALL_ACTS + WORK_ACTS  # economy-1: the player's own buy and dose, and its acts at the goods stall
 NO_TARGET = [name for name in DELIBERATE_ACTIONS if VERBS[name]["takes"] is None]   # the reply schema's lists
 PERSON_ACTIONS = tuple((name, VERBS[name]["among"]) for name in DELIBERATE_ACTIONS if VERBS[name]["takes"] == "person")

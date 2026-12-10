@@ -364,6 +364,56 @@ def test_the_work_ends_with_a_receipt_when_the_tree_runs_out():
     assert t["stock"] == 0 and ends and not ends[-1].data["ok"] and ends[-1].data["why"] == "nothing left"
 
 
+@pytest.mark.parametrize("how", ["release", "possess another"])
+def test_the_work_ends_when_the_player_lets_go_of_the_body(how):
+    """Review of #210 (F1): a freed villager went on cutting by the player's order, and the Checker flagged its
+    step every tick. A player-only step never outlives the player (verbs.PLAYER_STEPS)."""
+    from asiimov.verbs import PLAYER_STEPS
+    assert set(WORK_ACTS) <= set(PLAYER_STEPS)
+    sim, me = played(role="guard")
+    t = trees(sim)[-1]
+    walk_to(sim, me, t)
+    t.pop("by", None)
+    assert do(sim, t["id"]).data["ok"]
+    ck = Checker(sim)
+    assert ck.step() == [] and me["override"]["do"] == "work_at"
+    other = next(a for a in sim.state["agents"] if a["id"] != me["id"] and not a["asleep"])
+    bad = ck.step([{"kind": "release"}] if how == "release" else [{"kind": "possess", "agent": other["id"]}])
+    assert me["override"] is None or me["override"]["do"] != "work_at"
+    had, n = me["inv"].get("wood", 0), len(sim.events)
+    for _ in range(12):
+        bad += ck.step()
+    assert bad == []
+    assert me["inv"].get("wood", 0) == had  # a guard, freed, cuts no wood
+    assert not [e for e in sim.events[n:] if e.kind == "made" and e.actor == me["id"]]
+
+
+def test_a_world_where_the_player_lets_go_mid_work_replays_from_its_saved_log():
+    """Nothing set by hand: a body walks to a tree, starts work, and is let go two ticks later."""
+    sim = world(3, 25)
+    ck = Checker(sim)
+    bad = []
+    while sim.state["tick"] < NOON:
+        bad += ck.step()
+    me = next(a for a in sim.state["agents"] if a["role"] == "trader" and not a["asleep"])
+    bad += ck.step([{"kind": "possess", "agent": me["id"]}])
+    t = trees(sim)[0]
+    for _ in range(300):
+        if t["id"] in view(sim, me["id"])["offer"].get("work_at", []):
+            break
+        bad += ck.step([{"kind": "act", "action": "walk", "to": t["at"]}])
+    bad += ck.step([{"kind": "act", "action": "work_at", "source": t["id"]}])
+    bad += ck.step()
+    assert me["override"]["do"] == "work_at"
+    bad += ck.step([{"kind": "release"}])
+    for _ in range(24):
+        bad += ck.step()
+    assert bad == [] and me["override"] is None or me["override"]["do"] != "work_at"
+    assert bad == []
+    sim.finish()
+    assert replay(saved(sim.events)).state_hash() == sim.state_hash()
+
+
 def test_a_goods_world_without_the_key_refuses_the_act():
     sim = world(work=False)
     sim.run_until(NOON)
