@@ -598,7 +598,10 @@ class Economy:
             return self._receipt(a, eid, action, False, "target asleep", extra=to)
         if self._good_of(b["role"]) is None:
             return self._receipt(a, eid, action, False, "makes nothing", extra=to)
-        rid = self._goods_trade(a, b, eid, action=action, units=1)
+        good = self.events[eid].data.get("good")  # step 3b: the good the act names, of a maker of more than one
+        if good is not None and good not in self._goods_made(b["role"]):
+            return self._receipt(a, eid, action, False, "not their good", extra=to)
+        rid = self._goods_trade(a, b, eid, action=action, units=1, good=good)
         self._keep(a, b, eid)
         return rid
 
@@ -618,7 +621,7 @@ class Economy:
             or next((g for g in made if self._sellable(b, g) > 0), made[0])
 
     def _goods_trade(self, a: dict, b: dict, eid: int, parents=(), action: str = "trade",
-                     units: int | None = None) -> int:
+                     units: int | None = None, good: str | None = None) -> int:
         """trade-1's buy in a world with goods: a buys b's good from what b holds, at the good's posted price a
         unit: as many as bring a to `ahead` days of a work good (one remedy), as a can pay for and b sells
         (_sellable). The receipt carries the units (`goods`) and the coin; they meet (close contact). With none to
@@ -635,7 +638,7 @@ class Economy:
             self._note(b["id"], f'{a["name"]} came to me and said: "{held["says"]}"')
             self._emit("said_choose", "rule", a["id"], {"to": b["id"], "says": held["says"], "act": held["how"]}, [eid])
         g = self._goods()
-        good = self._sold_to(a, b)
+        good = good or self._sold_to(a, b)  # the one a player's buy names, else the one this buyer is here for
         need = self._need_of(good)  # b's trade, or in a split world the good itself (step 3b)
         row = g["items"][good]
         price = self._good_price(good)  # step 3a: the stall's price is the village's, a maker's own sale too

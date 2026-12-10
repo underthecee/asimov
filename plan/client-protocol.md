@@ -155,7 +155,9 @@ It gets:
   --goods-split`): each trade has its own tool. `welcome.world.goods` and every view list `hoe` (a farmer's, for a
   plot) and `axe` (a woodcutter's, for a tree) in place of `tools`, each with its own row in `welcome.world.wear`;
   both are made by the toolmaker (`maker_role` "crafter" twice). `work_at` a tree is done with an axe and a plot
-  with a hoe, whatever the body's trade. `buy_good` at a maker of two goods buys the one the body's own trade
+  with a hoe, whatever the body's trade. `buy_good` may name which of the maker's goods it buys (`{"action":
+  "buy_good", "target": id, "good": "axe"}`; `offer.buy_goods` lists each maker in reach, by id, with the goods it
+  makes; a good the maker doesn't make fails "not their good"); with no `good` it buys the one the body's own trade
   uses, else the first the maker has to sell; `buy_at_stall` and `sell_at_stall` name the good as before. A
   `trade_due` event's `need` and a villager's `supplier:` belief are keyed by the good's id there ("hoe"), where a
   world without the key keys them by the maker's trade ("crafter"). A client that reads goods from the welcome's

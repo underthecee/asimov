@@ -42,7 +42,7 @@ from . import inhabitant, narrate, persist
 from .contracts import SLOTS, later_ok
 from .llm import SCHEMAS
 from .minds import NoisyMind, ScriptMind, StubMind
-from .verbs import STALL_ACTS, WORK_ACTS
+from .verbs import BUY_ACTS, STALL_ACTS, WORK_ACTS
 from .sim import (CONSENTS, ENGINE_VERSION, GO_ACTS, HAIL_ACTS, HAND_ACTS, OFFER_ACTS, THING_ACTS, PLAYER_ACTIONS, SAY_ACTS, SAY_MAX, SUB, TALK_DEFAULTS, TALK_MOVES, WALK_ACTS,
                   TICKS_PER_DAY, act_cost, offer_empty, offer_side_ok)
 from .goods import stake as goods_stake
@@ -321,12 +321,14 @@ class LiveRunner:
             later = args.get("later")  # contract-1: the promise in an offer, only in a world that holds them
             good = args.get("good")  # economy-1 step 3a: the good an act at the goods stall names, by its id
             source = args.get("source")  # make-work-real: the source a work_at names, by its id
+            by_name = args.get("action") in BUY_ACTS \
+                and "split" in self.sim.state.get("stakes", {}).get("goods", {})  # step 3b: a buy from a maker of two goods may name which
             ok = set(args) <= {"action", "target", "place", "text", "move", "price", "to", "thing", "give", "want",
                                "later", "good", "source"} \
                 and (source is not None) == (args.get("action") in WORK_ACTS) \
                 and (source is None or t is None and type(source) is int and 0 <= source <= ID_MAX) \
-                and (good is not None) == (args.get("action") in STALL_ACTS) \
-                and (good is None or t is None and isinstance(good, str)
+                and (good is not None) == (args.get("action") in STALL_ACTS or good is not None and by_name) \
+                and (good is None or (t is None) != by_name and isinstance(good, str)
                      and good in self.sim.state.get("stakes", {}).get("goods", {}).get("items", {})) \
                 and (give is not None or want is not None) == offer \
                 and (later is None or offer and "contracts" in self.sim.state.get("stakes", {})

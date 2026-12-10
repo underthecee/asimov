@@ -327,3 +327,101 @@ def test_the_flag_without_goods_or_without_wear_is_refused_before_a_world_is_mad
     with pytest.raises(SystemExit, match="--goods-split goes with --goods-wear"):
         started(monkeypatch, tmp_path / "b", ["--goods", "--goods-work", "--goods-split"])
     assert not (tmp_path / "a").exists() and not (tmp_path / "b").exists()
+
+
+# ------------------------------------------------------------------ a buy that names its good (Review of 3b, F1)
+def held_at_a_maker(role, seed=1, sells=None, day=0):
+    """A split world at midday, a `role`'s body held and walked by logged acts to a toolmaker that is up (one with a
+    unit of `sells` to sell, if named). (sim, body, maker, Checker, violations so far)."""
+    sim = world(seed, 25)
+    ck, bad = Checker(sim), []
+    while sim.state["tick"] < NOON + day * TICKS_PER_DAY:
+        bad += ck.step([])
+    me = next(a for a in sim.state["agents"] if a["role"] == role and not a["asleep"])
+    c = next(a for a in sim.state["agents"] if a["role"] == "crafter" and not a["asleep"]
+             and (sells is None or sim._sellable(a, sells) > 0))
+    bad += ck.step([{"kind": "possess", "agent": me["id"]}])
+    for _ in range(300):
+        if sim._near(me, c) and me["route"] is None:
+            return sim, me, c, ck, bad
+        bad += ck.step([{"kind": "act", "action": "walk", "to": list(sim.tile(c))}])
+    raise AssertionError("never reached the toolmaker")
+
+
+def last_receipt(sim, me):
+    return next(e for e in reversed(sim.events) if e.kind == "receipt" and e.actor == me["id"])
+
+
+def test_a_held_farmer_buys_an_axe_by_naming_it():
+    """Review's repro (reviews/repros/work-3b/player_axe.py): a held farmer who means to cut wood needs an axe, and a
+    buy with no good named asks the toolmaker for a hoe, its own trade's tool."""
+    sim, me, c, _, _ = held_at_a_maker("farmer")
+    c["inv"].update(hoe=0, axe=2)
+    me["inv"].update(coin=20, axe=0)
+    assert view(sim, me["id"])["offer"]["buy_goods"][str(c["id"])] == ["hoe", "axe"]
+    sim.step([{"kind": "act", "action": "buy_good", "target": c["id"]}])
+    assert last_receipt(sim, me).data["why"] == "none to sell"  # of hoes: the default is the body's own tool
+    assert f"{c['name']} had no hoes to sell" in notes(sim, me)
+    price = sim._good_price("axe")
+    sim.step([{"kind": "act", "action": "buy_good", "target": c["id"], "good": "axe"}])
+    r = last_receipt(sim, me)
+    assert r.data["ok"] and r.data["goods"] == {"axe": 1} and r.data["coin"] == price and r.data["to"] == c["id"]
+    assert me["inv"]["axe"] == 1 and c["inv"]["axe"] == 1 and me["inv"]["coin"] == 20 - price
+    assert sim.events[r.parents[0]].data == {"action": "buy_good", "target": c["id"], "good": "axe"}
+    assert me["beliefs"]["supplier:axe"] == f"I get my axes from {c['name']}"
+    assert f"got 1 axe from {c['name']} for {price} coin" in notes(sim, me)
+    assert sim._work_rate(me, "woodcutter") > sim._work_rate({**me, "inv": {**me["inv"], "axe": 0}}, "woodcutter")
+    sim.step([{"kind": "act", "action": "buy_good", "target": c["id"], "good": "wood"}])  # a toolmaker makes no wood
+    assert last_receipt(sim, me).data == {"action": "buy_good", "ok": False, "why": "not their good", "to": c["id"]}
+    sim.step([{"kind": "act", "action": "buy_good", "target": c["id"], "good": "hoe"}])
+    assert last_receipt(sim, me).data["why"] == "none to sell"
+
+
+def notes(sim, a):
+    """The texts of the villager's notes of today, without their times."""
+    return [n.split(" ", 1)[1] for n in a["recent"]]
+
+
+def test_a_good_rides_on_a_buy_from_a_maker_and_on_no_other_persons_act():
+    sim, me, c, _, _ = held_at_a_maker("trader")
+    for act in ({"action": "buy_good", "target": c["id"], "good": "bread"}, {"action": "buy_good", "good": "axe"},
+                {"action": "ask_food", "target": c["id"], "good": "axe"},
+                {"action": "buy_at_stall", "target": c["id"], "good": "axe"}):
+        with pytest.raises(ValueError):
+            sim.step([{"kind": "act", **act}])
+    plain = world(1, 25, split=False)  # the argument belongs to a split world: a maker of one good has nothing to name
+    plain.run_until(NOON)
+    t, k = one(plain, "trader"), one(plain, "crafter")
+    assert "buy_goods" not in view(plain, t["id"])["offer"]
+    plain.step([{"kind": "possess", "agent": t["id"]}])
+    with pytest.raises(ValueError):
+        plain.step([{"kind": "act", "action": "buy_good", "target": k["id"], "good": "tools"}])
+
+
+def test_a_played_buy_by_name_runs_clean_and_replays_from_the_saved_log():
+    """Nothing set by hand: a held trader walks to a toolmaker with an axe to sell and buys it by name."""
+    sim, me, c, ck, bad = held_at_a_maker("trader", seed=1, sells="axe", day=1)
+    bad += ck.step([{"kind": "act", "action": "buy_good", "target": c["id"], "good": "axe"}])
+    r = last_receipt(sim, me)
+    assert r.data["ok"] and r.data["goods"] == {"axe": 1}, r.data
+    for _ in range(30):
+        bad += ck.step([])
+    sim.finish()
+    assert bad == [] and state_violations(sim) == []
+    log = saved(sim.events)
+    assert goods_log_violations(log) == [] and replay(log).state_hash() == sim.state_hash()
+
+
+def test_the_live_server_takes_a_good_on_a_buy_from_a_maker(tmp_path):
+    from asiimov.live import LiveRunner
+    r = LiveRunner(str(tmp_path / "w"), StubMind(), 3, 25, goods=G.stake(True, True, work=True, wear=True, split=True))
+    why = lambda args: r._check({"verb": "act", "args": args, "seen_tick": r.sim.state["tick"]}, "god")[1]  # noqa: E731
+    assert why({"action": "buy_good", "target": 2, "good": "axe"}) != "bad_args"
+    assert why({"action": "buy_good", "target": 2}) != "bad_args"
+    assert why({"action": "buy_at_stall", "good": "axe"}) != "bad_args"
+    for args in ({"action": "buy_good", "good": "axe"}, {"action": "buy_good", "target": 2, "good": "tools"},
+                 {"action": "buy_at_stall", "good": "axe", "target": 2}, {"action": "ask_food", "target": 2, "good": "axe"}):
+        assert why(args) == "bad_args", args
+    r = LiveRunner(str(tmp_path / "p"), StubMind(), 3, 25, goods=G.stake(True, True, work=True, wear=True))
+    assert why({"action": "buy_good", "target": 2, "good": "tools"}) == "bad_args"  # not without the split
+    assert why({"action": "buy_good", "target": 2}) != "bad_args"

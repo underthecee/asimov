@@ -257,6 +257,8 @@ def view(sim, aid: int) -> dict:
             makers = [o for o in near_ids(sim, aid) if not agents[o]["asleep"] and sim._good_of(agents[o]["role"])]
             if makers:  # whom in reach it can buy a unit of their own good from, at the posted price
                 out["offer"]["buy_good"] = makers
+                if "split" in sim._goods():  # step 3b: what each of them makes; a buy may name one (`good`)
+                    out["offer"]["buy_goods"] = {str(o): sim._goods_made(agents[o]["role"]) for o in makers}
             if "stall" in out:  # step 3a: at the market, the goods the stall holds any of, and those in the body's
                 has = [g for g in items if out["stall"][g] > 0]  # hands that the stall has room for
                 room = [g for g in items if a["inv"][g] > 0 and out["stall"][g] < sim._stall_cap(g)[0]]

@@ -146,9 +146,10 @@ class Recent:
             if line and (who or "{who}" not in line[1] or line[2]):
                 due = self.due.pop(a, None) if act == "trade" else None
                 role = agents[to]["role"] if who else ""
-                split = due is not None and "split" in (sim._goods() or {})  # step 3b: the good the run was for
+                split = "split" in (sim._goods() or {})  # step 3b: the good bought, else the good the run was for
+                got = next(iter(d["goods"]), None) if split and d.get("goods") else None
                 t = (line[1] if who or line[2] is None else line[2]).format(
-                    a=name(a), who=who, role=role, goods=due[2] if split else goods(role))
+                    a=name(a), who=who, role=role, goods=goods(got) if got else due[2] if split and due else goods(role))
                 w = WEIGHT[line[0]]
             if t:
                 q = self.by.setdefault(a, deque(maxlen=8))
