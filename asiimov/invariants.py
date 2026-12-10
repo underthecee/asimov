@@ -869,6 +869,10 @@ def living_violations(sim: Sim, start: int = 0) -> list[str]:
                     and not any(x.kind == "mended" and x.data["breach"] == cid for x in events[cid + 1:e.id]))
                 if not ok:
                     out.append(f"event {e.id}: a remind cites {cid}, which its listener doesn't owe its speaker")
+        if e.id >= start and e.kind == "mind_turn" and e.parents and events[e.parents[0]].kind == "spoke":
+            line = events[e.parents[0]]  # living-2: the line a turn answers was said to it, and still takes an answer
+            if line.data["to"] != e.actor or line.data["depth"] >= cfg["max_depth"]:
+                out.append(f"event {e.id}: a turn answers line {line.id}, which is not one it may answer")
         if e.id >= start and e.kind == "mind_turn":
             try:
                 reply = json.loads(e.mind["raw_output"])

@@ -795,3 +795,20 @@ def test_a_tension_is_read_against_a_clauses_due_time_as_a_missed_delivery_left_
     assert _clause_dues(ev, 0, 4, 7, 1) == [100] and _clause_dues(ev, 0, 4, 7, 2) == [172]
     assert _clause_dues(ev, 0, 4, 7, 3) == [None] and _clause_dues(ev, 0, 4, 7, 4) == []
     assert _clause_dues(ev, 0, 7, 4, 4) == [90] and _clause_dues(ev, 0, 4, 9, 4) == []
+
+
+def test_a_turn_that_answers_a_line_past_the_last_depth_is_one_the_checker_names():
+    """A line at the stake's last depth is heard and sets no turn. The check-1 tool reads "X said to you" by its
+    words, and two lines with the same words (a stub's, a fake model's "fine") can't be told apart there, so the
+    Checker reads the turn's own parent."""
+    sim = village()
+    stepped(sim, n=TICKS_PER_DAY // 2)
+    deep = sim.state["stakes"]["living"]["max_depth"]
+    mind = {"model": "t", "prompt_hash": "", "prompt_tokens": 0, "output_tokens": 0, "sampling": {}, "finish_reason": "stop",
+            "raw_output": "{}"}
+    for depth, to, bad in ((deep - 1, 2, False), (deep, 2, True), (0, 3, True)):
+        e0 = len(sim.events)
+        said = sim._emit("mind_turn", "mind", 1, {"kind": "turn", "attempt": ATTEMPT["turn"]}, [], mind=mind)
+        sid = sim._emit("spoke", "rule", 1, {"to": to, "text": "fine", "place": None, "depth": depth}, [said])
+        sim._emit("mind_turn", "mind", 2, {"kind": "turn", "attempt": ATTEMPT["turn"]}, [sid], mind=mind)
+        assert any("a turn answers line" in x for x in living_violations(sim, e0)) == bad
