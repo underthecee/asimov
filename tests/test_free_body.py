@@ -423,3 +423,13 @@ def test_in_a_work_world_the_free_body_cuts_wood_at_night_by_its_players_act_and
     while sim.state["tick"] < bed + TICKS_PER_DAY - span + 40:
         assert check.step([{"kind": "act", "action": "work"}] if sim.state["tick"] % 12 == 0 else []) == []
     assert [e for e in sim.events[e0:] if e.actor == me["id"] and e.kind == "produce"], "its morning pays again"
+
+
+def test_the_welcome_says_the_world_holds_a_free_body_and_says_nothing_where_it_does_not():
+    """A body taken awake gets no `wake` with `free`, so the hello is where a client learns it (asked by the client
+    lane, PR #213, which reads welcome.world.free). A world without the key sends the welcome it always sent."""
+    from asiimov.inhabitant import welcome_world
+    on, off = world(), world(free=False)
+    assert welcome_world(on, 3)["free"] is True
+    assert "free" not in welcome_world(off, 3)
+    assert {k: v for k, v in welcome_world(on, 3).items() if k != "free"} == welcome_world(off, 3)

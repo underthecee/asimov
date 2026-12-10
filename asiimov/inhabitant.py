@@ -138,6 +138,8 @@ def welcome_world(sim, aid: int) -> dict:
             out["sources"] = [{"kind": k, "name": SOURCE_WORDS[k]["name"], "label": SOURCE_WORDS[k]["work"],
                                "doing": SOURCE_WORDS[k]["doing"], **row} for k, row in sorted(work["sources"].items())]
             out["jobs"] = [{"role": j, "place": WORKPLACE[j], **row} for j, row in sorted(work["jobs"].items())]
+    if sim._free_hold():  # free-body (engine 97): the body is its inhabitant's until it leaves; its old plan never runs
+        out["free"] = True
     return out
 
 

@@ -81,7 +81,8 @@ It gets:
   or `snub` is with it (it talks only by its own lines), and at its workplace its work makes something only in
   the body's own waking hours (from its own morning to the bedtime that morning set; through its own night it
   stands there and no `produce` comes). Its own `work_at` at a source (a `work` world, engine 96) is its
-  inhabitant's act and works at any hour. A world started before
+  inhabitant's act and works at any hour. `welcome.world.free` is `true` in such a world and absent in any
+  other, so a client knows at the hello, whether the body was asleep or awake. A world started before
   engine 97, or without the flag, keeps its hour and its bedtime.
   relay-1 (a world started with `--relay`): nothing new is sent. `tell`, `tell_due`, `told` and `lapsed`
   are no inhabitant's to see, and a `talk` or a `reply` reaches it without `claims`, `tell` or `tell_no`.
