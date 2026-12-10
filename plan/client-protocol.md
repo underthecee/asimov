@@ -101,6 +101,13 @@ It gets:
   `take_remedy` (present, with `[]`, when the body is sick, has taken none this sickness and holds one). An `offer`
   act's `give` and `want` may count goods beside food and coin (`{"tools": 2}`): nothing wanted is a gift, anything
   else is weighed by the villager's nature with a good at its posted price. `later` sides stay food and coin.
+  Step 3a, only in a world whose goods have a stall (`--goods --goods-stall`): `prices` is what a unit of each good
+  costs today, from its maker or at the stall, `{"wood": 1, "tools": 3, "remedy": 3}` (it moves with the stall's
+  stock, up to 3 above the posted `price` in `welcome.world.goods`; `buy_good` and a good's worth in an offer use it);
+  `stall` is the goods stall's stock, `{"wood": n, "tools": n, "remedy": n}`, sent only while the body stands at the
+  market. Events: `good_price` `{good, price, was, stock}` when a good's price steps (the food stall's stays
+  `price`), `sell_good` `{goods, coin}` when a maker's unit goes to the stall, and a `receipt` with action
+  `stall_buy` `{goods, coin}` when a villager buys there. The player has no stall act yet.
   With deal-1: `offer.offer` lists who an offer can be put to (anyone awake and in reach), and, in a world
   that has things, each `present` entry and each `seen` entry in reach carries `carries`, what is in that
   villager's hands, `[{id, kind}]` (what an offer may ask them for).

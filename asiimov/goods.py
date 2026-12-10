@@ -49,6 +49,23 @@ DEFAULTS = {"start": 2, "first": 1, "ahead": 2, "cure_days": 1, "immune_days": 7
             "items": {g: {k: list(row[k]) if k == "users" else row[k] for k in RULE_FIELDS} for g, row in GOODS.items()}}
 
 
+# economy-1 step 3a: the goods stall, an optional key of the goods stake (`stall`); a world without it has none, and
+# every good keeps its posted price.
+#   days      a work good's cap on the stall: this many days of its users' use (the food stall keeps 2 days of meals)
+#   sick_per  a remedy's cap: one for every this many villagers
+# A good's price follows its stall's stock on the food stall's ladder (Sim._good_price_now): the posted price while
+# the stall holds a day's use or more (half its cap, for a remedy), and one coin more at each halving, three at most.
+STALL_DEFAULTS = {"days": 2, "sick_per": 8}
+STALL_STEPS = 3  # the most a good's price stands above its posted price
+
+
+def stake(stall: bool = False) -> dict:
+    """A new world's goods stake: DEFAULTS, with the goods stall's STALL_DEFAULTS when asked for."""
+    cfg = {k: ({g: {f: list(v) if f == "users" else v for f, v in row.items()} for g, row in v.items()}
+               if k == "items" else v) for k, v in DEFAULTS.items()}
+    return {**cfg, "stall": dict(STALL_DEFAULTS)} if stall else cfg
+
+
 def _is_int(v) -> bool:
     return type(v) is int
 
@@ -56,8 +73,12 @@ def _is_int(v) -> bool:
 def check(cfg) -> str | None:
     """Why `cfg` can't be a world's goods stake, or None."""
     counts = (("start", 0), ("first", 0), ("ahead", 1), ("cure_days", 0), ("immune_days", 0))
-    if not isinstance(cfg, dict) or set(cfg) != {k for k, _ in counts} | {"items"}:
+    if not isinstance(cfg, dict) or set(cfg) - {"stall"} != {k for k, _ in counts} | {"items"}:
         return "goods: start, first, ahead, cure_days, immune_days and items"
+    stall = cfg.get("stall")
+    if "stall" in cfg and not (isinstance(stall, dict) and set(stall) == set(STALL_DEFAULTS)
+                               and all(_is_int(v) and v >= 1 for v in stall.values())):
+        return "goods: stall needs days and sick_per of 1 or more"
     if not all(_is_int(cfg[k]) and cfg[k] >= lo for k, lo in counts) or cfg["first"] > cfg["ahead"]:
         return "goods: counts, with first within ahead"
     items = cfg["items"]

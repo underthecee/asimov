@@ -7,7 +7,7 @@ violation strings instead of raising, so a long run can report every one it hits
 from .claims import COME_ASK, CUT, RANK, WORDS, words
 from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, PLAN_DAY, PLAN_PLACES, PLAN_TIME, PLAN_WAIT, PLAN_WINDOW, SLOTS, BRING_BACK, BRING_SLOT, BRING_WORDS, bring_count, bring_named, counts_ok, due_words, plan_named
 from .events import ORIGINS, Event
-from .goods import GOODS
+from .goods import GOODS, STALL_STEPS
 from .sim import (
     DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
     offer_empty, offer_side_ok,
@@ -1129,7 +1129,8 @@ def log_violations(events: list[Event], start: int = 0) -> list[str]:
 
 def goods_totals(sim: Sim) -> dict:
     """economy-1: by good, the units the village holds (asiimov/goods.py: every row, whether or not the world has it)."""
-    return {g: sum(a["inv"].get(g, 0) for a in sim.state["agents"]) for g in GOODS}
+    stall = sim.state.get("goods_stall", {})  # step 3a: and what the goods stall holds
+    return {g: sum(a["inv"].get(g, 0) for a in sim.state["agents"]) + stall.get(g, {}).get("stock", 0) for g in GOODS}
 
 
 def goods_violations(sim: Sim) -> list[str]:
@@ -1144,39 +1145,61 @@ def goods_violations(sim: Sim) -> list[str]:
     return out
 
 
-def goods_log_violations(events: list[Event], start: int = 0) -> list[str]:
+def goods_log_violations(events: list[Event], start: int = 0, prices: dict | None = None) -> list[str]:
     """economy-1: a `made` is the maker's own, of the one good its trade makes; a `spent` is one unit, on a working
-    day or a sickness; a supply buy's receipt carries at least one unit of the seller's good at its posted price, and
-    the player's buy_good (step 2) exactly one."""
+    day or a sickness; a supply buy's receipt carries at least one unit of the seller's good at its price, and
+    the player's buy_good (step 2) exactly one. Step 3a, in a world with a goods stall: a good's price is the one its
+    latest `good_price` event set (within STALL_STEPS above the posted price), a buy at the stall (`stall_buy`) names
+    nobody and pays that price a unit, and a sale to the stall (`sell_good`) pays a unit the price less one,
+    never under one. `prices`: the prices in force from `start` on (the Checker's, a tick's); without it they are
+    followed from the log's first event."""
     pop = events[0].data["population"]
     cfg, roles = pop.get("stakes", {}).get("goods"), [a["role"] for a in pop["agents"]]
+    stall = bool(cfg) and "stall" in cfg
+    price = dict(prices) if prices is not None else {g: row["price"] for g, row in (cfg or {}).get("items", {}).items()}
     out = []
-    for e in events[start:]:
-        d = e.data
+    for e in events[start if prices is not None else 0:]:
+        d, bad = e.data, []
+        if e.kind == "good_price":
+            row = cfg["items"].get(d["good"]) if stall else None
+            if row is None or d["was"] != price[d["good"]] or d["price"] == d["was"] \
+                    or not row["price"] <= d["price"] <= row["price"] + STALL_STEPS:
+                bad.append(f"event {e.id}: good_price {d}")
+            else:
+                price[d["good"]] = d["price"]
         buy = e.kind == "receipt" and d.get("action") in ("trade", "buy_good")
-        goods = d.get("goods") if e.kind in ("made", "spent") or buy else None
+        at_stall = e.kind == "receipt" and d.get("action") in ("stall_buy", "stall_sell")
+        sale = e.kind == "sell_good"
+        goods = d.get("goods") if e.kind in ("made", "spent") or buy or sale or (at_stall and d["ok"]) else None
         if e.kind == "receipt" and goods is None:
-            if cfg and buy and d["ok"]:
-                out.append(f"event {e.id}: a supply buy that moved no good")
-            continue
-        if goods is None:
-            continue
-        if not cfg or not (isinstance(goods, dict) and len(goods) == 1):
-            out.append(f"event {e.id}: {e.kind} {d}")
-            continue
-        (g, n), = goods.items()
-        row = cfg["items"].get(g)
-        if row is None or type(n) is not int or n < 1:
-            out.append(f"event {e.id}: {e.kind} {d}")
-        elif e.kind == "made":
-            if roles[e.actor] != row["maker"] or n != 1:
-                out.append(f"event {e.id}: made {d} by a {roles[e.actor]}")
-        elif e.kind == "spent":
-            if n != 1 or d.get("on") != row["use"]:
-                out.append(f"event {e.id}: spent {d}")
-        elif not (d["ok"] and roles[d["to"]] == row["maker"] and d.get("coin") == n * row["price"]
-                  and (d["action"] == "trade" or n == 1)):
-            out.append(f"event {e.id}: supply buy {d}")
+            if cfg and (buy or at_stall) and d["ok"]:
+                bad.append(f"event {e.id}: a supply buy that moved no good")
+        elif goods is None:
+            pass
+        elif not cfg or not (isinstance(goods, dict) and len(goods) == 1) or ((sale or at_stall) and not stall):
+            bad.append(f"event {e.id}: {e.kind} {d}")
+        else:
+            (g, n), = goods.items()
+            row = cfg["items"].get(g)
+            if row is None or type(n) is not int or n < 1:
+                bad.append(f"event {e.id}: {e.kind} {d}")
+            elif e.kind == "made":
+                if roles[e.actor] != row["maker"] or n != 1:
+                    bad.append(f"event {e.id}: made {d} by a {roles[e.actor]}")
+            elif e.kind == "spent":
+                if n != 1 or d.get("on") != row["use"]:
+                    bad.append(f"event {e.id}: spent {d}")
+            elif sale or d.get("action") == "stall_sell":
+                if d.get("coin") != n * max(1, price[g] - 1) or "to" in d:
+                    bad.append(f"event {e.id}: sale to the stall {d}")
+            elif at_stall:
+                if d.get("coin") != n * price[g] or "to" in d:
+                    bad.append(f"event {e.id}: stall buy {d}")
+            elif not (d["ok"] and roles[d["to"]] == row["maker"] and d.get("coin") == n * price[g]
+                      and (d["action"] == "trade" or n == 1)):
+                bad.append(f"event {e.id}: supply buy {d}")
+        if e.id >= start:
+            out += bad
     return out
 
 
@@ -1201,6 +1224,7 @@ class Checker:
         sim = self.sim
         self._tick, self._n0, self._totals = sim.state["tick"], len(sim.events), totals(sim)
         self._goods = goods_totals(sim)
+        self._good_prices = {g: sim._good_price(g) for g in (sim._goods() or {}).get("items", {})}  # in force this step
         self._chest = sim.state.get("chest", 0)
         self._price, self._sell = sim._price(), sim._sell_price()  # in force for the whole step (B5 year-1)
         burned = {act["family"] for act in acts if act["kind"] == "fire"}  # two fires on one family burn once
@@ -1217,6 +1241,10 @@ class Checker:
         spoiled = sum(e.data["market_food_lost"] for e in new if e.kind in ("spoil", "blight"))
         coin_made = sum(e.data.get("coin", 0) for e in new if e.kind == "produce")
         sold = sum(e.data["food"] for e in new if e.kind == "sell")
+        stall_paid = sum(e.data["coin"] for e in new if e.kind == "sell_good") \
+            + sum(e.data["coin"] for e in new if e.kind == "receipt" and e.data["action"] == "stall_sell" and e.data["ok"])
+        stall_took = sum(e.data["coin"] for e in new  # step 3a: the goods stall mints what it pays and keeps what it
+                         if e.kind == "receipt" and e.data["action"] == "stall_buy" and e.data["ok"])  # is paid
         bought = sum(e.data["food"] for e in new
                      if e.kind == "receipt" and e.data["action"] == "buy_food" and e.data["ok"])
         (food0, coin0), (food1, coin1) = self._totals, totals(sim)
@@ -1224,7 +1252,7 @@ class Checker:
         tithed = sum(e.data["coin"] for e in new if e.kind == "tithe")
         spent = sum(e.data["coin"] for e in new if e.kind == "chest_spent")
         alms = sum(e.data["coin"] for e in new if e.kind == "alms")  # chest to villager (B5 alms-1)
-        want_coin = coin_made + self._sell * sold - self._price * bought - tithed + alms
+        want_coin = coin_made + self._sell * sold - self._price * bought - tithed + alms + stall_paid - stall_took
         out = []
         if food1 - food0 != want_food:
             out.append(f"food ledger: {food1 - food0} vs {want_food}")
@@ -1239,7 +1267,7 @@ class Checker:
             if held - self._goods[g] != want:
                 out.append(f"{g} ledger: {held - self._goods[g]} vs {want}")
         out += goods_violations(sim)
-        out += goods_log_violations(sim.events, n0)
+        out += goods_log_violations(sim.events, n0, self._good_prices)
         out += state_violations(sim)
         out += log_violations(sim.events, n0)
         out += presence_violations(sim.events, n0, self.where, self.bodies, self.things)
