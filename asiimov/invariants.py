@@ -1248,6 +1248,8 @@ def _chosen_bad(e: Event, cfg: dict | None, pop: dict, price: dict) -> list[str]
         return [f"{who} names nobody: {d}"]
     if d["ok"] is False:
         if "roll" not in d:  # failed before any ask: the seller or the kin had none, or the asker couldn't pay
+            if d["why"] == "busy":  # an ask of kin whose body the player took on the way: no roll, nothing moves
+                return [] if d["action"] == "kin_good" and "goods" not in d else [f"{who} {d}"]
             return [] if d["why"] in ("none to sell", "no coin", "no food to give") else [f"{who} {d}"]
         return [] if d["roll"] >= d["limit"] else [f"{who} refused under its limit: {d}"]
     goods = d.get("goods")

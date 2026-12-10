@@ -5,6 +5,7 @@ methods were moved here whole from sim.py on 2026-12-03; the log and every promp
 """
 from .goods import bare, count_words, stall_cap, stall_pays, stall_price
 from .sim_base import DEFAULT_STEP_TICKS, TICKS_PER_DAY, TRADE_FAILS, TRADE_INPUT, WORKPLACE, _clamp
+from .sim_choose import KIN_ACTS
 
 FOOD_PRICE = 3
 FARMER_SELL_PRICE = 2
@@ -499,8 +500,10 @@ class Economy:
         sickness can be traced into a shortage. Step 2: the player's buy_good is the same sale by hand (`action`), of
         `units` (one), its yes worded "bought good"."""
         held = a.get("override") or {}
-        if action == "trade" and held.get("how") in ("haggle", "barter", "ask_kin", "ask_kin_food") \
-                and not self._possessed(b):  # choose-1: the mind's own act
+        if action == "trade" and (held.get("how") in KIN_ACTS or held.get("how") in ("haggle", "barter")
+                                  and not self._possessed(b)):  # choose-1: the mind's own act; a maker the player
+            # took meanwhile sells at the posted price as the rule's run does (haggle and barter fall back to a buy),
+            # an ask of kin the player took meanwhile ends unanswered (_choose_settle)
             return self._choose_settle(a, b, eid, parents, held["how"], held["need"], held.get("says"))
         if action == "trade" and held.get("says"):
             self._note(b["id"], f'{a["name"]} came to me and said: "{held["says"]}"')

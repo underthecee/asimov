@@ -66,7 +66,7 @@ from .sim_base import (
     _things_words, offer_empty, offer_side, offer_side_ok,
 )
 from .sim_movement import Movement, ACTIVITY_PLACE
-from .sim_choose import Choose
+from .sim_choose import KIN_ACTS, Choose
 from .sim_economy import (
     Economy, FARMER_SELL_PRICE, FARM_YIELD, FOOD_PRICE, GIFT_COIN, MARKET_KEEP_DAYS, STALL_PARENTS, WORK_WAGE,
 )
@@ -1540,7 +1540,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                     return self._end_step(a, author, *self._deliver(a, b, holder))
                 if do == "trade" and holder.get("asked") is not None:
                     return  # its buy waits on the player's answer (player-ask-1); _settle_ask ends the step
-                if do == "trade" and self._awaits_answer(b) and (
+                if do == "trade" and self._awaits_answer(b) and holder.get("how") not in KIN_ACTS and (
                         not self._goods() or self._sellable(b, self._good_of(b["role"])) > 0):  # economy-1: none
                     # to sell is no question for the player; the run fails at once (_goods_trade)
                     rid = self._hold_ask(a, b, "trade", holder["event"])

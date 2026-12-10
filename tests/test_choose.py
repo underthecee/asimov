@@ -141,3 +141,33 @@ def test_ask_kin_food_is_the_villagers_own_ask_kin_once_a_day_and_never_a_second
             assert not any(x.actor == r.actor and day0 <= x.tick and x.id < r.id and x.data["why"] in asked
                            for x in receipts(sim, "ask_kin"))
     assert receipts(sim, "ask_kin") and not receipts(sim, "kin_food")  # one rule for an ask of kin for food
+
+
+def test_an_ask_of_kin_the_player_took_on_the_way_ends_unanswered():
+    """Review F1 at 44d9a42: a villager walks to kin on a chosen ask; the player takes the kin's body. The body's
+    hands and word are the player's: the ask ends "busy", nothing moves, no roll, and never the rule's sale of
+    the kin's own good (seed 1: a guard or a child, who make nothing; seed 2: a crafter, who makes the tools)."""
+    for act in ("ask_kin", "ask_kin_food"):
+        for seed in (1, 2):
+            sim = world(Picks(act), seed=seed)
+            ag = sim.state["agents"]
+            for _ in range(4000):
+                runs = [a for a in ag if (a["override"] or {}).get("how") == act
+                        and not ag[a["override"]["target"]]["asleep"]]
+                if runs:
+                    break
+                sim.step([])
+            a = runs[0]
+            o, b = a["override"], ag[a["override"]["target"]]
+            inv = {0: dict(a["inv"])}
+            n = len(sim.events)
+            sim.step([{"kind": "possess", "agent": b["id"]}])
+            for _ in range(80):
+                if a["override"] is None or a["override"].get("event") != o["event"]:
+                    break
+                sim.step([])
+            ends = [e.data for e in sim.events[n:] if e.kind == "receipt" and e.actor == a["id"]]
+            assert ends and ends[0] == {"action": "kin_good", "ok": False, "why": "busy", "to": b["id"]}, (act, seed, ends)
+            assert not any(e.kind == "ask" for e in sim.events[n:]), (act, seed)
+            assert all(a["inv"][g] == inv[0][g] for g in ("wood", "tools", "remedy")), (act, seed)  # b may work
+            assert goods_log_violations(sim.events) == [], (act, seed)

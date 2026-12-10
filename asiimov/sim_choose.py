@@ -28,6 +28,7 @@ from .sim_base import DEFAULT_STEP_TICKS, TICKS_PER_DAY
 
 CHOOSE_ATTEMPT = 9  # the choice's mind event, found by the villager, the tick and this (minds.mind_key)
 ACTS = ("buy", "stock_up", "haggle", "barter", "ask_kin", "ask_kin_food", "stall", "go_without")
+KIN_ACTS = ("ask_kin", "ask_kin_food")  # asks of one's own family, never the need's maker
 WHO_ACTS = {"buy": "maker", "stock_up": "maker", "haggle": "maker", "barter": "maker", "ask_kin": "kin", "ask_kin_food": "fam"}
 CHOOSE_LINE = ('For kind=choose: {"thought":"...","act":"' + "|".join(ACTS) + '","who":"a name or nobody",'
                '"says":"what you say to them, or empty"}')
@@ -226,6 +227,9 @@ class Choose:
         rel_b = self._rel(b, a["id"])
         aff, agr = rel_b["affinity"], b["traits"]["agreeableness"]
         roll = self.rng.at(f"choose:{a['id']}:{b['id']}", self.state["tick"], 0, 999)
+        if how in KIN_ACTS and self._possessed(b):  # the player took the kin's body on the way: its hands and its
+            self._note(a["id"], f"{b['name']} was busy and did not answer me")  # word are the player's, never
+            return self._receipt(a, eid, "kin_good", False, "busy", extra=to)  # a rule's or a roll's
         if how == "ask_kin_food":  # the villager's own ask_kin, by its own rule and limits (sim_talk._person_act),
             if self._asked_kin_today(a, self.state["tick"] // TICKS_PER_DAY):  # and never a second ask in a day
                 return self._receipt(a, eid, "ask_kin", False, "already asked", extra=to)
