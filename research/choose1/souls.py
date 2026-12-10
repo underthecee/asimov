@@ -15,6 +15,7 @@ ap.add_argument("--situations", type=int, default=8)
 ap.add_argument("--souls", type=int, default=6)
 ap.add_argument("--samples", type=int, default=3)
 ap.add_argument("--stub", action="store_true")
+ap.add_argument("--tension", action="store_true", help="edit each moment: 2 coin, price 3, first maker liked, second broke their word")
 args = ap.parse_args()
 sys.path.insert(0, args.repo)
 from asiimov import persist, sim_choose
@@ -82,6 +83,17 @@ for si, c in enumerate(sits):
     for d_ in donors(a):
         soul = render_soul({**a, "traits": d_["traits"], "values": d_["values"]})
         prompt = req.prompt.replace(own, soul, 1)
+        if args.tension:
+            import re
+            head, now = prompt.split("# Now (choose)")
+            now = re.sub(r"You hold \d+ coin", "You hold 2 coin", now)
+            now = re.sub(r"costs \d+ coin", "costs 3 coin", now)
+            now = re.sub(r"at \d+ coin a unit", "at 3 coin a unit", now)
+            ms = [l for l in now.split("\n") if l.startswith("- ")]
+            if len(ms) >= 2:
+                now = now.replace(ms[0], ms[0].split(",")[0] + ", you like them, they helped you last winter", 1)
+                now = now.replace(ms[1], ms[1].split(",")[0] + ", they broke their word to you and have not made good", 1)
+            prompt = head + "# Now (choose)" + now
         view = {**req.view, "traits": d_["traits"]}
         for s in range(args.samples):
             r = MindRequest("choose", a["id"], req.tick, prompt, prompt_hash(prompt), view, seed=1000 * si + 10 * d_["id"] + s,

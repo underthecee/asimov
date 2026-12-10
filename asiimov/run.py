@@ -61,6 +61,7 @@ def main():
     ap.add_argument("--llm-url")
     ap.add_argument("--llm-model")
     ap.add_argument("--llm-key")
+    ap.add_argument("--llm-body", type=json.loads, default=None, help="a hosted server's body fields (LLMMind.server)")
     ap.add_argument("--temperature", type=float, default=0.7)
     ap.add_argument("--order", choices=ORDERS, default="id", help="who acts first when agents contest")
     ap.add_argument("--workers", type=int, default=None,
