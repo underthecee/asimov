@@ -181,7 +181,8 @@ VERBS = {
                   reasons=("offered", "gave", "unknown target", "target not here", "target asleep", "not yours to offer",
                            "not theirs to give", "nothing to spare", "bad terms", "hands full", "target hands full",
                            "too many offers", "already traded", "gone",
-                           "due too soon", "due too far", "already promised", "broke word", "too much to promise"),
+                           "due too soon", "due too far", "already promised", "broke word", "too much to promise",
+                           "no use for it"),  # no use for it: economy-1, a good its trade doesn't use
                   label="Offer %s a trade", short="offer a trade", doing="offer a trade", whom="offer %s a trade"),
     # contract-1 (asiimov/contracts.py): the player hands a villager in reach what its body owes them under an open
     # contract, the clause due soonest; or, with none open, what a word it broke to them left owed ("made good").
@@ -191,6 +192,16 @@ VERBS = {
                             "target not here", "target asleep"),
                    label="Hand %s what you owe", short="hand over what you owe", doing="hand over what you owe",
                    whom="hand %s what you owe"),
+    # economy-1 step 2 (asiimov/goods.py), offered only in a world with goods. buy_good: the player's body buys one
+    # unit of a maker's own good, at its posted price, from a maker in reach: a villager's supply run by hand, with
+    # no roll and no words. take_remedy: a sick body takes a remedy it holds (a villager's is taken by rule).
+    "buy_good": _row(("player",), "_do_buy_good", takes="person", needs=BODY + ("reach", "coin"),
+                     reasons=("bought good", "none to sell", "no coin", "makes nothing", "not offered", "unknown target",
+                              "target not here", "target asleep"),
+                     label="Buy from %s", short="buy their goods", doing="buy their goods", whom="buy from %s"),
+    "take_remedy": _row(("player",), "_do_take_remedy", needs=BODY,
+                        reasons=("took remedy", "not sick", "no remedy", "already taken", "not offered"),
+                        label="Take a remedy", doing="take a remedy"),
     # A plan's block or an intent's step, never an action on the menu (go_market is).
     "shop": _row(("mind",), "_do_step", needs=("coin",), kind="activity", step=6,
                  reasons=("heading to market", "bought", "had enough", "no coin", "no stock", "time ran out"),
@@ -259,6 +270,13 @@ REASONS = {
     "kin refused": {"you": "they refused", "to_you": "you said no", "by_them": "%s said no."},
     "no coin": {"you": "you have no coin", "to_you": "they couldn't pay"},
     "none to sell": {"you": "they have none to sell", "to_you": "you had none to sell"},
+    "bought good": {"you": "you buy it", "to_you": "they bought from you"},
+    "makes nothing": {"you": "they make nothing to sell"},
+    "no use for it": {"you": "they have no use for it", "to_you": "you had no use for it"},
+    "took remedy": {"you": "you take a remedy"},
+    "not sick": {"you": "you aren't sick"},
+    "no remedy": {"you": "you have no remedy"},
+    "already taken": {"you": "you already took one for this sickness"},
     "nothing to spare": {"you": "they have nothing to spare", "to_you": "you had nothing to spare",
                          "by_them": "%s had nothing to spare."},
     "refused": {"you": "they refused", "to_you": "you said no", "by_them": "%s said no."},
@@ -365,6 +383,7 @@ THING_ACTS = _names(lambda r: r["takes"] in ("thing", "gift"))            # thin
 HAND_ACTS = _names(lambda r: r["takes"] == "gift")                        # and the person it goes to
 OFFER_ACTS = _names(lambda r: r["takes"] == "offer")                      # deal-1: an act that names a trade's two sides
 SETTLE_ACTS = _names(lambda r: r["handler"] == "_do_settle")              # contract-1: the player hands over what it owes
+GOODS_ACTS = _names(lambda r: r["handler"] in ("_do_buy_good", "_do_take_remedy"))  # economy-1: the player's own buy and dose
 NO_TARGET = [name for name in DELIBERATE_ACTIONS if VERBS[name]["takes"] is None]   # the reply schema's lists
 PERSON_ACTIONS = tuple((name, VERBS[name]["among"]) for name in DELIBERATE_ACTIONS if VERBS[name]["takes"] == "person")
 MENU = {name: VERBS[name]["words"]["menu"] for name in DELIBERATE_ACTIONS}

@@ -169,9 +169,10 @@ def test_no_owe_nothing_beside_the_listeners_own_broken_word_and_it_comes_back_w
     # only the side that owes nothing
     assert sim._tail_owed(me, t, "A." + OWE_NOTHING + " B.") == f"A. You owe {t['name']} nothing. B."
     breach = sim._broken_to(me, t["id"])
-    me["beliefs"][f"late:{t['id']}"] = me["beliefs"].pop(f"broke:{t['id']}")  # (a test's shortcut) made good
-    me["belief_causes"][f"late:{t['id']}"] = me["belief_causes"].pop(f"broke:{t['id']}")
-    assert breach is not None and sim._tail_owed(t, me, "A." + OWE_NOTHING + " B.") == "A." + OWE_NOTHING + " B."
+    for k, v in sim.events[breach].data["owed"].items():  # made good: own-promises-2 reads the record, so a
+        t["inv"][k] += v  # `mended` citing the breach, not a belief moved by hand
+    sim._mend(t, me, breach, None)
+    assert breach is not None and sim._broken_to(me, t["id"]) is None and sim._tail_owed(t, me, "A." + OWE_NOTHING + " B.") == "A." + OWE_NOTHING + " B."
 
 
 def test_no_one_owes_nothing_beside_their_own_broken_word_where_a_promise_is_open():

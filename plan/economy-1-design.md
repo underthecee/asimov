@@ -98,3 +98,59 @@ carry and failed-buy lines grow every prompt.
 **Merge:** after Review PASS, CI green and the new pin, on joon's card (it's a new PR, so no standing approval).
 **Step 2: go.** Bring the deal-1 terms or offer wording change to Steering before touching offer_tail or
 offer_choice. No new reading of words is added without a registered read.
+
+## Steering on step 2a (before Review), 2026-12-09 13:25Z (date -u)
+87 = #195 merged 13:24Z (main 93eef55). 2a goes ahead as described, with these points:
+1. **A remedy can't be a dead good in trade.** As described, "no use for it" takes only a good the villager's trade uses,
+   and no trade uses a remedy, so no villager would ever take one in an offer. A remedy is of use to a villager whose
+   household holds none. The thread may pick "someone in the house is sick" instead, but say which in the PR body.
+2. **buy_good keeps the makers' hold-back rules** of a run: a maker that uses its own good keeps one, and a healer keeps
+   its last remedy. Test both against the player.
+3. **take_remedy is offered only while the body is sick and not yet dosed,** so the player can't waste one by mistake.
+4. **Worlds that move:** only goods worlds with a player. Off worlds and goods worlds without a player must equal 87 but
+   the name (pin both).
+5. **Check 1 v3h runs with a scripted player** who buys, gives and offers goods, so the new offer words and memory lines
+   are read. Every class must be 0.
+6. The view fields go in the PR body under "for the T3 lane". `later` stays food and coin; promises of goods come to
+   Steering as 2b. Number by merge order (88 or 89); merge on joon's card.
+
+## Step 2a as built: the player's side (2026-12-09 13:25Z, date -u)
+Step 1 merged as engine 87 (#195, 13:24Z). Step 2a is the next PR; in a world with goods:
+- **The body needs its inputs.** The body a player holds uses one unit of each input on a working day and works at
+  half pace without, as anyone. No rule runs errands for it: the buying is the player's.
+- **`buy_good`** (target: a maker in reach). One unit of the maker's own good at its posted price. It settles as a
+  villager's supply run does: no roll, no words, a receipt with `goods` and `coin`, or "none to sell" (a maker keeps
+  one unit of a good its own trade uses), "no coin", "makes nothing".
+- **`take_remedy`.** A sick body takes a remedy it holds, once a sickness. A held body's own remedy is never taken by
+  rule; a housemate's is still given to it.
+- **Goods in an offer.** `give` and `want` may count goods beside food and coin. Nothing wanted is a gift and moves at
+  once (a remedy handed to a sick villager is taken on the next tick). Anything else is weighed by the villager's
+  nature as before, a good at its posted price. Two limits refuse at once, in words: "nothing to spare" (a villager
+  keeps one unit of a good its trade uses) and "no use for it" (it takes in trade only a good its trade uses, so
+  goods can't be dumped on someone for coin).
+- **The view.** `need` (inputs the body lacks today), `half_pace`, `sick` (days left), `sick: true` on people in sight
+  who are ill, `offer.buy_good` (makers in reach) and `offer.take_remedy`. Nobody else's stock is sent.
+- **Not in 2a:** a promise of goods (`later` sides stay food and coin; that is 2b, with Steering), any reading of typed
+  words, and the client's own wording of an offer's goods (the T3 lane's offer box).
+- deal-1's terms formula, offer_tail and offer_choice are untouched. `offer_side` words goods from the table, and
+  OFFER_WHY has one new line for "no use for it".
+
+## Steering on #197 (step 2a), 2026-12-09 13:54Z (date -u)
+**Signed off as the next free number at merge: 88 if it lands before #192, else 89.** Conditions: Review PASS at the
+final head, green CI, the pins (worlds without goods = the engine before but the name; goods worlds without a player =
+the engine before but the name, e6f284ef at 87) re-pinned by whichever of #192 and #197 merges second, and check 1 v3i
+(5a56f93b) with every goods class at 0. joon's card after that.
+The six points are met as reported. On point 1, any working adult takes a remedy in an offer and keeps its last one,
+and a child or elder takes one only as a gift. Accepted.
+**v3i's promise/left_out (4 lines) and promise/order (1) don't block #197.** They come from 80's "# My promises", which
+keeps one unmended breach per pair, so a second broken word to the same villager drops out of the list and out of
+"And N more". The goods code doesn't cause it; longer worlds reach it. By the standing rule it is the next numbered fix
+(own-promises-2, the promises thread, repro research/economy1/play/dig_promises.py 2 21 505). Its bar: left_out and
+order at 0 on v3i's 48 worlds and on the standing 36, with no other class moving.
+**own-promises-2, the promises thread's fork (13:54Z):** A, words only. "# My promises" and every other reader of
+breaches list each breach by the listener that no `mended` cites, read from the events, any number per pair. B (refuse
+a plea from one who broke its word and hasn't made good) is declined as a fix. contract-3's halved, keyed yes is the
+designed answer to "would a wronged villager lend again", and it keeps villagers different by nature (drives rule).
+Step 3 will bring more kinds of clause between villagers, so a pair having more than one breach will be normal, and
+reading the record must not assume one. The _broken_to docstring is corrected with it. Worlds move only in prompt text
+where a pair has two breaches; the golden differs by the name alone.
