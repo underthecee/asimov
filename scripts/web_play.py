@@ -1260,8 +1260,8 @@ START_PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{GAME_TITLE}}</title>
 <style nonce="{{NONCE}}">
-:root{color-scheme:light;--ink:#3b2716;--dim:#7a5a3c;--paper:rgba(253,247,232,.92);--paper2:#fbf1da;--timber:#8b6239;--timber2:#6b4526;
---gold:#e9b44c;--leaf:#5f8f3a;--leaf2:#4a7430;--ok:#4f9a3a;--warn:#b7791f;--bad:#b83a2e;--shade:0 10px 30px rgba(74,44,18,.28),0 2px 0 rgba(255,255,255,.5) inset}
+:root{color-scheme:light;--ink:#3b2716;--dim:#7a5a3c;--oak:#5c381c;--oak2:#7a4c27;--oak3:#3f2511;--cream:#e8d5a8;--parch:#fdf6e3;--parch2:#f5e6c3;
+--gold:#e9b44c;--leaf:#5f8f3a;--leaf2:#4a7430;--leaf3:#36561f;--ok:#4f9a3a;--warn:#b7791f;--bad:#b83a2e}
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%}
 body{background:#f3dfa9;color:var(--ink);font:16px/1.5 "Trebuchet MS","Gill Sans","Segoe UI",system-ui,sans-serif;overflow-x:hidden}
@@ -1275,77 +1275,104 @@ background:
  radial-gradient(ellipse 70% 24% at 75% 64%,#9db88a 0 55%,transparent 56%),
  linear-gradient(180deg,#a9cde0 0%,#f6e2ae 38%,#f8d08a 56%,#c9d38f 70%,#7ea24c 100%)}
 body.vista .hero{background:
- linear-gradient(180deg,rgba(255,240,206,.82) 0%,rgba(255,236,196,.45) 24%,rgba(255,232,190,0) 46%,rgba(60,38,18,0) 80%,rgba(60,38,18,.25) 100%),
- url("/art/hill_vista.jpg") center bottom/cover no-repeat,#f3dfa9}
-main{position:relative;z-index:1;max-width:1120px;margin:0 auto;padding:40px 16px 48px}
-.lockup{text-align:center;margin:0 auto 18px;max-width:760px}
-h1{margin:0;font:900 clamp(56px,11vw,112px)/1 Georgia,"Palatino Linotype","Book Antiqua",serif;letter-spacing:.08em;color:#fff4d6;
-text-shadow:0 3px 0 var(--timber2),3px 0 0 var(--timber2),-3px 0 0 var(--timber2),0 -3px 0 var(--timber2),
- 2px 2px 0 var(--timber2),-2px 2px 0 var(--timber2),2px -2px 0 var(--timber2),-2px -2px 0 var(--timber2),0 9px 0 #4a2e16,0 14px 22px rgba(60,30,10,.35)}
-.badge{display:inline-block;margin:14px 0 0;padding:3px 12px;border:2px dashed var(--timber);border-radius:999px;background:rgba(253,247,232,.85);
-color:var(--timber2);font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase}
-.story{margin:16px auto 0;max-width:640px;font:italic 19px/1.55 Georgia,"Palatino Linotype",serif;color:#3a2412;text-shadow:0 1px 0 rgba(255,246,220,.9),0 0 14px rgba(255,240,205,.9)}
-.grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:18px;align-items:start;margin-top:26px}
-.panel{background:var(--paper);border:3px solid var(--timber);border-radius:14px;box-shadow:var(--shade);padding:18px 20px;margin:0 0 18px;
-outline:1px solid rgba(255,255,255,.55);outline-offset:-7px}
-.panel h2{margin:0 0 8px;font:700 21px/1.2 Georgia,serif;color:var(--timber2)}
+ linear-gradient(180deg,rgba(255,238,200,.72) 0%,rgba(255,236,196,.32) 20%,rgba(255,232,190,0) 36%,rgba(50,30,12,0) 70%,rgba(50,30,12,.32) 100%),
+ url("/art/hill_vista.jpg") center 62%/cover no-repeat,#f3dfa9}
+main{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;min-height:100vh;min-height:100dvh;
+max-width:1120px;margin:0 auto;padding:22px 16px 18px}
+.lockup{text-align:center;max-width:760px}
+h1{margin:0;padding-left:.1em;font:900 clamp(50px,8vw,88px)/1 Georgia,"Palatino Linotype","Book Antiqua",serif;letter-spacing:.1em;color:#fff1cc;
+text-shadow:0 3px 0 var(--oak),3px 0 0 var(--oak),-3px 0 0 var(--oak),0 -3px 0 var(--oak),
+ 2px 2px 0 var(--oak),-2px 2px 0 var(--oak),2px -2px 0 var(--oak),-2px -2px 0 var(--oak),0 8px 0 var(--oak3),0 0 28px rgba(255,200,96,.75),0 12px 22px rgba(60,30,10,.3)}
+.badge{display:inline-block;margin:10px 0 0;color:var(--oak2);font:700 11px/1 Georgia,serif;letter-spacing:.32em;text-transform:uppercase;
+text-shadow:0 0 10px rgba(255,240,205,.95)}
+.badge::before,.badge::after{content:"";display:inline-block;width:22px;height:1px;margin:0 10px;vertical-align:middle;background:var(--oak2);opacity:.6}
+.story{margin:8px auto 0;max-width:720px;font:italic 17px/1.5 Georgia,"Palatino Linotype",serif;color:#3a2412;
+text-shadow:0 1px 0 rgba(255,246,220,.9),0 0 12px rgba(255,240,205,.95),0 0 24px rgba(255,236,196,.8)}
+.vale{flex:1 0 clamp(64px,12vh,300px)}
+.dock{position:relative;width:100%;max-width:680px;background:linear-gradient(180deg,var(--parch),var(--parch2));border:4px solid var(--oak);border-radius:12px;
+box-shadow:inset 0 0 0 3px var(--cream),inset 0 0 0 4px rgba(92,56,28,.35),inset 0 2px 10px rgba(122,76,39,.18),
+ 0 0 0 2px #9a6a3a,0 6px 0 var(--oak3),0 18px 36px rgba(40,22,8,.42)}
+.dock.locked{max-width:460px}
+.dock::before,.dock::after{content:"";position:absolute;z-index:2;top:-11px;width:14px;height:14px;border-radius:50%;
+background:radial-gradient(circle at 35% 35%,#f1d9a8,#b8873f 45%,#5c381c 80%);box-shadow:0 1px 0 rgba(0,0,0,.35)}
+.dock::before{left:18px}.dock::after{right:18px}
+.dock h2{margin:0;font:700 19px/1.25 Georgia,serif;color:var(--oak)}
+.dock .bad{margin:0;padding:12px 20px 0;text-align:center}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.dot{width:12px;height:12px;border-radius:50%;background:#b9a283;display:inline-block;box-shadow:0 0 0 2px rgba(255,255,255,.7)}
-.dot.on{background:var(--ok)}.dot.off{background:var(--bad)}
+.dot{width:11px;height:11px;border-radius:50%;background:#b9a283;display:inline-block;box-shadow:0 0 0 2px rgba(255,240,205,.75)}
+.dot.on{background:#7fd05a}.dot.off{background:#e0614f}
 .dim{color:var(--dim)}.bad{color:var(--bad);font-weight:700}.warn{color:var(--warn);font-weight:600}
-.status{display:inline-flex;gap:8px;align-items:center;background:var(--paper2);border:2px solid var(--timber);border-radius:999px;padding:4px 14px}
-#clock{font-weight:700;color:var(--timber2)}
-select,input{background:#fffaf0;color:var(--ink);border:2px solid var(--timber);border-radius:8px;padding:8px 10px;font:inherit;min-width:0;max-width:100%}
-select{flex:1 1 220px}
-button{background:linear-gradient(180deg,#7fb04a,var(--leaf2));color:#fffbe8;border:2px solid #36561f;border-radius:10px;padding:10px 22px;
-font:700 17px/1.2 Georgia,serif;letter-spacing:.02em;cursor:pointer;box-shadow:0 3px 0 #36561f;text-shadow:0 1px 0 rgba(0,0,0,.25)}
-button:hover:not(:disabled){filter:brightness(1.06)}button:active:not(:disabled){transform:translateY(2px);box-shadow:0 1px 0 #36561f}
+.ribbon{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 14px;margin:0;padding:8px 22px 7px;
+background:linear-gradient(180deg,var(--oak2),var(--oak));color:#fbefd2;border-bottom:3px solid var(--cream);border-radius:7px 7px 0 0;
+font-size:14px;text-shadow:0 1px 0 rgba(32,18,8,.5)}
+.status{display:inline-flex;gap:8px;align-items:center}
+#clock{font:700 14px/1.3 Georgia,serif;color:#f6d98e;letter-spacing:.02em}
+#occ{flex:1 0 100%;margin:0;color:var(--cream);font-size:13px;line-height:1.35}
+#occ:empty{display:none}
+select,input{background:#fffaf0;color:var(--ink);border:2px solid var(--oak2);border-radius:8px;padding:8px 10px;font:inherit;min-width:0;max-width:100%;
+box-shadow:inset 0 2px 3px rgba(92,56,28,.15)}
+button{background:linear-gradient(180deg,#8cbb55,var(--leaf2));color:#fffbe8;border:2px solid var(--leaf3);border-radius:10px;padding:10px 22px;
+font:700 17px/1.2 Georgia,serif;letter-spacing:.02em;cursor:pointer;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 3px 0 var(--leaf3);text-shadow:0 1px 0 rgba(0,0,0,.25)}
+button:hover:not(:disabled){filter:brightness(1.06)}button:active:not(:disabled){transform:translateY(2px);box-shadow:0 1px 0 var(--leaf3)}
 button:disabled{background:#d9c9a8;border-color:#b39c78;color:#8a7458;cursor:not-allowed;box-shadow:none;text-shadow:none}
-button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
-#enter{font-size:20px;padding:12px 30px}
-.gate{text-align:center}.gate form{justify-content:center;margin-top:10px}.gate input{flex:1 1 200px;max-width:280px}
-kbd{display:inline-block;min-width:24px;text-align:center;background:#fffaf0;border:2px solid var(--timber);border-bottom-width:4px;border-radius:6px;
-padding:0 6px;font:700 13px/20px ui-monospace,Menlo,monospace;color:var(--timber2)}
-table{border-collapse:collapse;width:100%}td{padding:4px 10px 4px 0;vertical-align:middle}td:first-child{white-space:nowrap}
-.more{margin:10px 0 0;font-size:13px}
-.hidden{display:none}
-#spots{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;margin-top:10px}
-button.spot{display:flex;gap:12px;align-items:center;width:100%;text-align:left;background:#fffaf0;color:var(--ink);border:2px solid #c9a77c;
-box-shadow:0 3px 0 #c9a77c;border-radius:12px;font-family:inherit;font-weight:400;font-size:15px;line-height:1.35;letter-spacing:0;padding:10px 12px;text-shadow:none}
-button.spot:hover{border-color:var(--timber);background:#fff6e2}
-button.spot.active{border-color:var(--leaf);box-shadow:0 3px 0 var(--leaf2),0 0 0 3px rgba(127,176,74,.35)}
-.spot canvas{flex:0 0 48px;width:48px;height:48px;image-rendering:pixelated;image-rendering:crisp-edges;background:radial-gradient(circle at 50% 70%,#e7efc8,#c9dca0);
-border:2px solid #c9a77c;border-radius:10px}
-.spot .who{display:block;min-width:0}.spot strong,.spot span{display:block}.spot strong{font:700 16px/1.2 Georgia,serif;color:var(--timber2)}
-.spot em{font-style:normal;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--leaf2)}
-.spot span{color:var(--dim);font-size:14px}
-#situation{margin:10px 0 0;padding:8px 12px;border-left:4px solid var(--gold);background:rgba(255,246,222,.8);border-radius:0 8px 8px 0}
-#situation:empty{display:none}#situation p{margin:2px 0}
-#pick{margin-top:6px}
-@media (max-width:820px){.grid{grid-template-columns:minmax(0,1fr)}main{padding-top:28px}.story{font-size:17px}}
-@media (max-width:420px){.panel{padding:14px}#enter{width:100%}#spots{grid-template-columns:minmax(0,1fr)}td:first-child{white-space:normal}}
+button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.gate{padding:18px 22px 20px;text-align:center}
+.gate p{margin:2px 0 12px;font:italic 15px/1.4 Georgia,serif}
+.gate form{flex-wrap:nowrap}.gate input{flex:1 1 auto;width:100%}.gate button{flex:0 0 auto;padding:9px 16px;font-size:16px}
+.spotbox{padding:12px 20px 2px}
+.spotbox h2{display:inline;margin-right:8px}
+#spotnote{display:inline;margin:0;font-size:13px}
+#spots{margin-top:8px}
+#spots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;max-height:236px;overflow-y:auto;padding:2px 2px 4px}
+button.spot{display:flex;gap:10px;align-items:center;width:100%;min-width:0;text-align:left;background:#fffaf0;color:var(--ink);border:2px solid #c9a77c;
+box-shadow:0 3px 0 #c9a77c;border-radius:10px;font-family:inherit;font-weight:400;font-size:14px;line-height:1.3;letter-spacing:0;padding:8px 10px;text-shadow:none}
+button.spot:hover{border-color:var(--oak2);background:#fff6e2}
+button.spot.active{border-color:var(--leaf);background:#f6fbe9;box-shadow:0 3px 0 var(--leaf2),0 0 0 3px rgba(127,176,74,.35)}
+.spot canvas{flex:0 0 44px;width:44px;height:44px;image-rendering:pixelated;image-rendering:crisp-edges;background:radial-gradient(circle at 50% 70%,#e7efc8,#c9dca0);
+border:2px solid #c9a77c;border-radius:8px}
+.spot .who{display:block;min-width:0;overflow-wrap:anywhere}.spot strong{display:inline;font:700 15px/1.2 Georgia,serif;color:var(--oak)}
+.spot em{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;background:#e5efd2;color:var(--leaf3);font:700 10px/16px "Trebuchet MS",sans-serif;
+letter-spacing:.08em;text-transform:uppercase;vertical-align:2px}
+.spot span span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin-top:2px;color:var(--dim);font-size:13px}
+.play{padding:10px 20px 12px}
+#situation{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin:0 0 10px;padding:5px 10px;border-left:4px solid var(--gold);
+background:rgba(255,246,222,.85);border-radius:0 8px 8px 0;font-size:13.5px;line-height:1.4}
+#situation:empty{display:none}#situation p{display:inline;margin:0}#situation p+p::before{content:" · "}
+#wholabel{display:block;margin:0 0 4px;font:italic 14px/1.3 Georgia,serif;color:var(--dim)}
+.bar{display:flex;gap:10px;align-items:center}
+.bar select,.bar input{flex:1 1 auto;width:100%}
+#pinned{flex:1 1 auto;font:700 17px/1.3 Georgia,serif;color:var(--oak)}
+#enter{flex:0 0 auto;font-size:19px;padding:11px 26px;background:linear-gradient(180deg,#93c35a,#5d8f36 55%,var(--leaf2));
+box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 4px 0 var(--leaf3),0 6px 12px rgba(54,86,31,.3)}
+#enter::before{content:"\\2766";display:inline-block;margin-right:8px;font-size:15px;color:#e6f3c6;vertical-align:1px}
+#enter:disabled::before{color:#a58f6e}
+.fine{margin:8px 0 0;font-size:12.5px;line-height:1.4;color:var(--dim)}
+#why{color:var(--warn);font-weight:700}#why:not(:empty)::after{content:" "}
+#mobile{margin:6px 0 0;font-size:13px}
+.controls-drawer{position:absolute;top:14px;right:14px;z-index:5;max-width:calc(100vw - 28px)}
+.controls-drawer summary{display:block;width:max-content;margin-left:auto;list-style:none;cursor:pointer;padding:6px 14px 6px 8px;border-radius:999px;
+background:linear-gradient(180deg,var(--oak2),var(--oak));border:2px solid var(--cream);color:#fbefd2;font:700 14px/20px Georgia,serif;letter-spacing:.04em;
+box-shadow:0 0 0 2px var(--oak3),0 4px 10px rgba(40,22,8,.35);text-shadow:0 1px 0 rgba(32,18,8,.5)}
+.controls-drawer summary::-webkit-details-marker{display:none}
+.controls-drawer summary::before{content:"?";display:inline-block;width:20px;height:20px;margin-right:7px;border-radius:50%;background:var(--cream);color:var(--oak);
+text-align:center;font:900 13px/20px Georgia,serif;text-shadow:none}
+.controls-drawer[open] summary{background:linear-gradient(180deg,#8a5a30,var(--oak2))}
+.keys{width:min(360px,calc(100vw - 28px));margin-top:8px;padding:12px 16px 14px;background:linear-gradient(180deg,var(--parch),var(--parch2));
+border:3px solid var(--oak);border-radius:10px;box-shadow:inset 0 0 0 2px var(--cream),0 0 0 2px #9a6a3a,0 12px 28px rgba(40,22,8,.4);font-size:14px}
+.keys h2{margin:0 0 6px;font:700 17px/1.25 Georgia,serif;color:var(--oak)}
+kbd{display:inline-block;min-width:24px;text-align:center;background:#fffaf0;border:2px solid var(--oak2);border-bottom-width:4px;border-radius:6px;
+padding:0 6px;font:700 13px/20px ui-monospace,Menlo,monospace;color:var(--oak)}
+table{border-collapse:collapse;width:100%}td{padding:3px 10px 3px 0;vertical-align:middle}td:first-child{white-space:nowrap}
+.more{margin:8px 0 0;font-size:12.5px}
+.hidden{display:none!important}
+@media (max-width:620px){main{padding-top:64px}.story{font-size:15.5px}.story br{display:none}.spotbox h2,#spotnote{display:block}
+#spots{grid-template-columns:minmax(0,1fr);max-height:none}
+.vale{flex-basis:clamp(60px,14vh,200px)}}
+@media (max-width:420px){.gate{padding:16px 14px 18px}.gate form{flex-wrap:wrap}.gate button{width:100%}.spotbox,.play{padding-left:14px;padding-right:14px}
+.ribbon{padding:8px 14px 7px}.bar{flex-wrap:wrap}#enter{width:100%}td:first-child{white-space:normal}}
 @media (prefers-reduced-motion:no-preference){button{transition:filter .15s,transform .05s}}
-</style></head><body class="{{VISTA}}"><div class="hero" aria-hidden="true"></div><main>
-<header class="lockup"><h1>{{GAME_TITLE}}</h1><span class="badge">working title</span>
-<p class="story">Down in the valley, twenty-five neighbours keep their own count of every favour, debt and rumour.
-Step into one villager's boots for a day: walk the lanes, hear what people say, and talk your way through what they owe.
-Every promise you make stays on the books.</p></header>
-{{BAD}}
-<div class="grid"><div>
-<section class="panel gate" id="invitebox"><h2>An invitation opens the valley gate</h2>
-<p class="dim">Open the link you were given, or write the code here:</p>
-<form method="get" action="/" class="row"><input name="invite" autocomplete="off" placeholder="invite code" aria-label="invite code"><button type="submit">Open the gate</button></form></section>
-<section class="panel" id="worldbox"><div class="row"><span class="status"><span class="dot" id="dot"></span><strong id="live">Checking the village…</strong></span>
-<span id="clock"></span></div><p id="occ" class="dim"></p></section>
-<section class="panel hidden" id="spotbox"><h2>Who will you be today?</h2><p class="dim" id="spotnote"></p><div id="spots"></div></section>
-<section class="panel" id="playbox"><div class="row" id="pick"><label for="who" id="wholabel">Or step into anyone in the valley</label>
-<select id="who" class="hidden"></select><input id="whonum" class="hidden" type="number" min="0" step="1" aria-label="villager number">
-<strong id="pinned" class="hidden"></strong></div>
-<div id="situation" class="dim"></div>
-<p class="row"><button id="enter" disabled>Enter Village</button><span class="dim" id="why"></span></p>
-<p class="dim">Closing the tab releases your villager to live on by themselves.</p>
-<p class="warn hidden" id="mobile">This needs a keyboard: on a phone or tablet it will not play well.</p></section>
-</div><aside class="panel"><h2>How to get around</h2><table>
+</style></head><body class="{{VISTA}}"><div class="hero" aria-hidden="true"></div>
+<details class="controls-drawer"><summary>Controls</summary><div class="keys"><h2>How to get around</h2><table>
 <tr><td><kbd>Enter</kbd></td><td><strong>talk</strong>: the main way to act</td></tr>
 <tr><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows / click</td><td>walk</td></tr>
 <tr><td><kbd>E</kbd></td><td>use or take what is near</td></tr>
@@ -1355,7 +1382,26 @@ Every promise you make stays on the books.</p></header>
 <tr><td><kbd>Esc</kbd></td><td>menu, close a box</td></tr>
 </table>
 <p class="more dim"><kbd>1</kbd>–<kbd>9</kbd> pick a choice · <kbd>Y</kbd>/<kbd>N</kbd> answer · <kbd>R</kbd> rejoin · wheel zooms · <kbd>F11</kbd> full screen</p>
-</aside></div>
+</div></details>
+<main>
+<header class="lockup"><h1>{{GAME_TITLE}}</h1><span class="badge">working title</span>
+<p class="story">Down in the valley, twenty-five neighbours keep count of every favour, debt and rumour.<br>
+Step into one villager's boots for a day. Every promise you make stays on the books.</p></header>
+<div class="vale" aria-hidden="true"></div>
+<div class="dock" id="dock">{{BAD}}
+<section class="gate" id="invitebox"><h2>Speak the valley word</h2>
+<p class="dim">An invitation opens the valley gate: open the link you were given, or write its code here.</p>
+<form method="get" action="/" class="row"><input name="invite" autocomplete="off" placeholder="invite code" aria-label="invite code"><button type="submit">Open the gate</button></form></section>
+<div class="ribbon" id="worldbox"><span class="status"><span class="dot" id="dot"></span><strong id="live">Checking the village…</strong></span>
+<span id="clock"></span><p id="occ"></p></div>
+<section class="spotbox hidden" id="spotbox"><h2>Who will you be today?</h2><p class="dim" id="spotnote"></p><div id="spots"></div></section>
+<section class="play" id="playbox"><div id="situation" class="dim"></div>
+<label for="who" id="wholabel">Or step into anyone in the valley</label>
+<div class="bar" id="pick"><select id="who" class="hidden"></select><input id="whonum" class="hidden" type="number" min="0" step="1" aria-label="villager number">
+<strong id="pinned" class="hidden"></strong><button id="enter" disabled>Enter Village</button></div>
+<p class="fine"><span id="why"></span>Closing the tab releases your villager to live on by themselves.</p>
+<p class="warn hidden" id="mobile">This needs a keyboard: on a phone or tablet it will not play well.</p></section>
+</div>
 </main>
 <script nonce="{{NONCE}}">
 "use strict";
@@ -1436,6 +1482,7 @@ function render(s) {
   const g = s.gateway || {};
   const needInvite = !!g.invite && !g.invite_ok;
   show($("invitebox"), needInvite);
+  $("dock").classList.toggle("locked", needInvite);
   show($("worldbox"), !needInvite);
   show($("playbox"), !needInvite);
   if (needInvite) { show($("spotbox"), false); $("enter").disabled = true; return; }
@@ -1513,7 +1560,7 @@ function spotlight(s, g) {
     spotKey = key;
     const box = $("spots");
     box.textContent = "";
-    $("spotnote").textContent = "These neighbours have something going on right now. Pick one, or choose anyone below.";
+    $("spotnote").textContent = "These neighbours have something going on right now.";
     for (const x of sug) {
       const b = document.createElement("button");
       b.type = "button";

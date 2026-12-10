@@ -16,14 +16,15 @@ ART_GD = os.path.join(ROOT, "client", "godot", "scripts", "art.gd")
 
 SIZES = {name: (256, 160) for name in ("char_base", "char_skin", "char_tunic", "char_hair_0", "char_hair_1", "char_hair_2")}
 SIZES.update({name: (32, 32) for name in ("person_base", "person_skin", "person_tunic", "person_hair_0", "person_hair_1",
-                                          "person_hair_2", "villager_base", "villager_tint", "well", "fence", "grass",
+                                          "person_hair_2", "villager_base", "villager_tint", "fence", "grass",
                                           "soft_grass_0", "soft_grass_1", "soft_grass_2", "soft_grass_3", "soft_grass_4",
                                           "dirt", "soft_dirt", "cobble", "soft_cobble", "woodsfloor", "soft_woods", "crops")})
 SIZES.update({name: (320, 64) for name in ("portrait_base", "portrait_skin", "portrait_tunic", "portrait_hair_0",
                                            "portrait_hair_1", "portrait_hair_2")})
-SIZES.update({"emote": (176, 16), "things": (80, 16), "goods": (48, 16), "map_icons": (112, 16), "cottage_base": (64, 64),
-              "cottage_roof": (64, 64), "cottage_glow": (64, 64), "stall": (48, 48), "workshop": (64, 64),
-              "tree_trunk": (48, 64), "tree_crown": (48, 64), "lantern": (16, 32), "parchment": (48, 48),
+SIZES.update({"emote": (176, 16), "things": (80, 16), "goods": (48, 16), "map_icons": (112, 16), "cottage_base": (96, 96),
+              "cottage_roof": (96, 96), "cottage_glow": (96, 96), "stall": (64, 64), "workshop": (96, 96), "well": (48, 48),
+              "tree_trunk": (64, 80), "tree_crown": (64, 80), "lantern": (16, 32), "parchment": (48, 48),
+              "things_hd": (160, 32), "props": (96, 32), "edge_dirt": (64, 32), "curb_cobble": (64, 32), "path_tile": (32, 32),
               "map_pin": (16, 24), "icon_food": (16, 16), "icon_coin": (16, 16), "icon_sun": (16, 16), "icon_moon": (16, 16)})
 LOOKS = {0: (1, 0, 4), 1: (0, 2, 1), 2: (3, 0, 3), 3: (2, 0, 0), 4: (1, 1, 2), 5: (0, 0, 4), 29: (0, 0, 1), 99: (2, 1, 0)}
 

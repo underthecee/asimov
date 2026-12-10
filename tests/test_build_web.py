@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import stat
 import sys
 import zipfile
@@ -29,7 +30,8 @@ skip = os.environ.get("FAKE_GODOT_SKIP", "")
 for ext in ("html", "js", "wasm", "pck"):
     if ext != skip:
         with open(os.path.join(out, "index." + ext), "wb") as f:
-            f.write(b"x")
+            f.write(open(os.environ["FAKE_GODOT_HTML"], "rb").read() if ext == "html" and os.environ.get("FAKE_GODOT_HTML")
+                    else b"x")
 if os.environ.get("FAKE_GODOT_PACK") == "1":
     pack = os.path.join(project, "bundled", "playback.json.gz")
     with open(os.path.join(out, "index.pck"), "wb") as f:
@@ -126,6 +128,136 @@ def test_export_restores_presets_and_stamps_the_build(tmp_path):
         assert (out / name).stat().st_size > 0
     stamp = json.loads((out / ".asiimov-build.json").read_text())
     assert set(stamp) == {"git_sha", "built_at"} and stamp["built_at"].endswith("Z")
+
+
+# Godot 4.3's web shell (export template godot.html) as the export writes it, its boot script cut to the lines that
+# drive the loading screen.
+GODOT_INDEX = """<!DOCTYPE html>
+<html lang="en">
+\t<head>
+\t\t<meta charset="utf-8">
+\t\t<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
+\t\t<title>asiimov client</title>
+\t\t<style>
+html, body, #canvas {
+\tmargin: 0;
+\tpadding: 0;
+\tborder: 0;
+}
+
+body {
+\tcolor: white;
+\tbackground-color: black;
+\toverflow: hidden;
+\ttouch-action: none;
+}
+
+#status {
+\tbackground-color: #242424;
+\tdisplay: flex;
+\tvisibility: hidden;
+}
+
+#status-splash {
+\tmax-height: 100%;
+\tmax-width: 100%;
+\tmargin: auto;
+}
+
+#status-progress {
+\tbottom: 10%;
+\twidth: 50%;
+\tmargin: 0 auto;
+}
+\t\t</style>
+\t\t
+\t</head>
+\t<body>
+\t\t<canvas id="canvas">
+\t\t\tYour browser does not support the canvas tag.
+\t\t</canvas>
+
+\t\t<noscript>
+\t\t\tYour browser does not support JavaScript.
+\t\t</noscript>
+
+\t\t<div id="status">
+\t\t\t<img id="status-splash" src="index.png" alt="">
+\t\t\t<progress id="status-progress"></progress>
+\t\t\t<div id="status-notice"></div>
+\t\t</div>
+
+\t\t<script src="index.js"></script>
+\t\t<script>
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"executable":"index","fileSizes":{"index.pck":1,"index.wasm":1}};
+const engine = new Engine(GODOT_CONFIG);
+(function () {
+\tconst statusOverlay = document.getElementById('status');
+\tconst statusProgress = document.getElementById('status-progress');
+\tconst statusNotice = document.getElementById('status-notice');
+\tstatusOverlay.style.visibility = 'visible';
+\tstatusProgress.style.display = 'block';
+\tengine.startGame({}).then(() => { statusOverlay.remove(); });
+}());
+\t\t</script>
+\t</body>
+</html>
+"""
+SCRIPTS = re.compile(r"<script\b.*?</script>", re.S)
+
+
+def test_style_index_html_dresses_the_loading_screen_and_leaves_godots_boot_alone(tmp_path):
+    (tmp_path / "index.html").write_text(GODOT_INDEX, encoding="utf-8")
+    assert bw.style_index_html(str(tmp_path)) is True
+    out = (tmp_path / "index.html").read_text(encoding="utf-8")
+    head, body = out.split("</head>")
+    assert "<title>VALLEY</title>" in head and "asiimov client" not in out
+    assert "#242424" not in out and "background-color: black" not in out
+    assert "linear-gradient(180deg, #f3d79e 0%, #e7c07b 55%, #5b7a3f 100%)" in head
+    assert "object-fit: cover" in head and "object-position: center bottom" in head
+    for part in ("::-webkit-progress-bar", "::-webkit-progress-value", "::-moz-progress-bar",
+                 "linear-gradient(90deg, #d48c28, #f2c85b)", "bottom: 11%", "width: min(76vw, 380px)"):
+        assert part in head, part
+    assert head.count("<style>") == 1 and head.count("</style>") == 1
+    # Godot's boot script, canvas and status ids are as they were; one caption sits inside #status
+    assert SCRIPTS.findall(out) == SCRIPTS.findall(GODOT_INDEX)
+    for i in ("canvas", "status", "status-splash", "status-progress", "status-notice", "status-label"):
+        assert body.count(f'id="{i}"') == 1, i
+    status = body[body.index('<div id="status">'):body.index('<div id="status-notice">')]
+    assert status.index('id="status-label"') < status.index('id="status-progress"')
+    assert body.replace(bw.LOADING_LABEL + "\n\t\t\t", "") == GODOT_INDEX.split("</head>")[1]
+    # nothing outside the build: the splash is index.png, beside index.html
+    for outside in ("http://", "https://", "//", "url(", "@import", "@font-face"):
+        assert outside not in out.replace('<!DOCTYPE html>', ""), outside
+    # again: the same bytes
+    assert bw.style_index_html(str(tmp_path)) is True
+    assert (tmp_path / "index.html").read_text(encoding="utf-8") == out
+
+
+def test_style_index_html_leaves_a_page_that_is_not_godots_shell(tmp_path):
+    (tmp_path / "index.html").write_bytes(b"x")
+    assert bw.style_index_html(str(tmp_path)) is False
+    assert (tmp_path / "index.html").read_bytes() == b"x"
+
+
+def test_the_loading_screen_names_the_start_pages_title():
+    with open(os.path.join(HERE, "..", "scripts", "web_play.py"), encoding="utf-8") as f:
+        wp_title = re.search(r'^GAME_TITLE = "([^"]*)"', f.read(), re.M).group(1)
+    assert bw.GAME_TITLE == wp_title == "VALLEY"
+
+
+def test_export_styles_the_loading_screen_before_stamping(tmp_path, monkeypatch):
+    project, presets, godot = _project(tmp_path)
+    shell = tmp_path / "godot.html"
+    shell.write_text(GODOT_INDEX, encoding="utf-8")
+    monkeypatch.setenv("FAKE_GODOT_HTML", str(shell))
+    out = tmp_path / "out"
+    bw.export_web(godot, str(project), str(out))
+    page = (out / "index.html").read_text(encoding="utf-8")
+    assert "<title>VALLEY</title>" in page and "#242424" not in page and bw.LOADING_LABEL in page
+    assert SCRIPTS.findall(page) == SCRIPTS.findall(GODOT_INDEX)
+    assert set(json.loads((out / ".asiimov-build.json").read_text())) == {"git_sha", "built_at"}
+    assert (project / "export_presets.cfg").read_bytes() == presets
 
 
 def test_export_fails_on_a_missing_output(tmp_path, monkeypatch):

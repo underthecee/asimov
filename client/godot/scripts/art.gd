@@ -63,9 +63,27 @@ static func grass_kind(x: int, y: int) -> int:
 	return 3 if h == 0 else (4 if h == 1 else (2 if h <= 4 else (1 if h <= 13 else 0)))
 
 
-static func path(ci: CanvasItem, a: Vector2, b: Vector2, width: float) -> void:
-	ci.draw_line(a, b, Color(0.77, 0.63, 0.43), width)
-	ci.draw_line(a, b, Color(0.66, 0.52, 0.35), maxf(width * 0.35, 1.0))
+static func path(ci: CanvasItem, a: Vector2, b: Vector2, width: float, clip := Rect2()) -> void:
+	## A village footpath from `a` to `b`: close up, worn grass either side and path_tile's sandy pebbles and
+	## stepping stones laid along it (stamped under a turn, so it needs no texture repeat), only the stamps that
+	## touch `clip` given one; from afar, two lines.
+	var t := tex("path_tile")
+	var d := b - a
+	if t == null or width < 8.0 or d.length() < 1.0:
+		ci.draw_line(a, b, Color(0.77, 0.63, 0.43), width)
+		ci.draw_line(a, b, Color(0.66, 0.52, 0.35), maxf(width * 0.35, 1.0))
+		return
+	ci.draw_line(a, b, Color(0.36, 0.5, 0.22, 0.22), width * 1.45)  # the grass worn thin beside it
+	var n := ceili(d.length() / width)
+	var along := d / d.length()
+	var near := clip.grow(width) if clip.size != Vector2.ZERO else Rect2()
+	ci.draw_set_transform(a, d.angle(), Vector2.ONE)
+	for i in n:
+		if near.size != Vector2.ZERO and not near.has_point(a + along * width * (i + 0.5)):
+			continue
+		var w := minf(width, d.length() - i * width)
+		ci.draw_texture_rect_region(t, Rect2(i * width, -width / 2.0, w, width), Rect2(0, 0, 32.0 * w / width, 32))
+	ci.draw_set_transform(Vector2.ZERO)
 
 
 static func _fill(ci: CanvasItem, rect: Rect2, name: String, tile_px: float, clip := Rect2()) -> void:
@@ -88,78 +106,251 @@ static func _sprite(ci: CanvasItem, name: String, centre: Vector2, px: float, mo
 		ci.draw_texture_rect(t, Rect2(centre - Vector2(px, px) / 2.0, Vector2(px, px)), false, mod)
 
 
+static var _oval := PackedVector2Array()
+
+
+static func shadow(ci: CanvasItem, at: Vector2, rx: float, ry: float, alpha := 0.24) -> void:
+	## A soft oval contact shadow on the ground centred at `at`: what makes a house, a tree or a crate sit on it.
+	## Two plain polygons, no transform, so a screen of them batches.
+	if _oval.is_empty():
+		for i in 16:
+			_oval.append(Vector2.from_angle(TAU * i / 16.0))
+	for ring in [[1.0, 0.55], [0.8, 0.45]]:
+		var pts := PackedVector2Array()
+		pts.resize(16)
+		for i in 16:
+			pts[i] = at + _oval[i] * Vector2(rx, ry) * float(ring[0])
+		ci.draw_colored_polygon(pts, Color(0.1, 0.12, 0.05, alpha * float(ring[1])))
+
+
+static func _edge(ci: CanvasItem, sheet: String, rect: Rect2, tile_px: float, sides := [true, true, true, true]) -> void:
+	## An organic border round `rect` from a 64x32 sheet (edge_dirt: grass tufts over a yard's edge; curb_cobble:
+	## a plaza's curb stones): its left cell laid along each side, straddling it with the inside below its middle
+	## row, turned for each side; its right cell on each corner. `sides`: top, bottom, left, right.
+	var t := tex(sheet)
+	if t == null or tile_px < 6.0:
+		return
+	var runs := [[rect.position, 0.0, Vector2.ONE, rect.size.x], [Vector2(rect.position.x, rect.end.y), 0.0, Vector2(1, -1), rect.size.x],
+			[Vector2(rect.position.x, rect.end.y), -PI / 2.0, Vector2.ONE, rect.size.y], [Vector2(rect.end.x, rect.position.y), PI / 2.0, Vector2.ONE, rect.size.y]]
+	for i in 4:
+		if not sides[i]:
+			continue
+		var r: Array = runs[i]
+		ci.draw_set_transform(r[0], r[1], r[2])
+		var x := 0.0
+		while x < float(r[3]) - 0.5:
+			var w := minf(tile_px, float(r[3]) - x)
+			ci.draw_texture_rect_region(t, Rect2(x, -tile_px / 2.0, w, tile_px), Rect2(0, 0, 32.0 * w / tile_px, 32))
+			x += tile_px
+	ci.draw_set_transform(Vector2.ZERO)
+	for c in [rect.position, Vector2(rect.end.x, rect.position.y), Vector2(rect.position.x, rect.end.y), rect.end]:
+		ci.draw_texture_rect_region(t, Rect2(c - Vector2(tile_px, tile_px) / 2.0, Vector2(tile_px, tile_px)), Rect2(32, 0, 32, 32))
+
+
+# Where make_art.py's buildings stand in their pictures: the row of the front threshold (a body south of it is
+# drawn in front, north of it behind), and the chimney's top, as fractions of the picture.
+const COTTAGE_FOOT := 93.0 / 96.0
+const COTTAGE_CHIMNEY := Vector2(69.5 / 96.0, 2.0 / 96.0)
+const WORKSHOP_FOOT := 88.0 / 96.0
+const WORKSHOP_CHIMNEY := Vector2(14.5 / 96.0, 3.0 / 96.0)
+const STALL_FOOT := 61.0 / 64.0
+const WELL_FOOT := 45.0 / 48.0
+const TREE_FOOT := 77.0 / 80.0
+const PROPS := {"bush": 0, "barrels": 1, "planter": 2}
+
+
 static func place(ci: CanvasItem, name: String, rect: Rect2, tile_px: float, clip := Rect2()) -> bool:
-	## Draws one place; false if the art is missing (the caller draws its plain rect). `clip`: see _cells; given
-	## one, the place is drawn for a close-up.
+	## Draws one place, its ground and then what stands on it back to front; false if the art is missing (the
+	## caller draws its plain rect). `clip`: see _cells; given one, the place is drawn for a close-up. The clean
+	## view draws place_ground and sorts place_sprites in with the people instead (map_view._draw_game).
+	if not place_ground(ci, name, rect, tile_px, clip):
+		return false
+	var sprites := place_sprites(name, rect, tile_px, clip)
+	sprites.sort_custom(func(a, b): return a["y"] < b["y"])
+	for sp in sprites:
+		sp["draw"].call(ci, 1.0)
+	return true
+
+
+static func place_ground(ci: CanvasItem, name: String, rect: Rect2, tile_px: float, clip := Rect2()) -> bool:
+	## A place's ground: its fill, close up its organic border (grass tufts over a yard's edge, curb stones round
+	## the plaza, a split-rail fence round the field) and the soft shadows its buildings cast. False with no art.
 	if tex("grass") == null:
 		return false
+	var close := clip.size != Vector2.ZERO
+	if name.begins_with("home"):
+		if close:  # close up, a home is its yard with the cottage at the back, so the family stands before it
+			_fill(ci, rect, "dirt", tile_px, clip)
+			_edge(ci, "edge_dirt", rect, tile_px)
+			var home := home_rect(name, rect, clip)
+			shadow(ci, Vector2(home.get_center().x, home.position.y + home.size.y * COTTAGE_FOOT), home.size.x * 0.52, tile_px * 0.42, 0.3)
+	elif name == "plaza":
+		_fill(ci, rect, "cobble", tile_px, clip)
+		if close:
+			_edge(ci, "curb_cobble", rect, tile_px)
+	elif name == "field":
+		_fill(ci, rect, "crops", tile_px, clip)
+		if close:
+			_field_fence(ci, rect, tile_px, true)
+	elif name == "woods":
+		_fill(ci, rect, "woods" if close and tex("soft_woods") != null else "woodsfloor", tile_px, clip)
+		if close:
+			_edge(ci, "edge_dirt", rect, tile_px)
+	else:
+		_fill(ci, rect, "dirt", tile_px, clip)
+		if close:
+			_edge(ci, "edge_dirt", rect, tile_px)
+	return true
+
+
+static func place_sprites(name: String, rect: Rect2, tile_px: float, clip := Rect2()) -> Array:
+	## What stands on a place, each {y: where its foot is on screen, rect: what it covers, draw: func(ci, alpha)}
+	## for the caller to draw back to front among the people: cottages, the workshop, the stalls, the well, the
+	## lantern posts, a few props, the trees. Only those that touch `clip`, given one.
+	var out := []
 	var c := rect.get_center()
 	var s := minf(rect.size.x, rect.size.y)
 	var close := clip.size != Vector2.ZERO
 	if name.begins_with("home"):
-		# close up, a home is its yard with the cottage at the back, so the family stands before it, not on its roof
-		if close:
-			_fill(ci, rect, "dirt", tile_px, clip)
 		var home := home_rect(name, rect, clip)
 		var base := "cottage_base" if tex("cottage_base") != null else "house_base"
 		var roof := "cottage_roof" if tex("cottage_roof") != null else "house_roof"
-		if tex(base) != null:
-			ci.draw_texture_rect(tex(base), home, false)
-		if tex(roof) != null:
-			ci.draw_texture_rect(tex(roof), home, false, roof_tint(name))
+		var tint := roof_tint(name)
+		out.append({"y": home.position.y + home.size.y * COTTAGE_FOOT, "rect": home, "occludes": true, "draw": func(ci: CanvasItem, a: float):
+			if tex(base) != null:
+				ci.draw_texture_rect(tex(base), home, false, Color(1, 1, 1, a))
+			if tex(roof) != null:
+				ci.draw_texture_rect(tex(roof), home, false, Color(tint, a))})
+		if close:  # a flowering bush by the cottage and a planter or barrels on the other side, steady per home
+			var h := absi(hash(name + "~props"))
+			var foot := home.position.y + home.size.y * COTTAGE_FOOT
+			out.append(_prop("bush" if h % 3 != 2 else "planter", Vector2(home.position.x - tile_px * 0.35, foot - tile_px * 0.15), tile_px))
+			out.append(_prop("barrels" if h % 2 == 0 else "planter", Vector2(home.end.x + tile_px * 0.4, foot - tile_px * 0.1), tile_px))
 	elif name == "plaza":
-		_fill(ci, rect, "cobble", tile_px, clip)
-		_sprite(ci, "well", c, minf(s * 0.5, tile_px * 2.5))  # a close-up's tiles are large: the well stays a well
-		_lantern_posts(ci, name, rect, tile_px)
+		var wpx := minf(s * 0.5, tile_px * 2.5)  # a close-up's tiles are large: the well stays a well
+		var wr := Rect2(c - Vector2(wpx, wpx) / 2.0, Vector2(wpx, wpx))
+		out.append({"y": wr.position.y + wpx * WELL_FOOT, "rect": wr, "occludes": true, "draw": func(ci: CanvasItem, a: float):
+			shadow(ci, Vector2(wr.get_center().x, wr.position.y + wpx * WELL_FOOT - wpx * 0.04), wpx * 0.46, wpx * 0.14)
+			if tex("well") != null:
+				ci.draw_texture_rect(tex("well"), wr, false, Color(1, 1, 1, a))})
+		if close:
+			out.append(_prop("planter", rect.position + Vector2(tile_px * 2.2, tile_px * 0.8), tile_px))
+			out.append(_prop("planter", Vector2(rect.end.x - tile_px * 2.2, rect.position.y + tile_px * 0.8), tile_px))
+		out += _lantern_posts(name, rect, tile_px)
 	elif name == "market":
-		_fill(ci, rect, "dirt", tile_px, clip)
+		var spx := minf(rect.size.x / 3.0, rect.size.y) * 0.95
 		for i in 3:
-			_sprite(ci, "stall", rect.position + Vector2(rect.size.x * (i + 0.5) / 3.0, rect.size.y * 0.5), minf(rect.size.x / 3.0, rect.size.y) * 0.95)
-		_lantern_posts(ci, name, rect, tile_px)
+			var at := rect.position + Vector2(rect.size.x * (i + 0.5) / 3.0, rect.size.y * 0.5)
+			var sr := Rect2(at - Vector2(spx, spx) / 2.0, Vector2(spx, spx))
+			out.append({"y": sr.position.y + spx * STALL_FOOT, "rect": sr, "occludes": true, "draw": func(ci: CanvasItem, a: float):
+				shadow(ci, Vector2(sr.get_center().x, sr.position.y + spx * STALL_FOOT), spx * 0.48, spx * 0.1)
+				if tex("stall") != null:
+					ci.draw_texture_rect(tex("stall"), sr, false, Color(1, 1, 1, a))})
+		if close:
+			out.append(_prop("barrels", Vector2(rect.end.x - tile_px * 0.7, rect.end.y - tile_px * 0.6), tile_px))
+		out += _lantern_posts(name, rect, tile_px)
 	elif name == "workshop":
-		_fill(ci, rect, "dirt", tile_px, clip)
-		_sprite(ci, "workshop", c, s * 1.1)
+		var wr := workshop_rect(rect, clip)
+		out.append({"y": wr.position.y + wr.size.y * WORKSHOP_FOOT, "rect": wr, "occludes": true, "draw": func(ci: CanvasItem, a: float):
+			shadow(ci, Vector2(wr.get_center().x, wr.position.y + wr.size.y * WORKSHOP_FOOT), wr.size.x * 0.5, wr.size.y * 0.09)
+			if tex("workshop") != null:
+				ci.draw_texture_rect(tex("workshop"), wr, false, Color(1, 1, 1, a))})
 	elif name == "field":
-		_fill(ci, rect, "crops", tile_px, clip)
-		var f := tex("fence")
-		if f != null and close:  # a split-rail fence along the field's top and bottom edges
-			for x in int(ceilf(rect.size.x / tile_px)):
-				var w := minf(tile_px, rect.size.x - x * tile_px)
-				for y in [rect.position.y - tile_px * 0.55, rect.end.y - tile_px * 0.45]:
-					ci.draw_texture_rect_region(f, Rect2(Vector2(rect.position.x + x * tile_px, y), Vector2(w, tile_px)),
-							Rect2(0, 0, 32.0 * w / tile_px, 32))
+		if close:  # the fence along the field's foot stands in front of whoever works the last row
+			var foot := rect.end.y
+			out.append({"y": foot + tile_px * 0.45, "rect": Rect2(rect.position.x, foot - tile_px * 0.55, rect.size.x, tile_px),
+					"draw": func(ci: CanvasItem, _a: float): _field_fence(ci, rect, tile_px, false)})
 	elif name == "woods":
-		_fill(ci, rect, "woods" if close and tex("soft_woods") != null else "woodsfloor", tile_px, clip)
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 7  # the same trees every frame
 		var tp := tile_px * 1.2
 		for i in int(rect.size.x * rect.size.y / (tp * tp) * 0.6):
-			tree(ci, rect.position + Vector2(rng.randf_range(tp / 2, rect.size.x - tp / 2), rng.randf_range(tp / 2, rect.size.y - tp / 2)), tp)
-	else:
-		_fill(ci, rect, "dirt", tile_px, clip)
-	return true
+			var at := rect.position + Vector2(rng.randf_range(tp / 2, rect.size.x - tp / 2), rng.randf_range(tp / 2, rect.size.y - tp / 2))
+			var tr := tree_rect(at, tp)
+			if close and not tr.intersects(clip):
+				continue
+			out.append({"y": tr.position.y + tr.size.y * TREE_FOOT, "rect": tr, "occludes": true, "draw": func(ci: CanvasItem, a: float):
+				_tree(ci, tr, a)})
+	return out
+
+
+static func _prop(kind: String, foot: Vector2, tile_px: float) -> Dictionary:
+	## One of props.png's cosy things (PROPS), a tile across, standing at `foot`.
+	var r := Rect2(foot - Vector2(tile_px * 0.5, tile_px * 0.92), Vector2(tile_px, tile_px))
+	return {"y": foot.y, "rect": r, "draw": func(ci: CanvasItem, a: float):
+		var t := tex("props")
+		if t == null:
+			return
+		shadow(ci, foot, tile_px * 0.4, tile_px * 0.12, 0.2)
+		ci.draw_texture_rect_region(t, r, Rect2(int(PROPS[kind]) * 32, 0, 32, 32), Color(1, 1, 1, a))}
+
+
+static func _field_fence(ci: CanvasItem, rect: Rect2, tile_px: float, top: bool) -> void:
+	## A split-rail fence round the field: rails along its top (`top`) or its foot, posts and two rails down its sides.
+	var f := tex("fence")
+	if f == null:
+		return
+	var wood := Color(0.65, 0.45, 0.28)
+	var wood_d := Color(0.46, 0.3, 0.2)
+	if top:
+		for side in [rect.position.x, rect.end.x]:
+			for r in [0.3, 0.62]:
+				ci.draw_line(Vector2(side, rect.position.y), Vector2(side, rect.end.y), wood_d, maxf(2.0, tile_px * 0.12))
+				ci.draw_line(Vector2(side - tile_px * 0.05, rect.position.y + tile_px * r), Vector2(side - tile_px * 0.05, rect.end.y), wood, maxf(1.0, tile_px * 0.06))
+			var y := rect.position.y
+			while y < rect.end.y:
+				ci.draw_rect(Rect2(side - tile_px * 0.09, y - tile_px * 0.3, tile_px * 0.18, tile_px * 0.42), wood)
+				ci.draw_rect(Rect2(side + tile_px * 0.03, y - tile_px * 0.3, tile_px * 0.06, tile_px * 0.42), wood_d)
+				y += tile_px
+	var y0 := rect.position.y - tile_px * 0.55 if top else rect.end.y - tile_px * 0.45
+	for x in int(ceilf(rect.size.x / tile_px)):
+		var w := minf(tile_px, rect.size.x - x * tile_px)
+		ci.draw_texture_rect_region(f, Rect2(Vector2(rect.position.x + x * tile_px, y0), Vector2(w, tile_px)), Rect2(0, 0, 32.0 * w / tile_px, 32))
 
 
 static func home_rect(name: String, rect: Rect2, clip := Rect2()) -> Rect2:
-	## Where a home's cottage is drawn in its place's `rect`: at the back of its yard close up, filling it from afar.
+	## Where a home's cottage is drawn in its place's `rect`: close up at the back of its yard, its threshold a
+	## tile and a half in, so most of the yard lies before its door and the roof rises over the lot's back edge;
+	## from afar, filling it.
 	var s := minf(rect.size.x, rect.size.y)
 	if clip.size != Vector2.ZERO:
-		var back := Vector2(rect.get_center().x, rect.position.y + s * 0.3)
-		return Rect2(back - Vector2(s, s) * 0.3, Vector2(s, s) * 0.6)
+		var w := s * 0.5
+		var foot := rect.position.y + s * 0.3
+		return Rect2(Vector2(rect.get_center().x - w / 2.0, foot - w * COTTAGE_FOOT), Vector2(w, w))
 	return Rect2(rect.get_center() - Vector2(s, s) * 0.575, Vector2(s, s) * 1.15)
+
+
+static func workshop_rect(rect: Rect2, clip := Rect2()) -> Rect2:
+	## Where the workshop is drawn in its place: close up at the back, its door on the yard; from afar, filling it.
+	var s := minf(rect.size.x, rect.size.y)
+	if clip.size != Vector2.ZERO:
+		var w := s * 0.8
+		var foot := rect.position.y + s * 0.5
+		return Rect2(Vector2(rect.get_center().x - w / 2.0, foot - w * WORKSHOP_FOOT), Vector2(w, w))
+	return Rect2(rect.get_center() - Vector2(s, s) * 0.55, Vector2(s, s) * 1.1)
+
+
+static func tree_rect(at: Vector2, px: float) -> Rect2:
+	## A tree near `at`, `px` across its crown: its picture's rect (64x80), the trunk's foot a little below `at`.
+	var w := px * 1.3
+	var h := w * 80.0 / 64.0
+	return Rect2(at - Vector2(w / 2.0, h * 0.7), Vector2(w, h))
+
+
+static func _tree(ci: CanvasItem, r: Rect2, alpha := 1.0) -> void:
+	var trunk := tex("tree_trunk")
+	var crown := tex("tree_crown")
+	if trunk == null or crown == null:
+		_sprite(ci, "tree", r.get_center(), r.size.x)
+		return
+	shadow(ci, Vector2(r.get_center().x, r.position.y + r.size.y * TREE_FOOT), r.size.x * 0.34, r.size.x * 0.1)
+	ci.draw_texture_rect(trunk, r, false, Color(1, 1, 1, alpha))
+	ci.draw_texture_rect(crown, r, false, Color(1, 1, 1, alpha))
 
 
 static func tree(ci: CanvasItem, at: Vector2, px: float) -> void:
 	## One tree centred near `at`, `px` across its crown: a trunk, then its crown over it.
-	var trunk := tex("tree_trunk")
-	var crown := tex("tree_crown")
-	if trunk == null or crown == null:
-		_sprite(ci, "tree", at, px)
-		return
-	var w := px * 1.3
-	var r := Rect2(at - Vector2(w / 2.0, w * 0.75), Vector2(w, w * 4.0 / 3.0))
-	ci.draw_texture_rect(trunk, r, false)
-	ci.draw_texture_rect(crown, r, false)
+	_tree(ci, tree_rect(at, px))
 
 
 static func lanterns(name: String, rect: Rect2, tile_px: float) -> Array:
@@ -171,13 +362,17 @@ static func lanterns(name: String, rect: Rect2, tile_px: float) -> Array:
 			Vector2(rect.position.x, rect.end.y) + Vector2(inset.x, -inset.y), rect.end - inset]
 
 
-static func _lantern_posts(ci: CanvasItem, name: String, rect: Rect2, tile_px: float) -> void:
-	var t := tex("lantern")
-	if t == null:
-		return
+static func _lantern_posts(name: String, rect: Rect2, tile_px: float) -> Array:
+	var out := []
 	for at in lanterns(name, rect, tile_px):
 		var h := tile_px * 1.3
-		ci.draw_texture_rect(t, Rect2(at - Vector2(h * 0.25, h), Vector2(h * 0.5, h)), false)
+		var r := Rect2(at - Vector2(h * 0.25, h), Vector2(h * 0.5, h))
+		out.append({"y": at.y, "rect": r, "draw": func(ci: CanvasItem, a: float):
+			var t := tex("lantern")
+			if t != null:
+				shadow(ci, at, h * 0.16, h * 0.05, 0.2)
+				ci.draw_texture_rect(t, r, false, Color(1, 1, 1, a))})
+	return out
 
 
 static func place_night(ci: CanvasItem, name: String, rect: Rect2, tile_px: float, hour: float, now: float, clip := Rect2()) -> void:
@@ -190,11 +385,10 @@ static func place_night(ci: CanvasItem, name: String, rect: Rect2, tile_px: floa
 		WorldFX.window_glow(ci, home, name, hour)
 		var cook := 1.0 if (hour >= 5.5 and hour < 9.5) or (hour >= 16.5 and hour < 22.5) else 0.35
 		cook *= 1.0 - 0.45 * float(g["dark"])  # smoke drawn over the night's tint stays a faint grey
-		WorldFX.smoke(ci, home.position + home.size * Vector2(47.5 / 64.0, 4.0 / 64.0), now, hash(name), home.size.x / 64.0, cook)
+		WorldFX.smoke(ci, home.position + home.size * COTTAGE_CHIMNEY, now, hash(name), home.size.x / 64.0, cook)
 	elif name == "workshop":
-		var s := minf(rect.size.x, rect.size.y) * 1.1
-		var r := Rect2(rect.get_center() - Vector2(s, s) / 2.0, Vector2(s, s))
-		WorldFX.smoke(ci, r.position + r.size * Vector2(11.0 / 64.0, 3.0 / 64.0), now, hash(name), s / 64.0, 0.8)
+		var r := workshop_rect(rect, clip)
+		WorldFX.smoke(ci, r.position + r.size * WORKSHOP_CHIMNEY, now, hash(name), r.size.x / 64.0, 0.8)
 	for at in lanterns(name, rect, tile_px):
 		var head: Vector2 = at - Vector2(-tile_px * 0.2, tile_px * 1.3 * 0.62)
 		WorldFX.lantern_pool(ci, at, tile_px * 1.8, glow)
@@ -334,8 +528,16 @@ static func emote(ci: CanvasItem, at: Vector2, name: String, px: float, alpha :=
 
 
 static func thing_icon(ci: CanvasItem, kind: String, rect: Rect2) -> bool:
-	## A thing's picture (THINGS) in `rect`; false for a kind with none.
-	return THINGS.has(kind) and _cell(ci, "things", int(THINGS[kind]), rect)
+	## A thing's picture (THINGS) in `rect`, from things_hd.png's 32 px cells (its height is the cell), else the
+	## 16 px sheet the pockets strip also cuts; false for a kind with none.
+	if not THINGS.has(kind):
+		return false
+	var hd := tex("things_hd")
+	if hd != null:
+		var n := float(hd.get_height())
+		ci.draw_texture_rect_region(hd, rect, Rect2(int(THINGS[kind]) * n, 0, n, n))
+		return true
+	return _cell(ci, "things", int(THINGS[kind]), rect)
 
 
 static func good_icon(ci: CanvasItem, kind: String, rect: Rect2) -> bool:
@@ -362,9 +564,19 @@ static func parchment_box() -> StyleBoxTexture:
 
 
 static func thing(ci: CanvasItem, at: Vector2, kind: String, px: float, reach := false, yours := false) -> void:
-	## things-1: one thing on its tile, drawn from shapes (no sprite yet): what grows is small and round, a
-	## fixture is a block. One in reach gets the ring E and T give a villager; a fixture that is yours, a gold edge.
-	var r := px * 0.28
+	## things-1: one thing on its tile (`at`, the tile's centre), its picture standing on a soft shadow. One in
+	## reach gets a warm golden halo at its foot, as E and T ring a villager; one that is yours, a thin gold ring.
+	var size := px * 0.62
+	var foot := at + Vector2(0, px * 0.22)
+	shadow(ci, foot, size * 0.42, size * 0.13, 0.28)
+	if yours:
+		_ground_ring(ci, foot, size * 0.5, Color(0.95, 0.8, 0.4, 0.85), 1.5)
+	if reach:
+		_ground_ring(ci, foot, size * 0.62, Color(1.0, 0.84, 0.42, 0.3), 5.0)
+		_ground_ring(ci, foot, size * 0.58, Color(1.0, 0.88, 0.5, 0.95), 2.0)
+	if thing_icon(ci, kind, Rect2(foot - Vector2(size / 2.0, size * 0.9), Vector2(size, size))):
+		return
+	var r := px * 0.28  # no picture: a plain shape, small and round for what grows, a block for a fixture
 	match kind:
 		"berries":
 			ci.draw_circle(at, r, Color(0.2, 0.45, 0.22))
@@ -385,10 +597,13 @@ static func thing(ci: CanvasItem, at: Vector2, kind: String, px: float, reach :=
 			ci.draw_rect(Rect2(at - Vector2(r * 1.1, r * 0.6), Vector2(r * 0.6, r * 1.2)), Color(0.95, 0.95, 1.0))
 		_:
 			ci.draw_circle(at, r * 0.6, Color(0.8, 0.8, 0.8))
-	if yours:
-		ci.draw_rect(Rect2(at - Vector2(r * 1.4, r * 0.9), Vector2(r * 2.8, r * 1.8)), Color(0.95, 0.85, 0.4), false, 1.5)
-	if reach:
-		ci.draw_arc(at, r * 1.7, 0.0, TAU, 24, Color(0.55, 0.9, 1.0, 0.95), 1.5)
+
+
+static func _ground_ring(ci: CanvasItem, at: Vector2, r: float, col: Color, thick: float) -> void:
+	## A ring lying on the ground round `at` (an ellipse: the ground is seen from above and ahead).
+	ci.draw_set_transform(at, 0.0, Vector2(1.0, 0.45))
+	ci.draw_arc(Vector2.ZERO, r, 0.0, TAU, 32, col, thick, true)
+	ci.draw_set_transform(Vector2.ZERO)
 
 
 static func label(ci: CanvasItem, at: Vector2, text: String, size := 11, col := LABEL, width := -1.0) -> void:
