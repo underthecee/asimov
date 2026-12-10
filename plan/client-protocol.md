@@ -54,7 +54,7 @@ It gets:
   (text-1). `typed: 1` means a line said with no `move` may be given 1 food, so the say box needs no chip hint;
   `consent` is `nature`, `mind` or `private` (who answers a line said with a chip). The villager's decision is
   never sent: neither its `mind_decide` (a mind event) nor a `decided` roll.
-  typed-acts (engine 98): `talk` also holds `answers: 1` or `hands: 1` in a world started with that key, and
+  typed-acts (engine 99): `talk` also holds `answers: 1` or `hands: 1` in a world started with that key, and
   neither in any other. With `answers`, a line with no `move` said to a villager whose ask stands with the body is
   read as the player's yes or no: a yes arrives as the body's own `receipt` for `agree` ("said yes"), a no as one
   for `decline` ("said no"), and the asker's receipt follows as after the chip; any other line leaves the ask
@@ -155,6 +155,16 @@ It gets:
   `work_at` receipt when the source runs out or the body's place there is lost. Like any order to a held body it
   lasts until the body's own mind takes the next hour; send it again to keep working. `source` goes on this act
   only; `verbs.act.source` gives the id range. A `regrew` event `{sources: {id: stock}}` is the dawn's regrowth.
+  Make work real, step 3a, only in a world whose goods have the wear key too (`--goods --goods-work --goods-wear`):
+  tools are no longer used up one a working day. `welcome.world.wear` is the table of goods that wear, `[{good,
+  lasts, takes}]` (`lasts` units of bench work before one breaks; `takes` what one is made of, `{"wood": 1}`). A view
+  of a body whose trade uses such a good and holds one gains `wear`, `{"tools": n}`: the life left in the one in
+  hand, in a hundred. When it breaks the count in `goods` drops by one (a `spent` event, `on: "worn"`), `need`
+  lists the good and `half_pace` is true until the body has another: it buys one as before (`buy_good`,
+  `buy_at_stall`). A toolmaker's `need` lists wood when it holds too little to make one tool. The tool follows the
+  work, not the body's trade: a body of any trade that does `work_at` a tree or a plot works at the bare-hand pace
+  with no tool in hand and wears the one it holds (its view then carries `wear` too, and a `spent` on "worn" from
+  work at a source names the `source`). `need` and `half_pace` still speak of the body's own trade.
   With deal-1: `offer.offer` lists who an offer can be put to (anyone awake and in reach), and, in a world
   that has things, each `present` entry and each `seen` entry in reach carries `carries`, what is in that
   villager's hands, `[{id, kind}]` (what an offer may ask them for).

@@ -1,4 +1,4 @@
-"""typed-acts (engine 98; joon 2026-12-10 13:48Z: "remove the trade / buttons within interactions, everything purely
+"""typed-acts (engine 99; joon 2026-12-10 13:48Z: "remove the trade / buttons within interactions, everything purely
 through words / dialogue as we said, if feasible"; joon's card 14:20Z "Test typed gives and yes/no"): two of the acts
 the conversation buttons send are read from the player's own typed line.
 

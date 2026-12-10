@@ -76,7 +76,14 @@ class Choose:
         row = self._goods()["items"][good]
         price = self._good_price(good)
         ill = self.state.get("sick", {}).get("ill", {})
-        if row["use"] == "work":
+        own = self._good_of(a["role"])
+        if good in self._wear():  # step 3a: a tool that wore out
+            lack = (f"You have no {bare(good)} in hand. Without {bare(good)} your work goes at half pace, and you "
+                    f"earn less.")
+        elif self._takes(a, good):  # step 3a: what its own good is made of
+            lack = (f"You have no {bare(good)} to make {bare(own)} of. Without {bare(good)} you make none."
+                    if self._lacks(a, need) else f"You are running low on {bare(good)} to make {bare(own)} of.")
+        elif row["use"] == "work":
             lack = (f"You have no {bare(good)} left for tomorrow's work. Without {bare(good)} your work goes at half "
                     f"pace, and you earn less." if self._ahead(a, need) < 1 else
                     f"You have {bare(good)} for today only.")

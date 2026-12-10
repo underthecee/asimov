@@ -3,7 +3,7 @@
 A part of Sim (asiimov/sim.py). The stakes it reads are genesis's (population["stakes"]: economy, year, trade). The
 methods were moved here whole from sim.py on 2026-12-03; the log and every prompt are byte for byte what they were.
 """
-from .goods import bare, count_words, stall_cap, stall_pays, stall_price
+from .goods import EFFORT, bare, count_words, stall_cap, stall_pays, stall_price
 from .sim_base import DEFAULT_STEP_TICKS, TICKS_PER_DAY, TRADE_FAILS, TRADE_INPUT, WORKPLACE, _clamp
 from .sim_choose import KIN_ACTS
 
@@ -115,10 +115,12 @@ class Economy:
                    for a in self.state["agents"])
         return MARKET_KEEP_DAYS * rise // 450
 
-    def _work_rate(self, a: dict) -> int:
+    def _work_rate(self, a: dict, job: str | None = None) -> int:
         """Work progress per tick: the body's own speed, pulled toward its trade's mean under pay (B5). The pull is
         to the trade's mean, not the village's, so each trade (and so food and coin made) keeps its capacity.
-        Rounded to nearest from the trade's exact sum, so the trade's mean is kept to within rounding, unbiased."""
+        Rounded to nearest from the trade's exact sum, so the trade's mean is kept to within rounding, unbiased.
+        `job`: the trade whose source the body works at. Where tools wear and the source is another trade's (a body
+        a player holds), the tools are that work's and not the body's own trade's (_job_tools; Review of #216, F1)."""
         r = a["body"]["strength"] * a["body"]["stamina"] // 1000
         p = self.state.get("stakes", {}).get("pay")
         if p and a["role"] not in ("child", "elder"):
@@ -128,7 +130,10 @@ class Economy:
         if str(a["id"]) in self.state.get("sick", {}).get("ill", {}):  # sick-1: half pace
             r //= 2
         tr = self.state.get("stakes", {}).get("trade")
-        if tr and not self._supplied(a):
+        tools = self._job_tools(a, job)
+        if tools is not None:  # another trade's source: bare hands without that work's tools, whatever its own trade
+            r = r * (tr["slow_pct"] if any(a["inv"][g] < 1 for g in tools) else 100 + tr["gain_pct"]) // 100
+        elif tr and not self._supplied(a):
             r = r * tr["slow_pct"] // 100  # DEP-a trade-1: without inputs from its suppliers held (today's or yesterday's, supply-1)
         elif tr and self._trade_needs(a) and (not self._possessed(a) or self._goods()):
             r = r * (100 + tr["gain_pct"]) // 100  # supply-1: a held input is worth something (steering 21:32Z)
@@ -180,7 +185,7 @@ class Economy:
         body is exempt: the rule sends it nowhere. economy-1: with goods, a unit in use today or one in hand, and the
         player's body needs its inputs as anyone does (step 2: it buys them itself, buy_good)."""
         if self._goods():
-            return all(self._ahead(a, n) >= 1 for n in self._trade_needs(a))
+            return not any(self._lacks(a, n) for n in self._trade_needs(a))
         if self._possessed(a):
             return True
         day = self.state["tick"] // TICKS_PER_DAY
@@ -262,8 +267,7 @@ class Economy:
             return self._receipt(a, eid, action, False, why,
                                  parents=list(stall["buys"]) if why == "none to sell" else self._good_price_cause(good))
         need = row["maker"]
-        ahead = 1 if self._good_dear(good) else g["ahead"]
-        want = units if units is not None else max(1, ahead - self._ahead(a, need)) if row["use"] == "work" else 1
+        want = units if units is not None else max(1, self._target(a, good) - self._ahead(a, need)) if row["use"] == "work" else 1
         n = min(want, a["inv"]["coin"] // price, stall["stock"])
         stall["stock"] -= n
         a["inv"]["coin"] -= n * price
@@ -371,9 +375,63 @@ class Economy:
         return out
 
     def _ahead(self, a: dict, need: str) -> int:
-        """The working days of `need`'s good a has from today on: the units it holds, and today's once in use."""
+        """The working days of `need`'s good a has from today on: the units it holds, and today's once in use.
+        step 3a: of a good that wears, or one its own good is made of, the units it holds (none is a day's stamp)."""
         good = self._good_of(need)
         return a["inv"][good] + (1 if a.get("inuse", {}).get(good) == self.state["tick"] // TICKS_PER_DAY else 0)
+
+    # ------------------------------------------------------------------ step 3a: tools that wear (goods.py, `wear`)
+    def _wear(self) -> dict:
+        """The goods stake's wear rows, by good; none in a world whose tools are a day's stamp."""
+        return (self._goods() or {}).get("wear") or {}
+
+    def _takes(self, a: dict, good: str) -> int:
+        """The units of `good` one unit of a's own good takes when it is made (0: none)."""
+        row = self._wear().get(self._good_of(a["role"]))
+        return row["takes"].get(good, 0) if row else 0
+
+    def _floor(self, a: dict, good: str) -> int:
+        """The units of an input a's work needs in hand: one, or what one unit of its own good takes."""
+        return self._takes(a, good) or 1
+
+    def _target(self, a: dict, good: str) -> int:
+        """The units of an input a run brings a up to: `ahead` days of a day's stamp (today's alone while it is
+        dear); one of a good that wears; `stock` units' worth of what its own good is made of, dear or not (a day's
+        making: a maker that bought for one unit a day made one unit a day)."""
+        t = self._takes(a, good)
+        if t:
+            return t * self._wear()[self._good_of(a["role"])]["stock"]
+        return 1 if self._good_dear(good) or good in self._wear() else self._goods()["ahead"]
+
+    def _lacks(self, a: dict, need: str) -> bool:
+        """Whether a's work goes without `need`'s good now: fewer in hand than its work needs."""
+        return self._ahead(a, need) < self._floor(a, self._good_of(need))
+
+    def _job_tools(self, a: dict, job: str | None) -> list[str] | None:
+        """The wearing goods the work at a source of trade `job` is done with, where that is not a's own trade and
+        tools wear; None where the body's own trade's inputs set the pace (its own source or bench, or a world whose
+        tools are a day's stamp). The tool follows the work: a held trader cuts wood with a tool or bare-handed, as
+        a woodcutter does (Review of #216, F1)."""
+        if job is None or job == a["role"] or not self._wear():
+            return None
+        items = self._goods()["items"]
+        return [g for g in sorted(self._wear()) if job in items[g]["users"]]
+
+    def _wear_unit(self, a: dict, effort: int, src: dict | None = None):
+        """A finished unit of a's work, of `effort`, wears each wearing good that work is done with and a has in
+        hand: its own trade's at its bench, the tools of the trade whose source `src` it was done at (a `spent` on
+        "worn" there names the source). One worn through is gone, and the next unit is done bare-handed until it
+        has another."""
+        role = a["role"] if src is None else self._work()["sources"][src["kind"]]["job"]
+        for good, row in sorted(self._wear().items()):
+            if role in self._goods()["items"][good]["users"] and a["inv"][good] > 0:
+                worn = a.setdefault("wear", {}).get(good, 0) + effort
+                if worn >= row["lasts"] * EFFORT:
+                    worn = 0
+                    a["inv"][good] -= 1
+                    self._emit("spent", "rule", a["id"], {"goods": {good: 1}, "on": "worn",
+                                                          **({} if src is None else {"source": src["id"]})}, [])
+                a["wear"][good] = worn
 
     def _sellable(self, b: dict, good: str) -> int:
         """The units of its own good a maker sells: what it holds, less one held back where its trade uses it too."""
@@ -388,6 +446,8 @@ class Economy:
         day = self.state["tick"] // TICKS_PER_DAY
         for need in self._trade_needs(a):
             good = self._good_of(need)
+            if good in self._wear() or self._takes(a, good):  # step 3a: it wears with the work, or goes into what is made
+                continue
             if a.get("inuse", {}).get(good) != day and a["inv"][good] > 0:
                 a["inv"][good] -= 1
                 a.setdefault("inuse", {})[good] = day
@@ -412,6 +472,9 @@ class Economy:
         full = a["inv"][good] >= row["hold"]
         if full and (stall is None or stall["stock"] >= self._stall_cap(good)[0] or self._possessed(a)):
             return  # a held body's hands sell nothing by rule: selling to the stall is the player's act
+        takes = self._wear().get(good, {}).get("takes", {}) if src is None else {}
+        if any(a["inv"][m] < n for m, n in takes.items()):
+            return  # step 3a: a bench with nothing to make it of makes nothing
         a["making"] = a.get("making", 0) + 1
         if a["making"] >= row["work"]:
             a["making"] = 0
@@ -422,8 +485,12 @@ class Economy:
             a["inv"][good] += k
             if src is not None:
                 src["stock"] -= k
+            took = []
+            for m, n in sorted(takes.items()):  # step 3a: what it is made of leaves the maker's stock
+                a["inv"][m] -= n
+                took.append(self._emit("spent", "rule", a["id"], {"goods": {m: n}, "on": "made"}, []))
             mid = self._emit("made", "rule", a["id"], {"goods": {good: k}, **({} if src is None else {"source": src["id"]})},
-                             [a["plan_event"]] if a.get("plan_event") is not None else [])
+                             ([a["plan_event"]] if a.get("plan_event") is not None else []) + took)
             for _ in range(k if full else 0):  # step 3a: with its own stock at `hold`, a unit goes to the stall, for
                 self._stall_sell(a, good, [mid])  # the price less one
 
@@ -455,7 +522,8 @@ class Economy:
         if str(a["id"]) not in self.state.get("sick", {}).get("ill", {}):
             block = self._in_work_block(a)
             wants += [n for n in self._trade_needs(a)
-                      if self._ahead(a, n) < (1 if block or self._good_dear(self._good_of(n)) else g["ahead"])]
+                      if self._ahead(a, n) < (self._floor(a, self._good_of(n)) if block
+                                              else self._target(a, self._good_of(n)))]
         wants += self._sick_needs(a)
         day = self.state["tick"] // TICKS_PER_DAY
         tried = a.setdefault("trade_try", {})
@@ -534,7 +602,7 @@ class Economy:
         if a["inv"]["coin"] < price and not (mine and self._purse_of(a, price) is not None):
             return self._receipt(a, eid, action, False, "no coin", extra={"to": b["id"]},
                                  parents=list(parents) + self._good_price_cause(good))
-        ahead = 1 if self._good_dear(good) else g["ahead"]  # a dear good is bought for today only
+        ahead = self._target(a, good)  # a dear good is bought for today only
         if action == "trade" and held.get("how") == "stock_up":  # choose-1: two days more than the rule buys
             ahead += 2
         want = units if units is not None else max(1, ahead - self._ahead(a, need)) if row["use"] == "work" else 1
