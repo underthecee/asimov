@@ -1260,12 +1260,10 @@ START_PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{GAME_TITLE}}</title>
 <style nonce="{{NONCE}}">
-:root{color-scheme:dark;--bg:#4b86c4;--ink:#f2f6fb;--dim:#a8bfd4;--glass:rgba(15,28,42,.8);--glass2:rgba(10,20,32,.88);
---line:rgba(218,234,248,.26);--line2:rgba(232,242,252,.48);--amber:#de9a52;--amber2:#b06c2c;--amber3:#754417;
---ok:#7fd05a;--warn:#ebb062;--bad:#ea7a6e}
+:root{color-scheme:dark;--bg:#4b86c4;--ink:#ffffff;--dim:rgba(255,255,255,.72);--mute:rgba(255,255,255,.52);--bad:#ffaba2;--warn:#ffe0a3}
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%}
-body{background:var(--bg);color:var(--ink);font:15px/1.55 "Trebuchet MS","Gill Sans","Segoe UI",system-ui,sans-serif;overflow-x:hidden}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 "Avenir Next","Helvetica Neue","Segoe UI",system-ui,sans-serif;overflow-x:hidden;-webkit-font-smoothing:antialiased}
 .hero{position:fixed;inset:0;z-index:0;image-rendering:pixelated;image-rendering:crisp-edges;
 background:
  radial-gradient(ellipse 68% 20% at 50% 62%,rgba(232,245,254,.55),transparent 72%),
@@ -1274,127 +1272,106 @@ background:
  radial-gradient(ellipse 92% 30% at 50% 80%,#5e82a6 0 58%,transparent 59%),
  linear-gradient(180deg,#4b86c4 0%,#77b0de 38%,#b6dbf0 62%,#6d93b5 80%,#3c5f50 100%)}
 body.vista .hero{background:
- linear-gradient(180deg,rgba(24,54,92,.16) 0%,rgba(24,54,92,.04) 24%,rgba(24,54,92,0) 44%,rgba(14,28,44,.06) 68%,rgba(14,28,44,.44) 100%),
- url("/art/hill_vista.jpg") center 62%/cover no-repeat,#4b86c4}
+ linear-gradient(180deg,rgba(10,22,36,0) 0%,rgba(10,22,36,0) 74%,rgba(8,18,30,.46) 100%),
+ url("/art/hill_vista.jpg") center bottom/cover no-repeat,#4b86c4}
 main{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;min-height:100vh;min-height:100dvh;
-max-width:1120px;margin:0 auto;padding:34px 16px 24px}
-.lockup{text-align:center;max-width:680px}
-h1{margin:0;padding-left:.28em;font:400 clamp(44px,7.2vw,76px)/1.04 Georgia,"Palatino Linotype","Book Antiqua",serif;letter-spacing:.28em;color:#ffffff;
-text-shadow:0 2px 18px rgba(18,44,78,.44),0 1px 2px rgba(18,44,78,.36)}
-.badge{display:inline-block;margin:12px 0 0;color:rgba(248,252,255,.88);font:400 10px/1 Georgia,"Palatino Linotype",serif;letter-spacing:.34em;text-transform:uppercase;
-text-shadow:0 1px 10px rgba(18,44,78,.46)}
-.badge::before,.badge::after{content:"";display:inline-block;width:26px;height:1px;margin:0 12px;vertical-align:middle;background:rgba(255,255,255,.58)}
-.story{margin:14px auto 0;max-width:580px;font:italic 16px/1.6 Georgia,"Palatino Linotype",serif;color:#f7fbff;
-text-shadow:0 1px 14px rgba(16,42,74,.55),0 1px 2px rgba(16,42,74,.38)}
-.vale{flex:1 0 clamp(68px,15vh,300px)}
-.dock{position:relative;width:100%;max-width:680px;background:linear-gradient(180deg,var(--glass),var(--glass2));
-border:1px solid var(--line);border-radius:14px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
-box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 20px 54px rgba(10,24,40,.46)}
-.dock.locked{max-width:460px}
-.dock h2{margin:0;font:400 18px/1.3 Georgia,"Palatino Linotype",serif;letter-spacing:.04em;color:#f4f8fc}
-.dock .bad{margin:0;padding:12px 20px 0;text-align:center}
-.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.dot{width:9px;height:9px;border-radius:50%;background:#7e96ad;display:inline-block;box-shadow:0 0 0 2px rgba(255,255,255,.12)}
-.dot.on{background:var(--ok);box-shadow:0 0 10px rgba(127,208,90,.55)}.dot.off{background:var(--bad)}
-.dim{color:var(--dim)}.bad{color:var(--bad);font-weight:600}.warn{color:var(--warn);font-weight:600}
-.ribbon{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 14px;margin:0;padding:10px 22px 9px;
-background:rgba(255,255,255,.05);color:#eaf2fa;border-bottom:1px solid rgba(218,234,248,.16);border-radius:13px 13px 0 0;font-size:13.5px}
-.status{display:inline-flex;gap:8px;align-items:center}
-#clock{font:400 13.5px/1.3 Georgia,serif;color:#f0c684;letter-spacing:.04em}
-#occ{flex:1 0 100%;margin:2px 0 0;color:var(--dim);font-size:12.5px;line-height:1.4}
-#occ:empty{display:none}
-select,input{background:rgba(9,18,29,.76);color:var(--ink);border:1px solid rgba(218,234,248,.26);border-radius:9px;padding:9px 12px;font:inherit;min-width:0;max-width:100%}
-select option{background:#101f30;color:var(--ink)}
-input::placeholder{color:#7c95ac}
-button{background:linear-gradient(180deg,#d8944c,var(--amber2));color:#fffaf2;border:1px solid rgba(250,222,174,.48);border-radius:10px;padding:10px 20px;
-font:600 15px/1.2 Georgia,"Palatino Linotype",serif;letter-spacing:.05em;cursor:pointer;
-box-shadow:inset 0 1px 0 rgba(255,248,232,.3),0 4px 16px rgba(176,108,44,.34);text-shadow:0 1px 2px rgba(24,14,5,.42)}
-button:hover:not(:disabled){filter:brightness(1.07)}button:active:not(:disabled){transform:translateY(1px)}
-button:disabled{background:rgba(30,48,68,.65);border-color:rgba(218,234,248,.14);color:#758ca2;cursor:not-allowed;box-shadow:none;text-shadow:none}
-button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
-.gate{padding:20px 24px 22px;text-align:center}
-.gate p{margin:6px 0 14px;font:italic 14.5px/1.5 Georgia,serif;color:var(--dim)}
-.gate form{flex-wrap:nowrap}.gate input{flex:1 1 auto;width:100%}.gate button{flex:0 0 auto;padding:9px 18px;font-size:14.5px}
-.spotbox{padding:14px 20px 4px}
-.spotbox h2{display:inline;margin-right:8px}
-#spotnote{display:inline;margin:0;font-size:12.5px}
-#spots{margin-top:10px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;max-height:236px;overflow-y:auto;padding:2px 2px 4px}
-button.spot{display:flex;gap:10px;align-items:center;width:100%;min-width:0;text-align:left;background:rgba(22,38,56,.68);color:var(--ink);
-border:1px solid rgba(218,234,248,.18);box-shadow:none;border-radius:10px;font-family:inherit;font-weight:400;font-size:13.5px;line-height:1.32;
-letter-spacing:0;padding:8px 10px;text-shadow:none}
-button.spot:hover{border-color:rgba(232,188,124,.5);background:rgba(30,50,72,.84);filter:none}
-button.spot.active{border-color:rgba(236,184,112,.88);background:rgba(58,48,34,.74);box-shadow:0 0 0 1px rgba(236,184,112,.38),0 6px 20px rgba(222,154,82,.18)}
-.spot canvas{flex:0 0 44px;width:44px;height:44px;image-rendering:pixelated;image-rendering:crisp-edges;
-background:radial-gradient(circle at 50% 62%,rgba(164,206,236,.26),rgba(14,27,42,.92) 74%);border:1px solid rgba(218,234,248,.28);border-radius:8px}
-.spot .who{display:block;min-width:0;overflow-wrap:anywhere}.spot strong{display:inline;font:600 14.5px/1.2 Georgia,serif;color:#f5f9fd}
-.spot em{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;background:rgba(218,234,248,.14);color:#cde0f2;font:600 10px/16px "Trebuchet MS",sans-serif;
-letter-spacing:.08em;text-transform:uppercase;vertical-align:2px}
-.spot span span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin-top:2px;color:var(--dim);font-size:12.5px}
-.play{padding:12px 20px 14px}
-#situation{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin:0 0 10px;padding:6px 11px;border-left:2px solid var(--amber);
-background:rgba(222,154,82,.1);border-radius:0 8px 8px 0;font-size:13px;line-height:1.42;color:#e4edf6}
-#situation:empty{display:none}#situation p{display:inline;margin:0}#situation p+p::before{content:" · "}
-#wholabel{display:block;margin:0 0 5px;font:italic 13.5px/1.3 Georgia,serif;color:var(--dim)}
-.bar{display:flex;gap:10px;align-items:center}
-.bar select,.bar input{flex:1 1 auto;width:100%}
-#pinned{flex:1 1 auto;font:600 16px/1.3 Georgia,serif;color:#f4f8fc}
-#enter{flex:0 0 auto;font-size:16px;padding:10px 24px;letter-spacing:.06em}
-.fine{margin:9px 0 0;font-size:12px;line-height:1.45;color:var(--dim)}
-#why{color:var(--warn);font-weight:600}#why:not(:empty)::after{content:" "}
-#mobile{margin:6px 0 0;font-size:12.5px}
-.controls-drawer{position:absolute;top:16px;right:16px;z-index:5;max-width:calc(100vw - 32px)}
-.controls-drawer summary{display:block;width:max-content;margin-left:auto;list-style:none;cursor:pointer;padding:6px 14px 6px 9px;border-radius:999px;
-background:rgba(18,38,60,.58);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.34);color:#f7fbff;
-font:400 13.5px/20px Georgia,serif;letter-spacing:.05em;box-shadow:0 8px 24px rgba(14,34,58,.28)}
+width:100%;max-width:1280px;margin:0 auto;padding:clamp(64px,13vh,136px) clamp(20px,3.5vw,44px) clamp(22px,3.5vh,34px)}
+.lockup{text-align:center}
+h1{margin:0;padding-left:.38em;font:400 clamp(38px,6.2vw,68px)/1.05 "Avenir Next","Helvetica Neue","Segoe UI",system-ui,sans-serif;
+letter-spacing:.38em;color:#ffffff;text-shadow:0 2px 18px rgba(18,46,82,.26)}
+.vale{flex:1 0 64px}
+.dock{width:100%;max-width:1200px;background:none;border:none;box-shadow:none}
+.dock.locked{max-width:440px}
+.dock .bad{margin:0 0 12px;text-align:center}
+.row{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.dim{color:var(--dim)}.bad{color:var(--bad);font-weight:500}.warn{color:var(--warn);font-weight:500}
+input,select{background:transparent;color:var(--ink);border:none;border-radius:0;font:inherit;min-width:0;max-width:100%}
+select option{background:#0e1d2e;color:#ffffff}
+input::placeholder{color:var(--mute)}
+button{background:none;color:var(--ink);border:none;border-radius:0;padding:0;font:inherit;cursor:pointer;text-shadow:0 1px 8px rgba(8,18,30,.45)}
+button:disabled{opacity:.38;cursor:not-allowed}
+button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:1px solid rgba(255,255,255,.85);outline-offset:4px}
+.gate{padding:0 0 8px}
+.gate form{flex-wrap:nowrap;align-items:flex-end;gap:18px}
+.gate input{flex:1 1 auto;width:100%;padding:6px 2px;border-bottom:1px solid rgba(255,255,255,.55);font-size:15px;letter-spacing:.04em}
+.gate input:focus{border-bottom-color:#ffffff;outline:none}
+.gate button{flex:0 0 auto;padding:6px 0 5px;border-bottom:1.5px solid rgba(255,255,255,.9);font-size:15px;letter-spacing:.18em;text-transform:uppercase}
+.gate button::after{content:"  \u2192"}
+.gate button:hover{opacity:.82}
+.play{display:flex;align-items:flex-end;justify-content:space-between;gap:28px;width:100%}
+.roster{display:flex;flex-direction:column;align-items:flex-start;gap:10px;min-width:0}
+.spotbox{min-width:0}
+#spots{display:flex;align-items:flex-end;gap:clamp(18px,2.8vw,34px);flex-wrap:wrap}
+button.spot{display:flex;flex-direction:column;align-items:center;gap:6px;padding:0;color:var(--dim);font-size:15px;letter-spacing:.02em}
+button.spot canvas{display:block;width:64px;height:64px;image-rendering:pixelated;image-rendering:crisp-edges;background:none;border:none;
+filter:drop-shadow(0 3px 6px rgba(8,18,30,.42))}
+button.spot .who{display:block;padding-bottom:3px;border-bottom:1.5px solid transparent;text-shadow:0 1px 10px rgba(8,18,30,.72)}
+button.spot:hover{color:#ffffff}
+button.spot.active{color:#ffffff}
+button.spot.active .who{border-bottom-color:#ffffff}
+.meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-height:22px;text-shadow:0 1px 10px rgba(8,18,30,.75)}
+#situation{font-size:14px;letter-spacing:.03em;color:rgba(255,255,255,.86)}
+#situation:empty{display:none}
+#who{width:20px;height:20px;padding:0;color:transparent;opacity:.62;cursor:pointer;
+background:linear-gradient(45deg,transparent 50%,rgba(255,255,255,.85) 50%) 4px 8px/5px 5px no-repeat,
+ linear-gradient(315deg,transparent 50%,rgba(255,255,255,.85) 50%) 9px 8px/5px 5px no-repeat;
+-webkit-appearance:none;appearance:none}
+#who:hover,#who:focus{opacity:1}
+#whonum{width:76px;padding:2px 0;border-bottom:1px solid rgba(255,255,255,.45);font-size:14px}
+#pinned{font-size:15px;letter-spacing:.03em;color:#ffffff}
+.act{display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:0 0 auto;padding-bottom:2px}
+#enter{padding:0 0 6px;border-bottom:1.5px solid rgba(255,255,255,.92);font:400 17px/1.2 "Avenir Next","Helvetica Neue","Segoe UI",system-ui,sans-serif;
+letter-spacing:.18em;text-transform:uppercase;color:#ffffff;text-shadow:0 1px 10px rgba(8,18,30,.68);white-space:nowrap}
+#enter::after{content:"  \u2192"}
+#enter:hover:not(:disabled){opacity:.8}
+#why{font-size:13px;color:var(--warn);text-shadow:0 1px 8px rgba(8,18,30,.75)}
+#why:empty{display:none}
+#mobile{margin:6px 0 0;font-size:12.5px;color:var(--warn);text-shadow:0 1px 8px rgba(8,18,30,.75)}
+.controls-drawer{position:fixed;top:22px;right:clamp(20px,3.5vw,38px);z-index:5;max-width:calc(100vw - 40px)}
+.controls-drawer summary{display:block;width:max-content;margin-left:auto;list-style:none;cursor:pointer;padding:2px 0;
+color:rgba(255,255,255,.9);font:400 15px/1.2 "Avenir Next","Helvetica Neue","Segoe UI",system-ui,sans-serif;letter-spacing:.04em;
+text-shadow:0 1px 10px rgba(14,34,58,.35)}
 .controls-drawer summary::-webkit-details-marker{display:none}
-.controls-drawer summary::before{content:"?";display:inline-block;width:19px;height:19px;margin-right:7px;border-radius:50%;
-border:1px solid rgba(255,255,255,.46);color:#f0c684;text-align:center;font:600 12px/17px Georgia,serif}
-.controls-drawer[open] summary{border-color:rgba(255,255,255,.55);background:rgba(16,32,50,.84)}
-.keys{width:min(360px,calc(100vw - 32px));margin-top:8px;padding:14px 16px 15px;background:linear-gradient(180deg,rgba(15,28,42,.92),rgba(10,20,32,.96));
-backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:12px;
-box-shadow:0 18px 44px rgba(10,24,40,.52);font-size:13.5px}
-.keys h2{margin:0 0 8px;font:400 16px/1.25 Georgia,serif;letter-spacing:.04em;color:#f4f8fc}
-kbd{display:inline-block;min-width:24px;text-align:center;background:rgba(26,44,64,.92);border:1px solid rgba(218,234,248,.32);border-bottom-width:2px;border-radius:5px;
-padding:0 6px;font:600 12px/19px ui-monospace,Menlo,monospace;color:#f1f6fb}
+.controls-drawer summary:hover{color:#ffffff}
+.keys{width:min(330px,calc(100vw - 40px));margin-top:10px;padding:14px 16px;background:rgba(11,21,33,.94);
+border:1px solid rgba(255,255,255,.2);font-size:13px;color:rgba(255,255,255,.88)}
+.keys h2{margin:0 0 8px;font:500 12px/1.2 "Avenir Next","Helvetica Neue",system-ui,sans-serif;letter-spacing:.16em;text-transform:uppercase;color:var(--dim)}
+kbd{display:inline-block;min-width:20px;text-align:center;border:1px solid rgba(255,255,255,.28);padding:0 5px;
+font:500 11.5px/18px ui-monospace,Menlo,monospace;color:#ffffff}
 table{border-collapse:collapse;width:100%}td{padding:3px 10px 3px 0;vertical-align:middle}td:first-child{white-space:nowrap}
-.more{margin:9px 0 0;font-size:12px}
+.more{margin:9px 0 0;font-size:11.5px;color:var(--dim)}
 .hidden{display:none!important}
-@media (max-width:620px){main{padding-top:64px}.story{font-size:14.5px}.story br{display:none}.spotbox h2,#spotnote{display:block}
-#spots{grid-template-columns:minmax(0,1fr);max-height:none}
-.vale{flex-basis:clamp(60px,14vh,200px)}}
-@media (max-width:420px){.gate{padding:16px 14px 18px}.gate form{flex-wrap:wrap}.gate button{width:100%}.spotbox,.play{padding-left:14px;padding-right:14px}
-.ribbon{padding:9px 14px 8px}.bar{flex-wrap:wrap}#enter{width:100%}td:first-child{white-space:normal}}
-@media (prefers-reduced-motion:no-preference){button{transition:filter .15s,transform .05s,border-color .15s,background-color .15s}}
+@media (max-width:720px){main{padding-top:88px}.play{flex-direction:column;align-items:flex-start;gap:20px}.act{align-items:flex-start;width:100%}
+button.spot canvas{width:56px;height:56px}}
+@media (max-width:420px){.gate form{flex-wrap:wrap}.gate button{margin-left:auto}td:first-child{white-space:normal}}
+@media (prefers-reduced-motion:no-preference){button.spot canvas{transition:transform .14s ease}button.spot:hover canvas,button.spot.active canvas{transform:translateY(-3px)}
+#enter,.gate button{transition:opacity .14s ease}}
 </style></head><body class="{{VISTA}}"><div class="hero" aria-hidden="true"></div>
-<details class="controls-drawer"><summary>Controls</summary><div class="keys"><h2>How to get around</h2><table>
-<tr><td><kbd>Enter</kbd></td><td><strong>talk</strong>: the main way to act</td></tr>
+<details class="controls-drawer"><summary>Controls</summary><div class="keys"><h2>Controls</h2><table>
+<tr><td><kbd>Enter</kbd></td><td><strong>talk</strong></td></tr>
 <tr><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows / click</td><td>walk</td></tr>
-<tr><td><kbd>E</kbd></td><td>use or take what is near</td></tr>
+<tr><td><kbd>E</kbd></td><td>use or take</td></tr>
 <tr><td><kbd>M</kbd></td><td>map</td></tr>
 <tr><td><kbd>J</kbd></td><td>journal</td></tr>
-<tr><td><kbd>H</kbd></td><td>show or hide the arrival card</td></tr>
-<tr><td><kbd>Esc</kbd></td><td>menu, close a box</td></tr>
+<tr><td><kbd>H</kbd></td><td>arrival card</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>menu / close</td></tr>
 </table>
-<p class="more dim"><kbd>1</kbd>–<kbd>9</kbd> pick a choice · <kbd>Y</kbd>/<kbd>N</kbd> answer · <kbd>R</kbd> rejoin · wheel zooms · <kbd>F11</kbd> full screen</p>
+<p class="more"><kbd>1</kbd>–<kbd>9</kbd> choice · <kbd>Y</kbd>/<kbd>N</kbd> answer · <kbd>R</kbd> rejoin · wheel zooms · <kbd>F11</kbd> full screen</p>
 </div></details>
 <main>
-<header class="lockup"><h1>{{GAME_TITLE}}</h1><span class="badge">working title</span>
-<p class="story">A hollow beneath the mist, where twenty-five lives keep their own counsel.<br>
-Walk among them for a while. What you promise is not forgotten.</p></header>
+<header class="lockup"><h1>{{GAME_TITLE}}</h1></header>
 <div class="vale" aria-hidden="true"></div>
 <div class="dock" id="dock">{{BAD}}
-<section class="gate" id="invitebox"><h2>An invitation is required</h2>
-<p class="dim">Follow your link, or enter a code to pass the mist.</p>
+<section class="gate" id="invitebox">
 <form method="get" action="/" class="row"><input name="invite" autocomplete="off" placeholder="invite code" aria-label="invite code"><button type="submit">Enter</button></form></section>
-<div class="ribbon" id="worldbox"><span class="status"><span class="dot" id="dot"></span><strong id="live">Listening for the village…</strong></span>
-<span id="clock"></span><p id="occ"></p></div>
-<section class="spotbox hidden" id="spotbox"><h2>Step into a life</h2><p class="dim" id="spotnote"></p><div id="spots"></div></section>
-<section class="play" id="playbox"><div id="situation" class="dim"></div>
-<label for="who" id="wholabel">Or choose anyone in the hollow</label>
-<div class="bar" id="pick"><select id="who" class="hidden"></select><input id="whonum" class="hidden" type="number" min="0" step="1" aria-label="villager number">
-<strong id="pinned" class="hidden"></strong><button id="enter" disabled>Enter Village</button></div>
-<p class="fine"><span id="why"></span>Closing the tab releases your villager to live on by themselves.</p>
-<p class="warn hidden" id="mobile">This needs a keyboard: on a phone or tablet it will not play well.</p></section>
+<section class="play" id="playbox">
+<div class="roster">
+<div class="spotbox hidden" id="spotbox"><div id="spots"></div></div>
+<div class="meta" id="pick"><span id="situation"></span><select id="who" class="hidden" aria-label="choose villager"></select><input id="whonum" class="hidden" type="number" min="0" step="1" aria-label="villager number"><span id="pinned" class="hidden"></span></div>
+<p class="hidden" id="mobile">Best played with a keyboard.</p>
+</div>
+<div class="act"><span id="why"></span><button id="enter" disabled>Enter Village</button></div>
+</section>
 </div>
 </main>
 <script nonce="{{NONCE}}">
@@ -1402,6 +1379,7 @@ Walk among them for a while. What you promise is not forgotten.</p></header>
 const $ = (id) => document.getElementById(id);
 const show = (el, on) => el.classList.toggle("hidden", !on);
 let filled = false;
+let picked = false;
 let state = null;
 if (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) show($("mobile"), true);
 // A villager's looks, as the client draws them (art.gd): one integer hash of the id, frozen.
@@ -1456,6 +1434,12 @@ async function portrait(canvas, id, role) {
     // no preview, the card still works
   }
 }
+function cap(s) {
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : "";
+}
+function first(name) {
+  return String(name || "").trim().split(/\\s+/)[0] || "";
+}
 function chosen() {
   const g = state && state.gateway;
   if (!g) return null;
@@ -1464,37 +1448,22 @@ function chosen() {
   const n = parseInt($("whonum").value, 10);
   return Number.isInteger(n) && n >= 0 ? n : null;
 }
-function clock(w) {
-  if (w.view_tick === null || w.view_tick === undefined || !w.ticks_per_day) return "";
-  const day = Math.floor(w.view_tick / w.ticks_per_day) + 1;
-  const mins = Math.floor((w.view_tick % w.ticks_per_day) * 1440 / w.ticks_per_day);
-  const hh = String(Math.floor(mins / 60)).padStart(2, "0"), mm = String(mins % 60).padStart(2, "0");
-  return "Day " + day + ", " + hh + ":" + mm + (w.paused ? " · paused" : (w.tps ? " · " + w.tps + " ticks/s" : ""));
-}
 function render(s) {
   state = s;
   const g = s.gateway || {};
   const needInvite = !!g.invite && !g.invite_ok;
   show($("invitebox"), needInvite);
   $("dock").classList.toggle("locked", needInvite);
-  show($("worldbox"), !needInvite);
   show($("playbox"), !needInvite);
   if (needInvite) { show($("spotbox"), false); $("enter").disabled = true; return; }
   const up = s.upstream || {}, w = s.world || {}, occ = s.occupancy || {};
   const live = up.up !== false;
-  $("dot").className = "dot " + (up.up === true ? "on" : (up.up === false ? "off" : ""));
-  $("live").textContent = up.up === true ? "The village is live" : (up.up === false ? "The village is offline" : "Village status unknown");
-  $("clock").textContent = clock(w);
-  if (occ.playing) {
-    $("occ").textContent = "Someone is playing " + (occ.name || ("villager " + occ.agent)) + " right now. One player at a time: please wait until they leave.";
-  } else {
-    $("occ").textContent = live ? "Free: nobody is playing right now." : "";
-  }
   const vs = Array.isArray(w.villagers) ? w.villagers : [];
+  const k = s.stakes || {};
+  const sug = Array.isArray(k.suggested) ? k.suggested : [];
   if (g.agent !== null && g.agent !== undefined) {
     const v = vs.find((x) => x.id === g.agent);
-    $("wholabel").textContent = "You play";
-    $("pinned").textContent = v ? v.name + " (" + v.role + ")" : "villager " + g.agent;
+    $("pinned").textContent = v ? v.name : "Villager " + g.agent;
     show($("pinned"), true); show($("who"), false); show($("whonum"), false);
   } else if (vs.length) {
     if (!filled) {
@@ -1503,11 +1472,15 @@ function render(s) {
       for (const v of vs) {
         const o = document.createElement("option");
         o.value = String(v.id);
-        o.textContent = v.name + " (" + v.role + ")";
+        o.textContent = v.name + " · " + cap(v.role);
         sel.appendChild(o);
       }
-      if (vs.some((x) => x.id === g.default_agent)) sel.value = String(g.default_agent);
+      if (sug.length && vs.some((x) => x.id === sug[0].id)) sel.value = String(sug[0].id);
+      else if (vs.some((x) => x.id === g.default_agent)) sel.value = String(g.default_agent);
       filled = true;
+    } else if (!picked && sug.length && vs.some((x) => x.id === sug[0].id)) {
+      $("who").value = String(sug[0].id);
+      picked = true;
     }
     show($("who"), true); show($("whonum"), false); show($("pinned"), false);
   } else {
@@ -1516,27 +1489,20 @@ function render(s) {
   }
   spotlight(s, g);
   let why = "";
-  if (!live) why = "The village is offline.";
-  else if (occ.playing) why = "Someone else is playing.";
-  else if (chosen() === null) why = "Pick a villager.";
+  if (!live) why = "Offline";
+  else if (occ.playing) why = "Occupied";
+  else if (chosen() === null) why = "Choose a villager";
   $("enter").disabled = why !== "";
   $("why").textContent = why;
 }
 function situate(s, id) {
   const box = $("situation");
-  box.textContent = "";
-  const k = (s && s.stakes) || {};
-  if (!k.known) { box.textContent = "Where people are shows once the village moves."; return; }
-  const who = (k.who || {})[String(id)];
-  if (!who) return;
-  const lines = [who.where];
-  if (Array.isArray(who.near) && who.near.length) lines.push("Near: " + who.near.join(", "));
-  for (const f of who.facts || []) lines.push(f);
-  for (const t of lines) {
-    const p = document.createElement("p");
-    p.textContent = t;
-    box.appendChild(p);
-  }
+  const vs = Array.isArray((s && s.world && s.world.villagers)) ? s.world.villagers : [];
+  const sug = Array.isArray((s && s.stakes && s.stakes.suggested)) ? s.stakes.suggested.slice(0, 4) : [];
+  const v = vs.find((x) => x.id === id) || sug.find((x) => x.id === id);
+  if (!v) { box.textContent = ""; return; }
+  const inRow = sug.some((x) => x.id === id);
+  box.textContent = inRow ? cap(v.role) : (first(v.name) + (v.role ? " — " + cap(v.role) : ""));
 }
 let spotKey = null;
 function mark(id) {
@@ -1545,16 +1511,15 @@ function mark(id) {
 function spotlight(s, g) {
   const k = s.stakes || {};
   const pinned = g.agent !== null && g.agent !== undefined;
-  const sug = Array.isArray(k.suggested) ? k.suggested : [];
+  const sug = Array.isArray(k.suggested) ? k.suggested.slice(0, 4) : [];
   show($("spotbox"), !pinned && !!k.known && sug.length > 0);
   if (pinned) { situate(s, g.agent); return; }
-  if (!k.known) { situate(s, null); return; }
-  const key = JSON.stringify(sug.map((x) => [x.id, x.line]));
+  if (!k.known) { situate(s, chosen()); return; }
+  const key = JSON.stringify(sug.map((x) => [x.id, x.name, x.role]));
   if (key !== spotKey) {
     spotKey = key;
     const box = $("spots");
     box.textContent = "";
-    $("spotnote").textContent = "These neighbours have something going on right now.";
     for (const x of sug) {
       const b = document.createElement("button");
       b.type = "button";
@@ -1562,25 +1527,16 @@ function spotlight(s, g) {
       b.dataset.id = String(x.id);
       b.setAttribute("aria-label", "Play as " + x.name);
       const c = document.createElement("canvas");
-      c.width = 48; c.height = 48;
+      c.width = 64; c.height = 64;
       c.setAttribute("aria-hidden", "true");
       portrait(c, x.id, x.role);
       const t = document.createElement("span");
       t.className = "who";
-      const n = document.createElement("strong");
-      n.textContent = x.name;
-      t.appendChild(n);
-      if (x.role) {
-        const r = document.createElement("em");
-        r.textContent = x.role;
-        t.appendChild(r);
-      }
-      const l = document.createElement("span");
-      l.textContent = x.line;
-      t.appendChild(l);
+      t.textContent = first(x.name);
       b.appendChild(c);
       b.appendChild(t);
       b.addEventListener("click", () => {
+        picked = true;
         const sel = $("who");
         if (!sel.classList.contains("hidden")) sel.value = String(x.id);
         else $("whonum").value = String(x.id);
@@ -1607,8 +1563,8 @@ $("enter").addEventListener("click", () => {
   if (id === null || $("enter").disabled) return;
   location.href = "/play/?inhabit=" + encodeURIComponent(String(id));
 });
-$("whonum").addEventListener("input", () => state && render(state));
-$("who").addEventListener("change", () => state && render(state));
+$("whonum").addEventListener("input", () => { picked = true; state && render(state); });
+$("who").addEventListener("change", () => { picked = true; state && render(state); });
 poll();
 setInterval(poll, 3000);
 </script></body></html>

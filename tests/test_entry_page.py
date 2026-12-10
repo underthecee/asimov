@@ -81,9 +81,9 @@ def test_the_page_names_the_working_title_and_tells_the_story():
     assert "{{" not in p
     h1 = re.search(r"<h1>(.*?)</h1>", p, re.S).group(1)
     assert h1 == wp.GAME_TITLE
-    assert "working title" in p[p.index("<h1>"):p.index("</header>")]
     assert f"<title>{wp.GAME_TITLE}</title>" in p
-    assert "A hollow beneath the mist" in p and "What you promise is not forgotten." in p
+    assert "backdrop-filter" not in p and "worldbox" not in p
+    assert "The village is live" not in p and "working title" not in p
     assert p.count("Enter Village") == 1 and wp.START_PAGE.count("Enter Village") == 1
     assert "innerHTML" not in p and "onclick" not in p and "style=" not in p
     for key in ("<kbd>Enter</kbd>", "<kbd>E</kbd>", "<kbd>M</kbd>", "<kbd>J</kbd>", "<kbd>H</kbd>", "<kbd>Esc</kbd>"):
@@ -105,12 +105,12 @@ def test_the_controls_wait_in_a_drawer_and_the_valley_stays_open():
         assert key in keys, key
     outside = p.replace(drawers[0], "")
     assert "<kbd>" not in outside and "<aside" not in p and "How to get around" not in outside
-    # one dock under the title; narrower while the gate is shut
+    # zero-chrome horizon dock under the title; narrower while the gate is shut
     css = re.search(r"<style[^>]*>(.*?)</style>", p, re.S).group(1)
-    assert re.search(r"(?m)^\.dock\{[^}]*max-width:680px", css) and ".dock.locked{max-width:460px}" in css
-    assert re.search(r'body\.vista \.hero\{[^}]*url\("/art/hill_vista\.jpg"\) center 62%/cover', css)
+    assert re.search(r"(?m)^\.dock\{[^}]*background:none", css) and ".dock.locked{max-width:440px}" in css
+    assert re.search(r'body\.vista \.hero\{[^}]*url\("/art/hill_vista\.jpg"\) center bottom/cover', css)
     dock = p[p.index('<div class="dock" id="dock">'):p.index("</main>")]
-    for i in ("invitebox", "worldbox", "spotbox", "playbox", "situation", "spots", "who", "enter"):
+    for i in ("invitebox", "spotbox", "playbox", "situation", "spots", "who", "enter"):
         assert f'id="{i}"' in dock, i
     assert p.index("</header>") < p.index('id="dock"')
     js = re.search(r"<script[^>]*>(.*?)</script>", p, re.S).group(1)

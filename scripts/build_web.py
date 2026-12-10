@@ -127,19 +127,16 @@ body {
 
 #status-label {
 	left: 50%;
-	bottom: calc(11% + 28px);
+	bottom: calc(11% + 16px);
 	transform: translateX(-50%);
-	padding: 6px 20px;
-	background: rgba(15, 28, 42, 0.78);
-	backdrop-filter: blur(10px);
-	-webkit-backdrop-filter: blur(10px);
-	border: 1px solid rgba(218, 234, 248, 0.3);
-	border-radius: 999px;
-	box-shadow: 0 8px 24px rgba(10, 24, 40, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-	color: #f4f8fc;
-	font: italic 400 14.5px/1.2 Georgia, 'Palatino Linotype', 'Book Antiqua', serif;
-	letter-spacing: 0.08em;
-	text-shadow: 0 1px 6px rgba(10, 24, 40, 0.6);
+	padding: 0;
+	background: none;
+	border: none;
+	color: #ffffff;
+	font: 300 14px/1.2 'Avenir Next', 'Helvetica Neue', 'Segoe UI', system-ui, sans-serif;
+	letter-spacing: 0.22em;
+	text-transform: uppercase;
+	text-shadow: 0 1px 10px rgba(8, 18, 30, 0.7);
 	white-space: nowrap;
 }
 
@@ -157,37 +154,35 @@ body {
 	bottom: 11%;
 	width: min(76vw, 380px);
 	max-width: 380px;
-	height: 10px;
+	height: 2px;
 	margin: 0 auto;
 	-webkit-appearance: none;
 	-moz-appearance: none;
 	appearance: none;
-	background: rgba(15, 28, 42, 0.82);
-	border: 1px solid rgba(218, 234, 248, 0.32);
-	border-radius: 999px;
-	box-shadow: 0 6px 22px rgba(10, 24, 40, 0.46), inset 0 1px 3px rgba(0, 0, 0, 0.45);
-	color: #eab96e;
+	background: rgba(255, 255, 255, 0.24);
+	border: none;
+	border-radius: 0;
+	color: #ffffff;
 	overflow: hidden;
 }
 
 #status-progress::-webkit-progress-bar {
-	background: rgba(15, 28, 42, 0.82);
-	border-radius: 999px;
+	background: rgba(255, 255, 255, 0.24);
+	border-radius: 0;
 }
 
 #status-progress::-webkit-progress-value {
-	background: linear-gradient(90deg, #b87333, #eab96e);
-	border-radius: 999px;
-	box-shadow: 0 0 12px rgba(234, 185, 110, 0.48);
+	background: #ffffff;
+	border-radius: 0;
 }
 
 #status-progress::-moz-progress-bar {
-	background: linear-gradient(90deg, #b87333, #eab96e);
-	border-radius: 999px;
+	background: #ffffff;
+	border-radius: 0;
 }
 
 #status-progress:indeterminate {
-	background: repeating-linear-gradient(135deg, rgba(16, 30, 46, 0.9) 0 12px, rgba(36, 60, 84, 0.9) 12px 24px);
+	background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.2) 0 18px, rgba(255, 255, 255, 0.72) 18px 36px);
 }
 
 #status-progress:indeterminate::-webkit-progress-bar {
@@ -200,14 +195,11 @@ body {
 	max-width: 520px;
 	margin: 0 2rem;
 	padding: 1rem 1.25rem;
-	background: rgba(15, 28, 42, 0.9);
-	backdrop-filter: blur(12px);
-	-webkit-backdrop-filter: blur(12px);
-	border: 1px solid rgba(218, 234, 248, 0.3);
-	border-radius: 12px;
-	box-shadow: 0 18px 44px rgba(10, 24, 40, 0.56);
-	color: #f4f8fc;
-	font-family: Georgia, 'Palatino Linotype', 'Book Antiqua', serif;
+	background: rgba(11, 21, 33, 0.94);
+	border: 1px solid rgba(255, 255, 255, 0.24);
+	border-radius: 0;
+	color: #ffffff;
+	font-family: 'Avenir Next', 'Helvetica Neue', 'Segoe UI', system-ui, sans-serif;
 	line-height: 1.45;
 	overflow: hidden;
 	text-align: center;
