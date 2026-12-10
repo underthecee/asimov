@@ -1,6 +1,6 @@
 {
  "agents": 30,
- "engine": "stride-1",
+ "engine": "98",
  "price_shift": {
   "good": "tools",
   "price": 4,
