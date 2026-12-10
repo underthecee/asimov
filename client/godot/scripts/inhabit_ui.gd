@@ -8,6 +8,7 @@ extends RefCounted
 const VerbWords := preload("res://scripts/verb_words.gd")
 const Offer := preload("res://scripts/offer_box.gd")
 const Promises := preload("res://scripts/promise_list.gd")
+const GoodsTable := preload("res://scripts/goods_table.gd")
 const VERB := VerbWords.VERB
 const ACTION := VerbWords.ACTION
 const NOW := VerbWords.NOW
@@ -81,7 +82,8 @@ static func _thing_receipt(d: Dictionary, me_id: int, names: Dictionary) -> Stri
 
 
 # hold-2: the engine's reasons on a receipt that went through and moved food, coin or a thing.
-const GOODS_WHY := ["gave", "sold", "kin gave food", "bought", "supplied", "took", "dropped", "handed", "picked", "stolen"]
+const GOODS_WHY := ["gave", "sold", "kin gave food", "bought", "supplied", "took", "dropped", "handed", "picked", "stolen",
+		"bought good", "sold good"]  # economy-1: a good bought from its maker or at the stall, or sold to the stall
 
 
 static func goods_line(e: Dictionary, me: Dictionary, names: Dictionary, kinds := {}) -> String:
@@ -103,7 +105,7 @@ static func goods_line(e: Dictionary, me: Dictionary, names: Dictionary, kinds :
 			moved = bool(d.get("ok", false)) and str(d.get("why", "")) in GOODS_WHY and (mine or to_me)
 		"eat":
 			moved = mine and (d.get("household") == null or int(d["household"]) == me_id)
-		"produce", "tithe", "sell", "stock":
+		"produce", "tithe", "sell", "stock", "sell_good", "purse":
 			moved = mine
 	if not moved:
 		return ""
@@ -111,13 +113,25 @@ static func goods_line(e: Dictionary, me: Dictionary, names: Dictionary, kinds :
 	return tags.sub(describe(e, me, names, kinds), "", true)
 
 
-static func goods_diff(was: Dictionary, now: Dictionary) -> String:
+static func goods_diff(was: Dictionary, now: Dictionary, tbl = null) -> String:
 	## hold-2: what changed between two counts of what you carry ({food, coin, things}), in words, or "".
+	## economy-1: and each good, when the counts carry `goods` ({good: n}), after food and coin.
 	var parts := []
 	for k in [["food", "food"], ["coin", "coin"], ["things", "thing"]]:
 		var n := int(now.get(k[0], 0)) - int(was.get(k[0], 0))
 		if n != 0:
 			parts.append("%s%d %s%s" % ["+" if n > 0 else "\u2212", absi(n), k[1], "s" if k[0] == "things" and absi(n) != 1 else ""])
+	if now.get("goods") is Dictionary:
+		var t = tbl if tbl != null else GoodsTable.current
+		var g0: Dictionary = was.get("goods", {}) if was.get("goods") is Dictionary else {}
+		var g1: Dictionary = now["goods"]
+		var both := g1.duplicate()
+		both.merge(g0)
+		var ids: Array = t.sorted_ids(both) if t != null else GoodsTable.new().sorted_ids(both)
+		for id in ids:
+			var n := int(g1.get(id, 0)) - int(g0.get(id, 0))
+			if n != 0:
+				parts.append("%s%d %s" % ["+" if n > 0 else "\u2212", absi(n), t.label(id, absi(n)) if t != null else id.replace("_", " ")])
 	return ", ".join(parts)
 
 
@@ -275,6 +289,13 @@ static func _line(e: Dictionary, me: Dictionary, names: Dictionary, kinds := {})
 			return "You harvest %d food." % int(d.get("food", 0))
 		"sell":
 			return "%s sell%s %d food at the market." % [a, "" if mine else "s", int(d.get("food", 0))]
+		"sell_good":  # economy-1: a maker's unit past its hold goes to the goods stall (what anyone sees: the goods)
+			if mine:
+				return GoodsTable.describe_event(e, me_id, names)
+			var sold := GoodsTable.format_goods(GoodsTable.goods_of(e), GoodsTable.current)
+			return "%s sells %s to the goods stall." % [a, sold] if sold != "" else ""
+		"purse":  # economy-1 step 3b: coin your household put toward a good you bought
+			return GoodsTable.describe_event(e, me_id, names) if mine else ""
 		"tithe":
 			return "You pay %d coin to the village chest." % int(d.get("coin", 0))
 		"stock":
@@ -392,6 +413,10 @@ static func _receipt(e: Dictionary, d: Dictionary, mine: bool, a: String, me: Di
 		return line + (": " + answer + "." if answer != "" else ".")
 	if str(d.get("action", "")) in THING_ACTS:
 		return _thing_receipt(d, me_id, names)
+	if str(d.get("action", "")) in GoodsTable.RECEIPT_ACTS:  # economy-1: your goods acts, in the goods' own words
+		var gl := GoodsTable.receipt_line(e, me_id, names)
+		if gl != "":
+			return gl if d.get("ok", false) else "[color=#e07070]%s[/color]" % gl
 	if str(d.get("action", "")) in OFFER_ACTS:  # deal-1
 		if d.get("ok", false):
 			return ""  # the offer's own line says it, or the gift's deal
@@ -623,6 +648,7 @@ static func status(v: Dictionary, me: Dictionary, per_day: int, got_past: bool =
 		lines.append("[color=#f0c060]%s[/color]" % need)
 	if v.has("market_food"):
 		lines.append("The market has %d food." % int(v["market_food"]))
+	lines.append_array(goods_status(v))
 	if v.get("occasion") != null and not (got_past and str(v["occasion"].get("why", "")) == "failed"):
 		lines.append("[color=#f0c060]On your mind: %s.[/color]" % no_ids(str(v["occasion"]["text"])))
 	return "\n".join(lines)
@@ -635,8 +661,34 @@ static func no_ids(text: String) -> String:
 	return re.sub(text, "", true)
 
 
-static func needs(v: Dictionary) -> String:
-	## What this body needs now, from its own numbers: food first, as its mind would see it.
+static func goods_status(v: Dictionary, tbl = null) -> Array:
+	## economy-1: the status panel's goods lines, from this body's own view: what it holds, what each good costs
+	## today, and the goods stall's stock while it stands at the market. [] without goods.
+	var t = tbl if tbl != null else GoodsTable.current
+	var out := []
+	if not v.get("goods") is Dictionary:
+		return out
+	var held := GoodsTable.format_goods(v["goods"], t)
+	out.append("Your goods: %s." % (held if held != "" else "none"))
+	if t != null and v.get("prices") is Dictionary:
+		var costs := []
+		for id in t.order:
+			if v["prices"].has(id):
+				costs.append("%s %d" % [t.label(id, 2), int(v["prices"][id])])
+		if not costs.is_empty():
+			out.append("Goods cost (coin each): %s." % ", ".join(costs))
+	if t != null and v.get("stall") is Dictionary:
+		var stock := []
+		for id in t.order:
+			var n := int(v["stall"].get(id, 0))
+			stock.append("%d %s" % [n, t.label(id, n)])
+		out.append("The goods stall has %s." % ", ".join(stock))
+	return out
+
+
+static func needs(v: Dictionary, tbl = null) -> String:
+	## What this body needs now, from its own numbers: food first, as its mind would see it; then, with goods, why
+	## its work goes at half pace (goods_table.body_note).
 	var price := int(v.get("food_price", 0))
 	var h := int(v["hunger"])
 	if int(v["food"]) == 0 and h >= 550:
@@ -645,7 +697,7 @@ static func needs(v: Dictionary) -> String:
 		return "You need food and can't pay for it: ask family or someone here, or work for coin."
 	if int(v["food"]) == 0:
 		return "You have no food left for later."
-	return ""
+	return GoodsTable.body_note(v, tbl)
 
 
 static func intent(v: Dictionary, names: Dictionary) -> String:

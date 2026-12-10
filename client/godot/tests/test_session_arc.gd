@@ -6,6 +6,7 @@ extends SceneTree
 
 const Arc := preload("res://scripts/session_arc.gd")
 const Card := preload("res://scripts/onboard_card.gd")
+const Sfx := preload("res://scripts/sfx.gd")
 
 var bad := []
 
@@ -80,6 +81,39 @@ func _init() -> void:
 	check(buttons.size() >= 6 and buttons.all(func(b): return b.focus_mode == Control.FOCUS_NONE), "a menu button takes the keys")
 	var sliders: Array = ui.find_children("*", "Range", true, false)
 	check(sliders.all(func(b): return b.focus_mode == Control.FOCUS_NONE), "the volume takes the keys")
+	# Lane 7 slice C: the menu's Ambience row follows the sounds and sets them
+	var sfx = Sfx.new()
+	root.add_child(sfx)
+	await process_frame
+	var holder := GDScript.new()
+	holder.source_code = "extends RefCounted\nvar sfx = null\n"
+	holder.reload()
+	var ctl = holder.new()
+	ctl.sfx = sfx
+	ui.ctl = ctl
+	var was_on: bool = sfx.is_ambience_on()
+	var was_db: float = sfx.get_ambience_db()
+	sfx.set_ambience_on(false)
+	sfx.set_ambience_db(-25.0)
+	ui.toggle_menu()
+	var amb: CheckButton = null
+	for b in buttons:
+		if b is CheckButton and b.text == "Ambience":
+			amb = b
+	check(amb != null and amb.focus_mode == Control.FOCUS_NONE, "no Ambience toggle in the menu, or it takes the keys")
+	var amb_vol: HSlider = amb.get_parent().get_child(1) if amb != null else null
+	check(amb_vol != null and amb_vol.focus_mode == Control.FOCUS_NONE and amb_vol.min_value == -40.0 and amb_vol.max_value == 0.0,
+			"no Ambience slider from -40 to 0 dB, or it takes the keys")
+	if amb != null and amb_vol != null:
+		check(not amb.button_pressed and is_equal_approx(amb_vol.value, -25.0), "the menu didn't open on the ambience settings")
+		amb.button_pressed = true
+		check(sfx.is_ambience_on(), "the toggle didn't switch the ambience on")
+		amb_vol.value = -10.0
+		check(is_equal_approx(sfx.get_ambience_db(), -10.0), "the slider didn't set the ambience volume")
+	ui.toggle_menu()
+	sfx.set_ambience_on(was_on)
+	sfx.set_ambience_db(was_db)
+	sfx.free()
 	ui.beat_on = true
 	ui.arrive("Mimi Sasa")
 	var t: float = Time.get_ticks_msec() / 1000.0
