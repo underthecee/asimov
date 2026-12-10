@@ -106,7 +106,7 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
           hold: bool = False, relay: bool = False, voice: bool = False, contracts: bool = False,
           come: bool = False, propose: bool = False, vows: bool = False, meet: bool = False,
           hearsay: bool = False, between: bool = False, plans: bool = False,
-          plans_mine: bool = False, goods: dict | None = None) -> Run:
+          plans_mine: bool = False, plans_bring: bool = False, goods: dict | None = None) -> Run:
     """Start a new world in `out`. Refuses a directory that already holds a log. `talk`: talk-1's parameters
     (sim.TALK_DEFAULTS) where they differ, recorded in genesis; a world without them is a default world.
     `things`: things-1's parameters (things.DEFAULTS), recorded in genesis; a world without them has no things.
@@ -132,6 +132,8 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
     held, sold from stock and used up, and healers make remedies; a world without them has none."""
     if plans_mine and not plans:
         raise ValueError("plans_mine needs plans")
+    if plans_bring and not plans:  # plans-2b's part: a reply that promises to bring food or coin later is held
+        raise ValueError("plans_bring needs plans")
     if plans and not vows:
         raise ValueError("plans needs vows: start the world with contracts, propose, vows, relay and come too")
     if propose and not contracts:
@@ -150,7 +152,7 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
              **({"come": dict(COME)} if come else {}), **({"hearsay": dict(HEARSAY)} if hearsay else {})}
     cstake = {**({"propose": 1} if propose else {}), **({"vows": 1} if vows else {}),
               **({"between": 1} if between else {}), **({"plans": 1} if plans else {}),
-              **({"plans_mine": 1} if plans_mine else {})}
+              **({"plans_mine": 1} if plans_mine else {}), **({"plans_bring": 1} if plans_bring else {})}
     player = player or {}
     if os.path.exists(os.path.join(out, "events.jsonl")):
         raise FileExistsError(f"{out} already holds a run; resume it or pick another directory")

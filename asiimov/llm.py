@@ -117,6 +117,10 @@ def schema_for(req: MindRequest) -> dict:
         props = {ASKS_KEY: {"type": "string", "enum": list(ASKS_VALUES)},
                  **({k: {"type": "string", "enum": list(plan[k])} for k in ("where", "day", "time")} if "where" in plan else {})}
         return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+    if req.kind == "bring":  # plans-2b: the reading of a reply for a promise to bring goods, every field listed
+        view = req.view["bring"]
+        props = {k: {"type": "string", "enum": list(view[k])} for k in ("giver", "what", "count", "back", "where", "day", "time")}
+        return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
     if req.kind == "owe":  # contract-1c: the reading of a player's line apart from any villager (owe_prompt)
         return {"type": "object", "properties": {OWE_KEY: {"type": "string", "enum": list(OWE_VALUES)}},
                 "required": [OWE_KEY], "additionalProperties": False}
@@ -159,7 +163,7 @@ def schema_for(req: MindRequest) -> dict:
 # with the no cases said as their own sentence; asked at 0 too; it ships only if its read passes at 0.
 # G2 (engine 67; Steering 2026-12-05 15:27Z): `vow`, the reading of a villager's own reply for a promise to come, passed
 # its read at 0 (results/raw/g2-vow/read-1.md: soft 60, nocome 60, hsoft 60, hno 57 of 60).
-READING_KINDS = ("asks", "owe", "vow")
+READING_KINDS = ("asks", "owe", "vow", "bring")  # plans-2b: `bring` at 0 too; it ships only if its read passes at 0
 
 # The calls the plan lane holds back; the player's reply never waits on them. relay-2b: a pass said aloud and its
 # listener's answer wait there too, behind an answer-first call as plans do.

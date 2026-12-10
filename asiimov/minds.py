@@ -85,6 +85,8 @@ class StubMind:
         elif req.kind == "plea_back":  # and the asked one answers behind the drawn answer's field
             state = v["voice"]["state"]
             out = {state[0]: state[1], "says": "Yes, here." if state[1].startswith("yes") else "Sorry, no."}
+        elif req.kind == "bring":  # plans-2b: nor a promise to bring
+            out = {"giver": "nobody"}
         elif req.kind == "vow":  # G2: a stub can't read a promise to come in a reply; it reads none
             out = {"come": "no"}
         elif req.kind == "heard":  # and a listener answers in a line (behind the turn's state field, where it has one)
