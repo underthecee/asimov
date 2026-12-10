@@ -66,6 +66,7 @@ from .sim_base import (
     _things_words, offer_empty, offer_side, offer_side_ok,
 )
 from .sim_movement import Movement, ACTIVITY_PLACE
+from .sim_choose import Choose
 from .sim_economy import (
     Economy, FARMER_SELL_PRICE, FARM_YIELD, FOOD_PRICE, GIFT_COIN, MARKET_KEEP_DAYS, STALL_PARENTS, WORK_WAGE,
 )
@@ -437,7 +438,7 @@ def valid_blocks(out: dict | None) -> tuple[list[dict], int]:
     return blocks, dropped
 
 
-class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voice, Contracts):
+class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voice, Contracts, Choose):
     def __init__(self, seed: int, n_agents: int, mind, genesis: dict | None = None,
                  expected: list[Event] | None = None, order: str = "id", workers: int = 1):
         self._setup(seed, mind, expected, order, workers)
