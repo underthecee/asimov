@@ -46,6 +46,25 @@ class Capture(ReplayMind):
         return super().decide(req)
 
 
+class Replayed(living.LivingSim):
+    """The play switch `awake` (a held body is not sent to bed) reads who is held when a tick starts. A live world
+    takes a join or a leave the moment it arrives, before the tick; a replay hands it to the tick itself. So here the
+    switch looks at who is held once the tick's own (not late) joins and leaves are counted, as the live world did.
+    The log checks it: every event of the replay must equal the record."""
+
+    def step(self, player_actions=(), during=None):
+        cfg, held = self._life(), self.state.get("player", {}).get("agent")
+        for act in player_actions:
+            if not act.get("late") and act.get("kind") in ("possess", "release"):
+                held = act.get("agent") if act["kind"] == "possess" else None
+        if cfg and cfg.get("awake") and held is not None:
+            b = self.state["agents"][held]
+            if not b["asleep"] and b["sleep_tick"] is not None:
+                b["sleep_tick"] = max(b["sleep_tick"], self.state["tick"] + 2)
+                b["needs"]["fatigue"] = min(b["needs"]["fatigue"], 700)
+        return living.Sim.step(self, player_actions) if during is None else living.Sim.step(self, player_actions, during)
+
+
 def load(run_dir: str) -> list:
     with open(os.path.join(run_dir, "events.jsonl"), "rb") as f:
         lines = f.read().split(b"\n")[:-1]
@@ -74,7 +93,7 @@ def capture(events: list, run_dir: str = ""):
             if e.origin == "player":
                 player[e.tick].append({"kind": e.kind, **e.data})
     mind = Capture([e for e in body if e.origin == "mind"])
-    sim = living.LivingSim(genesis.data["seed"], len(pop["agents"]), mind, genesis=pop, expected=body,
+    sim = Replayed(genesis.data["seed"], len(pop["agents"]), mind, genesis=pop, expected=body,
                            order=genesis.data["order"])
     try:
         while len(sim.events) < len(body):
