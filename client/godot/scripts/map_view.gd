@@ -477,8 +477,12 @@ func _track_walks(tiles: Dictionary, dt: float) -> void:
 
 func _draw_emotes(now: float, v: Dictionary, px: float, me_id: int) -> void:
 	## Little bubbles over heads, from what the view already says: asleep (zzz), asking you for something (!),
-	## the one whose answer you wait on (...), and any a controller sets on player.emotes {id: name}.
+	## the one whose answer you wait on (...), and any a controller sets on player.emotes {id: name}. Under them
+	## all, someone the view says is sick (economy-1 step 2: `sick` on present or seen) looks it.
 	var marks := {}
+	for p in v.get("present", []) + v.get("seen", []):
+		if bool(p.get("sick", false)) and drawn_at.has(int(p["id"])):
+			marks[int(p["id"])] = "sick"
 	for id in drawn_at:
 		if id != me_id and _is_asleep(v, id):
 			marks[id] = "zzz"
@@ -588,6 +592,10 @@ func _draw_game_e_list(now: float, size: Vector2) -> void:
 	if player.e_items.is_empty():
 		_e_at = -1.0
 		return
+	var convo = player.get("convo")
+	if convo != null and convo.visible:
+		_e_at = -1.0
+		return  # the conversation stage shows the list itself (convo_stage._build_chips): none peeks out under it
 	if _e_at < 0.0:
 		_e_at = now
 	var a := Look.ease_out((now - _e_at) / 0.16)

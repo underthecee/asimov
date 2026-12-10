@@ -10,6 +10,7 @@ const Look := preload("res://scripts/game_look.gd")
 const Words := preload("res://scripts/inhabit_ui.gd")
 const TalkBox := preload("res://scripts/talk_box.gd")
 const Card := preload("res://scripts/onboard_card.gd")
+const GoodsTable := preload("res://scripts/goods_table.gd")
 
 const GAME_TITLE := "VALLEY"  # scripts/web_play.py's GAME_TITLE: a working title until the real one is chosen
 const PREMISE := "A small valley village. Everyone here keeps their own day, their own word and their own memory."
@@ -92,7 +93,8 @@ func take_view(v: Dictionary, me_id: int) -> void:
 func take_events(events: Array, me_id: int, start: int, names: Dictionary, words_fn := Callable()) -> Dictionary:
 	## Count what happened to this body at or after tick `start`: those spoken with (a line said to them or an
 	## answer from them), the promises made, kept or made good, and broken, the lines that moved goods, and the
-	## known villagers your own lines named, beyond whom they were said to. Each event counts once.
+	## known villagers your own lines named, beyond whom they were said to. Each event counts once. economy-1: what
+	## you made and what you bought (a receipt that carries goods) count as goods that changed hands too.
 	## `words_fn(text) -> ids` names the villagers in a line (default: named()).
 	if start_tick < 0 or start != start_tick:
 		reset(start)
@@ -131,7 +133,10 @@ func take_events(events: Array, me_id: int, start: int, names: Dictionary, words
 			"breach":
 				if actor == me_id or to == me_id:
 					stats["promises_broken"] += 1
-		if Words.goods_line(e, me, names) != "":
+		var moved := Words.goods_line(e, me, names) != ""
+		if not moved and actor == me_id and not GoodsTable.goods_of(e).is_empty():
+			moved = kind == "made" or (kind == "receipt" and bool(d.get("ok", false)))
+		if moved:
 			stats["goods_exchanged"] += 1
 	stats["people_met"] = _met.size()
 	stats["spoke_with"] = _spoke.size()

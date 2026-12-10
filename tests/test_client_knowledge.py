@@ -8,7 +8,8 @@ import re
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS = os.path.join(ROOT, "client", "godot", "scripts")
-SLICE_C = ["convo_stage.gd", "journal_ui.gd", "village_map.gd", "pockets_bar.gd", "session_arc.gd", "click_nav.gd"]
+SLICE_C = ["convo_stage.gd", "journal_ui.gd", "village_map.gd", "pockets_bar.gd", "session_arc.gd", "click_nav.gd",
+           "goods_table.gd"]  # economy-1: the goods table reads the welcome, the view and this body's events only
 GOD_VIEW = ["model.", "WorldModel", '"agents"']
 
 

@@ -82,6 +82,11 @@ jobs:
         run: godot --headless --path client/godot --script res://tests/test_web_args.gd
       - name: The clean view's arrival card, when it shows and what it says (no server)
         run: godot --headless --path client/godot --script res://tests/test_onboard_card.gd
+      - name: The clean view's screens and the goods' words, each on its own rules (lanes 4 and 5A; no server)
+        run: |
+          for t in art click_nav convo goods_ui journal pockets session_arc sfx village_map; do
+            godot --headless --path client/godot --script "res://tests/test_$t.gd"
+          done
       - name: In the real client's clean view, a plain line goes to the nearest villager and a name directs it (a --sandbox world; the deal is made now, hand to hand)
         run: |
           python -m asiimov.live --out "$RUNNER_TEMP/game" --agents 100 --seed 17 --sandbox --paused --port 8777 &
