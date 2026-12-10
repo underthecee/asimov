@@ -243,6 +243,10 @@ func _init() -> void:
 	seen_sick["goods"] = {"remedy": 1}
 	t = thread(me, seen_sick, [], {})
 	check(t["target_id"] == 5 and t["target_place"] == "well", "sick neighbour in sight lost their place: " + str(t))
+	# distant `seen` omits `asleep`: a sick villager standing inside a house_* from afar is not assumed awake
+	var seen_house := base.duplicate()
+	seen_house["seen"] = [{"id": 5, "name": "Bo Lumi", "sick": true, "place": "house_2"}]
+	check(thread(me, seen_house, [], {})["kind"] == "quiet_morning", "distant sick sleeper in house counted as awake")
 
 	# 8b. Unmended broken words beat quiet_morning and settle only when mended.
 	var broke_evs := [contract(40, 5, 1, 5, {"coin": 2}, 20),

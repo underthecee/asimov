@@ -91,13 +91,33 @@ func _init() -> void:
 	r = cue([g_food_in])
 	check(r.size() == 1 and r[0]["tone"] == "good" and r[0]["text"] == "Ari gave you 1 food", "give_food in: " + str(r))
 
+	# stripped count on another villager's receipt (main strips food count): says "food", never invents "1 food"
+	var g_food_stripped := {"id": 220, "tick": 92, "kind": "receipt", "actor": 4, "data": {"action": "give_food", "to": 1, "ok": true, "why": "gave"}}
+	r = cue([g_food_stripped])
+	check(r.size() == 1 and r[0]["text"] == "Ari gave you food", "give_food stripped count: " + str(r))
+
+	# F1: a walking give step first logs an ok `started` receipt with no `to` and nothing moved — must not cue.
+	var g_started_food := {"id": 221, "tick": 92, "kind": "receipt", "actor": 1, "data": {"action": "give_food", "ok": true, "why": "started"}}
+	var g_started_coin := {"id": 222, "tick": 92, "kind": "receipt", "actor": 1, "data": {"action": "give_coin", "to": 4, "ok": true, "why": "started"}}
+	check(cue([g_started_food]).is_empty(), "started give_food receipt gave a cue")
+	check(cue([g_started_coin]).is_empty(), "started give_coin receipt gave a cue")
+
 	var hand_thing := {"id": 23, "tick": 93, "kind": "receipt", "actor": 1, "data": {"action": "hand", "to": 5, "ok": true, "why": "handed", "thing": 77}}
 	r = cue([hand_thing], {77: "lantern"})
-	check(r.size() == 1 and r[0]["tone"] == "good" and r[0]["text"] == "Handed Bo lantern", "hand: " + str(r))
+	check(r.size() == 1 and r[0]["tone"] == "good" and r[0]["text"] == "Handed Bo a lantern", "hand lantern: " + str(r))
+	var hand_flower := {"id": 231, "tick": 93, "kind": "receipt", "actor": 1, "data": {"action": "hand", "to": 4, "ok": true, "why": "handed", "kind": "flower"}}
+	r = cue([hand_flower])
+	check(r.size() == 1 and r[0]["text"] == "Handed Ari a flower", "hand flower article: " + str(r))
 
 	var agree := {"id": 24, "tick": 94, "kind": "receipt", "actor": 1, "data": {"action": "agree", "to": 4, "ok": true, "why": "said yes"}}
 	r = cue([agree])
 	check(r.size() == 1 and r[0]["tone"] == "good" and "Agreed" in r[0]["text"] and "Ari" in r[0]["text"], "agree: " + str(r))
+	# when _settle_ask fails right after agree, report the failure instead of claiming "Agreed"
+	var agree_failed := {"id": 241, "tick": 94, "kind": "receipt", "actor": 4, "parents": [100, 24],
+			"data": {"action": "ask_food", "to": 1, "ok": false, "why": "nothing to spare"}}
+	r = cue([agree, agree_failed])
+	check(r.size() == 1 and r[0]["tone"] == "bad" and "nothing to spare" in r[0]["text"],
+			"failed agree settlement claimed Agreed: " + str(r))
 
 	var decline := {"id": 25, "tick": 95, "kind": "receipt", "actor": 1, "data": {"action": "decline", "to": 4, "ok": true, "why": "said no"}}
 	r = cue([decline])
@@ -126,12 +146,13 @@ func _init() -> void:
 	r = cue([offer_gift])
 	check(r.size() == 1 and r[0]["text"] == "Gave Ari 2 coin", "offer gift: " + str(r))
 
-	# 5. ConvoStage.ledger_receipts keeps give/yes-no receipts in thread and skips duplicate settle beside kept/mended.
-	var conv_evs := [mended, settle_rcpt, g_coin, agree, no_coin, other_rcpt]
+	# 5. ConvoStage.ledger_receipts keeps give/yes-no receipts in thread and skips started + duplicate settle.
+	var conv_evs := [mended, settle_rcpt, g_started_coin, g_coin, agree, no_coin, other_rcpt]
 	var kept_rcpts := ConvoStage.ledger_receipts(conv_evs, 1, 4)
 	check(kept_rcpts.map(func(e): return int(e["id"])) == [21, 24, 27],
 			"convo ledger_receipts: " + str(kept_rcpts.map(func(e): return int(e["id"]))))
 	check(LedgerCue.convo_receipt_line(g_coin, 1, NAMES) == "Gave Ari 2 coin", "convo receipt line")
+	check(LedgerCue.convo_receipt_line(g_started_coin, 1, NAMES) == "", "started receipt leaked into convo")
 
 	# 6. Layout & fade: never collides with bottom dock, portrait popup, HUD or active unprompted whisper.
 	var view := Vector2(1280, 720)

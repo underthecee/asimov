@@ -186,7 +186,7 @@ static func _follow(kind: String, id: String, cx: Dictionary) -> Dictionary:
 				if _ill(cx["v"].get("sick", 0)):
 					return _sick(cx, key)
 				return _settled(cx, kind, id, "Fever", "Fever easing", -1)
-			if cx["people"].has(key) and not cx["people"][key].get("asleep", false):
+			if cx["people"].has(key) and _seen_awake(cx["people"][key]):
 				if cx["people"][key].get("sick", false):
 					return _sick(cx, key)
 				return _settled(cx, kind, id, "%s is feverish" % _first(cx, key), "Fever easing", key)
@@ -462,9 +462,19 @@ static func _sick_one(cx: Dictionary) -> int:
 		if cx["people"][id].get("sick", false):
 			return id
 	for p in cx["v"].get("seen", []):
-		if p is Dictionary and not p.get("asleep", false) and p.get("sick", false):
+		if p is Dictionary and p.get("sick", false) and _seen_awake(p):
 			return int(p.get("id", -1))
 	return -1
+
+
+static func _seen_awake(p: Dictionary) -> bool:
+	## Entries in `present` and within-reach `seen` carry `asleep`; distant `seen` omits it (inhabitant.py), so
+	## someone standing still inside a house_* from afar is not assumed awake (walkers and outdoor places are).
+	if p.has("asleep"):
+		return not bool(p["asleep"])
+	if p.get("route") != null or p.has("track"):
+		return true
+	return not str(p.get("place", "")).begins_with("house_")
 
 
 static func _ill(s) -> bool:

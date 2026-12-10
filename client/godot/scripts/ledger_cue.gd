@@ -8,6 +8,7 @@ extends RefCounted
 const Look := preload("res://scripts/game_look.gd")
 const Offer := preload("res://scripts/offer_box.gd")
 const Promises := preload("res://scripts/promise_list.gd")
+const Words := preload("res://scripts/inhabit_ui.gd")
 
 const LIFE_S := 4.2        # how long a ledger cue lingers before fading away
 const FADE_IN_S := 0.18
@@ -15,26 +16,43 @@ const FADE_OUT_S := 1.2
 const MAX_LEN := 72        # one quiet line at a glance
 const LEDGER_RECEIPTS := ["give_food", "give_coin", "hand", "agree", "decline", "settle"]
 const REFUSED_GIVE_WHY := ["no food to give", "no coin to give", "nothing to give"]
+const ASK_SETTLE_ACTS := ["ask_food", "ask_kin", "buy_from", "trade"]
 
 
 static func from_events(evs: Array, me_id: int, names: Dictionary, kinds: Dictionary = {}, per_day: int = 144) -> Array:
 	## Quiet ledger confirmations for a batch of fresh events involving `me_id`: [{text, tone, who}].
 	## `tone`: "promise" (created/moved), "good" (kept/mended/gift/agreed), "bad" (broken/refused give), "muted" (declined).
-	## Suppresses a redundant `settle` receipt when a `kept` or `mended` event for the same pair is in the same batch.
+	## Suppresses a redundant `settle` receipt when a `kept` or `mended` event for the same pair is in the same batch,
+	## and reports a failed ask-settlement instead of "Agreed" if `_settle_ask` failed in the same batch.
 	var settled_with := {}
+	var failed_agree := {}  # agree receipt id or asker id -> failure reason
 	for e in evs:
 		if not (e is Dictionary):
 			continue
-		if str(e.get("kind", "")) in ["kept", "mended"] and _involves(e, me_id):
+		var kind := str(e.get("kind", ""))
+		if kind in ["kept", "mended"] and _involves(e, me_id):
 			var other := _other(e, me_id)
 			if other >= 0:
 				settled_with[other] = true
+		elif kind == "receipt":
+			var d = e.get("data", {})
+			if d is Dictionary and not d.get("ok", false) and str(d.get("action", "")) in ASK_SETTLE_ACTS:
+				var actor := int(e["actor"]) if e.get("actor") != null else -1
+				var why := str(d.get("why", ""))
+				if actor >= 0 and actor != me_id and why != "":
+					var to_me := typeof(d.get("to")) in [TYPE_INT, TYPE_FLOAT] and int(d["to"]) == me_id
+					var parents = e.get("parents", [])
+					if to_me or (parents is Array and not parents.is_empty()):
+						failed_agree[actor] = why
+						if parents is Array:
+							for pid in parents:
+								failed_agree["id:%d" % int(pid)] = why
 	var out := []
 	var seen_text := {}
 	for e in evs:
 		if not (e is Dictionary):
 			continue
-		var cue := from_event(e, me_id, names, kinds, per_day, settled_with)
+		var cue := from_event(e, me_id, names, kinds, per_day, settled_with, failed_agree)
 		if cue.is_empty():
 			continue
 		var key := "%s|%s" % [str(cue["tone"]), str(cue["text"])]
@@ -45,7 +63,7 @@ static func from_events(evs: Array, me_id: int, names: Dictionary, kinds: Dictio
 
 
 static func from_event(e: Dictionary, me_id: int, names: Dictionary, kinds: Dictionary = {}, per_day: int = 144,
-		settled_with: Dictionary = {}) -> Dictionary:
+		settled_with: Dictionary = {}, failed_agree: Dictionary = {}) -> Dictionary:
 	## One quiet confirmation {text, tone, who} for a single event involving `me_id`, or {} if not a ledger cue.
 	if me_id < 0 or not (e is Dictionary):
 		return {}
@@ -152,42 +170,56 @@ static func from_event(e: Dictionary, me_id: int, names: Dictionary, kinds: Dict
 				return {}
 			var other := to_id if mine else actor
 			var who := _first(names, other)
+			var why := str(d.get("why", ""))
 			if not d.get("ok", false):
-				var why := str(d.get("why", ""))
 				if mine and act in ["give_food", "give_coin", "settle"] and why in REFUSED_GIVE_WHY:
 					return _cue("Nothing moved · %s" % why, "bad", other)
 				return {}
 			match act:
 				"give_food":
-					var n := maxi(1, int(d.get("food", 1)))
-					return _cue(("Gave %s %d food" % [who, n]) if mine else ("%s gave you %d food" % [who, n]), "good", other)
+					if why != "gave":
+						return {}
+					if mine:
+						return _cue("Gave %s %d food" % [who, maxi(1, int(d.get("food", 1)))], "good", other)
+					return _cue(("%s gave you %d food" % [who, int(d["food"])]) if d.has("food")
+							else ("%s gave you food" % who), "good", other)
 				"give_coin":
-					var n := maxi(1, int(d.get("coin", 1)))
-					return _cue(("Gave %s %d coin" % [who, n]) if mine else ("%s gave you %d coin" % [who, n]), "good", other)
+					if why != "gave":
+						return {}
+					if mine:
+						return _cue("Gave %s %d coin" % [who, maxi(1, int(d.get("coin", 1)))], "good", other)
+					return _cue(("%s gave you %d coin" % [who, int(d["coin"])]) if d.has("coin")
+							else ("%s gave you coin" % who), "good", other)
 				"hand":
+					if why != "handed":
+						return {}
 					var thing_kind := str(d.get("kind", ""))
 					if thing_kind == "" and d.get("thing") != null:
 						thing_kind = str(kinds.get(int(d["thing"]), ""))
-					var item := thing_kind if thing_kind != "" else "it"
+					var item := _thing_label(thing_kind)
 					return _cue(("Handed %s %s" % [who, item]) if mine else ("%s handed you %s" % [who, item]), "good", other)
 				"agree":
-					if mine:
+					if mine and why == "said yes":
+						var fail_why := str(failed_agree.get("id:%d" % int(e.get("id", -1)), failed_agree.get(other, "")))
+						if fail_why != "":
+							return _cue("Nothing moved · %s" % fail_why, "bad", other)
 						return _cue("Agreed · %s's ask" % who, "good", other)
 				"decline":
-					if mine:
+					if mine and why == "said no":
 						return _cue("Declined · %s's ask" % who, "muted", other)
 				"settle":
-					if mine and not settled_with.has(other):
+					if mine and why in ["settled", "made good"] and not settled_with.has(other):
 						return _cue("Settled with %s" % who, "good", other)
 	return {}
 
 
-static func convo_receipt_line(e: Dictionary, me_id: int, names: Dictionary, kinds: Dictionary = {}) -> String:
+static func convo_receipt_line(e: Dictionary, me_id: int, names: Dictionary, kinds: Dictionary = {},
+		failed_agree: Dictionary = {}) -> String:
 	## Quiet ledger note for the conversation stage thread on give/ask-answer/settle receipts (which `filter_events`
 	## leaves out), or "" when not a ledger receipt. Keeps `inhabit_ui.describe` untouched for panel tests.
 	if str(e.get("kind", "")) != "receipt":
 		return ""
-	var cue := from_event(e, me_id, names, kinds)
+	var cue := from_event(e, me_id, names, kinds, 144, {}, failed_agree)
 	return str(cue.get("text", ""))
 
 
@@ -314,6 +346,14 @@ static func _due_short(c: Dictionary, tick: int, per_day: int) -> String:
 	if days > 1:
 		return "by %s on Day %d" % [at, int(due) / maxi(1, per_day) + 1]
 	return "by %s" % at
+
+
+static func _thing_label(kind: String) -> String:
+	if kind == "":
+		return "it"
+	if Words.THING_GIFT.has(kind):
+		return str(Words.THING_GIFT[kind])
+	return ("an " if kind.left(1).to_lower() in ["a", "e", "i", "o", "u"] else "a ") + kind
 
 
 static func _first(names: Dictionary, id: int) -> String:
