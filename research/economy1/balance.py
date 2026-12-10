@@ -113,6 +113,10 @@ def run(seed, agents=100, days=60, warm=12, point=None, shock=None, shock_day=36
     empty, full, stock_at = Counter(), Counter(), {}
     coin_at, mid = {}, warm + (days - warm) // 2
     stock = lambda g: sum(a["inv"][g] for a in ag) + sim.state["goods_stall"][g]["stock"]
+
+    def gone(a, g):  # a shock takes a tool with its wear: the holder's next one is new (until 2026-12-10 18:15Z the
+        if g in a.get("wear", {}):  # wear stayed behind, so the first tool bought after a shock broke early)
+            a["wear"][g] = 0
     day = {}
     while sim.state["tick"] < days * TICKS_PER_DAY:
         t = sim.state["tick"]
@@ -130,12 +134,14 @@ def run(seed, agents=100, days=60, warm=12, point=None, shock=None, shock_day=36
                     for a in ag[::3]:
                         for g in work_goods:
                             a["inv"][g] = 0
+                            gone(a, g)
                     for g in work_goods:
                         sim.state["goods_stall"][g]["stock"] -= sim.state["goods_stall"][g]["stock"] // 3
                 elif shock == "cold":  # a cold start: every work good gone from every hand and stall (Steering
                     for a in ag:       # 2026-12-10 14:21Z: the wood, tools, wood loop must not lock)
                         for g in work_goods:
                             a["inv"][g] = 0
+                            gone(a, g)
                     for g in work_goods:
                         sim.state["goods_stall"][g]["stock"] = 0
                 elif shock == "nudge":  # a control: one coin gone from one hand, to see how far a twin drifts alone
