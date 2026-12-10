@@ -773,6 +773,15 @@ def free_violations(sim: Sim, start: int = 0) -> list[str]:
 LIFE_EVENTS = ("mind_turn", "mind_dawn", "life", "trigger", "spoke")
 
 
+def _clause_open(events, cid: int, by: int, to: int, before: int) -> bool:
+    """Whether contract `cid` holds a clause of goods by `by` to `to` that was still open as event `before` was
+    written: made open, and neither kept nor broken since."""
+    ended = {x.data["clause"] for x in events[cid + 1:before]
+             if x.kind in ("kept", "breach") and x.data.get("contract") == cid}
+    return any(x["by"] == by and x["to"] == to and x["kind"] != "come" and x.get("state", "open") == "open"
+               and i not in ended for i, x in enumerate(events[cid].data["clauses"]))
+
+
 def living_violations(sim: Sim, start: int = 0) -> list[str]:
     """living-1: what the log holds of villagers' own turns since event `start`, re-derived from the log alone.
     A world without the stake has no `life` on anyone and none of the layer's events. With it:
@@ -780,8 +789,8 @@ def living_violations(sim: Sim, start: int = 0) -> list[str]:
     it (`said`, `spoke`) or by it (`reply`, `spoke`); one responder a line: no own turn's line (a `spoke` that
     answers none) comes within `once` ticks of such a line; every `spoke` is a turn's (its first parent the
     speaker's own `mind_turn`), to someone else, in the engine's quoted form; a `remind` (a `spoke` with `owed`)
-    cites only what its listener owes its speaker: a contract with a clause by the one to the other, or a breach of
-    the one's to the other that nothing mended before it; a turn whose action is `talk` moved nothing (the events
+    cites only what its listener owes its speaker as the line is said: a contract with a clause of goods by the one
+    to the other still open then, or a breach of the one's to the other that nothing mended before it; a turn whose action is `talk` moved nothing (the events
     that cite it are its line, its own writes and its own receipt); `trigger` events are of villagers the stake
     names; and each villager's private state is whole."""
     cfg, events, agents = sim.state.get("stakes", {}).get("living"), sim.events, sim.state["agents"]
@@ -801,11 +810,8 @@ def living_violations(sim: Sim, start: int = 0) -> list[str]:
     while i0 > 0 and events[i0 - 1].tick >= back:
         i0 -= 1
     lines = {}  # villager -> [(tick, event id)] of the lines said to it or by it
-    mended = set()
     for e in events[i0:]:
         d = e.data
-        if e.kind == "mended":
-            mended.add(d["breach"])
         if e.id >= start and e.kind in ("talk", "snub"):
             for x in (e.actor, d.get("with")):
                 if any(0 <= e.tick - t <= cfg["lock"] for t, _ in lines.get(x, ())):
@@ -824,8 +830,9 @@ def living_violations(sim: Sim, start: int = 0) -> list[str]:
             for cid in d.get("owed", ()):
                 c = events[cid] if isinstance(cid, int) and 0 <= cid < e.id else None
                 ok = c is not None and cid in e.parents and (
-                    c.kind == "contract" and any(x["by"] == d["to"] and x["to"] == e.actor for x in c.data["clauses"])
-                    or c.kind == "breach" and c.actor == d["to"] and c.data["to"] == e.actor and cid not in mended)
+                    c.kind == "contract" and _clause_open(events, cid, d["to"], e.actor, e.id)
+                    or c.kind == "breach" and c.actor == d["to"] and c.data["to"] == e.actor
+                    and not any(x.kind == "mended" and x.data["breach"] == cid for x in events[cid + 1:e.id]))
                 if not ok:
                     out.append(f"event {e.id}: a remind cites {cid}, which its listener doesn't owe its speaker")
         if e.id >= start and e.kind == "mind_turn":

@@ -345,6 +345,65 @@ def test_a_remind_of_someone_who_owes_nothing_is_refused_and_says_nothing():
     assert not [e for e in new if e.kind == "spoke" and e.actor == t["id"]]
 
 
+@pytest.mark.parametrize("broken", [False, True])
+def test_a_remind_of_a_debt_paid_as_its_call_was_out_is_refused_and_says_nothing(broken):
+    """Review of #219, F1: what is owed is read when the turn is filed, and a player's late act of the same tick
+    lands before the reply does. The reminder of a debt just paid (an open clause, or a broken word just made good)
+    is not said; the Checker reads a remind against what was owed as its line was written."""
+    def turn(req):
+        lf = req.view["life"]
+        return {"action": "remind", "target": lf["say_to"][0], "say": "You still owe me that coin."} \
+            if "remind" in lf["offer"] else {}
+
+    def world():
+        mind = Turns(turn)
+        sim, me, t = owed_world(mind)
+        if broken:  # past dusk unpaid: the body's word to the villager is broken
+            while not [e for e in sim.events if e.kind == "breach" and e.actor == me["id"]]:
+                stepped(sim)
+            me["sleep_tick"] = sim.state["tick"] + 400
+        return sim, me, t, mind
+    sim, me, t, mind = world()  # a dry run finds a tick whose turn of the villager's offers remind
+    at = None
+    while at is None:
+        n = len(mind.reqs)
+        stepped(sim)
+        if any(r.kind == "turn" and r.agent_id == t["id"] and "remind" in r.view["life"]["offer"] for r in mind.reqs[n:]):
+            at = sim.state["tick"] - 1
+    sim, me, t, mind = world()  # the same world, the player paying late in that tick
+    while sim.state["tick"] < at:
+        stepped(sim)
+    new = stepped(sim, [{"kind": "act", "action": "settle", "target": t["id"], "late": True}])
+    assert [e for e in new if e.kind in ("kept", "mended")] and not sim._owes_me(t, me)
+    assert not [e for e in new if e.kind == "spoke" and e.data.get("owed")]
+    assert [e.data["why"] for e in new if e.kind == "receipt" and e.data["action"] == "remind"] == ["nothing owed by them"]
+    # a reminder of it written all the same is one the Checker names
+    paid = next(e for e in new if e.kind in ("kept", "mended"))
+    cited = paid.data["breach"] if broken else paid.data["contract"]
+    turn_id = next(e.id for e in new if e.kind == "mind_turn" and e.actor == t["id"])
+    e0 = len(sim.events)
+    sim._emit("spoke", "rule", t["id"], {"to": me["id"], "text": "You still owe me.", "place": t["place"], "depth": 0,
+                                         "owed": [cited]}, [turn_id, cited])
+    assert any("a remind cites" in x for x in living_violations(sim, e0))
+
+
+def test_a_line_that_could_not_be_said_leaves_the_turns_act_to_be_done():
+    """Review of #219, F2: the listener fell asleep as the call was out. The line fails with its receipt, and the
+    act the turn chose is carried out as if it had said nothing (it was dropped, with no receipt of its own)."""
+    sim, me, t = played(mind=Turns())
+    stepped(sim, n=8)
+    other = next(o for o in sim.state["agents"] if o["place"] == t["place"] and o["id"] not in (me["id"], t["id"])
+                 and not o["asleep"])
+    ctx = {"people": {other["name"]: other["id"], me["name"]: me["id"]}, "say_to": {other["name"]: other["id"]},
+           "offer": ["seek", "talk", "wait"], "depth": 0, "owing": {}, "tick": sim.state["tick"] - 1, "re": None,
+           "do": "", "fired": None}
+    t["life"]["spoke_at"], other["asleep"], e0 = -99, True, len(sim.events)
+    sim._turn_apply(t, 0, {"say_to": other["name"], "say": "See you later.", "action": "seek", "target": me["name"]}, ctx)
+    assert [(e.data["action"], e.data["ok"], e.data["why"]) for e in sim.events[e0:] if e.kind == "receipt"] \
+        == [("say", False, "target asleep"), ("seek", True, "started")]
+    assert not [e for e in sim.events[e0:] if e.kind == "spoke"] and t["override"]["do"] == "seek"
+
+
 # ---------------------------------------------------------------------- one writer a body, one responder a line
 def test_no_rule_talk_draws_a_villager_inside_an_exchange():
     sim, me, t = played(mind=Turns(), lock=3)

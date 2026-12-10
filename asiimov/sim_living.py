@@ -451,11 +451,15 @@ class Living:
         says = says if isinstance(says, str) and says.strip() else None
         target = ctx["people"].get(name("target"))
         if action == REMIND and action in ctx["offer"]:  # the words go to the one who owes, and cite what is owed
-            if target not in ctx["owing"]:
+            # read again as the reply lands: a debt paid or made good since the turn was filed (a player's late act
+            # of this tick, a decision's or a choice's settle) is no longer owed (Review of #219, F1)
+            owed = self._owes_me(a, self.state["agents"][target]) if target in ctx["owing"] else []
+            if not owed:
                 return self._receipt(a, eid, REMIND, False, "nothing owed by them")
             if says is None:
                 return self._receipt(a, eid, REMIND, False, "no words")
-            return self._spoke(a, eid, target, says, ctx["depth"], ctx["re"], owed=ctx["owing"][target])
+            self._spoke(a, eid, target, says, ctx["depth"], ctx["re"], owed=owed)
+            return
         to = ctx["say_to"].get(name("say_to"))
         if says is not None and to is not None:
             # one who speaks stays to hear the answer: an action that would walk it off is not taken (the first paid
@@ -465,7 +469,7 @@ class Living:
             held = action if action in ctx["offer"] and action not in STAYS \
                 and not (action in GIVES and target == to) else None
             sid = self._spoke(a, eid, to, says, ctx["depth"], ctx["re"], held)
-            if sid is not None and held is not None:
+            if sid is not None and held is not None:  # the line was said: the act that would walk it off is not taken
                 return
         if action not in ctx["offer"]:
             self._receipt(a, eid, str(action), False, "unparseable or unknown action")
@@ -485,9 +489,11 @@ class Living:
         agents, cfg = self.state["agents"], self._life()
         t = agents[target]
         if not self._near(a, t) and not self._inside(a, t):  # one that set off as the call was out is still in the place
-            return self._receipt(a, eid, "say", False, "target not here", extra={"to": target})
+            self._receipt(a, eid, "say", False, "target not here", extra={"to": target})
+            return None  # no line: the id of a line said, or None (Review of #219, F2: the receipt's id read as one)
         if t["asleep"]:
-            return self._receipt(a, eid, "say", False, "target asleep", extra={"to": target})
+            self._receipt(a, eid, "say", False, "target asleep", extra={"to": target})
+            return None
         quoted = _quotable(" ".join(text.split()), SAY_CHARS)
         sid = self._emit("spoke", "rule", a["id"], {"to": target, "text": quoted, "place": a["place"], "depth": depth,
                                                      **({"re": re_} if re_ is not None else {}),
