@@ -162,6 +162,12 @@ func _init() -> void:
 	check(open_c["pos"].x >= 16.0 and float(open_c["room"]) >= 200.0, "whisper width over dock: %s" % [open_c])
 	var tight := MapView.unprompted_cue_pos(Vector2(640, 480), Rect2(), Rect2(20, 260, 600, 194), 100.0)
 	check(tight["pos"].y <= 260.0 - 50.0 and tight["pos"].y >= 100.0, "whisper on narrow screen with dock: %s" % [tight])
+	# 640x480 with tall deal dock open: never lands inside the 40px portrait popup (x 78.8..182.8, y 111..215) or dock
+	var deal_dock := Rect2(60.8, 151.0, 518.4, 303.0)
+	for hb in [80.0, 130.0]:
+		var dp := MapView.unprompted_cue_pos(Vector2(640, 480), Rect2(), deal_dock, hb)
+		check(dp["pos"].y < deal_dock.position.y - 8.0 and dp["pos"].x > 183.0 and float(dp["room"]) >= 200.0,
+				"whisper at 640x480 deal (hud_bottom=%.0f) collided with portrait or dock: %s" % [hb, dp])
 
 	if bad.is_empty():
 		print("test_living_world: OK")

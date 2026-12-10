@@ -908,11 +908,18 @@ static func _fit(s: String, fs: int, w: float) -> String:
 
 static func unprompted_cue_pos(size: Vector2, hints_rect: Rect2, convo_rect: Rect2, hud_bottom: float = 0.0) -> Dictionary:
 	## Where the "X spoke to you · Enter to reply" whisper sits: above an open bottom-docked stage (clear of its
-	## 40px portrait popup), else beside the bottom-left keys plate (or over it on narrow screens).
+	## 40px portrait popup), or right of the portrait above the dock rail when a tight screen leaves no room above
+	## the portrait; else beside the bottom-left keys plate (or over it on narrow screens).
 	if convo_rect.size.x > 0.0:
-		var x := maxf(16.0, convo_rect.position.x)
-		var y := maxf(hud_bottom + Look.FS + 28.0, convo_rect.position.y - 56.0)
-		return {"pos": Vector2(x, y), "room": maxf(40.0, size.x - x - 16.0)}
+		var above_portrait := convo_rect.position.y - 56.0
+		if above_portrait >= hud_bottom + Look.FS + 28.0:
+			var x := maxf(16.0, convo_rect.position.x)
+			return {"pos": Vector2(x, above_portrait), "room": maxf(40.0, size.x - x - 16.0)}
+		var pad_x := 18.0 if size.x < 720.0 else 34.0
+		var left_w := 104.0 if size.x < 720.0 else 132.0
+		var rx := minf(size.x - 56.0, convo_rect.position.x + pad_x + left_w + 16.0)
+		var ry := maxf(Look.FS + 8.0, convo_rect.position.y - 12.0)
+		return {"pos": Vector2(rx, ry), "room": maxf(40.0, size.x - rx - 16.0)}
 	var x := hints_rect.end.x + 14.0 if hints_rect.size.x > 0.0 else 16.0
 	var y := hints_rect.position.y + 21.0 if hints_rect.size.x > 0.0 else size.y - 21.0
 	var room := size.x * 0.46 - x
