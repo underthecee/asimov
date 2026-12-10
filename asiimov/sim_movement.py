@@ -243,7 +243,7 @@ class Movement:
         tick, p = self.state["tick"], self.state["player"]
         if a["asleep"]:
             return self._receipt(a, eid, "walk", False, "asleep")
-        if tick >= a["sleep_tick"] or a["needs"]["fatigue"] >= 1000:
+        if (tick >= a["sleep_tick"] or a["needs"]["fatigue"] >= 1000) and not self._free(a):  # free-body: no bedtime
             return self._receipt(a, eid, "walk", False, "bedtime")  # the world walks it home, as for any act
         now = tick * SUB + f
         then, kept = p.get("walk", [now, WALK * SUB])

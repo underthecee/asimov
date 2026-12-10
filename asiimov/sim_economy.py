@@ -755,7 +755,7 @@ class Economy:
     def _meals_left_today(self, a: dict) -> int:
         """Meals _eat will take before this agent's bedtime, counting the one due now (at least 1).
         buy_food buys this many, so one trip to the market feeds the rest of the day."""
-        rise = max(0, a["sleep_tick"] - self.state["tick"]) * (a["body"]["metabolism"] // 100)
+        rise = max(0, self._bed_tick(a) - self.state["tick"]) * (a["body"]["metabolism"] // 100)
         h = a["needs"]["hunger"] + rise
         return max(1, (h - 500) // 450 + 1) if h >= 500 else 1
 

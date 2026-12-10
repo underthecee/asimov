@@ -1,6 +1,6 @@
 {
  "agents": 30,
- "engine": "95",
+ "engine": "96",
  "price_shift": {
   "good": "tools",
   "price": 4,

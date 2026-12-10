@@ -1760,7 +1760,7 @@ class Contracts:
                 c["parted"] = 1
             if not c["will"] or c.get("tried") == day or b["asleep"] \
                     or (not free and tick < c["due"] - LAST_HOUR) \
-                    or (b["sleep_tick"] is not None and b["sleep_tick"] - tick <= TICKS_PER_DAY // 24):
+                    or self._bed_near(b):
                 continue
             eid = self._emit("deliver_due", "rule", a["id"], {"to": b["id"], "contract": rec["id"], "clause": i},
                              [rec["id"], c["weighed"]])
@@ -1772,7 +1772,7 @@ class Contracts:
             if "walk" not in m or b.actor != a["id"] or b.tick // TICKS_PER_DAY >= day:
                 continue
             w = agents[b.data["to"]]
-            if not free or w["asleep"] or (w["sleep_tick"] is not None and w["sleep_tick"] - tick <= TICKS_PER_DAY // 24):
+            if not free or w["asleep"] or self._bed_near(w):
                 continue
             eid = self._emit("mend_due", "rule", a["id"], {"to": w["id"], "breach": b.id}, [b.id])
             a["override"] = {"do": "seek", "target": w["id"], "left": rl["step_ticks"], "event": eid, "mend": b.id}

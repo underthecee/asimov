@@ -600,7 +600,7 @@ class Claims:
             b = self.state["agents"][c["to"]]
             if c.get("tried") == day or b["asleep"]:
                 continue
-            if b["sleep_tick"] is not None and b["sleep_tick"] - self.state["tick"] <= TICKS_PER_DAY // 24:
+            if self._bed_near(b):
                 continue  # relay-3b (E): in the asker's last waking hour the errand waits for the morning
             eid = self._emit("come_due", "rule", a["id"], {"to": b["id"], "near": int(self._near(a, b))}, [c["event"]])
             a["override"] = {"do": "seek", "target": b["id"], "left": rl["step_ticks"], "event": eid, "come": c["event"]}
