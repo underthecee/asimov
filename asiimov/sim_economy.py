@@ -115,10 +115,12 @@ class Economy:
                    for a in self.state["agents"])
         return MARKET_KEEP_DAYS * rise // 450
 
-    def _work_rate(self, a: dict) -> int:
+    def _work_rate(self, a: dict, job: str | None = None) -> int:
         """Work progress per tick: the body's own speed, pulled toward its trade's mean under pay (B5). The pull is
         to the trade's mean, not the village's, so each trade (and so food and coin made) keeps its capacity.
-        Rounded to nearest from the trade's exact sum, so the trade's mean is kept to within rounding, unbiased."""
+        Rounded to nearest from the trade's exact sum, so the trade's mean is kept to within rounding, unbiased.
+        `job`: the trade whose source the body works at. Where tools wear and the source is another trade's (a body
+        a player holds), the tools are that work's and not the body's own trade's (_job_tools; Review of #216, F1)."""
         r = a["body"]["strength"] * a["body"]["stamina"] // 1000
         p = self.state.get("stakes", {}).get("pay")
         if p and a["role"] not in ("child", "elder"):
@@ -128,7 +130,10 @@ class Economy:
         if str(a["id"]) in self.state.get("sick", {}).get("ill", {}):  # sick-1: half pace
             r //= 2
         tr = self.state.get("stakes", {}).get("trade")
-        if tr and not self._supplied(a):
+        tools = self._job_tools(a, job)
+        if tools is not None:  # another trade's source: bare hands without that work's tools, whatever its own trade
+            r = r * (tr["slow_pct"] if any(a["inv"][g] < 1 for g in tools) else 100 + tr["gain_pct"]) // 100
+        elif tr and not self._supplied(a):
             r = r * tr["slow_pct"] // 100  # DEP-a trade-1: without inputs from its suppliers held (today's or yesterday's, supply-1)
         elif tr and self._trade_needs(a) and (not self._possessed(a) or self._goods()):
             r = r * (100 + tr["gain_pct"]) // 100  # supply-1: a held input is worth something (steering 21:32Z)
@@ -422,16 +427,30 @@ class Economy:
         """Whether a's work goes without `need`'s good now: fewer in hand than its work needs."""
         return self._ahead(a, need) < self._floor(a, self._good_of(need))
 
-    def _wear_unit(self, a: dict, effort: int):
-        """A finished unit of a's work, of `effort`, wears each wearing good its trade uses and it has in hand; one
-        worn through is gone (`spent`, on "worn"), and the next unit is done bare-handed until it has another."""
+    def _job_tools(self, a: dict, job: str | None) -> list[str] | None:
+        """The wearing goods the work at a source of trade `job` is done with, where that is not a's own trade and
+        tools wear; None where the body's own trade's inputs set the pace (its own source or bench, or a world whose
+        tools are a day's stamp). The tool follows the work: a held trader cuts wood with a tool or bare-handed, as
+        a woodcutter does (Review of #216, F1)."""
+        if job is None or job == a["role"] or not self._wear():
+            return None
+        items = self._goods()["items"]
+        return [g for g in sorted(self._wear()) if job in items[g]["users"]]
+
+    def _wear_unit(self, a: dict, effort: int, src: dict | None = None):
+        """A finished unit of a's work, of `effort`, wears each wearing good that work is done with and a has in
+        hand: its own trade's at its bench, the tools of the trade whose source `src` it was done at (a `spent` on
+        "worn" there names the source). One worn through is gone, and the next unit is done bare-handed until it
+        has another."""
+        role = a["role"] if src is None else self._work()["sources"][src["kind"]]["job"]
         for good, row in sorted(self._wear().items()):
-            if a["role"] in self._goods()["items"][good]["users"] and a["inv"][good] > 0:
+            if role in self._goods()["items"][good]["users"] and a["inv"][good] > 0:
                 worn = a.setdefault("wear", {}).get(good, 0) + effort
                 if worn >= row["lasts"] * EFFORT:
                     worn = 0
                     a["inv"][good] -= 1
-                    self._emit("spent", "rule", a["id"], {"goods": {good: 1}, "on": "worn"}, [])
+                    self._emit("spent", "rule", a["id"], {"goods": {good: 1}, "on": "worn",
+                                                          **({} if src is None else {"source": src["id"]})}, [])
                 a["wear"][good] = worn
 
     def _sellable(self, b: dict, good: str) -> int:

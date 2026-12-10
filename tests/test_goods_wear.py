@@ -250,6 +250,90 @@ def test_a_village_with_every_tool_and_all_wood_gone_makes_both_again(seed, agen
     assert 2 * sum(a["inv"]["tools"] > 0 for a in users) >= len(users), "half the users hold a tool again"
 
 
+# ------------------------------------------------------------------ the tool follows the work (Review of #216, F1)
+def held_at_a_tree(role, seed=1):
+    """A wear world at midday, a `role`'s body held and walked to a tree by logged acts. (sim, body, tree, Checker,
+    violations so far)."""
+    from asiimov.worldmap import REACH, near
+    sim = world(seed, 25)
+    sim.run_until(NOON)
+    me = next(a for a in sim.state["agents"] if a["role"] == role and not a["asleep"])
+    ck = Checker(sim)
+    bad = ck.step([{"kind": "possess", "agent": me["id"]}])
+    tree = next(r for r in sim.state["sources"]["list"] if r["kind"] == "tree")
+    for _ in range(300):
+        if near(sim.tile(me), tree["at"], REACH) and me["route"] is None:
+            return sim, me, tree, ck, bad
+        bad += ck.step([{"kind": "act", "action": "walk", "to": tree["at"]}])
+    raise AssertionError("never reached the tree")
+
+
+@pytest.mark.parametrize("role", ["trader", "guard"])
+def test_a_held_body_of_another_trade_cuts_wood_bare_handed(role):
+    """Its own trade uses no tools, but the work at a tree does: with none in hand it goes at the bare-hand pace,
+    as a woodcutter's with none; with one, at the pace of a held input."""
+    sim, me, tree, ck, bad = held_at_a_tree(role)
+    assert me["inv"]["tools"] == 0
+    tr = sim.state["stakes"]["trade"]
+    plain = sim._work_rate(me)
+    assert sim._job_tools(me, "woodcutter") == ["tools"] and sim._job_tools(me, role) is None
+    had = me["inv"]["wood"]
+    me["inv"]["wood"] = 1  # a guard's own input in hand changes nothing at the tree
+    bare = sim._work_rate(me, "woodcutter")
+    me["inv"]["wood"] = 0
+    assert bare == sim._work_rate(me, "woodcutter")
+    me["inv"]["wood"] = had
+    me["inv"]["tools"] = 1
+    with_tool = sim._work_rate(me, "woodcutter")
+    me["inv"]["tools"] = 0
+    assert bare < with_tool
+    if role == "trader":  # its own trade has no input, so its plain rate is the body's pulled speed
+        assert bare == plain * tr["slow_pct"] // 100 and with_tool == plain * (100 + tr["gain_pct"]) // 100
+    n, t0 = len(sim.events), sim.state["tick"]
+    while sim.state["tick"] < t0 + 40:
+        acts = [] if (me["override"] or {}).get("do") == "work_at" else \
+            [{"kind": "act", "action": "work_at", "source": tree["id"]}]
+        bad += ck.step(acts)
+    assert bad == [] and not me.get("wear")
+    assert not [e for e in sim.events[n:] if e.kind == "spent" and e.actor == me["id"]]  # nor its own trade's stamp
+    sim.finish()
+    assert replay(saved(sim.events)).state_hash() == sim.state_hash()
+
+
+def test_a_held_body_of_another_trade_wears_the_tool_it_cuts_with():
+    sim, me, tree, ck, bad = held_at_a_tree("trader")
+    me["inv"]["tools"] = 1
+    me["wear"] = {"tools": LIFE - 1}
+    n = len(sim.events)
+    sim._wear_unit(me, TREE["effort"], tree)
+    assert me["inv"]["tools"] == 0 and me["wear"] == {"tools": 0}
+    assert [e.data for e in sim.events[n:]] == [{"goods": {"tools": 1}, "on": "worn", "source": tree["id"]}]
+    assert view(sim, me["id"]).get("wear") is None  # none in hand
+    me["inv"]["tools"] = 1
+    sim._wear_unit(me, TREE["effort"], tree)
+    assert me["wear"] == {"tools": TREE["effort"]} and view(sim, me["id"])["wear"] == {"tools": 100 - TREE["effort"] * 100 // LIFE}
+    sim._wear_unit(me, G.EFFORT)  # its own trade's bench uses none
+    assert me["wear"] == {"tools": TREE["effort"]}
+
+
+def test_the_log_check_reads_a_worn_tool_against_the_source_it_names():
+    sim, me, tree, ck, bad = held_at_a_tree("trader")
+    sim.finish()
+    ev = saved(sim.events)
+    last = ev[-1]
+    worn = type(last)(**{**json.loads(last.to_json()), "id": last.id, "kind": "spent", "actor": me["id"],
+                         "data": {"goods": {"tools": 1}, "on": "worn", "source": tree["id"]}})
+    assert goods_log_violations(ev[:-1] + [worn]) == []
+    plot = next(r for r in sim.state["sources"]["list"] if r["kind"] == "plot")
+    for data in ({"goods": {"tools": 1}, "on": "worn"},  # a trader's own work wears none
+                 {"goods": {"tools": 1}, "on": "worn", "source": 9999},
+                 {"goods": {"wood": 1}, "on": "worn", "source": tree["id"]}):
+        w2 = type(last)(**{**json.loads(worn.to_json()), "data": data})
+        assert goods_log_violations(ev[:-1] + [w2]), data
+    at_plot = type(last)(**{**json.loads(worn.to_json()), "data": {"goods": {"tools": 1}, "on": "worn", "source": plot["id"]}})
+    assert goods_log_violations(ev[:-1] + [at_plot]) == []  # a plot's work is a farmer's, done with tools too
+
+
 # ------------------------------------------------------------------ the checks catch a broken ledger
 def test_the_log_check_catches_a_tool_from_no_wood_and_wear_that_is_not_wear():
     sim = world(3, 25)
@@ -297,7 +381,9 @@ def test_the_checker_catches_wear_that_jumped_fell_or_broke_nothing():
     assert wear_violations(sim, {(f["id"], "tools"): LIFE - G.EFFORT}, sim.events[n:]) == []
     f["wear"] = {}
     g["wear"] = {"tools": 0}
-    assert wear_violations(sim, {}, [])  # a guard carries no wear
+    assert wear_violations(sim, {}, []) == []  # a guard a player held may have cut wood with one (Review F1)
+    g["wear"] = {"wood": 0}
+    assert wear_violations(sim, {}, [])  # but only a good that wears carries wear
     g.pop("wear")
     sim2 = world(3, 25, wear=False)
     one(sim2, "farmer")["wear"] = {"tools": 0}

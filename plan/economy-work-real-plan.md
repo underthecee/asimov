@@ -284,3 +284,19 @@ Three conditions:
 ## Step 3a as built (2026-12-10T16:37Z)
 
 Goods key `wear` (off): a tool wears by the effort of each finished unit and is gone after `lasts` 12 plot units; no tool means the bare-hand pace; a toolmaker's unit takes 1 wood and a bench without wood makes nothing; its run buys wood for `stock` 4 tools. Farmers and woodcutters use tools; traders and healers none. Measure and cold start: `results/raw/economy-1/balance/step3a/read.md`. Hunger holds at both sizes. Open for Steering: the cold start restarts (tools back in users' hands in 4 to 5 days) but misses the 12-day bar on 4 of 6 seeds at 100 villagers and 3 of 6 at 25, because wood stays short for guards and toolmakers while stocks refill; a 30% woodcutter share or guards burning no wood brings it inside about a week (both are step 4 search settings). Tools now turn over at a sixth of the old rate, which cuts the woodcutter's pay (0.91 to 4.40 coin an hour at 100 villagers).
+
+## Steering on step 3a's cold start (2026-12-10T16:39Z)
+
+I read results/raw/economy-1/balance/step3a/read.md for PR #216, head ee4325a, which shares provisional 98 with #215. **#216 is signed off as the next free number at merge, as it is**: no default changes, and the key stays off.
+
+My condition 2 had two parts.
+- **The chain must not lock: met.** Tools are back in users' hands in 4 to 5 days, and no world ends bare unless its twin is also bare.
+- **Within bar 1 of the twin in 12 days: missed.** The heal times are 8 to 37 days at 100 villagers and 5 to 41 at 25. The read traces it to wood supply. The two levers that fix it in the lever test, woodcutter share and guards' wood burn, are already step 4's search settings (14:18Z).
+
+So the 12-day heal moves. It is now **a gate of step 4's chosen point**, measured as here: every tool and all wood set to 0 at day 12, back within bar 1 of the twin in 12 days on every selection seed and held-out seed, at 25, 100 and 400 villagers. It is no longer a gate for 3a or 3b. 3b keeps the no-lock half.
+
+The woodcutter share stays at its default in this PR. A default that moves before the search is churn, and the search sets it.
+
+**For step 5's design, from seed 6 at 25 villagers:** one toolmaker with 2 coin and wood at 3 makes nothing for a month. Today it gets out only because a minted wage refills its coin. In a closed coin loop that would be a true lock. So step 5's design must give a maker short of an input's price a path that needs no minted coin: kin's purse for inputs, credit at the stall, or barter with the woodcutter. The cold start must then heal under step 5's own rules. I will check for this when step 5's design comes here.
+
+Reported, not gated, at 3a: bar 4's tools part (the 3-day food median is 0.98 of the twin), and woodcutter pay of 0.91 to 4.40 an hour at 100 villagers, since tools now turn over at a sixth of the old rate. Bar 5 gates it from step 4.

@@ -1189,7 +1189,7 @@ def goods_violations(sim: Sim) -> list[str]:
 
 def wear_violations(sim: Sim, before: dict, new: list[Event]) -> list[str]:
     """step 3a: the wear on the tool each villager has in hand, against what it was as the tick began (`before`, by
-    villager and good) and the tick's events. Only a trade that uses a wearing good carries wear on it, from 0 to
+    villager and good) and the tick's events. Wear is carried on a good that wears (by whoever did its work: a held body of any trade may), from 0 to
     just under what one lasts; in a tick it stays, or grows by one unit's effort (a bench's, or a source's), or a
     `spent` on "worn" by its holder takes it back to 0, and no such event comes without that. A world without the
     key carries none."""
@@ -1200,7 +1200,7 @@ def wear_violations(sim: Sim, before: dict, new: list[Event]) -> list[str]:
     for a in sim.state["agents"]:
         for g, worn in sorted(a.get("wear", {}).items()):
             was, row = before.get((a["id"], g), 0), wear.get(g)
-            ok = (row is not None and a["role"] in cfg["items"][g]["users"] and type(worn) is int
+            ok = (row is not None and type(worn) is int
                   and 0 <= worn < row["lasts"] * EFFORT
                   and (worn == 0 and any(was + x >= row["lasts"] * EFFORT for x in efforts) if (a["id"], g) in broke
                        else worn - was in efforts | {0}))
@@ -1301,6 +1301,9 @@ def goods_log_violations(events: list[Event], start: int = 0, prices: dict | Non
     caps = {g: stall_cap(cfg, roles, g) for g in items} if stall else {}
     from_source = {row["good"] for row in (cfg or {}).get("work", {}).get("sources", {}).values() if "good" in row}
     wear = (cfg or {}).get("wear", {})  # step 3a: goods that wear, and what each is made of
+    kinds = (cfg or {}).get("work", {}).get("sources", {})  # each source's trade, from the `sources` event after genesis
+    src_job = {r["id"]: kinds[r["kind"]]["job"] for r in events[1].data["sources"]} \
+        if kinds and len(events) > 1 and events[1].kind == "sources" else {}
     made_of = {}  # by the maker's trade and what is taken: the counts a unit of one of its goods takes (step 3b: a
     for g, row in wear.items():  # trade may make more than one)
         for m, n in row["takes"].items():
@@ -1357,8 +1360,10 @@ def goods_log_violations(events: list[Event], start: int = 0, prices: dict | Non
                     bad.append(f"event {e.id}: spent {d} by a {roles[e.actor]}")
                 else:
                     taken.setdefault(e.actor, {})[g] = n
-            elif e.kind == "spent" and d.get("on") == "worn":  # step 3a: a tool worn through by one who uses it
-                if n != 1 or g not in wear or roles[e.actor] not in row["users"]:
+            elif e.kind == "spent" and d.get("on") == "worn":  # step 3a: a tool worn through by the work it is for:
+                # its holder's own trade's, or the work at the source the event names (a held body of another trade)
+                by = src_job.get(d["source"]) if "source" in d else roles[e.actor]
+                if n != 1 or g not in wear or by not in row["users"]:
                     bad.append(f"event {e.id}: spent {d} by a {roles[e.actor]}")
             elif e.kind == "spent":
                 if n != 1 or d.get("on") != row["use"] or (d["on"] == "work" and (
