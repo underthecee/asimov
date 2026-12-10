@@ -1450,7 +1450,7 @@ class Contracts:
             view.update(where=where, day=list(PLAN_DAY), time=list(PLAN_TIME), line=line)
             prompt = plan_prompt(a["name"], sp["name"], line, says, where)
         req = MindRequest("vow", a["id"], tick, prompt, prompt_hash(prompt), {"vow": view}, attempt=VOW_ATTEMPT)
-        fields = {k: v for k, v in asdict(req).items() if k not in ("told", "owe", "hear") or v is not None}
+        fields = {k: v for k, v in asdict(req).items() if k not in ("told", "owe", "hear", "buy") or v is not None}
         self.state.setdefault("vowing", {})[str(rid)] = {"req": canonical(fields), "due": tick + (2 if self._pace2() else 1)}
         cfg = self._contract_params()
         if cfg["plans"] and cfg["plans_bring"] and bring_goods(line, says) \
@@ -1464,7 +1464,7 @@ class Contracts:
                     "what": [*BRING_WORDS, BRING_ELSE], "count": list(BRING_COUNT), "back": list(BRING_BACK)}
             prompt = bring_prompt(a["name"], sp["name"], line, says, where)
             req = MindRequest("bring", a["id"], tick, prompt, prompt_hash(prompt), {"bring": view}, attempt=BRING_ATTEMPT)
-            fields = {k: v for k, v in asdict(req).items() if k not in ("told", "owe", "hear") or v is not None}
+            fields = {k: v for k, v in asdict(req).items() if k not in ("told", "owe", "hear", "buy") or v is not None}
             self.state["vowing"][str(-rid)] = {"req": canonical(fields), "due": tick + (2 if self._pace2() else 1)}
 
     def _vow_fly(self) -> dict:

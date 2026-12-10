@@ -1291,7 +1291,7 @@ def model_window(c, timeout: float = 5.0) -> dict | None:
         return None
 
 
-def talk_params(consent: str | None, typed: bool, think: int = 0) -> dict | None:
+def talk_params(consent: str | None, typed: bool, think: int = 0, buy: bool = False) -> dict | None:
     """A new world's talk parameters as genesis records them: only what was asked for, so a world started with
     neither flag has none and is a default world (its log is engine 35's but for the engine field). A held world
     (consent private, or typed) also states where "They look hungry" starts (text-1, ruling (b))."""
@@ -1300,6 +1300,8 @@ def talk_params(consent: str | None, typed: bool, think: int = 0) -> dict | None
         talk["hungry_at"] = TALK_DEFAULTS["hungry_at"]
     if think:  # think-1: only when asked for, as the others
         talk["think"] = think
+    if buy:  # buy-words: only when asked for, as the others
+        talk["buy"] = 1
     return talk or None
 
 
@@ -1341,7 +1343,10 @@ SANDBOX = {"things": True, "hold": True, "typed": True, "consent": "private", "r
            "goods": True, "goods_stall": True, "goods_purse": True,
            # free-body (engine 97): the held body has no hour and no bedtime, on joon's word of 2026-12-10 13:48Z
            # ("the action planning and forcing is something that should be removed")
-           "hold_free": True}
+           "hold_free": True,
+           # buy-words: a typed line that asks to buy food is a sale, not a gift, on joon's word of 2026-12-10 16:23Z
+           # ("if i ask people to buy food, they just give me food for some reason. need that fixed number one")
+           "typed_buy": True}
 
 
 TOKEN_ENV = "ASIIMOV_LIVE_TOKEN"
@@ -1365,7 +1370,7 @@ def token_from(flag: str | None, path: str | None, env=None) -> str | None:
 
 
 def apply_sandbox(args) -> None:
-    """--sandbox: the play session's world flags as one preset, so none can be left off (things, hold and its free body, typed, private
+    """--sandbox: the play session's world flags as one preset, so none can be left off (things, hold and its free body, typed and its buys, private
     consent, relay with its voice, come and hearsay, contracts with propose, vows, between, plans and the player's half of a meeting, meet's work, and goods with the goods stall and the household's purse). On a
     reopen, the usual checks refuse a world that was started without any of
     them: such a world reopens without --sandbox, as the world it is."""
@@ -1491,8 +1496,12 @@ def main(argv=None):
     ap.add_argument("--typed", action="store_true",
                     help="text-1, a new world only: a line typed with no chip may be given 1 food, on the decision "
                          "already held (consent private or nature). A script mind needs --hear-url to hear an ask. Part of --sandbox")
+    ap.add_argument("--typed-buy", action="store_true",
+                    help="buy-words, a new world only, with --typed: a typed line that asks to buy food (\"can I buy "
+                         "food?\") is a sale of 1 food at the stall's price, on the villager's own yes, read from the "
+                         "line by its own call; without it such a line can only be given food for nothing. Part of --sandbox")
     ap.add_argument("--sandbox", action="store_true",
-                    help="the sandbox's play preset: --things --hold --hold-free --typed --consent private --relay "
+                    help="the sandbox's play preset: --things --hold --hold-free --typed --typed-buy --consent private --relay "
                          "--relay-voice --relay-come --relay-hearsay --contracts --contracts-propose --contracts-vows "
                          "--contracts-between --contracts-plans --contracts-plans-mine --meet-work --goods --goods-stall "
                          "--goods-purse, together")
@@ -1567,6 +1576,8 @@ def main(argv=None):
         raise SystemExit("--typed goes with consent private or nature: with mind, the call that reads the words would choose")
     if args.think and args.consent != "private":
         raise SystemExit("--think goes with --consent private: only the private decision thinks")
+    if args.typed_buy and not args.typed:
+        raise SystemExit("--typed-buy goes with --typed: it reads typed lines")
     if (args.hear_url or args.hear_model) and (kind != "script" or not (args.hear_url and args.hear_model)):
         raise SystemExit("--hear-url and --hear-model go together, for --mind script in a --typed world")
     if args.hold_free and not args.hold:
@@ -1593,7 +1604,7 @@ def main(argv=None):
         if getattr(args, f"goods_{part}") and not args.goods:
             raise SystemExit(f"--goods-{part} goes with --goods: it is a part of that stake")
     runner = LiveRunner(args.out, mind, args.seed, args.agents, mind_kind=kind,
-                        workers=args.workers or (64 if kind == "llm" else 1), talk=talk_params(args.consent, args.typed, args.think),
+                        workers=args.workers or (64 if kind == "llm" else 1), talk=talk_params(args.consent, args.typed, args.think, args.typed_buy),
                         things=json.loads(json.dumps(THING_DEFAULTS)) if args.things else None, hold=args.hold,
                         relay=args.relay, voice=args.relay_voice, contracts=args.contracts, come=args.relay_come,
                         propose=args.contracts_propose, vows=args.contracts_vows, meet=args.meet_work,
@@ -1648,6 +1659,8 @@ def main(argv=None):
         raise SystemExit(f"{args.out} was started with consent {consent!r}; --consent applies to a new world")
     if args.typed and not params["typed"]:
         raise SystemExit(f"{args.out} was started without --typed; it applies to a new world{preset}")
+    if args.typed_buy and not params["buy"]:
+        raise SystemExit(f"{args.out} was started without --typed-buy; it applies to a new world{preset}")
     if kind == "llm" and params["typed"]:  # the minds arm hears as the script arm does: its own call, on its own model
         from .llm import Hearer
         mind.hear = Hearer(mind)
@@ -1662,7 +1675,7 @@ def main(argv=None):
     relay = runner.sim.state.get("stakes", {}).get("relay")
     contracts = runner.sim.state.get("stakes", {}).get("contracts")
     print(f"{'reopened' if runner.reopened else 'new world'} {args.out} at tick {runner.sim.state['tick']}, "
-          f"engine {ENGINE_VERSION}, consent {consent}{', typed' if params['typed'] else ''}"
+          f"engine {ENGINE_VERSION}, consent {consent}{', typed' if params['typed'] else ''}{', typed buys' if params['buy'] else ''}"
           f"{', relay' + ''.join(w for k, w in (('voice', ' with voice'), ('come', ' and come'), ('hearsay', ' and hearsay')) if k in relay) if relay else ''}"
           f"{', contracts' + ''.join(w for k, w in (('propose', ' with propose'), ('vows', ' and vows'), ('between', ' and between'), ('plans', ' and plans'), ('plans_mine', ' and my half'), ('plans_bring', ' and bring')) if contracts.get(k)) if contracts is not None else ''}"
           f"{', talk at work' if runner.sim._meet_work() else ''}, "
@@ -1696,6 +1709,10 @@ def main(argv=None):
             from .llm import schema_for
             from .minds import MindRequest
             held.append(("asks", schema_for(MindRequest("asks", 0, 0, "", "", {}))))
+        if runner.sim._talk_params()["buy"]:  # buy-words: and of the reading of a typed line for a wish to buy
+            from .llm import schema_for
+            from .minds import MindRequest
+            held.append(("buy", schema_for(MindRequest("buy", 0, 0, "", "", {}))))
         warm_up([mind if kind == "llm" else None, getattr(narrator, "client", None),
                  getattr(getattr(mind, "hear", None), "client", None)], grammars=held)
     for c in (mind if kind == "llm" else None, getattr(narrator, "client", None)):

@@ -32,7 +32,8 @@ def test_the_readings_at_0_are_the_ones_that_passed_their_read():
     """`owe` passed at 0 (words5, words6); `asks` at 0 on words read 9's arm R (words-registration-9.md)."""
     # G2: `vow` at 0 (results/raw/g2-vow/read-1.md). plans-2b: `bring` is asked at 0 as well, but has NOT
     # passed a read yet: its stake part plans_bring is off and outside --sandbox until its read passes at 0.
-    assert llm.READING_KINDS == ("asks", "owe", "vow", "bring")
+    # buy-words: `buy`, the reading of a typed line for a wish to buy food, is asked at 0 too (tests/test_buy_words.py)
+    assert llm.READING_KINDS == ("asks", "owe", "vow", "bring", "buy")
 
 
 @pytest.mark.parametrize("kind,t", [("asks", 0), ("owe", 0), ("answer", 0.7)])

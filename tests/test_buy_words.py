@@ -1,0 +1,302 @@
+"""buy-words (joon 2026-12-10 16:23Z: "if i ask people to buy food, they just give me food for some reason. need that
+fixed number one"). Before it a typed line could only ever be given food (text-1: TYPED_MOVE): "hey roel can i buy
+food?" was heard as an ask, and a held yes handed 1 food over for nothing (joon's play of 2026-12-10, event 1607: a
+typed deal, move asks_food, no coin).
+
+Behind the talk stake's key `buy` (needs typed; in --sandbox): when a typed line lands, the listener's nature also
+rolls whether it would sell the speaker 1 food at the stall's price (a `decided` roll on its own keyed stream, before
+anything reads the words). Whether the line asks to buy is read apart from the villager, in one small call on the
+line alone (llm.buy_prompt, kind `buy`). A read yes settles the line as the chip's sale does: on a held yes 1 food
+for the price in coin, in one `deal`; on a no, or where a limit rules a yes out, nothing moves, and no hearing can
+turn it into a gift. Anything but a read yes answers as before."""
+import json
+import random
+
+import pytest
+
+from asiimov import live
+from asiimov.events import Event
+from asiimov.invariants import Checker, deal_violations
+from asiimov.llm import BUY_HEAD, READING_KINDS, buy_prompt, schema_for
+from asiimov.minds import MindRequest, StubMind
+from asiimov.params import generate_population
+from asiimov.replay import replay
+from asiimov.sim import BUY_KEY, BUY_MOVE, TICKS_PER_DAY, WORKPLACE, Sim
+from test_contracts import stakes
+from test_relay import Rec, say
+from test_relay import pair as relay_pair
+from test_text1 import Client
+
+LINE = "hey roel can i buy food?"  # joon's own line
+WORDS = '{"answer":"yes","says":"Aye, six coin and it is yours.","next":"carry_on"}'
+PLAIN = '{"says":"Morning.","next":"carry_on"}'
+
+
+class Reads(Rec):
+    """The stub, with every answer that carries a buy reading sent through an LLMMind on a served model: the reading
+    is `reading`, a hearing (where one is asked) hears `hears`, and the words are WORDS or PLAIN."""
+
+    def __init__(self, reading='{"buys":"yes"}', hears=None):
+        super().__init__()
+        self.heard = []
+
+        def serve(body):
+            name = body["response_format"]["json_schema"]["name"]
+            if name == "buy":
+                return reading
+            return WORDS if "answer" in body["response_format"]["json_schema"]["schema"]["properties"] else PLAIN
+
+        self.client = Client(serve)
+        if hears is not None:
+            def hear(req):
+                self.heard.append(req)
+                return hears, {"model": "hear-model"}
+            self.client.hear = hear
+
+    def decide(self, req):
+        if req.kind == "answer" and (req.buy is not None or req.owe is not None):
+            self.reqs.append(req)
+            return self.client.decide(req)
+        return super().decide(req)
+
+
+def pair(mind=None, sells=True, gives=True, buy=1, contracts=False):
+    """The body and a villager of another family at its place, each with 6 food and 40 coin, in a typed world of
+    private consent (`buy`: with the key). The villager's nature sells (`sells`) and its private decision gives
+    (`gives`), or not."""
+    mind = mind or Reads()
+    sim, me, t, _ = relay_pair(mind=mind, kin=False)
+    sim.state["stakes"]["talk"]["buy"] = buy
+    if contracts:
+        sim.state["stakes"]["contracts"] = {}
+    sim._talk_roll_limit = lambda a, sp, action: 1000 if sells else 0
+    t["traits"]["agreeableness"] = 900 if gives else 100  # the stub's private decision
+    return sim, me, t, mind
+
+
+def held(a):
+    return a["inv"]["food"], a["inv"]["coin"]
+
+
+def test_a_typed_buy_moves_coin_for_food_at_the_stalls_price():
+    sim, me, t, mind = pair()
+    price, mine, theirs = sim._price(), held(me), held(t)
+    evs = say(sim, t, LINE)
+    assert held(me) == (mine[0] + 1, mine[1] - price) and held(t) == (theirs[0] - 1, theirs[1] + price)
+    (deal,) = [e for e in evs if e.kind == "deal"]
+    assert deal.data == {"move": BUY_MOVE, "from": t["id"], "to": me["id"], "food": 1, "coin": price, "typed": 1,
+                         "ok": True}
+    reply = next(e for e in evs if e.kind == "reply")
+    assert reply.data["answer"] == "yes" and reply.data["gives"] == "nothing"
+    assert not deal_violations(sim.events)
+
+
+def test_the_sale_is_decided_by_the_listeners_nature_before_anything_reads_the_words():
+    sim, me, t, mind = pair()
+    evs = say(sim, t, LINE)
+    said = next(e for e in evs if e.kind == "said")
+    dec = next(e for e in evs if e.kind == "decided" and e.data["move"] == BUY_MOVE)
+    ans = next(e for e in evs if e.kind == "mind_answer")
+    assert dec.origin == "chance" and dec.actor == t["id"] and dec.parents == [said.id] and dec.id < ans.id
+    assert dec.data["with"] == me["id"] and dec.data["price"] == sim._price() and dec.data["typed"] == 1
+    assert dec.data["stream"] == f"buy:{t['id']}:{me['id']}" and dec.data["answer"] == "yes"
+    assert ans.data["deal"] == {"move": BUY_MOVE, "price": sim._price(), "decided": dec.id} and ans.data["offered"] == ["yes"]
+    deal = next(e for e in evs if e.kind == "deal")
+    assert deal.parents == [said.id, ans.id, dec.id]
+
+
+def test_the_reading_is_the_line_alone_and_the_words_are_written_on_the_sales_prompt():
+    sim, me, t, mind = pair(mind=Reads(hears="food"))
+    price = sim._price()
+    evs = say(sim, t, LINE)
+    req = mind.of("answer", t["id"])[-1]
+    assert req.buy["line"] == {"who": me["name"], "to": t["name"], "line": LINE} and req.buy["answers"] == ["yes"]
+    read, words = mind.client.bodies
+    assert read["messages"][0]["content"] == buy_prompt(me["name"], t["name"], LINE)
+    assert t["soul"] not in read["messages"][0]["content"] and read["temperature"] == 0
+    assert read["response_format"]["json_schema"]["schema"]["required"] == [BUY_KEY]
+    assert words["messages"][0]["content"] == req.buy["prompt"]
+    assert f"is offering {price} coin for 1 of your food" in req.buy["prompt"]
+    assert f"Your answer is yes: it sells them 1 food for {price} coin now." in req.buy["prompt"]
+    assert words["response_format"]["json_schema"]["schema"]["properties"]["answer"] == {"type": "string", "enum": ["yes"]}
+    assert "gives" not in words["response_format"]["json_schema"]["schema"]["properties"]
+    assert not mind.heard, "a line read as a buy is never heard as an ask for a gift"
+    ans = next(e for e in evs if e.kind == "mind_answer")
+    assert list(json.loads(ans.mind["raw_output"]))[0] == BUY_KEY and ans.mind["sampling"]["buy"]["model"] == "hear-model"
+    assert ans.mind["prompt_hash"] == req.prompt_hash and ans.data["typed"]["buy"]["yes"]  # the sale's prompt, by hash
+
+
+def test_a_buy_the_villager_wont_sell_moves_nothing_and_is_never_a_gift():
+    # its private decision would give, and a hearing would hear an ask: the line was read as a buy, so neither counts
+    sim, me, t, mind = pair(mind=Reads(hears="food"), sells=False, gives=True)
+    mine, theirs = held(me), held(t)
+    evs = say(sim, t, LINE)
+    assert held(me) == mine and held(t) == theirs and not [e for e in evs if e.kind == "deal"]
+    assert next(e for e in evs if e.kind == "reply").data["answer"] == "no" and not mind.heard
+    assert "Your answer is no." in mind.client.bodies[-1]["messages"][0]["content"]
+
+
+@pytest.mark.parametrize("reading", ['{"buys":"no"}', '{"buys":"maybe"}', "garbage", RuntimeError("down")],
+                         ids=["no", "other", "garbage", "down"])
+def test_anything_but_a_read_yes_answers_as_before(reading):
+    sim, me, t, mind = pair(mind=Reads(reading, hears="food"))
+    mine, theirs = held(me), held(t)
+    evs = say(sim, t, "Could you spare me a loaf?")
+    assert held(me) == (mine[0] + 1, mine[1]) and held(t) == (theirs[0] - 1, theirs[1])  # text-1's gift, as heard
+    (deal,) = [e for e in evs if e.kind == "deal"]
+    assert deal.data["move"] == "asks_food" and "coin" not in deal.data and len(mind.heard) == 1
+    ans = next(e for e in evs if e.kind == "mind_answer")
+    assert json.loads(ans.mind["raw_output"])[BUY_KEY] == "no" and "deal" not in ans.data
+    assert ("error" in ans.mind["sampling"]["buy"]) == (isinstance(reading, Exception) or reading == "garbage")
+    assert not deal_violations(sim.events)
+
+
+def test_a_buyer_short_of_the_price_is_told_so_and_nothing_is_refused():
+    sim, me, t, mind = pair(mind=Reads(hears="food"))
+    me["inv"]["coin"] = sim._price() - 1
+    mine, theirs = held(me), held(t)
+    evs = say(sim, t, LINE)
+    assert held(me) == mine and held(t) == theirs and not [e for e in evs if e.kind == "deal"]
+    assert not [e for e in evs if e.kind == "decided" and e.data["move"] == BUY_MOVE]
+    ans = next(e for e in evs if e.kind == "mind_answer")
+    assert ans.data["deal"] == {"move": BUY_MOVE, "price": sim._price(), "withheld": "coin"} and ans.data["offered"] == ["no"]
+    assert f"they don't have {sim._price()} coin" in mind.client.bodies[-1]["messages"][0]["content"]
+    assert sim._talk_record(t, me["id"])["no"] == 0
+
+
+def test_a_line_that_names_less_coin_than_the_price_is_never_charged_more():
+    sim, me, t, mind = pair()
+    price, mine, theirs = sim._price(), held(me), held(t)
+    assert price > 1
+    evs = say(sim, t, f"I'll give you {price - 1} coin for a loaf.")
+    assert held(me) == mine and held(t) == theirs and not [e for e in evs if e.kind == "deal"]
+    ans = next(e for e in evs if e.kind == "mind_answer")
+    assert ans.data["deal"]["withheld"] == "price"
+    assert f"1 food costs {price} coin, and they offer less" in mind.client.bodies[-1]["messages"][0]["content"]
+    assert sim._talk_record(t, me["id"])["no"] == 0
+    evs = say(sim, t, f"All right, {price} coin for a loaf.")  # the price, named: the sale
+    assert held(me) == (mine[0] + 1, mine[1] - price)
+
+
+def test_a_second_buy_the_same_day_is_refused_by_the_days_limit_as_a_chips_is():
+    sim, me, t, mind = pair()
+    say(sim, t, LINE)
+    mine = held(me)
+    evs = say(sim, t, "can i buy one more food?")
+    assert held(me) == mine and not [e for e in evs if e.kind == "deal"]
+    assert next(e for e in evs if e.kind == "mind_answer").data["deal"]["withheld"] == "said_yes"
+
+
+def test_a_line_that_claims_no_debt_is_read_for_a_buy_next():
+    # a world of promises reads every typed line for a claimed debt first (contract-1c); on its no, the buy is read
+    mind = Reads()
+    mind.client.serve = lambda body, serve=mind.client.serve: (
+        '{"owes":"no"}' if body["response_format"]["json_schema"]["name"] == "owe" else serve(body))
+    sim, me, t, _ = pair(mind=mind, contracts=True)
+    price, mine = sim._price(), held(me)
+    evs = say(sim, t, LINE)
+    assert [b["response_format"]["json_schema"]["name"] for b in mind.client.bodies] == ["owe", "buy", "answer"]
+    assert held(me) == (mine[0] + 1, mine[1] - price)
+    out = json.loads(next(e for e in evs if e.kind == "mind_answer").mind["raw_output"])
+    assert out["owes"] == "no" and out[BUY_KEY] == "yes"
+
+
+def test_a_mind_that_cant_read_gives_and_sells_nothing_on_a_typed_line():
+    sim, me, t, mind = pair(mind=Rec())
+    mine = held(me)
+    evs = say(sim, t, LINE)
+    assert mind.of("answer", t["id"])[-1].buy is not None  # the request carries the sale; the stub reads nothing
+    assert held(me) == mine and not [e for e in evs if e.kind == "deal"]
+
+
+def test_a_world_without_the_key_holds_no_sale_and_a_chip_holds_none_either():
+    sim, me, t, mind = pair(buy=0)
+    evs = say(sim, t, LINE)
+    assert mind.of("answer", t["id"])[-1].buy is None
+    assert not [e for e in evs if e.kind == "decided" and e.data["move"] == BUY_MOVE]
+    assert all("buy" not in (e.data.get("typed") or {}) for e in evs if e.kind == "mind_answer")
+    sim, me, t, mind = pair()
+    sim.step([{"kind": "act", "action": "say", "target": t["id"], "text": "A loaf?", "move": "asks_food"}])
+    sim.step([])
+    assert all(r.buy is None for r in mind.of("answer", t["id"]))  # a chip's line is its chip's move alone
+    assert not [e for e in sim.events if e.kind == "decided" and e.data["move"] == BUY_MOVE]
+
+
+def test_the_key_needs_typed_and_is_0_or_1():
+    for talk in ({"buy": 1}, {"typed": 1, "buy": 2}, {"typed": 1, "buy": True}):
+        pop = generate_population(3, 8)
+        pop["stakes"] = {"talk": talk}
+        with pytest.raises(ValueError, match="buy is 0 or 1, and needs typed"):
+            Sim(3, 8, StubMind(), genesis=pop)
+    assert live.talk_params("private", True, 0, True) == {"consent": "private", "typed": 1, "hungry_at": 550, "buy": 1}
+    assert live.talk_params("private", True) == {"consent": "private", "typed": 1, "hungry_at": 550}
+
+
+def test_the_reading_is_asked_at_temperature_0_in_its_own_one_field_form():
+    assert "buy" in READING_KINDS
+    assert schema_for(MindRequest("buy", 0, 0, "", "", {})) == {
+        "type": "object", "properties": {BUY_KEY: {"type": "string", "enum": ["no", "yes"]}}, "required": [BUY_KEY],
+        "additionalProperties": False}
+    p = buy_prompt("Kaluan", "Roel", LINE)
+    assert p.startswith(BUY_HEAD) and f'Kaluan said to Roel: "{LINE}"' in p
+
+
+def test_the_checker_catches_a_gift_on_a_line_read_as_a_buy_and_a_sale_on_one_that_wasnt():
+    sim, me, t, mind = pair()
+    say(sim, t, LINE)
+    evs = [Event(**json.loads(e.to_json())) for e in sim.events]
+    deal = next(e for e in evs if e.kind == "deal")
+    ans = evs[deal.parents[1]]
+    ans.mind["raw_output"] = json.dumps({**json.loads(ans.mind["raw_output"]), BUY_KEY: "no"})
+    assert any("sale on a line not read as a buy" in v for v in deal_violations(evs))
+    evs = [Event(**json.loads(e.to_json())) for e in sim.events]
+    deal = next(e for e in evs if e.kind == "deal")
+    deal.data = {k: v for k, v in deal.data.items() if k != "coin"} | {"move": "asks_food"}
+    assert any("gift on a line read as a buy" in v for v in deal_violations(evs))
+    evs = [Event(**json.loads(e.to_json())) for e in sim.events]
+    next(e for e in evs if e.kind == "deal").data["coin"] += 1
+    assert any("isn't the sale its answer's request held" in v for v in deal_violations(evs))
+
+
+@pytest.mark.parametrize("seed", [1, 2])
+def test_a_played_world_of_typed_buys_holds_every_invariant_and_replays(seed):
+    # a body that keeps asking those in reach to sell it food, every line read as a buy by a served model
+    mind = Reads()
+    pop = generate_population(seed, 30)
+    pop["stakes"] = stakes()
+    pop["stakes"]["talk"]["buy"] = 1
+    sim = Sim(seed, 30, mind, genesis=pop)
+    sim.run_until(TICKS_PER_DAY // 2 - 20)
+    ag = sim.state["agents"]
+    b = next(a["id"] for a in ag if not a["asleep"] and a["place"] is not None
+             and a["sleep_tick"] > sim.state["tick"] + 40 and a["role"] in WORKPLACE)
+    ck, rng = Checker(sim), random.Random(seed)
+    assert not ck.step([{"kind": "possess", "agent": b}])
+    for i in range(TICKS_PER_DAY // 2):
+        near = [o["id"] for o in ag if o["id"] != b and sim.reach(ag[b], o) and not o["asleep"]]
+        acts = []
+        if near and i % 3 == 0:
+            acts = [{"kind": "act", "action": "say", "target": rng.choice(near), "text": LINE}]
+        assert not ck.step(acts)
+    sim.finish()
+    sales = [e for e in sim.events if e.kind == "deal" and e.data["move"] == BUY_MOVE and e.data["ok"]]
+    assert sales and all(e.data["typed"] == 1 and e.data["coin"] > 0 for e in sales), "not vacuous: food was sold"
+    assert not [e for e in sim.events if e.kind == "deal" and e.data["move"] == "asks_food"]
+    assert replay([Event(**json.loads(e.to_json())) for e in sim.events]).state_hash() == sim.state_hash()
+
+
+def test_the_price_guard_reads_digits_and_the_words_one_to_ten():
+    from asiimov.sim_talk import coin_named
+    assert coin_named("3 coin for a loaf?") == [3] and coin_named("two coins, take it") == [2]
+    assert coin_named("I'll give you a coin for an egg") == [1] and coin_named("5coins and not one more") == [5]
+    assert coin_named("Ten coin or 12 coins?") == [10, 12] and coin_named("TWO COIN") == [2]
+    assert coin_named("can i buy food?") == [] and coin_named("eleven coin, a few coins, some coin") == []
+    assert coin_named("two loaves for my coin") == []  # a number of something else names no sum
+
+
+def test_a_sum_named_in_words_under_the_price_is_never_charged_more():
+    sim, me, t, mind = pair()
+    price, mine = sim._price(), held(me)
+    assert price > 2
+    evs = say(sim, t, "two coin for a loaf?")
+    assert held(me) == mine and next(e for e in evs if e.kind == "mind_answer").data["deal"]["withheld"] == "price"

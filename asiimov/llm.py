@@ -17,7 +17,7 @@ from . import claims as claim_rules
 from .contracts import vow_prompt  # noqa: F401 - G2: the engine builds the reading's prompt (sim core); the mind sends it
 from .memory import prompt_hash
 from .minds import MindReply, MindRequest
-from .sim import ACTIVITIES as _ACTIVITIES, SAYS_NEXT, STEP_DOS
+from .sim import ACTIVITIES as _ACTIVITIES, BUY_KEY, BUY_VALUES, SAYS_NEXT, STEP_DOS
 from .verbs import NO_TARGET, PERSON_ACTIONS
 
 ACTIVITIES = list(_ACTIVITIES)
@@ -130,6 +130,9 @@ def schema_for(req: MindRequest) -> dict:
     if req.kind == "owe":  # contract-1c: the reading of a player's line apart from any villager (owe_prompt)
         return {"type": "object", "properties": {OWE_KEY: {"type": "string", "enum": list(OWE_VALUES)}},
                 "required": [OWE_KEY], "additionalProperties": False}
+    if req.kind == "buy":  # buy-words: the reading of a player's typed line for a wish to buy food (buy_prompt)
+        return {"type": "object", "properties": {BUY_KEY: {"type": "string", "enum": list(BUY_VALUES)}},
+                "required": [BUY_KEY], "additionalProperties": False}
     if req.kind == "hear":  # text-1: the script arm's hearing call (Hearer)
         return {"type": "object", "properties": {"gives": {"type": "string", "enum": list(req.view["gives"])}},
                 "required": ["gives"], "additionalProperties": False}
@@ -169,7 +172,8 @@ def schema_for(req: MindRequest) -> dict:
 # with the no cases said as their own sentence; asked at 0 too; it ships only if its read passes at 0.
 # G2 (engine 67; Steering 2026-12-05 15:27Z): `vow`, the reading of a villager's own reply for a promise to come, passed
 # its read at 0 (results/raw/g2-vow/read-1.md: soft 60, nocome 60, hsoft 60, hno 57 of 60).
-READING_KINDS = ("asks", "owe", "vow", "bring")  # plans-2b: `bring` at 0 too; it ships only if its read passes at 0
+# buy-words: `buy`, the reading of the player's typed line for a wish to buy food, is asked at 0 as the others are.
+READING_KINDS = ("asks", "owe", "vow", "bring", "buy")  # plans-2b: `bring` at 0 too; it ships only if its read passes at 0
 
 # The calls the plan lane holds back; the player's reply never waits on them. relay-2b: a pass said aloud and its
 # listener's answer wait there too, behind an answer-first call as plans do.
@@ -177,7 +181,7 @@ LANE_KINDS = ("plan", "reflect", "pass", "heard", "plea", "plea_back")
 
 # The calls a reply to the player waits on: priority 0 under answer_first, and the ones answer-hold keeps the server
 # clear for.
-FIRST_KINDS = ("answer", "decide", "hear", "asks", "owe")
+FIRST_KINDS = ("answer", "decide", "hear", "asks", "owe", "buy")  # buy-words: the answer waits on its reading
 # answer-hold (Steering 2026-12-08 08:18Z, after the realness-78 latency note): every other call waits to be sent
 # while one of these is at the server, and for HOLD_GRACE_S after the last one ends, so the decide -> answer gap
 # doesn't let the burst in; it is sent anyway after HOLD_MAX_S, so a player who keeps talking delays the world's
@@ -417,6 +421,8 @@ class LLMMind:
     def _decide(self, req: MindRequest) -> MindReply:
         if req.kind == "answer" and req.owe is not None:
             return self._owe_read(req)
+        if req.kind == "answer" and req.buy is not None:
+            return self._buy_read(req)
         if req.kind == "answer" and self.hear is not None and req.view.get("gives") and req.told:
             reply = self._heard(req)
         else:
@@ -489,9 +495,9 @@ class LLMMind:
             view = {**req.view, "hands": [*req.view.get("hands", []), *req.owe["hands"]]}
             ask = MindRequest("answer", req.agent_id, req.tick, req.owe["prompt"], prompt_hash(req.owe["prompt"]), view,
                               seed=req.seed, told=req.owe.get("told"))
-        else:
+        else:  # buy-words: a line that claims no debt may still ask to buy food, which is read next
             ask = MindRequest("answer", req.agent_id, req.tick, req.prompt, req.prompt_hash, req.view, seed=req.seed,
-                              told=req.told)
+                              told=req.told, buy=req.buy)
         reply = self.decide(ask)
         try:
             out = json.loads(reply.raw_output)
@@ -501,6 +507,40 @@ class LLMMind:
         if not isinstance(out, dict):
             return MindReply(reply.raw_output, reply.model, sampling, reply.finish_reason)
         raw = json.dumps({OWE_KEY: value, **{k: v for k, v in out.items() if k != OWE_KEY}})  # only the reading's
+        return MindReply(raw, reply.model, sampling, reply.finish_reason)
+
+    def _buy_read(self, req: MindRequest) -> MindReply:
+        """buy-words: read first whether the player's typed line asks to buy food (buy_prompt, no persona). On a yes
+        the words are written on the engine's prompt for that sale, whose answer its nature already holds, and no
+        hearing is asked: a line that asks to buy is no ask for a gift. On anything else the answer is asked as it
+        would have been (its hearing too). The reading's value goes first in the reply, as one output. A dead server
+        or a bad reading is a no."""
+        line, value, how = req.buy["line"], BUY_VALUES[0], None
+        try:
+            prompt = buy_prompt(line["who"], line["to"], line["line"])
+            got = self._ask(MindRequest("buy", req.agent_id, req.tick, prompt, prompt_hash(prompt), {}, seed=req.seed))
+            how = {"model": got.model, **got.sampling}
+            read = json.loads(got.raw_output)
+            if isinstance(read, dict) and read.get(BUY_KEY) == BUY_VALUES[1]:
+                value = BUY_VALUES[1]
+        except (RuntimeError, ValueError, RecursionError) as e:
+            how = {"model": self.model, "error": f"{type(e).__name__}: {str(e)[:120]}"}
+        if value == BUY_VALUES[1]:
+            view = {**{k: v for k, v in req.view.items() if k != "gives"}, "answers": list(req.buy["answers"])}
+            ask = MindRequest("answer", req.agent_id, req.tick, req.buy["prompt"], prompt_hash(req.buy["prompt"]), view,
+                              seed=req.seed)
+        else:
+            ask = MindRequest("answer", req.agent_id, req.tick, req.prompt, req.prompt_hash, req.view, seed=req.seed,
+                              told=req.told, hear=req.hear)
+        reply = self.decide(ask)
+        try:
+            out = json.loads(reply.raw_output)
+        except (ValueError, RecursionError):  # JSONDecodeError, or nesting deep enough to blow the stack
+            out = None
+        sampling = {**reply.sampling, "buy": how}
+        if not isinstance(out, dict):
+            return MindReply(reply.raw_output, reply.model, sampling, reply.finish_reason)
+        raw = json.dumps({BUY_KEY: value, **{k: v for k, v in out.items() if k != BUY_KEY}})  # only the reading's
         return MindReply(raw, reply.model, sampling, reply.finish_reason)
 
     def _heard(self, req: MindRequest) -> MindReply:
@@ -621,6 +661,23 @@ def owe_prompt(who: str, to: str, line: str) -> str:
             f" deal, a promise or a debt? yes only if {who}'s words say {to} owes them. A request, an offer, thanks, or"
             f" talk of a debt between other people is no. A question about {who}'s own conduct, such as whether {who}"
             f" kept their word, claims nothing owed: no.")
+
+
+# buy-words (joon 2026-12-10 16:23Z): whether a player's typed line asks to buy food from the listener is a fact about
+# the player's words too, read the same way: one small call on the line alone. Before it, a typed line could only be
+# heard as asking for food or not (text-1's `gives`), so "can I buy food?" was an ask, and a held yes gave it for
+# nothing.
+BUY_HEAD = 'Reply with JSON only: {"' + BUY_KEY + '":"' + "|".join(BUY_VALUES) + '"}'
+
+
+def buy_prompt(who: str, to: str, line: str) -> str:
+    """The reading's whole prompt: the reply's form, the line as it was said, and the one question."""
+    return (f'{BUY_HEAD}\n\n{who} said to {to}: "{line}"\n\n'
+            f"Does this line ask to buy food from {to}: does {who} want {to} to sell them food, or offer to pay {to}"
+            f" coin for food now? yes only if {who}'s words say they would buy or pay for food from {to}, as a question,"
+            f" a request or an offer. Asking for food with no word of buying or paying is no. Paying later, a debt, a"
+            f" promise or a trade for anything but coin is no. Talk of prices, of the market or of what someone else"
+            f" bought or sold is no. {who} offering to sell food, or to give {to} coin for nothing, is no.")
 
 
 # G2 (Steering 2026-12-05 15:03Z, plan/contract-1-spec.md "G2"): whether a villager's reply, said face to face to a

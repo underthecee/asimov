@@ -53,7 +53,11 @@ It gets:
   plus `view_tick`, `paused`, `tps`, `verbs` (`act` only), its first `view`, and `talk`: `{consent, typed}`
   (text-1). `typed: 1` means a line said with no `move` may be given 1 food, so the say box needs no chip hint;
   `consent` is `nature`, `mind` or `private` (who answers a line said with a chip). The villager's decision is
-  never sent: neither its `mind_decide` (a mind event) nor a `decided` roll.
+  never sent: neither its `mind_decide` (a mind event) nor a `decided` roll. buy-words: in a world whose talk
+  stake holds `buy` (every --sandbox world), a typed line that asks to buy food is answered as a chip's
+  `wants_to_buy_food` is: the `reply` carries `answer`, and a yes writes the same `deal` (`move`
+  `wants_to_buy_food`, `food` 1, `coin` the stall's price as the line was said) with `typed: 1`. Nothing new is
+  sent, and a client that shows a chip's sale shows this one.
 - `events` backlog and `tick` messages carrying only events it would witness: its own, those naming it
   (`data.with`, `to`, `target` or `household`), public ones (`fire`), and, on the tick they happen,
   those by people at its place. Of another villager's events it gets only what that villager does in
