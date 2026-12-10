@@ -14,7 +14,7 @@ const CFG := "user://settings.cfg"
 const AMB_FRAMES := RATE * 8       # a bed is exactly 8 s, so every periodic wave in it is a whole number of cycles
 const AMB_FADE := 5512             # 0.25 s: the bed's tail folds into its head over this many samples
 const AMB_EDGE := 64               # the seam's own ramp, samples
-const AMB_CHUNK := 16384           # samples synthesised (or encoded) per frame
+const AMB_CHUNK := 4096            # samples synthesised (or encoded) per frame (~5 ms native, smooth in WebGL)
 # Bird chirps of the day bed: [start s, length s, from Hz, to Hz]; all well inside 0.5 s .. 7.2 s, none near the seam.
 const CHIRPS := [[0.9, 0.11, 3100.0, 3900.0], [2.4, 0.09, 2700.0, 3500.0], [4.6, 0.14, 3700.0, 2900.0], [6.3, 0.10, 3200.0, 3800.0]]
 # Cricket groups of the night bed: [carrier Hz, loudness, [[start s, length s], ...]]; each gated at 30 Hz.
@@ -53,6 +53,7 @@ var _streams := {}
 var _players: Array[AudioStreamPlayer] = []
 var _next := 0
 var _muted := false
+var _saved_muted := false
 var _volume_db := -6.0
 var _unlocked := false
 var _ambience_on := true
@@ -205,6 +206,7 @@ func play(name: String) -> void:
 
 func set_muted(b: bool) -> void:
 	_muted = b
+	_saved_muted = b
 	if b:
 		for p in _players:
 			p.stop()
@@ -402,6 +404,7 @@ func _load() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load(CFG) == OK:
 		_muted = bool(cfg.get_value("audio", "muted", _muted))
+		_saved_muted = _muted
 		_volume_db = clampf(float(cfg.get_value("audio", "volume_db", _volume_db)), -60.0, 6.0)
 		_ambience_on = bool(cfg.get_value("audio", "ambience_on", _ambience_on))
 		_ambience_db = clampf(float(cfg.get_value("audio", "ambience_db", _ambience_db)), -60.0, 0.0)
@@ -410,7 +413,7 @@ func _load() -> void:
 func _save() -> void:
 	var cfg := ConfigFile.new()
 	cfg.load(CFG)  # keep whatever else is there; a missing file is fine
-	cfg.set_value("audio", "muted", _muted)
+	cfg.set_value("audio", "muted", _saved_muted)
 	cfg.set_value("audio", "volume_db", _volume_db)
 	cfg.set_value("audio", "ambience_on", _ambience_on)
 	cfg.set_value("audio", "ambience_db", _ambience_db)

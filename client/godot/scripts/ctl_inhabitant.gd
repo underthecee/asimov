@@ -1572,6 +1572,7 @@ func _walk_keys(delta: float) -> void:
 	if nav != null:  # slice C: a key takes the body back from a click's walk; with no key, the click walks it
 		if dir != Vector2i.ZERO:
 			nav.cancel()
+			_stall_walk = -99
 			if convo.visible:
 				convo.close()
 		elif nav.active() and not typing() and not v.get("asleep", true) and not client.paused and not _overlay_open():
@@ -1636,6 +1637,7 @@ func _walk_lines(evs: Array) -> void:
 		elif e["kind"] == "receipt" and str(e["data"].get("action", "")) == "walk" and not e["data"].get("ok", false):
 			if nav != null:
 				nav.cancel()  # a click's walk stops where the engine stopped it
+			_stall_walk = -99
 			walking = false  # asleep, or bedtime: the engine has the body
 			client.walk_want = null
 			client.walk_sent = null
@@ -1652,6 +1654,8 @@ func _e_key() -> void:
 		e_items = []
 		return
 	if game:
+		if stall != null and stall.is_open():
+			stall.close()
 		# a deal goes to whoever a typed line would go to now: the nearest in earshot, or the one your line names
 		var to: int = int(aim_now.get("to", -1)) if str(aim_now.get("how", "")) == "say" else near_to
 		e_items = Game.items(client.view, near_to, names, to, roles, goods_tbl)
@@ -1690,6 +1694,8 @@ func _deal_pick(it: Dictionary) -> void:
 
 func _deal_show() -> void:
 	## The E list becomes the deal's next pick; it closes with a line in the chat when the deal can't go on.
+	if stall != null and stall.is_open():
+		stall.close()
 	e_items = []
 	e_head = ""
 	e_sofar = ""
@@ -1781,7 +1787,7 @@ func _game_input(ev: InputEvent) -> void:
 	if ev is InputEventKey and ev.pressed and not ev.echo and not (ev.ctrl_pressed or ev.meta_pressed or ev.alt_pressed):
 		var ask := Game.ask_prompt(client.view)
 		var handled := true
-		if stall != null and stall.is_open() and not _modal() and not journal.visible and not vmap.visible and stall.key(ev):
+		if stall != null and stall.is_open() and e_items.is_empty() and not _modal() and not journal.visible and not vmap.visible and stall.key(ev):
 			pass  # slice B: the goods stall's page has the keys it uses (1 to 9, Shift with them, E, Esc)
 		elif ev.keycode == KEY_ESCAPE:
 			_escape()
@@ -1888,6 +1894,7 @@ func _escape() -> void:
 func _click(at: Vector2) -> void:
 	## A click on the map: on someone, walk up to them and talk (the line still waits for Enter); on a thing, walk
 	## to it and list what can be done with it; on the ground, walk there. Only where this world takes `walk`.
+	_stall_walk = -99
 	var map = get_parent().get("map") if get_parent() != null else null
 	if map == null or client.view.get("asleep", true):
 		return
@@ -1908,6 +1915,7 @@ func _click(at: Vector2) -> void:
 			if can_walk():
 				nav.set_goal(p)
 			if hearers().has(int(p["id"])):
+				hover = {}
 				convo.open(int(p["id"]), false)
 			elif not can_walk():
 				_chat_note("%s is too far off to talk to." % str(names.get(int(p["id"]), "They")))
@@ -1920,6 +1928,7 @@ func _nav_arrived(got: Dictionary) -> void:
 	match str(got.get("kind", "")):
 		"person":
 			if hearers().has(int(got["id"])):
+				hover = {}
 				convo.open(int(got["id"]), false)
 		"thing":
 			_e_for_thing(int(got["id"]))
@@ -1944,6 +1953,8 @@ func _answer_ask(yes: bool, from := -1) -> void:
 
 func _e_for_thing(id: int) -> void:
 	## The E list on one thing: what the server lets you do with it now (use, put down, hand to someone).
+	if stall != null and stall.is_open():
+		stall.close()
 	e_head = ""
 	e_sofar = ""
 	deal = {}

@@ -217,6 +217,16 @@ func open() -> void:
 	var convo = ctl.get("convo")
 	if convo != null and convo.visible:
 		convo.close()
+	if "e_items" in ctl:
+		ctl.e_items = []
+	if "e_head" in ctl:
+		ctl.e_head = ""
+	if "e_sofar" in ctl:
+		ctl.e_sofar = ""
+	if "deal" in ctl:
+		ctl.deal = {}
+	if "hover" in ctl:
+		ctl.hover = {}
 	var was := visible
 	visible = true
 	_key = ""
@@ -295,10 +305,10 @@ static func row_texts(row: Dictionary, i: int) -> Dictionary:
 func _refresh(v: Dictionary) -> void:
 	rows = GoodsTable.stall_rows(v, _people(), _table())
 	var busy: bool = ctl != null and not ctl.pending.is_empty()
-	var key := JSON.stringify([rows, busy])
-	if key == _key:
+	var sig := JSON.stringify([rows, busy])
+	if sig == _key:
 		return
-	_key = key
+	_key = sig
 	for c in _list.get_children():
 		_list.remove_child(c)
 		c.queue_free()
@@ -327,9 +337,9 @@ func _row(row: Dictionary, i: int, busy: bool) -> Control:
 		t.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		t.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		flow.add_child(t)
-	var name := _label(str(words["name"]), Look.PARCHMENT_INK, true)
-	name.custom_minimum_size.x = 64.0
-	flow.add_child(name)
+	var lbl := _label(str(words["name"]), Look.PARCHMENT_INK, true)
+	lbl.custom_minimum_size.x = 64.0
+	flow.add_child(lbl)
 	flow.add_child(_label(str(words["stock"]), Look.PARCHMENT_MUTED))
 	flow.add_child(_label(str(words["held"]), Look.PARCHMENT_MUTED))
 	var buy := Look.chip(str(words["buy"]))

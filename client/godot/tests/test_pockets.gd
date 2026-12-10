@@ -26,6 +26,11 @@ class FakeCtl extends RefCounted:
 	var goods_tbl = null
 	var pending := {}
 	var calls := []
+	var e_items := []
+	var e_head := ""
+	var e_sofar := ""
+	var deal := {}
+	var hover := {}
 
 	func _choose_good(action: String, good: String, _label: String) -> void:
 		calls.append([action, good])
@@ -135,8 +140,15 @@ func _slice_b() -> void:
 	page.open()
 	check(not page.is_open(), "the page opened away from the market")
 	ctl.client.view = at_market
+	ctl.e_items = [{"label": "Buy food at the stall", "action": "use", "thing": 9}]
+	ctl.e_head = "Deal with Ari"
+	ctl.e_sofar = "Give 1 coin"
+	ctl.deal = {"shape": "buy"}
+	ctl.hover = {"kind": "goods_stall", "label": "Click to trade · Goods stall"}
 	page.open()
 	check(page.is_open() and page.rows.size() == 3, "the page at the market: %d rows" % page.rows.size())
+	check(ctl.e_items.is_empty() and ctl.deal.is_empty() and ctl.e_head == "" and ctl.e_sofar == "" and ctl.hover.is_empty(),
+			"opening the stall page left an E list, deal or hover behind")
 	var chips: Array = page.find_children("*", "BaseButton", true, false)
 	check(chips.all(func(b): return b.focus_mode == Control.FOCUS_NONE), "a stall chip takes the keys")
 	check(chips.size() == 7, "the page's chips (two a row and the close): %d" % chips.size())
