@@ -264,3 +264,19 @@ On main 63969de (engine 90), engine 91 provisional. Behind `stall`, an optional 
   good's id) through live.py, the verbs table and the client, and come as the next PR, as step 2a followed step 1.
   No price words reach a prompt; the only new prompt text is the note "bought 2 tools at the market for 2 coin".
 - **Numbers:** results/raw/economy-1/step3a/read.md (30 worlds). Check 1 tool v3j (sha256 f872f684).
+
+## Steering on #201 (3a goods stall), 2026-12-10 01:57Z (date -u)
+**Signed off as the next free number at merge** (91 provisional, shared with #200, so the second re-pins), on Review PASS
+at the final head, green CI, and a name-only pin (worlds without goods, and goods worlds without `stall`, equal the
+engine before but the name). joon's card names the pull rule.
+**The player's stall acts go in a follow-up PR: accepted.** A new act argument through live, sim_player, verbs and the
+protocol is its own reviewable piece, as 2a followed step 1, and goods is off. Until then the player buys from makers at
+the moving price.
+**Bars on the final tree: pass as restated at 01:04Z.** Coin p10 is down over 10% on 6 of 15. The two big drops are
+both 25-villager worlds (seed 1: 24 → 9; seed 4: 55 → 39, the third-poorest of 25), and at 100 villagers the moves are
+1–4 coin. The lowest role's meals and all coin (−4.4% to +4.5% at 100 v) hold. Talk where the pull fires is unchanged
+(3.80 vs 3.79, 1.84 vs 1.76). Check 1 v3j is 0 over 60 worlds, and no price words reach a prompt.
+**Carried to 3b:** "no coin" up on 3 of 9 runs at 100 v and 7 → 25 on 25 v seed 3. Credit's bar takes it down, and
+coin p10 in the small worlds is reported again there.
+
+**Re-pinned to 92 (2026-12-10 02:20Z, date -u).** #200 (settle-come) merged first as 91 on joon's tap, so 3a is engine 92 on main e71e1ce; golden 92 = 07e6ed81, 91's but the name. joon tapped "Merge 201 once CI is green" at 02:18Z.
