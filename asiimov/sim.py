@@ -505,7 +505,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 "intent": None, "occasion": None, "market_seen": None, "noticed": {"day": -1, "ids": []}, "calls": {"day": -1, "n": 0},
             })
             if living is not None:
-                a["life"] = new_life()
+                a["life"] = new_life(living)
             self.state["agents"].append(a)
             if goods is not None:  # day 0's units in hand for a trade that uses a good, and a maker's opening stock
                 for g, row in goods["items"].items():

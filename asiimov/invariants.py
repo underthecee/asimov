@@ -802,16 +802,17 @@ def living_violations(sim: Sim, start: int = 0) -> list[str]:
     out = []
     for a in agents:
         lf = a.get("life")
-        if not isinstance(lf, dict) or set(lf) != set(new_life()) or len(lf["triggers"]) > cfg["waits"] \
+        if not isinstance(lf, dict) or set(lf) != set(new_life(cfg)) or len(lf["triggers"]) > cfg["waits"] \
                 or any(t["when"] not in LIFE_WAITS or (t["when"] == "see") != (t["who"] is not None) for t in lf["triggers"]):
             out.append(f"agent {a['id']} life {lf}")
     if start >= len(events):
         return out
-    back = events[start].tick - max(cfg["lock"], cfg["once"])
+    back = events[start].tick - max(cfg["lock"], cfg["once"], cfg.get("press", 0))
     i0 = start
     while i0 > 0 and events[i0 - 1].tick >= back:
         i0 -= 1
     lines = {}  # villager -> [(tick, event id)] of the lines said to it or by it
+    tensions = {}  # living-2: (villager, tension) -> the tick it last woke the villager
     for e in events[i0:]:
         d = e.data
         if e.id >= start and e.kind in ("talk", "snub"):
@@ -820,6 +821,23 @@ def living_violations(sim: Sim, start: int = 0) -> list[str]:
                     out.append(f"event {e.id}: a rule {e.kind} with villager {x} inside an exchange")
         if e.id >= start and e.kind == "trigger" and not (cfg["who"] == "all" or e.actor in cfg["who"]):
             out.append(f"event {e.id}: a trigger of a villager the stake doesn't name")
+        if e.kind == "trigger" and d["when"] == "tension":  # living-2: a wake-up the ledger itself states
+            key, cid = d.get("key", ""), d.get("cites")
+            c = events[cid] if isinstance(cid, int) and 0 <= cid < e.id else None
+            kind, _, other = key.partition(":")
+            ok = cfg["triggers"] == "both" and c is not None and e.parents == [cid] and other == str(d["who"]) and (
+                kind == "owed" and c.kind == "breach" and c.actor == d["who"] and c.data["to"] == e.actor
+                and not any(x.kind == "mended" and x.data["breach"] == cid for x in events[cid + 1:e.id])
+                or kind == "owed" and c.kind == "contract" and _clause_open(events, cid, d["who"], e.actor, e.id)
+                and any(x["by"] == d["who"] and x["kind"] != "come" and x["due"] < e.tick for x in c.data["clauses"])
+                or kind == "owing" and c.kind == "contract" and _clause_open(events, cid, e.actor, d["who"], e.id)
+                and any(x["by"] == e.actor and x["kind"] != "come" and 0 <= x["due"] - e.tick <= cfg["soon"]
+                        for x in c.data["clauses"]))
+            last = tensions.get((e.actor, key))
+            if e.id >= start and not (ok and (last is None or e.tick - last >= cfg["press"])
+                                      and agents[e.actor]["life"]["raised"].get(key, -1) >= e.tick):
+                out.append(f"event {e.id}: a tension {d} the ledger doesn't state, or raised again too soon")
+            tensions[(e.actor, key)] = e.tick
         if e.id >= start and e.kind == "spoke":
             turn = events[e.parents[0]] if e.parents else None
             if turn is None or turn.kind != "mind_turn" or turn.actor != e.actor or d["to"] == e.actor \
