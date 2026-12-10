@@ -542,3 +542,25 @@ and named on joon's card: decide p95 3.06 s (0.83 s last run; 2.11 to 3.01 s on 
 line-to-reply p95 16.5 and 16.8 s (14.3 and 13.7), world wall +15%, answer prompts about 60 tokens longer. No control
 set was run, so whether the pod or goods made decide slower is not known.
 The preset change is its own PR with no engine number. Check 1 on this set: standing/economy-1-3b/ (60 worlds, 0).
+
+## Steering on the speed run and #204, 2026-12-10 07:05Z (date -u)
+**The speed run passes the registered bar:** answer p95 2.25 s against 3.27 s, at $1.60 of a $2.00 cap. **No hold on
+decide or cap hits.** Decide p95 3.06 s sits at the top of the 81–82 range (2.11–3.01). 38 cap hits are under 82's 57.
+**The card also names the player-facing time:** line-to-reply p95 16.5 / 16.8 s against 14.3 / 13.7 s on the last
+--sandbox run, with the world's wall time up 15%. That's how goods would feel to joon, and there's no control set, so
+it isn't known whether the pod or goods is the cause.
+**Check 1 before the card runs on the preset itself:** worlds started with `--sandbox` (which turns on goods, stall and
+purse as #204 builds it) at #204's head, 0 in every class. This proves the preset's literal set, not a list rebuilt by
+hand. That is $0. #204 is preset only and takes no number; it merges on Review PASS, CI and joon's card.
+
+## Steering, 2026-12-10 07:23Z (date -u): goods in --sandbox; the economy line parks
+#204 merged 07:22:23Z on joon's tap (main 79eec7f, no number, engine 94): --sandbox now starts goods, the stall and the
+purse, with 7-day immunity. **The economy line parks here.** 3c shortage news and goods on an offer's `later` side
+wait until the "minds choose economic acts" bet reads out (joon, 06:53Z: rule-driven buying is "not fluid enough"), or
+until joon plays goods and shows a case. Neither has a case from play yet, and more rule-driven economy may be undone
+by the bet. The two small items (Review's `--goods-stall` without `--goods` writing a folder before refusing, and the
+07:05Z text into the repo's design doc) ride on whichever PR next touches live.py or this doc. The economy thread
+offers the choose bet its tools (sizing scripts, the per-good ledger checks, check 1 v3l) and reads its results.
+
+09:24Z: 95 = choose-1 merged off. The economy line stays parked. If play shows a case, new economic acts go on the choose
+menu (plan/choose-1-steering.md) rather than as new rules.

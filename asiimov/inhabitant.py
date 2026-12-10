@@ -7,14 +7,15 @@ the live runner calls it between ticks, and test_inhabitant checks the log still
 import json
 
 from .sim import ANSWER_ACTS, OCCASION_TICKS, PERSON_STEPS, SUB, TALK_WHY, TICKS_PER_DAY
-from .goods import GOODS
+from .goods import GOODS, SOURCE_WORDS
 from .things import THINGS
-from .worldmap import SEE, near
+from .sim_base import WORKPLACE
+from .worldmap import REACH, SEE, near, place_at
 
 # The per-tick view's keys, as the spec lists them. A new field needs a spec line, and bar 5 checks this.
 VIEW_KEYS = ("tick", "place", "route", "pos", "activity", "asleep", "hunger", "food", "coin", "plan", "recent",
              "present", "kin", "market_food", "occasion", "offer", "cooldown_until", "food_price", "intent", "asks",
-             "seen", "things", "carried", "goods", "need", "half_pace", "sick", "prices", "stall")
+             "seen", "things", "carried", "goods", "need", "half_pace", "sick", "prices", "stall", "sources", "work")
 PUBLIC = frozenset({"fire"})            # events the whole village sees
 NAMES = ("with", "to", "target", "household")  # data fields that name the villager an event is about
 # Another villager's events it can see, and the fields of each: what it does in plain sight. Nothing that
@@ -132,6 +133,11 @@ def welcome_world(sim, aid: int) -> dict:
         out["goods"] = [{"id": g, "label": GOODS[g]["words"]["one"][2:], "plural": GOODS[g]["words"]["bare"],
                          "price": row["price"], "maker_role": row["maker"], "use": row["use"], "user_roles": list(row["users"])}
                         for g, row in sim.state["stakes"]["goods"]["items"].items()]
+        work = sim.state["stakes"]["goods"].get("work")
+        if work:  # make-work-real: the kinds of source as a table (what work there takes and gives), and the new trades
+            out["sources"] = [{"kind": k, "name": SOURCE_WORDS[k]["name"], "label": SOURCE_WORDS[k]["work"],
+                               "doing": SOURCE_WORDS[k]["doing"], **row} for k, row in sorted(work["sources"].items())]
+            out["jobs"] = [{"role": j, "place": WORKPLACE[j], **row} for j, row in sorted(work["jobs"].items())]
     return out
 
 
@@ -249,6 +255,22 @@ def view(sim, aid: int) -> dict:
             if ill is not None and str(aid) not in st["sick"].get("dosed", {}) \
                     and any(a["inv"][g] > 0 for g, row in items.items() if row["use"] == "sick"):
                 out["offer"]["take_remedy"] = []
+    if "sources" in st:  # make-work-real: the sources it sees (every one of the place it stands in, or within sight in
+        # the open), what each holds and how many bodies work it; what its own body is working at; those it could start on
+        tile, rows = sim.tile(a), st["stakes"]["goods"]["work"]["sources"]
+        seen = [r for r in st["sources"]["list"]
+                if (a["place"] is not None and place_at(sim.map, r["at"]) == a["place"]) or near(tile, r["at"], SEE)]
+        out["sources"] = [{"id": r["id"], "kind": r["kind"], "pos": list(r["at"]), "room": rows[r["kind"]]["room"],
+                           "working": len(sim.working_at(r)),
+                           **({"stock": r["stock"]} if "stock" in r else {})} for r in seen]
+        doing = sim._work_view(a)
+        if doing is not None:
+            out["work"] = doing
+        if not a["asleep"]:
+            can = [r["id"] for r in seen if near(tile, r["at"], REACH) and r.get("stock", 1) > 0
+                   and (aid in sim.working_at(r) or len(sim.working_at(r)) < rows[r["kind"]]["room"])]
+            if can:
+                out["offer"]["work_at"] = can
     if not a["asleep"]:  # deal-1: whom it can put an offer to: anyone awake in reach (the engine's limits say the rest)
         to = [o for o in near_ids(sim, aid) if not agents[o]["asleep"]]
         if to:

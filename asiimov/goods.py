@@ -85,13 +85,84 @@ def stall_pays(row: dict, price: int, stock: int, day: int) -> int:
     return max(1, min(price, stall_price(row, stock + 1, day)) - 1)
 
 
-def stake(stall: bool = False, purse: bool = False, choose: bool = False) -> dict:
-    """A new world's goods stake: DEFAULTS, with the goods stall's STALL_DEFAULTS and the household purse (step 3b,
-    `purse`: 1) when asked for."""
+# make-work-real step 2 (plan/economy-work-real-plan.md): work is a timed act on a thing in the world. An optional
+# key of the goods stake (`work`); a world without it works as before, a unit of work at the workplace.
+#   jobs     a new trade, by name (a row of JOBS): `of` the trade whose villagers take it, and `pct` the share of
+#            them that do, rounded up and one at least: those with the lowest keyed scores (assign_jobs)
+#   sources  a kind of thing work is done at, by name: `job` the trade that works it by rule, `place` where they
+#            stand, `per` workers of that trade to one of them (rounded up, one at least), `room` bodies it takes at
+#            once, `effort` the work a unit takes there (a unit at a bench takes EFFORT). A source with a stock:
+#            `good` what a unit gives, `gives` how many, `stock` what it holds at most and at first, `regrow` what
+#            comes back each dawn. One without (a field plot) gives what its trade's work gives.
+# With the key the items change too (work_items): the new trade makes the good its source gives and sells it for its
+# living (no wage: Work._paid), and buys the goods its JOBS row names.
+# First settings, from a small sweep (8 settings x 9 stub worlds; results/raw/economy-1/balance/step2/read.md): a
+# fifth of the crafters cut wood (4 to 7 of a hundred villagers, 1 or 2 of twenty-five), a unit at a tree gives 2
+# wood. At 100 villagers hunger stays within a point and a half of today's and under 5% of work is done without its input; at
+# 25 one slow woodcutter can still leave a village short. The balance search (plan step 4) sets them for good.
+EFFORT = 3000
+# Where a new trade works and the goods it buys. The woodcutter needs no tools yet: its own tool, the axe, comes with
+# step 3, and until then a tool need would close a loop (no wood, so no tools, so slower wood) with no way out.
+JOBS = {"woodcutter": {"place": "woods", "uses": ("remedy",)}}
+WORK_DEFAULTS = {
+    "jobs": {"woodcutter": {"of": "crafter", "pct": 20}},
+    "sources": {"tree": {"job": "woodcutter", "place": "woods", "per": 2, "room": 2, "effort": 1500,
+                         "good": "wood", "gives": 2, "stock": 20, "regrow": 12},
+                "plot": {"job": "farmer", "place": "field", "per": 2, "room": 2, "effort": EFFORT}},
+}
+WORK_PRICE = {"wood": 3}  # a good a source gives is its maker's whole living: 2 a unit of bench work, at 3 coin
+SOURCE_FIELDS = ("job", "place", "per", "room", "effort")
+STOCK_FIELDS = ("good", "gives", "stock", "regrow")
+SOURCE_WORDS = {"tree": {"name": "the tree", "work": "Cut wood from this tree", "doing": "cutting wood"},
+                "plot": {"name": "the field plot", "work": "Work this plot", "doing": "working the plot"}}
+
+
+def work_items(items: dict, work: dict) -> dict:
+    """The goods' rows in a world where work is done at sources: a good a source gives is made by that source's
+    trade, at WORK_PRICE; a new trade buys the goods its JOBS row names."""
+    out = {g: {f: list(v) if f == "users" else v for f, v in row.items()} for g, row in items.items()}
+    for src in work["sources"].values():
+        if src.get("good") in out:
+            out[src["good"]].update(maker=src["job"], price=WORK_PRICE.get(src["good"], out[src["good"]]["price"]))
+    for job in work["jobs"]:
+        for g in JOBS[job]["uses"]:
+            if g in out and job not in out[g]["users"] and out[g]["maker"] != job:
+                out[g]["users"].append(job)
+    return out
+
+
+def stake(stall: bool = False, purse: bool = False, choose: bool = False, work: bool = False) -> dict:
+    """A new world's goods stake: DEFAULTS, with the goods stall's STALL_DEFAULTS, the household purse (step 3b,
+    `purse`: 1) and work at sources (WORK_DEFAULTS, with the items work_items makes of them) when asked for."""
     cfg = {k: ({g: {f: list(v) if f == "users" else v for f, v in row.items()} for g, row in v.items()}
                if k == "items" else v) for k, v in DEFAULTS.items()}
+    if work:
+        w = {k: {n: dict(row) for n, row in v.items()} for k, v in WORK_DEFAULTS.items()}
+        cfg = {**cfg, "items": work_items(cfg["items"], w), "work": w}
     return {**cfg, **({"stall": dict(STALL_DEFAULTS)} if stall else {}), **({"purse": 1} if purse else {}),
             **({"choose": 1} if choose else {})}
+
+
+def assign_jobs(pop: dict, at) -> dict:
+    """The population with each new trade's villagers named (stakes.goods.work.jobs): of the villagers of the trade
+    a job is drawn `of`, `pct` in a hundred take it, rounded up, one at least and never the last of them, and they
+    are the ones with the lowest keyed scores (`at(stream, index, lo, hi)`: stream "jobs:<job>", index the
+    villager's id; ties by id). A count and not a chance each, so no village is born with no woodcutter or with
+    three times its share. No other stream moves, so a world without the key is unchanged, and a population that
+    went through here once comes out the same (those who hold the job already are counted; genesis records it as
+    it comes out)."""
+    work = pop.get("stakes", {}).get("goods", {}).get("work") if isinstance(pop.get("stakes"), dict) else None
+    if not work:
+        return pop
+    agents = [dict(a) for a in pop["agents"]]
+    for job, row in sorted(work["jobs"].items()):
+        have = sum(a["role"] == job for a in agents)
+        rest = [a for a in agents if a["role"] == row["of"]]
+        total = have + len(rest)
+        want = min(total - 1, max(1, -(-total * row["pct"] // 100))) if total >= 2 else 0
+        for a in sorted(rest, key=lambda a: (at(f"jobs:{job}", a["id"], 0, 999999), a["id"]))[:max(0, want - have)]:
+            a["role"] = job
+    return {**pop, "agents": agents}
 
 
 def ordered(cfg: dict) -> dict:
@@ -106,7 +177,7 @@ def _is_int(v) -> bool:
 def check(cfg) -> str | None:
     """Why `cfg` can't be a world's goods stake, or None."""
     counts = (("start", 0), ("first", 0), ("ahead", 1), ("cure_days", 0), ("immune_days", 0))
-    if not isinstance(cfg, dict) or set(cfg) - {"stall", "purse", "choose", "coin_pct"} != {k for k, _ in counts} | {"items"}:
+    if not isinstance(cfg, dict) or set(cfg) - {"stall", "purse", "choose", "coin_pct", "work"} != {k for k, _ in counts} | {"items"}:
         return "goods: start, first, ahead, cure_days, immune_days and items"
     stall = cfg.get("stall")
     if "stall" in cfg and not (isinstance(stall, dict) and set(stall) == set(STALL_DEFAULTS)
@@ -131,6 +202,28 @@ def check(cfg) -> str | None:
             return f"goods: {g} needs a maker, a use of {USES}, its users, and a price, work and hold of 1 or more"
     if len({row["maker"] for row in items.values()}) != len(items):
         return "goods: a trade makes at most one good"
+    return _work_check(cfg["work"], items) if "work" in cfg else None
+
+
+def _work_check(work, items) -> str | None:
+    """Why `work` can't be the goods stake's work key, or None."""
+    if not (isinstance(work, dict) and set(work) == {"jobs", "sources"} and isinstance(work["jobs"], dict)
+            and isinstance(work["sources"], dict) and work["sources"]):
+        return "goods: work needs jobs and sources"
+    for job, row in work["jobs"].items():
+        if not (job in JOBS and isinstance(row, dict) and set(row) == {"of", "pct"} and isinstance(row["of"], str)
+                and row["of"] not in work["jobs"] and _is_int(row["pct"]) and 1 <= row["pct"] <= 100):
+            return f"goods: work's job {job} is a row of {tuple(JOBS)} with the trade it is drawn of and a pct of 1 to 100"
+    for name, row in work["sources"].items():
+        if not (name in SOURCE_WORDS and isinstance(row, dict) and set(row) in (set(SOURCE_FIELDS), set(SOURCE_FIELDS + STOCK_FIELDS))
+                and isinstance(row["job"], str) and isinstance(row["place"], str)
+                and all(_is_int(row[k]) and row[k] >= 1 for k in ("per", "room", "effort"))):
+            return f"goods: work's source {name} needs a job, a place, and a per, room and effort of 1 or more"
+        if "good" in row and not (row["good"] in items and items[row["good"]]["maker"] == row["job"]
+                                  and all(_is_int(row[k]) and row[k] >= lo for k, lo in (("gives", 1), ("stock", 1), ("regrow", 0)))):
+            return f"goods: work's source {name} gives a good its own job makes, with gives and stock of 1 or more and a regrow"
+    if len({row["job"] for row in work["sources"].values()}) != len(work["sources"]):
+        return "goods: a trade works one kind of source"
     return None
 
 

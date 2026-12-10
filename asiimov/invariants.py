@@ -710,6 +710,10 @@ def state_violations(sim: Sim) -> list[str]:
                 if not (s is a["override"] and s["target"] is None and "at" in a
                         and sim.state.get("player", {}).get("agent") == aid):
                     out.append(f"agent {aid} roam step {s}")
+            elif s["do"] == "work_at":  # make-work-real: the possessed body works the source it named
+                if not (s is a["override"] and s["target"] is None and sim.source(s.get("source")) is not None
+                        and sim.state.get("player", {}).get("agent") == aid):
+                    out.append(f"agent {aid} work_at step {s}")
             elif s["do"] not in STEP_DOS and not (s["do"] in RULE_STEPS and s is a["override"]):
                 out.append(f"agent {aid} step {s}")
             elif s["do"] in PERSON_STEPS + RULE_STEPS:
@@ -1145,6 +1149,71 @@ def goods_violations(sim: Sim) -> list[str]:
     return out
 
 
+def source_violations(sim: Sim) -> list[str]:
+    """make-work-real: a world with the work key has its sources, each on its own tile of its kind's place, a kind
+    with a stock holding from 0 to its `stock`, with no more bodies at work on it than its `room`; a world without
+    has none."""
+    work = (sim._goods() or {}).get("work")
+    ls = sim.state.get("sources", {}).get("list")
+    if not work:
+        return [] if ls is None else ["sources in a world without the work key"]
+    if ls is None:
+        return ["a world with the work key and no sources"]
+    out, tiles = [], set()
+    for i, r in enumerate(ls):
+        row = work["sources"].get(r.get("kind"))
+        ok = (row is not None and r["id"] == i and place_at(sim.map, r["at"]) == row["place"] and tuple(r["at"]) not in tiles
+              and ("stock" in r) == ("good" in row) and ("stock" not in r or type(r["stock"]) is int and 0 <= r["stock"] <= row["stock"])
+              and len(r.get("by", [])) <= row["room"] and len({i for i, _ in r.get("by", [])}) == len(r.get("by", [])))
+        tiles.add(tuple(r["at"]))
+        if not ok:
+            out.append(f"source {r}")
+    return out
+
+
+def source_log_violations(events: list[Event], start: int = 0, stocks: dict | None = None) -> list[str]:
+    """make-work-real, from the log alone: the one `sources` event follows genesis and lists every source; a `made`
+    that names a source is of its kind's good, from 1 to its `gives` and no more than the source then holds, and
+    takes them from it; a `regrew` at dawn gives each source it names its kind's `regrow`, up to its `stock`; a
+    `produce` that names a source is of food, at a kind with no stock. `stocks`: what each source held as `start`
+    began (the Checker's); without it they are followed from the log's first event."""
+    work = events[0].data["population"].get("stakes", {}).get("goods", {}).get("work") if events else None
+    out = []
+    if not work:
+        return [f"event {e.id}: {e.kind} in a world without the work key" for e in events[start:]
+                if e.kind in ("sources", "regrew") or e.kind in ("made", "produce") and "source" in e.data]
+    if len(events) > 1 and events[1].kind != "sources":
+        return ["no sources event after genesis"]
+    kinds = {r["id"]: r["kind"] for r in events[1].data["sources"]} if len(events) > 1 else {}
+    held = dict(stocks) if stocks is not None else {r["id"]: r.get("stock") for r in events[1].data["sources"]} if len(events) > 1 else {}
+    for e in events[2 if stocks is None else max(2, start):]:
+        d, bad = e.data, []
+        if e.kind == "sources":
+            bad.append(f"event {e.id}: a second sources event")
+        elif e.kind == "regrew":
+            for sid, now in d["sources"].items():
+                row = work["sources"].get(kinds.get(int(sid)))
+                was = held.get(int(sid))
+                if row is None or was is None or now != min(row["stock"], was + row["regrow"]) or now <= was:
+                    bad.append(f"event {e.id}: regrew {sid} to {now} from {was}")
+                else:
+                    held[int(sid)] = now
+        elif e.kind == "made" and "source" in d:
+            row = work["sources"].get(kinds.get(d["source"]))
+            (g, n), = d["goods"].items()
+            if row is None or row.get("good") != g or not 1 <= n <= min(row["gives"], held[d["source"]]):
+                bad.append(f"event {e.id}: made {d} at a source holding {held.get(d['source'])}")
+            else:
+                held[d["source"]] -= n
+        elif e.kind == "produce" and "source" in d:
+            row = work["sources"].get(kinds.get(d["source"]))
+            if row is None or "good" in row or "food" not in d:
+                bad.append(f"event {e.id}: produce {d}")
+        if e.id >= start:
+            out += bad
+    return out
+
+
 STALL_BUYS = ("stall_buy", "buy_at_stall")  # receipts of a buy at the goods stall: a villager's by rule, the player's
 STALL_SELLS = ("sell_at_stall",)            # the player's sale to it (a maker's own is a `sell_good` event)
 
@@ -1168,6 +1237,7 @@ def goods_log_violations(events: list[Event], start: int = 0, prices: dict | Non
     stall = bool(cfg) and "stall" in cfg
     items = (cfg or {}).get("items", {})
     caps = {g: stall_cap(cfg, roles, g) for g in items} if stall else {}
+    from_source = {row["good"] for row in (cfg or {}).get("work", {}).get("sources", {}).values() if "good" in row}
     given = prices is not None
     assert not stall or given == (stocks is not None), "in a stall world prices and stocks go together"
     price = dict(prices) if given else {g: row["price"] for g, row in items.items()}
@@ -1207,8 +1277,10 @@ def goods_log_violations(events: list[Event], start: int = 0, prices: dict | Non
             row = items.get(g)
             if row is None or type(n) is not int or n < 1:
                 bad.append(f"event {e.id}: {e.kind} {d}")
+            elif e.kind == "made" and "source" in d:
+                pass  # make-work-real: a unit a source gave, by whoever worked it (source_log_violations)
             elif e.kind == "made":
-                if roles[e.actor] != row["maker"] or n != 1:
+                if roles[e.actor] != row["maker"] or n != 1 or g in from_source:
                     bad.append(f"event {e.id}: made {d} by a {roles[e.actor]}")
             elif e.kind == "spent":
                 if n != 1 or d.get("on") != row["use"]:
@@ -1320,6 +1392,7 @@ class Checker:
         self._goods = goods_totals(sim)
         self._good_prices = {g: sim._good_price(g) for g in (sim._goods() or {}).get("items", {})}  # in force this step
         self._good_stocks = {g: st["stock"] for g, st in sim.state.get("goods_stall", {}).items()}  # held as it starts
+        self._src_stocks = {r["id"]: r.get("stock") for r in sim.state.get("sources", {}).get("list", [])}
         self._chest = sim.state.get("chest", 0)
         self._price, self._sell = sim._price(), sim._sell_price()  # in force for the whole step (B5 year-1)
         burned = {act["family"] for act in acts if act["kind"] == "fire"}  # two fires on one family burn once
@@ -1362,6 +1435,7 @@ class Checker:
             if held - self._goods[g] != want:
                 out.append(f"{g} ledger: {held - self._goods[g]} vs {want}")
         out += goods_violations(sim)
+        out += source_violations(sim) + source_log_violations(sim.events, n0, self._src_stocks if n0 > 1 else None)
         out += goods_log_violations(sim.events, n0, self._good_prices, self._good_stocks if self._good_stocks else None)
         out += [f"event {e.id}: purse keeps {e.data['keep']}, a meal costs {self._price}"  # step 3b: the meal's price
                 for e in new if e.kind == "purse" and e.data["keep"] != self._price]         # in force this step

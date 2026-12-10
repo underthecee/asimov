@@ -9,7 +9,7 @@ from collections import defaultdict
 
 from .verbs import (
     ANSWER_ACTS, GIFTS, GO_ACTS, HAIL_ACTS, HAND_ACTS, INSTANT_STEPS, OFFER_ACTS, PERSON_STEPS, PLAYER_ACTIONS,
-    GOODS_ACTS, RATED_ACTS, SAY_ACTS, SETTLE_ACTS, STALL_ACTS, THING_ACTS, VERBS, WALK_ACTS, cost as verb_cost,
+    GOODS_ACTS, RATED_ACTS, SAY_ACTS, SETTLE_ACTS, STALL_ACTS, THING_ACTS, VERBS, WALK_ACTS, WORK_ACTS, cost as verb_cost,
 )
 from .worldmap import on_map
 from .contracts import later_ok
@@ -223,6 +223,10 @@ class Player:
                     target is None and isinstance(good, str) and (not self._goods() or good in self._goods()["items"])):
                 raise ValueError(f"act: {action!r} names one of the world's goods by its id and nothing else does "
                                  f"({good!r}, {target!r})")
+            source = act.get("source")  # make-work-real: the source a work_at names, by its id
+            if (action in WORK_ACTS) != (source is not None) or action in WORK_ACTS and not (
+                    target is None and _is_int(source) and source >= 0):
+                raise ValueError(f"act: {action!r} names a source by its id and nothing else does ({source!r}, {target!r})")
             to = act.get("to")
             if (action in WALK_ACTS) != (to is not None) or action in WALK_ACTS and not (
                     target is None and on_map(self.map, to)):
@@ -244,6 +248,8 @@ class Player:
                 data["thing"] = thing
             if good is not None:
                 data["good"], target = good, good  # a stall act carries its good where a person act's target is
+            if source is not None:
+                data["source"], target = source, source  # as a stall act's good
             if give is not None:
                 data["give"], data["want"] = give, want
             if later is not None:

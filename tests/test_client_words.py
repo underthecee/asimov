@@ -97,6 +97,8 @@ def session_whys() -> set[str]:
                         act["want"] = {"food": 1}
                 elif S.VERBS[act["action"]]["takes"] == "good":  # economy-1 step 3a: an act at the goods stall
                     act["good"] = "tools"
+                elif S.VERBS[act["action"]]["takes"] == "source":  # make-work-real: work at a source
+                    act["source"] = rng.randrange(4)
                 elif rng.random() < 0.8:
                     act["target"] = rng.randrange(24)
                 acts = [act] * (2 if rng.random() < 0.05 else 1)

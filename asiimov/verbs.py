@@ -16,7 +16,7 @@ A row:
   takes    what it names: None, "person" (a villager's id), "place" (a place on the map), "tile" ([x, y]),
            "line" (a person and the words said to them), "thing" (a thing's id; things-1), "gift" (a thing
            and the person it is handed to), "offer" (a person and the two sides of a trade; deal-1), "claim"
-           (a person and the id of a claim the body holds; relay-1) or "good" (a good's id; economy-1 step 3a).
+           (a person and the id of a claim the body holds; relay-1) or "good" (a good's id; economy-1 step 3a) or "source" (a source's id; make-work-real).
   among    for a mind's person verb, the ids its reply may name: "kin_here", "present" or "people".
   needs    what must hold for it to work. "awake" and "free" (the body is not held by an act before it) are
            the player's body's; "cooldown" holds a player's rolled act to the deliberation cooldown; the rest
@@ -212,6 +212,12 @@ VERBS = {
     "sell_at_stall": _row(("player",), "_do_sell_at_stall", takes="good", needs=BODY + ("market",),
                           reasons=("sold good", "nothing to sell", "stall full", "not at market", "not offered"),
                           label="Sell to the goods stall", doing="sell to the goods stall"),
+    # make-work-real step 2, offered only in a world whose goods stake has the work key: the body works the source it
+    # names (a tree, a field plot) while it stands beside it, whatever its trade, at the pace any villager works.
+    "work_at": _row(("player",), "_do_work_at", takes="source", needs=BODY,
+                    reasons=("started", "nothing there", "not in reach", "nothing left", "no room", "all you can carry",
+                             "not offered"),
+                    label="Work here", doing="work here"),
     # A plan's block or an intent's step, never an action on the menu (go_market is).
     "shop": _row(("mind",), "_do_step", needs=("coin",), kind="activity", step=6,
                  reasons=("heading to market", "bought", "had enough", "no coin", "no stock", "time ran out"),
@@ -288,6 +294,9 @@ REASONS = {
     "sold good": {"you": "you sell it"},
     "nothing to sell": {"you": "you have none to sell"},
     "stall full": {"you": "the stall has all it can hold"},
+    "nothing left": {"you": "there is nothing left to take here"},  # make-work-real: a source run out
+    "no room": {"you": "there is no room to work here"},
+    "all you can carry": {"you": "you hold all of it you can carry"},
     "makes nothing": {"you": "they make nothing to sell"},
     "no use for it": {"you": "they have no use for it", "to_you": "you had no use for it"},
     "took remedy": {"you": "you take a remedy"},
@@ -401,7 +410,11 @@ HAND_ACTS = _names(lambda r: r["takes"] == "gift")                        # and 
 OFFER_ACTS = _names(lambda r: r["takes"] == "offer")                      # deal-1: an act that names a trade's two sides
 SETTLE_ACTS = _names(lambda r: r["handler"] == "_do_settle")              # contract-1: the player hands over what it owes
 STALL_ACTS = _names(lambda r: r["takes"] == "good")                       # economy-1 step 3a: an act that names a good
-GOODS_ACTS = _names(lambda r: r["handler"] in ("_do_buy_good", "_do_take_remedy")) + STALL_ACTS  # economy-1: the player's own buy and dose, and its acts at the goods stall
+WORK_ACTS = _names(lambda r: r["takes"] == "source")                      # make-work-real: an act that names a source
+# The steps only a player's act starts on its body (go_to's, walk's, work_at's): none outlives the player
+# (Talk._release drops it), so a freed villager never goes on by the player's order.
+PLAYER_STEPS = ("go", "roam") + WORK_ACTS
+GOODS_ACTS = _names(lambda r: r["handler"] in ("_do_buy_good", "_do_take_remedy")) + STALL_ACTS + WORK_ACTS  # economy-1: the player's own buy and dose, and its acts at the goods stall
 NO_TARGET = [name for name in DELIBERATE_ACTIONS if VERBS[name]["takes"] is None]   # the reply schema's lists
 PERSON_ACTIONS = tuple((name, VERBS[name]["among"]) for name in DELIBERATE_ACTIONS if VERBS[name]["takes"] == "person")
 MENU = {name: VERBS[name]["words"]["menu"] for name in DELIBERATE_ACTIONS}
@@ -492,7 +505,7 @@ def player_list() -> str:
         what = (w.get("label") or _UNLABELLED[name]).replace("%s", "someone")
         names = {None: "", "person": ", naming a villager", "place": ", naming a place", "tile": ", naming a tile",
                  "line": ", naming a villager, with the words", "thing": ", naming a thing",
-                 "gift": ", naming a thing and a villager", "good": ", naming a good",
+                 "gift": ", naming a thing and a villager", "good": ", naming a good", "source": ", naming a source",
                  "offer": ", naming a villager, what you give and what you want"}[row["takes"]]
         held = f"holds the body {row['cost']} sim-minute" if row["cost"] else "costs the body no time"
         lines.append(f"- `{name}`: {what}{names}; {held}.")

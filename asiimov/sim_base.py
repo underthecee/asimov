@@ -4,14 +4,15 @@ The clock, the constants more than one part reads, and a few small pure helpers.
 this file imports no other part, so every part can import it. A name read by one part only lives in that part's
 file; one read by sim.py alone lives there. Every name is still importable from asiimov.sim.
 """
-from .goods import GOODS, bare, count_words
+from .goods import GOODS, JOBS, bare, count_words
 from .verbs import REACH_STEPS
 
 TICKS_PER_DAY = 144
 SUB = 600  # time-1a (B2.1): an act's time inside its tick, f, counts 600ths of a tick, which are sim-seconds
 
 WORKPLACE = {"farmer": "field", "crafter": "workshop", "trader": "market",
-             "healer": "plaza", "guard": "plaza", "child": "plaza", "elder": "plaza"}
+             "healer": "plaza", "guard": "plaza", "child": "plaza", "elder": "plaza",
+             **{job: row["place"] for job, row in JOBS.items()}}  # make-work-real: a trade only a world with the work key has
 
 # Intent steps (engine 7). Person steps name a target. seek, give_* and avoid move the agent; ask_kin,
 # ask_food, buy_from and steal act on the tick the step starts, where the agent already is.
