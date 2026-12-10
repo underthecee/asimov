@@ -6,6 +6,9 @@
 # with them now (yes or no to their ask, hand a thing, give, make good, a deal), each sent through the controller's
 # own _choose, so a give still asks for its second press (C3). The chat line moves into the stage's foot while it
 # is open (the same LineEdit: a line typed there goes where Enter's always goes, game_rules.aim).
+# Lane 9 slice C: over the chat line, two or three quiet starters, a line to begin with (about their ask, what one
+# of you owes, a broken word, a trade, or just how their day goes); a click or 1 to 3 (the line empty, no E list
+# open) says it to them at once, through the controller's own say (say_to_target).
 # What is shown came to this body: the view, the events and the words the server sent it.
 extends PanelContainer
 
@@ -26,6 +29,7 @@ const FACE := 128.0
 const NARROW := 760.0         # a screen narrower than this: the stage keeps clear of the status plate
 const ECHO_TICKS := 3         # your own line shows early for at most this many ticks while its tick is on the way
 const FULL_S := 0.5           # with nothing seen to change, the stage still looks again this often
+const STARTERS_MAX := 3       # starter lines over the chat line, and the keys 1 to 3 that say them
 
 var ctl = null                # ctl_inhabitant
 var target_id := -1
@@ -41,6 +45,9 @@ var _thinking: Label
 var _deal_head: Label
 var _deal_chips: HFlowContainer
 var _chips: HFlowContainer
+var _starter_row: HFlowContainer
+var starter_provider: Callable  # optional: (target_id, them_name, sub, asks, offer, view, me_id) -> [{label, text}]
+var starters := []            # the starters shown now, [{label, text}] (empty while the row is hidden)
 var _slot: Control
 var _hint: Label
 var _saved := {}              # the chat's anchors and offsets, put back as the stage closes
@@ -206,6 +213,41 @@ static func chips_for(offer: Dictionary, carried: Array, asks: Array, sub: Dicti
 		out.append({"label": "Trade\u2026", "act": "offer"})
 	if hearing:
 		out.append({"label": "Suggest meeting", "act": "suggest"})
+	return out
+
+
+static func default_starters(sub: Dictionary, asks: Array, offer: Dictionary, them: int, me: int) -> Array:
+	## The starters when no provider gives them: {label, text}, at most STARTERS_MAX, what stands between you first
+	## (their ask, what they owe you, what you owe them, a broken word, a trade the server offers), then small talk.
+	var out := []
+	var add := func(label: String, text: String) -> void:
+		if out.size() < STARTERS_MAX and not out.any(func(x): return x["label"] == label or x["text"] == text):
+			out.append({"label": label, "text": text})
+	if asks.any(func(q): return int(q.get("from", -1)) == them):
+		add.call("Ask for details", "Tell me more about what you need.")
+	var owed := false
+	var owe := false
+	var broken := false
+	for cid in sub:
+		for c in sub[cid]:
+			if typeof(c) != TYPE_DICTIONARY:
+				continue
+			var state := str(c.get("state", ""))
+			var by := int(c.get("by", -1))
+			var to := int(c.get("to", -1))
+			owed = owed or (state == "open" and by == them and to == me)
+			owe = owe or (state == "open" and by == me and to == them)
+			broken = broken or state == "broken"
+	if owed:
+		add.call("About the debt", "About what you owe me \u2014 how are things looking?")
+	if owe:
+		add.call("About what I owe", "About what I owe you \u2014 can we work it out?")
+	if broken:
+		add.call("Make it right", "I want to clear the air between us.")
+	if _offers(offer, "offer", them):
+		add.call("Offer a trade", "Are you looking to trade anything today?")
+	add.call("Check in", "How is your day going so far?")
+	add.call("What's new?", "Heard anything around Aorangi today?")
 	return out
 
 
@@ -384,6 +426,11 @@ func build() -> void:
 	_chips.add_theme_constant_override("h_separation", 6)
 	_chips.add_theme_constant_override("v_separation", 6)
 	col.add_child(_chips)
+	_starter_row = HFlowContainer.new()  # lines to begin with, quieter than the acts above
+	_starter_row.add_theme_constant_override("h_separation", 4)
+	_starter_row.add_theme_constant_override("v_separation", 2)
+	_starter_row.visible = false
+	col.add_child(_starter_row)
 	_slot = Control.new()  # the chat line sits over this while the stage is open
 	_slot.custom_minimum_size = Vector2(0, 40)
 	_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -395,6 +442,31 @@ func build() -> void:
 	_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT)
 	_hint.offset_left = 6
 	_slot.add_child(_hint)
+
+
+static func _starter_box(hover: bool) -> StyleBoxFlat:
+	## A starter: no fill of its own, a faint edge, so the acts above read as the things to press.
+	var sb := Look.box(Color(Look.PARCHMENT_EDGE, 0.1 if hover else 0.0), Color(Look.PARCHMENT_EDGE, 0.3), 10, 1, 0)
+	sb.content_margin_left = 9
+	sb.content_margin_right = 9
+	sb.content_margin_top = 2
+	sb.content_margin_bottom = 3
+	return sb
+
+
+static func starter_chip(i: int, label: String) -> Button:
+	## Starter `i` (0-based) as a quiet chip, its key before its words: "1  Check in".
+	var b := Button.new()
+	b.text = "%d  %s" % [i + 1, label]
+	b.focus_mode = Control.FOCUS_NONE
+	for st in ["normal", "disabled", "focus"]:
+		b.add_theme_stylebox_override(st, _starter_box(false))
+	for st in ["hover", "pressed"]:
+		b.add_theme_stylebox_override(st, _starter_box(true))
+	for k in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+		b.add_theme_color_override(k, Look.PARCHMENT_MUTED)
+	b.add_theme_font_size_override("font_size", Look.FS_SMALL)
+	return b
 
 
 func _rich(expand: bool) -> RichTextLabel:
@@ -456,6 +528,8 @@ func open(id: int, focus_input: bool) -> void:
 		stall.close()  # slice B: the stall's page and the stage share the right of the screen; one at a time
 	target_id = id
 	_gone_at = -1.0
+	if ctl.get("unprompted_by") != null and int(ctl.unprompted_by) == id:
+		ctl.unprompted_by = -1  # they spoke to you first, and now you're with them
 	if not visible:
 		visible = true
 		relayout()
@@ -609,11 +683,56 @@ func _refresh() -> void:
 	var buy := buy_label_for(v, str(ctl.roles.get(them, "")), ctl.get("goods_tbl"))
 	var chips := chips_for(v.get("offer", {}), v.get("carried", []), v.get("asks", []), sub, them, me_id, ctl.hearers().has(them), buy)
 	var has_e: bool = not ctl.e_items.is_empty()
+	starters = starters_for(v, sub, me_id) if ctl.hearers().has(them) and not waiting and ctl.pending.is_empty() and not has_e else []
+	var typing := bool(ctl.get("chat_open"))
 	var ckey := JSON.stringify([chips, has_e, ctl.e_items.map(func(x): return str(x["label"])) if has_e else [],
-			ctl.e_head, ctl.e_sofar, ctl.armed, ctl.pending.is_empty()])
+			ctl.e_head, ctl.e_sofar, ctl.armed, ctl.pending.is_empty(), starters, typing])
 	if ckey != _chip_key:
 		_chip_key = ckey
 		_build_chips(chips, has_e)
+
+
+func starters_for(v: Dictionary, sub: Dictionary, me_id: int) -> Array:
+	## The starters for whom the stage is open on: the provider's, when one is set, else default_starters; at most
+	## STARTERS_MAX, each with words to say.
+	var asks: Array = v.get("asks", [])
+	var offer: Dictionary = v.get("offer", {})
+	var got = []
+	if starter_provider.is_valid():
+		got = starter_provider.call(target_id, str(ctl.names.get(target_id, "")), sub, asks, offer, v, me_id)
+	else:
+		got = default_starters(sub, asks, offer, target_id, me_id)
+	if not (got is Array):
+		return []
+	var out := []
+	for x in got:
+		if typeof(x) == TYPE_DICTIONARY and str(x.get("text", "")).strip_edges() != "" and out.size() < STARTERS_MAX:
+			out.append({"label": str(x.get("label", x["text"])), "text": str(x["text"])})
+	return out
+
+
+func starter(i: int) -> bool:
+	## Says starter `i` (0-based) to them now, through the controller's say. False with no such starter shown.
+	if not is_open() or i < 0 or i >= starters.size():
+		return false
+	ctl.say_to_target(target_id, str(starters[i]["text"]))
+	_chip_key = ""
+	_sig = []
+	return true
+
+
+func starter_key(ev: InputEvent, line_text: String) -> bool:
+	## 1, 2 or 3 says that starter while the stage is open, the chat line empty and no E list (a deal's picks keep
+	## their 1 to 9). True when the key was taken.
+	if not (ev is InputEventKey and ev.pressed and not ev.echo) or ev.ctrl_pressed or ev.meta_pressed or ev.alt_pressed or ev.shift_pressed:
+		return false
+	var i := -1
+	for k in STARTERS_MAX:
+		if ev.keycode in [KEY_1 + k, KEY_KP_1 + k]:
+			i = k
+	if i < 0 or line_text != "" or not ctl.e_items.is_empty():
+		return false
+	return starter(i)
 
 
 func _thread_lines(them: int) -> Array:
@@ -690,6 +809,18 @@ func _build_chips(chips: Array, has_e: bool) -> void:
 		b.disabled = busy and act != "suggest" and act != "offer"
 		b.pressed.connect(_chip.bind(c))
 		_chips.add_child(b)
+	for c in _starter_row.get_children():
+		_starter_row.remove_child(c)
+		c.queue_free()
+	_starter_row.visible = not starters.is_empty()
+	var show_keys := not starters.is_empty() and not bool(ctl.get("chat_open"))
+	var keys := "" if not show_keys else ("1" if starters.size() == 1 else "1\u2013%d" % starters.size()) + " to start  ·  "
+	_hint.text = "Enter to talk  ·  %sEsc to leave" % keys
+	for i in starters.size():
+		var b := starter_chip(i, str(starters[i]["label"]))
+		b.tooltip_text = str(starters[i]["text"])
+		b.pressed.connect(starter.bind(i))
+		_starter_row.add_child(b)
 
 
 func _chip(c: Dictionary) -> void:

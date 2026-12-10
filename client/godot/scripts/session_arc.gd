@@ -12,8 +12,8 @@ const TalkBox := preload("res://scripts/talk_box.gd")
 const Card := preload("res://scripts/onboard_card.gd")
 const GoodsTable := preload("res://scripts/goods_table.gd")
 
-const GAME_TITLE := "VALLEY"  # scripts/web_play.py's GAME_TITLE: a working title until the real one is chosen
-const PREMISE := "A small valley village. Everyone here keeps their own day, their own word and their own memory."
+const GAME_TITLE := "AORANGI"  # scripts/web_play.py's GAME_TITLE: a working title until the real one is chosen
+const PREMISE := "Aorangi. Everyone here keeps their own day, their own word and their own memory."
 const BEAT_S := 3.0
 
 var ctl = null               # ctl_inhabitant
@@ -407,7 +407,7 @@ func show_recap(down: bool) -> void:
 		_recap_buttons.remove_child(c)
 		c.queue_free()
 	var web := OS.has_feature("web")
-	for pair in ([["Return to the valley", "leave"], ["Switch body", "leave"]] if web else [["Close", "quit"], ["Rejoin", "rejoin" if down else "back"]]):
+	for pair in ([["Return to Aorangi", "leave"], ["Switch body", "leave"]] if web else [["Close", "quit"], ["Rejoin", "rejoin" if down else "back"]]):
 		var b := Look.chip(pair[0])
 		b.pressed.connect(_recap_pick.bind(pair[1]))
 		_recap_buttons.add_child(b)

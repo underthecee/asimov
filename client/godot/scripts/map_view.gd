@@ -23,6 +23,10 @@ const COLORS := {"sleep": Color(0.35, 0.35, 0.5), "home": Color(0.6, 0.6, 0.7), 
 		"explore": Color(0.9, 0.9, 0.5)}  # sim.py ACTIVITIES plus sleep; anything newer is drawn white
 const CROWD_MAX := 12        # polish: at most this many people drawn at your place; the rest are "+N more here"
 const BUBBLE_S := 6.0       # a bubble shows this long, then fades; the line stays in "Said near you"
+const FACING_ROW := {"down": 0, "left": 1, "right": 2, "up": 3}  # face_toward's way -> Art.facing_of's row
+const FACING_WAY := ["down", "left", "right", "up"]
+const TURN_S := 10.0         # Lane 9: someone who spoke to you unprompted stays turned to you this long
+const CALL_S := 12.0         # ... and is marked as the one who called out to you this long
 
 var model: WorldModel
 var client: LiveClient = null
@@ -49,6 +53,9 @@ var _brief_paras := []
 var _facing := {}            # clean view: id -> the way someone last walked (Art.facing_of), for drawing only
 var _walk_phase := {}        # clean view: id -> how far along a stride they are, in strides; 0 standing
 var _last_tile := {}         # clean view: id -> where they were drawn last frame, in tiles
+var _wait_since := {}        # Lane 9: id -> since when you wait on their answer (a bubble born after it ends the wait)
+var _hud_bottom := 0.0       # Lane 9: where the top left plate ends this frame (the story line sits under it)
+var _hints_rect := Rect2()   # Lane 9: the keys' plate at the bottom left (the call-out whisper sits beside it)
 
 # The clean view's frame for what draws over the map (the village map, the journal): where the map was drawn this
 # frame (lo, pixels a tile k, origin), where each person's feet are and each thing lies, on screen, and (slice B)
@@ -370,6 +377,7 @@ func _draw_game() -> void:
 	var f := (client.display_tick() - float(v["tick"])) * 600.0
 	var hail := player.hailable()
 	var stopped := Words.waiting(v, player.halts)
+	var moving := {}
 	for p in v.get("seen", []):
 		var id := int(p["id"])
 		var tile = Vector2(p["pos"][0], p["pos"][1])
@@ -377,6 +385,8 @@ func _draw_game() -> void:
 			tile = Keys.track_tile(p, f)
 			if tile == null:
 				continue  # not in sight yet, or already past
+			if not stopped.has(id):
+				moving[id] = true
 		var spot: Vector2 = to_screen.call(tile + Vector2(0.5, 0.5))
 		feet[id] = spot
 		tiles[id] = tile
@@ -407,6 +417,20 @@ func _draw_game() -> void:
 			to_me[int(b["who"])] = true
 			if int(b["who"]) != to:
 				Look.ring(self, feet[int(b["who"])], px * 0.4, Color(Look.WARM, 0.9), 2.5, 0.15)
+	var called := _called_by(now, CALL_S)
+	if called >= 0 and feet.has(called) and not _convo_on(called) and not player.chat_open:  # who called out to you: a soft warm ring, pulsing
+		var pulse := 0.5 + 0.5 * sin(now * 4.0)
+		Look.ring(self, feet[called], px * (0.46 + 0.08 * pulse), Color(Look.WARM, 0.45 + 0.4 * pulse), 2.0, 0.12 * pulse)
+	# Lane 9: whoever you wait on, and whoever just spoke to you unprompted (while standing), turns to face you.
+	var turned := {}
+	var facers := waiting_on(player.pending, player.offer_out)
+	var turner := _called_by(now, TURN_S)
+	if turner >= 0 and not facers.has(turner):
+		facers.append(turner)
+	for id in facers:
+		if id != me_id and walk_at.has(id) and not moving.has(id):
+			var was: String = FACING_WAY[clampi(int(_facing.get(id, 0)), 0, 3)]
+			turned[id] = int(FACING_ROW[face_toward(walk_at[id], me, was)])
 	var hover := int(player.get("hover_id")) if player.get("hover_id") != null else -1
 	if feet.has(hover) or (hover == me_id):  # whoever the pointer is over: a warm ring at their feet
 		Look.ring(self, at if hover == me_id else feet[hover], px * 0.44, Color(1.0, 0.86, 0.55, 0.8), 1.5, 0.1)
@@ -435,7 +459,7 @@ func _draw_game() -> void:
 		if e.has("person"):
 			var q: Array = e["person"]
 			var tall: float = px * (1.05 if q[1] == me_id else 1.0)
-			Art.person(self, q[0], q[2], tall, q[1], q[3], q[4], int(_facing.get(q[1], 0)), float(_walk_phase.get(q[1], 0.0)), q[5])
+			Art.person(self, q[0], q[2], tall, q[1], q[3], q[4], int(turned.get(q[1], _facing.get(q[1], 0))), float(_walk_phase.get(q[1], 0.0)), q[5])
 			drawn_at[q[1]] = q[0] - Vector2(0, tall * 0.94 + q[4])  # the top of their head
 			continue
 		var alpha := 1.0
@@ -503,6 +527,7 @@ func _draw_game() -> void:
 	if drawn_at.has(to):
 		keep[to] = Rect2(Vector2(drawn_at[to].x - px * 0.4, tips[to].y), Vector2(px * 0.8, drawn_at[to].y - tips[to].y + px))
 	_draw_game_bubbles(now, tips, tiles, me, size, keep)
+	_draw_thinking_bubbles(now, tips, me_id)
 	for i in player.floaters.size():  # what you just got or gave rises beside your body and fades, one over another
 		var fl: Dictionary = player.floaters[i]
 		var age: float = now - float(fl["born"])
@@ -514,6 +539,8 @@ func _draw_game() -> void:
 		if o.is_valid():
 			o.call(self)
 	_draw_game_hud(now, v, size)
+	_draw_story_thread(now, size, feet)
+	_draw_unprompted_cue(now, size, feet)
 	_draw_game_brief(now, size, v)
 	_draw_hover_tip(over, size)
 
@@ -557,7 +584,8 @@ func _track_walks(tiles: Dictionary, dt: float) -> void:
 
 func _draw_emotes(now: float, v: Dictionary, px: float, me_id: int) -> void:
 	## Little bubbles over heads, from what the view already says: asleep (zzz), asking you for something (!),
-	## the one whose answer you wait on (...), and any a controller sets on player.emotes {id: name}. Under them
+	## and any a controller sets on player.emotes {id: name} (the one whose answer you wait on has a thinking
+	## bubble of its own, _draw_thinking_bubbles). Under them
 	## all, someone the view says is sick (economy-1 step 2: `sick` on present or seen) looks it.
 	var marks := {}
 	for p in v.get("present", []) + v.get("seen", []):
@@ -573,8 +601,6 @@ func _draw_emotes(now: float, v: Dictionary, px: float, me_id: int) -> void:
 	var ask := Game.ask_prompt(v)
 	if not ask.is_empty():
 		marks[int(ask["from"])] = "exclaim"
-	if player.pending.has("say_to"):
-		marks[int(player.pending["say_to"])] = "thinking"
 	var extra = player.get("emotes")
 	if extra is Dictionary:
 		for id in extra:
@@ -599,7 +625,8 @@ static func _step(now: float, id: int, px: float) -> float:
 
 func _draw_game_bubbles(now: float, tips: Dictionary, tiles: Dictionary, me: Vector2, size: Vector2, keep: Dictionary) -> void:
 	## What is being said, over whoever says it: paper with a tail down to the speaker, their first name on it, a
-	## line to you warm with a heavier edge, your own in your colour. At most BUBBLE_LINES lines of other people's
+	## line to you warm with a heavier edge, your own in your colour, talk between others quieter (bubble_style)
+	## and sorted after the lines to you, so it never crowds one out. At most BUBBLE_LINES lines of other people's
 	## talk (the chat has every word) and four bubbles at once; talk further off than you could follow is a
 	## small mark over the speaker. A bubble pops in and fades out (Juice it or lose it: ease, never cut).
 	player.bubbles = player.bubbles.filter(func(b): return now - b["born"] < float(b.get("life", BUBBLE_S)))
@@ -642,20 +669,22 @@ func _draw_game_bubbles(now: float, tips: Dictionary, tiles: Dictionary, me: Vec
 			box.position.y = hit[0].position.y - box.size.y - 5
 		box.position.y = maxf(box.position.y, 6.0)
 		placed.append(box)
-		var fill: Color = Look.PAPER_WARM if b["to_me"] else (Look.PAPER_YOU if b["mine"] else Look.PAPER)
-		var edge := Color(Look.PAPER_INK, 0.8 * alpha)
+		var st := bubble_style(b["mine"], b["to_me"])
+		var fill := Color(st["fill"], st["fill"].a * alpha)
+		var edge := Color(Look.PAPER_INK, float(st["edge_alpha"]) * alpha)
+		var ink := float(st["text_alpha"]) * alpha
 		var s := 0.75 + 0.25 * Look.ease_back(age / 0.22)
 		draw_set_transform(tip, 0.0, Vector2(s, s))  # it grows out of the speaker
 		var rel := Rect2(box.position - tip, box.size)
-		draw_style_box(Look.box(Color(fill, 0.97 * alpha), edge, 9, 2 if b["to_me"] else 1, 3), rel)
+		draw_style_box(Look.box(fill, edge, 9, int(st["border"]), int(st["shadow"])), rel)
 		if box.position.y == y0:  # a stacked bubble's tail would cross the ones below it
 			var tx := clampf(0.0, rel.position.x + 14.0, rel.end.x - 14.0)
-			var foot := rel.end.y - (2.0 if b["to_me"] else 1.0)
-			draw_colored_polygon(PackedVector2Array([Vector2(tx - 6, foot), Vector2(tx + 6, foot), Vector2(tx, foot + 9)]), Color(fill, 0.97 * alpha))
+			var foot := rel.end.y - float(st["border"])
+			draw_colored_polygon(PackedVector2Array([Vector2(tx - 6, foot), Vector2(tx + 6, foot), Vector2(tx, foot + 9)]), fill)
 			draw_polyline(PackedVector2Array([Vector2(tx - 6, foot + 0.5), Vector2(tx, foot + 9), Vector2(tx + 6, foot + 0.5)]), edge, 1.2, true)
 		if who_name != "":
-			draw_string(Look.bold(), rel.position + Vector2(10, 17), who_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(Look.PAPER_NAME, alpha))
-		para.draw(get_canvas_item(), rel.position + Vector2(10, 6 + head), Color(Look.PAPER_INK, alpha))
+			draw_string(Look.bold(), rel.position + Vector2(10, 17), who_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(Look.PAPER_NAME, ink))
+		para.draw(get_canvas_item(), rel.position + Vector2(10, 6 + head), Color(Look.PAPER_INK, ink))
 		draw_set_transform(Vector2.ZERO)
 
 
@@ -667,6 +696,186 @@ func _draw_talk_mark(tip: Vector2, t: float, alpha: float) -> void:
 		var on := int(t * 3.0) % 3 == i
 		draw_circle(box.position + Vector2(7 + i * 6, 7), 1.8, Color(Look.PAPER_INK, (0.85 if on else 0.35) * alpha))
 
+
+
+static func bubble_style(mine: bool, to_me: bool) -> Dictionary:
+	## How a bubble looks (Lane 9): a line to you warm, opaque and edged 2px, your own in your colour, both with a
+	## shadow; talk between others is quieter, cool translucent paper with a light edge, softer ink and no shadow,
+	## so the village is heard talking without its words shouting over the ones meant for you.
+	if to_me:
+		return {"fill": Color(Look.PAPER_WARM, 0.97), "edge_alpha": 0.8, "text_alpha": 1.0, "border": 2, "shadow": 3}
+	if mine:
+		return {"fill": Color(Look.PAPER_YOU, 0.97), "edge_alpha": 0.8, "text_alpha": 1.0, "border": 1, "shadow": 3}
+	return {"fill": Color(0.95, 0.96, 0.98, 0.78), "edge_alpha": 0.42, "text_alpha": 0.82, "border": 1, "shadow": 0}
+
+
+static func waiting_on(pending: Dictionary, offer_out: Dictionary) -> Array[int]:
+	## Whom you wait on for an answer, each once and in order: whom your last line went to (pending say_to) and
+	## whoever has an offer of yours to answer (offer_out).
+	var ids := {}
+	if pending.has("say_to") and pending["say_to"] != null and int(pending["say_to"]) >= 0:
+		ids[int(pending["say_to"])] = true
+	for k in offer_out:
+		if int(k) >= 0:
+			ids[int(k)] = true
+	var out: Array[int] = []
+	for k in ids:
+		out.append(int(k))
+	out.sort()
+	return out
+
+
+static func face_toward(from_tile: Vector2, to_tile: Vector2, fallback: String) -> String:
+	## The way one at `from_tile` turns to look at `to_tile` (left, right, up or down; y down), or `fallback` when
+	## the two stand on one spot.
+	var d := to_tile - from_tile
+	if d.length() < 0.01:
+		return fallback
+	if absf(d.x) > absf(d.y):
+		return "left" if d.x < 0.0 else "right"
+	return "down" if d.y > 0.0 else "up"
+
+
+static func compass_point(target_screen: Vector2, view_size: Vector2, margin: float = 28.0) -> Dictionary:
+	## Where an edge mark for `target_screen` goes: on_screen if it is inside the view less 20px each side; else
+	## `pos` is where the line from the view's centre toward it crosses the view less `margin`, and `angle` is that
+	## line's angle (radians, 0 right, y down).
+	var centre := view_size / 2.0
+	var d := target_screen - centre
+	var on := Rect2(Vector2.ZERO, view_size).grow(-20.0).has_point(target_screen)
+	if on or d.length() < 0.001:
+		return {"on_screen": true, "pos": target_screen, "angle": d.angle()}
+	var half := (view_size / 2.0 - Vector2(margin, margin)).max(Vector2.ZERO)
+	var t := minf(half.x / absf(d.x) if absf(d.x) > 0.0001 else INF, half.y / absf(d.y) if absf(d.y) > 0.0001 else INF)
+	return {"on_screen": false, "pos": centre + d * minf(t, 1.0), "angle": d.angle()}
+
+
+func _called_by(now: float, within: float) -> int:
+	## Whoever spoke to you unprompted in the last `within` seconds and can still hear you, or -1.
+	var who = player.get("unprompted_by")
+	var at = player.get("unprompted_at")
+	if who == null or at == null or int(who) < 0 or now - float(at) >= within:
+		return -1
+	if player.has_method("hearers") and not player.hearers().has(int(who)):
+		return -1
+	return int(who)
+
+
+func _convo_on(id: int) -> bool:
+	## Whether the conversation stage is open on `id`.
+	var convo = player.get("convo")
+	return convo != null and convo.visible and convo.get("target_id") != null and int(convo.get("target_id")) == id
+
+
+func _draw_thinking_bubbles(now: float, tips: Dictionary, me_id: int) -> void:
+	## Lane 9: a model takes some seconds to answer. Over whoever you wait on, until a bubble of theirs comes, a
+	## small warm bubble of three dots breathing one after another, its tail down to them, stage open or not.
+	var waits := waiting_on(player.pending, player.offer_out)
+	var since := {}
+	for id in waits:
+		since[id] = float(_wait_since.get(id, now))
+	_wait_since = since
+	for id in waits:
+		if id == me_id or not tips.has(id):
+			continue
+		var t0: float = since[id]
+		if player.bubbles.any(func(b): return int(b["who"]) == id and not b["mine"] and float(b["born"]) >= t0 - 0.05 and now >= float(b["born"])):
+			continue  # they have answered: their words are over them now
+		var a := Look.ease_out((now - t0) / 0.18)
+		var tip: Vector2 = tips[id]
+		var box := Rect2(tip - Vector2(19, 27), Vector2(38, 18))
+		var fill := Color(Look.PAPER_WARM, 0.96 * a)
+		var edge := Color(Look.PAPER_INK, 0.55 * a)
+		draw_style_box(Look.box(fill, edge, 9, 1, 2), box)
+		var foot := box.end.y - 1.0
+		draw_colored_polygon(PackedVector2Array([Vector2(tip.x - 4, foot), Vector2(tip.x + 4, foot), Vector2(tip.x, tip.y - 2.0)]), fill)
+		draw_polyline(PackedVector2Array([Vector2(tip.x - 4, foot + 0.5), Vector2(tip.x, tip.y - 2.0), Vector2(tip.x + 4, foot + 0.5)]), edge, 1.0, true)
+		for i in 3:
+			var pulse := 0.5 + 0.5 * sin(now * 5.0 - i * 0.9)
+			draw_circle(box.position + Vector2(11.0 + i * 8.0, 9.0 - 1.2 * pulse), 1.9 + 0.5 * pulse, Color(Look.PAPER_INK, (0.3 + 0.6 * pulse) * a))
+
+
+func _shadowed(at: Vector2, s: String, fs: int, col: Color, font: Font = null) -> float:
+	## One line with no plate: the words in `col` over a soft dark shadow, so they read over grass and night alike.
+	Look.text(self, at + Vector2(1, 1.5), s, fs, Color(0, 0, 0, 0.6 * col.a), font)
+	return Look.text(self, at, s, fs, col, font)
+
+
+static func _fit(s: String, fs: int, w: float) -> String:
+	## `s` cut with an ellipsis to fit `w` pixels.
+	if Look.width(s, fs) <= w:
+		return s
+	while s.length() > 1 and Look.width(s + "\u2026", fs) > w:
+		s = s.left(-1)
+	return s.strip_edges() + "\u2026"
+
+
+func _draw_unprompted_cue(now: float, size: Vector2, feet: Dictionary) -> void:
+	## Lane 9: someone called out to you of their own accord: a whisper beside the keys says who, and that Enter
+	## answers, fading out over its last 2 seconds (the ring at their feet is drawn with the others, under people).
+	var who := _called_by(now, CALL_S)
+	if who < 0 or not feet.has(who) or _convo_on(who) or player.chat_open:
+		return
+	var left: float = CALL_S - (now - float(player.get("unprompted_at")))
+	var a := clampf(left / 2.0, 0.0, 1.0) * Look.ease_out((CALL_S - left) / 0.25)
+	var nm := str(player.names.get(who, "Someone")).split(" ")[0]
+	var line := "%s spoke to you  \u00b7  Enter to reply" % nm
+	var x := _hints_rect.end.x + 14.0 if _hints_rect.size.x > 0.0 else 16.0
+	var y := _hints_rect.position.y + 21.0 if _hints_rect.size.x > 0.0 else size.y - 21.0
+	var room := size.x * 0.46 - x  # beside the keys, short of the pockets' plate at the bottom centre (cut to fit)
+	if room < 140.0:  # a narrow screen: just over the keys' plate instead
+		x = 16.0
+		y = _hints_rect.position.y - 8.0 if _hints_rect.size.x > 0.0 else size.y - 50.0
+		room = size.x - 32.0
+	_shadowed(Vector2(x, y), _fit(line, Look.FS, maxf(40.0, room)), Look.FS, Color(1, 1, 1, 0.95 * a))
+
+
+func _draw_story_thread(now: float, size: Vector2, feet: Dictionary) -> void:
+	## Lane 9: the story you are in, one line with no plate under the top left plate (its headline and where it
+	## stands), and, when whom or where it points at is off the screen, a small chevron on the screen's edge toward
+	## it with its name. A thread that is done reads in a muted gold green.
+	var th = player.get("thread_now")
+	if not th is Dictionary or str(th.get("headline", "")) == "" or player.brief_open:
+		return
+	var head := str(th["headline"])
+	var beat := str(th.get("beat_text", ""))
+	var line := "%s  \u00b7  %s" % [head, beat] if beat != "" else head
+	var done := bool(th.get("done", false))
+	var col := Color(0.82, 0.86, 0.6, 0.9) if done else Color(1, 1, 1, 0.95)
+	_shadowed(Vector2(16.0, _hud_bottom + 10.0 + Look.FS_SMALL), _fit(line, Look.FS_SMALL + 1, minf(560.0, size.x - 32.0)), Look.FS_SMALL + 1, col)
+	if done:
+		return
+	var target := Vector2(INF, INF)
+	var label := ""
+	var tid := int(th.get("target_id", -1)) if th.get("target_id") != null else -1
+	var place := str(th.get("target_place", ""))
+	if tid >= 0 and feet.has(tid):
+		target = feet[tid]
+		label = str(player.names.get(tid, "")).split(" ")[0]
+	elif place != "" and client.places.has(place):
+		var r = client.places[place]["rect"]
+		target = (Vector2(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0) - frame["lo"]) * float(frame["k"]) + frame["origin"]
+		label = place.replace("_", " ")
+	if target.x == INF:
+		return
+	var cp := compass_point(target, size)
+	if cp["on_screen"]:
+		return
+	var d := Vector2.from_angle(float(cp["angle"]))
+	var n := d.orthogonal()
+	var pos: Vector2 = cp["pos"] + d * (1.5 * sin(now * 3.0))
+	var pts := PackedVector2Array([pos - d * 5.0 + n * 7.0, pos + d * 4.0, pos - d * 5.0 - n * 7.0])
+	var under := PackedVector2Array()
+	for q in pts:
+		under.append(q + Vector2(1, 1.5))
+	draw_polyline(under, Color(0, 0, 0, 0.5), 3.5, true)
+	draw_polyline(pts, Color(1, 1, 1, 0.95), 2.5, true)
+	if label != "":
+		var w := Look.width(label, Look.FS_SMALL)
+		var at: Vector2 = cp["pos"] - d * (16.0 + absf(d.x) * w / 2.0) - Vector2(w / 2.0, -Look.FS_SMALL / 2.0 + 2.0)  # inward of it
+		at.x = clampf(at.x, 6.0, size.x - w - 6.0)
+		at.y = clampf(at.y, Look.FS_SMALL + 4.0, size.y - 6.0)
+		_shadowed(at, label, Look.FS_SMALL, Color(1, 1, 1, 0.92))
 
 func _draw_game_e_list(now: float, size: Vector2) -> void:
 	## The E list at the lower right (the chat has the lower left): what the server offers here, a key each. It
@@ -722,6 +931,7 @@ func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
 	var rows := 2 + int(st["note"] != "") + int(need != "") + int(due != "")
 	var box := Rect2(Vector2(12, 12.0 if str(ui["status"].text) == "" else 38.0), Vector2(w + 28.0, 14.0 + rows * 24.0 + 6.0))
 	Look.plate(self, box)
+	_hud_bottom = box.end.y
 	var x := box.position.x + 14.0
 	var y := box.position.y + 28.0
 	Look.text(self, Vector2(x, y), st["name"], Look.FS + 1, Look.TEXT, Look.bold())
@@ -792,6 +1002,7 @@ func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
 	var hbox := Rect2(Vector2(12, size.y - 42.0), Vector2(Look.keys_width(hints) + 24.0, 32.0))
 	Look.plate(self, hbox, Look.EDGE, 0.9)
 	Look.keys(self, hbox.position + Vector2(12, 5), hints)
+	_hints_rect = hbox
 
 
 func _draw_game_brief(now: float, size: Vector2, _v: Dictionary) -> void:

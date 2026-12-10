@@ -2,12 +2,15 @@
 # The conversation stage (convo_stage.gd; Lane 4 slice C): the promises between you and them, the thread of what
 # passed between you, the face's expression, the chips (only what the server offers with them now), the meeting a
 # chip suggests; and the stage itself on a stand-in controller: it opens and closes with its console lines, moves
-# the chat line into its foot and back, and no button on it ever takes the keys.
+# the chat line into its foot and back, and no button on it ever takes the keys. Lane 9 slice C: the starters over
+# the chat line (their own, or a provider's), 1 to 3 saying them (an E list's picks first), whom Enter opens on
+# after someone spoke to you first, and whom you have talked with.
 extends SceneTree
 
 const ConvoStage := preload("res://scripts/convo_stage.gd")
 const Look := preload("res://scripts/game_look.gd")
 const GoodsTable := preload("res://scripts/goods_table.gd")
+const Inhabitant := preload("res://scripts/ctl_inhabitant.gd")
 
 var bad := []
 
@@ -50,6 +53,8 @@ class FakeCtl:
 	var focused := 0
 	var chosen := []
 	var answered := []
+	var unprompted_by := -1
+	var said := []
 	func hearers() -> Array:
 		return [4, 5]
 	func me_tiles() -> Vector2:
@@ -60,6 +65,10 @@ class FakeCtl:
 		chosen.append([action, target, label, thing])
 	func _answer_ask(yes: bool, from := -1) -> void:
 		answered.append([yes, from])
+	func say_to_target(t: int, text: String) -> bool:
+		said.append([t, text])
+		pending = {"id": "s%d" % said.size(), "say_to": t}
+		return true
 	func _deal_show() -> void:
 		e_head = "A deal with Ari Kaor"
 		e_items = [{"label": "Buy food with your coin", "action": "deal", "target": 4}]
@@ -257,16 +266,157 @@ func _init() -> void:
 	stage._process(0.016)
 	check("It is!" in stage._thread.text, "a new event didn't reach the thread: %s" % stage._thread.text)
 	stage.close()
+
+	# Lane 9 slice C: the starters, what stands between you first, then small talk; three at most, none twice
+	var labels_of := func(xs: Array) -> Array: return xs.map(func(x): return x["label"])
+	check(labels_of.call(ConvoStage.default_starters({}, [], {}, 4, 1)) == ["Check in", "What's new?"],
+			"starters with nothing between you: %s" % [labels_of.call(ConvoStage.default_starters({}, [], {}, 4, 1))])
+	check(labels_of.call(ConvoStage.default_starters({}, [{"from": 4}], {}, 4, 1)) == ["Ask for details", "Check in", "What's new?"],
+			"starters after their ask: %s" % [labels_of.call(ConvoStage.default_starters({}, [{"from": 4}], {}, 4, 1))])
+	check(not "Ask for details" in labels_of.call(ConvoStage.default_starters({}, [{"from": 5}], {}, 4, 1)), "someone else's ask became a starter")
+	var between := ConvoStage.default_starters(sub, [{"from": 4}], all_offer, 4, 1)
+	check(labels_of.call(between) == ["Ask for details", "About the debt", "About what I owe"], "starters with Ari: %s" % [labels_of.call(between)])
+	check(between[1]["text"] == "About what you owe me \u2014 how are things looking?", "the debt's words: %s" % between[1]["text"])
+	var broke_only := {12: [{"by": 1, "to": 4, "state": "broken", "kind": "come"}]}
+	check(labels_of.call(ConvoStage.default_starters(broke_only, [], {}, 4, 1)) == ["Make it right", "Check in", "What's new?"],
+			"starters after a broken word: %s" % [labels_of.call(ConvoStage.default_starters(broke_only, [], {}, 4, 1))])
+	check(labels_of.call(ConvoStage.default_starters({}, [], {"offer": [4]}, 4, 1)) == ["Offer a trade", "Check in", "What's new?"]
+			and labels_of.call(ConvoStage.default_starters({}, [], {"offer": [5]}, 4, 1)) == ["Check in", "What's new?"],
+			"a trade starter where the server offers none")
+	var owe_me := {20: [{"by": 4, "to": 1, "state": "kept"}, {"by": 1, "to": 4, "state": "open"}]}
+	check(labels_of.call(ConvoStage.default_starters(owe_me, [], {}, 4, 1)) == ["About what I owe", "Check in", "What's new?"],
+			"a kept clause read as a debt: %s" % [labels_of.call(ConvoStage.default_starters(owe_me, [], {}, 4, 1))])
+	# the row on the stage: over the chat line, numbered, quieter than the acts, its buttons never taking the keys
+	ctl.pending = {}
+	ctl.offer_out = {}
+	ctl.e_items = []
+	ctl.e_head = ""
+	ctl.deal = {}
+	line.text = ""
+	stage.open(4, false)
+	check(stage._starter_row.visible and stage._starter_row.get_child_count() == 3, "the starters aren't shown: %d" % stage._starter_row.get_child_count())
+	check(stage._starter_row.get_index() == stage._slot.get_index() - 1, "the starters aren't just over the chat line")
+	check(stage._starter_row.get_child(0).text == "1  Ask for details" and stage._starter_row.get_child(2).text == "3  About what I owe",
+			"the starters' words: %s" % stage._starter_row.get_child(0).text)
+	check("1\u20133 to start" in stage._hint.text, "the hint doesn't say 1 to 3: %s" % stage._hint.text)
+	check(_buttons(stage._starter_row).all(func(b): return b.focus_mode == Control.FOCUS_NONE), "a starter takes the keys")
+	var quiet_b := ConvoStage.starter_chip(0, "x")
+	var loud_b := Look.chip("x")
+	var quiet: StyleBoxFlat = quiet_b.get_theme_stylebox("normal")
+	var loud: StyleBoxFlat = loud_b.get_theme_stylebox("normal")
+	check(quiet.bg_color.a < loud.bg_color.a and quiet.border_width_bottom < loud.border_width_bottom, "a starter is as loud as an act")
+	quiet_b.free()
+	loud_b.free()
+	# 1 says the first at once; while it waits on them the row goes and the keys say nothing
+	check(stage.starter_key(_key(KEY_1), "") and ctl.said == [[4, "Tell me more about what you need."]], "1 didn't say the first starter: %s" % [ctl.said])
+	stage._refresh()
+	check(not stage._starter_row.visible and not stage.starter_key(_key(KEY_2), "") and ctl.said.size() == 1, "a starter while your line waits on them")
+	ctl.pending = {}
+	stage._refresh()
+	# an E list's 1 to 9 come first; a line being typed keeps its digits; 4, Shift 1 and an echo are nothing
+	ctl.e_items = [{"label": "Go to work"}, {"label": "Pick up flower"}]
+	stage._refresh()
+	check(not stage._starter_row.visible and not stage.starter_key(_key(KEY_1), "") and ctl.said.size() == 1, "a starter took an E list's 1")
+	ctl.e_items = []
+	stage._refresh()
+	check(not stage.starter_key(_key(KEY_1), "3 loaves") and not stage.starter_key(_key(KEY_4), "") and not stage.starter_key(_key(KEY_1, true), "")
+			and not stage.starter_key(_key(KEY_1, false, true), "") and ctl.said.size() == 1, "a starter on a typed line, 4, Shift 1 or an echo")
+	stage._starter_row.get_child(1).pressed.emit()
+	check(ctl.said.size() == 2 and ctl.said[1] == [4, "About what you owe me \u2014 how are things looking?"], "a click on a starter: %s" % [ctl.said])
+	ctl.pending = {}
+	check(stage.starter_key(_key(KEY_KP_3), "") and ctl.said[2][1] == "About what I owe you \u2014 can we work it out?", "the keypad's 3")
+	ctl.pending = {}
+	# a provider's starters, when one is set: three at most, each with words, a label or its words
+	var asked_with := []
+	stage.starter_provider = func(t, them_name, s, asks, offer, v, me_id):
+		asked_with.append([t, them_name, s.keys(), asks.size(), offer.has("offer"), v.has("tick"), me_id])
+		return [{"label": "Hi", "text": "Hello, %s." % them_name}, {"text": "Rain later?"}, "odd", {"label": "Empty", "text": " "},
+				{"label": "Third", "text": "Three."}, {"label": "Fourth", "text": "Four."}]
+	stage._refresh()
+	check(not asked_with.is_empty() and asked_with[0] == [4, "Ari Kaor", [10, 12], 1, true, true, 1], "the provider's arguments: %s" % [asked_with])
+	check(labels_of.call(stage.starters) == ["Hi", "Rain later?", "Third"] and stage._starter_row.get_child(0).text == "1  Hi",
+			"the provider's starters: %s" % [stage.starters])
+	check(stage.starter_key(_key(KEY_1), "") and ctl.said[3] == [4, "Hello, Ari Kaor."], "a provider's starter wasn't said: %s" % [ctl.said])
+	ctl.pending = {}
+	stage.starter_provider = func(_a, _b, _c, _d, _e, _f, _g): return "not a list"
+	stage._refresh()
+	check(stage.starters.is_empty() and not stage._starter_row.visible and stage._hint.text == "Enter to talk  ·  Esc to leave", "a provider's nonsense became starters")
+	stage.starter_provider = Callable()
+	stage._refresh()
+	check(stage.starters.size() == 3, "no provider: the built-in starters didn't come back")
+	# opening on whoever spoke to you first: Enter is theirs no longer
+	ctl.unprompted_by = 5
+	stage.open(5, false)
+	check(ctl.unprompted_by == -1 and stage.target_id == 5, "opening on who spoke first left them first")
+	ctl.unprompted_by = 4
+	stage.open(5, false)
+	check(ctl.unprompted_by == 4, "opening on someone else forgot who spoke first")
+
+	# whom Enter opens on: who spoke to you first, for twelve seconds, while they can hear you; else the nearest
+	check(Inhabitant.enter_target(4, 5, 3.0, [4, 5]) == 5, "Enter didn't turn to who spoke first")
+	check(Inhabitant.enter_target(4, 5, 12.5, [4, 5]) == 4 and Inhabitant.enter_target(4, 5, 12.0, [4, 5]) == 4, "who spoke first kept Enter past twelve seconds")
+	check(Inhabitant.enter_target(4, 9, 1.0, [4, 5]) == 4, "Enter turned to someone out of earshot")
+	check(Inhabitant.enter_target(7, -1, 0.0, [4, 5]) == -1 and Inhabitant.enter_target(7, 9, 0.0, [4, 5]) == -1, "Enter opened on nobody's stage")
+	check(Inhabitant.enter_target(4, -1, 0.0, [4]) == 4, "Enter's nearest")
+	# a line to you: talk between you when you spoke to them or are with them; else they spoke first
+	var ci = Inhabitant.new()
+	ci._spoken_to(5)
+	check(ci.unprompted_by == 5 and ci.unprompted_at > -99.0 and ci.talked_to.is_empty(), "a stranger's first word: %s %s" % [ci.unprompted_by, ci.talked_to])
+	ci.talked_to[4] = true
+	ci._spoken_to(4)
+	check(ci.unprompted_by == 4 and ci.talked_to.has(4), "someone you spoke to before, now first")
+	ci.pending = {"id": "i1", "say_to": 6}
+	ci._spoken_to(6)
+	check(ci.unprompted_by == 4 and ci.talked_to.has(6), "an answer to your line was taken as them speaking first")
+	ci.pending = {}
+	ci.convo = stage
+	ci.ui = {"talk_line": line}
+	stage.open(4, false)
+	ci.unprompted_by = -1
+	ci._spoken_to(4)
+	check(ci.unprompted_by == -1 and ci.talked_to.has(4), "a word on the stage's own person was taken as them speaking first")
+	ci._spoken_to(5)
+	check(ci.unprompted_by == 5 and not ci.talked_to.has(5), "someone else speaking first while the stage is open")
+	# the chat line's keys while focused: digits always type into it (never fire a starter); an arrow while empty lets you walk
+	ctl.pending = {}
+	line.text = ""
+	var n_said: int = ctl.said.size()
+	ci._talk_line_key(_key(KEY_2))
+	check(ctl.said.size() == n_said, "2 in a focused chat line fired a starter instead of typing: %s" % [ctl.said])
+	check(stage.starter_key(_key(KEY_2), "") and ctl.said.size() == n_said + 1
+			and ctl.said[-1] == [4, "About what you owe me \u2014 how are things looking?"], "unfocused 2 starter: %s" % [ctl.said])
+	ctl.pending = {}
+	line.text = "w"
+	ci._talk_line_key(_key(KEY_1))
+	ci._talk_line_key(_key(KEY_UP))
+	check(ctl.said.size() == n_said + 1 and stage.is_open(), "a key in a line being typed was taken")
+	line.text = ""
+	ci._talk_line_key(_key(KEY_W))
+	check(stage.is_open(), "a letter in the empty chat line closed the stage")
+	ci._talk_line_key(_key(KEY_UP))
+	check(not stage.is_open(), "an arrow in the empty chat line didn't let you walk")
+	ci.convo = null
+	ci.free()
 	stage.free()
 	layer.free()
 	ctl.free()
 
 	if bad.is_empty():
-		print("convo: ok (the promises between you, the thread, the face, the chips the server offers, the stage opens and closes and never takes the keys)")
+		print("convo: ok (the promises between you, the thread, the face, the chips the server offers, the stage opens and closes and never takes the keys,"
+				+ " the starters and their keys, whom Enter opens on)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)
 	quit(0 if bad.is_empty() else 1)
+
+
+func _key(code: int, shift := false, echo := false) -> InputEventKey:
+	var ev := InputEventKey.new()
+	ev.keycode = code
+	ev.pressed = true
+	ev.shift_pressed = shift
+	ev.echo = echo
+	return ev
 
 
 func _buttons(n: Node) -> Array:

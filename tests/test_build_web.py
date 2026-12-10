@@ -211,12 +211,12 @@ def test_style_index_html_dresses_the_loading_screen_and_leaves_godots_boot_alon
     assert bw.style_index_html(str(tmp_path)) is True
     out = (tmp_path / "index.html").read_text(encoding="utf-8")
     head, body = out.split("</head>")
-    assert "<title>VALLEY</title>" in head and "asiimov client" not in out
+    assert "<title>AORANGI</title>" in head and "asiimov client" not in out
     assert "#242424" not in out and "background-color: black" not in out
-    assert "linear-gradient(180deg, #f3d79e 0%, #e7c07b 55%, #5b7a3f 100%)" in head
+    assert "linear-gradient(180deg, #4b86c4 0%, #8fc2e6 55%, #3c5f50 100%)" in head
     assert "object-fit: cover" in head and "object-position: center bottom" in head
     for part in ("::-webkit-progress-bar", "::-webkit-progress-value", "::-moz-progress-bar",
-                 "linear-gradient(90deg, #d48c28, #f2c85b)", "bottom: 11%", "width: min(76vw, 380px)"):
+                 "linear-gradient(90deg, #b87333, #eab96e)", "bottom: 11%", "width: min(76vw, 380px)"):
         assert part in head, part
     assert head.count("<style>") == 1 and head.count("</style>") == 1
     # Godot's boot script, canvas and status ids are as they were; one caption sits inside #status
@@ -243,7 +243,7 @@ def test_style_index_html_leaves_a_page_that_is_not_godots_shell(tmp_path):
 def test_the_loading_screen_names_the_start_pages_title():
     with open(os.path.join(HERE, "..", "scripts", "web_play.py"), encoding="utf-8") as f:
         wp_title = re.search(r'^GAME_TITLE = "([^"]*)"', f.read(), re.M).group(1)
-    assert bw.GAME_TITLE == wp_title == "VALLEY"
+    assert bw.GAME_TITLE == wp_title == "AORANGI"
 
 
 def test_export_styles_the_loading_screen_before_stamping(tmp_path, monkeypatch):
@@ -254,7 +254,7 @@ def test_export_styles_the_loading_screen_before_stamping(tmp_path, monkeypatch)
     out = tmp_path / "out"
     bw.export_web(godot, str(project), str(out))
     page = (out / "index.html").read_text(encoding="utf-8")
-    assert "<title>VALLEY</title>" in page and "#242424" not in page and bw.LOADING_LABEL in page
+    assert "<title>AORANGI</title>" in page and "#242424" not in page and bw.LOADING_LABEL in page
     assert SCRIPTS.findall(page) == SCRIPTS.findall(GODOT_INDEX)
     assert set(json.loads((out / ".asiimov-build.json").read_text())) == {"git_sha", "built_at"}
     assert (project / "export_presets.cfg").read_bytes() == presets

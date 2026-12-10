@@ -343,7 +343,7 @@ func _init() -> void:
 	var pins: Array = VillageMap.meeting_pins({9: [{"by": 4, "to": 1, "kind": "come", "state": "open", "place": "plaza", "at": 108,
 			"time": "dusk", "due": 143}]}, {"plaza": {"anchor": [1, 1], "rect": [0, 0, 3, 3]}}, 60)
 	check(pins.size() == 1 and pins[0]["label"] == "Plaza · at dusk today", "the map's pin: %s" % [pins])
-	check(Arc.GAME_TITLE == "VALLEY" and not Arc.beat_enabled({"inhabit": "3", "screenshot": "x.png"}, true), "the arrival beat")
+	check(Arc.GAME_TITLE == "AORANGI" and not Arc.beat_enabled({"inhabit": "3", "screenshot": "x.png"}, true), "the arrival beat")
 	# economy-1 (tests/test_goods_ui.gd has the rest): the welcome's goods as a table, their words, the strip on a narrow screen
 	var GoodsTable = load("res://scripts/goods_table.gd")
 	var gt = GoodsTable.from_welcome({"world": {"goods": {"wood": {"price": 1}, "tools": {"price": 1}, "remedy": {"price": 2}}}})
