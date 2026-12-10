@@ -57,21 +57,32 @@ def load(run_dir: str) -> list:
     return events
 
 
-def capture(events: list):
+def capture(events: list, run_dir: str = ""):
+    """Replay as far as the log replays. The person's acts come from run.json where the world has one (what the live
+    server itself reopens a world from), else from the log's player events. Returns (sim, rows, why it stopped early)."""
     genesis = events[0]
     whole = events[-1].kind == "end"
     body = events[:-1] if whole else events
     pop = genesis.data["population"]
     player = defaultdict(list)
-    for e in body:
-        if e.origin == "player":
-            player[e.tick].append({"kind": e.kind, **e.data})
+    cfg = os.path.join(run_dir, "run.json")
+    if run_dir and os.path.exists(cfg) and "player" in json.load(open(cfg)):
+        for t, act in json.load(open(cfg))["player"]:
+            player[t].append(act)
+    else:
+        for e in body:
+            if e.origin == "player":
+                player[e.tick].append({"kind": e.kind, **e.data})
     mind = Capture([e for e in body if e.origin == "mind"])
     sim = living.LivingSim(genesis.data["seed"], len(pop["agents"]), mind, genesis=pop, expected=body,
                            order=genesis.data["order"])
-    while len(sim.events) < len(body):
-        sim.step(list(player.get(sim.state["tick"], [])))
-    return sim, mind.rows
+    try:
+        while len(sim.events) < len(body):
+            sim.step(list(player.get(sim.state["tick"], [])))
+    except ReplayDivergence as e:
+        t = sim.state["tick"]
+        return sim, [r for r in mind.rows if r["tick"] < t], f"stopped at {clock(t)}: {e}"
+    return sim, mind.rows, ""
 
 
 def clock(tick: int) -> str:
@@ -209,10 +220,10 @@ def main(argv=None):
     ap.add_argument("--marks")
     args = ap.parse_args(argv)
     events = load(args.run_dir)
-    try:
-        sim, rows = capture(events)
-    except ReplayDivergence as e:
-        sys.exit(f"the log does not replay on this code: {e}")
+    sim, rows, why = capture(events, args.run_dir)
+    if why:
+        print(f"THE LOG STOPS REPLAYING, calls before that tick are kept: {why}", file=sys.stderr)
+        events = [e for e in events if e.tick < sim.state["tick"]]
     os.makedirs(args.out_dir, exist_ok=True)
     with open(os.path.join(args.out_dir, "calls.jsonl"), "w") as f:
         for r in rows:
