@@ -157,8 +157,9 @@ func _process(_delta: float) -> void:
 	if narrow != _narrow:
 		_narrow = narrow
 		_pad(narrow)
+	var words_only := bool(ctl.get("words_only"))
 	var key := JSON.stringify([int(v.get("food", 0)), int(v.get("coin", 0)), carried, goods,
-			tbl.rows.size() if tbl != null else 0, int(v.get("sick", 0)), v.get("need", [])])
+			tbl.rows.size() if tbl != null else 0, int(v.get("sick", 0)), v.get("need", []), words_only])
 	if key != _key:
 		_key = key
 		_food.text = str(int(v.get("food", 0)))
@@ -171,7 +172,7 @@ func _process(_delta: float) -> void:
 		for it in items(carried):
 			var b := Look.chip("%s%s" % [str(it["kind"]), " ×%d" % int(it["n"]) if int(it["n"]) > 1 else ""])
 			b.icon = thing_texture(str(it["kind"]))
-			b.tooltip_text = "Hand it to whom you are talking with, or see what you can do with it."
+			b.tooltip_text = "See what you can do with it." if words_only else "Hand it to whom you are talking with, or see what you can do with it."
 			b.pressed.connect(_on_item.bind(int(it["id"]), str(it["kind"])))
 			_row.add_child(b)
 	var want := 0.0
@@ -299,14 +300,21 @@ func _pad(narrow: bool) -> void:
 	_row.add_theme_constant_override("separation", 5 if narrow else 8)
 
 
+static func can_hand(words_only: bool, convo_open: bool, target_id: int, offer: Dictionary) -> bool:
+	## Whether pressing a carried thing hands it to the conversation partner: off under --words-only 1.
+	if words_only or not convo_open or target_id < 0:
+		return false
+	var hand = offer.get("hand", [])
+	return hand is Array and hand.any(func(x): return int(x) == target_id)
+
+
 func _on_item(id: int, kind: String) -> void:
-	## A thing pressed: handed to whom you are talking with, where the server lets you; else its E list.
+	## A thing pressed: handed to whom you are talking with, where the server lets you (unless --words-only 1); else its E list.
 	if ctl == null:
 		return
 	var convo = ctl.get("convo")
 	var to: int = int(convo.target_id) if convo != null and convo.visible else -1
-	var hand: Array = ctl.client.view.get("offer", {}).get("hand", [])
-	if to >= 0 and hand.any(func(x): return int(x) == to):
+	if can_hand(bool(ctl.get("words_only")), convo != null and convo.visible, to, ctl.client.view.get("offer", {})):
 		var label := str(Words.THING_HAND.get(kind, "Hand %s to %%s" % kind)) % str(ctl.names.get(to, "them"))
 		ctl._choose("hand", to, "", label, id)
 		return

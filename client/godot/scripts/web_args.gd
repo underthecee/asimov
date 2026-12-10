@@ -7,7 +7,7 @@
 # Engine.get_singleton, so a desktop or CI parse never depends on it.
 extends RefCounted
 
-const KEYS := ["live", "inhabit", "panels", "ui-scale", "brief", "sfx"]  # never "url", "token", "log", "screenshot"
+const KEYS := ["live", "inhabit", "panels", "ui-scale", "brief", "sfx", "words-only"]  # never "url", "token", "log", "screenshot"
 
 
 static func location() -> Dictionary:

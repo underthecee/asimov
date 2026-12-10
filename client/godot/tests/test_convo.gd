@@ -54,6 +54,7 @@ class FakeCtl:
 	var chosen := []
 	var answered := []
 	var unprompted_by := -1
+	var words_only := false
 	var said := []
 	func hearers() -> Array:
 		return [4, 5]
@@ -160,6 +161,8 @@ func _init() -> void:
 	check(ConvoStage.chips_for({"hand": [4]}, [], [], {}, 4, 1).map(func(c): return c["act"]) == ["suggest"], "a hand chip with nothing in your hands")
 	check(ConvoStage.chips_for({"future_act": [4], "offer": "odd"}, [], [], {}, 4, 1).map(func(c): return c["act"]) == ["suggest"],
 			"an act this client doesn't know became a chip")
+	check(ConvoStage.chips_for(all_offer, carried, [{"from": 4}], sub, 4, 1, true, "Buy 1 tools · 3 coin", false).is_empty(),
+			"words-only kept conversation chips")
 	# the meeting a chip suggests: at the landmark nearest you
 	var places := FakeClient.new().places
 	check(ConvoStage.suggest_line(places, Vector2(38, 21)) == "Meet me at the market at dusk?", ConvoStage.suggest_line(places, Vector2(38, 21)))
@@ -508,6 +511,12 @@ func _init() -> void:
 	await process_frame
 	check(sv_stage.position.y + sv_stage.size.y <= 600.5 and sv_stage.size.y < deal_h_800 - 40.0,
 			"stage stayed overgrown after deal closed: %s vs deal %.1f" % [sv_stage.size, deal_h_800])
+	# words-only mode on the live stage: zero person chips, while quiet starter lines stay and work
+	sv_ctl.words_only = true
+	sv_stage.open(4, false)
+	sv_stage._refresh()
+	check(sv_stage._chips.get_child_count() == 0 and sv_stage._starter_row.visible and sv_stage._starter_row.get_child_count() == 3,
+			"words-only stage chips/starters: %d chips, %d starters" % [sv_stage._chips.get_child_count(), sv_stage._starter_row.get_child_count()])
 	sv_stage.close()
 	sv.free()
 	cw.free()
