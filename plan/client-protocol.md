@@ -93,6 +93,14 @@ It gets:
   `hand` (who is in reach and awake, while something is carried). A world without things has none of these.
   With economy-1, in a world that has goods: `goods` is the body's count of each of the world's goods,
   `{"wood": n, "tools": n, "remedy": n}`, beside `food` and `coin`. A world without goods has no such field.
+  Step 2, also only in a world that has goods: `need` lists the goods the body's trade uses and it has none of for
+  today (`["tools"]`); `half_pace` is whether its work would go at half pace now (an input missing, or sick); `sick`
+  is the days its sickness has left (0: well). Someone in `present` or `seen` who is ill carries `sick: true`; what
+  anyone else holds of the goods is never sent. `offer` gains `buy_good` (the makers in reach: `{"action":
+  "buy_good", "target": id}` buys one unit of their own good at its posted price, with no answer to wait for) and
+  `take_remedy` (present, with `[]`, when the body is sick, has taken none this sickness and holds one). An `offer`
+  act's `give` and `want` may count goods beside food and coin (`{"tools": 2}`): nothing wanted is a gift, anything
+  else is weighed by the villager's nature with a good at its posted price. `later` sides stay food and coin.
   With deal-1: `offer.offer` lists who an offer can be put to (anyone awake and in reach), and, in a world
   that has things, each `present` entry and each `seen` entry in reach carries `carries`, what is in that
   villager's hands, `[{id, kind}]` (what an offer may ask them for).

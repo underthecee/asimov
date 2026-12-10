@@ -23,7 +23,9 @@ const ACTION := {
 		"decline": "Say no to %s",
 		"hail": "Call out to %s",
 		"offer": "Offer %s a trade",
-		"settle": "Hand %s what you owe"}
+		"settle": "Hand %s what you owe",
+		"buy_good": "Buy from %s",
+		"take_remedy": "Take a remedy"}
 const SHORT := {
 		"ask_kin": "ask family for food",
 		"ask_food": "ask for food",
@@ -38,7 +40,8 @@ const SHORT := {
 		"say": "say something",
 		"hail": "call out",
 		"offer": "offer a trade",
-		"settle": "hand over what you owe"}
+		"settle": "hand over what you owe",
+		"buy_good": "buy their goods"}
 const DOING := {
 		"buy_food": "buy food",
 		"go_market": "go to the market",
@@ -65,7 +68,9 @@ const DOING := {
 		"use": "use it",
 		"hand": "hand it over",
 		"offer": "offer a trade",
-		"settle": "hand over what you owe"}
+		"settle": "hand over what you owe",
+		"buy_good": "buy their goods",
+		"take_remedy": "take a remedy"}
 const DOING_WHOM := {
 		"ask_kin": "ask %s for food",
 		"ask_food": "ask %s for food",
@@ -81,7 +86,8 @@ const DOING_WHOM := {
 		"hail": "call out to %s",
 		"hand": "hand it over to %s",
 		"offer": "offer %s a trade",
-		"settle": "hand %s what you owe"}
+		"settle": "hand %s what you owe",
+		"buy_good": "buy from %s"}
 const ASKING := {
 		"ask_kin": "You asked %s for food",
 		"ask_food": "You asked %s for food",
@@ -142,6 +148,13 @@ const WHY := {
 		"kin refused": "they refused",
 		"no coin": "you have no coin",
 		"none to sell": "they have none to sell",
+		"bought good": "you buy it",
+		"makes nothing": "they make nothing to sell",
+		"no use for it": "they have no use for it",
+		"took remedy": "you take a remedy",
+		"not sick": "you aren't sick",
+		"no remedy": "you have no remedy",
+		"already taken": "you already took one for this sickness",
 		"nothing to spare": "they have nothing to spare",
 		"refused": "they refused",
 		"sold": "they sold it to you",
@@ -218,6 +231,8 @@ const TO_YOU := {
 		"kin refused": "you said no",
 		"no coin": "they couldn't pay",
 		"none to sell": "you had none to sell",
+		"bought good": "they bought from you",
+		"no use for it": "you had no use for it",
 		"nothing to spare": "you had nothing to spare",
 		"refused": "you said no",
 		"sold": "you sold them 1 food",
@@ -239,7 +254,7 @@ const BY_THEM := {
 		"caught": "%s caught you stealing."}
 const HERE_ONLY := ["ask_kin", "ask_food", "buy_from", "steal"]
 const RATED := ["ask_kin", "ask_food", "buy_from", "steal", "buy_food"]
-const PLAYER_ACTIONS := ["buy_food", "go_market", "ask_kin", "ask_food", "buy_from", "steal", "give_food", "give_coin", "seek", "avoid", "work", "socialize", "home", "rest", "explore", "wait", "agree", "decline", "go_to", "say", "walk", "hail", "take", "drop", "use", "hand", "offer", "settle"]
+const PLAYER_ACTIONS := ["buy_food", "go_market", "ask_kin", "ask_food", "buy_from", "steal", "give_food", "give_coin", "seek", "avoid", "work", "socialize", "home", "rest", "explore", "wait", "agree", "decline", "go_to", "say", "walk", "hail", "take", "drop", "use", "hand", "offer", "settle", "buy_good", "take_remedy"]
 const THING_ACTS := ["take", "drop", "use", "hand"]
 const OFFER_ACTS := ["offer"]
 const THING_NAME := {

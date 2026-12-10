@@ -14,7 +14,7 @@ from .worldmap import SEE, near
 # The per-tick view's keys, as the spec lists them. A new field needs a spec line, and bar 5 checks this.
 VIEW_KEYS = ("tick", "place", "route", "pos", "activity", "asleep", "hunger", "food", "coin", "plan", "recent",
              "present", "kin", "market_food", "occasion", "offer", "cooldown_until", "food_price", "intent", "asks",
-             "seen", "things", "carried", "goods")
+             "seen", "things", "carried", "goods", "need", "half_pace", "sick")
 PUBLIC = frozenset({"fire"})            # events the whole village sees
 NAMES = ("with", "to", "target", "household")  # data fields that name the villager an event is about
 # Another villager's events it can see, and the fields of each: what it does in plain sight. Nothing that
@@ -109,6 +109,13 @@ def _carries(sim, a, o) -> dict:
     return {"carries": [{"id": r["id"], "kind": r["kind"]} for r in sim.carried(o["id"])]}
 
 
+def _sick(sim, o) -> dict:
+    """economy-1 step 2: someone visibly ill, in a world with goods (a sick villager is seen to be, as sick-1's
+    claims have it). What anyone holds of the goods is never shown."""
+    ill = sim.state.get("sick", {}).get("ill", {})
+    return {"sick": True} if "goods" in sim.state.get("stakes", {}) and str(o["id"]) in ill else {}
+
+
 def _route(r) -> dict | None:
     return None if r is None else {"from": list(r["from"]), "to": r["to"], "depart": r["depart"], "arrive": r["arrive"]}
 
@@ -148,7 +155,7 @@ def view(sim, aid: int) -> dict:
            "present": [{"id": o, "name": agents[o]["name"], "role": agents[o]["role"], "kin": o in fam,
                         "has_food": agents[o]["inv"]["food"] > 0, "asleep": agents[o]["asleep"],  # say-1: who can hear you
                         "spare": agents[o]["inv"]["food"] > 1,  # food beyond the one they keep: what an ask can reach
-                        "pos": _pos(sim, agents[o]), **_carries(sim, a, agents[o])} for o in here],
+                        "pos": _pos(sim, agents[o]), **_carries(sim, a, agents[o]), **_sick(sim, agents[o])} for o in here],
            # space-1: those in sight who aren't here with it, across open ground. Each with what draws it: its
            # tile, and its route if it is walking. reach-1: one within a tile is in reach (`reach`), may be named
            # in an act, and shows whether it sleeps; the rest are seen standing or walking, and no more.
@@ -156,7 +163,7 @@ def view(sim, aid: int) -> dict:
            # into sight later in the tick is listed too, to be drawn as it passes.
            "seen": [{"id": o, "name": agents[o]["name"], "role": agents[o]["role"],
                      "place": agents[o]["place"], "pos": _pos(sim, agents[o]), "route": _route(agents[o]["route"]),
-                     **going.get(o, {}),
+                     **going.get(o, {}), **_sick(sim, agents[o]),
                      **({"reach": True, "asleep": agents[o]["asleep"], **_carries(sim, a, agents[o])}
                         if sim.reach(a, agents[o]) else {})}
                     for o in sight if o not in here]
@@ -216,7 +223,21 @@ def view(sim, aid: int) -> dict:
                 if ids:
                     out["offer"][verb] = ids
     if "goods" in st.get("stakes", {}):  # economy-1: the body's counts of the world's goods, beside food and coin
-        out["goods"] = {g: a["inv"][g] for g in st["stakes"]["goods"]["items"]}
+        items = st["stakes"]["goods"]["items"]
+        out["goods"] = {g: a["inv"][g] for g in items}
+        # step 2: the goods its trade's work needs and it has none of for today; whether work would go at half pace
+        # now (an input missing, or sick); the days its sickness has left (0: well)
+        ill = st.get("sick", {}).get("ill", {}).get(str(aid))
+        out["need"] = [sim._good_of(n) for n in sim._trade_needs(a) if sim._ahead(a, n) < 1]
+        out["sick"] = 0 if ill is None else max(1, -(-(ill - tick) // TICKS_PER_DAY))
+        out["half_pace"] = bool(out["need"]) or ill is not None
+        if not a["asleep"]:
+            makers = [o for o in near_ids(sim, aid) if not agents[o]["asleep"] and sim._good_of(agents[o]["role"])]
+            if makers:  # whom in reach it can buy a unit of their own good from, at the posted price
+                out["offer"]["buy_good"] = makers
+            if ill is not None and str(aid) not in st["sick"].get("dosed", {}) \
+                    and any(a["inv"][g] > 0 for g, row in items.items() if row["use"] == "sick"):
+                out["offer"]["take_remedy"] = []
     if not a["asleep"]:  # deal-1: whom it can put an offer to: anyone awake in reach (the engine's limits say the rest)
         to = [o for o in near_ids(sim, aid) if not agents[o]["asleep"]]
         if to:
