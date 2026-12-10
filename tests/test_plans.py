@@ -593,3 +593,28 @@ def test_a_settle_does_not_make_good_a_missed_meeting_once_its_window_is_over():
         break
     else:
         raise AssertionError("never reached the villager")
+
+
+def test_a_held_villager_still_makes_good_its_own_broken_vow_to_come_by_a_settle():
+    """Review of #200, F1: only the player's half of a meeting (`mine`) is out of a settle's reach. A villager's own
+    broken vow to come, with the player holding that villager beside the one it wronged, is made good as in G2."""
+    from test_g2_vow import promised, vowing
+    sim, me, t, mind = vowing()
+    promised(sim, me, t)
+    (rec,) = sim._between(t["id"], me["id"])
+    c = rec["clauses"][0]
+    c["will"], c["weighed"], c["due"] = 1, 0, sim.state["tick"] - 1
+    n = len(sim.events)
+    sim.step([])
+    (b,) = kinds(sim.events[n:], "breach")
+    assert c["kind"] == "come" and "mine" not in c
+    t["override"] = None
+    sim.step([{"kind": "release"}])
+    sim.step([{"kind": "possess", "agent": t["id"]}])
+    assert sim._near(t, me) and not me["asleep"]
+    n = len(sim.events)
+    sim.step([{"kind": "act", "action": "settle", "target": me["id"]}])
+    (r,) = [e for e in sim.events[n:] if e.kind == "receipt" and e.data["action"] == "settle"]
+    (m,) = kinds(sim.events[n:], "mended")
+    assert (r.data["ok"], r.data["why"]) == (True, "made good") and m.data["breach"] == b.id
+    assert sim._unmended(t["id"], me["id"]) == []
