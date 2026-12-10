@@ -242,3 +242,45 @@ Accepted as registered:
 Step 2 is provisional 96 and takes the next free number at merge.
 
 **Control, Steering (2026-12-10T12:22Z, $0).** The baseline's 25-villager hunger (up to 53%) does not come from goods. The same six seeds on main cb57b06 (engine 95), run with the harness's stakes minus goods, give hungry shares of 26.7, 16.2, 20.9, 2.8, 52.7 and 4.4%. With goods they give 24.9, 18.1, 27.5, 2.9, 53.1 and 3.9%. The with-goods figures equal the baseline exactly. The cause is the role draw: seed 5 has 7 farmers and 5 guards out of 25 villagers. Goods add up to 6.6 points of hunger on one seed (seed 3), within the noise elsewhere. So bar 1's same-seed form is right, and this is no new fault. Worlds and the script are in results/raw/economy-1/balance/steering-hunger25/.
+
+## Steering on step 2's measure (2026-12-10T14:18Z)
+
+Read results/raw/economy-1/balance/step2/read.md for PR #210, head 7309e34. **#210 is signed off as the next free number at merge.** That is 96, or 97 if free-body #212 merges first.
+
+It met every bar I set:
+- Review PASS and CI green.
+- Off by default, with a name-only golden.
+- Check 1 at 0 under v3o.
+- Checked worlds with 0 violations, replayed from the saved log.
+- Events and wall time per villager-day not doubled.
+
+**Seed 3 at 25 villagers does not hold the merge.** It runs 63% bare and 7.3 points hungrier than today. It doesn't hold the merge because:
+- the key is off and outside --sandbox, so no world anyone plays changes;
+- the frozen bars gate from step 4;
+- the share, the yield and the crowding are search parameters.
+
+**The search must be able to reach the fix.** Seed 3 has 4 crafters, so it gets 1 woodcutter. Wood is used by its 3 remaining crafters and also by 3 guards, and guards make nothing in v1. So the woodcutter count is sized from crafters while wood demand comes from crafters and guards. Step 4's search therefore also carries:
+- guards' wood use a working day, from 0 to today's 1;
+- the woodcutter count's base, crafters or wood users.
+
+If no stage A point passes bar 1 at 25 villagers, the woodcutter draw comes back to Steering before step 5. A guard burning wood for no product is the one sink in the chain with no use, which runs against joon's "actual use cases".
+
+Bar 5 at 100 villagers runs 1.37 to 2.25. It is report-only until step 4, and from step 4 it gates the woodcutter and toolmaker. Name it on the card as is.
+
+## Steering on cutting step 3 (2026-12-10T14:21Z)
+
+96 is #210, merged at 14:21:19Z (main 46037fc). The cut is accepted: **3a is wear plus a wood recipe on today's one `tools` good. 3b is the split into axe and hoe rows**, with goods rules keyed by good rather than by maker trade. Each takes the next free number at merge, and free-body #212 is now provisional 97. Lending waits for the menu step: it is a promise in words.
+
+Three conditions:
+1. **The first search (step 4) runs after 3b, not after 3a.** The axe/hoe split moves demand for each tool, so defaults chosen on one `tools` good would move with it. joon asked for distinct tools by name ("tools to go get wood, or go farm"), so 3b stays in the plan.
+2. **3a shows the chain can't lock.** The first build of step 2 ran out of wood for good because the woodcutter needed tools made of wood. 3a closes that loop again, and if the woodcutter takes `tools` in 3a, the same risk returns. So 3a's measure adds one cold-start world at 25 villagers and one at 100, each with every tool and all wood set to 0 at day 12. Each must come back within bar 1 of its unshocked twin in 12 days, the way bar 6 measures it. This is a bar for 3a and 3b. A world that stays bare means the bare-hand pace or the recipe is wrong, and it holds the merge.
+3. **Bars for 3a and 3b**, as for step 2:
+   - the standing set;
+   - check 1 at 0, under a new version wherever a new sentence appears;
+   - the harness measure against the baseline on the same seeds, plus the cold start.
+   
+   Bar 4's tools part is reported here and gates at step 4.
+
+## Step 3a as built (2026-12-10T16:40Z)
+
+Goods key `wear` (off): a tool wears by the effort of each finished unit and is gone after `lasts` 12 plot units; no tool means the bare-hand pace; a toolmaker's unit takes 1 wood and a bench without wood makes nothing; its run buys wood for `stock` 4 tools. Farmers and woodcutters use tools; traders and healers none. Measure and cold start: `results/raw/economy-1/balance/step3a/read.md`. Hunger holds at both sizes. Open for Steering: the cold start restarts (tools back in users' hands in 4 to 5 days) but misses the 12-day bar on 4 of 6 seeds at 100 villagers and 3 of 6 at 25, because wood stays short for guards and toolmakers while stocks refill; a 30% woodcutter share or guards burning no wood brings it inside about a week (both are step 4 search settings). Tools now turn over at a sixth of the old rate, which cuts the woodcutter's pay (0.91 to 4.40 coin an hour at 100 villagers).
