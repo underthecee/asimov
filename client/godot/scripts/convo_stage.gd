@@ -18,6 +18,7 @@ const Words := preload("res://scripts/inhabit_ui.gd")
 const Promises := preload("res://scripts/promise_list.gd")
 const GoodsTable := preload("res://scripts/goods_table.gd")
 const StoryThread := preload("res://scripts/story_thread.gd")
+const LedgerCue := preload("res://scripts/ledger_cue.gd")
 
 const TALK_KINDS := ["said", "reply", "voiced", "ask", "offered", "deal", "contract", "kept", "breach", "missed", "mended"]
 const STRIP_MAX := 3          # promise lines on the stage; the rest are in the journal
@@ -118,6 +119,27 @@ static func goods_events(events: Array, me: int, them: int) -> Array:
 		if str(e.get("kind", "")) == "receipt" and e.get("actor") != null and int(e["actor"]) == me and involves(e, them) \
 				and (GoodsTable.is_none_to_sell(e) or not GoodsTable.goods_of(e).is_empty()):
 			out.append(e)
+	return out
+
+
+static func ledger_receipts(events: Array, me: int, them: int) -> Array:
+	## P2: give, hand, ask-answer and settle receipts involving `me` and `them` (including Engine 98 typed-act
+	## receipts), skipping a `settle` receipt on a tick that already has a `kept` or `mended` event with `them`.
+	var settled_ticks := {}
+	for e in events:
+		if str(e.get("kind", "")) in ["kept", "mended"] and involves(e, me) and involves(e, them):
+			settled_ticks[int(e.get("tick", -1))] = true
+	var out := []
+	for e in events:
+		if str(e.get("kind", "")) != "receipt" or not (involves(e, me) and involves(e, them)):
+			continue
+		var d: Dictionary = e.get("data", {}) if e.get("data") is Dictionary else {}
+		var act := str(d.get("action", ""))
+		if not (act in LedgerCue.LEDGER_RECEIPTS):
+			continue
+		if act == "settle" and settled_ticks.has(int(e.get("tick", -1))):
+			continue
+		out.append(e)
 	return out
 
 
@@ -863,6 +885,11 @@ func _thread_lines(them: int) -> Array:
 		said[str(d.get("text" if str(e["kind"]) == "said" else "says", ""))] = true
 	for e in goods_events(ctl.client.seen_events, me_id, them):  # economy-1: a buy from them, or none to sell
 		var line := GoodsTable.describe_event(e, me_id, ctl.names, ctl.get("goods_tbl"))
+		if line != "":
+			rows.append([int(e.get("tick", 0)), rows.size(), "[color=#%s][i]%s[/i][/color]" % [Look.DOCK_MUTED.to_html(false),
+					line.replace("[", "[lb]")]])
+	for e in ledger_receipts(ctl.client.seen_events, me_id, them):  # P2: quiet ledger lines for gifts, yes/no and settles
+		var line := LedgerCue.convo_receipt_line(e, me_id, ctl.names, ctl.kinds)
 		if line != "":
 			rows.append([int(e.get("tick", 0)), rows.size(), "[color=#%s][i]%s[/i][/color]" % [Look.DOCK_MUTED.to_html(false),
 					line.replace("[", "[lb]")]])

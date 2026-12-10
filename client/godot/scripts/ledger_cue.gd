@@ -1,0 +1,325 @@
+# P2 words-only ledger cues: quiet, plate-less confirmations when a line or act creates, updates or settles a
+# promise or gift on the ledger. Reads the engine's own contract, deal and receipt events (`contract`, `kept`,
+# `breach`, `mended`, `missed`, `deal`, and give/settle/ask receipts — including Engine 98 typed-act receipts,
+# which arrive as the body's own `agree`, `decline`, `give_food`, `give_coin` and `settle` receipts).
+# Pure functions so tests/test_ledger_cue.gd runs headless with no server.
+extends RefCounted
+
+const Look := preload("res://scripts/game_look.gd")
+const Offer := preload("res://scripts/offer_box.gd")
+const Promises := preload("res://scripts/promise_list.gd")
+
+const LIFE_S := 4.2        # how long a ledger cue lingers before fading away
+const FADE_IN_S := 0.18
+const FADE_OUT_S := 1.2
+const MAX_LEN := 72        # one quiet line at a glance
+const LEDGER_RECEIPTS := ["give_food", "give_coin", "hand", "agree", "decline", "settle"]
+const REFUSED_GIVE_WHY := ["no food to give", "no coin to give", "nothing to give"]
+
+
+static func from_events(evs: Array, me_id: int, names: Dictionary, kinds: Dictionary = {}, per_day: int = 144) -> Array:
+	## Quiet ledger confirmations for a batch of fresh events involving `me_id`: [{text, tone, who}].
+	## `tone`: "promise" (created/moved), "good" (kept/mended/gift/agreed), "bad" (broken/refused give), "muted" (declined).
+	## Suppresses a redundant `settle` receipt when a `kept` or `mended` event for the same pair is in the same batch.
+	var settled_with := {}
+	for e in evs:
+		if not (e is Dictionary):
+			continue
+		if str(e.get("kind", "")) in ["kept", "mended"] and _involves(e, me_id):
+			var other := _other(e, me_id)
+			if other >= 0:
+				settled_with[other] = true
+	var out := []
+	var seen_text := {}
+	for e in evs:
+		if not (e is Dictionary):
+			continue
+		var cue := from_event(e, me_id, names, kinds, per_day, settled_with)
+		if cue.is_empty():
+			continue
+		var key := "%s|%s" % [str(cue["tone"]), str(cue["text"])]
+		if not seen_text.has(key):
+			seen_text[key] = true
+			out.append(cue)
+	return out
+
+
+static func from_event(e: Dictionary, me_id: int, names: Dictionary, kinds: Dictionary = {}, per_day: int = 144,
+		settled_with: Dictionary = {}) -> Dictionary:
+	## One quiet confirmation {text, tone, who} for a single event involving `me_id`, or {} if not a ledger cue.
+	if me_id < 0 or not (e is Dictionary):
+		return {}
+	var d = e.get("data", {})
+	if not (d is Dictionary):
+		d = {}
+	var kind := str(e.get("kind", ""))
+	var tick := int(e.get("tick", 0))
+	var actor := int(e["actor"]) if e.get("actor") != null else -1
+	var mine := actor == me_id
+	match kind:
+		"contract":
+			var parties = d.get("parties", [])
+			if not (parties is Array and parties.any(func(p): return int(p) == me_id)):
+				return {}
+			var other := _other(e, me_id)
+			var clause := _first_open_clause(d.get("clauses", []), me_id)
+			if clause.is_empty():
+				return _cue("Promise recorded · with %s" % _first(names, other), "promise", other)
+			var by := int(clause.get("by", -1))
+			var to := int(clause.get("to", -1))
+			var who_id := to if by == me_id else by
+			var who := _first(names, who_id)
+			var what := _clause_goods(clause)
+			var lead := ("Promise recorded · you owe %s %s" % [who, what]) if by == me_id else ("Promise recorded · %s owes you %s" % [who, what])
+			var due := _due_short(clause, tick, per_day)
+			var full := lead + (" " + due if due != "" and (lead + " " + due).length() <= MAX_LEN else "")
+			return _cue(full, "promise", who_id)
+		"missed":
+			if not _involves(e, me_id):
+				return {}
+			var other := _other(e, me_id)
+			var when := Promises.when(d.get("due"), tick)
+			var text := ("Promise with %s moved · %s" % [_first(names, other), when]) if other >= 0 else ("Promise moved · %s" % when)
+			return _cue(text, "promise", other)
+		"kept":
+			if not _involves(e, me_id):
+				return {}
+			var other := _other(e, me_id)
+			var who := _first(names, other)
+			var gives = d.get("gives")
+			var goods := _goods(gives)
+			if goods == "":
+				var line := ("Promise kept · met %s" % who) if (mine or d.get("place") != null) else ("Promise kept · %s came" % who)
+				return _cue(line, "good", other)
+			var line := ("Promise kept · handed %s %s" % [who, goods]) if mine else ("Promise kept · %s handed you %s" % [who, goods])
+			return _cue(line, "good", other)
+		"mended":
+			if not _involves(e, me_id):
+				return {}
+			var other := _other(e, me_id)
+			var who := _first(names, other)
+			var goods := _goods(d.get("gives"))
+			if goods == "":
+				return _cue("Word made good · with %s" % who, "good", other)
+			var line := ("Word made good · handed %s %s" % [who, goods]) if mine else ("Word made good · %s handed you %s" % [who, goods])
+			return _cue(line, "good", other)
+		"breach":
+			if not _involves(e, me_id):
+				return {}
+			var other := _other(e, me_id)
+			var who := _first(names, other)
+			var owed := _goods(d.get("owed"))
+			if owed == "":
+				var line := ("Promise broken · missed %s" % who) if mine else ("Promise broken · %s never came" % who)
+				return _cue(line, "bad", other)
+			var line := ("Promise broken · %s owed to %s" % [owed, who]) if mine else ("Promise broken · %s broke their word" % who)
+			return _cue(line, "bad", other)
+		"deal":
+			if not d.get("ok", false):
+				return {}
+			var from_id := int(d["from"]) if typeof(d.get("from")) in [TYPE_INT, TYPE_FLOAT] else -1
+			var to_id := int(d["to"]) if typeof(d.get("to")) in [TYPE_INT, TYPE_FLOAT] else -1
+			if from_id != me_id and to_id != me_id:
+				return {}
+			var other := to_id if from_id == me_id else from_id
+			var who := _first(names, other)
+			if str(d.get("move", "")) == "offer":
+				var g: Dictionary = d.get("gives", {}) if d.get("gives") is Dictionary else {}
+				var w: Dictionary = d.get("gets", {}) if d.get("gets") is Dictionary else {}
+				if Offer.empty(g) and Offer.empty(w):
+					return {}  # bare promise: contract event carries the cue
+				var g_words := Offer.words(g, kinds)
+				var w_words := Offer.words(w, kinds)
+				if Offer.empty(w):
+					return _cue(("Gave %s %s" % [who, g_words]) if from_id == me_id else ("%s gave you %s" % [who, g_words]), "good", other)
+				if Offer.empty(g):
+					return _cue(("%s gave you %s" % [who, w_words]) if from_id == me_id else ("Gave %s %s" % [who, w_words]), "good", other)
+				return _cue("Traded with %s · %s for %s" % [who, g_words if from_id == me_id else w_words,
+						w_words if from_id == me_id else g_words], "good", other)
+			var buy := str(d.get("move", "")) == "wants_to_buy_food"
+			if buy:
+				var coin := int(d.get("coin", 0))
+				return _cue(("Bought 1 food from %s · %d coin" % [who, coin]) if to_id == me_id
+						else ("Sold 1 food to %s · %d coin" % [who, coin]), "good", other)
+			return _cue(("%s gave you 1 food" % who) if to_id == me_id else ("Gave %s 1 food" % who), "good", other)
+		"receipt":
+			var act := str(d.get("action", ""))
+			if not (act in LEDGER_RECEIPTS):
+				return {}
+			var to_id := int(d["to"]) if typeof(d.get("to")) in [TYPE_INT, TYPE_FLOAT] else -1
+			var to_me := to_id == me_id
+			if not mine and not to_me:
+				return {}
+			var other := to_id if mine else actor
+			var who := _first(names, other)
+			if not d.get("ok", false):
+				var why := str(d.get("why", ""))
+				if mine and act in ["give_food", "give_coin", "settle"] and why in REFUSED_GIVE_WHY:
+					return _cue("Nothing moved · %s" % why, "bad", other)
+				return {}
+			match act:
+				"give_food":
+					var n := maxi(1, int(d.get("food", 1)))
+					return _cue(("Gave %s %d food" % [who, n]) if mine else ("%s gave you %d food" % [who, n]), "good", other)
+				"give_coin":
+					var n := maxi(1, int(d.get("coin", 1)))
+					return _cue(("Gave %s %d coin" % [who, n]) if mine else ("%s gave you %d coin" % [who, n]), "good", other)
+				"hand":
+					var thing_kind := str(d.get("kind", ""))
+					if thing_kind == "" and d.get("thing") != null:
+						thing_kind = str(kinds.get(int(d["thing"]), ""))
+					var item := thing_kind if thing_kind != "" else "it"
+					return _cue(("Handed %s %s" % [who, item]) if mine else ("%s handed you %s" % [who, item]), "good", other)
+				"agree":
+					if mine:
+						return _cue("Agreed · %s's ask" % who, "good", other)
+				"decline":
+					if mine:
+						return _cue("Declined · %s's ask" % who, "muted", other)
+				"settle":
+					if mine and not settled_with.has(other):
+						return _cue("Settled with %s" % who, "good", other)
+	return {}
+
+
+static func convo_receipt_line(e: Dictionary, me_id: int, names: Dictionary, kinds: Dictionary = {}) -> String:
+	## Quiet ledger note for the conversation stage thread on give/ask-answer/settle receipts (which `filter_events`
+	## leaves out), or "" when not a ledger receipt. Keeps `inhabit_ui.describe` untouched for panel tests.
+	if str(e.get("kind", "")) != "receipt":
+		return ""
+	var cue := from_event(e, me_id, names, kinds)
+	return str(cue.get("text", ""))
+
+
+static func tone_color(tone: String) -> Color:
+	## Subtle, readable tint for the plate-less ledger cue over grass, cobbles and night.
+	match tone:
+		"good":
+			return Look.GOOD
+		"promise":
+			return Color(0.68, 0.86, 1.0)
+		"bad":
+			return Look.BAD
+	return Look.MUTED
+
+
+static func cue_pos(size: Vector2, hints_rect: Rect2, convo_rect: Rect2, hud_bottom: float = 0.0,
+		unprompted_up: bool = false) -> Dictionary:
+	## Where the quiet plate-less ledger confirmation sits: above an open bottom-docked conversation stage (clear of
+	## the 40px portrait popup, and shifted one line above an active unprompted-speech whisper), or above the
+	## bottom-left keys plate when the stage is closed.
+	var step := float(Look.FS + 8)
+	if convo_rect.size.x > 0.0:
+		var above_portrait := convo_rect.position.y - 56.0 - (step if unprompted_up else 0.0)
+		if above_portrait >= hud_bottom + Look.FS + 28.0:
+			var x := maxf(16.0, convo_rect.position.x)
+			return {"pos": Vector2(x, above_portrait), "room": maxf(40.0, size.x - x - 16.0)}
+		var pad_x := 18.0 if size.x < 720.0 else 34.0
+		var left_w := 104.0 if size.x < 720.0 else 132.0
+		var rx := minf(size.x - 56.0, convo_rect.position.x + pad_x + left_w + 16.0)
+		var ry := maxf(Look.FS + 8.0, convo_rect.position.y - 12.0 - (step if unprompted_up else 0.0))
+		return {"pos": Vector2(rx, ry), "room": maxf(40.0, size.x - rx - 16.0)}
+	var x := 16.0
+	var base_y := hints_rect.position.y - 10.0 if hints_rect.size.x > 0.0 else size.y - 50.0
+	var y := maxf(hud_bottom + Look.FS + 16.0, base_y - (step if unprompted_up else 0.0))
+	return {"pos": Vector2(x, y), "room": maxf(40.0, size.x - 32.0)}
+
+
+static func alpha_at(age: float) -> float:
+	## Smooth fade in and out over LIFE_S seconds; 0 outside.
+	if age < 0.0 or age >= LIFE_S:
+		return 0.0
+	return clampf((LIFE_S - age) / FADE_OUT_S, 0.0, 1.0) * Look.ease_out(age / FADE_IN_S)
+
+
+# ---------------------------------------------------------------- helpers
+
+static func _cue(text: String, tone: String, who: int) -> Dictionary:
+	return {"text": _fit(text, MAX_LEN), "tone": tone, "who": who}
+
+
+static func _involves(e: Dictionary, me_id: int) -> bool:
+	if e.get("actor") != null and int(e["actor"]) == me_id:
+		return true
+	var d = e.get("data", {})
+	if d is Dictionary:
+		for k in ["to", "from", "with"]:
+			if typeof(d.get(k)) in [TYPE_INT, TYPE_FLOAT] and int(d[k]) == me_id:
+				return true
+		var parties = d.get("parties", [])
+		if parties is Array and parties.any(func(p): return int(p) == me_id):
+			return true
+	return false
+
+
+static func _other(e: Dictionary, me_id: int) -> int:
+	var actor := int(e["actor"]) if e.get("actor") != null else -1
+	if actor >= 0 and actor != me_id:
+		return actor
+	var d = e.get("data", {})
+	if d is Dictionary:
+		for k in ["to", "with", "from"]:
+			if typeof(d.get(k)) in [TYPE_INT, TYPE_FLOAT] and int(d[k]) != me_id:
+				return int(d[k])
+		var parties = d.get("parties", [])
+		if parties is Array:
+			for p in parties:
+				if int(p) != me_id:
+					return int(p)
+	return -1
+
+
+static func _first_open_clause(clauses, me_id: int) -> Dictionary:
+	if not (clauses is Array):
+		return {}
+	for c in clauses:
+		if c is Dictionary and str(c.get("state", "open")) == "open" \
+				and (int(c.get("by", -1)) == me_id or int(c.get("to", -1)) == me_id):
+			return c
+	return {}
+
+
+static func _clause_goods(c: Dictionary) -> String:
+	if str(c.get("kind", "hand")) == "come":
+		return "a visit"
+	var g := _goods(c.get("what", {}))
+	return g if g != "" else "something"
+
+
+static func _goods(what) -> String:
+	if not (what is Dictionary):
+		return ""
+	var parts := []
+	var keys: Array = what.keys().filter(func(k): return not str(k) in ["food", "coin"])
+	keys.sort()
+	for k in ["food", "coin"] + keys:
+		if int(what.get(k, 0)) > 0:
+			parts.append("%d %s" % [int(what[k]), str(k)])
+	if parts.is_empty():
+		return ""
+	if parts.size() == 1:
+		return parts[0]
+	return "%s and %s" % [", ".join(parts.slice(0, parts.size() - 1)), parts[-1]]
+
+
+static func _due_short(c: Dictionary, tick: int, per_day: int) -> String:
+	var due = c.get("due")
+	if due == null:
+		return ""
+	var mins := (int(due) % maxi(1, per_day)) * 1440 / maxi(1, per_day)
+	var at := "noon" if mins == 720 else ("dusk" if mins == 1080 else "%02d:%02d" % [mins / 60, mins % 60])
+	var days := int(due) / maxi(1, per_day) - tick / maxi(1, per_day)
+	if days == 1:
+		return "by %s tomorrow" % at
+	if days > 1:
+		return "by %s on Day %d" % [at, int(due) / maxi(1, per_day) + 1]
+	return "by %s" % at
+
+
+static func _first(names: Dictionary, id: int) -> String:
+	var full := str(names.get(id, "")).strip_edges()
+	return full.split(" ")[0] if full != "" else "someone"
+
+
+static func _fit(s: String, n: int) -> String:
+	return s if s.length() <= n else s.substr(0, n - 1) + "…"
