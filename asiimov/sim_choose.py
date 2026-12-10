@@ -54,10 +54,21 @@ class Choose:
                   and not self._possessed(o)]  # a body the player holds sells by the player's answer (the rule's path)
         kin = [ag[m] for m in fam if m != a["id"] and not self._possessed(ag[m]) and ag[m]["inv"][good] > 0]
         day = self.state["tick"] // TICKS_PER_DAY
-        asked = any(p.get("act") == "ask_kin_food" and p["day"] == day for p in a.get("choices", {}).values())
+        asked = any(p.get("act") == "ask_kin_food" and p["day"] == day for p in a.get("choices", {}).values()) \
+            or self._asked_kin_today(a, day)
         fed = [] if asked or self.state["tick"] < a["cooldown_until"] else \
             [ag[m] for m in fam if m != a["id"] and not self._possessed(ag[m]) and ag[m]["inv"]["food"] >= 2]
         return makers, kin, fed
+
+    def _asked_kin_today(self, a: dict, day: int) -> bool:
+        """Whether a has asked its family for food today by any path (its own ask_kin act): a chosen ask is the
+        same ask, so it never makes a second one in a day."""
+        for e in reversed(self.events):
+            if e.tick < day * TICKS_PER_DAY:
+                return False
+            if e.kind == "receipt" and e.actor == a["id"] and e.data.get("action") == "ask_kin":
+                return True
+        return False
 
     def _choose_situation(self, a: dict, need: str, makers: list, kin: list, fed: list = ()) -> str:
         good = self._good_of(need)
@@ -215,7 +226,9 @@ class Choose:
         rel_b = self._rel(b, a["id"])
         aff, agr = rel_b["affinity"], b["traits"]["agreeableness"]
         roll = self.rng.at(f"choose:{a['id']}:{b['id']}", self.state["tick"], 0, 999)
-        if how == "ask_kin_food":  # the villager's own ask_kin, by its own rule and limits (sim_talk._person_act)
+        if how == "ask_kin_food":  # the villager's own ask_kin, by its own rule and limits (sim_talk._person_act),
+            if self._asked_kin_today(a, self.state["tick"] // TICKS_PER_DAY):  # and never a second ask in a day
+                return self._receipt(a, eid, "ask_kin", False, "already asked", extra=to)
             return self._person_act(a, "ask_kin", b["id"], eid)
         if how == "ask_kin":
             spare = b["inv"][good] - (1 if b["role"] in self._goods()["items"][good]["users"] else 0)

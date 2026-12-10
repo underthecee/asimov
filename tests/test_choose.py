@@ -122,7 +122,7 @@ def test_an_unread_choice_leaves_the_errand_to_the_rule():
     assert any(e.data["ok"] for e in receipts(sim, "trade", "stall_buy"))  # the rule's own runs go on
 
 
-def test_ask_kin_food_is_the_villagers_own_ask_kin_once_a_day():
+def test_ask_kin_food_is_the_villagers_own_ask_kin_once_a_day_and_never_a_second():
     sim = world(Picks("ask_kin_food"))
     assert checked(sim, 4 * TICKS_PER_DAY) == []
     picks = [e for e in sim.events if e.kind == "mind_choose" and e.data["pick"].get("act") == "ask_kin_food"]
@@ -132,4 +132,12 @@ def test_ask_kin_food_is_the_villagers_own_ask_kin_once_a_day():
         k = (e.actor, e.tick // TICKS_PER_DAY)
         per_day[k] = per_day.get(k, 0) + 1
     assert max(per_day.values()) == 1
+    asked = ("kin gave food", "kin refused", "kin has nothing to spare")
+    chosen = [r for r in receipts(sim, "ask_kin") if sim.events[r.parents[0]].data.get("act") == "ask_kin_food"]
+    assert chosen
+    for r in chosen:  # a chosen ask is made only on a day its asker hasn't asked its family for food by any path
+        if r.data["why"] in asked:
+            day0 = r.tick // TICKS_PER_DAY * TICKS_PER_DAY
+            assert not any(x.actor == r.actor and day0 <= x.tick and x.id < r.id and x.data["why"] in asked
+                           for x in receipts(sim, "ask_kin"))
     assert receipts(sim, "ask_kin") and not receipts(sim, "kin_food")  # one rule for an ask of kin for food
