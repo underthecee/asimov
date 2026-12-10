@@ -133,6 +133,13 @@ var hover := {}              # {kind, id, label, pos}: what is under the pointer
 var stall_once := false
 var _stall_walk := -99       # the view tick a click's walk reached the goods stall: its page opens with the market's view
 var emotes := {}             # id -> an emote over their head for a moment (map_view._draw_emotes)
+# Lane 9 slice C: who spoke to you first, so Enter turns to them; whom you have talked with; and the story thread's
+# now (story_thread.gd fills it; {} until then)
+const UNPROMPTED_S := 12.0   # Enter opens on whoever addressed you unprompted, for this long after
+var unprompted_by := -1      # the villager who last spoke to you without your line waiting on them, or -1
+var unprompted_at := -99.0   # ... when, in seconds
+var thread_now := {}
+var talked_to := {}          # id -> true: you said a line to them, or they answered you
 var _emote_until := {}
 var _step_tile := Vector2i(1 << 30, 0)
 
@@ -173,6 +180,7 @@ func _build_slice_c(args: Dictionary) -> void:
 	convo.build()
 	layer.add_child(convo)
 	layer.move_child(convo, ui["chat"].get_index())  # under the chat line, which moves into its foot
+	ui["talk_line"].gui_input.connect(_talk_line_key)  # its starters' keys while the line is empty
 	pockets = Pockets.new()
 	pockets.ctl = self
 	pockets.build()
@@ -252,6 +260,8 @@ func process(delta: float) -> void:
 		if ui.has("chat"):
 			_walk_keys(delta)
 			_glide(delta)
+			if unprompted_by >= 0 and Time.get_ticks_msec() / 1000.0 - unprompted_at >= UNPROMPTED_S:
+				unprompted_by = -1  # they spoke to you a while ago: Enter is the nearest's again
 			_aim()
 			_chat_draw()
 			_emotes_age()
@@ -617,12 +627,25 @@ func _build_game_ui() -> void:
 		row.visible = false)
 
 
+static func enter_target(near_to: int, unprompted_by: int, unprompted_age_s: float, hearers: Array) -> int:
+	## Whom Enter opens the stage on: whoever just spoke to you unprompted (for UNPROMPTED_S, while they can hear
+	## you), else the nearest who can hear you, else nobody (-1).
+	if unprompted_by >= 0 and unprompted_age_s < UNPROMPTED_S and hearers.has(unprompted_by):
+		return unprompted_by
+	if hearers.has(near_to):
+		return near_to
+	return -1
+
+
 func _chat_show() -> void:
 	## Enter or T: the chat line opens and takes the keys; Esc or a sent line gives them back to your feet. With
-	## someone in earshot, on the conversation stage with them (convo_stage.gd), which opens the line itself.
-	if convo != null and not client.view.is_empty() and hearers().has(near_to):
-		convo.open(near_to, true)
-		return
+	## someone in earshot, on the conversation stage with them (convo_stage.gd), which opens the line itself: whoever
+	## just spoke to you first, else the nearest.
+	if convo != null and not client.view.is_empty():
+		var t := enter_target(near_to, unprompted_by, Time.get_ticks_msec() / 1000.0 - unprompted_at, hearers())
+		if t >= 0:
+			convo.open(t, true)
+			return
 	_chat_focus()
 
 
@@ -751,22 +774,65 @@ func _say_game() -> void:
 	var who := str(names.get(t, "them"))
 	match str(aim_now.get("how", "")):
 		"say":
-			pending = {"id": client.act("say", t, "", text), "label": "Say to %s" % who,
-					"tick": int(client.view["tick"]), "say_to": t}
-			asked[t] = Words.reads_like_ask(text)
-			last_said[t] = text
 			box.text = ""
 			box.release_focus()
-			if convo != null and convo.is_open() and int(convo.target_id) != t:
-				convo.open(t, false)  # a line that named someone else: the stage turns to them
-			if convo != null:
-				convo.note_sent(t, text, int(client.view["tick"]))  # on the stage at once, before its tick comes back
+			_send_line(t, text)
 		"hail":  # walking by, too far for a line: they stop and wait, and the line is kept for when you reach them
 			_choose("hail", t, "", Words.action_label("hail", who))
 			_chat_note("You call out to %s. Walk up to them: your line is kept." % who)
 			box.release_focus()
 		_:
 			_chat_note("%s Your line is kept." % str(aim_now.get("why", "")), Look.BAD)
+
+
+func _send_line(t: int, text: String) -> void:
+	## A line said to `t`: on its way, and on the stage at once.
+	pending = {"id": client.act("say", t, "", text), "label": "Say to %s" % str(names.get(t, "them")),
+			"tick": int(client.view["tick"]), "say_to": t}
+	asked[t] = Words.reads_like_ask(text)
+	last_said[t] = text
+	talked_to[t] = true
+	if unprompted_by == t:
+		unprompted_by = -1
+	if convo != null and convo.is_open() and int(convo.target_id) != t:
+		convo.open(t, false)  # a line that named someone else: the stage turns to them
+	if convo != null:
+		convo.note_sent(t, text, int(client.view["tick"]))  # on the stage at once, before its tick comes back
+
+
+func say_to_target(t: int, text: String) -> bool:
+	## Lane 9 slice C: a line to `t` that wasn't typed (a starter on the stage), said as Enter says a typed one, the
+	## chat line left as it is. False, with the chat saying why, when it can't go now.
+	text = text.strip_edges()
+	if t < 0 or text == "" or client.view.is_empty():
+		return false
+	if client.view.get("asleep", false):
+		_chat_note("You are asleep.", Look.BAD)
+		return false
+	if not pending.is_empty():
+		_chat_note("Not said yet: your last line is still on its way.", Look.BAD)
+		return false
+	if not hearers().has(t):
+		_chat_note("%s can't hear you from here." % str(names.get(t, "They")), Look.BAD)
+		return false
+	if game and ui["talk_line"].has_focus():
+		ui["talk_line"].release_focus()
+	_send_line(t, text)
+	return true
+
+
+func _talk_line_key(ev: InputEvent) -> void:
+	## The chat line has the keys: while it is empty on the stage, 1 to 3 say a starter, and an arrow gives your feet
+	## the keys back (the stage closes and you walk). A letter is always a letter.
+	if convo == null or not convo.is_open() or not (ev is InputEventKey) or not ev.pressed or str(ui["talk_line"].text) != "":
+		return
+	if convo.starter_key(ev, ""):
+		ui["talk_line"].accept_event()
+	elif ev.keycode in [KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT] and not ev.echo and e_items.is_empty():
+		ui["talk_line"].accept_event()
+		if ui["talk_line"].has_focus():
+			ui["talk_line"].release_focus()
+		convo.close()
 
 
 func _ask_hint() -> void:
@@ -1057,11 +1123,27 @@ func _on_heard(m: Dictionary) -> void:
 			var words := line.substr(line.find("[/color]  ") + 10) if line.begins_with("[color=#8a93a6]") else line  # without its time
 			_chat_add(words.replace("\n         ", "\n") if m.get("to_player", false) else "[color=#%s]%s[/color]" % [Look.MUTED.to_html(false), words.replace("\n         ", "\n")])
 	var lines: Array = m.get("lines", [])
+	var me_id := int(client.me["id"])
 	for i in lines.size():  # one after another, as a conversation is spoken; thinking aloud gets no bubble
 		if str(lines[i].get("to", "")) == "self":
 			continue
 		var to_me: bool = lines[i].get("to") != null and str(lines[i].get("to")) == str(client.me["id"])
 		_bubble(int(lines[i]["who"]), str(lines[i]["text"]), to_me or (bool(m.get("to_player", false)) and not lines[i].has("to")), i * 2.0)
+		var who := int(lines[i]["who"]) if lines[i].get("who") != null else -1
+		if to_me and who >= 0 and who != me_id:
+			_spoken_to(who)
+
+
+func _spoken_to(who: int) -> void:
+	## Lane 9 slice C: `who` said a line to you. An answer to you (you spoke to them, or the stage is on them) is
+	## talk between you; otherwise they spoke first, and Enter turns to them for a while.
+	var on_them: bool = convo != null and convo.is_open() and int(convo.target_id) == who
+	var awaited := int(pending.get("say_to", -1)) == who
+	if talked_to.has(who) or on_them or awaited:
+		talked_to[who] = true
+	if not on_them and not awaited:
+		unprompted_by = who
+		unprompted_at = Time.get_ticks_msec() / 1000.0
 
 
 func _bubble(who: int, text: String, to_me: bool, delay: float) -> void:
@@ -1334,6 +1416,7 @@ func _say() -> void:
 		convo.note_sent(t, text, int(client.view["tick"]))
 	chip.select(0)  # one ask per line: the next line just talks unless a chip is picked again
 	last_said[t] = text
+	talked_to[t] = true
 	box.text = ""
 	box.select_all_on_focus = false
 	_ask_hint()
@@ -1819,6 +1902,8 @@ func _game_input(ev: InputEvent) -> void:
 			_deal_back()
 		elif ev.keycode >= KEY_1 and ev.keycode <= KEY_9 and not e_items.is_empty():
 			_e_pick(ev.keycode - KEY_1)
+		elif convo != null and convo.starter_key(ev, str(ui["talk_line"].text)):
+			pass  # Lane 9 slice C: 1 to 3 say a starter on the stage (an E list's picks come first)
 		elif brief_on and (ev.physical_keycode == KEY_H or ev.unicode == 63):  # H or ?: the arrival card again, or away
 			_brief_set(not brief_open)
 		elif not ask.is_empty() and ev.physical_keycode in [KEY_Y, KEY_N]:
@@ -1929,7 +2014,7 @@ func _nav_arrived(got: Dictionary) -> void:
 		"person":
 			if hearers().has(int(got["id"])):
 				hover = {}
-				convo.open(int(got["id"]), false)
+				convo.open(int(got["id"]), true)  # walked up to them: type, or 1 to 3 for a starter, at once
 		"thing":
 			_e_for_thing(int(got["id"]))
 		"goods_stall":
