@@ -585,6 +585,13 @@ class Economy:
             return ag[s]
         load = self.state["trade_load"]
         cands = [o["id"] for o in ag if o["role"] == need and o["family"] != a["family"] and o["id"] != s]
+        if not cands and self._work():  # make-work-real: a trade of one or two (a small village's woodcutters) is
+            # still gone to. Without this a buyer whose only maker once had none never tried again, and never
+            # reached the stall either (a run that fails "none to sell" is what sends it there): the same maker
+            # again, or one of its own family where there is no other.
+            if s is not None:
+                return ag[s]
+            cands = [o["id"] for o in ag if o["role"] == need and o["id"] != a["id"]]
         if not cands:
             return None
         good = self._good_of(need)  # economy-1: makers with a unit to sell come first (at 8B some barely work)

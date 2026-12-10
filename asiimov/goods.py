@@ -88,7 +88,7 @@ def stall_pays(row: dict, price: int, stock: int, day: int) -> int:
 # make-work-real step 2 (plan/economy-work-real-plan.md): work is a timed act on a thing in the world. An optional
 # key of the goods stake (`work`); a world without it works as before, a unit of work at the workplace.
 #   jobs     a new trade, by name (a row of JOBS): `of` the trade whose villagers take it, and `pct` the share of
-#            them that do, by a keyed draw a villager (stream "jobs:<job>", index the villager's id: assign_jobs)
+#            them that do, rounded up and one at least: those with the lowest keyed scores (assign_jobs)
 #   sources  a kind of thing work is done at, by name: `job` the trade that works it by rule, `place` where they
 #            stand, `per` workers of that trade to one of them (rounded up, one at least), `room` bodies it takes at
 #            once, `effort` the work a unit takes there (a unit at a bench takes EFFORT). A source with a stock:
@@ -96,15 +96,18 @@ def stall_pays(row: dict, price: int, stock: int, day: int) -> int:
 #            comes back each dawn. One without (a field plot) gives what its trade's work gives.
 # With the key the items change too (work_items): the new trade makes the good its source gives and sells it for its
 # living (no wage: Work._paid), and buys the goods its JOBS row names.
-# First settings, by hand on two 100-villager stub worlds (results/raw/economy-1/balance/step2/read.md): about 30
-# wood a day is used; 4 to 7 woodcutters at 2 to 4 trees give back 24 to 48 a day and earn 3 to 5 coin an hour beside
-# the other trades' 3 to 6. The balance search (plan step 4) sets them for good.
+# First settings, from a small sweep (8 settings x 9 stub worlds; results/raw/economy-1/balance/step2/read.md): a
+# fifth of the crafters cut wood (4 to 7 of a hundred villagers, 1 or 2 of twenty-five), a unit at a tree gives 2
+# wood. At 100 villagers hunger stays within a point and a half of today's and under 5% of work is done without its input; at
+# 25 one slow woodcutter can still leave a village short. The balance search (plan step 4) sets them for good.
 EFFORT = 3000
-JOBS = {"woodcutter": {"place": "woods", "uses": ("tools", "remedy")}}  # where a new trade works, the goods it buys
+# Where a new trade works and the goods it buys. The woodcutter needs no tools yet: its own tool, the axe, comes with
+# step 3, and until then a tool need would close a loop (no wood, so no tools, so slower wood) with no way out.
+JOBS = {"woodcutter": {"place": "woods", "uses": ("remedy",)}}
 WORK_DEFAULTS = {
     "jobs": {"woodcutter": {"of": "crafter", "pct": 20}},
     "sources": {"tree": {"job": "woodcutter", "place": "woods", "per": 2, "room": 2, "effort": 1500,
-                         "good": "wood", "gives": 1, "stock": 20, "regrow": 12},
+                         "good": "wood", "gives": 2, "stock": 20, "regrow": 12},
                 "plot": {"job": "farmer", "place": "field", "per": 2, "room": 2, "effort": EFFORT}},
 }
 WORK_PRICE = {"wood": 3}  # a good a source gives is its maker's whole living: 2 a unit of bench work, at 3 coin
@@ -141,18 +144,24 @@ def stake(stall: bool = False, purse: bool = False, choose: bool = False, work: 
 
 
 def assign_jobs(pop: dict, at) -> dict:
-    """The population with each new trade's villagers named (stakes.goods.work.jobs): a villager of the trade a job
-    is drawn `of` takes it when its keyed draw (`at(stream, index, lo, hi)`: stream "jobs:<job>", index its id) falls
-    under `pct`. Nobody else's draw is read and no other stream moves, so a world without the key is unchanged, and
-    a population that went through here once comes out the same (genesis records it as it comes out)."""
+    """The population with each new trade's villagers named (stakes.goods.work.jobs): of the villagers of the trade
+    a job is drawn `of`, `pct` in a hundred take it, rounded up, one at least and never the last of them, and they
+    are the ones with the lowest keyed scores (`at(stream, index, lo, hi)`: stream "jobs:<job>", index the
+    villager's id; ties by id). A count and not a chance each, so no village is born with no woodcutter or with
+    three times its share. No other stream moves, so a world without the key is unchanged, and a population that
+    went through here once comes out the same (those who hold the job already are counted; genesis records it as
+    it comes out)."""
     work = pop.get("stakes", {}).get("goods", {}).get("work") if isinstance(pop.get("stakes"), dict) else None
     if not work:
         return pop
     agents = [dict(a) for a in pop["agents"]]
-    for job, row in work["jobs"].items():
-        for a in agents:
-            if a["role"] == row["of"] and at(f"jobs:{job}", a["id"], 0, 99) < row["pct"]:
-                a["role"] = job
+    for job, row in sorted(work["jobs"].items()):
+        have = sum(a["role"] == job for a in agents)
+        rest = [a for a in agents if a["role"] == row["of"]]
+        total = have + len(rest)
+        want = min(total - 1, max(1, -(-total * row["pct"] // 100))) if total >= 2 else 0
+        for a in sorted(rest, key=lambda a: (at(f"jobs:{job}", a["id"], 0, 999999), a["id"]))[:max(0, want - have)]:
+            a["role"] = job
     return {**pop, "agents": agents}
 
 

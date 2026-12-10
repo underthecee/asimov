@@ -75,7 +75,8 @@ def test_work_is_an_optional_key_of_the_goods_stake():
     assert G.check(st) is None and st["work"] == G.WORK_DEFAULTS
     wood = st["items"]["wood"]
     assert wood["maker"] == "woodcutter" and wood["price"] == G.WORK_PRICE["wood"] == 3
-    assert "woodcutter" in st["items"]["tools"]["users"] and "woodcutter" in st["items"]["remedy"]["users"]
+    # it buys remedies as every trade does; its own tool (the axe) comes with step 3, so it needs no tools yet
+    assert "woodcutter" not in st["items"]["tools"]["users"] and "woodcutter" in st["items"]["remedy"]["users"]
     assert "woodcutter" not in wood["users"] and G.DEFAULTS["items"]["wood"]["maker"] == "farmer"  # the table is whole
     assert WORKPLACE["woodcutter"] == "woods"
 
@@ -108,11 +109,38 @@ def test_woodcutters_are_a_keyed_share_of_the_crafters_and_nobody_else_moves():
     moved = {i for i in before if before[i] != after[i]}
     assert moved and all(before[i] == "crafter" and after[i] == "woodcutter" for i in moved)
     at = Rng(1).at
-    assert moved == {i for i, r in before.items() if r == "crafter" and at("jobs:woodcutter", i, 0, 99) < G.WORK_DEFAULTS["jobs"]["woodcutter"]["pct"]}
+    crafters = [i for i, r in before.items() if r == "crafter"]
+    want = -(-len(crafters) * G.WORK_DEFAULTS["jobs"]["woodcutter"]["pct"] // 100)  # the share, rounded up
+    assert moved == set(sorted(crafters, key=lambda i: (at("jobs:woodcutter", i, 0, 999999), i))[:want])
     # everything else about the people is the world's without the key
     strip = lambda a: {k: v for k, v in a.items() if k not in ("role", "inv", "src")}  # noqa: E731
     assert [strip(a) for a in off.events[0].data["population"]["agents"]] == \
            [strip(a) for a in on.events[0].data["population"]["agents"]]
+
+
+@pytest.mark.parametrize("agents", [12, 25, 50, 100])
+def test_a_village_is_born_with_its_share_of_woodcutters_one_at_least_and_never_its_last_crafter(agents):
+    pct = G.WORK_DEFAULTS["jobs"]["woodcutter"]["pct"]
+    for seed in range(1, 9):
+        was = sum(a["role"] == "crafter" for a in world(seed, agents, work=False).state["agents"])
+        sim = world(seed, agents)
+        cut = sum(a["role"] == "woodcutter" for a in sim.state["agents"])
+        left = sum(a["role"] == "crafter" for a in sim.state["agents"])
+        assert cut + left == was
+        assert cut == (min(was - 1, max(1, -(-was * pct // 100))) if was >= 2 else 0), (seed, was, cut)
+        assert left >= 1 or was == 0
+
+
+def test_a_lone_woodcutter_is_gone_to_again_after_it_once_had_none():
+    """The step 2 measure: in a 25-villager world a buyer whose only maker once had none to sell never tried again,
+    and so never reached the stall either. No wood moved after the first days."""
+    sim = world(3, 25)
+    assert sum(a["role"] == "woodcutter" for a in sim.state["agents"]) == 1
+    assert checked(sim, 12 * TICKS_PER_DAY) == []
+    late = [e for e in sim.events if e.tick >= 8 * TICKS_PER_DAY and e.kind == "receipt" and e.data.get("ok")
+            and "wood" in (e.data.get("goods") or {})]
+    assert len(late) >= 4, len(late)
+    assert any(a.get("supply_failed", {}).get("woodcutter") for a in sim.state["agents"])  # and one did fail first
 
 
 def test_the_draw_is_made_once_and_genesis_records_it():
@@ -163,8 +191,9 @@ def test_wood_comes_only_from_a_tree_at_the_trees_pace():
     roles = {a["id"]: a["role"] for a in sim.state["agents"]}
     made = [e for e in sim.events if e.kind == "made" and "wood" in e.data["goods"]]
     assert len(made) > 20
-    assert all("source" in e.data and roles[e.actor] == "woodcutter" and e.data["goods"] == {"wood": TREE["gives"]}
-               for e in made)
+    assert all("source" in e.data and roles[e.actor] == "woodcutter" and list(e.data["goods"]) == ["wood"]
+               and 1 <= e.data["goods"]["wood"] <= TREE["gives"] for e in made)  # fewer where its hands or the tree hold less
+    assert any(e.data["goods"]["wood"] == TREE["gives"] for e in made)
     kinds = {r["id"]: r["kind"] for r in sim.state["sources"]["list"]}
     assert all(kinds[e.data["source"]] == "tree" for e in made)
     # nobody finishes a unit faster than its effort at the fastest pace a body has (a tick's rate is 600 at most)
