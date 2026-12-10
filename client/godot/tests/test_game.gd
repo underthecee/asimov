@@ -369,7 +369,10 @@ func _init() -> void:
 	check((over_grass.r8 + over_grass.g8 + over_grass.b8) / 3.0 < 80.0, "the plate over grass isn't dark: %s" % over_grass)
 	for cap in [Look.CAP_BG, Look.KEY]:
 		check(cap.r8 > 225 and cap.g8 > 220 and cap.b8 > 200 and cap.b8 < 235, "a keycap isn't check_frame.py's ivory: %s" % cap)
-	check(Look.EDGE.r > Look.EDGE.g and Look.EDGE.g > Look.EDGE.b and Look.INK.r > Look.INK.b, "the plate and its rim aren't warm wood")
+	check(Look.EDGE.r > Look.EDGE.g and Look.EDGE.g > Look.EDGE.b and Look.INK.b > Look.INK.r,
+			"the plate isn't alpine twilight slate with a pale-gold rim")
+	check(Look.contrast(Look.DOCK_TEXT, Look.DOCK_INK) >= 7.0 and Look.contrast(Look.DOCK_MUTED, Look.DOCK_INK) >= 4.5,
+			"twilight dock contrast fell short")
 	check(MapView.fog_alpha(0.0) <= 0.3 and MapView.fog_alpha(0.42) >= 0.44, "the fog isn't light by day and deep by night: %s %s"
 			% [MapView.fog_alpha(0.0), MapView.fog_alpha(0.42)])
 

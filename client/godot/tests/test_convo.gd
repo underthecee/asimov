@@ -116,6 +116,10 @@ func _init() -> void:
 	# thinking while a line or an offer waits on them; their face follows what stands between you
 	check(ConvoStage.thinking({"say_to": 4}, {}, 4) and ConvoStage.thinking({}, {4: true}, 4), "nothing waits on them")
 	check(not ConvoStage.thinking({"say_to": 5}, {}, 4) and not ConvoStage.thinking({}, {}, 4), "thinking with nothing waiting")
+	# Lane 10A: a line they haven't answered yet keeps them thinking after its tick has passed (pending gone)
+	check(ConvoStage.thinking({}, {}, 4, {4: 10.0}), "a line awaiting their answer wasn't thinking")
+	check(not ConvoStage.thinking({}, {}, 4, {5: 10.0}) and not ConvoStage.thinking({}, {}, 4, {}), "thinking on someone else's wait")
+	check(ConvoStage.thinking({"say_to": 4}, {}, 4, {}) and ConvoStage.thinking({}, {4: true}, 4, {5: 1.0}), "the fourth argument hid a wait")
 	var spoke := [{"id": 1, "kind": "said", "actor": 3, "tick": 5, "data": {"with": 4, "text": "Hi"}},
 			{"id": 2, "kind": "reply", "actor": 4, "tick": 6, "data": {"with": 3, "says": "Hello"}},
 			{"id": 3, "kind": "said", "actor": 4, "tick": 7, "data": {"with": 9, "text": "Not to you"}}]
@@ -161,9 +165,13 @@ func _init() -> void:
 	check(ConvoStage.suggest_line(places, Vector2(38, 21)) == "Meet me at the market at dusk?", ConvoStage.suggest_line(places, Vector2(38, 21)))
 	check(ConvoStage.suggest_line(places, Vector2(4, 39)) == "Meet me in the woods at dusk?", ConvoStage.suggest_line(places, Vector2(4, 39)))
 	check(ConvoStage.suggest_line({}, Vector2.ZERO) == "Meet me at the plaza at dusk?", "no places: %s" % ConvoStage.suggest_line({}, Vector2.ZERO))
-	# its width: 46% of the screen, 420 to 620
+	# its width: 46% of the screen, 420 to 620; and its bottom dock keeps generous margins at every viewport
 	check(ConvoStage.width_for(1000.0) == 460.0 and ConvoStage.width_for(2000.0) == 620.0 and ConvoStage.width_for(800.0) == 420.0,
 			"the stage's width: %s %s %s" % [ConvoStage.width_for(1000.0), ConvoStage.width_for(2000.0), ConvoStage.width_for(800.0)])
+	for vp in [Vector2(1280, 800), Vector2(1024, 640), Vector2(640, 480)]:
+		var dr := ConvoStage.dock_rect(vp)
+		check(dr.position.x >= 8.0 and dr.end.x <= vp.x - 8.0 and dr.end.y <= vp.y - 20.0 and dr.position.y >= 80.0,
+				"the bottom dock at %s: %s" % [vp, dr])
 
 	# the stage on a stand-in controller
 	var ctl := FakeCtl.new()
@@ -286,6 +294,13 @@ func _init() -> void:
 	var owe_me := {20: [{"by": 4, "to": 1, "state": "kept"}, {"by": 1, "to": 4, "state": "open"}]}
 	check(labels_of.call(ConvoStage.default_starters(owe_me, [], {}, 4, 1)) == ["About what I owe", "Check in", "What's new?"],
 			"a kept clause read as a debt: %s" % [labels_of.call(ConvoStage.default_starters(owe_me, [], {}, 4, 1))])
+	# one source for the starters' words: the stage's own are StoryThread.starters' with no thread and no name
+	for args in [[{}, [], {}], [{}, [{"from": 4}], {}], [sub, [{"from": 4}], all_offer], [broke_only, [], {}],
+			[{}, [], {"offer": [4]}], [owe_me, [], {}]]:
+		var ours := ConvoStage.default_starters(args[0], args[1], args[2], 4, 1)
+		var story: Array = ConvoStage.StoryThread.starters({}, 4, "", args[0], args[1], args[2], {}, 1)
+		check(ours == story, "the stage's starters drifted from StoryThread's: %s vs %s" % [ours, story])
+	check(ConvoStage.default_starters({}, [], {}, 4, 1)[1]["text"] == "Heard anything around Aorangi today?", "small talk's words")
 	# the row on the stage: over the chat line, numbered, quieter than the acts, its buttons never taking the keys
 	ctl.pending = {}
 	ctl.offer_out = {}
@@ -397,6 +412,105 @@ func _init() -> void:
 	check(not stage.is_open(), "an arrow in the empty chat line didn't let you walk")
 	ci.convo = null
 	ci.free()
+
+	# Lane 10A: a line's wait on its answer, across ticks: pruned once they can't hear you or it is old, kept otherwise
+	var aw := {4: 100.0, 5: 90.0, 6: 110.0}
+	var kept := Inhabitant.prune_awaiting(aw, 112.0, [4, 5, 6])
+	check(kept == aw and kept.size() == 3, "a fresh wait was pruned: %s" % [kept])
+	kept = Inhabitant.prune_awaiting(aw, 115.0, [4, 5, 6])
+	check(kept.has(4) and not kept.has(5) and kept.has(6), "a wait of 25 s wasn't let go: %s" % [kept])
+	check(Inhabitant.prune_awaiting(aw, 124.9, [4, 6]).keys() == [4, 6] and Inhabitant.prune_awaiting(aw, 125.0, [4, 6]).keys() == [6],
+			"the wait's edge: %s" % [Inhabitant.prune_awaiting(aw, 125.0, [4, 6])])
+	kept = Inhabitant.prune_awaiting(aw, 101.0, [4])
+	check(kept.keys() == [4], "someone out of earshot still awaited: %s" % [kept])
+	check(Inhabitant.prune_awaiting(aw, 101.0, []).is_empty() and Inhabitant.prune_awaiting({}, 101.0, [4]).is_empty(), "nobody to hear you")
+	check(Inhabitant.prune_awaiting(aw, 200.0, [4, 5, 6], 200.0).size() == 3, "max_s ignored")
+	check(aw.size() == 3, "prune_awaiting changed what it was handed")
+	var cw = Inhabitant.new()
+	cw.client = Inhabitant.LiveClient.new()
+	cw.client.scope = "inhabitant"
+	cw.client.me = {"id": 1, "name": "Mimi Sasa"}
+	cw.awaiting_reply = {4: 1.0, 5: 1.0, 6: 1.0}
+	cw._spoken_to(4)  # their answer, heard
+	check(not cw.awaiting_reply.has(4) and cw.unprompted_by == -1 and cw.talked_to.has(4),
+			"an answer to a line still awaited: %s, unprompted %d" % [cw.awaiting_reply, cw.unprompted_by])
+	cw._answers([{"id": 30, "tick": 70, "kind": "reply", "actor": 5, "data": {"with": 9, "says": "Not you."}},
+			{"id": 31, "tick": 70, "kind": "said", "actor": 6, "data": {"with": 1, "text": "Hm."}}])
+	check(cw.awaiting_reply.has(5) and cw.awaiting_reply.has(6), "a reply to someone else, or a said, ended your wait: %s" % [cw.awaiting_reply])
+	cw._answers([{"id": 32, "tick": 71, "kind": "reply", "actor": 5, "data": {"with": 1, "says": "Yes!"}}])
+	check(not cw.awaiting_reply.has(5) and cw.awaiting_reply.has(6), "a reply event didn't end the wait: %s" % [cw.awaiting_reply])
+	cw._return_line(6)  # the line was lost: no answer is coming
+	check(cw.awaiting_reply.is_empty(), "a lost line still awaited: %s" % [cw.awaiting_reply])
+	# talked_to is today's: a new morning starts it anew
+	cw.client.view = {"tick": 30, "place": "plaza", "asleep": false, "present": []}
+	cw.talked_to = {4: true}
+	cw._update_thread()
+	check(cw.talked_to.has(4) and cw._talked_day == 0, "today's talk was forgotten: %s" % [cw.talked_to])
+	cw.client.view["tick"] = 143
+	cw._update_thread()
+	check(cw.talked_to.has(4), "talk forgotten before the day was out")
+	cw.client.view["tick"] = 150
+	cw._update_thread()
+	check(cw.talked_to.is_empty() and cw._talked_day == 1, "yesterday's talk kept on a new morning: %s" % [cw.talked_to])
+	# Lane 10A layout regression: with a realistic 6-pick + Back deal open, the bottom dock grows upward from its
+	# foot and stays inside the viewport at 1024x640, 800x600 and 640x480 (including its chat line slot).
+	var sv := SubViewport.new()
+	sv.size = Vector2i(1024, 640)
+	root.add_child(sv)
+	var sv_layer := CanvasLayer.new()
+	sv.add_child(sv_layer)
+	var sv_chat := VBoxContainer.new()
+	var sv_back := PanelContainer.new()
+	sv_chat.add_child(sv_back)
+	var sv_line := LineEdit.new()
+	sv_chat.add_child(sv_line)
+	sv_layer.add_child(sv_chat)
+	var sv_ctl := FakeCtl.new()
+	sv_ctl.ui = {"chat": sv_chat, "chat_back": sv_back, "talk_line": sv_line}
+	sv_ctl.client.view = ctl.client.view
+	sv_ctl.client.seen_events = evs
+	sv_ctl.promises = book
+	sv_ctl.deal = {"to": 4, "shape": "buy", "due": 0}
+	sv_ctl.e_sofar = "Buying food from Ari Kaor, hand to hand"
+	sv_ctl.e_head = "How much food do you want?"
+	for k in range(1, 7):
+		sv_ctl.e_items.append({"label": "%d food" % k, "action": "deal", "target": 4})
+	sv.add_child(sv_ctl)
+	var sv_stage = ConvoStage.new()
+	sv_stage.ctl = sv_ctl
+	sv_stage.build()
+	sv_layer.add_child(sv_stage)
+	sv_stage.open(4, false)
+	var deal_h_800 := 0.0
+	for vp in [Vector2i(1024, 640), Vector2i(800, 600), Vector2i(640, 480)]:
+		sv.size = vp
+		await process_frame
+		sv_stage.relayout()
+		sv_stage._refresh()
+		await process_frame
+		await process_frame
+		var foot: float = sv_stage.position.y + sv_stage.size.y
+		var right_e: float = sv_stage.position.x + sv_stage.size.x
+		var slot_r: Rect2 = sv_stage._slot.get_global_rect()
+		if vp.x == 800:
+			deal_h_800 = sv_stage.size.y
+		check(foot <= float(vp.y) + 0.5, "deal stage ran off bottom at %s: y=%.1f h=%.1f foot=%.1f" % [vp, sv_stage.position.y, sv_stage.size.y, foot])
+		check(sv_stage.position.x >= 0.0 and right_e <= float(vp.x) + 0.5, "deal stage ran off side at %s: x=%.1f w=%.1f" % [vp, sv_stage.position.x, sv_stage.size.x])
+		check(sv_stage.position.y >= 40.0, "deal stage grew over the top of the screen at %s: y=%.1f" % [vp, sv_stage.position.y])
+		check(slot_r.end.y <= float(vp.y) + 0.5, "chat slot ran off bottom at %s: %s" % [vp, slot_r])
+	# closing the deal restores the compact dock height without leaving stale growth behind
+	sv.size = Vector2i(800, 600)
+	await process_frame
+	sv_ctl.e_items = []
+	sv_ctl.e_head = ""
+	sv_ctl.deal = {}
+	sv_stage._refresh()
+	await process_frame
+	check(sv_stage.position.y + sv_stage.size.y <= 600.5 and sv_stage.size.y < deal_h_800 - 40.0,
+			"stage stayed overgrown after deal closed: %s vs deal %.1f" % [sv_stage.size, deal_h_800])
+	sv_stage.close()
+	sv.free()
+	cw.free()
 	stage.free()
 	layer.free()
 	ctl.free()

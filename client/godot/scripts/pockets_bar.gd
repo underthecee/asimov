@@ -99,11 +99,10 @@ static func thing_texture(kind: String) -> Texture2D:
 
 func build() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	var sb := Look.parchment_flat(10)
+	var sb := Look.box(Color(Look.DOCK_INK, 0.92), Color(Look.DOCK_BRACKET, 0.45), 2, 1, 6)
 	sb.set_content_margin_all(6)
-	sb.content_margin_left = 12
-	sb.content_margin_right = 12
-	sb.shadow_size = 4
+	sb.content_margin_left = 14
+	sb.content_margin_right = 14
 	add_theme_stylebox_override("panel", sb)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_row = HBoxContainer.new()
@@ -134,7 +133,7 @@ func _count(row: HBoxContainer, icon: String) -> Label:
 	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(t)
 	var l := Label.new()
-	l.add_theme_color_override("font_color", Look.PARCHMENT_INK)
+	l.add_theme_color_override("font_color", Look.DOCK_TEXT)
 	l.add_theme_font_override("font", Look.bold())
 	l.add_theme_font_size_override("font_size", Look.FS)
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -146,7 +145,9 @@ func _process(_delta: float) -> void:
 	if ctl == null or ctl.client == null:
 		return
 	var v: Dictionary = ctl.client.view
-	visible = not v.is_empty()
+	var convo = ctl.get("convo")
+	var convo_open: bool = convo != null and convo.has_method("is_open") and convo.is_open()
+	visible = not v.is_empty() and not convo_open
 	if not visible:
 		return
 	var carried: Array = v.get("carried", [])
@@ -205,7 +206,7 @@ func show_goods(goods: Dictionary, tbl) -> void:
 			_goods.add_child(l)
 		else:
 			var pill := _label("%s %d" % [str(it["label"]), int(it["n"])])
-			var sb := Look.box(Color(Look.PARCHMENT.darkened(0.1)), Color(Look.PARCHMENT_EDGE, 0.6), 8, 1, 0)
+			var sb := Look.box(Color(Look.DOCK_INK.lightened(0.08)), Color(Look.DOCK_BRACKET, 0.45), 2, 1, 0)
 			sb.content_margin_left = 6
 			sb.content_margin_right = 6
 			pill.add_theme_stylebox_override("normal", sb)
@@ -255,7 +256,7 @@ func show_body(v: Dictionary, tbl) -> void:
 		sb.content_margin_right = 1
 		if str(it["kind"]) == "need":
 			sb.border_width_bottom = 2
-			sb.border_color = Color(Look.PARCHMENT_BAD, 0.85)
+			sb.border_color = Color(Look.BAD, 0.9)
 		badge.add_theme_stylebox_override("panel", sb)
 		badge.tooltip_text = str(it["tip"])
 		badge.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -282,7 +283,7 @@ func show_body(v: Dictionary, tbl) -> void:
 func _label(text: String) -> Label:
 	var l := Label.new()
 	l.text = text
-	l.add_theme_color_override("font_color", Look.PARCHMENT_INK)
+	l.add_theme_color_override("font_color", Look.DOCK_TEXT)
 	l.add_theme_font_override("font", Look.bold())
 	l.add_theme_font_size_override("font_size", Look.FS)
 	l.mouse_filter = Control.MOUSE_FILTER_PASS

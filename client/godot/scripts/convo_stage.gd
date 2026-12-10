@@ -17,6 +17,7 @@ const Look := preload("res://scripts/game_look.gd")
 const Words := preload("res://scripts/inhabit_ui.gd")
 const Promises := preload("res://scripts/promise_list.gd")
 const GoodsTable := preload("res://scripts/goods_table.gd")
+const StoryThread := preload("res://scripts/story_thread.gd")
 
 const TALK_KINDS := ["said", "reply", "voiced", "ask", "offered", "deal", "contract", "kept", "breach", "missed", "mended"]
 const STRIP_MAX := 3          # promise lines on the stage; the rest are in the journal
@@ -25,32 +26,45 @@ const HAPPY_TICKS := 18       # a word kept or a gift within three hours of vill
 const THREAD_MAX := 80        # thread lines kept
 const LANDMARKS := ["plaza", "market", "workshop", "field", "woods"]
 const GIVE_ACTS := ["give_food", "give_coin", "hand"]
-const FACE := 128.0
-const NARROW := 760.0         # a screen narrower than this: the stage keeps clear of the status plate
-const ECHO_TICKS := 3         # your own line shows early for at most this many ticks while its tick is on the way
-const FULL_S := 0.5           # with nothing seen to change, the stage still looks again this often
-const STARTERS_MAX := 3       # starter lines over the chat line, and the keys 1 to 3 that say them
+const FACE := 92.0
+const DOCK_MARGIN_MIN := 16.0
+const DOCK_MARGIN_MAX := 124.0
+const DOCK_BOTTOM := 26.0
+const DOCK_H_MIN := 204.0
+const DOCK_H_MAX := 240.0
+const PORTRAIT_LIFT := 40.0    # 3B portrait popup: portrait rises cleanly above the top rail of the bottom dock
+const NARROW := 760.0          # a screen narrower than this: kept for width_for() compatibility
+const ECHO_TICKS := 3          # your own line shows early for at most this many ticks while its tick is on the way
+const FULL_S := 0.5            # with nothing seen to change, the stage still looks again this often
+const STARTERS_MAX := 3        # starter lines over the chat line, and the keys 1 to 3 that say them
 
-var ctl = null                # ctl_inhabitant
+var ctl = null                 # ctl_inhabitant
 var target_id := -1
 var expr := "neutral"
-var heard := []               # [tick, who, to, text]: words heard near you, kept for the thread (to: id or -1)
+var heard := []                # [tick, who, to, text]: words heard near you, kept for the thread (to: id or -1)
 var _face: Control
+var _face_anchor: Control
+var _cols: HBoxContainer
+var _left: VBoxContainer
+var _right: VBoxContainer
 var _name: Label
 var _role: Label
 var _doing: Label
 var _strip: RichTextLabel
+var _strip_box: PanelContainer
 var _thread: RichTextLabel
 var _thinking: Label
 var _deal_head: Label
+var _deal_scroll: ScrollContainer
 var _deal_chips: HFlowContainer
-var _chips: HFlowContainer
+var _chips: VBoxContainer
 var _starter_row: HFlowContainer
-var starter_provider: Callable  # optional: (target_id, them_name, sub, asks, offer, view, me_id) -> [{label, text}]
-var starters := []            # the starters shown now, [{label, text}] (empty while the row is hidden)
+var starter_provider: Callable # optional: (target_id, them_name, sub, asks, offer, view, me_id) -> [{label, text}]
+var starters := []             # the starters shown now, [{label, text}] (empty while the row is hidden)
 var _slot: Control
 var _hint: Label
-var _saved := {}              # the chat's anchors and offsets, put back as the stage closes
+var _saved := {}               # the chat's anchors, offsets and row style, put back as the stage closes
+var _saved_row_sb: StyleBox = null
 var _gone_at := -1.0
 var _thread_key := ""
 var _chip_key := ""
@@ -63,6 +77,7 @@ var _sig := []                # what _refresh last ran on (_signature): a frame 
 var _sig_view = null
 var _sig_at := -1.0
 var _face_key := ""
+var _had_e := false
 
 
 # ---------------------------------------------------------------- what the stage shows (pure, tests/test_convo.gd)
@@ -120,13 +135,13 @@ static func thread_line(e: Dictionary, me: Dictionary, names: Dictionary, kinds 
 	if words != "":
 		var mine: bool = e.get("actor") != null and int(e["actor"]) == me_id
 		var who := "You" if mine else str(names.get(int(e["actor"]) if e.get("actor") != null else -1, "Someone"))
-		return "[color=#%s][b]%s[/b][/color]  \u201c%s\u201d" % [(Look.PARCHMENT_EDGE if mine else Look.PARCHMENT_INK).to_html(false),
+		return "[color=#%s][b]%s[/b][/color]  \u201c%s\u201d" % [(Look.DOCK_BRACKET if mine else Look.DOCK_TEXT).to_html(false),
 				who.replace("[", "[lb]"), words.replace("[", "[lb]")]
 	var line := Words.describe(e, me, names, kinds).strip_edges()
 	if line == "":
 		return ""
 	var tags := RegEx.create_from_string("\\[/?(color|i|b)[^\\]]*\\]")
-	return "[color=#%s][i]%s[/i][/color]" % [Look.PARCHMENT_MUTED.to_html(false), tags.sub(line, "", true).replace("\n    ", " ")]
+	return "[color=#%s][i]%s[/i][/color]" % [Look.DOCK_MUTED.to_html(false), tags.sub(line, "", true).replace("\n    ", " ")]
 
 
 static func words_to(events: Array, heard_lines: Array, them: int, me: int) -> int:
@@ -145,9 +160,10 @@ static func words_to(events: Array, heard_lines: Array, them: int, me: int) -> i
 	return n
 
 
-static func thinking(pending: Dictionary, offer_out: Dictionary, them: int) -> bool:
-	## Whether something of yours waits on `them`: a line on its way to them, or an offer they haven't answered.
-	return int(pending.get("say_to", -1)) == them or offer_out.has(them)
+static func thinking(pending: Dictionary, offer_out: Dictionary, them: int, awaiting: Dictionary = {}) -> bool:
+	## Whether something of yours waits on `them`: a line on its way to them, an offer they haven't answered, or
+	## a line of yours they haven't answered yet (`awaiting`, ctl_inhabitant.awaiting_reply: a slow reply spans ticks).
+	return int(pending.get("say_to", -1)) == them or offer_out.has(them) or awaiting.has(them)
 
 
 static func expr_for(waiting: bool, sub: Dictionary, asks: Array, events: Array, them: int, me: int, now: int) -> String:
@@ -217,38 +233,9 @@ static func chips_for(offer: Dictionary, carried: Array, asks: Array, sub: Dicti
 
 
 static func default_starters(sub: Dictionary, asks: Array, offer: Dictionary, them: int, me: int) -> Array:
-	## The starters when no provider gives them: {label, text}, at most STARTERS_MAX, what stands between you first
-	## (their ask, what they owe you, what you owe them, a broken word, a trade the server offers), then small talk.
-	var out := []
-	var add := func(label: String, text: String) -> void:
-		if out.size() < STARTERS_MAX and not out.any(func(x): return x["label"] == label or x["text"] == text):
-			out.append({"label": label, "text": text})
-	if asks.any(func(q): return int(q.get("from", -1)) == them):
-		add.call("Ask for details", "Tell me more about what you need.")
-	var owed := false
-	var owe := false
-	var broken := false
-	for cid in sub:
-		for c in sub[cid]:
-			if typeof(c) != TYPE_DICTIONARY:
-				continue
-			var state := str(c.get("state", ""))
-			var by := int(c.get("by", -1))
-			var to := int(c.get("to", -1))
-			owed = owed or (state == "open" and by == them and to == me)
-			owe = owe or (state == "open" and by == me and to == them)
-			broken = broken or state == "broken"
-	if owed:
-		add.call("About the debt", "About what you owe me \u2014 how are things looking?")
-	if owe:
-		add.call("About what I owe", "About what I owe you \u2014 can we work it out?")
-	if broken:
-		add.call("Make it right", "I want to clear the air between us.")
-	if _offers(offer, "offer", them):
-		add.call("Offer a trade", "Are you looking to trade anything today?")
-	add.call("Check in", "How is your day going so far?")
-	add.call("What's new?", "Heard anything around Aorangi today?")
-	return out
+	## The starters when no provider gives them: StoryThread.starters' own, with no thread and no name (one
+	## source for their words), what stands between you first, then small talk.
+	return StoryThread.starters({}, them, "", sub, asks, offer, {}, me)
 
 
 static func buy_label_for(v: Dictionary, role: String, tbl) -> String:
@@ -339,123 +326,172 @@ func drop_sent(to: int) -> void:
 			_refresh()
 
 
-# ---------------------------------------------------------------- the stage
+# ---------------------------------------------------------------- the stage (3C Twilight Brackets + 3B Portrait Popup)
+
+func _draw() -> void:
+	Look.brackets(self, Rect2(Vector2.ZERO, size), Look.DOCK_BRACKET, 8.0, 14.0, 2.0)
+
 
 func build() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	add_theme_stylebox_override("panel", Look.parchment_panel())
+	clip_contents = false
+	grow_vertical = Control.GROW_DIRECTION_BEGIN
+	grow_horizontal = Control.GROW_DIRECTION_BOTH
+	add_theme_stylebox_override("panel", Look.dock_box(34.0, 24.0))
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	visible = false
-	anchor_left = 1.0
-	anchor_right = 1.0
-	anchor_top = 0.0
-	anchor_bottom = 1.0
-	offset_top = 14.0
-	offset_right = -14.0
-	offset_bottom = -60.0  # clear of the pockets strip along the foot
-	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 8)
-	add_child(col)
-	var head := HBoxContainer.new()
-	head.add_theme_constant_override("separation", 14)
-	col.add_child(head)
+
+	# Three-column airy bottom dock: [portrait popup + identity] | [thread + starters + input] | [bare right verbs]
+	_cols = HBoxContainer.new()
+	_cols.clip_contents = false
+	_cols.add_theme_constant_override("separation", 28)
+	add_child(_cols)
+
+	# Left column: top spacer hosts the 3B portrait popup breaking cleanly above the dock rail, name & role below
+	_left = VBoxContainer.new()
+	_left.clip_contents = false
+	_left.custom_minimum_size = Vector2(132.0, 0.0)
+	_left.alignment = BoxContainer.ALIGNMENT_BEGIN
+	_left.add_theme_constant_override("separation", 3)
+	_cols.add_child(_left)
+	var fbox := FACE + 12.0
+	_face_anchor = Control.new()
+	_face_anchor.clip_contents = false
+	_face_anchor.custom_minimum_size = Vector2(132.0, fbox - PORTRAIT_LIFT - 10.0)
+	_face_anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_left.add_child(_face_anchor)
 	_face = Control.new()
-	_face.custom_minimum_size = Vector2(FACE + 8.0, FACE + 8.0)
+	_face.size = Vector2(fbox, fbox)
+	_face.position = Vector2((132.0 - fbox) / 2.0, -24.0 - PORTRAIT_LIFT)
+	_face.z_index = 2
 	_face.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_face.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_face.draw.connect(_draw_face)
-	head.add_child(_face)
-	var info := VBoxContainer.new()
-	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	info.alignment = BoxContainer.ALIGNMENT_CENTER
-	info.add_theme_constant_override("separation", 6)
-	head.add_child(info)
+	_face_anchor.add_child(_face)
 	_name = Label.new()
-	_name.add_theme_color_override("font_color", Look.PARCHMENT_INK)
+	_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_name.add_theme_color_override("font_color", Look.DOCK_TEXT)
 	_name.add_theme_font_override("font", Look.bold())
-	_name.add_theme_font_size_override("font_size", Look.FS + 6)
+	_name.add_theme_font_size_override("font_size", Look.FS)
 	_name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	info.add_child(_name)
-	var pill_row := HBoxContainer.new()
-	info.add_child(pill_row)
+	_left.add_child(_name)
 	_role = Label.new()
-	var pill := Look.box(Color(Look.PARCHMENT_EDGE, 0.85), Color(Look.PARCHMENT_EDGE), 9, 1, 0)
-	pill.content_margin_left = 9
-	pill.content_margin_right = 9
-	pill.content_margin_top = 1
-	pill.content_margin_bottom = 2
-	_role.add_theme_stylebox_override("normal", pill)
-	_role.add_theme_color_override("font_color", Look.PARCHMENT)
-	_role.add_theme_font_size_override("font_size", Look.FS_SMALL)
-	pill_row.add_child(_role)
+	_role.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_role.add_theme_color_override("font_color", Look.DOCK_DIM)
+	_role.add_theme_font_size_override("font_size", Look.FS_SMALL - 1)
+	_left.add_child(_role)
 	_doing = Label.new()
-	_doing.add_theme_color_override("font_color", Look.PARCHMENT_MUTED)
-	_doing.add_theme_font_size_override("font_size", Look.FS_SMALL + 1)
-	_doing.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	info.add_child(_doing)
-	var close_b := Look.chip("×")
-	close_b.tooltip_text = "Leave the conversation (Esc)"
-	close_b.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	close_b.pressed.connect(close)
-	head.add_child(close_b)
+	_doing.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_doing.add_theme_color_override("font_color", Color(Look.DOCK_DIM, 0.85))
+	_doing.add_theme_font_size_override("font_size", Look.FS_SMALL - 2)
+	_doing.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_doing.max_lines_visible = 1
+	_left.add_child(_doing)
+
+	# Center column: promise strip (only when open promises exist), scrollable dialogue, starters, underlined input
+	var mid := VBoxContainer.new()
+	mid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mid.add_theme_constant_override("separation", 7)
+	_cols.add_child(mid)
 	_strip = _rich(false)
-	var strip_box := PanelContainer.new()
-	var sb := Look.box(Color(Look.PARCHMENT.darkened(0.06)), Color(Look.PARCHMENT_EDGE, 0.4), 6, 1, 0)
-	sb.set_content_margin_all(8)
-	strip_box.add_theme_stylebox_override("panel", sb)
-	strip_box.add_child(_strip)
-	col.add_child(strip_box)
+	_strip.fit_content = false
+	_strip.scroll_active = true
+	_strip.custom_minimum_size = Vector2(0.0, 22.0)
+	_strip_box = PanelContainer.new()
+	var ssb := StyleBoxFlat.new()
+	ssb.bg_color = Color(0, 0, 0, 0)
+	ssb.border_width_bottom = 1
+	ssb.border_color = Color(Look.DOCK_BRACKET, 0.28)
+	ssb.content_margin_bottom = 5
+	_strip_box.add_theme_stylebox_override("panel", ssb)
+	_strip_box.visible = false
+	_strip_box.add_child(_strip)
+	mid.add_child(_strip_box)
 	_thread = _rich(true)
-	col.add_child(_thread)
+	_thread.custom_minimum_size = Vector2(0.0, 36.0)
+	mid.add_child(_thread)
 	_thinking = Label.new()
-	_thinking.add_theme_color_override("font_color", Look.PARCHMENT_WARM)
-	_thinking.add_theme_font_size_override("font_size", Look.FS_SMALL + 1)
+	_thinking.add_theme_color_override("font_color", Look.WARM)
+	_thinking.add_theme_font_size_override("font_size", Look.FS_SMALL)
 	_thinking.visible = false
-	col.add_child(_thinking)
+	mid.add_child(_thinking)
 	_deal_head = Label.new()
-	_deal_head.add_theme_color_override("font_color", Look.PARCHMENT_INK)
+	_deal_head.add_theme_color_override("font_color", Look.DOCK_BRACKET)
 	_deal_head.add_theme_font_override("font", Look.bold())
 	_deal_head.add_theme_font_size_override("font_size", Look.FS_SMALL + 1)
 	_deal_head.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_deal_head.visible = false
-	col.add_child(_deal_head)
+	mid.add_child(_deal_head)
+	_deal_scroll = ScrollContainer.new()
+	_deal_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_deal_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_deal_scroll.custom_minimum_size = Vector2(0.0, 62.0)
+	_deal_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_deal_scroll.visible = false
+	mid.add_child(_deal_scroll)
 	_deal_chips = HFlowContainer.new()
-	_deal_chips.add_theme_constant_override("h_separation", 6)
-	_deal_chips.add_theme_constant_override("v_separation", 6)
-	col.add_child(_deal_chips)
-	_chips = HFlowContainer.new()
-	_chips.add_theme_constant_override("h_separation", 6)
-	_chips.add_theme_constant_override("v_separation", 6)
-	col.add_child(_chips)
-	_starter_row = HFlowContainer.new()  # lines to begin with, quieter than the acts above
-	_starter_row.add_theme_constant_override("h_separation", 4)
+	_deal_chips.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_deal_chips.add_theme_constant_override("h_separation", 14)
+	_deal_chips.add_theme_constant_override("v_separation", 4)
+	_deal_chips.visible = false
+	_deal_scroll.add_child(_deal_chips)
+	_starter_row = HFlowContainer.new()  # directly above _slot (test_convo.gd: get_index() == _slot.get_index() - 1)
+	_starter_row.add_theme_constant_override("h_separation", 18)
 	_starter_row.add_theme_constant_override("v_separation", 2)
 	_starter_row.visible = false
-	col.add_child(_starter_row)
+	mid.add_child(_starter_row)
 	_slot = Control.new()  # the chat line sits over this while the stage is open
-	_slot.custom_minimum_size = Vector2(0, 40)
+	_slot.custom_minimum_size = Vector2(0, 34)
 	_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.add_child(_slot)
+	_slot.draw.connect(func():
+		_slot.draw_line(Vector2(0.0, _slot.size.y - 1.0), Vector2(_slot.size.x, _slot.size.y - 1.0), Look.DOCK_LINE, 1.0))
+	mid.add_child(_slot)
 	_hint = Label.new()
 	_hint.text = "Enter to talk  ·  Esc to leave"
-	_hint.add_theme_color_override("font_color", Look.PARCHMENT_MUTED)
+	_hint.add_theme_color_override("font_color", Look.DOCK_DIM)
 	_hint.add_theme_font_size_override("font_size", Look.FS_SMALL)
 	_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT)
-	_hint.offset_left = 6
+	_hint.offset_left = 2
 	_slot.add_child(_hint)
+
+	# Right column: quiet close button + right-aligned bare verbs (scrollable if many acts offered)
+	_right = VBoxContainer.new()
+	_right.custom_minimum_size = Vector2(152.0, 0.0)
+	_right.add_theme_constant_override("separation", 4)
+	_cols.add_child(_right)
+	var close_b := Look.verb_button("×", false, HORIZONTAL_ALIGNMENT_RIGHT)
+	close_b.add_theme_font_size_override("font_size", Look.FS + 2)
+	close_b.tooltip_text = "Leave the conversation (Esc)"
+	close_b.size_flags_horizontal = Control.SIZE_SHRINK_END
+	close_b.pressed.connect(close)
+	_right.add_child(close_b)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_right.add_child(scroll)
+	_chips = VBoxContainer.new()
+	_chips.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_chips.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_chips.alignment = BoxContainer.ALIGNMENT_CENTER
+	_chips.add_theme_constant_override("separation", 5)
+	scroll.add_child(_chips)
 
 
 static func _starter_box(hover: bool) -> StyleBoxFlat:
-	## A starter: no fill of its own, a faint edge, so the acts above read as the things to press.
-	var sb := Look.box(Color(Look.PARCHMENT_EDGE, 0.1 if hover else 0.0), Color(Look.PARCHMENT_EDGE, 0.3), 10, 1, 0)
-	sb.content_margin_left = 9
-	sb.content_margin_right = 9
-	sb.content_margin_top = 2
-	sb.content_margin_bottom = 3
+	## A starter: completely borderless bare text, gently lit on hover (quieter than Look.chip).
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(Look.DOCK_BRACKET, 0.08 if hover else 0.0)
+	sb.set_border_width_all(0)
+	sb.content_margin_left = 2
+	sb.content_margin_right = 4
+	sb.content_margin_top = 1
+	sb.content_margin_bottom = 2
 	return sb
 
 
 static func starter_chip(i: int, label: String) -> Button:
-	## Starter `i` (0-based) as a quiet chip, its key before its words: "1  Check in".
+	## Starter `i` (0-based) as quiet bare text, its key before its words: "1  Check in".
 	var b := Button.new()
 	b.text = "%d  %s" % [i + 1, label]
 	b.focus_mode = Control.FOCUS_NONE
@@ -463,8 +499,10 @@ static func starter_chip(i: int, label: String) -> Button:
 		b.add_theme_stylebox_override(st, _starter_box(false))
 	for st in ["hover", "pressed"]:
 		b.add_theme_stylebox_override(st, _starter_box(true))
-	for k in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
-		b.add_theme_color_override(k, Look.PARCHMENT_MUTED)
+	b.add_theme_color_override("font_color", Look.DOCK_MUTED)
+	b.add_theme_color_override("font_hover_color", Look.DOCK_TEXT)
+	b.add_theme_color_override("font_pressed_color", Look.DOCK_BRACKET)
+	b.add_theme_color_override("font_focus_color", Look.DOCK_MUTED)
 	b.add_theme_font_size_override("font_size", Look.FS_SMALL)
 	return b
 
@@ -476,22 +514,31 @@ func _rich(expand: bool) -> RichTextLabel:
 	r.scroll_active = expand
 	r.focus_mode = Control.FOCUS_NONE
 	r.selection_enabled = false
-	r.add_theme_color_override("default_color", Look.PARCHMENT_INK)
+	r.add_theme_color_override("default_color", Look.DOCK_TEXT)
 	r.add_theme_font_override("bold_font", Look.bold())
-	r.add_theme_font_size_override("normal_font_size", Look.FS if expand else Look.FS_SMALL + 1)
-	r.add_theme_font_size_override("bold_font_size", Look.FS if expand else Look.FS_SMALL + 1)
+	r.add_theme_font_size_override("normal_font_size", Look.FS + 1 if expand else Look.FS_SMALL)
+	r.add_theme_font_size_override("bold_font_size", Look.FS + 1 if expand else Look.FS_SMALL)
 	r.add_theme_font_size_override("italics_font_size", Look.FS_SMALL + 1)
-	r.add_theme_constant_override("line_separation", 5)
+	r.add_theme_constant_override("line_separation", 6)
 	if expand:
 		r.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		r.scroll_following = true
 	return r
 
 
+static func dock_rect(view: Vector2) -> Rect2:
+	## Bottom-docked twilight stage rectangle: generous side margins and breathing room off the foot.
+	var margin_x := clampf(view.x * 0.095, DOCK_MARGIN_MIN, DOCK_MARGIN_MAX)
+	var w := clampf(view.x - margin_x * 2.0, minf(view.x - 16.0, 480.0), 1040.0)
+	var h := clampf(view.y * 0.28, DOCK_H_MIN, DOCK_H_MAX)
+	h = minf(h, maxf(160.0, view.y - 120.0))
+	var x := (view.x - w) / 2.0
+	var y := view.y - h - DOCK_BOTTOM
+	return Rect2(Vector2(x, y), Vector2(w, h))
+
+
 static func width_for(view_w: float) -> float:
-	## The stage's width: 46% of the screen, 420 to 620 pixels (never wider than the screen leaves). Below NARROW
-	## it takes about half the screen and keeps its left edge (14 px in from the right, so view_w - 14 - width)
-	## right of the status plate at the top left (x 12 to about 214).
+	## Legacy side-sheet width helper (kept for callers & tests).
 	if view_w < NARROW:
 		return minf(maxf(300.0, view_w * 0.52), view_w - 230.0)
 	return minf(clampf(view_w * 0.46, 420.0, 620.0), maxf(view_w - 28.0, 200.0))
@@ -510,7 +557,35 @@ static func e_heading(e_items: Array, them: int, near_to: int, names: Dictionary
 func relayout() -> void:
 	if not is_inside_tree():
 		return
-	offset_left = -width_for(get_viewport_rect().size.x) - 14.0
+	var vp := get_viewport_rect().size
+	if vp.x <= 0.0 or vp.y <= 0.0:
+		return
+	var r := dock_rect(vp)
+	var compact := vp.x < 720.0
+	var pad_x := 18.0 if compact else 34.0
+	var pad_y := 16.0 if compact else 24.0
+	add_theme_stylebox_override("panel", Look.dock_box(pad_x, pad_y))
+	if _cols != null:
+		_cols.add_theme_constant_override("separation", 14 if compact else 28)
+	var lw := 104.0 if compact else 132.0
+	var fbox := FACE + 12.0
+	if _left != null:
+		_left.custom_minimum_size = Vector2(lw, 0.0)
+	if _face_anchor != null:
+		_face_anchor.custom_minimum_size = Vector2(lw, fbox - PORTRAIT_LIFT - 10.0)
+	if _face != null:
+		_face.position = Vector2((lw - fbox) / 2.0, -pad_y - PORTRAIT_LIFT)
+	if _right != null:
+		_right.custom_minimum_size = Vector2(116.0 if compact else 152.0, 0.0)
+	anchor_left = 0.0
+	anchor_right = 0.0
+	anchor_top = 0.0
+	anchor_bottom = 0.0
+	offset_left = r.position.x
+	offset_top = r.position.y
+	offset_right = r.end.x
+	offset_bottom = r.end.y
+	queue_redraw()
 
 
 func is_open() -> bool:
@@ -561,10 +636,23 @@ func close() -> void:
 
 
 func _hold_chat() -> void:
-	## The chat line moves into the stage's foot; the chat's log under it is the thread's now.
+	## The chat line moves into the stage's foot as a clean bottom-hairline rail; the log stays in the thread.
 	var chat: Control = ctl.ui["chat"]
 	_saved = {"al": chat.anchor_left, "ar": chat.anchor_right, "at": chat.anchor_top, "ab": chat.anchor_bottom,
 			"ol": chat.offset_left, "or": chat.offset_right, "ot": chat.offset_top, "ob": chat.offset_bottom}
+	if ctl.ui.has("chat_row"):
+		var row: PanelContainer = ctl.ui["chat_row"]
+		_saved_row_sb = row.get_theme_stylebox("panel")
+		var rail := StyleBoxFlat.new()
+		rail.bg_color = Color(0, 0, 0, 0)
+		rail.set_border_width_all(0)
+		rail.border_width_bottom = 1
+		rail.border_color = Look.DOCK_BRACKET
+		rail.content_margin_left = 2
+		rail.content_margin_right = 2
+		rail.content_margin_top = 4
+		rail.content_margin_bottom = 4
+		row.add_theme_stylebox_override("panel", rail)
 	ctl.ui["chat_back"].visible = false
 	_place_chat()
 
@@ -580,6 +668,9 @@ func _let_chat_go() -> void:
 		chat.offset_right = _saved["or"]
 		chat.offset_top = _saved["ot"]
 		chat.offset_bottom = _saved["ob"]
+	if ctl.ui.has("chat_row") and _saved_row_sb != null:
+		(ctl.ui["chat_row"] as PanelContainer).add_theme_stylebox_override("panel", _saved_row_sb)
+	_saved_row_sb = null
 	_saved = {}
 	ctl.ui["chat_back"].visible = true
 	if ctl.has_method("layout") and get_viewport() != null:
@@ -637,9 +728,15 @@ func _process(_delta: float) -> void:
 func _signature() -> Array:
 	var v: Dictionary = ctl.client.view
 	return [target_id, int(v.get("tick", -1)), ctl.client.seen_events.size(), heard.size(), ctl.promises_at,
-			str(ctl.pending.get("id", "")), ctl.pending.is_empty(), ctl.offer_out.size(), ctl.e_items.size(), ctl.e_head,
+			str(ctl.pending.get("id", "")), ctl.pending.is_empty(), ctl.offer_out.size(), _awaiting().has(target_id), ctl.e_items.size(), ctl.e_head,
 			ctl.e_sofar, str(ctl.armed.get("action", "")), int(ctl.armed.get("target", -2)), ctl.hearers().has(target_id),
 			str(ctl.doing.get(target_id, "")), _sent_ver]
+
+
+func _awaiting() -> Dictionary:
+	## The controller's lines still waiting on an answer (ctl_inhabitant.awaiting_reply); {} where it keeps none.
+	var a = ctl.get("awaiting_reply")
+	return a if a is Dictionary else {}
 
 
 func _refresh() -> void:
@@ -655,7 +752,7 @@ func _refresh() -> void:
 	var doing := str(ctl.doing.get(them, ""))
 	_doing.text = doing.left(1).to_upper() + doing.substr(1) if doing != "" else ("Here with you" if ctl.hearers().has(them) else "Out of earshot")
 	var sub := sub_book(ctl.promises, them)
-	var waiting := thinking(ctl.pending, ctl.offer_out, them)
+	var waiting := thinking(ctl.pending, ctl.offer_out, them, _awaiting())
 	if waiting != _was_thinking:
 		print(("convo: thinking %d" if waiting else "convo: answered %d") % them)
 		_was_thinking = waiting
@@ -675,7 +772,16 @@ func _refresh() -> void:
 	var skey := JSON.stringify([them, now, ctl.promises_at])
 	if skey != _strip_key:
 		_strip_key = skey
-		_strip.text = "\n".join(strip_lines(Promises.lines(sub, me_id, ctl.names, now)))
+		var plines := Promises.lines(sub, me_id, ctl.names, now)
+		_strip_box.visible = not plines.is_empty()
+		if not plines.is_empty():
+			var dock_lines: Array = plines.slice(0, STRIP_MAX).map(func(l): return Look.dock_ink(str(l)))
+			if plines.size() > STRIP_MAX:
+				dock_lines.append("[color=#%s]+%d more in Journal (J)[/color]" % [Look.DOCK_DIM.to_html(false), plines.size() - STRIP_MAX])
+			_strip.custom_minimum_size = Vector2(0.0, 22.0 if dock_lines.size() == 1 else 40.0)
+			_strip.text = "\n".join(dock_lines)
+		else:
+			_strip.text = ""
 	var fkey := "%d|%s" % [them, expr]
 	if fkey != _face_key:  # the face is drawn again only when it changes
 		_face_key = fkey
@@ -753,20 +859,20 @@ func _thread_lines(them: int) -> Array:
 	for e in goods_events(ctl.client.seen_events, me_id, them):  # economy-1: a buy from them, or none to sell
 		var line := GoodsTable.describe_event(e, me_id, ctl.names, ctl.get("goods_tbl"))
 		if line != "":
-			rows.append([int(e.get("tick", 0)), rows.size(), "[color=#%s][i]%s[/i][/color]" % [Look.PARCHMENT_MUTED.to_html(false),
+			rows.append([int(e.get("tick", 0)), rows.size(), "[color=#%s][i]%s[/i][/color]" % [Look.DOCK_MUTED.to_html(false),
 					line.replace("[", "[lb]")]])
 	for h in heard:
 		if (int(h[1]) == them or int(h[2]) == them) and not said.has(str(h[3])):
 			var name := "You" if int(h[1]) == me_id else str(ctl.names.get(int(h[1]), "Someone"))
 			rows.append([int(h[0]), rows.size(), "[b]%s[/b]  \u201c%s\u201d" % [name.replace("[", "[lb]"), str(h[3]).replace("[", "[lb]")]])
 	for x in echoes(sent, ctl.client.seen_events, heard, me_id, them, int(ctl.client.view.get("tick", 0))):
-		rows.append([int(x[0]), rows.size(), "[color=#%s][b]You[/b][/color]  \u201c%s\u201d" % [Look.PARCHMENT_EDGE.to_html(false),
+		rows.append([int(x[0]), rows.size(), "[color=#%s][b]You[/b][/color]  \u201c%s\u201d" % [Look.DOCK_BRACKET.to_html(false),
 				str(x[1]).replace("[", "[lb]")]])
 	rows.sort_custom(func(a, b): return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))
 	if rows.is_empty():
-		return ["[color=#%s][i]Nothing has passed between you yet. Say something.[/i][/color]" % Look.PARCHMENT_MUTED.to_html(false)]
+		return ["[color=#%s][i]Nothing has passed between you yet. Say something.[/i][/color]" % Look.DOCK_DIM.to_html(false)]
 	var per_day: int = ctl.client.ticks_per_day()
-	return rows.map(func(r): return "[color=#%s]%s[/color]  %s" % [Look.PARCHMENT_MUTED.to_html(false),
+	return rows.map(func(r): return "[color=#%s]%s[/color]  %s" % [Look.DOCK_DIM.to_html(false),
 			Words.clock(int(r[0]), per_day).split(", ")[1], r[2]])
 
 
@@ -776,7 +882,12 @@ func _build_chips(chips: Array, has_e: bool) -> void:
 			box.remove_child(c)
 			c.queue_free()
 	_deal_head.visible = has_e
+	_deal_scroll.visible = has_e
 	_deal_chips.visible = has_e
+	if has_e != _had_e:
+		_had_e = has_e
+		if visible:
+			relayout()
 	if has_e:  # any active E list (deal terms or plain Here list) renders in the stage so it is never hidden under it
 		var is_deal := str(ctl.e_head) != ""
 		if is_deal:
@@ -785,27 +896,35 @@ func _build_chips(chips: Array, has_e: bool) -> void:
 			var near = ctl.get("near_to")
 			_deal_head.text = e_heading(ctl.e_items, target_id, int(near) if near != null else -1, ctl.names)
 		for i in ctl.e_items.size():
-			var b := Look.chip("%d  %s" % [i + 1, str(ctl.e_items[i]["label"])])
+			var b := Look.verb_button("%d  %s" % [i + 1, str(ctl.e_items[i]["label"])], i == 0, HORIZONTAL_ALIGNMENT_LEFT)
 			b.pressed.connect(func(): ctl._e_pick(i))
 			_deal_chips.add_child(b)
 		if is_deal:
-			var back := Look.chip("Back")
+			var back := Look.verb_button("Back", false, HORIZONTAL_ALIGNMENT_LEFT)
 			back.pressed.connect(func(): ctl._deal_back())
 			_deal_chips.add_child(back)
 		else:
-			var done := Look.chip("Close")
+			var done := Look.verb_button("Close", false, HORIZONTAL_ALIGNMENT_LEFT)
 			done.pressed.connect(func():
 				ctl.e_items = []
 				_chip_key = ""
 				_sig = [])
 			_deal_chips.add_child(done)
 	var busy: bool = not ctl.pending.is_empty()
-	for c in chips:
-		var b := Look.chip(str(c["label"]))
+	var primary_idx := 0
+	for i in chips.size():
+		if str(chips[i].get("act", "")) in ["agree", "settle", "offer"]:
+			primary_idx = i
+			break
+	for i in chips.size():
+		var c: Dictionary = chips[i]
 		var act := str(c["act"])
+		var label := str(c["label"])
 		if act in GIVE_ACTS and str(ctl.armed.get("action", "")) == act and int(ctl.armed.get("target", -2)) == target_id \
 				and int(ctl.armed.get("thing", -1)) == int(c.get("thing", -1)):
-			b.text += "  (press again)"  # C3: armed, the second press gives
+			label += "  (press again)"  # C3: armed, the second press gives
+		var b := Look.verb_button(label, i == primary_idx, HORIZONTAL_ALIGNMENT_RIGHT)
+		b.size_flags_horizontal = Control.SIZE_SHRINK_END
 		b.disabled = busy and act != "suggest" and act != "offer"
 		b.pressed.connect(_chip.bind(c))
 		_chips.add_child(b)
@@ -846,8 +965,18 @@ func _chip(c: Dictionary) -> void:
 
 
 func _draw_face() -> void:
-	## Their face at 2x, framed in timber: its look is theirs (art.gd), its expression what stands between you.
-	var r := Rect2(Vector2(4, 4), Vector2(FACE, FACE))
-	_face.draw_style_box(Look.box(Look.PARCHMENT.darkened(0.12), Look.PARCHMENT_EDGE, 8, 4, 3), Rect2(Vector2.ZERO, _face.size))
+	## 3B portrait popup framed in alpine twilight slate + pale-gold hairline, breaking cleanly above the dock rail.
+	var outer := Rect2(Vector2.ZERO, _face.size)
+	var frame := StyleBoxFlat.new()
+	frame.bg_color = Look.PORTRAIT_BG
+	frame.border_color = Look.DOCK_INK
+	frame.set_border_width_all(4)
+	frame.set_corner_radius_all(0)
+	frame.shadow_color = Color(0.03, 0.05, 0.09, 0.42)
+	frame.shadow_size = 10
+	frame.shadow_offset = Vector2(0, 5)
+	_face.draw_style_box(frame, outer)
+	_face.draw_rect(outer.grow(1.0), Color(Look.DOCK_BRACKET, 0.85), false, 1.5)
+	var r := Rect2(Vector2(6, 6), Vector2(FACE, FACE))
 	if target_id >= 0 and ctl != null:
 		Art.portrait(_face, r, str(ctl.roles.get(target_id, "")), target_id, int(Art.EXPR.get(expr, 0)))
