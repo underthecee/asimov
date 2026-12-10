@@ -24,6 +24,8 @@ const LANDMARKS := ["plaza", "market", "workshop", "field", "woods"]
 const GIVE_ACTS := ["give_food", "give_coin", "hand"]
 const FACE := 128.0
 const NARROW := 760.0         # a screen narrower than this: the stage keeps clear of the status plate
+const ECHO_TICKS := 3         # your own line shows early for at most this many ticks while its tick is on the way
+const FULL_S := 0.5           # with nothing seen to change, the stage still looks again this often
 
 var ctl = null                # ctl_inhabitant
 var target_id := -1
@@ -48,6 +50,12 @@ var _chip_key := ""
 var _strip_key := ""
 var _was_thinking := false
 var _their_n := -1           # their words to you in the thread, as last counted (-1: not yet, since it opened)
+var sent := []                # [tick, to, text]: your lines on their way, shown at once (note_sent) until their event comes
+var _sent_ver := 0
+var _sig := []                # what _refresh last ran on (_signature): a frame where none of it changed does nothing
+var _sig_view = null
+var _sig_at := -1.0
+var _face_key := ""
 
 
 # ---------------------------------------------------------------- what the stage shows (pure, tests/test_convo.gd)
@@ -232,6 +240,47 @@ func take_heard(m: Dictionary) -> void:
 		heard = heard.slice(-THREAD_MAX)
 
 
+static func echoes(sent_lines: Array, events: Array, heard_lines: Array, me: int, them: int, now: int) -> Array:
+	## Your lines to `them` still on their way, [tick, text] each: those no said event of yours (nor a heard line
+	## from you) carries yet, and not older than ECHO_TICKS. Drawing only: the event, when it comes, is the line.
+	var out := []
+	for x in sent_lines:
+		if int(x[1]) != them or now - int(x[0]) > ECHO_TICKS:
+			continue
+		var landed := false
+		for e in events:
+			if str(e.get("kind", "")) == "said" and e.get("actor") != null and int(e["actor"]) == me \
+					and int(e.get("tick", 0)) >= int(x[0]) and str(e.get("data", {}).get("text", "")) == str(x[2]):
+				landed = true
+				break
+		for h in heard_lines:
+			landed = landed or (int(h[1]) == me and int(h[0]) >= int(x[0]) and str(h[3]) == str(x[2]))
+		if not landed:
+			out.append([int(x[0]), str(x[2])])
+	return out
+
+
+func note_sent(to: int, text: String, tick: int) -> void:
+	## Your line to `to` is on its way: the thread shows it now, beside "<Name> is thinking…", instead of after
+	## the tick that says it (two ticks in a slow world). Its said event, when it comes, takes its place.
+	sent.append([tick, to, text])
+	if sent.size() > 8:
+		sent = sent.slice(-8)
+	_sent_ver += 1
+	if is_open() and to == target_id:
+		_refresh()
+
+
+func drop_sent(to: int) -> void:
+	## Your line to `to` wasn't said (refused, or nobody heard it): its early copy goes.
+	var n := sent.size()
+	sent = sent.filter(func(x): return int(x[1]) != to)
+	if sent.size() != n:
+		_sent_ver += 1
+		if is_open() and to == target_id:
+			_refresh()
+
+
 # ---------------------------------------------------------------- the stage
 
 func build() -> void:
@@ -398,6 +447,7 @@ func open(id: int, focus_input: bool) -> void:
 		_thread_key = ""
 		_chip_key = ""
 		_strip_key = ""
+		_sig = []
 		_was_thinking = false
 		_their_n = -1
 		print("convo: open %d" % id)
@@ -477,10 +527,26 @@ func _process(_delta: float) -> void:
 		return
 	_place_chat()
 	_hint.visible = not ctl.chat_open
-	_refresh()
+	# Only when something it shows could have changed (a WebGL frame spent on rebuilding the same thread and chips
+	# sixty times a second was the talk's jank): a new view, tick, event, line, promise, wait or list; and twice a
+	# second whatever happens, for anything the signature misses.
+	var v: Dictionary = ctl.client.view
+	var sig := _signature()
+	if sig != _sig or not is_same(v, _sig_view) or now - _sig_at >= FULL_S:
+		_sig = sig
+		_sig_view = v
+		_sig_at = now
+		_refresh()
 	if _thinking.visible:
 		_thinking.modulate.a = 0.6 + 0.4 * sin(now * 4.0)
-	_face.queue_redraw()
+
+
+func _signature() -> Array:
+	var v: Dictionary = ctl.client.view
+	return [target_id, int(v.get("tick", -1)), ctl.client.seen_events.size(), heard.size(), ctl.promises_at,
+			str(ctl.pending.get("id", "")), ctl.pending.is_empty(), ctl.offer_out.size(), ctl.e_items.size(), ctl.e_head,
+			ctl.e_sofar, str(ctl.armed.get("action", "")), int(ctl.armed.get("target", -2)), ctl.hearers().has(target_id),
+			str(ctl.doing.get(target_id, "")), _sent_ver]
 
 
 func _refresh() -> void:
@@ -505,7 +571,7 @@ func _refresh() -> void:
 	var seen: Array = ctl.client.seen_events
 	var recent: Array = seen.slice(maxi(0, seen.size() - 200))
 	expr = expr_for(waiting, sub, v.get("asks", []), recent, them, me_id, now)
-	var key := "%d|%d|%d|%d" % [them, seen.size(), heard.size(), ctl.promises_at]
+	var key := "%d|%d|%d|%d|%d|%d" % [them, seen.size(), heard.size(), ctl.promises_at, _sent_ver, now]
 	if key != _thread_key:
 		_thread_key = key
 		_thread.text = "\n".join(_thread_lines(them))
@@ -517,6 +583,10 @@ func _refresh() -> void:
 	if skey != _strip_key:
 		_strip_key = skey
 		_strip.text = "\n".join(strip_lines(Promises.lines(sub, me_id, ctl.names, now)))
+	var fkey := "%d|%s" % [them, expr]
+	if fkey != _face_key:  # the face is drawn again only when it changes
+		_face_key = fkey
+		_face.queue_redraw()
 	var chips := chips_for(v.get("offer", {}), v.get("carried", []), v.get("asks", []), sub, them, me_id, ctl.hearers().has(them))
 	var has_e: bool = not ctl.e_items.is_empty()
 	var ckey := JSON.stringify([chips, has_e, ctl.e_items.map(func(x): return str(x["label"])) if has_e else [],
@@ -550,6 +620,9 @@ func _thread_lines(them: int) -> Array:
 		if (int(h[1]) == them or int(h[2]) == them) and not said.has(str(h[3])):
 			var name := "You" if int(h[1]) == me_id else str(ctl.names.get(int(h[1]), "Someone"))
 			rows.append([int(h[0]), rows.size(), "[b]%s[/b]  \u201c%s\u201d" % [name.replace("[", "[lb]"), str(h[3]).replace("[", "[lb]")]])
+	for x in echoes(sent, ctl.client.seen_events, heard, me_id, them, int(ctl.client.view.get("tick", 0))):
+		rows.append([int(x[0]), rows.size(), "[color=#%s][b]You[/b][/color]  \u201c%s\u201d" % [Look.PARCHMENT_EDGE.to_html(false),
+				str(x[1]).replace("[", "[lb]")]])
 	rows.sort_custom(func(a, b): return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))
 	if rows.is_empty():
 		return ["[color=#%s][i]Nothing has passed between you yet. Say something.[/i][/color]" % Look.PARCHMENT_MUTED.to_html(false)]
@@ -584,7 +657,8 @@ func _build_chips(chips: Array, has_e: bool) -> void:
 			var done := Look.chip("Close")
 			done.pressed.connect(func():
 				ctl.e_items = []
-				_chip_key = "")
+				_chip_key = ""
+				_sig = [])
 			_deal_chips.add_child(done)
 	var busy: bool = not ctl.pending.is_empty()
 	for c in chips:
@@ -617,6 +691,7 @@ func _chip(c: Dictionary) -> void:
 		_:
 			ctl._choose(str(c["act"]), them, "", Words.action_label(str(c["act"]), who))
 	_chip_key = ""
+	_sig = []
 
 
 func _draw_face() -> void:

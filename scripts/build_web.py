@@ -16,6 +16,11 @@ archive is deleted; run again to download it afresh).
 Godot may rewrite client/godot/export_presets.cfg while exporting; its exact bytes are restored afterwards.
 The build is unbundled (no client/godot/bundled/playback.json.gz needed): the gateway serves it live.
 
+Godot's stock loading screen (a 640x360 splash in a #242424 void, a bare <progress>) is restyled in place after
+the export (style_index_html): the splash covers the viewport over a warm sky, the bar is a timber trough. Only
+the <title> and the head <style> change, plus a caption inside #status; Godot's boot script and the element ids
+it drives are left as they are, and nothing outside the build is fetched.
+
 --bundle RUN_DIR (a run directory, or its events.jsonl(.gz)) builds a static replay demo instead: the run is
 packed with client/godot/tools/make_playback.py into client/godot/bundled/playback.json.gz for the export only,
 and the project is left as it was (a pack that was there is restored byte for byte, one that wasn't is removed).
@@ -25,6 +30,7 @@ import argparse
 import contextlib
 import datetime
 import hashlib
+import html
 import json
 import os
 import re
@@ -48,6 +54,161 @@ WEB_MEMBERS = {"templates/version.txt": "version.txt",
                "templates/web_nothreads_release.zip": "web_nothreads_release.zip"}
 OUTPUTS = ("index.html", "index.js", "index.wasm", "index.pck")
 CHUNK = 1 << 20
+GAME_TITLE = "VALLEY"  # scripts/web_play.py GAME_TITLE: the start page and the loading screen say the same name
+LOADING_LABEL = '<div id="status-label">Entering the valley\u2026</div>'
+# Replaces the head <style> of Godot's shell. index.png (the boot splash, exported beside index.html) is the only
+# image; #status is removed by Godot once the game runs, taking the caption with it.
+LOADING_CSS = """
+html, body, #canvas {
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+body {
+	color: #fbefd2;
+	background-color: #20140a;
+	overflow: hidden;
+	touch-action: none;
+}
+
+#canvas {
+	display: block;
+}
+
+#canvas:focus {
+	outline: none;
+}
+
+#status, #status-splash {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 0;
+	right: 0;
+}
+
+#status {
+	background: linear-gradient(180deg, #f3d79e 0%, #e7c07b 55%, #5b7a3f 100%);
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	align-items: center;
+	overflow: hidden;
+	visibility: hidden;
+}
+
+#status::after {
+	content: "";
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	height: 45%;
+	background: linear-gradient(180deg, rgba(40, 22, 8, 0) 0%, rgba(40, 22, 8, 0.28) 60%, rgba(40, 22, 8, 0.55) 100%);
+	pointer-events: none;
+}
+
+#status-splash {
+	width: 100%;
+	height: 100%;
+	max-width: none;
+	max-height: none;
+	margin: 0;
+	object-fit: cover;
+	object-position: center bottom;
+	image-rendering: auto;
+}
+
+#status-label, #status-progress {
+	position: absolute;
+	z-index: 2;
+}
+
+#status-label {
+	left: 50%;
+	bottom: calc(11% + 40px);
+	transform: translateX(-50%);
+	padding: 5px 18px;
+	background: linear-gradient(180deg, #7a4c27, #5c381c);
+	border: 2px solid #e8d5a8;
+	border-radius: 999px;
+	box-shadow: 0 4px 12px rgba(32, 18, 8, 0.4), inset 0 1px 0 rgba(255, 236, 196, 0.35);
+	color: #fbefd2;
+	font: italic 600 15px/1.2 Georgia, 'Palatino Linotype', 'Book Antiqua', serif;
+	letter-spacing: 0.04em;
+	text-shadow: 0 1px 0 rgba(32, 18, 8, 0.6);
+	white-space: nowrap;
+}
+
+#status:has(#status-notice[style*="block"]) #status-label {
+	display: none;
+}
+
+#status-progress, #status-notice {
+	display: none;
+}
+
+#status-progress {
+	left: 0;
+	right: 0;
+	bottom: 11%;
+	width: min(76vw, 380px);
+	max-width: 380px;
+	height: 22px;
+	margin: 0 auto;
+	-webkit-appearance: none;
+	-moz-appearance: none;
+	appearance: none;
+	background: #3a2314;
+	border: 3px solid #6b4324;
+	border-radius: 10px;
+	box-shadow: 0 6px 20px rgba(32, 18, 8, 0.45), inset 0 2px 4px rgba(0, 0, 0, 0.5);
+	color: #f2c85b;
+	overflow: hidden;
+}
+
+#status-progress::-webkit-progress-bar {
+	background: #3a2314;
+	border-radius: 7px;
+}
+
+#status-progress::-webkit-progress-value {
+	background: linear-gradient(90deg, #d48c28, #f2c85b);
+	border-radius: 7px;
+	box-shadow: inset 0 1px 0 rgba(255, 246, 214, 0.55);
+}
+
+#status-progress::-moz-progress-bar {
+	background: linear-gradient(90deg, #d48c28, #f2c85b);
+	border-radius: 7px;
+}
+
+#status-progress:indeterminate {
+	background: repeating-linear-gradient(135deg, #3a2314 0 12px, #4a2e19 12px 24px);
+}
+
+#status-progress:indeterminate::-webkit-progress-bar {
+	background: transparent;
+}
+
+#status-notice {
+	position: relative;
+	z-index: 3;
+	max-width: 520px;
+	margin: 0 2rem;
+	padding: 1rem 1.25rem;
+	background: #fbf1da;
+	border: 3px solid #6b4324;
+	border-radius: 10px;
+	box-shadow: inset 0 0 0 2px #e8d5a8, 0 8px 24px rgba(32, 18, 8, 0.45);
+	color: #3b2716;
+	font-family: Georgia, 'Palatino Linotype', 'Book Antiqua', serif;
+	line-height: 1.4;
+	overflow: hidden;
+	text-align: center;
+}
+"""
 
 
 class BuildError(Exception):
@@ -318,6 +479,26 @@ def bundled_pack(run_path: str, pack_path: str):
                 signal.signal(signal.SIGTERM, prev)
 
 
+def style_index_html(out_dir: str, title: str = GAME_TITLE) -> bool:
+    """Restyle Godot's loading screen in out_dir/index.html: the <title>, the head <style> (LOADING_CSS) and a
+    caption above #status-progress. Godot's scripts, #canvas and the #status-* ids are untouched; running it
+    again changes nothing. False (and the file as it was) when the page is not Godot's shell."""
+    path = os.path.join(out_dir, "index.html")
+    with open(path, encoding="utf-8") as f:
+        page = f.read()
+    style = re.search(r"<style>.*?</style>", page, re.S)
+    if not style or '<progress id="status-progress">' not in page:
+        return False
+    out = page[:style.start()] + "<style>" + LOADING_CSS + "\t\t</style>" + page[style.end():]
+    out = re.sub(r"<title>.*?</title>", lambda m: f"<title>{html.escape(title)}</title>", out, count=1, flags=re.S)
+    if LOADING_LABEL not in out:
+        out = out.replace('<progress id="status-progress">', LOADING_LABEL + '\n\t\t\t<progress id="status-progress">', 1)
+    if out != page:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(out)
+    return True
+
+
 def export_web(godot, project_dir, out_dir, stamp_extra=None):
     """Export the Web preset to out_dir/index.html; export_presets.cfg keeps its exact bytes. stamp_extra
     adds keys to .asiimov-build.json."""
@@ -345,6 +526,7 @@ def export_web(godot, project_dir, out_dir, stamp_extra=None):
            or os.path.getsize(os.path.join(out_dir, n)) == 0]
     if bad:
         raise BuildError(f"the export left these missing or empty in {out_dir}: {', '.join(bad)}")
+    style_index_html(out_dir)
     stamp = {"git_sha": git_sha(project_dir),
              "built_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
     stamp.update(stamp_extra or {})

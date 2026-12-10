@@ -130,17 +130,21 @@ async function until(what, fn, ms, every = 200) {
       const applied = await acks('applied');
       mark = lines.length;
       await page.keyboard.press('Enter');
-      await seen(new RegExp(`^convo: thinking ${them}$`), 20000, mark);
-      await seen(new RegExp(`^convo: answered ${them}$`), 60000, mark);
-      if ((await acks('applied')) <= applied) {
-        console.log(`  the line was refused (${(await acks('rejected'))} refusals so far); again`);
-      } else if (await seen(new RegExp(`^convo: reply ${them}$`), 45000, mark).catch(() => null)) {
-        answered = true;
-        console.log(`  villager ${them} answered`);
-        await shot('2-stage-answered');
-        break;
+      const thinking = await seen(new RegExp(`^convo: thinking ${them}$`), 8000, mark).catch(() => null);
+      if (!thinking) {
+        console.log(`  villager ${them} moved out of earshot before the line sent; again`);
       } else {
-        console.log(`  the line landed but villager ${them} said nothing back; again`);
+        await seen(new RegExp(`^convo: answered ${them}$`), 60000, mark);
+        if ((await acks('applied')) <= applied) {
+          console.log(`  the line was refused (${(await acks('rejected'))} refusals so far); again`);
+        } else if (await seen(new RegExp(`^convo: reply ${them}$`), 45000, mark).catch(() => null)) {
+          answered = true;
+          console.log(`  villager ${them} answered`);
+          await shot('2-stage-answered');
+          break;
+        } else {
+          console.log(`  the line landed but villager ${them} said nothing back; again`);
+        }
       }
       const at = lines.length;
       await page.keyboard.press('Escape');  // the chat line gives the keys back; the next Esc closes the stage

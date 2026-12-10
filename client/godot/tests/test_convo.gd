@@ -212,6 +212,36 @@ func _init() -> void:
 	check(chat.anchor_left == 0.0 and chat.anchor_bottom == 1.0 and chat.offset_left == 12 and chat.offset_right == 520
 			and chat.offset_top == 120 and chat.offset_bottom == -50, "the chat didn't go back where it was")
 	stage.close()  # twice is nothing
+	# Pass 2 (Lane 6): your line shows on the stage the moment it is sent, and once, when its said event comes
+	stage.open(4, false)
+	ctl.pending = {"id": "i9", "say_to": 4}
+	stage.note_sent(4, "Fine weather today.", 60)
+	check(stage._thread.text.count("Fine weather today.") == 1 and stage._thinking.visible, "your line isn't on the stage at once: %s" % stage._thread.text)
+	stage.note_sent(5, "Not for Ari.", 60)
+	check(not "Not for Ari." in stage._thread.text, "a line to someone else showed on Ari's stage")
+	ctl.client.seen_events = evs + [{"id": 9, "tick": 61, "kind": "said", "actor": 1, "data": {"with": 4, "text": "Fine weather today."}}]
+	ctl.client.view["tick"] = 61
+	ctl.pending = {}
+	stage._refresh()
+	check(stage._thread.text.count("Fine weather today.") == 1 and not stage._thinking.visible, "the said line shows twice, or not: %s" % stage._thread.text)
+	check(ConvoStage.echoes(stage.sent, ctl.client.seen_events, [], 1, 4, 61).is_empty(), "a line that was said is still an echo")
+	check(ConvoStage.echoes([[60, 4, "Lost words"]], [], [], 1, 4, 61).size() == 1
+			and ConvoStage.echoes([[60, 4, "Lost words"]], [], [], 1, 4, 60 + ConvoStage.ECHO_TICKS + 1).is_empty(), "an echo doesn't wait, or never goes")
+	stage.note_sent(4, "Did you hear me?", 61)
+	stage.drop_sent(4)
+	check(not "Did you hear me?" in stage._thread.text, "a line not said stayed on the stage")
+	# a frame where nothing changed rebuilds nothing; a new event does
+	stage._sig = stage._signature()
+	stage._sig_view = ctl.client.view
+	stage._sig_at = Time.get_ticks_msec() / 1000.0
+	stage._thread.text = "untouched"
+	stage._thread_key = ""  # so a _refresh would write the thread anew
+	stage._process(0.016)
+	check(stage._thread.text == "untouched", "an idle frame rebuilt the thread")
+	ctl.client.seen_events = ctl.client.seen_events + [{"id": 10, "tick": 61, "kind": "reply", "actor": 4, "data": {"with": 1, "says": "It is!"}}]
+	stage._process(0.016)
+	check("It is!" in stage._thread.text, "a new event didn't reach the thread: %s" % stage._thread.text)
+	stage.close()
 	stage.free()
 	layer.free()
 	ctl.free()

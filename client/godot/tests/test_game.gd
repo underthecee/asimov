@@ -7,6 +7,8 @@ extends SceneTree
 const Game := preload("res://scripts/game_rules.gd")
 const Look := preload("res://scripts/game_look.gd")
 const OnboardCard := preload("res://scripts/onboard_card.gd")
+const Keys := preload("res://scripts/walk_keys.gd")
+const MapView := preload("res://scripts/map_view.gd")
 
 var bad := []
 
@@ -293,6 +295,22 @@ func _init() -> void:
 			== "Ari Kaor had none to sell." and GoodsTable.format_goods({"tools": 1, "wool": 2}, gt, "+") == "+1 tools, +2 wool", "the goods' words")
 	var nr: Rect2 = Pockets.layout_rect(Vector2(640, 360), 220.0, 555.0)
 	check(nr.end.x <= 630.0 and nr.position.x >= 180.0 and nr.position.y >= 308.0, "the pockets strip runs off a narrow screen: %s" % nr)
+
+	# Pass 2 (Lane 6): walking keeps a person's pace in a slow world, and the HUD is walnut with ivory keys
+	check(Keys.live_speed(8, 0.1, 1.0) >= 5.0 and Keys.live_speed(40, 0.1) >= Game.WALK_TILES_S, "the keys crawl in a slow world: %.2f tiles a second"
+			% Keys.live_speed(8, 0.1, 1.0))
+	check(is_equal_approx(Keys.live_speed(8, 2.0), 12.0) and is_equal_approx(Keys.live_speed(8, 0.1, 0.0), 0.8), "live_speed past its pace: %s %s"
+			% [Keys.live_speed(8, 2.0), Keys.live_speed(8, 0.1, 0.0)])
+	check(is_equal_approx(Keys.speed(40, 0.05), 2.0) and Keys.PULL_SEND_S < Keys.SEND_S, "speed() changed, or the clean view sends no sooner")
+	var p8 := Color8(roundi(Look.PLATE.r * 255), roundi(Look.PLATE.g * 255), roundi(Look.PLATE.b * 255))
+	check((p8.r8 + p8.g8 + p8.b8) / 3.0 < 80.0 and Look.PLATE.a >= 0.9, "the plate isn't dark enough for check_frame.py: %s" % Look.PLATE)
+	var over_grass := Look.INK.lerp(Color8(150, 220, 110), 1.0 - Look.PLATE_ALPHA)  # over the brightest grass
+	check((over_grass.r8 + over_grass.g8 + over_grass.b8) / 3.0 < 80.0, "the plate over grass isn't dark: %s" % over_grass)
+	for cap in [Look.CAP_BG, Look.KEY]:
+		check(cap.r8 > 225 and cap.g8 > 220 and cap.b8 > 200 and cap.b8 < 235, "a keycap isn't check_frame.py's ivory: %s" % cap)
+	check(Look.EDGE.r > Look.EDGE.g and Look.EDGE.g > Look.EDGE.b and Look.INK.r > Look.INK.b, "the plate and its rim aren't warm wood")
+	check(MapView.fog_alpha(0.0) <= 0.3 and MapView.fog_alpha(0.42) >= 0.44, "the fog isn't light by day and deep by night: %s %s"
+			% [MapView.fog_alpha(0.0), MapView.fog_alpha(0.42)])
 
 	if bad.is_empty():
 		print("game rules: ok (nearest listener, a name directs the line, the chat's lines, the E list, a deal's terms, the status line, the look's contrast)")

@@ -16,9 +16,11 @@ const SIZES := {
 	"portrait_base": Vector2i(320, 64), "portrait_skin": Vector2i(320, 64), "portrait_tunic": Vector2i(320, 64),
 	"portrait_hair_0": Vector2i(320, 64), "portrait_hair_1": Vector2i(320, 64), "portrait_hair_2": Vector2i(320, 64),
 	"emote": Vector2i(176, 16), "things": Vector2i(80, 16), "goods": Vector2i(48, 16), "map_icons": Vector2i(112, 16),
-	"cottage_base": Vector2i(64, 64), "cottage_roof": Vector2i(64, 64), "cottage_glow": Vector2i(64, 64),
-	"stall": Vector2i(48, 48), "well": Vector2i(32, 32), "workshop": Vector2i(64, 64), "fence": Vector2i(32, 32),
-	"tree_trunk": Vector2i(48, 64), "tree_crown": Vector2i(48, 64), "lantern": Vector2i(16, 32),
+	"cottage_base": Vector2i(96, 96), "cottage_roof": Vector2i(96, 96), "cottage_glow": Vector2i(96, 96),
+	"stall": Vector2i(64, 64), "well": Vector2i(48, 48), "workshop": Vector2i(96, 96), "fence": Vector2i(32, 32),
+	"tree_trunk": Vector2i(64, 80), "tree_crown": Vector2i(64, 80), "lantern": Vector2i(16, 32),
+	"things_hd": Vector2i(160, 32), "props": Vector2i(96, 32), "edge_dirt": Vector2i(64, 32), "curb_cobble": Vector2i(64, 32),
+	"path_tile": Vector2i(32, 32),
 	"grass": Vector2i(32, 32), "soft_grass_0": Vector2i(32, 32), "soft_grass_1": Vector2i(32, 32),
 	"soft_grass_2": Vector2i(32, 32), "soft_grass_3": Vector2i(32, 32), "soft_grass_4": Vector2i(32, 32),
 	"dirt": Vector2i(32, 32), "soft_dirt": Vector2i(32, 32), "cobble": Vector2i(32, 32), "soft_cobble": Vector2i(32, 32),
@@ -63,6 +65,17 @@ func _init() -> void:
 		check(is_equal_approx(MapView.night_shade(h), shades[h]), "night_shade(%s) is %s, not %s" % [h, MapView.night_shade(h), shades[h]])
 	var ci := Node2D.new()
 	check(not Art.thing_icon(ci, "dragon", Rect2(0, 0, 16, 16)), "an unknown thing got a picture")
+	# Pass 2: the buildings stand back to front among the people, each with its foot where its picture's is
+	var yard := Rect2(0, 0, 192, 192)  # a home's 6 x 6 lot at 32 px a tile, close up
+	var home := Art.home_rect("home_1", yard, Rect2(0, 0, 400, 400))
+	var foot := home.position.y + home.size.y * Art.COTTAGE_FOOT
+	check(foot > yard.position.y and foot < yard.get_center().y and home.position.y < yard.position.y,
+			"the cottage isn't at the back of its yard, its roof over the lot's back edge: %s, foot %s" % [home, foot])
+	check(home.size.y / (32.0 * 0.9) >= 2.5 and home.size.y / (32.0 * 0.9) <= 4.0, "the cottage isn't 2.5 to 4 villagers tall: %s" % home)
+	var sp := Art.place_sprites("home_1", yard, 32.0, Rect2(0, 0, 400, 400))
+	check(sp.size() == 3 and sp.all(func(e): return e.has("y") and e.has("rect") and e["draw"] is Callable), "a home's sprites: %s" % [sp])
+	check(Art.place_sprites("market", Rect2(0, 0, 256, 192), 32.0, Rect2(0, 0, 400, 400)).size() == 3 + 1 + 4, "the market's stalls, barrels and lamps")
+	check(Art.place_sprites("field", Rect2(0, 0, 256, 192), 32.0).is_empty(), "a field from afar has something standing on it")
 	check(not Art.map_icon(ci, "moon", Rect2(0, 0, 16, 16)), "an unknown place got a mark")
 	check(not Art.good_icon(ci, "unknown_good", Rect2(0, 0, 16, 16)), "an unknown good got a picture (it should get a badge)")
 	var sb := Art.parchment_box()

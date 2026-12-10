@@ -8,6 +8,7 @@ const LiveClient := preload("res://scripts/live_client.gd")
 
 const MAX_TILES_S := 12.0  # a fast local world (stub minds at 2 ticks a second) would otherwise fling the body
 const SEND_S := 1.0        # while walking, the tile is sent at most this often; the engine takes WALK tiles a tick
+const PULL_SEND_S := 0.35  # the clean view sends it this often: a walk lands at once (time-1a), so the engine keeps up
 const MAX_ITEMS := 9       # the E list is picked with the keys 1 to 9
 const AFAR := ["seek", "avoid"]  # going to find someone, or keeping away: not for someone you are standing beside
 
@@ -16,6 +17,13 @@ static func speed(walk_per_tick: int, tps: float) -> float:
 	## Tiles a second on screen: the engine's WALK tiles a tick at the world's pace, so the engine can always
 	## follow what the screen showed.
 	return minf(float(walk_per_tick) * tps, MAX_TILES_S)
+
+
+static func live_speed(walk_per_tick: int, tps: float, pull_min := 1.0) -> float:
+	## Tiles a second on screen in a live world: speed() at the pace the world keeps while you act, at least one
+	## tick every `pull_min` seconds (the server's E3), so a slow world (0.1 tps) doesn't crawl at 0.8 tiles a second.
+	var eff_tps := maxf(tps, 1.0 / pull_min) if pull_min > 0.0 else tps
+	return minf(float(walk_per_tick) * eff_tps, MAX_TILES_S)
 
 
 static func step(pos: Vector2, dir: Vector2i, tiles: float, bounds: Array) -> Vector2:

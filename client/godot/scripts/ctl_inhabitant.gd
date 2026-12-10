@@ -543,8 +543,8 @@ func _build_game_ui() -> void:
 	log.add_theme_constant_override("line_separation", 3)
 	back.add_child(log)
 	ui["chat_log"] = log
-	var row := PanelContainer.new()  # the line you type: a plate edged in your colour, whom it goes to named on it
-	var sb := Look.plate_box(Color(Look.YOU, 0.9))
+	var row := PanelContainer.new()  # the line you type: a walnut plate with a brass rim, whom it goes to named on it
+	var sb := Look.plate_box(Color(0.86, 0.66, 0.36, 0.95))
 	sb.bg_color.a = 0.94
 	sb.set_border_width_all(2)
 	sb.content_margin_left = 12
@@ -691,7 +691,7 @@ func _glide(delta: float) -> void:
 		glide = engine
 		glide_set = not client.view.is_empty()
 		return
-	glide = glide.move_toward(engine, maxf(Game.WALK_TILES_S, d * 3.0) * delta)
+	glide = glide.move_toward(engine, maxf(Game.WALK_TILES_S * 1.4, d * 5.0) * delta)
 
 
 func _say_game() -> void:
@@ -721,6 +721,8 @@ func _say_game() -> void:
 			box.release_focus()
 			if convo != null and convo.is_open() and int(convo.target_id) != t:
 				convo.open(t, false)  # a line that named someone else: the stage turns to them
+			if convo != null:
+				convo.note_sent(t, text, int(client.view["tick"]))  # on the stage at once, before its tick comes back
 		"hail":  # walking by, too far for a line: they stop and wait, and the line is kept for when you reach them
 			_choose("hail", t, "", Words.action_label("hail", who))
 			_chat_note("You call out to %s. Walk up to them: your line is kept." % who)
@@ -1252,6 +1254,8 @@ func _say() -> void:
 	pending = {"id": client.act("say", t, "", text, move, price), "label": "Say to %s" % names.get(t, "#%d" % t),
 			"tick": int(client.view["tick"]), "say_to": t}
 	asked[t] = move != "" or Words.reads_like_ask(text)
+	if convo != null:
+		convo.note_sent(t, text, int(client.view["tick"]))
 	chip.select(0)  # one ask per line: the next line just talks unless a chip is picked again
 	last_said[t] = text
 	box.text = ""
@@ -1262,6 +1266,8 @@ func _say() -> void:
 
 func _return_line(t: int) -> void:
 	## A line that was sent and not heard: back in the box, or, with a newer line there, written out in the log.
+	if convo != null:
+		convo.drop_sent(t)  # the stage's early copy of it goes: it wasn't said
 	if not last_said.has(t):
 		return
 	var box: LineEdit = ui["talk_line"]
@@ -1511,14 +1517,16 @@ func _walk_keys(delta: float) -> void:
 		if not walking:
 			walking = true
 			walk_pos = engine
+			walk_at = -99.0  # from rest, the first tile goes the moment the body reaches it
 		e_items = []
-		# the clean view walks at a person's pace on its close-up map; the engine allows more, so it always follows
-		var tiles_s := minf(Keys.speed(per_tick, client.tps), Game.WALK_TILES_S) if game else Keys.speed(per_tick, client.tps)
+		# the clean view walks at a person's pace on its close-up map, even in a slow world: a walk lands at once
+		# (time-1a) and the world keeps a tick a second while you act (E3), so the engine always follows
+		var tiles_s := minf(Keys.live_speed(per_tick, client.tps), Game.WALK_TILES_S) if game else Keys.speed(per_tick, client.tps)
 		walk_pos = Keys.step(walk_pos, dir, tiles_s * delta, client.welcome["verbs"]["act"]["to"])
 		if absf(walk_pos.x - engine.x) + absf(walk_pos.y - engine.y) > 2.5 * per_tick:
 			walk_pos = engine  # the engine fell far behind what the screen showed: its tile stands
 		_walk_want()
-		if client.walk_want != null and now - walk_at >= Keys.SEND_S:
+		if client.walk_want != null and now - walk_at >= (Keys.PULL_SEND_S if game else Keys.SEND_S):
 			client.flush_walk()
 			walk_at = now
 	elif walking:
