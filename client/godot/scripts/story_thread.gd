@@ -179,7 +179,7 @@ static func _answered_ask(cx: Dictionary, from_id: int) -> bool:
 			continue
 		var d = e.get("data", {})
 		if d is Dictionary and d.get("ok", false) and str(d.get("action", "")) in ["agree", "decline"] \
-				and int(d.get("target", -1)) == from_id:
+				and int(d.get("to", d.get("target", -1))) == from_id:
 			return true
 	return false
 

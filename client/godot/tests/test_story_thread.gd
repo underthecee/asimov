@@ -84,7 +84,7 @@ func _init() -> void:
 	# an ask that lapsed without an agree/decline receipt drops cleanly rather than claiming "Answered"
 	var lapsed := thread(me, answered, [], {}, t)
 	check(lapsed["id"] == "ask:6" and not lapsed["done"], "a lapsed ask claimed to be answered: " + str(lapsed))
-	var agree_rcpt := [{"id": 9, "kind": "receipt", "tick": 33, "actor": 1, "data": {"action": "agree", "target": 4, "ok": true}}]
+	var agree_rcpt := [{"id": 9, "kind": "receipt", "tick": 33, "actor": 1, "data": {"action": "agree", "to": 4, "why": "said yes", "ok": true}}]
 	var done := thread(me, answered, agree_rcpt, {}, t)
 	check(done["id"] == "ask:4" and done["kind"] == "ask" and done["done"] and done["beat"] == 3
 			and done["beat_text"] == "Answered Ari" and done["since"] == 33, "the ask answered: " + str(done))

@@ -684,8 +684,9 @@ func _refresh() -> void:
 	var chips := chips_for(v.get("offer", {}), v.get("carried", []), v.get("asks", []), sub, them, me_id, ctl.hearers().has(them), buy)
 	var has_e: bool = not ctl.e_items.is_empty()
 	starters = starters_for(v, sub, me_id) if ctl.hearers().has(them) and not waiting and ctl.pending.is_empty() and not has_e else []
+	var typing := bool(ctl.get("chat_open"))
 	var ckey := JSON.stringify([chips, has_e, ctl.e_items.map(func(x): return str(x["label"])) if has_e else [],
-			ctl.e_head, ctl.e_sofar, ctl.armed, ctl.pending.is_empty(), starters])
+			ctl.e_head, ctl.e_sofar, ctl.armed, ctl.pending.is_empty(), starters, typing])
 	if ckey != _chip_key:
 		_chip_key = ckey
 		_build_chips(chips, has_e)
@@ -812,7 +813,8 @@ func _build_chips(chips: Array, has_e: bool) -> void:
 		_starter_row.remove_child(c)
 		c.queue_free()
 	_starter_row.visible = not starters.is_empty()
-	var keys := "" if starters.is_empty() else ("1" if starters.size() == 1 else "1\u2013%d" % starters.size()) + " to start  ·  "
+	var show_keys := not starters.is_empty() and not bool(ctl.get("chat_open"))
+	var keys := "" if not show_keys else ("1" if starters.size() == 1 else "1\u2013%d" % starters.size()) + " to start  ·  "
 	_hint.text = "Enter to talk  ·  %sEsc to leave" % keys
 	for i in starters.size():
 		var b := starter_chip(i, str(starters[i]["label"]))
