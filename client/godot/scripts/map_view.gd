@@ -36,6 +36,8 @@ var drawn_at := {}          # inhabitant: id -> where that villager was drawn th
 var _game_t := 0.0          # clean view: when the last frame was drawn, in seconds
 var _glide := {}            # clean view: id -> where someone at your place is drawn, in tiles, on their way to the engine's tile
 var _me_last := Vector2.ZERO  # clean view: where your body was drawn last frame: it steps while it moves
+var _cam_pos := Vector2.ZERO  # clean view: smoothly damped camera focus in tiles
+var _cam_set := false
 var _e_at := -1.0           # clean view: when the E list opened, for its ease
 var _ask_from := -1         # clean view: whose ask is on the screen, and since when
 var _ask_at := 0.0
@@ -287,7 +289,12 @@ func _draw_game() -> void:
 	var hi: Vector2 = ext[1]
 	var k := size.y / Game.VIEW_TILES * player.zoom  # pixels a tile
 	var me := player.me_tiles()
-	var origin: Vector2 = Keys.origin(me + Vector2(0.5, 0.5), lo, hi, k, size, 2.0, 0.0)  # follows you; stops at the map's edges
+	if not _cam_set or _cam_pos.distance_to(me) > 8.0 or dt <= 0.0:
+		_cam_pos = me
+		_cam_set = true
+	else:
+		_cam_pos = _cam_pos.lerp(me, 1.0 - exp(-16.0 * dt))
+	var origin: Vector2 = Keys.origin(_cam_pos + Vector2(0.5, 0.5), lo, hi, k, size, 2.0, 0.0)  # follows you smoothly; stops at map edges
 	var to_screen := func(p: Vector2) -> Vector2: return (p - lo) * k + origin
 	_draw_ground(client.places, to_screen, lo, hi, k, k, screen)
 	var kin_homes := {}

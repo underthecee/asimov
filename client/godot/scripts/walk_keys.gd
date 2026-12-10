@@ -8,7 +8,7 @@ const LiveClient := preload("res://scripts/live_client.gd")
 
 const MAX_TILES_S := 12.0  # a fast local world (stub minds at 2 ticks a second) would otherwise fling the body
 const SEND_S := 1.0        # while walking, the tile is sent at most this often; the engine takes WALK tiles a tick
-const PULL_SEND_S := 0.35  # the clean view sends it this often: a walk lands at once (time-1a), so the engine keeps up
+const PULL_SEND_S := 0.15  # the clean view sends it this often: a walk lands at once (time-1a), so place/earshot stay crisp
 const MAX_ITEMS := 9       # the E list is picked with the keys 1 to 9
 const AFAR := ["seek", "avoid"]  # going to find someone, or keeping away: not for someone you are standing beside
 
@@ -116,6 +116,16 @@ static func by_order(items: Array, order: Array) -> Array:
 
 static func tile(pos: Vector2) -> Vector2i:
 	return Vector2i(roundi(pos.x), roundi(pos.y))
+
+
+static func stop_tile(pos: Vector2, start: Vector2i, tap_dir: Vector2i, bounds: Array) -> Vector2i:
+	## Where a walk settles on key release: the nearest tile, or one step along `tap_dir` when a quick tap never
+	## crossed half a tile, so short taps move one crisp tile instead of snapping backwards.
+	var t := tile(pos)
+	if t == start and tap_dir != Vector2i.ZERO and bounds.size() >= 4:
+		return Vector2i(clampi(start.x + tap_dir.x, int(bounds[0]), int(bounds[2])),
+				clampi(start.y + tap_dir.y, int(bounds[1]), int(bounds[3])))
+	return t
 
 
 static func nearest(drawn_at: Dictionary, me_id: int, at: Vector2, radius: float) -> int:
