@@ -49,6 +49,8 @@ class Economy:
                  f" don't keep you sell at {self._sell_price()} coin each.")
         elif where is None or a["role"] in ("child", "elder"):
             s = "You don't work for pay; when you have no food you eat from your family's."
+        elif self._work() and not self._paid(a):  # make-work-real: a trade that lives by what its source gives
+            s = self._work_words(a, rate)
         else:
             s = f"Working at the {where} pays {WORK_WAGE} coin about every {hours} hours."
         # "open at all hours": at engine 6, 4B answered "wait" to 0.195 of deliberations, some citing a
@@ -391,11 +393,18 @@ class Economy:
                 a.setdefault("inuse", {})[good] = day
                 self._emit("spent", "rule", a["id"], {"goods": {good: 1}, "on": "work"}, [])
 
-    def _make_good(self, a: dict):
+    def _make_good(self, a: dict, src: dict | None = None):
         """A finished unit of a maker's work goes toward its good while it holds fewer than the good's `hold`, and
         every `work` units make one (`made`). It follows the work, not the yield, so a farmer cuts wood in winter
-        too."""
+        too. make-work-real: in a world with the work key, a unit done at source `src` makes the source's good, as
+        many as its kind `gives` and it still holds, out of its stock, whatever the body's trade; a trade whose good
+        a source gives makes none anywhere else."""
         good = self._good_of(a["role"])
+        work = self._work()
+        if src is not None:
+            good = work["sources"][src["kind"]]["good"]
+        elif work and any(row.get("good") == good for row in work["sources"].values()):
+            return
         if good is None:
             return
         row = self._goods()["items"][good]
@@ -406,11 +415,17 @@ class Economy:
         a["making"] = a.get("making", 0) + 1
         if a["making"] >= row["work"]:
             a["making"] = 0
-            a["inv"][good] += 1
-            mid = self._emit("made", "rule", a["id"], {"goods": {good: 1}},
+            k = 1
+            if src is not None:  # as many as the source gives and holds, and as its hands or the stall have room for
+                room = self._stall_cap(good)[0] - stall["stock"] if full else row["hold"] - a["inv"][good]
+                k = max(1, min(work["sources"][src["kind"]]["gives"], src["stock"], room))
+            a["inv"][good] += k
+            if src is not None:
+                src["stock"] -= k
+            mid = self._emit("made", "rule", a["id"], {"goods": {good: k}, **({} if src is None else {"source": src["id"]})},
                              [a["plan_event"]] if a.get("plan_event") is not None else [])
-            if full:  # step 3a: with its own stock at `hold`, the unit goes to the stall, for the price less one
-                self._stall_sell(a, good, [mid])
+            for _ in range(k if full else 0):  # step 3a: with its own stock at `hold`, a unit goes to the stall, for
+                self._stall_sell(a, good, [mid])  # the price less one
 
     def _stall_sell(self, a: dict, good: str, parents) -> int:
         """One of a's units of `good` goes to the stall (`sell_good`; a farmer's `sell` is of food), which pays one

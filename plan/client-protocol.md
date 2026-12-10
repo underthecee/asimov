@@ -115,6 +115,20 @@ It gets:
   never under one. Each is settled at once with a `receipt` `{goods, coin}` (why "bought good" / "sold good", or
   "none to sell", "no coin", "nothing to sell", "stall full", "not at market"). `good` goes on these two acts
   only; `verbs.act.good` lists the ids.
+  Make work real, step 2, only in a world whose goods have the work key (`--goods --goods-work`):
+  `welcome.world.sources` is the table of source kinds, `[{kind, name, label, doing, job, place, per, room, effort,
+  good?, gives?, stock?, regrow?}]` (a tree gives wood and holds a stock that regrows at dawn; a field plot gives the
+  farmer's food and holds none), and `welcome.world.jobs` the new trades, `[{role, place, of, pct}]`. A view gains
+  `sources`, every source in the body's place or in sight, `[{id, kind, pos, room, working, stock?}]` (`working` is
+  how many bodies are at it now), and `offer.work_at`, the ids of those in reach that have something left and room
+  for one more. `{"action": "work_at", "source": id}` starts the body working there, whatever its trade: a `receipt`
+  `{source, kind, effort}` (why "started", or "nothing there", "not in reach", "nothing left", "no room", "all
+  you can carry"). While it works the view carries `work` `{source, kind, progress, of}`; a unit is done when `progress`
+  reaches `of`, and the wood (a `made` event with `source`) or food (a `produce` event with `source`) lands in the
+  body's hands. Progress is made only while the body stands beside the source, and the work ends with a second
+  `work_at` receipt when the source runs out or the body's place there is lost. Like any order to a held body it
+  lasts until the body's own mind takes the next hour; send it again to keep working. `source` goes on this act
+  only; `verbs.act.source` gives the id range. A `regrew` event `{sources: {id: stock}}` is the dawn's regrowth.
   With deal-1: `offer.offer` lists who an offer can be put to (anyone awake and in reach), and, in a world
   that has things, each `present` entry and each `seen` entry in reach carries `carries`, what is in that
   villager's hands, `[{id, kind}]` (what an offer may ask them for).

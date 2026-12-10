@@ -19,6 +19,7 @@ from asiimov.minds import StubMind
 from asiimov.params import generate_population
 from asiimov.replay import replay
 from asiimov.sim import DAWN, SUB, TICKS_PER_DAY, WORKPLACE, Sim
+from asiimov.goods import JOBS
 from asiimov.things import CARRY, DEFAULTS, FIXTURES, GROWN, THINGS
 from asiimov.worldmap import REACH, SEE, distance, near, own_tiles, place_at
 from test_inhabitant import intent
@@ -155,7 +156,8 @@ def test_things_appear_at_the_first_possess_each_on_its_tile():
     for r in have:
         by[r["kind"]].append(r["at"])
     assert by["stall"] == [places["market"]["anchor"]]
-    assert sorted(place_at(sim.map, t) for t in by["bench"]) == sorted(set(WORKPLACE.values()))
+    # a bench at every workplace of a trade the world is born with (a job of the goods' work key works at a source)
+    assert sorted(place_at(sim.map, t) for t in by["bench"]) == sorted(set(WORKPLACE.values()) - {r["place"] for r in JOBS.values()})
     assert sorted(by["bed"]) == sorted(places[h]["anchor"] for h in homes)
     for kind in GROWN:
         place, n = THINGS[kind]["grows"]

@@ -43,6 +43,10 @@ class Movement:
                             (self.state["tick"] if t is None else t) - 1)
         if "at" in a:
             return list(a["at"])
+        if a.get("src") is not None and a["activity"] == "work":  # make-work-real: at work on a source, it stands
+            spot = self._source_spot(a)                             # at it (derived, as its slot is)
+            if spot is not None:
+                return spot
         if a["place"] not in self._own_tiles:
             self._own_tiles[a["place"]] = own_tiles(self.map, a["place"])
         return slot(self._own_tiles[a["place"]], a["id"])
