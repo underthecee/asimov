@@ -487,11 +487,8 @@ class Contracts:
             items.append((r["id"], f"I promised to {self._plan_verb(c, w)} {self._plan_x(c, True)}." if "at" in c and not c.get("owed")
                           else f"I promised to come and find {w} {due}." if c["kind"] == "come"
                           else f"I owe {w} {offer_side(c['what'])} {due}."))
-        for w in agents:
-            bid = self._broken_to(w, a["id"]) if w["id"] != a["id"] else None
-            b = self.events[bid] if bid is not None else None
-            if b is None or b.kind != "breach":
-                continue
+        for bid in self._unmended(a["id"]):  # own-promises-2: every word it broke and hasn't made good, to anyone
+            b, w = self.events[bid], agents[self.events[bid].data["to"]]
             c = self.events[b.data["contract"]].data["clauses"][b.data["clause"]]
             due = self._plan_x(c)
             items.append((bid, f"I broke my word to {w['name']}: I didn't go to find them {due} as I promised, and "
@@ -572,12 +569,30 @@ class Contracts:
             return "too much to promise"
         return None
 
+    def _unmended(self, by: int, to: int | None = None) -> list[int]:
+        """own-promises-2 (Steering 2026-12-09 13:54Z): every `breach` by which `by` broke its word (to `to`, or to
+        anyone) that no `mended` cites, oldest first, read from the events. A pair may hold any number: contract-3's
+        wronged villager may lend again (its yes halved, by nature), and the belief "broke:<by>" holds only the
+        latest cause. Kept as an index over the log, built forward from the last event read; not world state."""
+        ix = self.__dict__.get("_unmended_ix")
+        if ix is None or ix[0] is not self.events or ix[1] > len(self.events):
+            ix = self.__dict__["_unmended_ix"] = [self.events, 0, {}]
+        held = ix[2]
+        for e in self.events[ix[1]:]:
+            if e.kind == "breach":
+                held.setdefault(e.actor, []).append(e.id)
+            elif e.kind == "mended":
+                b = self.events[e.data["breach"]]
+                if e.data["breach"] in held.get(b.actor, ()):
+                    held[b.actor].remove(e.data["breach"])
+        ix[1] = len(self.events)
+        return [i for i in held.get(by, ()) if to is None or self.events[i].data["to"] == to]
+
     def _broken_to(self, t: dict, by: int) -> int | None:
-        """The `breach` by which `by` broke its word to `t` itself and hasn't made good: the cause of the belief
-        that breach wrote, or None. (One open contract a pair, and no credit from the one wronged, so a pair has
-        at most one.) A breach `t` only heard of is no such thing."""
-        cause = t["belief_causes"].get(f"broke:{by}")
-        return cause if cause is not None and self.events[cause].kind == "breach" else None
+        """The latest `breach` by which `by` broke its word to `t` itself and hasn't made good, or None (_unmended:
+        a pair may hold more than one). A breach `t` only heard of is no such thing."""
+        held = self._unmended(by, t["id"])
+        return held[-1] if held else None
 
     def _wronged(self, t: dict, by: int) -> bool:
         """Whether `by` broke its word to `t` itself and hasn't made good. One it only heard of, or one made good,
@@ -814,7 +829,7 @@ class Contracts:
             b = self.events[m["breach"]]
             o, w = agents[b.actor], agents[b.data["to"]]
             if "walk" in m:  # G2: a broken come is made good by one more walk (_vow_due), not handed over here
-                if tick <= b.tick + days * TICKS_PER_DAY and self._broken_to(w, o["id"]) == b.id:
+                if tick <= b.tick + days * TICKS_PER_DAY and b.id in self._unmended(o["id"], w["id"]):
                     keep.append(m)
                 continue
             if b.tick == tick:  # from the tick after: a "wouldn't" doesn't break and make good at once (Review of #145)
@@ -822,7 +837,7 @@ class Contracts:
                 continue
             if "mine" in m and tick >= (b.tick // TICKS_PER_DAY + 2) * TICKS_PER_DAY:
                 continue  # plans-2a: the player's broken meeting is made good by the end of the next day, or not
-            if tick > b.tick + days * TICKS_PER_DAY or self._broken_to(w, o["id"]) != b.id:
+            if tick > b.tick + days * TICKS_PER_DAY or b.id not in self._unmended(o["id"], w["id"]):
                 continue
             if o["asleep"] or w["asleep"] or not self._near(o, w) \
                     or ("mine" not in m and self._possessed(o) and not self._idle(o)) \
@@ -1049,7 +1064,12 @@ class Contracts:
         r = self._rel(w, o["id"])
         r["affinity"] = min(1000, r["affinity"] + back)
         r["note"], r["cause"] = "paid me late", mid
-        del w["beliefs"][f"broke:{o['id']}"], w["belief_causes"][f"broke:{o['id']}"]
+        rest = self._unmended(o["id"], w["id"])  # own-promises-2: another word it broke to `w` may still stand
+        if rest:  # the belief stands, on the latest of them
+            w["beliefs"][f"broke:{o['id']}"] = f"{o['name']} broke their word to me"
+            w["belief_causes"][f"broke:{o['id']}"] = rest[-1]
+        else:
+            w["beliefs"].pop(f"broke:{o['id']}", None), w["belief_causes"].pop(f"broke:{o['id']}", None)
         w["beliefs"][f"late:{o['id']}"] = f"{o['name']} paid me late"
         w["belief_causes"][f"late:{o['id']}"] = mid
         clause = self.events[b.data["contract"]].data["clauses"][b.data["clause"]]
@@ -1800,7 +1820,7 @@ class Contracts:
             m = next((m for m in held if m["breach"] == holder["mend"]), None)
             if m is not None:
                 held.remove(m)
-                if self._broken_to(b, a["id"]) == holder["mend"]:
+                if holder["mend"] in self._unmended(a["id"], b["id"]):
                     eid = self._mend(a, b, holder["mend"], holder["event"])
         if eid is not None and self._possessed(b) and a["override"] is None:  # beside the body, as `came` stays
             a["override"] = {"do": "stay", "target": None, "place": self._dest(a), "event": eid, "left": LISTEN_TICKS,
