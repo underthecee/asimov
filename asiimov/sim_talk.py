@@ -851,7 +851,7 @@ class Talk:
             rid = (self._trade(x, t, q["src"], cite) if yes != 0
                    else self._receipt(x, q["src"], action, False, "refused", extra=to, parents=cite))
             if yes is not None and (yes == 0 or self.events[rid].data["ok"]):  # the player's own yes or no
-                self._claim(x, t, "trade_met" if yes else "trade_refused", rid, self._input_words(t["role"]))
+                self._claim(x, t, "trade_met" if yes else "trade_refused", rid, self._input_words(t["role"], x, t))
         elif action == "buy_from" and x["inv"]["coin"] < self._price():
             rid = self._receipt(x, q["src"], action, False, "no coin", extra=to, parents=cite)
         elif t["inv"]["food"] <= 1:

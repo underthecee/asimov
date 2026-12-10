@@ -126,13 +126,14 @@ class Recent:
     def feed(self, sim, events):
         agents = sim.state["agents"]
         name = lambda i: agents[i]["name"]
-        goods = lambda role: sim._input_words(role) if role in TRADE_INPUT else "goods"  # economy-1: the good's word
+        items = (sim._goods() or {}).get("items", {})  # step 3b: in a split world a run's need is the good's name
+        goods = lambda role: sim._input_words(role) if role in TRADE_INPUT or role in items else "goods"  # economy-1: the good's word
         for e in events:
             d, a = e.data, e.actor
             if a is None:
                 continue
             if e.kind == "trade_due" and isinstance(d.get("to"), int):
-                self.due[a] = (e.tick, d["to"], goods(agents[d["to"]]["role"]))
+                self.due[a] = (e.tick, d["to"], goods(d["need"] if d.get("need") in items else agents[d["to"]]["role"]))
                 continue
             if e.kind != "receipt":
                 continue
@@ -143,11 +144,11 @@ class Recent:
                 self.refused[a] = e.tick
             line = told(act, why)  # verbs-1: the verb's own line for this outcome, from the verb table
             if line and (who or "{who}" not in line[1] or line[2]):
-                if act == "trade":
-                    self.due.pop(a, None)
+                due = self.due.pop(a, None) if act == "trade" else None
                 role = agents[to]["role"] if who else ""
+                split = due is not None and "split" in (sim._goods() or {})  # step 3b: the good the run was for
                 t = (line[1] if who or line[2] is None else line[2]).format(
-                    a=name(a), who=who, role=role, goods=goods(role))
+                    a=name(a), who=who, role=role, goods=due[2] if split else goods(role))
                 w = WEIGHT[line[0]]
             if t:
                 q = self.by.setdefault(a, deque(maxlen=8))

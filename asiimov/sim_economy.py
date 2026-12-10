@@ -91,10 +91,10 @@ class Economy:
         """economy-1 step 3a, the answer of supply to a price: a maker whose good stands above its posted price takes
         its free hours to work, the more of them the dearer it is, by how much each cares for wealth (DEAR_PULL over
         the coins above posted: 60 at one, 30 at two, 20 at three)."""
-        good = self._good_of(a["role"]) if "goods_stall" in self.state else None
-        if good is None:
-            return False
-        over = self._good_price(good) - self._goods()["items"][good]["price"]
+        goods = self._goods_made(a["role"]) if "goods_stall" in self.state else []
+        if not goods:
+            return False  # step 3b: of the goods a maker makes, the one standing highest above its price pulls
+        over = max(self._good_price(good) - self._goods()["items"][good]["price"] for good in goods)
         return over > 0 and a["need_weights"]["wealth"] * over >= DEAR_PULL
 
     def _farmer_sells(self, a: dict):
@@ -170,8 +170,8 @@ class Economy:
         """The trades whose input a's work needs. economy-1: in a world with goods, the makers of the work goods
         a's trade uses (the goods stake's items, in their recorded order); the trade stake's `needs` are not read."""
         g = self._goods()
-        if g:
-            return [row["maker"] for row in g["items"].values()
+        if g:  # step 3b: in a split world a need is the good itself (_need_of)
+            return [self._need_of(good) for good, row in g["items"].items()
                     if row["use"] == "work" and a["role"] in row["users"] and row["maker"] != a["role"]]
         return list(self.state.get("stakes", {}).get("trade", {}).get("needs", {}).get(a["role"], []))
 
@@ -191,10 +191,29 @@ class Economy:
         """The goods stake (plan/economy-1-design.md), or None: a world where an input is trade-1's day stamp."""
         return self.state.get("stakes", {}).get("goods")
 
-    def _good_of(self, role: str) -> str | None:
-        """The good a trade's work makes in this world, or None."""
+    def _good_of(self, need: str) -> str | None:
+        """The good a need stands for: the good a trade's work makes in this world (the first, where it makes more
+        than one), or None; in a split world (step 3b) a need is a good's own name, and stands for itself."""
         g = self._goods()
-        return next((k for k, row in g["items"].items() if row["maker"] == role), None) if g else None
+        if not g:
+            return None
+        return need if need in g["items"] else next((k for k, row in g["items"].items() if row["maker"] == need), None)
+
+    def _goods_made(self, role: str) -> list[str]:
+        """The goods a trade's work makes in this world, in the table's order: one at most, but in a split world."""
+        g = self._goods()
+        return [k for k, row in g["items"].items() if row["maker"] == role] if g else []
+
+    def _need_of(self, good: str) -> str:
+        """What a villager short of `good` is in need of, as the rules key it (errands, suppliers, beliefs): the
+        good's maker's trade, or in a split world (step 3b: a trade makes more than one good) the good itself."""
+        g = self._goods()
+        return good if "split" in g else g["items"][good]["maker"]
+
+    def _maker_of(self, need: str) -> str:
+        """The trade a need is bought from: the need itself, or the maker of the good it names (step 3b)."""
+        g = self._goods()
+        return g["items"][need]["maker"] if g and need in g["items"] else need
 
     # ------------------------------------------------------------------ the goods stall (economy-1 step 3a)
     def _stall_cap(self, good: str) -> tuple[int, int]:
@@ -261,7 +280,7 @@ class Economy:
             why = "none to sell" if stall["stock"] <= 0 else "no coin"
             return self._receipt(a, eid, action, False, why,
                                  parents=list(stall["buys"]) if why == "none to sell" else self._good_price_cause(good))
-        need = row["maker"]
+        need = self._need_of(good)
         want = units if units is not None else max(1, self._target(a, good) - self._ahead(a, need)) if row["use"] == "work" else 1
         n = min(want, a["inv"]["coin"] // price, stall["stock"])
         stall["stock"] -= n
@@ -343,9 +362,10 @@ class Economy:
         self._goods_stall_moved(target, "sells", rid)
         return rid
 
-    def _input_words(self, role: str) -> str:
-        """What a trade sells another, in words: its good in a world with goods, else trade-1's name for it."""
-        good = self._good_of(role)
+    def _input_words(self, role: str, a: dict | None = None, b: dict | None = None) -> str:
+        """What a trade sells another, in words: its good in a world with goods (step 3b: of a maker of more than
+        one, the one buyer a is at maker b for), else trade-1's name for it."""
+        good = self._sold_to(a, b) if a is not None and self._goods() else self._good_of(role)
         return bare(good) if good is not None else TRADE_INPUT[role]
 
     def _sick_needs(self, a: dict) -> list[str]:
@@ -361,12 +381,12 @@ class Economy:
             return []
         out = []
         for good, row in self._goods()["items"].items():
-            going = any((ag[m]["override"] or {}).get("do") == "trade" and ag[m]["override"]["need"] == row["maker"]
+            going = any((ag[m]["override"] or {}).get("do") == "trade" and ag[m]["override"]["need"] == self._need_of(good)
                         or (ag[m]["override"] or {}).get("good") == good  # step 3a: or on its way to the stall for one
                         for m in fam)
             if (row["use"] == "sick" and a["role"] in row["users"] and row["maker"] != a["role"] and not going
                     and not any(ag[m]["inv"][good] > 0 for m in fam if not self._possessed(ag[m]))):
-                out.append(row["maker"])
+                out.append(self._need_of(good))
         return out
 
     def _ahead(self, a: dict, need: str) -> int:
@@ -382,8 +402,8 @@ class Economy:
 
     def _takes(self, a: dict, good: str) -> int:
         """The units of `good` one unit of a's own good takes when it is made (0: none)."""
-        row = self._wear().get(self._good_of(a["role"]))
-        return row["takes"].get(good, 0) if row else 0
+        return max((self._wear()[g]["takes"].get(good, 0) for g in self._goods_made(a["role"]) if g in self._wear()),
+                   default=0)  # step 3b: of the goods it makes, the one that takes most
 
     def _floor(self, a: dict, good: str) -> int:
         """The units of an input a's work needs in hand: one, or what one unit of its own good takes."""
@@ -393,9 +413,9 @@ class Economy:
         """The units of an input a run brings a up to: `ahead` days of a day's stamp (today's alone while it is
         dear); one of a good that wears; `stock` units' worth of what its own good is made of, dear or not (a day's
         making: a maker that bought for one unit a day made one unit a day)."""
-        t = self._takes(a, good)
-        if t:
-            return t * self._wear()[self._good_of(a["role"])]["stock"]
+        if self._takes(a, good):  # step 3b: a maker of more than one good keeps wood for the one that takes most
+            wear = self._wear()
+            return max(wear[g]["takes"].get(good, 0) * wear[g]["stock"] for g in self._goods_made(a["role"]) if g in wear)
         return 1 if self._good_dear(good) or good in self._wear() else self._goods()["ahead"]
 
     def _lacks(self, a: dict, need: str) -> bool:
@@ -440,22 +460,30 @@ class Economy:
         too. make-work-real: in a world with the work key, a unit done at source `src` makes the source's good, as
         many as its kind `gives` and it still holds, out of its stock, whatever the body's trade; a trade whose good
         a source gives makes none anywhere else."""
-        good = self._good_of(a["role"])
+        made = self._goods_made(a["role"])
         work = self._work()
         if src is not None:
-            good = work["sources"][src["kind"]]["good"]
-        elif work and any(row.get("good") == good for row in work["sources"].values()):
+            made = [work["sources"][src["kind"]]["good"]]
+        elif work and any(row.get("good") in made for row in work["sources"].values()):
             return
-        if good is None:
+        # a held body's hands sell nothing by rule: selling to the stall is the player's act. step 3a: a bench with
+        # nothing to make a good of makes none of it. step 3b: of the goods a trade makes, the unit goes to the one
+        # it can make that it holds fewest of; with every one at its `hold`, to the one the stall is shortest of
+        pick = None
+        for i, g in enumerate(made):
+            r, st = self._goods()["items"][g], self.state.get("goods_stall", {}).get(g)
+            at_hold = a["inv"][g] >= r["hold"]
+            if at_hold and (st is None or st["stock"] >= self._stall_cap(g)[0] or self._possessed(a)):
+                continue
+            tk = self._wear().get(g, {}).get("takes", {}) if src is None else {}
+            if any(a["inv"][m] < n for m, n in tk.items()):
+                continue
+            key = (1, st["stock"] * 1000 // self._stall_cap(g)[0], i) if at_hold else (0, a["inv"][g], i)
+            if pick is None or key < pick[0]:
+                pick = (key, g, r, st, at_hold, tk)
+        if pick is None:
             return
-        row = self._goods()["items"][good]
-        stall = self.state.get("goods_stall", {}).get(good)
-        full = a["inv"][good] >= row["hold"]
-        if full and (stall is None or stall["stock"] >= self._stall_cap(good)[0] or self._possessed(a)):
-            return  # a held body's hands sell nothing by rule: selling to the stall is the player's act
-        takes = self._wear().get(good, {}).get("takes", {}) if src is None else {}
-        if any(a["inv"][m] < n for m, n in takes.items()):
-            return  # step 3a: a bench with nothing to make it of makes nothing
+        _, good, row, stall, full, takes = pick
         a["making"] = a.get("making", 0) + 1
         if a["making"] >= row["work"]:
             a["making"] = 0
@@ -555,6 +583,21 @@ class Economy:
         self._keep(a, b, eid)
         return rid
 
+    def _sold_to(self, a: dict, b: dict) -> str | None:
+        """The good of maker b's that a buys from it: b's one good; where b's trade makes more than one (step 3b),
+        the need a's run is on (a rule's errand names it), else the first b makes that a's trade uses and b has a
+        unit of to sell, else the first such it makes, else the first b has to sell, else b's first."""
+        made = self._goods_made(b["role"])
+        if len(made) <= 1:
+            return made[0] if made else None
+        need = (a.get("override") or {}).get("need")
+        if need in made:
+            return need
+        items = self._goods()["items"]
+        mine = [g for g in made if a["role"] in items[g]["users"]]
+        return next((g for g in mine if self._sellable(b, g) > 0), None) or (mine[0] if mine else None) \
+            or next((g for g in made if self._sellable(b, g) > 0), made[0])
+
     def _goods_trade(self, a: dict, b: dict, eid: int, parents=(), action: str = "trade",
                      units: int | None = None) -> int:
         """trade-1's buy in a world with goods: a buys b's good from what b holds, at the good's posted price a
@@ -572,8 +615,9 @@ class Economy:
         if action == "trade" and held.get("says"):
             self._note(b["id"], f'{a["name"]} came to me and said: "{held["says"]}"')
             self._emit("said_choose", "rule", a["id"], {"to": b["id"], "says": held["says"], "act": held["how"]}, [eid])
-        g, need = self._goods(), b["role"]
-        good = self._good_of(need)
+        g = self._goods()
+        good = self._sold_to(a, b)
+        need = self._need_of(good)  # b's trade, or in a split world the good itself (step 3b)
         row = g["items"][good]
         price = self._good_price(good)  # step 3a: the stall's price is the village's, a maker's own sale too
         # step 3b: a household that can pay draws its purse only before a unit for sale; where the maker has none,
@@ -632,15 +676,15 @@ class Economy:
         s = sup.get(need)
         if s is not None and not a.get("supply_failed", {}).get(need):
             return ag[s]
-        load = self.state["trade_load"]
-        cands = [o["id"] for o in ag if o["role"] == need and o["family"] != a["family"] and o["id"] != s]
+        load, role = self.state["trade_load"], self._maker_of(need)  # step 3b: a need may be a good's own name
+        cands = [o["id"] for o in ag if o["role"] == role and o["family"] != a["family"] and o["id"] != s]
         if not cands and self._work():  # make-work-real: a trade of one or two (a small village's woodcutters) is
             # still gone to. Without this a buyer whose only maker once had none never tried again, and never
             # reached the stall either (a run that fails "none to sell" is what sends it there): the same maker
             # again, or one of its own family where there is no other.
             if s is not None:
                 return ag[s]
-            cands = [o["id"] for o in ag if o["role"] == need and o["id"] != a["id"]]
+            cands = [o["id"] for o in ag if o["role"] == role and o["id"] != a["id"]]
         if not cands:
             return None
         good = self._good_of(need)  # economy-1: makers with a unit to sell come first (at 8B some barely work)

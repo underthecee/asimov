@@ -1568,7 +1568,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 if do == "trade" and holder.get("asked") is not None:
                     return  # its buy waits on the player's answer (player-ask-1); _settle_ask ends the step
                 if do == "trade" and self._awaits_answer(b) and holder.get("how") not in KIN_ACTS and (
-                        not self._goods() or self._sellable(b, self._good_of(b["role"])) > 0):  # economy-1: none
+                        not self._goods() or self._sellable(b, self._sold_to(a, b)) > 0):  # economy-1: none
                     # to sell is no question for the player; the run fails at once (_goods_trade)
                     rid = self._hold_ask(a, b, "trade", holder["event"])
                     if self.events[rid].kind == "ask":
