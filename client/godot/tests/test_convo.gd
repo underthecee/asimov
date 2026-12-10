@@ -452,6 +452,64 @@ func _init() -> void:
 	cw.client.view["tick"] = 150
 	cw._update_thread()
 	check(cw.talked_to.is_empty() and cw._talked_day == 1, "yesterday's talk kept on a new morning: %s" % [cw.talked_to])
+	# Lane 10A layout regression: with a realistic 6-pick + Back deal open, the bottom dock grows upward from its
+	# foot and stays inside the viewport at 1024x640, 800x600 and 640x480 (including its chat line slot).
+	var sv := SubViewport.new()
+	sv.size = Vector2i(1024, 640)
+	root.add_child(sv)
+	var sv_layer := CanvasLayer.new()
+	sv.add_child(sv_layer)
+	var sv_chat := VBoxContainer.new()
+	var sv_back := PanelContainer.new()
+	sv_chat.add_child(sv_back)
+	var sv_line := LineEdit.new()
+	sv_chat.add_child(sv_line)
+	sv_layer.add_child(sv_chat)
+	var sv_ctl := FakeCtl.new()
+	sv_ctl.ui = {"chat": sv_chat, "chat_back": sv_back, "talk_line": sv_line}
+	sv_ctl.client.view = ctl.client.view
+	sv_ctl.client.seen_events = evs
+	sv_ctl.promises = book
+	sv_ctl.deal = {"to": 4, "shape": "buy", "due": 0}
+	sv_ctl.e_sofar = "Buying food from Ari Kaor, hand to hand"
+	sv_ctl.e_head = "How much food do you want?"
+	for k in range(1, 7):
+		sv_ctl.e_items.append({"label": "%d food" % k, "action": "deal", "target": 4})
+	sv.add_child(sv_ctl)
+	var sv_stage = ConvoStage.new()
+	sv_stage.ctl = sv_ctl
+	sv_stage.build()
+	sv_layer.add_child(sv_stage)
+	sv_stage.open(4, false)
+	var deal_h_800 := 0.0
+	for vp in [Vector2i(1024, 640), Vector2i(800, 600), Vector2i(640, 480)]:
+		sv.size = vp
+		await process_frame
+		sv_stage.relayout()
+		sv_stage._refresh()
+		await process_frame
+		await process_frame
+		var foot: float = sv_stage.position.y + sv_stage.size.y
+		var right_e: float = sv_stage.position.x + sv_stage.size.x
+		var slot_r: Rect2 = sv_stage._slot.get_global_rect()
+		if vp.x == 800:
+			deal_h_800 = sv_stage.size.y
+		check(foot <= float(vp.y) + 0.5, "deal stage ran off bottom at %s: y=%.1f h=%.1f foot=%.1f" % [vp, sv_stage.position.y, sv_stage.size.y, foot])
+		check(sv_stage.position.x >= 0.0 and right_e <= float(vp.x) + 0.5, "deal stage ran off side at %s: x=%.1f w=%.1f" % [vp, sv_stage.position.x, sv_stage.size.x])
+		check(sv_stage.position.y >= 40.0, "deal stage grew over the top of the screen at %s: y=%.1f" % [vp, sv_stage.position.y])
+		check(slot_r.end.y <= float(vp.y) + 0.5, "chat slot ran off bottom at %s: %s" % [vp, slot_r])
+	# closing the deal restores the compact dock height without leaving stale growth behind
+	sv.size = Vector2i(800, 600)
+	await process_frame
+	sv_ctl.e_items = []
+	sv_ctl.e_head = ""
+	sv_ctl.deal = {}
+	sv_stage._refresh()
+	await process_frame
+	check(sv_stage.position.y + sv_stage.size.y <= 600.5 and sv_stage.size.y < deal_h_800 - 40.0,
+			"stage stayed overgrown after deal closed: %s vs deal %.1f" % [sv_stage.size, deal_h_800])
+	sv_stage.close()
+	sv.free()
 	cw.free()
 	stage.free()
 	layer.free()

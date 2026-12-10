@@ -906,9 +906,26 @@ static func _fit(s: String, fs: int, w: float) -> String:
 	return s.strip_edges() + "\u2026"
 
 
+static func unprompted_cue_pos(size: Vector2, hints_rect: Rect2, convo_rect: Rect2, hud_bottom: float = 0.0) -> Dictionary:
+	## Where the "X spoke to you · Enter to reply" whisper sits: above an open bottom-docked stage (clear of its
+	## 40px portrait popup), else beside the bottom-left keys plate (or over it on narrow screens).
+	if convo_rect.size.x > 0.0:
+		var x := maxf(16.0, convo_rect.position.x)
+		var y := maxf(hud_bottom + Look.FS + 28.0, convo_rect.position.y - 56.0)
+		return {"pos": Vector2(x, y), "room": maxf(40.0, size.x - x - 16.0)}
+	var x := hints_rect.end.x + 14.0 if hints_rect.size.x > 0.0 else 16.0
+	var y := hints_rect.position.y + 21.0 if hints_rect.size.x > 0.0 else size.y - 21.0
+	var room := size.x * 0.46 - x
+	if room < 140.0:
+		x = 16.0
+		y = hints_rect.position.y - 8.0 if hints_rect.size.x > 0.0 else size.y - 50.0
+		room = size.x - 32.0
+	return {"pos": Vector2(x, y), "room": maxf(40.0, room)}
+
+
 func _draw_unprompted_cue(now: float, size: Vector2, feet: Dictionary) -> void:
-	## Lane 9: someone called out to you of their own accord: a whisper beside the keys says who, and that Enter
-	## answers, fading out over its last 2 seconds (the ring at their feet is drawn with the others, under people).
+	## Lane 9: someone called out to you of their own accord: a whisper says who, and that Enter answers, fading
+	## out over its last 2 seconds (the ring at their feet is drawn with the others, under people).
 	var who := _called_by(now, CALL_S)
 	if who < 0 or not feet.has(who) or _convo_on(who) or player.chat_open:
 		return
@@ -916,14 +933,10 @@ func _draw_unprompted_cue(now: float, size: Vector2, feet: Dictionary) -> void:
 	var a := clampf(left / 2.0, 0.0, 1.0) * Look.ease_out((CALL_S - left) / 0.25)
 	var nm := str(player.names.get(who, "Someone")).split(" ")[0]
 	var line := "%s spoke to you  \u00b7  Enter to reply" % nm
-	var x := _hints_rect.end.x + 14.0 if _hints_rect.size.x > 0.0 else 16.0
-	var y := _hints_rect.position.y + 21.0 if _hints_rect.size.x > 0.0 else size.y - 21.0
-	var room := size.x * 0.46 - x  # beside the keys, short of the pockets' plate at the bottom centre (cut to fit)
-	if room < 140.0:  # a narrow screen: just over the keys' plate instead
-		x = 16.0
-		y = _hints_rect.position.y - 8.0 if _hints_rect.size.x > 0.0 else size.y - 50.0
-		room = size.x - 32.0
-	_shadowed(Vector2(x, y), _fit(line, Look.FS, maxf(40.0, room)), Look.FS, Color(1, 1, 1, 0.95 * a))
+	var convo = player.get("convo")
+	var convo_rect := Rect2(convo.position, convo.size) if convo != null and convo.visible else Rect2()
+	var at := unprompted_cue_pos(size, _hints_rect, convo_rect, _hud_bottom)
+	_shadowed(at["pos"], _fit(line, Look.FS, float(at["room"])), Look.FS, Color(1, 1, 1, 0.95 * a))
 
 
 func _draw_story_thread(now: float, size: Vector2, feet: Dictionary) -> void:

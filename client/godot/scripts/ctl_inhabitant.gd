@@ -216,7 +216,9 @@ func _build_slice_c(args: Dictionary) -> void:
 	arc.beat_on = Arc.beat_enabled(args, game)
 	arc.build()
 	layer.add_child(arc)
-	client.failed.connect(func(_r): arc.show_recap(true))
+	client.failed.connect(func(_r):
+		awaiting_reply.clear()
+		arc.show_recap(true))
 	var map = get_parent().get("map") if get_parent() != null else null
 	if map != null:  # a meeting near in time, somewhere else: a chevron at the screen's edge toward it
 		map.overlays.append(func(ci):

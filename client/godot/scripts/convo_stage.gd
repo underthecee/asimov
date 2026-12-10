@@ -43,6 +43,10 @@ var target_id := -1
 var expr := "neutral"
 var heard := []                # [tick, who, to, text]: words heard near you, kept for the thread (to: id or -1)
 var _face: Control
+var _face_anchor: Control
+var _cols: HBoxContainer
+var _left: VBoxContainer
+var _right: VBoxContainer
 var _name: Label
 var _role: Label
 var _doing: Label
@@ -51,6 +55,7 @@ var _strip_box: PanelContainer
 var _thread: RichTextLabel
 var _thinking: Label
 var _deal_head: Label
+var _deal_scroll: ScrollContainer
 var _deal_chips: HFlowContainer
 var _chips: VBoxContainer
 var _starter_row: HFlowContainer
@@ -72,6 +77,7 @@ var _sig := []                # what _refresh last ran on (_signature): a frame 
 var _sig_view = null
 var _sig_at := -1.0
 var _face_key := ""
+var _had_e := false
 
 
 # ---------------------------------------------------------------- what the stage shows (pure, tests/test_convo.gd)
@@ -329,29 +335,31 @@ func _draw() -> void:
 func build() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	clip_contents = false
+	grow_vertical = Control.GROW_DIRECTION_BEGIN
+	grow_horizontal = Control.GROW_DIRECTION_BOTH
 	add_theme_stylebox_override("panel", Look.dock_box(34.0, 24.0))
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	visible = false
 
 	# Three-column airy bottom dock: [portrait popup + identity] | [thread + starters + input] | [bare right verbs]
-	var cols := HBoxContainer.new()
-	cols.clip_contents = false
-	cols.add_theme_constant_override("separation", 28)
-	add_child(cols)
+	_cols = HBoxContainer.new()
+	_cols.clip_contents = false
+	_cols.add_theme_constant_override("separation", 28)
+	add_child(_cols)
 
 	# Left column: top spacer hosts the 3B portrait popup breaking cleanly above the dock rail, name & role below
-	var left := VBoxContainer.new()
-	left.clip_contents = false
-	left.custom_minimum_size = Vector2(132.0, 0.0)
-	left.alignment = BoxContainer.ALIGNMENT_BEGIN
-	left.add_theme_constant_override("separation", 3)
-	cols.add_child(left)
+	_left = VBoxContainer.new()
+	_left.clip_contents = false
+	_left.custom_minimum_size = Vector2(132.0, 0.0)
+	_left.alignment = BoxContainer.ALIGNMENT_BEGIN
+	_left.add_theme_constant_override("separation", 3)
+	_cols.add_child(_left)
 	var fbox := FACE + 12.0
-	var face_anchor := Control.new()
-	face_anchor.clip_contents = false
-	face_anchor.custom_minimum_size = Vector2(132.0, fbox - PORTRAIT_LIFT - 10.0)
-	face_anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	left.add_child(face_anchor)
+	_face_anchor = Control.new()
+	_face_anchor.clip_contents = false
+	_face_anchor.custom_minimum_size = Vector2(132.0, fbox - PORTRAIT_LIFT - 10.0)
+	_face_anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_left.add_child(_face_anchor)
 	_face = Control.new()
 	_face.size = Vector2(fbox, fbox)
 	_face.position = Vector2((132.0 - fbox) / 2.0, -24.0 - PORTRAIT_LIFT)
@@ -359,33 +367,36 @@ func build() -> void:
 	_face.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_face.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_face.draw.connect(_draw_face)
-	face_anchor.add_child(_face)
+	_face_anchor.add_child(_face)
 	_name = Label.new()
 	_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_name.add_theme_color_override("font_color", Look.DOCK_TEXT)
 	_name.add_theme_font_override("font", Look.bold())
 	_name.add_theme_font_size_override("font_size", Look.FS)
 	_name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	left.add_child(_name)
+	_left.add_child(_name)
 	_role = Label.new()
 	_role.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_role.add_theme_color_override("font_color", Look.DOCK_DIM)
 	_role.add_theme_font_size_override("font_size", Look.FS_SMALL - 1)
-	left.add_child(_role)
+	_left.add_child(_role)
 	_doing = Label.new()
 	_doing.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_doing.add_theme_color_override("font_color", Color(Look.DOCK_DIM, 0.85))
 	_doing.add_theme_font_size_override("font_size", Look.FS_SMALL - 2)
 	_doing.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_doing.max_lines_visible = 1
-	left.add_child(_doing)
+	_left.add_child(_doing)
 
 	# Center column: promise strip (only when open promises exist), scrollable dialogue, starters, underlined input
 	var mid := VBoxContainer.new()
 	mid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mid.add_theme_constant_override("separation", 7)
-	cols.add_child(mid)
+	_cols.add_child(mid)
 	_strip = _rich(false)
+	_strip.fit_content = false
+	_strip.scroll_active = true
+	_strip.custom_minimum_size = Vector2(0.0, 22.0)
 	_strip_box = PanelContainer.new()
 	var ssb := StyleBoxFlat.new()
 	ssb.bg_color = Color(0, 0, 0, 0)
@@ -397,6 +408,7 @@ func build() -> void:
 	_strip_box.add_child(_strip)
 	mid.add_child(_strip_box)
 	_thread = _rich(true)
+	_thread.custom_minimum_size = Vector2(0.0, 36.0)
 	mid.add_child(_thread)
 	_thinking = Label.new()
 	_thinking.add_theme_color_override("font_color", Look.WARM)
@@ -410,11 +422,19 @@ func build() -> void:
 	_deal_head.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_deal_head.visible = false
 	mid.add_child(_deal_head)
+	_deal_scroll = ScrollContainer.new()
+	_deal_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_deal_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_deal_scroll.custom_minimum_size = Vector2(0.0, 62.0)
+	_deal_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_deal_scroll.visible = false
+	mid.add_child(_deal_scroll)
 	_deal_chips = HFlowContainer.new()
+	_deal_chips.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_deal_chips.add_theme_constant_override("h_separation", 14)
 	_deal_chips.add_theme_constant_override("v_separation", 4)
 	_deal_chips.visible = false
-	mid.add_child(_deal_chips)
+	_deal_scroll.add_child(_deal_chips)
 	_starter_row = HFlowContainer.new()  # directly above _slot (test_convo.gd: get_index() == _slot.get_index() - 1)
 	_starter_row.add_theme_constant_override("h_separation", 18)
 	_starter_row.add_theme_constant_override("v_separation", 2)
@@ -435,21 +455,21 @@ func build() -> void:
 	_slot.add_child(_hint)
 
 	# Right column: quiet close button + right-aligned bare verbs (scrollable if many acts offered)
-	var right := VBoxContainer.new()
-	right.custom_minimum_size = Vector2(152.0, 0.0)
-	right.add_theme_constant_override("separation", 4)
-	cols.add_child(right)
+	_right = VBoxContainer.new()
+	_right.custom_minimum_size = Vector2(152.0, 0.0)
+	_right.add_theme_constant_override("separation", 4)
+	_cols.add_child(_right)
 	var close_b := Look.verb_button("×", false, HORIZONTAL_ALIGNMENT_RIGHT)
 	close_b.add_theme_font_size_override("font_size", Look.FS + 2)
 	close_b.tooltip_text = "Leave the conversation (Esc)"
 	close_b.size_flags_horizontal = Control.SIZE_SHRINK_END
 	close_b.pressed.connect(close)
-	right.add_child(close_b)
+	_right.add_child(close_b)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	right.add_child(scroll)
+	_right.add_child(scroll)
 	_chips = VBoxContainer.new()
 	_chips.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_chips.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -537,7 +557,26 @@ static func e_heading(e_items: Array, them: int, near_to: int, names: Dictionary
 func relayout() -> void:
 	if not is_inside_tree():
 		return
-	var r := dock_rect(get_viewport_rect().size)
+	var vp := get_viewport_rect().size
+	if vp.x <= 0.0 or vp.y <= 0.0:
+		return
+	var r := dock_rect(vp)
+	var compact := vp.x < 720.0
+	var pad_x := 18.0 if compact else 34.0
+	var pad_y := 16.0 if compact else 24.0
+	add_theme_stylebox_override("panel", Look.dock_box(pad_x, pad_y))
+	if _cols != null:
+		_cols.add_theme_constant_override("separation", 14 if compact else 28)
+	var lw := 104.0 if compact else 132.0
+	var fbox := FACE + 12.0
+	if _left != null:
+		_left.custom_minimum_size = Vector2(lw, 0.0)
+	if _face_anchor != null:
+		_face_anchor.custom_minimum_size = Vector2(lw, fbox - PORTRAIT_LIFT - 10.0)
+	if _face != null:
+		_face.position = Vector2((lw - fbox) / 2.0, -pad_y - PORTRAIT_LIFT)
+	if _right != null:
+		_right.custom_minimum_size = Vector2(116.0 if compact else 152.0, 0.0)
 	anchor_left = 0.0
 	anchor_right = 0.0
 	anchor_top = 0.0
@@ -739,6 +778,7 @@ func _refresh() -> void:
 			var dock_lines: Array = plines.slice(0, STRIP_MAX).map(func(l): return Look.dock_ink(str(l)))
 			if plines.size() > STRIP_MAX:
 				dock_lines.append("[color=#%s]+%d more in Journal (J)[/color]" % [Look.DOCK_DIM.to_html(false), plines.size() - STRIP_MAX])
+			_strip.custom_minimum_size = Vector2(0.0, 22.0 if dock_lines.size() == 1 else 40.0)
 			_strip.text = "\n".join(dock_lines)
 		else:
 			_strip.text = ""
@@ -842,7 +882,12 @@ func _build_chips(chips: Array, has_e: bool) -> void:
 			box.remove_child(c)
 			c.queue_free()
 	_deal_head.visible = has_e
+	_deal_scroll.visible = has_e
 	_deal_chips.visible = has_e
+	if has_e != _had_e:
+		_had_e = has_e
+		if visible:
+			relayout()
 	if has_e:  # any active E list (deal terms or plain Here list) renders in the stage so it is never hidden under it
 		var is_deal := str(ctl.e_head) != ""
 		if is_deal:

@@ -152,6 +152,17 @@ func _init() -> void:
 	var w3 := MapView.waiting_on({}, {}, {9: true})
 	check(w3[0] is int, "awaiting's ids aren't ints")
 
+	# 9. Unprompted whisper clears the bottom-docked conversation stage (and its 40px portrait popup).
+	var hints := Rect2(12, 758, 360, 32)
+	var closed := MapView.unprompted_cue_pos(view, hints, Rect2(), 110.0)
+	check(closed["pos"].x > hints.end.x and is_equal_approx(closed["pos"].y, hints.position.y + 21.0), "whisper without convo: %s" % [closed])
+	var dock := Rect2(124, 550, 1032, 224)
+	var open_c := MapView.unprompted_cue_pos(view, Rect2(), dock, 110.0)
+	check(open_c["pos"].y <= dock.position.y - 50.0 and open_c["pos"].y > 110.0, "whisper didn't clear bottom dock + portrait popup: %s" % [open_c])
+	check(open_c["pos"].x >= 16.0 and float(open_c["room"]) >= 200.0, "whisper width over dock: %s" % [open_c])
+	var tight := MapView.unprompted_cue_pos(Vector2(640, 480), Rect2(), Rect2(20, 260, 600, 194), 100.0)
+	check(tight["pos"].y <= 260.0 - 50.0 and tight["pos"].y >= 100.0, "whisper on narrow screen with dock: %s" % [tight])
+
 	if bad.is_empty():
 		print("test_living_world: OK")
 		quit(0)
