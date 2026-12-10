@@ -57,7 +57,7 @@ LIFE_KINDS = ("turn", "appraise", "dawn", "night")
 ATTEMPT = {"appraise": 11, "dawn": 12, "night": 13}  # how replay finds the round's calls (minds.mind_key)
 WRAP_KINDS = ("plan", "deliberate", "answer", "reflect", "choose")  # the engine's calls that see the life block
 WAITS = ("see", "noon", "dusk", "hungry", "free")
-STRENGTH = {"faint": 1, "clear": 2, "strong": 3}
+STRENGTH = {"none": 0, "faint": 1, "clear": 2, "strong": 3}
 STRENGTH_WORDS = {1: "fading", 2: "clear", 3: "strong"}
 SAY_CHARS, NOTE_CHARS, DO_CHARS = 240, 200, 120
 NOBODY = "nobody"
@@ -94,13 +94,17 @@ def how(kind: str, cfg: dict) -> str:
                   "- Words move nothing: food and coin change hands only through an action. Speak only of things that "
                   "happened; how you feel about them is yours to say."]
     elif kind == "appraise":
-        shape = ['"feeling":"..."', '"about":"NAME or nobody"', '"strength":"faint|clear|strong"', '"because":"..."'] \
+        shape = ['"strength":"none|faint|clear|strong"', '"feeling":"..."', '"about":"NAME or nobody"', '"because":"..."'] \
             + (['"note":"..."'] if note else []) \
             + (['"wait_for":"see|noon|dusk|hungry|free|nothing"', '"wait_who":"NAME or nobody"', '"wait_do":"..."']
                if wait else [])
         lines += ["Reply with JSON only: {" + ",".join(shape) + "}",
-                  "- feeling: in a few words, how what just happened leaves you feeling. about: the person it is about, "
-                  "or nobody. because: the thing that happened, in your words. Only what happened; invent nothing."]
+                  "- strength: how much what just happened matters to you. Most of what people say in a day is ordinary "
+                  "and leaves nothing behind: for that, use none, and \"\" for feeling. It matters when it touches "
+                  "something you care about, for better or for worse.",
+                  "- feeling: in a few words, how it leaves you feeling. It can be warm, cold or mixed: whatever is true "
+                  "for you. about: the person it is about, or nobody. because: the thing that happened, in your words. "
+                  "Only what happened; invent nothing."]
     elif kind == "dawn":
         lines += ['Reply with JSON only: {"waits":[{"for":"see|noon|dusk|hungry|free","who":"NAME or nobody","do":"..."}]}',
                   "- waits: up to 3 moments today when you want to stop what you are doing and decide for yourself "
@@ -176,8 +180,8 @@ def life_schema(req: MindRequest) -> dict:
                  "action": {"type": "string", "enum": list(lf["offer"])},
                  "target": {"type": "string", "enum": _names(v, "people")}, **extra}
     elif req.kind == "appraise":
-        props = {"feeling": s, "about": {"type": "string", "enum": _names(v, "about")},
-                 "strength": {"type": "string", "enum": list(STRENGTH)}, "because": s, **extra}
+        props = {"strength": {"type": "string", "enum": list(STRENGTH)}, "feeling": s,
+                 "about": {"type": "string", "enum": _names(v, "about")}, "because": s, **extra}
     elif req.kind == "dawn":
         props = {"waits": {"type": "array", "maxItems": 3, "items": {
             "type": "object", "properties": {"for": {"type": "string", "enum": list(WAITS)},
@@ -502,7 +506,7 @@ class LivingSim(Sim):
         view["life"]["about"] = list(about)
         view["life"]["items"] = [i["text"] for i in items]
         situation = (self._head(a, view) + "\nThis just happened:\n" + "\n".join(f"- {i['text']}" for i in items)
-                     + "\nWhat does it mean to you, and how does it leave you feeling?")
+                     + "\nDoes it matter to you? If it does, how does it leave you feeling?")
         query = " ".join(i["text"] for i in items)
         self.lives.append((a["id"], "appraise", *self._file(
             a, "appraise", view, situation, [i["event"] for i in items if i["event"] is not None],
@@ -511,7 +515,7 @@ class LivingSim(Sim):
     def _appraise_apply(self, a: dict, eid: int, out: dict | None, about: dict, people: dict):
         out, lf, cfg = out or {}, a["life"], self._life()
         feeling = out.get("feeling")
-        if isinstance(feeling, str) and feeling.strip():
+        if isinstance(feeling, str) and feeling.strip() and STRENGTH.get(out.get("strength"), 2):  # none: nothing is kept
             who = about.get(out.get("about"))
             f = {"about": who, "feeling": " ".join(feeling.split())[:80],
                  "because": " ".join(str(out.get("because", "")).split())[:160],
@@ -748,12 +752,14 @@ class LifeStub(StubMind):
         elif req.kind == "appraise":
             bad = any(w in " ".join(lf["items"]).lower() for w in ("liar", "cheat", "robbed", "refused", "never came", "did not hand"))
             who = lf["about"][0] if lf["about"] else NOBODY
-            out = {"feeling": "hurt, wary" if bad else "warm, glad", "about": who,
-                   "strength": "strong" if bad else "clear", "because": lf["items"][0][:120]}
+            good = any(w in " ".join(lf["items"]).lower() for w in ("gave you", "for you", "handed you", "kept"))
+            out = {"strength": "strong" if bad else "clear" if good else "none",
+                   "feeling": "hurt, wary" if bad else "warm, glad" if good else "", "about": who,
+                   "because": lf["items"][0][:120]}
             if lf["cfg"]["self"]:
                 out["note"] = f"{who}: {'be careful' if bad else 'good to me'}"
             if lf["cfg"]["triggers"] == "self":
-                out.update({"wait_for": "see" if who != NOBODY and who in people else "nothing", "wait_who": who if who in people else NOBODY,
+                out.update({"wait_for": "see" if (bad or good) and who != NOBODY and who in people else "nothing", "wait_who": who if who in people else NOBODY,
                             "wait_do": "bring it up" if bad else "thank them"})
         else:
             why, who = lf["why"], lf.get("who")
