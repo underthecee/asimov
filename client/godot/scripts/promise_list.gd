@@ -58,7 +58,9 @@ static func by(c: Dictionary, tick: int) -> String:
 	## A clause's due time in words. come-2 (engine 68): a promise to come is held to the engine's own deadline, a
 	## day or more after the words, whatever time they named, so it says "at the latest" (the 67 AI playtest read
 	## "this evening" as "by bedtime tomorrow").
-	if c.get("at") != null:  # plans-1: the place and the time the words named: "in the woods at dusk today"
+	if c.get("at") != null and (c.get("due") != null or str(c.get("kind", "hand")) == "come"):
+		# plans-1: the place and the time the words named: "in the woods at dusk today" (plans-2b: not once a
+		# promise to bring was waited for alone: it is then owed when you next meet)
 		var at := int(c["at"])
 		var days: int = at / DAY - tick / DAY
 		var day := "today" if days == 0 else ("tomorrow" if days == 1 else "on Day %d" % [at / DAY + 1])
