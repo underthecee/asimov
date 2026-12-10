@@ -27,6 +27,9 @@ const FACING_ROW := {"down": 0, "left": 1, "right": 2, "up": 3}  # face_toward's
 const FACING_WAY := ["down", "left", "right", "up"]
 const TURN_S := 10.0         # Lane 9: someone who spoke to you unprompted stays turned to you this long
 const CALL_S := 12.0         # ... and is marked as the one who called out to you this long
+const HUNGRY_MOOD := 700     # Lane 10A: a villager this hungry (the engine's 0-1000 meter, hunger_word's "hungry") looks worried
+const MOODS := {"happy": "happy", "glad": "happy", "warm": "happy", "grateful": "happy", "worried": "worried",
+		"anxious": "worried", "upset": "worried", "tense": "worried", "angry": "worried", "tired": "tired", "weary": "tired"}
 
 var model: WorldModel
 var client: LiveClient = null
@@ -56,6 +59,7 @@ var _last_tile := {}         # clean view: id -> where they were drawn last fram
 var _wait_since := {}        # Lane 9: id -> since when you wait on their answer (a bubble born after it ends the wait)
 var _hud_bottom := 0.0       # Lane 9: where the top left plate ends this frame (the story line sits under it)
 var _hints_rect := Rect2()   # Lane 9: the keys' plate at the bottom left (the call-out whisper sits beside it)
+var _hud_rect := Rect2()     # Lane 10A: the top left plate this frame (the edge compass keeps off it)
 
 # The clean view's frame for what draws over the map (the village map, the journal): where the map was drawn this
 # frame (lo, pixels a tile k, origin), where each person's feet are and each thing lies, on screen, and (slice B)
@@ -352,7 +356,7 @@ func _draw_game() -> void:
 	drawn_at = {}
 	var feet := {}    # id -> where they stand on screen
 	var tiles := {}   # id -> the engine's tile
-	var people := []  # [feet, id, role, asleep, how far off the ground mid-step, what they carry]: drawn back to front
+	var people := []  # [feet, id, role, asleep, how far off the ground mid-step, what they carry, walking]: back to front
 	var named := []   # those near enough to be named over their heads
 	var shared := {}  # tile -> how many are drawn on it: two on one tile fan out, for drawing only
 	var glides := {}
@@ -368,7 +372,7 @@ func _draw_game() -> void:
 		feet[id] = spot
 		tiles[id] = tile
 		people.append([spot, id, str(p.get("role", "")), bool(p.get("asleep", false)), _step(now, id, px) if d > 0.02 else 0.0,
-				_carrying(p.get("carries", ""))])
+				_carrying(p.get("carries", "")), d > 0.02])
 		if tile.distance_to(me) <= Game.NAME_TILES:
 			named.append(id)
 	_glide = glides
@@ -391,12 +395,13 @@ func _draw_game() -> void:
 		feet[id] = spot
 		tiles[id] = tile
 		people.append([spot, id, str(p.get("role", "")), bool(p.get("asleep", false)),
-				_step(now, id, px) if p.has("track") and not stopped.has(id) else 0.0, _carrying(p.get("carries", ""))])
+				_step(now, id, px) if p.has("track") and not stopped.has(id) else 0.0, _carrying(p.get("carries", "")), moving.has(id)])
 		if p.get("reach", false) or hail.has(id) or stopped.has(id):
 			named.append(id)
 	var me_id := int(client.me["id"])
-	people.append([at, me_id, str(client.me.get("role", "")), bool(v["asleep"]), _step(now, me_id, px) if me.distance_to(_me_last) > 0.0005 else 0.0,
-			_carrying(v.get("carried", []))])
+	var me_walks := me.distance_to(_me_last) > 0.0005
+	people.append([at, me_id, str(client.me.get("role", "")), bool(v["asleep"]), _step(now, me_id, px) if me_walks else 0.0,
+			_carrying(v.get("carried", [])), me_walks])
 	tiles[me_id] = me
 	_me_last = me
 	var walk_at := tiles.duplicate()
@@ -423,7 +428,7 @@ func _draw_game() -> void:
 		Look.ring(self, feet[called], px * (0.46 + 0.08 * pulse), Color(Look.WARM, 0.45 + 0.4 * pulse), 2.0, 0.12 * pulse)
 	# Lane 9: whoever you wait on, and whoever just spoke to you unprompted (while standing), turns to face you.
 	var turned := {}
-	var facers := waiting_on(player.pending, player.offer_out)
+	var facers := waiting_on(player.pending, player.offer_out, _awaiting())
 	var turner := _called_by(now, TURN_S)
 	if turner >= 0 and not facers.has(turner):
 		facers.append(turner)
@@ -459,8 +464,9 @@ func _draw_game() -> void:
 		if e.has("person"):
 			var q: Array = e["person"]
 			var tall: float = px * (1.05 if q[1] == me_id else 1.0)
-			Art.person(self, q[0], q[2], tall, q[1], q[3], q[4], int(turned.get(q[1], _facing.get(q[1], 0))), float(_walk_phase.get(q[1], 0.0)), q[5])
-			drawn_at[q[1]] = q[0] - Vector2(0, tall * 0.94 + q[4])  # the top of their head
+			var lift: float = q[4] + idle_bob(now, q[1], tall, q[3], q[6] or float(_walk_phase.get(q[1], 0.0)) > 0.0)  # Lane 10A: standing, they breathe
+			Art.person(self, q[0], q[2], tall, q[1], q[3], lift, int(turned.get(q[1], _facing.get(q[1], 0))), float(_walk_phase.get(q[1], 0.0)), q[5])
+			drawn_at[q[1]] = q[0] - Vector2(0, tall * 0.94 + lift)  # the top of their head
 			continue
 		var alpha := 1.0
 		if e.get("occludes", false):
@@ -470,7 +476,7 @@ func _draw_game() -> void:
 					alpha = 0.5
 					break
 		e["draw"].call(self, alpha)
-	_draw_emotes(now, v, px, me_id)
+	_draw_mood_cues(now, v, px, me_id, _draw_emotes(now, v, px, me_id))
 	# Past what your body can see the map dims (a soft warm shade by day, deeper by night); then the night, over the
 	# ground and the people, under every word.
 	var hour := fmod(client.display_tick(), float(client.ticks_per_day())) * 24.0 / client.ticks_per_day()
@@ -582,7 +588,7 @@ func _track_walks(tiles: Dictionary, dt: float) -> void:
 	_walk_phase = phase
 
 
-func _draw_emotes(now: float, v: Dictionary, px: float, me_id: int) -> void:
+func _draw_emotes(now: float, v: Dictionary, px: float, me_id: int) -> Dictionary:
 	## Little bubbles over heads, from what the view already says: asleep (zzz), asking you for something (!),
 	## and any a controller sets on player.emotes {id: name} (the one whose answer you wait on has a thinking
 	## bubble of its own, _draw_thinking_bubbles). Under them
@@ -609,6 +615,83 @@ func _draw_emotes(now: float, v: Dictionary, px: float, me_id: int) -> void:
 		if drawn_at.has(id):
 			var bob := 1.5 * sin(now * 2.4 + float(id))
 			Art.emote(self, drawn_at[id] + Vector2(px * 0.3, -2.0 + bob), marks[id], px * 0.42, 0.95)
+	return marks
+
+
+static func mood_of(p: Dictionary) -> String:
+	## Lane 10A: how someone in the view looks to be feeling, one of happy, worried, tired, sick or "" (nothing to
+	## show). A `mood` or `feeling` word the server sends wins (MOODS folds its synonyms; the first word it knows,
+	## so "a little anxious" is worried); else what the view already says: sick, or hungry past HUNGRY_MOOD.
+	for key in ["mood", "feeling"]:
+		var said = p.get(key, "")
+		if said is String:
+			for word in said.to_lower().replace(",", " ").replace(".", " ").replace("-", " ").split(" ", false):
+				if MOODS.has(word):
+					return MOODS[word]
+	var sick = p.get("sick", false)
+	if (sick is bool and sick) or ((sick is int or sick is float) and sick > 0):
+		return "sick"
+	var hunger = p.get("hunger", 0)
+	if (hunger is int or hunger is float) and int(hunger) >= HUNGRY_MOOD:
+		return "worried"
+	return ""
+
+
+func _draw_mood_cues(now: float, v: Dictionary, px: float, me_id: int, marks: Dictionary) -> void:
+	## Lane 10A: a light cue by someone's head for how they feel (mood_of), no panel and no words: a warm glint
+	## twinkling for happy, a cool bead of sweat for worried (greener for sick), a slow sagging line for tired. None
+	## on you (the top left plate says how you are), on a sleeper, on one with a mark over them (_draw_emotes), or
+	## on one with a bubble over them, theirs or the thinking one.
+	var busy := {}
+	for b in player.bubbles:
+		if now >= float(b["born"]) and now - float(b["born"]) < float(b.get("life", BUBBLE_S)):
+			busy[int(b["who"])] = true
+	for id in waiting_on(player.pending, player.offer_out, _awaiting()):
+		busy[id] = true
+	for p in v.get("present", []) + v.get("seen", []):
+		var id := int(p["id"])
+		if id == me_id or not drawn_at.has(id) or marks.has(id) or busy.has(id) or bool(p.get("asleep", false)):
+			continue
+		var mood := mood_of(p)
+		if mood == "":
+			continue
+		var c: Vector2 = drawn_at[id] + Vector2(px * 0.27, px * 0.1)  # beside the head, on its upper right
+		var s := px * 0.06
+		match mood:
+			"happy":
+				var tw := 0.5 + 0.5 * sin(now * 2.6 + float(id) * 1.3)
+				var r := s * (0.8 + 0.5 * tw)
+				var gold := Color(1.0, 0.88, 0.45, 0.55 + 0.35 * tw)
+				draw_line(c - Vector2(r, 0), c + Vector2(r, 0), gold, 1.2, true)
+				draw_line(c - Vector2(0, r * 1.4), c + Vector2(0, r * 1.4), gold, 1.2, true)
+				draw_circle(c, s * 0.35, Color(1.0, 0.97, 0.8, 0.8 * gold.a))
+			"worried", "sick":
+				var drop := c + Vector2(0, 1.2 * sin(now * 1.7 + float(id)))  # it trembles a little, never falls
+				var tint := Color(0.62, 0.8, 0.95, 0.8) if mood == "worried" else Color(0.66, 0.86, 0.62, 0.8)
+				draw_colored_polygon(PackedVector2Array([drop - Vector2(0, s * 1.6), drop + Vector2(s * 0.8, -s * 0.1),
+						drop - Vector2(s * 0.8, s * 0.1)]), tint)
+				draw_circle(drop, s * 0.85, tint)
+				draw_circle(drop - Vector2(s * 0.3, s * 0.3), s * 0.25, Color(1, 1, 1, 0.7))
+			"tired":
+				var sag := 0.5 + 0.5 * sin(now * 1.1 + float(id))
+				var col := Color(0.78, 0.76, 0.9, 0.45 + 0.25 * sag)
+				draw_polyline(PackedVector2Array([c + Vector2(-s * 1.2, -s * 0.4), c + Vector2(0, s * (0.3 + 0.5 * sag)),
+						c + Vector2(s * 1.2, -s * 0.4)]), col, 1.3, true)
+
+
+func _awaiting() -> Dictionary:
+	## Slice 3's multi-tick reply tracking on the player (awaiting_reply: id -> since), or none yet.
+	var a = player.get("awaiting_reply")
+	return a if a is Dictionary else {}
+
+
+static func idle_bob(now: float, id: int, px: float, asleep: bool, moving: bool) -> float:
+	## Lane 10A: how far off the ground someone standing awake is drawn this instant: a slow breath, 0.6 to 1px and
+	## never more than px * 0.025, each on its own beat. A sleeper or a walker (whose step lifts them: _step) is 0.
+	if asleep or moving:
+		return 0.0
+	var amp := minf(clampf(px * 0.02, 0.6, 1.0), px * 0.025)
+	return amp * (0.5 + 0.5 * sin(now * 2.1 + float(id) * 1.9))
 
 
 func _is_asleep(v: Dictionary, id: int) -> bool:
@@ -709,13 +792,17 @@ static func bubble_style(mine: bool, to_me: bool) -> Dictionary:
 	return {"fill": Color(0.95, 0.96, 0.98, 0.78), "edge_alpha": 0.42, "text_alpha": 0.82, "border": 1, "shadow": 0}
 
 
-static func waiting_on(pending: Dictionary, offer_out: Dictionary) -> Array[int]:
-	## Whom you wait on for an answer, each once and in order: whom your last line went to (pending say_to) and
-	## whoever has an offer of yours to answer (offer_out).
+static func waiting_on(pending: Dictionary, offer_out: Dictionary, awaiting: Dictionary = {}) -> Array[int]:
+	## Whom you wait on for an answer, each once and in order: whom your last line went to (pending say_to),
+	## whoever has an offer of yours to answer (offer_out) and whoever the player still awaits a reply from
+	## (awaiting: id -> anything, slice 3's awaiting_reply).
 	var ids := {}
 	if pending.has("say_to") and pending["say_to"] != null and int(pending["say_to"]) >= 0:
 		ids[int(pending["say_to"])] = true
 	for k in offer_out:
+		if int(k) >= 0:
+			ids[int(k)] = true
+	for k in awaiting:
 		if int(k) >= 0:
 			ids[int(k)] = true
 	var out: Array[int] = []
@@ -750,6 +837,15 @@ static func compass_point(target_screen: Vector2, view_size: Vector2, margin: fl
 	return {"on_screen": false, "pos": centre + d * minf(t, 1.0), "angle": d.angle()}
 
 
+static func clamp_compass(pt: Vector2, view_size: Vector2, hud_rect: Rect2, right_inset: float, margin: float = 28.0) -> Vector2:
+	## Lane 10A: an edge mark at `pt` kept clear of what covers the edges: short of the right side by `right_inset`
+	## (an open conversation stage), and below the top left plate `hud_rect` if it would sit on it.
+	var out := Vector2(clampf(pt.x, margin, maxf(margin, view_size.x - margin - right_inset)), pt.y)
+	if hud_rect.size.x > 0.0 and hud_rect.grow(10.0).has_point(out):
+		out.y = maxf(out.y, hud_rect.end.y + 18.0)
+	return out
+
+
 func _called_by(now: float, within: float) -> int:
 	## Whoever spoke to you unprompted in the last `within` seconds and can still hear you, or -1.
 	var who = player.get("unprompted_by")
@@ -770,7 +866,7 @@ func _convo_on(id: int) -> bool:
 func _draw_thinking_bubbles(now: float, tips: Dictionary, me_id: int) -> void:
 	## Lane 9: a model takes some seconds to answer. Over whoever you wait on, until a bubble of theirs comes, a
 	## small warm bubble of three dots breathing one after another, its tail down to them, stage open or not.
-	var waits := waiting_on(player.pending, player.offer_out)
+	var waits := waiting_on(player.pending, player.offer_out, _awaiting())
 	var since := {}
 	for id in waits:
 		since[id] = float(_wait_since.get(id, now))
@@ -842,7 +938,9 @@ func _draw_story_thread(now: float, size: Vector2, feet: Dictionary) -> void:
 	var line := "%s  \u00b7  %s" % [head, beat] if beat != "" else head
 	var done := bool(th.get("done", false))
 	var col := Color(0.82, 0.86, 0.6, 0.9) if done else Color(1, 1, 1, 0.95)
-	_shadowed(Vector2(16.0, _hud_bottom + 10.0 + Look.FS_SMALL), _fit(line, Look.FS_SMALL + 1, minf(560.0, size.x - 32.0)), Look.FS_SMALL + 1, col)
+	var arc = player.get("arc")
+	if not (arc != null and arc.has_method("beat_alpha") and arc.beat_alpha(now) > 0.05):  # no line under an arrival's title
+		_shadowed(Vector2(16.0, _hud_bottom + 10.0 + Look.FS_SMALL), _fit(line, Look.FS_SMALL + 1, minf(560.0, size.x - 32.0)), Look.FS_SMALL + 1, col)
 	if done:
 		return
 	var target := Vector2(INF, INF)
@@ -861,9 +959,18 @@ func _draw_story_thread(now: float, size: Vector2, feet: Dictionary) -> void:
 	var cp := compass_point(target, size)
 	if cp["on_screen"]:
 		return
+	var convo = player.get("convo")
+	var mark := clamp_compass(cp["pos"], size, _hud_rect, 0.0)  # never on the top left plate
+	var max_y := size.y - 6.0
+	if convo != null and convo.visible:
+		# Bottom-docked stage + 3B portrait popup: keep compass mark & label cleanly above the dock's portrait rail
+		var dock_top: float = convo.position.y - 46.0
+		if mark.y > dock_top - 16.0:
+			mark.y = maxf(_hud_rect.end.y + 18.0, dock_top - 16.0)
+		max_y = maxf(Look.FS_SMALL + 8.0, dock_top - 6.0)
 	var d := Vector2.from_angle(float(cp["angle"]))
 	var n := d.orthogonal()
-	var pos: Vector2 = cp["pos"] + d * (1.5 * sin(now * 3.0))
+	var pos: Vector2 = mark + d * (1.5 * sin(now * 3.0))
 	var pts := PackedVector2Array([pos - d * 5.0 + n * 7.0, pos + d * 4.0, pos - d * 5.0 - n * 7.0])
 	var under := PackedVector2Array()
 	for q in pts:
@@ -872,9 +979,9 @@ func _draw_story_thread(now: float, size: Vector2, feet: Dictionary) -> void:
 	draw_polyline(pts, Color(1, 1, 1, 0.95), 2.5, true)
 	if label != "":
 		var w := Look.width(label, Look.FS_SMALL)
-		var at: Vector2 = cp["pos"] - d * (16.0 + absf(d.x) * w / 2.0) - Vector2(w / 2.0, -Look.FS_SMALL / 2.0 + 2.0)  # inward of it
-		at.x = clampf(at.x, 6.0, size.x - w - 6.0)
-		at.y = clampf(at.y, Look.FS_SMALL + 4.0, size.y - 6.0)
+		var at: Vector2 = mark - d * (16.0 + absf(d.x) * w / 2.0) - Vector2(w / 2.0, -Look.FS_SMALL / 2.0 + 2.0)  # inward of it
+		at.x = clampf(at.x, 6.0, maxf(6.0, size.x - w - 6.0))
+		at.y = clampf(at.y, Look.FS_SMALL + 4.0, max_y)
 		_shadowed(at, label, Look.FS_SMALL, Color(1, 1, 1, 0.92))
 
 func _draw_game_e_list(now: float, size: Vector2) -> void:
@@ -932,6 +1039,7 @@ func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
 	var box := Rect2(Vector2(12, 12.0 if str(ui["status"].text) == "" else 38.0), Vector2(w + 28.0, 14.0 + rows * 24.0 + 6.0))
 	Look.plate(self, box)
 	_hud_bottom = box.end.y
+	_hud_rect = box
 	var x := box.position.x + 14.0
 	var y := box.position.y + 28.0
 	Look.text(self, Vector2(x, y), st["name"], Look.FS + 1, Look.TEXT, Look.bold())
@@ -985,12 +1093,13 @@ func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
 		Look.plate(self, abox, Color(Look.WARM, 0.6 + 0.4 * (0.5 + 0.5 * sin(now * 3.2))), a)
 		tp.draw(get_canvas_item(), abox.position + Vector2(14, 10), Color(Look.TEXT, a))
 		Look.keys(self, abox.position + Vector2(14, ts.y + 20.0), pairs, a)
-	# The keys that do something now, bottom left under the chat.
+	# The keys that do something now, bottom left under the chat (hidden while the bottom-docked convo stage is open).
+	var convo = player.get("convo")
+	if convo != null and convo.visible:
+		_hints_rect = Rect2()
+		return
 	var kept := str(ui["talk_line"].text).strip_edges() != ""
 	var hints := [["Enter", "talk"], ["WASD", "walk"], ["E", "use"], ["M", "map"], ["J", "journal"]]
-	var convo = player.get("convo")
-	if convo != null and convo.visible and not player.chat_open and player.e_items.is_empty():
-		hints = [["Enter", "talk"], ["Esc", "leave"], ["WASD", "walk"], ["M", "map"], ["J", "journal"]]  # the stage is open (slice C)
 	if player.chat_open:
 		hints = [["Enter", "say it"], ["Esc", "back"]]
 	elif not player.e_items.is_empty():
