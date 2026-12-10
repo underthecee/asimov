@@ -61,7 +61,7 @@ STRENGTH = {"none": 0, "faint": 1, "clear": 2, "strong": 3}
 STRENGTH_WORDS = {1: "fading", 2: "clear", 3: "strong"}
 SAY_CHARS, NOTE_CHARS, DO_CHARS = 240, 200, 120
 NOBODY = "nobody"
-STAYS = ("wait", "talk", "buy_food", "ask_kin", "ask_food", "buy_from", "steal")  # a turn's actions done on the spot
+STAYS = ("wait", "talk", "settle", "buy_food", "ask_kin", "ask_food", "buy_from", "steal")  # a turn's actions done on the spot
 SELF_SET = ("self", "both")  # triggers under which the villager names its own moments ("both": and the engine's tensions)
 MAX_TOKENS = {"turn": 260, "appraise": 200, "dawn": 220, "night": 480}
 # what lands on a villager and is worth an appraisal, from the engine's own occasions (their words are OCCASIONS')
@@ -617,8 +617,15 @@ class LivingSim(Sim):
             say_ids = [i for i in say_ids if i == who]
         say_to = self._name_ids(say_ids)
         name = agents[who]["name"] if who is not None else ""
+        # `settle` (latent-state test 2, 2026-12-10): the player's own act of handing over what the ledger says is owed,
+        # offered to a villager with someone here it owes. Without it a pressed villager's "here is your coin" moved
+        # nothing: a gift said with words is held (below), and a gift makes no broken word good
+        owes = [i for i in say_ids if self._owes(a, i)] if alive and cfg.get("settle") else []
+        if owes:
+            offer = offer + ["settle"]
         view["life"].update({"why": why, "who": who, "detail": detail, "depth": depth, "offer": offer,
-                             "say_to": list(say_to), **({"who_name": name} if why == "tension" else {})})
+                             "say_to": list(say_to), **({"who_name": name} if why == "tension" else {}),
+                             **({"owes": [agents[i]["name"] for i in owes]} if owes else {})})
         when = {"noon": "it is noon", "dusk": "it is dusk", "hungry": "you are hungry", "free": "your work is done",
                 "see": f"{name} is here with you"}
         reason = {"spoken": f'{name} said to you: "{detail}"',
@@ -631,7 +638,9 @@ class LivingSim(Sim):
         clauses = {**action_clauses(self._price()), "wait": "wait carries on with what you are doing",
                    "seek": "seek goes to find a person, wherever they are, so you can speak with them",
                    "talk": "talk does nothing but say your words: use it to ask for anything that is not food, or for "
-                           "what you are owed"}
+                           "what you are owed",
+                   "settle": "settle hands a person here what you promised them and still owe, now (target is that "
+                             "person): it is the only way to pay what you owe or make good a promise you broke"}
         # the ledger's own line on what stands between it and whoever the turn is about or the person's body here (the
         # re-ask probe, 2026-12-10: without it 10 of 45 free turns handed food over on an invented promise)
         owed = ""
@@ -649,6 +658,16 @@ class LivingSim(Sim):
         self.pending[a["id"]] = self._file(a, "turn", view, situation, parents,
                                            lambda eid, out, a=a, ctx=ctx: self._turn_apply(a, eid, out, ctx),
                                            f"{name} {detail or ''}")
+
+    def _owes(self, a: dict, i: int) -> bool:
+        """Whether a `settle` by `a` toward `i` would hand something over now (Contracts._settle_act's own reading):
+        the open promise of goods due soonest, or with none open the latest broken one not made good, and `a` holds it."""
+        if self._contract_params() is None:
+            return False
+        owed = [(r, k) for r, k in self._owed(a["id"], i) if r["clauses"][k]["kind"] != "come"]
+        held = [b for b in self._unmended(a["id"], i) if not self._breach_clause(b).get("mine")] if not owed else []
+        what = owed[0][0]["clauses"][owed[0][1]]["what"] if owed else self.events[held[-1]].data.get("owed") if held else None
+        return bool(what) and any(what.values()) and self._has(a, what)
 
     def _tension(self, a: dict, occupancy: dict) -> dict | None:
         """triggers "tension": what the engine wakes this villager for now ({who, do, parents}), or None. The layer
@@ -671,6 +690,8 @@ class LivingSim(Sim):
                 return
         if action not in ctx["offer"]:
             self._receipt(a, eid, str(action), False, "unparseable or unknown action")
+        elif action == "settle":  # the ledger's own hand-over (Contracts._settle_act): a due clause, or a broken word
+            self._settle_act(a, eid, target)
         elif action not in ("wait", "talk"):  # a wait carries on (and so do words alone): no receipt, no step ends
             self._resolve(a, {"action": action, "target": target}, eid, no_gift=self._talk_guard(a))
             ov = a["override"]

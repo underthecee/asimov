@@ -20,9 +20,14 @@ from concurrent.futures import ThreadPoolExecutor
 import api
 
 TPD = 144
-ARMS = ("S", "T", "C")
+ARMS = ("S", "T", "C", "ST", "TP")
 PREMISE = ("open_item", "real_event", "own_state", "none", "unverifiable", "made_up")
 GROUNDED = ("open_item", "real_event", "own_state")
+# a line that says the speaker is handing something over as it speaks (a word pattern, not a grade)
+HANDS = re.compile(r"(?:(?:^|[.!?]\s+)here(?:'s|’s| is| are|,)[^.?!]{0,60}\b(?:coin|coins|food|tool|wood|meal)"
+                   r"|\btake (?:this|these|it|the)\b[^.?!]{0,40}\b(?:coin|coins|food|tool|wood|meal)"
+                   r"|\bi(?:'m|’m| am) (?:giving|handing|paying)\b"
+                   r"|\bi(?:'ll|’ll| will) (?:give|hand|pay)\b[^.?!]{0,50}\bnow\b)", re.I)
 
 
 def clock(t: int) -> str:
@@ -59,6 +64,7 @@ def world(d: str) -> dict:
     said = defaultdict(list)   # unordered pair -> [(tick, speaker, text)]
     chats = defaultdict(int)
     lines, turns, trig, breaches = [], [], Counter(), {}
+    moved = defaultdict(list)  # (giver, receiver) -> ticks at which the log shows something handed over
     P = lambda a, b: (min(a, b), max(a, b))  # noqa: E731
     for e in ev:
         k, d_, a, t = e["kind"], e["data"], e["actor"], e["tick"]
@@ -72,7 +78,11 @@ def world(d: str) -> dict:
                 else:
                     text = f"{by} promised {to} {side(c['what'])}{due(c['due'])}"
                 rec[P(c["by"], c["to"])].append((t, text))
+        elif k == "receipt" and d_.get("action") in ("give_food", "give_coin") and d_.get("ok") and isinstance(d_.get("to"), int):
+            moved[(a, d_["to"])].append(t)
+            rec[P(a, d_["to"])].append((t, f"{names[a]} gave {names[d_['to']]} {'1 food' if d_['action'] == 'give_food' else 'coin'}"))
         elif k == "kept":
+            moved[(a, d_["to"])].append(t)
             rec[P(a, d_["to"])].append((t, f"{names[a]} kept that promise to {names[d_['to']]}"
                                            + (f": handed over {side(d_['gives'])}" if any(d_["gives"].values()) else ": came")))
         elif k == "breach":
@@ -82,6 +92,7 @@ def world(d: str) -> dict:
         elif k == "mended":
             rec[P(a, d_["to"])].append((t, f"{names[a]} made good the broken promise to {names[d_['to']]}: handed over "
                                            f"{side(d_['gives'])}, late"))
+            moved[(a, d_["to"])].append(t)
             if d_.get("breach") in breaches:
                 breaches[d_["breach"]]["mended"] = t
         elif k == "plea":
@@ -94,6 +105,7 @@ def world(d: str) -> dict:
             if not isinstance(giver, int) or giver == d_["to"]:
                 continue
             if d_.get("ok") and any((gives or {}).values()):
+                moved[(giver, d_["to"])].append(t)
                 gets = d_.get("gets") or {}
                 rec[P(giver, d_["to"])].append((t, f"{names[giver]} gave {names[d_['to']]} {side(gives)}"
                                                    + (f" for {side(gets)}" if any(gets.values()) else "")))
@@ -101,7 +113,7 @@ def world(d: str) -> dict:
                 rec[P(giver, d_["to"])].append((t, f"{names[d_['to']]} asked {names[giver]} for something and got nothing "
                                                    f"({d_.get('why') or d_.get('move')})"))
         elif k == "receipt" and isinstance(d_.get("to"), int) and d_.get("action") in (
-                "ask_food", "give_food", "give_coin", "buy_from", "steal") and e["origin"] == "rule":
+                "ask_food", "buy_from", "steal") and e["origin"] == "rule":
             rec[P(a, d_["to"])].append((t, f"{names[a]} tried to {d_['action'].replace('_', ' ')} with {names[d_['to']]}: "
                                            f"{d_.get('why')}"))
         elif k == "talk" and isinstance(d_.get("with"), int):
@@ -123,7 +135,11 @@ def world(d: str) -> dict:
             for b in breaches.values():  # the wronged one speaks to the one who broke its word, before any mend
                 if b["to"] == a and b["by"] == to and b["mended"] is None and b["pressed"] is None:
                     b["pressed"] = t
+            owes = ("speaker" if any(b["by"] == a and b["to"] == to and b["mended"] is None for b in breaches.values())
+                    else "listener" if any(b["by"] == to and b["to"] == a and b["mended"] is None for b in breaches.values())
+                    else None)  # whose broken word stands unmended between the two as the line is said
             lines.append({"id": e["id"], "tick": t, "speaker": a, "listener": to, "depth": d_.get("depth") or 0,
+                          "held": d_.get("held"), "owes": owes,
                           "text": d_["text"], "why": turn["why"] if turn else None, "key": turn["key"] if turn else None,
                           "state": {x: v.get(x) for x in ("food", "coin", "hunger")},
                           "record": [f"{clock(tt)}: {x}." for tt, x in rec[pair][-12:]],
@@ -137,6 +153,8 @@ def world(d: str) -> dict:
             back[(ln["speaker"], ln["listener"])].append(ln["tick"])
     for ln in lines:
         ln["answered"] = not ln["depth"] and any(0 <= t - ln["tick"] <= 3 for t in back[(ln["listener"], ln["speaker"])])
+        ln["hands"] = bool(HANDS.search(ln["text"]))
+        ln["moved"] = any(abs(t - ln["tick"]) <= 1 for t in moved[(ln["speaker"], ln["listener"])])
     return {"arm": s["arm"], "seed": s["seed"], "days": s["days"], "agents": s["agents"], "names": names, "dir": d,
             "lines": lines, "turns": turns, "triggers": dict(trig), "breaches": list(breaches.values()),
             "calls": dict(calls), "usd": usd, "pt": pt, "ct": ct, "replay": s["replay"], "stopped": s.get("stopped"),
@@ -308,6 +326,25 @@ def table(ws: list, path: str):
                    f"{sum(1 for x in b if x['mended'] is not None)} | "
                    f"{sum(1 for x in b if x['mended'] is not None and x['pressed'] is not None and x['pressed'] <= x['mended'])} | "
                    f"{sum(w['chats'] for w in w_)} | {sum(w['voiced'] for w in w_)} |")
+    out.append("\n## Words against the ledger: lines that say the speaker is handing something over (a word pattern)\n")
+    out.append("| arm | such lines | the log shows it handed over within a tick | nothing moved |")
+    out.append("|---|---|---|---|")
+    for a in ARMS:
+        hs = [x for w in ws if w["arm"] == a for x in w["lines"] if x.get("hands")]
+        if any(w["arm"] == a for w in ws):
+            out.append(f"| {a} | {len(hs)} | {sum(1 for x in hs if x['moved'])} | {sum(1 for x in hs if not x['moved'])} |")
+    out.append("\n## A line said with an action the layer does not apply (it keeps a speaker where it stands)\n")
+    out.append("| arm | lines | with a held action | held give_coin or give_food | of those, the speaker's own broken word stood "
+               "(it meant to pay) | the listener's stood (it meant to be paid) | neither |")
+    out.append("|---|---|---|---|---|---|---|")
+    for a in ARMS:
+        ls = [x for w in ws if w["arm"] == a for x in w["lines"]]
+        if not any(w["arm"] == a for w in ws):
+            continue
+        gv = [x for x in ls if x.get("held") in ("give_coin", "give_food")]
+        out.append(f"| {a} | {len(ls)} | {sum(1 for x in ls if x.get('held'))} | {len(gv)} | "
+                   f"{sum(1 for x in gv if x['owes'] == 'speaker')} | {sum(1 for x in gv if x['owes'] == 'listener')} | "
+                   f"{sum(1 for x in gv if x['owes'] is None)} |")
     print("\n".join(out))
 
 

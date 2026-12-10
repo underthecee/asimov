@@ -766,6 +766,11 @@ class StateStub(LifeStub):
     """Tier 0: the line reading by rule and a turn the engine woke it for, for the harness's own tests. Not a mind."""
 
     def decide(self, req: MindRequest) -> MindReply:
+        if req.kind == "turn" and req.view["life"].get("owes"):  # someone here it owes: it hands that over
+            who = req.view["life"]["owes"][0]
+            return MindReply(json.dumps({"thought": "owing", "say_to": who if who in req.view["life"]["say_to"] else NOBODY,
+                                         "say": "Here is what I owe you.", "action": "settle", "target": who},
+                                        sort_keys=True), self.model, {"temperature": 0}, "stop")
         if req.kind == "turn" and req.view["life"].get("why") == "tension":
             lf = req.view["life"]
             people = self.names(req, lf.get("who"))

@@ -10,6 +10,7 @@ menu) and differs only in what gives a villager a turn of its own:
   T  tensions the engine reads off the ledger, the body and the day (StateSim._tension)
   C  a clock (every 3 hours), the reference
   ST both S and T (an extra look, not in the registered test)
+  TP T, and a villager may `settle` what it owes on its own turn (an extra look, not in the registered test)
 Out: DIR/world/events.jsonl (replayable), DIR/calls.jsonl, DIR/summary.json.
 """
 import argparse
@@ -32,7 +33,11 @@ TPD = S.TICKS_PER_DAY
 STATE = {"appraise": 1, "feel": "engine", "gate": 1, "lock": 1, "talk": 1}
 ARMS = {"S": {**STATE, "triggers": "self"}, "T": {**STATE, "triggers": "tension"}, "C": {**STATE, "triggers": "clock"},
         # not in the registered test: both sources at once (a tension goes ahead of a moment the villager set itself)
-        "ST": {**STATE, "triggers": "both"}}
+        "ST": {**STATE, "triggers": "both"},
+        # not in the registered test either: T with `settle` in a turn's menu (a villager's own act hands over what the
+        # ledger says it owes; added after the registered worlds showed a pressed villager's "here is your coin" moving
+        # nothing)
+        "TP": {**STATE, "triggers": "tension", "settle": 1}}
 
 
 def main(argv=None):
