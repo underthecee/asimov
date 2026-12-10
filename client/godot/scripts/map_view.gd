@@ -16,6 +16,8 @@ const Keys := preload("res://scripts/walk_keys.gd")
 const Game := preload("res://scripts/game_rules.gd")
 const Look := preload("res://scripts/game_look.gd")
 const WorldFX := preload("res://scripts/world_fx.gd")
+const VillageMap := preload("res://scripts/village_map.gd")
+const StallUI := preload("res://scripts/stall_ui.gd")
 const COLORS := {"sleep": Color(0.35, 0.35, 0.5), "home": Color(0.6, 0.6, 0.7), "work": Color(0.85, 0.6, 0.2),
 		"shop": Color(0.3, 0.7, 0.4), "socialize": Color(0.8, 0.4, 0.7), "rest": Color(0.5, 0.7, 0.9),
 		"explore": Color(0.9, 0.9, 0.5)}  # sim.py ACTIVITIES plus sleep; anything newer is drawn white
@@ -47,10 +49,14 @@ var _walk_phase := {}        # clean view: id -> how far along a stride they are
 var _last_tile := {}         # clean view: id -> where they were drawn last frame, in tiles
 
 # The clean view's frame for what draws over the map (the village map, the journal): where the map was drawn this
-# frame (lo, pixels a tile k, origin), where each person's feet are and each thing lies, on screen.
+# frame (lo, pixels a tile k, origin), where each person's feet are and each thing lies, on screen, and (slice B)
+# the goods stall's rect on screen in a world that has one.
 var frame := {"lo": Vector2.ZERO, "k": 1.0, "origin": Vector2.ZERO, "feet": {}, "things": {}}
 # Drawn after the hour's light and before the HUD, each called with this node: overlays.append(func(ci): ...)
 var overlays: Array[Callable] = []
+# Lane 7 slice B: more that stands on the map, sorted in with the people and the buildings (layer 2). Each is
+# called with (view, places, things, to_screen, k, screen size) and returns stand entries {y, rect, draw}.
+var props: Array[Callable] = []
 
 
 func _ready() -> void:
@@ -321,6 +327,12 @@ func _draw_game() -> void:
 		var yours := bool(t.get("yours", false))
 		stand.append({"y": tat.y + px * 0.3, "rect": Rect2(), "draw": func(ci: CanvasItem, _a: float):
 			Art.thing(ci, tat, kind, px * 1.4, reach, yours)})
+	for pr in props:
+		if pr.is_valid():
+			stand += pr.call(v, client.places, v.get("things", []), to_screen, k, size)
+	var stall_rect := Rect2()  # slice B: the goods stall on screen, for a click and the pointer
+	if bool(player.get("has_goods_stall")):
+		stall_rect = StallUI.screen_rect(client.places, v.get("things", []), to_screen, k)
 	# Who stands where. Someone at your place is on the engine's tile; when the engine moves them, the drawing
 	# walks there within a moment instead of jumping (as your own body does: ctl_inhabitant._glide).
 	drawn_at = {}
@@ -391,6 +403,20 @@ func _draw_game() -> void:
 	var hover := int(player.get("hover_id")) if player.get("hover_id") != null else -1
 	if feet.has(hover) or (hover == me_id):  # whoever the pointer is over: a warm ring at their feet
 		Look.ring(self, at if hover == me_id else feet[hover], px * 0.44, Color(1.0, 0.86, 0.55, 0.8), 1.5, 0.1)
+	var over: Dictionary = player.get("hover") if player.get("hover") is Dictionary else {}
+	match str(over.get("kind", "")):  # slice B: a thing or the goods stall under the pointer has its ring too
+		"thing":
+			if thing_at.has(int(over.get("id", -1))):
+				Look.ring(self, thing_at[int(over["id"])] + Vector2(0, px * 0.3), px * 0.5, Color(1.0, 0.86, 0.55, 0.8), 1.5, 0.1)
+		"goods_stall":
+			if stall_rect.size.x > 0.0:
+				Look.ring(self, Vector2(stall_rect.get_center().x, stall_rect.position.y + stall_rect.size.y * Art.STALL_FOOT),
+						stall_rect.size.x * 0.55, Color(1.0, 0.86, 0.55, 0.8), 1.5, 0.1)
+	var nav = player.get("nav")
+	if nav != null and nav.active():  # where a click is walking you: a soft ring breathing on that tile
+		var goal: Vector2 = to_screen.call(Vector2(nav.goal["tile"]) + Vector2(0.5, 0.5))
+		var breath := 0.5 + 0.5 * sin(now * 4.0)
+		Look.ring(self, goal, px * (0.3 + 0.06 * breath), Color(1.0, 0.92, 0.7, 0.5 + 0.3 * breath), 2.0, 0.08)
 	# Layer 2, back to front. A house, a stall or a tree with someone standing behind it is drawn see-through, so
 	# no one is ever lost behind a roof (and E, T and a click still find them).
 	for q in people:
@@ -426,6 +452,8 @@ func _draw_game() -> void:
 		Art.place_night(self, l[0], l[1], k, hour, now, screen)
 	WorldFX.lantern_pool(self, at, k * 1.6, float(WorldFX.grade(hour)["glow"]) * 0.6)  # a little light to walk by
 	frame = {"lo": lo, "k": k, "origin": origin, "feet": feet.merged({me_id: at}), "things": thing_at}
+	if stall_rect.size.x > 0.0:
+		frame["goods_stall"] = stall_rect
 	for t in tags:  # a place's name on its top edge, kept on the screen
 		var tw := Look.width(t[0], Look.FS_SMALL) + 14.0
 		var top: Vector2 = Vector2(clampf(t[1].get_center().x, tw / 2.0 + 6.0, size.x - tw / 2.0 - 6.0),
@@ -480,6 +508,23 @@ func _draw_game() -> void:
 			o.call(self)
 	_draw_game_hud(now, v, size)
 	_draw_game_brief(now, size, v)
+	_draw_hover_tip(over, size)
+
+
+func _draw_hover_tip(over: Dictionary, size: Vector2) -> void:
+	## Slice B: what a click would do, in a small plate by the pointer. Only while the pointer is still where the
+	## map last saw it (over a panel, the map hears no motion, so the plate goes) and nothing covers the world.
+	var text := str(over.get("label", ""))
+	if text == "" or not over.get("pos") is Vector2 or player._overlay_open():
+		return
+	var pos: Vector2 = over["pos"]
+	if get_viewport().get_mouse_position().distance_to(pos) > 3.0:
+		return
+	var w := Look.width(text, Look.FS_SMALL) + 14.0
+	var top := pos + Vector2(w / 2.0 + 14.0, 18.0)
+	top.x = clampf(top.x, w / 2.0 + 6.0, size.x - w / 2.0 - 6.0)
+	top.y = clampf(top.y, 6.0, size.y - 80.0)
+	Look.tag(self, top, text, Look.FS_SMALL, Look.TEXT, Look.WARM)
 
 
 static func _carrying(c) -> String:
@@ -511,6 +556,8 @@ func _draw_emotes(now: float, v: Dictionary, px: float, me_id: int) -> void:
 	for p in v.get("present", []) + v.get("seen", []):
 		if bool(p.get("sick", false)) and drawn_at.has(int(p["id"])):
 			marks[int(p["id"])] = "sick"
+	if typeof(v.get("sick", 0)) in [TYPE_INT, TYPE_FLOAT] and int(v.get("sick", 0)) > 0 and not bool(v.get("asleep", false)):
+		marks[me_id] = "sick"  # slice B: your own body too, under every other mark
 	for id in drawn_at:
 		if id != me_id and _is_asleep(v, id):
 			marks[id] = "zzz"
@@ -651,7 +698,9 @@ func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
 	## What stays on the screen's edges, each on a plate: who you are, the hour and what you carry (top left),
 	## whoever waits on your yes or no (top centre), and the keys that work right now (bottom left).
 	var st := Game.status_parts(v, client.me, client.ticks_per_day())
-	var need := Words.needs(v)
+	var need := Words.needs(v, player.goods_tbl)
+	var due := VillageMap.due_line(player.promises, int(client.me.get("id", -1)), player.names, int(v.get("tick", 0)))
+	Art.day = int(v.get("tick", 0)) / maxi(1, client.ticks_per_day())  # slice C's crops ripen with the world's day
 	var day: bool = float(st["hour"]) >= 6.0 and float(st["hour"]) < 19.0
 	var counts := [["icon_food", "food", int(st["food"])], ["icon_coin", "coin", int(st["coin"])]]
 	var name_w := Look.width(st["name"], Look.FS + 1, Look.bold())
@@ -661,9 +710,9 @@ func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
 	var tail: String = "  ·  ".join([st["held"], st["hunger"]].filter(func(x): return x != ""))
 	row2 += Look.width(tail, Look.FS_SMALL)
 	var w := maxf(name_w + 16.0 + 18.0 + Look.width(st["clock"], Look.FS_SMALL + 1), row2)
-	for extra in [st["note"], need]:
+	for extra in [st["note"], need, due]:
 		w = maxf(w, Look.width(extra, Look.FS_SMALL))
-	var rows := 2 + int(st["note"] != "") + int(need != "")
+	var rows := 2 + int(st["note"] != "") + int(need != "") + int(due != "")
 	var box := Rect2(Vector2(12, 12.0 if str(ui["status"].text) == "" else 38.0), Vector2(w + 28.0, 14.0 + rows * 24.0 + 6.0))
 	Look.plate(self, box)
 	var x := box.position.x + 14.0
@@ -689,6 +738,9 @@ func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
 	if need != "":
 		y += 24.0
 		Look.text(self, Vector2(x, y - 1.0), need, Look.FS_SMALL, Look.WARM)
+	if due != "":
+		y += 24.0
+		Look.text(self, Vector2(x, y - 1.0), due, Look.FS_SMALL, Look.WARM)
 	# Whoever asked you for something: their ask and the two keys that answer it, top centre, its edge breathing.
 	var ask := Game.ask_prompt(v)
 	if ask.is_empty():

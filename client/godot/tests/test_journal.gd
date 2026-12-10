@@ -5,6 +5,7 @@
 extends SceneTree
 
 const Journal := preload("res://scripts/journal_ui.gd")
+const GoodsTable := preload("res://scripts/goods_table.gd")
 
 var bad := []
 
@@ -82,6 +83,28 @@ func _init() -> void:
 	check(page.tab == "log", "an unknown tab was opened")
 	page.close_page()
 	page.free()
+
+	# economy-1 step 3a: a price that moved goes in the log once, in plain words; the first view only sets them
+	var gt = GoodsTable.from_welcome({"world": {"goods": [{"id": "wood", "label": "wood", "plural": "wood", "price": 1},
+			{"id": "tools", "label": "tool", "plural": "tools", "price": 1}, {"id": "remedy", "label": "remedy", "plural": "remedies", "price": 3}]}})
+	var pj = Journal.new()
+	pj.take_prices({"tick": 10, "prices": {"wood": 1, "tools": 1, "remedy": 3}}, gt)
+	check(pj.heard_log.is_empty(), "the first prices were logged as a change")
+	pj.take_prices({"tick": 11, "food": 2}, gt)
+	pj.take_prices({"tick": 12, "prices": {"wood": 2, "tools": 3, "remedy": 3}}, gt)
+	pj.take_prices({"tick": 13, "prices": {"wood": 2, "tools": 3, "remedy": 3}}, gt)
+	var lines: Array = pj.heard_log.map(func(x): return x[1])
+	check(lines == ["[i]Wood now costs 2 coin (was 1).[/i]", "[i]Tools now cost 3 coin (was 1).[/i]"] and int(pj.heard_log[0][0]) == 12, "the prices logged: %s" % [lines])
+	GoodsTable.use(gt)
+	pj.take_prices({"tick": 14, "prices": {"wood": 2, "tools": 3, "remedy": 4}})
+	GoodsTable.use(null)
+	check(str(pj.heard_log[-1][1]) == "[i]Remedies now cost 4 coin (was 3).[/i]", "a price with the table in play: %s" % [pj.heard_log[-1]])
+	var none = Journal.new()
+	none.take_prices({"tick": 10, "food": 1})
+	none.take_prices({"tick": 11, "food": 1})
+	check(none.heard_log.is_empty() and none._last_prices.is_empty(), "prices in a world without a goods stall")
+	pj.free()
+	none.free()
 
 	if bad.is_empty():
 		print("journal: ok (met awake, by name; each event once; the heard log's times and cap; the tabs; no button takes the keys)")

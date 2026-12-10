@@ -13,6 +13,7 @@ const LABEL := Color(1, 1, 1)
 const SHADOW := Color(0.08, 0.07, 0.1, 0.85)
 
 static var _tex := {}
+static var day := 0  # the world's day number, set by the controller: the crops ripen a little through it
 
 
 static func tex(name: String) -> Texture2D:
@@ -86,6 +87,19 @@ static func path(ci: CanvasItem, a: Vector2, b: Vector2, width: float, clip := R
 	ci.draw_set_transform(Vector2.ZERO)
 
 
+static func crop_tint(x: int, y: int, day_num: int) -> Color:
+	## The tint of the field's crop tile at (x, y) on a given day: each plot has its own leaf (a little more or less
+	## golden) and the whole field ripens and fades back over an eight-day cycle, plots a few days apart. Green stays
+	## full and always leads (g 1.0, r 0.9 to 1.2, b 0.78 to 0.98), so a field never reads as anything but grass.
+	var h: int = ((x * 73856093) ^ (y * 19349663) ^ 83492791) & 0x7FFFFFFF
+	h = (h ^ (h >> 13)) * 1274126177 & 0x7FFFFFFF
+	var c := posmod(day_num + (h >> 8) % 8, 8)
+	var ripe := float(c if c <= 4 else 8 - c) / 4.0  # 0 .. 1 .. 0 over the cycle
+	var r := 0.90 + 0.02 * float(h % 6) + 0.18 * ripe * 0.9
+	var b := 0.96 - 0.01 * float((h >> 4) % 3) - 0.12 * ripe
+	return Color(minf(r, 1.2), 1.0, clampf(b, 0.78, 0.98), 1.0)
+
+
 static func _fill(ci: CanvasItem, rect: Rect2, name: String, tile_px: float, clip := Rect2()) -> void:
 	var t := tex(name)
 	if clip.size != Vector2.ZERO and tex("soft_" + name) != null:
@@ -97,7 +111,8 @@ static func _fill(ci: CanvasItem, rect: Rect2, name: String, tile_px: float, cli
 		for x in range(c.position.x, c.end.x):
 			var cell := Rect2(rect.position + Vector2(x, y) * tile_px, Vector2.ONE * tile_px).intersection(rect)
 			if cell.size.x > 0 and cell.size.y > 0:
-				ci.draw_texture_rect_region(t, cell, Rect2(Vector2.ZERO, cell.size / tile_px * Vector2(float(t.get_width()), float(t.get_height()))))
+				var mod := crop_tint(x, y, day) if name == "crops" else Color.WHITE
+				ci.draw_texture_rect_region(t, cell, Rect2(Vector2.ZERO, cell.size / tile_px * Vector2(float(t.get_width()), float(t.get_height()))), mod)
 
 
 static func _sprite(ci: CanvasItem, name: String, centre: Vector2, px: float, mod := Color.WHITE) -> void:

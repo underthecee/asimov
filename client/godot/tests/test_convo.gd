@@ -7,6 +7,7 @@ extends SceneTree
 
 const ConvoStage := preload("res://scripts/convo_stage.gd")
 const Look := preload("res://scripts/game_look.gd")
+const GoodsTable := preload("res://scripts/goods_table.gd")
 
 var bad := []
 
@@ -130,6 +131,17 @@ func _init() -> void:
 	var bo := ConvoStage.chips_for(all_offer, carried, [{"from": 4}], ConvoStage.sub_book(book, 5), 5, 1)
 	check(bo.map(func(c): return c["label"]) == ["Give food", "Trade…", "Suggest meeting"], "Bo's chips: %s" % [bo.map(func(c): return c["label"])])
 	check(ConvoStage.chips_for({}, carried, [], {}, 4, 1, false).is_empty(), "chips with nothing offered and nobody hearing")
+	# economy-1 (slice B): buying a unit of what they make, only where the server offers it, in the words given
+	var buy := ConvoStage.chips_for({"buy_good": [4]}, [], [], {}, 4, 1, true, "Buy 1 tools · 3 coin")
+	check(buy.map(func(c): return c["act"]) == ["buy_good", "suggest"] and buy[0]["label"] == "Buy 1 tools · 3 coin", "the buy chip: %s" % [buy])
+	check(ConvoStage.chips_for({"buy_good": [5]}, [], [], {}, 4, 1, true, "Buy 1 tools · 3 coin").map(func(c): return c["act"]) == ["suggest"],
+			"a buy chip for someone the server didn't offer")
+	check(ConvoStage.chips_for({"buy_good": [4]}, [], [], {}, 4, 1).map(func(c): return c["act"]) == ["suggest"], "a buy chip with no words")
+	var tbl := GoodsTable.from_welcome({"world": {"goods": [{"id": "tools", "price": 3, "maker_role": "crafter"}]}})
+	check(ConvoStage.buy_label_for({"prices": {"tools": 5}}, "crafter", tbl) == "Buy 1 tools · 5 coin"
+			and ConvoStage.buy_label_for({}, "crafter", tbl) == "Buy 1 tools · 3 coin", "the buy chip's price: %s" % ConvoStage.buy_label_for({}, "crafter", tbl))
+	check(ConvoStage.buy_label_for({}, "guard", tbl) == "Buy goods" and ConvoStage.buy_label_for({}, "crafter", GoodsTable.new()) == "",
+			"the buy chip's words for a trade without a good, or a world without goods")
 	check(ConvoStage.chips_for({"settle": [4]}, [], [], {}, 4, 1).map(func(c): return c["act"]) == ["suggest"],
 			"make good with no broken word of yours")
 	check(ConvoStage.chips_for({"hand": [4]}, [], [], {}, 4, 1).map(func(c): return c["act"]) == ["suggest"], "a hand chip with nothing in your hands")
@@ -193,6 +205,9 @@ func _init() -> void:
 			"the chips' acts: %s" % [ctl.chosen])
 	stage._chip({"act": "suggest", "label": "Suggest meeting"})
 	check(line.text == "Meet me at the market at dusk?" and ctl.focused == 2 and ctl.chosen.size() == 3, "suggesting a meeting sent something or filled nothing")
+	stage._chip({"act": "buy_good", "label": "Buy 1 tools · 3 coin"})
+	check(ctl.chosen.size() == 4 and ctl.chosen[3][0] == "buy_good" and ctl.chosen[3][1] == 4 and ctl.chosen[3][3] == -1,
+			"the buy chip didn't send buy_good to Ari: %s" % [ctl.chosen])
 	stage._chip({"act": "offer", "label": "Trade…"})
 	check(ctl.deal == {"to": 4} and ctl.e_head != "", "Trade didn't start a deal with Ari")
 	stage._refresh()

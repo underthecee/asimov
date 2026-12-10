@@ -29,6 +29,7 @@ var _body: RichTextLabel
 var _people_box: VBoxContainer
 var _people_scroll: ScrollContainer
 var _key := ""
+var _last_prices := {}      # economy-1 step 3a: each good's price in the last view that carried prices
 
 
 # ---------------------------------------------------------------- data
@@ -92,6 +93,24 @@ func take_events(evs: Array, me_id: int, names: Dictionary, roles: Dictionary = 
 		var to_id := with if kind != "voiced" else (int(d["to"]) if typeof(d.get("to")) in [TYPE_INT, TYPE_FLOAT] else -1)
 		var to := "" if to_id < 0 else (" to you" if to_id == me_id else " to %s" % str(names.get(to_id, "someone")))
 		_log(tick, "[b]%s[/b]%s: “%s”" % [who.replace("[", "[lb]"), to.replace("[", "[lb]"), words.replace("[", "[lb]")])
+
+
+func take_prices(v: Dictionary, tbl = null) -> void:
+	## economy-1 step 3a: a good whose price moved since the last view goes in the log ("Tools now cost 2 coin
+	## (was 1)."). Prices are the village's, said in every view of a world with a goods stall; the first view only
+	## sets what they were.
+	if not v.get("prices") is Dictionary:
+		return
+	var now: Dictionary = v["prices"]
+	var t = tbl if tbl != null else GoodsTable.current
+	for x in GoodsTable.price_shifts(_last_prices, now, t):
+		var id := str(x["id"])
+		var many: String = t.label(id, 2) if t != null else id.replace("_", " ")
+		var one: String = t.label(id, 1) if t != null else many
+		var name := many.left(1).to_upper() + many.substr(1)
+		_log(int(v.get("tick", 0)), "[i]%s now cost%s %d coin (was %d).[/i]" % [name.replace("[", "[lb]"),
+				"s" if many == one else "", int(x["now"]), int(x["was"])])
+	_last_prices = now.duplicate()
 
 
 func take_heard(m: Dictionary) -> void:

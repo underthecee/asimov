@@ -2,6 +2,8 @@
 # Click-to-play (click_nav.gd; Lane 4 slice C): what a click is on (you, someone, a thing, the ground) from where the
 # map drew them, the way a click walks (x first, then y, as the engine's route_pos), when it has arrived, and the
 # browser's first press, which only gives the page the keys.
+# Lane 7 slice B: the goods stall as something to click (after people and things), arriving at it as soon as you stand
+# at the market, and the words by the pointer that say what a click would do.
 extends SceneTree
 
 const ClickNav := preload("res://scripts/click_nav.gd")
@@ -71,6 +73,40 @@ func _init() -> void:
 	nav.started -= ClickNav.MAX_S + 1.0
 	check(nav.arrived(Vector2i.ZERO, [], [])["kind"] == "lost", "a walk that never arrives never gives up")
 
+	# the goods stall: under people and things, over the ground; arrived at as soon as you stand at the market
+	var stall := Rect2(Vector2(80, 60), Vector2(120, 120))
+	p = ClickNav.pick(Vector2(190, 70), frame, 1, [4, 5], things, stall)
+	check(p["kind"] == "goods_stall" and p["id"] == -1 and p["tile"] == ClickNav.tile_at(stall.get_center(), frame), "a click on the goods stall: %s" % [p])
+	p = ClickNav.pick(Vector2(105, 95), frame, 1, [4, 5], things, stall)
+	check(p["kind"] == "thing" and p["id"] == 30, "a thing before the stall: %s" % [p])
+	p = ClickNav.pick(Vector2(220, 200), frame, 1, [4, 5], things, Rect2(Vector2(150, 150), Vector2(200, 100)))
+	check(p["kind"] == "self", "you before the stall: %s" % [p])
+	p = ClickNav.pick(Vector2(300, 205), frame, 1, [4, 5], things, Rect2(Vector2(150, 150), Vector2(200, 100)))
+	check(p["kind"] == "person" and p["id"] == 5, "someone before the stall: %s" % [p])
+	p = ClickNav.pick(Vector2(500, 60), frame, 1, [4, 5], things, stall)
+	check(p["kind"] == "ground", "the ground beside the stall: %s" % [p])
+	check(ClickNav.pick(Vector2(190, 70), frame, 1, [], things)["kind"] == "ground", "a stall in a world without one")
+	nav.set_goal({"kind": "goods_stall", "id": -1, "tile": Vector2i(8, 0)})
+	check(nav.active() and nav.step_dir(Vector2i(0, 0)) == Vector2i(1, 0), "walking to the stall")
+	check(nav.arrived(Vector2i(0, 0), [], []).is_empty(), "at the stall from afar")
+	check(nav.arrived(Vector2i(3, 0), [], [], true)["kind"] == "goods_stall", "at the market, not at the stall")
+	check(nav.arrived(Vector2i(7, 0), [], [])["kind"] == "goods_stall", "beside the stall")
+	nav.cancel()
+
+	# what a click would do, by the pointer
+	var names := {4: "Ari Kaor", 5: "Bo Lin", 6: "Cy Moss"}
+	var tl := [{"id": 30, "kind": "berries", "pos": [1, 1]}, {"id": 31, "kind": "bench", "pos": [2, 1]}, {"id": 32, "kind": "kite_new", "pos": [3, 1]}]
+	check(ClickNav.hover_label({"kind": "person", "id": 4}, names, [4], [], tl) == "Click to talk · Ari Kaor", "hover on a hearer")
+	check(ClickNav.hover_label({"kind": "person", "id": 5}, names, [4], [5], tl) == "Click to call · Bo Lin", "hover on a passer")
+	check(ClickNav.hover_label({"kind": "person", "id": 6}, names, [4], [5], tl) == "Click to walk over · Cy Moss", "hover on someone far")
+	check(ClickNav.hover_label({"kind": "thing", "id": 30}, names, [], [], tl) == "Click to use · Berry bush", "hover on berries: %s"
+			% ClickNav.hover_label({"kind": "thing", "id": 30}, names, [], [], tl))
+	check(ClickNav.hover_label({"kind": "thing", "id": 31}, names, [], [], tl) == "Click to use · Your bench", "hover on a bench")
+	check(ClickNav.hover_label({"kind": "thing", "id": 32}, names, [], [], tl) == "Click to use · Kite new", "hover on a new kind")
+	check(ClickNav.hover_label({"kind": "goods_stall", "id": -1}, names, [], [], tl) == "Click to trade · Goods stall", "hover on the stall")
+	for none in [{"kind": "self", "id": 1}, {"kind": "ground", "id": -1}, {}]:
+		check(ClickNav.hover_label(none, names, [4], [5], tl) == "", "hover words for %s" % [none])
+
 	# a browser's first press only gives the page the keys; a desktop's walks
 	var web := ClickNav.new()
 	check(web.consume_web_focus(true) and not web.consume_web_focus(true) and not web.consume_web_focus(true), "the browser's presses")
@@ -78,7 +114,8 @@ func _init() -> void:
 	check(not desk.consume_web_focus(false) and desk.consume_web_focus(true), "a desktop press was swallowed")
 
 	if bad.is_empty():
-		print("click nav: ok (you, someone, a thing, the ground; x then y; arriving beside them; the browser's first press)")
+		print("click nav: ok (you, someone, a thing, the goods stall, the ground; x then y; arriving beside them or at the market;"
+				+ " the words by the pointer; the browser's first press)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)

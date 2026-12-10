@@ -10,7 +10,8 @@ const NIGHT := Color(0.16, 0.2, 0.52)
 const LAMP := Color(1.0, 0.78, 0.42)
 const CALLOUT := {"food": Color(0.55, 0.9, 0.45), "coin": Color(1.0, 0.84, 0.36), "promise": Color(0.56, 0.8, 1.0),
 		"broken": Color(1.0, 0.5, 0.45), "good": Color(0.55, 0.9, 0.45), "bad": Color(1.0, 0.5, 0.45),
-		"goods": Color(0.95, 0.82, 0.42)}  # economy-1: goods made or used, a warm sunlit amber
+		"goods": Color(0.95, 0.82, 0.42),  # economy-1: goods made or used, a warm sunlit amber
+		"remedy": Color(0.52, 0.92, 0.78), "stall": Color(1.0, 0.84, 0.36), "price": Color(1.0, 0.94, 0.76)}  # Lane 7 slice C
 const CREAM := Color(1.0, 0.96, 0.86)
 
 static var _tex := {}

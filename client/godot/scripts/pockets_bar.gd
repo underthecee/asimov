@@ -6,6 +6,8 @@
 # world without goods shows exactly what it did. The strip keeps to the bottom 50 pixels, right of the keys' plate,
 # so the lower right stays clear for the E list (check_frame.py --clean); on a narrow screen it slides left over the
 # keys' plate's tail and packs tighter rather than run off the right edge.
+# Lane 7 slice B: in a goods world the body's own state follows its goods: a sick badge while it is sick, and a
+# faded badge for each good its work lacks today (the view's `need`: its work goes at half pace).
 extends PanelContainer
 
 const Art := preload("res://scripts/art.gd")
@@ -27,6 +29,7 @@ var _row: HBoxContainer
 var _food: Label
 var _coin: Label
 var _goods: HBoxContainer  # economy-1: a badge a good, hidden in a world without goods
+var _body: HBoxContainer   # slice B: sick, and the goods the body's work lacks today; hidden without goods
 var _key := ""
 var _narrow := false
 
@@ -114,6 +117,11 @@ func build() -> void:
 	_goods.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_goods.visible = false
 	_row.add_child(_goods)
+	_body = HBoxContainer.new()
+	_body.add_theme_constant_override("separation", 6)
+	_body.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_body.visible = false
+	_row.add_child(_body)
 	visible = false
 
 
@@ -149,13 +157,14 @@ func _process(_delta: float) -> void:
 		_narrow = narrow
 		_pad(narrow)
 	var key := JSON.stringify([int(v.get("food", 0)), int(v.get("coin", 0)), carried, goods,
-			tbl.rows.size() if tbl != null else 0])
+			tbl.rows.size() if tbl != null else 0, int(v.get("sick", 0)), v.get("need", [])])
 	if key != _key:
 		_key = key
 		_food.text = str(int(v.get("food", 0)))
 		_coin.text = str(int(v.get("coin", 0)))
 		show_goods(goods if goods is Dictionary else {}, tbl)
-		for c in _row.get_children().slice(5):
+		show_body(v, tbl)
+		for c in _row.get_children().slice(6):
 			_row.remove_child(c)
 			c.queue_free()
 		for it in items(carried):
@@ -204,6 +213,70 @@ func show_goods(goods: Dictionary, tbl) -> void:
 			pill.tooltip_text = tip
 			_goods.add_child(pill)
 	_goods.visible = _goods.get_child_count() > 0
+
+
+static func emote_texture(name: String) -> Texture2D:
+	## One of art.gd's emotes (EMOTES: "sick" is its eleventh cell), 16 px, as a texture; null with none.
+	var sheet := Art.tex("emote")
+	if sheet == null or not Art.EMOTES.has(name):
+		return null
+	var at := AtlasTexture.new()
+	at.atlas = sheet
+	at.region = Rect2(int(Art.EMOTES[name]) * 16, 0, 16, 16)
+	return at
+
+
+static func body_items(v: Dictionary, tbl) -> Array:
+	## The body's own badges after its goods, from its view: {kind: "sick", n, tip} while sick, then {kind: "need",
+	## id, tip} a good its work lacks today. [] in a world without goods.
+	if tbl == null or tbl.is_empty():
+		return []
+	var out := []
+	var sick := int(v.get("sick", 0)) if typeof(v.get("sick", 0)) in [TYPE_INT, TYPE_FLOAT] else 0
+	if sick > 0:
+		out.append({"kind": "sick", "n": sick, "tip": "Sick, %d %s left" % [sick, "day" if sick == 1 else "days"]})
+	var need = v.get("need", [])
+	if need is Array:
+		for id in need:
+			out.append({"kind": "need", "id": str(id), "tip": "No %s today: work at half pace" % tbl.label(str(id), 2)})
+	return out
+
+
+func show_body(v: Dictionary, tbl) -> void:
+	## Slice B: the sick badge and a faded badge with a warm red foot for each good the body's work lacks today.
+	for c in _body.get_children():
+		_body.remove_child(c)
+		c.queue_free()
+	for it in body_items(v, tbl):
+		var badge := PanelContainer.new()
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0, 0, 0, 0)
+		sb.content_margin_left = 1
+		sb.content_margin_right = 1
+		if str(it["kind"]) == "need":
+			sb.border_width_bottom = 2
+			sb.border_color = Color(Look.PARCHMENT_BAD, 0.85)
+		badge.add_theme_stylebox_override("panel", sb)
+		badge.tooltip_text = str(it["tip"])
+		badge.mouse_filter = Control.MOUSE_FILTER_PASS
+		var pic := emote_texture("sick") if str(it["kind"]) == "sick" else good_texture(str(it["id"]))
+		if pic != null:
+			var t := TextureRect.new()
+			t.texture = pic
+			t.custom_minimum_size = Vector2(18, 18)
+			t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			t.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			badge.add_child(t)
+		else:
+			var l := _label(str(it.get("id", "sick")).replace("_", " "))
+			l.add_theme_font_size_override("font_size", Look.FS_SMALL)
+			l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			badge.add_child(l)
+		if str(it["kind"]) == "need":
+			badge.get_child(0).modulate.a = 0.4  # a ghost of the good; its red foot stays clear
+		_body.add_child(badge)
+	_body.visible = _body.get_child_count() > 0
 
 
 func _label(text: String) -> Label:

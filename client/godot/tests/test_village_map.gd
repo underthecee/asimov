@@ -36,6 +36,31 @@ func _init() -> void:
 	check(VillageMap.meeting_pins({}, places, now).is_empty() and VillageMap.meeting_pins(book, {}, now).is_empty(), "pins from nothing")
 	check(VillageMap.title("home_3") == "Home 3" and VillageMap.title("plaza") == "Plaza", "titles")
 
+	# slice B: what you owe soonest, on the status plate, from your own book only
+	var names := {1: "Mimi Sasa", 4: "Ari Kaor", 8: "Bo Lin"}
+	var owe := {20: [{"by": 1, "to": 8, "kind": "hand", "state": "open", "what": {"food": 2}, "due": DAY + 108}],
+		21: [{"by": 4, "to": 1, "kind": "hand", "state": "open", "what": {"coin": 3}, "due": DAY + 100}]}
+	check(VillageMap.due_line(owe, 1, names, DAY + 100) == "Due by dusk: 2 food to Bo", "the hand due: %s" % VillageMap.due_line(owe, 1, names, DAY + 100))
+	check(VillageMap.due_line(owe, 1, names, DAY + 60) == "", "due line 48 ticks off: %s" % VillageMap.due_line(owe, 1, names, DAY + 60))
+	check(VillageMap.due_line(owe, 1, names, DAY + 109) == "", "a due line past its time")
+	check(VillageMap.due_line(owe, 4, names, DAY + 95) == "Due by 16:40: 3 coin to Mimi", "their clause, from their side: %s" % VillageMap.due_line(owe, 4, names, DAY + 95))
+	check(VillageMap.due_line({}, 1, names, DAY + 100) == "", "a due line from an empty book")
+	var meet := {30: [{"by": 1, "to": 4, "kind": "come", "state": "open", "place": "plaza", "at": DAY + 104, "time": "dusk", "due": 2 * DAY - 1, "what": {}, "mine": 1}],
+		31: [{"by": 1, "to": 8, "kind": "hand", "state": "open", "what": {"food": 1}, "due": DAY + 108}],
+		32: [{"by": 1, "to": 8, "kind": "hand", "state": "done", "what": {"food": 1}, "due": DAY + 100}]}
+	check(VillageMap.due_line(meet, 1, names, DAY + 100) == "Due by 17:20: meet Ari at the plaza", "the meeting due first: %s" % VillageMap.due_line(meet, 1, names, DAY + 100))
+	check(VillageMap.due_line(book, 1, names, DAY + 100) == "Due by dusk: meet Ari in the woods", "the first book's: %s" % VillageMap.due_line(book, 1, names, DAY + 100))
+	# the places that pulse: a meeting within two hours, the one you stand at included
+	var soon := VillageMap.pulse_pins(VillageMap.meeting_pins(book, places, DAY + 100), DAY + 100)
+	check(soon.map(func(p): return p["place"]) == ["woods"], "the pulsing places: %s" % [soon.map(func(p): return p["place"])])
+	check(VillageMap.pulse_pins(VillageMap.meeting_pins(book, places, DAY + 60), DAY + 60)[0]["place"] == "market"
+			and VillageMap.pulse_pins(VillageMap.meeting_pins(book, places, DAY + 60), DAY + 60).size() == 1, "the market's meeting at 10:00")
+	var src_pulse := FileAccess.get_file_as_string("res://scripts/village_map.gd")
+	var body := src_pulse.substr(src_pulse.find("static func draw_place_pulse"))
+	body = body.substr(0, body.find("\nfunc "))
+	check("pulse_pins(pins, now)" in body and not "me_place:" in body.substr(body.find("for pin")) and not "continue" in body,
+			"draw_place_pulse skips a pin (the place you stand at must pulse too)")
+
 	# the places fit the paper, whole and centred
 	var area := Rect2(100, 50, 600, 400)
 	var f := VillageMap.fit(places, area)
@@ -71,7 +96,8 @@ func _init() -> void:
 	m.free()
 
 	if bad.is_empty():
-		print("village map: ok (the meetings' pins with their hours, the places on the paper, the edge's chevron, nobody else's whereabouts)")
+		print("village map: ok (the meetings' pins with their hours, the places on the paper, the edge's chevron, what you owe soonest,"
+				+ " the places that pulse, nobody else's whereabouts)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)

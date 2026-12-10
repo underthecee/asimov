@@ -1,11 +1,17 @@
 # deal-1: the Trade panel's own rules, apart from the widgets (ctl_inhabitant.gd builds them): what each side may hold, the
 # two sides an `offer` act carries, and a side in words. The engine checks every offer itself (who is in reach,
 # who holds what, hands, terms), settles it by its own rule, and the villager answers in its own words.
+# economy-1: in a world with goods a side may also name a count of each good ({"tools": 2}, sim_base.offer_side_ok),
+# worded after food and coin in the table's order (sim_base.offer_side). The picker names them "good:<id>" so a good
+# never shares a name with a thing's kind; a side as the act carries it names the good's id.
 extends RefCounted
+
+const GoodsTable := preload("res://scripts/goods_table.gd")
 
 const COUNTS := ["food", "coin"]  # sim.OFFER_COUNTS: what a side holds by count
 const MAX := 999                  # sim.OFFER_MAX
 const MAX_THINGS := 8             # sim.OFFER_THINGS: the most things one side names
+const GOOD := "good:"             # a good's name in the picker
 
 
 static func by_kind(things: Array) -> Dictionary:
@@ -37,7 +43,13 @@ static func can(v: Dictionary, who: int) -> bool:
 	return false
 
 
-static func caps(v: Dictionary, who: int) -> Dictionary:
+static func _goods(tbl) -> RefCounted:
+	## The goods table to word and pick goods by, or null in a world without goods.
+	var t = tbl if tbl != null else GoodsTable.current
+	return t if t != null and not t.is_empty() else null
+
+
+static func caps(v: Dictionary, who: int, tbl = null) -> Dictionary:
 	## The most of each name a side can hold, {"give": {name: n}, "want": {name: n}}: yours is what you have;
 	## theirs is any count of food and coin (their stores aren't yours to see) and the things in their hands.
 	var give := {"food": mini(int(v.get("food", 0)), MAX), "coin": mini(int(v.get("coin", 0)), MAX)}
@@ -48,10 +60,15 @@ static func caps(v: Dictionary, who: int) -> Dictionary:
 	var theirs := by_kind(carries(v, who))
 	for kind in theirs:
 		want[kind] = theirs[kind].size()
+	var t = _goods(tbl)
+	if t != null and v.get("goods") is Dictionary:  # yours as many as you hold; theirs, any count (unseen)
+		for id in t.order:
+			give[GOOD + id] = mini(int(v["goods"].get(id, 0)), MAX)
+			want[GOOD + id] = MAX
 	return {"give": give, "want": want}
 
 
-static func side(picked: Dictionary, held: Dictionary) -> Dictionary:
+static func side(picked: Dictionary, held: Dictionary, tbl = null) -> Dictionary:
 	## One side as the act carries it ({"food": n, "coin": n, "things": [ids]}, each part only when it holds
 	## something) from the counts picked by name and the ids `held` by kind: the lowest ids of each kind first.
 	var out := {}
@@ -59,8 +76,14 @@ static func side(picked: Dictionary, held: Dictionary) -> Dictionary:
 		var n := clampi(int(picked.get(k, 0)), 0, MAX)
 		if n > 0:
 			out[k] = n
+	var t = _goods(tbl)
+	if t != null:
+		for id in t.order:
+			var g := clampi(int(picked.get(GOOD + id, 0)), 0, MAX)
+			if g > 0:
+				out[id] = g
 	var ids := []
-	var kinds := held.keys()
+	var kinds := held.keys().filter(func(k): return not str(k).begins_with(GOOD))
 	kinds.sort()
 	for kind in kinds:
 		for id in held[kind].slice(0, maxi(0, int(picked.get(kind, 0)))):
@@ -71,17 +94,25 @@ static func side(picked: Dictionary, held: Dictionary) -> Dictionary:
 	return out
 
 
-static func empty(s: Dictionary) -> bool:
-	return int(s.get("food", 0)) <= 0 and int(s.get("coin", 0)) <= 0 and s.get("things", []).is_empty()
+static func empty(s: Dictionary, _tbl = null) -> bool:
+	## Whether a side names nothing: no food, coin, good or thing.
+	for k in s:
+		if str(k) != "things" and typeof(s[k]) in [TYPE_INT, TYPE_FLOAT] and int(s[k]) > 0:
+			return false
+	return s.get("things", []).is_empty()
 
 
-static func words(s: Dictionary, kinds: Dictionary) -> String:
+static func words(s: Dictionary, kinds: Dictionary, tbl = null) -> String:
 	## A side in words, as the engine words it (sim.offer_side): "6 coin", "2 food and a flower". `kinds` names
 	## each thing's kind by id; a thing it doesn't know is "something". "" for the empty side.
 	var parts := []
 	for k in COUNTS:
 		if int(s.get(k, 0)) > 0:
 			parts.append("%d %s" % [int(s[k]), k])
+	var t = _goods(tbl)
+	for id in _good_ids(s, tbl):
+		var g := int(s[id])
+		parts.append("%d %s" % [g, t.label(id, g) if t != null else id.replace("_", " ")])
 	var n := {}
 	for id in s.get("things", []):
 		var kind := str(kinds.get(int(id), "something"))
@@ -98,6 +129,24 @@ static func words(s: Dictionary, kinds: Dictionary) -> String:
 	if parts.size() < 2:
 		return "" if parts.is_empty() else parts[0]
 	return ", ".join(parts.slice(0, -1)) + " and " + parts[-1]
+
+
+static func _good_ids(s: Dictionary, tbl) -> Array:
+	## The goods a side names with a count, in the table's order, then any it doesn't know, a to z.
+	var out := []
+	var t = _goods(tbl)
+	if t != null:
+		for id in t.order:
+			if typeof(s.get(id)) in [TYPE_INT, TYPE_FLOAT] and int(s[id]) > 0:
+				out.append(id)
+	var extra := []
+	for k in s:
+		var id := str(k)
+		if not id in COUNTS and id != "things" and not out.has(id) and typeof(s[k]) in [TYPE_INT, TYPE_FLOAT] and int(s[k]) > 0:
+			extra.append(id)
+	extra.sort()
+	out.append_array(extra)
+	return out
 
 
 static func summary(give: Dictionary, want: Dictionary, who: String, kinds: Dictionary) -> String:

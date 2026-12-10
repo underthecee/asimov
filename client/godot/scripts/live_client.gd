@@ -7,6 +7,7 @@ extends RefCounted
 const VerbWords := preload("res://scripts/verb_words.gd")
 
 const PROTOCOL := 3
+const GOOD_ACTS := ["buy_at_stall", "sell_at_stall"]  # economy-1 step 3a: these name a good, never a person
 const WorldModel := preload("res://scripts/world_model.gd")
 
 signal welcomed(msg: Dictionary)
@@ -154,7 +155,8 @@ func fire(family: int) -> String:
 
 
 func act(action: String, target: int = -1, place: String = "", text: String = "", move: String = "",
-		price: int = -1, thing: int = -1, give = null, want = null, later = null) -> String:
+		price: int = -1, thing: int = -1, give = null, want = null, later = null, good := "") -> String:
+	## economy-1 step 3a: `good` is the good a buy or sale at the goods stall names, and only theirs (no target).
 	## things-1: `thing` is the id of the thing a take, drop, use or hand names, and only theirs.
 	## deal-1: `give` and `want` are an offer's two sides (offer_box.side), and only an offer's: it carries both.
 	## contract-1: `later` is the promise in an offer (promise_list.later), in a world that holds them.
@@ -180,6 +182,8 @@ func act(action: String, target: int = -1, place: String = "", text: String = ""
 	if give != null or want != null:
 		args["give"] = give if give != null else {}
 		args["want"] = want if want != null else {}
+	if good != "":
+		args["good"] = good
 	if later != null:
 		args["give"] = args.get("give", {})
 		args["want"] = args.get("want", {})
@@ -219,6 +223,8 @@ static func menu(v: Dictionary) -> Array:
 	for action in offer:
 		if action in VerbWords.THING_ACTS:
 			continue  # things-1: these name things, and have their own list (inhabit_ui.thing_items)
+		if action in GOOD_ACTS:
+			continue  # economy-1: these name goods (the stall's page, stall_ui.gd), not villagers
 		var people: Array = offer[action]
 		if people.is_empty():
 			out.append({"label": action.replace("_", " "), "action": action, "target": -1})

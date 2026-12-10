@@ -12,6 +12,9 @@ const Journal := preload("res://scripts/journal_ui.gd")
 const Arc := preload("res://scripts/session_arc.gd")
 const ConvoStage := preload("res://scripts/convo_stage.gd")
 const Look := preload("res://scripts/game_look.gd")
+const Offer := preload("res://scripts/offer_box.gd")
+const Words := preload("res://scripts/inhabit_ui.gd")
+const FIXTURE := "res://tests/fixtures/economy-1.json"
 
 var bad := []
 
@@ -135,9 +138,168 @@ func _init() -> void:
 	check(int(arc.stats["goods_exchanged"]) == 3, "the recap's goods: %s" % arc.stats["goods_exchanged"])
 	arc.free()
 
+	_economy(names)
+
 	if bad.is_empty():
-		print("goods ui: ok (the table either way, the words, the pockets' badges and pills, the narrow strip, the journal, the stage, the recap)")
+		print("goods ui: ok (the table either way, the words, the pockets' badges and pills, the narrow strip, the journal, the stage, the recap; economy-1: the engine's fixture, the stall, its pay, the body's note, receipts, floats, sounds, offers of goods)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)
 	quit(0 if bad.is_empty() else 1)
+
+
+func _economy(names: Dictionary) -> void:
+	## economy-1 steps 2 to 3b against the engine's own world (tests/test_economy_client_fixture.py writes it).
+	var f = JSON.parse_string(FileAccess.get_file_as_string(FIXTURE))
+	check(f is Dictionary and f.has("welcome"), "the fixture: %s" % FIXTURE)
+	if not f is Dictionary:
+		return
+	var welcome: Dictionary = f["welcome"]
+	var people: Array = welcome["world"]["people"]
+	var t = GoodsTable.from_welcome(welcome)
+	check(t.order == ["wood", "tools", "remedy"] and t.use_of("wood") == "work" and t.use_of("remedy") == "sick" and t.use_of("x") == "",
+			"the uses: %s" % [t.rows])
+	check(t.posted("remedy") == 3 and t.maker_good("crafter") == "tools" and t.maker_good("guard") == "" and t.maker_good("") == "",
+			"posted, maker_good")
+	check(t.users("wood") == ["crafter", "guard"] and t.label("tools", 1) == "tool" and t.label("remedy", 2) == "remedies", "users, labels")
+	check(GoodsTable.has_stall(welcome) and not GoodsTable.has_stall({"verbs": {"act": {"action": []}}}) and not GoodsTable.has_stall({}), "has_stall")
+
+	# what the stall pays: the engine's arithmetic, case by case; off the posted price a remedy's is an upper bound
+	var exact := 0
+	for c in f["stall_pays"]:
+		var v := {"prices": {str(c["good"]): int(c["price"])}, "stall": {str(c["good"]): int(c["stock"])}}
+		var sp: Dictionary = GoodsTable.stall_pays(v, str(c["good"]), people, t)
+		if sp["exact"]:
+			exact += 1
+			check(int(sp["coin"]) == int(c["pays"]), "the stall pays %s, the engine %d: %s" % [sp["coin"], int(c["pays"]), c])
+		else:
+			check(str(c["good"]) == "remedy" and int(sp["coin"]) >= int(c["pays"]) and int(sp["coin"]) == int(c["price"]) - 1, "an upper bound: %s %s" % [sp, c])
+	check(exact >= 40, "exact cases: %d of %d" % [exact, f["stall_pays"].size()])
+
+	# the table in play: a caller with none reads it; an empty one is none
+	GoodsTable.use(t)
+	check(GoodsTable.current == t and GoodsTable.price({}, "remedy") == 3, "use(t)")
+	GoodsTable.use(GoodsTable.new())
+	check(GoodsTable.current == null and GoodsTable.price({}, "remedy") == 0, "use(empty)")
+	GoodsTable.use(null)
+
+	# the stall at the market; none away from it; prices that moved
+	var market: Dictionary = f["views"]["market"]
+	var away: Dictionary = f["views"]["away"]
+	var sick: Dictionary = f["views"]["sick"]
+	var rows: Array = GoodsTable.stall_rows(market, people, t)
+	check(rows.map(func(r): return r["id"]) == ["wood", "tools", "remedy"], "stall rows: %s" % [rows])
+	var by := {}
+	for r in rows:
+		by[r["id"]] = r
+	check(int(by["wood"]["stock"]) == int(market["stall"]["wood"]) and int(by["tools"]["price"]) == int(market["prices"]["tools"]) and int(by["wood"]["held"]) == 2,
+			"the wood row: %s" % [by["wood"]])
+	check(by["wood"]["can_buy"] == market["offer"].get("buy_at_stall", []).has("wood") and by["remedy"]["can_sell"] == market["offer"].get("sell_at_stall", []).has("remedy")
+			and not by["tools"]["can_buy"], "can buy, can sell: %s" % [rows])
+	check(by["tools"]["plural"] == "tools" and by["tools"]["label"] == "tool" and by["wood"]["pays_exact"], "row words")
+	check(GoodsTable.stall_rows(away, people, t).is_empty() and GoodsTable.stall_rows(market, people, GoodsTable.new()).is_empty(), "a stall away from the market")
+	var shift: Dictionary = f["price_shift"]
+	var was := {"wood": 1, "tools": int(shift["was"]), "remedy": 3}
+	check(GoodsTable.price_shifts(was, market["prices"], t) == [{"id": "tools", "was": int(shift["was"]), "now": int(shift["price"])}],
+			"price shifts: %s" % [GoodsTable.price_shifts(was, market["prices"], t)])
+	check(GoodsTable.price_shifts({}, market["prices"], t).is_empty() and GoodsTable.price_shifts(market["prices"], market["prices"], t).is_empty(), "no shift")
+
+	# the body's note: sick (with a remedy to take, or not), short of an input, or nothing
+	check(GoodsTable.body_note(sick, t) == "Sick: 2 days left. Take a remedy (E).", "sick note: %s" % GoodsTable.body_note(sick, t))
+	var sick1 := sick.duplicate(true)
+	sick1["sick"] = 1
+	sick1["offer"].erase("take_remedy")
+	check(GoodsTable.body_note(sick1, t) == "Sick: 1 day left; your work goes at half pace.", "sick note, no remedy")
+	check(GoodsTable.body_note(away, t) == "No wood today: your work goes at half pace. A farmer sells them.", "need note: %s" % GoodsTable.body_note(away, t))
+	check(GoodsTable.body_note(market, t) == "" and GoodsTable.body_note(away, GoodsTable.new()) == "" and GoodsTable.body_note({"sick": 2}, t) == "", "no note")
+	var fed := away.duplicate(true)
+	fed.merge({"hunger": 100}, true)
+	check(Words.needs(fed, t) == GoodsTable.body_note(away, t), "needs() without the food first")
+	fed["food"] = 0
+	fed["hunger"] = 600
+	check(Words.needs(fed, t).begins_with("You need food"), "needs(): food first")
+	check(Words.needs({"food": 3, "coin": 1, "hunger": 100}) == "", "needs() in a world without goods")
+
+	# receipts: a buy, a sale, a remedy, and each reason in words
+	var me := {"id": 1, "name": "Mimi Sasa"}
+	var rc := func(action, ok, why, more := {}):
+		var d := {"action": action, "ok": ok, "why": why}
+		d.merge(more)
+		return {"kind": "receipt", "actor": 1, "tick": 5, "data": d}
+	var sold = rc.call("sell_at_stall", true, "sold good", {"goods": {"wood": 1}, "coin": 1})
+	var bought = rc.call("buy_at_stall", true, "bought good", {"goods": {"tools": 1}, "coin": 4})
+	var maker = rc.call("buy_good", true, "bought good", {"to": 4, "goods": {"tools": 1}, "coin": 1})
+	var dose = rc.call("take_remedy", true, "took remedy")
+	check(GoodsTable.receipt_line(sold, 1, names, t) == "Sold 1 wood to the goods stall for 1 coin.", "sold: %s" % GoodsTable.receipt_line(sold, 1, names, t))
+	check(GoodsTable.receipt_line(bought, 1, names, t) == "Bought 1 tool at the goods stall for 4 coin.", "bought at the stall")
+	check(GoodsTable.receipt_line(rc.call("stall_buy", true, "bought", {"goods": {"wood": 2}, "coin": 2}), 1, names, t) == "Bought 2 wood at the goods stall for 2 coin.", "a run's stall buy")
+	check(GoodsTable.receipt_line(maker, 1, names, t) == "Bought 1 tool from Ari Kaor for 1 coin.", "bought from a maker: %s" % GoodsTable.receipt_line(maker, 1, names, t))
+	check(GoodsTable.receipt_line(dose, 1, names, t) == "You take a remedy.", "a remedy")
+	var whys := {["buy_at_stall", "none to sell"]: "The goods stall has none left.", ["buy_good", "none to sell"]: "Ari Kaor had none to sell.",
+			["sell_at_stall", "stall full"]: "The goods stall has all it can hold.", ["sell_at_stall", "nothing to sell"]: "You have none to sell.",
+			["buy_at_stall", "no coin"]: "You don't have the coin for that.", ["sell_at_stall", "not at market"]: "The goods stall is at the market.",
+			["buy_good", "makes nothing"]: "Ari Kaor makes nothing to sell.", ["take_remedy", "not sick"]: "You aren't sick, so you keep your remedy.",
+			["take_remedy", "no remedy"]: "You have no remedy to take.", ["take_remedy", "already taken"]: "You already took a remedy for this sickness.",
+			["buy_at_stall", "not offered"]: "That isn't on offer here."}
+	for k in whys:
+		var line := GoodsTable.receipt_line(rc.call(k[0], false, k[1], {"to": 4}), 1, names, t)
+		check(line == whys[k], "%s: %s" % [k, line])
+	check(GoodsTable.receipt_line(rc.call("buy_good", false, "target asleep", {"to": 4}), 1, names, t) == "", "a reason the generic words say")
+	check(GoodsTable.receipt_line(rc.call("give_food", true, "gave", {"to": 4}), 1, names, t) == "" and GoodsTable.receipt_line(
+			{"kind": "receipt", "actor": 4, "data": {"action": "buy_at_stall", "ok": true, "goods": {"wood": 1}}}, 1, names, t) == "", "not a goods receipt of yours")
+	var chat := Words.describe(sold, me, names)
+	GoodsTable.use(t)
+	check(Words.describe(sold, me, names) == "Sold 1 wood to the goods stall for 1 coin.", "the feed's sale: %s" % Words.describe(sold, me, names))
+	check(Words.describe(rc.call("sell_at_stall", false, "stall full"), me, names) == "[color=#e07070]The goods stall has all it can hold.[/color]", "the feed's stall full")
+	check(Words.describe(rc.call("buy_good", false, "target asleep", {"to": 4}), me, names) == "Ari Kaor is asleep.", "a generic reason falls through: %s" % Words.describe(rc.call("buy_good", false, "target asleep", {"to": 4}), me, names))
+	check(Words.goods_line(sold, me, names) == "Sold 1 wood to the goods stall for 1 coin." and Words.goods_line(bought, me, names) != "", "goods_line moves for a stall act")
+	GoodsTable.use(null)
+	check(chat == "Sold 1 wood to the goods stall for 1 coin.", "the feed without a table in play: %s" % chat)
+
+	# describe_event: a sale is never a buy; a remedy once; a housemate's remedy; the purse; a maker's sale
+	var say := func(e): return GoodsTable.describe_event(e, 1, names, t)
+	check(say.call(sold) == "Sold 1 wood to the goods stall for 1 coin." and say.call(bought) == "Bought 1 tool at the goods stall for 4 coin.", "stall words")
+	check(say.call(dose) == "", "a remedy's receipt said twice")
+	check(say.call(rc.call("buy_at_stall", false, "none to sell")) == "The goods stall has none left.", "the stall's none: %s" % say.call(rc.call("buy_at_stall", false, "none to sell")))
+	check(say.call({"kind": "spent", "actor": 1, "data": {"goods": {"remedy": 1}, "on": "sick", "from": 4}}) == "Ari Kaor gave you 1 remedy.", "a housemate's remedy")
+	check(say.call({"kind": "spent", "actor": 1, "data": {"goods": {"remedy": 1}, "on": "sick", "from": 77}}) == "Took 1 remedy from your household.", "an unnamed housemate's remedy")
+	check(say.call({"kind": "sell_good", "actor": 1, "data": {"goods": {"tools": 1}, "coin": 3}}) == "Sold 1 tool to the goods stall for 3 coin.", "your sell_good")
+	check(say.call({"kind": "purse", "actor": 1, "data": {"from": 4, "coin": 2, "good": "tools"}}) == "Ari Kaor paid 2 coin toward your tools.", "the purse")
+	check(say.call({"kind": "purse", "actor": 4, "data": {"from": 1, "coin": 2, "good": "tools"}}) == "", "someone else's purse")
+	check(Words.describe({"kind": "sell_good", "actor": 4, "data": {"goods": {"tools": 1}}}, me, names) == "Ari Kaor sells 1 tools to the goods stall.", "another's sell_good: %s" % Words.describe({"kind": "sell_good", "actor": 4, "data": {"goods": {"tools": 1}}}, me, names))
+
+	# floats and sounds: a sale is coin, never the good back; a remedy floats once; the purse is the journal's
+	var fl := func(e): return GoodsTable.floater(e, 1, t)
+	check(fl.call(sold) == {"text": "+1 coin", "kind": "stall"}, "a sale's float: %s" % [fl.call(sold)])
+	check(fl.call(bought) == {"text": "+1 tool", "kind": "stall"} and fl.call(maker) == {"text": "+1 tool", "kind": "goods"}, "a buy's float")
+	check(fl.call(dose).is_empty() and fl.call({"kind": "spent", "actor": 1, "data": {"goods": {"remedy": 1}}}) == {"text": "Took 1 remedy", "kind": "remedy"}, "a remedy's float")
+	check(fl.call({"kind": "made", "actor": 1, "data": {"goods": {"tools": 1}}}) == {"text": "+1 tool", "kind": "goods"}
+			and fl.call({"kind": "spent", "actor": 1, "data": {"goods": {"wood": 1}}}) == {"text": "-1 wood", "kind": "goods"}, "made and used")
+	check(fl.call(rc.call("sell_at_stall", false, "stall full")) == {"text": "Stall full", "kind": "bad"} and fl.call(rc.call("buy_good", false, "none to sell", {"to": 4}))["kind"] == "bad", "a failure's float")
+	check(fl.call({"kind": "sell_good", "actor": 1, "data": {"goods": {"tools": 1}, "coin": 3}}) == {"text": "+3 coin", "kind": "stall"}, "sell_good's float")
+	check(fl.call({"kind": "purse", "actor": 1, "data": {"from": 4, "coin": 2, "good": "tools"}}).is_empty() and fl.call({"kind": "made", "actor": 4, "data": {"goods": {"tools": 1}}}).is_empty(), "no float")
+	check(GoodsTable.sound_for(sold, 1) == "stall_bell" and GoodsTable.sound_for(bought, 1) == "stall_bell" and GoodsTable.sound_for(maker, 1) == "coin", "sounds of a sale and buys")
+	check(GoodsTable.sound_for({"kind": "spent", "actor": 1, "data": {"goods": {"remedy": 1}}}, 1) == "remedy" and GoodsTable.sound_for({"kind": "made", "actor": 1, "data": {"goods": {"wood": 1}}}, 1) == "food", "remedy, made")
+	check(GoodsTable.sound_for({"kind": "purse", "actor": 1, "data": {"from": 4}}, 1) == "" and GoodsTable.sound_for(dose, 1) == "" and GoodsTable.sound_for({"kind": "sell_good", "actor": 1, "data": {}}, 1) == "stall_bell", "purse, dose, sell_good")
+	check(GoodsTable.sound_for(sold, 4) == "", "a sound for someone else's")
+
+	# the status panel and what changed in your hands
+	check(Words.goods_status(market, t) == ["Your goods: 2 wood, 1 remedy.", "Goods cost (coin each): wood 1, tools 4, remedies 3.", "The goods stall has 22 wood, 0 tools, 1 remedy."],
+			"goods status: %s" % [Words.goods_status(market, t)])
+	check(Words.goods_status(away, t).size() == 2 and Words.goods_status({"food": 1}, t).is_empty(), "goods status away, without goods")
+	check(Words.goods_diff({"food": 1, "coin": 2, "things": 0, "goods": {"wood": 2}}, {"food": 1, "coin": 3, "things": 0, "goods": {"wood": 1, "tools": 1}}, t) == "+1 coin, \u22121 wood, +1 tool",
+			"goods diff: %s" % Words.goods_diff({"food": 1, "coin": 2, "things": 0, "goods": {"wood": 2}}, {"food": 1, "coin": 3, "things": 0, "goods": {"wood": 1, "tools": 1}}, t))
+	check(Words.goods_diff({"food": 1, "coin": 2, "things": 0}, {"food": 2, "coin": 2, "things": 0}) == "+1 food", "goods diff without goods")
+
+	# an offer naming goods: picked as "good:<id>", carried by id, worded after food and coin as the engine words it
+	var caps: Dictionary = Offer.caps(market, 4, t)
+	check(int(caps["give"]["good:wood"]) == 2 and int(caps["give"]["good:tools"]) == 0 and int(caps["want"]["good:remedy"]) == Offer.MAX, "caps: %s" % [caps])
+	check(not Offer.caps(market, 4, GoodsTable.new())["give"].has("good:wood") and not Offer.caps({"food": 1, "coin": 1}, 4, t)["give"].has("good:wood"), "caps without goods")
+	var s := Offer.side({"coin": 2, "good:remedy": 1, "good:wood": 3, "flower": 1}, {"flower": [7]}, t)
+	check(s == {"coin": 2, "wood": 3, "remedy": 1, "things": [7]}, "side: %s" % [s])
+	check(Offer.side({"good:wood": 3}, {}) == {}, "a good picked with no table in play")
+	check(not Offer.empty({"tools": 1}) and Offer.empty({"tools": 0}) and Offer.empty({}), "empty with goods")
+	check(Offer.words(s, {7: "flower"}, t) == "2 coin, 3 wood, 1 remedy and a flower", "words: %s" % Offer.words(s, {7: "flower"}, t))
+	check(Offer.words({"food": 1, "tools": 2, "remedy": 2}, {}, t) == "1 food, 2 tools and 2 remedies", "words: food, then goods in the table's order")
+	check(Offer.words({"tools": 1}, {}) == "1 tools" and Offer.words({"food": 2, "coin": 1}, {}) == "2 food and 1 coin", "words with no table")
+	check(Offer.summary({"coin": 4}, {"tools": 1}, "Ari Kaor", {}) == "Offer Ari Kaor 4 coin for 1 tools.", "the summary")

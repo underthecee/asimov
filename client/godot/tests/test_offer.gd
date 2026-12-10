@@ -10,6 +10,7 @@ const LiveClient := preload("res://scripts/live_client.gd")
 const Keys := preload("res://scripts/walk_keys.gd")
 const Words := preload("res://scripts/inhabit_ui.gd")
 const Offer := preload("res://scripts/offer_box.gd")
+const GoodsTable := preload("res://scripts/goods_table.gd")
 
 var god := LiveClient.new()
 var me := LiveClient.new()
@@ -54,6 +55,10 @@ func _words() -> String:
 	Offer.learn(kinds, v)
 	if kinds != {6: "flower", 5: "flower", 9: "flower"}:
 		return "the kinds learned read %s" % [kinds]
+	# economy-1: goods in an offer (the full checks are test_goods_ui.gd's, headless in CI); none without goods
+	var gt = GoodsTable.from_welcome({"world": {"goods": [{"id": "wood", "price": 1}, {"id": "tools", "label": "tool", "plural": "tools", "price": 1}]}})
+	if Offer.words(Offer.side({"coin": 2, "good:tools": 2}, {}, gt), {}, gt) != "2 coin and 2 tools" or not Offer.caps(v, 4).get("give", {}).keys().all(func(k): return not str(k).begins_with("good:")):
+		return "an offer of goods reads %s" % Offer.words(Offer.side({"coin": 2, "good:tools": 2}, {}, gt), {}, gt)
 	var caps := Offer.caps(v, 4)
 	if caps != {"give": {"food": 2, "coin": 3, "flower": 2}, "want": {"food": 999, "coin": 999, "flower": 1}}:
 		return "the caps read %s" % [caps]

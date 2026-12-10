@@ -4,7 +4,11 @@
 # the engine's route_pos walks; the engine holds the tile, and any key a player presses takes the body back.
 # What can be clicked is what the map drew this frame (map_view.frame): the people and things the server sent.
 # In a browser the first press of a session only gives the page the keys (and the sound leave to play).
+# Lane 7 slice B: in a world whose goods have a stall, a click on the goods stall walks to the market and opens its
+# page (stall_ui.gd), and the pointer over someone or something says what a click would do (hover_label).
 extends RefCounted
+
+const VerbWords := preload("res://scripts/verb_words.gd")
 
 const BODY_W := 0.45   # half a person's width, in tiles: a click this near their feet's x is on them
 const BODY_H := 1.05   # a person's height, in tiles, up from their feet
@@ -24,10 +28,11 @@ static func tile_at(pos: Vector2, frame: Dictionary) -> Vector2i:
 	return Vector2i(floori(t.x), floori(t.y))
 
 
-static func pick(pos: Vector2, frame: Dictionary, me_id: int, hearers: Array, things: Array) -> Dictionary:
-	## What a click at `pos` is on: {"kind": "self"|"person"|"thing"|"ground", "id", "tile"}. A person is their
-	## body as drawn (feet up BODY_H tiles); of two under the click, the one in front (lower on the screen), then
-	## one who can hear you, then the lower id. A thing is within THING_R of where it lies. Else the ground's tile.
+static func pick(pos: Vector2, frame: Dictionary, me_id: int, hearers: Array, things: Array, stall_rect := Rect2()) -> Dictionary:
+	## What a click at `pos` is on: {"kind": "self"|"person"|"thing"|"goods_stall"|"ground", "id", "tile"}. A person
+	## is their body as drawn (feet up BODY_H tiles); of two under the click, the one in front (lower on the screen),
+	## then one who can hear you, then the lower id. A thing is within THING_R of where it lies. The goods stall is
+	## `stall_rect` as drawn (map_view's frame.goods_stall; none in a world without one). Else the ground's tile.
 	var k := maxf(float(frame.get("k", 1.0)), 0.001)
 	var feet: Dictionary = frame.get("feet", {})
 	var best := -1
@@ -50,7 +55,34 @@ static func pick(pos: Vector2, frame: Dictionary, me_id: int, hearers: Array, th
 			continue
 		if (spots[tid] as Vector2).distance_to(pos) <= THING_R * k:
 			return {"kind": "thing", "id": int(tid), "tile": Vector2i(int(t["pos"][0]), int(t["pos"][1]))}
+	if stall_rect.size.x > 0.0 and stall_rect.has_point(pos):
+		return {"kind": "goods_stall", "id": -1, "tile": tile_at(stall_rect.get_center(), frame)}
 	return {"kind": "ground", "id": -1, "tile": tile_at(pos, frame)}
+
+
+static func hover_label(p: Dictionary, names: Dictionary, hearers: Array, hail: Array, things: Array) -> String:
+	## What a click on what the pointer is over would do, for the pill beside it: talk to someone who can hear you,
+	## call to someone walking by, walk over to anyone else, use a thing, trade at the goods stall. "" for you or
+	## the ground.
+	var id := int(p.get("id", -1))
+	match str(p.get("kind", "")):
+		"person":
+			var who := str(names.get(id, "them"))
+			if hearers.has(id):
+				return "Click to talk · %s" % who
+			if hail.has(id):
+				return "Click to call · %s" % who
+			return "Click to walk over · %s" % who
+		"thing":
+			var kind := ""
+			for t in things:
+				if t is Dictionary and t.get("id") != null and int(t["id"]) == id:
+					kind = str(t.get("kind", ""))
+			var name := str(VerbWords.THING_NAME.get(kind, kind.replace("_", " "))).trim_prefix("the ")
+			return "Click to use · %s" % (name.left(1).to_upper() + name.substr(1)) if name != "" else "Click to use"
+		"goods_stall":
+			return "Click to trade · Goods stall"
+	return ""
 
 
 static func dir(from: Vector2i, to: Vector2i) -> Vector2i:
@@ -71,6 +103,8 @@ func set_goal(p: Dictionary, now := -1.0) -> void:
 	started = now if now >= 0.0 else Time.get_ticks_msec() / 1000.0
 	if str(goal["kind"]) == "ground":
 		print("nav: to %d,%d" % [int(goal["tile"].x), int(goal["tile"].y)])
+	elif str(goal["kind"]) == "goods_stall":
+		print("nav: to the goods stall")
 	else:
 		print("nav: to %d" % int(goal["id"]))
 
@@ -100,9 +134,10 @@ func step_dir(me_tile: Vector2i) -> Vector2i:
 	return dir(me_tile, to)
 
 
-func arrived(me_tile: Vector2i, hearers: Array, things: Array) -> Dictionary:
+func arrived(me_tile: Vector2i, hearers: Array, things: Array, at_market := false) -> Dictionary:
 	## The goal, once reached ({} before): a person beside you or who can hear you, a thing in reach or beside
-	## you, the ground's own tile. Long walks give up after MAX_S, as {"kind": "lost"}.
+	## you, the goods stall once you stand at the market (or beside it), the ground's own tile. Long walks give up
+	## after MAX_S, as {"kind": "lost"}.
 	if goal.is_empty():
 		return {}
 	var to: Vector2i = goal["tile"]
@@ -116,6 +151,9 @@ func arrived(me_tile: Vector2i, hearers: Array, things: Array) -> Dictionary:
 				if t.get("id") != null and int(t["id"]) == int(goal["id"]) and t.get("reach", false):
 					return goal.duplicate()
 			if near <= 1:
+				return goal.duplicate()
+		"goods_stall":
+			if at_market or near <= 1:
 				return goal.duplicate()
 		_:
 			if near == 0:

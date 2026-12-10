@@ -63,6 +63,34 @@ func _init() -> void:
 	var shades := {0.0: 0.42, 6.0: 0.28, 7.0: 0.0, 12.0: 0.0, 19.75: 0.21, 22.0: 0.42}
 	for h in shades:
 		check(is_equal_approx(MapView.night_shade(h), shades[h]), "night_shade(%s) is %s, not %s" % [h, MapView.night_shade(h), shades[h]])
+	# Lane 7 slice C: the field's crops ripen in place, and green always leads
+	check(Art.crop_tint(3, 4, 5) == Art.crop_tint(3, 4, 5), "crop_tint isn't steady")
+	var seen := {}
+	var by_day := {}
+	var crop_img := Art.tex("crops").get_image()
+	var leaf := Color.BLACK  # the greenest pixel of the crops tile
+	for py in crop_img.get_height():
+		for px in crop_img.get_width():
+			var p := crop_img.get_pixel(px, py)
+			if p.g - p.r > leaf.g - leaf.r:
+				leaf = p
+	check((leaf.g - leaf.r) * 255.0 > 40.0, "no clearly green pixel in the crops tile")
+	var worst := 999.0
+	for y in 12:
+		for x in 12:
+			for d in 16:
+				var c := Art.crop_tint(x, y, d)
+				check(c.g == 1.0 and c.a == 1.0 and c.r >= 0.85 and c.r <= 1.20 and c.b >= 0.78 and c.b <= 0.98, "crop_tint(%d, %d, %d) is %s" % [x, y, d, c])
+				seen[Vector2i(x, y)] = seen.get(Vector2i(x, y), {})
+				seen[Vector2i(x, y)][c] = true
+				by_day[d] = by_day.get(d, {})
+				by_day[d][c] = true
+				worst = minf(worst, (leaf.g * c.g - leaf.r * c.r) * 255.0)
+				worst = minf(worst, (leaf.g * c.g - leaf.b * c.b) * 255.0)
+	check(by_day.size() == 16 and by_day.values().all(func(v): return v.size() > 3), "the plots look alike on a day")
+	check(seen.values().filter(func(v): return v.size() > 2).size() > 100, "a plot never ripens")
+	check(Art.crop_tint(2, 2, 0) == Art.crop_tint(2, 2, 8) and Art.crop_tint(2, 2, -8) == Art.crop_tint(2, 2, 0), "the cycle isn't 8 days")
+	check(worst > 30.0, "a tinted leaf of the crops tile isn't green enough for the clean-frame grass check: margin %s" % worst)
 	var ci := Node2D.new()
 	check(not Art.thing_icon(ci, "dragon", Rect2(0, 0, 16, 16)), "an unknown thing got a picture")
 	# Pass 2: the buildings stand back to front among the people, each with its foot where its picture's is
