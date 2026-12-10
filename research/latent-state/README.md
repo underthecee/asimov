@@ -18,3 +18,17 @@ Two tools import the engine and take a checkout of the living research branch (`
 
 Every paid call goes through `api.py`: `OPENROUTER_API_KEY`, a hard cap `LATENT_CAP_USD` (default 0.95) and the running
 sum in `LATENT_SPEND`. The arms are described at the top of `arms.py`; the state's rules at the top of `state.py`.
+
+## The two live tests (read-2.md in the same project folder)
+
+These run in the engine itself with the state layer `asiimov/mindstate.py` over the living layer, on this branch.
+
+    python3 arcs.py --arm P|A|B --seed S --pick K --out DIR [--mind llm ...]    # test 1: one villager, a scripted arc
+    python3 arcgrade.py text RUNS text.json && python3 arcgrade.py grade ... && python3 arcgrade.py table ...
+    python3 pulse.py --arm S|T|C|ST|TP --seed S --out DIR [--mind llm ...]      # test 2: a village, no player
+    python3 pulsegrade.py lines RUNS lines.json && python3 pulsegrade.py grade lines.json GRADES   # blind, paid
+    python3 pulsegrade.py table lines.json GRADES > tables.md
+    python3 settleprobe.py rows RUNS rows.json && python3 settleprobe.py ask rows.json out.jsonl   # paid re-ask
+    python3 settleprobe.py table rows.json out.jsonl
+
+Without `--mind llm` a world runs on the stub mind at no cost; `--fake` in the graders and the probe sends no call.
