@@ -784,6 +784,20 @@ def _clause_open(events, cid: int, by: int, to: int, before: int) -> bool:
                and i not in ended for i, x in enumerate(events[cid].data["clauses"]))
 
 
+def _clause_dues(events, cid: int, by: int, to: int, before: int) -> list:
+    """The due times, as event `before` was written, of contract `cid`'s clauses of goods by `by` to `to` that were
+    still open then: the contract's own, or the one the clause's latest `missed` gave it (None: owed with no due time)."""
+    ended, due = set(), {}
+    for x in events[cid + 1:before]:
+        if x.kind in ("kept", "breach") and x.data.get("contract") == cid:
+            ended.add(x.data["clause"])
+        elif x.kind == "missed" and x.data.get("contract") == cid:
+            due[x.data["clause"]] = x.data["due"]
+    return [due.get(i, x["due"]) for i, x in enumerate(events[cid].data["clauses"])
+            if x["by"] == by and x["to"] == to and x["kind"] != "come" and x.get("state", "open") == "open"
+            and i not in ended]
+
+
 def living_violations(sim: Sim, start: int = 0) -> list[str]:
     """living-1: what the log holds of villagers' own turns since event `start`, re-derived from the log alone.
     A world without the stake has no `life` on anyone and none of the layer's events. With it:
@@ -828,11 +842,11 @@ def living_violations(sim: Sim, start: int = 0) -> list[str]:
             ok = cfg["triggers"] == "both" and c is not None and e.parents == [cid] and other == str(d["who"]) and (
                 kind == "owed" and c.kind == "breach" and c.actor == d["who"] and c.data["to"] == e.actor
                 and not any(x.kind == "mended" and x.data["breach"] == cid for x in events[cid + 1:e.id])
-                or kind == "owed" and c.kind == "contract" and _clause_open(events, cid, d["who"], e.actor, e.id)
-                and any(x["by"] == d["who"] and x["kind"] != "come" and x["due"] < e.tick for x in c.data["clauses"])
-                or kind == "owing" and c.kind == "contract" and _clause_open(events, cid, e.actor, d["who"], e.id)
-                and any(x["by"] == e.actor and x["kind"] != "come" and 0 <= x["due"] - e.tick <= cfg["soon"]
-                        for x in c.data["clauses"]))
+                or kind == "owed" and c.kind == "contract"
+                and any(due is None or due < e.tick for due in _clause_dues(events, cid, d["who"], e.actor, e.id))
+                or kind == "owing" and c.kind == "contract"
+                and any(due is not None and 0 <= due - e.tick <= cfg["soon"]
+                        for due in _clause_dues(events, cid, e.actor, d["who"], e.id)))
             last = tensions.get((e.actor, key))
             if e.id >= start and not (ok and (last is None or e.tick - last >= cfg["press"])
                                       and agents[e.actor]["life"]["raised"].get(key, -1) >= e.tick):

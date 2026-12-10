@@ -322,21 +322,24 @@ class Living:
         what = owed[0][0]["clauses"][owed[0][1]]["what"] if owed else self.events[held[-1]].data.get("owed") if held else None
         return bool(what) and any(what.values()) and self._has(a, what)
 
-    def _tension(self, a: dict) -> dict | None:
+    def _tension(self, a: dict, occupancy: dict) -> dict | None:
         """triggers "both": what the ledger wakes this villager for now, or None. Two tensions, each read off the
         ledger alone, the most pressing first: someone awake broke a word to it and has not made good, or is late
         with what they owe it; a promise of goods of its own to someone awake falls due within `soon` ticks and it
-        does not hold them. Someone here goes first; for someone elsewhere it is woken only when nothing holds it,
-        so it could go and find them. The same tension wakes it at most once in `press` ticks."""
+        does not hold them. Someone here goes first (here as its turn will list them: the tick's perception of its
+        place, or a player's body in reach); for someone elsewhere it is woken only when nothing holds it, so it
+        could go and find them. The same tension wakes it at most once in `press` ticks."""
         if self._contract_params() is None:
             return None
         agents, tick, cfg, raised = self.state["agents"], self.state["tick"], self._life(), a["life"]["raised"]
         idle = a["activity"] != "work" and a["override"] is None and a["intent"] is None
+        present, held = occupancy.get(a["place"], ()), self.state.get("player", {}).get("agent")
         cands = []
         for o in agents:
             if o["id"] == a["id"] or o["asleep"]:
                 continue
-            n, here = o["name"], self._near(a, o)
+            n = o["name"]
+            here = o["id"] in present or (o["id"] == held and self._near(a, o))
             if not here and not idle:
                 continue
             where = f", and {n} is here with you" if here else f". {n} is not here; you could go and find them"
@@ -351,7 +354,7 @@ class Living:
                               broken[-1] if broken else late[0][0]["id"]))
             mine = [(r, i) for r, i in self._owed(a["id"], o["id"])
                     if r["clauses"][i]["kind"] != "come" and 0 <= r["clauses"][i]["due"] - tick <= cfg["soon"]
-                    and not self._has(a, r["clauses"][i]["what"])]
+                    and not r["clauses"][i].get("owed") and not self._has(a, r["clauses"][i]["what"])]
             if mine:
                 c = mine[0][0]["clauses"][mine[0][1]]
                 cands.append((1 if here else 3, o["id"], f"owing:{o['id']}",
@@ -456,7 +459,7 @@ class Living:
                     cause, who, parents = "arrived", arr["who"], [arr["event"]]
                     detail = arr["do"]
             if cause is None and cfg["triggers"] == "both":  # living-2: the ledger's own tension goes ahead of a
-                tn = self._tension(a)                         # moment the villager set itself (a day has few turns)
+                tn = self._tension(a, occupancy)              # moment the villager set itself (a day has few turns)
                 if tn is not None:
                     lf["raised"][tn["key"]] = tick
                     tid = self._emit("trigger", "rule", a["id"], {"when": "tension", "who": tn["who"], "do": "",

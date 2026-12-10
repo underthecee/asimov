@@ -779,3 +779,19 @@ def test_a_village_with_tensions_and_settle_runs_clean_and_replays_from_its_save
     assert woke.count("owed") >= 5 and woke.count("owing") >= 5 and "settled" in paid and "made good" in paid
     assert [e for e in sim.events if e.kind == "mind_dawn"], "self-set moments beside the tensions"
     through_json(sim, tmp_path)
+
+
+def test_a_tension_is_read_against_a_clauses_due_time_as_a_missed_delivery_left_it():
+    """A delivery that finds nobody moves its clause's due time (a `missed` event names the new one, or none: owed
+    when the two next meet). The Checker reads a tension against that time, not the contract's first (the first
+    check-1 set with tensions on: seed 3, 25 villagers, 2 lines)."""
+    from types import SimpleNamespace as E
+    from asiimov.invariants import _clause_dues
+    clause = {"by": 4, "to": 7, "kind": "hand", "what": {"food": 1}, "due": 100, "state": "open"}
+    ev = [E(kind="contract", data={"clauses": [clause, {**clause, "by": 7, "to": 4, "due": 90}]}),
+          E(kind="missed", data={"contract": 0, "clause": 0, "to": 7, "due": 172}),
+          E(kind="missed", data={"contract": 0, "clause": 0, "to": 7, "due": None}),
+          E(kind="kept", data={"contract": 0, "clause": 0})]
+    assert _clause_dues(ev, 0, 4, 7, 1) == [100] and _clause_dues(ev, 0, 4, 7, 2) == [172]
+    assert _clause_dues(ev, 0, 4, 7, 3) == [None] and _clause_dues(ev, 0, 4, 7, 4) == []
+    assert _clause_dues(ev, 0, 7, 4, 4) == [90] and _clause_dues(ev, 0, 4, 9, 4) == []
