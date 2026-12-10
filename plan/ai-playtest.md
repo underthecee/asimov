@@ -136,6 +136,8 @@ whoever sets a session up and reads its report: the tester still learns the game
 - `settle`: Hand someone what you owe, naming a villager; holds the body 1 sim-minute.
 - `buy_good`: Buy from someone, naming a villager; holds the body 1 sim-minute.
 - `take_remedy`: Take a remedy; holds the body 1 sim-minute.
+- `buy_at_stall`: Buy at the goods stall, naming a good; holds the body 1 sim-minute.
+- `sell_at_stall`: Sell to the goods stall, naming a good; holds the body 1 sim-minute.
 
 ## What the report adds from Build 1 (Steering 2026-11-23)
 - After a hail: any errand of a hailed villager that then fails with "time ran out" (reach-1).

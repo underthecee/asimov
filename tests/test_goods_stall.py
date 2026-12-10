@@ -33,6 +33,12 @@ def one(sim, role):
     return next(a for a in sim.state["agents"] if a["role"] == role and not a["asleep"] and a["override"] is None)
 
 
+def held(sim):
+    """(each good's price in force, the stall's stock of each): where the log check starts from after a test has set
+    a stall by hand."""
+    return ({g: sim._good_price(g) for g in ITEMS}, {g: sim.state["goods_stall"][g]["stock"] for g in ITEMS})
+
+
 def dear(sim, good, over):
     """Put `good` `over` coins above its posted price, as a run-down stall would."""
     cap, n = sim._stall_cap(good)
@@ -100,6 +106,35 @@ def test_the_stall_pays_the_price_less_one_and_a_held_bodys_hands_sell_nothing_b
     assert not [e for e in sim.events[n0:] if e.kind in ("made", "sell_good")]
 
 
+def test_the_stall_never_pays_for_a_unit_more_than_it_then_asks_for_it():
+    """Steering 2026-12-10 02:35Z: coin enters the world as wages, never through the stall's own prices. 92 paid
+    today's price less one: on a thin stall (25 villagers' remedies: a day's use is one unit) that was 5 for a unit
+    the stall then asked 3 for. A sale pays one less than the ladder asks at the stock after it."""
+    sim = up(world(3, 25))
+    h = one(sim, "healer")
+    st = sim.state["goods_stall"]["remedy"]
+    assert sim._stall_cap("remedy") == (3, 1)
+    st["stock"], st["price"] = 0, ITEMS["remedy"]["price"] + 3  # empty, three steps up
+    h["inv"]["remedy"], h["making"], coin, n0 = ITEMS["remedy"]["hold"], 0, h["inv"]["coin"], len(sim.events)
+    h0 = held(sim)
+    sim._make_good(h)
+    sold = sim.events[-1]
+    assert sold.kind == "sell_good" and sold.data == {"goods": {"remedy": 1}, "coin": 2} and h["inv"]["coin"] == coin + 2
+    assert st["stock"] == 1 and sim._good_price_now("remedy") == 3  # what it asks for the unit it now holds
+    assert goods_log_violations(sim.events, n0, *h0) == []
+    paid_more = sim.events[:sold.id] + [replace(sold, data={**sold.data, "coin": 5})]
+    assert any(v.startswith(f"event {sold.id}: sale to the stall") for v in goods_log_violations(paid_more, n0, *h0))
+    for agents in (25, 100):  # every stock of every good, at every price that can be in force
+        roles = [a["role"] for a in world(3, agents).state["agents"]]
+        for good, row in ITEMS.items():
+            cap, day = G.stall_cap(G.stake(True), roles, good)
+            for s in range(cap):
+                asks = G.stall_price(row, s + 1, day)
+                for price in range(row["price"], row["price"] + G.STALL_STEPS + 1):
+                    pays = G.stall_pays(row, price, s, day)
+                    assert 1 <= pays <= max(1, price - 1) and (pays < asks or pays == asks == 1), (agents, good, s, price)
+
+
 # ------------------------------------------------------------------ the price
 def test_a_goods_price_follows_its_stalls_stock_and_a_step_cites_what_moved_it():
     sim = up(world())
@@ -111,18 +146,23 @@ def test_a_goods_price_follows_its_stalls_stock_and_a_step_cites_what_moved_it()
         assert sim._good_price_now("tools") == base + over, (stock, n)
     assert G.STALL_STEPS == 3
     st["stock"], st["buys"], n0 = n // 2 - 1, [3, 4], len(sim.events)
+    h0 = held(sim)
     sim._goods_reprice()
     (step,) = sim.events[n0:]
+    assert goods_log_violations(sim.events, n0, *h0) == []
     assert (step.kind, step.actor) == ("good_price", None) and step.parents == [3, 4]
     assert step.data == {"good": "tools", "price": base + 2, "was": base, "stock": n // 2 - 1}
     assert st["price"] == base + 2 and st["step"] == step.id and sim._good_dear("tools")
     assert sim._good_price_cause("tools") == [step.id] and sim._good_price_cause("wood") == []
     st["stock"], st["sells"], n0 = cap, [9], len(sim.events)
+    h0 = held(sim)
     sim._goods_reprice()
     (fall,) = sim.events[n0:]
     assert fall.data["price"] == base and fall.parents == [9] and not sim._good_dear("tools")
     assert sim._price() == sim.state["stall"]["price"]  # the food stall's price is its own
-    assert goods_log_violations(sim.events) == []
+    assert goods_log_violations(sim.events, n0, *h0) == []
+    bad = goods_log_violations(sim.events)  # the log alone: a step for a stock no sale or buy in it accounts for
+    assert any(v.startswith(f"event {step.id}: good_price") for v in bad), bad
 
 
 def test_a_makers_own_sale_is_at_the_stalls_price_and_a_dear_good_is_bought_for_today_only():

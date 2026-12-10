@@ -15,8 +15,8 @@ A row:
            a rule of the world starts it.
   takes    what it names: None, "person" (a villager's id), "place" (a place on the map), "tile" ([x, y]),
            "line" (a person and the words said to them), "thing" (a thing's id; things-1), "gift" (a thing
-           and the person it is handed to), "offer" (a person and the two sides of a trade; deal-1) or "claim"
-           (a person and the id of a claim the body holds; relay-1).
+           and the person it is handed to), "offer" (a person and the two sides of a trade; deal-1), "claim"
+           (a person and the id of a claim the body holds; relay-1) or "good" (a good's id; economy-1 step 3a).
   among    for a mind's person verb, the ids its reply may name: "kin_here", "present" or "people".
   needs    what must hold for it to work. "awake" and "free" (the body is not held by an act before it) are
            the player's body's; "cooldown" holds a player's rolled act to the deliberation cooldown; the rest
@@ -202,6 +202,16 @@ VERBS = {
     "take_remedy": _row(("player",), "_do_take_remedy", needs=BODY,
                         reasons=("took remedy", "not sick", "no remedy", "already taken", "not offered"),
                         label="Take a remedy", doing="take a remedy"),
+    # economy-1 step 3a, the player's side, offered only in a world whose goods have a stall, to a body at the
+    # market. buy_at_stall: one unit of the good it names at today's price (a villager's fallback buy by hand;
+    # the coin leaves the world). sell_at_stall: one unit it holds goes to the stall for what it pays a maker (goods.stall_pays), never
+    # under one, while the stall is under its cap (a maker's surplus sale by hand; the coin is new).
+    "buy_at_stall": _row(("player",), "_do_buy_at_stall", takes="good", needs=BODY + ("market", "coin"),
+                         reasons=("bought good", "none to sell", "no coin", "not at market", "not offered"),
+                         label="Buy at the goods stall", doing="buy at the goods stall"),
+    "sell_at_stall": _row(("player",), "_do_sell_at_stall", takes="good", needs=BODY + ("market",),
+                          reasons=("sold good", "nothing to sell", "stall full", "not at market", "not offered"),
+                          label="Sell to the goods stall", doing="sell to the goods stall"),
     # A plan's block or an intent's step, never an action on the menu (go_market is).
     "shop": _row(("mind",), "_do_step", needs=("coin",), kind="activity", step=6,
                  reasons=("heading to market", "bought", "had enough", "no coin", "no stock", "time ran out"),
@@ -275,6 +285,9 @@ REASONS = {
     "no coin": {"you": "you have no coin", "to_you": "they couldn't pay"},
     "none to sell": {"you": "they have none to sell", "to_you": "you had none to sell"},
     "bought good": {"you": "you buy it", "to_you": "they bought from you"},
+    "sold good": {"you": "you sell it"},
+    "nothing to sell": {"you": "you have none to sell"},
+    "stall full": {"you": "the stall has all it can hold"},
     "makes nothing": {"you": "they make nothing to sell"},
     "no use for it": {"you": "they have no use for it", "to_you": "you had no use for it"},
     "took remedy": {"you": "you take a remedy"},
@@ -387,7 +400,8 @@ THING_ACTS = _names(lambda r: r["takes"] in ("thing", "gift"))            # thin
 HAND_ACTS = _names(lambda r: r["takes"] == "gift")                        # and the person it goes to
 OFFER_ACTS = _names(lambda r: r["takes"] == "offer")                      # deal-1: an act that names a trade's two sides
 SETTLE_ACTS = _names(lambda r: r["handler"] == "_do_settle")              # contract-1: the player hands over what it owes
-GOODS_ACTS = _names(lambda r: r["handler"] in ("_do_buy_good", "_do_take_remedy"))  # economy-1: the player's own buy and dose
+STALL_ACTS = _names(lambda r: r["takes"] == "good")                       # economy-1 step 3a: an act that names a good
+GOODS_ACTS = _names(lambda r: r["handler"] in ("_do_buy_good", "_do_take_remedy")) + STALL_ACTS  # economy-1: the player's own buy and dose, and its acts at the goods stall
 NO_TARGET = [name for name in DELIBERATE_ACTIONS if VERBS[name]["takes"] is None]   # the reply schema's lists
 PERSON_ACTIONS = tuple((name, VERBS[name]["among"]) for name in DELIBERATE_ACTIONS if VERBS[name]["takes"] == "person")
 MENU = {name: VERBS[name]["words"]["menu"] for name in DELIBERATE_ACTIONS}
@@ -478,7 +492,7 @@ def player_list() -> str:
         what = (w.get("label") or _UNLABELLED[name]).replace("%s", "someone")
         names = {None: "", "person": ", naming a villager", "place": ", naming a place", "tile": ", naming a tile",
                  "line": ", naming a villager, with the words", "thing": ", naming a thing",
-                 "gift": ", naming a thing and a villager",
+                 "gift": ", naming a thing and a villager", "good": ", naming a good",
                  "offer": ", naming a villager, what you give and what you want"}[row["takes"]]
         held = f"holds the body {row['cost']} sim-minute" if row["cost"] else "costs the body no time"
         lines.append(f"- `{name}`: {what}{names}; {held}.")

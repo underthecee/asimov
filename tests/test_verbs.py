@@ -118,7 +118,7 @@ def test_every_row_is_whole():
     assert sorted(ranks) == list(range(1, len(ranks) + 1))  # a step's rank is its place in STEP_DOS
     for name, row in VERBS.items():
         assert row["who"] and set(row["who"]) <= {"mind", "player", "rule"}, name
-        assert row["takes"] in (None, "person", "place", "tile", "line", "thing", "gift", "offer", "claim"), name
+        assert row["takes"] in (None, "person", "place", "tile", "line", "thing", "gift", "offer", "claim", "good"), name
         assert row["kind"] in ("now", "ask", "reach", "hold", "activity", "go"), name
         assert callable(getattr(Sim, row["handler"])), name  # the engine method that carries it out
         assert (row["among"] is not None) == (name in S.DELIBERATE_ACTIONS and row["takes"] == "person"), name
@@ -179,6 +179,8 @@ def _player_days(seed: int) -> Sim:
                 act["target"] = rng.randrange(24)
             elif takes in ("thing", "gift"):  # things-1: this world has none, and says so
                 act.update(thing=rng.randrange(40), **({"target": rng.randrange(24)} if takes == "gift" else {}))
+            elif takes == "good":  # economy-1 step 3a: this world has no goods stall, and says so
+                act["good"] = "tools"
             elif takes == "offer":  # deal-1: a trade, an ask or a gift of food and coin, to anyone
                 act.update(target=rng.randrange(24), give=rng.choice([{}, {"coin": 3}, {"food": 1}, {"coin": 40}]),
                            want=rng.choice([{"food": 1}, {"coin": 2}, {"food": 9}]))
@@ -230,6 +232,8 @@ def _act(sim, name, b, f=0):
         act.update(thing=0, **({"target": other} if takes == "gift" else {}))
     elif takes == "offer":
         act.update(target=other, give={"coin": 1}, want={"food": 1})
+    elif takes == "good":
+        act["good"] = "tools"
     return act
 
 

@@ -9,7 +9,7 @@ from collections import defaultdict
 
 from .verbs import (
     ANSWER_ACTS, GIFTS, GO_ACTS, HAIL_ACTS, HAND_ACTS, INSTANT_STEPS, OFFER_ACTS, PERSON_STEPS, PLAYER_ACTIONS,
-    GOODS_ACTS, RATED_ACTS, SAY_ACTS, SETTLE_ACTS, THING_ACTS, VERBS, WALK_ACTS, cost as verb_cost,
+    GOODS_ACTS, RATED_ACTS, SAY_ACTS, SETTLE_ACTS, STALL_ACTS, THING_ACTS, VERBS, WALK_ACTS, cost as verb_cost,
 )
 from .worldmap import on_map
 from .contracts import later_ok
@@ -218,6 +218,11 @@ class Player:
                 raise ValueError(f"act: {action!r} names a target and two sides, give and want, each counts of food and "
                                  f"coin (and of the world's goods, if it has any) and thing ids, not both empty, and "
                                  f"nothing else does ({give!r}, {want!r})")
+            good = act.get("good")  # economy-1 step 3a: the good an act at the goods stall names, by its id
+            if (action in STALL_ACTS) != (good is not None) or action in STALL_ACTS and not (
+                    target is None and isinstance(good, str) and (not self._goods() or good in self._goods()["items"])):
+                raise ValueError(f"act: {action!r} names one of the world's goods by its id and nothing else does "
+                                 f"({good!r}, {target!r})")
             to = act.get("to")
             if (action in WALK_ACTS) != (to is not None) or action in WALK_ACTS and not (
                     target is None and on_map(self.map, to)):
@@ -237,6 +242,8 @@ class Player:
                 data["text"] = text
             if thing is not None:
                 data["thing"] = thing
+            if good is not None:
+                data["good"], target = good, good  # a stall act carries its good where a person act's target is
             if give is not None:
                 data["give"], data["want"] = give, want
             if later is not None:

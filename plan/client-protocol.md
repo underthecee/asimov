@@ -107,7 +107,14 @@ It gets:
   `stall` is the goods stall's stock, `{"wood": n, "tools": n, "remedy": n}`, sent only while the body stands at the
   market. Events: `good_price` `{good, price, was, stock}` when a good's price steps (the food stall's stays
   `price`), `sell_good` `{goods, coin}` when a maker's unit goes to the stall, and a `receipt` with action
-  `stall_buy` `{goods, coin}` when a villager buys there. The player has no stall act yet.
+  `stall_buy` `{goods, coin}` when a villager buys there. The player's own acts at the stall: `offer` gains
+  `buy_at_stall` (the ids of the goods the stall holds any of) and `sell_at_stall` (the ids of the goods in the
+  body's hands that the stall has room for), both only while the body stands at the market. `{"action":
+  "buy_at_stall", "good": "tools"}` buys one unit at today's price; `{"action": "sell_at_stall", "good": "wood"}`
+  sells one unit for one coin less than the stall will then ask for it, never more than today's price less one and
+  never under one. Each is settled at once with a `receipt` `{goods, coin}` (why "bought good" / "sold good", or
+  "none to sell", "no coin", "nothing to sell", "stall full", "not at market"). `good` goes on these two acts
+  only; `verbs.act.good` lists the ids.
   With deal-1: `offer.offer` lists who an offer can be put to (anyone awake and in reach), and, in a world
   that has things, each `present` entry and each `seen` entry in reach carries `carries`, what is in that
   villager's hands, `[{id, kind}]` (what an offer may ask them for).

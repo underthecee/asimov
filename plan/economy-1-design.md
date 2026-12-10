@@ -280,3 +280,59 @@ both 25-villager worlds (seed 1: 24 → 9; seed 4: 55 → 39, the third-poorest 
 coin p10 in the small worlds is reported again there.
 
 **Re-pinned to 92 (2026-12-10 02:20Z, date -u).** #200 (settle-come) merged first as 91 on joon's tap, so 3a is engine 92 on main e71e1ce; golden 92 = 07e6ed81, 91's but the name. joon tapped "Merge 201 once CI is green" at 02:18Z.
+
+## Step 3a, the player's side, as built: buy at the stall, sell to it (2026-12-10 02:15Z, date -u)
+On #201 (3a, engine 91 provisional); its own PR, the next free number after it. Two acts of the player's alone, offered
+only in a world whose goods have a stall, to a body at the market. Each names a good by its id (`good`, a new act
+argument: sim_player, live.py, the verbs table's `takes: "good"`).
+- **`buy_at_stall`**: one unit at today's price, a villager's fallback buy by hand (`_stall_buy`). The coin leaves the
+  world. Receipt {goods, coin}, why "bought good"; "none to sell", "no coin", "not at market". It writes the note a
+  villager's buy writes ("bought 1 tool at the market for 3 coin"), the only prompt text.
+- **`sell_at_stall`**: one unit in the body's hands, of any good, while the stall is under its cap. Receipt {goods,
+  coin}, why "sold good"; "nothing to sell", "stall full", "not at market". No note, as a maker's surplus sale has none.
+- **What a sale pays: one coin less than the stall will ask for the unit once it holds it**, never more than a
+  maker's sale gets (today's price less one) and never under one. A test found why today's price less one is not
+  enough for a player: a thin stall is a coin pump. 25 villagers' remedy stall holds a day's use of 1; buy its one
+  unit at 3, the stall is empty, the price in force is 6, and the same unit sells back for 5, every two ticks, in new
+  coin. With the rule a unit bought and sold back with nobody else's buy between loses a coin (breaks even at a price
+  of 1), at every stock of every good, at 25 and 100 villagers (tested). A maker's own sale by rule is unchanged
+  (#201): a villager never buys to sell back, so there is no loop there, though on a thin stall it too is paid more
+  than the stall then asks (a subsidy to whoever fills an empty stall; for Steering to weigh, not changed here).
+- **What a player can still do:** hold stock and sell into a shortage others made (the price is real then), and buy
+  a small stall empty to make a good dear, one unit a tick, at its own cost. Both are play, neither mints coin.
+- **View:** `offer.buy_at_stall` (goods the stall holds any of) and `offer.sell_at_stall` (goods in hand the stall
+  has room for), at the market only. `verbs.act.good` lists the ids.
+- **Invariants:** the coin ledger counts `buy_at_stall` with the stall's takings and `sell_at_stall` with what it
+  pays; the log check holds the player's buy to one unit at the price in force and its sale to one unit for 1 to the
+  price less one.
+- **Also here** (Review of #201, scored 0): a `stall_go` mark from a day gone by is dropped in `_goods_due`. A
+  state-only change, but the `end` event carries the state's hash, so a stall world's log can differ in that one
+  field: the reason this PR takes a number.
+
+## Steering on the player's stall acts, 2026-12-10 02:35Z (date -u)
+92 = #201 merged 02:35:01Z (main 297a79a, golden 07e6ed81). The stall acts take the next free number (93 provisional).
+1. **The player's sale price: accepted.** One less than the ladder's price at stock+1, capped at today's price less one,
+   never under one. It closes the buy-at-3, sell-at-5 pump on a thin stall.
+2. **Makers go on the same rule, in this PR.** A stall that pays more for a unit than it then asks is a source of coin,
+   and coin should enter the world only as wages. One price logic for every seller. Add an invariant to the ledger: for
+   each unit, the stall never pays more than the price it asks for that unit next. The stall may be a coin sink but
+   never a source. Re-measure 3a's runs (the 15 worlds) against the 01:04Z bars and report what moved, mainly the
+   small worlds' coin p10 and makers' coin.
+3. Dropping past-day stall_go marks is fine inside the same number.
+
+## As built after Steering's 02:35Z ruling (2026-12-10 02:44Z, date -u): one rule for what the stall pays
+- **One function, `goods.stall_pays`**, for a maker's surplus sale (`_stall_sell`) and the player's `sell_at_stall`:
+  one coin less than the ladder asks at the stock after the sale, never more than today's price less one, never
+  under one. The cap, the ladder and this rule are pure functions in asiimov/goods.py (`stall_cap`, `stall_price`,
+  `stall_pays`), shared by the engine and the log check.
+- **The invariant** (`invariants.goods_log_violations`): each stall's stock is followed through the log from genesis
+  (or from the Checker's count as a tick starts). Every sale to the stall is one unit, under the cap, for exactly
+  `stall_pays` at the stock and price then standing; every buy takes no more than the stall holds; every
+  `good_price` step names the stock the log accounts for and the ladder's price for it. So at each sale the stall
+  pays less than its ladder then asks for the unit (equal only at a price of 1).
+- **Limit, stated plainly:** the price in force moves at the tick's end. If, after a sale, enough buyers come in
+  one later tick to cross a step of the ladder, the last of them still pay that tick's standing price, which can be
+  under what the stall paid for the units they take. That is the price lagging a tick, not a rule that pays out: no
+  one seller can use it (a player has one act a tick). The re-measure counts it (`asked_less_units`, last in, first
+  out).
+
