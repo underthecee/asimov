@@ -218,6 +218,17 @@ class LivingSim(Sim):
     def _life(self) -> dict | None:
         return self.state.get("stakes", {}).get("living")
 
+    def step(self, player_actions=(), during=None):
+        """`awake` (a play world's switch, off in every measured world): a body a player holds is never sent to bed.
+        Its bedtime stays two ticks off and its tiredness under the line, so the player decides when its day ends."""
+        cfg, held = self._life(), self.state.get("player", {}).get("agent")
+        if cfg and cfg.get("awake") and held is not None:
+            b = self.state["agents"][held]
+            if not b["asleep"] and b["sleep_tick"] is not None:
+                b["sleep_tick"] = max(b["sleep_tick"], self.state["tick"] + 2)
+                b["needs"]["fatigue"] = min(b["needs"]["fatigue"], 700)
+        return super().step(player_actions, during)
+
     def _alive(self, a: dict) -> bool:
         cfg = self._life()
         return cfg is not None and (cfg["who"] == "all" or a["id"] in cfg["who"]) and not self._possessed(a)

@@ -33,7 +33,7 @@ def pick(pop: dict, seed: int, n: int) -> list[int]:
     return sorted(out)
 
 
-def install(cfg, out: str = ""):
+def install(cfg, out: str = "", mark: bool = False):
     """Put the layer under asiimov.live: the world class, the minds that answer its calls, and the shape a villager's
     own line reaches a client in. cfg None: a reopened world, whose genesis holds its own."""
     class PlaySim(living.LivingSim):
@@ -47,6 +47,16 @@ def install(cfg, out: str = ""):
     seen, scrub = inhabitant.witnessed, inhabitant.scrub
     inhabitant.witnessed = lambda e, *x, **k: seen(living.shown(e), *x, **k)
     inhabitant.scrub = lambda e, *x, **k: scrub(living.shown(e), *x, **k)
+    if mark:  # the living villagers' names carry a star wherever a client is handed a list of people
+        def starred(sim, out: dict, keys) -> dict:
+            who = (sim.state.get("stakes", {}).get("living") or {}).get("who")
+            if not isinstance(who, list):
+                return out
+            star = lambda p: {**p, "name": p["name"] + " *"} if p.get("id") in who and isinstance(p.get("name"), str) else p
+            return {**out, **{k: [star(p) for p in out[k]] for k in keys if isinstance(out.get(k), list)}}
+        world, view = inhabitant.welcome_world, inhabitant.view
+        inhabitant.welcome_world = lambda sim, aid: starred(sim, world(sim, aid), ("people", "family"))
+        inhabitant.view = lambda sim, aid: starred(sim, view(sim, aid), ("present", "seen", "kin"))
     start = live.LiveRunner.__init__
 
     def started(self, *x, **k):
@@ -66,17 +76,19 @@ def main(argv=None):
     ap = argparse.ArgumentParser(add_help=False)
     ap.add_argument("--living", default="D23", choices=[k for k, v in ARMS.items() if v is not None])
     ap.add_argument("--living-who", type=int, default=5)
+    ap.add_argument("--living-awake", type=int, default=1, help="1: the player's body is never sent to bed (new world)")
+    ap.add_argument("--living-mark", type=int, default=1, help="1: a star after the living villagers' names in a client")
     ap.add_argument("--out", default="runs/live")
     ap.add_argument("--agents", type=int, default=25)
     ap.add_argument("--seed", type=int, default=1)
     a, rest = ap.parse_known_args(argv)
     cfg = None
     if not os.path.exists(os.path.join(a.out, "events.jsonl")):
-        cfg = dict(ARMS[a.living])
+        cfg = {**ARMS[a.living], "awake": a.living_awake}
         if a.living_who:
             cfg["who"] = pick(generate_population(a.seed, a.agents), a.seed, a.living_who)
 
-    install(cfg, a.out)
+    install(cfg, a.out, bool(a.living_mark))
     live.main(["--out", a.out, "--agents", str(a.agents), "--seed", str(a.seed)] + rest)
 
 
