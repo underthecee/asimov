@@ -42,8 +42,8 @@ def ask(model, prompt, fake=False):
     if fake:
         return {"pick": "AB"[h(prompt) % 2], "warmth": h(prompt) % 5 - 2, "past": "no", "verdict": "supported",
                 "motivated": "yes", "why": "fake"}
-    body = {"model": model, "messages": [{"role": "user", "content": prompt}], "temperature": 0, "max_tokens": 200,
-            "usage": {"include": True}}
+    body = {"model": model, "messages": [{"role": "user", "content": prompt}], "temperature": 0, "max_tokens": 300,
+            "usage": {"include": True}, "reasoning": {"enabled": False}}
     req = urllib.request.Request("https://openrouter.ai/api/v1/chat/completions", json.dumps(body).encode(),
                                  {"Content-Type": "application/json",
                                   "Authorization": "Bearer " + os.environ["OPENROUTER_API_KEY"]})
@@ -229,8 +229,16 @@ def main():
             'Reply with JSON only: {"pick": "A|B|same", "why": "..."} (why: under 30 words)'),
             {"arm_is": "A" if arm_first else "B"}))
     print(f"{len(jobs)} judgements", file=sys.stderr)
+    raw = os.path.join(a.out, "grades_raw.jsonl")
+    kept = {}  # an earlier run's read answers are not paid for twice
+    if os.path.exists(raw) and not a.fake:
+        for line in open(raw):
+            r = json.loads(line)
+            if "raw" not in r["out"] and "error" not in r["out"] and r["out"].get("why") != "fake":
+                kept[r["prompt"]] = r["out"]
+    print(f"{sum(j[4] in kept for j in jobs)} already read", file=sys.stderr)
     with ThreadPoolExecutor(a.workers) as ex:
-        outs = list(ex.map(lambda j: ask(a.model, j[4], a.fake), jobs))
+        outs = list(ex.map(lambda j: kept.get(j[4]) or ask(a.model, j[4], a.fake), jobs))
     res = collections.defaultdict(lambda: collections.defaultdict(list))
     with open(os.path.join(a.out, "grades_raw.jsonl"), "w") as f:
         for (metric, arm, seed, key, prompt, meta), out in zip(jobs, outs):
