@@ -89,7 +89,7 @@ THINK_ASK = {1: "one short sentence", 2: "two or three sentences"}
 # the decision's prompt states about the speaker has flipped since, the next line decides once more.
 TYPED_MOVE = "asks_food"  # what a typed line can be given: food. Coin moves by typed words only under `buy`:
 BUY_MOVE = "wants_to_buy_food"  # buy-words: what a typed line read as a buy settles as
-BUY_KEY, BUY_VALUES = "buys", ("no", "yes")  # the reading's one field (llm.buy_prompt), first in the recorded reply
+BUY_KEY, BUY_VALUES = "buys", ("no", "yes")  # what the reading found (llm.buy_reads), first in the recorded reply
 # A sale by words is at the stall's price, which the line need not name. One that names a sum of coin, in digits or
 # in the words one to ten (Steering 2026-12-10 16:35Z, plan/buy-words-steering.md: "two coin" below a price of 3 must
 # not be charged 3), every such sum under that price ("3 coin for a loaf?"), is offered no yes (withheld "price"), and

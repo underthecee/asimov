@@ -131,8 +131,8 @@ def schema_for(req: MindRequest) -> dict:
         return {"type": "object", "properties": {OWE_KEY: {"type": "string", "enum": list(OWE_VALUES)}},
                 "required": [OWE_KEY], "additionalProperties": False}
     if req.kind == "buy":  # buy-words: the reading of a player's typed line for a wish to buy food (buy_prompt)
-        return {"type": "object", "properties": {BUY_KEY: {"type": "string", "enum": list(BUY_VALUES)}},
-                "required": [BUY_KEY], "additionalProperties": False}
+        return {"type": "object", "properties": {k: {"type": "string", "enum": list(v)} for k, v in BUY_READ},
+                "required": [k for k, _ in BUY_READ], "additionalProperties": False}
     if req.kind == "hear":  # text-1: the script arm's hearing call (Hearer)
         return {"type": "object", "properties": {"gives": {"type": "string", "enum": list(req.view["gives"])}},
                 "required": ["gives"], "additionalProperties": False}
@@ -521,7 +521,9 @@ class LLMMind:
             got = self._ask(MindRequest("buy", req.agent_id, req.tick, prompt, prompt_hash(prompt), {}, seed=req.seed))
             how = {"model": got.model, **got.sampling}
             read = json.loads(got.raw_output)
-            if isinstance(read, dict) and read.get(BUY_KEY) == BUY_VALUES[1]:
+            if isinstance(read, dict):  # kept with the answer, so a log shows why a line was or wasn't a buy
+                how["read"] = {k: read.get(k) for k, _ in BUY_READ}
+            if buy_reads(read):
                 value = BUY_VALUES[1]
         except (RuntimeError, ValueError, RecursionError) as e:
             how = {"model": self.model, "error": f"{type(e).__name__}: {str(e)[:120]}"}
@@ -667,17 +669,47 @@ def owe_prompt(who: str, to: str, line: str) -> str:
 # the player's words too, read the same way: one small call on the line alone. Before it, a typed line could only be
 # heard as asking for food or not (text-1's `gives`), so "can I buy food?" was an ask, and a held yes gave it for
 # nothing.
-BUY_HEAD = 'Reply with JSON only: {"' + BUY_KEY + '":"' + "|".join(BUY_VALUES) + '"}'
+# The reading is four small facts about the line, each one of a few values, and the line is a buy only where all four
+# say so (BUY_IS). The dev pass on hosted Qwen3-32B (2026-12-10, research/buy-words/lines.json, never scored): one
+# yes-or-no question read 25 of 30 buy lines and took 3 of 70 other lines for a buy ("sell me a loaf" was read as the
+# speaker selling); the four facts read 29 of 30 and none of the 70, three times running.
+BUY_READ = (("line", ("asks or offers", "only talks")), ("what", ("food", "something else", "nothing")),
+            ("to", ("speaker", "listener", "nobody")), ("pays", ("nothing", "coin", "later or other")))
+BUY_IS = {"line": "asks or offers", "what": "food", "to": "speaker", "pays": "coin"}
+BUY_HEAD = "Reply with JSON only: {" + ",".join(f'"{k}":"' + "|".join(v) + '"' for k, v in BUY_READ) + "}"
+
+
+def buy_reads(out) -> bool:
+    """Whether a reading's parsed reply says the line asks to buy food from its listener: every fact, or it is no."""
+    return isinstance(out, dict) and all(out.get(k) == v for k, v in BUY_IS.items())
 
 
 def buy_prompt(who: str, to: str, line: str) -> str:
-    """The reading's whole prompt: the reply's form, the line as it was said, and the one question."""
-    return (f'{BUY_HEAD}\n\n{who} said to {to}: "{line}"\n\n'
-            f"Does this line ask to buy food from {to}: does {who} want {to} to sell them food, or offer to pay {to}"
-            f" coin for food now? yes only if {who}'s words say they would buy or pay for food from {to}, as a question,"
-            f" a request or an offer. Asking for food with no word of buying or paying is no. Paying later, a debt, a"
-            f" promise or a trade for anything but coin is no. Talk of prices, of the market or of what someone else"
-            f" bought or sold is no. {who} offering to sell food, or to give {to} coin for nothing, is no.")
+    """The reading's whole prompt: the reply's form, the line as it was said, and what each fact's values mean."""
+    return (f'{BUY_HEAD}\n\n{who} (the speaker) said to {to} (the listener): "{line}"\n\n'
+            f"line: asks or offers when {who} asks {to} for something, asks {to} to do something, or offers {to}"
+            f" something, now. only talks when the line only tells or asks about how things are: prices, what food"
+            f" costs, the market, what someone did, bought, sold or wants, news, a greeting.\n"
+            f"what: the thing this line asks or offers to have handed over between these two, right now.\n"
+            f"food: something to eat or drink (food, bread, a loaf, a meal, eggs, stew, ale).\n"
+            f"something else: a thing that is not food (wood, a tool, a remedy, flowers), or coin alone.\n"
+            f"nothing: the line asks for no hand-over between these two now: it talks of prices, of what food costs or"
+            f" of the market, of what someone bought, sold or wants elsewhere or at another time, or it is plain talk.\n"
+            f"to: who would be handed it.\n"
+            f"speaker: {who} would get it from {to}: {who} asks for it, asks to buy it, asks {to} to sell it (\"sell me"
+            f" a loaf\" hands the loaf to the speaker), or offers to pay for it (\"I'll pay you for a meal\" hands the"
+            f" meal to the speaker).\n"
+            f"listener: {to} would get it from {who}: it is {who}'s own (\"my\", \"mine\", \"from me\"), and {who}"
+            f" offers, gives or sells it to {to} (\"I'll sell you a loaf\", \"want to buy my eggs?\").\n"
+            f"nobody: what is nothing.\n"
+            f"pays: what {who} would give for it, by the line's own words.\n"
+            f"nothing: {who} asks, begs, tells or orders {to} to give it, or says they need it or are owed it, with no word"
+            f" of buying, selling, paying, a price or coin (\"give me a loaf\", \"can I have some food?\", \"spare a"
+            f" crust?\", \"hand it over\", \"let me have one\", \"I'm starving\").\n"
+            f"coin: the line itself says buy, sell, purchase, pay, a price or coin, paid on the spot (\"can I buy"
+            f" bread?\", \"buy a loaf?\", \"sell me a loaf\", \"I'll pay\", \"two coin for it\").\n"
+            f"later or other: the payment comes at a later time, or is something other than coin: work, a favour,"
+            f" another thing in trade, a promise, a tab (\"I'll pay you tomorrow\", \"I'll trade you a flower for it\").")
 
 
 # G2 (Steering 2026-12-05 15:03Z, plan/contract-1-spec.md "G2"): whether a villager's reply, said face to face to a

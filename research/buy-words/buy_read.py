@@ -21,9 +21,8 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
-from asiimov.llm import LLMMind, buy_prompt, prompt_hash  # noqa: E402
+from asiimov.llm import LLMMind, buy_prompt, buy_reads, prompt_hash  # noqa: E402
 from asiimov.minds import MindRequest  # noqa: E402
-from asiimov.sim import BUY_KEY  # noqa: E402
 
 WHO, TO = "Kaluan Vota", "Roel Deka"
 # Steering 2026-12-10 16:35Z: the least right of a group's rows
@@ -61,10 +60,10 @@ def main():
         p = buy_prompt(row["player"], row["villager"], row["line"])
         r = mind.decide(MindRequest("buy", 0, 0, p, prompt_hash(p), {}))
         try:
-            got = json.loads(r.raw_output).get(BUY_KEY)
-        except (ValueError, AttributeError):
-            got = None
-        return {**row, "read": "yes" if got == "yes" else "no", "raw": r.raw_output, "finish": r.finish_reason,
+            got = buy_reads(json.loads(r.raw_output))  # the engine's own rule: every fact, or it is no
+        except ValueError:
+            got = False
+        return {**row, "read": "yes" if got else "no", "raw": r.raw_output, "finish": r.finish_reason,
                 **({"apart": True} if row["line"].strip().lower() in seen else {})}
 
     with ThreadPoolExecutor(args.workers) as ex:

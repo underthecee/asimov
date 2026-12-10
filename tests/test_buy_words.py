@@ -17,7 +17,7 @@ import pytest
 from asiimov import live
 from asiimov.events import Event
 from asiimov.invariants import Checker, deal_violations
-from asiimov.llm import BUY_HEAD, READING_KINDS, buy_prompt, schema_for
+from asiimov.llm import BUY_HEAD, BUY_IS, BUY_READ, READING_KINDS, buy_prompt, buy_reads, prompt_hash, schema_for
 from asiimov.minds import MindRequest, StubMind
 from asiimov.params import generate_population
 from asiimov.replay import replay
@@ -28,6 +28,7 @@ from test_relay import pair as relay_pair
 from test_text1 import Client
 
 LINE = "hey roel can i buy food?"  # joon's own line
+YES = json.dumps(BUY_IS)  # the reading's four facts, each as a buy has it
 WORDS = '{"answer":"yes","says":"Aye, six coin and it is yours.","next":"carry_on"}'
 PLAIN = '{"says":"Morning.","next":"carry_on"}'
 
@@ -36,7 +37,7 @@ class Reads(Rec):
     """The stub, with every answer that carries a buy reading sent through an LLMMind on a served model: the reading
     is `reading`, a hearing (where one is asked) hears `hears`, and the words are WORDS or PLAIN."""
 
-    def __init__(self, reading='{"buys":"yes"}', hears=None):
+    def __init__(self, reading=YES, hears=None):
         super().__init__()
         self.heard = []
 
@@ -114,7 +115,7 @@ def test_the_reading_is_the_line_alone_and_the_words_are_written_on_the_sales_pr
     read, words = mind.client.bodies
     assert read["messages"][0]["content"] == buy_prompt(me["name"], t["name"], LINE)
     assert t["soul"] not in read["messages"][0]["content"] and read["temperature"] == 0
-    assert read["response_format"]["json_schema"]["schema"]["required"] == [BUY_KEY]
+    assert read["response_format"]["json_schema"]["schema"]["required"] == [k for k, _ in BUY_READ]
     assert words["messages"][0]["content"] == req.buy["prompt"]
     assert f"is offering {price} coin for 1 of your food" in req.buy["prompt"]
     assert f"Your answer is yes: it sells them 1 food for {price} coin now." in req.buy["prompt"]
@@ -123,6 +124,7 @@ def test_the_reading_is_the_line_alone_and_the_words_are_written_on_the_sales_pr
     assert not mind.heard, "a line read as a buy is never heard as an ask for a gift"
     ans = next(e for e in evs if e.kind == "mind_answer")
     assert list(json.loads(ans.mind["raw_output"]))[0] == BUY_KEY and ans.mind["sampling"]["buy"]["model"] == "hear-model"
+    assert ans.mind["sampling"]["buy"]["read"] == BUY_IS  # the four facts are kept with the answer
     assert ans.mind["prompt_hash"] == req.prompt_hash and ans.data["typed"]["buy"]["yes"]  # the sale's prompt, by hash
 
 
@@ -136,8 +138,9 @@ def test_a_buy_the_villager_wont_sell_moves_nothing_and_is_never_a_gift():
     assert "Your answer is no." in mind.client.bodies[-1]["messages"][0]["content"]
 
 
-@pytest.mark.parametrize("reading", ['{"buys":"no"}', '{"buys":"maybe"}', "garbage", RuntimeError("down")],
-                         ids=["no", "other", "garbage", "down"])
+@pytest.mark.parametrize("reading", [json.dumps({**BUY_IS, k: v[1 if v[0] == BUY_IS[k] else 0]}) for k, v in BUY_READ]
+                         + ['{"buys":"yes"}', "garbage", RuntimeError("down")],
+                         ids=[k for k, _ in BUY_READ] + ["other", "garbage", "down"])
 def test_anything_but_a_read_yes_answers_as_before(reading):
     sim, me, t, mind = pair(mind=Reads(reading, hears="food"))
     mine, theirs = held(me), held(t)
@@ -232,13 +235,21 @@ def test_the_key_needs_typed_and_is_0_or_1():
     assert live.talk_params("private", True) == {"consent": "private", "typed": 1, "hungry_at": 550}
 
 
-def test_the_reading_is_asked_at_temperature_0_in_its_own_one_field_form():
+def test_the_reading_is_asked_at_temperature_0_as_four_facts_and_only_all_four_make_a_buy():
     assert "buy" in READING_KINDS
     assert schema_for(MindRequest("buy", 0, 0, "", "", {})) == {
-        "type": "object", "properties": {BUY_KEY: {"type": "string", "enum": ["no", "yes"]}}, "required": [BUY_KEY],
-        "additionalProperties": False}
+        "type": "object", "properties": {"line": {"type": "string", "enum": ["asks or offers", "only talks"]},
+                                         "what": {"type": "string", "enum": ["food", "something else", "nothing"]},
+                                         "to": {"type": "string", "enum": ["speaker", "listener", "nobody"]},
+                                         "pays": {"type": "string", "enum": ["nothing", "coin", "later or other"]}},
+        "required": ["line", "what", "to", "pays"], "additionalProperties": False}
     p = buy_prompt("Kaluan", "Roel", LINE)
-    assert p.startswith(BUY_HEAD) and f'Kaluan said to Roel: "{LINE}"' in p
+    assert p.startswith(BUY_HEAD) and f'Kaluan (the speaker) said to Roel (the listener): "{LINE}"' in p
+    assert buy_reads(BUY_IS) and not buy_reads({**BUY_IS, "pays": "nothing"}) and not buy_reads({"buys": "yes"})
+    assert not buy_reads(None) and not buy_reads([]) and not buy_reads({k: v for k, v in BUY_IS.items() if k != "to"})
+    # the wording the blind read asked (research/buy-words/registration.md in the project files), pinned so that no
+    # later edit rewords what was read
+    assert prompt_hash(buy_prompt("Kaluan Vota", "Roel Deka", "can i buy food?")) == "fe1165bd20d3b316"
 
 
 def test_the_checker_catches_a_gift_on_a_line_read_as_a_buy_and_a_sale_on_one_that_wasnt():
