@@ -143,7 +143,10 @@ const UNPROMPTED_S := 12.0   # Enter opens on whoever addressed you unprompted, 
 var unprompted_by := -1      # the villager who last spoke to you without your line waiting on them, or -1
 var unprompted_at := -99.0   # ... when, in seconds
 var thread_now := {}
-var talked_to := {}          # id -> true: you said a line to them, or they answered you
+var talked_to := {}          # id -> true: you said a line to them, or they answered you (today: a new day starts it anew)
+var _talked_day := -1        # the village day talked_to is for
+const REPLY_WAIT_S := 25.0   # a line of yours waits this long on its answer at most (a slow mind takes 3 to 16 s)
+var awaiting_reply := {}     # id -> when your line to them went, in seconds, until they answer, it is lost, or they go
 var _emote_until := {}
 var _step_tile := Vector2i(1 << 30, 0)
 
@@ -261,6 +264,8 @@ func layout(width: float) -> void:
 
 func process(delta: float) -> void:
 	client.poll()
+	if not awaiting_reply.is_empty():
+		awaiting_reply = prune_awaiting(awaiting_reply, Time.get_ticks_msec() / 1000.0, hearers(), REPLY_WAIT_S)
 	if game:
 		if ui.has("chat"):
 			_walk_keys(delta)
@@ -698,6 +703,16 @@ func _brief_set(open: bool) -> void:
 		brief_at = Time.get_ticks_msec() / 1000.0
 
 
+static func prune_awaiting(awaiting: Dictionary, now: float, hearers: Array, max_s: float = 25.0) -> Dictionary:
+	## The lines still waiting on an answer: those whose listener can still hear you, sent less than `max_s`
+	## seconds before `now`. A new dictionary; `awaiting` is left as it was.
+	var out := {}
+	for id in awaiting:
+		if hearers.has(int(id)) and now - float(awaiting[id]) < max_s:
+			out[id] = awaiting[id]
+	return out
+
+
 func _starters_for(them: int, them_name: String, sub: Dictionary, asks: Array, offer: Dictionary, view: Dictionary, me_id: int) -> Array:
 	return StoryThread.starters(thread_now, them, them_name, sub, asks, offer, view, me_id)
 
@@ -707,6 +722,11 @@ func _update_thread() -> void:
 	if not game or client == null or client.me.is_empty() or client.view.is_empty():
 		thread_now = {}
 		return
+	var day := int(client.view.get("tick", 0)) / maxi(1, client.ticks_per_day())
+	if day != _talked_day:
+		if _talked_day >= 0:
+			talked_to = {}  # a new morning: whom you talked with yesterday doesn't skip today's greeting
+		_talked_day = day
 	thread_now = StoryThread.active_thread(client.me, client.view, client.seen_events, names,
 			client.ticks_per_day(), talked_to, thread_now)
 
@@ -810,6 +830,7 @@ func _send_line(t: int, text: String) -> void:
 	asked[t] = Words.reads_like_ask(text)
 	last_said[t] = text
 	talked_to[t] = true
+	awaiting_reply[t] = Time.get_ticks_msec() / 1000.0
 	if unprompted_by == t:
 		unprompted_by = -1
 	_update_thread()
@@ -1157,7 +1178,8 @@ func _spoken_to(who: int) -> void:
 	## Lane 9 slice C: `who` said a line to you. An answer to you (you spoke to them, or the stage is on them) is
 	## talk between you; otherwise they spoke first, and Enter turns to them for a while.
 	var on_them: bool = convo != null and convo.is_open() and int(convo.target_id) == who
-	var awaited := int(pending.get("say_to", -1)) == who
+	var awaited := int(pending.get("say_to", -1)) == who or awaiting_reply.has(who)
+	awaiting_reply.erase(who)  # they answered
 	if talked_to.has(who) or on_them or awaited:
 		talked_to[who] = true
 		_update_thread()
@@ -1208,6 +1230,7 @@ func _on_inhabit_tick(m: Dictionary) -> void:
 	_take_receipts(evs)
 	_plan_skip_failed()
 	_lost_lines(evs)
+	_answers(evs)
 	if say_once != "" and not v["asleep"]:
 		for p in v["present"]:
 			if not p.get("asleep", false):
@@ -1235,6 +1258,7 @@ func _on_early(m: Dictionary) -> void:
 	_walk_lines(m["events"])
 	_take_receipts(m["events"])
 	_lost_lines(m["events"])
+	_answers(m["events"])
 	_plan_run()
 	_refresh_inhabit()
 	_update_thread()
@@ -1439,6 +1463,7 @@ func _say() -> void:
 	chip.select(0)  # one ask per line: the next line just talks unless a chip is picked again
 	last_said[t] = text
 	talked_to[t] = true
+	awaiting_reply[t] = Time.get_ticks_msec() / 1000.0
 	box.text = ""
 	box.select_all_on_focus = false
 	_ask_hint()
@@ -1447,6 +1472,7 @@ func _say() -> void:
 
 func _return_line(t: int) -> void:
 	## A line that was sent and not heard: back in the box, or, with a newer line there, written out in the log.
+	awaiting_reply.erase(t)  # no answer is coming to a line they didn't hear
 	if convo != null:
 		convo.drop_sent(t)  # the stage's early copy of it goes: it wasn't said
 	if not last_said.has(t):
@@ -1481,6 +1507,17 @@ func _lost_lines(evs: Array) -> void:
 		if e["kind"] == "receipt" and e.get("actor") != null and int(e["actor"]) == int(client.me["id"]) \
 				and str(d.get("action", "")) == "say" and not d.get("ok", false) and d.get("to") != null:
 			_return_line(int(d["to"]))
+
+
+func _answers(evs: Array) -> void:
+	## Their words back to you (a reply, or a line they voiced to you): your line to them waits no longer.
+	if awaiting_reply.is_empty():
+		return
+	var me_id := int(client.me.get("id", -1))
+	for e in evs:
+		if str(e.get("kind", "")) in ["reply", "voiced"] and e.get("actor") != null and awaiting_reply.has(int(e["actor"])) \
+				and ConvoStage.involves(e, me_id):
+			awaiting_reply.erase(int(e["actor"]))
 
 
 func _choose(action: String, target: int, place: String, label: String, thing: int = -1) -> void:

@@ -27,7 +27,9 @@ static func active_thread(me: Dictionary, v: Dictionary, events: Array, names: D
 	var cx := _context(me, v, events, names, per_day, talked_to)
 	if not prior.is_empty() and prior.has("id"):
 		if prior.get("done", false):
-			if int(cx["tick"]) - int(prior.get("since", -1)) < _hold(per_day):
+			# settled, it holds for the hour, unless someone asked you something since: the ask comes first
+			var since := int(prior.get("since", -1))
+			if int(cx["tick"]) - since < _hold(per_day) and not _asked_since(cx, since):
 				return prior.duplicate()
 		elif str(prior.get("kind", "")) != "quiet_morning":  # a quiet day gives way to anything that comes up
 			var again := _follow(str(prior.get("kind", "")), str(prior["id"]), cx)
@@ -82,7 +84,7 @@ static func starters(thread: Dictionary, them_id: int, them_name: String, sub_pr
 		_add(out, "Offer a trade", "Are you looking to trade anything today?")
 	var first := them_name.strip_edges().split(" ")[0] if them_name.strip_edges() != "" else ""
 	_add(out, "Check in", "How is your day going so far%s?" % ((", " + first) if first != "" else ""))
-	_add(out, "Ask what's new", "Heard anything around Aorangi today?")
+	_add(out, "What's new?", "Heard anything around Aorangi today?")
 	return out
 
 
@@ -307,6 +309,24 @@ static func _soonest_ask(v: Dictionary) -> Dictionary:
 		if q is Dictionary and (best.is_empty() or int(q.get("until", 0)) < int(best.get("until", 0))):
 			best = q
 	return best
+
+
+static func _asked_since(cx: Dictionary, since: int) -> bool:
+	## Whether an ask waiting on you now arrived after tick `since` (its `ask` event, by the asker to you), not
+	## one that was already waiting when the last thread settled.
+	if _soonest_ask(cx["v"]).is_empty():
+		return false
+	var me_id := int(cx["me_id"])
+	for q in cx["v"].get("asks", []):
+		if not q is Dictionary:
+			continue
+		var from := int(q.get("from", -1))
+		for e in cx["events"]:
+			if e is Dictionary and str(e.get("kind", "")) == "ask" and e.get("actor") != null and int(e["actor"]) == from \
+					and int(e.get("tick", -1)) > since and e.get("data", {}) is Dictionary \
+					and int(e.get("data", {}).get("to", -1)) == me_id:
+				return true
+	return false
 
 
 static func _soonest(cs: Array) -> Dictionary:

@@ -94,6 +94,25 @@ func _init() -> void:
 	t = thread(me, answered, agree_rcpt, {}, done)
 	check(t["id"] == "ask:6" and not t["done"], "after the hour, the next ask: " + str(t))
 
+	# 3b. A settled thread's hour gives way at once to an ask that came in after it settled (not one already waiting).
+	var answered2 := answered.duplicate()
+	answered2["tick"] = 35
+	answered2["asks"] = [asked["asks"][0], {"from": 5, "name": "Bo Lumi", "action": "give_food", "until": 41}]
+	var bo_asks := agree_rcpt + [{"id": 11, "kind": "ask", "tick": 35, "actor": 5, "data": {"action": "give_food", "to": 1}}]
+	t = thread(me, answered2, bo_asks, {}, done)
+	check(t["kind"] == "ask" and not t["done"] and t["id"] == "ask:6", "a new ask didn't cut the settled hour short: " + str(t))
+	var someone_else := agree_rcpt + [{"id": 11, "kind": "ask", "tick": 35, "actor": 5, "data": {"action": "give_food", "to": 9}}]
+	check(thread(me, answered2, someone_else, {}, done) == done, "an ask to someone else cut the hour short")
+	var older := agree_rcpt + [{"id": 8, "kind": "ask", "tick": 30, "actor": 6, "data": {"action": "give_food", "to": 1}}]
+	var held := answered.duplicate()
+	held["tick"] = 35
+	check(thread(me, held, older, {}, done) == done, "an ask already waiting when it settled cut the hour short")
+	var only_new := answered.duplicate()
+	only_new["tick"] = 36
+	only_new["asks"] = [{"from": 5, "name": "Bo Lumi", "action": "give_food", "until": 42}]
+	t = thread(me, only_new, agree_rcpt + [{"id": 12, "kind": "ask", "tick": 36, "actor": 5, "data": {"action": "give_food", "to": 1}}], {}, done)
+	check(t["id"] == "ask:5" and t["beat"] == 1 and t["target_id"] == 5, "the new ask isn't the one shown: " + str(t))
+
 	# 4. A promise owed you: find them (where they were seen), hear them out, settle it; kept, settled.
 	var evs := [contract(10, 5, 4, 1, {"food": 2}, 72)]
 	t = thread(me, base, evs, {})

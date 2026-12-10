@@ -116,6 +116,10 @@ func _init() -> void:
 	# thinking while a line or an offer waits on them; their face follows what stands between you
 	check(ConvoStage.thinking({"say_to": 4}, {}, 4) and ConvoStage.thinking({}, {4: true}, 4), "nothing waits on them")
 	check(not ConvoStage.thinking({"say_to": 5}, {}, 4) and not ConvoStage.thinking({}, {}, 4), "thinking with nothing waiting")
+	# Lane 10A: a line they haven't answered yet keeps them thinking after its tick has passed (pending gone)
+	check(ConvoStage.thinking({}, {}, 4, {4: 10.0}), "a line awaiting their answer wasn't thinking")
+	check(not ConvoStage.thinking({}, {}, 4, {5: 10.0}) and not ConvoStage.thinking({}, {}, 4, {}), "thinking on someone else's wait")
+	check(ConvoStage.thinking({"say_to": 4}, {}, 4, {}) and ConvoStage.thinking({}, {4: true}, 4, {5: 1.0}), "the fourth argument hid a wait")
 	var spoke := [{"id": 1, "kind": "said", "actor": 3, "tick": 5, "data": {"with": 4, "text": "Hi"}},
 			{"id": 2, "kind": "reply", "actor": 4, "tick": 6, "data": {"with": 3, "says": "Hello"}},
 			{"id": 3, "kind": "said", "actor": 4, "tick": 7, "data": {"with": 9, "text": "Not to you"}}]
@@ -286,6 +290,13 @@ func _init() -> void:
 	var owe_me := {20: [{"by": 4, "to": 1, "state": "kept"}, {"by": 1, "to": 4, "state": "open"}]}
 	check(labels_of.call(ConvoStage.default_starters(owe_me, [], {}, 4, 1)) == ["About what I owe", "Check in", "What's new?"],
 			"a kept clause read as a debt: %s" % [labels_of.call(ConvoStage.default_starters(owe_me, [], {}, 4, 1))])
+	# one source for the starters' words: the stage's own are StoryThread.starters' with no thread and no name
+	for args in [[{}, [], {}], [{}, [{"from": 4}], {}], [sub, [{"from": 4}], all_offer], [broke_only, [], {}],
+			[{}, [], {"offer": [4]}], [owe_me, [], {}]]:
+		var ours := ConvoStage.default_starters(args[0], args[1], args[2], 4, 1)
+		var story: Array = ConvoStage.StoryThread.starters({}, 4, "", args[0], args[1], args[2], {}, 1)
+		check(ours == story, "the stage's starters drifted from StoryThread's: %s vs %s" % [ours, story])
+	check(ConvoStage.default_starters({}, [], {}, 4, 1)[1]["text"] == "Heard anything around Aorangi today?", "small talk's words")
 	# the row on the stage: over the chat line, numbered, quieter than the acts, its buttons never taking the keys
 	ctl.pending = {}
 	ctl.offer_out = {}
@@ -397,6 +408,47 @@ func _init() -> void:
 	check(not stage.is_open(), "an arrow in the empty chat line didn't let you walk")
 	ci.convo = null
 	ci.free()
+
+	# Lane 10A: a line's wait on its answer, across ticks: pruned once they can't hear you or it is old, kept otherwise
+	var aw := {4: 100.0, 5: 90.0, 6: 110.0}
+	var kept := Inhabitant.prune_awaiting(aw, 112.0, [4, 5, 6])
+	check(kept == aw and kept.size() == 3, "a fresh wait was pruned: %s" % [kept])
+	kept = Inhabitant.prune_awaiting(aw, 115.0, [4, 5, 6])
+	check(kept.has(4) and not kept.has(5) and kept.has(6), "a wait of 25 s wasn't let go: %s" % [kept])
+	check(Inhabitant.prune_awaiting(aw, 124.9, [4, 6]).keys() == [4, 6] and Inhabitant.prune_awaiting(aw, 125.0, [4, 6]).keys() == [6],
+			"the wait's edge: %s" % [Inhabitant.prune_awaiting(aw, 125.0, [4, 6])])
+	kept = Inhabitant.prune_awaiting(aw, 101.0, [4])
+	check(kept.keys() == [4], "someone out of earshot still awaited: %s" % [kept])
+	check(Inhabitant.prune_awaiting(aw, 101.0, []).is_empty() and Inhabitant.prune_awaiting({}, 101.0, [4]).is_empty(), "nobody to hear you")
+	check(Inhabitant.prune_awaiting(aw, 200.0, [4, 5, 6], 200.0).size() == 3, "max_s ignored")
+	check(aw.size() == 3, "prune_awaiting changed what it was handed")
+	var cw = Inhabitant.new()
+	cw.client = Inhabitant.LiveClient.new()
+	cw.client.scope = "inhabitant"
+	cw.client.me = {"id": 1, "name": "Mimi Sasa"}
+	cw.awaiting_reply = {4: 1.0, 5: 1.0, 6: 1.0}
+	cw._spoken_to(4)  # their answer, heard
+	check(not cw.awaiting_reply.has(4) and cw.unprompted_by == -1 and cw.talked_to.has(4),
+			"an answer to a line still awaited: %s, unprompted %d" % [cw.awaiting_reply, cw.unprompted_by])
+	cw._answers([{"id": 30, "tick": 70, "kind": "reply", "actor": 5, "data": {"with": 9, "says": "Not you."}},
+			{"id": 31, "tick": 70, "kind": "said", "actor": 6, "data": {"with": 1, "text": "Hm."}}])
+	check(cw.awaiting_reply.has(5) and cw.awaiting_reply.has(6), "a reply to someone else, or a said, ended your wait: %s" % [cw.awaiting_reply])
+	cw._answers([{"id": 32, "tick": 71, "kind": "reply", "actor": 5, "data": {"with": 1, "says": "Yes!"}}])
+	check(not cw.awaiting_reply.has(5) and cw.awaiting_reply.has(6), "a reply event didn't end the wait: %s" % [cw.awaiting_reply])
+	cw._return_line(6)  # the line was lost: no answer is coming
+	check(cw.awaiting_reply.is_empty(), "a lost line still awaited: %s" % [cw.awaiting_reply])
+	# talked_to is today's: a new morning starts it anew
+	cw.client.view = {"tick": 30, "place": "plaza", "asleep": false, "present": []}
+	cw.talked_to = {4: true}
+	cw._update_thread()
+	check(cw.talked_to.has(4) and cw._talked_day == 0, "today's talk was forgotten: %s" % [cw.talked_to])
+	cw.client.view["tick"] = 143
+	cw._update_thread()
+	check(cw.talked_to.has(4), "talk forgotten before the day was out")
+	cw.client.view["tick"] = 150
+	cw._update_thread()
+	check(cw.talked_to.is_empty() and cw._talked_day == 1, "yesterday's talk kept on a new morning: %s" % [cw.talked_to])
+	cw.free()
 	stage.free()
 	layer.free()
 	ctl.free()

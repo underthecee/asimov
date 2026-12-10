@@ -17,6 +17,7 @@ const Look := preload("res://scripts/game_look.gd")
 const Words := preload("res://scripts/inhabit_ui.gd")
 const Promises := preload("res://scripts/promise_list.gd")
 const GoodsTable := preload("res://scripts/goods_table.gd")
+const StoryThread := preload("res://scripts/story_thread.gd")
 
 const TALK_KINDS := ["said", "reply", "voiced", "ask", "offered", "deal", "contract", "kept", "breach", "missed", "mended"]
 const STRIP_MAX := 3          # promise lines on the stage; the rest are in the journal
@@ -145,9 +146,10 @@ static func words_to(events: Array, heard_lines: Array, them: int, me: int) -> i
 	return n
 
 
-static func thinking(pending: Dictionary, offer_out: Dictionary, them: int) -> bool:
-	## Whether something of yours waits on `them`: a line on its way to them, or an offer they haven't answered.
-	return int(pending.get("say_to", -1)) == them or offer_out.has(them)
+static func thinking(pending: Dictionary, offer_out: Dictionary, them: int, awaiting: Dictionary = {}) -> bool:
+	## Whether something of yours waits on `them`: a line on its way to them, an offer they haven't answered, or
+	## a line of yours they haven't answered yet (`awaiting`, ctl_inhabitant.awaiting_reply: a slow reply spans ticks).
+	return int(pending.get("say_to", -1)) == them or offer_out.has(them) or awaiting.has(them)
 
 
 static func expr_for(waiting: bool, sub: Dictionary, asks: Array, events: Array, them: int, me: int, now: int) -> String:
@@ -217,38 +219,9 @@ static func chips_for(offer: Dictionary, carried: Array, asks: Array, sub: Dicti
 
 
 static func default_starters(sub: Dictionary, asks: Array, offer: Dictionary, them: int, me: int) -> Array:
-	## The starters when no provider gives them: {label, text}, at most STARTERS_MAX, what stands between you first
-	## (their ask, what they owe you, what you owe them, a broken word, a trade the server offers), then small talk.
-	var out := []
-	var add := func(label: String, text: String) -> void:
-		if out.size() < STARTERS_MAX and not out.any(func(x): return x["label"] == label or x["text"] == text):
-			out.append({"label": label, "text": text})
-	if asks.any(func(q): return int(q.get("from", -1)) == them):
-		add.call("Ask for details", "Tell me more about what you need.")
-	var owed := false
-	var owe := false
-	var broken := false
-	for cid in sub:
-		for c in sub[cid]:
-			if typeof(c) != TYPE_DICTIONARY:
-				continue
-			var state := str(c.get("state", ""))
-			var by := int(c.get("by", -1))
-			var to := int(c.get("to", -1))
-			owed = owed or (state == "open" and by == them and to == me)
-			owe = owe or (state == "open" and by == me and to == them)
-			broken = broken or state == "broken"
-	if owed:
-		add.call("About the debt", "About what you owe me \u2014 how are things looking?")
-	if owe:
-		add.call("About what I owe", "About what I owe you \u2014 can we work it out?")
-	if broken:
-		add.call("Make it right", "I want to clear the air between us.")
-	if _offers(offer, "offer", them):
-		add.call("Offer a trade", "Are you looking to trade anything today?")
-	add.call("Check in", "How is your day going so far?")
-	add.call("What's new?", "Heard anything around Aorangi today?")
-	return out
+	## The starters when no provider gives them: StoryThread.starters' own, with no thread and no name (one
+	## source for their words), what stands between you first, then small talk.
+	return StoryThread.starters({}, them, "", sub, asks, offer, {}, me)
 
 
 static func buy_label_for(v: Dictionary, role: String, tbl) -> String:
@@ -637,9 +610,15 @@ func _process(_delta: float) -> void:
 func _signature() -> Array:
 	var v: Dictionary = ctl.client.view
 	return [target_id, int(v.get("tick", -1)), ctl.client.seen_events.size(), heard.size(), ctl.promises_at,
-			str(ctl.pending.get("id", "")), ctl.pending.is_empty(), ctl.offer_out.size(), ctl.e_items.size(), ctl.e_head,
+			str(ctl.pending.get("id", "")), ctl.pending.is_empty(), ctl.offer_out.size(), _awaiting().has(target_id), ctl.e_items.size(), ctl.e_head,
 			ctl.e_sofar, str(ctl.armed.get("action", "")), int(ctl.armed.get("target", -2)), ctl.hearers().has(target_id),
 			str(ctl.doing.get(target_id, "")), _sent_ver]
+
+
+func _awaiting() -> Dictionary:
+	## The controller's lines still waiting on an answer (ctl_inhabitant.awaiting_reply); {} where it keeps none.
+	var a = ctl.get("awaiting_reply")
+	return a if a is Dictionary else {}
 
 
 func _refresh() -> void:
@@ -655,7 +634,7 @@ func _refresh() -> void:
 	var doing := str(ctl.doing.get(them, ""))
 	_doing.text = doing.left(1).to_upper() + doing.substr(1) if doing != "" else ("Here with you" if ctl.hearers().has(them) else "Out of earshot")
 	var sub := sub_book(ctl.promises, them)
-	var waiting := thinking(ctl.pending, ctl.offer_out, them)
+	var waiting := thinking(ctl.pending, ctl.offer_out, them, _awaiting())
 	if waiting != _was_thinking:
 		print(("convo: thinking %d" if waiting else "convo: answered %d") % them)
 		_was_thinking = waiting
