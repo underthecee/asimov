@@ -1510,6 +1510,10 @@ def main(argv=None):
                     help="make-work-real step 2, a new world only, with --goods: work is a timed act on a thing in the "
                          "world. Woodcutters (a new trade) cut wood from trees that regrow, farmers work field plots, "
                          "and a player's body can work any of them (work_at). Not part of --sandbox")
+    ap.add_argument("--goods-wear", action="store_true",
+                    help="make-work-real step 3a, a new world only, with --goods --goods-work: tools wear out with the "
+                         "work done with them and break, a toolmaker makes each one of wood, and work without one "
+                         "goes at the bare-hand pace. Not part of --sandbox")
     ap.add_argument("--typed", action="store_true",
                     help="text-1, a new world only: a line typed with no chip may be given 1 food, on the decision "
                          "already held (consent private or nature). A script mind needs --hear-url to hear an ask. Part of --sandbox")
@@ -1615,9 +1619,11 @@ def main(argv=None):
         raise SystemExit("--contracts-plans-mine goes with --contracts-plans")
     if args.contracts_plans_bring and not args.contracts_plans:
         raise SystemExit("--contracts-plans-bring goes with --contracts-plans")
-    for part in ("stall", "purse", "choose", "work"):  # before a world is made: a refusal leaves no folder behind
+    for part in ("stall", "purse", "choose", "work", "wear"):  # before a world is made: a refusal leaves no folder behind
         if getattr(args, f"goods_{part}") and not args.goods:
             raise SystemExit(f"--goods-{part} goes with --goods: it is a part of that stake")
+    if args.goods_wear and not args.goods_work:
+        raise SystemExit("--goods-wear goes with --goods-work: tools are made of what the sources give")
     runner = LiveRunner(args.out, mind, args.seed, args.agents, mind_kind=kind,
                         workers=args.workers or (64 if kind == "llm" else 1), talk=talk_params(args.consent, args.typed, args.think),
                         things=json.loads(json.dumps(THING_DEFAULTS)) if args.things else None, hold=args.hold,
@@ -1625,7 +1631,8 @@ def main(argv=None):
                         propose=args.contracts_propose, vows=args.contracts_vows, meet=args.meet_work,
                         hearsay=args.relay_hearsay, between=args.contracts_between, plans=args.contracts_plans,
                         plans_mine=args.contracts_plans_mine, plans_bring=args.contracts_plans_bring,
-                        goods=goods_stake(args.goods_stall, args.goods_purse, args.goods_choose, args.goods_work) if args.goods else None,
+                        goods=goods_stake(args.goods_stall, args.goods_purse, args.goods_choose, args.goods_work,
+                                          args.goods_wear) if args.goods else None,
                         free=args.hold_free, stride=args.hold_stride)
     preset = "; --sandbox sets it, so reopen this world without --sandbox" if args.sandbox else ""
     if args.contracts and "contracts" not in runner.sim.state.get("stakes", {}):
@@ -1640,6 +1647,8 @@ def main(argv=None):
         raise SystemExit(f"{args.out} was started without --goods --goods-choose; they apply to a new world{preset}")
     if args.goods_work and "work" not in runner.sim.state.get("stakes", {}).get("goods", {}):
         raise SystemExit(f"{args.out} was started without --goods --goods-work; they apply to a new world{preset}")
+    if args.goods_wear and "wear" not in runner.sim.state.get("stakes", {}).get("goods", {}):
+        raise SystemExit(f"{args.out} was started without --goods --goods-wear; they apply to a new world{preset}")
     if args.things and "things" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --things; it applies to a new world{preset}")
     if args.hold and "hold" not in runner.sim.state.get("stakes", {}):

@@ -2,7 +2,7 @@
 numbers of the search's eight bars out, and a reader that says pass or fail for a set of worlds at one point.
 
     PYTHONPATH=. python balance.py world SEED [--agents 100] [--days 60] [--warm 12] [--point JSON]
-                                             [--shock tools|sick] [--shock-day 36] [--check] > world.json
+                                             [--shock tools|sick|cold|nudge] [--shock-day 36] [--check] > world.json
     PYTHONPATH=. python balance.py bars world.json ...      (worlds of ONE point: sizes, seeds, shocked twins)
 
 Stub minds, no player. A world runs the play set's promise stakes with goods, the goods stall and the purse (the
@@ -62,9 +62,9 @@ def stakes(point: dict) -> dict:
     st["goods"] = {**json.loads(json.dumps(DEFAULTS)), "stall": dict(STALL_DEFAULTS), "purse": 1}
     if point.get("work"):  # make-work-real step 2: sources and timed work (the point key "work": 1)
         from asiimov.goods import stake
-        st["goods"] = json.loads(json.dumps(stake(True, True, work=True)))
-    for path, v in point.items():
-        if path.startswith("const.") or path == "work":
+        st["goods"] = json.loads(json.dumps(stake(True, True, work=True, wear=bool(point.get("wear")))))
+    for path, v in point.items():  # step 3a: tools that wear and are made of wood (the point key "wear": 1, with "work")
+        if path.startswith("const.") or path in ("work", "wear"):
             continue
         *way, last = path.split(".")
         at = st
@@ -131,6 +131,15 @@ def run(seed, agents=100, days=60, warm=12, point=None, shock=None, shock_day=36
                             a["inv"][g] = 0
                     for g in work_goods:
                         sim.state["goods_stall"][g]["stock"] -= sim.state["goods_stall"][g]["stock"] // 3
+                elif shock == "cold":  # a cold start: every work good gone from every hand and stall (Steering
+                    for a in ag:       # 2026-12-10 14:21Z: the wood, tools, wood loop must not lock)
+                        for g in work_goods:
+                            a["inv"][g] = 0
+                    for g in work_goods:
+                        sim.state["goods_stall"][g]["stock"] = 0
+                elif shock == "nudge":  # a control: one coin gone from one hand, to see how far a twin drifts alone
+                    a = next(a for a in ag if a["inv"]["coin"] > 0)
+                    a["inv"]["coin"] -= 1
                 elif shock == "sick":
                     sim.state["stakes"]["sick"]["chance_pm"] *= 2
                 else:
