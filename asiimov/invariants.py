@@ -9,7 +9,7 @@ from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, PLAN_DAY, PLAN_PLAC
 from .events import ORIGINS, Event
 from .goods import GOODS, STALL_STEPS, stall_cap, stall_pays, stall_price
 from .sim import (
-    DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SAY_ACTS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
+    ASK_WAIT_TICKS, DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SAY_ACTS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
     offer_empty, offer_side_ok,
 )
 from .sim_voice import plea_back_says, plea_says
@@ -1156,29 +1156,36 @@ def answer_violations(events: list[Event], start: int = 0) -> list[str]:
 
 
 class Taps:
-    """typed-acts (Steering 2026-12-10 15:24Z), followed from the log: for each villager, the good (food or coin) that
-    the player's last act toward them handed them by a chip (a yes to their ask, give_food, give_coin), while the
-    player has said them no line since; and, for each line said, what stood for its listener as it was said."""
+    """typed-acts (Steering 2026-12-10 15:24Z, 15:50Z, 16:00Z), followed from the log: for each villager, the goods
+    (food, coin or both) that the player's last act toward them handed them (a chip: a yes to their ask, give_food,
+    give_coin, settle; or a typed yes) and the tick it did, while the player has said them no line since; and, for
+    each line said, what stood for its listener as it was said, if the hour an ask waits had not passed."""
 
     def __init__(self):
-        self.held, self.acts, self.yes, self.lines, self.skipped = {}, {}, {}, {}, 0
+        self.held, self.acts, self.yes, self.lines, self.skipped, self.n = {}, {}, {}, {}, 0, 0
 
-    def see(self, e: Event):
-        d = e.data
+    def see(self, e: Event, events: list):
+        d, self.n = e.data, e.id + 1
         if e.kind in ("possess", "release"):
             self.held, self.acts, self.yes = {}, {}, {}
         elif e.kind == "act" and type(d.get("target")) is int and d["action"] not in SAY_ACTS:
             self.held.pop(d["target"], None)
             self.acts[e.id] = d["target"]
         elif e.kind == "said" and "with" in d:
-            self.lines[e.id] = self.held.pop(d["with"], None)
+            goods, tick = self.held.pop(d["with"], (None, 0))
+            self.lines[e.id] = goods if e.tick < tick + ASK_WAIT_TICKS else None
         elif e.kind == "receipt" and e.parents and d["ok"]:
             if e.parents[0] in self.acts and d["action"] in ("give_food", "give_coin") and d["why"] == "gave":
-                self.held[d["to"]] = d["action"][5:]
-            elif e.parents[0] in self.acts and d["action"] == "agree":
+                self.held[d["to"]] = [d["action"][5:]], e.tick
+            elif e.parents[0] in self.acts and d["action"] == "settle":
+                word = next(events[p] for p in e.parents[1:] if events[p].kind in ("kept", "mended"))
+                goods = [k for k in ("food", "coin") if word.data["gives"].get(k, 0)]
+                if goods:
+                    self.held[d["to"]] = goods, e.tick
+            elif d["action"] == "agree" and (e.parents[0] in self.acts or events[e.parents[0]].kind == "mind_yesno"):
                 self.yes[e.id] = d["to"]
             elif d["action"] in ("ask_food", "ask_kin", "buy_from") and any(p in self.yes for p in e.parents[1:]):
-                self.held[e.actor] = "food"
+                self.held[e.actor] = ["food"], e.tick
 
 
 def typed_violations(sim: Sim, start: int = 0, taps: Taps | None = None) -> list[str]:
@@ -1192,16 +1199,18 @@ def typed_violations(sim: Sim, start: int = 0, taps: Taps | None = None) -> list
     left it: a typed gift that went through was not exactly what `settle` would have handed (checked where nothing
     between the two was kept, broken, missed, mended or promised later in the step; `taps.skipped` counts those).
     And one gift is never two (`taps`, a Taps that has seen the log up to `start`; made here when the whole log is
-    read): a `hands` reading says under `tapped` the good a chip of the player's handed its listener just before
+    read): a `hands` reading says under `tapped` the goods a chip of the player's handed its listener just before
     the line, exactly where the log holds one, and a gift of that good read from that line sends nothing."""
     import json
     from .sim_typed import GIVES, READ_EVENTS, hands_gives, hands_read, yesno_read
     events, out = sim.events, []
     taps = Taps() if taps is None and start == 0 else taps
+    for e in events[taps.n:start] if taps is not None else ():  # steps taken beside the Checker
+        taps.see(e, events)
     for e in events[start:]:
         d = e.data
         if taps is not None:
-            taps.see(e)
+            taps.see(e, events)
             if e.kind == "mind_hands" and e.parents and d.get("tapped") != taps.lines.get(e.parents[0]):
                 out.append(f"event {e.id}: a reading whose `tapped` isn't what a chip last handed {e.actor}")
         if e.kind in READ_EVENTS:
@@ -1231,7 +1240,7 @@ def typed_violations(sim: Sim, start: int = 0, taps: Taps | None = None) -> list
             gives = hands_gives(read or None)
             what, count = gives or (None, None)
             n = None if count in (None, "all") else int(count)
-            if gives is None or d["action"] not in (GIVES[what], "settle") or m.data.get("tapped") == what:
+            if gives is None or d["action"] not in (GIVES[what], "settle") or what in m.data.get("tapped", ()):
                 ok = False
             elif d["ok"] and d["action"] == "settle":
                 word = next((events[p] for p in e.parents[1:] if events[p].kind in ("kept", "mended")), None)
@@ -1520,7 +1529,7 @@ class Checker:
         self.things = Things(sim)  # things-1: the ledger of things, followed from the log
         self.taps = Taps()  # typed-acts: what a chip last handed whom, followed from the log
         for e in sim.events:
-            self.taps.see(e)
+            self.taps.see(e, sim.events)
 
     def before(self, acts=()):
         """Call right before sim.step(acts)."""

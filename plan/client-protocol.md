@@ -63,9 +63,9 @@ It gets:
   `coin`), refused with "no food to give" or "no coin to give" when the body holds fewer than the line says, or,
   where the gift is exactly what the body owes that villager, as its `receipt` for `settle`. Each such receipt's
   first parent is the reading's event, which is not sent (a mind event), where an act's is the `act`. A chip and
-  its words are one gift: after the body's `agree`, `give_food` or `give_coin` handed a villager food or coin, the
-  next line to them that speaks a gift of that same good moves nothing and sends no receipt, unless another act
-  toward them came between. The `agree`,
+  its words are one gift: after the body's `agree` (tapped or typed), `give_food`, `give_coin` or `settle` handed a
+  villager food or coin, the next line to them that speaks a gift of a good it handed them moves nothing and sends
+  no receipt, unless another act toward them came between or an hour of the world (6 ticks) has passed. The `agree`,
   `decline`, `give_food`, `give_coin` and `settle` acts are unchanged, so a client may keep or drop their chips;
   paying a debt back, an offer, a sale and handing a thing are not read from words.
 - `events` backlog and `tick` messages carrying only events it would witness: its own, those naming it

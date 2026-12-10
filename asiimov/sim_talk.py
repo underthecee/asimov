@@ -492,7 +492,7 @@ class Talk:
         self._note(b["id"], f"{a['name']} gave me {n} {what}")
         self._claim(b, a, "gave", rid, f"{n} {what}")
         if self.events[eid].kind == "act":  # typed-acts: the player's own chip handed it over (Typed._tap)
-            self._tap(a, b["id"], what)
+            self._tap(a, b["id"], [what])
         self._occasion(b, "gift", 400 + b["traits"]["agreeableness"] // 4, a["id"], rid, f"{n} {what}")
         self._close_contact(a, b, rid)
         return rid
@@ -890,8 +890,8 @@ class Talk:
             rid = self._receipt(a, eid, action, True, "said yes" if action == "agree" else "said no",
                                 extra={"to": target})
         out = self._settle_ask(q, 1 if action == "agree" else 0, [rid])
-        if action == "agree" and self.events[eid].kind == "act" and q["action"] != "trade" and self.events[out].data["ok"]:
-            self._tap(a, target, "food")  # typed-acts: the chip's yes handed the asker food (Typed._tap)
+        if action == "agree" and q["action"] != "trade" and self.events[out].data["ok"]:
+            self._tap(a, target, ["food"])  # typed-acts: the yes, tapped or typed, handed the asker food (Typed._tap)
         return rid
 
     def _release(self) -> int:

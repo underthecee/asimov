@@ -16,11 +16,13 @@ Two keys of the talk stake, each off by default and each only in a world with `t
            14:52Z): a typed give, to someone the body owes, of exactly the good and count `settle` would hand over is
            that settle, citing the reading's event; anything else is a gift.
 
-One gift is never two (Steering 2026-12-10 15:24Z): a player who taps a chip that hands a villager food or coin (a
-yes to its ask, Give food, Give coin) and then types "sure, have some bread" is speaking that gift, not giving twice.
-So while the chip's gift is the player's last act toward that villager and the player has said them no line since
-(`tapped`, kept on the player's record in a `hands` world), a typed gift of that same good to them moves nothing more;
-the reading's event says so (`tapped`).
+One gift is never two (Steering 2026-12-10 15:24Z, 15:50Z, 16:00Z): a player who taps a chip that hands a villager
+food or coin (a yes to its ask, Give food, Give coin, Make good) and then types "sure, have some bread" is speaking
+that gift, not giving twice; and so is one who typed the yes. So while that act is the player's last toward that
+villager, the player has said them no line since, and the hour an ask itself waits (ASK_WAIT_TICKS) has not passed
+(`tapped`, the goods it handed them and until when, kept on the player's record in a `hands` world), a typed gift of
+one of those goods to them moves nothing more; the reading's event says so (`tapped`). A typed gift leaves no mark:
+the same gift said twice is two gifts.
 
 Both readings are of the player's words, not the villager's to decide (L49), so they are asked apart from any
 villager: no soul, no memory, temperature 0, one call, in the commit round of the tick the line lands in, with the
@@ -35,6 +37,7 @@ import json
 
 from .memory import prompt_hash, tokens
 from .minds import MindRequest
+from .sim_base import ASK_WAIT_TICKS
 
 YESNO_ATTEMPT, HANDS_ATTEMPT = 10, 11  # the readings' mind events, found by the listener, the tick and these
 YESNO_VALUES = ("yes", "no", "neither")
@@ -116,24 +119,26 @@ class Typed:
     def _typed_key(self, key: str) -> bool:
         return bool(self._talk_params()[key])
 
-    def _tap(self, a: dict, to: int, good: str | None):
-        """The player's own act toward villager `to`, by a chip, has just handed them `good` (food or coin), or
-        (None) was any other act toward them or a line said to them: kept only in a `hands` world, on the player's
-        record, until the next one. Returns what stood before."""
+    def _tap(self, a: dict, to: int, goods: list | None):
+        """The player's own act toward villager `to` (a chip, or a typed yes) has just handed them `goods` (food, coin
+        or both, in GIVES' order), or (None) was any other act toward them or a line said to them: kept only in a
+        `hands` world, on the player's record, until the next one or for the hour an ask waits (ASK_WAIT_TICKS),
+        whichever is first. Returns what stood before, None once its hour has passed."""
         if not self._possessed(a) or not self._typed_key("hands"):
             return None
-        p = self.state["player"]
-        was = p.get("tapped", {}).pop(str(to), None)
-        if good is not None:
-            p.setdefault("tapped", {})[str(to)] = good
-        elif "tapped" in p and not p["tapped"]:
-            del p["tapped"]
-        return was
+        p, now = self.state["player"], self.state["tick"]
+        marks = {k: m for k, m in p.pop("tapped", {}).items() if now < m["until"]}  # the ones still in their hour
+        was = marks.pop(str(to), None)
+        if goods:
+            marks[str(to)] = {"goods": [g for g in GIVES if g in goods], "until": now + ASK_WAIT_TICKS}
+        if marks:
+            p["tapped"] = marks
+        return was and was["goods"]
 
-    def _typed_file(self, a: dict, t: dict, sid: int, text: str, tapped: str | None):
+    def _typed_file(self, a: dict, t: dict, sid: int, text: str, tapped: list | None):
         """The player's typed line `sid` has landed on `t`: file the one reading it gets, for this tick's commit
         round (Sim._commit asks it with the line's private decision and lands it after, in _order). `tapped`: the
-        good a chip of the player's handed `t` just before this line, if that was its last act toward them."""
+        goods a chip of the player's handed `t` just before this line, if that was its last act toward them."""
         if not self._possessed(a) or (not self._typed_key("answers") and not self._typed_key("hands")):
             return
         assert t["id"] not in self.reads, "one line lands on a listener per tick"
@@ -184,7 +189,7 @@ class Typed:
         read = hands_read(out)
         eid = self._emit_mind(req, reply, {**data, "read": read or {}}, parents, prompt_tokens)
         a, t, gives = self._typed_body(data), self.state["agents"][req.agent_id], hands_gives(read)
-        if gives is None or a is None or data.get("tapped") == gives[0]:  # the words of the chip's gift: no more moves
+        if gives is None or a is None or gives[0] in data.get("tapped", ()):  # the words of the chip's gift: no more moves
             return
         what, count = gives
         have, to = a["inv"][what], {"to": t["id"]}

@@ -1046,6 +1046,8 @@ class Contracts:
         if owed:
             self._errand_over(a, owed[0][0], owed[0][1])
         rid = self._receipt(a, eid, "settle", True, "settled" if owed else "made good", extra=to, parents=[kid])
+        if self.events[eid].kind == "act":  # typed-acts: the player's own chip handed these over (Typed._tap)
+            self._tap(a, target, [k for k in COUNTS if what.get(k, 0)])
         self._keep(a, t, eid)
         return rid
 
