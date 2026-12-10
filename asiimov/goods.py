@@ -150,8 +150,9 @@ DAY_WORK = 5  # units of bench work a working day is taken to hold, for the size
 # without the key it is the maker's trade, as before), a buyer goes to a maker of that good and buys that good, and a
 # maker's finished unit goes to the good of its own it holds fewest of (then the one its stall is shortest of).
 # First settings, for the balance search: a hoe is 3a's tool (12 plot units); an axe lasts 8 units of bench work,
-# which is 16 units at a tree, about two working weeks of a woodcutter on the stub; a maker holds 2 axes, since a
-# village has few woodcutters and each axe held is a wood out of use.
+# which is 16 units at a tree: about four days of a woodcutter cutting all day, and two weeks and more on the stub's
+# settled village, where a woodcutter cuts what sells (9 axes worn by 7 woodcutters in 24 days at 100 villagers); a
+# maker holds 2 axes, since a village has few woodcutters and each axe held is a wood out of use.
 SPLIT_DEFAULTS = {"tools": ["hoe", "axe"]}
 SPLIT_WEAR = {"hoe": {"lasts": 12, "takes": {"wood": 1}, "stock": 4}, "axe": {"lasts": 8, "takes": {"wood": 1}, "stock": 4}}
 SOURCE_WORDS = {"tree": {"name": "the tree", "work": "Cut wood from this tree", "doing": "cutting wood"},

@@ -206,6 +206,31 @@ def test_a_player_buys_of_a_toolmaker_the_tool_its_own_trade_uses():
     assert sim._sold_to(t, c) == "hoe"
 
 
+def test_the_tool_follows_the_work_an_axe_at_a_tree_and_a_hoe_at_a_plot():
+    """Step 3a's rule for a held body at another trade's source (Review of #216, F1), by the good: a farmer's hoe is
+    no use at a tree."""
+    sim = world(1, 25)
+    sim.run_until(NOON)
+    f, t = one(sim, "farmer"), one(sim, "trader")
+    tree = next(r for r in sim.state["sources"]["list"] if r["kind"] == "tree")
+    plot = next(r for r in sim.state["sources"]["list"] if r["kind"] == "plot")
+    assert sim._job_tools(f, "woodcutter") == ["axe"] and sim._job_tools(t, "farmer") == ["hoe"]
+    assert sim._job_tools(f, "farmer") is None
+    assert f["inv"]["hoe"] == 1 and f["inv"]["axe"] == 0
+    bare = sim._work_rate(f, "woodcutter")
+    f["inv"]["axe"] = 1
+    assert sim._work_rate(f, "woodcutter") > bare
+    n, f["wear"] = len(sim.events), {}
+    sim._wear_unit(f, 1500, tree)
+    assert f["wear"] == {"axe": 1500}  # the axe wears, the hoe in its other hand does not
+    sim._wear_unit(f, 3000, plot)
+    assert f["wear"] == {"axe": 1500, "hoe": 3000} and not sim.events[n:]
+    t["inv"]["hoe"] = 1
+    t["wear"] = {"hoe": HOE["lasts"] * G.EFFORT - 1}
+    sim._wear_unit(t, 3000, plot)
+    assert t["inv"]["hoe"] == 0 and sim.events[-1].data == {"goods": {"hoe": 1}, "on": "worn", "source": plot["id"]}
+
+
 def test_the_view_and_the_welcome_name_the_hoe_and_the_axe():
     sim = world()
     f = one(sim, "farmer")
