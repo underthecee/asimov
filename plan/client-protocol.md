@@ -54,6 +54,17 @@ It gets:
   (text-1). `typed: 1` means a line said with no `move` may be given 1 food, so the say box needs no chip hint;
   `consent` is `nature`, `mind` or `private` (who answers a line said with a chip). The villager's decision is
   never sent: neither its `mind_decide` (a mind event) nor a `decided` roll.
+  typed-acts (engine 98): `talk` also holds `answers: 1` or `hands: 1` in a world started with that key, and
+  neither in any other. With `answers`, a line with no `move` said to a villager whose ask stands with the body is
+  read as the player's yes or no: a yes arrives as the body's own `receipt` for `agree` ("said yes"), a no as one
+  for `decline` ("said no"), and the asker's receipt follows as after the chip; any other line leaves the ask
+  standing. With `hands`, any other line with no `move` may be a gift made as it is said ("here, take two coin"):
+  it arrives as the body's own `receipt` for `give_food` or `give_coin` (`to`, and the count under `food` or
+  `coin`), refused with "no food to give" or "no coin to give" when the body holds fewer than the line says, or,
+  where the gift is exactly what the body owes that villager, as its `receipt` for `settle`. Each such receipt's
+  first parent is the reading's event, which is not sent (a mind event), where an act's is the `act`. The `agree`,
+  `decline`, `give_food`, `give_coin` and `settle` acts are unchanged, so a client may keep or drop their chips;
+  paying a debt back, an offer, a sale and handing a thing are not read from words.
 - `events` backlog and `tick` messages carrying only events it would witness: its own, those naming it
   (`data.with`, `to`, `target` or `household`), public ones (`fire`), and, on the tick they happen,
   those by people at its place. Of another villager's events it gets only what that villager does in

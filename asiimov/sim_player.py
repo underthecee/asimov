@@ -13,6 +13,7 @@ from .verbs import (
 )
 from .worldmap import on_map
 from .contracts import later_ok
+from .sim_typed import READ_EVENTS
 from .sim_base import IDLE_TICKS, SAY_MAX, SUB, TALK_MOVES, TICKS_PER_DAY, _is_int, offer_empty, offer_side_ok
 
 
@@ -85,11 +86,11 @@ class Player:
     def _of_player_act(self, event: int | None) -> bool:
         """Whether an event is a receipt for a player's act: its parent is the act, on the act's tick or on a
         later one (an override step keeps the act as its holder event). By ancestry in the log, which resume
-        reloads, so it holds across snapshots."""
+        reloads, so it holds across snapshots. typed-acts: or for the act a reading of the player's own line sent."""
         if event is None or self.events[event].kind != "receipt" or not self.events[event].parents:
             return False
         p = self.events[self.events[event].parents[0]]
-        return p.kind == "act" and p.origin == "player"
+        return p.kind == "act" and p.origin == "player" or p.kind in READ_EVENTS
 
     def _idle(self, a: dict) -> bool:
         """The possessed body has had no order (possess or act) for IDLE_TICKS: its own mind deliberates
