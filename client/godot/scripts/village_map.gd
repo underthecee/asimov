@@ -254,7 +254,7 @@ func _draw() -> void:
 	paper.position.y += 12.0 * (1.0 - a)
 	draw_style_box(Look.parchment_panel(), paper)
 	var ink := Look.PARCHMENT_INK
-	draw_string(Look.bold(), paper.position + Vector2(24, 40), "The valley", HORIZONTAL_ALIGNMENT_LEFT, -1, Look.FS + 5, ink)
+	draw_string(Look.bold(), paper.position + Vector2(24, 40), "Aorangi", HORIZONTAL_ALIGNMENT_LEFT, -1, Look.FS + 5, ink)
 	var hint := "M or Esc to close"
 	draw_string(ThemeDB.fallback_font, Vector2(paper.end.x - 24 - Look.width(hint, Look.FS_SMALL), paper.position.y + 38), hint,
 			HORIZONTAL_ALIGNMENT_LEFT, -1, Look.FS_SMALL, Look.PARCHMENT_MUTED)
