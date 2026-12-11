@@ -577,6 +577,13 @@ class Talk:
             return None
         return next((q for q in p.get("asks", []) if q["asker"] == t["id"] and q["action"] == SELL_TO), None)
 
+    def _quote_stands(self, t: dict, occ: dict) -> bool:
+        """two-step buy (Steering 2026-12-11 04:03Z): whether `t`'s quote to the line `occ` can stand now: the body
+        that said it is still the player's, and no ask of `t`'s own stands with it (a line to it then is that ask's
+        answer alone). One decision for both the words and the ask: where it is no, no quote is spoken or filed."""
+        p = self.state.get("player")
+        return p is not None and p["agent"] == occ["who"] and not self._asking(t, occ["who"])
+
     def _quote(self, t: dict, occ: dict, eid: int, deal: dict):
         """two-step buy: the answer `eid` to a typed line read as a buy said the seller's quote (its nature's yes,
         every limit passed). It stands with the player's body as an ask of SELL_TO until ASK_WAIT_TICKS; nothing moves
@@ -584,7 +591,7 @@ class Talk:
         quote, and a gift the line handed over goes back."""
         sp, paid, gift = self.state["agents"][occ["who"]], deal.get("paid", 0), deal.get("gift")
         p = self.state.get("player")
-        if p is None or p["agent"] != sp["id"] or any(q["asker"] == t["id"] for q in p.get("asks", [])):
+        if not self._quote_stands(t, occ):  # _answer_line spoke no quote: nothing stands, the line's gift goes back
             self._buy_back(t, sp, eid, gift)
             return
         data = {"action": SELL_TO, "to": sp["id"], "price": deal["price"], **({"paid": paid, "gift": gift} if paid else {})}
@@ -849,7 +856,7 @@ class Talk:
         tapped = self._tap(a, target, None)  # typed-acts: a line said to them, after whatever a chip handed them
         if move is None:  # a typed line is read for the yes, the no or the gift it may be
             self._typed_file(a, t, sid, text, tapped)
-        if move is None and self._talk_params()["buy"] and not quoted:  # buy-words: and whether it would sell them 1 food, at the
+        if move is None and self._talk_params()["buy"] and not self._asking(t, a["id"]):  # buy-words: and whether it would sell them 1 food, at the
             # stall's price as the line was said (the said event cites its cause, as a chip's sale does)
             t["occasion"]["buy"] = self._price()
             self._talk_decide(t, a, sid, BUY_MOVE, t["occasion"]["buy"], rolled=True)
@@ -917,6 +924,9 @@ class Talk:
                 whom = next((i for i in may if self.state["agents"][i]["name"] == name), -1)
                 claim = self._tell_claim(a, next((c for c in a.get("claims", []) if c["origin"] == occ["event"]), None), whom)
                 why = self._tell_no(a, whom, claim, self.events[eid].data["tell"])
+        quote = answer == "yes" and typed is not None and self.events[eid].data["deal"]["move"] != "offer"
+        if quote and not self._quote_stands(a, occ):  # two-step buy (Steering 2026-12-11 04:03Z): the quote is said
+            out = {**(out or {}), "says": ""}  # only where it is filed (_quote); else no words, and nothing stands
         rid = self._reply(a, occ, eid, out, answer, gives, None if whom is None else {"tell": whom} if why is None
                           else {"tell_no": why})
         if whom is not None and why is None:
