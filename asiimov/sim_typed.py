@@ -14,7 +14,10 @@ Two keys of the talk stake, each off by default and each only in a world with `t
            moves. A line read as paying something back (`owed` yes) moves nothing: pay-back by words did not pass its
            read, and the player's `settle` stays an act of its own. One rule of the ledger (Steering 2026-12-10
            14:52Z): a typed give, to someone the body owes, of exactly the good and count `settle` would hand over is
-           that settle, citing the reading's event; anything else is a gift.
+           that settle, citing the reading's event. Player symmetry (Steering 2026-12-11 16:15Z, after part B): any
+           other give of a good the body owes them is paid toward that debt, as a villager's is (Contracts._pay); only
+           what is past it, or a good it doesn't owe them, is a gift. The listener's answer says so in the ledger's
+           words (gift_said), whether the words or a chip handed it over.
 
 One gift is never two (Steering 2026-12-10 15:24Z, 15:50Z, 16:00Z): a player who taps a chip that hands a villager
 food or coin (a yes to its ask, Give food, Give coin, Make good) and then types "sure, have some bread" is speaking
@@ -38,7 +41,7 @@ import json
 from .claims import refused_x
 from .memory import prompt_hash, tokens
 from .minds import MindRequest
-from .sim_base import ASK_WAIT_TICKS, _is_int
+from .sim_base import ASK_WAIT_TICKS, _is_int, offer_side
 
 YESNO_ATTEMPT, HANDS_ATTEMPT = 10, 11  # the readings' mind events, found by the listener, the tick and these
 YESNO_VALUES = ("yes", "no", "neither")
@@ -68,6 +71,7 @@ HANDS_COUNT = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "all")
 HANDS_HEAD = ('Reply with JSON only: {"act":"' + "|".join(HANDS_ACTS) + '","owed":"' + "|".join(HANDS_OWED)
               + '","hands":"' + "|".join(HANDS_VALUES) + '","count":"' + "|".join(HANDS_COUNT) + '"}')
 GIVES = {"food": "give_food", "coin": "give_coin"}  # the act a read hand-over is, by its good
+GIVES_GOOD = {v: k for k, v in GIVES.items()}  # and the good a give hands over
 READ_EVENTS = ("mind_yesno", "mind_hands")  # the readings' mind events; a receipt whose first parent is one was sent by it
 
 
@@ -108,9 +112,22 @@ def hands_prompt(who: str, to: str, line: str) -> str:
 
 def gift_said(who: str, gift: dict) -> str:
     """The refused gift (Steering 2026-12-11 04:52Z, plan/living-main-steering.md): what a line the `hands` reading
-    read as a gift did, in the ledger's words, for its answer's tail (Typed._gift_line). Never the food-ask decision."""
+    read as a gift did, in the ledger's words, for its answer's tail (Typed._gift_line). Never the food-ask decision.
+    Player symmetry (Steering 2026-12-11 16:15Z): where the give, the words' or the chip's they speak of, paid toward
+    what the body owes the listener (`paid`), the engine's payment line: how much, toward which promise, whether it
+    was the last of it, and what past it was a gift."""
     what, n, have = gift["hands"], gift["n"], gift["have"]
     amount = f"all their {what}" if gift["count"] == "all" else f"{n} {what}"
+    p = gift.get("paid")
+    if p is not None:  # player symmetry (Steering 2026-12-11 16:15Z): the engine's line for what paid a debt
+        did, now = (f"{who} has just paid you", "") if gift["tapped"] else (f"{who} paid you", " just now")
+        if p["whole"]:
+            line = f" {did} the {p['of']} they owed you{now}."
+        elif p["still"]:
+            line = f" {did} {p['pays']}{now}, toward the {p['of']} they owe you; they still owe you {p['still']}."
+        else:
+            line = f" {did} {p['pays']}{now}, the last of the {p['of']} they owed you."
+        return line + (f" The other {p['extra']} is a gift." if p["extra"] else "")
     if gift["tapped"]:
         return f" {who} has just handed you {what}."
     if gift["ok"]:
@@ -225,8 +242,51 @@ class Typed:
         r = next((e for e in self.events[m.id + 1:] if e.kind == "receipt" and e.parents[:1] == [m.id]), None)
         ok = r is not None and r.data["ok"]
         n = r.data[what] if ok and _is_int(r.data.get(what)) else body["inv"][what] if count == "all" else int(count)
+        tapped = r is None and what in m.data.get("tapped", ())
+        paid = self._paid_said(r if ok else self._tapped_paid(body["id"], a["id"], what, sid) if tapped else None)
         return {"event": m.id, "hands": what, "count": count, "n": n, "have": body["inv"][what], "ok": ok,
-                "tapped": r is None and what in m.data.get("tapped", ()), "why": r.data["why"] if r is not None else None}
+                "tapped": tapped, "why": r.data["why"] if r is not None else None, **({"paid": paid} if paid else {})}
+
+    def _tapped_paid(self, body: int, to: int, what: str, sid: int):
+        """player symmetry: the receipt of the chip that handed `to` the `what` the body's line `sid` speaks of (its
+        last give or settle to them before the line, within the hour a chip's mark stands), or None."""
+        tick = self.events[sid].tick
+        for e in reversed(self.events[:sid]):
+            if e.tick < tick - ASK_WAIT_TICKS:
+                return None
+            if e.kind == "receipt" and e.actor == body and e.data.get("to") == to and e.data["ok"] \
+                    and e.data.get("action") in (GIVES[what], "settle") and e.parents \
+                    and self.events[e.parents[0]].kind == "act":
+                return e
+        return None
+
+    def _paid_said(self, r) -> dict | None:
+        """player symmetry: what receipt `r` paid toward a debt, for the listener's tail (gift_said), where it did: a
+        give paid toward it (part B), or the body's settle (the chip's, or a typed give of exactly what settle would
+        hand). How much it paid, of which promise's goods, what is still owed of them after it (none: it was the
+        last), whether it paid the whole at once, and what past it was a gift; None for any other receipt."""
+        d = r.data if r is not None else {}
+        if d.get("action") == "settle" and d["ok"]:
+            word = next((self.events[p] for p in r.parents[1:] if self.events[p].kind in ("kept", "mended")), None)
+            if word is None:
+                return None
+            cid, i = word.data["contract"], word.data["clause"]
+            terms = self.events[cid].data["clauses"][i]["what"]
+            earlier = word.data.get("payments", [])
+            pays, still, extra = self._left(terms, earlier), {}, 0  # settle hands what the gives before it left owed
+        elif d.get("why") == "paid":
+            g = GIVES_GOOD[d["action"]]
+            cid, i = d["toward"]
+            terms = self.events[cid].data["clauses"][i]["what"]
+            earlier = [x for x in self._payments(cid, i) if x < r.id]
+            pays, still, extra = {g: d["pays"]}, self._left(terms, [*earlier, r.id]), d[g] - d["pays"]
+        else:
+            return None
+        if not pays:  # (a broken promise to come, made good by a settle: no goods)
+            return None
+        return {"pays": offer_side(pays), "of": offer_side(terms), "still": offer_side(still) if still else "",
+                "whole": not earlier and not still,
+                "extra": offer_side({GIVES_GOOD[d["action"]]: extra}) if extra > 0 else ""}
 
     def _plain_line(self, a: dict, sid: int | None) -> int | None:
         """The `hands` reading of the player's line `sid` to `a`, where it read the line as plain talk (telling, or
@@ -289,7 +349,8 @@ class Typed:
     def _hands_land(self, req, reply, out, data, parents, prompt_tokens):
         """A `hands` reading lands: its mind event holds what was read. A "gives now" of food or coin that pays
         nothing back hands over the count read: the body's settle where it is exactly what settle would hand this
-        villager, else a gift. A count the body cannot cover is refused and nothing moves."""
+        villager, else a give, paid toward what the body owes them of that good (player symmetry) and a gift past
+        it. A count the body cannot cover is refused and nothing moves."""
         read = hands_read(out)
         eid = self._emit_mind(req, reply, {**data, "read": read or {}}, parents, prompt_tokens)
         a, t, gives = self._typed_body(data), self.state["agents"][req.agent_id], hands_gives(read)
@@ -306,8 +367,10 @@ class Typed:
             self._gift_refused(a, t, eid, parents[0], what, count, "target asleep")
         elif n < 1 or n > have:
             self._gift_refused(a, t, eid, parents[0], what, count, f"no {what} to give")
-        elif self._settle_what(a, t["id"]) == {what: n}:
-            self._settle_act(a, eid, t["id"])
-        else:
-            rid = self._give(a, t, GIVES[what], eid, n)
-            self._buy_paid(t, parents[0], what, n, rid)  # buy-words: coin this line has handed its listener
+        elif self._settle_what(a, t["id"]) == {what: n}:  # player symmetry: the give of exactly what settle hands,
+            self._settle_act(a, eid, t["id"])                  # the whole debt it picks, is that settle, as before
+        else:  # player symmetry (Steering 2026-12-11 16:15Z): a give of a good the body owes them pays toward it
+            rid = self._give(a, t, GIVES[what], eid, n, pay=True)
+            gift = n - self.events[rid].data.get("pays", 0)  # buy-words: coin this line has handed its listener as a
+            if gift > 0:  # gift, past any debt it paid; coin that paid a debt is no payment toward a sale
+                self._buy_paid(t, parents[0], what, gift, rid)

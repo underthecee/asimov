@@ -7,7 +7,9 @@ else, and never twice. Four gives, each under a player's own word, a villager's 
   - a give across a sleep boundary (made while one of them sleeps, or for a clause due after a night).
 A clause ends by `kept` (settle, the deliver errand, or the owed-by-rule hand-over) or `breach`, once; a breach is
 made good by `mended`, once. A gift (an offer with nothing asked) or a typed ask's give moves goods and settles
-nothing. The played worlds at the end mix all four with body switches over three days and replay identically."""
+nothing. A give of a good the giver owes, a step's (a villager's plan or turn, an idle body's, the player's chip), is
+paid toward that debt since part B and player symmetry (Steering 2026-12-11 15:35Z, 16:13Z and 16:15Z), and the one
+that pays the last of it is what the `kept` or `mended` cites. The played worlds at the end mix all four with body switches over three days and replay identically."""
 import json
 import random
 from collections import Counter
@@ -344,7 +346,10 @@ def test_a_played_world_of_every_give_discharges_each_clause_once_by_its_own_giv
     assert any(e.data.get("proposed") for e in of(ev, "contract")), "a villager promised"
     why = Counter(e.data["why"] for e in of(ev, "receipt") if e.data["action"] == "settle")
     assert why["nothing owed"] and why["settled"], why  # wrong targets and right ones both tried
-    for k in of(ev, "kept"):  # a clause is kept only by its own give: settle, the errand, or the rule's hand-over
-        assert all(ev[p].kind in ("contract", "act", "deliver_due", "weighed", "said") for p in k.parents), k
+    for k in of(ev, "kept"):  # a clause is kept only by its own give: settle, the errand, the rule's hand-over, or
+        # a give paid toward it (part B, player symmetry; seed 3: the idle body's own plan step, filed before the hold)
+        assert all(ev[p].kind in ("contract", "act", "deliver_due", "weighed", "said") or (
+            ev[p].kind == "receipt" and ev[p].data.get("why") == "paid"
+            and ev[p].data.get("toward") == [k.data["contract"], k.data["clause"]]) for p in k.parents), k
     assert not promise_violations(ev)
     assert replay([Event(**json.loads(e.to_json())) for e in ev]).state_hash() == sim.state_hash()

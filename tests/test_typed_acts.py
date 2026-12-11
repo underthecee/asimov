@@ -520,9 +520,10 @@ def test_a_typed_gift_of_exactly_a_broken_words_debt_makes_it_good_and_any_other
     br = C.broke(sim, me, t)
     check = Checker(sim)
     assert any("I broke my word to" in x for x in sim._own_promises(me))
-    evs = line(check, t, "Here, take 4 coin")  # not what is owed: a gift, and the word stays broken
+    evs = line(check, t, "Here, take 4 food")  # not the good it owes: a gift, and the word stays broken
     (r,) = mine(evs, me)
-    assert (r.data["action"], r.data["coin"]) == ("give_coin", 4) and sim._unmended(me["id"], t["id"]) == [br.id]
+    assert (r.data["action"], r.data["why"]) == ("give_food", "gave") and sim._unmended(me["id"], t["id"]) == [br.id]
+    # (a typed 4 coin, part of the debt, is paid toward it since player symmetry: test_player_pays)
     evs = line(check, t, "Here, take 5 coin, as I owe you")  # read as paying back: by words that sends nothing
     assert of(evs, "mind_hands")[0].data["read"]["owed"] == "yes" and not mine(evs, me)
     assert sim._unmended(me["id"], t["id"]) == [br.id]
@@ -538,11 +539,17 @@ def test_a_typed_gift_of_exactly_a_broken_words_debt_makes_it_good_and_any_other
     assert mine(evs, me)[0].data["action"] == "give_coin"
 
 
-def test_the_chips_keep_their_meaning_beside_a_debt():
+def test_the_chip_give_beside_a_debt_pays_it():
+    """Player symmetry (Steering 2026-12-11 16:15Z, after part B): the chip's give to one the body owes pays that
+    debt, as a villager's give does; it was a gift beside it until then (this test held that, Steering 14:52Z)."""
     sim, me, t, check = pair()
     C.put(sim, C.promise(t, want={"food": 1}, mine={"coin": sim._gift_coin()}))
-    r = mine(chip(check, "give_coin", t), me, "give_coin")[-1]
-    assert r.data["why"] == "gave" and len(sim.state["contracts"]["open"]) == 1  # the chip's gift is a gift
+    check = Checker(sim)
+    evs = chip(check, "give_coin", t)
+    r = mine(evs, me, "give_coin")[-1]
+    (kept,) = of(evs, "kept")
+    assert r.data["why"] == "paid" and kept.data["payments"] == [r.id] and r.id in kept.parents
+    assert sim.state["contracts"]["open"] == []
 
 
 # ------------------------------------------------------------------ the log check
@@ -599,9 +606,10 @@ def test_the_log_check_holds_a_typed_gift_to_the_rule_of_the_ledger():
     sim, me, t, check = pair()
     C.put(sim, C.promise(t, want={"food": 1}, mine={"coin": 5}))
     sim._settle_what = lambda a, target: None  # an engine that forgot the rule: the gift moves and the debt stands
+    sim._pay_pick = lambda a, to, g: None  # (and part B's: a give paid toward the debt is test_player_pays')
     n = len(sim.events)
     sim.step([{"kind": "act", "action": "say", "target": t["id"], "text": "Here, take 5 coin"}])
-    del sim._settle_what
+    del sim._settle_what, sim._pay_pick
     assert mine(sim.events[n:], me)[0].data["action"] == "give_coin"
     assert any("sent by reading" in v for v in typed_violations(sim, n))
 
@@ -674,7 +682,9 @@ def test_a_typing_player_keeps_every_invariant_and_replays_from_the_saved_log(se
             again = Sim.restore(json.loads(json.dumps(sim.snapshot())), sim.events, sim.mind)
             assert again.state_hash() == sim.state_hash()
     sent = [e for e in sim.events if e.kind == "receipt" and sim.events[e.parents[0]].kind in ("mind_yesno", "mind_hands")]
-    assert {e.data["action"] for e in sent if e.data["ok"]} & set(GIVES.values()), "vacuous: no typed gift"
+    # (a typed give, or the settle a typed give of exactly what is owed is: since player symmetry a chip's give pays
+    # toward the body's debt, so what the same words hand later may be the settle of the rest; hostile-3 is so)
+    assert {e.data["action"] for e in sent if e.data["ok"]} & {*GIVES.values(), "settle"}, "vacuous: no typed gift"
     assert any(not e.data["ok"] for e in sent), "vacuous: no typed act refused"
     assert typed_violations(sim) == []
     marks = [e.data["tapped"] for e in sim.events if e.kind == "mind_hands" and "tapped" in e.data]
