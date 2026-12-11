@@ -20,7 +20,7 @@ reply and its data, line_to_reply_s), turns.jsonl (spoken living turns), calls.j
 OpenRouter key is read from the environment (OPENROUTER_API_KEY) and written nowhere.
 
   python3 -I paid_run.py --checkout CO --out DIR --seed 17 --arm off|both|wants [--agents 60] [--days 2] [--cap 0.8]
-                         [--fake]
+                         [--fake] [--cause] [--memory-days]
 """
 import argparse
 import collections
@@ -60,6 +60,8 @@ def main(argv=None):
     ap.add_argument("--fake", action="store_true", help="preplay-70's fake server ($0 dry run)")
     ap.add_argument("--cause", action="store_true", help="Phase 4 step 1: the contracts key `cause` on (promises "
                     "kept or broken from a cause)")
+    ap.add_argument("--memory-days", action="store_true", help="remembered days: the `memory` stake's `days` on (each "
+                    "remembered line's day named as the prompt's clock names it, # Earlier in time order)")
     a = ap.parse_args(argv)
     sys.path.insert(0, a.checkout)
     import asiimov
@@ -112,7 +114,7 @@ def main(argv=None):
                   voice=P.pop("relay_voice"), contracts=P.pop("contracts"), come=P.pop("relay_come"),
                   propose=P.pop("contracts_propose"), vows=P.pop("contracts_vows"), meet=P.pop("meet_work"),
                   hearsay=P.pop("relay_hearsay"), between=P.pop("contracts_between"), plans=P.pop("contracts_plans"),
-                  plans_mine=P.pop("contracts_plans_mine"), cause=a.cause,
+                  plans_mine=P.pop("contracts_plans_mine"), cause=a.cause, memory_days=a.memory_days,
                   goods=goods_stake(P.pop("goods_stall", False), P.pop("goods_purse", False)) if P.pop("goods", False) else None,
                   living=None if a.arm == "off" else {"who": 0, "triggers": a.arm})
     assert not P, f"a preset key this tool doesn't map: {P}"
@@ -214,7 +216,8 @@ def main(argv=None):
     errs = collections.Counter(e.kind for e in sim.events if e.mind and e.mind.get("finish_reason") == "error")
     cost = [json.loads(line) for line in open(os.path.join(a.out, "costs.jsonl"))]
     l2r = [s["line_to_reply_s"] for s in lines if "line_to_reply_s" in s]
-    out = {"arm": a.arm, "seed": a.seed, "agents": a.agents, "days": a.days, "engine": S.ENGINE_VERSION,
+    out = {"arm": a.arm, "cause": a.cause, "memory_days": a.memory_days, "seed": a.seed, "agents": a.agents,
+           "days": a.days, "engine": S.ENGINE_VERSION,
            "model": model, "provider_pin": None if a.fake else a.provider, "wall_s": round(wall, 1),
            "stopped_at_cap": stopped, "end_tick": sim.state["tick"],
            "lines_said": len(lines), "lines_replied": len(l2r),

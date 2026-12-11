@@ -173,6 +173,64 @@ def tokens(text: str) -> int:
     return (len(text) + 3) // 4
 
 
+# remembered days (Core 1; Steering 2026-12-11 15:31Z, plan/three-cores-steering.md): with the `memory` stake's `days`,
+# a prompt names the day of each remembered line as its own clock line names days, at the tick it is built: "today",
+# "yesterday", and further off the clock's "Day N". Check 6 on the day's paid run (results/raw/mind/check6-diagnosis/):
+# 7 of 14 replies that misremembered read "day 1 19:10" against "# Now"'s "Day 2, 13:50" as the wrong day, denying a
+# meeting the prompt showed three ways or telling today's acts as yesterday's. And "# Earlier" is shown in time order:
+# its lines are chosen as before (the most important and newest that fit), then listed oldest first.
+MEMORY_DAYS = {"days": 1}  # the stake as a world started with it records it (persist.start's `days`)
+STAMP = re.compile(r"- day (\d+) (\d\d:\d\d)(?= |$)")  # a remembered line's lead, "day N HH:MM" (own_acts.stamp)
+TOLD_DAY = re.compile(r"- Day (\d+): ")  # a "# What I've been told" line's lead (claims.line)
+
+
+def days_named(state: dict) -> bool:
+    """Whether a world's prompts name remembered days as now names them (the `memory` stake's `days`)."""
+    return bool(state.get("stakes", {}).get("memory", {}).get("days"))
+
+
+def day_word(day: int, now: int) -> str:
+    """A day (counted from 0, as ticks are) as a prompt built at tick `now` names it."""
+    today = now // TICKS_PER_DAY
+    return "today" if day == today else "yesterday" if day == today - 1 else f"Day {day + claim_rules.FIRST_DAY}"
+
+
+def _stamped(line: str, now: int) -> str:
+    m = STAMP.match(line)
+    return line if m is None else \
+        f"- {day_word(int(m.group(1)) - claim_rules.FIRST_DAY, now)} {m.group(2)}{line[m.end():]}"
+
+
+def _told_day(line: str, now: int) -> str:
+    m = TOLD_DAY.match(line)
+    if m is None:
+        return line
+    w = day_word(int(m.group(1)) - claim_rules.FIRST_DAY, now)
+    return f"- {w[0].upper()}{w[1:]}: {line[m.end():]}"
+
+
+def _when(line: str) -> tuple:
+    """A remembered line's place in time order: its stamp's day and time; a line with none ("And N more.") last."""
+    m = STAMP.match(line)
+    return (0, int(m.group(1)), m.group(2)) if m else (1,)
+
+
+def name_days(name: str, text: str, now: int) -> str:
+    """A finished section as a prompt built at `now` shows it with days named: each remembered line's day as the clock
+    line names it, and "# Earlier"'s lines (`episodes`) in time order, oldest first. Only the engine's own leads
+    change: the lines a section keeps, and every word after a lead, are as they were."""
+    if name not in ("core", "episodes", "recent", "told", "lately"):
+        return text
+    head, sep, body = text.partition("\n")
+    if not sep:
+        return text
+    lines = body.split("\n")
+    if name == "episodes":
+        lines = sorted(lines, key=_when)  # stable: lines of one minute keep their order
+    fix = _told_day if name == "told" else _stamped
+    return "\n".join([head] + [fix(x, now) for x in lines])
+
+
 def _clip(text: str, budget_tokens: int) -> str:
     """The section's tail that fits the budget. A section led by a "# " heading keeps it, over whole lines (71,
     Steering 2026-12-05 20:13Z): cutting the bare tail took a busy day's "# Today" off, and its HH:MM notes then read
@@ -342,9 +400,12 @@ def _today(agent: dict, state: dict) -> list[str]:
 CORE_HEADING = "# Core memories"
 
 
-def _at(tick: int) -> str:
+def _at(tick: int, now: int | None = None) -> str:
+    """When a promise ended, as a core line's outcome says it: "on Day N at HH:MM", or (remembered days) the day as a
+    prompt built at `now` names it, "today at HH:MM", "yesterday at HH:MM", "on Day N at HH:MM"."""
     m = (tick % TICKS_PER_DAY) * 10
-    return f"on {claim_rules.day_name(tick, TICKS_PER_DAY)} at {m // 60:02d}:{m % 60:02d}"
+    day = claim_rules.day_name(tick, TICKS_PER_DAY) if now is None else day_word(tick // TICKS_PER_DAY, now)
+    return f"{'on ' if day.startswith('Day') else ''}{day} at {m // 60:02d}:{m % 60:02d}"
 
 
 def _what(side: dict) -> str:
@@ -352,11 +413,12 @@ def _what(side: dict) -> str:
     return offer_side(side)
 
 
-def core_outcome(refs: list, agent: dict, state: dict) -> str:
+def core_outcome(refs: list, agent: dict, state: dict, now: int | None = None) -> str:
     """core-outcome (Steering 2026-12-11 04:52Z, plan/living-main-steering.md): what came of the promises a core
     memory speaks of, as the ledger holds it now, in the pair's own words (paid or handed, came, broke, made good, or
     still open with its due); "" where the line speaks of none. `refs` are the line's clauses (Contracts._core_link),
-    each with how it ended (`end`, Contracts._core_end), else read from the contract the state holds open."""
+    each with how it ended (`end`, Contracts._core_end), else read from the contract the state holds open. `now`: a
+    prompt's tick, where it names remembered days (_at)."""
     from .contracts import plan_x
     me, agents, out = agent["id"], state["agents"], []
     live = {r["id"]: r for r in state.get("contracts", {}).get("open", [])}
@@ -384,21 +446,22 @@ def core_outcome(refs: list, agent: dict, state: dict) -> str:
         elif end[0] == "kept":
             if e["kind"] == "come":
                 vow = "as I promised" if mine else "as promised"
-                out.append((f"{b} waited for {t} {vow}" if len(end) > 2 else f"{b} came {vow}") + f" {_at(end[1])}")
+                out.append((f"{b} waited for {t} {vow}" if len(end) > 2 else f"{b} came {vow}") + f" {_at(end[1], now)}")
             else:
                 verb = "paid" if {k for k, v in e["what"].items() if v} == {"coin"} else "handed"
-                out.append(f"{b} {verb} {t} the {_what(e['what'])} {_at(end[1])}")
+                out.append(f"{b} {verb} {t} the {_what(e['what'])} {_at(end[1], now)}")
         elif end[0] == "broke":
-            out.append(f"{b} broke this promise {_at(end[1])} and " + ("have" if mine else "has") + " not made good")
+            out.append(f"{b} broke this promise {_at(end[1], now)} and " + ("have" if mine else "has") + " not made good")
         else:  # mended
-            out.append(f"{b} broke this promise, then made good {_at(end[1])}")
+            out.append(f"{b} broke this promise, then made good {_at(end[1], now)}")
     return "What came of it: " + "; ".join(out) + "." if out else ""
 
 
-def core_section(agent: dict, state: dict, budget: int | None = None) -> str:
+def core_section(agent: dict, state: dict, budget: int | None = None, now: int | None = None) -> str:
     """ "# Core memories": the lines as the reflections wrote them, clipped to `budget` (tokens) as before, and each
     kept line that speaks of a promise followed by what came of it (core_outcome). The outcome is never cut, and
-    never cuts a line: the lines kept are those the bare section kept."""
+    never cuts a line: the lines kept are those the bare section kept. `now`: a prompt's tick, where it names
+    remembered days (the outcomes' days; name_days names the lines' own)."""
     core = agent["core"]
     text = CORE_HEADING + "\n" + "\n".join(f"- {c}" for c in core)
     if budget is not None:
@@ -414,7 +477,7 @@ def core_section(agent: dict, state: dict, budget: int | None = None) -> str:
     for c, r in zip(reversed(core), reversed(refs)):
         if end <= 0:
             break
-        said = core_outcome(r, agent, state) if r else ""
+        said = core_outcome(r, agent, state, now) if r else ""
         if said:
             lines[end - 1] = f"{lines[end - 1]} ({said})"
         end -= c.count("\n") + 1
@@ -473,17 +536,20 @@ def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=No
     2026-12-11 06:00Z): an answer's or a turn's "# Lately with NAME", the last lines said between it and the one it
     is about from before today (Sim._lately, fitted to its own budget there), just above "# How I feel". mind-wants:
     `aims`, a wanting villager's "# What I mean to do" (Living._aims_block), the same section its own turns show, just
-    above "# Now" and never clipped, so what it means to do is one agenda whether it acts or answers.
+    above "# Now" and never clipped, so what it means to do is one agenda whether it acts or answers. Remembered days
+    (the `memory` stake's `days`): once every section's lines are chosen as above, each remembered line names its day
+    as the clock line does at this prompt's tick, and "# Earlier" (own acts too) is in time order (name_days).
 
     `edit(sections) -> sections` may drop or replace sections before clipping; the world never
     passes one, so its prompts are unchanged. asiimov.probe uses it for input ablations."""
     files = render_files(agent, state, named=kind in NAMED_KINDS)
     top_episodes = sorted(agent["episodes"], key=lambda e: (-e["importance"], -e["tick"]))[:8]
+    now = state["tick"] if days_named(state) else None  # remembered days: the tick its days are named at
     sections = {
         "schema": schema_text(actions, answer=kind == "answer", move=move, gives=gives, tell=tell, states=states,
                               line=line),
         "soul": files["soul.md"],
-        "core": core_section(agent, state, SECTION_BUDGETS["core"]),  # core-outcome: clipped as before, outcomes never cut
+        "core": core_section(agent, state, SECTION_BUDGETS["core"], now),  # core-outcome: clipped as before, outcomes never cut
         "goals": files["goals.md"],
         "relationships": _fit_lines("# People I know", [x for x in files["relationships.md"].split("\n")[1:] if x],
                                     SECTION_BUDGETS["relationships"]),
@@ -511,7 +577,11 @@ def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=No
     if own and "episodes" in sections:  # record-lines (a): ahead of Earlier's other lines, as clipped, and never cut
         i = list(sections).index("episodes")
         head, _, rest = parts[i].partition("\n")
+        if now is not None:  # remembered days: oldest first, so that a minute's acts keep the log's order once sorted
+            own = [x for x in own if STAMP.match(f"- {x}")][::-1] + [x for x in own if not STAMP.match(f"- {x}")]
         parts[i] = "\n".join([head] + [f"- {x}" for x in own] + ([rest] if rest else []))
+    if now is not None:  # remembered days: named as this prompt's clock names them, once the lines are chosen
+        parts = [name_days(name, text, now) for name, text in zip(sections, parts)]
     prompt = "\n\n".join(parts)
     counts = {name: tokens(p) for name, p in zip(sections, parts)}
     return prompt, counts

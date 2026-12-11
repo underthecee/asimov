@@ -77,7 +77,7 @@ import json
 import re
 
 from . import claims as claim_rules
-from .memory import _fit_lines, prompt_hash, render_files, shown_relationships, tokens
+from .memory import _fit_lines, core_section, days_named, name_days, prompt_hash, render_files, shown_relationships, tokens
 from .minds import MindRequest
 from .rng import Rng
 from .sim_base import LISTEN_TICKS, OCCASION_TICKS, TICKS_PER_DAY, WORKPLACE, _clamp, _is_int, _quotable, offer_side
@@ -304,13 +304,15 @@ def how(kind: str, wait: bool, aims: bool = False, keep: bool = False) -> str:
 def life_prompt(agent: dict, state: dict, kind: str, wait: bool, situation: str, block: str, told=(),
                 promises=None, feel: str = "", lately: str = "", aims: bool = False, keep: bool = False) -> tuple[str, dict]:
     """A life call's prompt: the engine's sections with people by name, the moments it waits for (or, mind-wants, the
-    intentions it holds), then "# Now"."""
+    intentions it holds), then "# Now". Remembered days (memory.name_days): each remembered line's day as the clock line
+    names it, and "# Earlier" in time order, in a world whose `memory` stake has `days`."""
     files = render_files(agent, state, named=True)
     eps = sorted(agent["episodes"], key=lambda e: (-e["importance"], -e["tick"]))[:8]
+    now = state["tick"] if days_named(state) else None
     sections = {
         "schema": how(kind, wait, aims, keep),
         "soul": files["soul.md"],
-        "core": files["core.md"],
+        "core": files["core.md"] if now is None else core_section(agent, state, now=now),
         "goals": files["goals.md"],
         "relationships": _fit_lines("# People I know", [x for x in files["relationships.md"].split("\n")[1:] if x], 150),
         "beliefs": files["beliefs.md"],
@@ -323,6 +325,8 @@ def life_prompt(agent: dict, state: dict, kind: str, wait: bool, situation: str,
         **({"life": block} if block else {}),
         "situation": f"# Now ({kind})\n{situation}",
     }
+    if now is not None:
+        sections = {name: name_days(name, text, now) for name, text in sections.items()}
     prompt = "\n\n".join(sections.values())
     return prompt, {name: tokens(text) for name, text in sections.items()}
 
