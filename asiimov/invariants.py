@@ -811,14 +811,16 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
                     or (rd.get("sure"), rd.get("act"), rd.get("by")) != ("clear", "promises", "speaker") \
                     or d["parties"] != [e.actor, d["with"]] or want is None or c.get("what") != want \
                     or (c.get("by"), c.get("to"), c.get("kind"), c.get("state"), c.get("event")) \
-                    != (e.actor, d["with"], "come" if want == {} else "hand", "open", None) or c.get("tw") not in TW_WINDOWS:
+                    != (e.actor, d["with"], "come" if want == {} else "hand", "open", None) or c.get("tw") not in TW_WINDOWS \
+                    or _tw_released(events, line, e.id):
                 out.append(f"event {e.id}: a promise on the player's own word without its line and its reading's promise")
         elif e.kind == "unheld":
             # two-way, step 1: a promise that held nothing cites the line and its reading, and says why
             line, mind = (events[e.parents[0]], events[e.parents[1]]) if len(e.parents) == 2 else (None, None)
             if line is None or line.kind != "said" or line.actor != e.actor or d.get("line") != line.id \
                     or mind.kind != "mind_interpret" or mind.data.get("line") != line.id \
-                    or mind.data.get("listener") != d.get("to") or d.get("why") not in TW_WHY:
+                    or mind.data.get("listener") != d.get("to") or d.get("why") not in TW_WHY \
+                    or (d["why"] == "released") != _tw_released(events, line, e.id):
                 out.append(f"event {e.id}: unheld {d}")
         elif e.kind == "contract" and d.get("bring") is not None:
             if not _bring_made(e, events):
@@ -1010,6 +1012,15 @@ def free_violations(sim: Sim, start: int = 0) -> list[str]:
             if nxt is None or nxt.kind != "wake" or nxt.parents != [e.id] or not nxt.data.get("free"):
                 out.append(f"event {e.id}: a body held free slept and wasn't woken")
     return out
+
+
+def _tw_released(events, line: Event, upto: int) -> bool:
+    """two-way: whether the hold the player's line was said under (its `said` cites the act, the act its possess) was
+    released before event `upto`. A possess while a body is held releases it first, so every hold ends in a release."""
+    act = events[line.parents[0]] if line.parents else None
+    hold = act.parents[0] if act is not None and act.kind == "act" and act.origin == "player" and act.parents else None
+    return hold is None or any(x.kind == "release" and x.parents and x.parents[0] == hold
+                               for x in events[line.id + 1:upto])
 
 
 def release_violations(events, start: int, released: dict) -> list[str]:

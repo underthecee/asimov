@@ -17,7 +17,9 @@ A come is kept only by being there within its window: at the place, or beside th
 _contracts_due); an early walk-up is not a kept word. A promise to bring is kept by the player's `settle`, as any word
 of its own. A slot the world can't hold books nothing, and is never dropped silently: an `unheld` event says why, and
 the villager's answers to the body within the hour say so in their tail (TW_UNHELD), so it can answer in its own
-words. The same promise said again books nothing new.
+words. The same promise said again books nothing new. Nor does a reading that lands once the hold its line was said
+under is over (the player let the body go, or took another, in the two ticks): `unheld`, why `released`, never said,
+as no act of a hold goes on after its release (the release fault, 109).
 """
 from .contracts import PLAN_PLACES, PLAN_WAIT, due_said, due_words
 from .interpret import NO_PLACE, OFF_LIST, PLACE_WORDS, home, resolve_day
@@ -33,7 +35,9 @@ TW_WHY = {"place": "the place they named isn't one in the village",
           "asleep": "they are asleep at that hour",
           "away": "you are asleep at that hour",
           "count": "it is more than anyone can be held to",
-          "goods": None}  # a good no promise holds yet: logged, never said (nothing in the world says why)
+          "goods": None,  # a good no promise holds yet: logged, never said (nothing in the world says why)
+          "released": None}  # the hold the line was said under ended before its reading landed: logged, never said
+# (no one holds the body to be told; the release fault, 109: nothing a hold's act starts goes on after its release)
 TW_UNHELD = " What {who} just promised you holds nothing: {why}."
 HOUR_TICKS = TICKS_PER_DAY // 24
 
@@ -50,6 +54,8 @@ class TwoWay:
             return
         agents, cfg = self.state["agents"], self._contract_params()
         o, w = agents[v["speaker"]], agents[v["listener"]]
+        if self.state.get("player", {}).get("event") != self._tw_hold(v["line"]):
+            return self._tw_unheld(o, w, "released", v["line"], rid)  # let go (or another body taken) in between
         what = read["what"]
         if what in ("visit", "meeting"):
             kind, side = "come", {}
@@ -81,6 +87,10 @@ class TwoWay:
         x = self._plan_x(clause)
         self._note(o["id"], f"promised {w['name']} to {self._plan_verb(clause, 'them')} {x}")
         self._note(w["id"], f"{o['name']} promised to {self._plan_verb(clause, 'me')} {x}")
+
+    def _tw_hold(self, line: int) -> int:
+        """The possess the player's line `line` was said under: its `said` cites the act, and the act its hold."""
+        return self.events[self.events[line].parents[0]].parents[0]
 
     def _tw_slots(self, o: dict, w: dict, read: dict, filed: int):
         """The promise's place, window start, due tick and window kind as the world holds them, or why it can't

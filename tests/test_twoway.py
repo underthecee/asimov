@@ -310,6 +310,34 @@ def test_the_same_promise_said_again_books_nothing_new():
     assert len(sim._between(me["id"], t["id"])) == 1
 
 
+def _said_then(sim, t, acts, text="I'll bring you some food"):
+    """The body says `text` to `t`; the next step takes `acts`; the steps until the line's reading has landed."""
+    n = len(sim.events)
+    sim.step([{"kind": "act", "action": "say", "target": t["id"], "text": text}])
+    said = next(e for e in sim.events[n:] if e.kind == "said")
+    sim.step(acts)
+    while not any(e.kind == "mind_interpret" and e.data["line"] == said.id for e in sim.events[n:]):
+        sim.step([])
+    return n, said
+
+
+def test_a_reading_that_lands_after_the_player_let_the_body_go_books_nothing():
+    """Review at ef2073d (F1): the hold the line was said under ends before its reading lands (a release, or a release
+    and a possess of the same body, in the two ticks). Nothing is booked on a body no player holds: an `unheld`, why
+    `released`, is logged and never said; and the checker fails a promise booked after its hold's release."""
+    for again in (False, True):
+        sim, me, t = pair(Reader(promise("food", day="today", hour="not said")))
+        n, said = _said_then(sim, t, [{"kind": "release"}] + ([{"kind": "possess", "agent": me["id"]}] if again else []))
+        clean(sim, n)
+        (u,) = of(sim.events[n:], "unheld")
+        assert u.data == {"to": t["id"], "why": "released", "line": said.id} and not of(sim.events[n:], "contract"), again
+        assert not sim._between(me["id"], t["id"]) and "unheld" not in sim.state.get("contracts", {}), again
+    sim, me, t = pair(Reader(promise("food", day="today", hour="not said")))
+    sim._tw_hold = lambda line: sim.state.get("player", {}).get("event")  # the landing before the fix: no hold checked
+    n, _ = _said_then(sim, t, [{"kind": "release"}])
+    assert of(sim.events[n:], "contract") and any("own word" in v for v in promise_violations(sim.events, n))
+
+
 def test_only_a_sure_promise_of_the_speakers_own_in_the_players_line_books():
     reads = [promise(sure="unsure"), promise(by="listener"), {**promise(), "act": "proposes", "by": "both"},
              {**promise("food"), "act": "asks", "by": "listener"}, {**promise("food"), "act": "gives"},
