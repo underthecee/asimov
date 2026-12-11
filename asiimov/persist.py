@@ -108,7 +108,7 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
           come: bool = False, propose: bool = False, vows: bool = False, meet: bool = False,
           hearsay: bool = False, between: bool = False, plans: bool = False,
           plans_mine: bool = False, plans_bring: bool = False, goods: dict | None = None,
-          free: bool = False, stride: int = 0, living: dict | None = None) -> Run:
+          free: bool = False, stride: int = 0, living: dict | None = None, cause: bool = False) -> Run:
     """Start a new world in `out`. Refuses a directory that already holds a log. `talk`: talk-1's parameters
     (sim.TALK_DEFAULTS) where they differ, recorded in genesis; a world without them is a default world.
     `things`: things-1's parameters (things.DEFAULTS), recorded in genesis; a world without them has no things.
@@ -135,6 +135,8 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
     part of the hold stake (`free`), so only with `hold`: the body is its player's until the release, with no hour
     and no bedtime. `stride`: stride-1's part of the hold stake (`stride`, tiles a real second), so only with `hold`:
     a walk the live runner stamped with its real time is bounded by that time, not by the tick's.
+    `cause`: Phase 4 step 1's part of the contracts stake: whether a villager keeps a due promise comes from a cause
+    (its own turn's choice, or its rule), never from a keep roll.
     `living`: living-1's stake, recorded in genesis: {"who": a number of villagers (0: everyone) or a
     list of ids, "triggers": "self" or "clock"} (sim_living.living_stake); villagers with turns of their own. A world
     without it has none."""
@@ -153,6 +155,8 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
         raise ValueError("plans needs vows: start the world with contracts, propose, vows, relay and come too")
     if propose and not contracts:
         raise ValueError("propose is a part of the contracts stake: start the world with contracts too")
+    if cause and not contracts:
+        raise ValueError("cause is a part of the contracts stake: start the world with contracts too")
     if vows and not (propose and come):
         raise ValueError("vows needs propose and come: start the world with contracts, propose, relay and come too")
     if between and not propose:
@@ -167,7 +171,8 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
              **({"come": dict(COME)} if come else {}), **({"hearsay": dict(HEARSAY)} if hearsay else {})}
     cstake = {**({"propose": 1} if propose else {}), **({"vows": 1} if vows else {}),
               **({"between": 1} if between else {}), **({"plans": 1} if plans else {}),
-              **({"plans_mine": 1} if plans_mine else {}), **({"plans_bring": 1} if plans_bring else {})}
+              **({"plans_mine": 1} if plans_mine else {}), **({"plans_bring": 1} if plans_bring else {}),
+              **({"cause": 1} if cause else {})}
     player = player or {}
     if os.path.exists(os.path.join(out, "events.jsonl")):
         raise FileExistsError(f"{out} already holds a run; resume it or pick another directory")

@@ -2,7 +2,8 @@
 # mind-wants (Core 1, 2026-12-11): check 1 on worlds whose villagers all live under triggers "wants", with the tool
 # c1_ledger-v4-7-wants (research/mind/make_tool.py over v4-7 692e27cd). The standing runner's worlds and players
 # (run-v47-standing4.sh), the living stake's triggers set to "wants" instead of "both".
-# Usage: [T=tool] [SETS="wall wtarget"] [JOBS=...] bash run-wants.sh CHECKOUT OUTDIR
+# Usage: [T=tool] [SETS="wall wtarget"] [JOBS=...] [STAKE2=K=V] bash run-wants.sh CHECKOUT OUTDIR
+#   STAKE2: one more --stake for every world (Phase 4 step 1: STAKE2=cause=1, the contracts key `cause`)
 #   wall      check-sandbox-v4-7.py: every key the preset leaves off on, the walking player, planning fake minds
 #             (WALL=check-sandbox-v4-7b.py, v4-8's `all` world: the player also asks villagers to come)
 #   wtarget   check-sandbox-v4-4-target.py: --sandbox as it ships plus the living stake, the walking player
@@ -15,17 +16,17 @@ D=/mnt/project-files/research/economy1/play
 L='living={"who": 0, "triggers": "wants"}'
 mkdir -p $O
 for s in $SETS; do mkdir -p $O/$s; done
-echo "start $(date -u +%H:%M:%S) $(git -C $CO rev-parse --short HEAD) tool $(sha256sum $T | cut -c1-8) sets $SETS" > $O/done.log
+echo "start $(date -u +%H:%M:%S) $(git -C $CO rev-parse --short HEAD) tool $(sha256sum $T | cut -c1-8) sets $SETS${STAKE2:+ stake $STAKE2}" > $O/done.log
 job() {
   set="$1"; name="$2"; shift 2
   case "$set" in
     wall) P=$D/${WALL:-check-sandbox-v4-7.py};;
     wtarget) P=$D/check-sandbox-v4-4-target.py;;
   esac
-  python3 -I $T --checkout $CO --pre70 $P --out $O/$set/$name "$@" --stake "$L" > $O/$set/$name.log 2>&1
+  python3 -I $T --checkout $CO --pre70 $P --out $O/$set/$name "$@" --stake "$L" ${STAKE2:+--stake "$STAKE2"} > $O/$set/$name.log 2>&1
   echo "$set/$name exit $? $(date -u +%H:%M:%S)" >> $O/done.log
 }
-export -f job; export CO O T D L WALL
+export -f job; export CO O T D L WALL STAKE2
 if [ -n "$JOBS" ]; then
   printf '%s\n' "$JOBS" > $O/jobs.txt
 else

@@ -149,6 +149,8 @@ WANT_SAID = {"tired": "you are tired", "lonely": "you feel lonely"}  # (hunger i
 KIN = "kin"  # and an adult of its family hungry with no food, while it has food to spare (a dependant the household
 KIN_MEAL, KIN_LINE, KIN_SPARE = 500, 700, 2  # feeds by rule): from the meal line (Economy._eat) up, by its kin_care
 AIM_ENDS = ("done", "dropped", "changed", "lapsed", "crowded")
+PROMISE, PROMISE_PRESSURE = "promise", 1000  # Phase 4 step 1 (contracts key `cause`): a promise of its own the rule
+# asks it about (Contracts._keep_decide) wakes it first, and its turn's `keep` decides whether it keeps its word
 
 
 def kin_line(weights: dict) -> int:
@@ -261,9 +263,10 @@ def living_stake(pop: dict, seed: int, who=0, triggers: str = "self", feel: bool
 
 
 # ---------------------------------------------------------------------- prompts
-def how(kind: str, wait: bool, aims: bool = False) -> str:
+def how(kind: str, wait: bool, aims: bool = False, keep: bool = False) -> str:
     """A life call's "How you act": the reply's shape. `wait`: the villager sets its own moments (triggers self);
-    `aims` (mind-wants): it holds intentions instead."""
+    `aims` (mind-wants): it holds intentions instead; `keep` (Phase 4 step 1): the turn is about a promise of its own,
+    and it says whether it keeps it."""
     lines = ["# How you act",
              "You are one person living in a village. This is your own life: what you want, and what you do about it, "
              "is up to you."]
@@ -271,7 +274,8 @@ def how(kind: str, wait: bool, aims: bool = False) -> str:
         shape = ['"thought":"..."', '"say_to":"NAME or nobody"', '"say":"..."', '"action":"..."',
                  '"target":"NAME or nobody"'] \
             + (['"wait_for":"see|noon|dusk|hungry|free|nothing"', '"wait_who":"NAME or nobody"', '"wait_do":"..."']
-               if wait else []) + (['"aim_who":"NAME or nobody"', '"aim":"..."'] if aims else [])
+               if wait else []) + (['"aim_who":"NAME or nobody"', '"aim":"..."'] if aims else []) \
+            + (['"keep":"yes|no"'] if keep else [])
         lines += ["Reply with JSON only: {" + ",".join(shape) + "}",
                   "- say_to and say: to speak, name one person who is here and awake, and put your words in say. They "
                   'hear exactly those words and may answer. To say nothing, use nobody and "".',
@@ -287,6 +291,8 @@ def how(kind: str, wait: bool, aims: bool = False) -> str:
             lines.append('- aim_who and aim: someone you now mean to do something about, and what, in a few words. '
                          'It stays with you until you write "done" or "drop: why" as your aim for them. To change '
                          'nothing, use nobody and "".')
+        if keep:
+            lines.append("- keep: yes if you will keep the promise this turn is about, no if you will not.")
     else:
         lines += ['Reply with JSON only: {"waits":[{"for":"see|noon|dusk|hungry|free","who":"NAME or nobody","do":"..."}]}',
                   "- waits: up to 3 moments today when you want to stop what you are doing and decide for yourself "
@@ -296,13 +302,13 @@ def how(kind: str, wait: bool, aims: bool = False) -> str:
 
 
 def life_prompt(agent: dict, state: dict, kind: str, wait: bool, situation: str, block: str, told=(),
-                promises=None, feel: str = "", lately: str = "", aims: bool = False) -> tuple[str, dict]:
+                promises=None, feel: str = "", lately: str = "", aims: bool = False, keep: bool = False) -> tuple[str, dict]:
     """A life call's prompt: the engine's sections with people by name, the moments it waits for (or, mind-wants, the
     intentions it holds), then "# Now"."""
     files = render_files(agent, state, named=True)
     eps = sorted(agent["episodes"], key=lambda e: (-e["importance"], -e["tick"]))[:8]
     sections = {
-        "schema": how(kind, wait, aims),
+        "schema": how(kind, wait, aims, keep),
         "soul": files["soul.md"],
         "core": files["core.md"],
         "goals": files["goals.md"],
@@ -409,6 +415,16 @@ class Living:
         a["life"]["aims"].remove(aim)
         self._emit("life", "rule", a["id"], {"aim_end": {"who": aim["who"], "why": why, "set": aim["event"],
                                                          **({"words": words} if words else {})}}, parents)
+
+    def _keep_reply(self, a: dict, eid: int, promise: list, keep) -> None:
+        """Phase 4 step 1: a turn about a promise of its own lands: "yes" or "no" decides whether it keeps it (a
+        `resolved` of cause "chose", citing the turn), while the clause is still open and asked. Any other reply leaves
+        it asked, and its rule decides at the hour (Contracts._keep_decide)."""
+        rec = self._contract(promise[0])
+        c = rec["clauses"][promise[1]] if rec is not None else None
+        if keep not in ("yes", "no") or c is None or c["state"] != "open" or "ask" not in c or "will" in c:
+            return
+        self._resolved(a, rec, promise[1], int(keep == "yes"), "chose", [c["ask"], eid], {})
 
     def _aim_reply(self, a: dict, eid: int, who, text):
         """A turn's aim_who and aim: an intention about that person in its own words, set (or changed: the one held
@@ -651,7 +667,9 @@ class Living:
         less half the belonging weight: its value / 2 + the belonging weight); an adult of its family awake, with no
         food and hungry from KIN_LINE - kin_care / 2 (never under the meal line), while it holds KIN_SPARE food or
         more (its hunger / 2 + the kin_care weight; a child or elder the household feeds by rule from that food).
-        Someone here (or no one: a need) goes before someone elsewhere; then the most pressing. A tension, an intention or a need wakes it at most once in
+        Before all of them, a promise of its own that its rule put to it (Contracts._keep_decide), at PROMISE_PRESSURE,
+        until the hour it was put to it for (Contracts._keep_until). Someone here (or no one: a need) goes before someone
+        elsewhere; then the most pressing. A tension, an intention or a need wakes it at most once in
         `press` ticks (an intention not within `press` of being set); an occasion once, as it is taken up. An
         intention about someone elsewhere wakes it only when nothing holds it, as a tension does; what someone did
         wakes it wherever they are."""
@@ -662,6 +680,15 @@ class Living:
                                                        -cfg["press"] if since is None else since) >= cfg["press"]
         idle = a["activity"] != "work" and a["override"] is None and a["intent"] is None
         cands = []  # (rank, -pressure, key, the want)
+        for rec, i in self._owed(a["id"]) if self._contract_params() is not None else ():
+            c = rec["clauses"][i]  # Phase 4 step 1: a promise of its own its rule asked it about (Contracts._keep_decide)
+            key = f"{PROMISE}:{rec['id']}:{i}"
+            if "ask" in c and "will" not in c and tick < self._keep_until(c) and pressed(key):
+                o = agents[c["to"]]
+                cands.append((0, -PROMISE_PRESSURE, key, {
+                    "when": "want", "kind": PROMISE, "who": o["id"], "key": key, "cites": c["ask"],
+                    "pressure": PROMISE_PRESSURE, "promise": [rec["id"], i],
+                    "text": self._promise_words(c, o["name"]) + ", and whether you keep your word is up to you"}))
         for rank, who, key, text, cites in self._tension_cands(a, occupancy):
             if pressed(key):
                 p = 600 + ((1000 - t["agreeableness"]) if key.startswith("owed:") else t["conscientiousness"]) // 4
@@ -747,7 +774,8 @@ class Living:
         wanting = self._wanting(a)  # mind-wants: the intentions it holds where the moments it waits for were
         prompt, counts = life_prompt(a, self.state, kind, self._self_set(a), situation,
                                      self._aims_block(a) if wanting else self._waits_block(a), told, mine,
-                                     self._feel_block(a, about), self._lately(a, view["life"].get("who")), wanting)
+                                     self._feel_block(a, about), self._lately(a, view["life"].get("who")), wanting,
+                                     kind == "turn" and view["life"].get("kind") == PROMISE)
         req = MindRequest(kind, a["id"], self.state["tick"], prompt, prompt_hash(prompt),
                           json.loads(json.dumps(view)), attempt=ATTEMPT[kind])
         return req, list(parents), sum(counts.values()), spec
@@ -866,7 +894,7 @@ class Living:
         day = tick // TICKS_PER_DAY
         if lf["day"] != day:
             lf.update({"day": day, "turns": 0, "replies": 0})
-        cause = who = detail = fired = wkind = None
+        cause = who = detail = fired = wkind = promise = None
         parents, depth = [], 0
         heard = lf["heard"]
         if heard is not None:
@@ -907,7 +935,7 @@ class Living:
                         "do": wn.get("do", ""), "key": wn["key"], "cites": wn["cites"], "pressure": wn["pressure"],
                         **({"need": wn["need"]} if "need" in wn else {})}, [wn["cites"]] if wn["cites"] is not None else [])
                     cause, who, detail, parents = wn["when"], wn["who"], wn["text"], [tid]
-                    wkind = wn.get("kind")
+                    wkind, promise = wn.get("kind"), wn.get("promise")
             if cause is None and cfg["triggers"] in SELF_SET:
                 fired = next((tr for tr in lf["triggers"] if self._fired(a, tr)), None)
                 if fired is not None:
@@ -964,6 +992,7 @@ class Living:
                      + f"\nWhy it is your turn: {reason}.\nYour action happens now. "
                      + ". ".join(clauses[x] for x in offer) + ".")
         ctx = {"people": people, "say_to": say_to, "offer": offer, "depth": depth, "owing": owing, "tick": tick,
+               **({"promise": promise} if promise is not None else {}),
                "re": parents[0] if cause == "spoken" else None, "do": detail if cause == "trigger" else "",
                "fired": fired}
         self.lives.append((a["id"], *self._life_file(a, "turn", view, situation, parents, {"ctx": ctx})))
@@ -986,6 +1015,8 @@ class Living:
                 self._emit("life", "rule", a["id"], {"wait": tr}, [eid])
         if self._wanting(a):  # mind-wants: an intention set, changed or ended in the turn's own words
             self._aim_reply(a, eid, ctx["people"].get(name("aim_who")), out.get("aim"))
+        if "promise" in ctx:  # Phase 4 step 1: whether it keeps the promise the turn is about, in its own reply
+            self._keep_reply(a, eid, ctx["promise"], out.get("keep"))
         says, action = out.get("say"), out.get("action")
         says = says if isinstance(says, str) and says.strip() else None
         target = ctx["people"].get(name("target"))
