@@ -37,7 +37,7 @@ OWN_SHOWN = 8
 OWN_DAYS = 2  # today and yesterday
 # talk-1's nos that are no refusal, as the answer's record line counts them (Steering 2026-11-19 01:03Z): a no forced
 # by what can't be done, with no decision held, to one who had parted, or inside the wait after a no
-TALK_UNCOUNTED = ("food", "coin", "undecided", "apart", "wait")
+TALK_UNCOUNTED = ("food", "coin", "undecided", "apart", "wait", "price")
 
 
 def _terms(give: dict, want: dict, later: dict) -> tuple:

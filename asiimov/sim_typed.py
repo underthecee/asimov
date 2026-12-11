@@ -203,4 +203,5 @@ class Typed:
         elif self._settle_what(a, t["id"]) == {what: n}:
             self._settle_act(a, eid, t["id"])
         else:
-            self._give(a, t, GIVES[what], eid, n)
+            rid = self._give(a, t, GIVES[what], eid, n)
+            self._buy_paid(t, parents[0], what, n, rid)  # buy-words: coin this line has handed its listener

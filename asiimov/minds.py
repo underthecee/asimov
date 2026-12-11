@@ -33,6 +33,10 @@ class MindRequest:
     # asked on instead: text-1's plain held yes for the same line and listener, which the pilot read passed. Only the
     # hearing reads it; its `gives` never reaches the words, memory or claims.
     hear: str | None = None
+    # buy-words: a typed line the engine would settle as a sale if it asks to buy food: the line to read ({who, to,
+    # line}), the one answer the listener's nature already holds to that sale (`answers`), and the prompt that states
+    # the sale and that answer (`prompt`), which the words are written on where the reading finds a buy.
+    buy: dict | None = None
 
 
 @dataclass

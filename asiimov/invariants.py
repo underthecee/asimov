@@ -269,7 +269,16 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
     whose recorded reply holds gives: food. And wherever the answer rested on a held decision (`decided`), the deal
     cites that decision: the listener's own `mind_decide` whose recorded reply parses to yes, or its `decided` roll
     with answer yes, made about this speaker and this move. So no line moves food without a recorded yes that was
-    made before, and apart from, the words."""
+    made before, and apart from, the words.
+
+    buy-words: a typed deal may be a sale (move wants_to_buy_food) where the answer's recorded reply opens with the
+    reading's buys: yes; it moves the coin its decision's price names, and rests on the listener's own earlier
+    `decided` roll about that sale. And a typed gift never stands on an answer whose line was read as a buy.
+    buy x hands (Steering 2026-12-10 16:37Z): where that same line's `hands` reading already handed the seller coin as
+    a gift, the sale's coin is the price less that gift (never under 0), `paid` says what was counted, and the deal
+    cites the gift: no line costs more coin than the price of what it bought. And where such a line bought nothing
+    (the answer was no, or the deal failed), the seller's own give_coin hands the gift back in the same commit,
+    citing the answer (or the failed deal) and the gift, or says why it could not (parted, or no coin left)."""
     out = []
     for e in events[start:]:
         if e.kind != "deal":
@@ -279,21 +288,39 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
             out += _offer_deal_violations(events, e)
             continue
         typed = "typed" in d
+        bought = typed and d["move"] == "wants_to_buy_food"  # buy-words: a typed line read as a buy
         said = next((events[p] for p in e.parents if events[p].kind == "said"), None)
         mind = next((events[p] for p in e.parents if events[p].kind == "mind_answer"), None)
-        if said is None or (("move" in said.data or d["move"] != "asks_food") if typed
+        if said is None or (("move" in said.data or d["move"] not in ("asks_food", "wants_to_buy_food")) if typed
                             else said.data.get("move") != d["move"]):
             out.append(f"event {e.id}: deal without a line said with its move")
         if d.get("food") != 1 or e.actor != d["from"] or d["from"] == d["to"] or d["from"] == possessed \
-                or (typed and "coin" in d):
+                or (typed and ("coin" in d) != bought):
             out.append(f"event {e.id}: deal {d}")
         if mind is None or mind.actor != d["from"]:
             out.append(f"event {e.id}: deal without the listener's answer")
             continue
-        basis = mind.data.get("typed" if typed else "deal", {})
-        if typed and "promise" in basis:  # contract-2: a heard ask on a promised give moves no food now
+        read = _field(mind, "buys") == "yes"  # what the reading found, as the recorded reply holds it
+        if typed and read != bought:
+            out.append(f"event {e.id}: typed {'sale on a line not read as a buy' if bought else 'gift on a line read as a buy'}")
+        basis = mind.data.get("typed" if typed and not bought else "deal", {})
+        if bought:
+            sale = (mind.data.get("typed") or {}).get("buy") or {}
+            # buy x hands: coin the same line handed the seller as a gift (its `hands` reading's receipt) counts
+            # toward the price, up to the price, and the sale moves the rest: re-derived here from the gift itself
+            gift = next((g for g in events[said.id + 1:mind.id] if g.kind == "receipt" and g.actor == d["to"]
+                         and g.data.get("action") == "give_coin" and g.data.get("ok") and g.data.get("to") == d["from"]
+                         and g.parents and events[g.parents[0]].kind == "mind_hands"
+                         and events[g.parents[0]].parents[:1] == [said.id]), None) if said is not None else None
+            paid = min(sale.get("price", 0), gift.data["coin"]) if gift is not None else 0
+            if any(sale.get(k) != basis.get(k) for k in ("move", "price", "decided", "paid", "gift")) \
+                    or sale.get("answers") != mind.data.get("offered") or d.get("coin") != sale.get("price", 0) - paid \
+                    or d.get("paid", 0) != paid or sale.get("paid", 0) != paid \
+                    or (paid and (sale.get("gift") != gift.id or gift.id not in e.parents)):
+                out.append(f"event {e.id}: typed sale that isn't the sale its answer's request held")
+        if typed and not bought and "promise" in basis:  # contract-2: a heard ask on a promised give moves no food now
             out.append(f"event {e.id}: typed deal on an answer that promised instead")
-        if d["ok"] and typed:
+        if d["ok"] and typed and not bought:
             if not ("food" in basis.get("offered", []) and _field(mind, "gives") == "food"):
                 out.append(f"event {e.id}: typed deal on an answer that wasn't an offered give")
         elif d["ok"]:
@@ -304,8 +331,29 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
             dec = next((events[p] for p in e.parents if events[p].kind in ("mind_decide", "decided")), None)
             yes = dec is not None and (_field(dec, "answer") if dec.kind == "mind_decide" else dec.data.get("answer")) == "yes"
             if dec is None or dec.id != basis.get("decided") or dec.actor != d["from"] or dec.data.get("with") != d["to"] \
-                    or dec.data.get("move") != d["move"] or dec.id >= mind.id or (d["ok"] and not yes):
+                    or dec.data.get("move") != d["move"] or dec.id >= mind.id or (d["ok"] and not yes) \
+                    or (bought and dec.data.get("price") != d["coin"] + d.get("paid", 0)):
                 out.append(f"event {e.id}: deal without the listener's own earlier yes to this speaker")
+    for e in events[start:]:  # buy x hands (Steering 17:23Z): a line read as a buy that bought nothing hands its gift back
+        sale = e.data.get("deal") or {} if e.kind == "mind_answer" else {}
+        if sale.get("move") != "wants_to_buy_food" or "gift" not in sale or "typed" not in e.data:
+            continue
+        gift, after = events[sale["gift"]], []
+        for x in events[e.id + 1:]:  # the answer's own commit: its reply, its deal, the hand-back
+            if x.tick != e.tick:
+                break
+            after.append(x)
+        deals = [x for x in after if x.kind == "deal" and e.id in x.parents]
+        backs = [x for x in after if x.kind == "receipt" and x.actor == e.actor and x.data.get("action") == "give_coin"
+                 and gift.id in x.parents]
+        if any(x.data.get("ok") for x in deals):
+            if backs:
+                out.append(f"event {e.id}: a sale that went through and handed its line's gift back too")
+            continue
+        cause = deals[0].id if deals else e.id
+        if len(backs) != 1 or backs[0].parents[0] != cause or backs[0].data.get("to") != gift.actor \
+                or (backs[0].data["ok"] and not 1 <= backs[0].data.get("coin", 0) <= gift.data["coin"]):
+            out.append(f"event {e.id}: a line read as a buy bought nothing and its gift was not handed back")
     return out
 
 
