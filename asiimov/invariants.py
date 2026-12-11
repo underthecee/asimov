@@ -947,6 +947,22 @@ def free_violations(sim: Sim, start: int = 0) -> list[str]:
     return out
 
 
+def release_violations(events, start: int, released: dict) -> list[str]:
+    """The release fault (Steering 2026-12-11 02:23Z): no act the player made under a hold is carried on after that
+    hold's release. From `start` on, no event cites a player's act once the release of the possess the act was made
+    under is in the log; a step it started ends at the release with its receipt "dropped at release", before the
+    release. `released` maps each possess to its release, kept across calls (from 0 at the first)."""
+    out = []
+    for e in events[start:]:
+        for pid in e.parents:
+            act = events[pid]
+            if act.kind == "act" and act.origin == "player" and act.parents and released.get(act.parents[0], e.id) < e.id:
+                out.append(f"event {e.id}: {e.kind} {str(e.data)[:80]} carries on act {pid} after its hold's release "
+                           f"{released[act.parents[0]]}")
+        if e.kind == "release" and e.origin == "player" and e.parents:
+            released[e.parents[0]] = e.id
+    return out
+
 LIFE_EVENTS = ("mind_turn", "mind_dawn", "life", "trigger", "spoke")
 
 
@@ -2031,6 +2047,8 @@ class Checker:
         self._stride: dict = {}  # stride-1: what the held body has kept of its real-time walking (stride_violations)
         self.things = Things(sim)  # things-1: the ledger of things, followed from the log
         self.taps = Taps()  # typed-acts: what a chip last handed whom, followed from the log
+        self._released: dict = {}  # the release fault: each possess's release (release_violations)
+        release_violations(sim.events, 0, self._released)
         for e in sim.events:
             self.taps.see(e, sim.events)
 
@@ -2107,6 +2125,7 @@ class Checker:
         out += typed_violations(sim, n0, self.taps)
         out += stride_violations(sim.events, n0, self._stride)
         out += feel_violations(sim, n0, self._feel)
+        out += release_violations(sim.events, n0, self._released)
         if [a["traits"] for a in sim.state["agents"]] != self.traits:
             out.append("a mind changed someone's traits")
         return [f"tick {self._tick}: {v}" for v in out]
