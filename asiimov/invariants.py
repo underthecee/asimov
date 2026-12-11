@@ -899,7 +899,8 @@ def feel_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> list
     `life` events that carry `feel`, each held to the ledger event it cites: trust moves only on a kept, mended or
     broken word toward it by the one it is about, by trust_step; mood only on an occasion of MOOD_BY's whys by
     mood_step, or by half toward 0 at a night ("night", citing nothing); familiarity by 1 a pair-day on a line or a
-    talk between the two. Every kept, mended or broken word toward a villager whose feelings are kept moves its trust,
+    talk between the two. Every kept (but one kept alone, which is no occasion), mended or broken word toward a
+    villager whose feelings are kept moves its trust,
     and every first talk of a pair-day its familiarity. The stored trust, familiarity, mood and causes equal what the
     log gives. Read from the log's start (or from where `carry` left off); events from `start` on are reported."""
     cfg = sim.state.get("stakes", {}).get("living") or {}
@@ -916,7 +917,8 @@ def feel_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> list
     for e in events[c["n"]:]:
         d = e.data
         rep = e.id >= start
-        if e.kind in TRUST_BY and isinstance(d.get("to"), int) and named(d["to"]) and d["to"] != e.actor:
+        if e.kind in TRUST_BY and isinstance(d.get("to"), int) and named(d["to"]) and d["to"] != e.actor \
+                and not d.get("alone"):  # plans-1: a word kept alone is no occasion (Contracts._perform); nothing moves
             c["owed"][e.id] = ("trust", d["to"], e.actor)
         if e.kind in FEEL_TALK:
             o = d.get("to", d.get("with"))

@@ -616,7 +616,10 @@ class Living:
                 and tick >= lf["next_turn"] and not self._in_exchange(a, "once") and (a["occasion"] or {}).get("why") != "spoken":
             if lf["arrived"] is not None:
                 arr, lf["arrived"] = lf["arrived"], None
-                if tick - arr["tick"] <= OCCASION_TICKS:
+                held = self.state.get("player", {}).get("agent")  # living-3: "you are with them now" holds as said:
+                here = arr["who"] in occupancy.get(a["place"], ()) \
+                    or (arr["who"] == held and self._near(a, agents[held]))  # check 1 found one who had walked on
+                if tick - arr["tick"] <= OCCASION_TICKS and here:
                     cause, who, parents = "arrived", arr["who"], [arr["event"]]
                     detail = arr["do"]
             if cause is None and cfg["triggers"] == "both":  # living-2: the ledger's own tension goes ahead of a
@@ -736,6 +739,8 @@ class Living:
         elif action != "wait":  # a wait carries on: no receipt to read, and no step ends
             self._resolve(a, {"action": action, "target": target}, eid, no_gift=self._talk_guard(a))
             ov = a["override"]
+            if action == "seek":  # living-3: a new seek ends any arrival not yet taken up
+                a["life"]["arrived"] = None
             if action == "seek" and ov is not None and ov.get("event") == eid:
                 a["life"]["seeking"] = {"who": target, "event": eid, "do": ctx["do"]}
 

@@ -18,7 +18,7 @@ from asiimov.minds import MindReply, StubMind
 from asiimov.params import generate_population
 from asiimov.replay import replay
 from asiimov.sim import TICKS_PER_DAY, WORKPLACE, Sim
-from asiimov.sim_living import ATTEMPT, LIVING_DEFAULTS, LIVING_MORE, NO_OPEN, living_check, living_stake, mood_step, trust_step
+from asiimov.sim_living import new_life, ATTEMPT, LIVING_DEFAULTS, LIVING_MORE, NO_OPEN, living_check, living_stake, mood_step, trust_step
 import test_contracts
 from test_contracts import DUSK, force, promise
 from test_relay import stakes as relay_stakes
@@ -388,6 +388,30 @@ def test_a_remind_of_a_debt_paid_as_its_call_was_out_is_refused_and_says_nothing
     sim._emit("spoke", "rule", t["id"], {"to": me["id"], "text": "You still owe me.", "place": t["place"], "depth": 0,
                                          "owed": [cited]}, [turn_id, cited])
     assert any("a remind cites" in x for x in living_violations(sim, e0))
+
+
+def test_an_arrival_is_a_turn_only_while_the_one_found_is_still_here_and_a_new_seek_ends_it():
+    """Check 1 at living-3 (a fake-mind world): a villager found someone, took another turn and walked on, and its
+    next turn still said "you set out to find X, and you are with them now". The arrival is a turn only where X is
+    here as the turn lists people; a new seek of its own ends any arrival not yet taken up."""
+    sim, me, t = played(mind=Turns())
+    stepped(sim, n=2)
+    away = next(o for o in sim.state["agents"] if o["place"] not in (None, t["place"]) and not o["asleep"])
+    for who, turns in ((away["id"], False), (me["id"], True)):
+        e = len(sim.events) - 1
+        t["life"].update({"arrived": {"who": who, "event": e, "do": "", "tick": sim.state["tick"]},
+                          "next_turn": 0, "heard": None})
+        t["occasion"] = None
+        n0 = len(sim.lives)
+        sim._maybe_turn(t, sim._occupancy)
+        filed = [x for x in sim.lives[n0:] if x[0] == t["id"] and list(x[2]) == [e]]
+        assert t["life"]["arrived"] is None and bool(filed) == turns
+        del sim.lives[n0:]
+    t["life"]["arrived"] = {"who": me["id"], "event": 0, "do": "", "tick": sim.state["tick"]}
+    ctx = {"people": {me["name"]: me["id"]}, "say_to": {}, "offer": ["seek", "wait"], "depth": 0, "owing": {},
+           "tick": sim.state["tick"] - 1, "re": None, "do": "", "fired": None}
+    sim._turn_apply(t, 0, {"say_to": "nobody", "say": "", "action": "seek", "target": away["name"]}, ctx)
+    assert t["life"]["arrived"] is None
 
 
 def test_a_line_that_could_not_be_said_leaves_the_turns_act_to_be_done():
@@ -828,7 +852,7 @@ def test_a_word_of_its_own_falling_due_wakes_a_villager_that_does_not_hold_what_
 
 
 def test_a_village_with_tensions_and_settle_runs_clean_and_replays_from_its_saved_log(tmp_path):
-    sim = ledger_village()
+    sim = ledger_village(seed=6)  # living-3's arrival fix moved seed 3's one made-good settle past day 3
     check = Checker(sim)
     while sim.state["tick"] < 3 * TICKS_PER_DAY:
         bad = check.step([])
@@ -937,6 +961,23 @@ def test_a_night_halves_the_mood_and_the_checker_reads_every_feeling_from_the_lo
     e0 = len(sim.events)  # a trust move that cites the gift's own feeling, not a kept word
     sim._emit("life", "rule", t["id"], {"feel": "trust", "who": me["id"], "by": 120, "why": "repaid"}, [gift.id])
     assert any("a feeling trust" in x for x in feel_violations(sim, e0))
+
+
+def test_a_word_kept_alone_moves_no_trust_and_the_checker_asks_none():
+    """Review of #224, F1: a promise to meet kept alone (plans-1: the villager waited its hour, the other never came)
+    is no occasion (Contracts._perform), so nothing moves, and the Checker owes no move for it."""
+    from test_plans import planning, planned, run_to
+    sim, me, t, mind = planning()
+    cfg = living_stake({"agents": sim.state["agents"]}, 5, 0, "none", True)  # a new living world: everyone, feel on
+    sim.state["stakes"]["living"] = cfg
+    for a in sim.state["agents"]:
+        a["life"] = new_life(cfg)
+    c = planned(sim, me, t)
+    n = len(sim.events)
+    run_to(sim, c["due"] + 3)
+    assert [e for e in sim.events[n:] if e.kind == "kept" and e.data.get("alone")]
+    assert not [e for e in sim.events[n:] if e.kind == "life" and e.data.get("feel") == "trust"]
+    assert feel_violations(sim) == []
 
 
 def gated(hands, text="Nice weather today."):
