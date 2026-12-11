@@ -208,7 +208,7 @@ func _process(_delta: float) -> bool:
 			ctl._e_key()
 			var acts: Array = ctl.e_items.map(func(x): return str(x["action"]))
 			for act in acts:
-				if not (act in Game.E_PERSON or act in Game.E_HERE or act in ["take", "use", "drop", "hand", "offer"]):
+				if not (act in Game.E_PERSON or act in Game.E_HERE or act in ["take", "use", "drop", "hand", "offer", "buy_good", "take_remedy", "stall", "work_at"]):
 					_fail("E lists %s" % [acts])
 					return true
 			_shot("4-e-list")

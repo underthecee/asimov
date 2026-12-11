@@ -11,6 +11,7 @@ const LiveClient := preload("res://scripts/live_client.gd")
 const Offer := preload("res://scripts/offer_box.gd")
 const Promises := preload("res://scripts/promise_list.gd")
 const GoodsTable := preload("res://scripts/goods_table.gd")
+const WorkUI := preload("res://scripts/work_ui.gd")
 
 const VIEW_TILES := 13.0   # tiles from the top of the screen to its foot at zoom 1: worldmap.SEE each way and your own
 const SEE := 6.0           # worldmap.SEE: how far a body in the open sees
@@ -157,7 +158,7 @@ static func overheard(lines: Array, spots: Dictionary, me: Vector2, me_id: int) 
 
 
 static func items(v: Dictionary, target: int, names: Dictionary, deal_to := -1, roles := {}, tbl = null,
-		person_buttons := true) -> Array:
+		person_buttons := true, source_tbl := {}) -> Array:
 	## The E list: the server's offer, cut to E_PERSON for the one beside you, the things in reach or in your
 	## hands, and E_HERE. Each {label, action, target[, thing]}. Nothing is added to the offer here. `deal_to`:
 	## whom a typed line would go to now (aim), offered a deal where the server lets you trade with them.
@@ -178,14 +179,23 @@ static func items(v: Dictionary, target: int, names: Dictionary, deal_to := -1, 
 				if it["action"] == "give_coin":
 					label = "Give %s %d coin" % [who, int(v.get("food_price", 0))]
 				out.append({"label": label, "action": it["action"], "target": target})
-		if offer.get("buy_good", []).has(target):
-			var role := str(roles.get(target, _role_here(v, target)))
-			var gid: String = t.maker_good(role) if t != null else ""
-			if gid == "":
-				out.append({"label": "Buy goods from %s" % who, "action": "buy_good", "target": target})
+		if WorkUI.has_id(offer.get("buy_good", []), target):
+			var split_map = offer.get("buy_goods", {})
+			var split_list = split_map.get(str(target), []) if split_map is Dictionary else []
+			if split_list is Array and not split_list.is_empty():
+				for raw_g in split_list:
+					var gid := str(raw_g)
+					var lbl: String = t.label(gid, 1) if t != null else gid.replace("_", " ")
+					out.append({"label": "Buy 1 %s from %s · %d coin" % [lbl, who, GoodsTable.price(v, gid, t)],
+							"action": "buy_good", "target": target, "good": gid})
 			else:
-				out.append({"label": "Buy 1 %s from %s · %d coin" % [t.label(gid, 1), who, GoodsTable.price(v, gid, t)],
-						"action": "buy_good", "target": target})
+				var role := str(roles.get(target, _role_here(v, target)))
+				var gid: String = t.maker_good(role) if t != null else ""
+				if gid == "":
+					out.append({"label": "Buy goods from %s" % who, "action": "buy_good", "target": target})
+				else:
+					out.append({"label": "Buy 1 %s from %s · %d coin" % [t.label(gid, 1), who, GoodsTable.price(v, gid, t)],
+							"action": "buy_good", "target": target})
 	if person_buttons and deal_to >= 0 and Offer.can(v, deal_to):
 		out.append({"label": "Offer %s a deal" % str(names.get(deal_to, "them")), "action": "offer", "target": deal_to})
 	if offer.has("take_remedy"):
@@ -193,6 +203,8 @@ static func items(v: Dictionary, target: int, names: Dictionary, deal_to := -1, 
 		out.append({"label": "Take a remedy (%d %s left)" % [days, "day" if days == 1 else "days"], "action": "take_remedy", "target": -1})
 	if t != null and not t.is_empty() and v.get("stall") is Dictionary:
 		out.append({"label": "Goods stall: buy or sell", "action": "stall", "target": -1})
+	for wit in WorkUI.offer_items(v, source_tbl):
+		out.append(wit)
 	for it in Words.thing_items(v, names):
 		if not person_buttons and str(it.get("action", "")) == "hand":
 			continue

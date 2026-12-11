@@ -233,6 +233,8 @@ func open_page(which := "") -> void:
 		tab = which
 	var was := visible
 	visible = true
+	if ctl != null and ctl.get("journal_unread") != null:
+		ctl.journal_unread = false
 	_key = ""
 	_refresh()
 	print("journal: open %s" % tab)
