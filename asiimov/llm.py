@@ -347,6 +347,7 @@ class LLMMind:
         # are at the server at once; answer, decide and hear calls never wait for it. aipt4's dawn tail was 26
         # plans decoding beside the player's reply. Timing only: replies apply in the engine's order, at the tick
         # they are due, so the world log is the same with or without it. 0: no lane.
+        self.plan_lane = plan_lane
         self._lane = threading.BoundedSemaphore(plan_lane) if plan_lane > 0 else None
         self.answer_hold = answer_hold
         # answer-hold's state, an object so routed clients (roles) share it with the world's own client: the hold
@@ -383,8 +384,11 @@ class LLMMind:
         # server, sampling). A routed kind is asked of that client wherever it is asked, the readings inside an answer
         # (owe, buy, asks) included. None: no routes.
         self.routes: dict | None = None
+        # roles: an unchecked route's chat template arguments for its calls (thinking on, say) in place of thinking off.
+        # None: thinking off, as every call before. Recorded in `sampling` where set, so a world log names it.
+        self.thinking: dict | None = None
 
-    # answer-hold's state lives in self._hs (shared by routed clients); these names are the ones subclasses and tools
+    # answer-hold's state lives in self._hs (shared by routed clients on the same server); these names are the ones subclasses and tools
     # override (research/realness/tool/rw_world.py's broker hold), kept as they were before roles
     _hold = property(lambda s: s._hs.cond, lambda s, v: setattr(s._hs, "cond", v))
     _first = property(lambda s: s._hs.first, lambda s, v: setattr(s._hs, "first", v))
@@ -422,7 +426,8 @@ class LLMMind:
             # asiimov.probe sets req.seed to re-ask one prompt with independent samples.
             "seed": req.seed if req.seed is not None else int(req.prompt_hash[:8], 16),
             # Qwen3 hybrid models: no <think> block; deliberation is the answer itself.
-            "chat_template_kwargs": dict(self.template) if self._voiced(req) else {"enable_thinking": False},
+            "chat_template_kwargs": dict(self.template) if self._voiced(req)
+            else dict(self.thinking) if self.thinking is not None else {"enable_thinking": False},
         }
         if self.answer_first:
             b["priority"] = 0 if req.kind in FIRST_KINDS else 1  # text-1: the decision the next answer waits on
@@ -693,6 +698,8 @@ class LLMMind:
                     "seed": body["seed"], "structured": self.structured}
         if self._voiced(req):  # model gate: only a profile's voice calls carry it, so a world without one is unchanged
             sampling["template"] = dict(self.template)
+        elif self.thinking is not None and self.server is None:  # roles: an unchecked route's own template
+            sampling["template"] = dict(self.thinking)
         if "frequency_penalty" in body:
             sampling["frequency_penalty"] = body["frequency_penalty"]
         return MindReply(text.strip(), resp.get("model", self.model), sampling, choice.get("finish_reason"))
