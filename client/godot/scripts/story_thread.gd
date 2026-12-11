@@ -14,7 +14,7 @@ const HEADLINE_MAX := 52   # a thread's headline is read at a glance
 const LABEL_MAX := 28
 const TEXT_MAX := 90
 const STARTERS_MAX := 3
-const KINDS := ["ask", "debt_owed", "debt_owe", "fire", "sick", "quiet_morning"]  # most pressing first
+const KINDS := ["ask", "debt_owed", "debt_owe", "broken_word", "fire", "sick", "shortage", "quiet_morning"]  # most pressing first
 const HELP_ACTS := ["give_food", "give_coin", "hand"]  # receipts of yours that lent a hand after a fire
 
 
@@ -79,6 +79,12 @@ static func starters(thread: Dictionary, them_id: int, them_name: String, sub_pr
 		_add(out, "Check on them", "How are you holding up? Do you need remedy?")
 	elif kind == "sick":
 		_add(out, "Ask about remedy", "I could use some remedy. Do you know who has any?")
+	elif kind == "shortage":
+		var short_what := str(thread.get("id", "")).get_slice(":", 1) if str(thread.get("id", "")).contains(":") else ""
+		if short_what == "food":
+			_add(out, "Ask for food", "Do you have any food to spare today?")
+		elif short_what != "":
+			_add(out, "Ask about %s" % short_what, "Do you know where I can find %s?" % short_what)
 	var can_offer = offer.get("offer", [])
 	if can_offer is Array and can_offer.any(func(x): return int(x) == them_id):
 		_add(out, "Offer a trade", "Are you looking to trade anything today?")
@@ -116,7 +122,7 @@ static func _context(me: Dictionary, v: Dictionary, events: Array, names: Dictio
 
 
 static func _fresh(cx: Dictionary) -> Dictionary:
-	## The most pressing thread open now; a quiet day when nothing is.
+	## The most pressing real ledger stake open now; a quiet day only when nothing real stands.
 	var q := _soonest_ask(cx["v"])
 	if not q.is_empty():
 		return _ask(cx, q)
@@ -124,12 +130,19 @@ static func _fresh(cx: Dictionary) -> Dictionary:
 		var c := _soonest(cx["stakes"][side])
 		if not c.is_empty():
 			return _debt(cx, side, c)
+	if not cx["stakes"]["broke_to"].is_empty():
+		return _broken_word(cx, "owe", int(cx["stakes"]["broke_to"][0]))
+	if not cx["stakes"]["broken_by"].is_empty():
+		return _broken_word(cx, "owed", int(cx["stakes"]["broken_by"][0]))
 	var ft := _last_fire(cx)
 	if ft >= 0 and not _helped_since(cx, ft):
 		return _fire(cx, ft)
 	var sid := _sick_one(cx)
 	if sid >= 0:
 		return _sick(cx, sid)
+	var sh := _shortage(cx)
+	if not sh.is_empty():
+		return sh
 	return _quiet(cx)
 
 
@@ -153,6 +166,16 @@ static func _follow(kind: String, id: String, cx: Dictionary) -> Dictionary:
 			if _debt_settled(cx, side, key):
 				return _settled(cx, kind, id, "Square with %s" % _first(cx, key), "Settled with %s" % _first(cx, key), key)
 			return {}
+		"broken_word":
+			var side := "owe" if id.begins_with("broke:") else "owed"
+			var list_key := "broke_to" if side == "owe" else "broken_by"
+			if cx["stakes"][list_key].has(key):
+				return _broken_word(cx, side, key)
+			if _debt_settled(cx, side, key):
+				var who := _first(cx, key)
+				return _settled(cx, kind, id, "Square with %s" % who,
+						("Made good with %s" if side == "owe" else "%s made good") % who, key)
+			return {}
 		"fire":
 			if _helped_since(cx, key):
 				return _settled(cx, kind, id, _fire_head(cx, key), "A hand lent", -1)
@@ -163,10 +186,21 @@ static func _follow(kind: String, id: String, cx: Dictionary) -> Dictionary:
 				if _ill(cx["v"].get("sick", 0)):
 					return _sick(cx, key)
 				return _settled(cx, kind, id, "Fever", "Fever easing", -1)
-			if cx["people"].has(key):
+			if cx["people"].has(key) and _seen_awake(cx["people"][key]):
 				if cx["people"][key].get("sick", false):
 					return _sick(cx, key)
 				return _settled(cx, kind, id, "%s is feverish" % _first(cx, key), "Fever easing", key)
+		"shortage":
+			var what := id.get_slice(":", 1) if id.contains(":") else ""
+			if what == "food":
+				if cx["v"].has("food") and int(cx["v"]["food"]) <= 0:
+					return _shortage_food(cx)
+				return _settled(cx, kind, id, "Out of food", "Food in hand", -1)
+			if what != "":
+				var need = cx["v"].get("need", [])
+				if need is Array and need.any(func(x): return str(x) == what):
+					return _shortage_good(cx, what)
+				return _settled(cx, kind, id, "Short of %s" % what, "Stocked up", -1)
 	return {}
 
 
@@ -255,6 +289,20 @@ static func _debt(cx: Dictionary, side: String, c: Dictionary) -> Dictionary:
 	return _thread(id, kind, head, 1, _find(cx, who, at), them, at)
 
 
+static func _broken_word(cx: Dictionary, side: String, them: int) -> Dictionary:
+	## An unmended broken promise: find them, talk it over, and make it right.
+	var owe := side == "owe"
+	var who := _first(cx, them)
+	var id := ("broke:%d" if owe else "broken_by:%d") % them
+	var head := ("Make good with %s" if owe else "%s broke their word") % who
+	if cx["talked"].has(them):
+		return _thread(id, "broken_word", head, 3, "Settle or clear the air" if owe else "Ask them to make good", them, "")
+	if cx["near"].has(them):
+		return _thread(id, "broken_word", head, 2, ("Talk with %s" if owe else "Hear %s out") % who, them, "")
+	var at := _last_place(cx, them)
+	return _thread(id, "broken_word", head, 1, _find(cx, who, at), them, at)
+
+
 static func _fire(cx: Dictionary, ft: int) -> Dictionary:
 	if cx["talked"].is_empty():
 		return _thread("fire:%d" % ft, "fire", _fire_head(cx, ft), 1, "Check on a neighbour", -1, "plaza")
@@ -273,7 +321,44 @@ static func _sick(cx: Dictionary, sid: int) -> Dictionary:
 		return _thread("sick:%d" % sid, "sick", head, 1, "Find remedy at the market", -1, "market")
 	if me_ill:
 		return _thread("sick:%d" % sid, "sick", head, 2, "Take remedy", -1, "")
-	return _thread("sick:%d" % sid, "sick", head, 2, "Bring remedy to %s" % _first(cx, sid), sid, "")
+	var at := "" if cx["near"].has(sid) else _last_place(cx, sid)
+	return _thread("sick:%d" % sid, "sick", head, 2, "Bring remedy to %s" % _first(cx, sid), sid, at)
+
+
+static func _shortage(cx: Dictionary) -> Dictionary:
+	## A real supply shortage: out of food, or short of a good your trade needs today.
+	var v: Dictionary = cx["v"]
+	if v.has("food") and int(v["food"]) <= 0:
+		return _shortage_food(cx)
+	var need = v.get("need", [])
+	if need is Array and not need.is_empty():
+		var g := str(need[0]).strip_edges()
+		if g != "":
+			return _shortage_good(cx, g)
+	return {}
+
+
+static func _shortage_food(cx: Dictionary) -> Dictionary:
+	var v: Dictionary = cx["v"]
+	var price := int(v.get("food_price", 0))
+	var can_buy := price > 0 and int(v.get("coin", 0)) >= price
+	if can_buy:
+		if str(v.get("place", "")) == "market":
+			return _thread("shortage:food", "shortage", "Out of food", 2, "Buy food at the stall", -1, "")
+		return _thread("shortage:food", "shortage", "Out of food", 1, "Buy food at the market", -1, "market")
+	if not cx["talked"].is_empty():
+		return _thread("shortage:food", "shortage", "Out of food", 2, "Trade or ask around for food", -1, "market")
+	for id in cx["near"]:
+		if int(id) != int(cx["me_id"]):
+			return _thread("shortage:food", "shortage", "Out of food", 1, "Ask a neighbour for food", int(id), "")
+	return _thread("shortage:food", "shortage", "Out of food", 1, "Ask a neighbour for food", -1, "plaza")
+
+
+static func _shortage_good(cx: Dictionary, good: String) -> Dictionary:
+	var head := "Short of %s" % good
+	if str(cx["v"].get("place", "")) == "market":
+		return _thread("shortage:%s" % good, "shortage", head, 2, "Buy or trade for %s" % good, -1, "")
+	return _thread("shortage:%s" % good, "shortage", head, 1, "Find %s at the market" % good, -1, "market")
 
 
 static func _quiet(cx: Dictionary) -> Dictionary:
@@ -370,13 +455,26 @@ static func _helped_since(cx: Dictionary, ft: int) -> bool:
 
 
 static func _sick_one(cx: Dictionary) -> int:
-	## Who has the fever: you first, else the first one awake and within reach.
+	## Who has the fever: you first, else the first one awake within reach, else the first awake in sight.
 	if _ill(cx["v"].get("sick", 0)):
 		return int(cx["me_id"])
 	for id in cx["near"]:
 		if cx["people"][id].get("sick", false):
 			return id
+	for p in cx["v"].get("seen", []):
+		if p is Dictionary and p.get("sick", false) and _seen_awake(p):
+			return int(p.get("id", -1))
 	return -1
+
+
+static func _seen_awake(p: Dictionary) -> bool:
+	## Entries in `present` and within-reach `seen` carry `asleep`; distant `seen` omits it (inhabitant.py), so
+	## someone standing still inside a house_* from afar is not assumed awake (walkers and outdoor places are).
+	if p.has("asleep"):
+		return not bool(p["asleep"])
+	if p.get("route") != null or p.has("track"):
+		return true
+	return not str(p.get("place", "")).begins_with("house_")
 
 
 static func _ill(s) -> bool:

@@ -28,6 +28,7 @@ const ClickNav := preload("res://scripts/click_nav.gd")
 const GoodsTable := preload("res://scripts/goods_table.gd")
 const StallUI := preload("res://scripts/stall_ui.gd")
 const StoryThread := preload("res://scripts/story_thread.gd")
+const LedgerCue := preload("res://scripts/ledger_cue.gd")
 
 const SIDE_SPLIT := 0.6  # the share of the right column above "What you can do": you, your day and who is here
 const WAIT_LINES := 2    # the line under "What you can do" keeps this many lines' height, whatever it says
@@ -149,6 +150,7 @@ var talked_to := {}          # id -> true: you said a line to them, or they answ
 var _talked_day := -1        # the village day talked_to is for
 const REPLY_WAIT_S := 25.0   # a line of yours waits this long on its answer at most (a slow mind takes 3 to 16 s)
 var awaiting_reply := {}     # id -> when your line to them went, in seconds, until they answer, it is lost, or they go
+var ledger_cue := {}         # P2: quiet plate-less ledger confirmation {text, tone, born}
 var _emote_until := {}
 var _step_tile := Vector2i(1 << 30, 0)
 
@@ -993,9 +995,11 @@ func _slice_c_feed(evs: Array) -> void:
 		arc.take_events(evs, me_id, arc.start_tick, names)
 	if not _caught_up:
 		return
+	var fresh_evs := []
 	for e in evs:
 		if not _fresh(int(e["tick"])):
 			continue
+		fresh_evs.append(e)
 		var d: Dictionary = e.get("data", {})
 		var mine: bool = e.get("actor") != null and int(e["actor"]) == me_id
 		match str(e["kind"]):
@@ -1016,9 +1020,8 @@ func _slice_c_feed(evs: Array) -> void:
 			"kept", "mended":
 				if mine or (typeof(d.get("to")) in [TYPE_INT, TYPE_FLOAT] and int(d["to"]) == me_id):
 					sfx.play("kept")
-					if str(e["kind"]) == "kept":  # slice B: a word kept rises off your body
-						floaters.append({"text": "Kept your word" if mine else "They kept their word", "kind": "promise",
-								"born": Time.get_ticks_msec() / 1000.0})
+					var ktext := ("Kept your word" if mine else "They kept their word") if str(e["kind"]) == "kept" else "Word made good"
+					floaters.append({"text": ktext, "kind": "promise", "born": Time.get_ticks_msec() / 1000.0})
 			"breach":
 				if mine or (typeof(d.get("to")) in [TYPE_INT, TYPE_FLOAT] and int(d["to"]) == me_id):
 					sfx.play("broken")
@@ -1033,6 +1036,11 @@ func _slice_c_feed(evs: Array) -> void:
 				var snd := GoodsTable.sound_for(e, me_id)
 				if snd != "":
 					sfx.play(snd)
+	if not fresh_evs.is_empty():
+		var cues := LedgerCue.from_events(fresh_evs, me_id, names, kinds, client.ticks_per_day())
+		if not cues.is_empty():
+			var last: Dictionary = cues[-1]
+			ledger_cue = {"text": str(last["text"]), "tone": str(last["tone"]), "born": Time.get_ticks_msec() / 1000.0}
 
 
 func _take_prices(v: Dictionary) -> void:
