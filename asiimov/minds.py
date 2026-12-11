@@ -174,6 +174,9 @@ class StubMind:
                     "drop: they are out of reach" if why == "aim" and t["conscientiousness"] < 400 else \
                     "" if why == "aim" else "see this through with them"
                 out.update({"aim_who": who if aim else "nobody", "aim": aim})
+                if lf.get("aim_on"):  # aim_on: a stand-in, not a mind: the side about that person first offered
+                    out["aim_on"] = next((x for x in lf["aim_on"] if aim and who != "nobody"
+                                          and (x == f"what I owe {who}" or x == f"what {who} owes me")), "none")
         elif req.kind == "yesno":  # typed-acts: a stub can't read a line. A stand-in for tests and sizing, not a
             # mind: a line that opens with the word yes or no is that answer, and any other is neither
             m = re.match(r"\s*(yes|no)\b", v["read"]["line"].lower())

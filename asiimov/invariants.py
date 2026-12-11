@@ -13,7 +13,7 @@ from .events import ORIGINS, Event
 from .goods import EFFORT, GOODS, STALL_STEPS, stall_cap, stall_pays, stall_price
 from .sim_living import SAY_CHARS as LIFE_SAY_CHARS, WAITS as LIFE_WAITS, new_life
 from .sim_living import CAUSES, FEEL_MAX, FEEL_TALK, MOOD_BY, TRUST_BY, TRUST_BY_WHY, mood_step, trust_step
-from .sim_living import AIM_CHARS, AIM_END, AIM_ENDS, IMPULSES, KIN, NEEDS as WANT_NEEDS, TENSE, WANTS, kin_line
+from .sim_living import AIM_CHARS, AIM_END, AIM_ENDS, IMPULSES, KIN, MINE, NEEDS as WANT_NEEDS, TENSE, THEIRS, WANTS, kin_line
 from .sim_living import PROMISE, PROMISE_PRESSURE
 from .sim import (
     ASK_WAIT_TICKS, BUY_MOVE, DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SAY_ACTS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
@@ -1245,6 +1245,11 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
     comes `press` ticks after it was set or last woke it; what was done to it cites the occasion its feelings moved
     on, once; a need's pressure is its value / 2 + its own weight, at or over its line, and so is an adult of its
     family's hunger with its kin_care; a pressure is its traits'.
+    aim_on (the row): an intention may name a side of the ledger between the two (MINE: what it owes them; THEIRS:
+    what they owe it) only while the log holds a debt of goods on that side (an open clause of goods, or a word of
+    goods broken and not made good); it never wakes its holder once that side is clear, and it ends "settled" only
+    with the side clear, citing the last `kept` or `mended` on that side since it was set (none to cite: a ledger
+    fault); in the state, no intention is held on a side the log has clear.
     The stored intentions and `raised` equal what the log gives. Read from the log's start (or where `carry` left
     off); events from `start` on are reported."""
     cfg = sim.state.get("stakes", {}).get("living") or {}
@@ -1258,12 +1263,36 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
     named = lambda i: cfg["who"] == "all" or i in cfg["who"]  # noqa: E731
     c = carry if carry is not None else {}
     if not c:
-        c.update(n=0, aims={}, raised={}, taken=set(), decided=set(), ended=set())
+        c.update(n=0, aims={}, raised={}, taken=set(), decided=set(), ended=set(), debts={}, closer={})
+    on = cfg.get("aim_on") == 1
+    debts, closer = c["debts"], c["closer"]  # aim_on: (by, to) -> the debt of goods the log holds; its last closer
+
+    def side(me, other, s):  # aim_on: what the log holds on that side between them (empty: clear)
+        return debts.get((me, other) if s == MINE else (other, me), set())
+
+    def pair(s, me, other):
+        return (me, other) if s == MINE else (other, me)
     out = []
     for e in events[c["n"]:]:
         d, rep, a = e.data, e.id >= start, e.actor
         held = c["aims"].setdefault(a, {}) if isinstance(a, int) else {}
         bad = None
+        if on and e.kind == "contract":  # aim_on: each open clause of goods is a debt, by -> to
+            for i, cl in enumerate(d.get("clauses") or ()):
+                if cl.get("kind") != "come" and cl.get("state", "open") == "open":
+                    debts.setdefault((cl["by"], cl["to"]), set()).add((e.id, i))
+        elif on and e.kind in ("kept", "breach", "mended"):
+            if e.kind == "mended":
+                b = events[d["breach"]]
+                debts.get((b.actor, b.data.get("to")), set()).discard(b.id)
+                closer[(b.actor, b.data.get("to"))] = e.id
+            else:
+                cl = events[d["contract"]].data["clauses"][d["clause"]]
+                debts.get((cl["by"], cl["to"]), set()).discard((d["contract"], d["clause"]))
+                if e.kind == "kept":
+                    closer[(cl["by"], cl["to"])] = e.id
+                elif d.get("owed"):  # a word of goods broken stands as a debt until made good
+                    debts.setdefault((e.actor, d.get("to")), set()).add(e.id)
         if e.kind == "resolved":  # Phase 4 step 1: a promise put to it is decided, and wakes it no more
             c["decided"].update(x for x in e.parents if 0 <= x < e.id and events[x].kind == "deciding")
         elif e.kind in ("kept", "breach"):
@@ -1283,7 +1312,8 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
                 aim = held.get(who)
                 ok = aim is not None and cid == aim["event"] and e.parents == [cid] and key == f"aim:{who}" \
                     and d["pressure"] == 500 + t["conscientiousness"] // 4 and d["do"] == aim["do"] \
-                    and e.tick - max(c["raised"].get((a, key), -cfg["press"]), aim["since"]) >= cfg["press"]
+                    and e.tick - max(c["raised"].get((a, key), -cfg["press"]), aim["since"]) >= cfg["press"] \
+                    and ("on" not in aim or bool(side(a, who, aim["on"])))  # aim_on: never on a clear side
             elif w == "want" and d.get("kind") in IMPULSES:
                 src = [x for x in events[cid + 1:e.id] if x.kind == "life" and x.actor == a and x.parents == [cid]
                        and x.data.get("feel") == "mood" and x.data.get("why") == d["kind"] and x.data.get("who") == who] \
@@ -1332,10 +1362,13 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
             ok = p is not None and p.kind == "mind_turn" and p.actor == a and isinstance(x.get("who"), int) \
                 and x["who"] != a and 0 <= x["who"] < len(agents) and isinstance(x.get("do"), str) and x["do"] \
                 and len(x["do"]) <= AIM_CHARS and " ".join(x["do"].split()) == x["do"] and not AIM_END.match(x["do"]) \
-                and x.get("since") == e.tick and x["who"] not in held and set(x) == {"who", "do", "since"}
+                and x.get("since") == e.tick and x["who"] not in held and (set(x) == {"who", "do", "since"} or (
+                    on and set(x) == {"who", "do", "since", "on"} and x["on"] in (MINE, THEIRS)
+                    and bool(side(a, x["who"], x["on"]))))  # aim_on: a side the log holds, as the reply lands
             if not ok:
                 bad = f"an intention {x} no turn of its own set"
-            held[x.get("who")] = {"who": x.get("who"), "do": x.get("do"), "since": x.get("since"), "event": e.id}
+            held[x.get("who")] = {"who": x.get("who"), "do": x.get("do"), "since": x.get("since"),
+                                  **({"on": x["on"]} if "on" in x else {}), "event": e.id}
         elif e.kind == "life" and "aim_end" in d:
             x = d["aim_end"]
             aim, why = held.get(x.get("who")), x.get("why")
@@ -1348,9 +1381,14 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
                 and nxt.parents == e.parents and (nxt.data.get("aim") or {}).get("who") == x["who"]
                 or why == "crowded" and turn and len(held) == cfg["waits"] + 1
                 and aim["event"] == min(v["event"] for v in held.values())
-                or why == "lapsed" and e.parents == [aim["event"]] and e.tick - aim["since"] > cfg["keep"] * TICKS_PER_DAY)
+                or why == "lapsed" and e.parents == [aim["event"]] and e.tick - aim["since"] > cfg["keep"] * TICKS_PER_DAY
+                or why == "settled" and on and "on" in aim and x.get("on") == aim["on"] and not side(a, x["who"], aim["on"])
+                and e.parents == [closer.get(pair(aim["on"], a, x["who"]), -1)]
+                and closer.get(pair(aim["on"], a, x["who"]), -1) > aim["event"])
             if not ok:
-                bad = f"an intention ended {x} as the log doesn't give"
+                bad = f"an intention ended {x} as the log doesn't give" + (
+                    " (its side cleared with no kept or mended to cite: a ledger fault)" if why == "settled" and aim
+                    and closer.get(pair(aim.get("on"), a, x.get("who")), -1) < aim["event"] else "")
             held.pop(x.get("who"), None)
         elif e.kind == "wake" and named(a) and not d.get("free"):  # (a body a player holds free wakes unwatched)
             stale = [v for v in held.values() if e.tick - v["since"] > cfg["keep"] * TICKS_PER_DAY]
@@ -1367,6 +1405,8 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
         raised = {k: v for (x, k), v in c["raised"].items() if x == ag["id"]}
         if lf["aims"] != want or len(lf["aims"]) > cfg["waits"]:
             out.append(f"agent {ag['id']}: its intentions are not what the log gives")
+        if on and any("on" in x and not side(ag["id"], x["who"], x["on"]) for x in lf["aims"]):
+            out.append(f"agent {ag['id']}: an intention held on a side of the ledger the log has clear")
         if lf["raised"] != raised:
             out.append(f"agent {ag['id']}: what woke it (raised) is not what the log gives")
     return out
