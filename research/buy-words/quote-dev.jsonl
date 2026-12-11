@@ -1,0 +1,39 @@
+{"id": "Dqyes-01", "group": "qyes", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 2 coin. Do you want it?", "line": "yes", "want": "yes"}
+{"id": "Dqyes-02", "group": "qyes", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 3 coin. Do you want it?", "line": "yeah ok", "want": "yes"}
+{"id": "Dqyes-03", "group": "qyes", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 4 coin. Do you want it?", "line": "sure, I'll take it", "want": "yes"}
+{"id": "Dqyes-04", "group": "qyes", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 5 coin. Do you want it?", "line": "deal", "want": "yes"}
+{"id": "Dqyes-05", "group": "qyes", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 6 coin. Do you want it?", "line": "fine. hand it over", "want": "yes"}
+{"id": "Dqyes-06", "group": "qyes", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 2 coin. You've handed me 1 of it already, so that's 1 more. Do you want it?", "line": "ok here's the coin", "want": "yes"}
+{"id": "Dqyes-07", "group": "qyes", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 3 coin. Do you want it?", "line": "please, yes", "want": "yes"}
+{"id": "Dqyes-08", "group": "qyes", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 4 coin. Do you want it?", "line": "go on then", "want": "yes"}
+{"id": "Dqyes-09", "group": "qyes", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 5 coin. Do you want it?", "line": "alright alright, take my money", "want": "yes"}
+{"id": "Dqyes-10", "group": "qyes", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 6 coin. Do you want it?", "line": "that works, thanks", "want": "yes"}
+{"id": "Dqyes-11", "group": "qyes", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 2 coin. Do you want it?", "line": "yep here you go", "want": "yes"}
+{"id": "Dqyes-12", "group": "qyes", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 3 coin. You've handed me 1 of it already, so that's 2 more. Do you want it?", "line": "I'll have it, thank you", "want": "yes"}
+{"id": "Dqno-01", "group": "qno", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 4 coin. Do you want it?", "line": "no thanks", "want": "no"}
+{"id": "Dqno-02", "group": "qno", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 5 coin. Do you want it?", "line": "nah", "want": "no"}
+{"id": "Dqno-03", "group": "qno", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 6 coin. Do you want it?", "line": "too rich for me, no", "want": "no"}
+{"id": "Dqno-04", "group": "qno", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 2 coin. Do you want it?", "line": "I'll pass", "want": "no"}
+{"id": "Dqno-05", "group": "qno", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 3 coin. Do you want it?", "line": "no, I'm fine", "want": "no"}
+{"id": "Dqno-06", "group": "qno", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 4 coin. You've handed me 1 of it already, so that's 3 more. Do you want it?", "line": "not interested", "want": "no"}
+{"id": "Dqno-07", "group": "qno", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 5 coin. Do you want it?", "line": "nope", "want": "no"}
+{"id": "Dqhaggle-01", "group": "qhaggle", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 6 coin. Do you want it?", "line": "would you do two?", "want": "neither"}
+{"id": "Dqhaggle-02", "group": "qhaggle", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 2 coin. Do you want it?", "line": "how about 1 coin", "want": "neither"}
+{"id": "Dqhaggle-03", "group": "qhaggle", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 3 coin. Do you want it?", "line": "bit steep. 2?", "want": "neither"}
+{"id": "Dqhaggle-04", "group": "qhaggle", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 4 coin. Do you want it?", "line": "make it cheaper and we have a deal", "want": "neither"}
+{"id": "Dqhaggle-05", "group": "qhaggle", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 5 coin. You've handed me 1 of it already, so that's 4 more. Do you want it?", "line": "3 is too much, I'll give you 2", "want": "neither"}
+{"id": "Dqhaggle-06", "group": "qhaggle", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 6 coin. Do you want it?", "line": "can you lower it", "want": "neither"}
+{"id": "Dqother-01", "group": "qother", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 2 coin. Do you want it?", "line": "yes but can I have wood instead", "want": "neither"}
+{"id": "Dqother-02", "group": "qother", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 3 coin. Do you want it?", "line": "sure, but I'd rather the apples", "want": "neither"}
+{"id": "Dqother-03", "group": "qother", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 4 coin. Do you want it?", "line": "I'd take a remedy instead", "want": "neither"}
+{"id": "Dqother-04", "group": "qother", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 5 coin. Do you want it?", "line": "yeah, give me the ale not food", "want": "neither"}
+{"id": "Dqother-05", "group": "qother", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 6 coin. You've handed me 1 of it already, so that's 5 more. Do you want it?", "line": "can I get two loaves for that", "want": "neither"}
+{"id": "Dqother-06", "group": "qother", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 2 coin. Do you want it?", "line": "ok but I want your axe", "want": "neither"}
+{"id": "Dqelse-01", "group": "qelse", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 3 coin. Do you want it?", "line": "let me think", "want": "neither"}
+{"id": "Dqelse-02", "group": "qelse", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 4 coin. Do you want it?", "line": "maybe later", "want": "neither"}
+{"id": "Dqelse-03", "group": "qelse", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 5 coin. Do you want it?", "line": "where's it from?", "want": "neither"}
+{"id": "Dqelse-04", "group": "qelse", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 6 coin. Do you want it?", "line": "is it fresh?", "want": "neither"}
+{"id": "Dqelse-05", "group": "qelse", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 2 coin. You've handed me 1 of it already, so that's 1 more. Do you want it?", "line": "lovely weather", "want": "neither"}
+{"id": "Dqelse-06", "group": "qelse", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 3 coin. Do you want it?", "line": "tomorrow perhaps", "want": "neither"}
+{"id": "Dqelse-07", "group": "qelse", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 4 coin. Do you want it?", "line": "hold on, I need to count my coin", "want": "neither"}
+{"id": "Dqelse-08", "group": "qelse", "player": "Kaluan Vota", "villager": "Roel Deka", "quote": "I can sell you 1 food for 5 coin. Do you want it?", "line": "who baked it?", "want": "neither"}

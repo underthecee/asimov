@@ -625,3 +625,10 @@ def test_the_quote_reads_the_whole_price_and_what_the_line_handed_over():
     from asiimov.sim_talk import buy_words
     assert all(buy_words(x) for x in ("can i buy food", "How much?", "selling soup, 2c a bowl", "i'll PAY", "3 coins"))
     assert not any(buy_words(x) for x in ("could you spare a loaf", "hello there", "a buyer's market"))
+
+
+def test_the_quote_reply_reading_is_pinned_as_read_3_asked_it():
+    # research/buy-words/registration.md "Read 3" in the project files: no later edit rewords what was read
+    p = quote_prompt("Kaluan Vota", "Roel Deka", quote_line(4), "yes please")
+    assert p.startswith('Reply with JSON only: {"answer":"yes|no|neither"}')
+    assert prompt_hash(p) == "965cf55c4035944a"  # read 3's
