@@ -76,7 +76,7 @@ from .sim_economy import (
 from .sim_sickness import Sickness
 from .sim_talk import (
     Talk, BUY_KEY, BUY_MOVE, BUY_UNDER, BUY_VALUES, DECIDE_ATTEMPT, ID_REF, NEXT, REPLY_MIN_SENTENCE, TALK_DEFAULTS, TALK_WHY, THINK_ASK, TYPED_MOVE,
-    clip_reply, coin_named, decide_ask, talk_record_line,
+    clip_reply, coin_named, decide_ask, quote_line, talk_record_line,
 )
 from .sim_claims import Claims, TELL_ENDED, listed
 from .sim_player import Player, act_cost
@@ -715,8 +715,10 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 if term is not None:
                     yes = self._talk_decision(a, sp["id"], TYPED_MOVE)
                     held, why, term = (yes, None, term) if yes is not None and yes["answer"] == "yes" else (None, why, None)
+                if occ.get("talk"):  # two-step buy: words that name buying, or answer a standing quote, are heard as
+                    why, held, term = None, None, None  # talk: no held yes gives food for them (Talk._say)
                 promise = self._due(term["due"], said=True) if term else ""
-                view["typed"] = ({"withheld": why} if why is not None else {"withheld": "undecided"} if held is None
+                view["typed"] = ({"withheld": "talk"} if occ.get("talk") else {"withheld": why} if why is not None else {"withheld": "undecided"} if held is None
                                  else {"held": held["answer"], "decided": held["event"], **({"promise": term} if term else {})})
                 rec = self._talk_record(a, sp["id"])
                 if held is not None and held["answer"] == "yes":
@@ -838,6 +840,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                                        promises=mine, own=own)[0]
             buy = {"line": {"who": sp["name"], "to": a["name"], "line": occ["detail"]}, "answers": list(b["answers"]),
                    "prompt": b_prompt}
+            if b["answers"] == ["yes"]:  # two-step buy: its yes is the engine's quote, and no words are asked for it
+                buy["says"] = b["quote"] = quote_line(b["price"], b.get("paid", 0))
             b["yes"] = prompt_hash(b_prompt)
         owe = None
         if settled is not None and not self._contract_params()["owe_words"]:  # contract-1c (Steering on I9): on a
@@ -1788,6 +1792,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         if "buy" in occ:  # buy-words: the price a sale by this typed line would be at, for the same; and (buy x
             # hands) the coin the line itself has already handed over as a gift, with that gift's receipt
             view["occasion"].update({k: occ[k] for k in ("buy", "paid", "gift") if k in occ})
+        if "talk" in occ:  # two-step buy: heard as talk (Talk._say)
+            view["occasion"]["talk"] = occ["talk"]
         parents = [occ["event"]] if occ["event"] is not None else []
         if occ["why"] == "spoken":  # say-3: its own kind, words and what it does next; no action menu
             self._request(a, "answer", view, parents, lambda eid, out, occ=occ: self._answer_line(a, occ, eid, out))
