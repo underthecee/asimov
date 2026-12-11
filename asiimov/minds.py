@@ -156,8 +156,13 @@ class StubMind:
                                 "action": "talk" if "talk" in lf["offer"] else "wait", "target": who})
                 elif "seek" in lf["offer"] and t["extraversion"] > 300:
                     out.update({"action": "seek", "target": who})
-            elif why == "want":  # and a need: food it can buy, rest, or company
-                act = {"hungry_coin": "buy_food", "tired": "rest", "lonely": "socialize"}.get(lf.get("kind"))
+            elif why == "want" and lf.get("kind") in ("hungry", "hungry_coin"):  # and hunger: what a deliberation
+                food = self._food({**v, "offer": lf["offer"]})  # on it would do (Review of #248, note 1: a wait left
+                names = dict(zip(v["people"], lf["people"]))     # the coinless hungry to starve)
+                if food["action"] in lf["offer"]:
+                    out.update({"action": food["action"], "target": names.get(food.get("target"), "nobody")})
+            elif why == "want":  # and a need: rest, or company
+                act = {"tired": "rest", "lonely": "socialize"}.get(lf.get("kind"))
                 out["action"] = act if act in lf["offer"] else "wait"
             if lf["wait"]:
                 out.update({"wait_for": "nothing", "wait_who": "nobody", "wait_do": ""})

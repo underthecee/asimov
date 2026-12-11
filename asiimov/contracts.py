@@ -227,6 +227,55 @@ def vow_prompt(who: str, to: str, reply: str) -> str:
             f" already made, is no.")
 
 
+# vow-gate (engine 119; Steering 2026-12-11 12:43Z and 13:08Z, plan/three-cores-steering.md, core 2's first step): of
+# the 13 comes the vow reading booked in the labelled play logs (play 1, play 2, the living speed worlds), 11 were
+# false: replies to a greeting, to a gift, to "tell X to come find me", to the player's own "no", a date's "let's see
+# how things go", and "Promise stamped" said to the player's own coin promise. The reading reads the reply
+# alone, and the hosted model reads a friendly "I'll be around" as a promise; no reading the engine already made of
+# the player's line told them apart. A reply is now read for a promise to come only where it answers a line of the
+# player's that asks this villager to come or to meet (vow_asked), holds nothing back (vow_hedged), and takes no
+# message for someone else. Over the labelled play logs that keeps both true comes and drops all 11 false ones; on
+# unseen rows it opens 108 of 133 player lines that ask to meet and 35 of 1,007 that don't (results/raw/ledger-core/
+# vow-gate/README.md; the rules frozen as research/ledger-core/vow-gate/asks_meet_v1.py and hedge_v1.py). A villager's
+# promise that answers no ask, or a line that asks without these words ("Plaza at noon?"), books nothing: missed acts,
+# counted, never false ones.
+_VB, _VE = r"(?<![\w'])", r"(?![\w'])"
+# "meet" in a greeting is no ask; nor "come on"
+VOW_GREET = re.compile(_VB + r"(?:nice|good|great|glad|pleased|lovely|a pleasure)\s+(?:to\s+)?meet(?:ing)?\s+"
+                       r"(?:you|ya|u)" + _VE, re.I)
+VOW_INTERJECT = re.compile(_VB + r"(?:come\s+on|c'?mon|oh\s+come)" + _VE, re.I)
+# a third person asked to come or meet (relay's ask): the whole clause is set aside
+VOW_RELAY = (_VB + r"(?:tell|ask|have|get|send|let)\s+(?!me\b|us\b)[a-z]+(?:\s+[a-z]+)?\s+(?:to\s+)?"
+             r"(?:come|meet|visit|find|see|stop|drop|swing)" + _VE + r"[^.,;!?]*")
+# the speaker's own coming ("I'll come by"): the player's promise, two-way's, never an ask of the listener
+VOW_OWN = re.compile(_VB + r"(?:i'?ll|i\s+will|i'?m|i\s+am|i\s+can|i\s+could|i'?d|i\s+would|let\s+me|i\s+might|"
+                     r"i\s+may)\s+(?:be\s+)?(?:come|coming|visit|visiting|drop|stop|swing|pop)" + _VE, re.I)
+VOW_MEET = re.compile(_VB + r"(?:meet|meetup|meet-up|date|hang\s+out|get\s+together|catch\s+up)" + _VE, re.I)
+VOW_COME = re.compile(_VB + r"(?:come|cmon|visit|drop\s+by|drop\s+in|stop\s+by|stop\s+in|swing\s+by|"
+                      r"pop\s+(?:by|over|round|in)|join\s+(?:me|us)|find\s+me|see\s+me|wait\s+for\s+me|wait\s+at)"
+                      + _VE, re.I)
+# a reply that holds its word back by a condition or a hedge is no promise
+VOW_HEDGE = re.compile(_VB + r"(?:if|unless|maybe|perhaps|might|possibly|probably|i suppose|we'?ll see|let'?s see|"
+                       r"i'?ll see (?:how|if|what|about)|not sure|i'?ll think|i'?ll try|depends|could be|some ?day|"
+                       r"someday|one day|sometime|we shall see)" + _VE, re.I)
+
+
+def vow_asked(line: str) -> bool:
+    """vow-gate: whether the player's line asks its listener to come or to meet: a word for coming or meeting is
+    left once the greetings, the "come on"s, a relayed ask's whole clause and the speaker's own coming are set
+    aside (asks_meet_v1, 707689fd, with a typed curly apostrophe read as the plain one)."""
+    text = " " + (line or "").replace("\u2019", "'").replace("\u2018", "'") + " "
+    text = VOW_INTERJECT.sub(" ", VOW_GREET.sub(" ", text))
+    text = VOW_OWN.sub(" ", re.sub(VOW_RELAY, " ", text, flags=re.I))
+    return bool(VOW_MEET.search(text) or VOW_COME.search(text))
+
+
+def vow_hedged(says: str) -> bool:
+    """vow-gate: whether a reply holds its word back: an if, a maybe, a "we'll see" (hedge_v1, 1fb6fe54, with a curly
+    apostrophe read as the plain one)."""
+    return bool(VOW_HEDGE.search((says or "").replace("\u2019", "'").replace("\u2018", "'")))
+
+
 # plans-1 (engine 83; plan/plans-from-words.md, joon 2026-12-09 01:53Z): the mind fills a promise's slots from the
 # words, the engine checks each against the world and carries it out. Step 1's slots are a promise to come's place and
 # time. The reading's `where` is the first value below or a place of the map among PLAN_PLACES; its `when` a key of
@@ -1577,12 +1626,15 @@ class Contracts:
         """G2: whether `a` owes `to` an open come clause: a promise to come, said and held, not yet kept or broken."""
         return any(r["clauses"][i]["kind"] == "come" for r, i in self._owed(a["id"], to))
 
-    def _vow_file(self, a: dict, sp: dict, rid: int, says: str, apart: bool, line: str = ""):
+    def _vow_file(self, a: dict, sp: dict, rid: int, says: str, apart: bool, line: str = "", said: bool = False):
         """G2: villager `a` has just said `says` to the player's body `sp` (the `reply` event `rid`). Where nothing
         stands between them, its words are to be read for a promise to come, apart from it (vow_prompt, a call of kind
         `vow` at temperature 0), off the answer's path: filed here, sent by the next commit (_vow_fly) and landing two
         ticks on in a held world (pace-2), the next tick otherwise. It is keyed on the reply, so it takes no
-        villager's one call."""
+        villager's one call. vow-gate (engine 119): only a reply to a line the player said (`said`: its occasion is a
+        `said` event, whose words `line` quotes) that asks it to come or to meet (vow_asked) is read, and only where
+        the reply holds nothing back (vow_hedged) and takes no message for someone else; any other reply books no
+        come."""
         from dataclasses import asdict
         from .events import canonical
         from .memory import prompt_hash
@@ -1590,30 +1642,33 @@ class Contracts:
         if not self._vows() or not says or apart or self._possessed(a) or not self._possessed(sp) \
                 or self._vow_standing(a, sp):
             return
-        tick = self.state["tick"]
-        view = {"reply": rid, "to": sp["id"]}
-        prompt = vow_prompt(a["name"], sp["name"], says)
-        if self._contract_params()["plans"]:  # plans-1: the line it answers is read too, for the place and the time
-            where = plan_where(sp["name"], self.map["places"])
-            view.update(where=where, day=list(PLAN_DAY), time=list(PLAN_TIME), line=line)
-            prompt = plan_prompt(a["name"], sp["name"], line, says, where)
-        req = MindRequest("vow", a["id"], tick, prompt, prompt_hash(prompt), {"vow": view}, attempt=VOW_ATTEMPT)
-        fields = {k: v for k, v in asdict(req).items() if k not in ("told", "owe", "hear", "buy") or v is not None}
-        self.state.setdefault("vowing", {})[str(rid)] = {"req": canonical(fields), "due": tick + (2 if self._pace2() else 1)}
-        cfg = self._contract_params()
+        tick, cfg = self.state["tick"], self._contract_params()
+        where = plan_where(sp["name"], self.map["places"]) if cfg["plans"] else None
+        if said and vow_asked(line) and not vow_hedged(says) and "tell" not in self.events[rid].data:
+            view = {"reply": rid, "to": sp["id"]}
+            prompt = vow_prompt(a["name"], sp["name"], says)
+            if cfg["plans"]:  # plans-1: the line it answers is read too, for the place and the time
+                view.update(where=where, day=list(PLAN_DAY), time=list(PLAN_TIME), line=line)
+                prompt = plan_prompt(a["name"], sp["name"], line, says, where)
+            req = MindRequest("vow", a["id"], tick, prompt, prompt_hash(prompt), {"vow": view}, attempt=VOW_ATTEMPT)
+            fields = {k: v for k, v in asdict(req).items() if k not in ("told", "owe", "hear", "buy") or v is not None}
+            self.state.setdefault("vowing", {})[str(rid)] = {"req": canonical(fields),
+                                                             "due": tick + (2 if self._pace2() else 1)}
         if cfg["plans"] and cfg["plans_bring"] and bring_goods(line, says) \
                 and self.events[rid].data.get("gives", "nothing") == "nothing":
             # plans-2b: the line or the reply names a good (as a place is named: "Bring me bread." "Aye, I will.")
             # and the reply hands nothing over now: read too for a promise to bring it later.
             # Filed beside the vow reading under the reply's id, negated, so it flies with it and lands before it
-            # (Sim._commit lands a villager's readings in key order): a held bring stands for the coming too
+            # (Sim._commit lands a villager's readings in key order): a held bring stands for the coming too. The
+            # vow-gate doesn't hold it back: it reads a bring with or without a vow reading beside it, as before
             view = {"reply": rid, "to": sp["id"], "where": where, "day": list(PLAN_DAY), "time": list(PLAN_TIME),
                     "line": line, "giver": [a["name"], sp["name"], *BRING_GIVER_ELSE],
                     "what": [*BRING_WORDS, BRING_ELSE], "count": list(BRING_COUNT), "back": list(BRING_BACK)}
             prompt = bring_prompt(a["name"], sp["name"], line, says, where)
             req = MindRequest("bring", a["id"], tick, prompt, prompt_hash(prompt), {"bring": view}, attempt=BRING_ATTEMPT)
             fields = {k: v for k, v in asdict(req).items() if k not in ("told", "owe", "hear", "buy") or v is not None}
-            self.state["vowing"][str(-rid)] = {"req": canonical(fields), "due": tick + (2 if self._pace2() else 1)}
+            self.state.setdefault("vowing", {})[str(-rid)] = {"req": canonical(fields),
+                                                              "due": tick + (2 if self._pace2() else 1)}
 
     def _vow_fly(self) -> dict:
         """G2: called only by Sim._commit, before any reply of the tick is applied. Sends every filed reading not out

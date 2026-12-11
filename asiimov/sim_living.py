@@ -157,7 +157,9 @@ def kin_line(weights: dict) -> int:
     return max(KIN_MEAL, KIN_LINE - weights["kin_care"] // 2)
 
 
-AIM_END = re.compile(r"(?i)(done|drop(?:ped)?)\b[\s:.,;-]*(.*)")  # an aim that opens so ends the one held
+AIM_END = re.compile(r"(?i)(done|drop(?:ped)?)(?:(?:\s*[:,;.!]+|\s+[-–—]+)\s*(.*)|\s*)$")  # an aim that is "done" or
+# "drop" alone, or followed by a colon (or a stop, or a spaced dash) and the why, ends the one held; "drop by her
+# house", "drop off some bread", "done with the chores, then ..." are intentions (Review of #248, F1)
 AIM_CHARS = DO_CHARS
 DAWN_ABOUT = 3  # core-outcome: the people a dawn's "# How I feel" speaks of, by their latest cause
 
@@ -419,7 +421,7 @@ class Living:
         if end:
             if held is not None:
                 self._aim_end(a, held, "done" if end.group(1).lower() == "done" else "dropped", [eid],
-                              end.group(2)[:AIM_CHARS])
+                              (end.group(2) or "")[:AIM_CHARS])
             return
         do = words[:AIM_CHARS]
         if held is not None:

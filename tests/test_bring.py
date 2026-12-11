@@ -223,8 +223,9 @@ def test_a_place_with_no_time_is_gone_to_at_once_only_with_the_goods_in_hand():
 
 
 def test_a_reply_read_as_both_a_coming_and_a_bringing_is_the_one_hand_clause():
+    # vow-gate (engine 119): a reply is read for a coming only where the line asks for one, as this line does
     sim, me, t, mind = bringing(Brings(reads="yes"))
-    (rec,) = asked(sim, me, t)
+    (rec,) = asked(sim, me, t, "Can you come to the plaza at dusk and bring me some bread?")
     assert [c["kind"] for c in rec["clauses"]] == ["hand"] and len(sim._between(t["id"], me["id"])) == 1
     assert len([e for e in sim.events if e.kind == "contract"]) == 1 and mind.of("vow", t["id"])
 

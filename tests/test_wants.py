@@ -188,6 +188,24 @@ def test_an_intention_changes_drops_crowds_and_lapses_each_logged_and_the_checke
     assert any("an own turn with no cause it holds" in x for x in wants_violations(sim, e1))
 
 
+def test_an_intention_in_plain_words_that_opens_with_drop_or_done_is_set_not_read_as_an_ending():
+    """Review of #248, F1: only "done" or "drop" alone, or followed by a colon (a stop, a spaced dash) and the why,
+    ends the one held; "drop by", "drop off", "done with ..." are intentions like any other."""
+    sim, me, t = played()
+    stepped(sim, [{"kind": "act", "action": "give_food", "target": t["id"]}], 3)
+    turn = next(e for e in sim.events if e.kind == "mind_turn" and e.actor == t["id"])
+    e0 = len(sim.events)
+    sim._aim_reply(t, turn.id, me["id"], "Drop off some bread for them")  # nothing held: it is set
+    assert [x["do"] for x in t["life"]["aims"] if x["who"] == me["id"]] == ["Drop off some bread for them"]
+    sim._aim_reply(t, turn.id, me["id"], "Drop by their house to say sorry")  # one held: it changes, not drops
+    sim._aim_reply(t, turn.id, me["id"], "Done with the chores, then help them")
+    sim._aim_reply(t, turn.id, me["id"], "done, they have their bread")
+    sim._aim_reply(t, turn.id, me["id"], "drop")  # nothing held for them: nothing moves
+    ends = [e.data["aim_end"] for e in sim.events[e0:] if e.kind == "life" and "aim_end" in e.data]
+    assert [x["why"] for x in ends] == ["changed", "changed", "done"] and ends[2]["words"] == "they have their bread"
+    assert not [x for x in t["life"]["aims"] if x["who"] == me["id"]] and wants_violations(sim, e0) == []
+
+
 def test_a_turn_reply_has_its_intention_fields_only_under_wants():
     sim, me, t = played()
     t["inv"]["food"], t["needs"]["hunger"] = 0, 950
