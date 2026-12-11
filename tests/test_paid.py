@@ -87,13 +87,17 @@ def test_a_give_of_another_good_pays_nothing():
     assert r.data["why"] == "gave" and "toward" not in r.data and rec["clauses"][i]["what"] == {"coin": 5}
 
 
-def test_a_body_the_player_holds_gives_a_gift_whatever_it_owes():
-    sim, me, t, rec, i = owing(5)
-    sim.state["agents"][me["id"]]["inv"]["coin"] = 40
-    out = sim._give(me, t, "give_coin", 0, pay=not sim._possessed(me))  # as the plan step asks it
-    assert sim.events[out].data["why"] == "gave"
-    # and the villager's own: held by the player, it would not pay either (Contracts._pay_pick is the step's only)
-    assert sim._possessed(me) and not sim._possessed(t)
+def test_a_body_the_player_holds_pays_what_it_owes_too():
+    """Player symmetry (Steering 2026-12-11 16:15Z): the player's chip, a step of the body's, pays as a villager's
+    give does (part B first kept a held body's give a gift; tests/test_player_pays.py holds the rest)."""
+    sim, me, t, mind = pair()
+    put(sim, promise(t, want={"food": 1}, mine={"coin": 5}))
+    (rec, i), = sim._owed(me["id"], t["id"])
+    n = len(sim.events)
+    sim.step([{"kind": "act", "action": "give_coin", "target": t["id"]}])
+    r = [e for e in sim.events[n:] if e.kind == "receipt" and e.actor == me["id"] and e.data["action"] == "give_coin"][-1]
+    assert sim._possessed(me) and r.data["why"] == "paid" and r.data["toward"] == [rec["id"], i]
+    assert not paid_violations(sim) + contract_violations(sim) + promise_violations(sim.events, n)
 
 
 def test_settle_after_a_part_paid_hands_over_the_rest():
