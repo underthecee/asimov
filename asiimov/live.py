@@ -122,7 +122,7 @@ class LiveRunner:
         self.early = None
         self.failed = False  # a tick raised: its state may be half-applied, so close() takes no snapshot of it
         self._tick_n0 = len(self.sim.events)  # where the coming tick's events start: those taken early, then its step's
-        self._calls_logged = len(getattr(mind, "calls", ()))  # F5: the mind's calls written to the sidecar so far
+        self._calls_logged = {id(c): len(c.calls) for c in self._clients()}  # F5: each client's calls written so far
         self._reconcile(lines)
         # An inhabitant's body still held on reopen (a crash, or a stop while it was connected) is released
         # ORPHAN_TICKS later unless an inhabitant says hello for it. A god-scope possession is left alone,
@@ -133,16 +133,22 @@ class LiveRunner:
         self._side("open", reopened=self.reopened, view_tick=self.sim.state["tick"], n_events=len(self.sim.events))
 
     # ------------------------------------------------------------------ sidecar
+    def _clients(self) -> list:
+        """The mind's clients whose calls the sidecar logs: the world's own first, then each routed one (roles)."""
+        if getattr(self.mind, "calls", None) is None:
+            return []
+        return self.mind.clients() if hasattr(self.mind, "clients") else [self.mind]
+
     def _log_calls(self, tick: int):
         """F5 (Steering 2026-12-02, after the Build 1 AI playtest): every mind call that has finished since the last
         record, flown ones included, as one `calls` line: kind, latency, tokens and, for a laned call, lane_wait_s."""
-        calls = getattr(self.mind, "calls", None)
-        if calls is None:
-            return
-        n = len(calls)
-        if n > self._calls_logged:
-            self._side("calls", tick=tick, calls=calls[self._calls_logged:n])
-            self._calls_logged = n
+        out = []
+        for i, c in enumerate(self._clients()):  # roles (Steering 2026-12-11 06:00Z): routed calls too, with their model
+            done, n = self._calls_logged.get(id(c), 0), len(c.calls)
+            out += [{**x, "model": c.model} for x in c.calls[done:n]] if i else c.calls[done:n]
+            self._calls_logged[id(c)] = n
+        if out:
+            self._side("calls", tick=tick, calls=out)
 
     def _side(self, kind: str, sync: bool = False, **data):
         wall = round(time.time(), 3)
@@ -603,7 +609,7 @@ class LiveRunner:
             self.orphan_at = None
             if self.inhabitant is None and self._held():
                 self._internal({"kind": "release"})  # reopened with a body held and nobody came back for it
-        n0, c0, t0 = self._tick_n0, len(getattr(self.mind, "calls", ())), time.time()  # from what was taken early
+        n0, c0, t0 = self._tick_n0, {id(c): len(c.calls) for c in self._clients()}, time.time()  # from what was taken early
         try:
             self.run.advance(tick + 1, during=self._during)
         except BaseException:
@@ -611,7 +617,7 @@ class LiveRunner:
             raise
         events = sim.events[n0:]
         self._tick_n0 = len(sim.events)
-        lat = [c["latency_s"] for c in getattr(self.mind, "calls", [])[c0:]]
+        lat = [x["latency_s"] for c in self._clients() for x in c.calls[c0.get(id(c), 0):]]
         self._side("step", tick=tick, wall_s=round(time.time() - t0, 3), calls=len(lat),
                    lat_max_s=max(lat, default=0), lat_sum_s=round(sum(lat), 3))
         self._log_calls(tick)
