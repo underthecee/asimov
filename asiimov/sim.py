@@ -1517,21 +1517,22 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         self._request(a, "reflect", self._view(a, occupancy), [a["rhythm_event"]],
                       lambda eid, out: self._fall_asleep(a, eid, out))
 
-    def _core_day(self, a: dict, line: str) -> str:
+    def _core_day(self, a: dict, line: str, told: int | None = None) -> str:
         """core-day (engine 70; Steering 2026-12-05 19:11Z): a core line a reflection writes led by a bare HH:MM (it
         copies a note, "12:00 went to find Mimi Sasa") lasts for days, where the bare time read as today's. It takes
         the day of the note it matches ("day N HH:MM ..."), else the day the villager woke; other lines are as written.
         On the replayed 67 log 262 of 556 promoted core lines led with a bare time, shown in 612 of 1,817 prompts.
         Remembered days: in a world whose prompts name days as now names them, a line led as a prompt showed it
-        ("yesterday 19:10 ...", "Day 2 08:00 ...") is stamped the same way, so the day word, true only on the day it was
-        read, never lasts: the day it names, else the day of the note (of today or of Earlier) whose words it copies,
-        else counted from the day the villager woke."""
+        ("yesterday 19:10 ...", "Day 2 08:00 ...") is stamped with the day its word names, as the clock of the
+        reflection's own prompt named it (`told`: the tick that prompt was built at, now when not given), so the word,
+        true only on the day it was read, never lasts. The word alone names the day: a note of another day at the same
+        minute (a supper at 19:10 every day) anchors nothing (Review of #253, F1)."""
         m = CORE_TIME.match(line)
         lead = CORE_LEAD.match(line) if m is None and days_named(self.state) else None
         if lead is not None:
-            if lead.group(2) is not None:
-                return f"day {int(lead.group(2))} {int(lead.group(3)):02d}:{lead.group(4)}{line[lead.end():]}"
-            m = CORE_TIME.match(line, lead.start(3))
+            day = int(lead.group(2)) - claim_rules.FIRST_DAY if lead.group(2) is not None else \
+                (self.state["tick"] if told is None else told) // TICKS_PER_DAY - (lead.group(1) == "yesterday")
+            return f"day {day + claim_rules.FIRST_DAY} {int(lead.group(3)):02d}:{lead.group(4)}{line[lead.end():]}"
         if not m:
             return line
         hm = f"{int(m.group(1)):02d}:{m.group(2)}"
@@ -1540,16 +1541,11 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         # the note whose words the line copies wins, else the latest at that minute (Review, #158)
         same = [(r[len(hm) + 1:], t) for r, t in zip(a["recent"], ticks) if r.startswith(hm + " ")] \
             if len(ticks) == len(a["recent"]) else []
-        if lead is not None:  # remembered days: or a line of Earlier's, which a prompt showed with its day word too
-            same += [(e["text"].split(" ", 3)[3], e["tick"]) for e in a["episodes"]
-                     if e["text"].split(" ", 3)[2:3] == [hm] and len(e["text"].split(" ", 3)) == 4]
         rest = line[m.end():].strip()
         copied = [t for r, t in same if rest.startswith(r) or r.startswith(rest)]
-        # remembered days: a copied line's day word anchors nothing the words don't, so the latest note it copies wins
-        at = (copied or [t for _, t in same] or [None])[-1] if lead is None else max(copied, default=None)
+        at = (copied or [t for _, t in same] or [None])[-1]
         if at is None:
             at = a["wake_tick"] if a.get("wake_tick") is not None else self.state["tick"]
-            at -= TICKS_PER_DAY if lead is not None and lead.group(1) == "yesterday" else 0
         return f"day {at // TICKS_PER_DAY + claim_rules.FIRST_DAY} {hm}{line[m.end():]}"
 
     def _fall_asleep(self, a: dict, eid: int, out: dict | None):
@@ -1563,7 +1559,9 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                     elif any(not g & known for g in named_people(c, self.state["agents"], a["id"])):
                         unknown += 1  # names someone the agent's own record never mentions
                     else:
-                        promoted.append(self._core_day(a, c.strip())[:200])
+                        # remembered days: a day word is read as the reflection's own prompt named it, at its filing
+                        promoted.append(self._core_day(a, c.strip(), self.events[eid].data.get(
+                            "filed", self.events[eid].tick))[:200])
         # core-outcome (Steering 2026-12-11 04:52Z): the promises each new line speaks of, kept beside it, so every
         # prompt that shows the line says what came of them (memory.core_section)
         links = [self._core_link(a, c, a["slept_at"]) for c in promoted]

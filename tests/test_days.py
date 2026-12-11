@@ -215,12 +215,19 @@ def test_a_core_line_copied_with_a_day_word_is_stamped_so_the_word_never_lasts()
         a["episodes"] = [{"tick": D - 20, "importance": 3, "text": "day 1 20:40 went to find Ana"}]
         sims.append((sim, a))
     (on, a), (off, b) = sims
-    assert on._core_day(a, "yesterday 23:50 ate late") == "day 2 23:50 ate late", "the note it copies, by its words"
-    assert on._core_day(a, "yesterday 20:40 went to find Ana") == "day 1 20:40 went to find Ana", "or Earlier's"
+    # filed after midnight, its prompt's clock read Day 3: its "yesterday" is Day 2, the day the villager woke
+    assert on._core_day(a, "yesterday 23:50 ate late") == "day 2 23:50 ate late"
+    assert on._core_day(a, "yesterday 09:00 met Ana") == "day 2 09:00 met Ana", "counted from its prompt's own clock"
+    assert on._core_day(a, "today 9:00 met Ana") == "day 3 09:00 met Ana"
+    # the word alone names the day (Review of #253, F1): a note of another day at the same minute anchors nothing
+    assert on._core_day(a, "yesterday 20:40 went to find Ana") == "day 2 20:40 went to find Ana"
     assert on._core_day(a, "Day 1 20:40 went to find Ana") == "day 1 20:40 went to find Ana", "the day it names"
-    assert on._core_day(a, "yesterday 09:00 met Ana") == "day 1 09:00 met Ana", "else from the day it woke"
-    assert on._core_day(a, "today 9:00 met Ana") == "day 2 09:00 met Ana"
     assert on._core_day(a, "23:50 ate late") == off._core_day(b, "23:50 ate late") == "day 2 23:50 ate late"
     for line in ("I was glad yesterday", "yesterday I met Ana"):
         assert on._core_day(a, line) == line, "a mind's own words are its own"
     assert off._core_day(b, "yesterday 23:50 ate late") == "yesterday 23:50 ate late", "without the stake, as before"
+    # F1's case: filed on Day 2 at 21:00, with supper at 19:10 on Day 1 (Earlier) and on Day 2 (today's note)
+    a["recent"], a["recent_ticks"] = ["19:10 ate supper at home"], [D + 115]
+    a["episodes"].append({"tick": 115, "importance": 1, "text": "day 1 19:10 ate supper at home"})
+    assert on._core_day(a, "yesterday 19:10 ate supper at home", D + 126) == "day 1 19:10 ate supper at home"
+    assert on._core_day(a, "today 19:10 ate supper at home", D + 126) == "day 2 19:10 ate supper at home"
