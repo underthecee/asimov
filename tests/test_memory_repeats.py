@@ -64,6 +64,25 @@ def test_the_talk_keeps_its_latest_lines_and_lately_fits_its_budget():
     assert sim._lately(a, None) == "" and sim._lately(b, a["id"]).count("- day") >= 1
 
 
+def test_a_long_talk_today_keeps_the_lines_from_before_today():
+    """Review F1 on #239: today's lines are capped apart from earlier days', so three exchanges today leave
+    "# Lately with" what it showed before them."""
+    sim = Sim(1, 10, StubMind())
+    a, b = sim.state["agents"][:2]
+    sim.state["tick"] = TICKS_PER_DAY + 30
+    sim._said_to(a["id"], b["id"], "The well by the mill is dry.")
+    sim._said_to(b["id"], a["id"], "Then fetch from the river.")
+    sim.state["tick"] = 2 * TICKS_PER_DAY + 30
+    before = sim._lately(b, a["id"])
+    assert before.count("- day") == 2
+    for i in range(TALK_KEEP + 2):
+        sim._said_to(a["id"], b["id"], f"line {i}")
+        sim._said_to(b["id"], a["id"], f"reply {i}")
+    assert sim._lately(b, a["id"]) == before
+    kept = b["talks"][str(a["id"])]
+    assert len(kept) == 2 + TALK_KEEP and kept[-1][2] == f"reply {TALK_KEEP + 1}"
+
+
 def test_a_living_turn_about_someone_shows_its_lines_with_them_from_before_today():
     mind = Turns(lambda req: {"say_to": next(iter(req.view["life"]["people"]), "nobody"), "say": "Fine weather."})
     sim, me, t = played(mind=mind)

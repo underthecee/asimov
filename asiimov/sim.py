@@ -427,7 +427,7 @@ DEFAULT_STAKES = {
 
 # ': "' marks a line said aloud (every note that quotes words: "X said to me:", "I told X:"): at 1 a day's talk fell out of
 # "# Earlier"'s top eight within a day or two, and villagers said the same thing again (Neon audit, Steering 2026-12-11)
-TALK_KEEP = 6  # lines said between two that each keeps in its talk with the other (Sim._said_to)
+TALK_KEEP = 6  # lines said between two that each keeps in its talk with the other, from before today and of today (Sim._said_to)
 LATELY_BUDGET = 150  # tokens of "# Lately with NAME" in an answer or a living turn (Sim._lately)
 IMPORTANT_WORDS = {"stole": 8, "robbed": 9, "caught": 8, "fire": 9, "refused": 5, "gave": 4, ': "': 3, "bought": 2}
 CORE_TIME = re.compile(r"(\d{1,2}):(\d\d)\b")  # core-day (70): a core line led by a bare time
@@ -637,13 +637,16 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
 
     def _said_to(self, speaker: int, listener: int, quoted: str):
         """A line said aloud between two: each keeps it in its talk with the other (`talks`, keyed by the other's id),
-        the TALK_KEEP latest across days, as [tick, who said it, the words] (Neon audit, Steering 2026-12-11 06:00Z:
-        "# Earlier" lost them, and villagers said the same thing to the same person a day later)."""
+        as [tick, who said it, the words]: the TALK_KEEP latest from before today and the TALK_KEEP latest of today,
+        so a long talk today never pushes out what "# Lately with" shows (Neon audit, Steering 2026-12-11 06:00Z:
+        "# Earlier" lost them, and villagers said the same thing to the same person a day later; Review F1 on #239)."""
         t = self.state["tick"]
+        today = t // TICKS_PER_DAY
         for x, y in ((speaker, listener), (listener, speaker)):
             xs = self.state["agents"][x].setdefault("talks", {}).setdefault(str(y), [])
             xs.append([t, speaker, quoted])
-            del xs[:-TALK_KEEP]
+            xs[:] = ([r for r in xs if r[0] // TICKS_PER_DAY < today][-TALK_KEEP:]
+                     + [r for r in xs if r[0] // TICKS_PER_DAY >= today][-TALK_KEEP:])
 
     def _lately(self, a: dict, who) -> str:
         """"# Lately with NAME": a's last lines with `who` from before today, oldest first, as many of the newest as
