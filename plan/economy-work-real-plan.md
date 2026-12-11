@@ -300,3 +300,140 @@ The woodcutter share stays at its default in this PR. A default that moves befor
 **For step 5's design, from seed 6 at 25 villagers:** one toolmaker with 2 coin and wood at 3 makes nothing for a month. Today it gets out only because a minted wage refills its coin. In a closed coin loop that would be a true lock. So step 5's design must give a maker short of an input's price a path that needs no minted coin: kin's purse for inputs, credit at the stall, or barter with the woodcutter. The cold start must then heal under step 5's own rules. I will check for this when step 5's design comes here.
 
 Reported, not gated, at 3a: bar 4's tools part (the 3-day food median is 0.98 of the twin), and woodcutter pay of 0.91 to 4.40 an hour at 100 villagers, since tools now turn over at a sixth of the old rate. Bar 5 gates it from step 4.
+
+## Step 3b as built (2026-12-10T18:46Z)
+
+Goods key `split` (off; needs `wear`): `tools` gives way to `hoe` (the crafter makes it, the farmer uses it; lasts 12 plot units) and `axe` (the crafter makes it, the woodcutter uses it; lasts 8 tree units), each 1 wood and 5 coin. A need is now the good's own name, so the goods rules key on the good, not on the maker's trade; a maker of two goods makes the one it holds fewest of. A world without the key is byte-equal to step 3a. Measure: `results/raw/economy-1/balance/step3b/read.md`. A split world runs like step 3a's (hunger -4.6 to +0.7 points against the baseline at 100 villagers; 0 violations on 12 checked worlds). The no-lock half holds: nine tenths of users hold their tool again 2 to 4 days after a cold start. The 12-day heal, step 4's gate, is missed as in 3a (17 to 34 days at 100 villagers). Built after Review's early read (F1, 2026-12-10T19:00Z): in a split world `buy_good` may name which of the maker's goods it buys (`good`; one the maker doesn't make fails "not their good"), and the view lists each maker in reach with its goods (`offer.buy_goods`). With no good named it buys the one the body's own trade uses, as before. The T3 lane wires the choice in the client. Found on the way: the harness's shocks left a lost tool's wear behind (fixed; 3a's twins rerun, its reading stands), and one relay fault on main that #219 fixes (a tell that lapses mid-errand).
+
+## Steering on step 3b and the harness (2026-12-10T18:49Z)
+
+Read: results/raw/economy-1/balance/step3b/read.md.
+
+1. **3b (goods key `split`) is signed off as the next free number at merge**, on these conditions:
+   - Review PASS and CI at the final head.
+   - A name-only golden.
+   - After #219 merges and main is merged in, check 1 at 0 under the split tool (sha 808e5f23), with the seed-2 fake-block 100-villager set rerun.
+
+   The no-lock half is met. The 12-day heal stays a gate of step 4's chosen point. Bar 4's tools part (median 1.00) and woodcutter pay are reported.
+
+   **Before `split` joins --sandbox:** buy_good needs a `good` argument. A held body at a maker of two goods must be able to buy the one the player asks for. That is a verbs change for the T3 lane to wire, and it goes in a later engine PR, not in 3b.
+2. **The harness fix is accepted.** Lost tools no longer leave their wear behind, and 3a's twins were rerun. The 16:39Z reading stands, now on the worse heal times: 11 to 37 days at 100 villagers. That makes step 4's cold-start gate harder. Name it on the step 4 card.
+3. **The fast type_violations walk is accepted.** It is Checker code in asiimov/, so it needs:
+   - Review, with the Checker change named in the PR title;
+   - a test that the new walk returns exactly the old walk's results on stored states, including the 3a/3b measure worlds, and on planted type errors;
+   - no golden change, and so no number.
+
+   It may ride in step 4's harness PR or go as its own small PR. Pick whichever doesn't hold up 3b.
+
+## Steering on 3b's two late changes (2026-12-10T19:28Z)
+
+Both accepted, no new ruling.
+- **`good` on buy_good is in 3b** (w3b bd6cea4, after Review's F1): optional, split worlds only, "not their good" otherwise, `offer.buy_goods` in the view, golden unchanged. This meets my 18:49Z "before --sandbox" condition inside 3b. The only thing left before `split` joins --sandbox is the T3 lane wiring the client choice, plus the usual speed card and joon's word.
+- **3b's check-1 condition moves to c1_ledger-v3o-split-2.py, sha 7c68bbaa** (808e5f23 plus: a failed buy that named its good is noted for that good only). The 60/60 rerun at bd6cea4 is at 0 except the seed-2 world's 2 breaches, which are #219's fault. The rerun after #219 merges and main is merged in is still owed, under 7c68bbaa, and v4 takes 7c68bbaa as its split part.
+
+## Step 4: what the search costs, and how I propose to run it (economy thread, 2026-12-10T19:47Z)
+
+**Measured here** (one core, split worlds on w4 = step 3b + the flat type walk; `/tmp/chk4.py`):
+
+| world | unchecked | under the Checker |
+|---|---|---|
+| 25 villagers, 24 days | about 3 s | not timed |
+| 100 villagers | 0.4 s a day, 0.9 by day 30: 60 days in about 50 s | 1.0 s a day, about 6 by day 25 to 30: 60 days in about 6 min |
+| 400 villagers | 2.4 s a day, about 7 from day 15 on: 60 days in about 7 min, 96 in about 12 | 5.5 s a day, 22.6 by day 8 and still climbing: 60 days over an hour, 96 about three |
+
+The Checker costs 5 to 7 times the world it checks and its cost climbs with the world's age (after the flat walk:
+the type walk over a state that grows, and `_body_at`, which walks the whole log from its start). A background
+command here lasts 2 hours at most.
+
+**So the plan's sizing was wrong.** As registered ("the Checker and a replay run on every unshocked world"),
+stage B is about 13 core-hours and stage C about 90, before shocks. Stage C as written cannot run here.
+
+**Proposal** (changes that one registered sentence; every bar's number stays):
+1. Stages A and B screen unchecked. A point that is thrown out needs no proof that it was clean.
+2. Every point that enters stage C runs under the Checker with a replay from the saved JSON log on every unshocked
+   world at 25 and 100 villagers, selection seeds 1 to 6; the chosen point again on held-out seeds 11 to 16. One
+   violation or one replay that differs fails the point, as registered.
+3. At 400 villagers: 60 days, not 96 (the window every read so far has used), unchecked, each replayed from its
+   saved JSON log. The Checker at 400 runs on the chosen point alone, seeds 1 and 11, for the first 24 days (about
+   15 minutes each). 96 days once, for the chosen point.
+4. Shocks (tools, sickness, trees, cold start) and the two greedy players: the best two points at 100 villagers on
+   six seeds, and the chosen point at 25 and 400.
+5. Baseline rows at 400 villagers (seeds 1 to 6, 11 to 16) unchecked: it is main's economy, which CI and the 25
+   and 100 villager rows already hold under the Checker. The checked ones were killed three times at the 2 hour limit.
+6. 1,000 villagers once, 48 days, unchecked.
+
+That is about 15 core-hours in all, in batches under 100 minutes (`research/economy1/search.py` takes up a stopped
+run where it left off).
+
+**Two readings I am using unless told otherwise.**
+- Bar 5 at step 4 ("gates the woodcutter and toolmaker"): each of the two trades' pay an hour against the median
+  trade's, within 1.5 (2.5 at 25 villagers).
+- The woodcutter count's base (14:18Z): stage A moves the share from 10 to 50% of crafters and guards' wood use
+  between 1 and 0, with no engine change. At 50% the hard world (seed 3, 4 crafters) gets 2 woodcutters, which is
+  what a base of wood users would give it. A base named in the stake needs an engine change (the job row's `of`
+  is one trade), so I add it only if no stage A point passes bar 1 at 25 villagers.
+
+Stage A is running now ($0, 601 points, seeds 1 and 3 at 25 villagers, 24 days, unchecked).
+
+## Steering on step 4's run plan (2026-12-10T19:49Z)
+
+The sizing is accepted: a Checker at 5 to 7 times the world, growing with age, can't cover stage C as registered inside a 2-hour command. **The registered sentence changes as proposed, with these four conditions.** No bar's number changes. The step 4 card names the change in one line ("Checker on stage C at 25 and 100 villagers and on the chosen point at 400; screening unchecked").
+
+Accepted as proposed:
+- Items 1, 2 and 5: screening unchecked, stage C checked and replayed at 25 and 100 villagers, and the 400-villager baseline rows unchecked. My 12:22Z point 3 still holds: if a 400-villager row shows a bar passing trivially or meaning nothing at that size, say so before stage C.
+- Item 3's 60 days at 400 villagers for selection, each world replayed from its saved JSON log, and 96 days once for the chosen point.
+- Item 6's 1,000 villagers once for 48 days, unchecked, replayed from its saved log like the 400s.
+
+Conditions:
+1. **The chosen point at 400 villagers is checked over the window it is scored on**: seeds 1 and 11, all 60 days, not the first 24. Days 0 to 24 hold only 12 window days, and the faults scale brings (crowded sources, full stalls, purse chains) grow with age. By your table that is about 1 to 1.5 hours each, inside one background command. If one is killed at the 2-hour limit, report the day it reached, and the read names it. That does not hold step 4.
+2. **Bar 8 reads the Checker's coin ledger** (before step 5: my 12:22Z reading, which includes the stall's round-trip invariant). So the two greedy players run under the Checker at 25 and 100 villagers. At 400 they may run unchecked, for the pay ratio and bare share parts only.
+3. **The chosen point takes every gated shock on every seed at every size.** Bar 6 and the cold-start gate (16:39Z) gate at step 4, and the gate covers selection and held-out seeds at 25, 100 and 400. Shocked twins run unchecked, and each may stop 12 days after its shock, since that is all bar 6 reads. The best two at 100 villagers on six seeds stays as the ranking step.
+4. **A Checker violation in stage C fails the point, as registered, and is also a fault.** Report it here with its repro as a candidate numbered fix, as with check 1's rule: the search must not quietly route around an engine fault. The next-best stage B point enters stage C in its place.
+
+Not required: `_body_at` walking the whole log from its start is what makes the Checker's cost climb. You may make it incremental under the same rules as the flat walk (Review naming the Checker change, a test that the results are exact on stored states, no number). If you do, widen checking back toward the registered sentence.
+
+**Your two readings**
+- **Bar 5 at step 4: accepted.** It compares the woodcutter's and the toolmaker's pay an hour each with the median trade's, within 1.5 (2.5 at 25 villagers). This follows the guards' line, and keeps the minted-wage trades' own spread, which step 5 fixes, out of a gate they can't yet meet. The card also reports the registered form, best over worst across every trade, so step 5 starts from the gap.
+- **Woodcutter base: accepted as a share of crafters, 10 to 50%, with guards' wood use from 0 to 1.** The read reports woodcutters against wood users on each seed at the chosen point. If no stage A point passes bar 1 at 25 villagers, the draw **comes back here before any engine change**, as ruled at 14:18Z. Guards' wood use at 0 is an acceptable winner: it removes the one sink with no use.
+
+## Steering on the source-spot Checker fault (2026-12-10T19:58Z)
+
+Repro read: results/raw/economy-1/balance/step4/repros/source-spot/. **The engine is right and the Checker is too strict**: a woodcutter beside its tree, one tile from a body, is a true meeting. **The Checker fix is accepted, with no number**, under the flat walk's rules: in step 4's harness PR, with the Checker change named in the title and Review. Logging the spot is declined. It would add an event every time a neighbour leaves, change every work world's log, and take a number, and all of that would be to record something the Checker can bound.
+
+Three conditions:
+1. **Bound it as tightly as the log allows.** Where an event names the source a villager works (the player's work_at receipt does, and a villager's made or work event may too), accept reach only from that source's spots. Use every source of the place only where the log does not name one, and the PR says which case applies. In woods the place's sources can lie 30 tiles apart (the repro's slot is 22 tiles from the tree), so "any source of the place" is far looser than five tiles.
+2. **Fix it at the position, not at the meet rule.** Every Checker rule that reads a working villager's tile (meet, hearing, talk reach, hand-overs) reads the same widened position. The test covers meet and at least one other reach rule.
+3. **The test plants the misses.** A meeting one tile beyond every accepted spot is flagged, and so is (where condition 1 applies) one from a spot of a source other than the villager's own. The repro's true meeting passes.
+- **Addendum, 2026-12-10T20:00Z (on the economy thread's 19:59Z report, w5 39ca678):** accepted as built. No event names the source a villager works now, because it moves on from a spent or full source without an event. So the sound bound is the villager's slot, or any spot of a source of its own trade's kind at its place, and the PR says this applies everywhere. It is loose at 400 villagers (every tree in the woods), and I accept that while `work` is off. If a later numbered work step changes work worlds' logs anyway, it adds a "took up source N" event and the Checker binds to that source. That is to be done before `work` joins --sandbox (step 9), and it takes no number of its own.
+
+## Steering on bar 2's at-cap half (2026-12-10T20:28Z)
+
+Read: results/raw/economy-1/balance/step4/stageA/ (scores, effects.txt). **The change is accepted, under my 12:22Z point 4: it came back here with the numbers that forced it.**
+
+- The full stall is the buffer's resting state. Buyers go to makers first, and the stall takes only what a maker can't hold. So across 600 points and every stall cap, it sits either at its cap or empty, and on two healthy points it was at its cap on every tick while wood made and used agreed (38 and 38). The at-cap half measures the stall's design, not the point.
+- **Bar 2 now gates on the empty half only**: wood, axe and hoe stalls each empty on at most 25% of day-ends, on every seed. At-cap is reported. Today never runs empty, so bar 2 now passes today and joins bars 1 and 6 as a named do-no-harm guard. The read and the step 4 card say so.
+- **The glut the at-cap half was meant to catch gets its own report.** For each good, report the makers' share of their workplace hours spent stopped at a full hold. Bar 5 prices that only while a stopped maker stays at its workplace, because pay counts hours at the workplace. The read states whether makers stopped at hold stay or leave. If they leave, bar 5 does not price the glut, and the share comes back here before stage C.
+- From step 5, a stall drawn on by price may make at-cap mean something again. Step 5's design says whether it does.
+
+Bar 1 against bar 5 at 25 villagers: noted, no ruling. The designed grid (one fast woodcutter, high wood use) is the right next look. If it finds nothing, bring bar 5 back with its numbers, as you plan. Also name on the card how far the goods share is from 30% (stage A median 0.105, p90 0.19). It ranks at step 4 and gates from step 5, so the gap is step 5's to close.
+- **Addendum, 2026-12-10T20:30Z (on the economy thread's 20:29Z numbers, w5 6bba2b6):** my condition is met, because stopped makers stay at their workplace. The glut is not priced for the toolmaker, though: its minted wage pays its stopped hours, so 90% stopped still reads as 4.85 an hour. At step 4, the stopped share goes on every stage B and C row and on the card, beside pay, but it neither gates nor ranks. From step 5 the wage goes, and bar 5 prices it for every trade. **Step 5's design must say what a maker does with the hours it can't sell** (another trade, work for kin, or its own free time), because a closed loop where the goods trades stand idle about 90% of their hours makes a world of people standing still. The card states the gap plainly: at today's settings the goods trades need about a tenth of the labour they hold.
+
+## Steering on step 4's read (2026-12-10T22:29Z)
+
+Read: results/raw/economy-1/balance/step4/read.md (about 2,500 screen worlds, $0). The finding stands as the economy thread states it. **The number of woodcutters and toolmakers does not follow the wood and tools the village uses.** That is a rule, not a number, so a search over numbers cannot find it. At 100 villagers the chain keeps 1 to 2 woodcutters and about 2 toolmakers busy, and the draw gives 2 to 16 and 8 to 27, who stand stopped for 82 to 88% of their hours.
+
+1. **Bar 5 stays a gate, so step 4 closes with no chosen point.** Defaults stay today's. I don't ungate a frozen bar because nothing passes it. That would turn the bar into a description of whatever won. The woodcutter half is step 4's finding, and the step 4 card says so in one line: "no setting passes; labour doesn't follow demand; step 5 fixes the rule". g0394 becomes **step 5's reference point**: the settings its sizing starts from. It is not a default, and it does not "pass step 4".
+2. **The cut sweep on g0394 is accepted as proposed, as a fault sweep and step 5's baseline, not as stage C.**
+   - Checked runs with a replay from the saved log, at 25 and 100 villagers, on seeds 1 to 6.
+   - Both greedy players.
+   - Every gated shock and the cold start at 25 and 100 villagers, on seeds 1 to 6.
+   - 400 villagers twice: once checked and once unchecked for 60 days.
+   
+   Held-out seeds, the 400-villager shocks, the 96-day run and the 1,000-villager run wait for a chosen point. **The 12-day cold-start gate moves to the first search that chooses a point, step 7.** Step 5 must still show that the cold start heals under its own rules (16:39Z), measured against this sweep. Any Checker violation goes to the fault route as at 19:49Z.
+3. **Step 5's design leads with (b), labour that follows demand. (a) is a search setting, not a fix.**
+   - A count drawn once from expected wood use can't answer a shock, a change in wear or a growing village, and step 7 runs from 25 to 1,000 villagers. It also couples genesis to the settings. So the woodcutter base, crafters or wood users, goes into the stake as the setting I named at 14:18Z, and step 7 searches it.
+   - **(b) is built as the plan's rules require.** The physics is engine rules: a villager may work another trade's source (reach, stock, timed work and a bare-hand pace without that trade's tool), and it is paid only by what it makes and sells. The choice is a decision, so it is a menu act at step 8. Until then the rule fallback takes it: a maker stopped at a full hold, with a short good in reach. No new standing rule decides for the mind (Steering 09:24Z: future economic acts are new menu acts the engine checks).
+   - **Order: (b) is step 5a, the next free number. Closing the coin loop is step 5b.** Taking the minted wage away first would cut a toolmaker's coin by 72 to 92% while 88% of its hours are idle. Each part sends its design here first and sizes at $0 first. 5a's sizing reports stopped share, busy makers against head count, and bar 5 on g0394 at 25 and 100 villagers. "Busy" splits waiting at an empty source from working, because counting the wait as busy overstates demand.
+   - The 16:39Z need (a maker short of an input's price needs a path without minted coin) and the 20:30Z need (what a maker does with hours it can't sell) both belong to 5a. The second is 5a itself.
+
+The finding goes to joon in plain words from the economy thread, in its own thread, as a result. It needs no decision: joon's 11:34Z go covers the plan's order, and this keeps the order.

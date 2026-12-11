@@ -5,7 +5,8 @@ at one trade's work, held, sold from the maker's own stock, and used up. A new g
 (sim_economy.py: Economy._make_good, _use_inputs, _goods_due, _goods_trade; sim_sickness.py: the dose) read the
 row and never name a good.
 
-  maker   the trade whose finished work makes the good. A trade makes at most one good.
+  maker   the trade whose finished work makes the good. A trade makes at most one good, but where a good is split
+          (step 3b, below): then the rules go by the good and not by its maker.
   work    finished units of the maker's work one unit takes.
   hold    the maker makes no more while it holds this many.
   use     what uses a unit up. "work": a working day of each trade in `users` uses one, and without one that day's
@@ -26,13 +27,18 @@ GOODS = {
              "words": {"one": "1 wood", "many": "%d wood", "bare": "wood"}},
     "tools": {"maker": "crafter", "work": 1, "hold": 6, "use": "work", "users": ("farmer", "trader", "healer"),
               "price": 1, "words": {"one": "1 tool", "many": "%d tools", "bare": "tools"}},
+    "hoe": {"maker": "crafter", "work": 1, "hold": 6, "use": "work", "users": ("farmer",), "price": 5,
+            "words": {"one": "1 hoe", "many": "%d hoes", "bare": "hoes"}},
+    "axe": {"maker": "crafter", "work": 1, "hold": 2, "use": "work", "users": ("woodcutter",), "price": 5,
+            "words": {"one": "1 axe", "many": "%d axes", "bare": "axes"}},
     "remedy": {"maker": "healer", "work": 1, "hold": 3, "use": "sick",
                "users": ("farmer", "crafter", "trader", "healer", "guard"), "price": 3,
                "words": {"one": "1 remedy", "many": "%d remedies", "bare": "remedies"}},
 }
 USES = ("work", "sick")
 RULE_FIELDS = ("maker", "work", "hold", "use", "users", "price")
-assert len({row["maker"] for row in GOODS.values()}) == len(GOODS), "a trade makes at most one good"
+BASE = ("wood", "tools", "remedy")  # a new world's goods; the hoe and the axe come with the split key (step 3b)
+assert len({GOODS[g]["maker"] for g in BASE}) == len(BASE), "a trade makes at most one good"
 assert all(row["use"] in USES for row in GOODS.values())
 
 # The world's parameters for goods, as genesis records them under stakes["goods"] (a world without the key has
@@ -46,7 +52,7 @@ assert all(row["use"] in USES for row in GOODS.values())
 # Sized on the stub (results/raw/economy-1/step1/read.md: 6 seeds, 24 days, 100 villagers, against the world without
 # goods): produce -0.4% to +4.4%, the food bar on every seed, the ledger balanced on every tick.
 DEFAULTS = {"start": 2, "first": 1, "ahead": 2, "cure_days": 1, "immune_days": 7,
-            "items": {g: {k: list(row[k]) if k == "users" else row[k] for k in RULE_FIELDS} for g, row in GOODS.items()}}
+            "items": {g: {k: list(GOODS[g][k]) if k == "users" else GOODS[g][k] for k in RULE_FIELDS} for g in BASE}}
 
 
 # economy-1 step 3a: the goods stall, an optional key of the goods stake (`stall`); a world without it has none, and
@@ -135,6 +141,20 @@ WEAR_DEFAULTS = {"tools": {"lasts": 12, "takes": {"wood": 1}, "stock": 4}}
 WEAR_USERS = {"tools": ("farmer", "woodcutter")}
 WEAR_PRICE = {"tools": 5}
 DAY_WORK = 5  # units of bench work a working day is taken to hold, for the size of a wearing good's stall only
+
+# make-work-real step 3b: each trade's own tool. An optional key of the goods stake (`split`), in a world with `wear`:
+# a row for each good that is split, naming the goods that take its place (genesis records it; the items and the wear
+# rows then hold those goods and not the one they replace). Here the one `tools` good becomes the hoe a farmer works
+# with and the axe a woodcutter cuts with, both made at the toolmaker's bench, each of wood. So a trade makes more
+# than one good, and in a split world the rules go by the good: a villager's need is the good's own name (in a world
+# without the key it is the maker's trade, as before), a buyer goes to a maker of that good and buys that good, and a
+# maker's finished unit goes to the good of its own it holds fewest of (then the one its stall is shortest of).
+# First settings, for the balance search: a hoe is 3a's tool (12 plot units); an axe lasts 8 units of bench work,
+# which is 16 units at a tree: about four days of a woodcutter cutting all day, and two weeks and more on the stub's
+# settled village, where a woodcutter cuts what sells (9 axes worn by 7 woodcutters in 24 days at 100 villagers); a
+# maker holds 2 axes, since a village has few woodcutters and each axe held is a wood out of use.
+SPLIT_DEFAULTS = {"tools": ["hoe", "axe"]}
+SPLIT_WEAR = {"hoe": {"lasts": 12, "takes": {"wood": 1}, "stock": 4}, "axe": {"lasts": 8, "takes": {"wood": 1}, "stock": 4}}
 SOURCE_WORDS = {"tree": {"name": "the tree", "work": "Cut wood from this tree", "doing": "cutting wood"},
                 "plot": {"name": "the field plot", "work": "Work this plot", "doing": "working the plot"}}
 
@@ -162,11 +182,26 @@ def wear_items(items: dict, wear: dict) -> dict:
     return out
 
 
+def split_items(cfg: dict, split: dict) -> dict:
+    """The goods stake in a world where a good is split: its row and its wear row give way to the rows of the goods
+    that take its place (GOODS and SPLIT_WEAR), used by the trades the world has, in the table's order."""
+    trades = {row["maker"] for row in cfg["items"].values()} | {u for row in cfg["items"].values() for u in row["users"]}
+    items = {g: row for g, row in cfg["items"].items() if g not in split}
+    wear = {g: row for g, row in cfg["wear"].items() if g not in split}
+    for parts in split.values():
+        for g in parts:
+            items[g] = {k: [u for u in GOODS[g][k] if u in trades] if k == "users" else GOODS[g][k] for k in RULE_FIELDS}
+            wear[g] = {**SPLIT_WEAR[g], "takes": dict(SPLIT_WEAR[g]["takes"])}
+    return ordered({**cfg, "items": items, "wear": {g: wear[g] for g in GOODS if g in wear},
+                    "split": {g: list(parts) for g, parts in split.items()}})
+
+
 def stake(stall: bool = False, purse: bool = False, choose: bool = False, work: bool = False,
-          wear: bool = False) -> dict:
+          wear: bool = False, split: bool = False) -> dict:
     """A new world's goods stake: DEFAULTS, with the goods stall's STALL_DEFAULTS, the household purse (step 3b,
     `purse`: 1), work at sources (WORK_DEFAULTS, with the items work_items makes of them) and tools that wear
-    (WEAR_DEFAULTS, with the items wear_items makes of them; it needs `work`) when asked for."""
+    (WEAR_DEFAULTS, with the items wear_items makes of them; it needs `work`) when asked for, and each trade's own
+    tool (SPLIT_DEFAULTS, split_items; it needs `wear`)."""
     cfg = {k: ({g: {f: list(v) if f == "users" else v for f, v in row.items()} for g, row in v.items()}
                if k == "items" else v) for k, v in DEFAULTS.items()}
     if work:
@@ -175,6 +210,8 @@ def stake(stall: bool = False, purse: bool = False, choose: bool = False, work: 
     if wear:
         r = {g: {**row, "takes": dict(row["takes"])} for g, row in WEAR_DEFAULTS.items()}
         cfg = {**cfg, "items": wear_items(cfg["items"], r), "wear": r}
+    if split:  # step 3b: the hoe and the axe in place of tools (it needs `wear`)
+        cfg = split_items(cfg, SPLIT_DEFAULTS)
     return {**cfg, **({"stall": dict(STALL_DEFAULTS)} if stall else {}), **({"purse": 1} if purse else {}),
             **({"choose": 1} if choose else {})}
 
@@ -213,7 +250,7 @@ def _is_int(v) -> bool:
 def check(cfg) -> str | None:
     """Why `cfg` can't be a world's goods stake, or None."""
     counts = (("start", 0), ("first", 0), ("ahead", 1), ("cure_days", 0), ("immune_days", 0))
-    if not isinstance(cfg, dict) or set(cfg) - {"stall", "purse", "choose", "coin_pct", "work", "wear"} != {k for k, _ in counts} | {"items"}:
+    if not isinstance(cfg, dict) or set(cfg) - {"stall", "purse", "choose", "coin_pct", "work", "wear", "split"} != {k for k, _ in counts} | {"items"}:
         return "goods: start, first, ahead, cure_days, immune_days and items"
     stall = cfg.get("stall")
     if "stall" in cfg and not (isinstance(stall, dict) and set(stall) == set(STALL_DEFAULTS)
@@ -236,10 +273,26 @@ def check(cfg) -> str | None:
                 and all(isinstance(u, str) for u in row["users"]) and len(set(row["users"])) == len(row["users"])
                 and all(_is_int(row[k]) and row[k] >= 1 for k in ("price", "work", "hold"))):
             return f"goods: {g} needs a maker, a use of {USES}, its users, and a price, work and hold of 1 or more"
-    if len({row["maker"] for row in items.values()}) != len(items):
+    why = _split_check(cfg, items) if "split" in cfg else None
+    parts = {g for ps in cfg["split"].values() for g in ps} if "split" in cfg and why is None else set()
+    if why is None and len({row["maker"] for g, row in items.items() if g not in parts}) != len(items) - len(parts):
         return "goods: a trade makes at most one good"
-    why = _work_check(cfg["work"], items) if "work" in cfg else None
+    why = why or (_work_check(cfg["work"], items) if "work" in cfg else None)
     return why or (_wear_check(cfg, items) if "wear" in cfg else None)
+
+
+def _split_check(cfg, items) -> str | None:
+    """Why `cfg["split"]` can't be the goods stake's split key, or None."""
+    split = cfg["split"]
+    if "wear" not in cfg:
+        return "goods: split needs wear (each trade's tool is one that wears)"
+    if not (isinstance(split, dict) and split and set(split) <= set(SPLIT_DEFAULTS) and not set(split) & set(items)
+            and all(isinstance(ps, list) and ps == SPLIT_DEFAULTS[g] and set(ps) <= set(items) & set(cfg["wear"])
+                    and len({(items[p]["maker"], items[p]["work"], items[p]["use"]) for p in ps}) == 1
+                    for g, ps in split.items())):
+        return (f"goods: split is rows of {SPLIT_DEFAULTS}: the goods in a split good's place are items that wear, of "
+                f"one maker, and the split good is no item")
+    return None
 
 
 def _wear_check(cfg, items) -> str | None:
@@ -247,8 +300,8 @@ def _wear_check(cfg, items) -> str | None:
     wear = cfg["wear"]
     if "work" not in cfg:
         return "goods: wear needs work (tools are made of what the sources give)"
-    if not (isinstance(wear, dict) and wear and set(wear) <= set(WEAR_DEFAULTS) & set(items)):
-        return f"goods: wear is rows for the goods {tuple(WEAR_DEFAULTS)}"
+    if not (isinstance(wear, dict) and wear and set(wear) <= (set(WEAR_DEFAULTS) | set(SPLIT_WEAR)) & set(items)):
+        return f"goods: wear is rows for the goods {tuple(WEAR_DEFAULTS) + tuple(SPLIT_WEAR)}"
     for g, row in wear.items():
         if not (isinstance(row, dict) and set(row) == {"lasts", "takes", "stock"} and items[g]["use"] == "work"
                 and all(_is_int(row[k]) and row[k] >= 1 for k in ("lasts", "stock"))

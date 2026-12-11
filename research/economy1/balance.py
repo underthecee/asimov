@@ -62,9 +62,10 @@ def stakes(point: dict) -> dict:
     st["goods"] = {**json.loads(json.dumps(DEFAULTS)), "stall": dict(STALL_DEFAULTS), "purse": 1}
     if point.get("work"):  # make-work-real step 2: sources and timed work (the point key "work": 1)
         from asiimov.goods import stake
-        st["goods"] = json.loads(json.dumps(stake(True, True, work=True, wear=bool(point.get("wear")))))
+        st["goods"] = json.loads(json.dumps(stake(True, True, work=True, wear=bool(point.get("wear")),
+                                                    split=bool(point.get("split")))))
     for path, v in point.items():  # step 3a: tools that wear and are made of wood (the point key "wear": 1, with "work")
-        if path.startswith("const.") or path in ("work", "wear"):
+        if path.startswith("const.") or path in ("work", "wear", "split"):  # step 3b: "split": 1, the hoe and the axe
             continue
         *way, last = path.split(".")
         at = st
@@ -112,6 +113,10 @@ def run(seed, agents=100, days=60, warm=12, point=None, shock=None, shock_day=36
     empty, full, stock_at = Counter(), Counter(), {}
     coin_at, mid = {}, warm + (days - warm) // 2
     stock = lambda g: sum(a["inv"][g] for a in ag) + sim.state["goods_stall"][g]["stock"]
+
+    def gone(a, g):  # a shock takes a tool with its wear: the holder's next one is new (until 2026-12-10 18:15Z the
+        if g in a.get("wear", {}):  # wear stayed behind, so the first tool bought after a shock broke early)
+            a["wear"][g] = 0
     day = {}
     while sim.state["tick"] < days * TICKS_PER_DAY:
         t = sim.state["tick"]
@@ -129,12 +134,14 @@ def run(seed, agents=100, days=60, warm=12, point=None, shock=None, shock_day=36
                     for a in ag[::3]:
                         for g in work_goods:
                             a["inv"][g] = 0
+                            gone(a, g)
                     for g in work_goods:
                         sim.state["goods_stall"][g]["stock"] -= sim.state["goods_stall"][g]["stock"] // 3
                 elif shock == "cold":  # a cold start: every work good gone from every hand and stall (Steering
                     for a in ag:       # 2026-12-10 14:21Z: the wood, tools, wood loop must not lock)
                         for g in work_goods:
                             a["inv"][g] = 0
+                            gone(a, g)
                     for g in work_goods:
                         sim.state["goods_stall"][g]["stock"] = 0
                 elif shock == "nudge":  # a control: one coin gone from one hand, to see how far a twin drifts alone
@@ -286,13 +293,15 @@ def table(worlds):
     for w in sorted(worlds, key=lambda w: (w["agents"], bool(w["shock"]), w["shock"] or "", w["seed"])):
         g, pay = w["goods"], {r: p["coin_an_hour"] for r, p in w["pay"].items()}
         earn = {r: v for r, v in pay.items() if r != "guard"}
+        tl = [x for x in ("tools", "hoe", "axe") if x in g]  # step 3b: a split world's tools are the hoe and the axe
         stuck = lambda x: max(g[x]["stall_empty_days"], g[x]["stall_full_days"])  # noqa: E731
         rows.append(" | ".join(str(x) for x in (
             f"{w['agents']} v seed {w['seed']}" + (f" shock {w['shock']}" if w["shock"] else ""),
             f"{w['hungry']['share']:.1%}", f"{w['bare']['share']:.1%}",
             f"{w['hungry']['food_made'] / w['hungry']['meals']:.2f}",
-            f"{g['wood']['made']}/{g['wood']['used']}", f"{g['tools']['made']}/{g['tools']['used']}",
-            f"{stuck('wood'):.0%}, {stuck('tools'):.0%}", f"{w['coin']['drift_last_half']:+.1%}",
+            f"{g['wood']['made']}/{g['wood']['used']}",
+            " ".join(f"{g[x]['made']}/{g[x]['used']}" for x in tl),
+            f"{stuck('wood'):.0%}, " + " ".join(f"{stuck(x):.0%}" for x in tl), f"{w['coin']['drift_last_half']:+.1%}",
             f"{w['coin']['top_tenth_share']:.0%}", f"{w['coin']['p10'] / w['coin']['meal']:.1f}",
             f"{w['flow']['goods_share']:.0%}", f"{max(earn.values()) / max(0.01, min(earn.values())):.2f}",
             " ".join(f"{r[:4]} {v}" for r, v in sorted(pay.items())),

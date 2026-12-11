@@ -162,6 +162,7 @@ const WHY := {
 		"no room": "there is no room to work here",
 		"all you can carry": "you hold all of it you can carry",
 		"makes nothing": "they make nothing to sell",
+		"not their good": "they don't make that",
 		"no use for it": "they have no use for it",
 		"took remedy": "you take a remedy",
 		"not sick": "you aren't sick",

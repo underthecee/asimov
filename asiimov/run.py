@@ -59,6 +59,8 @@ def main():
                     "act at a source (trees, field plots); woodcutters cut the wood (sim_work.py)")
     ap.add_argument("--goods-wear", action="store_true", help="make-work-real step 3a, with --goods --goods-work: "
                     "tools wear out and are made of wood (goods.py, `wear`)")
+    ap.add_argument("--goods-split", action="store_true", help="make-work-real step 3b, with --goods --goods-work "
+                    "--goods-wear: the hoe and the axe in place of tools (goods.py, `split`)")
     ap.add_argument("--living", action="store_true", help="living-1, a new world only: villagers get turns of their "
                     "own (sim_living.py)")
     ap.add_argument("--living-who", type=int, default=0, help="with --living: how many villagers (0: everyone)")
@@ -82,7 +84,8 @@ def main():
         args.mind = (persist.config(args.out).get("mind") if args.resume else None) or "stub"
     goods = None
     if args.goods:
-        goods = goods_stake(args.goods_stall, args.goods_purse, args.goods_choose, args.goods_work, args.goods_wear)
+        goods = goods_stake(args.goods_stall, args.goods_purse, args.goods_choose, args.goods_work, args.goods_wear,
+                            args.goods_split)
         if args.goods_coin_pct is not None:
             goods["coin_pct"] = args.goods_coin_pct
         for kv in (args.goods_price or "").split(","):

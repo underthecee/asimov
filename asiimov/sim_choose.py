@@ -51,7 +51,7 @@ class Choose:
         body) who hold a unit of the good."""
         ag, good = self.state["agents"], self._good_of(need)
         fam = self.state["families"][a["family"]]["members"]
-        makers = [o for o in ag if o["role"] == need and o["family"] != a["family"] and o["id"] != a["id"]
+        makers = [o for o in ag if o["role"] == self._maker_of(need) and o["family"] != a["family"] and o["id"] != a["id"]
                   and not self._possessed(o)]  # a body the player holds sells by the player's answer (the rule's path)
         kin = [ag[m] for m in fam if m != a["id"] and not self._possessed(ag[m]) and ag[m]["inv"][good] > 0]
         day = self.state["tick"] // TICKS_PER_DAY
@@ -76,13 +76,13 @@ class Choose:
         row = self._goods()["items"][good]
         price = self._good_price(good)
         ill = self.state.get("sick", {}).get("ill", {})
-        own = self._good_of(a["role"])
+        own = " and ".join(bare(g) for g in self._goods_made(a["role"]))  # step 3b: a maker of two goods names both
         if good in self._wear():  # step 3a: a tool that wore out
             lack = (f"You have no {bare(good)} in hand. Without {bare(good)} your work goes at half pace, and you "
                     f"earn less.")
         elif self._takes(a, good):  # step 3a: what its own good is made of
-            lack = (f"You have no {bare(good)} to make {bare(own)} of. Without {bare(good)} you make none."
-                    if self._lacks(a, need) else f"You are running low on {bare(good)} to make {bare(own)} of.")
+            lack = (f"You have no {bare(good)} to make {own} of. Without {bare(good)} you make none."
+                    if self._lacks(a, need) else f"You are running low on {bare(good)} to make {own} of.")
         elif row["use"] == "work":
             lack = (f"You have no {bare(good)} left for tomorrow's work. Without {bare(good)} your work goes at half "
                     f"pace, and you earn less." if self._ahead(a, need) < 1 else
@@ -209,7 +209,7 @@ class Choose:
         b = self.state["agents"][p["who"]]
         if b["asleep"]:
             return "wait"
-        if p["act"] in ("buy", "stock_up", "haggle", "barter") and b["role"] == need:
+        if p["act"] in ("buy", "stock_up", "haggle", "barter") and b["role"] == self._maker_of(need):
             sup, load = a.setdefault("suppliers", {}), self.state["trade_load"]
             if sup.get(need) != b["id"]:  # the rule's customer counts follow the mind's pick, as _supplier's own
                 if sup.get(need) is not None and load.get(str(sup[need]), 0) > 0:
