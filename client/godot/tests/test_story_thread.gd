@@ -235,6 +235,79 @@ func _init() -> void:
 	check(thread(me, v, [], {}, t)["kind"] == "quiet_morning", "a neighbour gone from sight, yet still their fever")
 	v["present"] = [{"id": 5, "name": "Bo Lumi", "sick": true, "asleep": true}]
 	check(thread(me, v, [], {})["kind"] == "quiet_morning", "a neighbour asleep is no fever to tend")
+	var seen_sick := base.duplicate()
+	seen_sick["seen"] = [{"id": 5, "name": "Bo Lumi", "sick": true, "place": "well"}]
+	t = thread(me, seen_sick, [], {})
+	check(t["kind"] == "sick" and t["id"] == "sick:5" and t["headline"] == "Bo is feverish",
+			"a sick neighbour in sight fell back to quiet_morning: " + str(t))
+	seen_sick["goods"] = {"remedy": 1}
+	t = thread(me, seen_sick, [], {})
+	check(t["target_id"] == 5 and t["target_place"] == "well", "sick neighbour in sight lost their place: " + str(t))
+	# distant `seen` omits `asleep`: a sick villager standing inside a house_* from afar is not assumed awake
+	var seen_house := base.duplicate()
+	seen_house["seen"] = [{"id": 5, "name": "Bo Lumi", "sick": true, "place": "house_2"}]
+	check(thread(me, seen_house, [], {})["kind"] == "quiet_morning", "distant sick sleeper in house counted as awake")
+
+	# 8b. Unmended broken words beat quiet_morning and settle only when mended.
+	var broke_evs := [contract(40, 5, 1, 5, {"coin": 2}, 20),
+			{"id": 41, "kind": "breach", "tick": 22, "actor": 1, "data": {"contract": 40, "clause": 0, "to": 5}}]
+	t = thread(me, base, broke_evs, {})
+	check(t["kind"] == "broken_word" and t["id"] == "broke:5" and t["headline"] == "Make good with Bo"
+			and t["beat"] == 1 and not t["done"], "unmended broke_to: " + str(t))
+	v = base.duplicate()
+	v["present"] = [{"id": 5, "name": "Bo Lumi"}]
+	check(thread(me, v, broke_evs, {}, t)["beat"] == 2, "broke_to in reach")
+	t = thread(me, v, broke_evs, {5: true}, t)
+	check(t["beat"] == 3 and t["beat_text"] == "Settle or clear the air", "broke_to talked: " + str(t))
+	var mended_evs := broke_evs + [{"id": 42, "kind": "mended", "tick": 32, "actor": 1,
+			"data": {"contract": 40, "clause": 0, "breach": 41, "to": 5}}]
+	v["tick"] = 32
+	done = thread(me, v, mended_evs, {5: true}, t)
+	check(done["done"] and done["id"] == "broke:5" and done["beat_text"] == "Made good with Bo",
+			"broke_to mended: " + str(done))
+	var broken_by_evs := [contract(43, 5, 4, 1, {"food": 1}, 20),
+			{"id": 44, "kind": "breach", "tick": 22, "actor": 4, "data": {"contract": 43, "clause": 0, "to": 1}}]
+	t = thread(me, base, broken_by_evs, {})
+	check(t["kind"] == "broken_word" and t["id"] == "broken_by:4" and t["headline"] == "Ari broke their word",
+			"unmended broken_by: " + str(t))
+
+	# 8c. Real shortages (out of food, or trade good needed) beat quiet_morning and settle once stocked.
+	var no_food := base.duplicate()
+	no_food["food"] = 0
+	no_food["coin"] = 10
+	no_food["food_price"] = 4
+	t = thread(me, no_food, [], {})
+	check(t["kind"] == "shortage" and t["id"] == "shortage:food" and t["headline"] == "Out of food"
+			and t["target_place"] == "market", "out of food with coin: " + str(t))
+	var fed := no_food.duplicate()
+	fed["food"] = 1
+	done = thread(me, fed, [], {}, t)
+	check(done["done"] and done["beat_text"] == "Food in hand", "out of food settled: " + str(done))
+	var broke_hungry := base.duplicate()
+	broke_hungry["food"] = 0
+	broke_hungry["coin"] = 0
+	broke_hungry["food_price"] = 4
+	broke_hungry["present"] = [ari]
+	t = thread(me, broke_hungry, [], {})
+	check(t["kind"] == "shortage" and t["target_id"] == 4 and "neighbour" in t["beat_text"],
+			"out of food with no coin: " + str(t))
+	var need_tools := base.duplicate()
+	need_tools["need"] = ["tools"]
+	t = thread(me, need_tools, [], {})
+	check(t["kind"] == "shortage" and t["id"] == "shortage:tools" and t["headline"] == "Short of tools"
+			and t["target_place"] == "market", "short of trade good: " + str(t))
+	var stocked := base.duplicate()
+	stocked["need"] = []
+	done = thread(me, stocked, [], {}, t)
+	check(done["done"] and done["beat_text"] == "Stocked up", "shortage good settled: " + str(done))
+	# shortage gives way to higher stakes (fire / sick)
+	var sick_and_short := need_tools.duplicate()
+	sick_and_short["sick"] = 1
+	check(thread(me, sick_and_short, [], {})["kind"] == "sick", "shortage overrode fever")
+	var s_food := Story.starters({"kind": "shortage", "id": "shortage:food"}, 4, "Ari Kaor", {}, [], {}, base, 1)
+	check(s_food[0]["label"] == "Ask for food", "shortage food starter: " + str(s_food))
+	var s_tools := Story.starters({"kind": "shortage", "id": "shortage:tools"}, 4, "Ari Kaor", {}, [], {}, base, 1)
+	check(s_tools[0]["label"] == "Ask about tools", "shortage good starter: " + str(s_tools))
 
 	# 9. The same inputs give the same thread; a long name keeps the headline short.
 	check(thread(me, asked, stakes, {}) == thread(me, asked, stakes, {}), "the same inputs, two threads")

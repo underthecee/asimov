@@ -1,4 +1,4 @@
-"""living-1's weight in calls (Steering 2026-12-10 16:30Z, condition 6: reported, not gated). $0, stub minds.
+"""living-1's and living-2's weight in calls (Steering 2026-12-10 16:30Z, condition 6: reported, not gated). $0, stub minds.
 
 Each world is `asiimov.live --sandbox`'s (the preset's stakes, read by research/economy1/play/check-sandbox-free.py's
 preset_stakes) with no player, run for --days, once without the `living` stake and once with each --arm. Counted from
@@ -20,7 +20,7 @@ from asiimov.minds import StubMind  # noqa: E402
 from asiimov.sim import TICKS_PER_DAY  # noqa: E402
 
 ARMS = {"off": None, "all-self": {"who": 0, "triggers": "self"}, "all-clock": {"who": 0, "triggers": "clock"},
-        "5-self": {"who": 5, "triggers": "self"}}
+        "5-self": {"who": 5, "triggers": "self"}, "all-both": {"who": 0, "triggers": "both"}}
 
 
 def pct(xs, p):

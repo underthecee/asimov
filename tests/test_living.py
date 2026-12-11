@@ -1,5 +1,5 @@
 """living-1 (joon 2026-12-10 16:23Z; Steering 16:30Z, plan/living-main-steering.md): a villager's own turn, behind the
-`living` stake. A world without the stake is engine 100's but the name (the golden hash in test_world.py). With it: the
+`living` stake. A world without the stake is engine 101's but the name (the golden hash in test_world.py). With it: the
 turn and dawn calls go through _commit's second round and replay from the saved log; every act on the turn's menu is
 the engine's to check (`remind` only where the ledger holds a debt to the villager, `talk` moves nothing); no rule
 talk draws a villager inside an exchange; a line is answered once."""
@@ -18,7 +18,7 @@ from asiimov.minds import MindReply, StubMind
 from asiimov.params import generate_population
 from asiimov.replay import replay
 from asiimov.sim import TICKS_PER_DAY, WORKPLACE, Sim
-from asiimov.sim_living import ATTEMPT, LIVING_DEFAULTS, NO_OPEN, living_check, living_stake
+from asiimov.sim_living import ATTEMPT, LIVING_DEFAULTS, LIVING_MORE, NO_OPEN, living_check, living_stake
 import test_contracts
 from test_contracts import DUSK, force, promise
 from test_relay import stakes as relay_stakes
@@ -561,7 +561,7 @@ def test_the_stub_and_a_failed_reply_keep_every_invariant(tmp_path):
 
 
 # ---------------------------------------------------------------------- beside typed-acts (engine 100)
-@pytest.mark.parametrize("triggers", ["self", "clock"])
+@pytest.mark.parametrize("triggers", ["self", "clock", "both"])
 def test_typed_readings_and_villagers_own_turns_share_a_ticks_second_round_and_replay(triggers, tmp_path):
     """typed-acts' readings and the layer's calls are asked in one round of a tick (Sim._commit): with both on and
     typed-acts' scripted typing player, every invariant holds, a reading lands before the tick's turns, and the
@@ -589,3 +589,286 @@ def test_typed_readings_and_villagers_own_turns_share_a_ticks_second_round_and_r
     assert typed_violations(sim) == [] and living_violations(sim) == [] and check.taps.skipped == 0
     sim.finish()
     through_json(sim, tmp_path)
+
+
+# ---------------------------------------------------------------------- living-2: a villager's own settle, and tensions
+def ledger_village(seed=3, n=40, mind=None, triggers="both", **rows):
+    """A village with promises between villagers (contract-3) and the layer, no player."""
+    pop = generate_population(seed, n)
+    pop["stakes"] = {**relay_stakes(True), "contracts": {"propose": 1, "between": 1}, "meet": dict(S.MEET),
+                     "living": {**living_stake(pop, seed, 0, triggers), **rows}}
+    return Sim(seed, n, mind or StubMind(), genesis=pop)
+
+
+def owing_world(mind, **rows):
+    """The villager has promised the body 3 coin by dusk for 1 food now: an open clause the villager owes."""
+    sim, me, t = played(mind=mind, **rows)
+    force(sim, True)
+    stepped(sim, [promise(t, give={"food": 1}, theirs={"coin": 3}, due=DUSK)], 2)
+    assert sim._owed(t["id"], me["id"])
+    return sim, me, t
+
+
+def settles(req):
+    lf = req.view["life"]
+    return {"action": "settle", "target": lf["owes"][0], "say_to": lf["owes"][0], "say": "Here is the coin I promised."} \
+        if "settle" in lf["offer"] else {}
+
+
+def test_a_living_1_stake_is_still_whole_and_has_no_settle_and_no_tension():
+    pop = generate_population(17, 25)
+    old = dict(LIVING_DEFAULTS)
+    assert living_check(old) is None and living_check({**old, "triggers": "both"})
+    assert living_check({**old, **LIVING_MORE, "triggers": "both"}) is None
+    assert living_check({**old, "settle": 1}) and living_check({**old, **LIVING_MORE, "settle": 2}) \
+        and living_check({**old, **LIVING_MORE, "press": 0})
+    assert living_stake(pop, 17) == {**old, **LIVING_MORE}
+    mind = Turns(settles)
+    sim, me, t = owing_world(mind)
+    cfg = sim.state["stakes"]["living"]
+    for k in LIVING_MORE:
+        del cfg[k]
+    for a in sim.state["agents"]:
+        del a["life"]["raised"]
+    mind.reqs.clear()
+    new = stepped(sim, n=6)
+    assert mind.of("turn", t["id"]) and not [r for r in mind.of("turn") if "settle" in r.view["life"]["offer"]]
+    assert not [e for e in new if e.kind in ("kept", "mended")] and sim._owed(t["id"], me["id"])
+
+
+def test_settle_is_offered_where_the_villager_owes_someone_here_and_hands_over_what_the_ledger_says():
+    mind = Turns(settles)
+    sim, me, t = owing_world(mind)
+    mind.reqs.clear()
+    coin = me["inv"]["coin"]
+    new = stepped(sim, n=5)  # past the exchange the offer opened
+    offered = [r for r in mind.of("turn") if "settle" in r.view["life"]["offer"]]
+    assert offered and {r.agent_id for r in offered} == {t["id"]} and offered[0].view["life"]["owes"] == [me["name"]]
+    now = offered[0].prompt.split("# Now")[1]
+    assert f"You owe {me['name']} 3 coin" in now and "settle hands the person in target" in now
+    kept = [e for e in new if e.kind == "kept"]
+    line = next(e for e in new if e.kind == "spoke" and e.actor == t["id"])
+    receipt = next(e for e in new if e.kind == "receipt" and e.data["action"] == "settle")
+    assert len(kept) == 1 and kept[0].actor == t["id"] and kept[0].data["gives"] == {"coin": 3} \
+        and kept[0].data["to"] == me["id"] and me["inv"]["coin"] == coin + 3
+    assert receipt.data["ok"] and receipt.data["why"] == "settled" and receipt.actor == t["id"]
+    assert line.data["to"] == me["id"] and "held" not in line.data, "the words and the hand-over are one turn's"
+    assert receipt.parents[0] == line.parents[0] and not sim._owed(t["id"], me["id"])
+    # nothing is owed any more: settle leaves the menu
+    mind.reqs.clear()
+    stepped(sim, n=6)
+    assert mind.of("turn", t["id"]) and not [r for r in mind.of("turn") if "settle" in r.view["life"]["offer"]]
+
+
+def test_settle_is_not_offered_to_a_villager_that_does_not_hold_what_it_owes_and_makes_good_a_broken_word_once_it_does():
+    go = []
+    mind = Turns(lambda req: settles(req) if go else {})
+    sim, me, t = owing_world(mind)
+    mind.reqs.clear()
+    for _ in range(TICKS_PER_DAY):
+        t["inv"]["coin"] = 0
+        assert not sim._owes(t, me["id"])
+        stepped(sim)
+        me["sleep_tick"] = t["sleep_tick"] = sim.state["tick"] + 400
+        if [e for e in sim.events if e.kind == "breach" and e.actor == t["id"]]:
+            break
+    offered = [r for r in mind.of("turn") if "settle" in r.view["life"]["offer"]]
+    assert mind.of("turn", t["id"]) and all(r.agent_id == t["id"] and "You carry" in r.prompt and " 0 coin" not in r.prompt.split("# Now")[1].split("\n")[1] for r in offered)
+    assert sim._unmended(t["id"], me["id"]) and not sim._owed(t["id"], me["id"])
+    t["inv"]["coin"] = 5
+    go.append(1)
+    new = []
+    for _ in range(8):
+        new += stepped(sim)
+        if [e for e in new if e.kind == "mended"]:
+            break
+    mended = [e for e in new if e.kind == "mended"]
+    receipt = [e for e in new if e.kind == "receipt" and e.data["action"] == "settle"]
+    assert len(mended) == 1 and receipt and receipt[0].data["why"] == "made good" and receipt[0].actor == t["id"] \
+        and receipt[0].parents[0] == next(e.id for e in new if e.kind == "mind_turn" and e.actor == t["id"]
+                                          and '"settle"' in e.mind["raw_output"])
+    assert not sim._unmended(t["id"], me["id"])
+
+
+def test_a_settle_toward_someone_it_owes_nothing_is_refused_by_the_ledger():
+    def turn(req):
+        lf = req.view["life"]
+        other = [n for n in lf["say_to"] if n not in lf.get("owes", ())]
+        return {"action": "settle", "target": other[0] if other else "nobody"} if "settle" in lf["offer"] else {}
+    mind = Turns(turn)
+    sim, me, t = owing_world(mind)
+    third = next(o for o in sim.state["agents"] if o["place"] == me["place"] and o["id"] not in (me["id"], t["id"])
+                 and not o["asleep"])
+    hold(sim, third["id"])
+    new = stepped(sim, n=5)
+    refused = [e for e in new if e.kind == "receipt" and e.data["action"] == "settle"]
+    assert refused and all(not e.data["ok"] and e.data["why"] == "nothing owed" for e in refused)
+    assert sim._owed(t["id"], me["id"]) and not [e for e in new if e.kind == "kept"]
+
+
+@pytest.mark.parametrize("gone", ["paid", "goods"])
+def test_a_settle_that_lands_after_the_debt_is_paid_or_the_goods_are_gone_moves_nothing(gone):
+    """Steering 2026-12-11 00:45Z (1): a settle is read against the ledger as its reply lands, not as its turn was
+    filed. Between the two, the clause is kept by the villager's own errand (`paid`, Contracts._perform as the rule's
+    delivery calls it) or the coin it owed has left its hands (`goods`): the settle moves nothing and its receipt
+    fails with the ledger's reason."""
+    seen = []
+
+    def turn(req):
+        out = settles(req)
+        if out and not seen:  # the reply is asked here, after the turn was filed and before it lands
+            seen.append(req.view["life"]["owes"])
+            if gone == "paid":
+                rec, i = sim._owed(t["id"], me["id"])[0]
+                sim._perform(rec, i, [])
+            else:
+                t["inv"]["coin"] = 0
+        return out
+    mind = Turns(turn)
+    sim, me, t = owing_world(mind)
+    coin, new = me["inv"]["coin"], []
+    for _ in range(6):
+        e0 = len(sim.events)
+        sim.step([])  # stepped's Checker would read the change made inside the tick as a ledger fault
+        new += sim.events[e0:]
+        assert living_violations(sim, e0) == [] and state_violations(sim) == []
+        if seen:
+            break
+    assert seen == [[me["name"]]]
+    receipt = [e for e in new if e.kind == "receipt" and e.data["action"] == "settle" and e.actor == t["id"]]
+    assert len(receipt) == 1 and not receipt[0].data["ok"]
+    assert receipt[0].data["why"] == ("nothing owed" if gone == "paid" else "nothing to give")
+    kept = [e for e in new if e.kind == "kept"]
+    if gone == "paid":  # the errand's one hand-over, and no second
+        assert len(kept) == 1 and kept[0].parents == [kept[0].data["contract"]] and me["inv"]["coin"] == coin + 3
+    else:
+        assert not kept and me["inv"]["coin"] == coin and sim._owed(t["id"], me["id"])
+
+
+def test_a_villagers_gift_on_its_own_turn_leaves_its_debt_standing():
+    """Steering 2026-12-11 00:45Z (2): a gift never counts against a debt. A villager that owes the body 3 coin and
+    gives it 3 coin on its turn has made a gift; the clause stays open."""
+    mind = Turns(lambda req: {"action": "give_coin", "target": req.view["life"]["owes"][0],
+                              "say_to": req.view["life"]["owes"][0], "say": "Here, have some coin."}
+                 if "settle" in req.view["life"]["offer"] and "give_coin" in req.view["life"]["offer"] else {})
+    sim, me, t = owing_world(mind)
+    coin, new = me["inv"]["coin"], []
+    for _ in range(12):
+        new += stepped(sim)
+        if [e for e in new if e.kind == "receipt" and e.data["action"] == "give_coin" and e.actor == t["id"]
+                and e.data["why"] == "gave"]:
+            break
+    gave = [e for e in new if e.kind == "receipt" and e.data["action"] == "give_coin" and e.actor == t["id"]
+            and e.data["why"] == "gave"]
+    assert gave and gave[0].data["ok"] and me["inv"]["coin"] > coin
+    assert not [e for e in new if e.kind in ("kept", "mended")]
+    (rec, i), = sim._owed(t["id"], me["id"])
+    assert rec["clauses"][i]["what"] == {"coin": 3} and rec["clauses"][i].get("state", "open") == "open"
+
+
+def presses(req):
+    lf = req.view["life"]
+    return {"action": "remind", "target": lf["who_name"], "say": "You promised me 3 coin."} \
+        if lf["why"] == "tension" and "remind" in lf["offer"] else {}
+
+
+def test_a_word_broken_to_a_villager_wakes_it_to_press_for_what_it_is_owed_once_in_press_ticks():
+    mind = Turns(presses)
+    sim, me, t = owed_world(mind)  # the body owes the villager 3 coin by dusk
+    cfg = sim.state["stakes"]["living"]
+    cfg.update({"triggers": "both", "press": 9})
+    while not [e for e in sim.events if e.kind == "breach" and e.actor == me["id"]]:
+        stepped(sim)
+        me["sleep_tick"] = t["sleep_tick"] = sim.state["tick"] + 400
+    assert not [e for e in sim.events if e.kind == "trigger" and e.data["when"] == "tension"], "nothing is late before dusk"
+    bid = sim._unmended(me["id"], t["id"])[-1]
+    mind.reqs.clear()
+    new = stepped(sim, n=12)
+    woke = [e for e in new if e.kind == "trigger" and e.data["when"] == "tension"]
+    assert [e.actor for e in woke] == [t["id"]] * len(woke) and len(woke) == 2
+    assert woke[1].tick - woke[0].tick >= 9 and t["life"]["raised"] == {f"owed:{me['id']}": woke[1].tick}
+    assert woke[0].data == {"when": "tension", "who": me["id"], "do": "", "key": f"owed:{me['id']}", "cites": bid} \
+        and woke[0].parents == [bid]
+    turn = next(r for r in mind.of("turn", t["id"]) if r.view["life"]["why"] == "tension")
+    assert (f"Why it is your turn: {me['name']} promised you 3 coin and has not handed it over, and {me['name']} is "
+            f"here with you.") in turn.prompt
+    said = [e for e in new if e.kind == "spoke" and e.data.get("owed")]
+    assert said and said[0].data["owed"] == [bid] and said[0].data["to"] == me["id"]
+    # once it is made good the tension is gone
+    stepped(sim, [{"kind": "act", "action": "settle", "target": t["id"]}], 1)
+    assert not sim._unmended(me["id"], t["id"])
+    later = stepped(sim, n=12)
+    assert not [e for e in later if e.kind == "trigger" and e.data["when"] == "tension"]
+    # and a tension the ledger does not state is one the Checker names
+    e0 = len(sim.events)
+    sim._emit("trigger", "rule", t["id"], {"when": "tension", "who": me["id"], "do": "", "key": f"owed:{me['id']}",
+                                           "cites": bid}, [bid])
+    t["life"]["raised"][f"owed:{me['id']}"] = sim.state["tick"]
+    assert any("a tension" in x for x in living_violations(sim, e0))
+
+
+def test_a_word_of_its_own_falling_due_wakes_a_villager_that_does_not_hold_what_it_owes():
+    mind = Turns()
+    sim, me, t = owing_world(mind)  # the villager owes the body 3 coin by dusk
+    cfg = sim.state["stakes"]["living"]
+    cfg.update({"triggers": "both", "soon": 12})
+    r, i = sim._owed(t["id"], me["id"])[0]
+    due, new = r["clauses"][i]["due"], []
+    while sim.state["tick"] < due:
+        t["inv"]["coin"] = 0
+        new += stepped(sim)
+        me["sleep_tick"] = t["sleep_tick"] = sim.state["tick"] + 400
+    woke = [e for e in new if e.kind == "trigger" and e.data["when"] == "tension"]
+    assert woke and all(e.actor == t["id"] and e.data["key"] == f"owing:{me['id']}" and due - e.tick <= 12 for e in woke)
+    turn = next(r for r in mind.of("turn", t["id"]) if r.view["life"]["why"] == "tension")
+    assert f"Why it is your turn: you owe {me['name']} 3 coin by dusk today, and you do not have it, and {me['name']} is here with you." \
+        in turn.prompt
+    # self-set moments stay under "both": the turn's reply may set one, and the dawn call is asked
+    assert turn.view["life"]["wait"] == 1
+
+
+def test_a_village_with_tensions_and_settle_runs_clean_and_replays_from_its_saved_log(tmp_path):
+    sim = ledger_village()
+    check = Checker(sim)
+    while sim.state["tick"] < 3 * TICKS_PER_DAY:
+        bad = check.step([])
+        assert bad == [], bad
+    sim.finish()
+    woke = [e.data["key"].split(":")[0] for e in sim.events if e.kind == "trigger" and e.data["when"] == "tension"]
+    paid = [e.data["why"] for e in sim.events if e.kind == "receipt" and e.data["action"] == "settle" and e.data["ok"]]
+    assert woke.count("owed") >= 5 and woke.count("owing") >= 5 and "settled" in paid and "made good" in paid
+    assert [e for e in sim.events if e.kind == "mind_dawn"], "self-set moments beside the tensions"
+    through_json(sim, tmp_path)
+
+
+def test_a_tension_is_read_against_a_clauses_due_time_as_a_missed_delivery_left_it():
+    """A delivery that finds nobody moves its clause's due time (a `missed` event names the new one, or none: owed
+    when the two next meet). The Checker reads a tension against that time, not the contract's first (the first
+    check-1 set with tensions on: seed 3, 25 villagers, 2 lines)."""
+    from types import SimpleNamespace as E
+    from asiimov.invariants import _clause_dues
+    clause = {"by": 4, "to": 7, "kind": "hand", "what": {"food": 1}, "due": 100, "state": "open"}
+    ev = [E(kind="contract", data={"clauses": [clause, {**clause, "by": 7, "to": 4, "due": 90}]}),
+          E(kind="missed", data={"contract": 0, "clause": 0, "to": 7, "due": 172}),
+          E(kind="missed", data={"contract": 0, "clause": 0, "to": 7, "due": None}),
+          E(kind="kept", data={"contract": 0, "clause": 0})]
+    assert _clause_dues(ev, 0, 4, 7, 1) == [100] and _clause_dues(ev, 0, 4, 7, 2) == [172]
+    assert _clause_dues(ev, 0, 4, 7, 3) == [None] and _clause_dues(ev, 0, 4, 7, 4) == []
+    assert _clause_dues(ev, 0, 7, 4, 4) == [90] and _clause_dues(ev, 0, 4, 9, 4) == []
+
+
+def test_a_turn_that_answers_a_line_past_the_last_depth_is_one_the_checker_names():
+    """A line at the stake's last depth is heard and sets no turn. The check-1 tool reads "X said to you" by its
+    words, and two lines with the same words (a stub's, a fake model's "fine") can't be told apart there, so the
+    Checker reads the turn's own parent."""
+    sim = village()
+    stepped(sim, n=TICKS_PER_DAY // 2)
+    deep = sim.state["stakes"]["living"]["max_depth"]
+    mind = {"model": "t", "prompt_hash": "", "prompt_tokens": 0, "output_tokens": 0, "sampling": {}, "finish_reason": "stop",
+            "raw_output": "{}"}
+    for depth, to, bad in ((deep - 1, 2, False), (deep, 2, True), (0, 3, True)):
+        e0 = len(sim.events)
+        said = sim._emit("mind_turn", "mind", 1, {"kind": "turn", "attempt": ATTEMPT["turn"]}, [], mind=mind)
+        sid = sim._emit("spoke", "rule", 1, {"to": to, "text": "fine", "place": None, "depth": depth}, [said])
+        sim._emit("mind_turn", "mind", 2, {"kind": "turn", "attempt": ATTEMPT["turn"]}, [sid], mind=mind)
+        assert any("a turn answers line" in x for x in living_violations(sim, e0)) == bad
