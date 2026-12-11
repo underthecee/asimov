@@ -359,6 +359,12 @@ func _init() -> void:
 	check(is_equal_approx(Keys.live_speed(8, 2.0), 12.0) and is_equal_approx(Keys.live_speed(8, 0.1, 0.0), 0.8), "live_speed past its pace: %s %s"
 			% [Keys.live_speed(8, 2.0), Keys.live_speed(8, 0.1, 0.0)])
 	check(is_equal_approx(Keys.speed(40, 0.05), 2.0) and Keys.PULL_SEND_S < Keys.SEND_S, "speed() changed, or the clean view sends no sooner")
+	# stride-1 (engine 99): welcome.world.stride governs walk speed without outrunning the engine
+	check(Keys.world_stride({}) == 0.0 and is_equal_approx(Keys.world_stride({"world": {"stride": 12}}), 12.0), "world_stride read")
+	check(is_equal_approx(Keys.walk_speed(40, 0.1, 12.0, true, 7.0), 7.0)
+			and is_equal_approx(Keys.walk_speed(40, 0.1, 5.0, true, 7.0), 5.0)
+			and is_equal_approx(Keys.walk_speed(40, 0.1, 12.0, false, 7.0), 12.0)
+			and is_equal_approx(Keys.walk_speed(40, 0.05, 0.0, false, 7.0), 2.0), "walk_speed stride vs legacy")
 	# Lane 8: quick tap moves one crisp tile instead of snapping back; long walk settles on its tile; bounds clamped
 	check(Keys.stop_tile(Vector2(2.2, 3.0), Vector2i(2, 3), Vector2i(1, 0), [-10, -10, 10, 10]) == Vector2i(3, 3), "quick tap snapped back")
 	check(Keys.stop_tile(Vector2(3.6, 3.0), Vector2i(2, 3), Vector2i(1, 0), [-10, -10, 10, 10]) == Vector2i(4, 3), "walk stop tile")
@@ -400,6 +406,11 @@ func _init() -> void:
 	var fp_old: String = Words.plan({"tick": 60, "plan": [{"start_h": 8, "end_h": 12, "activity": "work"}]}, 144, names, true)
 	check("Your body is yours" in fp_empty and "does not run" in fp_old and "work" in fp_old,
 			"free-body plan wording: %s | %s" % [fp_empty, fp_old])
+	check(Inhabitant.talk_placeholder(false, false) == "say something"
+			and "yes/no" in Inhabitant.talk_placeholder(true, false)
+			and "food/coin" in Inhabitant.talk_placeholder(false, true)
+			and "yes/no" in Inhabitant.talk_placeholder(true, true) and "food/coin" in Inhabitant.talk_placeholder(true, true),
+			"talk_placeholder for typed-acts")
 
 	if bad.is_empty():
 		print("game rules: ok (nearest listener, a name directs the line, the chat's lines, the E list, a deal's terms, the status line, the look's contrast)")

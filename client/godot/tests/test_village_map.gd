@@ -91,8 +91,10 @@ func _init() -> void:
 	check(not m.visible, "the map opens by itself")
 	m.toggle()
 	check(m.visible, "M didn't open the map")
+	m.open_pin("market", "Last saw Ari")
+	check(m.visible and m.pinned_place == "market" and m.pinned_label == "Last saw Ari", "open_pin didn't set pin")
 	m.toggle()
-	check(not m.visible, "M again didn't close it")
+	check(not m.visible and m.pinned_place == "", "closing map didn't clear pin")
 	m.free()
 
 	if bad.is_empty():
