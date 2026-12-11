@@ -1220,7 +1220,10 @@ class Contracts:
                        "" if come else said)
         if self._relay() is not None:
             due = clause["due"]  # (the due time the contract was made with: a missed one's later due isn't kept)
-            self._claim(w, o, "late_come" if come else "late", mid, self._due(due) if come else f"{said} {self._due(due)}")
+            # a clause with `at` (plans-1, two-way) is claimed at the place and hour promised, as its kept and broke
+            # claims are (_plan_x); its due, an hour after `at`, is no slot of the day (check 1 v4-7, Steering 09:45Z)
+            when = self._plan_x(clause) if "at" in clause else self._due(due)
+            self._claim(w, o, "late_come" if come else "late", mid, when if come else f"{said} {when}")
         self._close_contact(o, w, mid)
         return mid
 
