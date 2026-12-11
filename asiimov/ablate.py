@@ -37,6 +37,7 @@ import json
 import math
 import os
 import random
+import re
 import sys
 import threading
 import time
@@ -451,6 +452,10 @@ def plan(grid: dict, root: str, price: dict | None = None) -> dict:
 
 # ---- run -----------------------------------------------------------------------------------------------------------
 
+# Steering 2026-12-11 03:31Z: an account or provider refusal (key limit, no credit, provider refused or not found) stops
+# the run; the rows it leaves get no verdict and are never counted as readings
+HALT = re.compile(r"rejected request: (401|402|403|404)")
+
 def run(grid: dict, out: str, cap: float, root: str = ROOT, key: str | None = None) -> dict:
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(out, "grid.json"), "w") as f:
@@ -460,14 +465,14 @@ def run(grid: dict, out: str, cap: float, root: str = ROOT, key: str | None = No
     minds = {c["cell"]: client(grid, c, key) for c in cells(grid)}
     stall_s = grid.get("stall_s", 180)
     lock = threading.Lock()
-    state = {"spent": spent, "stopped": 0, "asked": 0, "ok_at": time.monotonic(), "stalled": False}
+    state = {"spent": spent, "stopped": 0, "asked": 0, "ok_at": time.monotonic(), "stalled": False, "halted": None}
     files = {}
 
     def one(job):
         cell, bench, r, rep = job
         with lock:
             # a hard cap, and a stall stop: no answered call for stall_s seconds (a dead key, a provider gone)
-            if state["spent"] >= cap or state["stalled"] or time.monotonic() - state["ok_at"] > stall_s:
+            if state["spent"] >= cap or state["stalled"] or state["halted"] or time.monotonic() - state["ok_at"] > stall_s:
                 state["stalled"] = state["stalled"] or state["spent"] < cap
                 state["stopped"] += 1
                 return
@@ -484,6 +489,9 @@ def run(grid: dict, out: str, cap: float, root: str = ROOT, key: str | None = No
                        cost=u.get("cost"), error=None)
         except Exception as e:  # noqa: BLE001 - recorded, asked again on the next run
             rec["error"] = f"{type(e).__name__}: {str(e)[:200]}"
+            if HALT.search(rec["error"]):  # a key limit, no credit, a refused provider: stop, never a reading
+                with lock:
+                    state["halted"] = rec["error"][:200]
         rec["latency_s"] = round(time.monotonic() - t0, 4)
         p = _path(out, cell, bench)
         with lock:
@@ -504,11 +512,38 @@ def run(grid: dict, out: str, cap: float, root: str = ROOT, key: str | None = No
     finally:
         for f in files.values():
             f.close()
-    return {"asked": state["asked"], "not_sent": state["stopped"], "stalled": state["stalled"],
+    return {"asked": state["asked"], "not_sent": state["stopped"], "stalled": state["stalled"], "halted": state["halted"],
             "usd_spent_total": round(state["spent"], 4)}
 
 
 # ---- read ----------------------------------------------------------------------------------------------------------
+
+def _norm(name) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(name or "").lower())
+
+
+def _pin(body: dict):
+    """The providers a body pins (provider.only with fallbacks off), normalised, or None."""
+    prov = (body or {}).get("provider") or {}
+    if prov.get("only") and prov.get("allow_fallbacks") is False:
+        return {_norm(x.split("/")[0]) for x in prov["only"]}
+    return None
+
+
+def worst(bench: str, want):
+    """The costly misreading of a row (L60), for a reply that isn't in form: a yes where the row wants no, a no where it
+    wants yes; for hands a wrong hand-over; for plan a promise held at another place."""
+    if bench in ("asks", "owe", "vow", "buy"):
+        return "yes" if want == "no" else "no"
+    if bench == "yesno":
+        return "no" if want == "yes" else "yes"
+    if bench == "hands":
+        return ("coin", "9") if want != ("coin", "9") else ("food", "9")
+    if bench == "plan":
+        place = "woods" if want[1] != "woods" else "field"
+        return ("yes", place, "today", "morning") if want[0] == "yes" else ("yes", "anywhere", "no day said", "no time said")
+    return None
+
 
 def _pct(xs, q):
     xs = sorted(xs)
@@ -525,11 +560,12 @@ def read(out: str, root: str = ROOT) -> dict:
         for bench in grid["benches"]:
             p = _path(out, cell, bench)
             got = collections.defaultdict(list)
+            pin = _pin(cell["body"])
             if os.path.exists(p):
                 for x in map(json.loads, open(p)):
-                    if x.get("error") is None:
+                    if x.get("error") is None and (pin is None or _norm(x.get("provider")) in pin):
                         got[x["id"]].append(x)
-                    else:
+                    else:  # an error, or a call another provider served (void under a pin)
                         errors += 1
             rows, scored, missing = bench_rows(bench, root), [], 0
             for r in rows:
@@ -542,6 +578,8 @@ def read(out: str, root: str = ROOT) -> dict:
                 for x in got[r["id"]]:
                     has, ok = read_row(bench, r, x["raw"], cell["prompts"], root)
                     form_bad += not ok
+                    if not ok and grid.get("worst"):  # L60: an out-of-form reply is the costly error at its worst
+                        has = worst(bench, want_row(bench, r, root))
                     calls += 1
                     lat.append(x["latency_s"])
                     cost += x.get("cost") or 0

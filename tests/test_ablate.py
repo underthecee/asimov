@@ -233,3 +233,29 @@ def test_a_vow_route_does_not_take_the_plans_form_of_the_reading(dry):
     main.decide(_req("vow", "b", {"vow": {"reply": 1, "to": 2, "where": ["wherever"], "day": ["today"],
                                           "time": ["no time said"], "line": "x"}}))
     assert [c["kind"] for c in reader.calls] == ["vow"] and [c["kind"] for c in main.calls] == ["vow"]
+
+
+def test_a_pinned_provider_voids_other_providers_and_worst_counts_out_of_form(tmp_path):
+    assert ablate._pin({"provider": {"only": ["deepinfra"], "allow_fallbacks": False}}) == {"deepinfra"}
+    assert ablate._pin({"provider": {"only": ["deepinfra"]}}) is None
+    assert ablate.worst("asks", "no") == "yes" and ablate.worst("hands", ("nothing", "1"))[0] != "nothing"
+    assert ablate.HALT.search("RuntimeError: LLM server rejected request: 402 b'credits'")
+
+
+@rows_needed
+def test_read_voids_unpinned_providers(tmp_path):
+    grid = {"api": "openrouter", "url": "x", "worst": True, "benches": ["asks"], "think": ["off"], "prompts": ["main"],
+            "models": [{"name": "t", "model": "m", "body": {"provider": {"only": ["deepinfra"], "allow_fallbacks": False}}}]}
+    out = tmp_path / "run"
+    cell = ablate.cells(grid)[0]
+    p = ablate._path(str(out), cell, "asks")
+    os.makedirs(os.path.dirname(p))
+    with open(p, "w") as f:
+        for i, r in enumerate(ablate.bench_rows("asks")):
+            raw = "not json" if i == 0 else json.dumps({"come": r["want"]})
+            f.write(json.dumps({"id": r["id"], "rep": 0, "raw": raw, "error": None, "latency_s": 0.1,
+                                "provider": "Friendli" if i == 1 else "DeepInfra"}) + "\n")
+    (out / "grid.json").write_text(json.dumps(grid))
+    c = ablate.read(str(out))["cells"][0]
+    assert c["errors"] == 1 and c["benches"]["asks"]["missing"] == 1 and c["out_of_form"] == 1
+    assert c["benches"]["asks"]["right"] == 78
