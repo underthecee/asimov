@@ -59,7 +59,8 @@ TALK_WHY = {"food": "you have no food to spare", "coin": "they don't have {price
 # sets one (a 32B session's consent "mind"), so a default world's genesis, and its golden, are say-3's.
 # consent nature: today's roll answers, and the prompt offers only that answer; mind: the mind picks yes or no.
 TALK_DEFAULTS = {"consent": "nature", "min_food": 2, "min_affinity": -300, "yes_per_day": 1, "yes_per_day_kin": 2,
-                 "no_wait_ticks": 12, "typed": 0, "hungry_at": 550, "think": 0, "answers": 0, "hands": 0, "buy": 0}
+                 "no_wait_ticks": 12, "typed": 0, "hungry_at": 550, "think": 0, "answers": 0, "hands": 0, "buy": 0,
+                 "interpret": 0}  # interpret, step 1: the shadow reading of every line between the player and a villager (Interpret)
 # typed-acts (engine 100): answers 1: a typed yes or no to a villager's standing ask is the player's agree or decline;
 #   hands 1: a typed gift of food or coin is handed over as it is said (sim_typed.py). Each needs typed.
 # buy (buy-words; joon 2026-12-10 16:23Z: "if i ask people to buy food, they just give me food"): 1 in a typed world
@@ -857,6 +858,7 @@ class Talk:
         tapped = self._tap(a, target, None)  # typed-acts: a line said to them, after whatever a chip handed them
         if move is None:  # a typed line is read for the yes, the no or the gift it may be
             self._typed_file(a, t, sid, text, tapped)
+            self._interp_line(a, t, sid, text)  # interpret, step 1: and, in its shadow, by the one reading
         if move is None and self._talk_params()["buy"] and not self._asking(t, a["id"]):  # buy-words: and whether it would sell them 1 food, at the
             # stall's price as the line was said (the said event cites its cause, as a chip's sale does)
             t["occasion"]["buy"] = self._price()
@@ -993,6 +995,7 @@ class Talk:
             self._said_to(a["id"], occ["who"], quoted)
             if self._contract_params() is not None:  # G2: does it promise to come to them later? read off the path
                 self._vow_file(a, agents[occ["who"]], rid, says, apart, occ.get("detail", ""))
+            self._interp_reply(a, agents[occ["who"]], rid, says, apart)  # interpret, step 1: the shadow reading
         return rid
 
     # ------------------------------------------------------------------ player-ask-1: an ask aimed at a player's body
