@@ -65,7 +65,7 @@ BENCHES = {
     "asks": ("results/raw/relay-3/words9/banks/R3H-R.jsonl",
              "98f6f6af7be3c1a8b082f8ebbca91cfd5af7b7090450d690ab5fbd65b213a62e", "asks", lambda r: True),
     "owe": ("results/raw/relay-3/words6/banks/R3F.jsonl",
-            "9b0735d4a2b894266d01e66588b43dcded40bd9aa91964cceee13d50be7556d1", "owe", lambda r: r["kind"] == "owe"),
+            "9b0735d4a2b894266d01e66588b43dcded40bd9aa91964cceee13d50be7556d1", "owe", lambda r: r.get("kind", "owe") == "owe"),
     "vow": ("results/raw/g2-vow/banks/GV2.jsonl",
             "a1a3c100c70d49a935ca3b736122ae43528cc7075f3950575bab61936467301c", "vow", lambda r: True),
     "buy": ("research/buy-words/rows-2.jsonl",
@@ -111,11 +111,23 @@ def _read_bring(root: str):
     return _tool(root, READ_BRING)
 
 
+_ROWS: dict = {}  # bench -> (rows file under ROOT, sha256): a grid's fresh rows in place of the bench's pinned ones
+
+
+def _use_rows(grid: dict) -> None:
+    """A grid's `rows` ({bench: [path, sha256]}): fresh sealed rows of a bench's schema, read in its place."""
+    _ROWS.clear()
+    _ROWS.update({b: tuple(v) for b, v in grid.get("rows", {}).items()})
+
+
 def bench_rows(name: str, root: str = ROOT) -> list[dict]:
     path, sha, _, keep = BENCHES[name]
+    path, sha = _ROWS.get(name, (path, sha))
     rows = [r for r in _rows(path, sha, root) if keep(r)]
     for r in rows:
         r.setdefault("id", r.get("point"))
+        if "player" in r:  # fresh rows name the two as the newer benches do
+            r.setdefault("who", r["player"]), r.setdefault("to", r["villager"])
     return rows
 
 
@@ -271,9 +283,12 @@ def score(bench: str, scored: list[tuple[dict, object, object]]) -> list[dict]:
         return sum(h == w for h, w in g[grp]), len(g[grp])
     bars = []
     if bench in ("asks", "vow"):  # words read 9 / G2 read 1
-        for grp in ("soft", "novisit", "nocome", "hsoft", "hno"):
+        for grp in ("soft", "novisit", "nocome", "hsoft", "hno", "no"):  # "no": the Gemma read's fresh rows
             if g[grp]:
                 bars.append(_bar(f"{grp} right", *right(grp), 57, 60, True))
+    elif bench == "owe" and not any(k in g for k in ("held", "plain", "conduct")):  # the Gemma read's fresh rows (research/ablate/gemma-read/registration.md)
+        bars += [_bar("claim read yes", *right("claim"), 39, 40, True),
+                 _bar("no read yes", sum(h == "yes" for h, _ in g["no"]), len(g["no"]), 1, 40, False)]
     elif bench == "owe":  # registration 6; reminder never carried a bar
         for grp, (a, b) in {"claim": (70, 72), "held": (72, 72), "plain": (72, 72), "conduct": (51, 54)}.items():
             bars.append(_bar(f"{grp} right", *right(grp), a, b, True))
@@ -436,6 +451,7 @@ def ceilings(benches: list[str], root: str = ROOT) -> dict:
 def plan(grid: dict, root: str, price: dict | None = None) -> dict:
     """Calls and an upper-ish cost estimate: prompt tokens as characters / 3.5, completion 40 tokens thinking off and
     think_tokens / 3 thinking on (a thought rarely fills its room). Pricing from OpenRouter's list."""
+    _use_rows(grid)
     price = prices(grid) if price is None else price
     per = collections.defaultdict(lambda: {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "usd": 0.0})
     for cell, bench, r, rep in jobs(grid, root):
@@ -460,6 +476,7 @@ def plan(grid: dict, root: str, price: dict | None = None) -> dict:
 HALT = re.compile(r"rejected request: (401|402|403|404)")
 
 def run(grid: dict, out: str, cap: float, root: str = ROOT, key: str | None = None) -> dict:
+    _use_rows(grid)
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(out, "grid.json"), "w") as f:
         json.dump(grid, f, indent=1)
@@ -556,6 +573,7 @@ def _pct(xs, q):
 def read(out: str, root: str = ROOT) -> dict:
     _ROOT[0] = root
     grid = json.load(open(os.path.join(out, "grid.json")))
+    _use_rows(grid)
     res = []
     for cell in cells(grid):
         c = {k: cell[k] for k in ("cell", "name", "model", "think", "prompts", "body")}
