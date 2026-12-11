@@ -1,5 +1,5 @@
 """living-1 (joon 2026-12-10 16:23Z; Steering 16:30Z, plan/living-main-steering.md): a villager's own turn, behind the
-`living` stake. A world without the stake is engine 100's but the name (the golden hash in test_world.py). With it: the
+`living` stake. A world without the stake is engine 101's but the name (the golden hash in test_world.py). With it: the
 turn and dawn calls go through _commit's second round and replay from the saved log; every act on the turn's menu is
 the engine's to check (`remind` only where the ledger holds a debt to the villager, `talk` moves nothing); no rule
 talk draws a villager inside an exchange; a line is answered once."""
@@ -561,7 +561,7 @@ def test_the_stub_and_a_failed_reply_keep_every_invariant(tmp_path):
 
 
 # ---------------------------------------------------------------------- beside typed-acts (engine 100)
-@pytest.mark.parametrize("triggers", ["self", "clock"])
+@pytest.mark.parametrize("triggers", ["self", "clock", "both"])
 def test_typed_readings_and_villagers_own_turns_share_a_ticks_second_round_and_replay(triggers, tmp_path):
     """typed-acts' readings and the layer's calls are asked in one round of a tick (Sim._commit): with both on and
     typed-acts' scripted typing player, every invariant holds, a reading lands before the tick's turns, and the
