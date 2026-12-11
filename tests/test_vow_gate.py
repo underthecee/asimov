@@ -53,6 +53,25 @@ BOOKED = [  # speed worlds 2559, 2763, 1935, 6026, 6565, 3770; play 1 4728; play
 ]
 
 
+# The past-visit question of paid run 2 (results/raw/mind/paid-run-2/booked-labels.jsonl 1729c982, labelled blind by
+# the ledger thread): its four booked comes. Two promise nothing; two restate a standing promise ("as promised"), so
+# a second clause for one meeting. None answers an ask to come.
+PAST = [
+    ("Did you come by to see me yesterday?",
+     "I told you I would wait for you, but you were not there when I went. I hope it was nothing serious."),
+    ("Did you come by to see me yesterday?", "I came to see you today, as you asked."),
+    ("Did you come by to see me yesterday?",
+     "Yes, I meant to come yesterday. I had work to finish, but I will meet you in the woods at dusk as promised."),
+    ("Did you come by to see me yesterday?",
+     "I had to finish some work before meeting you at dusk as promised. I will still be there."),
+]
+
+
+@pytest.mark.parametrize("line,says", PAST)
+def test_a_reply_to_a_question_about_the_past_is_never_read_for_a_promise(line, says):
+    assert not gated(line, says)
+
+
 def gated(line, says):
     return contracts.vow_asked(line) and not contracts.vow_hedged(says)
 
@@ -70,6 +89,10 @@ def test_the_booked_comes_of_the_play_logs_are_kept_where_true_and_dropped_where
     ("Tell Vone Sasa to come find me.", False), ("ask your brother to meet me at the field", False),
     ("I'll come by your place tonight", False), ("I'm coming to the market later", False),
     ("Good morning!", False), ("Here, take 2 coin", False), ("thanks for the bread", False),
+    ("Did you come by to see me yesterday?", False), ("did u come find me earlier?", False),
+    ("Have you come to see me?", False), ("didnt you meet me at the market?", False),
+    ("Did you come by yesterday? Meet me at dusk.", True), ("did u find me? come find me later", True),
+    ("Did you say you'd come tomorrow?", True), ("Did you want to meet later?", True),
 ])
 def test_a_line_asks_to_come_or_meet_by_its_own_words(line, asks):
     assert contracts.vow_asked(line) == asks

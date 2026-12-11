@@ -261,6 +261,12 @@ VOW_INTERJECT = re.compile(_VB + r"(?:come\s+on|c'?mon|oh\s+come)" + _VE, re.I)
 # a third person asked to come or meet (relay's ask): the whole clause is set aside
 VOW_RELAY = (_VB + r"(?:tell|ask|have|get|send|let)\s+(?!me\b|us\b)[a-z]+(?:\s+[a-z]+)?\s+(?:to\s+)?"
              r"(?:come|meet|visit|find|see|stop|drop|swing)" + _VE + r"[^.,;!?]*")
+# a question about a coming that already happened asks no one to come ("Did you come by to see me yesterday?": paid
+# run 2's booked comes b014, b029, b053 and b069, and paid run 1's b006, all answered it): its whole clause is set
+# aside. Only did/have/had you + a word for the coming itself: "Did you say you'd come tomorrow?" still asks.
+VOW_PAST = (_VB + r"(?:did|didn'?t|have|haven'?t|had|hadn'?t)\s+(?:you|ya|u)\s+(?:come|came|visit(?:ed)?|"
+            r"drop(?:ped)?|stop(?:ped)?|swing|swung|pop(?:ped)?|find|found|see|seen|meet|met|wait(?:ed)?)" + _VE
+            + r"[^.,;!?]*")
 # the speaker's own coming ("I'll come by"): the player's promise, two-way's, never an ask of the listener
 VOW_OWN = re.compile(_VB + r"(?:i'?ll|i\s+will|i'?m|i\s+am|i\s+can|i\s+could|i'?d|i\s+would|let\s+me|i\s+might|"
                      r"i\s+may)\s+(?:be\s+)?(?:come|coming|visit|visiting|drop|stop|swing|pop)" + _VE, re.I)
@@ -276,12 +282,14 @@ VOW_HEDGE = re.compile(_VB + r"(?:if|unless|maybe|perhaps|might|possibly|probabl
 
 def vow_asked(line: str) -> bool:
     """vow-gate: whether the player's line asks its listener to come or to meet: a word for coming or meeting is
-    left once the greetings, the "come on"s, a relayed ask's whole clause and the speaker's own coming are set
-    aside (asks_meet_v1, 707689fd, with a typed curly apostrophe read as the plain one, and since R3 its long forms
-    contracted, lexicon.unclip: Steering 2026-12-11 13:33Z, "I will" is "I'll")."""
+    left once the greetings, the "come on"s, a relayed ask's whole clause, a question about the past's whole clause
+    and the speaker's own coming are set aside (asks_meet_v1, 707689fd, with a typed curly apostrophe read as the
+    plain one, and since R3 its long forms contracted, lexicon.unclip: Steering 2026-12-11 13:33Z, "I will" is
+    "I'll"; the past set aside since PASTNUM, Steering PASTRULING)."""
     text = " " + unclip(line) + " "
     text = VOW_INTERJECT.sub(" ", VOW_GREET.sub(" ", text))
-    text = VOW_OWN.sub(" ", re.sub(VOW_RELAY, " ", text, flags=re.I))
+    text = re.sub(VOW_PAST, " ", re.sub(VOW_RELAY, " ", text, flags=re.I), flags=re.I)
+    text = VOW_OWN.sub(" ", text)
     return bool(VOW_MEET.search(text) or VOW_COME.search(text))
 
 
