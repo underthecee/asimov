@@ -35,7 +35,7 @@ def days_at_landing(monkeypatch):
         return hashlib.sha256(S.canonical({"state": state, "rng": self.rng.counters}).encode()).hexdigest()
     monkeypatch.setattr(S.Sim, "_note", untimed)
     monkeypatch.setattr(S.Sim, "state_hash", unticked_hash)
-    monkeypatch.setattr(S.Sim, "_core_day", lambda self, a, line: line)  # core-day (70): core lines as written
+    monkeypatch.setattr(S.Sim, "_core_day", lambda self, a, line, told=None: line)  # core-day (70): core lines as written
 
 
 @pytest.fixture
