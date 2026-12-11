@@ -706,6 +706,66 @@ def test_a_settle_toward_someone_it_owes_nothing_is_refused_by_the_ledger():
     assert sim._owed(t["id"], me["id"]) and not [e for e in new if e.kind == "kept"]
 
 
+@pytest.mark.parametrize("gone", ["paid", "goods"])
+def test_a_settle_that_lands_after_the_debt_is_paid_or_the_goods_are_gone_moves_nothing(gone):
+    """Steering 2026-12-11 00:45Z (1): a settle is read against the ledger as its reply lands, not as its turn was
+    filed. Between the two, the clause is kept by the villager's own errand (`paid`, Contracts._perform as the rule's
+    delivery calls it) or the coin it owed has left its hands (`goods`): the settle moves nothing and its receipt
+    fails with the ledger's reason."""
+    seen = []
+
+    def turn(req):
+        out = settles(req)
+        if out and not seen:  # the reply is asked here, after the turn was filed and before it lands
+            seen.append(req.view["life"]["owes"])
+            if gone == "paid":
+                rec, i = sim._owed(t["id"], me["id"])[0]
+                sim._perform(rec, i, [])
+            else:
+                t["inv"]["coin"] = 0
+        return out
+    mind = Turns(turn)
+    sim, me, t = owing_world(mind)
+    coin, new = me["inv"]["coin"], []
+    for _ in range(6):
+        e0 = len(sim.events)
+        sim.step([])  # stepped's Checker would read the change made inside the tick as a ledger fault
+        new += sim.events[e0:]
+        assert living_violations(sim, e0) == [] and state_violations(sim) == []
+        if seen:
+            break
+    assert seen == [[me["name"]]]
+    receipt = [e for e in new if e.kind == "receipt" and e.data["action"] == "settle" and e.actor == t["id"]]
+    assert len(receipt) == 1 and not receipt[0].data["ok"]
+    assert receipt[0].data["why"] == ("nothing owed" if gone == "paid" else "nothing to give")
+    kept = [e for e in new if e.kind == "kept"]
+    if gone == "paid":  # the errand's one hand-over, and no second
+        assert len(kept) == 1 and kept[0].parents == [kept[0].data["contract"]] and me["inv"]["coin"] == coin + 3
+    else:
+        assert not kept and me["inv"]["coin"] == coin and sim._owed(t["id"], me["id"])
+
+
+def test_a_villagers_gift_on_its_own_turn_leaves_its_debt_standing():
+    """Steering 2026-12-11 00:45Z (2): a gift never counts against a debt. A villager that owes the body 3 coin and
+    gives it 3 coin on its turn has made a gift; the clause stays open."""
+    mind = Turns(lambda req: {"action": "give_coin", "target": req.view["life"]["owes"][0],
+                              "say_to": req.view["life"]["owes"][0], "say": "Here, have some coin."}
+                 if "settle" in req.view["life"]["offer"] and "give_coin" in req.view["life"]["offer"] else {})
+    sim, me, t = owing_world(mind)
+    coin, new = me["inv"]["coin"], []
+    for _ in range(12):
+        new += stepped(sim)
+        if [e for e in new if e.kind == "receipt" and e.data["action"] == "give_coin" and e.actor == t["id"]
+                and e.data["why"] == "gave"]:
+            break
+    gave = [e for e in new if e.kind == "receipt" and e.data["action"] == "give_coin" and e.actor == t["id"]
+            and e.data["why"] == "gave"]
+    assert gave and gave[0].data["ok"] and me["inv"]["coin"] > coin
+    assert not [e for e in new if e.kind in ("kept", "mended")]
+    (rec, i), = sim._owed(t["id"], me["id"])
+    assert rec["clauses"][i]["what"] == {"coin": 3} and rec["clauses"][i].get("state", "open") == "open"
+
+
 def presses(req):
     lf = req.view["life"]
     return {"action": "remind", "target": lf["who_name"], "say": "You promised me 3 coin."} \
