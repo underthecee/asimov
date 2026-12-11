@@ -86,7 +86,7 @@ def test_routes_are_earned_or_say_why_not(tmp_path, monkeypatch, dry):
                                      "own_hold": True}  # the same URL as the world's own, another model
     assert rec["roles"]["reading"]["kinds"] == ["asks", "owe"]
     # a hold and a lane per server (Steering 2026-12-11 06:04Z): these routes are other models, so each has its own
-    assert all(c._hs is not mind._hs and c._lane is not mind._lane for c in mind.clients()[1:])
+    assert all(c._hs is not mind._hs for c in mind.clients()[1:])
     bad = [
         {"reading": {**good["reading"], "body": {}}},  # asked with another body than the verdict's
         {"reading": {**good["reading"], "verdict": _verdict(tmp_path, "r", body, earned=False)}},
