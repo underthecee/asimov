@@ -1374,10 +1374,11 @@ SANDBOX = {"things": True, "hold": True, "typed": True, "consent": "private", "r
            # typed-acts (engine 100): a typed yes or no answers a standing ask, and a typed gift hands food or coin
            # over, on joon's card of 2026-12-11 00:48Z after the hosted speed measure (results/raw/typed-acts/speed/:
            # line-to-reply p95 12.15 s without, 12.05 s with)
-           "typed_answers": True, "typed_hands": True}
-# buy-words (--typed-buy) is not in it: its reading missed both blind reads (results/raw/buy-words/read.md,
-# 2026-12-11: a player's offer to SELL food was read as a buy), so by the registered rule it stays out until joon
-# says otherwise
+           "typed_answers": True, "typed_hands": True,
+           # the two-step buy (--typed-buy): a typed line read as a buy gets the seller's quote and sells only on the
+           # player's yes, on joon's card (Steering 2026-12-11 01:09Z: read 3 missed one bar, a sell offer quoted 8 of
+           # 60, the cheap error; results/raw/buy-words/read.md, speed/read.md: line-to-reply p95 11.15 s off, 10.60 on)
+           "typed_buy": True}
 
 
 TOKEN_ENV = "ASIIMOV_LIVE_TOKEN"
@@ -1557,8 +1558,9 @@ def main(argv=None):
                          "a line. Not part of --sandbox")
     ap.add_argument("--typed-buy", action="store_true",
                     help="buy-words, a new world only, with --typed: a typed line that asks to buy food (\"can I buy "
-                         "food?\") is a sale of 1 food at the stall's price, on the villager's own yes, read from the "
-                         "line by its own call; without it such a line can only be given food for nothing. Not part of --sandbox")
+                         "food?\"), read from the line by its own call, gets the villager's quote at the stall's price "
+                         "where it would sell, and the body's yes to the quote buys 1 food; a line that names buying and "
+                         "isn't read as a buy is only talk. Part of --sandbox")
     ap.add_argument("--sandbox", action="store_true",
                     help="the sandbox's play preset: --things --hold --hold-free --hold-stride 12 --typed --consent private --relay "
                          "--relay-voice --relay-come --relay-hearsay --contracts --contracts-propose --contracts-vows "
