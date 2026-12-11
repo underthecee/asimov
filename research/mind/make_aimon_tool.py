@@ -11,7 +11,8 @@ import sys
 BASE, OUT = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 src = BASE.read_text()
 base_sha = hashlib.sha256(src.encode()).hexdigest()
-BASES = {"f41a71e7": "v4-12"}
+BASES = {"f41a71e7": "v4-12",  # and the check-1 thread's quote-apart folds (20:40Z), which read the end of a quote
+         "2a70a050": "v4-12-apart", "74ba9334": "v4-13-apart"}  # whose yes came apart: aim_on's PR carries that fix
 assert base_sha[:8] in BASES, base_sha
 NAME = BASES[base_sha[:8]]
 
