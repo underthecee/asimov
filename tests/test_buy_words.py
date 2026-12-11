@@ -3,7 +3,7 @@ fixed number one"). Before it a typed line could only ever be given food (text-1
 food?" was heard as an ask, and a held yes handed 1 food over for nothing (joon's play of 2026-12-10, event 1607: a
 typed deal, move asks_food, no coin).
 
-Behind the talk stake's key `buy` (needs typed; in --sandbox): when a typed line lands, the listener's nature also
+Behind the talk stake's key `buy` (needs typed; off, outside --sandbox): when a typed line lands, the listener's nature also
 rolls whether it would sell the speaker 1 food at the stall's price (a `decided` roll on its own keyed stream, before
 anything reads the words). Whether the line asks to buy is read apart from the villager, in one small call on the
 line alone (llm.buy_prompt, kind `buy`). A read yes settles the line as the chip's sale does: on a held yes 1 food

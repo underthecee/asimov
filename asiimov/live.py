@@ -1343,10 +1343,10 @@ SANDBOX = {"things": True, "hold": True, "typed": True, "consent": "private", "r
            "goods": True, "goods_stall": True, "goods_purse": True,
            # free-body (engine 97): the held body has no hour and no bedtime, on joon's word of 2026-12-10 13:48Z
            # ("the action planning and forcing is something that should be removed")
-           "hold_free": True,
-           # buy-words: a typed line that asks to buy food is a sale, not a gift, on joon's word of 2026-12-10 16:23Z
-           # ("if i ask people to buy food, they just give me food for some reason. need that fixed number one")
-           "typed_buy": True}
+           "hold_free": True}
+# buy-words (--typed-buy) is not in it: its reading missed its blind read (results/raw/buy-words/read.md, 2026-12-11:
+# a player's offer to SELL food was read as a buy on 11 of 30 lines), so by the registered rule it stays out until joon
+# says otherwise
 
 
 TOKEN_ENV = "ASIIMOV_LIVE_TOKEN"
@@ -1370,7 +1370,7 @@ def token_from(flag: str | None, path: str | None, env=None) -> str | None:
 
 
 def apply_sandbox(args) -> None:
-    """--sandbox: the play session's world flags as one preset, so none can be left off (things, hold and its free body, typed and its buys, private
+    """--sandbox: the play session's world flags as one preset, so none can be left off (things, hold and its free body, typed, private
     consent, relay with its voice, come and hearsay, contracts with propose, vows, between, plans and the player's half of a meeting, meet's work, and goods with the goods stall and the household's purse). On a
     reopen, the usual checks refuse a world that was started without any of
     them: such a world reopens without --sandbox, as the world it is."""
@@ -1503,9 +1503,9 @@ def main(argv=None):
     ap.add_argument("--typed-buy", action="store_true",
                     help="buy-words, a new world only, with --typed: a typed line that asks to buy food (\"can I buy "
                          "food?\") is a sale of 1 food at the stall's price, on the villager's own yes, read from the "
-                         "line by its own call; without it such a line can only be given food for nothing. Part of --sandbox")
+                         "line by its own call; without it such a line can only be given food for nothing. Not part of --sandbox")
     ap.add_argument("--sandbox", action="store_true",
-                    help="the sandbox's play preset: --things --hold --hold-free --typed --typed-buy --consent private --relay "
+                    help="the sandbox's play preset: --things --hold --hold-free --typed --consent private --relay "
                          "--relay-voice --relay-come --relay-hearsay --contracts --contracts-propose --contracts-vows "
                          "--contracts-between --contracts-plans --contracts-plans-mine --meet-work --goods --goods-stall "
                          "--goods-purse, together")
