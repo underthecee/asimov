@@ -338,6 +338,29 @@ def plan_named(place: str, *lines: str) -> bool:
     return any(re.search(rf"\b{re.escape(place)}s?\b(?![\s-]+day)", x or "", re.I) for x in lines)
 
 
+def plan_unheld(out: dict, line: str, says: str, place: str | None, time: str | None) -> str | None:
+    """vow-hold (Steering 2026-12-11 05:58Z, plan/living-main-steering.md "the vow fallback"; joon's play 2, a date
+    "6pm in the woods" held as a plain come and "kept" five hours early elsewhere): why a promise to come whose
+    reading said yes is words only, or None where it is held. The words name a place or a time of day the clause
+    that would be made (`place`, `time`: what _plan_slots held) doesn't hold: a later day ("later_day"), tomorrow at
+    a named place with no time of day ("no_time"), a time of day or a named place it isn't up for or can't reach
+    ("unheld"). A place counts as named as plans-1c holds one (a listed place the two lines name); a come that names
+    neither place nor time keeps G2's bedtime tomorrow."""
+    def val(k):
+        v = out.get(k) if isinstance(out, dict) else None
+        return v if isinstance(v, str) else None
+    where, day, word = val("where"), val("day"), val("time")
+    named = where if where in PLAN_PLACES and plan_named(where, line, says) else None
+    timed = word if PLAN_TIME.get(word) is not None else None
+    if day == PLAN_LATER:
+        return "later_day"
+    if named and day == "tomorrow" and timed is None:
+        return "no_time"
+    if (named and place != named) or (timed and time != timed):
+        return "unheld"
+    return None
+
+
 def plan_where(to: str, places) -> list:
     """The `where` values a plan reading may answer in a world with these places."""
     return [PLAN_ANYWHERE.format(to=to)] + [p for p in PLAN_PLACES if p in places] + [PLAN_ELSEWHERE]
@@ -1621,11 +1644,19 @@ class Contracts:
             data["filed"] = req.tick
         if "line" in req.view["vow"]:  # plans-1c: the line the reading read beside the reply, which the place guard reads
             data["line"] = req.view["vow"]["line"]
-        eid = self._emit_mind(req, reply, data, [rid], tokens(req.prompt))
         a, sp = self.state["agents"][req.agent_id], self.state["agents"][req.view["vow"]["to"]]
-        if isinstance(out, dict) and out.get(VOW_KEY) == "yes" and not self._possessed(a) \
-                and not self._vow_standing(a, sp):
-            slots = self._plan_slots(a, sp, req.view["vow"], out) if "where" in req.view["vow"] else ()
+        yes = isinstance(out, dict) and out.get(VOW_KEY) == "yes" and not self._possessed(a) \
+            and not self._vow_standing(a, sp)
+        slots = self._plan_slots(a, sp, req.view["vow"], out) if yes and "where" in req.view["vow"] else ()
+        unheld = plan_unheld(out, data.get("line", ""), self.events[rid].data["says"], slots[0], slots[2]) \
+            if slots else None
+        if unheld:
+            # vow-hold (Steering 2026-12-11 05:58Z): words naming a place or a time of day the ledger can't hold as
+            # said are words only, never a promise to come by bedtime tomorrow, kept by any walk-up; the reading's
+            # event says why (later_day, no_time, unheld)
+            data["unheld"] = unheld
+        eid = self._emit_mind(req, reply, data, [rid], tokens(req.prompt))
+        if yes and not unheld:
             # plans-2a: the meeting is the player's word too where the player's own line names the place
             mine = bool(slots and slots[0] and self._contract_params()["plans_mine"]
                         and plan_named(slots[0], req.view["vow"].get("line", "")))

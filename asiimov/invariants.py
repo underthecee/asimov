@@ -7,7 +7,7 @@ violation strings instead of raising, so a long run can report every one it hits
 import json
 
 from .claims import COME_ASK, CUT, RANK, WORDS, words
-from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, PLAN_DAY, PLAN_PLACES, PLAN_TIME, PLAN_WAIT, PLAN_WINDOW, SLOTS, BRING_BACK, BRING_SLOT, BRING_WORDS, bring_count, bring_named, counts_ok, due_words, plan_named
+from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, PLAN_DAY, PLAN_PLACES, PLAN_TIME, PLAN_WAIT, PLAN_WINDOW, SLOTS, BRING_BACK, BRING_SLOT, BRING_WORDS, bring_count, bring_named, counts_ok, due_words, plan_named, plan_unheld
 from .events import ORIGINS, Event
 from .goods import EFFORT, GOODS, STALL_STEPS, stall_cap, stall_pays, stall_price
 from .sim_living import SAY_CHARS as LIFE_SAY_CHARS, WAITS as LIFE_WAITS, new_life
@@ -751,6 +751,15 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
             elif (e.kind == "kept" and waits and by_rule) or (e.kind == "missed" and (own or (d.get("why") == "held") != waits)) \
                     or (e.kind == "breach" and held and fresh and not own and d["why"] != "wouldn't"):
                 out.append(f"event {e.id}: {e.kind} by rule where the clause was the player's to settle")
+        if e.kind == "mind_vow" and "unheld" in d:
+            # vow-hold: a yes held as words only names a place or a time the clause wouldn't hold, says which, and no
+            # promise cites it
+            rep = events[d["reply"]] if 0 <= d.get("reply", -1) < len(events) else None
+            why = plan_unheld({k: _field(e, k) for k in ("come", "where", "day", "time")}, d.get("line", ""),
+                              rep.data.get("says", "") if rep is not None else "", None, None)
+            if _field(e, "come") != "yes" or d["unheld"] != why or any(
+                    x.kind == "contract" and e.id in x.parents for x in events[e.id + 1:e.id + 40]):
+                out.append(f"event {e.id}: a promise to come held as words only without the words' reason")
         if e.kind == "contract" and d.get("vow") is not None:
             # G2: a promise to come a villager made cites its own reply to the player's body and the reading of that
             # reply, which said yes; its one clause is a `come`, owed by it to the one it said it to, open
@@ -766,6 +775,11 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
                         "by": e.actor, "to": d["with"], "kind": "come", "what": {}, "state": "open", "event": None} \
                     or ("at" not in d["clauses"][0] and not d["clauses"][0]["due"] - rep.tick >= TICKS_PER_DAY):
                 out.append(f"event {e.id}: a promise to come without the villager's reply and its reading's yes")
+            elif "line" in mind.data and plan_unheld({k: _field(mind, k) for k in ("where", "day", "time")},
+                                                     mind.data["line"], rep.data["says"], d["clauses"][0].get("place"),
+                                                     d["clauses"][0].get("time")):
+                # vow-hold: words naming a place or a time of day the clause doesn't hold are words only
+                out.append(f"event {e.id}: a promise to come that drops the place or time its words name")
             elif "at" in d["clauses"][0] or "place" in d["clauses"][0]:
                 # plans-1: a come's place is the one its reading named, and its time the slot the reading named, a day
                 # at most ahead, or, where the reading named none that holds, a walk to the place from now; it falls
