@@ -224,9 +224,16 @@ VOICE_KINDS = ("answer", "pass", "heard", "plea", "plea_back", "plan")
 # may send a role to a model of its own (LLMMind.routes, asiimov.roles). A reading is a fact about words, asked apart
 # from any villager; the private decision; the voice; and a villager's own turn. A kind in none (narration) stays on
 # the world's own client. No routes: every call goes where it went before, byte for byte.
-ROLE_KINDS = {"reading": (*READING_KINDS, "hear"), "decide": ("decide",), "voice": (*VOICE_KINDS, "reflect"),
+# "vow_plan" is a route key, not a request kind: the `vow` reading in a world with `plans` asks contracts.plan_prompt
+# (place and time as well), a different prompt from vow_prompt, so a route earns the two apart (route_key).
+ROLE_KINDS = {"reading": (*READING_KINDS, "vow_plan", "hear"), "decide": ("decide",), "voice": (*VOICE_KINDS, "reflect"),
               "turn": (*TURN_TOKENS, "choose", "deliberate")}
 KIND_ROLE = {k: role for role, kinds in ROLE_KINDS.items() for k in kinds}
+
+
+def route_key(req: MindRequest) -> str:
+    """The key a route is looked up by: the request's kind, except a plans-world `vow` reading (plan_prompt)."""
+    return "vow_plan" if req.kind == "vow" and "where" in (req.view.get("vow") or {}) else req.kind
 
 
 def _shut(sock) -> None:
@@ -631,7 +638,7 @@ class LLMMind:
         return time.monotonic() - t
 
     def _ask(self, req: MindRequest) -> MindReply:
-        routed = self.routes.get(req.kind) if self.routes else None
+        routed = self.routes.get(route_key(req)) if self.routes else None
         if routed is not None and routed is not self:
             return routed._ask(req)
         body = self.body(req)

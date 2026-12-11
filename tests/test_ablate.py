@@ -221,3 +221,12 @@ def test_a_verdict_routes_only_the_kinds_it_asked(tmp_path, dry):
     mind = LLMMind(dry, "m", answer_hold=True, plan_lane=2)
     roles.apply(mind, str(tmp_path / "routes.json"))
     assert list(mind.routes) == ["asks"] and mind.routes["asks"].answer_hold
+
+
+def test_a_vow_route_does_not_take_the_plans_form_of_the_reading(dry):
+    main, reader = LLMMind(dry, "m"), LLMMind(dry, "r")
+    main.routes = {"vow": reader}
+    main.decide(_req("vow", "a", {"vow": {"reply": 1, "to": 2}}))
+    main.decide(_req("vow", "b", {"vow": {"reply": 1, "to": 2, "where": ["wherever"], "day": ["today"],
+                                          "time": ["no time said"], "line": "x"}}))
+    assert [c["kind"] for c in reader.calls] == ["vow"] and [c["kind"] for c in main.calls] == ["vow"]
