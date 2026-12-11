@@ -398,11 +398,16 @@ def core_section(agent: dict, state: dict, budget: int | None = None) -> str:
         return text
     head, _, body = text.partition("\n")
     lines = body.split("\n") if body else []
-    first = len(core) - len(lines)
-    for j, r in enumerate(refs[first:]):
+    # Review of #237, F1: a line a reflection wrote may hold a newline of its own, so the lines kept are mapped back
+    # to their entries by each entry's own line count, from the end; the outcome follows its entry's last line
+    end = len(lines)
+    for c, r in zip(reversed(core), reversed(refs)):
+        if end <= 0:
+            break
         said = core_outcome(r, agent, state) if r else ""
         if said:
-            lines[j] = f"{lines[j]} ({said})"
+            lines[end - 1] = f"{lines[end - 1]} ({said})"
+        end -= c.count("\n") + 1
     return "\n".join([head] + lines)
 
 
@@ -475,12 +480,15 @@ def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=No
         **({"feel": feel} if feel else {}),
         "situation": f"# Now ({kind})\n{situation}",
     }
+    core = sections.get("core")
     if edit is not None:
         sections = edit(dict(sections))
     budgets = {**SECTION_BUDGETS, "situation": situation_budget(kind), "told": TOLD_BUDGET, "promises": PROMISES_BUDGET}
     # The situation is never tail-clipped: the world fits it to its budget by shortening "Here:" (Sim._situation), and
     # a cut there took "# Now", the time, the place and the holdings off busy places (Steering 2026-11-19 01:39Z).
-    parts = [text if name in ("situation", "feel") or (name == "core" and edit is None) else _clip(text, budgets[name])
+    # core-outcome: core memories come clipped with their outcomes (core_section), and only an edit's own core is clipped
+    # here (Review of #237: an edit that left core as it was cut its outcomes)
+    parts = [text if name in ("situation", "feel") or (name == "core" and text == core) else _clip(text, budgets[name])
              for name, text in sections.items()]
     if own and "episodes" in sections:  # record-lines (a): ahead of Earlier's other lines, as clipped, and never cut
         i = list(sections).index("episodes")

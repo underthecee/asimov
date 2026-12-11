@@ -89,6 +89,21 @@ def test_a_section_without_links_is_the_bytes_it_was_and_a_clip_never_cuts_an_ou
     assert shown.rstrip().endswith("by dusk today.)") and shown.count("\n- ") < len(t["core"]), "clipped, as before"
 
 
+def test_a_line_that_holds_a_newline_keeps_the_outcome_on_its_own_entry_and_an_edit_never_cuts_it():
+    """Review of #237, F1: a reflection's line may hold a newline; the outcome still follows the promise's line, not
+    the line the newline pushed into its place. And an edit that leaves core as it was doesn't clip it again."""
+    sim, me, t = owed()
+    t["core"] = ["I walked to the well\nand back home"]
+    t["core_refs"] = [[]]
+    remember(sim, t, f"{me['name']} took 1 food from me and promised me 3 coin by dusk")
+    shown = core_of(sim, t)
+    assert "home (What came of it" not in shown and "by dusk (What came of it:" in shown
+    t["core"] = [f"line {i}\n" + "x" * 190 for i in range(5)] + t["core"][-1:]
+    t["core_refs"] = [[] for _ in range(5)] + t["core_refs"][-1:]
+    p, _ = assemble_prompt(t, sim.state, "answer", "x", edit=lambda s: s)
+    assert p.split(CORE_HEADING, 1)[1].split("\n\n", 1)[0].rstrip().endswith("by dusk today.)")
+
+
 class Reflects(Turns):
     """The stub, whose reflection keeps the day's notes that speak of a promise, as 32B's did."""
 
