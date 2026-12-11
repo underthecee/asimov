@@ -17,6 +17,8 @@ const EDGE := 46.0       # how far in from the screen's edge the chevron sits
 
 var ctl = null           # ctl_inhabitant
 var _opened := 0.0
+var pinned_place := ""   # optional memory-only pin (where this body last saw someone, from Journal)
+var pinned_label := ""
 
 
 static func title(place: String) -> String:
@@ -199,15 +201,31 @@ func build() -> void:
 func open() -> void:
 	if visible:
 		return
+	pinned_place = ""
+	pinned_label = ""
 	visible = true
 	_opened = Time.get_ticks_msec() / 1000.0
 	print("map: open")
 	_sound("map_open")
 
 
+func open_pin(place: String, label: String) -> void:
+	## Open the village map highlighting `place` (a place from the welcome's map, e.g. from this body's journal).
+	pinned_place = place
+	pinned_label = label
+	if not visible:
+		visible = true
+		_opened = Time.get_ticks_msec() / 1000.0
+		print("map: open")
+	_sound("pin")
+	queue_redraw()
+
+
 func close() -> void:
 	if visible:
 		visible = false
+		pinned_place = ""
+		pinned_label = ""
 		_sound("page")
 
 
@@ -305,6 +323,12 @@ func _draw() -> void:
 			draw_circle(c2 - Vector2(0, 30), 9.0, Look.PARCHMENT_BAD)
 		var who := str(ctl.names.get(int(pin["with"]), ""))
 		labels.append(["Meet %s · %s" % [who, str(pin["when"])] if who != "" else str(pin["label"]), c2 - Vector2(0, 54), false])
+	if pinned_place != "" and places.has(pinned_place):  # journal memory pin on a place from the welcome's map
+		var pc: Vector2 = anchor.call(pinned_place)
+		var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() / 1000.0 * 3.5)
+		draw_arc(pc, 18.0 + 5.0 * pulse, 0.0, TAU, 28, Color(Look.WARM, 0.7 + 0.25 * pulse), 2.5, true)
+		if pinned_label != "":
+			labels.append([pinned_label, pc + Vector2(0, -24.0), true])
 	# you: the one person on this map
 	var me_t: Vector2 = ctl.me_tiles()
 	var you := at(f, me_t + Vector2(0.5, 0.5))

@@ -59,6 +59,7 @@ def yesno_prompt(who: str, to: str, ask: str, line: str) -> str:
 
 
 HANDS_ACTS = ("gives now", "asks for", "offers", "promises later", "trades", "tells", "other")
+PLAIN_ACTS = ("tells", "other")  # a reading of plain talk: it may veto an act, never cause one
 HANDS_OWED = ("no", "yes")
 HANDS_VALUES = ("food", "coin", "unnamed", "nothing")
 HANDS_COUNT = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "all")
@@ -66,6 +67,16 @@ HANDS_HEAD = ('Reply with JSON only: {"act":"' + "|".join(HANDS_ACTS) + '","owed
               + '","hands":"' + "|".join(HANDS_VALUES) + '","count":"' + "|".join(HANDS_COUNT) + '"}')
 GIVES = {"food": "give_food", "coin": "give_coin"}  # the act a read hand-over is, by its good
 READ_EVENTS = ("mind_yesno", "mind_hands")  # the readings' mind events; a receipt whose first parent is one was sent by it
+
+
+def quote_prompt(who: str, to: str, quote: str, line: str) -> str:
+    """two-step buy: who: the player's body. to: the villager whose quote stands. quote: its words (sim_talk.QUOTE).
+    The yes side is the player's own: it takes the food at that price now."""
+    return (f'{YESNO_HEAD}\n\n{to} said to {who}: "{quote}"\n{who} then said to {to}: "{line}"\n\n'
+            f"Does {who}'s line answer what {to} offered? yes: {who} takes it now, at that price, in any words, gladly or"
+            f" grudgingly. no: {who} turns it down, in any words, kindly or not. neither: the line does not settle it:"
+            f" it bargains or names another price, asks for something else instead, asks something back, puts it off"
+            f" until later, or talks of something else.")
 
 
 def hands_prompt(who: str, to: str, line: str) -> str:
@@ -146,8 +157,10 @@ class Typed:
         if q is not None:  # its ask stands: the line is read as an answer to it, and as nothing else
             if not self._typed_key("answers"):
                 return
-            ask = YESNO_ASKS[q["action"]].format(who=a["name"], price=self._price())
-            prompt = yesno_prompt(a["name"], t["name"], ask, text)
+            if q["action"] == "sell_to":  # two-step buy: the line answers the seller's quote, in its own wording
+                prompt = quote_prompt(a["name"], t["name"], q["quote"], text)
+            else:
+                prompt = yesno_prompt(a["name"], t["name"], YESNO_ASKS[q["action"]].format(who=a["name"], price=self._price()), text)
             view = {"read": {"who": a["name"], "to": t["name"], "ask": q["action"], "line": text}}
             req = MindRequest("yesno", t["id"], self.state["tick"], prompt, prompt_hash(prompt), view,
                               attempt=YESNO_ATTEMPT)
@@ -180,6 +193,12 @@ class Typed:
         if q is None or q["event"] != data["ask"]:
             self._receipt(a, eid, action, False, "no ask")
             return
+        if action == "agree" and q["action"] == "sell_to":  # two-step buy: a yes that names less coin than is due
+            from .sim_talk import coin_named  # takes nothing: the engine never takes more coin than the words offered
+            named, due = coin_named(req.view["read"]["line"]), q["price"] - q["paid"]
+            if named and max(named) < due:
+                self._receipt(a, eid, action, False, "price", extra={"to": t["id"]})
+                return
         self._answer(a, eid, action, t["id"])
 
     def _hands_land(self, req, reply, out, data, parents, prompt_tokens):
@@ -189,6 +208,8 @@ class Typed:
         read = hands_read(out)
         eid = self._emit_mind(req, reply, {**data, "read": read or {}}, parents, prompt_tokens)
         a, t, gives = self._typed_body(data), self.state["agents"][req.agent_id], hands_gives(read)
+        if read is not None and read["act"] in PLAIN_ACTS:  # two-step buy (Steering 2026-12-11 01:56Z): read as plain
+            self._buy_plain(t, parents[0], eid)  # talk, the line is no buy: no quote, no sale
         if gives is None or a is None or gives[0] in data.get("tapped", ()):  # the words of the chip's gift: no more moves
             return
         what, count = gives

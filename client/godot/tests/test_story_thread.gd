@@ -343,6 +343,53 @@ func _init() -> void:
 	check(s[0]["text"] == "How is your day going so far?", "no name: " + str(s))
 	var everything := Story.starters({"kind": "fire"}, 4, "Ari Kaor", sub, [{"from": 4}], {"offer": [4]}, v, 1)
 	check(everything.size() == 3 and everything[0]["label"] == "Ask for details", "the most to the point first: " + str(everything))
+	# words-only + typed-acts starters: natural yes/no for standing asks, exact-count gift for owed debts
+	var ta_ask := Story.starters({}, 4, "Ari Kaor", {}, [{"from": 4}], {}, base, 1, true, true, false)
+	check(ta_ask.map(func(x): return x["label"]) == ["Say yes", "Not now", "Ask for details"], "typed answers ask starters: " + str(ta_ask))
+	var ta_owe := Story.starters({}, 4, "Ari Kaor", {10: [{"by": 1, "to": 4, "kind": "hand", "what": {"coin": 3}, "due": 108, "state": "open"}]}, [], {}, base, 1, true, false, true)
+	check(ta_owe[0]["label"] == "Give 3 coin" and ta_owe[0]["text"] == "Here, take 3 coin.", "typed hands debt starter: " + str(ta_owe))
+	# F1 (#226): Give chip only appears when soonest-due open debt to them is a single food/coin count <= 9
+	var no_two := Story.starters({}, 4, "Ari Kaor", {10: [{"by": 1, "to": 4, "kind": "hand", "what": {"food": 1, "coin": 3}, "due": 72, "state": "open"}]}, [], {}, base, 1, true, false, true)
+	check(no_two[0]["label"] == "About what I owe" and not no_two.any(func(x): return str(x["label"]).begins_with("Give ")),
+			"two-good debt offered Give chip: " + str(no_two))
+	var no_wood := Story.starters({}, 4, "Ari Kaor", {10: [{"by": 1, "to": 4, "kind": "hand", "what": {"wood": 2}, "due": 72, "state": "open"}]}, [], {}, base, 1, true, false, true)
+	check(no_wood[0]["label"] == "About what I owe" and not no_wood.any(func(x): return str(x["label"]).begins_with("Give ")),
+			"wood debt offered Give chip: " + str(no_wood))
+	var no_big := Story.starters({}, 4, "Ari Kaor", {10: [{"by": 1, "to": 4, "kind": "hand", "what": {"coin": 12}, "due": 72, "state": "open"}]}, [], {}, base, 1, true, false, true)
+	check(no_big[0]["label"] == "About what I owe" and not no_big.any(func(x): return str(x["label"]).begins_with("Give ")),
+			"12-coin debt offered Give chip: " + str(no_big))
+	var max_nine := Story.starters({}, 4, "Ari Kaor", {10: [{"by": 1, "to": 4, "kind": "hand", "what": {"coin": 9}, "due": 72, "state": "open"}]}, [], {}, base, 1, true, false, true)
+	check(max_nine[0]["label"] == "Give 9 coin", "9-coin debt didn't offer Give chip: " + str(max_nine))
+	# soonest-due wins over dict order (and tie-breaks by contract id, then clause index)
+	var soonest_book := {
+		20: [{"by": 1, "to": 4, "kind": "hand", "what": {"coin": 5}, "due": 108, "state": "open"}],
+		10: [{"by": 1, "to": 4, "kind": "hand", "what": {"food": 2}, "due": 72, "state": "open"}],
+	}
+	var soonest_st := Story.starters({}, 4, "Ari Kaor", soonest_book, [], {}, base, 1, true, false, true)
+	check(soonest_st[0]["label"] == "Give 2 food" and soonest_st[0]["text"] == "Here, take 2 food.",
+			"didn't pick soonest-due debt: " + str(soonest_st))
+	var tie_book := {
+		20: [{"by": 1, "to": 4, "kind": "hand", "what": {"coin": 5}, "due": 72, "state": "open"}],
+		10: [{"by": 1, "to": 4, "kind": "hand", "what": {"coin": 2}, "due": 72, "state": "open"},
+			{"by": 1, "to": 4, "kind": "hand", "what": {"coin": 4}, "due": 72, "state": "open"}],
+	}
+	check(Story.starters({}, 4, "Ari Kaor", tie_book, [], {}, base, 1, true, false, true)[0]["label"] == "Give 2 coin",
+			"didn't tie-break by contract id then clause index")
+	# if soonest-due debt to them is ineligible (12 coin), do NOT skip to a later debt (2 coin)
+	var blocked_soonest := {
+		10: [{"by": 1, "to": 4, "kind": "hand", "what": {"coin": 12}, "due": 72, "state": "open"}],
+		20: [{"by": 1, "to": 4, "kind": "hand", "what": {"coin": 2}, "due": 108, "state": "open"}],
+	}
+	var blocked_st := Story.starters({}, 4, "Ari Kaor", blocked_soonest, [], {}, base, 1, true, false, true)
+	check(not blocked_st.any(func(x): return str(x["label"]).begins_with("Give ")),
+			"skipped ineligible soonest debt to offer later debt: " + str(blocked_st))
+	# debt owed to someone else in sub_promises must never produce a Give chip for Ari
+	var wrong_to := {
+		10: [{"by": 1, "to": 5, "kind": "hand", "what": {"coin": 2}, "due": 72, "state": "open"},
+			{"by": 1, "to": 4, "kind": "hand", "what": {"coin": 4}, "due": 108, "state": "open"}],
+	}
+	var wrong_to_st := Story.starters({}, 4, "Ari Kaor", wrong_to, [], {}, base, 1, true, false, true)
+	check(wrong_to_st[0]["label"] == "Give 4 coin", "picked debt owed to someone else: " + str(wrong_to_st))
 	for set in [everything, s, Story.starters({}, 4, "Ari Kaor", sub, [], {}, base, 1)]:
 		check(set.size() >= 2 and set.size() <= 3, "starters not 2 to 3: " + str(set))
 		var labels := {}

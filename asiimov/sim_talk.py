@@ -109,6 +109,32 @@ def coin_named(line: str) -> list[int]:
         w = (word or stuck).lower()
         out.append(int(w) if w.isdigit() else 1 if w in ("a", "an") else COIN_WORDS.index(w) + 1)
     return out
+
+
+# two-step buy (Steering 2026-12-11 00:18Z and 00:38Z; research/buy-words/registration.md "Read 3"): a typed line read
+# as a buy whose seller would sell gets the seller's QUOTE, an engine line, and a standing offer with the player's body
+# (an ask of action SELL_TO, as a villager's own ask is kept); only the player's yes to it moves coin and food. A line
+# that names buying (BUY_WORDS) and is not read as a buy, or that is said to a villager whose quote stands, is heard as
+# talk: the text-1 hearing is not asked, so no held yes hands it food for nothing.
+SELL_TO = "sell_to"
+QUOTE = "I can sell you 1 food for {price} coin. Do you want it?"
+QUOTE_PAID = ("I can sell you 1 food for {price} coin. You've handed me {paid} of it already, so that's {due} more."
+              " Do you want it?")
+QUOTE_ALL = "I can sell you 1 food for {price} coin, and you've handed me that already. Do you want it?"
+BUY_WORDS = re.compile(r"\b(?:buy|buying|bought|sell|selling|sold|pay|paying|paid|coins?|prices?|costs?|trade|"
+                       r"how much)\b|\b\d+\s*c\b", re.IGNORECASE)
+
+
+def quote_line(price: int, paid: int = 0) -> str:
+    """The seller's quote, at the price the line was said at, less what that line already handed it."""
+    if paid >= price:
+        return QUOTE_ALL.format(price=price)
+    return QUOTE_PAID.format(price=price, paid=paid, due=price - paid) if paid else QUOTE.format(price=price)
+
+
+def buy_words(line: str) -> bool:
+    """Whether a typed line names buying, selling, paying, coin or a price (the two-step buy's "heard as talk")."""
+    return bool(BUY_WORDS.search(line))
 DECIDE_ATTEMPT = 2  # a decide call's key beside the listener's own request that tick (0) and a reflect retry (1)
 
 
@@ -347,6 +373,14 @@ class Talk:
         if what == "coin" and occ is not None and occ.get("buy") is not None and occ["event"] == sid:
             occ["paid"], occ["gift"] = n, rid
 
+    def _buy_plain(self, t: dict, sid: int, rid: int):
+        """two-step buy (Steering 2026-12-11 01:56Z): the `hands` reading `rid` read the player's line `sid` as plain
+        talk (telling, or other). A plain reading may veto an act but never cause one: that line is read as no buy, so
+        it gets no quote and no sale (Sim._request leaves the buy out of its answer)."""
+        occ = t["occasion"]
+        if occ is not None and occ.get("buy") is not None and occ["event"] == sid:
+            occ["plain"] = rid
+
     def _buy_back(self, t: dict, sp: dict, cause: int, gift: int | None):
         """buy x hands (Steering 2026-12-10 17:23Z): a line read as a buy bought nothing (`cause`: the answer that
         said no, whatever the reason, or the deal that failed), and that same line had handed `t` coin as a gift
@@ -476,7 +510,7 @@ class Talk:
 
     def _settle_talk(self, t: dict, occ: dict, eid: int, answer: str, withheld: str | None = None,
                      decided: int | None = None, typed: bool = False, bought: int | None = None, paid: int = 0,
-                     gift: int | None = None):
+                     gift: int | None = None, cites=()) -> int | None:
         """talk-1 §2.6: after the reply's words. An offered yes is checked again, live, then moves 1 food (and the
         price back) as ask_food's or buy_from's yes does, with a `deal`; a failed check logs a deal that moved
         nothing. A no is their no, with no deal. A sale is at the price offered, which was the stall's when said (the
@@ -525,14 +559,52 @@ class Talk:
             why = "no coin"
         parents = [occ["event"], eid] + ([decided] if decided is not None else [])  # text-1: and the decision
         parents += [gift] if paid else []  # buy x hands: and the gift that paid toward it
+        parents += list(cites)  # two-step buy: the player's yes to the quote
         if why is not None:
             did = self._emit("deal", "rule", t["id"], {**data, "ok": False, "why": why}, parents)
             self._buy_back(t, sp, did, gift)
-            return
+            return did
         self._hand_food(sp, t, action, price, r, paid)
         rec["yes"] += 1
         did = self._emit("deal", "rule", t["id"], {**data, "ok": True}, parents)
         self._ask_claim(sp, t, action, did, True, "chance", price + paid if price is not None else None)  # the whole price
+        return did
+
+    def _quote_from(self, t: dict, a: dict) -> dict | None:
+        """two-step buy: the quote of `t`'s standing with the player's body `a`, if any."""
+        p = self.state.get("player")
+        if p is None or p["agent"] != a["id"]:
+            return None
+        return next((q for q in p.get("asks", []) if q["asker"] == t["id"] and q["action"] == SELL_TO), None)
+
+    def _quote(self, t: dict, occ: dict, eid: int, deal: dict):
+        """two-step buy: the answer `eid` to a typed line read as a buy said the seller's quote (its nature's yes,
+        every limit passed). It stands with the player's body as an ask of SELL_TO until ASK_WAIT_TICKS; nothing moves
+        now. Where the body is no longer the player's, or `t` has an ask of its own standing with it, there is no
+        quote, and a gift the line handed over goes back."""
+        sp, paid, gift = self.state["agents"][occ["who"]], deal.get("paid", 0), deal.get("gift")
+        p = self.state.get("player")
+        if p is None or p["agent"] != sp["id"] or any(q["asker"] == t["id"] for q in p.get("asks", [])):
+            self._buy_back(t, sp, eid, gift)
+            return
+        data = {"action": SELL_TO, "to": sp["id"], "price": deal["price"], **({"paid": paid, "gift": gift} if paid else {})}
+        qid = self._emit("ask", "rule", t["id"], data, [eid])
+        p.setdefault("asks", []).append({"asker": t["id"], "action": SELL_TO, "event": qid, "src": eid,
+                                         "until": self.state["tick"] + ASK_WAIT_TICKS, "line": occ["event"],
+                                         "price": deal["price"], "paid": paid, "gift": gift,
+                                         "decided": deal.get("decided"), "quote": quote_line(deal["price"], paid)})
+
+    def _quote_settle(self, x: dict, t: dict, q: dict, yes: int | None, cite: list) -> int:
+        """two-step buy: the player's answer to `x`'s quote. A yes is the sale, checked again now (both together,
+        the seller still has food to spare, the buyer the coin still due), at the quote's price less what the line
+        handed over; a no, a lapse or a release moves nothing, and a gift the line handed over goes back."""
+        if yes == 1:
+            return self._settle_talk(x, {"who": t["id"], "event": q["line"]}, q["event"], "yes", None, q["decided"],
+                                     bought=q["price"], paid=q["paid"], gift=q["gift"], cites=cite[1:])
+        rid = self._receipt(x, q["src"], SELL_TO, False, "declined" if len(cite) > 1 else "not taken",  # the player's no;
+                            extra={"to": t["id"]}, parents=cite)  # else it lapsed, or the body was let go
+        self._buy_back(x, t, rid, q["gift"])
+        return rid
 
     def _meet(self, a: dict, b: dict, eid: int):
         """A sought-out meeting: like a talk, but chosen, so it always happens once both are there."""
@@ -769,11 +841,15 @@ class Talk:
             t["occasion"]["move"] = move
             if price is not None:
                 t["occasion"]["price"] = price
-        self._talk_decide(t, a, sid, move, price)  # text-1: its private decision, before any call reads the words
+        quoted = self._quote_from(t, a) is not None  # two-step buy: a quote of t's stands with this body
+        if move is None and self._talk_params()["buy"] and (quoted or buy_words(text)):  # heard as talk: no hearing,
+            t["occasion"]["talk"] = 1  # so no held yes gives food for these words
+        else:
+            self._talk_decide(t, a, sid, move, price)  # text-1: its private decision, before any call reads the words
         tapped = self._tap(a, target, None)  # typed-acts: a line said to them, after whatever a chip handed them
         if move is None:  # a typed line is read for the yes, the no or the gift it may be
             self._typed_file(a, t, sid, text, tapped)
-        if move is None and self._talk_params()["buy"]:  # buy-words: and whether it would sell them 1 food, at the
+        if move is None and self._talk_params()["buy"] and not quoted:  # buy-words: and whether it would sell them 1 food, at the
             # stall's price as the line was said (the said event cites its cause, as a chip's sale does)
             t["occasion"]["buy"] = self._price()
             self._talk_decide(t, a, sid, BUY_MOVE, t["occasion"]["buy"], rolled=True)
@@ -856,6 +932,8 @@ class Talk:
             deal = self.events[eid].data["deal"]
             if deal["move"] == "offer":  # deal-1: a keyed offer settles by its own rule
                 self._settle_offer(a, occ, eid, deal.get("withheld"))
+            elif typed is not None and answer == "yes":  # two-step buy: the seller's yes is its quote, and only
+                self._quote(a, occ, eid, deal)  # the player's yes to that moves coin and food (_quote_settle)
             elif typed is not None:  # buy-words: a typed line read as a buy (Sim._commit put its sale on the answer)
                 self._settle_talk(a, occ, eid, answer, deal.get("withheld"), deal.get("decided"), bought=deal["price"],
                                   paid=deal.get("paid", 0), gift=deal.get("gift"))
@@ -936,6 +1014,8 @@ class Talk:
             del p["asks"]
         x, t, action = self.state["agents"][q["asker"]], self.state["agents"][p["agent"]], q["action"]
         cite, to = [q["event"]] + list(parents), {"to": t["id"]}
+        if action == SELL_TO:  # two-step buy: the seller's quote, answered
+            return self._quote_settle(x, t, q, yes, cite)
         if not self._near(x, t):
             rid = self._receipt(x, q["src"], action, False, "target not here", extra=to, parents=cite)
         elif t["asleep"]:
@@ -975,7 +1055,7 @@ class Talk:
                                 extra={"to": target})
         out = self._settle_ask(q, 1 if action == "agree" else 0, [rid])
         if action == "agree" and q["action"] != "trade" and self.events[out].data["ok"]:
-            self._tap(a, target, ["food"])  # typed-acts: the yes, tapped or typed, handed the asker food (Typed._tap)
+            self._tap(a, target, ["coin" if q["action"] == SELL_TO else "food"])  # typed-acts: the yes, tapped or typed, handed the asker food (Typed._tap)
         return rid
 
     def _release(self) -> int:

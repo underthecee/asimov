@@ -28,6 +28,7 @@ const FACING_ROW := {"down": 0, "left": 1, "right": 2, "up": 3}  # face_toward's
 const FACING_WAY := ["down", "left", "right", "up"]
 const TURN_S := 10.0         # Lane 9: someone who spoke to you unprompted stays turned to you this long
 const CALL_S := 12.0         # ... and is marked as the one who called out to you this long
+const ORIENT_S := 3.5        # first-minute orientation pulse on the opening thread's compass/target
 const HUNGRY_MOOD := 700     # Lane 10A: a villager this hungry (the engine's 0-1000 meter, hunger_word's "hungry") looks worried
 const MOODS := {"happy": "happy", "glad": "happy", "warm": "happy", "grateful": "happy", "worried": "worried",
 		"anxious": "worried", "upset": "worried", "tense": "worried", "angry": "worried", "tired": "tired", "weary": "tired"}
@@ -970,6 +971,26 @@ func _draw_ledger_cue(now: float, size: Vector2, feet: Dictionary) -> void:
 			Look.FS_SMALL + 1, col)
 
 
+static func orient_pulse(now: float, since: float) -> float:
+	## Smooth 0..1 pulse over ORIENT_S seconds after arrival (or closing the arrival card), 0 outside.
+	if since < 0.0:
+		return 0.0
+	var age := now - since
+	if age < 0.0 or age >= ORIENT_S:
+		return 0.0
+	var env := clampf(age / 0.25, 0.0, 1.0) * clampf((ORIENT_S - age) / 1.0, 0.0, 1.0)
+	return env * (0.45 + 0.55 * (0.5 + 0.5 * sin(age * 5.0)))
+
+
+static func ask_cues(words_only: bool, typed_answers: bool) -> Array:
+	## Keys under the top-centre ask banner: teaches answering in words in typed-acts worlds, hides Y/N in words-only.
+	if words_only and typed_answers:
+		return [["Enter", "answer in words"]]
+	if typed_answers:
+		return [["Enter", "say yes/no"], ["Y", "give"], ["N", "not now"]]
+	return [["Y", "give"], ["N", "not now"]]
+
+
 func _draw_story_thread(now: float, size: Vector2, feet: Dictionary) -> void:
 	## Lane 9: the story you are in, one line with no plate under the top left plate (its headline and where it
 	## stands), and, when whom or where it points at is off the screen, a small chevron on the screen's edge toward
@@ -1000,8 +1021,11 @@ func _draw_story_thread(now: float, size: Vector2, feet: Dictionary) -> void:
 		label = place.replace("_", " ")
 	if target.x == INF:
 		return
+	var orient := orient_pulse(now, float(player.get("orient_at")) if player.get("orient_at") != null else -99.0)
 	var cp := compass_point(target, size)
 	if cp["on_screen"]:
+		if orient > 0.01:
+			Look.ring(self, target, 18.0 + 10.0 * orient, Color(Look.WARM, 0.65 * orient), 2.0, 0.12 * orient)
 		return
 	var convo = player.get("convo")
 	var mark := clamp_compass(cp["pos"], size, _hud_rect, 0.0)  # never on the top left plate
@@ -1015,6 +1039,8 @@ func _draw_story_thread(now: float, size: Vector2, feet: Dictionary) -> void:
 	var d := Vector2.from_angle(float(cp["angle"]))
 	var n := d.orthogonal()
 	var pos: Vector2 = mark + d * (1.5 * sin(now * 3.0))
+	if orient > 0.01:
+		draw_arc(pos, 11.0 + 7.0 * orient, 0.0, TAU, 24, Color(Look.WARM, 0.7 * orient), 2.0, true)
 	var pts := PackedVector2Array([pos - d * 5.0 + n * 7.0, pos + d * 4.0, pos - d * 5.0 - n * 7.0])
 	var under := PackedVector2Array()
 	for q in pts:
@@ -1131,7 +1157,7 @@ func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
 		var tp := _ask_para
 		var ts := tp.get_size()
 		_ask_bottom = 14.0 + ts.y + 52.0
-		var pairs := [["Y", "give"], ["N", "not now"]]
+		var pairs := ask_cues(bool(player.get("words_only")), player.has_method("typed_answers") and player.typed_answers())
 		var aw := maxf(ts.x, Look.keys_width(pairs)) + 28.0
 		var abox := Rect2(Vector2((size.x - aw) / 2.0, 14.0 - 14.0 * (1.0 - a)), Vector2(aw, ts.y + 52.0))
 		Look.plate(self, abox, Color(Look.WARM, 0.6 + 0.4 * (0.5 + 0.5 * sin(now * 3.2))), a)

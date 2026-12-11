@@ -147,12 +147,13 @@ static func lines(me: Dictionary, family: Array, v: Dictionary, events: Array, n
 	return out
 
 
-static func cues(v: Dictionary, near_name: String) -> Array:
+static func cues(v: Dictionary, near_name: String, words_only := false, typed_acts := false) -> Array:
 	## The keys under the card: [key, what it does]. Asleep, only H works.
 	if v.get("asleep", false):
 		return [["H", "hide this"]]
-	return [["WASD", "walk"], ["Enter", ("talk to " + near_name) if near_name != "" else "talk"], ["E", "deal · give · work"],
-			["H", "hide this"]]
+	var enter := ("talk to " + near_name) if near_name != "" else ("talk · give · answer" if typed_acts else "talk")
+	var e_act := "use · work" if words_only else "deal · give · work"
+	return [["WASD", "walk"], ["Enter", enter], ["E", e_act], ["H", "hide this"]]
 
 
 static func _waiting(v: Dictionary, events: Array, names: Dictionary, me_id: int, my_family: int, tick: int, per_day: int) -> Array:
