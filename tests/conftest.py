@@ -2,13 +2,13 @@ import pytest
 
 
 @pytest.fixture
-def days_from_0(monkeypatch, days_at_landing, tail_clip, met_by_record, no_record_lines):
+def days_from_0(monkeypatch, days_at_landing, tail_clip, met_by_record, no_record_lines, no_lately):
     """Until contract-1b the engine's words named the world's first day "Day 0"; from it on, "Day 1"
     (claims.FIRST_DAY). That moved every prompt and so every log. A test that pins an earlier engine's bytes asks
     for the old count, and so shows that nothing else has moved since. Every such engine also filed notes under the
     day a reflection landed on (days_at_landing, below), clipped a long section's bare tail (tail_clip), read
-    any relationship record as a meeting (met_by_record), and wrote record-lines' three lines as before
-    (no_record_lines)."""
+    any relationship record as a meeting (met_by_record), wrote record-lines' three lines as before
+    (no_record_lines), and kept memory as before memory-and-repeats (no_lately)."""
     from asiimov import claims
     monkeypatch.setattr(claims, "FIRST_DAY", 0)
 
@@ -44,6 +44,17 @@ def tail_clip(monkeypatch):
     not. A test that pins an earlier engine's prompts or log asks for that clip."""
     from asiimov import memory
     monkeypatch.setattr(memory, "_clip", lambda text, budget: text if len(text) <= budget * 4 else text[-budget * 4:])
+
+
+@pytest.fixture
+def no_lately(monkeypatch):
+    """Until memory-and-repeats (engine 109) "# Earlier" was clipped as any section (_clip), a note quoting words said
+    aloud weighed 1 at bedtime, and no one kept its lines with another (`talks`), so no prompt had "# Lately with". A
+    test that pins an earlier engine's bytes asks for that."""
+    from asiimov import memory, sim as S
+    monkeypatch.setattr(memory, "_clip_head", lambda text, budget: memory._clip(text, budget))
+    monkeypatch.delitem(S.IMPORTANT_WORDS, ': "')
+    monkeypatch.setattr(S.Sim, "_said_to", lambda self, speaker, listener, quoted: None)
 
 
 @pytest.fixture

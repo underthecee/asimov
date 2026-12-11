@@ -48,7 +48,7 @@ from .events import Event, canonical
 from .goods import DEFAULTS as GOODS_DEFAULTS, assign_jobs, carried as goods_carried, check as goods_check, ordered as goods_ordered
 from .sim_work import Work
 from .sim_typed import NOTHING_CHANGES, Typed, gift_said
-from .memory import (NAMED_KINDS, REFLECT_ASK, assemble_decide, assemble_prompt, is_bare_value, known_people, named_people, prompt_hash,
+from .memory import (NAMED_KINDS, REFLECT_ASK, _fit_count, assemble_decide, assemble_prompt, is_bare_value, known_people, named_people, prompt_hash,
                      render_soul, shown_relationships, situation_budget, tokens)
 from .minds import MindRequest, ReplayDivergence, dispatch
 from . import own_acts as own_rules
@@ -311,7 +311,8 @@ def deliberate_ask(offer, price: int = FOOD_PRICE) -> str:
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "115"  # 115 (main + 1 at merge; pinned 114 until interpret step 1 #242 merged first; Steering 2026-12-11 05:58Z, plan/living-main-steering.md "the vow fallback", the first step of the audit's Phase 3) = vow-hold, after interpret step 1 (114, #242). Keyed on nothing. joon's play 2 found a date ("lets go on a date later. 6pm in the woods") held as a plain promise to come by bedtime tomorrow, which a walk-up at 13:00 elsewhere "kept": the plan reading read "later" as a later day, Contracts._plan_slots holds no slot for that, and G2's timeless come stood in. Now a yes reading whose words name a place or a time of day that the clause _plan_slots would make doesn't hold (contracts.plan_unheld: a later day, a named place tomorrow with no time of day, a time or place the villager isn't up for or can't reach) holds nothing: the reply stands as words only, and the reading's `mind_vow` event says why (`unheld`: later_day, no_time, unheld). A come whose words name neither place nor time keeps G2's bedtime tomorrow. The reading's prompt is unchanged. invariants.promise_violations fails a come that drops what its words name, and an `unheld` without its reason. A world without `plans` differs from 114 only by the name.
+ENGINE_VERSION = "116"  # 116 (the next free number at merge, pinned 109 to 115 until the release fault #229, bring-fix #236, unasked food #241, the refused gift #240, core-outcome #237, interpret step 1 #242 and vow-hold #243 merged first, the loosened loop of plan/operating-model.md 2026-12-11 05:42Z) = memory and repeats, after quote-stands (108, #234); the Neon audit (Steering 2026-12-11 06:00Z, plan/neon-audit-steering.md point 3): "# Earlier" over its budget keeps its first whole lines (the most important and newest), not its tail; a note quoting words said aloud weighs 3 at bedtime, not 1; each of two keeps the last 6 lines said between them across days (`talks`), and an answer to one, or a living turn about one, shows those from before today as "# Lately with NAME"; and a living world runs no narrator. Worlds where nobody speaks log what 108 logs but the name; the rest move (prompts, episodes)
+# 115 = vow-hold (#243, merged 2026-12-11 09:40:34Z; main + 1 at merge; pinned 114 until interpret step 1 #242 merged first; Steering 2026-12-11 05:58Z, plan/living-main-steering.md "the vow fallback", the first step of the audit's Phase 3) = vow-hold, after interpret step 1 (114, #242). Keyed on nothing. joon's play 2 found a date ("lets go on a date later. 6pm in the woods") held as a plain promise to come by bedtime tomorrow, which a walk-up at 13:00 elsewhere "kept": the plan reading read "later" as a later day, Contracts._plan_slots holds no slot for that, and G2's timeless come stood in. Now a yes reading whose words name a place or a time of day that the clause _plan_slots would make doesn't hold (contracts.plan_unheld: a later day, a named place tomorrow with no time of day, a time or place the villager isn't up for or can't reach) holds nothing: the reply stands as words only, and the reading's `mind_vow` event says why (`unheld`: later_day, no_time, unheld). A come whose words name neither place nor time keeps G2's bedtime tomorrow. The reading's prompt is unchanged. invariants.promise_violations fails a come that drops what its words name, and an `unheld` without its reason. A world without `plans` differs from 114 only by the name.
 # 114 = interpret step 1 (#242, merged 2026-12-11 09:16:36Z; automatic, main + 1 at merge, joon 2026-12-11 05:42Z; pinned 112 and 113 until the refused gift #240 and core-outcome #237 merged first) = interpret step 1, the shadow reading, after core-outcome (113, #237); Steering 2026-12-11 06:22Z (plan/interpret-design.md, accepted with six changes). Talk key `interpret` (off by default, `live --interpret`, needs --typed): each player line and each villager reply to the player gets ONE reading of the line that sees the conversation (asiimov/interpret.py: who does what, for whom, with which goods and how many, where, which day, which hour, the answer to what stands, and whether it is sure), at temperature 0, mind attempts 14 and 15. The reading flies beside the talk, off the critical path: filed at T, it lands as a `mind_interpret` event at T+2 if it is back, else as "late". It moves nothing: no clause, no hand, no answer, no feeling reads it. A world without `interpret` differs from 113 only by the name.
 # 113 = core-outcome (#237, merged 2026-12-11 08:19:55Z; main + 1 at merge; pinned 109 to 112 until the release fault #229, bring-fix #236, unasked food #241 and the refused gift #240 merged first; the loosened loop of 2026-12-11 05:42Z; Steering 2026-12-11 04:52Z, plan/living-main-steering.md "Turns off the critical path, Ritaro's stale wait, and the refused gift", PR A) = core-outcome, after the refused gift (112, #240). Keyed on nothing. A core memory a reflection promotes that speaks of a promise between its author and someone it names (Contracts._core_link: a promise's words, not word of what someone said) is linked to the clauses of every contract between the two made, kept, broken or made good since the author last slept (agent["core_refs"], one list a core line; the `sleep` event carries them as `refs`), and every prompt that shows the line says what came of it from the ledger, in the pair's words (memory.core_outcome: paid or handed and when, came, broke and not made good, broke then made good, still owed with its due), after the section is clipped as before, never cut. Contracts._core_end keeps each end beside the line as its kept, breach or mended event is emitted. Found by the living speed run (results/raw/living/speed-105/): Ritaro's day-2 dawn (seed 18, t184) showed a loan in its core memories and nothing of the payment, and set a wait to collect it. A living dawn's "# How I feel" also speaks of the people its latest causes name, with their Why lines, as a turn's does (SimLiving._dawn_about, at most 3). A world whose minds promote no promise line differs from 112 only by the name.
 # 112 = the refused gift (#240, merged 2026-12-11 07:58:22Z; main + 1 at merge, the loosened loop of 2026-12-11 05:42Z; pinned 110, then 111, until bring-fix #236 and unasked food #241 merged first) = the refused gift, after unasked food (111, #241); Steering 2026-12-11 04:52Z and 06:00Z (plan/living-main-steering.md, plan/neon-audit-steering.md), unkeyed: in a world with `hands`, a typed line its `hands` reading read as a gift made now (gives now, owed no, food or coin) gets no food-ask decision in its answer (no held yes, no `gives`, no hearing, so no promise to the would-be giver), and the answer's tail holds the ledger between the two and what came of the gift in the ledger's words (sim_typed.gift_said: "X handed you 1 food just now." or "X offered you 1 food but had none to hand over. Nothing changed hands."). Before it, a refused gift was answered from the food-ask decision, and some answers opened a promise to the giver (living speed run, seed 17: 24 of 32 refused gifts' tails, 6 contracts; research/typed-acts/refused-gift/replay_cases.py). A world without `hands`, or with no such line, differs from 111 by the engine name alone.
@@ -434,7 +435,11 @@ DEFAULT_STAKES = {
     "alms": {"per_day": 3},
 }
 
-IMPORTANT_WORDS = {"stole": 8, "robbed": 9, "caught": 8, "fire": 9, "refused": 5, "gave": 4, "bought": 2}
+# ': "' marks a line said aloud (every note that quotes words: "X said to me:", "I told X:"): at 1 a day's talk fell out of
+# "# Earlier"'s top eight within a day or two, and villagers said the same thing again (Neon audit, Steering 2026-12-11)
+TALK_KEEP = 6  # lines said between two that each keeps in its talk with the other, from before today and of today (Sim._said_to)
+LATELY_BUDGET = 150  # tokens of "# Lately with NAME" in an answer or a living turn (Sim._lately)
+IMPORTANT_WORDS = {"stole": 8, "robbed": 9, "caught": 8, "fire": 9, "refused": 5, "gave": 4, ': "': 3, "bought": 2}
 CORE_TIME = re.compile(r"(\d{1,2}):(\d\d)\b")  # core-day (70): a core line led by a bare time
 
 RETRY_PENALTY_MILLI = 1000  # frequency_penalty 1.0 on the T21 reflect retry (plan/t21-reflect-fix-spec.md)
@@ -640,6 +645,39 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         a = self.state["agents"][aid]
         a["recent"].append(f"{m // 60:02d}:{m % 60:02d} {text}")
         a.setdefault("recent_ticks", []).append(t)
+
+    def _said_to(self, speaker: int, listener: int, quoted: str):
+        """A line said aloud between two: each keeps it in its talk with the other (`talks`, keyed by the other's id),
+        as [tick, who said it, the words]: the TALK_KEEP latest from before today and the TALK_KEEP latest of today,
+        so a long talk today never pushes out what "# Lately with" shows (Neon audit, Steering 2026-12-11 06:00Z:
+        "# Earlier" lost them, and villagers said the same thing to the same person a day later; Review F1 on #239)."""
+        t = self.state["tick"]
+        today = t // TICKS_PER_DAY
+        for x, y in ((speaker, listener), (listener, speaker)):
+            xs = self.state["agents"][x].setdefault("talks", {}).setdefault(str(y), [])
+            xs.append([t, speaker, quoted])
+            xs[:] = ([r for r in xs if r[0] // TICKS_PER_DAY < today][-TALK_KEEP:]
+                     + [r for r in xs if r[0] // TICKS_PER_DAY >= today][-TALK_KEEP:])
+
+    def _lately(self, a: dict, who) -> str:
+        """"# Lately with NAME": a's last lines with `who` from before today, oldest first, as many of the newest as
+        fit LATELY_BUDGET; "" when there are none (so a prompt with nothing to show is what it was)."""
+        if who is None:
+            return ""
+        today = self.state["tick"] // TICKS_PER_DAY
+        name = self.state["agents"][who]["name"]
+        lines = []
+        for t, by, words in a.get("talks", {}).get(str(who), []):
+            if t // TICKS_PER_DAY >= today:
+                continue
+            m = (t % TICKS_PER_DAY) * 10
+            lines.append(f'- day {t // TICKS_PER_DAY + claim_rules.FIRST_DAY} {m // 60:02d}:{m % 60:02d} '
+                         f'{"I" if by == a["id"] else name}: "{words}"')
+        if not lines:
+            return ""
+        head = f"# Lately with {name}"
+        keep = lines[::-1][:_fit_count(head, lines[::-1], LATELY_BUDGET)][::-1]
+        return "\n".join([head] + keep)
 
     def _rel(self, a: dict, other: int) -> dict:
         return a["relationships"].setdefault(str(other), {"affinity": 0, "note": ""})
@@ -862,26 +900,27 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         # living-3: what a living villager feels about the one it answers, kept by the ledger
         feel = self._feel_block(a, view["occasion"]["who"]) if kind == "answer" and self._life() is not None else ""
         own = self._own_lines(a) if kind == "answer" else ()  # record-lines (a): its own acts of today and yesterday
+        lately = self._lately(a, view["occasion"]["who"]) if kind == "answer" else ""  # its last lines with them
         prompt, counts = assemble_prompt(a, self.state, kind, situation, actions=actions,
                                          move=kind == "answer" and bool(view.get("answers")),
                                          gives=kind == "answer" and bool(view.get("gives")), tell=tell, told=heard,
-                                         states=states, promises=mine, own=own, feel=feel)
+                                         states=states, promises=mine, own=own, feel=feel, lately=lately)
         raw_told = told if kind == "answer" else {}  # contract-1c: the tails, before they become prompts
         if kind == "answer" and told:  # text-1: the same prompt with each thing a hearing can find stated in the tail
             # (each fits "Here:" to its own room, on a copy: what the request's own prompt showed stays the view's)
             told = {g: assemble_prompt(a, self.state, kind, fit(t), tell=tell, told=heard, states=states,
-                                       promises=mine, own=own, feel=feel)[0]
+                                       promises=mine, own=own, feel=feel, lately=lately)[0]
                     for g, t in told.items()}
             view["typed"]["told"] = {g: prompt_hash(p) for g, p in told.items()}
         if kind == "answer" and hear is not None:  # contract-2: the hearing's prompt, as text-1's plain held yes is built
             hear = assemble_prompt(a, self.state, kind, self._situation(a, bare, kind, hear, free),
-                                   gives=True, tell=tell, told=heard, states=states, promises=mine, own=own, feel=feel)[0]
+                                   gives=True, tell=tell, told=heard, states=states, promises=mine, own=own, feel=feel, lately=lately)[0]
             view["typed"]["hearing" if hearing else "hear"] = prompt_hash(hear)
         buy = None
         if sale is not None:  # buy-words: the line to read, and the prompt its words are written on if it asks to buy
             b = view["typed"]["buy"]
             b_prompt = assemble_prompt(a, self.state, kind, fit(sale), move=True, tell=tell, told=heard, states=states,
-                                       promises=mine, own=own)[0]
+                                       promises=mine, own=own, lately=lately)[0]
             buy = {"line": {"who": sp["name"], "to": a["name"], "line": occ["detail"]}, "answers": list(b["answers"]),
                    "prompt": b_prompt}
             if b["answers"] == ["yes"]:  # two-step buy: its yes is the engine's quote, and no words are asked for it
@@ -899,7 +938,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         elif settled is not None:  # contract-1c: the same prompts with the settled answer stated, for a reading's yes
             t_yes, field = settled
             ask = lambda t, gives: assemble_prompt(a, self.state, kind, fit(t), gives=gives, tell=tell, told=heard,
-                                                   states=states + [field], promises=mine, own=own, feel=feel)[0]
+                                                   states=states + [field], promises=mine, own=own, feel=feel, lately=lately)[0]
             owe = {"line": {"who": sp["name"], "to": a["name"], "line": occ["detail"]}, "hands": [field],
                    "prompt": ask(t_yes, bool(view.get("gives")))}
             if told:  # and each a hearing can find, as text-1 words them
