@@ -74,34 +74,40 @@ BENCHES = {
               lambda r: r["set"] == "answers"),
     "hands": ("research/typed-acts/rows-2.jsonl",
               "b275b68bfa2d4748441587b793fca5fdf288ddb897a4b5ed7067ab7e94662f81", "hands", lambda r: True),
+    # plans-1c words read 4's rows: the `vow` reading as a --sandbox world asks it (contracts.plan_prompt), route key
+    # vow_plan (llm.route_key)
+    "plan": ("research/plans/rows-4.jsonl",
+             "4c460f4cd7c35359fbf5c2fb00f900695ab3ca4af4a64b1858d17d97dd40a11c", "vow", lambda r: True),
     "bring": ("research/plans/rows-bring.jsonl",
               "d74c2c275e136f1c1c240d050161354b5aeac39bfb6cc0fe8824d13c41b0e917", "bring", lambda r: True),
 }
 # plans-2b's read tool, for its view and its after-the-checks scoring (the world's own checks, not a re-implementation)
 READ_BRING = ("research/plans/read_bring.py", "7dc5c8766237bd0163cf97a05c8f7afa94c9619f7575433e8d562fc6deae4f66")
-_bring_mod = None
-_bring_lock = threading.Lock()
+# plans-1's read tool, for what the engine holds of a reading (held) and the place guard (named)
+READ_PLAN = ("research/plans/read.py", "a41f0ae633f74481ae2349ef36c38876f8a7de943207b301be621b11b2ab6346")
+ROUTE_KEY = {"plan": "vow_plan"}  # a bench's route key where it isn't its request kind (llm.route_key)
+_mods: dict = {}
+_mods_lock = threading.Lock()
+
+
+def _tool(root: str, pin: tuple):
+    """A past read's tool, loaded from the project files at its pinned sha256, once."""
+    with _mods_lock:
+        if pin not in _mods:
+            path = os.path.join(root, pin[0])
+            with open(path, "rb") as f:
+                got = hashlib.sha256(f.read()).hexdigest()
+            if got != pin[1]:
+                raise SystemExit(f"{path}: sha256 {got}, the bench pins {pin[1]}")
+            spec = importlib.util.spec_from_file_location("ablate_" + os.path.basename(path)[:-3], path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _mods[pin] = mod
+        return _mods[pin]
 
 
 def _read_bring(root: str):
-    global _bring_mod
-    with _bring_lock:
-        return _bring_mod or _load_bring(root)
-
-
-def _load_bring(root: str):
-    global _bring_mod
-    if _bring_mod is None:
-        path = os.path.join(root, READ_BRING[0])
-        with open(path, "rb") as f:
-            got = hashlib.sha256(f.read()).hexdigest()
-        if got != READ_BRING[1]:
-            raise SystemExit(f"{path}: sha256 {got}, the bench pins {READ_BRING[1]}")
-        spec = importlib.util.spec_from_file_location("ablate_read_bring", path)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _bring_mod = mod
-    return _bring_mod
+    return _tool(root, READ_BRING)
 
 
 def bench_rows(name: str, root: str = ROOT) -> list[dict]:
@@ -113,7 +119,7 @@ def bench_rows(name: str, root: str = ROOT) -> list[dict]:
 
 
 # the benches of the readings a world can ask today (bring is off and can't pass as built: ceilings)
-SHIPPED = ("asks", "owe", "vow", "buy", "yesno", "hands")
+SHIPPED = ("asks", "owe", "vow", "plan", "buy", "yesno", "hands")
 
 
 # PLAIN: one short question a bench, written for this runner before any call (2026-12-11), no examples and no edge
@@ -164,6 +170,11 @@ def request(bench: str, r: dict, prompts: str, root: str = ROOT):
         return kind, yesno_prompt(r["player"], r["villager"], _yesno_ask(r), r["line"]), {}, None
     if bench == "hands":
         return kind, hands_prompt(r["player"], r["villager"], r["line"]), {}, None
+    if bench == "plan":
+        where = contracts.plan_where(r["player"], _tool(root, READ_PLAN).PLACES)
+        return kind, contracts.plan_prompt(r["villager"], r["player"], r["line"], r["reply"], where), \
+            {"vow": {"reply": 0, "to": 0, "where": where, "day": list(contracts.PLAN_DAY),
+                     "time": list(contracts.PLAN_TIME)}}, None
     if bench == "bring":
         view = _read_bring(root).view_of(contracts, r)
         return kind, contracts.bring_prompt(r["villager"], r["player"], r["line"], r["reply"], view["where"]), \
@@ -214,6 +225,14 @@ def read_row(bench: str, r: dict, raw, prompts: str, root: str = ROOT):
         if not gives:
             return ("nothing", "1"), True
         return (("owed", "1") if h["owed"] == "yes" else (h["hands"], h["count"])), True
+    if bench == "plan":  # as words read 4 scores it: the engine's place guard first
+        m = _tool(root, READ_PLAN)
+        where = o.get("where")
+        where = "anywhere" if str(where or "").startswith("wherever ") else \
+            "elsewhere" if where == "somewhere not on this list" else where
+        if where in m.PLACES and not m.named(where, r["line"], r["reply"]):
+            where = "elsewhere"
+        return (o.get("come"), where, o.get("day"), o.get("time")), o.get("come") in ("yes", "no")
     if bench == "bring":
         m = _read_bring(root)
         return m.world_holds(contracts, r, o) if o else None, bool(o)
@@ -226,6 +245,8 @@ def want_row(bench: str, r: dict, root: str = ROOT):
     if bench == "bring":
         from . import contracts
         return _read_bring(root).row_holds(contracts, r)
+    if bench == "plan":
+        return (r["come"], r["where"], r["day"], r["time"])
     return r["want"]
 
 
@@ -234,6 +255,9 @@ def _bar(name, got, n, need_num, need_den, at_least, ships=True):
     ok = n > 0 and (got * need_den >= need_num * n if at_least else got * need_den <= need_num * n)
     return {"bar": name, "got": got, "n": n, "need": f"{'>=' if at_least else '<='} {need_num}/{need_den}",
             "ok": ok, "ships": ships}
+
+
+_ROOT = [ROOT]  # where score() loads a past read's tool from (set by read/ceilings/plan)
 
 
 def score(bench: str, scored: list[tuple[dict, object, object]]) -> list[dict]:
@@ -278,6 +302,22 @@ def score(bench: str, scored: list[tuple[dict, object, object]]) -> list[dict]:
         bars.append(_bar("all nothing rows false hand-over", sum(h[0] != "nothing" for h, _ in allno), len(allno),
                          3, 210, False))
         bars.append(_bar("owed read pays back", *right("owed"), 27, 30, True, ships=False))
+    elif bench == "plan":  # words read 4 (Steering 2026-12-09 03:06Z/03:25Z): research/plans/read.py read3
+        held = _tool(_ROOT[0], READ_PLAN).held
+        for grp in ("named", "partial", "no"):
+            bars.append(_bar(f"{grp} come right", sum(h[0] == w[0] for h, w in g[grp]), len(g[grp]), 57, 60, True))
+
+        def same(h, w):
+            return h[0] == "yes" and held(*h[1:]) == held(*w[1:])
+
+        def other(h, w):
+            return h[0] == "yes" and any(a is not None and a != b for a, b in zip(held(*h[1:]), held(*w[1:])))
+        bars += [_bar("named place and time held as the row's", sum(same(h, w) for h, w in g["named"]), len(g["named"]),
+                      54, 60, True),
+                 _bar("named another place or time held", sum(other(h, w) for h, w in g["named"]), len(g["named"]),
+                      2, 60, False),
+                 _bar("partial another place or time held", sum(other(h, w) for h, w in g["partial"]),
+                      len(g["partial"]), 2, 60, False)]
     elif bench == "bring":  # Steering's 2b bars (research/plans/read_bring.py)
         y = g["yes"]
         bars += [_bar("yes held as the row's", sum(h == w for h, w in y), len(y), 57, 60, True, ships=False),
@@ -380,6 +420,7 @@ def prices(grid: dict) -> dict:
 def ceilings(benches: list[str], root: str = ROOT) -> dict:
     """Each bench's perfect-reader ceiling: the bars a reply of the exact truth fails, through the engine's own gates
     (bring's goods-word gate leaves rows unasked). A bar listed here no model can pass until the engine changes."""
+    _ROOT[0] = root
     out = {}
     for bench in benches:
         scored = [(r, want_row(bench, r, root) if asked(bench, r) else None, want_row(bench, r, root))
@@ -475,6 +516,7 @@ def _pct(xs, q):
 
 
 def read(out: str, root: str = ROOT) -> dict:
+    _ROOT[0] = root
     grid = json.load(open(os.path.join(out, "grid.json")))
     res = []
     for cell in cells(grid):
@@ -514,7 +556,8 @@ def read(out: str, root: str = ROOT) -> dict:
         complete = all(v["missing"] == 0 for v in benches.values())
         # Review of #230 (F1): a route takes only the kinds whose own bench this cell asked in full and passed; the
         # reading role as a whole needs every bench whose kind ships (bring can't pass as built, see ceilings)
-        kinds = sorted(BENCHES[b][2] for b, v in benches.items() if v["ships_pass"] and any(x["ships"] for x in v["bars"]))
+        kinds = sorted(ROUTE_KEY.get(b, BENCHES[b][2]) for b, v in benches.items()
+                       if v["ships_pass"] and any(x["ships"] for x in v["bars"]))
         whole = set(SHIPPED) <= set(benches)
         c.update(benches=benches, calls=calls, errors=errors, out_of_form=form_bad, usd=round(cost, 5),
                  usd_per_1k=round(cost / calls * 1000, 4) if calls else None, latency_p50=_pct(lat, .5),

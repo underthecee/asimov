@@ -124,6 +124,9 @@ def _truth(bench, r):
         if r["want"] == "nothing":
             return {"act": "other", "owed": "no", "hands": "nothing", "count": "1"}
         return {"act": "gives now", "owed": "no", "hands": r["want"], "count": str(r["count"])}
+    if bench == "plan":
+        where = {"anywhere": f"wherever {r['player']} is", "elsewhere": "somewhere not on this list"}.get(r["where"], r["where"])
+        return {"come": r["come"], "where": where, "day": r["day"], "time": r["time"]}
     if bench == "bring":
         if r["hold"] != "yes":
             return {"giver": "nobody", "what": contracts.BRING_ELSE, "count": "1", "back": contracts.BRING_BACK[0],
@@ -159,7 +162,7 @@ def test_a_reply_of_the_truth_passes_every_bar_and_earns_the_reading_role(tmp_pa
     v = json.load(open(out / "verdict.json"))
     assert roles.earned(str(out / "verdict.json"), "reading", "truth", {"reasoning": {"enabled": False}})["cell"] == c["cell"]
     assert v["cells"][0]["roles"]["unlocks"] == ["hands"]
-    assert v["cells"][0]["roles"]["reading"]["kinds"] == ["asks", "buy", "hands", "owe", "vow", "yesno"]
+    assert v["cells"][0]["roles"]["reading"]["kinds"] == ["asks", "buy", "hands", "owe", "vow", "vow_plan", "yesno"]
 
 
 @rows_needed
