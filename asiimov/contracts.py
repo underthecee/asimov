@@ -17,7 +17,7 @@ of this. The methods are a mixin of Sim so the hooks in sim.py stay a few lines 
 """
 import re
 
-from .claims import day_name
+from .claims import day_name, day_number
 from .lexicon import day_carried, hours_carried, unclip
 
 # core-outcome (Steering 2026-12-11 04:52Z): a core memory speaks of a promise between its author and someone it names
@@ -419,16 +419,16 @@ PLAN_HOURS = {"morning": frozenset(range(4, 12)), "noon": frozenset(range(11, 14
               "dusk": frozenset(range(16, 20)), "night": frozenset((*range(19, 24), *range(0, 4)))}
 
 
-def plan_anchor(out, line: str, says: str, hour_now: int) -> tuple:
+def plan_anchor(out, line: str, says: str, hour_now: int, day_now: int | None = None) -> tuple:
     """R3 (core 2; Steering 2026-12-11 13:33Z): a plan reading's fields as the engine holds them, and the slots it
     dropped (`unsaid`). A day (tomorrow or a later day) or a time of day that neither the player's line nor the reply
     carries (lexicon.day_carried, hours_carried) falls to plans' own unset: today, and no time said. Only ever a
     veto: nothing a reading left unset is filled. The place is plans-1c's already (plan_named). `hour_now`: the
-    clock's hour as the reply was said, for "now"."""
+    clock's hour as the reply was said, for "now"; `day_now`: its day as the clock names it, for "on Day 2"."""
     if not isinstance(out, dict):
         return out, []
     text, held, unsaid = f"{line}\n{says}", dict(out), []
-    if out.get("day") in ("tomorrow", PLAN_LATER) and not day_carried(out["day"], text):
+    if out.get("day") in ("tomorrow", PLAN_LATER) and not day_carried(out["day"], text, day_now):
         held["day"] = "today"
         unsaid.append("day")
     time = out.get("time")
@@ -1741,7 +1741,8 @@ class Contracts:
         yes = isinstance(out, dict) and out.get(VOW_KEY) == "yes" and not self._possessed(a) \
             and not self._vow_standing(a, sp)
         if yes and "where" in req.view["vow"]:  # R3: a day or a time of day the two lines don't carry is unset
-            out, unsaid = plan_anchor(out, data.get("line", ""), self.events[rid].data["says"], self._said_hour(rid))
+            out, unsaid = plan_anchor(out, data.get("line", ""), self.events[rid].data["says"], self._said_hour(rid),
+                                      self._said_day(rid))
             if unsaid:
                 data["unsaid"] = unsaid
         slots = self._plan_slots(a, sp, req.view["vow"], out) if yes and "where" in req.view["vow"] else ()
@@ -1776,7 +1777,8 @@ class Contracts:
         if req.tick != self.state["tick"]:
             data["filed"] = req.tick
         # R3: a day or a time of day the two lines don't carry is unset, as for a come (plan_anchor)
-        out, unsaid = plan_anchor(out, view["line"], self.events[rid].data["says"], self._said_hour(rid))
+        out, unsaid = plan_anchor(out, view["line"], self.events[rid].data["says"], self._said_hour(rid),
+                                  self._said_day(rid))
         if unsaid:
             data["unsaid"] = unsaid
         eid = self._emit_mind(req, reply, data, [rid], tokens(req.prompt))
@@ -1810,6 +1812,11 @@ class Contracts:
         """The clock's hour, 0 to 23, at event `eid` (R3: what "now" means in the words said then)."""
         from .sim import TICKS_PER_DAY
         return (self.events[eid].tick % TICKS_PER_DAY) * 24 // TICKS_PER_DAY
+
+    def _said_day(self, eid: int) -> int:
+        """The day of event `eid` as the clock names it (R3: what "on Day 2" means in the words said then)."""
+        from .sim import TICKS_PER_DAY
+        return day_number(self.events[eid].tick, TICKS_PER_DAY)
 
     def _bring_what(self, a: dict, view: dict, out: dict) -> dict | None:
         """plans-2b: the side a `bring` reading's fields hold, {good: count}, or None where a check fails (the giver,

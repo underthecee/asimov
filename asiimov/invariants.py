@@ -6,7 +6,7 @@ violation strings instead of raising, so a long run can report every one it hits
 """
 import json
 
-from .claims import COME_ASK, CUT, RANK, WORDS, words
+from .claims import COME_ASK, CUT, RANK, WORDS, day_number, words
 from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, PLAN_DAY, PLAN_PLACES, PLAN_TIME, PLAN_WAIT, PLAN_WINDOW, SLOTS, BRING_BACK, BRING_SLOT, BRING_WORDS, bring_count, bring_named, counts_ok, due_words, plan_anchor, plan_named, plan_unheld, vow_asked, vow_hedged
 from .events import ORIGINS, Event
 from .goods import EFFORT, GOODS, STALL_STEPS, stall_cap, stall_pays, stall_price
@@ -715,7 +715,7 @@ def _plan_fields(mind, rep) -> tuple[dict, bool]:
     if rep is None or rep.kind != "reply":
         return out, "unsaid" not in mind.data
     held, unsaid = plan_anchor(out, mind.data.get("line", ""), rep.data.get("says", ""),
-                               (rep.tick % TICKS_PER_DAY) * 24 // TICKS_PER_DAY)
+                               (rep.tick % TICKS_PER_DAY) * 24 // TICKS_PER_DAY, day_number(rep.tick, TICKS_PER_DAY))
     return held, mind.data.get("unsaid", []) == unsaid
 
 
@@ -731,7 +731,7 @@ def _tw_r3(e: Event, line: Event, read: dict, events: list[Event]) -> bool:
     if not read or not all(isinstance(x, int) and 0 <= x < len(names) for x in who):
         return False
     held, unsaid = tw_anchor(read, line.data.get("text", ""), names[who[0]], names[who[1]],
-                             (line.tick % TICKS_PER_DAY) // HOUR_TICKS)
+                             (line.tick % TICKS_PER_DAY) // HOUR_TICKS, day_number(line.tick, TICKS_PER_DAY))
     if e.data.get("unsaid", []) != unsaid:
         return False
     if e.kind != "contract":

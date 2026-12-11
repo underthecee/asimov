@@ -84,6 +84,26 @@ def test_day_carried(day, text, held):
     assert day_carried(day, text) is held
 
 
+@pytest.mark.parametrize("day,text,day_now,held", [
+    # Review on #249 (F1): the world's own day names, as the clock and every engine line say them, counted from the
+    # day the words were said
+    ("tomorrow", "Meet me in the woods on Day 2 at dusk.", 1, True), ("today", "on Day 1", 1, True),
+    ("day after tomorrow", "see you day three", 1, True), ("tomorrow", "Day 5 at noon", 4, True),
+    ("tomorrow", "on Day 3", 1, False), ("today", "on Day 2", 3, False),  # another day, a day gone
+    ("tomorrow", "on Day 2", None, False),  # without the day it was said, a numbered day is only a later day
+    ("another day", "see you Day 4 at noon", None, True), ("another day", "day two", 1, True),
+    ("a later day", "by day 6", 2, True), ("tomorrow", "tomorrow", 1, True), ("today", "later", 1, False),
+])
+def test_a_day_named_by_its_number_carries_the_day_it_is(day, text, day_now, held):
+    assert day_carried(day, text, day_now) is held
+
+
+@pytest.mark.parametrize("text,hours", [("see you 6.30pm", {18}), ("18.30 at the plaza", {18}), ("6.30 pm", {18}),
+                                        ("I'll be there at 7.15am", {7})])
+def test_dotted_clock_times(text, hours):  # Review on #249: a dotted time with no "at" carried no hour
+    assert hours <= hours_carried(text, 10)
+
+
 @pytest.mark.parametrize("key,text,held", [
     ("market", "at the market", True), ("market", "by the stalls", True), ("market", "on market day", False),
     ("market", "at the market day after tomorrow", True), ("plaza", "in the town square", True),

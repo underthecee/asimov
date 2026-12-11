@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from asiimov import contracts, sim_twoway
+from asiimov import claims, contracts, sim_twoway
 from asiimov.contracts import PLAN_LATER, PLAN_NO_TIME, PLAN_NOW, plan_anchor
 from asiimov.interpret import NO_PLACE, OFF_LIST, home
 from asiimov.invariants import promise_violations
@@ -63,6 +63,25 @@ def test_a_time_the_words_dont_carry_is_dropped_a_lost_time(where, line):
         assert "at" not in c and "place" not in c and c["due"] == t["sleep_tick"] + P.TICKS_PER_DAY
     else:  # tomorrow at a named place with no time: words only (vow-hold's no_time)
         assert c is None and r.data["unheld"] == "no_time"
+
+
+def test_tomorrow_said_by_its_day_name_is_tomorrow():
+    # Review on #249 (F1): "on Day 2", said on Day 1 as the clock names it, carries tomorrow; nothing is dropped
+    sim, me, t, mind = P.planning(P.Plans("woods", "today at dusk", line=None))
+    mind.day = "tomorrow"
+    day = sim.state["tick"] // P.TICKS_PER_DAY
+    mind.line = f"Meet me in the woods on Day {claims.day_number(sim.state['tick'], P.TICKS_PER_DAY) + 1} at dusk."
+    c = P.planned(sim, me, t)
+    (r,) = [e for e in sim.events if e.kind == "mind_vow"]
+    assert "unsaid" not in r.data and c["place"] == "woods" and c["time"] == "dusk"
+    assert c["at"] // P.TICKS_PER_DAY == day + 1  # at the bring-up of bce43b3 it was today's dusk, unsaid ["day"]
+    assert promise_violations(sim.events, 0) == []
+
+
+def test_a_day_name_counts_from_the_first_day_the_words_give(monkeypatch):
+    monkeypatch.setattr(claims, "FIRST_DAY", 0)  # the engine's words once named the first day 0
+    assert claims.day_number(144, 144) == 1 and contracts.day_number is claims.day_number
+    assert sim_twoway.day_number is claims.day_number
 
 
 def test_a_plan_booked_with_a_day_its_words_dont_carry_is_a_breach(monkeypatch):
@@ -122,6 +141,20 @@ def test_when_i_next_see_you_read_as_another_day_holds_g2s_window():
     evs, said = TW.line(sim, t, "I'll bring you some food when I next see you")
     (con,) = TW.of(evs, "contract")
     assert con.data["unsaid"] == ["day"] and con.data["clauses"][0]["tw"] == "soon"
+
+
+def test_a_two_way_promise_for_tomorrow_said_by_its_day_name_holds_tomorrow():
+    # Review on #249 (F1): "on Day 2 at two", said on Day 1 and read tomorrow at 14, is booked tomorrow at 14
+    sim, me, t = TW.pair(TW.Reader())
+    sim.mind.line = TW.promise(where="the woods", day="tomorrow", hour="14")
+    today = claims.day_number(sim.state["tick"], TW.TICKS_PER_DAY)
+    evs, said = TW.line(sim, t, f"I'll meet you in the woods on Day {today + 1} at two")
+    (con,) = TW.of(evs, "contract")
+    c = con.data["clauses"][0]
+    assert "unsaid" not in con.data and c["tw"] == "hour" and c["place"] == "woods"
+    assert c["at"] // TW.TICKS_PER_DAY == said.tick // TW.TICKS_PER_DAY + 1
+    assert c["at"] % TW.TICKS_PER_DAY == 14 * sim_twoway.HOUR_TICKS
+    assert promise_violations(sim.events, 0) == []
 
 
 def test_a_two_way_promise_booked_with_a_slot_its_line_doesnt_carry_is_a_breach(monkeypatch):

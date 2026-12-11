@@ -15,7 +15,9 @@ Measured before it was built, post hoc on spent rows (research/ledger-core/ancho
 these lists carry every slot gold sets on interpret read 2, the promise read and plans words reads 3 and 4, and as a
 veto they broke none of the 3,440 two-way bookings read 2 and the promise read hold right, while fixing the promise
 read's 3 wrong slots ("come over" and "bring some food over" read as the listener's home, "when I next see you" as
-another day). English only, like the vow-gate's lists: model-gate row A17's family.
+another day). English only, like the vow-gate's lists: model-gate row A17's family. Added on Review's findings on
+#249: the world's own day names ("on Day 2", counted from the day the words were said) and dotted clock times
+("6.30pm", "18.30").
 """
 import re
 
@@ -49,6 +51,11 @@ def _norm(text) -> str:
 
 
 # ---- days
+_WORDN = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+          "eleven": 11, "twelve": 12}
+# the world's own name for a day, as the clock and every engine line say it ("Day 2"), or typed ("day two")
+_DAY_N = r"day\s+(\d{1,3}|" + "|".join(_WORDN) + r")"
+DAY_NAMED = re.compile(_B + _DAY_N + _E, re.I)
 TODAY = _rx(r"today", r"2day", r"tonight", r"tonite", r"2nite", r"this\s+(?:morning|afternoon|arvo|evening|eve|noon|night)",
             r"later\s+(?:on\s+)?today", r"(?:by|before|till|until)\s+the\s+end\s+of\s+the\s+day")
 _TMRW = r"(?:to|2|tu)m+[oa]*r+[oa]*w*"  # tomorrow and its spellings: tomorow, tommorrow, 2morrow, tmrw below
@@ -67,7 +74,7 @@ LATER_DAY = _rx(r"next\s+(?:week|month|year|season|spring|summer|autumn|fall|win
                 r"(?:mon|tues|wednes|thurs|fri|satur|sun)days?",
                 r"(?:an|some\s+|the\s+)?other\s+(?:day|time|morning|afternoon|evening|night|week)", r"a\s+later\s+day", r"later\s+(?:this|in\s+the)\s+(?:week|month|season)",
                 r"this\s+(?:week|weekend|month)", r"weekend", r"end\s+of\s+(?:the\s+)?(?:week|month|season)",
-                r"(?:on|by|for|before|after|at)\s+day\s+\d+", rf"(?:on|by|for|before|after|at|till|until)\s+the\s+{_FEAST}",
+                _DAY_N, rf"(?:on|by|for|before|after|at|till|until)\s+the\s+{_FEAST}",
                 r"(?:on|by|for|before|after|at|till|until)\s+the\s+(?:spring|summer|autumn|fall|winter)", r"a\s+week",
                 r"fortnight", r"day\s+after\s+next", r"(?:the\s+)?week\s+after\s+next",
                 r"(?:market|harvest|feast|festival|fair|rest|wash|washing|baking|bake|holy|name|saint'?s?)[\s-]+days?")
@@ -99,12 +106,10 @@ NOW = _rx(r"now", r"right\s+now", r"right\s+away", r"at\s+once", r"straight\s+aw
 SOON_MINUTES = _rx(r"in\s+(?:a\s+)?(?:bit|moment|mo|sec|second|jiffy|tick|minute|min|little\s+bit)",
                    r"in\s+(?:a\s+few|few|a\s+couple(?:\s+of)?|couple(?:\s+of)?|\d{1,2}|five|ten|fifteen|twenty|thirty"
                    r"|forty|forty-five|fifty)\s+(?:min(?:ute)?s?|secs?|seconds?)", r"shortly")
-_WORDN = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
-          "eleven": 11, "twelve": 12}
 _NUM = r"(\d{1,2}|" + "|".join(_WORDN) + r")"
 _NOT_A_TIME = r"(?!\s*(?:food|coin|coins|loaves|bread|bundles?|tools?|wood|days?|weeks?|of\b|more|people|men|times?))"
-CLOCK = (re.compile(_B + r"(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?|o'?clock|h|hrs|-?ish)" + _E, re.I),  # 6pm, 4ish
-         re.compile(_B + r"(\d{1,2}):(\d{2})" + _E, re.I),  # 18:00
+CLOCK = (re.compile(_B + r"(\d{1,2})(?:[:.](\d{2}))?\s*(a\.?m\.?|p\.?m\.?|o'?clock|h|hrs|-?ish)" + _E, re.I),  # 6pm, 6.30pm, 4ish
+         re.compile(_B + r"(\d{1,2})[:.](\d{2})" + _E, re.I),  # 18:00, 18.30
          re.compile(_B + r"(?:at|by|around|about|round|til|till|until|before|after|from|past|to|'?til|between)\s+"
                     r"(?:about\s+|around\s+)?" + _NUM + r"(?:\s*(?::|\.)\s*\d{2}|[\s-]+(?:thirty|fifteen|forty-?five"
                     r"|o'?clock|ish))?" + _NOT_A_TIME + _E, re.I),  # at 6, by seven, around 5.30
@@ -169,16 +174,19 @@ def hours_carried(text, hour_now: int) -> set:
     return out
 
 
-def day_carried(day: str, text) -> bool:
+def day_carried(day: str, text, day_now: int | None = None) -> bool:
     """Whether `text` carries the day `day` (interpret's today, tomorrow, day after tomorrow or another day; plans'
-    "a later day" is another day). Any other value (not said) carries itself."""
+    "a later day" is another day). Any other value (not said) carries itself. A day named by its number ("on Day 2")
+    carries the day it is, counted from `day_now`, the day the words were said as the clock names it (Review on #249:
+    the world's own day names); without `day_now` it carries only a later day, as any day named by its number does."""
     t = _norm(text)
+    named = {_n(m.group(1)) - day_now for m in DAY_NAMED.finditer(t)} if day_now is not None else set()
     if day == "today":
-        return bool(TODAY.search(t))
+        return bool(TODAY.search(t)) or 0 in named
     if day == "tomorrow":  # tomorrow itself, not the day after it
-        return bool(TOMORROW.search(AFTER_TOMORROW.sub(" ", t)))
+        return bool(TOMORROW.search(AFTER_TOMORROW.sub(" ", t))) or 1 in named
     if day == "day after tomorrow":
-        return bool(AFTER_TOMORROW.search(t))
+        return bool(AFTER_TOMORROW.search(t)) or 2 in named
     if day in ("another day", "a later day"):
         return bool(LATER_DAY.search(t) or AFTER_TOMORROW.search(t))
     return True
