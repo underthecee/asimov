@@ -169,6 +169,15 @@ func _init() -> void:
 		check(dp["pos"].y < deal_dock.position.y - 8.0 and dp["pos"].x > 183.0 and float(dp["room"]) >= 200.0,
 				"whisper at 640x480 deal (hud_bottom=%.0f) collided with portrait or dock: %s" % [hb, dp])
 
+	# 10. Ask banner cues (words-only / typed-acts) and first-minute orientation pulse.
+	check(MapView.ask_cues(false, false) == [["Y", "give"], ["N", "not now"]], "default ask_cues")
+	check(MapView.ask_cues(true, true) == [["Enter", "answer in words"]], "words-only typed ask_cues")
+	check(MapView.ask_cues(false, true).size() == 3 and MapView.ask_cues(false, true)[0] == ["Enter", "say yes/no"],
+			"typed ask_cues with chips")
+	check(MapView.orient_pulse(1.0, -99.0) == 0.0 and MapView.orient_pulse(0.5, 1.0) == 0.0
+			and MapView.orient_pulse(2.0, 1.0) > 0.2 and MapView.orient_pulse(1.0 + MapView.ORIENT_S, 1.0) == 0.0,
+			"orient_pulse window")
+
 	if bad.is_empty():
 		print("test_living_world: OK")
 		quit(0)

@@ -44,6 +44,8 @@ func _init() -> void:
 	check(rows.map(func(r): return r["name"]) == ["Ari Kaor", "Cal Vota", "Bo Lumi"], "people, those spoken with first, the last seen first: %s" % [rows.map(func(r): return r["name"])])
 	check(rows[0]["line"] == "Last seen at the market  ·  2 exchanges" and rows[1]["line"] == "Met on the way  ·  1 exchange"
 			and rows[2]["line"] == "Last seen at the plaza  ·  no words yet", "people's lines: %s" % [rows.map(func(r): return r["line"])])
+	check(rows[0]["place_id"] == "market" and rows[1]["place_id"] == "" and rows[2]["place_id"] == "plaza",
+			"people place_ids for map pin: %s" % [rows.map(func(r): return r.get("place_id"))])
 	j.take_view({"tick": 75, "asleep": false, "place": "plaza", "present": [{"id": 5, "name": "Bo Lumi", "role": "trader"}]}, 1, names)
 	check(j.people_rows(me).map(func(r): return r["name"]) == ["Ari Kaor", "Cal Vota", "Bo Lumi"], "seen later, never spoken to, came first")
 	for r in rows:

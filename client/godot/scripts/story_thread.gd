@@ -39,12 +39,23 @@ static func active_thread(me: Dictionary, v: Dictionary, events: Array, names: D
 
 
 static func starters(thread: Dictionary, them_id: int, them_name: String, sub_promises: Dictionary, asks: Array,
-		offer: Dictionary, view: Dictionary, me_id: int) -> Array:
+		offer: Dictionary, view: Dictionary, me_id: int,
+		words_only := false, typed_answers := false, typed_hands := false) -> Array:
 	## Two or three things to open a talk with `them_id`: [{label, text}], most to the point first. `sub_promises`
-	## is the book between the two of you (convo_stage.sub_book); `offer` the view's.
+	## is the book between the two of you (convo_stage.sub_book); `offer` the view's. In typed-acts / words-only
+	## worlds, surfaces natural typed answers ("Yes, you can have it.") and exact-count gifts ("Here, take 3 coin.").
 	var out := []
-	if asks.any(func(q): return q is Dictionary and int(q.get("from", -1)) == them_id):
-		_add(out, "Ask for details", "Tell me more about what you need.")
+	var has_ask := asks.any(func(q): return q is Dictionary and int(q.get("from", -1)) == them_id)
+	if has_ask:
+		if typed_answers and words_only:
+			_add(out, "Say yes", "Yes, you can have it.")
+			_add(out, "Not now", "Sorry, I can't spare any right now.")
+			_add(out, "Ask for details", "Tell me more about what you need.")
+		else:
+			_add(out, "Ask for details", "Tell me more about what you need.")
+			if typed_answers:
+				_add(out, "Say yes", "Yes, you can have it.")
+				_add(out, "Not now", "Sorry, I can't spare any right now.")
 	var owed := false
 	var owe := false
 	var broken := false
@@ -62,10 +73,15 @@ static func starters(thread: Dictionary, them_id: int, them_name: String, sub_pr
 					owe = owe or by == me_id
 				"broken":
 					broken = true
+	var owe_what := _settle_gift_words(sub_promises, me_id, them_id) if (owe and typed_hands) else ""
 	if owed:
 		_add(out, "About the debt", "About what you owe me — how are things looking?")
 	if owe:
+		if words_only and owe_what != "":
+			_add(out, "Give %s" % owe_what, "Here, take %s." % owe_what)
 		_add(out, "About what I owe", "About what I owe you — can we work it out?")
+		if not words_only and owe_what != "":
+			_add(out, "Give %s" % owe_what, "Here, take %s." % owe_what)
 	if broken:
 		_add(out, "Make it right", "I want to clear the air between us.")
 	var kind := str(thread.get("kind", ""))
@@ -545,6 +561,52 @@ static func _first(cx: Dictionary, id: int, fallback: String = "") -> String:
 static func _hold(per_day: int) -> int:
 	## How long a settled thread stays up: an hour of the clock.
 	return maxi(1, per_day / 24)
+
+
+static func _settle_gift_words(sub_promises: Dictionary, me_id: int, them_id: int) -> String:
+	## Exact single-good gift ("3 coin", "2 food") that matches `contracts._settle_what` for `me_id -> them_id`,
+	## or "" when a typed gift cannot settle the soonest-due open debt (two goods, non-food/coin, count > 9, or come).
+	## Mirrors `contracts._owed` order: lowest due, then contract id, then clause index.
+	var best_key := []
+	var best_clause := {}
+	for cid in sub_promises:
+		var clauses = sub_promises[cid]
+		if not (clauses is Array):
+			continue
+		for i in clauses.size():
+			var c = clauses[i]
+			if not (c is Dictionary):
+				continue
+			if str(c.get("state", "open")) != "open" or str(c.get("kind", "hand")) == "come":
+				continue
+			if int(c.get("by", -1)) != me_id or int(c.get("to", -1)) != them_id:
+				continue
+			var due_key := int(c["due"]) if c.get("due") != null else (1 << 30)
+			var key := [due_key, int(cid), i]
+			if best_key.is_empty() or key < best_key:
+				best_key = key
+				best_clause = c
+	if best_clause.is_empty():
+		return ""
+	var what = best_clause.get("what", {})
+	if not (what is Dictionary):
+		return ""
+	var good := ""
+	var count := 0
+	for k in what:
+		var n := int(what[k])
+		if n <= 0:
+			continue
+		var ks := str(k)
+		if ks != "food" and ks != "coin":
+			return ""  # typed hands reads food and coin only
+		if good != "":
+			return ""  # two goods: a single hands reading never settles both
+		good = ks
+		count = n
+	if good == "" or count < 1 or count > 9:
+		return ""  # hands reads counts 1..9 (or "all")
+	return "%d %s" % [count, good]
 
 
 static func _add(out: Array, label: String, text: String) -> void:
