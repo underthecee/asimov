@@ -121,28 +121,41 @@ def test_a_maker_with_work_at_its_bench_stays_there():
     assert not [e for e in sim.events[n:] if e.actor == c["id"] and e.kind == "side"]
 
 
-def test_a_guard_short_of_wood_it_cannot_pay_for_cuts_its_own():
-    """Steering 23:45Z Q3: the own-input path is for any adult whose work needs an input it can cut and can't pay for."""
-    sim = world(seed=1, per=1)  # a tree for each woodcutter: room for one more beside them
-    assert "guard" in sim._goods()["items"]["wood"]["users"]  # a guard's watch burns wood
-    sim.run_until(NOON - 6)
-    g = at_work(sim, "guard")
+def short_of_wood_and_coin(sim, v, days=2):
+    """Step `days` with villager `v` holding no wood it didn't cut itself and its household no coin (the purse's path)."""
     n = len(sim.events)
-    kin = [a for a in sim.state["agents"] if a["family"] == g["family"]]
-    for _ in range(2 * TICKS_PER_DAY):  # no wood it cut itself, and no coin for one in its household (the purse's path)
-        if not g.get("side"):
-            g["inv"]["wood"] = 0
-            g.get("inuse", {}).pop("wood", None)
+    kin = [a for a in sim.state["agents"] if a["family"] == v["family"]]
+    for _ in range(days * TICKS_PER_DAY):
+        if not v.get("side"):
+            v["inv"]["wood"] = 0
+            v.get("inuse", {}).pop("wood", None)
         for a in kin:
             a["inv"]["coin"] = 0
         sim.step()
-    mine = [e for e in sim.events[n:] if e.actor == g["id"]]
+    return [e for e in sim.events[n:] if e.actor == v["id"]]
+
+
+def test_a_maker_short_of_an_input_it_cannot_pay_for_cuts_its_own():
+    """The poor maker's path (plan 23:44Z): a starved maker takes up the input it lacks and can't pay for."""
+    sim = world(seed=1, per=1)  # a tree for each woodcutter: room for one more beside them
+    sim.run_until(NOON - 6)
+    mine = short_of_wood_and_coin(sim, at_work(sim, "crafter"))
     assert {"kind": "tree"} in [e.data for e in mine if e.kind == "side"]
     took = [e.data["source"] for e in mine if e.kind == "took_up"]
     assert took and any(e.kind == "made" and e.data.get("source") in took for e in mine)  # it cut wood for itself
-    f = one(sim, "farmer")  # a farmer's hoe has no source: it never goes, coin or none
-    assert not [e for e in sim.events if e.actor == f["id"] and e.kind == "side"]
 
+
+def test_a_guard_short_of_wood_it_cannot_pay_for_stays_at_its_post():
+    """Steering 2026-12-11 02:32Z: makers only. The any-adult path (23:45Z Q3) made hunger worse; a guard's or a
+    healer's input short of its price goes to 5b. Farmers, guards and traders never leave by rule."""
+    sim = world(seed=1, per=1)
+    assert "guard" in sim._goods()["items"]["wood"]["users"]  # a guard's watch burns wood
+    sim.run_until(NOON - 6)
+    mine = short_of_wood_and_coin(sim, at_work(sim, "guard"))
+    assert not [e for e in mine if e.kind in SIDE_KINDS]
+    for role in ("farmer", "trader"):
+        v = one(sim, role)
+        assert not [e for e in sim.events if e.actor == v["id"] and e.kind in SIDE_KINDS[:1]]
 
 
 def test_nobody_goes_where_nothing_is_short():

@@ -144,14 +144,14 @@ class Work:
     # ------------------------------------------------------------------ step 5a: side work, the rule's fallback
     def _side_kind(self, a: dict, activity: str, place: str) -> str | None:
         """The kind of another trade's source villager `a` works this tick by rule (step 5a), or None; a change is
-        logged (`side`: the kind, or None when it goes back). Only an adult at its own work in a work hour, well and
-        not held. A maker is idle when every good it makes is at its hold with the stall at its cap (stopped), or
-        when it has the input for none of them (starved). It takes up an open source whose good is short:
-          - first an input its own work goes without and it can't pay for (any adult: a guard short of wood and coin
-            cuts its own, Steering 23:45Z Q3), or one an idle maker lacks while the stall asks more than the posted
-            price for it;
-          - then, for a stopped maker, the good the stall asks most over its posted price for;
-          - then, for an idle maker, a field plot while food costs more than the year's base price.
+        logged (`side`: the kind, or None when it goes back). Only an idle maker at its own work in a work hour, well
+        and not held; farmers, guards and traders never leave by rule (Steering 2026-12-11 02:32Z: the any-adult path
+        for an input it can't pay for, tried at 23:45Z Q3, made hunger worse and went to 5b). A maker is idle when
+        every good it makes is at its hold with the stall at its cap (stopped), or when it has the input for none of
+        them (starved). It takes up an open source whose good is short:
+          - first an input it lacks, while the stall asks more than the posted price for it or it can't pay for it;
+          - then the good the stall asks most over its posted price for;
+          - then a field plot while food costs more than the year's base price.
         Once there it stays while that holds: for an input of its own, until it holds its target of it (_target);
         else while it is still idle and the stall is under its cap (food: still dear). Then it goes back."""
         cur = a.get("side")
@@ -171,6 +171,8 @@ class Work:
             return None
         items, stall, wear = self._goods()["items"], self.state["goods_stall"], self._wear() or {}
         its, own = self._goods_made(a["role"]), self._source_kind(a["role"])
+        if not its:  # makers only (Steering 2026-12-11 02:32Z): farmers, guards and traders never leave by rule
+            return None
         takes = lambda g: wear.get(g, {}).get("takes", {})  # noqa: E731
         free = [g for g in its if a["inv"][g] < items[g]["hold"] or stall[g]["stock"] < self._stall_cap(g)[0]]
         lacks = {m for g in free for m, k in takes(g).items() if a["inv"][m] < k}
@@ -178,7 +180,7 @@ class Work:
         starved = bool(free) and all(any(a["inv"][m] < k for m, k in takes(g).items()) for g in free)
         uses = {g for g, row in items.items() if row["use"] == "work" and a["role"] in row["users"]
                 and row["maker"] != a["role"] and self._lacks(a, self._need_of(g))}
-        poor = {g for g in sorted(uses | lacks) if a["inv"]["coin"] < self._good_price_now(g)}
+        poor = {g for g in sorted(lacks) if a["inv"]["coin"] < self._good_price_now(g)}  # an input it can't pay for
         best = None
         for kind, row in sorted(self._work()["sources"].items()):
             if kind == own or not any(r["kind"] == kind and self._open(r, a) for r in self.state["sources"]["list"]):
@@ -196,7 +198,7 @@ class Work:
                     on = (mine and a["inv"][good] < min(items[good]["hold"], self._target(a, good))) or (
                         (stopped or starved) and stall[good]["stock"] < self._stall_cap(good)[0])
                 else:
-                    on = good in poor or (over > 0 and (stopped or (starved and good in lacks)))
+                    on = (stopped or starved) and (over > 0 or good in poor)  # an idle maker: the stall's want, or its own input
                 key = (0 if mine else 1, -over)
             if on and (best is None or key < best[0]):
                 best = (key, kind)
