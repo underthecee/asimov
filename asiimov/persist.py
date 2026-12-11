@@ -190,7 +190,7 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
                          **({"contracts": dict(cstake)} if contracts else {}),
                          **({"meet": dict(MEET)} if meet else {}),
                          **({"goods": json.loads(json.dumps(goods))} if goods else {}),
-                         **({"living": living_stake(pop, seed, living.get("who", 0), living.get("triggers", "self"))}
+                         **({"living": living_stake(pop, seed, living.get("who", 0), living.get("triggers", "self"), living.get("feel", True))}
                             if living is not None else {})}
     run = Run(out, Sim(seed, agents, mind, genesis=pop, order=order, workers=workers), player, 0, 0, snapshot_every,
               days)

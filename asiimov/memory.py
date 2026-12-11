@@ -364,7 +364,7 @@ TOLD_BUDGET = 200  # relay-1: the "What I've been told" section, in tokens: thre
 
 def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=None, actions=None,
                     move: bool = False, gives: bool = False, tell: bool = False, told=(), states=(),
-                    line: str | None = None, promises=None, own=()) -> tuple[str, dict]:
+                    line: str | None = None, promises=None, own=(), feel: str = "") -> tuple[str, dict]:
     """Stable sections first (prefix-cacheable), changing tail last. `actions`: a deliberation's offered
     actions, which its SCHEMA line lists. relay-1: `tell`, an answer's SCHEMA line has the tell field; `told`, the
     lines of claims the world shows this call (Sim._told_lines), as their own section just above "# Now", and
@@ -375,6 +375,8 @@ def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=No
     with nothing to list is what it was. record-lines (a): `own`, an answer's lines of the listener's own acts of today
     and yesterday (Sim._own_lines), first in "# Earlier", and never cut: Earlier's other lines are what they were, less
     any that is one of them, clipped to Earlier's budget as before, so an answer with no own acts is what it was.
+    living-3: `feel`, a living villager's "# How I feel" about the one it answers, its own section above "# Now", and
+    only where there is one, never clipped (a few short lines the engine writes).
 
     `edit(sections) -> sections` may drop or replace sections before clipping; the world never
     passes one, so its prompts are unchanged. asiimov.probe uses it for input ablations."""
@@ -393,6 +395,7 @@ def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=No
         "recent": files["recent.md"],
         **({"promises": "\n".join([PROMISES_HEADING] + [f"- {x}" for x in promises])} if promises else {}),
         **({"told": _fit_lines(TOLD_HEADING, list(told), TOLD_BUDGET)} if told else {}),
+        **({"feel": feel} if feel else {}),
         "situation": f"# Now ({kind})\n{situation}",
     }
     if edit is not None:
@@ -400,7 +403,7 @@ def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=No
     budgets = {**SECTION_BUDGETS, "situation": situation_budget(kind), "told": TOLD_BUDGET, "promises": PROMISES_BUDGET}
     # The situation is never tail-clipped: the world fits it to its budget by shortening "Here:" (Sim._situation), and
     # a cut there took "# Now", the time, the place and the holdings off busy places (Steering 2026-11-19 01:39Z).
-    parts = [text if name == "situation" else _clip(text, budgets[name]) for name, text in sections.items()]
+    parts = [text if name in ("situation", "feel") else _clip(text, budgets[name]) for name, text in sections.items()]
     if own and "episodes" in sections:  # record-lines (a): ahead of Earlier's other lines, as clipped, and never cut
         i = list(sections).index("episodes")
         head, _, rest = parts[i].partition("\n")
