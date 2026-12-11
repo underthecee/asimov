@@ -783,8 +783,8 @@ def test_a_villagers_give_on_its_own_turn_pays_its_debt():
     """part B (Steering 2026-12-11 15:35Z, plan/three-cores-steering.md "plan-step gives"; 16:13Z: general, however
     the give arose, which SUPERSEDES living-2's rule that a villager's gift never counts against its debt, Steering
     2026-12-10 17:41Z C): a villager that owes the body 3 coin and gives it coin on its own turn pays that debt, as
-    the engine picks it (the clause `settle` would hand over); what is past the debt is a gift. Settle stays on the
-    living menu."""
+    the engine picks it (in `settle`'s order, among the debts that still owe coin); what is past the debt is a gift.
+    Settle stays on the living menu."""
     mind = Turns(lambda req: {"action": "give_coin", "target": req.view["life"]["owes"][0],
                               "say_to": req.view["life"]["owes"][0], "say": "Here, have some coin."}
                  if "settle" in req.view["life"]["offer"] and "give_coin" in req.view["life"]["offer"] else {})

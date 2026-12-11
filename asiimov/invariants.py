@@ -1055,7 +1055,8 @@ class Debts:
 
 def paid_violations(sim: Sim, start: int = 0, debts: Debts | None = None) -> list[str]:
     """part B (Steering 2026-12-11 15:35Z, "plan-step gives"), from the log: a villager's give of a good it owes the
-    one it hands it to is paid toward that debt, the one `settle` would pick (Debts.pick): its receipt says so (why
+    one it hands it to is paid toward that debt, picked in `settle`'s order among the debts that still owe that good
+    (Debts.pick; only within the good, since settle may hand another good first): its receipt says so (why
     "paid", `toward` the clause, `pays` how much of it counted: all of it, up to what is still owed), and a give that
     pays nothing (why "gave") is one of a good it doesn't owe them, or a body's a player holds, or a gift handed back
     (Talk._buy_back, which cites the gift). A give that pays the last of a debt is followed at once by the `kept` (an

@@ -814,12 +814,14 @@ class Contracts:
         return self._left(b.data["owed"], self._payments(b.data["contract"], b.data["clause"]))
 
     def _pay_pick(self, a: dict, to: int, g: str) -> tuple | None:
-        """part B: the debt a villager's give of good `g` to `to` is paid toward, as `settle` would pick it: the open
-        clause of goods `a` owes `to`, due soonest, that still owes some `g`; with none, the latest word `a` broke to
-        `to` and hasn't made good that still leaves some `g` owed (never the player's half of a missed meeting, as
-        settle's rule, nor a clause on the player's own word, two-way's, kept by its own rule). A promise to bring to
-        a place and hour (plans-2b) is kept there, by its own rules, while it stands; once broken it is a debt like
-        any other. (record or None, contract, clause, breach or None, what is still owed), or None."""
+        """part B: the debt a villager's give of good `g` to `to` is paid toward, in `settle`'s order but only among
+        the debts that still owe some `g`. Settle itself may hand another good first: with food due before coin, a
+        coin give pays the coin clause, where settle would hand the food. That is the open clause of goods `a` owes
+        `to`, due soonest, that still owes some `g`; with none, the latest word `a` broke to `to` and hasn't made good
+        that still leaves some `g` owed (never the player's half of a missed meeting, as settle's rule, nor a clause
+        on the player's own word, two-way's, kept by its own rule). A promise to bring to a place and hour (plans-2b)
+        is kept there, by its own rules, while it stands; once broken it is a debt like any other. (record or None,
+        contract, clause, breach or None, what is still owed), or None."""
         if self._contract_params() is None:
             return None
         for r, i in self._owed(a["id"], to):
