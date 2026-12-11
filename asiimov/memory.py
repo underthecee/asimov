@@ -189,6 +189,16 @@ def _clip(text: str, budget_tokens: int) -> str:
     return head + "\n" + tail
 
 
+def _clip_head(text: str, budget_tokens: int) -> str:
+    """A section whose lines come most important first ("# Earlier": most important and newest first): its heading
+    and as many of its first whole lines as fit. _clip kept the tail, so the lines cut were the most important and
+    newest (Neon audit, Steering 2026-12-11 06:00Z)."""
+    if len(text) <= budget_tokens * 4:
+        return text
+    head, _, body = text.partition("\n")
+    return _fit_lines(head, body.split("\n"), budget_tokens)
+
+
 def _fit_count(header: str, lines: list[str], budget_tokens: int) -> int:
     size = len(header)
     for n, line in enumerate(lines):
@@ -446,7 +456,7 @@ TOLD_BUDGET = 200  # relay-1: the "What I've been told" section, in tokens: thre
 
 def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=None, actions=None,
                     move: bool = False, gives: bool = False, tell: bool = False, told=(), states=(),
-                    line: str | None = None, promises=None, own=(), feel: str = "") -> tuple[str, dict]:
+                    line: str | None = None, promises=None, own=(), feel: str = "", lately: str = "") -> tuple[str, dict]:
     """Stable sections first (prefix-cacheable), changing tail last. `actions`: a deliberation's offered
     actions, which its SCHEMA line lists. relay-1: `tell`, an answer's SCHEMA line has the tell field; `told`, the
     lines of claims the world shows this call (Sim._told_lines), as their own section just above "# Now", and
@@ -458,7 +468,9 @@ def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=No
     and yesterday (Sim._own_lines), first in "# Earlier", and never cut: Earlier's other lines are what they were, less
     any that is one of them, clipped to Earlier's budget as before, so an answer with no own acts is what it was.
     living-3: `feel`, a living villager's "# How I feel" about the one it answers, its own section above "# Now", and
-    only where there is one, never clipped (a few short lines the engine writes).
+    only where there is one, never clipped (a few short lines the engine writes). `lately` (Neon audit, Steering
+    2026-12-11 06:00Z): an answer's or a turn's "# Lately with NAME", the last lines said between it and the one it
+    is about from before today (Sim._lately, fitted to its own budget there), just above "# How I feel".
 
     `edit(sections) -> sections` may drop or replace sections before clipping; the world never
     passes one, so its prompts are unchanged. asiimov.probe uses it for input ablations."""
@@ -477,6 +489,7 @@ def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=No
         "recent": files["recent.md"],
         **({"promises": "\n".join([PROMISES_HEADING] + [f"- {x}" for x in promises])} if promises else {}),
         **({"told": _fit_lines(TOLD_HEADING, list(told), TOLD_BUDGET)} if told else {}),
+        **({"lately": lately} if lately else {}),
         **({"feel": feel} if feel else {}),
         "situation": f"# Now ({kind})\n{situation}",
     }
@@ -488,7 +501,8 @@ def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=No
     # a cut there took "# Now", the time, the place and the holdings off busy places (Steering 2026-11-19 01:39Z).
     # core-outcome: core memories come clipped with their outcomes (core_section), and only an edit's own core is clipped
     # here (Review of #237: an edit that left core as it was cut its outcomes)
-    parts = [text if name in ("situation", "feel") or (name == "core" and text == core) else _clip(text, budgets[name])
+    parts = [text if name in ("situation", "feel", "lately") or (name == "core" and text == core) else
+             _clip_head(text, budgets[name]) if name == "episodes" else _clip(text, budgets[name])
              for name, text in sections.items()]
     if own and "episodes" in sections:  # record-lines (a): ahead of Earlier's other lines, as clipped, and never cut
         i = list(sections).index("episodes")

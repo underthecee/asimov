@@ -1817,6 +1817,8 @@ def main(argv=None):
           f"{', talk at work' if runner.sim._meet_work() else ''}, "
           f"ws://{args.host}:{args.port}/", file=sys.stderr, flush=True)
     narrator = narrator_from_args(args, kind)
+    if runner.sim._life() and not args.script_voice:  # Neon audit (Steering 2026-12-11 06:00Z): living villagers speak
+        narrator = None  # for themselves; the narrator's words reach no one's memory, and it forgets its own each day
     print(f"narrator: {getattr(narrator, 'model', 'off')}", file=sys.stderr, flush=True)
     hold = None
     if args.script_voice or args.reply_delays:
