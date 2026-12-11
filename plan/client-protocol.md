@@ -68,7 +68,7 @@ It gets:
   no receipt, unless another act toward them came between or an hour of the world (6 ticks) has passed. The `agree`,
   `decline`, `give_food`, `give_coin` and `settle` acts are unchanged, so a client may keep or drop their chips;
   paying a debt back, an offer, a sale and handing a thing are not read from words.
-  buy-words (the two-step buy, engine 104): in a world whose talk stake holds `buy` (--typed-buy; not in --sandbox),
+  buy-words (the two-step buy, engine 105): in a world whose talk stake holds `buy` (--typed-buy; not in --sandbox),
   a typed line that asks to buy food, where the villager would sell, is answered by the villager's quote ("I can sell
   you 1 food for N coin. Do you want it?") and nothing moves. The quote is an ask aimed at the body, as a villager's
   own ask is: an `ask` event with `action` `sell_to` (and its `price`), and an entry in the view's `asks` with that
@@ -173,6 +173,17 @@ It gets:
   work, not the body's trade: a body of any trade that does `work_at` a tree or a plot works at the bare-hand pace
   with no tool in hand and wears the one it holds (its view then carries `wear` too, and a `spent` on "worn" from
   work at a source names the `source`). `need` and `half_pace` still speak of the body's own trade.
+  Make work real, step 3b, only in a world whose goods have the split key too (`--goods --goods-work --goods-wear
+  --goods-split`): each trade has its own tool. `welcome.world.goods` and every view list `hoe` (a farmer's, for a
+  plot) and `axe` (a woodcutter's, for a tree) in place of `tools`, each with its own row in `welcome.world.wear`;
+  both are made by the toolmaker (`maker_role` "crafter" twice). `work_at` a tree is done with an axe and a plot
+  with a hoe, whatever the body's trade. `buy_good` may name which of the maker's goods it buys (`{"action":
+  "buy_good", "target": id, "good": "axe"}`; `offer.buy_goods` lists each maker in reach, by id, with the goods it
+  makes; a good the maker doesn't make fails "not their good"); with no `good` it buys the one the body's own trade
+  uses, else the first the maker has to sell; `buy_at_stall` and `sell_at_stall` name the good as before. A
+  `trade_due` event's `need` and a villager's `supplier:` belief are keyed by the good's id there ("hoe"), where a
+  world without the key keys them by the maker's trade ("crafter"). A client that reads goods from the welcome's
+  table needs no change.
   With deal-1: `offer.offer` lists who an offer can be put to (anyone awake and in reach), and, in a world
   that has things, each `present` entry and each `seen` entry in reach carries `carries`, what is in that
   villager's hands, `[{id, kind}]` (what an offer may ask them for).
