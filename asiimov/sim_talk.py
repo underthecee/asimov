@@ -16,7 +16,7 @@ from .sim_base import (
     ASK_WAIT_TICKS, LISTEN_TICKS, OCCASION_TICKS, SAY_MAX, SHARE_BASE, SHARE_KIN, SHARE_MAX, SUB, TALK_MOVES,
     TICKS_PER_DAY, _clamp, _is_int, _quotable,
 )
-from .verbs import PLAYER_STEPS
+from .verbs import PLAYER_STEPS, WALK_ACTS
 
 # say-3c: a clipped reply backs up to a sentence end only if this much is kept. 93 until engine 54 (Steering
 # 2026-12-03 15:16Z): the relay AI playtest heard "…and I won't be…" from a reply that was whole at 157 characters,
@@ -988,6 +988,15 @@ class Talk:
         # player's act. It is refused here instead and never resolves; the clear below drops its occasion.
         for eid, action, _ in self._acts.pop(a["id"], []):
             self._receipt(a, eid, action, False, "released")
+        # The release fault (Steering 2026-12-11 02:23Z): a step the player started (a give walking to its target,
+        # go_to, work_at, any step an act starts) ends with the hold. It ends with a receipt citing its act, and
+        # nothing moves; the villager keeps what the body holds, and a possess again doesn't bring it back. A walk's
+        # stand has no receipt of its own and is cleared below, as before.
+        ov = a["override"] or {}
+        act = self.events[ov["event"]] if _is_int(ov.get("event")) else None
+        if act is not None and act.kind == "act" and act.origin == "player" and act.data["action"] not in WALK_ACTS:
+            self._receipt(a, act.id, act.data["action"], False, "dropped at release")
+            a["override"] = None
         a["occasion"] = None  # the player handled whatever it was; the mind isn't asked about it later
         if (a["override"] or {}).get("do") in PLAYER_STEPS:  # a player-only step never outlives the player
             a["override"] = None

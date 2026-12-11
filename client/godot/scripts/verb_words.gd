@@ -175,6 +175,7 @@ const WHY := {
 		"stolen": "you got away with it",
 		"caught": "you were caught",
 		"released": "you let go of the villager first",
+		"dropped at release": "you let go of the villager before it was done",
 		"stays home sick": "you stay home sick",
 		"works sick": "you work while sick",
 		"said yes": "they get what they asked for",
