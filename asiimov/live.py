@@ -1366,7 +1366,11 @@ SANDBOX = {"things": True, "hold": True, "typed": True, "consent": "private", "r
            "hold_free": True,
            # stride-1: the held body walks by the real clock, so the engine follows the screen on a long walk
            # (joon 2026-12-10 16:23Z, "rubber banding still existed in day two"; Steering 16:28Z)
-           "hold_stride": STRIDE}
+           "hold_stride": STRIDE,
+           # typed-acts (engine 100): a typed yes or no answers a standing ask, and a typed gift hands food or coin
+           # over, on joon's card of 2026-12-11 00:48Z after the hosted speed measure (results/raw/typed-acts/speed/:
+           # line-to-reply p95 12.15 s without, 12.05 s with)
+           "typed_answers": True, "typed_hands": True}
 
 
 TOKEN_ENV = "ASIIMOV_LIVE_TOKEN"

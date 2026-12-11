@@ -21,6 +21,7 @@ MINE = ["--contracts-plans-mine"]  # what joined with engine 86 (plans-2a), on j
 GOODS = ["--goods", "--goods-stall", "--goods-purse"]  # what joined after engine 94, on joon's go (2026-12-10 06:17Z)
 FREE = ["--hold-free"]  # what joined with engine 97 (free-body), on joon's word (2026-12-10 13:48Z)
 STRIDE = ["--hold-stride", "12"]  # what joined with stride-1, on joon's word (2026-12-10 16:23Z; Steering 16:28Z)
+TYPED = ["--typed-answers", "--typed-hands"]  # what joined after engine 100 (typed-acts), on joon's card (2026-12-11 00:48Z)
 
 # The stakes of the engine 81 real-minds world (results/raw/realness-81/s17/world/events.jsonl, line 1,
 # data.population.stakes; seed 17, 100 villagers, Qwen3-32B), copied key for key: the preset is that set.
@@ -68,8 +69,10 @@ def test_the_preset_is_the_set_the_engine_81_worlds_were_measured_on(monkeypatch
     # ... and, from engine 85, plans; from 86, the player's half of a meeting
     # ... and, after engine 94, goods with the goods stall and the household's purse (economy-1)
     # ... and, from engine 97, the hold's free body; from stride-1, its real-time stride
+    # ... and, after engine 100, a typed yes or no and a typed gift (typed-acts)
     want = {**S17_STAKES, "contracts": {**S17_STAKES["contracts"], "plans": 1, "plans_mine": 1},
-            "goods": goods.stake(True, True), "hold": {"on": 1, "free": 1, "stride": 12}}
+            "goods": goods.stake(True, True), "hold": {"on": 1, "free": 1, "stride": 12},
+            "talk": {**S17_STAKES["talk"], "answers": 1, "hands": 1}}
     assert json.loads(seen["genesis"])["data"]["population"]["stakes"] == want
     assert started(monkeypatch, tmp_path / "w", ["--sandbox"])["stakes"] == want  # whatever the seed and size
 
@@ -78,7 +81,7 @@ def test_the_preset_is_its_flags_written_out(monkeypatch, tmp_path):
     """Steering 10:36Z: the genesis a --sandbox world records is byte for byte the one its flags set by hand
     record, so the preset can't drift from what it stands for."""
     a = started(monkeypatch, tmp_path / "a", ["--sandbox"])
-    b = started(monkeypatch, tmp_path / "b", BUILD_2 + MEASURED + PLANS + MINE + GOODS + FREE + STRIDE)
+    b = started(monkeypatch, tmp_path / "b", BUILD_2 + MEASURED + PLANS + MINE + GOODS + FREE + STRIDE + TYPED)
     g = json.loads(a["genesis"])
     assert g["kind"] == "genesis" and {"things", "hold", "talk", "relay"} <= set(g["data"]["population"]["stakes"]), g["data"].keys()
     assert a == b
@@ -87,8 +90,8 @@ def test_the_preset_is_its_flags_written_out(monkeypatch, tmp_path):
 
 def test_the_start_line_says_whether_the_world_relays(monkeypatch, tmp_path, capsys):
     started(monkeypatch, tmp_path / "a", ["--sandbox"])
-    assert ("consent private, typed, relay with voice and come and hearsay, contracts with propose and vows and between and plans and my half, "
-            "talk at work, ws://") in capsys.readouterr().err
+    assert ("consent private, typed, typed answers, typed gifts, relay with voice and come and hearsay, contracts with propose and vows "
+            "and between and plans and my half, talk at work, ws://") in capsys.readouterr().err
     started(monkeypatch, tmp_path / "b2", BUILD_2)
     assert "consent private, typed, relay with voice, ws://" in capsys.readouterr().err
     started(monkeypatch, tmp_path / "b", BUILD_1 + ["--relay"])
