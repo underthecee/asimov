@@ -83,6 +83,10 @@ LIVING_MORE = {
     "soon": 18,         # triggers "both": a word of its own is a tension from this many ticks before it falls due
     "press": 18,        # and the same tension wakes a villager at most once in this many ticks
 }
+# living-3's row. A world made under living-1 or living-2 holds none and reads as before: no feelings kept or shown
+LIVING_FEEL = {
+    "feel": 1,          # 1: trust, familiarity and mood are kept by the ledger's own events and shown as "# How I feel"
+}
 TRIGGERS = ("self", "clock", "none", "both")
 SELF_SET = ("self", "both")  # triggers under which a villager sets its own moments ("both": and the ledger's tensions)
 ATTEMPT = {"dawn": 12, "turn": 13}  # how replay finds the round's calls beside the villager's own request of the tick (minds.mind_key)
@@ -104,19 +108,77 @@ TURN_CLAUSES = {"wait": "wait carries on with what you are doing",
                 SETTLE: "settle hands the person in target, who is here, what you promised them and still owe, now: it "
                         "is the only way to pay what you owe or to make good a promise you broke"}
 NO_OPEN = "Open promises between you and {who}: none."
+# living-3 (Steering 2026-12-10 17:58Z, plan/living-2-design.md items 4 to 7): what a villager feels, kept by the engine
+# and moved only by the ledger's own events, each move a `life` event citing its event. Warmth is main's `affinity`.
+FEEL_STATE = {"mood": 0}
+FEEL_MAX = 1000
+MOOD_BY = {"gift": 1, "repaid": 1, "came": 1, "came_late": 1, "refused": -1, "let_down": -1, "no_show": -1,
+           "robbed": -2, "rob_tried": -1}  # an occasion's sign on the mood (Sim._occasion's whys), times the step below
+TRUST_BY = {"kept": 1, "mended": 1, "breach": -1}
+TRUST_BY_WHY = ("repaid", "came", "came_late", "let_down", "no_show")  # the occasions that cite such an event  # trust moves only on these (Steering: kept, came, breach, no_show,
+# mended: a coming kept is a `kept`, a no-show a `breach`), when the occasion cites one of them
+FEEL_TALK = ("talk", "said", "reply", "spoke")  # a day the two spoke: familiarity counts such days, once a pair-day
+PLAIN_ACTS = ("tells", "other")  # the `hands` reading's acts that make a line plain talk (only ever a negative signal)
+NOTHING_CHANGES = " Nothing changes hands in this talk."
+CAUSES = 2  # the causes shown a person: the latest moves of trust or mood about them
+
+
+def mood_step(a: dict, sign: int) -> int:
+    """How far one occasion moves a villager's mood: its emotionality sets the size, both ways."""
+    e = a["traits"]["emotionality"]
+    return sign * (100 + e // 10) if sign > 0 else sign * (150 + e // 5)
+
+
+def trust_step(a: dict, sign: int) -> int:
+    """How far a kept, made-good or broken word moves its trust: agreeableness gives more and takes less."""
+    g = a["traits"]["agreeableness"]
+    return sign * (100 + g // 10) if sign > 0 else sign * (200 + (1000 - g) // 5)
+
+
+def mood_words(m: int) -> str:
+    return ("You feel low." if m <= -300 else "You feel a little low." if m < -100 else "You feel steady." if m <= 100
+            else "You feel good." if m < 300 else "You feel very good.")
+
+
+def trust_words(t: int | None) -> str:
+    return ("You have no reason yet to trust them or not." if t is None else "You don't trust them." if t <= -300
+            else "You are not sure you can count on them." if t < 0 else "You trust them a little." if t < 300
+            else "You trust them.")
+
+
+def known_words(n: int) -> str:
+    return ("You have hardly talked with them." if not n else "You have talked with them on one day." if n == 1
+            else f"You have talked with them on {n} days.")
+
+
+def warmth_words(aff: int) -> str:
+    """main's affinity, in sim_choose._feel's words."""
+    from .sim_choose import _feel
+    w = _feel(aff)
+    return w[0].upper() + w[1:] + "."
+
+
+def when_words(tick: int, now: int) -> str:
+    d, nd = tick // TICKS_PER_DAY, now // TICKS_PER_DAY
+    m = (tick % TICKS_PER_DAY) * 10
+    return (f"today at {m // 60:02d}:{m % 60:02d}" if d == nd else "yesterday" if d == nd - 1
+            else f"on {claim_rules.day_name(tick, TICKS_PER_DAY)}")
 
 
 def new_life(cfg: dict | None = None) -> dict:
     """A villager's private state as a world begins. `raised` (living-2: the tick each tension last woke it, by
     tension and person) only in a world whose stake has living-2's rows."""
     return {"triggers": [], "heard": None, "arrived": None, "seeking": None, "day": -1, "turns": 0, "replies": 0,
-            "next_turn": 0, "spoke_at": -TICKS_PER_DAY, **({"raised": {}} if cfg is not None and "press" in cfg else {})}
+            "next_turn": 0, "spoke_at": -TICKS_PER_DAY, **({"raised": {}} if cfg is not None and "press" in cfg else {}),
+            **(dict(FEEL_STATE, trust={}, known={}, met={}, causes={}) if cfg is not None and cfg.get("feel") else {})}
 
 
 def living_check(cfg) -> str | None:
     """Why a `living` stake can't be a world's, or None."""
-    if not isinstance(cfg, dict) or set(cfg) not in (set(LIVING_DEFAULTS), set(LIVING_DEFAULTS) | set(LIVING_MORE)):
-        return f"living: the stake's keys are {sorted(LIVING_DEFAULTS)}, with or without {sorted(LIVING_MORE)}"
+    if not isinstance(cfg, dict) or set(cfg) not in (set(LIVING_DEFAULTS), set(LIVING_DEFAULTS) | set(LIVING_MORE),
+                                                     set(LIVING_DEFAULTS) | set(LIVING_MORE) | set(LIVING_FEEL)):
+        return (f"living: the stake's keys are {sorted(LIVING_DEFAULTS)}, with or without {sorted(LIVING_MORE)}, "
+                f"and with those, {sorted(LIVING_FEEL)} or not")
     who = cfg["who"]
     if who != "all" and not (isinstance(who, list) and all(_is_int(i) and i >= 0 for i in who)
                              and who == sorted(set(who))):
@@ -124,16 +186,17 @@ def living_check(cfg) -> str | None:
     if cfg["triggers"] not in TRIGGERS or (cfg["triggers"] == "both" and "press" not in cfg):
         return f"living: triggers is one of {TRIGGERS}, both only with {sorted(LIVING_MORE)}"
     if not all(_is_int(cfg[k]) and cfg[k] >= 0 for k in cfg if k not in ("who", "triggers")) \
-            or cfg["beat"] < 1 or cfg["waits"] < 1 or cfg.get("settle", 0) > 1 or cfg.get("press", 1) < 1:
-        return "living: every count is a whole number, beat, waits and press at least 1, settle 0 or 1"
+            or cfg["beat"] < 1 or cfg["waits"] < 1 or cfg.get("settle", 0) > 1 or cfg.get("press", 1) < 1 \
+            or cfg.get("feel", 0) > 1:
+        return "living: every count is a whole number, beat, waits and press at least 1, settle and feel 0 or 1"
     return None
 
 
-def living_stake(pop: dict, seed: int, who=0, triggers: str = "self") -> dict:
+def living_stake(pop: dict, seed: int, who=0, triggers: str = "self", feel: bool = True) -> dict:
     """The stake a new world records: the defaults, with `who` a number of villagers (that many working adults, one a
     household, those with the lowest scores on the world's own keyed stream `living:who`; 0 is everyone) or a list
-    of ids."""
-    cfg = {**LIVING_DEFAULTS, **LIVING_MORE, "triggers": triggers}
+    of ids. `feel` (living-3): with the row that keeps and shows what villagers feel; without it, a living-2 world."""
+    cfg = {**LIVING_DEFAULTS, **LIVING_MORE, **(LIVING_FEEL if feel else {}), "triggers": triggers}
     if isinstance(who, list):
         cfg["who"] = sorted(set(who))
     elif who:
@@ -178,7 +241,7 @@ def how(kind: str, wait: bool) -> str:
 
 
 def life_prompt(agent: dict, state: dict, kind: str, wait: bool, situation: str, block: str, told=(),
-                promises=None) -> tuple[str, dict]:
+                promises=None, feel: str = "") -> tuple[str, dict]:
     """A life call's prompt: the engine's sections with people by name, the moments it waits for, then "# Now"."""
     files = render_files(agent, state, named=True)
     eps = sorted(agent["episodes"], key=lambda e: (-e["importance"], -e["tick"]))[:8]
@@ -193,6 +256,7 @@ def life_prompt(agent: dict, state: dict, kind: str, wait: bool, situation: str,
         "recent": files["recent.md"],
         **({"promises": "\n".join(["# My promises"] + [f"- {x}" for x in promises])} if promises else {}),
         **({"told": _fit_lines("# What I've been told", list(told), 200)} if told else {}),
+        **({"feel": feel} if feel else {}),
         **({"life": block} if block else {}),
         "situation": f"# Now ({kind})\n{situation}",
     }
@@ -271,6 +335,102 @@ class Living:
         if lapsed:
             lf["triggers"] = [t for t in lf["triggers"] if tick - t["tick"] <= 2 * TICKS_PER_DAY]
             self._emit("life", "rule", a["id"], {"lapsed": lapsed}, lapsed)
+
+    # ------------------------------------------------------------------ living-3: what it feels, kept by the ledger
+    def _feels(self, a: dict) -> bool:
+        """Whether `a`'s trust, familiarity and mood are kept: a villager the stake names, in a world with `feel`
+        (a body a player holds keeps its own too: it is the same villager when released)."""
+        cfg = self._life()
+        return cfg is not None and bool(cfg.get("feel")) and (cfg["who"] == "all" or a["id"] in cfg["who"])
+
+    def _feel_move(self, a: dict, field: str, who, by: int, why: str, eid: int, detail: str = ""):
+        """One write to what `a` feels, as a `life` event that cites the ledger event behind it."""
+        lf = a["life"]
+        if field == "mood":
+            new = max(-FEEL_MAX, min(FEEL_MAX, lf["mood"] + by))
+            by, lf["mood"] = new - lf["mood"], new
+        else:
+            row = lf[field]
+            old = row.get(str(who), 0)
+            new = max(-FEEL_MAX, min(FEEL_MAX, old + by)) if field == "trust" else old + by
+            by, row[str(who)] = new - old, new
+        if who is not None and why in MOOD_BY:  # a cause it can name: the latest few about that person
+            cs = lf["causes"].setdefault(str(who), [])
+            if not cs or cs[-1][2] != eid:
+                cs.append([self.state["tick"], why, eid, detail])
+                del cs[:-CAUSES]
+        self._emit("life", "rule", a["id"], {"feel": field, "who": who, "by": by, "why": why}, [eid] if eid is not None else [])
+
+    def _feel_occasion(self, a: dict, why: str, who, event, detail: str):
+        """Sim._occasion's hook: what happened to `a` moves its mood, and a word kept, made good or broken to it, its
+        trust in the one who gave it. Nothing else moves either; no reading of words does."""
+        if not self._feels(a) or who is None or event is None or who == a["id"]:
+            return
+        kind = self.events[event].kind
+        if why in TRUST_BY_WHY and kind in TRUST_BY:
+            self._feel_move(a, "trust", who, trust_step(a, TRUST_BY[kind]), why, event, detail)
+        if why in MOOD_BY:
+            self._feel_move(a, "mood", who, mood_step(a, MOOD_BY[why]), why, event, detail)
+
+    def _feel_night(self, a: dict):
+        """A night's sleep halves the mood (toward 0); the wake's own rule, logged as a move with no ledger event."""
+        if self._feels(a) and a["life"]["mood"]:
+            m = a["life"]["mood"]
+            self._feel_move(a, "mood", None, (abs(m) // 2) * (1 if m > 0 else -1) - m, "night", None)
+
+    def _feel_scan(self):
+        """At the tick's end: each pair that spoke this tick (a rule talk, a line said or answered, an own turn's
+        line) counts a day of talking, once a pair-day, for each of the two whose feelings are kept."""
+        if self._life() is None or not self._life().get("feel"):
+            return
+        st, agents, day = self.state, self.state["agents"], self.state["tick"] // TICKS_PER_DAY
+        n0, st["living_seen"] = st.get("living_seen", 0), len(self.events)
+        for e in self.events[n0:]:
+            if e.kind not in FEEL_TALK:
+                continue
+            o = e.data.get("to", e.data.get("with"))
+            if not isinstance(o, int) or o == e.actor:
+                continue
+            for x, y in ((e.actor, o), (o, e.actor)):
+                a = agents[x]
+                if self._feels(a) and a["life"]["met"].get(str(y)) != day:
+                    a["life"]["met"][str(y)] = day
+                    self._feel_move(a, "known", y, 1, e.kind, e.id)
+        st["living_seen"] = len(self.events)
+
+    def _plain_line(self, a: dict, sid: int) -> int | None:
+        """living-3's gate (Steering 2026-12-10 17:58Z, d): the `hands` reading (typed-acts) of the player's line
+        `sid`, where it read the line as telling or other, as that reading's event; else None (another reading, a
+        failed one, none, or a listener whose feelings aren't kept). Used only as a negative signal: such a line is
+        plain talk, and its answer holds no private decision and no record of asks."""
+        if sid is None or not self._feels(a) or not self._talk_params().get("hands"):
+            return None
+        tick = self.events[sid].tick
+        for e in reversed(self.events):
+            if e.tick < tick:
+                return None
+            if e.kind == "mind_hands" and e.parents[:1] == [sid] and e.actor == a["id"]:
+                return e.id if (e.data.get("read") or {}).get("act") in PLAIN_ACTS else None
+        return None
+
+    def _feel_block(self, a: dict, who) -> str:
+        """ "# How I feel": about `who` (warmth from affinity, trust, the days they talked, up to two causes with
+        their time), then the mood. Empty where nothing is kept."""
+        if not self._feels(a):
+            return ""
+        lf, lines = a["life"], ["# How I feel"]
+        if who is not None and who != a["id"]:
+            o, k = self.state["agents"][who], str(who)
+            rel = a["relationships"].get(k, {})
+            lines.append(f"About {o['name']}: {warmth_words(rel.get('affinity', 0))} "
+                         f"{trust_words(lf['trust'].get(k))} {known_words(lf['known'].get(k, 0))}")
+            from .sim import OCCASIONS
+            cs = [f"{OCCASIONS[w].format(who=o['name'], detail=d)} ({when_words(t, self.state['tick'])})"
+                  for t, w, _, d in lf["causes"].get(k, [])]
+            if cs:
+                lines.append("Why: " + "; ".join(cs) + ".")
+        lines.append(mood_words(lf["mood"]))
+        return "\n".join(lines)
 
     def _waits_block(self, a: dict) -> str:
         agents, trs = self.state["agents"], a["life"]["triggers"]
@@ -387,7 +547,8 @@ class Living:
     def _life_file(self, a: dict, kind: str, view: dict, situation: str, parents, apply):
         told = self._told_lines(a, "plan") if self._relay() is not None else ()
         mine = self._own_promises(a) if "contracts" in self.state else None
-        prompt, counts = life_prompt(a, self.state, kind, self._self_set(a), situation, self._waits_block(a), told, mine)
+        prompt, counts = life_prompt(a, self.state, kind, self._self_set(a), situation, self._waits_block(a), told, mine,
+                                     self._feel_block(a, view["life"].get("who")))  # living-3: about whom the turn is
         req = MindRequest(kind, a["id"], self.state["tick"], prompt, prompt_hash(prompt),
                           json.loads(json.dumps(view)), attempt=ATTEMPT[kind])
         return req, list(parents), sum(counts.values()), apply
@@ -455,7 +616,10 @@ class Living:
                 and tick >= lf["next_turn"] and not self._in_exchange(a, "once") and (a["occasion"] or {}).get("why") != "spoken":
             if lf["arrived"] is not None:
                 arr, lf["arrived"] = lf["arrived"], None
-                if tick - arr["tick"] <= OCCASION_TICKS:
+                held = self.state.get("player", {}).get("agent")  # living-3: "you are with them now" holds as said:
+                here = arr["who"] in occupancy.get(a["place"], ()) \
+                    or (arr["who"] == held and self._near(a, agents[held]))  # check 1 found one who had walked on
+                if tick - arr["tick"] <= OCCASION_TICKS and here:
                     cause, who, parents = "arrived", arr["who"], [arr["event"]]
                     detail = arr["do"]
             if cause is None and cfg["triggers"] == "both":  # living-2: the ledger's own tension goes ahead of a
@@ -575,6 +739,8 @@ class Living:
         elif action != "wait":  # a wait carries on: no receipt to read, and no step ends
             self._resolve(a, {"action": action, "target": target}, eid, no_gift=self._talk_guard(a))
             ov = a["override"]
+            if action == "seek":  # living-3: a new seek ends any arrival not yet taken up
+                a["life"]["arrived"] = None
             if action == "seek" and ov is not None and ov.get("event") == eid:
                 a["life"]["seeking"] = {"who": target, "event": eid, "do": ctx["do"]}
 
