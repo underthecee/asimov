@@ -22,7 +22,8 @@ and is never dropped silently: an `unheld` event says why, and the villager's an
 so in their tail (TW_UNHELD), so it can answer in its own words. The same promise said again books nothing new. Nor
 does a reading that lands once the hold its line was said under is over (the player let the body go, or took another,
 in the two ticks): `unheld`, why `released`, never said, as no act of a hold goes on after its release (the release
-fault, 109).
+fault, 109). The reading of a player's line waits for its reply at its landing tick, as G2's vow reading does
+(Interpret._interp_fly): a slow server holds that tick, and never loses the player's word to `late`.
 """
 from .contracts import PLAN_PLACES, PLAN_WAIT, due_said, due_words
 from .interpret import NO_PLACE, OFF_LIST, PLACE_WORDS, home, resolve_day

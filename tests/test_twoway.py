@@ -6,6 +6,7 @@ the map, at either home, or with the villager wherever they are. A slot the worl
 villager is told why in its answers for the hour after. A world without the key books nothing from a reading."""
 import json
 import random
+from concurrent.futures import Future
 
 from asiimov.interpret import INTERPRET_LINE, INTERPRET_REPLY, NO_PLACE, OFF_LIST, home
 from asiimov.invariants import Checker, contract_violations, promise_violations, state_violations
@@ -407,9 +408,54 @@ def test_without_the_key_a_reading_books_nothing():
     assert of(evs, "mind_interpret") and not of(evs, "contract") and not sim.state.get("contracts", {}).get("open")
 
 
+class Slow(Future):
+    """A reading still at the server at its landing tick, back only once it is waited on."""
+
+    def __init__(self, ask):
+        super().__init__()
+        self.ask = ask
+
+    def result(self, timeout=None):
+        if not self.done():
+            self.set_result(self.ask())
+        return super().result(timeout)
+
+
+def slow(sim):
+    """Every interpret reading is still out at its landing tick (a loaded server)."""
+    sim._send = lambda req, send=sim._send: Slow(lambda: sim.mind.decide(req)) if req.kind == "interpret" else send(req)
+
+
+def test_a_slow_reading_of_the_players_line_holds_its_tick_and_still_books():
+    # check 1 v4-7: under load, a reading not back by its landing tick landed `late`, and the promise in the line was
+    # never booked, so a two-way world hung on CPU. With the key, the reading of a player's line waits for its reply
+    # at that tick, as G2's vow reading does; a villager's reply to the body is still read in the shadow, `late` if slow
+    sim, me, t = pair(Reader(promise()))
+    slow(sim)
+    evs, said = line(sim, t)
+    (read,) = [e for e in evs if e.kind == "mind_interpret" and e.data["line"] == said.id]
+    (con,) = of(evs, "contract")
+    assert read.tick == said.tick + 2 and read.mind["finish_reason"] != "late" and con.parents == [said.id, read.id]
+    evs += run_to(sim, sim.state["tick"] + 3)
+    rep = [e for e in evs if e.kind == "mind_interpret" and e.data["attempt"] == INTERPRET_REPLY]
+    assert rep and all(e.mind["finish_reason"] == "late" for e in rep)  # the shadow's rule, untouched
+
+
 def test_a_world_with_the_key_replays_byte_for_byte_and_holds_every_invariant():
+    _world(False)
+
+
+def test_a_world_whose_readings_all_come_back_late_books_the_same_and_replays():
+    def booked(sim):
+        return [(e.tick, e.kind, e.actor, e.data) for e in sim.events if e.kind in ("contract", "unheld", "kept", "breach",
+                                                                                    "mended", "missed")]
+    assert booked(_world(True)) == booked(_world(False))
+
+
+def _world(late: bool):
     """A world nothing was set in by hand: the body talks to whoever is beside it, and its lines are read as promises
-    of every kind; the log replays, and the checker finds nothing."""
+    of every kind; the log replays, and the checker finds nothing. `late`: every reading is still out at its landing
+    tick, which holds the player's lines' readings and lands the replies' `late`."""
     r = random.Random(7)
     reads = [promise(), promise("meeting", where="the market", hour="16"), promise(day="tomorrow", hour="not said"),
              promise(day="not said", hour="not said"), promise("food", count="1", day="tomorrow", hour="12"),
@@ -418,6 +464,8 @@ def test_a_world_with_the_key_replays_byte_for_byte_and_holds_every_invariant():
     pop = generate_population(5, 30)
     pop["stakes"] = stakes()
     sim = Sim(5, 30, mind, genesis=pop)
+    if late:
+        slow(sim)
     sim.run_until(TICKS_PER_DAY // 2)
     me = next(a for a in sim.state["agents"] if not a["asleep"] and a["place"] is not None and a["role"] in WORKPLACE)
     sim.step([{"kind": "possess", "agent": me["id"]}])
@@ -436,5 +484,9 @@ def test_a_world_with_the_key_replays_byte_for_byte_and_holds_every_invariant():
     sim.finish()
     kinds = {e.kind for e in sim.events}
     assert {"contract", "unheld", "kept"} <= kinds, kinds
+    reads = [e for e in sim.events if e.kind == "mind_interpret"]
+    assert not any(e.mind["finish_reason"] == "late" for e in reads if e.data["attempt"] == INTERPRET_LINE)
+    assert any(e.mind["finish_reason"] == "late" for e in reads if e.data["attempt"] == INTERPRET_REPLY) == late
     assert not promise_violations(sim.events) and not contract_violations(sim)
     assert replay(sim.events).state_hash() == sim.state_hash()
+    return sim
