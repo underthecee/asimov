@@ -120,6 +120,38 @@ def _use_rows(grid: dict) -> None:
     _ROWS.update({b: tuple(v) for b, v in grid.get("rows", {}).items()})
 
 
+# Fresh sealed rows a registered read may earn a route on (Review of #230, F3): sha256 -> (bench, rows per group).
+# Any other `rows` file is reported and earns nothing.
+REGISTERED = {  # research/ablate/gemma-read/registration.md (Steering 2026-12-11 03:22Z; rows sealed 03:53Z)
+    "f3a4f8f4ecb7bd95f27426a37ec21ec3a2b29fbed84974b36e6b9b1b1cfb9864": ("asks", {"soft": 40, "no": 40}),
+    "a335c96995c25ba2ce2f575bc172cd692352719212505841e39d4948e00ff7cb": ("owe", {"claim": 40, "no": 40}),
+    "df44e2aedb2cde1ff7a4134ee509bf024e17eec7165022533b5ead2355150323": ("plan", {"named": 60, "partial": 60, "no": 60}),
+    "7200f745e0e2702d6805e224b43216b9ace164aaed02ab5446cf8bdcf4d02f73":
+        ("yesno", {"yes": 60, "no": 60, "back": 20, "cond": 20, "else": 20}),
+    "dbc784210bad0397f3d729e7e1692536dcbfbff4e1849cb886cbe40aa6d7fece":
+        ("hands", {"now": 60, "owed": 30, "asks": 30, "offer": 30, "later": 30, "deal": 30, "told": 30, "talk": 30,
+                   "chat": 30}),
+    "0d47ca763991300c4b45164bb11fdd5815158216ad520d7e7cd220e6237240f7":
+        ("buy", {"buy": 60, "sell": 60, "ask": 30, "give": 30, "price": 30, "other": 30, "later": 30, "chat": 30}),
+}
+KIND_BENCH = {ROUTE_KEY.get(b, v[2]): b for b, v in BENCHES.items()}  # route key -> its bench
+
+
+def rows_record(name: str, rows: list[dict]) -> dict:
+    """Which rows a bench was asked on, and whether they may earn: the bench's own pinned file, or fresh rows
+    registered for a read at their registered counts per group."""
+    path, sha = _ROWS.get(name, BENCHES[name][:2])
+    groups = dict(collections.Counter(r.get("group") for r in rows))
+    reg = REGISTERED.get(sha)
+    ok = sha == BENCHES[name][1] or (reg is not None and reg[0] == name and reg[1] == groups)
+    return {"path": path, "sha256": sha, "n": len(rows), "earns": ok}
+
+
+def earns(bench: str, sha: str) -> bool:
+    """roles.earned's own check of a verdict's bench record: pinned, or registered for this bench."""
+    return bench in BENCHES and (sha == BENCHES[bench][1] or REGISTERED.get(sha, (None,))[0] == bench)
+
+
 def bench_rows(name: str, root: str = ROOT) -> list[dict]:
     path, sha, _, keep = BENCHES[name]
     path, sha = _ROWS.get(name, (path, sha))
@@ -607,7 +639,7 @@ def read(out: str, root: str = ROOT) -> dict:
                     rt.append(x.get("reasoning_tokens") or 0)
                     scored.append((r, has, want_row(bench, r, root)))
             bars = score(bench, scored)
-            benches[bench] = {"rows": len(rows), "missing": missing, "bars": bars,
+            benches[bench] = {"rows": len(rows), "source": rows_record(bench, rows), "missing": missing, "bars": bars,
                               "pass": missing == 0 and all(b["ok"] for b in bars),
                               "ships_pass": missing == 0 and all(b["ok"] for b in bars if b["ships"]),
                               "right": sum(h == w for _, h, w in scored), "scored": len(scored)}
@@ -616,7 +648,7 @@ def read(out: str, root: str = ROOT) -> dict:
         # Review of #230 (F1): a route takes only the kinds whose own bench this cell asked in full and passed; the
         # reading role as a whole needs every bench whose kind ships (bring can't pass as built, see ceilings)
         kinds = sorted(ROUTE_KEY.get(b, BENCHES[b][2]) for b, v in benches.items()
-                       if v["ships_pass"] and any(x["ships"] for x in v["bars"]))
+                       if v["ships_pass"] and any(x["ships"] for x in v["bars"]) and v["source"]["earns"])
         whole = set(SHIPPED) <= set(benches)
         c.update(benches=benches, calls=calls, errors=errors, out_of_form=form_bad, usd=round(cost, 5),
                  usd_per_1k=round(cost / calls * 1000, 4) if calls else None, latency_p50=_pct(lat, .5),
@@ -638,7 +670,7 @@ def read(out: str, root: str = ROOT) -> dict:
     summary = {"ablate": ABLATE, "out": out, "cells": res}
     json.dump(summary, open(os.path.join(out, "read.json"), "w"), indent=1)
     verdict = {"ablate": ABLATE, "cells": [{**{k: c[k] for k in ("cell", "model", "think", "prompts", "body", "roles")},
-                                            "benches": {b: {k: v[k] for k in ("pass", "ships_pass", "missing")}
+                                            "benches": {b: {k: v[k] for k in ("pass", "ships_pass", "missing", "source")}
                                                         for b, v in c["benches"].items()}} for c in res]}
     json.dump(verdict, open(os.path.join(out, "verdict.json"), "w"), indent=1)
     summary["unreachable"] = {b: v for b, v in ceilings(grid["benches"], root).items() if v}

@@ -69,7 +69,11 @@ def earned(verdict_path: str, role: str, model: str, body: dict | None) -> dict:
     for cell in v.get("cells", []):
         if cell.get("model") == model and (cell.get("body") or {}) == (body or {}) and cell.get("prompts") == "main":
             got = (cell.get("roles") or {}).get(role) or {}
-            kinds = sorted(k for k in got.get("kinds") or () if k in ROLE_KINDS[role] and k != "hear")
+            from . import ablate
+            # Review of #230 (F3): a kind is earned only on its bench's pinned rows or rows registered for a read
+            src = {b: (x or {}).get("source") or {} for b, x in (cell.get("benches") or {}).items()}
+            kinds = sorted(k for k in got.get("kinds") or () if k in ROLE_KINDS[role] and k != "hear"
+                           and ablate.earns(ablate.KIND_BENCH.get(k, ""), src.get(ablate.KIND_BENCH.get(k, ""), {}).get("sha256")))
             if kinds and cell.get("think") == "off":
                 return {"verdict": os.path.basename(verdict_path), "sha256": hashlib.sha256(raw).hexdigest(),
                         "cell": cell.get("cell"), "think": cell.get("think"), "prompts": cell.get("prompts"),

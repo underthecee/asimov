@@ -1,4 +1,5 @@
 """Roles (asiimov.roles, LLMMind.routes) and the ablation runner (asiimov.ablate)."""
+import hashlib
 import json
 import os
 
@@ -57,9 +58,11 @@ def test_a_reading_route_takes_the_readings_inside_an_answer(dry):
 def _verdict(tmp_path, model, body, earned=True, prompts="main", kinds=("asks", "owe")):
     p = tmp_path / "verdict.json"
     kinds = list(kinds) if earned and prompts == "main" else []
+    benches = {b: {"source": {"sha256": v[1]}} for b, v in ablate.BENCHES.items()}  # each bench's pinned rows
     p.write_text(json.dumps({"ablate": 1, "cells": [{"cell": "c", "model": model, "think": "off", "prompts": prompts,
-                                                     "body": body, "roles": {"reading": {"earned": earned, "kinds": kinds,
-                                                                                         "failed": [] if earned else ["buy"]}}}]}))
+                                                     "body": body, "benches": benches,
+                                                     "roles": {"reading": {"earned": earned, "kinds": kinds,
+                                                                           "failed": [] if earned else ["buy"]}}}]}))
     return str(p)
 
 
@@ -278,3 +281,21 @@ def test_read_voids_unpinned_providers(tmp_path):
     c = ablate.read(str(out))["cells"][0]
     assert c["errors"] == 1 and c["benches"]["asks"]["missing"] == 1 and c["out_of_form"] == 1
     assert c["benches"]["asks"]["right"] == 78
+
+
+def test_fresh_rows_earn_only_when_registered(tmp_path, dry):
+    """Review of #230, F3: a grid's own rows file certifies nothing; only pinned or registered rows earn a kind."""
+    one = tmp_path / "rows" / "asks.jsonl"
+    one.parent.mkdir()
+    one.write_text(json.dumps(ablate.bench_rows("asks")[0]) + "\n")
+    sha = hashlib.sha256(one.read_bytes()).hexdigest()
+    rec = (ablate._use_rows({"rows": {"asks": [str(one), sha]}}), ablate.rows_record("asks", ablate.bench_rows("asks")))[1]
+    ablate._use_rows({})
+    assert rec["n"] == 1 and not rec["earns"] and rec["sha256"] == sha
+    assert not ablate.earns("asks", sha) and ablate.earns("asks", ablate.BENCHES["asks"][1])
+    assert not ablate.earns("owe", "f3a4f8f4ecb7bd95f27426a37ec21ec3a2b29fbed84974b36e6b9b1b1cfb9864")  # asks' rows
+    v = json.loads(open(_verdict(tmp_path, "r", {}, kinds=["asks"])).read())
+    v["cells"][0]["benches"]["asks"]["source"]["sha256"] = sha
+    (tmp_path / "verdict.json").write_text(json.dumps(v))
+    with pytest.raises(SystemExit):
+        roles.earned(str(tmp_path / "verdict.json"), "reading", "r", {})
