@@ -329,13 +329,95 @@ def _today(agent: dict, state: dict) -> list[str]:
             for r, at in zip(agent["recent"], ticks)]
 
 
+CORE_HEADING = "# Core memories"
+
+
+def _at(tick: int) -> str:
+    m = (tick % TICKS_PER_DAY) * 10
+    return f"on {claim_rules.day_name(tick, TICKS_PER_DAY)} at {m // 60:02d}:{m % 60:02d}"
+
+
+def _what(side: dict) -> str:
+    from .sim_base import offer_side
+    return offer_side(side)
+
+
+def core_outcome(refs: list, agent: dict, state: dict) -> str:
+    """core-outcome (Steering 2026-12-11 04:52Z, plan/living-main-steering.md): what came of the promises a core
+    memory speaks of, as the ledger holds it now, in the pair's own words (paid or handed, came, broke, made good, or
+    still open with its due); "" where the line speaks of none. `refs` are the line's clauses (Contracts._core_link),
+    each with how it ended (`end`, Contracts._core_end), else read from the contract the state holds open."""
+    from .contracts import plan_x
+    me, agents, out = agent["id"], state["agents"], []
+    live = {r["id"]: r for r in state.get("contracts", {}).get("open", [])}
+    for e in refs:
+        mine = e["by"] == me
+        b = "I" if mine else agents[e["by"]]["name"]
+        t = "me" if e["to"] == me else agents[e["to"]]["name"]
+        end = e.get("end")
+        if end is None:
+            rec = live.get(e["c"])
+            c = rec["clauses"][e["k"]] if rec is not None else None
+            if c is None or c["state"] != "open":  # its other side broke, and this one fell away (Contracts._mine_after)
+                out.append("that promise no longer stands")
+                continue
+            when = "when we next meet" if c.get("owed") else plan_x(c, state["tick"], True)
+            if c["kind"] == "come":
+                verb = f"meet {t}" if "place" in c else f"come and find {t}" if not mine else f"go and find {t}"
+            elif "at" in c:
+                verb = f"bring {t} {_what(e['what'])}"
+            else:
+                out.append(f"I still owe {t} {_what(e['what'])} {when}" if mine
+                           else f"{b} still owes me {_what(e['what'])} {when}")
+                continue
+            out.append(f"{b} {'have' if mine else 'has'} still to {verb} {when}")
+        elif end[0] == "kept":
+            if e["kind"] == "come":
+                vow = "as I promised" if mine else "as promised"
+                out.append((f"{b} waited for {t} {vow}" if len(end) > 2 else f"{b} came {vow}") + f" {_at(end[1])}")
+            else:
+                verb = "paid" if {k for k, v in e["what"].items() if v} == {"coin"} else "handed"
+                out.append(f"{b} {verb} {t} the {_what(e['what'])} {_at(end[1])}")
+        elif end[0] == "broke":
+            out.append(f"{b} broke this promise {_at(end[1])} and " + ("have" if mine else "has") + " not made good")
+        else:  # mended
+            out.append(f"{b} broke this promise, then made good {_at(end[1])}")
+    return "What came of it: " + "; ".join(out) + "." if out else ""
+
+
+def core_section(agent: dict, state: dict, budget: int | None = None) -> str:
+    """ "# Core memories": the lines as the reflections wrote them, clipped to `budget` (tokens) as before, and each
+    kept line that speaks of a promise followed by what came of it (core_outcome). The outcome is never cut, and
+    never cuts a line: the lines kept are those the bare section kept."""
+    core = agent["core"]
+    text = CORE_HEADING + "\n" + "\n".join(f"- {c}" for c in core)
+    if budget is not None:
+        text = _clip(text, budget)
+    refs = agent.get("core_refs")
+    if not refs or len(refs) != len(core):
+        return text
+    head, _, body = text.partition("\n")
+    lines = body.split("\n") if body else []
+    # Review of #237, F1: a line a reflection wrote may hold a newline of its own, so the lines kept are mapped back
+    # to their entries by each entry's own line count, from the end; the outcome follows its entry's last line
+    end = len(lines)
+    for c, r in zip(reversed(core), reversed(refs)):
+        if end <= 0:
+            break
+        said = core_outcome(r, agent, state) if r else ""
+        if said:
+            lines[end - 1] = f"{lines[end - 1]} ({said})"
+        end -= c.count("\n") + 1
+    return "\n".join([head] + lines)
+
+
 def render_files(agent: dict, state: dict, named: bool = False) -> dict[str, str]:
     """Render the agent's markdown map from state. `named`: people by name only (an answer's prompt)."""
     rel_lines = [line for _, line in _relationship_lines(agent, state, named)]
     belief_lines = [f"- {k}: {v}" for k, v in sorted(agent["beliefs"].items())]
     return {
         "soul.md": agent["soul"],
-        "core.md": "# Core memories\n" + "\n".join(f"- {c}" for c in agent["core"]),
+        "core.md": core_section(agent, state),
         "goals.md": "# Today's plan\n" + "\n".join(
             f"- {b['activity']} {b['start_h']:02d}:00-{b['end_h']:02d}:00" for b in agent["plan"])
             + render_intent(agent, state, named),
@@ -386,7 +468,7 @@ def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=No
         "schema": schema_text(actions, answer=kind == "answer", move=move, gives=gives, tell=tell, states=states,
                               line=line),
         "soul": files["soul.md"],
-        "core": files["core.md"],
+        "core": core_section(agent, state, SECTION_BUDGETS["core"]),  # core-outcome: clipped as before, outcomes never cut
         "goals": files["goals.md"],
         "relationships": _fit_lines("# People I know", [x for x in files["relationships.md"].split("\n")[1:] if x],
                                     SECTION_BUDGETS["relationships"]),
@@ -398,12 +480,16 @@ def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=No
         **({"feel": feel} if feel else {}),
         "situation": f"# Now ({kind})\n{situation}",
     }
+    core = sections.get("core")
     if edit is not None:
         sections = edit(dict(sections))
     budgets = {**SECTION_BUDGETS, "situation": situation_budget(kind), "told": TOLD_BUDGET, "promises": PROMISES_BUDGET}
     # The situation is never tail-clipped: the world fits it to its budget by shortening "Here:" (Sim._situation), and
     # a cut there took "# Now", the time, the place and the holdings off busy places (Steering 2026-11-19 01:39Z).
-    parts = [text if name in ("situation", "feel") else _clip(text, budgets[name]) for name, text in sections.items()]
+    # core-outcome: core memories come clipped with their outcomes (core_section), and only an edit's own core is clipped
+    # here (Review of #237: an edit that left core as it was cut its outcomes)
+    parts = [text if name in ("situation", "feel") or (name == "core" and text == core) else _clip(text, budgets[name])
+             for name, text in sections.items()]
     if own and "episodes" in sections:  # record-lines (a): ahead of Earlier's other lines, as clipped, and never cut
         i = list(sections).index("episodes")
         head, _, rest = parts[i].partition("\n")
