@@ -4,6 +4,7 @@
 # (run-v47-standing4.sh), the living stake's triggers set to "wants" instead of "both".
 # Usage: [T=tool] [SETS="wall wtarget"] [JOBS=...] bash run-wants.sh CHECKOUT OUTDIR
 #   wall      check-sandbox-v4-7.py: every key the preset leaves off on, the walking player, planning fake minds
+#             (WALL=check-sandbox-v4-7b.py, v4-8's `all` world: the player also asks villagers to come)
 #   wtarget   check-sandbox-v4-4-target.py: --sandbox as it ships plus the living stake, the walking player
 #   wall/mutate  the self-test on wall's small worlds (stub and fake minds): every plant caught
 # Bar: every class 0, every replay identical, 0 invariant breaches, every plant family caught.
@@ -18,13 +19,13 @@ echo "start $(date -u +%H:%M:%S) $(git -C $CO rev-parse --short HEAD) tool $(sha
 job() {
   set="$1"; name="$2"; shift 2
   case "$set" in
-    wall) P=$D/check-sandbox-v4-7.py;;
+    wall) P=$D/${WALL:-check-sandbox-v4-7.py};;
     wtarget) P=$D/check-sandbox-v4-4-target.py;;
   esac
   python3 -I $T --checkout $CO --pre70 $P --out $O/$set/$name "$@" --stake "$L" > $O/$set/$name.log 2>&1
   echo "$set/$name exit $? $(date -u +%H:%M:%S)" >> $O/done.log
 }
-export -f job; export CO O T D L
+export -f job; export CO O T D L WALL
 if [ -n "$JOBS" ]; then
   printf '%s\n' "$JOBS" > $O/jobs.txt
 else

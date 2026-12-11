@@ -12,7 +12,8 @@ import sys
 BASE, OUT = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 src = BASE.read_text()
 base_sha = hashlib.sha256(src.encode()).hexdigest()
-assert base_sha[:8] == "692e27cd", base_sha
+BASES = {"692e27cd": "v4-7", "f83c6c7e": "v4-8"}  # v4-8 (standing since 2026-12-11 14:14Z): the same anchors
+assert base_sha[:8] in BASES, base_sha
 
 
 def patch(s, anchor, new, where="before", count=1):
@@ -136,7 +137,10 @@ out = patch(out, "    def waiting(self, h, body, ctx):\n", '''\
             said_here = m.group("w").startswith(", and")
             if who in L.held and live is not None:  # the player's body: at the place, or in reach (Sim._near)
                 a_, o_ = live[h], live[who]
-                if said_here != (o_["place"] is not None and o_["place"] == a_["place"] or self.live._near(a_, o_)):
+                # in the tick's perception (the here list, Sim._view's occupancy at the tick's start), at the place, or
+                # in reach: a body that walked off within the tick is still here to the turn (Sim._here; full run at
+                # e09e6e9, 2026-12-11 14:16Z)
+                if said_here != (listed or o_["place"] is not None and o_["place"] == a_["place"] or self.live._near(a_, o_)):
                     return bad("where", f"the body is {'not ' if said_here else ''}in reach")
             elif who in awake and not said_here or said_here and not (listed or who in L.held or here.count("(") >= 12):
                 return bad("where", here[:160])
@@ -159,7 +163,10 @@ out = patch(out, "    def waiting(self, h, body, ctx):\n", '''\
                 return bad("impulse_no_cause", f"log: {e.data}")
             if any(x.data.get("cites") == src.id for x in earlier):
                 return bad("impulse_twice", f"cites {src.id}")
-            if t - src.tick > LIFE_OCCASION:
+            # a refusal's occasion waits out the deliberation cooldown it came in (Sim._occasion: its tick is
+            # max(tick, cooldown_until), and a cooldown runs 12 ticks from a deliberation at or before the refusal),
+            # so it may wake the turn up to 2 x LIFE_OCCASION after (full run at e09e6e9, 2026-12-11 14:16Z)
+            if t - src.tick > LIFE_OCCASION * (2 if imp == "refused" else 1):
                 return bad("impulse_stale", f"event at tick {src.tick}")
             off = self.feel_detail(SimpleNamespace(parents=e.parents, data={"why": imp}), m8.groupdict().get("x"), who, h)
             if off:
