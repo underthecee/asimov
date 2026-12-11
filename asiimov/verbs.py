@@ -255,7 +255,8 @@ STATES = {"visit": {"plan": "visit someone", "now": "Visiting"},
 
 # The reasons any act can be refused for, by who made it.
 ANY_ACT = ("unparseable or unknown action", "unknown target")       # a mind's reply or a player's act
-PLAYER_ONLY = ("asleep", "bedtime", "falling asleep", "busy", "released")  # the player's body can't act now
+PLAYER_ONLY = ("asleep", "bedtime", "falling asleep", "busy", "released",  # the player's body can't act now
+               "dropped at release")  # a step it started ends with the hold (Steering 2026-12-11 02:23Z)
 OFFERED = ("not offered", "cooldown")                              # a player's act held to a mind's offer
 # living-1: a villager's own turn (sim_living): it was spoken to as its call was out; a reminder with nothing behind
 # it; a line with no words
@@ -317,6 +318,7 @@ REASONS = {
                "by_them": "You stole food from %s and got away with it."},
     "caught": {"you": "you were caught", "to_you": "you caught them stealing", "by_them": "%s caught you stealing."},
     "released": {"you": "you let go of the villager first"},
+    "dropped at release": {"you": "you let go of the villager before it was done"},
     "stays home sick": {"you": "you stay home sick"},
     "works sick": {"you": "you work while sick"},
     "said yes": {"you": "they get what they asked for"},
