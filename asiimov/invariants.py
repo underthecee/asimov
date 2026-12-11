@@ -9,6 +9,7 @@ import json
 from .claims import COME_ASK, CUT, RANK, WORDS, day_number, refused_x, words
 from .contracts import GRUDGE, LETS_GO, RESOLVED
 from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, PLAN_DAY, PLAN_PLACES, PLAN_TIME, PLAN_WAIT, PLAN_WINDOW, SLOTS, BRING_BACK, BRING_SLOT, BRING_WORDS, bring_count, bring_named, counts_ok, due_words, plan_anchor, plan_named, plan_unheld, vow_asked, vow_hedged
+from .contracts import SAYBACK_LINES, SAYBACK_TURN, sayback_says
 from .events import ORIGINS, Event
 from .goods import EFFORT, GOODS, STALL_STEPS, stall_cap, stall_pays, stall_price
 from .sim_living import SAY_CHARS as LIFE_SAY_CHARS, WAITS as LIFE_WAITS, new_life
@@ -1394,7 +1395,7 @@ def living_violations(sim: Sim, start: int = 0) -> list[str]:
                     out.append(f"event {e.id}: a talk turn moved something")
         if e.kind == "said":
             lines.setdefault(d["with"], []).append((e.tick, e.id))
-        elif e.kind == "reply" and d.get("says"):
+        elif (e.kind == "reply" and d.get("says")) or _said_back(e):  # R4: a line said back, as its reply was
             lines.setdefault(e.actor, []).append((e.tick, e.id))
         elif e.kind == "spoke":
             for x in (e.actor, d["to"]):
@@ -2056,6 +2057,35 @@ def relay_violations(events: list[Event], start: int = 0, possessed=None) -> lis
 VOICE_WHYS = ("asleep", "body", "sick", "no claim", "share", "gone", "in flight", "busy", "no words")
 
 
+def _said_back(e: Event) -> bool:
+    return e.kind == "voiced" and e.data.get("turn") == SAYBACK_TURN
+
+
+def sayback_violations(events: list[Event], start: int = 0) -> list[str]:
+    """R4 (Steering 2026-12-11 14:49Z), from the log alone: a line said back (`voiced`, turn `sayback`) comes right
+    after the contract it cites, one a reading booked of a villager's reply (`vow` or `bring`), in the same tick; it
+    is said by the villager who owes that contract's first clause, to the one it is owed, the body a player held; its
+    words are sayback_says of that clause at that tick; and neither of the two said another line between the reply
+    and the booking (never stale)."""
+    out = []
+    bodies = _body_at(events, start, _said_back)
+    for e in events[start:]:
+        if not _said_back(e):
+            continue
+        d, cid = e.data, e.data.get("contract")
+        con = events[cid] if type(cid) is int and 0 <= cid < e.id else None
+        c = con.data["clauses"][0] if con is not None and con.kind == "contract" else None
+        rid = None if c is None else con.data["vow"] if "vow" in con.data else con.data.get("bring")
+        ok = (type(rid) is int and set(d) == {"to", "says", "contract", "turn"} and e.parents == [cid]
+              and e.id == cid + 1 and e.tick == con.tick and e.origin == "rule"
+              and (e.actor, d["to"]) == (c["by"], c["to"]) == (con.actor, con.data["with"])
+              and bodies.get(e.id) == d["to"] and d["says"] == sayback_says(c, e.tick, TICKS_PER_DAY)
+              and not any(x.kind in SAYBACK_LINES and x.actor in (e.actor, d["to"]) for x in events[rid + 1:cid]))
+        if not ok:
+            out.append(f"event {e.id}: a line said back {d} that is not its booking's")
+    return out
+
+
 def voice_violations(sim: Sim, start: int = 0) -> list[str]:
     """relay-2b, the lines said aloud. Nothing of it in a world without the voice stake: no queue, no call out, no
     `mind_pass`, `mind_heard`, `voiced` or `unvoiced` event. With it: a pass that waits, and a call that is out, are
@@ -2074,7 +2104,8 @@ def voice_violations(sim: Sim, start: int = 0) -> list[str]:
     if vc is None:
         if "voice" in st or "voicing" in st:
             out.append("a pass waits to be said aloud, or a voice call is out, without the voice stake")
-        return out + [f"event {e.id}: {e.kind} without the voice stake" for e in events[start:] if e.kind in kinds]
+        return out + [f"event {e.id}: {e.kind} without the voice stake" for e in events[start:]
+                      if e.kind in kinds and not _said_back(e)]  # R4: a line said back is the contracts' own
     who = lambda i: type(i) is int and 0 <= i < n  # noqa: E731
     cs = st.get("stakes", {}).get("contracts")
     lines = cs is not None and not {**CONTRACT_DEFAULTS, **cs}["plea_words"]  # plea-lines: pleas in the engine's words
@@ -2130,6 +2161,8 @@ def voice_violations(sim: Sim, start: int = 0) -> list[str]:
                 x.kind == e.kind and x.parents[0] == src.id for x in events[src.id:e.id]) and not lines
             if not ok:
                 out.append(f"event {e.id}: {e.kind} {d} on {src.kind} {src.data}")
+        elif _said_back(e):
+            continue  # R4: a line said back to the player, held by sayback_violations
         elif e.kind == "voiced" and d.get("turn") in ("plea", "plea_back"):
             # plea-lines: in the engine's words a line cites no call, and says exactly the words its plea holds
             m = None if lines else events[e.parents[0]]
@@ -2753,6 +2786,7 @@ class Checker:
         out += relay_violations(sim.events, n0)
         out += come_violations(sim.events, n0)
         out += voice_violations(sim, n0)
+        out += sayback_violations(sim.events, n0)
         out += answer_violations(sim.events, n0)
         out += free_violations(sim, n0)
         out += living_violations(sim, n0)
