@@ -19,6 +19,7 @@ const WorldFX := preload("res://scripts/world_fx.gd")
 const VillageMap := preload("res://scripts/village_map.gd")
 const StallUI := preload("res://scripts/stall_ui.gd")
 const LedgerCue := preload("res://scripts/ledger_cue.gd")
+const WorkUI := preload("res://scripts/work_ui.gd")
 const COLORS := {"sleep": Color(0.35, 0.35, 0.5), "home": Color(0.6, 0.6, 0.7), "work": Color(0.85, 0.6, 0.2),
 		"shop": Color(0.3, 0.7, 0.4), "socialize": Color(0.8, 0.4, 0.7), "rest": Color(0.5, 0.7, 0.9),
 		"explore": Color(0.9, 0.9, 0.5)}  # sim.py ACTIVITIES plus sleep; anything newer is drawn white
@@ -353,6 +354,11 @@ func _draw_game() -> void:
 	var stall_rect := Rect2()  # slice B: the goods stall on screen, for a click and the pointer
 	if bool(player.get("has_goods_stall")):
 		stall_rect = StallUI.screen_rect(client.places, v.get("things", []), to_screen, k)
+	var src_tbl: Dictionary = player.get("source_tbl") if player.get("source_tbl") is Dictionary else {}
+	var work_ids: Array = WorkUI.work_at_ids(v)
+	var work_info := WorkUI.work_progress(v, src_tbl)
+	var source_at := WorkUI.draw_sources(self, v.get("sources", []), src_tbl, work_ids,
+			int(work_info.get("source", -1)), to_screen, k, px, now)
 	# Who stands where. Someone at your place is on the engine's tile; when the engine moves them, the drawing
 	# walks there within a moment instead of jumping (as your own body does: ctl_inhabitant._glide).
 	drawn_at = {}
@@ -428,8 +434,10 @@ func _draw_game() -> void:
 	if called >= 0 and feet.has(called) and not _convo_on(called) and not player.chat_open:  # who called out to you: a soft warm ring, pulsing
 		var pulse := 0.5 + 0.5 * sin(now * 4.0)
 		Look.ring(self, feet[called], px * (0.46 + 0.08 * pulse), Color(Look.WARM, 0.45 + 0.4 * pulse), 2.0, 0.12 * pulse)
+	# Living-world: NPCs in an overheard exchange turn to face each other; direct player facers override below.
+	var npc_pairs_raw = player.get("npc_pairs")
+	var turned := overheard_facings(npc_pairs_raw if npc_pairs_raw is Dictionary else {}, walk_at, moving, _facing, me_id, now)
 	# Lane 9: whoever you wait on, and whoever just spoke to you unprompted (while standing), turns to face you.
-	var turned := {}
 	var facers := waiting_on(player.pending, player.offer_out, _awaiting())
 	var turner := _called_by(now, TURN_S)
 	if turner >= 0 and not facers.has(turner):
@@ -442,10 +450,13 @@ func _draw_game() -> void:
 	if feet.has(hover) or (hover == me_id):  # whoever the pointer is over: a warm ring at their feet
 		Look.ring(self, at if hover == me_id else feet[hover], px * 0.44, Color(1.0, 0.86, 0.55, 0.8), 1.5, 0.1)
 	var over: Dictionary = player.get("hover") if player.get("hover") is Dictionary else {}
-	match str(over.get("kind", "")):  # slice B: a thing or the goods stall under the pointer has its ring too
+	match str(over.get("kind", "")):  # slice B: a thing, work source or the goods stall under the pointer has its ring too
 		"thing":
 			if thing_at.has(int(over.get("id", -1))):
 				Look.ring(self, thing_at[int(over["id"])] + Vector2(0, px * 0.3), px * 0.5, Color(1.0, 0.86, 0.55, 0.8), 1.5, 0.1)
+		"source":
+			if source_at.has(int(over.get("id", -1))):
+				Look.ring(self, source_at[int(over["id"])], px * 0.48, Color(1.0, 0.86, 0.55, 0.85), 1.8, 0.1)
 		"goods_stall":
 			if stall_rect.size.x > 0.0:
 				Look.ring(self, Vector2(stall_rect.get_center().x, stall_rect.position.y + stall_rect.size.y * Art.STALL_FOOT),
@@ -490,7 +501,7 @@ func _draw_game() -> void:
 	for l in lit:  # lit windows, chimney smoke and lanterns, over the hour's tint: the hour and the home's name only
 		Art.place_night(self, l[0], l[1], k, hour, now, screen)
 	WorldFX.lantern_pool(self, at, k * 1.6, float(WorldFX.grade(hour)["glow"]) * 0.6)  # a little light to walk by
-	frame = {"lo": lo, "k": k, "origin": origin, "feet": feet.merged({me_id: at}), "things": thing_at}
+	frame = {"lo": lo, "k": k, "origin": origin, "feet": feet.merged({me_id: at}), "things": thing_at, "sources": source_at}
 	if stall_rect.size.x > 0.0:
 		frame["goods_stall"] = stall_rect
 	for t in tags:  # a place's name on its top edge, kept on the screen
@@ -504,6 +515,8 @@ func _draw_game() -> void:
 	var placed := []  # name plates already drawn: a new one that would cover one moves up
 	var marker: Vector2 = drawn_at[me_id] - Vector2(0, px * 0.34 + 2.0 * sin(now * 3.0))
 	Art._sprite(self, "marker", marker, px * 0.5)  # the small arrow over your own head, bobbing
+	if not work_info.is_empty():
+		WorkUI.draw_work_bar(self, marker, work_info, px, now)
 	tips[me_id] = marker - Vector2(0, px * 0.16)
 	var mine := Rect2(marker - Vector2(px * 0.2, px * 0.2), Vector2(px * 0.4, px * 0.4))  # no name covers your arrow
 	for id in drawn_at:
@@ -824,6 +837,58 @@ static func face_toward(from_tile: Vector2, to_tile: Vector2, fallback: String) 
 	if absf(d.x) > absf(d.y):
 		return "left" if d.x < 0.0 else "right"
 	return "down" if d.y > 0.0 else "up"
+
+
+static func overheard_facings(npc_pairs: Dictionary, walk_at: Dictionary, moving: Dictionary, facing: Dictionary,
+		me_id: int, now: float, window_s: float = 8.0) -> Dictionary:
+	## Living-world: standing NPC pairs who recently spoke to each other turn to face each other (id -> FACING_ROW).
+	var out := {}
+	for raw_a in npc_pairs:
+		var a := int(raw_a)
+		var entry = npc_pairs[raw_a]
+		if not (entry is Dictionary):
+			continue
+		var b := int(entry.get("with", -1))
+		if a < 0 or b < 0 or a == b or a == me_id or b == me_id:
+			continue
+		if now - float(entry.get("at", -99.0)) > window_s:
+			continue
+		if not (walk_at.has(a) and walk_at.has(b)):
+			continue
+		if not moving.has(a):
+			var fa: String = FACING_WAY[clampi(int(facing.get(a, 0)), 0, 3)]
+			out[a] = int(FACING_ROW[face_toward(walk_at[a], walk_at[b], fa)])
+		if not moving.has(b):
+			var fb: String = FACING_WAY[clampi(int(facing.get(b, 0)), 0, 3)]
+			out[b] = int(FACING_ROW[face_toward(walk_at[b], walk_at[a], fb)])
+	return out
+
+
+static func bubble_delay(bubbles: Array, who: int, to_me: bool, mine: bool, now: float, requested_delay: float) -> float:
+	## Living-world pacing: direct lines stay snappy at `requested_delay`; rapid overheard NPC lines by the same
+	## speaker queue cleanly past a fresh (< 1.4s) unread bubble so multi-turn NPC exchanges stay readable.
+	if mine or to_me:
+		return requested_delay
+	var out := requested_delay
+	for b in bubbles:
+		if not (b is Dictionary) or int(b.get("who", -1)) != who:
+			continue
+		var born := float(b.get("born", -99.0))
+		if now - born < 1.4:
+			out = maxf(out, (born + 1.8) - now)
+	return out
+
+
+static func apart_line(speaker_name: String, words: String = "") -> String:
+	## Quiet one-line whisper when a villager answered after you walked out of reach (`inhabitant.scrub` strips `says`).
+	var first := speaker_name.strip_edges().split(" ")[0]
+	var who := first if first != "" else "Someone"
+	var clean := words.strip_edges().replace("\n", " ")
+	if clean == "":
+		return "%s answered, too far off to hear" % who
+	if clean.length() > 54:
+		clean = clean.substr(0, 53) + "\u2026"
+	return "%s called after you: \u201c%s\u201d" % [who, clean]
 
 
 static func compass_point(target_screen: Vector2, view_size: Vector2, margin: float = 28.0) -> Dictionary:
@@ -1181,6 +1246,9 @@ func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
 	var hbox := Rect2(Vector2(12, size.y - 42.0), Vector2(Look.keys_width(hints) + 24.0, 32.0))
 	Look.plate(self, hbox, Look.EDGE, 0.9)
 	Look.keys(self, hbox.position + Vector2(12, 5), hints)
+	if bool(player.get("journal_unread")) and hints.size() >= 5 and str(hints[-1][0]) == "J":
+		var jx := hbox.end.x - 12.0 - Look.keys_width([hints[-1]]) + 18.0
+		draw_circle(Vector2(jx, hbox.position.y + 7.0), 3.5, Look.WARM)
 	_hints_rect = hbox
 
 

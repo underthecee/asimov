@@ -355,6 +355,8 @@ static func describe_event(ev: Dictionary, me_id: int, names: Dictionary, tbl = 
 		"spent":
 			if what == "":
 				return ""
+			if str(d.get("on", "")) == "worn":
+				return "Wore out %s." % what
 			if typeof(d.get("from")) in [TYPE_INT, TYPE_FLOAT] and int(d["from"]) != me_id:  # a housemate's remedy
 				var giver := str(names.get(int(d["from"]), ""))
 				return "%s gave you %s." % [giver, what] if giver != "" else "Took %s from your household." % what
@@ -400,6 +402,10 @@ static func floater(e: Dictionary, me_id: int, tbl = null) -> Dictionary:
 		"spent":
 			if g.is_empty():
 				return {}
+			if str(d.get("on", "")) == "worn":
+				var first_id := str(g.keys()[0])
+				var lb: String = t.label(first_id, 1) if t != null else first_id.replace("_", " ")
+				return {"text": "%s worn out" % (lb.left(1).to_upper() + lb.substr(1)), "kind": "bad"}
 			if _taken(g):
 				return {"text": "Took %s" % format_goods(g, t), "kind": "remedy"}
 			return {"text": format_goods(g, t, "-"), "kind": "goods"}
@@ -435,6 +441,8 @@ static func sound_for(e: Dictionary, me_id: int) -> String:
 		"made":
 			return "food" if not g.is_empty() else ""
 		"spent":
+			if str(d.get("on", "")) == "worn":
+				return "broken"
 			return "remedy" if _taken(g) else ""
 		"sell_good":
 			return "stall_bell"
