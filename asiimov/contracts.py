@@ -1032,15 +1032,7 @@ class Contracts:
         if not (type(target) is int and 0 <= target < len(agents)) or target == a["id"]:
             return self._receipt(a, eid, "settle", False, "unknown target")
         t, to = agents[target], {"to": target}
-        on = self._contract_params() is not None
-        owed = [(r, i) for r, i in self._owed(a["id"], target) if r["clauses"][i]["kind"] != "come"] if on else []
-        # plans-2a: a meeting isn't handed over, and neither is a missed one made good by a `settle` (Review of #192
-        # at 6efae8d): the player's broken half of a meeting (`mine`) is made good by meeting within its window, or
-        # not at all (_mends_due). So the word it makes good here is the latest unmended one that isn't such a half.
-        # A held villager's own broken vow to come is still made good by being there (G2; Review of #200, F1)
-        held = [b for b in self._unmended(a["id"], target) if not self._breach_clause(b).get("mine")] \
-            if on and not owed else []
-        bid = held[-1] if held else None
+        owed, bid = self._settle_pick(a, target)
         if not owed and bid is None:
             return self._receipt(a, eid, "settle", False, "nothing owed", extra=to)
         if not self._near(a, t):
@@ -1054,8 +1046,32 @@ class Contracts:
         if owed:
             self._errand_over(a, owed[0][0], owed[0][1])
         rid = self._receipt(a, eid, "settle", True, "settled" if owed else "made good", extra=to, parents=[kid])
+        if self.events[eid].kind == "act":  # typed-acts: the player's own chip handed these over (Typed._tap)
+            self._tap(a, target, [k for k in COUNTS if what.get(k, 0)])
         self._keep(a, t, eid)
         return rid
+
+    def _settle_pick(self, a: dict, target: int) -> tuple[list, int | None]:
+        """What the player's `settle` would hand `target`: the open clauses it owes them that are handed over, soonest
+        due first, and, with none, the breach it would make good (else None)."""
+        on = self._contract_params() is not None
+        owed = [(r, i) for r, i in self._owed(a["id"], target) if r["clauses"][i]["kind"] != "come"] if on else []
+        # plans-2a: a meeting isn't handed over, and neither is a missed one made good by a `settle` (Review of #192
+        # at 6efae8d): the player's broken half of a meeting (`mine`) is made good by meeting within its window, or
+        # not at all (_mends_due). So the word it makes good here is the latest unmended one that isn't such a half.
+        # A held villager's own broken vow to come is still made good by being there (G2; Review of #200, F1)
+        held = [b for b in self._unmended(a["id"], target) if not self._breach_clause(b).get("mine")] \
+            if on and not owed else []
+        return owed, held[-1] if held else None
+
+    def _settle_what(self, a: dict, target: int) -> dict | None:
+        """typed-acts (Steering 2026-12-10 14:52Z): the food and coin `settle` would hand `target` now, zero counts
+        left out, or None with nothing owed. A typed gift of exactly this is that settle (Typed._hands_land)."""
+        owed, bid = self._settle_pick(a, target)
+        if not owed and bid is None:
+            return None
+        what = owed[0][0]["clauses"][owed[0][1]]["what"] if owed else self.events[bid].data["owed"]
+        return {k: what[k] for k in COUNTS if what.get(k, 0)}
 
     def _mend(self, o: dict, w: dict, bid: int, eid: int | None) -> int:
         """Making good (Steering 2026-12-03 05:09Z): `o` hands `w` what breach `bid` left owed, in one `mended`

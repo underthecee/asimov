@@ -59,7 +59,9 @@ TALK_WHY = {"food": "you have no food to spare", "coin": "they don't have {price
 # sets one (a 32B session's consent "mind"), so a default world's genesis, and its golden, are say-3's.
 # consent nature: today's roll answers, and the prompt offers only that answer; mind: the mind picks yes or no.
 TALK_DEFAULTS = {"consent": "nature", "min_food": 2, "min_affinity": -300, "yes_per_day": 1, "yes_per_day_kin": 2,
-                 "no_wait_ticks": 12, "typed": 0, "hungry_at": 550, "think": 0}
+                 "no_wait_ticks": 12, "typed": 0, "hungry_at": 550, "think": 0, "answers": 0, "hands": 0}
+# typed-acts (engine 100): answers 1: a typed yes or no to a villager's standing ask is the player's agree or decline;
+#   hands 1: a typed gift of food or coin is handed over as it is said (sim_typed.py). Each needs typed.
 # think-1 (joon 2026-11-19 20:39Z/20:47Z; Steering 20:50Z): with consent private, think 1 or 2 has the private decision
 #   think first, in its own character: its reply is {"thought", "answer"}, the thought written before the answer, in
 #   one short sentence (1) or two or three (2). The engine reads `answer` and nothing else. The thought is in the
@@ -470,9 +472,11 @@ class Talk:
         self._note(b["id"], f"{a['name']} came to see me at the {a['place']}")
         self._close_contact(a, b, mid)
 
-    def _give(self, a: dict, b: dict, do: str, eid: int) -> int:
-        """A gift: a transfer with a receipt. The receiver warms to the giver and may stop to think about it."""
-        what, n = ("food", 1) if do == "give_food" else ("coin", self._gift_coin())
+    def _give(self, a: dict, b: dict, do: str, eid: int, n: int | None = None) -> int:
+        """A gift: a transfer with a receipt. The receiver warms to the giver and may stop to think about it.
+        typed-acts: `n` is the count a typed gift's reading read; the act's own is 1 food, or a meal's price in coin."""
+        what = "food" if do == "give_food" else "coin"
+        n = n if n is not None else 1 if what == "food" else self._gift_coin()
         if a["inv"][what] < n:
             return self._receipt(a, eid, do, False, f"no {what} to give", extra={"to": b["id"]})
         a["inv"][what] -= n
@@ -487,6 +491,8 @@ class Talk:
         self._note(a["id"], f"gave {n} {what} to {b['name']}")
         self._note(b["id"], f"{a['name']} gave me {n} {what}")
         self._claim(b, a, "gave", rid, f"{n} {what}")
+        if self.events[eid].kind == "act":  # typed-acts: the player's own chip handed it over (Typed._tap)
+            self._tap(a, b["id"], [what])
         self._occasion(b, "gift", 400 + b["traits"]["agreeableness"] // 4, a["id"], rid, f"{n} {what}")
         self._close_contact(a, b, rid)
         return rid
@@ -690,6 +696,9 @@ class Talk:
             if price is not None:
                 t["occasion"]["price"] = price
         self._talk_decide(t, a, sid, move, price)  # text-1: its private decision, before any call reads the words
+        tapped = self._tap(a, target, None)  # typed-acts: a line said to them, after whatever a chip handed them
+        if move is None:  # a typed line is read for the yes, the no or the gift it may be
+            self._typed_file(a, t, sid, text, tapped)
         return self._receipt(a, eid, "say", True, "said", extra={"to": target}, parents=[sid])
 
     def _listen(self, t: dict, sid: int):
@@ -882,7 +891,9 @@ class Talk:
         else:
             rid = self._receipt(a, eid, action, True, "said yes" if action == "agree" else "said no",
                                 extra={"to": target})
-        self._settle_ask(q, 1 if action == "agree" else 0, [rid])
+        out = self._settle_ask(q, 1 if action == "agree" else 0, [rid])
+        if action == "agree" and q["action"] != "trade" and self.events[out].data["ok"]:
+            self._tap(a, target, ["food"])  # typed-acts: the yes, tapped or typed, handed the asker food (Typed._tap)
         return rid
 
     def _release(self) -> int:

@@ -675,7 +675,10 @@ class LiveRunner:
             aid = self.inhabitant["agent"]
             return msg("welcome", scope=scope, view_tick=self.sim.state["tick"], paused=paused, tps=tps,
                        verbs={"act": self.verbs()["act"]}, world=inhabitant.welcome_world(self.sim, aid),
-                       talk={k: self.sim._talk_params()[k] for k in ("consent", "typed")},  # text-1: for the say box
+                       # text-1: for the say box. typed-acts: and, where it is so, that a typed yes or no (`answers`)
+                       # or a typed gift (`hands`) is read as the act; absent in any other world
+                       talk={k: v for k, v in self.sim._talk_params().items()
+                             if k in ("consent", "typed") or (k in ("answers", "hands") and v)},
                        view=inhabitant.view(self.sim, aid))
         g = self.sim.events[0].data
         return msg("welcome", scope=scope, view_tick=self.sim.state["tick"], n_events=len(self.sim.events),
@@ -1306,7 +1309,8 @@ def model_window(c, timeout: float = 5.0) -> dict | None:
         return None
 
 
-def talk_params(consent: str | None, typed: bool, think: int = 0) -> dict | None:
+def talk_params(consent: str | None, typed: bool, think: int = 0, answers: bool = False,
+                hands: bool = False) -> dict | None:
     """A new world's talk parameters as genesis records them: only what was asked for, so a world started with
     neither flag has none and is a default world (its log is engine 35's but for the engine field). A held world
     (consent private, or typed) also states where "They look hungry" starts (text-1, ruling (b))."""
@@ -1315,6 +1319,9 @@ def talk_params(consent: str | None, typed: bool, think: int = 0) -> dict | None
         talk["hungry_at"] = TALK_DEFAULTS["hungry_at"]
     if think:  # think-1: only when asked for, as the others
         talk["think"] = think
+    for key, on in (("answers", answers), ("hands", hands)):  # typed-acts: each only when asked for
+        if on:
+            talk[key] = 1
     return talk or None
 
 
@@ -1525,6 +1532,13 @@ def main(argv=None):
     ap.add_argument("--typed", action="store_true",
                     help="text-1, a new world only: a line typed with no chip may be given 1 food, on the decision "
                          "already held (consent private or nature). A script mind needs --hear-url to hear an ask. Part of --sandbox")
+    ap.add_argument("--typed-answers", action="store_true",
+                    help="typed-acts, a new world only, with --typed: a typed yes or no to a villager's ask of your "
+                         "body is your agree or decline, read from the line by its own call. Not part of --sandbox")
+    ap.add_argument("--typed-hands", action="store_true",
+                    help="typed-acts, a new world only, with --typed: a typed gift of your food or coin (\"here, take "
+                         "two coin\") is handed over as it is said, read from the line by its own call, one more call "
+                         "a line. Not part of --sandbox")
     ap.add_argument("--sandbox", action="store_true",
                     help="the sandbox's play preset: --things --hold --hold-free --hold-stride 12 --typed --consent private --relay "
                          "--relay-voice --relay-come --relay-hearsay --contracts --contracts-propose --contracts-vows "
@@ -1599,6 +1613,8 @@ def main(argv=None):
               flush=True)
     if args.typed and args.consent == "mind":
         raise SystemExit("--typed goes with consent private or nature: with mind, the call that reads the words would choose")
+    if (args.typed_answers or args.typed_hands) and not args.typed:
+        raise SystemExit("--typed-answers and --typed-hands go with --typed: they read typed lines")
     if args.think and args.consent != "private":
         raise SystemExit("--think goes with --consent private: only the private decision thinks")
     if (args.hear_url or args.hear_model) and (kind != "script" or not (args.hear_url and args.hear_model)):
@@ -1633,7 +1649,7 @@ def main(argv=None):
     if args.goods_wear and not args.goods_work:
         raise SystemExit("--goods-wear goes with --goods-work: tools are made of what the sources give")
     runner = LiveRunner(args.out, mind, args.seed, args.agents, mind_kind=kind,
-                        workers=args.workers or (64 if kind == "llm" else 1), talk=talk_params(args.consent, args.typed, args.think),
+                        workers=args.workers or (64 if kind == "llm" else 1), talk=talk_params(args.consent, args.typed, args.think, args.typed_answers, args.typed_hands),
                         things=json.loads(json.dumps(THING_DEFAULTS)) if args.things else None, hold=args.hold,
                         relay=args.relay, voice=args.relay_voice, contracts=args.contracts, come=args.relay_come,
                         propose=args.contracts_propose, vows=args.contracts_vows, meet=args.meet_work,
@@ -1696,6 +1712,9 @@ def main(argv=None):
         raise SystemExit(f"{args.out} was started with consent {consent!r}; --consent applies to a new world")
     if args.typed and not params["typed"]:
         raise SystemExit(f"{args.out} was started without --typed; it applies to a new world{preset}")
+    for flag, key in ((args.typed_answers, "answers"), (args.typed_hands, "hands")):
+        if flag and not params[key]:
+            raise SystemExit(f"{args.out} was started without --typed-{key}; it applies to a new world")
     if kind == "llm" and params["typed"]:  # the minds arm hears as the script arm does: its own call, on its own model
         from .llm import Hearer
         mind.hear = Hearer(mind)
@@ -1711,6 +1730,7 @@ def main(argv=None):
     contracts = runner.sim.state.get("stakes", {}).get("contracts")
     print(f"{'reopened' if runner.reopened else 'new world'} {args.out} at tick {runner.sim.state['tick']}, "
           f"engine {ENGINE_VERSION}, consent {consent}{', typed' if params['typed'] else ''}"
+          f"{''.join(w for k, w in (('answers', ', typed answers'), ('hands', ', typed gifts')) if params[k])}"
           f"{', relay' + ''.join(w for k, w in (('voice', ' with voice'), ('come', ' and come'), ('hearsay', ' and hearsay')) if k in relay) if relay else ''}"
           f"{', contracts' + ''.join(w for k, w in (('propose', ' with propose'), ('vows', ' and vows'), ('between', ' and between'), ('plans', ' and plans'), ('plans_mine', ' and my half'), ('plans_bring', ' and bring')) if contracts.get(k)) if contracts is not None else ''}"
           f"{', talk at work' if runner.sim._meet_work() else ''}, "
@@ -1744,6 +1764,11 @@ def main(argv=None):
             from .llm import schema_for
             from .minds import MindRequest
             held.append(("asks", schema_for(MindRequest("asks", 0, 0, "", "", {}))))
+        for key, k in (("answers", "yesno"), ("hands", "hands")):  # typed-acts: and of the readings of a typed line
+            if runner.sim._talk_params()[key]:
+                from .llm import schema_for
+                from .minds import MindRequest
+                held.append((k, schema_for(MindRequest(k, 0, 0, "", "", {}))))
         warm_up([mind if kind == "llm" else None, getattr(narrator, "client", None),
                  getattr(getattr(mind, "hear", None), "client", None)], grammars=held)
     for c in (mind if kind == "llm" else None, getattr(narrator, "client", None)):

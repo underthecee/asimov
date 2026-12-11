@@ -1,26 +1,29 @@
 """living-1 (joon 2026-12-10 16:23Z; Steering 16:30Z, plan/living-main-steering.md): a villager's own turn, behind the
-`living` stake. A world without the stake is engine 99's but the name (the golden hash in test_world.py). With it: the
+`living` stake. A world without the stake is engine 100's but the name (the golden hash in test_world.py). With it: the
 turn and dawn calls go through _commit's second round and replay from the saved log; every act on the turn's menu is
 the engine's to check (`remind` only where the ledger holds a debt to the villager, `talk` moves nothing); no rule
 talk draws a villager inside an exchange; a line is answered once."""
 import json
 import os
+import random
 
 import pytest
 
 from asiimov import inhabitant, persist
 from asiimov import sim as S
 from asiimov.events import read_jsonl, write_jsonl
-from asiimov.invariants import Checker, living_violations, state_violations
+from asiimov.invariants import Checker, living_violations, state_violations, typed_violations
 from asiimov.llm import LLMMind, schema_for
 from asiimov.minds import MindReply, StubMind
 from asiimov.params import generate_population
 from asiimov.replay import replay
 from asiimov.sim import TICKS_PER_DAY, WORKPLACE, Sim
 from asiimov.sim_living import ATTEMPT, LIVING_DEFAULTS, NO_OPEN, living_check, living_stake
+import test_contracts
 from test_contracts import DUSK, force, promise
 from test_relay import stakes as relay_stakes
 from test_talk1 import hold
+from test_typed_acts import typing_player
 
 LIFE = ("mind_turn", "mind_dawn", "life", "trigger", "spoke")
 
@@ -554,4 +557,35 @@ def test_the_stub_and_a_failed_reply_keep_every_invariant(tmp_path):
         assert bad == [], bad
     sim.finish()
     assert state_violations(sim) == []
+    through_json(sim, tmp_path)
+
+
+# ---------------------------------------------------------------------- beside typed-acts (engine 100)
+@pytest.mark.parametrize("triggers", ["self", "clock"])
+def test_typed_readings_and_villagers_own_turns_share_a_ticks_second_round_and_replay(triggers, tmp_path):
+    """typed-acts' readings and the layer's calls are asked in one round of a tick (Sim._commit): with both on and
+    typed-acts' scripted typing player, every invariant holds, a reading lands before the tick's turns, and the
+    saved log replays (L61)."""
+    pop = generate_population(2, 30)
+    pop["stakes"] = {**test_contracts.stakes(), "hold": {"on": 1, "free": 1},
+                     "talk": {"consent": "private", "typed": 1, "answers": 1, "hands": 1},
+                     "living": living_stake(pop, 2, 0, triggers)}
+    sim = Sim(2, 30, StubMind(), genesis=pop)
+    sim.run_until(46)
+    me = next(a for a in sim.state["agents"] if not a["asleep"] and a["role"] in WORKPLACE)
+    check, r = Checker(sim), random.Random(2)
+    assert check.step([{"kind": "possess", "agent": me["id"]}]) == []
+    for i in range(2 * TICKS_PER_DAY):
+        acts = typing_player(sim, me, r)
+        assert check.step(acts) == [], (sim.state["tick"], acts)
+        if i % 97 == 0:
+            again = Sim.restore(json.loads(json.dumps(sim.snapshot())), sim.events, sim.mind)
+            assert again.state_hash() == sim.state_hash()
+    reads = {e.tick: e.id for e in sim.events if e.kind in ("mind_yesno", "mind_hands")}
+    turns = [e for e in sim.events if e.kind in ("mind_turn", "mind_dawn")]
+    shared = [e for e in turns if e.tick in reads]
+    assert shared, "vacuous: no tick held a reading and a turn"
+    assert all(reads[e.tick] < e.id for e in shared)  # the reading lands first, as the two PRs each wrote it
+    assert typed_violations(sim) == [] and living_violations(sim) == [] and check.taps.skipped == 0
+    sim.finish()
     through_json(sim, tmp_path)

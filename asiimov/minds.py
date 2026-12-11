@@ -129,6 +129,16 @@ class StubMind:
                 out.update({"action": "seek", "target": people[(req.agent_id + req.tick) % len(people)]})
             if lf["wait"]:
                 out.update({"wait_for": "nothing", "wait_who": "nobody", "wait_do": ""})
+        elif req.kind == "yesno":  # typed-acts: a stub can't read a line. A stand-in for tests and sizing, not a
+            # mind: a line that opens with the word yes or no is that answer, and any other is neither
+            m = re.match(r"\s*(yes|no)\b", v["read"]["line"].lower())
+            out = {"answer": m.group(1) if m else "neither"}
+        elif req.kind == "hands":  # and a gift is a line that opens "Here, take N food" or "N coin" (N a digit or
+            # "all"); one that goes on to say "owe" is read as paying something back
+            m = re.match(r"\s*here, take (\d|all) (food|coin)\b", v["read"]["line"].lower())
+            out = ({"act": "gives now", "owed": "yes" if "owe" in v["read"]["line"].lower() else "no",
+                    "hands": m.group(2), "count": m.group(1)} if m and m.group(1) != "0"
+                   else {"act": "other", "owed": "no", "hands": "nothing", "count": "1"})
         elif req.kind == "vow":  # G2: a stub can't read a promise to come in a reply; it reads none
             out = {"come": "no"}
         elif req.kind == "heard":  # and a listener answers in a line (behind the turn's state field, where it has one)
