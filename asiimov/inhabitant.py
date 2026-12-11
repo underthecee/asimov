@@ -29,9 +29,10 @@ SEEN = {"activity": ("activity", "place", "arrive", "from"), "arrive": ("place",
         "deal": ("move", "from", "to", "food", "coin", "gives", "gets", "ok", "why"),  # talk-1, deal-1: what a yes moved, in plain sight
         "offered": ("with", "gives", "gets", "place", "later"),  # deal-1: a keyed offer, put to someone in plain sight
         # contract-1: a promise made, kept or broken, to those it names. Never why it was broken: that is the
-        # breaker's own (its nature's roll, or its empty hands), and the one it was owed can't see it
+        # breaker's own (its nature's roll, or its empty hands), and the one it was owed can't see it. A breach
+        # names the player's half of a meeting that it leaves void (`voids`): what that body no longer owes
         "contract": ("parties", "with", "clauses"), "kept": ("contract", "clause", "to", "gives", "payments"),
-        "breach": ("contract", "clause", "to", "owed"), "missed": ("contract", "clause", "to", "due"),
+        "breach": ("contract", "clause", "to", "owed", "voids"), "missed": ("contract", "clause", "to", "due"),
         "mended": ("contract", "clause", "to", "gives", "breach", "payments"),  # part B: the gives that paid toward it
         "halt": ("pos", "place", "depart", "arrive"),  # reach-1: a walker the player hailed or spoke to stops
         # relay-2b: what one villager says aloud to another as it passes something on, and the answer; overheard

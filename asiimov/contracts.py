@@ -1619,6 +1619,11 @@ class Contracts:
         self._contract_close(rec)
         return kid
 
+    def _mine_open(self, rec: dict, i: int) -> int | None:
+        """plans-2a: the player's half of a meeting that the villager's clause `i` settles, while it is open."""
+        j = next((k for k, x in enumerate(rec["clauses"]) if x.get("mine") and x["state"] == "open"), None)
+        return None if j == i else j
+
     def _mine_after(self, rec: dict, i: int, how: str, bid: int | None = None):
         """plans-2a (engine 86; Steering 2026-12-09 06:11Z): the villager's clause `i` of a meeting is settled, so the
         player's half is too, by what the villager saw. The two met: kept. The villager waited its hour alone
@@ -1628,9 +1633,9 @@ class Contracts:
         is still on its way), and "wouldn't" for a no-show; it is made good by meeting the villager face to face before
         the end of the next day (_mends_due). The villager never came ("broke", its breach `bid`): kept, alone,
         where the body stood at the place within the hour; otherwise void, with no cost and no belief, since
-        nobody saw it."""
-        j = next((k for k, x in enumerate(rec["clauses"]) if x.get("mine") and x["state"] == "open"), None)
-        if j is None or j == i:
+        nobody saw it: the breach names it (`voids`, Steering 2026-12-11 15:14Z)."""
+        j = self._mine_open(rec, i)
+        if j is None:
             return
         c, agents = rec["clauses"][j], self.state["agents"]
         o, w = agents[c["by"]], agents[c["to"]]
@@ -1816,9 +1821,13 @@ class Contracts:
             self._mend_will(rec, i, o, w) if self._proposing() and not self._own_word(rec, c) else {}  # plans-2a: the
         # player's half is made good by meeting them, by the end of the next day (_mends_due)
         terms = self.events[rec["id"]].data["clauses"][i]["what"]  # part B: the breach names the clause as made
+        # Steering 2026-12-11 15:14Z: every change of the ledger is legible in the log. The player's open half of a
+        # meeting that this breach leaves void (_mine_after "broke": the body never stood at the place) is named on it
+        j = self._mine_open(rec, i)
+        voids = {"voids": j} if j is not None and rec["clauses"][j].get("there") is None else {}
         bid = self._emit("breach", "rule", o["id"], {"contract": rec["id"], "clause": i, "to": w["id"],
                                                      "owed": terms, "why": why, "paid": paid, "cost": cost,
-                                                     **({"short": short} if short else {}), **mend,
+                                                     **({"short": short} if short else {}), **mend, **voids,
                                                      **({"cause": c["cause"]} if wont and "cause" in c else {})},
                          [rec["id"]] + ([c["weighed"]] if "weighed" in c else []) + self._price_cause())
         if mend.get("mend"):  # G2: a come's mend is one more walk, from the next day (_vow_due)
