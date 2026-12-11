@@ -20,9 +20,16 @@ those exist only once a player has taken a body, and a village must be able to w
   (a villager's unit then goes to the stall, as any maker's does). At one without (a plot), what a unit of farm work
   gives (`produce`, naming the source). A trade whose source gives a good earns by selling it: its work pays no wage.
   Regrowth. At dawn each source with a stock gains `regrow`, up to `stock` (`regrew`, when any gained).
+  Side work (step 5a, the goods stake's `side` key; Steering 2026-12-10 22:29Z and 23:45Z). Any working adult may work
+  any source by the rules above, and is paid only by what the unit makes there (no wage away from its workplace). The
+  source's own trade comes first: a villager of that trade counts only its own trade's bodies and the player's held one
+  when it asks for room, and when it takes a spot past `room` the side worker who came last gives it up. A held body
+  is never moved by rule. Until a mind chooses side work (a menu act, step 8) a rule takes it up (_side_kind): see
+  there. Each body that starts on a source logs it (`took_up`, the source), and one back at its own bench after one
+  logs `left`; so the log names the source each body at work stands by.
 """
 from .goods import SOURCE_WORDS, count_words
-from .sim_base import DEFAULT_STEP_TICKS, STEP_TICKS
+from .sim_base import DEFAULT_STEP_TICKS, STEP_TICKS, WORKPLACE
 from .worldmap import REACH, near, own_tiles, place_at
 
 
@@ -30,6 +37,11 @@ class Work:
     def _work(self) -> dict | None:
         """The goods stake's work key, or None: a world where a unit of work is done at the workplace."""
         return (self.state.get("stakes", {}).get("goods") or {}).get("work")
+
+    def _side(self) -> bool:
+        """Whether a villager may work another trade's source (step 5a, the goods stake's `side` key)."""
+        g = self._goods()
+        return bool(g and g.get("side") and g.get("work"))
 
     def source(self, sid) -> dict | None:
         """The record of source `sid`, or None."""
@@ -116,11 +128,79 @@ class Work:
         """Whether source `r` can take body `a` this tick: stock left (a kind that holds one), and a's own place
         there or room for one more."""
         by = self._at_source(r)
-        return r.get("stock", 1) > 0 and (any(i == a["id"] for i, _ in by)
-                                         or len(by) < self._work()["sources"][r["kind"]]["room"])
+        row = self._work()["sources"][r["kind"]]
+        if r.get("stock", 1) <= 0:
+            return False
+        if any(i == a["id"] for i, _ in by):
+            return True
+        if self._side() and a["role"] == row["job"] and not self._possessed(a):  # step 5a: its own trade first; a
+            ag = self.state["agents"]  # side worker gives up its spot (_work_source), a held body never does
+            by = [x for x in by if ag[x[0]]["role"] == row["job"] or self._possessed(ag[x[0]])]
+        return len(by) < row["room"]
 
     def _beside_source(self, a: dict, r: dict) -> bool:
         return near(self.tile(a), r["at"], REACH)
+
+    # ------------------------------------------------------------------ step 5a: side work, the rule's fallback
+    def _side_kind(self, a: dict, activity: str, place: str) -> str | None:
+        """The kind of another trade's source villager `a` works this tick by rule (step 5a), or None; a change is
+        logged (`side`: the kind, or None when it goes back). Only an adult at its own work in a work hour, well and
+        not held. A maker is idle when every good it makes is at its hold with the stall at its cap (stopped), or
+        when it has the input for none of them (starved). It takes up an open source whose good is short:
+          - first an input its own work goes without and it can't pay for (any adult: a guard short of wood and coin
+            cuts its own, Steering 23:45Z Q3), or one an idle maker lacks while the stall asks more than the posted
+            price for it;
+          - then, for a stopped maker, the good the stall asks most over its posted price for;
+          - then, for an idle maker, a field plot while food costs more than the year's base price.
+        Once there it stays while that holds: for an input of its own, until it holds its target of it (_target);
+        else while it is still idle and the stall is under its cap (food: still dear). Then it goes back."""
+        cur = a.get("side")
+        kind = self._side_pick(a, activity, place, cur)
+        if kind != cur:
+            if kind is None:
+                a.pop("side")
+            else:
+                a["side"] = kind
+            self._emit("side", "rule", a["id"], {"kind": kind},
+                       [a["plan_event"]] if a.get("plan_event") is not None else [])
+        return kind
+
+    def _side_pick(self, a: dict, activity: str, place: str, cur: str | None) -> str | None:
+        if (activity != "work" or place != WORKPLACE[a["role"]] or a["role"] in ("child", "elder")
+                or self._possessed(a) or str(a["id"]) in self.state.get("sick", {}).get("ill", {})):
+            return None
+        items, stall, wear = self._goods()["items"], self.state["goods_stall"], self._wear() or {}
+        its, own = self._goods_made(a["role"]), self._source_kind(a["role"])
+        takes = lambda g: wear.get(g, {}).get("takes", {})  # noqa: E731
+        free = [g for g in its if a["inv"][g] < items[g]["hold"] or stall[g]["stock"] < self._stall_cap(g)[0]]
+        lacks = {m for g in free for m, k in takes(g).items() if a["inv"][m] < k}
+        stopped = bool(its) and not free
+        starved = bool(free) and all(any(a["inv"][m] < k for m, k in takes(g).items()) for g in free)
+        uses = {g for g, row in items.items() if row["use"] == "work" and a["role"] in row["users"]
+                and row["maker"] != a["role"] and self._lacks(a, self._need_of(g))}
+        poor = {g for g in sorted(uses | lacks) if a["inv"]["coin"] < self._good_price_now(g)}
+        best = None
+        for kind, row in sorted(self._work()["sources"].items()):
+            if kind == own or not any(r["kind"] == kind and self._open(r, a) for r in self.state["sources"]["list"]):
+                continue
+            good = row.get("good")
+            if good is None:  # a field plot: food
+                if not its:
+                    continue
+                on = (stopped or starved) and bool(self._year()) and self._price_now() > self._year()["prices"][0]
+                key = (2, 0)
+            else:
+                mine = good in uses or good in lacks
+                over = self._good_price_now(good) - items[good]["price"]
+                if cur == kind:
+                    on = (mine and a["inv"][good] < min(items[good]["hold"], self._target(a, good))) or (
+                        (stopped or starved) and stall[good]["stock"] < self._stall_cap(good)[0])
+                else:
+                    on = good in poor or (over > 0 and (stopped or (starved and good in lacks)))
+                key = (0 if mine else 1, -over)
+            if on and (best is None or key < best[0]):
+                best = (key, kind)
+        return None if best is None else best[1]
 
     def _source_now(self, a: dict, step: dict | None, at_work: bool) -> tuple[bool, dict | None]:
         """(whether a's work this tick is work at a source, the source that takes it or None). The player's body on
@@ -129,6 +209,12 @@ class Work:
         if step is not None and step["do"] == "work_at":
             r = self.source(step["source"])
             return True, r if r is not None and self._beside_source(a, r) and self._open(r, a) else None
+        side = a.get("side")  # step 5a: a villager at the place of the source it took up works one of that kind
+        if side and step is None and a["activity"] == "work" and a["place"] == self._work()["sources"][side]["place"]:
+            last = self.source(a.get("src"))
+            if last is not None and last["kind"] == side and self._open(last, a):
+                return True, last
+            return True, next((r for r in self.state["sources"]["list"] if r["kind"] == side and self._open(r, a)), None)
         kind = self._source_kind(a["role"]) if at_work else None
         if kind is None:
             return False, None
@@ -147,10 +233,16 @@ class Work:
         mine = next((x for x in by if x[0] == a["id"]), None)
         if mine is None:
             by.append([a["id"], self.state["tick"]])
+            if self._side() and len(by) > row["room"]:  # step 5a: its own trade's worker takes the spot of the side worker who came last
+                ag = self.state["agents"]
+                del by[max(n for n, (i, _) in enumerate(by) if ag[i]["role"] != row["job"] and not self._possessed(ag[i]))]
         else:
             mine[1] = self.state["tick"]
         if a.get("src") != r["id"]:  # progress is work done at this source: none comes along from another, or from
             a["src"], a["work_progress"] = r["id"], 0  # the body's own trade (a held guard's half-done watch cuts no wood)
+            if self._side():  # step 5a: the log names the source each body at work stands by
+                self._emit("took_up", "rule", a["id"], {"source": r["id"]},
+                           [a["plan_event"]] if a.get("plan_event") is not None else [])
         if self._job_tools(a, row["job"]) is None:  # at another trade's source in a world where tools wear, the
             self._use_inputs(a)  # pace is that work's tools' (Review of #216, F1); else the day's unit of each input
             # its own trade uses, before the pace is read
@@ -168,7 +260,7 @@ class Work:
             if food:
                 a["inv"]["food"] += food
                 self._emit("produce", "rule", a["id"], {"food": food, "source": r["id"]}, [a["plan_event"]])
-                if a["role"] == "farmer":
+                if a["role"] == "farmer" or a.get("side") == r["kind"]:  # step 5a: a side worker sells as a farmer does
                     self._farmer_sells(a)
         self._wear_unit(a, row["effort"], r)  # step 3a: the unit wears the tools it was done with
         return None
