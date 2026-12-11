@@ -18,7 +18,7 @@ from asiimov import live
 from asiimov.events import Event
 from asiimov.invariants import Checker, deal_violations
 from asiimov.llm import BUY_HEAD, BUY_IS, BUY_READ, READING_KINDS, buy_prompt, buy_reads, prompt_hash, schema_for
-from asiimov.minds import MindRequest, StubMind
+from asiimov.minds import MindReply, MindRequest, StubMind
 from asiimov.params import generate_population
 from asiimov.replay import replay
 from asiimov.sim import BUY_KEY, BUY_MOVE, TICKS_PER_DAY, WORKPLACE, Sim
@@ -229,7 +229,7 @@ def test_the_key_needs_typed_and_is_0_or_1():
     for talk in ({"buy": 1}, {"typed": 1, "buy": 2}, {"typed": 1, "buy": True}):
         pop = generate_population(3, 8)
         pop["stakes"] = {"talk": talk}
-        with pytest.raises(ValueError, match="buy is 0 or 1, and needs typed"):
+        with pytest.raises(ValueError, match="answers, hands and buy are 0 or 1, and each needs typed"):
             Sim(3, 8, StubMind(), genesis=pop)
     assert live.talk_params("private", True, buy=True) == {"consent": "private", "typed": 1, "hungry_at": 550, "buy": 1}
     assert live.talk_params("private", True) == {"consent": "private", "typed": 1, "hungry_at": 550}
@@ -313,3 +313,158 @@ def test_a_sum_named_in_words_under_the_price_is_never_charged_more():
     assert price > 2
     evs = say(sim, t, "two coin for a loaf?")
     assert held(me) == mine and next(e for e in evs if e.kind == "mind_answer").data["deal"]["withheld"] == "price"
+
+
+# ---------------------------------------------------------------- buy x hands (Steering 2026-12-10 16:37Z)
+class Hands(Reads):
+    """Reads, in a world where `hands` is on too, with a `hands` reading that takes the line for a gift of `n` of
+    `what` made as it is said: the one way a line read as a buy could pay twice."""
+
+    def __init__(self, n, what="coin", **k):
+        super().__init__(**k)
+        self.gift = json.dumps({"act": "gives now", "owed": "no", "hands": what, "count": str(n)})
+
+    def decide(self, req):
+        if req.kind == "hands":
+            return MindReply(self.gift, "hands-model", {"temperature": 0}, "stop")
+        return super().decide(req)
+
+
+def both(mind, **k):
+    sim, me, t, mind = pair(mind=mind, **k)
+    sim.state["stakes"]["talk"]["hands"] = 1
+    return sim, me, t, mind
+
+
+@pytest.mark.parametrize("over", [-1, 0, 2], ids=["part", "the price", "more"])
+def test_coin_the_line_already_handed_over_counts_toward_the_price(over):
+    # "can I buy bread? here's 3 coin": the line's own gift is payment, the sale takes the rest, the extra stays a gift
+    sim, me, t, mind = both(Hands(0))
+    price = sim._price()
+    n = price + over
+    mind.gift = json.dumps({"act": "gives now", "owed": "no", "hands": "coin", "count": str(n)})
+    mine, theirs = held(me), held(t)
+    evs = say(sim, t, f"can I buy bread? here's {max(n, price)} coin")
+    paid = min(n, price)
+    (gift,) = [e for e in evs if e.kind == "receipt" and e.data.get("action") == "give_coin"]
+    (deal,) = [e for e in evs if e.kind == "deal"]
+    assert gift.data["ok"] and gift.data["coin"] == n
+    assert deal.data == {"move": BUY_MOVE, "from": t["id"], "to": me["id"], "food": 1, "coin": price - paid,
+                         "paid": paid, "typed": 1, "ok": True} and gift.id in deal.parents
+    # the notes name the whole price (Steering 17:23Z): no mind later reads a cheaper loaf
+    said = f"for {price} coin, {paid} of them the coin handed over just before"
+    assert me["recent"][-1].endswith(f"bought 1 food from {t['name']} {said}")
+    assert any(x.endswith(f"sold 1 food to {me['name']} {said}") for x in t["recent"])
+    claim = next(c for c in t["claims"] if c["k"] == "bought_yes")
+    assert claim["x"] == str(price)
+    spent = max(n, price)  # never more than the price for what it bought; what is past the price was the gift
+    assert held(me) == (mine[0] + 1, mine[1] - spent) and held(t) == (theirs[0] - 1, theirs[1] + spent)
+    assert not deal_violations(sim.events)
+
+
+def test_a_played_world_of_lines_read_as_a_gift_and_a_buy_holds_every_invariant_and_replays():
+    # every line is taken for a gift of 2 coin by `hands` and for a buy by `buy`: the worst a pair of readings can do
+    mind = Hands(2)
+    pop = generate_population(1, 30)
+    pop["stakes"] = stakes()
+    pop["stakes"]["talk"].update(buy=1, hands=1)
+    sim = Sim(1, 30, mind, genesis=pop)
+    sim.run_until(TICKS_PER_DAY // 2 - 20)
+    ag = sim.state["agents"]
+    b = next(a["id"] for a in ag if not a["asleep"] and a["place"] is not None
+             and a["sleep_tick"] > sim.state["tick"] + 40 and a["role"] in WORKPLACE)
+    ck, rng = Checker(sim), random.Random(1)
+    assert not ck.step([{"kind": "possess", "agent": b}])
+    for i in range(TICKS_PER_DAY // 2):
+        near = [o["id"] for o in ag if o["id"] != b and sim.reach(ag[b], o) and not o["asleep"]]
+        acts = []
+        if near and i % 3 == 0:
+            acts = [{"kind": "act", "action": "say", "target": rng.choice(near), "text": LINE}]
+        assert not ck.step(acts)
+    sim.finish()
+    sales = [e for e in sim.events if e.kind == "deal" and e.data["move"] == BUY_MOVE and e.data["ok"]]
+    assert sales and all(e.data["paid"] == 2 and e.data["coin"] == sim.events[e.parents[2]].data["price"] - 2
+                         for e in sales), "not vacuous: food was sold, each sale less the line's own 2 coin"
+    assert replay([Event(**json.loads(e.to_json())) for e in sim.events]).state_hash() == sim.state_hash()
+
+
+def test_a_buyer_whose_gift_left_it_just_the_rest_still_buys():
+    sim, me, t, mind = both(Hands(0))
+    price = sim._price()
+    mind.gift = json.dumps({"act": "gives now", "owed": "no", "hands": "coin", "count": str(price - 1)})
+    me["inv"]["coin"] = price  # after the gift it holds 1 coin: the rest of the price, and less than the price
+    evs = say(sim, t, f"can I buy bread? here's {price} coin")
+    (deal,) = [e for e in evs if e.kind == "deal"]
+    assert deal.data["ok"] and deal.data["coin"] == 1 and deal.data["paid"] == price - 1 and me["inv"]["coin"] == 0
+
+
+def test_food_the_line_handed_over_nets_nothing():
+    sim, me, t, mind = both(Hands(1, "food"))
+    price, mine = sim._price(), held(me)
+    evs = say(sim, t, LINE)
+    (deal,) = [e for e in evs if e.kind == "deal"]
+    assert deal.data["coin"] == price and "paid" not in deal.data and held(me) == (mine[0], mine[1] - price)
+    assert not deal_violations(sim.events)
+
+
+def gives(evs, a):
+    return [e for e in evs if e.kind == "receipt" and e.actor == a["id"] and e.data["action"] == "give_coin"]
+
+
+def test_a_line_read_as_a_buy_that_buys_nothing_gets_its_own_gift_handed_back():
+    # Steering 2026-12-10 17:23Z: "can I buy bread? here's 3 coin" answered no must not leave the player 3 coin poorer
+    for case, kw, line in (("refused", {"sells": False}, LINE),  # the seller's roll says no
+                           ("withheld", {}, "can I buy bread? here's 2 coin")):  # under the price: the guard's no
+        sim, me, t, mind = both(Hands(2), **kw)
+        assert sim._price() > 2
+        mine, theirs = held(me), held(t)
+        evs = say(sim, t, line)
+        (gift,), (back,) = gives(evs, me), gives(evs, t)
+        ans = next(e for e in evs if e.kind == "mind_answer" and e.actor == t["id"])
+        assert back.data == {"action": "give_coin", "ok": True, "why": "gave", "to": me["id"], "coin": 2}, case
+        assert back.parents[:2] == [ans.id, gift.id] and not [e for e in evs if e.kind == "deal"]
+        assert held(me) == mine and held(t) == theirs, case
+        assert not deal_violations(sim.events)
+    evs = [Event(**json.loads(e.to_json())) for e in sim.events]
+    del evs[next(e for e in evs if e.kind == "receipt" and e.actor == t["id"] and e.data["action"] == "give_coin").id:]
+    assert any("its gift was not handed back" in v for v in deal_violations(evs))
+
+
+def test_a_seller_hands_back_what_it_still_holds_and_a_failed_deal_hands_back_too():
+    sim, me, t, mind = both(Hands(2), sells=False)
+    t["inv"]["coin"] = 0  # the gift's 2 coin is all it will hold; one is gone by the answer
+    sim.step([{"kind": "act", "action": "say", "target": t["id"], "text": LINE}])
+    t["inv"]["coin"] -= 1
+    n = len(sim.events)
+    sim.step([])
+    (back,) = gives(sim.events[n:], t)
+    assert back.data["ok"] and back.data["coin"] == 1 and t["inv"]["coin"] == 0
+    sim, me, t, mind = both(Hands(2))  # a yes whose deal fails live: the buyer's coin is gone by then
+    sim.step([{"kind": "act", "action": "say", "target": t["id"], "text": LINE}])
+    orig = sim._settle_talk
+
+    def broke(*a, **k):
+        me["inv"]["coin"] = 0
+        return orig(*a, **k)
+    sim._settle_talk = broke
+    n = len(sim.events)
+    sim.step([])
+    (deal,) = [e for e in sim.events[n:] if e.kind == "deal"]
+    (back,) = gives(sim.events[n:], t)
+    assert not deal.data["ok"] and deal.data["why"] == "no coin" and back.parents[0] == deal.id
+    assert back.data["ok"] and back.data["coin"] == 2 and me["inv"]["coin"] == 2
+    assert not deal_violations(sim.events)
+
+
+def test_the_checker_catches_a_sale_that_charged_the_whole_price_after_the_lines_gift():
+    sim, me, t, mind = both(Hands(2))
+    say(sim, t, LINE)
+    evs = [Event(**json.loads(e.to_json())) for e in sim.events]
+    deal = next(e for e in evs if e.kind == "deal")
+    deal.data = {k: v for k, v in deal.data.items() if k != "paid"} | {"coin": deal.data["coin"] + 2}
+    assert any("isn't the sale its answer's request held" in v for v in deal_violations(evs))
+    evs = [Event(**json.loads(e.to_json())) for e in sim.events]
+    ans = evs[next(e for e in evs if e.kind == "deal").parents[1]]
+    for k in ("paid", "gift"):  # nor may the answer's request leave the gift out
+        del ans.data["deal"][k], ans.data["typed"]["buy"][k]
+    assert any("isn't the sale its answer's request held" in v for v in deal_violations(evs))

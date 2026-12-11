@@ -18,6 +18,7 @@ from .contracts import vow_prompt  # noqa: F401 - G2: the engine builds the read
 from .memory import prompt_hash
 from .minds import MindReply, MindRequest
 from .sim import ACTIVITIES as _ACTIVITIES, BUY_KEY, BUY_VALUES, SAYS_NEXT, STEP_DOS
+from .sim_typed import HANDS_ACTS, HANDS_COUNT, HANDS_OWED, HANDS_VALUES, YESNO_VALUES
 from .verbs import NO_TARGET, PERSON_ACTIONS
 
 ACTIVITIES = list(_ACTIVITIES)
@@ -130,6 +131,13 @@ def schema_for(req: MindRequest) -> dict:
     if req.kind == "owe":  # contract-1c: the reading of a player's line apart from any villager (owe_prompt)
         return {"type": "object", "properties": {OWE_KEY: {"type": "string", "enum": list(OWE_VALUES)}},
                 "required": [OWE_KEY], "additionalProperties": False}
+    if req.kind == "yesno":  # typed-acts: the reading of a player's typed line as an answer to a standing ask
+        return {"type": "object", "properties": {"answer": {"type": "string", "enum": list(YESNO_VALUES)}},
+                "required": ["answer"], "additionalProperties": False}
+    if req.kind == "hands":  # typed-acts: and as a gift made as it is said, every field listed, in the read's order
+        props = {k: {"type": "string", "enum": list(v)} for k, v in
+                 (("act", HANDS_ACTS), ("owed", HANDS_OWED), ("hands", HANDS_VALUES), ("count", HANDS_COUNT))}
+        return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
     if req.kind == "buy":  # buy-words: the reading of a player's typed line for a wish to buy food (buy_prompt)
         return {"type": "object", "properties": {k: {"type": "string", "enum": list(v)} for k, v in BUY_READ},
                 "required": [k for k, _ in BUY_READ], "additionalProperties": False}
@@ -172,8 +180,11 @@ def schema_for(req: MindRequest) -> dict:
 # with the no cases said as their own sentence; asked at 0 too; it ships only if its read passes at 0.
 # G2 (engine 67; Steering 2026-12-05 15:27Z): `vow`, the reading of a villager's own reply for a promise to come, passed
 # its read at 0 (results/raw/g2-vow/read-1.md: soft 60, nocome 60, hsoft 60, hno 57 of 60).
+# typed-acts (engine 100): `yesno` and `hands`, the readings of the player's own typed line, passed their blind reads at
+# 0 (results/raw/typed-acts/read-1.md, read-2.md).
+READING_KINDS = ("asks", "owe", "vow", "bring", "yesno", "hands")  # plans-2b: `bring` at 0 too; it ships only if its read passes at 0
 # buy-words: `buy`, the reading of the player's typed line for a wish to buy food, is asked at 0 as the others are.
-READING_KINDS = ("asks", "owe", "vow", "bring", "buy")  # plans-2b: `bring` at 0 too; it ships only if its read passes at 0
+READING_KINDS = ("asks", "owe", "vow", "bring", "yesno", "hands", "buy")  # plans-2b: `bring` at 0 too; it ships only if its read passes at 0
 
 # The calls the plan lane holds back; the player's reply never waits on them. relay-2b: a pass said aloud and its
 # listener's answer wait there too, behind an answer-first call as plans do.
@@ -181,7 +192,7 @@ LANE_KINDS = ("plan", "reflect", "pass", "heard", "plea", "plea_back")
 
 # The calls a reply to the player waits on: priority 0 under answer_first, and the ones answer-hold keeps the server
 # clear for.
-FIRST_KINDS = ("answer", "decide", "hear", "asks", "owe", "buy")  # buy-words: the answer waits on its reading
+FIRST_KINDS = ("answer", "decide", "hear", "asks", "owe", "yesno", "hands", "buy")  # typed-acts and buy-words: the tick waits on its readings
 # answer-hold (Steering 2026-12-08 08:18Z, after the realness-78 latency note): every other call waits to be sent
 # while one of these is at the server, and for HOLD_GRACE_S after the last one ends, so the decide -> answer gap
 # doesn't let the burst in; it is sent anyway after HOLD_MAX_S, so a player who keeps talking delays the world's
