@@ -1719,7 +1719,7 @@ def main(argv=None):
         raise SystemExit(f"{args.out} was started without --typed; it applies to a new world{preset}")
     for flag, key in ((args.typed_answers, "answers"), (args.typed_hands, "hands")):
         if flag and not params[key]:
-            raise SystemExit(f"{args.out} was started without --typed-{key}; it applies to a new world")
+            raise SystemExit(f"{args.out} was started without --typed-{key}; it applies to a new world{preset}")
     if kind == "llm" and params["typed"]:  # the minds arm hears as the script arm does: its own call, on its own model
         from .llm import Hearer
         mind.hear = Hearer(mind)

@@ -183,3 +183,15 @@ def test_a_world_started_before_the_stride_reopens_as_itself_and_the_flag_needs_
         started(monkeypatch, tmp_path / "new", ["--hold-stride", "12"])
     with pytest.raises(SystemExit, match="1 or more"):
         started(monkeypatch, tmp_path / "new", ["--hold", "--hold-stride", "-3"])
+
+
+def test_a_world_started_before_typed_answers_and_gifts_reopens_as_itself(monkeypatch, tmp_path):
+    """typed-acts joined the preset on joon's card (2026-12-11 00:48Z): a play world started under the preset as it
+    was at engine 102 reads no typed yes or gift, and keeps that: the preset refuses it and says how to reopen it."""
+    last = BUILD_2 + MEASURED + PLANS + MINE + GOODS + FREE + STRIDE
+    first = started(monkeypatch, tmp_path / "old", last)
+    assert not first["talk"].get("answers") and not first["talk"].get("hands")
+    with pytest.raises(SystemExit, match="started without --typed-answers; it applies to a new world; --sandbox sets it, "
+                                         "so reopen this world without --sandbox"):
+        started(monkeypatch, tmp_path / "old", ["--sandbox"])
+    assert started(monkeypatch, tmp_path / "old", []) == first
