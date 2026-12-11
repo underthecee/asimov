@@ -17,6 +17,8 @@ Rules:
   order   mind replies are fetched and applied only in Sim._commit, inside a loop over `self._order(...)` (or a
           list built from it in _commit), and only Sim._order reads the order setting (sim.py and its parts,
           SIM_PARTS: the files Sim's own bases live in)
+  words   a decision prompt's builders (DECIDE_BUILDERS) read no player words: no `quote`, `text`, `says`, `line`
+          or `words` key, no event, and no parameter of those names (Phase 4 step 2; sim core)
 
 The sim core is every package module the engine imports (CORE_ROOTS and what they import, by any import
 form: `from .x import y`, `from . import x`, `from asiimov import x`, `import asiimov.x [as y]`, subpackages
@@ -119,6 +121,23 @@ ORDER_CALLERS = {"_fly": ("_commit",), "_send": ("_fly", "_voice_fly", "_vow_fly
                  "_voice_fly": ("_commit",), "_vow_fly": ("_commit",), "_interp_fly": ("_commit",), "_life_fly": ("_commit",)}
 ORDER_READERS = ("_setup", "snapshot", "_order", "__init__")
 
+# words (Phase 4 step 2, plan/phase4-reading-fields.md §3; Steering 2026-12-11 13:50Z): asks and deals are decided
+# from the ledger's typed reading, never from the words that asked. A function that builds a decision's prompt is
+# registered here, (file, function) -> why, and reads no key that holds what someone said or a mind wrote
+# (PLAYER_WORDS), no event (a `said` event's data is the line), and takes no parameter of those names. It reads engine
+# state and acts.act_words only. A syntactic check: what a helper it calls reads is that helper's to register.
+DECIDE_BUILDERS = {
+    ("sim_talk.py", "_decide_prompt"): "text-1's private decision: every byte the engine's",
+    ("sim_talk.py", "decide_ask"): "the private decision's question",
+    ("sim_talk.py", "talk_record_line"): "today's yes and no counts, in the decision's prompt",
+    ("memory.py", "assemble_decide"): "the private decision's sections",
+    ("acts.py", "act_words"): "Phase 4 step 2: the one renderer of a typed act",
+    ("acts.py", "_slots"): "act_words' place, hour and day",
+    ("acts.py", "_theirs"): "act_words' goods",
+    ("acts.py", "_yours"): "act_words' goods",
+}
+PLAYER_WORDS = ("quote", "text", "says", "line", "words")
+
 # int: math functions that stay in the integers.
 INT_MATH = ("isqrt", "gcd", "lcm", "comb", "perm", "factorial")
 FLOAT_MODULES = ("math", "cmath", "statistics", "decimal", "fractions", "numpy")
@@ -139,7 +158,7 @@ SET_OPS = (ast.BitOr, ast.BitAnd, ast.Sub, ast.BitXor)
 SET_METHODS = ("union", "intersection", "difference", "symmetric_difference", "copy")
 ORDERED_CONSUMERS = ("list", "tuple", "enumerate", "iter", "next", "zip")
 
-RULES = ("int", "rng", "keyed", "order")
+RULES = ("int", "rng", "keyed", "order", "words")
 SUPPRESS = re.compile(r"#\s*lint:\s*allow\s+(\S+)(?:\s+--\s*(.*))?$")
 
 
@@ -673,7 +692,35 @@ def check_order(cx) -> list[Finding]:
     return out
 
 
-CHECKS = {"int": check_int, "rng": check_rng, "keyed": check_keyed, "order": check_order}
+# ---- words (a decision prompt's builders) --------------------------------------------------------------------------
+
+def check_words(cx) -> list[Finding]:
+    out = []
+    for node in cx.nodes():
+        fn = cx.func(node)
+        if (cx.base, fn) not in DECIDE_BUILDERS:
+            continue
+        key = None
+        if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) and node.slice.value in PLAYER_WORDS:
+            key = node.slice.value
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.args \
+                and node.func.attr in ("get", "pop", "setdefault") and isinstance(node.args[0], ast.Constant) \
+                and node.args[0].value in PLAYER_WORDS:
+            key = node.args[0].value
+        if key is not None:
+            out.append(Finding(cx.path, node.lineno, "words", f"`{fn}` builds a decision's prompt and reads `{key}`: "
+                                                               "what someone said never reaches a decision"))
+        elif isinstance(node, ast.Attribute) and node.attr == "events" and isinstance(node.value, ast.Name) \
+                and node.value.id == "self":
+            out.append(Finding(cx.path, node.lineno, "words", f"`{fn}` builds a decision's prompt and reads an event: "
+                                                               "a `said` event's data is the line"))
+        elif isinstance(node, ast.arg) and node.arg in PLAYER_WORDS:
+            out.append(Finding(cx.path, node.lineno, "words", f"`{fn}` builds a decision's prompt and takes "
+                                                               f"`{node.arg}`: it reads engine state and act_words only"))
+    return out
+
+
+CHECKS = {"int": check_int, "rng": check_rng, "keyed": check_keyed, "order": check_order, "words": check_words}
 
 
 # ---- suppressions -------------------------------------------------------------------------------------
@@ -974,7 +1021,7 @@ def lint_package(pkg: str = PKG) -> list[Finding]:
 
     for name in core:
         src, path = read(name)
-        rules = ("int", "rng", "keyed") + (("order",) if name == "sim.py" or name in SIM_PARTS else ())
+        rules = ("int", "rng", "keyed", "words") + (("order",) if name == "sim.py" or name in SIM_PARTS else ())
         out.update(lint_source(src, path, rules))
     for name, classes in sim_subclasses(pkg).items():
         if name == "sim.py" or name in SIM_PARTS:
