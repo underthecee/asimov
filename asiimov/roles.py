@@ -25,7 +25,7 @@ import hashlib
 import json
 import os
 
-from .llm import ROLE_KINDS, LLMMind
+from .llm import HEAR_KINDS, ROLE_KINDS, LLMMind
 
 ROLES = tuple(ROLE_KINDS)
 FIELDS = {"url", "model", "key_env", "body", "temperature", "verdict", "unchecked"}
@@ -72,7 +72,7 @@ def earned(verdict_path: str, role: str, model: str, body: dict | None) -> dict:
             from . import ablate
             # Review of #230 (F3): a kind is earned only on its bench's pinned rows or rows registered for a read
             src = {b: (x or {}).get("source") or {} for b, x in (cell.get("benches") or {}).items()}
-            kinds = sorted(k for k in got.get("kinds") or () if k in ROLE_KINDS[role] and k != "hear"
+            kinds = sorted(k for k in got.get("kinds") or () if k in ROLE_KINDS[role] and k not in HEAR_KINDS
                            and ablate.earns(ablate.KIND_BENCH.get(k, ""), src.get(ablate.KIND_BENCH.get(k, ""), {}).get("sha256")))
             if kinds and cell.get("think") == "off":
                 return {"verdict": os.path.basename(verdict_path), "sha256": hashlib.sha256(raw).hexdigest(),
@@ -110,7 +110,7 @@ def apply(mind: LLMMind, path: str, unchecked_ok: bool = False) -> dict:
         # them. A gate profile's template is not carried: a profile is for its own model only.
         c._hs, c._lane = mind._hs, mind._lane
         c.server = r.get("body")
-        kinds = how.get("kinds") or [k for k in ROLE_KINDS[role] if not (role == "reading" and k == "hear")]
+        kinds = how.get("kinds") or [k for k in ROLE_KINDS[role] if not (role == "reading" and k in HEAR_KINDS)]
         for k in kinds:
             routes[k] = c
         rec["roles"][role] = {"model": r["model"], "kinds": sorted(kinds), **{k: v for k, v in how.items() if k != "kinds"}}

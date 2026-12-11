@@ -671,6 +671,7 @@ def test_the_log_check_finds_a_quote_to_a_line_read_as_plain_talk():
     sim, me, t, mind = both(Hands(0))
     mind.gift = json.dumps({"act": "tells", "owed": "no", "hands": "nothing", "count": "1"})
     sim._buy_plain = lambda *a: None  # the veto taken out
+    sim._plain_line = lambda *a: None  # and the plain gate, which every listener has since the unasked-food fix
     say(sim, t, LINE)
     assert quotes(sim, me)
     assert any("read as plain talk" in v for v in deal_violations(sim.events))
