@@ -1718,7 +1718,10 @@ def goods_log_violations(events: list[Event], start: int = 0, prices: dict | Non
     kinds = (cfg or {}).get("work", {}).get("sources", {})  # each source's trade, from the `sources` event after genesis
     src_job = {r["id"]: kinds[r["kind"]]["job"] for r in events[1].data["sources"]} \
         if kinds and len(events) > 1 and events[1].kind == "sources" else {}
-    made_of = {items[g]["maker"]: row["takes"] for g, row in wear.items()}  # by the maker's trade
+    made_of = {}  # by the maker's trade and what is taken: the counts a unit of one of its goods takes (step 3b: a
+    for g, row in wear.items():  # trade may make more than one)
+        for m, n in row["takes"].items():
+            made_of.setdefault(items[g]["maker"], {}).setdefault(m, set()).add(n)
     taken = {}  # by maker: what its `spent` events on "made" have taken toward the unit its next `made` makes
     given = prices is not None
     assert not stall or given == (stocks is not None), "in a stall world prices and stocks go together"
@@ -1767,7 +1770,7 @@ def goods_log_violations(events: list[Event], start: int = 0, prices: dict | Non
                 if taken.pop(e.actor, {}) != wear.get(g, {}).get("takes", {}):  # step 3a: made of what it takes
                     bad.append(f"event {e.id}: made {d} without what it is made of")
             elif e.kind == "spent" and d.get("on") == "made":  # step 3a: into a unit its maker makes next
-                if made_of.get(roles[e.actor], {}).get(g) != n or g in taken.get(e.actor, {}):
+                if n not in made_of.get(roles[e.actor], {}).get(g, ()) or g in taken.get(e.actor, {}):
                     bad.append(f"event {e.id}: spent {d} by a {roles[e.actor]}")
                 else:
                     taken.setdefault(e.actor, {})[g] = n

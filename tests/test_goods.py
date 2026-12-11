@@ -58,10 +58,10 @@ def trade_receipts(sim, n0=0):
 
 # ------------------------------------------------------------------ the table and the stake
 def test_the_table_names_each_goods_maker_use_users_price_and_words():
-    assert set(G.GOODS) == {"wood", "tools", "remedy"}
-    assert {g: (r["maker"], r["use"]) for g, r in G.GOODS.items()} == {
+    assert set(G.BASE) == {"wood", "tools", "remedy"} == set(ITEMS)  # step 3b's hoe and axe rows: test_goods_split
+    assert {g: (G.GOODS[g]["maker"], G.GOODS[g]["use"]) for g in G.BASE} == {
         "wood": ("farmer", "work"), "tools": ("crafter", "work"), "remedy": ("healer", "sick")}
-    assert all(set(ITEMS[g]) == set(G.RULE_FIELDS) for g in G.GOODS) and G.check(CFG) is None
+    assert all(set(ITEMS[g]) == set(G.RULE_FIELDS) for g in G.BASE) and G.check(CFG) is None
     assert [G.count_words("tools", n) for n in (1, 2)] == ["1 tool", "2 tools"]
     assert [G.count_words("remedy", n) for n in (1, 3)] == ["1 remedy", "3 remedies"]
     assert G.count_words("wood", 4) == "4 wood" and G.bare("remedy") == "remedies"
@@ -443,7 +443,7 @@ def test_the_prompt_and_the_view_say_what_a_villager_carries():
     assert f"You carry {f['inv']['food']} food, {f['inv']['coin']} coin, 3 wood and 1 tool. " in text
     assert view(sim, f["id"])["goods"] == {"wood": 3, "tools": 1, "remedy": 0}
     table = welcome_world(sim, f["id"])["goods"]  # the world's goods as a table: a client hardcodes none
-    assert [r["id"] for r in table] == list(G.GOODS) and table[1] == {
+    assert [r["id"] for r in table] == list(G.BASE) and table[1] == {
         "id": "tools", "label": "tool", "plural": "tools", "price": 1, "maker_role": "crafter", "use": "work",
         "user_roles": ["farmer", "trader", "healer"]}
     assert "goods" not in welcome_world(Sim(1, 30, StubMind()), 0)
