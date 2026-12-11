@@ -22,6 +22,7 @@ from .events import Event, write_jsonl
 from .minds import ReplayMind
 from .params import generate_population
 from .sim import DEFAULT_STAKES, HOLD, MEET, TICKS_PER_DAY, Sim
+from .sim_living import living_stake
 
 
 def _atomic_write(path: str, text: str):
@@ -107,7 +108,7 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
           come: bool = False, propose: bool = False, vows: bool = False, meet: bool = False,
           hearsay: bool = False, between: bool = False, plans: bool = False,
           plans_mine: bool = False, plans_bring: bool = False, goods: dict | None = None,
-          free: bool = False, stride: int = 0) -> Run:
+          free: bool = False, stride: int = 0, living: dict | None = None) -> Run:
     """Start a new world in `out`. Refuses a directory that already holds a log. `talk`: talk-1's parameters
     (sim.TALK_DEFAULTS) where they differ, recorded in genesis; a world without them is a default world.
     `things`: things-1's parameters (things.DEFAULTS), recorded in genesis; a world without them has no things.
@@ -133,7 +134,10 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
     held, sold from stock and used up, and healers make remedies; a world without them has none. `free`: free-body's
     part of the hold stake (`free`), so only with `hold`: the body is its player's until the release, with no hour
     and no bedtime. `stride`: stride-1's part of the hold stake (`stride`, tiles a real second), so only with `hold`:
-    a walk the live runner stamped with its real time is bounded by that time, not by the tick's."""
+    a walk the live runner stamped with its real time is bounded by that time, not by the tick's.
+    `living`: living-1's stake, recorded in genesis: {"who": a number of villagers (0: everyone) or a
+    list of ids, "triggers": "self" or "clock"} (sim_living.living_stake); villagers with turns of their own. A world
+    without it has none."""
     if free and not hold:
         raise ValueError("free is a part of the hold stake: start the world with hold too")
     if stride and not hold:
@@ -173,10 +177,11 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
            "days": days, "mind": mind_kind, "model": getattr(mind, "model", None), **({"talk": talk} if talk else {}),
            **({"things": things} if things else {}), **({"hold": hstake} if hold else {}),
            **({"relay": stake} if relay else {}), **({"contracts": cstake} if contracts else {}),
-           **({"meet": MEET} if meet else {}), **({"goods": goods} if goods else {})}
+           **({"meet": MEET} if meet else {}), **({"goods": goods} if goods else {}),
+           **({"living": living} if living is not None else {})}
     _atomic_write(os.path.join(out, "run.json"), json.dumps(cfg, indent=1))
     pop = None
-    if talk or things or hold or relay or contracts or meet or goods:
+    if talk or things or hold or relay or contracts or meet or goods or living is not None:
         pop = generate_population(seed, agents)
         pop["stakes"] = {**json.loads(json.dumps(DEFAULT_STAKES)), **({"talk": dict(talk)} if talk else {}),
                          **({"things": json.loads(json.dumps(things))} if things else {}),
@@ -184,7 +189,9 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
                          **({"relay": json.loads(json.dumps(stake))} if relay else {}),
                          **({"contracts": dict(cstake)} if contracts else {}),
                          **({"meet": dict(MEET)} if meet else {}),
-                         **({"goods": json.loads(json.dumps(goods))} if goods else {})}
+                         **({"goods": json.loads(json.dumps(goods))} if goods else {}),
+                         **({"living": living_stake(pop, seed, living.get("who", 0), living.get("triggers", "self"))}
+                            if living is not None else {})}
     run = Run(out, Sim(seed, agents, mind, genesis=pop, order=order, workers=workers), player, 0, 0, snapshot_every,
               days)
     run._append()

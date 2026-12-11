@@ -552,7 +552,7 @@ class Talk:
             # free-body (Steering 2026-12-10 14:08Z): a body held free is never in the room for rule talk, as
             # speaker or partner: a silent talk with it is a conversation its player never had
             if not a["asleep"] and a["place"] not in (a["home"], None) and (at_work or a["activity"] != "work") \
-                    and not self._free(a):
+                    and not self._free(a) and not self._in_exchange(a):  # living-1: nor one a line was just said to or by
                 by_place[a["place"]].append(a["id"])
         for place in sorted(by_place):
             ids = by_place[place]
@@ -688,6 +688,7 @@ class Talk:
         # The listening hold (Steering 11:32Z): it doesn't walk off for LISTEN_TICKS, and each new line restarts
         # that. Only when no other override runs: a sick day home or a trade keeps going; an answer's leave walks.
         self._listen(t, sid)
+        self._exchange(t)  # living-1: one writer a body while the line is fresh
         t["occasion"] = {"why": "spoken", "salience": t["cognition"]["deliberation_threshold"], "who": a["id"],
                          "event": sid, "detail": quoted, "tick": self.state["tick"]}
         if move is not None:  # talk-1: a later line without a chip replaces it, and asks nothing
@@ -814,6 +815,7 @@ class Talk:
                                                     **({"gives": gives} if gives is not None else {}),
                                                     **({"apart": True} if apart else {}), **(tell or {})}, [eid])
         if says:
+            self._exchange(a)  # living-1: its answer is a line of the exchange too
             quoted = _quotable(says, 200)
             self._note(a["id"], f'I told {self.state["agents"][occ["who"]]["name"]}: "{quoted}"')
             self._note(occ["who"], f'{a["name"]} said to me: "{quoted}"')
