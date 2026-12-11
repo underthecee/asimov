@@ -87,11 +87,12 @@ jobs:
           for t in art click_nav convo goods_ui journal pockets session_arc sfx village_map; do
             godot --headless --path client/godot --script "res://tests/test_$t.gd"
           done
-      - name: Story thread, living-world cues, and words-only ledger cues (lanes 9, 10A, P2; no server)
+      - name: Story thread, living-world cues, words-only ledger cues, and make-work-real UI (lanes 9, 10A, P2; no server)
         run: |
           godot --headless --path client/godot --script res://tests/test_story_thread.gd
           godot --headless --path client/godot --script res://tests/test_living_world.gd
           godot --headless --path client/godot --script res://tests/test_ledger_cue.gd
+          godot --headless --path client/godot --script res://tests/test_work_ui.gd
       - name: In the real client's clean view, a plain line goes to the nearest villager and a name directs it (a --sandbox world; the deal is made now, hand to hand)
         run: |
           python -m asiimov.live --out "$RUNNER_TEMP/game" --agents 100 --seed 17 --sandbox --paused --port 8777 &

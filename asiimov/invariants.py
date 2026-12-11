@@ -362,9 +362,17 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
     quote and the player's own yes to it (an `agree` receipt of the buyer's, after the quote), and is checked against
     the answer the quote cites. A line whose quote stands has nothing handed back yet; one whose quote was refused,
     lapsed or failed hands its gift back where that ended. And (Steering 2026-12-11 01:56Z) no quote answers a line
-    that its `hands` reading read as plain talk (telling, or other): a plain reading may veto an act, never cause one."""
+    that its `hands` reading read as plain talk (telling, or other): a plain reading may veto an act, never cause one.
+    And (Steering 2026-12-11 04:03Z) no quote is spoken that no sell_to ask holds."""
     from .sim_typed import PLAIN_ACTS
     out = []
+    filed = {e.parents[0] for e in events[start:] if e.kind == "ask" and e.data.get("action") == "sell_to" and e.parents}
+    for e in events[start:]:  # Steering 2026-12-11 04:03Z: a quote is spoken only where it is filed
+        mind = events[e.parents[0]] if e.kind == "reply" and e.parents else None
+        if mind is not None and mind.kind == "mind_answer":
+            quote = ((mind.data.get("typed") or {}).get("buy") or {}).get("quote")
+            if quote and e.data.get("says") == quote and mind.id not in filed:
+                out.append(f"event {e.id}: a quote spoken that no sell_to ask holds")
     for e in events[start:]:  # two-step buy: a quote is the seller's yes to a line read as a buy, in its own words
         if e.kind != "ask" or e.data.get("action") != "sell_to":
             continue

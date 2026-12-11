@@ -674,3 +674,58 @@ def test_the_log_check_finds_a_quote_to_a_line_read_as_plain_talk():
     say(sim, t, LINE)
     assert quotes(sim, me)
     assert any("read as plain talk" in v for v in deal_violations(sim.events))
+
+
+def test_a_buy_line_to_one_whose_own_ask_stands_gets_no_quote():
+    # check 1 v4-3 on a side-work world (2026-12-11): the villager's own ask of the body stood; the line was read as
+    # a buy and its reply said the quote, but no quote could stand beside that ask, so the words said a sale the
+    # ledger never held. While its own ask stands, a line to it is that ask's answer alone: no buy is read
+    from test_typed_acts import asked
+    sim, t, me, q, check = asked(talk={"answers": 1, "hands": 1, "buy": 1}, mind=Reads(yesno="neither"))
+    sim._talk_roll_limit = lambda a, sp, action: 1000
+    mind = sim.mind
+    evs = []
+    for x in check.step([{"kind": "act", "action": "say", "target": t["id"], "text": LINE}]) or ():
+        raise AssertionError(x)
+    for _ in range(2):
+        assert check.step([]) == []
+    evs = [e for e in sim.events if e.id > q.id]
+    assert not [r for r in mind.reqs if r.buy is not None] and not quotes(sim, me)
+    assert not [e for e in evs if e.kind == "reply" and e.data.get("says", "").startswith("I can sell you")]
+    # and a "yes" said next answers its own ask, as offered: nothing is sold, no coin leaves the body
+    mind.yesno = "yes"
+    coin = me["inv"]["coin"]
+    assert check.step([{"kind": "act", "action": "say", "target": t["id"], "text": "yes"}]) == []
+    for _ in range(2):
+        assert check.step([]) == []
+    evs = [e for e in sim.events if e.id > q.id]
+    assert not [e for e in evs if e.kind == "deal" and e.data.get("move") == BUY_MOVE] and me["inv"]["coin"] == coin
+    assert any(e.kind == "receipt" and e.data["action"] == "ask_food" and e.data["ok"] for e in evs)  # its own ask
+
+
+def test_a_quote_whose_ask_cannot_stand_is_not_spoken():
+    # Steering 2026-12-11 04:03Z: the quote's words come from the same decision that files it. Planted: an ask of the
+    # seller's own comes to stand with the body after the answer was asked and before it lands. No quote is said,
+    # none stands, nothing moves, and a coin gift the line made goes back
+    sim, me, t, mind = both(Hands(2))
+    mine, theirs = held(me), held(t)
+    land = sim._answer_line
+
+    def planted(a, occ, eid, out):
+        sim.state["player"].setdefault("asks", []).append(
+            {"asker": a["id"], "action": "ask_food", "event": eid, "src": eid, "until": sim.state["tick"] + 6})
+        return land(a, occ, eid, out)
+    sim._answer_line = planted
+    evs = say(sim, t, "can I buy some food? here, have some coin")
+    reply = next(e for e in evs if e.kind == "reply" and e.actor == t["id"])
+    assert reply.data["says"] == "" and not [e for e in evs if e.kind == "ask"] and not quotes(sim, me)
+    assert not [e for e in evs if e.kind == "deal" and e.data.get("move") == BUY_MOVE]
+    back = [e for e in evs if e.kind == "receipt" and e.actor == t["id"] and e.data["action"] == "give_coin"]
+    assert back and back[0].data["ok"] and held(me) == mine and held(t) == theirs
+
+
+def test_the_log_check_finds_a_quote_spoken_that_no_ask_holds():
+    sim, me, t, mind = pair()
+    sim._quote = lambda *x: None  # the words are said and the ask is never filed: the split the check guards
+    say(sim, t, LINE)
+    assert any("no sell_to ask holds" in v for v in deal_violations(sim.events))

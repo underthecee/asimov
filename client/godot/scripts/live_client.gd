@@ -8,6 +8,7 @@ const VerbWords := preload("res://scripts/verb_words.gd")
 
 const PROTOCOL := 3
 const GOOD_ACTS := ["buy_at_stall", "sell_at_stall"]  # economy-1 step 3a: these name a good, never a person
+const NON_PERSON_OFFER := ["work_at", "buy_goods"]    # make-work-real: source ids; split goods: {maker_id: [goods]}
 const WorldModel := preload("res://scripts/world_model.gd")
 
 signal welcomed(msg: Dictionary)
@@ -155,7 +156,7 @@ func fire(family: int) -> String:
 
 
 func act(action: String, target: int = -1, place: String = "", text: String = "", move: String = "",
-		price: int = -1, thing: int = -1, give = null, want = null, later = null, good := "") -> String:
+		price: int = -1, thing: int = -1, give = null, want = null, later = null, good := "", source: int = -1) -> String:
 	## economy-1 step 3a: `good` is the good a buy or sale at the goods stall names, and only theirs (no target).
 	## things-1: `thing` is the id of the thing a take, drop, use or hand names, and only theirs.
 	## deal-1: `give` and `want` are an offer's two sides (offer_box.side), and only an offer's: it carries both.
@@ -184,6 +185,8 @@ func act(action: String, target: int = -1, place: String = "", text: String = ""
 		args["want"] = want if want != null else {}
 	if good != "":
 		args["good"] = good
+	if source >= 0:
+		args["source"] = source
 	if later != null:
 		args["give"] = args.get("give", {})
 		args["want"] = args.get("want", {})
@@ -223,8 +226,10 @@ static func menu(v: Dictionary) -> Array:
 	for action in offer:
 		if action in VerbWords.THING_ACTS:
 			continue  # things-1: these name things, and have their own list (inhabit_ui.thing_items)
-		if action in GOOD_ACTS:
-			continue  # economy-1: these name goods (the stall's page, stall_ui.gd), not villagers
+		if action in GOOD_ACTS or action in NON_PERSON_OFFER:
+			continue  # economy-1 / make-work-real: these name goods, sources, or per-maker metadata, not villagers
+		if not (offer[action] is Array):
+			continue  # defensive: a non-list offer entry (like split's buy_goods dict) must never abort menu()
 		var people: Array = offer[action]
 		if people.is_empty():
 			out.append({"label": action.replace("_", " "), "action": action, "target": -1})

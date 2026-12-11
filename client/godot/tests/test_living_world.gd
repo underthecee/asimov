@@ -178,6 +178,25 @@ func _init() -> void:
 			and MapView.orient_pulse(2.0, 1.0) > 0.2 and MapView.orient_pulse(1.0 + MapView.ORIENT_S, 1.0) == 0.0,
 			"orient_pulse window")
 
+	# 11. Living-world conversation feel: NPC-to-NPC overheard facing, bubble pacing, and apart reply cue.
+	var pairs := {4: {"with": 5, "at": 10.0}, 6: {"with": 7, "at": 0.5}}
+	var spots := {4: Vector2(2, 5), 5: Vector2(6, 5), 6: Vector2(1, 1), 7: Vector2(1, 4)}
+	var of := MapView.overheard_facings(pairs, spots, {}, {}, 1, 12.0, 8.0)
+	check(of.get(4) == MapView.FACING_ROW["right"] and of.get(5) == MapView.FACING_ROW["left"],
+			"overheard NPC pair didn't face each other: %s" % [of])
+	check(not of.has(6) and not of.has(7), "stale overheard pair still faced each other: %s" % [of])
+	var of_mov := MapView.overheard_facings(pairs, spots, {5: true}, {}, 1, 12.0, 8.0)
+	check(of_mov.has(4) and not of_mov.has(5), "moving NPC got turned mid-walk: %s" % [of_mov])
+	var cur_b := [{"who": 4, "born": 10.0}]
+	check(MapView.bubble_delay(cur_b, 4, true, false, 10.5, 0.0) == 0.0, "direct bubble got delayed")
+	check(MapView.bubble_delay(cur_b, 4, false, false, 10.5, 0.0) >= 1.2, "rapid overheard bubble wasn't paced")
+	check(MapView.bubble_delay(cur_b, 4, false, false, 12.0, 0.0) == 0.0, "old overheard bubble delayed next line")
+	check(MapView.apart_line("Ari Kaor") == "Ari answered, too far off to hear", "scrubbed apart_line")
+	var al := MapView.apart_line("Ari Kaor", "Wait, come back tomorrow!")
+	check(al.begins_with("Ari called after you:") and "come back tomorrow!" in al, "apart_line: " + al)
+	var al_long := MapView.apart_line("Ari Kaor", "x".repeat(80))
+	check(al_long.ends_with("\u2026\u201d"), "long apart_line wasn't trimmed: " + al_long)
+
 	if bad.is_empty():
 		print("test_living_world: OK")
 		quit(0)
