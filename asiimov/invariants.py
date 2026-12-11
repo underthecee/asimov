@@ -12,7 +12,7 @@ from .events import ORIGINS, Event
 from .goods import EFFORT, GOODS, STALL_STEPS, stall_cap, stall_pays, stall_price
 from .sim_living import SAY_CHARS as LIFE_SAY_CHARS, WAITS as LIFE_WAITS, new_life
 from .sim import (
-    ASK_WAIT_TICKS, DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SAY_ACTS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
+    ASK_WAIT_TICKS, BUY_MOVE, DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SAY_ACTS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
     offer_empty, offer_side_ok,
 )
 from .sim_voice import plea_back_says, plea_says
@@ -1405,7 +1405,7 @@ def answer_violations(events: list[Event], start: int = 0) -> list[str]:
 class Taps:
     """typed-acts (Steering 2026-12-10 15:24Z, 15:50Z, 16:00Z), followed from the log: for each villager, the goods
     (food, coin or both) that the player's last act toward them handed them (a chip: a yes to their ask, give_food,
-    give_coin, settle; or a typed yes) and the tick it did, while the player has said them no line since; and, for
+    give_coin, settle; or a typed yes; a yes to a seller's quote hands it coin) and the tick it did, while the player has said them no line since; and, for
     each line said, what stood for its listener as it was said, if the hour an ask waits had not passed."""
 
     def __init__(self):
@@ -1433,6 +1433,8 @@ class Taps:
                 self.yes[e.id] = d["to"]
             elif d["action"] in ("ask_food", "ask_kin", "buy_from") and any(p in self.yes for p in e.parents[1:]):
                 self.held[e.actor] = ["food"], e.tick
+        elif e.kind == "deal" and d.get("ok") and d.get("move") == BUY_MOVE and any(p in self.yes for p in e.parents):
+            self.held[e.actor] = ["coin"], e.tick  # two-step buy: the yes to the seller's quote paid it the price
 
 
 def typed_violations(sim: Sim, start: int = 0, taps: Taps | None = None) -> list[str]:

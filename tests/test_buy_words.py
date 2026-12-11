@@ -632,3 +632,18 @@ def test_the_quote_reply_reading_is_pinned_as_read_3_asked_it():
     p = quote_prompt("Kaluan Vota", "Roel Deka", quote_line(4), "yes please")
     assert p.startswith('Reply with JSON only: {"answer":"yes|no|neither"}')
     assert prompt_hash(p) == "965cf55c4035944a"  # read 3's
+
+
+def test_a_coin_gift_said_just_after_a_yes_to_the_quote_moves_nothing_and_the_log_says_so():
+    # typed-acts' one gift is never two: the yes to the quote handed the seller the price, so "here's the coin" said
+    # to them next is the words of that payment (`tapped` coin), and invariants.Taps follows it from the log
+    from asiimov.invariants import typed_violations
+    sim, me, t, mind = both(Hands(2))
+    sim.state["stakes"]["talk"]["answers"] = 1
+    say(sim, t, LINE)
+    answer(sim, t)
+    mine = held(me)
+    evs = say(sim, t, "there you go, two coin")
+    (r,) = [e for e in evs if e.kind == "mind_hands"]
+    assert r.data["tapped"] == ["coin"] and held(me) == mine
+    assert not typed_violations(sim)
