@@ -84,6 +84,7 @@ from .sim_things import Things
 from .sim_deals import Deals, OFFERS_PER_DAY, OFFER_KEEP_FOOD, OFFER_MIN_AFFINITY, OFFER_WARMS, offer_said
 from .sim_voice import Voice, HEARD_ASK, HEARD_NOTHING, PASS_ASK, heard_tail, pass_tail
 from .sim_living import Living, living_check, new_life
+from .sim_interpret import Interpret
 
 COST = SUB // 10  # time-1b (B2.3): a sim-minute, the unit of an act's cost to the body (its row in verbs.py); words are free
 assert COST == MINUTE
@@ -310,7 +311,8 @@ def deliberate_ask(offer, price: int = FOOD_PRICE) -> str:
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "111"  # 111 (automatic, main + 1 at merge, joon 2026-12-11 05:42Z; pinned 110 until bring-fix #236 merged first) = unasked food, after bring-fix (110, #236); Steering 2026-12-11 06:00Z and 06:04Z (plan/neon-audit-steering.md, point 3 and its addendum). In a world with the talk stake's `hands` (in --sandbox): a player's line the `hands` reading read as plain talk (telling, or other) is answered by EVERY listener with what the ledger says between the two and "Nothing changes hands in this talk.", with no private decision shown, no hearing and no record of asks (living-3's gate, which only a listener whose feelings were kept had; Typed._plain_line); and a held yes's hearing reads the words alone, with no "you have already made up your mind ... you hand them 1 food now" line, as a reading at temperature 0 (llm kind `hearing`; a world without `hands` keeps `hear` at the mind's temperature). The hidden hearing had heard food in 3 of 11 plain lines of joon's play 2 ("hey rine"), where `hands` read every one right (results/raw/clunk-core/README.md). A world without `hands` differs from 110 only by the name.
+ENGINE_VERSION = "112"  # 112 (automatic, main + 1 at merge, joon 2026-12-11 05:42Z) = interpret step 1, the shadow reading, after unasked food (111, #241); Steering 2026-12-11 06:22Z (plan/interpret-design.md, accepted with six changes). Talk key `interpret` (off by default, `live --interpret`, needs --typed): each player line and each villager reply to the player gets ONE reading of the line that sees the conversation (asiimov/interpret.py: who does what, for whom, with which goods and how many, where, which day, which hour, the answer to what stands, and whether it is sure), at temperature 0, mind attempts 14 and 15. The reading flies beside the talk, off the critical path: filed at T, it lands as a `mind_interpret` event at T+2 if it is back, else as "late". It moves nothing: no clause, no hand, no answer, no feeling reads it. A world without `interpret` differs from 111 only by the name.
+# 111 = unasked food (#241; automatic, main + 1 at merge, joon 2026-12-11 05:42Z; pinned 110 until bring-fix #236 merged first) = unasked food, after bring-fix (110, #236); Steering 2026-12-11 06:00Z and 06:04Z (plan/neon-audit-steering.md, point 3 and its addendum). In a world with the talk stake's `hands` (in --sandbox): a player's line the `hands` reading read as plain talk (telling, or other) is answered by EVERY listener with what the ledger says between the two and "Nothing changes hands in this talk.", with no private decision shown, no hearing and no record of asks (living-3's gate, which only a listener whose feelings were kept had; Typed._plain_line); and a held yes's hearing reads the words alone, with no "you have already made up your mind ... you hand them 1 food now" line, as a reading at temperature 0 (llm kind `hearing`; a world without `hands` keeps `hear` at the mind's temperature). The hidden hearing had heard food in 3 of 11 plain lines of joon's play 2 ("hey rine"), where `hands` read every one right (results/raw/clunk-core/README.md). A world without `hands` differs from 110 only by the name.
 # 110 = bring-fix (#236; automatic, main + 1 at merge, joon 2026-12-11 05:42Z; pinned 109 until the release fault #229 merged first; Steering 2026-12-11 05:19Z, plan/living-main-steering.md) = bring-fix, after the release fault (109, #229). Check 1 v4-4's planning fake minds read bring (90, `plans_bring` in the contracts stake, off) for the first time and found two invariant breaches (results/raw/realness/c1-ledger/standing/v4/at-f327b72/bring/, at-051ee7b/bring/). (a) Contracts._vow_due filed a buying trip for a promise to bring in the hour's last tick, an errand with no tick left (an override left 0): it now files one within the hour only, as the hand path does. (b) A villager whose nature drew not to keep, yet stood at the place with the goods while nobody came, owed them with no due time; meeting the other later without them, Contracts._breach said "wouldn't" from the old draw, which a clause with no due time can't break by (invariants.promise_violations): such a clause now breaks as it stands when the two meet ("couldn't" or "late", as for one that meant to keep it). Only bring makes such clauses: a world without `plans_bring` differs from 109 only by the name.
 # 109 = the release fault (#229, merged 2026-12-11 06:08:39Z; the next free number at merge; pinned 106, 107, then 108, until the two-step buy #227, side work #228 and quote-stands #234 merged first; Steering 2026-12-11 02:23Z, research/typed-acts/registration.md "Steering on the release fault") = the release fault, after quote-stands (108, #234), unkeyed: a step an act of the player's started (a give walking to its target, go_to, work_at, a step of the day) ends at the release of its hold with a receipt "dropped at release" citing the act, and nothing moves; a possess again doesn't bring it back. Under the fault the step walked on after the release and handed its goods over (Review's soak of #227). invariants.release_violations: no event cites a player's act after its hold's release. A world with no release mid-step differs from 108 by the engine name alone (the golden world).
 # 108 = quote-stands (#234, merged 2026-12-11 04:49:37Z; the next free number at merge, pinned 107 until side #228 merged first; Steering 2026-12-11 04:03Z, plan/buy-words-steering.md "A quote spoken that the ledger never holds") = quote-stands, after make work real step 5a, side work (107, #228). Check 1 v4-3 found, on a side-work world, a seller whose own ask stood with the player's body answer a line read as a buy with the quote, which Talk._quote then refused to file (no sell_to can stand beside the seller's own ask): words that said a sale the ledger never held, and a "yes" said to them was read against the seller's own ask. Now one decision, Talk._quote_stands (the body still the player's, no ask of the seller's own standing with it), gives both the words and the ask: where it is no, no quote is spoken (the reply has no words) and nothing is filed, and a coin gift the line made goes back. A line to a villager whose own ask stands is read for no buy at all (Talk._say, Sim._request: that line is the ask's answer alone). invariants.deal_violations fails a quote spoken that no sell_to ask holds. A world without `buy` differs from 107 only by the name.
@@ -459,7 +461,7 @@ def valid_blocks(out: dict | None) -> tuple[list[dict], int]:
     return blocks, dropped
 
 
-class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voice, Contracts, Choose, Work, Living, Typed):
+class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voice, Contracts, Choose, Work, Living, Typed, Interpret):
     def __init__(self, seed: int, n_agents: int, mind, genesis: dict | None = None,
                  expected: list[Event] | None = None, order: str = "id", workers: int = 1):
         self._setup(seed, mind, expected, order, workers)
@@ -560,6 +562,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         self._vlines: list = []  # plea-lines: the plea lines filed this commit, said after its voice replies
         self._vfut: dict[int, Future] = {}  # relay-2b: villager id -> its voice call's reply (state["voicing"] holds the rest)
         self._wfut: dict[int, Future] = {}  # G2: reply event -> its `vow` reading's reply (state["vowing"] holds the rest)
+        self._ifut: dict[int, Future] = {}  # interpret, step 1: line event -> its shadow reading (state["interpreting"])
         self._bg: ThreadPoolExecutor | None = None
         self._acts: dict[int, list] = {}  # agent id -> this tick's queued player acts: (event, action, target)
         self._spoken: dict[int, int] = {}  # hold-2: who a line recorded for this tick is for (in reach then) -> its act
@@ -989,6 +992,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         due = self._fly()
         voiced = self._voice_fly()  # relay-2b: the passes and turns that wait are asked, and those due now come back
         vows = self._vow_fly()  # G2: the readings of replies filed a tick or two ago that are due now
+        interps = self._interp_fly()  # interpret, step 1: the shadow readings due now
         aids = sorted(self.pending)
         reqs = [self.pending[i][0] for i in aids]
         if during is None:
@@ -1089,6 +1093,12 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         for rid in landing:
             req, reply = vows[rid]
             self._vow_land(req, reply, _parse(reply))
+        # interpret, step 1: the shadow readings, last of all, in _order of the villagers they read (by line within one)
+        shadow = [eid for aid in self._order(sorted({interps[e][0].agent_id for e in interps}))
+                  for eid in sorted(interps) if interps[eid][0].agent_id == aid]
+        for eid in shadow:
+            req, reply = interps[eid]
+            self._interp_land(req, reply, _parse(reply))
 
     def _emit_mind(self, req: MindRequest, reply, data: dict, parents, prompt_tokens: int) -> int:
         return self._emit(f"mind_{req.kind}", "mind", req.agent_id, data, parents, mind={

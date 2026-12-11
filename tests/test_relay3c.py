@@ -36,7 +36,9 @@ def test_the_readings_at_0_are_the_ones_that_passed_their_read():
     # buy-words: `buy`, the reading of a typed line for a wish to buy food, is asked at 0 too (tests/test_buy_words.py)
     # unasked food (Steering 2026-12-11 06:00Z, 06:04Z): `hearing`, the hearing of a world with `hands`, at 0 with no
     # read: it runs only where `hands` read an ask, so it can only stop food moving (tests/test_unasked_food.py)
-    assert llm.READING_KINDS == ("asks", "owe", "vow", "bring", "yesno", "hands", "buy", "hearing")
+    # interpret, step 1 (Steering 2026-12-11 06:22Z): asked at 0 in the shadow, where it moves nothing; its blind read
+    # (research/interpret/read-1/registration.md) comes before it books anything (tests/test_interpret.py)
+    assert llm.READING_KINDS == ("asks", "owe", "vow", "bring", "yesno", "hands", "buy", "hearing", "interpret")
 
 
 @pytest.mark.parametrize("kind,t", [("asks", 0), ("owe", 0), ("answer", 0.7)])
