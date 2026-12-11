@@ -20,6 +20,7 @@ MARKET_KEEP_DAYS = 2  # market stock above this many days of village need spoils
 
 GIFT_COIN = FOOD_PRICE      # give_coin hands over one meal's price: Sim._gift_coin, which reads the live price
 
+SHARE_MEALS = 3  # step 5b: a day's meals of coin that a household's purse evens out each midnight (Economy._share)
 DEAR_PULL = 60  # _dear_pull: a wealth weight of 60 answers a good one coin dear
 STALL_PARENTS = 8  # a price step or failed buy cites at most this many of the latest stall buys (or sells)
 
@@ -51,6 +52,11 @@ class Economy:
             s = "You don't work for pay; when you have no food you eat from your family's."
         elif self._work() and not self._paid(a):  # make-work-real: a trade that lives by what its source gives
             s = self._work_words(a, rate)
+        elif self._till() and self._goods_made(a["role"]):  # step 5b: no wage; a maker lives by what it sells
+            s = f"Working at the {where} pays nothing by itself: you live by selling what you make."
+        elif self._till():  # step 5b: a guard's wage is the chest's, a trader's the till's, while they hold it
+            s = (f"Working at the {where} pays {WORK_WAGE} coin about every {hours} hours, from the village"
+                 f" {'chest' if a['role'] == 'guard' else 'market till'} while it holds the coin.")
         else:
             s = f"Working at the {where} pays {WORK_WAGE} coin about every {hours} hours."
         # "open at all hours": at engine 6, 4B answered "wait" to 0.195 of deliberations, some citing a
@@ -100,6 +106,9 @@ class Economy:
     def _farmer_sells(self, a: dict):
         keep = 3 + a["cognition"]["planning_horizon_days"] // 2
         surplus = a["inv"]["food"] - keep
+        if surplus > 0 and self._till():  # step 5b: the till pays for as much as it holds the coin for
+            surplus = min(surplus, self.state["till"] // self._sell_price())
+            self.state["till"] -= surplus * self._sell_price()
         if surplus > 0:
             a["inv"]["food"] -= surplus
             a["inv"]["coin"] += surplus * self._sell_price()
@@ -147,6 +156,29 @@ class Economy:
             cache[role] = (sum(xs), max(1, len(xs)))
         return cache[role]
 
+    def _share(self):
+        """step 5b, midnight, in a world with the till and the purse: no wage comes from nowhere, so a household keeps
+        its own. Each grown member (no child, no held body; families and members in order) holding less than a day's
+        meals (SHARE_MEALS at today's price) is handed the shortfall by the member carrying the most coin, ties by
+        id, who keeps a day's meals after it; `share` is the taker's, from whom and what each held."""
+        g = self._goods()
+        if not (g and "till" in g and "purse" in g):
+            return
+        day, agents = SHARE_MEALS * self._price(), self.state["agents"]
+        for f in self.state["families"]:
+            grown = [agents[m] for m in f["members"] if agents[m]["role"] != "child" and not self._possessed(agents[m])]
+            for a in grown:
+                short = day - a["inv"]["coin"]
+                able = [m for m in grown if m is not a and m["inv"]["coin"] >= short + day]
+                if short <= 0 or not able:
+                    continue
+                m = max(able, key=lambda m: (m["inv"]["coin"], -m["id"]))
+                data = {"from": m["id"], "coin": short, "had": a["inv"]["coin"], "keep": day,
+                        "house": [[h["id"], h["inv"]["coin"]] for h in grown if h is not a]}
+                m["inv"]["coin"] -= short
+                a["inv"]["coin"] += short
+                self._emit("share", "rule", a["id"], data, [])
+
     def _tithe(self):
         """Midnight: each adult gives the chest its share of the coin it carries above the free amount (B5)."""
         t = self.state.get("stakes", {}).get("tithe")
@@ -165,10 +197,15 @@ class Economy:
     def _spend_chest(self):
         """The day's end: the chest spends what it holds above its reserve on the village; that coin is gone."""
         t = self.state.get("stakes", {}).get("tithe")
-        if t and self.state["chest"] > t["reserve"]:
-            spent = self.state["chest"] - t["reserve"]
-            self.state["chest"] = t["reserve"]
-            self._emit("chest_spent", "rule", None, {"coin": spent, "chest": t["reserve"]})
+        keep = self._goods()["till"]["chest"] * len(self.state["agents"]) if t and self._till() else t and t["reserve"]
+        if t and self.state["chest"] > keep:
+            spent = self.state["chest"] - keep
+            self.state["chest"] = keep
+            if self._till():  # step 5b: it goes to the market's till, and round again
+                self.state["till"] += spent
+                self._emit("chest_spent", "rule", None, {"coin": spent, "chest": keep, "till": self.state["till"]})
+                return
+            self._emit("chest_spent", "rule", None, {"coin": spent, "chest": keep})
 
     # ------------------------------------------------------------------ trade-1 (DEP-a)
     def _trade_needs(self, a: dict) -> list[str]:
@@ -249,6 +286,41 @@ class Economy:
         return stall_pays(self._goods()["items"][good], self._good_price(good), self.state["goods_stall"][good]["stock"],
                           self._stall_cap(good)[1])
 
+    def _till(self) -> bool:
+        """Whether the market keeps a till (step 5b, the goods stake's `till` key): no coin from nowhere."""
+        g = self._goods()
+        return bool(g and "till" in g)
+
+    def _stall_takes(self, good: str) -> bool:
+        """Whether the goods stall takes one more unit of `good`: it is under its cap and, with the till, the till
+        holds what it pays for it."""
+        if self.state["goods_stall"][good]["stock"] >= self._stall_cap(good)[0]:
+            return False
+        return not self._till() or self.state["till"] >= self._stall_pays(good)
+
+    def _wage(self, a: dict):
+        """A finished unit of paid work (Work._paid): WORK_WAGE, new coin. step 5b, with the till: none for a maker,
+        which lives by what it sells; a guard's from the village chest and anyone else's from the till above its
+        float, each only while it holds the wage. A unit it can't pay is unpaid, and nothing is logged."""
+        if not self._till():
+            a["inv"]["coin"] += WORK_WAGE
+            self._emit("produce", "rule", a["id"], {"coin": WORK_WAGE}, [a["plan_event"]])
+            return
+        if self._goods_made(a["role"]):
+            return
+        if a["role"] == "guard":
+            if self.state["chest"] < WORK_WAGE:
+                return
+            self.state["chest"] -= WORK_WAGE
+            frm = "chest"
+        else:
+            if self.state["till"] - self._goods()["till"]["float"] * len(self.state["agents"]) < WORK_WAGE:
+                return
+            self.state["till"] -= WORK_WAGE
+            frm = "till"
+        a["inv"]["coin"] += WORK_WAGE
+        self._emit("produce", "rule", a["id"], {"coin": WORK_WAGE, "from": frm}, [a["plan_event"]])
+
     def _goods_stall_moved(self, good: str, side: str, eid: int):
         xs = self.state["goods_stall"][good][side]
         xs.append(eid)
@@ -290,6 +362,8 @@ class Economy:
         n = min(want, a["inv"]["coin"] // price, stall["stock"])
         stall["stock"] -= n
         a["inv"]["coin"] -= n * price
+        if self._till():  # step 5b: into the market's till
+            self.state["till"] += n * price
         a["inv"][good] += n
         self._note(a["id"], f"bought {count_words(good, n)} at the market for {n * price} coin")
         rid = self._receipt(a, eid, action, True, "bought" if units is None else "bought good",
@@ -328,9 +402,10 @@ class Economy:
                 "house": [[h["id"], h["inv"]["coin"]] for h in house]}
         m["inv"]["coin"] -= short
         a["inv"]["coin"] += short
-        pid = self._emit("purse", "rule", a["id"], data, [eid] + self._good_price_cause(good))
-        self._note(a["id"], f"{m['name']} paid {short} coin toward my {bare(good)}")
-        self._note(m["id"], f"paid {short} coin toward {a['name']}'s {bare(good)}")
+        food = good == "food"  # step 5b: a meal at the market, in a world with the till
+        pid = self._emit("purse", "rule", a["id"], data, [eid] + (self._price_cause() if food else self._good_price_cause(good)))
+        self._note(a["id"], f"{m['name']} paid {short} coin toward my {'meal' if food else bare(good)}")
+        self._note(m["id"], f"paid {short} coin toward {a['name']}'s {'meal' if food else bare(good)}")
         return pid
 
     def _do_buy_at_stall(self, a: dict, eid: int, action: str, target):
@@ -359,9 +434,13 @@ class Economy:
         if stall["stock"] >= self._stall_cap(target)[0]:
             return self._receipt(a, eid, action, False, "stall full", parents=list(stall["sells"]))
         coin = self._stall_pays(target)
+        if self._till() and self.state["till"] < coin:  # step 5b: a dry till buys nothing
+            return self._receipt(a, eid, action, False, "till empty")
         a["inv"][target] -= 1
         a["inv"]["coin"] += coin
         stall["stock"] += 1
+        if self._till():
+            self.state["till"] -= coin
         rid = self._receipt(a, eid, action, True, "sold good", extra={"goods": {target: 1}, "coin": coin},
                             parents=self._good_price_cause(target))
         self._goods_stall_moved(target, "sells", rid)
@@ -492,7 +571,7 @@ class Economy:
         for i, g in enumerate(made):
             r, st = self._goods()["items"][g], self.state.get("goods_stall", {}).get(g)
             at_hold = a["inv"][g] >= r["hold"]
-            if at_hold and (st is None or st["stock"] >= self._stall_cap(g)[0] or self._possessed(a)):
+            if at_hold and (st is None or not self._stall_takes(g) or self._possessed(a)):
                 continue
             tk = self._wear().get(g, {}).get("takes", {}) if src is None else {}
             if any(a["inv"][m] < n for m, n in tk.items()):
@@ -509,6 +588,8 @@ class Economy:
             k = 1
             if src is not None:  # as many as the source gives and holds, and as its hands or the stall have room for
                 room = self._stall_cap(good)[0] - stall["stock"] if full else row["hold"] - a["inv"][good]
+                if full and self._till():  # step 5b: and as many as the till can pay for
+                    room = min(room, self.state["till"] // self._stall_pays(good))
                 k = max(1, min(work["sources"][src["kind"]]["gives"], src["stock"], room))
             a["inv"][good] += k
             if src is not None:
@@ -532,6 +613,8 @@ class Economy:
         a["inv"][good] -= n
         a["inv"]["coin"] += coin
         stall["stock"] += n
+        if self._till():  # step 5b: out of the market's till (_stall_takes saw that it holds it)
+            self.state["till"] -= coin
         sid = self._emit("sell_good", "rule", a["id"], {"goods": {good: n}, "coin": coin},
                          list(parents) + self._good_price_cause(good))
         self._goods_stall_moved(good, "sells", sid)
@@ -937,6 +1020,10 @@ class Economy:
             order = None  # any other buy (a plan's, a deliberation's, a player's) is an ordinary one
         want = self._buy_want(a) + owes if order is None else 0
         alms = self._alms(a, price, eid) if want > 0 else None  # only for a buy that would take food (review on #51)
+        # step 5b: with the till no wage comes from nowhere, so a household feeds its own: one short of a meal's price
+        # at a stall with food is handed the shortfall by its purse (_purse), and buys that one meal
+        gift = self._purse(a, "food", price, eid) if (want > 0 and alms is None and order is None and self._till()
+                                                     and self.state["market_food"] > 0) else None
         if self.state["market_food"] <= 0 or a["inv"]["coin"] < price:
             why = "no stock" if self.state["market_food"] <= 0 else "no coin"  # both: the stock is what failed
             if why == "no stock":
@@ -947,6 +1034,8 @@ class Economy:
             n = min(order["n"], a["inv"]["coin"] // price, self.state["market_food"])
             self.state["market_food"] -= n
             a["inv"]["coin"] -= n * price
+            if self._till():
+                self.state["till"] += n * price
             a["inv"]["food"] += n
             if n:
                 self._note(a["id"], f"bought {n} food at the market for the winter")
@@ -958,11 +1047,14 @@ class Economy:
         n = min(want, a["inv"]["coin"] // price, self.state["market_food"])
         self.state["market_food"] -= n
         a["inv"]["coin"] -= n * price
+        if self._till():
+            self.state["till"] += n * price
         a["inv"]["food"] += n
         if n:
             self._note(a["id"], "bought food at the market")
         rid = self._receipt(a, eid, "buy_food", True, "bought" if n else "had enough", extra={"food": n},
-                            parents=(self._price_cause() if n else []) + ([alms] if alms is not None else []))
+                            parents=(self._price_cause() if n else []) + ([alms] if alms is not None else [])
+                            + ([gift] if gift is not None else []))
         if n:
             self._stall_moved("buys", rid)
         return True, "bought"

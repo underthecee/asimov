@@ -64,9 +64,10 @@ def stakes(point: dict) -> dict:
     if point.get("work"):  # make-work-real step 2: sources and timed work (the point key "work": 1)
         from asiimov.goods import stake
         st["goods"] = json.loads(json.dumps(stake(True, True, work=True, wear=bool(point.get("wear")),
-                                                    split=bool(point.get("split")), side=bool(point.get("side")))))
+                                                    split=bool(point.get("split")), side=bool(point.get("side")),
+                                                    till=bool(point.get("till")))))
     for path, v in point.items():  # step 3a: tools that wear and are made of wood (the point key "wear": 1, with "work")
-        if path.startswith("const.") or path in ("work", "wear", "split", "side"):  # step 3b: "split": 1, the hoe and the axe; step 5a: "side": 1
+        if path.startswith("const.") or path in ("work", "wear", "split", "side", "till"):  # step 3b: "split": 1, the hoe and the axe; step 5a: "side": 1
             continue
         *way, last = path.split(".")
         at = st
@@ -187,7 +188,7 @@ def run(seed, agents=100, days=60, warm=12, point=None, shock=None, shock_day=36
             work_each.update(a["id"] for a in away)
             for a in at:
                 its = sim._goods_made(a["role"])
-                free = [g for g in its if a["inv"][g] < items[g]["hold"] or sim.state["goods_stall"][g]["stock"] < sim._stall_cap(g)[0]]
+                free = [g for g in its if a["inv"][g] < items[g]["hold"] or sim._stall_takes(g)]  # step 5b: or a dry till
                 kind = sim._source_kind(a["role"]) if "sources" in sim.state else None
                 if its and not free:
                     stopped[a["role"]] += 1
@@ -262,7 +263,8 @@ def run(seed, agents=100, days=60, warm=12, point=None, shock=None, shock_day=36
                       "stall_full_ticks": round(full_t[g] / max(1, window_t), 3)} for g in items},
         "coin": {"at_warm": coin_at[warm], "at_mid": coin_at[mid], "end": end, "drift_last_half": round(end / coin_at[mid] - 1, 4),
                  "top_tenth_share": round(sum(coins[len(coins) * 9 // 10:]) / max(1, sum(coins)), 4),
-                 "p10": coins[len(coins) // 10], "meal": sim._price()},
+                 "p10": coins[len(coins) // 10], "meal": sim._price(),
+                 "till": sim.state.get("till"), "chest": sim.state.get("chest")},
         "flow": {"food": food_out, "goods": goods_out, "tithe": tithe, "other": all_out - food_out - goods_out - tithe,
                  "goods_share": round(goods_out / max(1, goods_out + food_out), 4)},
         "pay": pay, "by_day": by_day,

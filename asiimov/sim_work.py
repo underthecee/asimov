@@ -171,13 +171,16 @@ class Work:
             return None
         items, stall, wear = self._goods()["items"], self.state["goods_stall"], self._wear() or {}
         its, own = self._goods_made(a["role"]), self._source_kind(a["role"])
-        if not its:  # makers only (Steering 2026-12-11 02:32Z): farmers, guards and traders never leave by rule
-            return None
         takes = lambda g: wear.get(g, {}).get("takes", {})  # noqa: E731
-        free = [g for g in its if a["inv"][g] < items[g]["hold"] or stall[g]["stock"] < self._stall_cap(g)[0]]
+        free = [g for g in its if a["inv"][g] < items[g]["hold"] or self._stall_takes(g)]  # step 5b: a dry till stops it
         lacks = {m for g in free for m, k in takes(g).items() if a["inv"][m] < k}
         stopped = bool(its) and not free
         starved = bool(free) and all(any(a["inv"][m] < k for m, k in takes(g).items()) for g in free)
+        # step 5b: with the till no wage comes from nowhere, so a trader, or an idle maker, whose household can't cover
+        # a day's meals goes to grow food; a farmer farms already and a guard stays at its post
+        fed = self._till() and a["role"] not in ("farmer", "guard") and (not its or stopped or starved) and self._unfed(a)
+        if not its and not fed:  # makers only (Steering 2026-12-11 02:32Z): farmers, guards and traders never leave by rule
+            return None
         uses = {g for g, row in items.items() if row["use"] == "work" and a["role"] in row["users"]
                 and row["maker"] != a["role"] and self._lacks(a, self._need_of(g))}
         poor = {g for g in sorted(lacks) if a["inv"]["coin"] < self._good_price_now(g)}  # an input it can't pay for
@@ -187,9 +190,7 @@ class Work:
                 continue
             good = row.get("good")
             if good is None:  # a field plot: food
-                if not its:
-                    continue
-                on = (stopped or starved) and bool(self._year()) and self._price_now() > self._year()["prices"][0]
+                on = fed or (stopped or starved) and bool(self._year()) and self._price_now() > self._year()["prices"][0]
                 key = (2, 0)
             else:
                 mine = good in uses or good in lacks
@@ -267,13 +268,21 @@ class Work:
         self._wear_unit(a, row["effort"], r)  # step 3a: the unit wears the tools it was done with
         return None
 
+    def _unfed(self, a: dict) -> bool:
+        """step 5b: whether a's household can't cover a day's meals: its food, and its grown members' coin at today's
+        price, come to less than three meals for each of them."""
+        fam = [self.state["agents"][m] for m in self.state["families"][a["family"]]["members"]]
+        price = self._price()
+        return sum(m["inv"]["food"] for m in fam) * price \
+            + sum(m["inv"]["coin"] for m in fam if m["role"] != "child") < 3 * len(fam) * price
+
     def _can_make(self, a: dict, good: str) -> bool:
         """Whether a unit of `good` has somewhere to go: a's own stock under the good's `hold`, or (a villager's)
         the goods stall under its cap."""
         if a["inv"].get(good, 0) < self._goods()["items"][good]["hold"]:
             return True
         stall = self.state.get("goods_stall", {}).get(good)
-        return stall is not None and stall["stock"] < self._stall_cap(good)[0] and not self._possessed(a)
+        return stall is not None and self._stall_takes(good) and not self._possessed(a)
 
     def _work_words(self, a: dict, rate: int) -> str | None:
         """What a villager whose trade works a source that gives a good knows of its living, or None."""
