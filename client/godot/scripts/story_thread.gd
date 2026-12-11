@@ -9,6 +9,7 @@ extends RefCounted
 
 const Words := preload("res://scripts/inhabit_ui.gd")
 const Card := preload("res://scripts/onboard_card.gd")
+const IntroArc := preload("res://scripts/intro_arc.gd")
 
 const HEADLINE_MAX := 52   # a thread's headline is read at a glance
 const LABEL_MAX := 28
@@ -19,12 +20,12 @@ const HELP_ACTS := ["give_food", "give_coin", "hand"]  # receipts of yours that 
 
 
 static func active_thread(me: Dictionary, v: Dictionary, events: Array, names: Dictionary, per_day: int,
-		talked_to: Dictionary, prior: Dictionary = {}) -> Dictionary:
+		talked_to: Dictionary, prior: Dictionary = {}, since_tick: int = -1) -> Dictionary:
 	## The thread to show: {id, kind, headline, beat (1-3), beat_text, target_id (-1: nobody), target_place
 	## ("" : nowhere), done, since (the tick it was settled, -1 while open)}. {} without a body, or asleep.
 	if me.is_empty() or v.is_empty() or v.get("asleep", false):
 		return {}
-	var cx := _context(me, v, events, names, per_day, talked_to)
+	var cx := _context(me, v, events, names, per_day, talked_to, since_tick)
 	if not prior.is_empty() and prior.has("id"):
 		if prior.get("done", false):
 			# settled, it holds for the hour, unless someone asked you something since: the ask comes first
@@ -35,6 +36,15 @@ static func active_thread(me: Dictionary, v: Dictionary, events: Array, names: D
 			var again := _follow(str(prior.get("kind", "")), str(prior["id"]), cx)
 			if not again.is_empty():
 				return again
+		else:
+			# quiet_morning warm-up yields immediately to any real ledger stake, and settles into beat 3 once
+			# the player has both greeted a neighbour and completed one real village act since arrival/dawn.
+			var real := _real_stake(cx)
+			if not real.is_empty():
+				return real
+			if not cx["talked"].is_empty() and _acted_in_quest(cx):
+				return _settled(cx, "quiet_morning", "morning", _quiet_head(cx), "Settled into Aorangi", -1)
+			return _quiet(cx)
 	return _fresh(cx)
 
 
@@ -107,13 +117,15 @@ static func starters(thread: Dictionary, them_id: int, them_name: String, sub_pr
 	var first := them_name.strip_edges().split(" ")[0] if them_name.strip_edges() != "" else ""
 	_add(out, "Check in", "How is your day going so far%s?" % ((", " + first) if first != "" else ""))
 	_add(out, "What's new?", "Heard anything around Aorangi today?")
+	if kind == "quiet_morning" and int(thread.get("beat", 0)) == 2:
+		_add(out, "Ask about trade", "What's moving at the market today?")
 	return out
 
 
 # ---------------------------------------------------------------- the threads
 
 static func _context(me: Dictionary, v: Dictionary, events: Array, names: Dictionary, per_day: int,
-		talked_to: Dictionary) -> Dictionary:
+		talked_to: Dictionary, since_tick: int = -1) -> Dictionary:
 	## What every thread reads, worked out once: who is awake within reach, what stands between you and others.
 	var me_id := int(me.get("id", -1))
 	var near := []      # awake and within reach: at your place, or a walker beside you
@@ -133,12 +145,12 @@ static func _context(me: Dictionary, v: Dictionary, events: Array, names: Dictio
 	for k in talked_to:
 		talked[int(k)] = true
 	return {"me": me, "me_id": me_id, "v": v, "events": events, "names": names, "per_day": maxi(1, per_day),
-			"tick": int(v.get("tick", 0)), "near": near, "people": people, "talked": talked,
-			"stakes": Card.stakes(events, me_id, int(me.get("family", -1)))}
+			"tick": int(v.get("tick", 0)), "since_tick": since_tick, "near": near, "people": people,
+			"talked": talked, "stakes": Card.stakes(events, me_id, int(me.get("family", -1)))}
 
 
-static func _fresh(cx: Dictionary) -> Dictionary:
-	## The most pressing real ledger stake open now; a quiet day only when nothing real stands.
+static func _real_stake(cx: Dictionary) -> Dictionary:
+	## The most pressing real ledger stake open now, or {} if the village is quiet for this body.
 	var q := _soonest_ask(cx["v"])
 	if not q.is_empty():
 		return _ask(cx, q)
@@ -156,10 +168,13 @@ static func _fresh(cx: Dictionary) -> Dictionary:
 	var sid := _sick_one(cx)
 	if sid >= 0:
 		return _sick(cx, sid)
-	var sh := _shortage(cx)
-	if not sh.is_empty():
-		return sh
-	return _quiet(cx)
+	return _shortage(cx)
+
+
+static func _fresh(cx: Dictionary) -> Dictionary:
+	## The most pressing real ledger stake open now; a quiet day only when nothing real stands.
+	var real := _real_stake(cx)
+	return real if not real.is_empty() else _quiet(cx)
 
 
 static func _follow(kind: String, id: String, cx: Dictionary) -> Dictionary:
@@ -377,11 +392,30 @@ static func _shortage_good(cx: Dictionary, good: String) -> Dictionary:
 	return _thread("shortage:%s" % good, "shortage", head, 1, "Find %s at the market" % good, -1, "market")
 
 
-static func _quiet(cx: Dictionary) -> Dictionary:
-	## Nothing pressing: say hello to someone, then go where the day's trade is. Named for the hour, not the dawn.
+static func _quiet_head(cx: Dictionary) -> String:
 	var mins := (int(cx["tick"]) % int(cx["per_day"])) * 1440 / int(cx["per_day"])
-	var head := "Morning in Aorangi" if mins < 720 else ("Afternoon in Aorangi" if mins < 1080 else "Evening in Aorangi")
+	return "Morning in Aorangi" if mins < 720 else ("Afternoon in Aorangi" if mins < 1080 else "Evening in Aorangi")
+
+
+static func _acted_in_quest(cx: Dictionary) -> bool:
+	## True once this body has completed one real ledger act since the session started (or since dawn).
+	var me_id := int(cx["me_id"])
+	var tick := int(cx["tick"])
+	var per_day := int(cx["per_day"])
+	var floor_tick := int(cx["since_tick"]) if int(cx.get("since_tick", -1)) >= 0 else (tick - tick % per_day)
+	for raw_e in cx["events"]:
+		if raw_e is Dictionary and int(raw_e.get("tick", -1)) >= floor_tick and IntroArc.is_first_quest_act(raw_e, me_id):
+			return true
+	return false
+
+
+static func _quiet(cx: Dictionary) -> Dictionary:
+	## Nothing pressing: greet a neighbour, then visit the market or make an exchange (settling into beat 3 once
+	## a real village act lands). Named for the hour, not the dawn.
+	var head := _quiet_head(cx)
 	if not cx["talked"].is_empty():
+		if str(cx["v"].get("place", "")) == "market":
+			return _thread("morning", "quiet_morning", head, 2, "Buy, trade, or lend a hand here", -1, "")
 		return _thread("morning", "quiet_morning", head, 2, "Visit the market or strike a deal", -1, "market")
 	for p in cx["v"].get("present", []):
 		if p is Dictionary and not p.get("asleep", false) and int(p.get("id", -1)) != int(cx["me_id"]):

@@ -30,6 +30,7 @@ const StallUI := preload("res://scripts/stall_ui.gd")
 const StoryThread := preload("res://scripts/story_thread.gd")
 const LedgerCue := preload("res://scripts/ledger_cue.gd")
 const WorkUI := preload("res://scripts/work_ui.gd")
+const IntroArc := preload("res://scripts/intro_arc.gd")
 
 const SIDE_SPLIT := 0.6  # the share of the right column above "What you can do": you, your day and who is here
 const WAIT_LINES := 2    # the line under "What you can do" keeps this many lines' height, whatever it says
@@ -156,6 +157,7 @@ var ledger_cue := {}         # P2: quiet plate-less ledger confirmation {text, t
 var orient_at := -99.0       # first-minute orientation pulse: set once on arrival / arrival card close
 var npc_pairs := {}          # speaker_id -> {with: listener_id, at: wall_s} for overheard NPC-to-NPC facing
 var journal_unread := false  # subtle pip on J keycap when a new promise/breach/settle lands while journal is closed
+var _intro_shown := false    # opening exposition card has opened once on welcome
 var _emote_until := {}
 var _step_tile := Vector2i(1 << 30, 0)
 
@@ -223,6 +225,7 @@ func _build_slice_c(args: Dictionary) -> void:
 	arc = Arc.new()
 	arc.ctl = self
 	arc.beat_on = Arc.beat_enabled(args, game)
+	arc.intro_on = IntroArc.enabled(args, OS.has_feature("web"), game)
 	arc.build()
 	layer.add_child(arc)
 	client.failed.connect(func(_r):
@@ -664,6 +667,8 @@ func _chat_show() -> void:
 	## Enter or T: the chat line opens and takes the keys; Esc or a sent line gives them back to your feet. With
 	## someone in earshot, on the conversation stage with them (convo_stage.gd), which opens the line itself: whoever
 	## just spoke to you first, else the nearest.
+	if arc != null and arc.intro_open():
+		arc.dismiss_intro()
 	if convo != null and not client.view.is_empty():
 		var t := enter_target(near_to, unprompted_by, Time.get_ticks_msec() / 1000.0 - unprompted_at, hearers())
 		if t >= 0:
@@ -673,6 +678,8 @@ func _chat_show() -> void:
 
 
 func _chat_focus() -> void:
+	if arc != null and arc.intro_open():
+		arc.dismiss_intro()
 	if brief_open:
 		_brief_set(false)
 	chat_open = true
@@ -753,8 +760,16 @@ func _update_thread() -> void:
 		if _talked_day >= 0:
 			talked_to = {}  # a new morning: whom you talked with yesterday doesn't skip today's greeting
 		_talked_day = day
+	var was_done := bool(thread_now.get("done", false))
+	var was_kind := str(thread_now.get("kind", ""))
+	var since_tick := int(arc.start_tick) if arc != null else -1
 	thread_now = StoryThread.active_thread(client.me, client.view, client.seen_events, names,
-			client.ticks_per_day(), talked_to, thread_now)
+			client.ticks_per_day(), talked_to, thread_now, since_tick)
+	if not was_done and was_kind == "quiet_morning" and bool(thread_now.get("done", false)) \
+			and str(thread_now.get("kind", "")) == "quiet_morning":
+		if sfx != null:
+			sfx.play("kept")
+		ledger_cue = {"text": "Settled into Aorangi", "tone": "good", "born": Time.get_ticks_msec() / 1000.0}
 
 
 func _brief_build() -> void:
@@ -954,23 +969,37 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 		roles[int(f["id"])] = f.get("role", "")
 	_learn_names(m["view"])
 	walk_place = m["view"].get("place")
+	if arc != null:
+		arc.take_view(m["view"], int(m["world"]["me"]["id"]))
+		journal.take_view(m["view"], int(m["world"]["me"]["id"]), names)
+		_take_prices(m["view"])
 	_refresh_inhabit()
 	_update_thread()
 	get_tree().create_timer(1.0).timeout.connect(_catch_up)  # the backlog follows the welcome in chunks
 	if game and ui.has("talk_line"):
 		ui["talk_line"].placeholder_text = talk_placeholder(typed_answers(), typed_hands())
+	var show_expo: bool = arc != null and bool(arc.intro_on) and not _intro_shown
 	if brief_on:
 		_brief_build()
-		if not brief_shown:
+		if not brief_shown and not show_expo:
 			brief_shown = true
 			_brief_set(true)
-	elif orient_at < 0.0:
-		orient_at = Time.get_ticks_msec() / 1000.0
-	if arc != null:
-		arc.take_view(m["view"], int(m["world"]["me"]["id"]))
-		journal.take_view(m["view"], int(m["world"]["me"]["id"]), names)
-		_take_prices(m["view"])
-		arc.arrive(str(m["world"]["me"]["name"]))
+	if show_expo:
+		_intro_shown = true
+		_refresh_intro(false)
+	else:
+		if not brief_on and orient_at < 0.0:
+			orient_at = Time.get_ticks_msec() / 1000.0
+		if arc != null:
+			arc.arrive(str(m["world"]["me"]["name"]))
+
+
+func _refresh_intro(quiet := true) -> void:
+	if arc == null or client == null or client.me.is_empty() or client.view.is_empty():
+		return
+	var family: Array = client.welcome.get("world", {}).get("family", [])
+	arc.show_intro(IntroArc.exposition(client.me, family, client.view, client.ticks_per_day(),
+			thread_now, words_only, typed_answers(), typed_hands()), quiet)
 
 
 func _catch_up() -> void:
@@ -982,6 +1011,8 @@ func _catch_up() -> void:
 	var day0 := int(v["tick"]) - int(v["tick"]) % client.ticks_per_day()
 	_feed(client.seen_events.filter(func(e): return int(e["tick"]) >= day0))
 	_update_thread()
+	if arc != null and arc.intro_open():
+		_refresh_intro(true)
 
 
 func _feed(evs: Array) -> void:
@@ -1307,7 +1338,8 @@ func _on_inhabit_tick(m: Dictionary) -> void:
 		if not here.has(id):
 			doing.erase(id)
 	var evs: Array = m["events"]
-	if not _caught_up:  # the first tick before the catch-up timer: today's backlog, this tick's included
+	var catching_up := not _caught_up
+	if catching_up:  # the first tick before the catch-up timer: today's backlog, this tick's included
 		_caught_up = true
 		var day0 := int(v["tick"]) - int(v["tick"]) % client.ticks_per_day()
 		evs = client.seen_events.filter(func(e): return int(e["tick"]) >= day0)
@@ -1344,6 +1376,8 @@ func _on_inhabit_tick(m: Dictionary) -> void:
 	_plan_run()
 	_refresh_inhabit()
 	_update_thread()
+	if catching_up and arc != null and arc.intro_open():
+		_refresh_intro(true)
 	if brief_on:
 		_brief_build()
 
@@ -1836,6 +1870,8 @@ func _walk_keys(delta: float) -> void:
 	var tiles_s := Keys.walk_speed(per_tick, client.tps, stride, game, Game.WALK_TILES_S)
 	var bounds: Array = client.welcome["verbs"]["act"]["to"]
 	if dir != Vector2i.ZERO:
+		if arc != null and arc.intro_open():
+			arc.dismiss_intro()
 		if brief_open:
 			_brief_set(false)
 		_walk_stop = null
@@ -1902,6 +1938,8 @@ func _walk_lines(evs: Array) -> void:
 
 func _e_key() -> void:
 	## E: what can be done here, with whoever stands nearest and at this place, picked with 1 to 9.
+	if arc != null and arc.intro_open():
+		arc.dismiss_intro()
 	if brief_open:
 		_brief_set(false)
 	e_head = ""
@@ -2061,10 +2099,16 @@ func _game_input(ev: InputEvent) -> void:
 				else:
 					vmap.close()
 					journal.toggle()
+		elif ev.keycode == KEY_SPACE and arc != null and arc.intro_open():
+			arc.dismiss_intro()
 		elif ev.physical_keycode == KEY_M and vmap != null:
+			if arc != null and arc.intro_open():
+				arc.dismiss_intro()
 			journal.close_page()
 			vmap.toggle()
 		elif (ev.physical_keycode == KEY_J or ev.keycode == KEY_TAB) and journal != null:
+			if arc != null and arc.intro_open():
+				arc.dismiss_intro()
 			vmap.close()
 			journal.toggle()
 		elif journal != null and (journal.visible or vmap.visible):
@@ -2081,7 +2125,11 @@ func _game_input(ev: InputEvent) -> void:
 		elif convo != null and convo.starter_key(ev, str(ui["talk_line"].text)):
 			pass  # Lane 9 slice C: 1 to 3 say a starter on the stage (an E list's picks come first)
 		elif brief_on and (ev.physical_keycode == KEY_H or ev.unicode == 63):  # H or ?: the arrival card again, or away
-			_brief_set(not brief_open)
+			if arc != null and arc.intro_open():
+				arc.dismiss_intro()
+				_brief_set(true)
+			else:
+				_brief_set(not brief_open)
 		elif not ask.is_empty() and ev.physical_keycode in [KEY_Y, KEY_N]:
 			_answer_ask(ev.physical_keycode == KEY_Y)
 		else:
@@ -2108,6 +2156,8 @@ func _game_input(ev: InputEvent) -> void:
 			zoom = clampf(zoom * (1.1 if ev.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.1), Game.ZOOM[0], Game.ZOOM[1])
 		elif ev.button_index == MOUSE_BUTTON_LEFT:
 			get_viewport().gui_release_focus()  # a click on the map gives the keys back to your feet
+			if arc != null and arc.intro_open():
+				arc.dismiss_intro()
 			if brief_open:
 				_brief_set(false)
 			if nav != null and not _modal():
@@ -2148,6 +2198,8 @@ func _escape() -> void:
 		deal = {}
 	elif convo.visible:
 		convo.close()
+	elif arc.intro_open():
+		arc.dismiss_intro()
 	elif brief_open:
 		_brief_set(false)
 	else:
@@ -2258,6 +2310,8 @@ func unhandled_input(ev: InputEvent) -> void:
 			nav.consume_web_focus(OS.has_feature("web"))  # a key came, so the page has the keys: the first click walks
 		if nav != null and ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT \
 				and nav.consume_web_focus(OS.has_feature("web")):
+			if arc != null and arc.intro_open():
+				arc.dismiss_intro()
 			sfx.unlock()  # a browser's first press only gives the page the keys and its sound: it walks nowhere
 			get_viewport().set_input_as_handled()
 			return

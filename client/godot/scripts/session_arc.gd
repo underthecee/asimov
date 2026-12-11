@@ -18,12 +18,21 @@ const BEAT_S := 3.0
 
 var ctl = null               # ctl_inhabitant
 var beat_on := false         # the arrival beat may show in this launch
+var intro_on := false        # the opening exposition card may show in this launch
 var start_tick := -1         # the view tick the session began at: the recap counts from here
 var stats := {}
 var _beat_at := -99.0
 var _beat_name := ""
 var _menu: PanelContainer
 var _recap: PanelContainer
+var _intro: PanelContainer
+var _intro_title: Label
+var _intro_sub: Label
+var _intro_premise: RichTextLabel
+var _intro_body: RichTextLabel
+var _intro_hook: RichTextLabel
+var _intro_controls: RichTextLabel
+var _intro_btn: Button
 var _recap_text: RichTextLabel
 var _recap_buttons: HBoxContainer
 var _mute: CheckButton
@@ -201,6 +210,68 @@ func build() -> void:
 	_recap_buttons = HBoxContainer.new()
 	_recap_buttons.add_theme_constant_override("separation", 8)
 	rcol.add_child(_recap_buttons)
+	_build_intro()
+
+
+func _build_intro() -> void:
+	## Opening exposition card: Twilight Brackets plate centred over the waking village, non-blocking to keys.
+	_intro = _paper()
+	_intro.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var col: VBoxContainer = _intro.get_child(0)
+	col.custom_minimum_size = Vector2(500, 0)
+	col.add_theme_constant_override("separation", 10)
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var head := HBoxContainer.new()
+	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(head)
+	_intro_title = _title(GAME_TITLE)
+	_intro_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_intro_title.add_theme_font_size_override("font_size", Look.FS + 10)
+	_intro_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	head.add_child(_intro_title)
+	_intro_sub = Label.new()
+	_intro_sub.add_theme_color_override("font_color", Look.DOCK_BRACKET)
+	_intro_sub.add_theme_font_size_override("font_size", Look.FS_SMALL)
+	_intro_sub.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	_intro_sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	head.add_child(_intro_sub)
+	var rule := ColorRect.new()
+	rule.custom_minimum_size = Vector2(0, 1)
+	rule.color = Color(Look.DOCK_BRACKET, 0.55)
+	rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(rule)
+	_intro_premise = _text()
+	_intro_premise.add_theme_color_override("default_color", Look.DOCK_TEXT)
+	_intro_premise.add_theme_font_size_override("normal_font_size", Look.FS)
+	_intro_premise.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(_intro_premise)
+	_intro_body = _text()
+	_intro_body.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(_intro_body)
+	_intro_hook = _text()
+	_intro_hook.add_theme_color_override("default_color", Look.DOCK_TEXT)
+	_intro_hook.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(_intro_hook)
+	_intro_controls = _text()
+	_intro_controls.add_theme_font_size_override("normal_font_size", Look.FS_SMALL)
+	_intro_controls.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(_intro_controls)
+	var foot := HBoxContainer.new()
+	foot.add_theme_constant_override("separation", 12)
+	foot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(foot)
+	_intro_btn = Look.verb_button("Step into Aorangi", true, HORIZONTAL_ALIGNMENT_LEFT)
+	_intro_btn.pressed.connect(_on_intro_step)
+	foot.add_child(_intro_btn)
+	var hint := Label.new()
+	hint.text = "Enter · Space · Esc · Walk"
+	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	hint.add_theme_color_override("font_color", Color(Look.DOCK_MUTED, 0.78))
+	hint.add_theme_font_size_override("font_size", Look.FS_SMALL - 1)
+	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	foot.add_child(hint)
 
 
 func _audio_row(parent: VBoxContainer, text: String, lo: float, hi: float) -> Array:
@@ -313,12 +384,14 @@ func _process(_delta: float) -> void:
 		queue_redraw()
 		if a <= 0.0 and Time.get_ticks_msec() / 1000.0 - _beat_at > BEAT_S:
 			_beat_at = -99.0
-	for p in [_menu, _recap]:
+	for p in [_menu, _recap, _intro]:
 		if p != null and p.visible:
 			_centre(p)
 
 
 func _draw() -> void:
+	if intro_open():
+		return
 	var a := beat_alpha(Time.get_ticks_msec() / 1000.0)
 	if a <= 0.0:
 		return
@@ -351,10 +424,73 @@ func recap_open() -> bool:
 	return _recap != null and _recap.visible
 
 
+func intro_open() -> bool:
+	return _intro != null and _intro.visible
+
+
+func show_intro(data: Dictionary, quiet := false) -> void:
+	## Populate and show the opening exposition card once on arrival (`quiet`: refresh in place after backlog catch-up).
+	if _intro == null or data.is_empty():
+		return
+	var was_open := _intro.visible
+	_intro_title.text = str(data.get("title", GAME_TITLE))
+	_intro_sub.text = str(data.get("subtitle", ""))
+	_intro_premise.text = _bb(str(data.get("premise", PREMISE)))
+	var b_lines: Array = data.get("body_lines", [])
+	var b_esc := []
+	for line in b_lines:
+		b_esc.append(_bb(str(line)))
+	_intro_body.text = "\n".join(b_esc)
+	var warm_hex := Look.WARM.to_html(false)
+	var h_label := _bb(str(data.get("hook_label", "")))
+	var h_line := _bb(str(data.get("hook_line", "")))
+	var h_parts := []
+	if h_label != "":
+		h_parts.append("[color=#%s][b]%s[/b][/color]" % [warm_hex, h_label])
+	if h_line != "":
+		h_parts.append(h_line)
+	var steps: Array = data.get("quest_steps", [])
+	for i in steps.size():
+		h_parts.append("  [color=#%s]%d.[/color] %s" % [Look.DOCK_BRACKET.to_html(false), i + 1, _bb(str(steps[i]))])
+	_intro_hook.text = "\n".join(h_parts)
+	_intro_controls.text = _bb(str(data.get("controls", "")))
+	_intro_btn.text = str(data.get("button", "Step into Aorangi"))
+	_intro.visible = true
+	_centre(_intro)
+	if not quiet and not was_open:
+		print("intro: shown")
+
+
+func dismiss_intro() -> bool:
+	## Put away the opening exposition card; returns true if it was open.
+	if not intro_open():
+		return false
+	_intro.visible = false
+	if ctl != null:
+		if ctl.get("orient_at") != null and float(ctl.orient_at) < 0.0:
+			ctl.orient_at = Time.get_ticks_msec() / 1000.0
+		if ctl.get("sfx") != null:
+			ctl.sfx.play("page")
+	print("intro: dismissed")
+	return true
+
+
+func _on_intro_step() -> void:
+	if ctl != null and ctl.get("nav") != null:
+		ctl.nav.consume_web_focus(OS.has_feature("web"))  # clicking Step into Aorangi gives the canvas focus too
+	dismiss_intro()
+
+
+static func _bb(s: String) -> String:
+	return s.replace("[", "[lb]")
+
+
 func toggle_menu() -> void:
 	if menu_open():
 		close_menu()
 		return
+	if intro_open():
+		_intro.visible = false
 	if ctl != null and ctl.get("sfx") != null:
 		_mute.set_pressed_no_signal(not ctl.sfx.is_muted())
 		_volume.set_value_no_signal(ctl.sfx.get_volume_db())
@@ -397,6 +533,8 @@ func show_recap(down: bool) -> void:
 		return
 	_shown_recap = true
 	close_menu()
+	if intro_open():
+		_intro.visible = false
 	var me: Dictionary = ctl.client.me
 	var me_id := int(me.get("id", -1))
 	if start_tick >= 0:
