@@ -103,7 +103,8 @@ def schema_for(req: MindRequest) -> dict:
             props = {"thought": s, "say_to": {"type": "string", "enum": [*lf["say_to"], _NOBODY]}, "say": s,
                      "action": {"type": "string", "enum": list(lf["offer"])}, "target": names,
                      **({"wait_for": {"type": "string", "enum": [*_WAITS, "nothing"]}, "wait_who": names, "wait_do": s}
-                        if lf["wait"] else {})}
+                        if lf["wait"] else {}),
+                     **({"aim_who": names, "aim": s} if lf.get("aims") else {})}  # mind-wants: an intention
         return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
     if req.kind == "answer":
         # talk-1: yes or no first, from what the world offers. text-1: a typed line under a held yes; what was

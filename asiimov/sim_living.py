@@ -45,6 +45,23 @@ and then reads exactly as before):
             of 13 broken promises in villages with tensions, 1 of 17 without). No reading of anyone's words is a
             tension. The `trigger` event (when "tension") cites the ledger event and carries the write to `raised`.
 
+mind-wants (Core 1, joon 2026-12-11 12:40Z: "the mind of the agent (intentions, true agentic actions based on wants
+needs and impulses, persistent identity and state)"; Steering 12:53Z; plan/mind-wants-design.md; the row of
+LIVING_WANTS, which a world made before it lacks and then reads exactly as before):
+
+  wants     triggers "wants": a living villager's own turn comes only from something it holds, each a `trigger`
+            event the turn cites. No dawn call and no clock moments (the diagnosis, results/raw/mind/diagnosis.md:
+            38 to 52% of own turns fired at noon, dusk or "free", and the moments it set were mostly chores). What
+            wakes it, the most pressing first, someone here before someone elsewhere: the ledger's tensions (as under
+            "both"); an intention it holds about someone (below); what someone just did to it (the engine's own
+            occasions of MOOD_BY's whys, at the occasion's own salience, which no longer asks a deliberation); a
+            need past its line, weighted by its own need weights (hunger at the hunger occasion's line, fatigue,
+            loneliness). The prompt says only what is true; traits and weights set the pressure and the order.
+  aims      Its turn may set an intention about one person (aim_who, aim: its own words). It is held, shown in
+            "# What I mean to do" and wakes it about that person, until it writes "done" or "drop: why", writes
+            another for them ("changed"), holds it `keep` days ("lapsed") or sets one past `waits` ("crowded");
+            each a `life` event. None ends unlogged (invariants.wants_violations re-derives them).
+
 Not brought over: the feeling call (`appraise`: 36 feelings about the player, none warm, each pasted into the next
 prompt as fact; dropping it was the one change blind readers preferred, 12 of 15), the self document and the night
 rewrite, the memory stream, and the second-brain hook (no small model takes a turn). A moment a villager set is
@@ -57,6 +74,7 @@ tick's decisions and applied after them in _order, never where they are filed; r
 number. A turn is filed only for a villager with no request of its own that tick.
 """
 import json
+import re
 
 from . import claims as claim_rules
 from .memory import _fit_lines, prompt_hash, render_files, shown_relationships, tokens
@@ -87,8 +105,14 @@ LIVING_MORE = {
 LIVING_FEEL = {
     "feel": 1,          # 1: trust, familiarity and mood are kept by the ledger's own events and shown as "# How I feel"
 }
-TRIGGERS = ("self", "clock", "none", "both")
+# mind-wants' row. A world made before it holds none and reads as before: no wants, no intentions
+LIVING_WANTS = {
+    "keep": 2,          # triggers "wants": days an intention is held from when it was set, unless it is done or dropped
+}
+TRIGGERS = ("self", "clock", "none", "both", "wants")
 SELF_SET = ("self", "both")  # triggers under which a villager sets its own moments ("both": and the ledger's tensions)
+TENSE = ("both", "wants")  # triggers under which the ledger's tensions wake a villager
+WANTS = "wants"  # its own turns come only from what it holds: wants, needs, what was done to it, intentions
 ATTEMPT = {"dawn": 12, "turn": 13}  # how replay finds the round's calls beside the villager's own request of the tick (minds.mind_key)
 WAITS = ("see", "noon", "dusk", "hungry", "free")
 WAIT_AT = {"noon": 72, "dusk": 108}
@@ -119,6 +143,22 @@ TRUST_BY_WHY = ("repaid", "came", "came_late", "let_down", "no_show")  # the occ
 # mended: a coming kept is a `kept`, a no-show a `breach`), when the occasion cites one of them
 FEEL_TALK = ("talk", "said", "reply", "spoke")  # a day the two spoke: familiarity counts such days, once a pair-day
 CAUSES = 2  # the causes shown a person: the latest moves of trust or mood about them
+IMPULSES = tuple(MOOD_BY)  # mind-wants: the occasions that are a wanting villager's own turn, at their own salience
+NEEDS = ("hungry", "hungry_coin", "tired", "lonely")  # and its needs past their lines
+WANT_SAID = {"tired": "you are tired", "lonely": "you feel lonely"}  # (hunger is said as the occasion says it)
+KIN = "kin"  # and an adult of its family hungry with no food, while it has food to spare (a dependant the household
+KIN_MEAL, KIN_LINE, KIN_SPARE = 500, 700, 2  # feeds by rule): from the meal line (Economy._eat) up, by its kin_care
+AIM_ENDS = ("done", "dropped", "changed", "lapsed", "crowded")
+
+
+def kin_line(weights: dict) -> int:
+    """The hunger from which a family member in need is a want (mind-wants' kin): KIN_LINE less half the kin_care
+    weight, never under the meal line."""
+    return max(KIN_MEAL, KIN_LINE - weights["kin_care"] // 2)
+
+
+AIM_END = re.compile(r"(?i)(done|drop(?:ped)?)\b[\s:.,;-]*(.*)")  # an aim that opens so ends the one held
+AIM_CHARS = DO_CHARS
 DAWN_ABOUT = 3  # core-outcome: the people a dawn's "# How I feel" speaks of, by their latest cause
 
 
@@ -166,36 +206,45 @@ def when_words(tick: int, now: int) -> str:
 
 def new_life(cfg: dict | None = None) -> dict:
     """A villager's private state as a world begins. `raised` (living-2: the tick each tension last woke it, by
-    tension and person) only in a world whose stake has living-2's rows."""
+    tension and person) only in a world whose stake has living-2's rows; `aims` (mind-wants: the intentions it holds,
+    one a person) only in one with mind-wants' row."""
     return {"triggers": [], "heard": None, "arrived": None, "seeking": None, "day": -1, "turns": 0, "replies": 0,
             "next_turn": 0, "spoke_at": -TICKS_PER_DAY, **({"raised": {}} if cfg is not None and "press" in cfg else {}),
-            **(dict(FEEL_STATE, trust={}, known={}, met={}, causes={}) if cfg is not None and cfg.get("feel") else {})}
+            **(dict(FEEL_STATE, trust={}, known={}, met={}, causes={}) if cfg is not None and cfg.get("feel") else {}),
+            **({"aims": []} if cfg is not None and "keep" in cfg else {})}
 
 
 def living_check(cfg) -> str | None:
     """Why a `living` stake can't be a world's, or None."""
+    full = set(LIVING_DEFAULTS) | set(LIVING_MORE) | set(LIVING_FEEL)
     if not isinstance(cfg, dict) or set(cfg) not in (set(LIVING_DEFAULTS), set(LIVING_DEFAULTS) | set(LIVING_MORE),
-                                                     set(LIVING_DEFAULTS) | set(LIVING_MORE) | set(LIVING_FEEL)):
+                                                     full, full | set(LIVING_WANTS)):
         return (f"living: the stake's keys are {sorted(LIVING_DEFAULTS)}, with or without {sorted(LIVING_MORE)}, "
-                f"and with those, {sorted(LIVING_FEEL)} or not")
+                f"and with those, {sorted(LIVING_FEEL)} or not, and with all of those, {sorted(LIVING_WANTS)} or not")
     who = cfg["who"]
     if who != "all" and not (isinstance(who, list) and all(_is_int(i) and i >= 0 for i in who)
                              and who == sorted(set(who))):
         return 'living: who is "all" or a sorted list of villager ids'
-    if cfg["triggers"] not in TRIGGERS or (cfg["triggers"] == "both" and "press" not in cfg):
-        return f"living: triggers is one of {TRIGGERS}, both only with {sorted(LIVING_MORE)}"
+    if cfg["triggers"] not in TRIGGERS or (cfg["triggers"] == "both" and "press" not in cfg) \
+            or (cfg["triggers"] == WANTS) != ("keep" in cfg):
+        return (f"living: triggers is one of {TRIGGERS}, both only with {sorted(LIVING_MORE)}, wants with "
+                f"{sorted(LIVING_WANTS)} and only then")
     if not all(_is_int(cfg[k]) and cfg[k] >= 0 for k in cfg if k not in ("who", "triggers")) \
             or cfg["beat"] < 1 or cfg["waits"] < 1 or cfg.get("settle", 0) > 1 or cfg.get("press", 1) < 1 \
-            or cfg.get("feel", 0) > 1:
-        return "living: every count is a whole number, beat, waits and press at least 1, settle and feel 0 or 1"
+            or cfg.get("feel", 0) > 1 or cfg.get("keep", 1) < 1 or ("keep" in cfg and cfg["feel"] != 1):
+        return ("living: every count is a whole number, beat, waits, press and keep at least 1, settle and feel 0 or 1, "
+                "feel 1 with keep")
     return None
 
 
 def living_stake(pop: dict, seed: int, who=0, triggers: str = "self", feel: bool = True) -> dict:
     """The stake a new world records: the defaults, with `who` a number of villagers (that many working adults, one a
     household, those with the lowest scores on the world's own keyed stream `living:who`; 0 is everyone) or a list
-    of ids. `feel` (living-3): with the row that keeps and shows what villagers feel; without it, a living-2 world."""
-    cfg = {**LIVING_DEFAULTS, **LIVING_MORE, **(LIVING_FEEL if feel else {}), "triggers": triggers}
+    of ids. `feel` (living-3): with the row that keeps and shows what villagers feel; without it, a living-2 world.
+    triggers "wants" (mind-wants) brings its own row, and feel with it."""
+    wants = triggers == WANTS
+    cfg = {**LIVING_DEFAULTS, **LIVING_MORE, **(LIVING_FEEL if feel or wants else {}), **(LIVING_WANTS if wants else {}),
+           "triggers": triggers}
     if isinstance(who, list):
         cfg["who"] = sorted(set(who))
     elif who:
@@ -210,8 +259,9 @@ def living_stake(pop: dict, seed: int, who=0, triggers: str = "self", feel: bool
 
 
 # ---------------------------------------------------------------------- prompts
-def how(kind: str, wait: bool) -> str:
-    """A life call's "How you act": the reply's shape. `wait`: the villager sets its own moments (triggers self)."""
+def how(kind: str, wait: bool, aims: bool = False) -> str:
+    """A life call's "How you act": the reply's shape. `wait`: the villager sets its own moments (triggers self);
+    `aims` (mind-wants): it holds intentions instead."""
     lines = ["# How you act",
              "You are one person living in a village. This is your own life: what you want, and what you do about it, "
              "is up to you."]
@@ -219,7 +269,7 @@ def how(kind: str, wait: bool) -> str:
         shape = ['"thought":"..."', '"say_to":"NAME or nobody"', '"say":"..."', '"action":"..."',
                  '"target":"NAME or nobody"'] \
             + (['"wait_for":"see|noon|dusk|hungry|free|nothing"', '"wait_who":"NAME or nobody"', '"wait_do":"..."']
-               if wait else [])
+               if wait else []) + (['"aim_who":"NAME or nobody"', '"aim":"..."'] if aims else [])
         lines += ["Reply with JSON only: {" + ",".join(shape) + "}",
                   "- say_to and say: to speak, name one person who is here and awake, and put your words in say. They "
                   'hear exactly those words and may answer. To say nothing, use nobody and "".',
@@ -231,6 +281,10 @@ def how(kind: str, wait: bool) -> str:
             lines.append("- wait_for: a moment you want a turn at, to act on this: see (when wait_who is where you "
                          "are), noon, dusk, hungry, free (when your work is done), or nothing. wait_do: what you mean "
                          "to do then.")
+        if aims:
+            lines.append('- aim_who and aim: someone you now mean to do something about, and what, in a few words. '
+                         'It stays with you until you write "done" or "drop: why" as your aim for them. To change '
+                         'nothing, use nobody and "".')
     else:
         lines += ['Reply with JSON only: {"waits":[{"for":"see|noon|dusk|hungry|free","who":"NAME or nobody","do":"..."}]}',
                   "- waits: up to 3 moments today when you want to stop what you are doing and decide for yourself "
@@ -240,12 +294,13 @@ def how(kind: str, wait: bool) -> str:
 
 
 def life_prompt(agent: dict, state: dict, kind: str, wait: bool, situation: str, block: str, told=(),
-                promises=None, feel: str = "", lately: str = "") -> tuple[str, dict]:
-    """A life call's prompt: the engine's sections with people by name, the moments it waits for, then "# Now"."""
+                promises=None, feel: str = "", lately: str = "", aims: bool = False) -> tuple[str, dict]:
+    """A life call's prompt: the engine's sections with people by name, the moments it waits for (or, mind-wants, the
+    intentions it holds), then "# Now"."""
     files = render_files(agent, state, named=True)
     eps = sorted(agent["episodes"], key=lambda e: (-e["importance"], -e["tick"]))[:8]
     sections = {
-        "schema": how(kind, wait),
+        "schema": how(kind, wait, aims),
         "soul": files["soul.md"],
         "core": files["core.md"],
         "goals": files["goals.md"],
@@ -285,6 +340,12 @@ class Living:
 
     def _self_set(self, a: dict) -> bool:
         return self._life()["triggers"] in SELF_SET and self._alive(a)
+
+    def _wanting(self, a: dict) -> bool:
+        """mind-wants: whether `a`'s own turns come from what it holds (triggers "wants"), its needs and what was done
+        to it with them; a body a player holds is not."""
+        cfg = self._life()
+        return cfg is not None and cfg["triggers"] == WANTS and self._alive(a)
 
     def _name_ids(self, ids) -> dict:
         return {self.state["agents"][i]["name"]: i for i in ids}
@@ -327,14 +388,55 @@ class Living:
         return tick - set_t >= 6 and a["activity"] != "work" and a["override"] is None and a["intent"] is None
 
     def _life_wake(self, a: dict):
-        """A new day: moments waited for two days lapse."""
-        if self._life() is None:
+        """A new day: moments waited for two days lapse; and (mind-wants) an intention held `keep` days."""
+        cfg = self._life()
+        if cfg is None:
             return
         lf, tick = a["life"], self.state["tick"]
         lapsed = [t["event"] for t in lf["triggers"] if tick - t["tick"] > 2 * TICKS_PER_DAY]
         if lapsed:
             lf["triggers"] = [t for t in lf["triggers"] if tick - t["tick"] <= 2 * TICKS_PER_DAY]
             self._emit("life", "rule", a["id"], {"lapsed": lapsed}, lapsed)
+        for aim in [x for x in lf.get("aims", ()) if tick - x["since"] > cfg["keep"] * TICKS_PER_DAY]:
+            self._aim_end(a, aim, "lapsed", [aim["event"]])
+
+    # ------------------------------------------------------------------ mind-wants: the intentions it holds
+    def _aim_end(self, a: dict, aim: dict, why: str, parents, words: str = ""):
+        """An intention ends, as a `life` event citing why: the turn that wrote it done, dropped or changed, or set
+        one too many (crowded), or the intention itself (lapsed)."""
+        a["life"]["aims"].remove(aim)
+        self._emit("life", "rule", a["id"], {"aim_end": {"who": aim["who"], "why": why, "set": aim["event"],
+                                                         **({"words": words} if words else {})}}, parents)
+
+    def _aim_reply(self, a: dict, eid: int, who, text):
+        """A turn's aim_who and aim: an intention about that person in its own words, set (or changed: the one held
+        for them ends "changed"), or the one held ended "done" or "dropped" (the words after `drop` its why)."""
+        if who is None or who == a["id"] or not isinstance(text, str) or not text.split():
+            return
+        words, lf = " ".join(text.split()), a["life"]
+        held = next((x for x in lf["aims"] if x["who"] == who), None)
+        end = AIM_END.match(words)
+        if end:
+            if held is not None:
+                self._aim_end(a, held, "done" if end.group(1).lower() == "done" else "dropped", [eid],
+                              end.group(2)[:AIM_CHARS])
+            return
+        do = words[:AIM_CHARS]
+        if held is not None:
+            if held["do"] == do:
+                return
+            self._aim_end(a, held, "changed", [eid])
+        aim = {"who": who, "do": do, "since": self.state["tick"]}
+        aim["event"] = self._emit("life", "rule", a["id"], {"aim": dict(aim)}, [eid])
+        lf["aims"].append(aim)
+        if len(lf["aims"]) > self._life()["waits"]:
+            self._aim_end(a, lf["aims"][0], "crowded", [eid])
+
+    def _aims_block(self, a: dict) -> str:
+        """ "# What I mean to do": the intentions it holds, each with the one it is about and when it was set."""
+        agents, tick = self.state["agents"], self.state["tick"]
+        return "\n".join(["# What I mean to do"] + [f"- {agents[x['who']]['name']}: {x['do']} (set {when_words(x['since'], tick)})"
+                                                    for x in a["life"]["aims"]]) if a["life"]["aims"] else ""
 
     # ------------------------------------------------------------------ living-3: what it feels, kept by the ledger
     def _feels(self, a: dict) -> bool:
@@ -478,27 +580,44 @@ class Living:
         what = owed[0][0]["clauses"][owed[0][1]]["what"] if owed else self.events[held[-1]].data.get("owed") if held else None
         return bool(what) and any(what.values()) and self._has(a, what)
 
+    def _here(self, a: dict, o: dict, occupancy: dict) -> bool:
+        """Whether `o` is here as `a`'s turn will list them: the tick's perception of its place, or a player's body
+        in reach."""
+        return o["id"] in occupancy.get(a["place"], ()) \
+            or (o["id"] == self.state.get("player", {}).get("agent") and self._near(a, o))
+
+    def _where(self, a: dict, o: dict, occupancy: dict) -> str:
+        n = o["name"]
+        return f", and {n} is here with you" if self._here(a, o, occupancy) else f". {n} is not here; you could go and find them"
+
     def _tension(self, a: dict, occupancy: dict) -> dict | None:
-        """triggers "both": what the ledger wakes this villager for now, or None. Two tensions, each read off the
-        ledger alone, the most pressing first: someone awake broke a word to it and has not made good, or is late
-        with what they owe it; a promise of goods of its own to someone awake falls due within `soon` ticks and it
-        does not hold them. Someone here goes first (here as its turn will list them: the tick's perception of its
-        place, or a player's body in reach); for someone elsewhere it is woken only when nothing holds it, so it
-        could go and find them. The same tension wakes it at most once in `press` ticks."""
+        """triggers "both": what the ledger wakes this villager for now, or None: the first of _tension_cands not
+        pressed within `press` ticks."""
+        cfg, raised, tick = self._life(), a["life"]["raised"], self.state["tick"]
+        for _, who, key, text, cites in self._tension_cands(a, occupancy):
+            if tick - raised.get(key, -cfg["press"]) >= cfg["press"]:
+                return {"who": who, "key": key, "text": text, "cites": cites}
+        return None
+
+    def _tension_cands(self, a: dict, occupancy: dict) -> list:
+        """What the ledger wakes this villager for now, as (rank, who, key, words, cited event), the most pressing
+        first. Two tensions, each read off the ledger alone: someone awake broke a word to it and has not made good,
+        or is late with what they owe it; a promise of goods of its own to someone awake falls due within `soon`
+        ticks and it does not hold them. Someone here goes first (_here); for someone elsewhere it is woken only when
+        nothing holds it, so it could go and find them. The same tension wakes it at most once in `press` ticks."""
         if self._contract_params() is None:
-            return None
-        agents, tick, cfg, raised = self.state["agents"], self.state["tick"], self._life(), a["life"]["raised"]
+            return []
+        agents, tick, cfg = self.state["agents"], self.state["tick"], self._life()
         idle = a["activity"] != "work" and a["override"] is None and a["intent"] is None
-        present, held = occupancy.get(a["place"], ()), self.state.get("player", {}).get("agent")
         cands = []
         for o in agents:
             if o["id"] == a["id"] or o["asleep"]:
                 continue
             n = o["name"]
-            here = o["id"] in present or (o["id"] == held and self._near(a, o))
+            here = self._here(a, o, occupancy)
             if not here and not idle:
                 continue
-            where = f", and {n} is here with you" if here else f". {n} is not here; you could go and find them"
+            where = self._where(a, o, occupancy)
             broken = self._unmended(o["id"], a["id"])
             late = [(r, i) for r, i in self._owed(o["id"], a["id"])
                     if r["clauses"][i]["due"] < tick and r["clauses"][i]["kind"] != "come"]
@@ -516,10 +635,87 @@ class Living:
                 cands.append((1 if here else 3, o["id"], f"owing:{o['id']}",
                               f"you owe {n} {offer_side(c['what'])} {self._plan_x(c, True)}, and you do not have it"
                               + where, mine[0][0]["id"]))
-        for _, who, key, text, cites in sorted(cands):
-            if tick - raised.get(key, -cfg["press"]) >= cfg["press"]:
-                return {"who": who, "key": key, "text": text, "cites": cites}
-        return None
+        return sorted(cands)
+
+    def _want(self, a: dict, occupancy: dict) -> dict | None:
+        """mind-wants: what a wanting villager's own turn is for now, or None. Each is something it holds, an engine
+        fact with a pressure its own traits and need weights set: a tension of the ledger's (owed: 600 + (1000 -
+        agreeableness) / 4; owing: 600 + conscientiousness / 4); an intention it holds about someone awake (500 +
+        conscientiousness / 4); what someone just did to it (an occasion of IMPULSES not yet taken up, at its own
+        salience, gated as every occasion is); someone it feels strongly about here (Sim._notice, at its salience,
+        once a person a day); a need past its line (hunger at the hunger occasion's line, 550 +
+        deliberation_threshold / 3, with no food: its value / 2 + the hunger weight; fatigue from 800 - the rest
+        weight: its value / 2 + the rest weight; loneliness from the social habit's line, 600 - extraversion / 3,
+        less half the belonging weight: its value / 2 + the belonging weight); an adult of its family awake, with no
+        food and hungry from KIN_LINE - kin_care / 2 (never under the meal line), while it holds KIN_SPARE food or
+        more (its hunger / 2 + the kin_care weight; a child or elder the household feeds by rule from that food).
+        Someone here (or no one: a need) goes before someone elsewhere; then the most pressing. A tension, an intention or a need wakes it at most once in
+        `press` ticks (an intention not within `press` of being set); an occasion once, as it is taken up. An
+        intention about someone elsewhere wakes it only when nothing holds it, as a tension does; what someone did
+        wakes it wherever they are."""
+        from .sim import OCCASIONS
+        cfg, lf, tick, agents = self._life(), a["life"], self.state["tick"], self.state["agents"]
+        t, w, n, raised = a["traits"], a["need_weights"], a["needs"], lf["raised"]
+        pressed = lambda key, since=None: tick - max(raised.get(key, -cfg["press"]),  # noqa: E731
+                                                       -cfg["press"] if since is None else since) >= cfg["press"]
+        idle = a["activity"] != "work" and a["override"] is None and a["intent"] is None
+        cands = []  # (rank, -pressure, key, the want)
+        for rank, who, key, text, cites in self._tension_cands(a, occupancy):
+            if pressed(key):
+                p = 600 + ((1000 - t["agreeableness"]) if key.startswith("owed:") else t["conscientiousness"]) // 4
+                cands.append((int(rank >= 2), -p, key, {"when": "tension", "who": who, "key": key, "cites": cites,
+                                                        "pressure": p, "text": text}))
+        for aim in lf["aims"]:
+            o, key = agents[aim["who"]], f"aim:{aim['who']}"
+            here = self._here(a, o, occupancy)
+            if not o["asleep"] and (here or idle) and pressed(key, aim["since"]):
+                p = 500 + t["conscientiousness"] // 4
+                cands.append((int(not here), -p, key, {
+                    "when": "aim", "who": o["id"], "key": key, "cites": aim["event"], "pressure": p, "do": aim["do"],
+                    "text": f"about {o['name']}, you meant to: {aim['do']} (set {when_words(aim['since'], tick)})"
+                            + self._where(a, o, occupancy)}))
+        occ = a["occasion"]
+        if occ and occ["why"] in IMPULSES and occ["who"] not in (None, a["id"]) and tick - occ["tick"] < OCCASION_TICKS:
+            o = agents[occ["who"]]
+            cands.append((int(not self._here(a, o, occupancy)), -occ["salience"], f"{occ['why']}:{o['id']}", {
+                "when": "want", "kind": occ["why"], "who": o["id"], "key": f"{occ['why']}:{o['id']}",
+                "cites": occ["event"], "pressure": occ["salience"],
+                "text": OCCASIONS[occ["why"]].format(who=o["name"], detail=occ["detail"]) + self._where(a, o, occupancy)}))
+        seen = self._notice(a, occupancy, mark=False)  # someone it feels strongly about is here, once a day each
+        if seen is not None:
+            o = agents[seen["who"]]
+            cands.append((0, -seen["salience"], f"person:{o['id']}", {
+                "when": "want", "kind": "person", "who": o["id"], "key": f"person:{o['id']}", "cites": seen["event"],
+                "pressure": seen["salience"], "text": OCCASIONS["person"].format(who=o["name"], detail=seen["detail"])}))
+        needs = []
+        if a["inv"]["food"] == 0 and n["hunger"] >= 550 + a["cognition"]["deliberation_threshold"] // 3:
+            needs.append(("hunger", "hungry_coin" if a["inv"]["coin"] >= self._price() else "hungry", w["hunger"],
+                          a["last_food_loss_event"]))
+        if n["fatigue"] >= 800 - w["rest"]:
+            needs.append(("fatigue", "tired", w["rest"], None))
+        if n["loneliness"] >= 600 - t["extraversion"] // 3 - w["belonging"] // 2:
+            needs.append(("loneliness", "lonely", w["belonging"], None))
+        for need, kind, weight, cites in needs:
+            key = "hungry" if need == "hunger" else kind
+            if pressed(key):
+                p = n[need] // 2 + weight
+                cands.append((0, -p, key, {"when": "want", "kind": kind, "who": None, "key": key, "cites": cites,
+                                           "pressure": p, "need": n[need],
+                                           "text": WANT_SAID.get(kind) or OCCASIONS[kind]}))
+        if a["inv"]["food"] >= KIN_SPARE:  # kin in need (Neon's agency read, 2026-12-11 13:24Z: kin_care moved nothing)
+            for m in self.state["families"][a["family"]]["members"]:
+                o, key = agents[m], f"{KIN}:{m}"
+                if m == a["id"] or o["asleep"] or o["inv"]["food"] or o["role"] in ("child", "elder") \
+                        or o["needs"]["hunger"] < kin_line(w):
+                    continue
+                here = self._here(a, o, occupancy)
+                if (here or idle) and pressed(key):
+                    p = o["needs"]["hunger"] // 2 + w["kin_care"]
+                    cands.append((int(not here), -p, key, {
+                        "when": "want", "kind": KIN, "who": m, "key": key, "cites": None, "pressure": p,
+                        "need": o["needs"]["hunger"],
+                        "text": f"{o['name']} of your family is hungry and has no food" + self._where(a, o, occupancy)}))
+        return min(cands, key=lambda c: c[:3])[3] if cands else None
 
     def _view_life(self, a: dict, occupancy: dict, extra=()) -> tuple[dict, dict]:
         """A life call's view: the engine's, with the people it may name (by name) and the layer's own state."""
@@ -528,7 +724,8 @@ class Living:
         lf = a["life"]
         ids = {k["id"] for k in view["kin"]} | {p["id"] for p in view["present"]} \
             | set(shown_relationships(a, self.state, True)) \
-            | {t["who"] for t in lf["triggers"] if t["who"] is not None} | {i for i in extra if i is not None}
+            | {t["who"] for t in lf["triggers"] if t["who"] is not None} | {i for i in extra if i is not None} \
+            | {x["who"] for x in lf.get("aims", ())}
         held = self.state.get("player", {}).get("agent")
         if held is not None and self._near(a, agents[held]):
             ids.add(held)
@@ -537,7 +734,7 @@ class Living:
         view["people"] = sorted(ids)
         view["life"] = {"wait": int(self._self_set(a)), "people": list(people),
                         "triggers": json.loads(json.dumps(lf["triggers"])), "turns": lf["turns"],
-                        "alive": int(self._alive(a))}
+                        "alive": int(self._alive(a)), **({"aims": 1} if self._wanting(a) else {})}
         return view, people
 
     def _life_file(self, a: dict, kind: str, view: dict, situation: str, parents, spec: dict):
@@ -545,8 +742,10 @@ class Living:
         mine = self._own_promises(a) if "contracts" in self.state else None
         about = self._dawn_about(a) if kind == "dawn" else view["life"].get("who")  # living-3: about whom the turn is;
         # core-outcome (Steering 2026-12-11 04:52Z): a dawn, about those its latest causes name, with their Why lines
-        prompt, counts = life_prompt(a, self.state, kind, self._self_set(a), situation, self._waits_block(a), told, mine,
-                                     self._feel_block(a, about), self._lately(a, view["life"].get("who")))
+        wanting = self._wanting(a)  # mind-wants: the intentions it holds where the moments it waits for were
+        prompt, counts = life_prompt(a, self.state, kind, self._self_set(a), situation,
+                                     self._aims_block(a) if wanting else self._waits_block(a), told, mine,
+                                     self._feel_block(a, about), self._lately(a, view["life"].get("who")), wanting)
         req = MindRequest(kind, a["id"], self.state["tick"], prompt, prompt_hash(prompt),
                           json.loads(json.dumps(view)), attempt=ATTEMPT[kind])
         return req, list(parents), sum(counts.values()), spec
@@ -665,7 +864,7 @@ class Living:
         day = tick // TICKS_PER_DAY
         if lf["day"] != day:
             lf.update({"day": day, "turns": 0, "replies": 0})
-        cause = who = detail = fired = None
+        cause = who = detail = fired = wkind = None
         parents, depth = [], 0
         heard = lf["heard"]
         if heard is not None:
@@ -692,6 +891,21 @@ class Living:
                     tid = self._emit("trigger", "rule", a["id"], {"when": "tension", "who": tn["who"], "do": "",
                                                                   "key": tn["key"], "cites": tn["cites"]}, [tn["cites"]])
                     cause, who, detail, parents = "tension", tn["who"], tn["text"], [tid]
+            if cause is None and cfg["triggers"] == WANTS:  # mind-wants: only what it holds wakes it (_want)
+                wn = self._want(a, occupancy)
+                if wn is not None:
+                    if wn["when"] == "want" and wn["kind"] in IMPULSES:
+                        a["occasion"] = None  # what was done to it is taken up by its turn, as a deliberation's is
+                    elif wn["when"] == "want" and wn["kind"] == "person":
+                        a["noticed"]["ids"].append(wn["who"])  # noticed, as a deliberation notices them: once a day
+                    else:
+                        lf["raised"][wn["key"]] = tick
+                    tid = self._emit("trigger", "rule", a["id"], {
+                        "when": wn["when"], **({"kind": wn["kind"]} if "kind" in wn else {}), "who": wn["who"],
+                        "do": wn.get("do", ""), "key": wn["key"], "cites": wn["cites"], "pressure": wn["pressure"],
+                        **({"need": wn["need"]} if "need" in wn else {})}, [wn["cites"]] if wn["cites"] is not None else [])
+                    cause, who, detail, parents = wn["when"], wn["who"], wn["text"], [tid]
+                    wkind = wn.get("kind")
             if cause is None and cfg["triggers"] in SELF_SET:
                 fired = next((tr for tr in lf["triggers"] if self._fired(a, tr)), None)
                 if fired is not None:
@@ -726,14 +940,15 @@ class Living:
         name = agents[who]["name"] if who is not None else ""
         view["life"].update({"why": cause, "who": who, "detail": detail, "depth": depth, "offer": offer,
                              "say_to": list(say_to), **({"owes": [agents[i]["name"] for i in owes]} if owes else {}),
-                             **({"who_name": name} if cause == "tension" else {})})
+                             **({"who_name": name} if cause in ("tension", "want", "aim") and who is not None else {}),
+                             **({"kind": wkind} if wkind is not None else {})})
         when = {"noon": "it is noon", "dusk": "it is dusk", "hungry": "you are hungry", "free": "your work is done",
                 "see": f"{name} is here with you"}
         reason = {"spoken": f'{name} said to you: "{detail}"',
                   "arrived": f"you set out to find {name}, and you are with them now" + (f" (you meant to: {detail})" if detail else ""),
                   "trigger": (f"{when[fired['when']]}, a moment you were waiting for" + (f" (you meant to: {detail})" if detail else ""))
                   if fired is not None else "",
-                  "tension": detail or "",
+                  "tension": detail or "", "want": detail or "", "aim": detail or "",
                   "beat": "time has passed, and it is your turn to decide what to do next"}[cause]
         doing = VERBS.get(a["activity"], {}).get("words", {}).get("now", a["activity"].capitalize())
         clauses = {**action_clauses(self._price()), **TURN_CLAUSES}
@@ -767,6 +982,8 @@ class Living:
             tr = self._trigger(a, out["wait_for"], ctx["people"].get(name("wait_who")), out.get("wait_do"), eid)
             if tr is not None:
                 self._emit("life", "rule", a["id"], {"wait": tr}, [eid])
+        if self._wanting(a):  # mind-wants: an intention set, changed or ended in the turn's own words
+            self._aim_reply(a, eid, ctx["people"].get(name("aim_who")), out.get("aim"))
         says, action = out.get("say"), out.get("action")
         says = says if isinstance(says, str) and says.strip() else None
         target = ctx["people"].get(name("target"))

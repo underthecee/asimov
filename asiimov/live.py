@@ -1541,9 +1541,11 @@ def main(argv=None):
     ap.add_argument("--living-who", type=int, default=0,
                     help="with --living: how many villagers have turns of their own (working adults, one a household, "
                          "picked by the seed); 0 is everyone")
-    ap.add_argument("--living-triggers", choices=["self", "clock", "both"], default="self",
+    ap.add_argument("--living-triggers", choices=["self", "clock", "both", "wants"], default="self",
                     help="with --living: a turn at moments the villager sets (self), those and the ledger's own tensions "
-                         "(both: a word broken to it, a word of its own falling due), or every 3 hours (clock)")
+                         "(both: a word broken to it, a word of its own falling due), every 3 hours (clock), or only "
+                         "from what it holds (wants: the ledger's tensions, what was done to it, its needs, and the "
+                         "intentions it sets and keeps until done or dropped; no dawn and no clock moments)")
     ap.add_argument("--goods-work", action="store_true",
                     help="make-work-real step 2, a new world only, with --goods: work is a timed act on a thing in the "
                          "world. Woodcutters (a new trade) cut wood from trees that regrow, farmers work field plots, "

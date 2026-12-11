@@ -142,8 +142,31 @@ class StubMind:
                             "action": "talk" if "talk" in lf["offer"] else "wait"})
             elif why in ("trigger", "beat") and "seek" in lf["offer"] and people and t["extraversion"] > 500:
                 out.update({"action": "seek", "target": people[(req.agent_id + req.tick) % len(people)]})
+            elif why == "want" and lf.get("kind") == "kin" and lf.get("who_name"):  # mind-wants: kin in need get
+                who = lf["who_name"]                                                 # food where they are, or a walk
+                if who in here and "give_food" in lf["offer"]:
+                    out.update({"say_to": who, "say": "You look hungry. Take this.", "action": "give_food",
+                                "target": who})
+                elif "seek" in lf["offer"]:
+                    out.update({"action": "seek", "target": who})
+            elif why in ("want", "aim") and lf.get("who_name"):  # mind-wants: what someone did to it, or what it
+                who = lf["who_name"]                                # meant to do about them: a word, or a walk to them
+                if who in here:
+                    out.update({"say_to": who, "say": "About what passed between us.",
+                                "action": "talk" if "talk" in lf["offer"] else "wait", "target": who})
+                elif "seek" in lf["offer"] and t["extraversion"] > 300:
+                    out.update({"action": "seek", "target": who})
+            elif why == "want":  # and a need: food it can buy, rest, or company
+                act = {"hungry_coin": "buy_food", "tired": "rest", "lonely": "socialize"}.get(lf.get("kind"))
+                out["action"] = act if act in lf["offer"] else "wait"
             if lf["wait"]:
                 out.update({"wait_for": "nothing", "wait_who": "nobody", "wait_do": ""})
+            if lf.get("aims"):  # an intention: set about whoever the turn is about, then done once acted on where
+                who = lf.get("who_name") or "nobody"  # they are, or dropped by the careless when they are not
+                aim = "" if who == "nobody" else "done" if why == "aim" and who in here else \
+                    "drop: they are out of reach" if why == "aim" and t["conscientiousness"] < 400 else \
+                    "" if why == "aim" else "see this through with them"
+                out.update({"aim_who": who if aim else "nobody", "aim": aim})
         elif req.kind == "yesno":  # typed-acts: a stub can't read a line. A stand-in for tests and sizing, not a
             # mind: a line that opens with the word yes or no is that answer, and any other is neither
             m = re.match(r"\s*(yes|no)\b", v["read"]["line"].lower())
