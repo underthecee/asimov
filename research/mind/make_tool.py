@@ -12,7 +12,10 @@ import sys
 BASE, OUT = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 src = BASE.read_text()
 base_sha = hashlib.sha256(src.encode()).hexdigest()
-BASES = {"692e27cd": "v4-7", "f83c6c7e": "v4-8"}  # v4-8 (standing since 2026-12-11 14:14Z): the same anchors
+BASES = {"692e27cd": "v4-7", "f83c6c7e": "v4-8",  # v4-8 (standing since 2026-12-11 14:14Z): the same anchors
+         "2797b320": "v4-9"}  # v4-9 (standing since 15:12:57Z): the same anchors, and its Log already voids the player's
+#   half of a meeting once the villager's clause broke, so v4-8-wants-b's reading of it is left out on it
+BASE = BASES[base_sha[:8]]
 assert base_sha[:8] in BASES, base_sha
 
 
@@ -280,11 +283,12 @@ out = patch(out, '''            for wb in secs.get("# What I am waiting for", []
 # interpret check already skips it (its "What stands between them now:"); life_said did not, and read the void half as
 # open (debt/ledger_missing and _extra on wall small34's seed 3 fake fly world at e09e6e9: Rolu Kata's turns after
 # contract 6883's breach at tick 403). A world where this never happens reads the same under either tool.
-out = patch(out, '''                    if c["by"] == by and c["to"] == to and c["state"] == "open" and c["kind"] == "come"]
+if BASE in ("v4-7", "v4-8"):
+    out = patch(out, '''                    if c["by"] == by and c["to"] == to and c["state"] == "open" and c["kind"] == "come"]
 ''', '''                    if c["by"] == by and c["to"] == to and c["state"] == "open" and c["kind"] == "come"
                     and not (c.get("mine") and any(x["state"] == "broken" for x in rec["clauses"]))]
 ''', where="replace")
-out = patch(out, "v4-7-wants (the mind thread, 2026-12-11; Steering 12:53Z", '''\
+    out = patch(out, "v4-7-wants (the mind thread, 2026-12-11; Steering 12:53Z", '''\
 v4-8-wants-b (the mind thread, 2026-12-11 14:40Z): v4-8-wants with one reading fixed in the living turn's ledger lines
 (`debt/ledger_...`): the player's half of a meeting is not open once the villager's clause of it broke (the engine
 voids it, Contracts._mine_after, as v4-8's interpret check already reads it).
@@ -330,5 +334,129 @@ out = patch(out, "    def interp_run(self, prompt, sp, li, eid, tick, idx):\n", 
                 gv.group(0), gv.group(0).replace(f" {gv.group(1)} ", f" {int(gv.group(1)) + 1} ", 1), 1), c2)
 
 ''')
+# -- v4-8-wants-c (2026-12-11 15:10Z; Phase 4 step 1, the contracts key `cause`; lesson L64): a wanting villager's turn
+# about a promise of its own that its rule asked it about (Contracts._keep_decide's `deciding`), and the `keep` it asks
+out = patch(out, "v4-8-wants-b (the mind thread, 2026-12-11 14:40Z)" if BASE != "v4-9" else
+            "v4-7-wants (the mind thread, 2026-12-11; Steering 12:53Z", ("""\
+v4-8-wants-c (the mind thread, 2026-12-11 15:10Z; Phase 4 step 1, joon 13:49Z, plan/three-cores-steering.md; lesson
+L64): v4-8-wants-b with the lines""" if BASE != "v4-9" else """\
+v4-9-wants-c (the mind thread, 2026-12-11 15:25Z; Phase 4 step 1, joon 13:49Z, plan/three-cores-steering.md; lesson
+L64): v4-9 with v4-7-wants' lines, and the lines""") + ''' of the contracts key `cause` (promises kept or broken from a cause). A wanting
+villager's turn about a promise of its own, "Why it is your turn: you promised <the clause in the ledger's words at the
+prompt's tick>, and whether you keep your word is up to you.", against the `trigger` the log filed for it at that tick
+(kind promise, key promise:<contract>:<clause>, citing the `deciding` the rule logged for that clause, and nothing
+else): the clause open, owed by the villager to whom the trigger names (never the player's half of a meeting), asked
+before the prompt and not yet decided, the prompt's tick before the ask's `until`, in a world with the key, and not
+within `press` ticks of the same want's last wake (`life/promise_...`). The reply shape asks "keep", with its line, in
+that turn and in no other prompt (`life/keep_...`). Plants: the promise's day and whom; the shape dropped, or stray.
+
+''')
+out = patch(out, "        self.hands = collections.defaultdict(list)  # living-3: said id -> [mind_hands events reading it]\n",
+            '''        self.asking, self.decided = {}, {}  # v4-8-wants-c: (contract, clause) -> its `deciding`, its `resolved`
+        self.cause = bool((pop.get("stakes", {}).get("contracts") or {}).get("cause"))  # v4-8-wants-c: the key
+''', where="after")
+out = patch(out, '''        if k == "tell":
+            self.tells[(e.actor, d["to"], d["for"])].append(i)
+''', '''        if k == "deciding":  # v4-8-wants-c: the rule asked a wanting villager about a promise of its own
+            self.asking[(d["contract"], d["clause"])] = i
+        elif k == "resolved":  # v4-8-wants-c: and the promise was decided, by its turn or by its rule
+            self.decided[(d["contract"], d["clause"])] = i
+''')
+out = patch(out, "def side_words(side, yours=False):\n", r'''def promise_words(c, w, now):
+    """v4-8-wants-c: a clause owed to `w`, as its owner's own turn about it says it at tick `now`
+    (Contracts._promise_words): a come, or goods brought to a place and hour, "you promised to <the ledger's verb>
+    <its place and time>"; goods handed, "you promised w <goods> <due>". None where the goods hold things."""
+    side = side_words(c["what"]) if c["kind"] != "come" else ""
+    if side is None:
+        return None
+    if "at" in c or c["kind"] == "come":
+        verb = plan_verb(c, w) if c["kind"] == "come" else f"bring {w} {side}"
+        return f"you promised to {verb} {cdue(c, c['due'], now)}"
+    return f"you promised {w} {side} {cdue(c, c['due'], now)}"
+
+
+''')
+out = patch(out, "    def waiting(self, h, body, ctx):\n", r'''    def promise_turn(self, h, why, ctx):
+        """v4-8-wants-c: a wanting turn about a promise of its own (see v4-8-wants-c above). Returns whom it is about."""
+        L, i, t, cfg = self.log, ctx["idx"], ctx["tick"], self.log.living
+        self.cov["life/want_promise"] += 1
+        trs = [e for e in L.evs(t, i, ("trigger",)) if e.actor == h and e.data["when"] in ("want", "aim")]
+        e = trs[-1] if trs else None
+        who = e.data.get("who") if e is not None else None
+
+        def bad(code, why_=""):
+            self.bad("life", "promise_" + code, why[:240], ctx, why_)
+            return who
+        if cfg["triggers"] != "wants" or not L.cause:
+            return bad("no_key", f"triggers {cfg['triggers']}, cause {L.cause}")
+        if e is None or e.data.get("kind") != "promise":
+            return bad("no_trigger", f"log: {e.data if e is not None else None}")
+        km = re.fullmatch(r"promise:(\d+):(\d+)", str(e.data.get("key")))
+        rec = L.contracts.get(int(km.group(1))) if km else None
+        if rec is None or int(km.group(1)) >= i or int(km.group(2)) >= len(rec["clauses"]):
+            return bad("no_clause", f"key {e.data.get('key')}")
+        cid, k = int(km.group(1)), int(km.group(2))
+        c = rec["clauses"][k]
+        if (c["by"], c["to"]) != (h, who) or c["state"] != "open" or c.get("mine"):
+            return bad("not_owed", f"clause {c['by']}->{c['to']} {c['state']}{' mine' if c.get('mine') else ''}")
+        ask = L.asking.get((cid, k))
+        if ask is None or ask >= i or e.data.get("cites") != ask or e.parents != [ask] or L.ev[ask].actor != h:
+            return bad("no_ask", f"deciding {ask}; the trigger cites {e.data.get('cites')}, parents {e.parents}")
+        dec = L.decided.get((cid, k))
+        if dec is not None and dec < i:
+            return bad("decided", f"resolved at event {dec}")
+        if t >= L.ev[ask].data["until"]:
+            return bad("past_until", f"until tick {L.ev[ask].data['until']}")
+        earlier = [L.ev[j] for j in L.wanted.get((h, e.data.get("key")), []) if j < e.id]
+        if earlier and t - earlier[-1].tick < cfg["press"]:
+            return bad("too_soon", f"last at tick {earlier[-1].tick}")
+        want = promise_words(c, L.names[who], t)
+        if want is None:
+            self.cov["life/want_promise_unread"] += 1
+        elif why != f"Why it is your turn: {want}, and whether you keep your word is up to you.":
+            return bad("words", f"log: {want}")
+        self.ok("life")
+        return who
+
+''')
+out = patch(out, '''        if not m1 and not alive:
+            self.bad("life", "turn_not_living", why[:200], ctx, "an own turn of a body the stake doesn't name, or a held one")
+''', r'''        m12 = re.match(r"^Why it is your turn: you promised .+, and whether you keep your word is up to you\.$", why)
+        if "prompt" in ctx:  # v4-8-wants-c: a promise turn's reply shape asks "keep", with its line, and no other does
+            self.cov["life/keep_shape"] += 1
+            has, line = '"keep":"yes|no"' in ctx["prompt"], KEEP_LINE in ctx["prompt"]
+            if has != line:
+                self.bad("life", "keep_line", why[:200], ctx, f"shape {has}, line {line}")
+            elif has != bool(m12):
+                self.bad("life", "keep_stray" if has else "keep_missing", why[:200], ctx)
+            else:
+                self.ok("life")
+''')
+out = patch(out, "        elif m7 or m8 or m9 or need or m11:  # v4-7-wants\n", '''\
+        elif m12:  # v4-8-wants-c
+            who = self.promise_turn(h, why, ctx)
+''')
+out = patch(out, "HUNGER_OCC = {\"you are hungry and have no food\": False,", '''\
+KEEP_LINE = "- keep: yes if you will keep the promise this turn is about, no if you will not."  # v4-8-wants-c
+''')
+out = patch(out, r'''        gv = re.search(r"\nWhy it is your turn: \S+ \S+ gave you (\d+) ", body)
+''', r'''        pm = re.search(r"\nWhy it is your turn: you promised (.+), and whether you keep your word is up to you\.\n", body)
+        if pm:  # v4-8-wants-c
+            pw = pm.group(1)
+            wm = re.search(r"(today|tomorrow|on Day (\d+))$", pw)
+            if wm:
+                alt = "tomorrow" if wm.group(1) == "today" else "today" if wm.group(1) == "tomorrow" \
+                    else f"on Day {int(wm.group(2)) + 1}"
+                self._try("life/promise_when", C.life, agent, kind, body.replace(pw, pw[:wm.start()] + alt, 1), c2)
+            sw = self._swap_name(pw)
+            if sw:
+                self._try("life/promise_who", C.life, agent, kind, body.replace(pw, sw, 1), c2)
+            self._try("life/keep_missing", C.life, agent, kind, body, {**c2, "prompt": c2["prompt"].replace(
+                ',"keep":"yes|no"', "", 1).replace("\n" + KEEP_LINE, "", 1)})
+        elif C.log.cause:
+            self._try("life/keep_stray", C.life, agent, kind, body, {**c2, "prompt": c2["prompt"].replace(
+                '"aim":"..."', '"aim":"...","keep":"yes|no"', 1) + "\n" + KEEP_LINE})
+''')
+
 OUT.write_text(out)
 print(base_sha[:8], "->", hashlib.sha256(out.encode()).hexdigest()[:8])

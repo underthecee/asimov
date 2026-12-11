@@ -87,7 +87,7 @@ class LiveRunner:
                  voice: bool = False, contracts: bool = False, come: bool = False, propose: bool = False,
                  vows: bool = False, meet: bool = False, hearsay: bool = False, between: bool = False,
                  plans: bool = False, plans_mine: bool = False, plans_bring: bool = False, goods: dict | None = None,
-                 free: bool = False, stride: int = 0, living: dict | None = None):
+                 free: bool = False, stride: int = 0, living: dict | None = None, cause: bool = False):
         self.out = out
         self.mind = mind
         if os.path.exists(os.path.join(out, "events.jsonl")):
@@ -99,7 +99,7 @@ class LiveRunner:
                                      voice=voice, contracts=contracts, come=come, propose=propose, vows=vows,
                                      meet=meet, hearsay=hearsay, between=between, plans=plans,
                                      plans_mine=plans_mine, plans_bring=plans_bring, goods=goods, free=free,
-                                     stride=stride, living=living)
+                                     stride=stride, living=living, cause=cause)
             self.reopened = False
         self.sim = self.run.sim
         self.intents: dict[str, dict] = {}  # intent id -> {status, tick, slot, act, event | reason}
@@ -1505,6 +1505,10 @@ def main(argv=None):
                     help="plans-2b, a new world only, with --contracts-plans: a villager's reply that promises to bring "
                          "you food or coin later is held, with the place and the time the words name. Not part of "
                          "--sandbox until its words read passes")
+    ap.add_argument("--contracts-cause", action="store_true",
+                    help="Phase 4 step 1, a new world only, with --contracts: whether a villager keeps a promise comes "
+                         "from a cause, never a roll: a living villager under --living-triggers wants decides on its "
+                         "own turn, any other by its rule. Not part of --sandbox")
     ap.add_argument("--contracts-plans-mine", action="store_true",
                     help="plans-2a, a new world only, with --contracts-plans: a meeting at a place your own line names "
                          "is your word too: a villager that waits its hour alone holds your broken word, which you "
@@ -1711,6 +1715,8 @@ def main(argv=None):
         raise SystemExit("--contracts-plans-mine goes with --contracts-plans")
     if args.contracts_plans_bring and not args.contracts_plans:
         raise SystemExit("--contracts-plans-bring goes with --contracts-plans")
+    if args.contracts_cause and not args.contracts:
+        raise SystemExit("--contracts-cause goes with --contracts: it is a part of that stake")
     for part in ("stall", "purse", "choose", "work", "wear", "split", "side"):  # before a world is made: a refusal leaves no folder behind
         if getattr(args, f"goods_{part}") and not args.goods:
             raise SystemExit(f"--goods-{part} goes with --goods: it is a part of that stake")
@@ -1731,7 +1737,8 @@ def main(argv=None):
                         goods=goods_stake(args.goods_stall, args.goods_purse, args.goods_choose, args.goods_work,
                                           args.goods_wear, args.goods_split, args.goods_side) if args.goods else None,
                         free=args.hold_free, stride=args.hold_stride,
-                        living={"who": args.living_who, "triggers": args.living_triggers} if args.living else None)
+                        living={"who": args.living_who, "triggers": args.living_triggers} if args.living else None,
+                        cause=args.contracts_cause)
     preset = "; --sandbox sets it, so reopen this world without --sandbox" if args.sandbox else ""
     if args.contracts and "contracts" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --contracts; it applies to a new world{preset}")
@@ -1781,6 +1788,8 @@ def main(argv=None):
         raise SystemExit(f"{args.out} was started without --contracts-plans-mine; it applies to a new world{preset}")
     if args.contracts_plans_bring and not runner.sim.state.get("stakes", {}).get("contracts", {}).get("plans_bring"):
         raise SystemExit(f"{args.out} was started without --contracts-plans-bring; it applies to a new world")
+    if args.contracts_cause and not runner.sim.state.get("stakes", {}).get("contracts", {}).get("cause"):
+        raise SystemExit(f"{args.out} was started without --contracts-cause; it applies to a new world")
     if args.contracts_between and not runner.sim.state.get("stakes", {}).get("contracts", {}).get("between"):
         raise SystemExit(f"{args.out} was started without --contracts-between; it applies to a new world{preset}")
     params = runner.sim._talk_params()
@@ -1815,7 +1824,7 @@ def main(argv=None):
           f"engine {ENGINE_VERSION}, consent {consent}{', typed' if params['typed'] else ''}"
           f"{''.join(w for k, w in (('answers', ', typed answers'), ('hands', ', typed gifts'), ('buy', ', typed buys')) if params[k])}"
           f"{', relay' + ''.join(w for k, w in (('voice', ' with voice'), ('come', ' and come'), ('hearsay', ' and hearsay')) if k in relay) if relay else ''}"
-          f"{', contracts' + ''.join(w for k, w in (('propose', ' with propose'), ('vows', ' and vows'), ('between', ' and between'), ('plans', ' and plans'), ('plans_mine', ' and my half'), ('plans_bring', ' and bring')) if contracts.get(k)) if contracts is not None else ''}"
+          f"{', contracts' + ''.join(w for k, w in (('propose', ' with propose'), ('vows', ' and vows'), ('between', ' and between'), ('plans', ' and plans'), ('plans_mine', ' and my half'), ('plans_bring', ' and bring'), ('cause', ' and causes')) if contracts.get(k)) if contracts is not None else ''}"
           f"{', talk at work' if runner.sim._meet_work() else ''}, "
           f"ws://{args.host}:{args.port}/", file=sys.stderr, flush=True)
     narrator = narrator_from_args(args, kind)
