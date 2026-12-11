@@ -609,12 +609,17 @@ class Talk:
     def _quote_settle(self, x: dict, t: dict, q: dict, yes: int | None, cite: list) -> int:
         """two-step buy: the player's answer to `x`'s quote. A yes is the sale, checked again now (both together,
         the seller still has food to spare, the buyer the coin still due), at the quote's price less what the line
-        handed over; a no, a lapse or a release moves nothing, and a gift the line handed over goes back."""
-        if yes == 1:
+        handed over; a no, a lapse or a release moves nothing, and a gift the line handed over goes back. A yes from
+        a body that has parted from the seller was never said (Talk._answer files it "not together"), so it is no
+        sale: the quote ends "not together", as an ask's does when the two have parted (mind thread 2026-12-11
+        20:23Z: it settled as a failed sale, a `deal` citing a yes that went nowhere)."""
+        apart = yes == 1 and not self._near(x, t)
+        if yes == 1 and not apart:
             return self._settle_talk(x, {"who": t["id"], "event": q["line"]}, q["event"], "yes", None, q["decided"],
                                      bought=q["price"], paid=q["paid"], gift=q["gift"], cites=cite[1:])
-        rid = self._receipt(x, q["src"], SELL_TO, False, "declined" if len(cite) > 1 else "not taken",  # the player's no;
-                            extra={"to": t["id"]}, parents=cite)  # else it lapsed, or the body was let go
+        rid = self._receipt(x, q["src"], SELL_TO, False,  # the player's no; else it lapsed, or the body was let go
+                            "not together" if apart else "declined" if len(cite) > 1 else "not taken",
+                            extra={"to": t["id"]}, parents=cite)
         self._buy_back(x, t, rid, q["gift"])
         return rid
 

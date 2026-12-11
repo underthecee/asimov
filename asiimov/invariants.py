@@ -369,7 +369,9 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
     the answer the quote cites. A line whose quote stands has nothing handed back yet; one whose quote was refused,
     lapsed or failed hands its gift back where that ended. And (Steering 2026-12-11 01:56Z) no quote answers a line
     that its `hands` reading read as plain talk (telling, or other): a plain reading may veto an act, never cause one.
-    And (Steering 2026-12-11 04:03Z) no quote is spoken that no sell_to ask holds."""
+    And (Steering 2026-12-11 04:03Z) no quote is spoken that no sell_to ask holds. And (mind thread 2026-12-11 20:23Z)
+    a quote that a said yes answered ends in its sale, while a yes the buyer filed "not together" (the two had parted,
+    so nothing was said) is no yes: the quote ends "not together" with no sale, and nothing else ends one so."""
     from .sim_typed import PLAIN_ACTS
     out = []
     filed = {e.parents[0] for e in events[start:] if e.kind == "ask" and e.data.get("action") == "sell_to" and e.parents}
@@ -394,6 +396,15 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
                                     and (x.data.get("read") or {}).get("act") in PLAIN_ACTS
                                     for x in events[line:e.id]):  # Steering 2026-12-11 01:56Z
             out.append(f"event {e.id}: a quote to a line the `hands` reading read as plain talk")
+    for e in events[start:]:  # a quote's end with no sale (Talk._quote_settle): never after a said yes; "not together"
+        if e.kind != "receipt" or e.data.get("action") != "sell_to":  # only after a yes filed apart (mind thread
+            continue  # 2026-12-11 20:23Z: such a yes settled as a failed sale, a deal citing a yes that went nowhere)
+        yes = next((events[p] for p in e.parents[1:] if isinstance(p, int) and 0 <= p < e.id
+                    and events[p].kind == "receipt" and events[p].data.get("action") == "agree"), None)
+        if yes is not None and yes.data.get("ok"):
+            out.append(f"event {e.id}: a quote its buyer said yes to ended with no sale")
+        elif (e.data.get("why") == "not together") != (yes is not None and yes.data.get("why") == "not together"):
+            out.append(f"event {e.id}: a quote ended \"not together\" that no yes apart answered, or the other way")
     for e in events[start:]:
         if e.kind != "deal":
             continue
