@@ -172,6 +172,9 @@ func _init() -> void:
 			"tight deal dock cue collided with portrait/dock: %s" % [p_tight])
 	check(LedgerCue.alpha_at(-0.1) == 0.0 and LedgerCue.alpha_at(0.5) > 0.9
 			and LedgerCue.alpha_at(LedgerCue.LIFE_S) == 0.0, "fade curve broken")
+	check(LedgerCue.sound_for([missed], 1) == "promise" and LedgerCue.sound_for([no_coin], 1) == "broken"
+			and LedgerCue.sound_for([agree], 1) == "click" and LedgerCue.sound_for([hand_flower], 1) == "click"
+			and LedgerCue.sound_for([g_started_food], 1) == "", "ledger cue sound_for")
 
 	# 7. Every produced cue is short and drawable by the fallback font.
 	for x in seen:

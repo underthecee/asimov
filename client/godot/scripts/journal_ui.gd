@@ -150,14 +150,15 @@ func people_rows(me: Dictionary) -> Array:
 		var n := int(p["exchanges"])
 		var line := ("Last seen at %s" % place) if place != "" else "Met on the way"
 		line += "  ·  " + ("no words yet" if n == 0 else ("1 exchange" if n == 1 else "%d exchanges" % n))
-		out.append({"id": int(id), "name": str(p["name"]), "role": str(p["role"]), "place": place, "exchanges": n, "line": line})
+		var place_id := str(p["last_place"]) if p["last_place"] != null else ""
+		out.append({"id": int(id), "name": str(p["name"]), "role": str(p["role"]), "place": place, "place_id": place_id, "exchanges": n, "line": line})
 	return out
 
 
 static func people_key(rows: Array) -> Array:
 	## What the People tab shows of its rows (people_rows): when it is the same the page isn't rebuilt, so a
 	## glimpse that only moves someone's last tick leaves it be.
-	return rows.map(func(r): return [r["id"], r["name"], r["role"], r["place"], r["exchanges"]])
+	return rows.map(func(r): return [r["id"], r["name"], r["role"], r["place"], r.get("place_id", ""), r["exchanges"]])
 
 
 func log_rows(per_day: int) -> Array:
@@ -347,4 +348,11 @@ func _person_row(r: Dictionary) -> Control:
 	text.text = "[b]%s[/b]%s\n[color=#%s]%s[/color]" % [str(r["name"]).replace("[", "[lb]"),
 			"  ·  " + role if role != "" else "", Look.PARCHMENT_MUTED.to_html(false), str(r["line"])]
 	row.add_child(text)
+	var pid := str(r.get("place_id", ""))
+	if pid != "" and ctl != null and ctl.has_method("pin_place"):
+		var map_b := Look.chip("Map")
+		map_b.tooltip_text = "Show %s on the village map" % str(r["place"])
+		map_b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		map_b.pressed.connect(ctl.pin_place.bind(pid, str(r["name"])))
+		row.add_child(map_b)
 	return row
