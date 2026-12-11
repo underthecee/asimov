@@ -11,6 +11,7 @@ from .goods import EFFORT, GOODS, SOURCE_WORDS
 from .things import THINGS
 from .sim_base import WORKPLACE
 from .worldmap import REACH, SEE, near, place_at
+from .sim_living import shown as living_shown
 
 # The per-tick view's keys, as the spec lists them. A new field needs a spec line, and bar 5 checks this.
 VIEW_KEYS = ("tick", "place", "route", "pos", "activity", "asleep", "hunger", "food", "coin", "plan", "recent",
@@ -319,6 +320,10 @@ def _ev(e) -> dict:
 
 
 def witnessed(e: dict, aid: int, here: set, tick: int, near: set | None = None) -> bool:
+    return _witnessed(living_shown(e), aid, here, tick, near)
+
+
+def _witnessed(e: dict, aid: int, here: set, tick: int, near: set | None = None) -> bool:
     """Whether the villager would witness this event: its own, one that names it, a public one, or (on the
     tick it happens, live) one by someone in its sight (`here`: at its place, or seen across open ground, space-1).
     reach-1: of someone in sight who isn't in `near` (at its place or in reach; all of `here` when left out)
@@ -395,7 +400,9 @@ def scrub(e: dict, aid: int, log=None, near: set | None = None) -> dict:
     and of another villager's event only the fields SEEN lists, plus (given the log) `says`: the actor's own
     words for an act aimed at this villager. reach-1: given `near`, an event by someone outside it that doesn't
     name this villager carries only what SIGHT lists: that it moved or spoke, never the words. hold-2: nor does an
-    answer the engine marked `apart` (spoken once this villager had walked out of reach)."""
+    answer the engine marked `apart` (spoken once this villager had walked out of reach). living-1: a villager's own
+    line (`spoke`) reaches a client as a line said aloud (`voiced`), which it already draws."""
+    e = living_shown(e)
     if e["actor"] == aid:  # its own, with its own intent's goal and steps (what it meant to do)
         data = {k: v for k, v in e["data"].items() if k not in ("stream", "index", "pick_stream", "jitter_min")}
     elif e["kind"] in SIGHT and ((e["kind"] in APART and e["data"].get("apart")) or (

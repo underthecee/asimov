@@ -257,6 +257,9 @@ STATES = {"visit": {"plan": "visit someone", "now": "Visiting"},
 ANY_ACT = ("unparseable or unknown action", "unknown target")       # a mind's reply or a player's act
 PLAYER_ONLY = ("asleep", "bedtime", "falling asleep", "busy", "released")  # the player's body can't act now
 OFFERED = ("not offered", "cooldown")                              # a player's act held to a mind's offer
+# living-1: a villager's own turn (sim_living): it was spoken to as its call was out; a reminder with nothing behind
+# it; a line with no words
+OWN_TURN = ("spoken to first", "nothing owed by them", "no words")
 
 # Every `why` a receipt can carry, with its words for the one who acted ("you"), for the one it was aimed at
 # ("to_you") and, by the target's name, for an act of yours a villager settled ("by_them", %s: their name).
@@ -327,6 +330,9 @@ REASONS = {
     "no coin to give": {"you": "you have no coin to give"},
     "no stock": {"you": "the market has no food left"},
     "unparseable or unknown action": {"you": "that isn't something you can do"},
+    "spoken to first": {"you": "someone spoke to you first"},
+    "nothing owed by them": {"you": "they owe you nothing"},
+    "no words": {"you": "you said nothing"},
     "heading there": {"you": "you set off"},
     "already here": {"you": "you're already there"},
     "arrived": {"you": "you arrive"},

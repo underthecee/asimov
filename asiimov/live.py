@@ -87,7 +87,7 @@ class LiveRunner:
                  voice: bool = False, contracts: bool = False, come: bool = False, propose: bool = False,
                  vows: bool = False, meet: bool = False, hearsay: bool = False, between: bool = False,
                  plans: bool = False, plans_mine: bool = False, plans_bring: bool = False, goods: dict | None = None,
-                 free: bool = False, stride: int = 0):
+                 free: bool = False, stride: int = 0, living: dict | None = None):
         self.out = out
         self.mind = mind
         if os.path.exists(os.path.join(out, "events.jsonl")):
@@ -99,7 +99,7 @@ class LiveRunner:
                                      voice=voice, contracts=contracts, come=come, propose=propose, vows=vows,
                                      meet=meet, hearsay=hearsay, between=between, plans=plans,
                                      plans_mine=plans_mine, plans_bring=plans_bring, goods=goods, free=free,
-                                     stride=stride)
+                                     stride=stride, living=living)
             self.reopened = False
         self.sim = self.run.sim
         self.intents: dict[str, dict] = {}  # intent id -> {status, tick, slot, act, event | reason}
@@ -677,7 +677,10 @@ class LiveRunner:
             aid = self.inhabitant["agent"]
             return msg("welcome", scope=scope, view_tick=self.sim.state["tick"], paused=paused, tps=tps,
                        verbs={"act": self.verbs()["act"]}, world=inhabitant.welcome_world(self.sim, aid),
-                       talk={k: self.sim._talk_params()[k] for k in ("consent", "typed")},  # text-1: for the say box
+                       # text-1: for the say box. typed-acts: and, where it is so, that a typed yes or no (`answers`)
+                       # or a typed gift (`hands`) is read as the act; absent in any other world
+                       talk={k: v for k, v in self.sim._talk_params().items()
+                             if k in ("consent", "typed") or (k in ("answers", "hands") and v)},
                        view=inhabitant.view(self.sim, aid))
         g = self.sim.events[0].data
         return msg("welcome", scope=scope, view_tick=self.sim.state["tick"], n_events=len(self.sim.events),
@@ -1308,7 +1311,8 @@ def model_window(c, timeout: float = 5.0) -> dict | None:
         return None
 
 
-def talk_params(consent: str | None, typed: bool, think: int = 0) -> dict | None:
+def talk_params(consent: str | None, typed: bool, think: int = 0, answers: bool = False,
+                hands: bool = False) -> dict | None:
     """A new world's talk parameters as genesis records them: only what was asked for, so a world started with
     neither flag has none and is a default world (its log is engine 35's but for the engine field). A held world
     (consent private, or typed) also states where "They look hungry" starts (text-1, ruling (b))."""
@@ -1317,6 +1321,9 @@ def talk_params(consent: str | None, typed: bool, think: int = 0) -> dict | None
         talk["hungry_at"] = TALK_DEFAULTS["hungry_at"]
     if think:  # think-1: only when asked for, as the others
         talk["think"] = think
+    for key, on in (("answers", answers), ("hands", hands)):  # typed-acts: each only when asked for
+        if on:
+            talk[key] = 1
     return talk or None
 
 
@@ -1508,6 +1515,14 @@ def main(argv=None):
                     help="choose-1, a new world only, with --goods: where the goods rule would send a villager to buy, "
                          "its mind chooses the act (buy, stock up, haggle, barter, ask family, the stall, go without) "
                          "and the engine checks and settles it. Not part of --sandbox")
+    ap.add_argument("--living", action="store_true",
+                    help="living-1, a new world only: villagers get turns of their own at moments they set (a line to "
+                         "someone here, one action); no rule talk for a villager in an exchange (sim_living.py)")
+    ap.add_argument("--living-who", type=int, default=0,
+                    help="with --living: how many villagers have turns of their own (working adults, one a household, "
+                         "picked by the seed); 0 is everyone")
+    ap.add_argument("--living-triggers", choices=["self", "clock"], default="self",
+                    help="with --living: a turn at moments the villager sets (self), or every 3 hours (clock)")
     ap.add_argument("--goods-work", action="store_true",
                     help="make-work-real step 2, a new world only, with --goods: work is a timed act on a thing in the "
                          "world. Woodcutters (a new trade) cut wood from trees that regrow, farmers work field plots, "
@@ -1523,6 +1538,13 @@ def main(argv=None):
     ap.add_argument("--typed", action="store_true",
                     help="text-1, a new world only: a line typed with no chip may be given 1 food, on the decision "
                          "already held (consent private or nature). A script mind needs --hear-url to hear an ask. Part of --sandbox")
+    ap.add_argument("--typed-answers", action="store_true",
+                    help="typed-acts, a new world only, with --typed: a typed yes or no to a villager's ask of your "
+                         "body is your agree or decline, read from the line by its own call. Not part of --sandbox")
+    ap.add_argument("--typed-hands", action="store_true",
+                    help="typed-acts, a new world only, with --typed: a typed gift of your food or coin (\"here, take "
+                         "two coin\") is handed over as it is said, read from the line by its own call, one more call "
+                         "a line. Not part of --sandbox")
     ap.add_argument("--sandbox", action="store_true",
                     help="the sandbox's play preset: --things --hold --hold-free --hold-stride 12 --typed --consent private --relay "
                          "--relay-voice --relay-come --relay-hearsay --contracts --contracts-propose --contracts-vows "
@@ -1597,6 +1619,8 @@ def main(argv=None):
               flush=True)
     if args.typed and args.consent == "mind":
         raise SystemExit("--typed goes with consent private or nature: with mind, the call that reads the words would choose")
+    if (args.typed_answers or args.typed_hands) and not args.typed:
+        raise SystemExit("--typed-answers and --typed-hands go with --typed: they read typed lines")
     if args.think and args.consent != "private":
         raise SystemExit("--think goes with --consent private: only the private decision thinks")
     if (args.hear_url or args.hear_model) and (kind != "script" or not (args.hear_url and args.hear_model)):
@@ -1633,7 +1657,7 @@ def main(argv=None):
     if args.goods_split and not args.goods_wear:
         raise SystemExit("--goods-split goes with --goods-wear: each trade's tool is one that wears")
     runner = LiveRunner(args.out, mind, args.seed, args.agents, mind_kind=kind,
-                        workers=args.workers or (64 if kind == "llm" else 1), talk=talk_params(args.consent, args.typed, args.think),
+                        workers=args.workers or (64 if kind == "llm" else 1), talk=talk_params(args.consent, args.typed, args.think, args.typed_answers, args.typed_hands),
                         things=json.loads(json.dumps(THING_DEFAULTS)) if args.things else None, hold=args.hold,
                         relay=args.relay, voice=args.relay_voice, contracts=args.contracts, come=args.relay_come,
                         propose=args.contracts_propose, vows=args.contracts_vows, meet=args.meet_work,
@@ -1641,7 +1665,8 @@ def main(argv=None):
                         plans_mine=args.contracts_plans_mine, plans_bring=args.contracts_plans_bring,
                         goods=goods_stake(args.goods_stall, args.goods_purse, args.goods_choose, args.goods_work,
                                           args.goods_wear, args.goods_split) if args.goods else None,
-                        free=args.hold_free, stride=args.hold_stride)
+                        free=args.hold_free, stride=args.hold_stride,
+                        living={"who": args.living_who, "triggers": args.living_triggers} if args.living else None)
     preset = "; --sandbox sets it, so reopen this world without --sandbox" if args.sandbox else ""
     if args.contracts and "contracts" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --contracts; it applies to a new world{preset}")
@@ -1663,6 +1688,8 @@ def main(argv=None):
         raise SystemExit(f"{args.out} was started without --things; it applies to a new world{preset}")
     if args.hold and "hold" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --hold; it applies to a new world{preset}")
+    if args.living and "living" not in runner.sim.state.get("stakes", {}):
+        raise SystemExit(f"{args.out} was started without --living; it applies to a new world{preset}")
     if args.hold_free and not runner.sim.state.get("stakes", {}).get("hold", {}).get("free"):
         raise SystemExit(f"{args.out} was started without --hold-free; it applies to a new world{preset}")
     if args.hold_stride and runner.sim._stride() != args.hold_stride:
@@ -1695,6 +1722,9 @@ def main(argv=None):
         raise SystemExit(f"{args.out} was started with consent {consent!r}; --consent applies to a new world")
     if args.typed and not params["typed"]:
         raise SystemExit(f"{args.out} was started without --typed; it applies to a new world{preset}")
+    for flag, key in ((args.typed_answers, "answers"), (args.typed_hands, "hands")):
+        if flag and not params[key]:
+            raise SystemExit(f"{args.out} was started without --typed-{key}; it applies to a new world")
     if kind == "llm" and params["typed"]:  # the minds arm hears as the script arm does: its own call, on its own model
         from .llm import Hearer
         mind.hear = Hearer(mind)
@@ -1710,6 +1740,7 @@ def main(argv=None):
     contracts = runner.sim.state.get("stakes", {}).get("contracts")
     print(f"{'reopened' if runner.reopened else 'new world'} {args.out} at tick {runner.sim.state['tick']}, "
           f"engine {ENGINE_VERSION}, consent {consent}{', typed' if params['typed'] else ''}"
+          f"{''.join(w for k, w in (('answers', ', typed answers'), ('hands', ', typed gifts')) if params[k])}"
           f"{', relay' + ''.join(w for k, w in (('voice', ' with voice'), ('come', ' and come'), ('hearsay', ' and hearsay')) if k in relay) if relay else ''}"
           f"{', contracts' + ''.join(w for k, w in (('propose', ' with propose'), ('vows', ' and vows'), ('between', ' and between'), ('plans', ' and plans'), ('plans_mine', ' and my half'), ('plans_bring', ' and bring')) if contracts.get(k)) if contracts is not None else ''}"
           f"{', talk at work' if runner.sim._meet_work() else ''}, "
@@ -1743,6 +1774,11 @@ def main(argv=None):
             from .llm import schema_for
             from .minds import MindRequest
             held.append(("asks", schema_for(MindRequest("asks", 0, 0, "", "", {}))))
+        for key, k in (("answers", "yesno"), ("hands", "hands")):  # typed-acts: and of the readings of a typed line
+            if runner.sim._talk_params()[key]:
+                from .llm import schema_for
+                from .minds import MindRequest
+                held.append((k, schema_for(MindRequest(k, 0, 0, "", "", {}))))
         warm_up([mind if kind == "llm" else None, getattr(narrator, "client", None),
                  getattr(getattr(mind, "hear", None), "client", None)], grammars=held)
     for c in (mind if kind == "llm" else None, getattr(narrator, "client", None)):
