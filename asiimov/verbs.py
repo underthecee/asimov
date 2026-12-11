@@ -144,7 +144,7 @@ VERBS = {
                  label="Wait", doing="wait"),
     # The player's alone: held to no offer, and never in a mind's menu.
     "agree": _row(("player",), "_do_answer", takes="person", needs=("awake", "ask"), cost=0,
-                  reasons=("said yes", "no ask", "not together"),
+                  reasons=("said yes", "no ask", "not together", "price"),
                   label="Say yes to %s", short="give", doing="say yes", whom="say yes to %s"),
     "decline": _row(("player",), "_do_answer", takes="person", needs=("awake", "ask"), cost=0,
                     reasons=("said no", "no ask", "not together"),
@@ -260,6 +260,7 @@ OFFERED = ("not offered", "cooldown")                              # a player's 
 # living-1: a villager's own turn (sim_living): it was spoken to as its call was out; a reminder with nothing behind
 # it; a line with no words
 OWN_TURN = ("spoken to first", "nothing owed by them", "no words")
+QUOTE_END = ("declined", "not taken")  # two-step buy: how a seller's quote (an ask of sell_to) ended with no sale
 
 # Every `why` a receipt can carry, with its words for the one who acted ("you"), for the one it was aimed at
 # ("to_you") and, by the target's name, for an act of yours a villager settled ("by_them", %s: their name).
@@ -321,6 +322,9 @@ REASONS = {
     "said yes": {"you": "they get what they asked for"},
     "said no": {"you": "they're told no"},
     "no ask": {"you": "they have no ask of you now"},
+    "declined": {"you": "you turned their offer down"},  # two-step buy: a seller's quote, answered no
+    "not taken": {"you": "their offer lapsed"},  # two-step buy: a seller's quote, unanswered
+    "price": {"you": "that's less than their price"},  # two-step buy: a yes naming less coin than is due
     "not together": {"you": "you're no longer together"},
     "already asked": {"you": "they're still waiting for an answer"},
     "asleep": {"you": "you were asleep"},

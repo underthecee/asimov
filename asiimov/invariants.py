@@ -13,7 +13,7 @@ from .goods import EFFORT, GOODS, STALL_STEPS, stall_cap, stall_pays, stall_pric
 from .sim_living import SAY_CHARS as LIFE_SAY_CHARS, WAITS as LIFE_WAITS, new_life
 from .sim_living import CAUSES, FEEL_MAX, FEEL_TALK, MOOD_BY, TRUST_BY, TRUST_BY_WHY, mood_step, trust_step
 from .sim import (
-    ASK_WAIT_TICKS, DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SAY_ACTS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
+    ASK_WAIT_TICKS, BUY_MOVE, DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SAY_ACTS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
     offer_empty, offer_side_ok,
 )
 from .sim_voice import plea_back_says, plea_says
@@ -24,7 +24,42 @@ BOOL_FIELDS = ("asleep", "has_food", "kin", "talk")  # talk: an answer's own hol
 
 
 def type_violations(x, path="state") -> list[str]:
-    """Floats anywhere, and bools outside the fields that are meant to hold them."""
+    """Floats anywhere, and bools outside the fields that are meant to hold them. A state with none (every state of
+    a sound world) is found clean by one flat walk; only a state with one is walked again for its paths."""
+    return [] if _types_clean(x, path) else _type_paths(x, path)
+
+
+def _types_clean(x, path: str) -> bool:
+    """Whether _type_paths(x, path) is empty, without building a path: a bool is at home where its own key ends
+    with a BOOL_FIELDS name (at the root: where `path` does), never as a list's item."""
+    todo = [(x, path.endswith(BOOL_FIELDS))]
+    while todo:
+        v, home = todo.pop()
+        t = type(v)
+        if t is int or t is str or v is None:
+            continue
+        if t is dict or (t is not bool and t is not float and t is not list and isinstance(v, dict)):
+            for k, w in v.items():
+                tw = type(w)
+                if tw is int or tw is str or w is None:
+                    continue
+                todo.append((w, tw is bool and f"{k}".endswith(BOOL_FIELDS)))  # bool has no subclass
+        elif t is list or (t is not bool and t is not float and isinstance(v, list)):
+            for w in v:
+                tw = type(w)
+                if tw is int or tw is str or w is None:
+                    continue
+                todo.append((w, False))
+        elif t is bool:
+            if not home:
+                return False
+        elif t is float or isinstance(v, float):
+            return False
+    return True
+
+
+def _type_paths(x, path="state") -> list[str]:
+    """type_violations's walk with each fault's path, as it was before the flat walk."""
     if isinstance(x, bool):
         return [] if path.endswith(BOOL_FIELDS) else [f"bool at {path}"]
     if isinstance(x, float):
@@ -32,10 +67,10 @@ def type_violations(x, path="state") -> list[str]:
     out = []
     if isinstance(x, dict):
         for k, v in x.items():
-            out += type_violations(v, f"{path}.{k}")
+            out += _type_paths(v, f"{path}.{k}")
     elif isinstance(x, list):
         for i, v in enumerate(x):
-            out += type_violations(v, f"{path}[{i}]")
+            out += _type_paths(v, f"{path}[{i}]")
     return out
 
 
@@ -84,6 +119,30 @@ class Bodies:
                        for a in sim.state["agents"] if a["route"]}
         self.at = {a["id"]: list(a["at"]) for a in sim.state["agents"] if "at" in a}
         self.tick, self.f = sim.state["tick"], sim._f if sim._window == sim.state["tick"] else 0
+        # make-work-real: a villager at work on a source stands at a spot beside it (Sim._source_spot), which the
+        # source's own list of those at work decides and no event records. A `made` names the source of the unit
+        # just finished, not the one worked now (a villager moves on from a source that is spent or full, with no
+        # event). So the log bounds where it stands and doesn't fix it: its slot, or a spot of a source of its own
+        # trade's kind at its place. The sources never move (the `sources` event), and a trade is for life.
+        self.working = {a["id"] for a in sim.state["agents"] if a["activity"] == "work"}
+        kinds = sim.state.get("stakes", {}).get("goods", {}).get("work", {}).get("sources", {})
+        self.kind = {a["id"]: next((k for k, row in sorted(kinds.items()) if row["job"] == a["role"]), None)
+                     for a in sim.state["agents"]}
+        self.spots: dict[tuple, list] = {}  # (place, kind of source) -> the tiles a villager at work on one may stand on
+        self.src_spots: dict[int, tuple] = {}  # step 5a: source id -> (its place, the tiles beside it one may stand on)
+        for r in sim.state.get("sources", {}).get("list", []):
+            place = place_at(self.map, r["at"])
+            for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                beside = [r["at"][0] + dx, r["at"][1] + dy]
+                spot = beside if place_at(self.map, beside) == place else list(r["at"])
+                if place is not None and spot not in self.spots.setdefault((place, r["kind"]), []):
+                    self.spots[place, r["kind"]].append(spot)
+                if place is not None and spot not in self.src_spots.setdefault(r["id"], (place, []))[1]:
+                    self.src_spots[r["id"]][1].append(spot)
+        # step 5a (Steering 2026-12-10 20:00Z and 23:45Z): in a world with side work every body that starts on a
+        # source logs it (`took_up`) and one back at its bench logs `left`, so the bound is that source's spots alone
+        self.side = bool(sim._side())
+        self.src = {a["id"]: a["src"] for a in sim.state["agents"] if a.get("src") is not None} if self.side else {}
 
     def see(self, e: Event, where: dict):
         """Take one event in, before `where` is updated for it."""
@@ -97,6 +156,7 @@ class Bodies:
         elif e.kind == "act" and e.origin == "player":
             self.f = d.get("f", 0)
         elif e.kind == "activity":
+            (self.working.add if d["activity"] == "work" else self.working.discard)(a)
             r = self.routes.get(a)
             if d["place"] != (r["to"] if r else where.get(a)):
                 self.at.pop(a, None)  # it sets off from the tile the player had put it on
@@ -111,6 +171,10 @@ class Bodies:
         elif e.kind == "moved":
             self.routes.pop(a, None)
             self.at[a] = list(d["pos"])
+        elif e.kind == "took_up":
+            self.src[a] = d["source"]
+        elif e.kind == "left":
+            self.src.pop(a, None)
 
     def tile(self, aid: int, where: dict) -> list[int]:
         if aid in self.routes:
@@ -118,8 +182,21 @@ class Bodies:
             return tile_at(r, self.map["places"][r["to"]]["anchor"], (self.tick - 1) * SUB + self.f, SUB)  # Sim.pos: t - 1
         return self.at[aid] if aid in self.at else slot(own_tiles(self.map, where[aid]), aid)
 
+    def stands(self, aid: int, where: dict) -> list[list[int]]:
+        """The tiles `aid` may stand on, for every rule that reads reach (meet, talk, a line said, a hand-over):
+        its tile, and for a villager at work at a place that holds sources of its trade's kind, their spots. With side
+        work (step 5a): the spots of the source it last took up, at that source's place, and no other."""
+        out = [self.tile(aid, where)]
+        if aid != self.held and aid in self.working and aid not in self.routes and aid not in self.at:
+            if self.side:
+                place, spots = self.src_spots.get(self.src.get(aid), (None, []))
+                out += spots if place is not None and place == where.get(aid) else []
+            else:
+                out += self.spots.get((where.get(aid), self.kind.get(aid)), [])
+        return out
+
     def within(self, a: int, b: int, where: dict, tiles: int) -> bool:
-        return self.held in (a, b) and near(self.tile(a, where), self.tile(b, where), tiles)
+        return self.held in (a, b) and any(near(x, y, tiles) for x in self.stands(a, where) for y in self.stands(b, where))
 
     def inside(self, a: int, b: int, where: dict) -> bool:
         """hold-2: the player's body `a` stands at a place and walker `b` is still seen on a tile of that place
@@ -279,8 +356,30 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
     a gift, the sale's coin is the price less that gift (never under 0), `paid` says what was counted, and the deal
     cites the gift: no line costs more coin than the price of what it bought. And where such a line bought nothing
     (the answer was no, or the deal failed), the seller's own give_coin hands the gift back in the same commit,
-    citing the answer (or the failed deal) and the gift, or says why it could not (parted, or no coin left)."""
+    citing the answer (or the failed deal) and the gift, or says why it could not (parted, or no coin left).
+    two-step buy (Steering 2026-12-11 00:18Z): the seller's yes is no sale but a quote, an `ask` of action sell_to that
+    cites the answer, at its price (and paid and gift), with the engine's quote for words; a typed sale cites that
+    quote and the player's own yes to it (an `agree` receipt of the buyer's, after the quote), and is checked against
+    the answer the quote cites. A line whose quote stands has nothing handed back yet; one whose quote was refused,
+    lapsed or failed hands its gift back where that ended. And (Steering 2026-12-11 01:56Z) no quote answers a line
+    that its `hands` reading read as plain talk (telling, or other): a plain reading may veto an act, never cause one."""
+    from .sim_typed import PLAIN_ACTS
     out = []
+    for e in events[start:]:  # two-step buy: a quote is the seller's yes to a line read as a buy, in its own words
+        if e.kind != "ask" or e.data.get("action") != "sell_to":
+            continue
+        mind = events[e.parents[0]] if e.parents else None
+        sale = ((mind.data.get("typed") or {}).get("buy") or {}) if mind is not None and mind.kind == "mind_answer" else {}
+        if mind is None or mind.kind != "mind_answer" or mind.actor != e.actor or _field(mind, "buys") != "yes" \
+                or sale.get("answers") != ["yes"] or mind.data.get("offered") != ["yes"] \
+                or any(e.data.get(k) != sale.get(k) for k in ("price", "paid", "gift")) \
+                or _field(mind, "says") != sale.get("quote") or not sale.get("quote"):
+            out.append(f"event {e.id}: a quote that isn't the seller's yes to a line read as a buy")
+        line = mind.parents[0] if mind is not None and mind.parents else None
+        if line is not None and any(x.kind == "mind_hands" and x.parents[:1] == [line] and x.actor == e.actor
+                                    and (x.data.get("read") or {}).get("act") in PLAIN_ACTS
+                                    for x in events[line:e.id]):  # Steering 2026-12-11 01:56Z
+            out.append(f"event {e.id}: a quote to a line the `hands` reading read as plain talk")
     for e in events[start:]:
         if e.kind != "deal":
             continue
@@ -292,6 +391,16 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
         bought = typed and d["move"] == "wants_to_buy_food"  # buy-words: a typed line read as a buy
         said = next((events[p] for p in e.parents if events[p].kind == "said"), None)
         mind = next((events[p] for p in e.parents if events[p].kind == "mind_answer"), None)
+        if bought:  # two-step buy: the sale cites the seller's quote and the buyer's yes to it, after the quote
+            ask = next((events[p] for p in e.parents if events[p].kind == "ask"
+                        and events[p].data.get("action") == "sell_to"), None)
+            yes = next((events[p] for p in e.parents if events[p].kind == "receipt" and events[p].actor == d["to"]
+                        and events[p].data.get("action") == "agree" and events[p].data.get("ok")), None)
+            if ask is None or yes is None or yes.id < ask.id or ask.actor != d["from"] or ask.data.get("to") != d["to"] \
+                    or mind is not None:
+                out.append(f"event {e.id}: typed sale without the buyer's yes to the seller's quote")
+            mind = events[ask.parents[0]] if ask is not None and ask.parents else None
+            mind = mind if mind is not None and mind.kind == "mind_answer" else None
         if said is None or (("move" in said.data or d["move"] not in ("asks_food", "wants_to_buy_food")) if typed
                             else said.data.get("move") != d["move"]):
             out.append(f"event {e.id}: deal without a line said with its move")
@@ -344,7 +453,16 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
             if x.tick != e.tick:
                 break
             after.append(x)
-        deals = [x for x in after if x.kind == "deal" and e.id in x.parents]
+        quote = next((x for x in after if x.kind == "ask" and x.parents[:1] == [e.id]), None)
+        if quote is not None:  # two-step buy: it ends where the quote's answer ends it, or still stands
+            end = next((x for x in events[quote.id + 1:] if quote.id in x.parents and (
+                x.kind == "deal" or (x.kind == "receipt" and x.data.get("action") == "sell_to"))), None)
+            if end is None:
+                continue
+            after = [x for x in events[end.id:] if x.tick == end.tick]
+            deals, e = ([end] if end.kind == "deal" else []), end
+        else:
+            deals = [x for x in after if x.kind == "deal" and e.id in x.parents]
         backs = [x for x in after if x.kind == "receipt" and x.actor == e.actor and x.data.get("action") == "give_coin"
                  and gift.id in x.parents]
         if any(x.data.get("ok") for x in deals):
@@ -1467,7 +1585,7 @@ def answer_violations(events: list[Event], start: int = 0) -> list[str]:
 class Taps:
     """typed-acts (Steering 2026-12-10 15:24Z, 15:50Z, 16:00Z), followed from the log: for each villager, the goods
     (food, coin or both) that the player's last act toward them handed them (a chip: a yes to their ask, give_food,
-    give_coin, settle; or a typed yes) and the tick it did, while the player has said them no line since; and, for
+    give_coin, settle; or a typed yes; a yes to a seller's quote hands it coin) and the tick it did, while the player has said them no line since; and, for
     each line said, what stood for its listener as it was said, if the hour an ask waits had not passed."""
 
     def __init__(self):
@@ -1495,6 +1613,8 @@ class Taps:
                 self.yes[e.id] = d["to"]
             elif d["action"] in ("ask_food", "ask_kin", "buy_from") and any(p in self.yes for p in e.parents[1:]):
                 self.held[e.actor] = ["food"], e.tick
+        elif e.kind == "deal" and d.get("ok") and d.get("move") == BUY_MOVE and any(p in self.yes for p in e.parents):
+            self.held[e.actor] = ["coin"], e.tick  # two-step buy: the yes to the seller's quote paid it the price
 
 
 def typed_violations(sim: Sim, start: int = 0, taps: Taps | None = None) -> list[str]:
@@ -1647,23 +1767,40 @@ def source_violations(sim: Sim) -> list[str]:
     return out
 
 
-def source_log_violations(events: list[Event], start: int = 0, stocks: dict | None = None) -> list[str]:
+def source_log_violations(events: list[Event], start: int = 0, stocks: dict | None = None,
+                          took: dict | None = None) -> list[str]:
     """make-work-real, from the log alone: the one `sources` event follows genesis and lists every source; a `made`
     that names a source is of its kind's good, from 1 to its `gives` and no more than the source then holds, and
     takes them from it; a `regrew` at dawn gives each source it names its kind's `regrow`, up to its `stock`; a
     `produce` that names a source is of food, at a kind with no stock. `stocks`: what each source held as `start`
-    began (the Checker's); without it they are followed from the log's first event."""
-    work = events[0].data["population"].get("stakes", {}).get("goods", {}).get("work") if events else None
+    began (the Checker's); without it they are followed from the log's first event. Step 5a, in a world with side
+    work: a `took_up` names a source and a `left` the one its body took up last; a `made` or `produce` that names a
+    source is by a body whose last `took_up` named it. `took`: the source each body had taken up as `start` began
+    (the Checker's)."""
+    goods = (events[0].data["population"].get("stakes", {}).get("goods") or {}) if events else {}
+    work, side = goods.get("work"), bool(goods.get("side"))
     out = []
     if not work:
         return [f"event {e.id}: {e.kind} in a world without the work key" for e in events[start:]
-                if e.kind in ("sources", "regrew") or e.kind in ("made", "produce") and "source" in e.data]
+                if e.kind in ("sources", "regrew", "took_up", "left") or e.kind in ("made", "produce") and "source" in e.data]
     if len(events) > 1 and events[1].kind != "sources":
         return ["no sources event after genesis"]
     kinds = {r["id"]: r["kind"] for r in events[1].data["sources"]} if len(events) > 1 else {}
     held = dict(stocks) if stocks is not None else {r["id"]: r.get("stock") for r in events[1].data["sources"]} if len(events) > 1 else {}
+    took = dict(took) if took is not None else {}
     for e in events[2 if stocks is None else max(2, start):]:
         d, bad = e.data, []
+        if e.kind in ("took_up", "left") and not side:
+            bad.append(f"event {e.id}: {e.kind} in a world without side work")
+        elif e.kind == "took_up":
+            if d.get("source") not in kinds:
+                bad.append(f"event {e.id}: took_up {d}")
+            took[e.actor] = d.get("source")
+        elif e.kind == "left":
+            if took.pop(e.actor, None) != d.get("source"):
+                bad.append(f"event {e.id}: left {d}, not the source it took up")
+        if side and e.kind in ("made", "produce") and "source" in d and took.get(e.actor) != d["source"]:
+            bad.append(f"event {e.id}: {e.kind} at source {d['source']} by {e.actor}, who took up {took.get(e.actor)}")
         if e.kind == "sources":
             bad.append(f"event {e.id}: a second sources event")
         elif e.kind == "regrew":
@@ -1897,6 +2034,7 @@ class Checker:
         self._good_prices = {g: sim._good_price(g) for g in (sim._goods() or {}).get("items", {})}  # in force this step
         self._good_stocks = {g: st["stock"] for g, st in sim.state.get("goods_stall", {}).items()}  # held as it starts
         self._src_stocks = {r["id"]: r.get("stock") for r in sim.state.get("sources", {}).get("list", [])}
+        self._src_took = {a["id"]: a["src"] for a in sim.state["agents"] if a.get("src") is not None}  # step 5a
         self._worn = {(a["id"], g): n for a in sim.state["agents"] for g, n in a.get("wear", {}).items()}
         self._chest = sim.state.get("chest", 0)
         self._price, self._sell = sim._price(), sim._sell_price()  # in force for the whole step (B5 year-1)
@@ -1940,7 +2078,8 @@ class Checker:
             if held - self._goods[g] != want:
                 out.append(f"{g} ledger: {held - self._goods[g]} vs {want}")
         out += goods_violations(sim)
-        out += source_violations(sim) + source_log_violations(sim.events, n0, self._src_stocks if n0 > 1 else None)
+        out += source_violations(sim) + source_log_violations(sim.events, n0, self._src_stocks if n0 > 1 else None,
+                                                              self._src_took if n0 > 1 else None)
         out += wear_violations(sim, self._worn, new)
         out += goods_log_violations(sim.events, n0, self._good_prices, self._good_stocks if self._good_stocks else None)
         out += [f"event {e.id}: purse keeps {e.data['keep']}, a meal costs {self._price}"  # step 3b: the meal's price
