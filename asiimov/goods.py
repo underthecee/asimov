@@ -155,6 +155,12 @@ DAY_WORK = 5  # units of bench work a working day is taken to hold, for the size
 # maker holds 2 axes, since a village has few woodcutters and each axe held is a wood out of use.
 SPLIT_DEFAULTS = {"tools": ["hoe", "axe"]}
 SPLIT_WEAR = {"hoe": {"lasts": 12, "takes": {"wood": 1}, "stock": 4}, "axe": {"lasts": 8, "takes": {"wood": 1}, "stock": 4}}
+# make-work-real step 5a (Steering 2026-12-10 22:29Z and 23:45Z, plan "Step 5a: side work"): labour follows what the
+# village is short of. An optional key of the goods stake (`side`: 1), in a world with `work` and a goods stall: any
+# working adult may work any source by work_at's rules (reach, stock, room, the effort at its own pace, the bare-hand
+# pace without that work's tool), the source's own trade first, paid only by what the unit makes. Until minds choose
+# it (a menu act, step 8) a rule takes it up for an idle maker (sim_work.Work._side_kind), and every source worker logs
+# the source it takes up (`took_up`), so the log names where each body works.
 SOURCE_WORDS = {"tree": {"name": "the tree", "work": "Cut wood from this tree", "doing": "cutting wood"},
                 "plot": {"name": "the field plot", "work": "Work this plot", "doing": "working the plot"}}
 
@@ -197,11 +203,12 @@ def split_items(cfg: dict, split: dict) -> dict:
 
 
 def stake(stall: bool = False, purse: bool = False, choose: bool = False, work: bool = False,
-          wear: bool = False, split: bool = False) -> dict:
+          wear: bool = False, split: bool = False, side: bool = False) -> dict:
     """A new world's goods stake: DEFAULTS, with the goods stall's STALL_DEFAULTS, the household purse (step 3b,
     `purse`: 1), work at sources (WORK_DEFAULTS, with the items work_items makes of them) and tools that wear
     (WEAR_DEFAULTS, with the items wear_items makes of them; it needs `work`) when asked for, and each trade's own
-    tool (SPLIT_DEFAULTS, split_items; it needs `wear`)."""
+    tool (SPLIT_DEFAULTS, split_items; it needs `wear`), and side work (step 5a, `side`: 1; it needs `work` and the
+    stall)."""
     cfg = {k: ({g: {f: list(v) if f == "users" else v for f, v in row.items()} for g, row in v.items()}
                if k == "items" else v) for k, v in DEFAULTS.items()}
     if work:
@@ -213,7 +220,7 @@ def stake(stall: bool = False, purse: bool = False, choose: bool = False, work: 
     if split:  # step 3b: the hoe and the axe in place of tools (it needs `wear`)
         cfg = split_items(cfg, SPLIT_DEFAULTS)
     return {**cfg, **({"stall": dict(STALL_DEFAULTS)} if stall else {}), **({"purse": 1} if purse else {}),
-            **({"choose": 1} if choose else {})}
+            **({"choose": 1} if choose else {}), **({"side": 1} if side else {})}
 
 
 def assign_jobs(pop: dict, at) -> dict:
@@ -250,7 +257,7 @@ def _is_int(v) -> bool:
 def check(cfg) -> str | None:
     """Why `cfg` can't be a world's goods stake, or None."""
     counts = (("start", 0), ("first", 0), ("ahead", 1), ("cure_days", 0), ("immune_days", 0))
-    if not isinstance(cfg, dict) or set(cfg) - {"stall", "purse", "choose", "coin_pct", "work", "wear", "split"} != {k for k, _ in counts} | {"items"}:
+    if not isinstance(cfg, dict) or set(cfg) - {"stall", "purse", "choose", "coin_pct", "work", "wear", "split", "side"} != {k for k, _ in counts} | {"items"}:
         return "goods: start, first, ahead, cure_days, immune_days and items"
     stall = cfg.get("stall")
     if "stall" in cfg and not (isinstance(stall, dict) and set(stall) == set(STALL_DEFAULTS)
@@ -260,6 +267,8 @@ def check(cfg) -> str | None:
         return "goods: coin_pct is 1 to 100, the share of starting coin each villager keeps (choose-1)"
     if "choose" in cfg and cfg["choose"] != 1:
         return "goods: choose is 1 where minds choose their economic acts (choose-1)"
+    if "side" in cfg and not (_is_int(cfg["side"]) and cfg["side"] == 1 and "work" in cfg and "stall" in cfg):
+        return "goods: side is 1, with work and the stall, where a villager may work another trade's source (step 5a)"
     if "purse" in cfg and not (_is_int(cfg["purse"]) and cfg["purse"] == 1):
         return "goods: purse is 1 where a household shares its coin for goods"
     if not all(_is_int(cfg[k]) and cfg[k] >= lo for k, lo in counts) or cfg["first"] > cfg["ahead"]:

@@ -394,6 +394,7 @@ def _bodies_at(b: Bodies) -> Bodies:
     c = Bodies.__new__(Bodies)
     c.map, c.held, c.tick, c.f = b.map, b.held, b.tick, b.f
     c.routes, c.at = {k: dict(v) for k, v in b.routes.items()}, {k: list(v) for k, v in b.at.items()}
+    c.working, c.kind, c.spots = set(b.working), b.kind, b.spots  # make-work-real: who is at work, and the sources' spots
     return c
 
 

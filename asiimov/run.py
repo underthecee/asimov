@@ -65,6 +65,8 @@ def main():
                     "own (sim_living.py)")
     ap.add_argument("--living-who", type=int, default=0, help="with --living: how many villagers (0: everyone)")
     ap.add_argument("--living-triggers", choices=["self", "clock", "both"], default="self")
+    ap.add_argument("--goods-side", action="store_true", help="make-work-real step 5a, with --goods --goods-stall "
+                    "--goods-work: an idle maker works another trade's source where its good is short (goods.py, `side`)")
     ap.add_argument("--goods-coin-pct", type=int, default=None, help="choose-1: villagers start with this %% of coin")
     ap.add_argument("--goods-price", default=None, help="choose-1: posted prices, e.g. wood=3,tools=3,remedy=5")
     ap.add_argument("--out", default="runs/demo")
@@ -85,7 +87,7 @@ def main():
     goods = None
     if args.goods:
         goods = goods_stake(args.goods_stall, args.goods_purse, args.goods_choose, args.goods_work, args.goods_wear,
-                            args.goods_split)
+                            args.goods_split, args.goods_side)
         if args.goods_coin_pct is not None:
             goods["coin_pct"] = args.goods_coin_pct
         for kv in (args.goods_price or "").split(","):
