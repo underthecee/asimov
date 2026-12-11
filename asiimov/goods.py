@@ -165,7 +165,7 @@ SPLIT_WEAR = {"hoe": {"lasts": 12, "takes": {"wood": 1}, "stock": 4}, "axe": {"l
 # key of the goods stake (`till`), in a world with side work. The market keeps a till: what is paid for food and goods
 # at the stalls goes into it, and a farmer's food and a maker's goods sold to the stalls are paid out of it, only while
 # it holds the coin (a dry till buys nothing). No work mints a wage: a maker lives by what it sells; a guard's unit is
-# paid by the village chest and a trader's by the till above its float, each only while they hold it; the chest keeps
+# paid by the village chest (or the till, where the chest is short) and a trader's by the till above its float; the chest keeps
 # its tithe and at the day's end hands what it holds above its reserve to the till, so that coin goes round again.
 #   start  coin a villager the till holds at genesis
 #   float  coin a villager the till keeps back for the stalls' sellers: a trader is paid only out of what is above it

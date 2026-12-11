@@ -300,24 +300,22 @@ class Economy:
 
     def _wage(self, a: dict):
         """A finished unit of paid work (Work._paid): WORK_WAGE, new coin. step 5b, with the till: none for a maker,
-        which lives by what it sells; a guard's from the village chest and anyone else's from the till above its
-        float, each only while it holds the wage. A unit it can't pay is unpaid, and nothing is logged."""
+        which lives by what it sells; a guard's from the village chest, and anyone else's, or a guard's the chest
+        can't pay, from the till above its float. A unit neither can pay is unpaid, and nothing is logged."""
         if not self._till():
             a["inv"]["coin"] += WORK_WAGE
             self._emit("produce", "rule", a["id"], {"coin": WORK_WAGE}, [a["plan_event"]])
             return
         if self._goods_made(a["role"]):
             return
-        if a["role"] == "guard":
-            if self.state["chest"] < WORK_WAGE:
-                return
+        if a["role"] == "guard" and self.state["chest"] >= WORK_WAGE:
             self.state["chest"] -= WORK_WAGE
             frm = "chest"
-        else:
-            if self.state["till"] - self._goods()["till"]["float"] * len(self.state["agents"]) < WORK_WAGE:
-                return
+        elif self.state["till"] - self._goods()["till"]["float"] * len(self.state["agents"]) >= WORK_WAGE:
             self.state["till"] -= WORK_WAGE
             frm = "till"
+        else:
+            return
         a["inv"]["coin"] += WORK_WAGE
         self._emit("produce", "rule", a["id"], {"coin": WORK_WAGE, "from": frm}, [a["plan_event"]])
 

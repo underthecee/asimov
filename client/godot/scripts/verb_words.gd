@@ -158,6 +158,7 @@ const WHY := {
 		"sold good": "you sell it",
 		"nothing to sell": "you have none to sell",
 		"stall full": "the stall has all it can hold",
+		"till empty": "the stall has no coin left to pay you",
 		"nothing left": "there is nothing left to take here",
 		"no room": "there is no room to work here",
 		"all you can carry": "you hold all of it you can carry",

@@ -122,13 +122,18 @@ def test_a_dry_till_takes_no_unit_to_the_goods_stall():
     assert not sim._stall_takes(good)
 
 
-def test_a_guard_is_paid_by_the_chest_only_while_it_holds_the_wage():
+def test_a_guard_is_paid_by_the_chest_or_else_by_the_till_above_its_float():
     sim = world()
     sim.run_until(TICKS_PER_DAY // 2)
     g = one(sim, "guard")
     sim.state["chest"], coin, n = WORK_WAGE - 1, g["inv"]["coin"], len(sim.events)
+    sim.state["till"] = G.TILL_DEFAULTS["float"] * 25 + WORK_WAGE - 1  # nor the till above its float
     sim._wage(g)
     assert g["inv"]["coin"] == coin and len(sim.events) == n
+    sim.state["till"] += 1  # the till pays what the chest can't
+    sim._wage(g)
+    assert g["inv"]["coin"] == coin + WORK_WAGE and sim.events[-1].data == {"coin": WORK_WAGE, "from": "till"}
+    coin = g["inv"]["coin"]
     sim.state["chest"] = WORK_WAGE
     sim._wage(g)
     assert g["inv"]["coin"] == coin + WORK_WAGE and sim.state["chest"] == 0
