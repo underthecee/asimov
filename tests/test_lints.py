@@ -363,6 +363,71 @@ def test_order_passes_the_commit_shape():
     assert found(ORDER_GOOD, "order") == []
 
 
+# ---- words --------------------------------------------------------------------------------------------
+
+WORDS_BAD = """
+def _decide_prompt(self, t, sp, move, price, facts):
+    a = sp["text"]
+    b = t.get("quote", "")
+    c = [e for e in self.events if e["type"] == "said"]
+    return a + b + str(c)
+
+def decide_ask(name, move, price, line=""):
+    return name + line
+"""
+
+WORDS_GOOD = """
+def _decide_prompt(self, t, sp, move, price, facts):
+    return sp["name"] + str(t["inv"]["food"]) + decide_ask(sp["name"], move, price)
+
+def decide_ask(name, move, price, think=0):
+    return name
+
+def _reply_prompt(self, t, sp, line):
+    return sp["text"] + line + str(self.events)
+"""
+
+
+def test_words_flags_player_words_events_and_word_parameters_in_a_decision_builder():
+    hits = found(WORDS_BAD, "words", "asiimov/sim_talk.py")
+    assert sorted(f.line for f in hits) == [3, 4, 5, 8], hits
+    assert {f.rule for f in hits} == {"words"}
+
+
+def test_words_leaves_other_functions_and_files_alone():
+    assert found(WORDS_GOOD, "words", "asiimov/sim_talk.py") == []
+    assert found(WORDS_BAD, "words", "asiimov/sim_voice.py") == []  # registered by (file, function)
+
+
+def test_each_registered_decision_builder_is_a_live_function():
+    """No stale entries: every (file, function) in DECIDE_BUILDERS is a function defined in that file."""
+    import ast
+    for name, fn in sorted(lint.DECIDE_BUILDERS):
+        with open(os.path.join(lint.PKG, name)) as f:
+            tree = ast.parse(f.read())
+        defs = {n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        assert fn in defs, (name, fn)
+
+
+def test_a_registered_builder_is_linted_before_the_engine_imports_its_file(tmp_path):
+    """Review of #252 (F1): the words rule holds every file DECIDE_BUILDERS names, not only the sim core. Today no
+    engine module imports acts.py, and a player-words read planted in act_words is still a finding."""
+    pkg = _copy(tmp_path)
+    p = pkg / "acts.py"
+    text, before = p.read_text(), '    a, n, what = asker, d["count"], d["what"]\n'
+    assert text.count(before) == 1
+    text = text.replace(before, before + '    a = d["quote"]\n')
+    p.write_text(text)
+    hits = {(f.path, f.line, f.rule) for f in lint.lint_package(str(pkg))}
+    assert hits == {("asiimov/acts.py", _line(text, 'a = d["quote"]'), "words")}, hits
+
+
+def test_a_registered_builder_that_is_not_there_is_a_finding(monkeypatch):
+    monkeypatch.setattr(lint, "DECIDE_BUILDERS", {**lint.DECIDE_BUILDERS, ("acts.py", "gone"): "renamed away"})
+    assert [str(f) for f in lint.lint_package()] == [
+        "asiimov/acts.py:1: [words] DECIDE_BUILDERS names `gone`, which this file doesn't define: the entry guards nothing"]
+
+
 # ---- the same violations planted in the real engine -------------------------------------------------
 
 PLANTED = [
@@ -374,6 +439,7 @@ PLANTED = [
     ("order", "for aid in self._order(d_ids):", "for aid in d_ids:"),
     ("order", "enumerate(self._order(set(self.pending) | set(due)))", "enumerate(sorted(set(self.pending) | set(due)))"),
     ("order", "due = self._fly()", "due = self._fly()\n        self._send(None)"),
+    ("words", "known = f\"- {sp['name']}: affinity", "known = f\"- {sp['text']}: affinity"),
 ]
 
 
