@@ -377,6 +377,7 @@ def test_a_remind_of_a_debt_paid_as_its_call_was_out_is_refused_and_says_nothing
     while sim.state["tick"] < at:
         stepped(sim)
     new = stepped(sim, [{"kind": "act", "action": "settle", "target": t["id"], "late": True}])
+    new += stepped(sim)  # turns-later: the turn lands a tick after it was filed
     assert [e for e in new if e.kind in ("kept", "mended")] and not sim._owes_me(t, me)
     assert not [e for e in new if e.kind == "spoke" and e.data.get("owed")]
     assert [e.data["why"] for e in new if e.kind == "receipt" and e.data["action"] == "remind"] == ["nothing owed by them"]
@@ -478,7 +479,7 @@ def test_a_villagers_own_turn_waits_while_it_is_in_an_exchange():
     assert not [e for e in own if e.tick <= reply.tick + 3], "no own line inside the exchange"
     stepped(sim, n=2)
     own = [e for e in sim.events[e0:] if e.kind == "spoke" and e.actor == t["id"]]
-    assert own and own[0].tick == reply.tick + 4 and tick <= reply.tick
+    assert own and own[0].tick == reply.tick + 5 and tick <= reply.tick  # turns-later: filed at + 4, landing a tick on
     assert living_violations(sim, e0) == []
 
 
@@ -533,8 +534,10 @@ def test_a_silent_turn_keeps_the_moment_it_was_for():
     t["life"].update({"triggers": [{"when": "see", "who": b, "do": "ask after the harvest", "tick": sim.state["tick"],
                                     "event": 0}], "next_turn": 0, "turns": 0})
     e0 = len(sim.events)
-    bad = Checker(sim).step([{**say(t, "Wait, before you go."), "late": True}])
-    assert bad == [], bad
+    check = Checker(sim)
+    for acts in ([{**say(t, "Wait, before you go."), "late": True}], []):  # turns-later: the turn lands a tick on
+        bad = check.step(acts)
+        assert bad == [], bad
     new = sim.events[e0:]
     turn = next(e for e in new if e.kind == "mind_turn" and e.actor == t["id"])
     silent = next(e for e in new if e.kind == "receipt" and e.parents[:1] == [turn.id])
@@ -740,25 +743,32 @@ def test_a_settle_that_lands_after_the_debt_is_paid_or_the_goods_are_gone_moves_
 
     def turn(req):
         out = settles(req)
-        if out and not seen:  # the reply is asked here, after the turn was filed and before it lands
+        if out and not seen:
             seen.append(req.view["life"]["owes"])
+        return out
+    mind = Turns(turn)
+    sim, me, t = owing_world(mind)
+    land = sim._life_land
+
+    def landing(aid, f, req, reply, out, acted):  # turns-later: after the turn was filed and asked, just before it lands
+        if req.kind == "turn" and aid == t["id"] and seen and len(seen) == 1:
+            seen.append("landing")
             if gone == "paid":
                 rec, i = sim._owed(t["id"], me["id"])[0]
                 sim._perform(rec, i, [])
             else:
                 t["inv"]["coin"] = 0
-        return out
-    mind = Turns(turn)
-    sim, me, t = owing_world(mind)
+        return land(aid, f, req, reply, out, acted)
+    sim._life_land = landing
     coin, new = me["inv"]["coin"], []
     for _ in range(6):
         e0 = len(sim.events)
         sim.step([])  # stepped's Checker would read the change made inside the tick as a ledger fault
         new += sim.events[e0:]
         assert living_violations(sim, e0) == [] and state_violations(sim) == []
-        if seen:
+        if "landing" in seen:
             break
-    assert seen == [[me["name"]]]
+    assert seen == [[me["name"]], "landing"]
     receipt = [e for e in new if e.kind == "receipt" and e.data["action"] == "settle" and e.actor == t["id"]]
     assert len(receipt) == 1 and not receipt[0].data["ok"]
     assert receipt[0].data["why"] == ("nothing owed" if gone == "paid" else "nothing to give")

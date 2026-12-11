@@ -540,7 +540,7 @@ class Living:
                         "alive": int(self._alive(a))}
         return view, people
 
-    def _life_file(self, a: dict, kind: str, view: dict, situation: str, parents, apply):
+    def _life_file(self, a: dict, kind: str, view: dict, situation: str, parents, spec: dict):
         told = self._told_lines(a, "plan") if self._relay() is not None else ()
         mine = self._own_promises(a) if "contracts" in self.state else None
         about = self._dawn_about(a) if kind == "dawn" else view["life"].get("who")  # living-3: about whom the turn is;
@@ -549,7 +549,73 @@ class Living:
                                      self._feel_block(a, about), self._lately(a, view["life"].get("who")))
         req = MindRequest(kind, a["id"], self.state["tick"], prompt, prompt_hash(prompt),
                           json.loads(json.dumps(view)), attempt=ATTEMPT[kind])
-        return req, list(parents), sum(counts.values()), apply
+        return req, list(parents), sum(counts.values()), spec
+
+    # ------------------------------------------------------------------ turns-later: off the reply's path
+    def _life_out(self, a: dict) -> bool:
+        """turns-later: whether a life call of `a`'s is out (filed, not landed): it files no other turn till it lands."""
+        return any(k.split(":")[0] == str(a["id"]) for k in self.state.get("living_out", {}))
+
+    def _life_fly(self) -> list:
+        """turns-later (Steering 2026-12-11 04:52Z, plan/living-turns-off-path-design.md; PR B of the split): called only
+        by Sim._commit. Sends this tick's turn and dawn calls at once and keeps each in state["living_out"] (its
+        request, its parents and what its landing needs, all JSON), due the next tick; returns those due now as
+        [(villager, flight, request, reply)], unapplied. A tick's step never waits on a call filed in it: the living
+        speed run found every one of the slowest 10% of replies in a tick with a turn or dawn call (results/raw/living/
+        speed-105/). A call a restart lost is asked again; replay serves each from the record by its filing tick."""
+        from dataclasses import asdict
+        from .events import canonical
+        from .minds import ReplayDivergence
+        st, tick = self.state, self.state["tick"]
+        lives, self.lives = self.lives, []
+        for aid, req, parents, prompt_tokens, spec in lives:
+            key = f"{aid}:{req.attempt}"
+            spec = json.loads(json.dumps({**spec, **({"ctx": {**spec["ctx"], "owing": sorted(spec["ctx"]["owing"].items())}}
+                                                      if "ctx" in spec else {})}))
+            fields = {k: v for k, v in asdict(req).items() if k not in ("told", "owe", "hear", "buy") or v is not None}
+            st.setdefault("living_out", {})[key] = {"req": canonical(fields), "parents": list(parents),
+                                                   "prompt_tokens": prompt_tokens, "due": tick + 1, **spec}
+            self._lfut[key] = self._send(req)
+        due = []
+        for key in sorted((k for k, f in st.get("living_out", {}).items() if f["due"] <= tick),
+                          key=lambda k: tuple(map(int, k.split(":")))):
+            f = st["living_out"].pop(key)
+            req = MindRequest(**json.loads(f["req"]))
+            fut = self._lfut.pop(key, None)
+            # turns-later: how often a landing tick still waited on its call (timing only, never in the log)
+            waits = self.metrics.setdefault("life_landing", {"landed": 0, "waited": 0})
+            waits["landed"] += 1
+            waits["waited"] += int(fut is None or not fut.done())
+            try:
+                reply = fut.result() if fut is not None else self.mind.decide(req)
+            except ReplayDivergence:
+                if self.expected is not None or fut is None:
+                    raise
+                reply = self.mind.decide(req)  # filed in a resumed log's tail, recorded past it: asked live now
+            due.append((req.agent_id, f, req, reply))
+        if not st.get("living_out", True):
+            del st["living_out"]
+        return due
+
+    def _life_land(self, aid: int, f: dict, req, reply, out, acted: bool):
+        """turns-later: a life call lands a tick after it was filed: its mind event (found by its filing tick), then
+        what it comes to, read again now. A dawn only sets moments. A turn whose villager has since been taken by a
+        player does nothing (as before); one that fell asleep, or whose own call of this tick landed (it answered or
+        acted), does nothing, with a receipt saying why, and the moment it was for is kept; the rest is read again as
+        before (one responder a line, the one spoken to still here and awake, a debt still owed)."""
+        a = self.state["agents"][aid]
+        eid = self._emit_mind(req, reply, {"kind": req.kind, "attempt": req.attempt, "filed": req.tick}, f["parents"],
+                              f["prompt_tokens"])
+        if req.kind == "dawn":
+            return self._dawn_apply(a, eid, out, f["people"])
+        ctx = {**f["ctx"], "owing": {int(i): ids for i, ids in f["ctx"]["owing"]}}
+        spoken = ctx["re"] is None and a["life"]["spoke_at"] >= ctx["tick"]  # one responder a line reads it first
+        if not self._possessed(a) and not spoken and (a["asleep"] or acted):
+            if ctx["fired"] is not None:
+                a["life"]["triggers"] = (a["life"]["triggers"] + [ctx["fired"]])[-self._life()["waits"]:]
+            return self._receipt(a, eid, "turn", False, "asleep" if a["asleep"] else "acted first",
+                                 extra={"kept": ctx["fired"]["event"]} if ctx["fired"] is not None else None)
+        self._turn_apply(a, eid, out, ctx)
 
     def _life_head(self, a: dict, view: dict) -> str:
         from .sim import carry_words
@@ -572,9 +638,8 @@ class Living:
         situation = self._life_head(a, view) + ("\nYou just woke. Which moments today do you want to stop at and "
                                                 "decide for yourself what to do? Name a person only if you have a "
                                                 "reason to see them.")
-        self.lives.append((a["id"], *self._life_file(
-            a, "dawn", view, situation, [a["rhythm_event"]],
-            lambda eid, out, a=a, people=people: self._dawn_apply(a, eid, out, people))))
+        self.lives.append((a["id"], *self._life_file(a, "dawn", view, situation, [a["rhythm_event"]],
+                                                     {"people": people})))
 
     def _dawn_apply(self, a: dict, eid: int, out: dict | None, people: dict):
         set_ = []
@@ -593,7 +658,7 @@ class Living:
         """After the engine's own occasions had their chance at this villager's one request of the tick."""
         cfg = self._life()
         if cfg is None or a["id"] in self.pending or self._possessed(a) \
-                or str(a["id"]) in self.state.get("inflight", {}):
+                or str(a["id"]) in self.state.get("inflight", {}) or self._life_out(a):
             return
         from .sim import action_clauses
         lf, tick, agents = a["life"], self.state["tick"], self.state["agents"]
@@ -684,8 +749,7 @@ class Living:
         ctx = {"people": people, "say_to": say_to, "offer": offer, "depth": depth, "owing": owing, "tick": tick,
                "re": parents[0] if cause == "spoken" else None, "do": detail if cause == "trigger" else "",
                "fired": fired}
-        self.lives.append((a["id"], *self._life_file(a, "turn", view, situation, parents,
-                                                     lambda eid, out, a=a, ctx=ctx: self._turn_apply(a, eid, out, ctx))))
+        self.lives.append((a["id"], *self._life_file(a, "turn", view, situation, parents, {"ctx": ctx})))
 
     def _turn_apply(self, a: dict, eid: int, out: dict | None, ctx: dict):
         out = out or {}

@@ -98,7 +98,7 @@ ORDER_MIND_REACH = {
     "_fly": "pace-2 (engine 38): called only by _commit; it files this tick's plan/reflect requests in "
             "state['inflight'] and returns the replies due now, unapplied; _commit applies them in its "
             "_order-ranked loop, and a lost call (restart) is asked again here without being applied",
-    "_send": "pace-2 (engine 38): called only by _fly, _voice_fly, _vow_fly and _interp_fly; asks one filed request (inline when workers "
+    "_send": "pace-2 (engine 38): called only by _fly, _voice_fly, _vow_fly, _interp_fly and _life_fly; asks one filed request (inline when workers "
              "<= 1, else on a thread) and returns a Future; nothing is applied",
     "_voice_fly": "relay-2b (engine 52): called only by _commit; it files the passes and turns queued in "
                   "state['voice'] into state['voicing'] and returns the replies due now, unapplied; _commit applies "
@@ -110,9 +110,13 @@ ORDER_MIND_REACH = {
                    "state['interpreting'] (by _interp_file, which reaches no mind) and returns those due now, unapplied, "
                    "a reading not back by then as `late`; _commit parses and lands them in a list built from _order, "
                    "and a lost call (restart) is asked again here",
+    "_life_fly": "turns-later (engine 116): called only by _commit; it sends the living turn and dawn calls filed "
+                 "this tick in self.lives into state['living_out'] and returns those filed a tick ago, unapplied; "
+                 "_commit lands them (SimLiving._life_land) in a list built from _order, and a lost call (restart) is "
+                 "asked again here without being applied",
 }
-ORDER_CALLERS = {"_fly": ("_commit",), "_send": ("_fly", "_voice_fly", "_vow_fly", "_interp_fly"), "_voice_fly": ("_commit",),
-                 "_vow_fly": ("_commit",), "_interp_fly": ("_commit",)}
+ORDER_CALLERS = {"_fly": ("_commit",), "_send": ("_fly", "_voice_fly", "_vow_fly", "_interp_fly", "_life_fly"),
+                 "_voice_fly": ("_commit",), "_vow_fly": ("_commit",), "_interp_fly": ("_commit",), "_life_fly": ("_commit",)}
 ORDER_READERS = ("_setup", "snapshot", "_order", "__init__")
 
 # int: math functions that stay in the integers.
