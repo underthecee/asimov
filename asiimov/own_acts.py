@@ -63,6 +63,7 @@ class OwnActs:
 
     def __init__(self, events: list):
         self.events, self.n, self.by, self.due = events, 0, {}, {}
+        self.paid, self.broke = {}, set()  # part B: by clause, what gives paid toward it; the clauses broken
 
     def read(self, agents: list) -> dict:
         for e in self.events[self.n:]:
@@ -95,6 +96,17 @@ class OwnActs:
             elif act in ("give_food", "give_coin") and why == "gave":
                 what = "food" if act == "give_food" else "coin"
                 self._add(e.actor, e, f"gave {d[what]} {what} to {name(d['to'])}")
+            elif act in ("give_food", "give_coin") and why == "paid":  # part B: paid toward what it owed them
+                g, key = "food" if act == "give_food" else "coin", tuple(d["toward"])
+                terms = evs[key[0]].data["clauses"][key[1]]["what"]
+                paid = self.paid.setdefault(key, {})
+                paid[g] = paid.get(g, 0) + d["pays"]
+                left = {k: v - paid.get(k, 0) for k, v in terms.items() if v - paid.get(k, 0) > 0}
+                w, whole = name(d["to"]), offer_side(terms)
+                text = f"paid {w} {d['pays']} {g} toward the {whole} I owed them" if left else \
+                    f"paid {w} the last of the {whole} I had promised, late" if key in self.broke else \
+                    f"paid {w} the last of the {whole} I owed"
+                self._add(e.actor, e, text + (f", and gave them {d[g] - d['pays']} {g} more" if d[g] > d["pays"] else ""))
         elif k == "plea":  # contract-3: the asked one's answer, drawn
             if not d["yes"]:
                 self._add(d["to"], e, f"{name(e.actor)} asked me for food, and I said no")
@@ -133,7 +145,15 @@ class OwnActs:
         elif k in ("kept", "breach", "mended"):
             c = evs[d["contract"]].data["clauses"][d["clause"]]
             come, w = c["kind"] == "come", name(d["to"])
-            if k == "kept":
+            paid = self.paid.get((d["contract"], d["clause"]))  # part B: what gives paid toward it
+            rest = {g: v - paid.get(g, 0) for g, v in c["what"].items() if v - paid.get(g, 0) > 0} if paid else None
+            if k == "breach":
+                self.broke.add((d["contract"], d["clause"]))
+            if k != "breach" and paid and not rest:
+                return  # a give paid the last of it, and its line says so
+            if k == "kept" and paid:
+                text = f"handed {w} the rest of the {offer_side(d['gives'])} I owed"
+            elif k == "kept":
                 text = f"went to find {w}, as I promised" if come else f"handed {w} the {offer_side(d['gives'])} I owed"
             elif k == "breach":
                 due = self.due.get((d["contract"], d["clause"]), c["due"])
@@ -141,9 +161,11 @@ class OwnActs:
                 # time is an hour after it, and a miss moves both a day on)
                 due = plan_words(c, due - PLAN_WAIT, TICKS_PER_DAY) if "at" in c else due_words(due, TICKS_PER_DAY)
                 text = f"didn't go to find {w} as I promised {due}" if come else \
-                    f"didn't hand {w} the {offer_side(d['owed'])} I promised {due}"
+                    f"didn't hand {w} the {offer_side(rest)} I still owed of the {offer_side(d['owed'])} I promised {due}" \
+                    if paid else f"didn't hand {w} the {offer_side(d['owed'])} I promised {due}"
             else:
                 text = f"went to find {w} as I had promised, late" if come else \
+                    f"handed {w} the rest of the {offer_side(d['gives'])} I had promised, late" if paid else \
                     f"handed {w} the {offer_side(d['gives'])} I had promised, late"
             self._add(e.actor, e, text)
 

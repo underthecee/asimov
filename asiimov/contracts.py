@@ -70,6 +70,7 @@ SLOTS = {72: "noon", 108: "dusk"}  # the ticks of a day a promise may fall due a
 DUE_MIN = 6            # a due time is at least an hour off when the offer lands
 LAST_HOUR = 6          # ticks before a clause falls due from which its errand outranks the villager's work
 COUNTS = ("food", "coin")
+GIVE_GOOD = {"give_food": "food", "give_coin": "coin"}  # part B: the good a give hands over
 COUNT_MAX = 999
 # Phase 4 step 1 (key `cause`): what a `resolved` event may give as the cause of a villager's keeping or letting go
 # of a promise. "chose": its own turn's `keep`; by its rule (_keep_cause) "word" (it keeps it), "clash" (an earlier
@@ -682,10 +683,14 @@ class Contracts:
             b, w = self.events[bid], agents[self.events[bid].data["to"]]
             c = self.events[b.data["contract"]].data["clauses"][b.data["clause"]]
             due = self._plan_x(c)
+            paid = self._payments(b.data["contract"], b.data["clause"])  # part B: gives that paid part of it
+            left = self._still_owed(bid) if paid else None
             items.append((bid, f"I broke my word to {w['name']}: I didn't go to find them {due} as I promised, and "
                                "I haven't made good." if c["kind"] == "come" else
                           f"I broke my word to {w['name']}: I didn't hand them the {offer_side(b.data['owed'])} I "
-                          f"promised {due}, and I haven't made good."))
+                          f"promised {due}, and I haven't made good." if not paid else
+                          f"I broke my word to {w['name']}: I didn't hand them the {offer_side(b.data['owed'])} I "
+                          f"promised {due}, and I still owe them {offer_side(left)} of it."))
         items.sort(key=lambda x: -x[0])
         lines = [t for _, t in items[:PROMISES_SHOWN]]
         if len(items) > PROMISES_SHOWN:
@@ -778,6 +783,55 @@ class Contracts:
                     held[b.actor].remove(e.data["breach"])
         ix[1] = len(self.events)
         return [i for i in held.get(by, ()) if to is None or self.events[i].data["to"] == to]
+
+    def _payments(self, cid: int, i: int, after: int = -1) -> list[int]:
+        """part B (Steering 2026-12-11 15:35Z): the receipts of the gives that were paid toward clause `i` of contract
+        `cid` (their `toward`), oldest first, those after event `after` only. Read from the events and kept as an
+        index over the log, built forward from the last event read, as _unmended's is; not world state."""
+        ix = self.__dict__.get("_paid_ix")
+        if ix is None or ix[0] is not self.events or ix[1] > len(self.events):
+            ix = self.__dict__["_paid_ix"] = [self.events, 0, {}]
+        for e in self.events[ix[1]:]:
+            if e.kind == "receipt" and "toward" in e.data:
+                ix[2].setdefault(tuple(e.data["toward"]), []).append(e.id)
+        ix[1] = len(self.events)
+        return [r for r in ix[2].get((cid, i), ()) if r > after]
+
+    def _left(self, terms: dict, paid: list) -> dict:
+        """part B: what a clause made as `terms` still owes after the gives whose receipts are `paid`; a count paid in
+        full is left out."""
+        left = dict(terms)
+        for r in paid:
+            d = self.events[r].data
+            g = GIVE_GOOD[d["action"]]
+            left[g] = left.get(g, 0) - d["pays"]
+        return {k: v for k, v in left.items() if v}
+
+    def _still_owed(self, bid: int) -> dict:
+        """part B: what the clause breach `bid` broke still owes: what it promised (the breach's `owed`) less what gives
+        paid toward it, before the breach or since."""
+        b = self.events[bid]
+        return self._left(b.data["owed"], self._payments(b.data["contract"], b.data["clause"]))
+
+    def _pay_pick(self, a: dict, to: int, g: str) -> tuple | None:
+        """part B: the debt a villager's give of good `g` to `to` is paid toward, as `settle` would pick it: the open
+        clause of goods `a` owes `to`, due soonest, that still owes some `g`; with none, the latest word `a` broke to
+        `to` and hasn't made good that still leaves some `g` owed (never the player's half of a missed meeting, as
+        settle's rule, nor a clause on the player's own word, two-way's, kept by its own rule). A promise to bring to
+        a place and hour (plans-2b) is kept there, by its own rules, while it stands; once broken it is a debt like
+        any other. (record or None, contract, clause, breach or None, what is still owed), or None."""
+        if self._contract_params() is None:
+            return None
+        for r, i in self._owed(a["id"], to):
+            c = r["clauses"][i]
+            if c["kind"] != "come" and "tw" not in c and "at" not in c and c["what"].get(g, 0) > 0:
+                return r, r["id"], i, None, dict(c["what"])
+        for bid in reversed(self._unmended(a["id"], to)):
+            left, made = self._still_owed(bid), self._breach_clause(bid)
+            if left.get(g, 0) > 0 and not made.get("mine") and "tw" not in made:
+                b = self.events[bid]
+                return None, b.data["contract"], b.data["clause"], bid, left
+        return None
 
     def _breach_clause(self, bid: int) -> dict:
         """The clause that `breach` event `bid` broke, as the contract's own event made it."""
@@ -1039,7 +1093,7 @@ class Contracts:
                 continue
             if o["asleep"] or w["asleep"] or not self._near(o, w) \
                     or ("mine" not in m and self._possessed(o) and not self._idle(o)) \
-                    or not self._has(o, b.data["owed"]):  # (plans-2a: meeting them is the player's own act)
+                    or not self._has(o, self._still_owed(b.id)):  # (plans-2a: meeting them is the player's own act)
                 keep.append(m)
                 continue
             self._mend(o, w, b.id, None)
@@ -1324,7 +1378,7 @@ class Contracts:
             return self._receipt(a, eid, "settle", False, "target not here", extra=to)
         if t["asleep"]:
             return self._receipt(a, eid, "settle", False, "target asleep", extra=to)
-        what = owed[0][0]["clauses"][owed[0][1]]["what"] if owed else self.events[bid].data["owed"]
+        what = owed[0][0]["clauses"][owed[0][1]]["what"] if owed else self._still_owed(bid)  # part B: what is left
         if not self._has(a, what):
             return self._receipt(a, eid, "settle", False, "nothing to give", extra=to)
         kid = self._perform(owed[0][0], owed[0][1], [eid]) if owed else self._mend(a, t, bid, eid)
@@ -1355,10 +1409,52 @@ class Contracts:
         owed, bid = self._settle_pick(a, target)
         if not owed and bid is None:
             return None
-        what = owed[0][0]["clauses"][owed[0][1]]["what"] if owed else self.events[bid].data["owed"]
+        what = owed[0][0]["clauses"][owed[0][1]]["what"] if owed else self._still_owed(bid)  # part B: what is left
         return {k: what[k] for k in COUNTS if what.get(k, 0)}
 
-    def _mend(self, o: dict, w: dict, bid: int, eid: int | None) -> int:
+    def _pay(self, a: dict, b: dict, do: str, n: int, eid: int, debt: tuple, cites=()) -> int:
+        """part B (Steering 2026-12-11 15:35Z, plan/three-cores-steering.md "plan-step gives"): a villager's give of a
+        good it owes `b` is paid toward that debt (_pay_pick), as the ledger keeps its own books. The `n` moves; the
+        receipt says what it paid toward (`toward`, the clause) and how much of it counted (`pays`), and both minds
+        note it. Partial payments add up: an open clause owes what is left, and a broken word what its breach left
+        owed, less what was paid since (_still_owed). A debt met closes as kept, or made good if it was broken,
+        citing the gives that paid it and moving nothing more. Anything past what is owed is a gift."""
+        from .sim import offer_side
+        g = GIVE_GOOD[do]
+        rec, cid, i, bid, left = debt
+        pays = min(n, left[g])
+        rest = {k: v - (pays if k == g else 0) for k, v in left.items() if v - (pays if k == g else 0) > 0}
+        terms = self.events[bid].data["owed"] if bid is not None else self.events[cid].data["clauses"][i]["what"]
+        a["inv"][g] -= n
+        b["inv"][g] += n
+        rid = self._receipt(a, eid, do, True, "paid", extra={"to": b["id"], g: n, "toward": [cid, i], "pays": pays},
+                            parents=[*cites, cid if bid is None else bid, *(self._price_cause() if g == "coin" else ())])
+        self._met(b, a["id"])
+        self._met(a, b["id"])
+        if rest:
+            if rec is not None:
+                rec["clauses"][i]["what"] = rest  # an open clause owes what is left
+            whole, still = offer_side(terms), offer_side(rest)
+            self._note(a["id"], f"paid {b['name']} {pays} {g} toward the {whole} I owe them; I still owe them {still}")
+            self._note(b["id"], f"{a['name']} paid me {pays} {g} toward the {whole} they owe me; they still owe me {still}")
+        elif rec is not None:
+            self._perform(rec, i, [rid], by_give=True)
+            self._errand_over(a, rec, i)
+        else:
+            self._mend(a, b, bid, rid, by_give=True)
+        if n > pays:  # past what is owed: a gift, as _give's
+            extra = n - pays
+            r = self._met(b, a["id"])
+            r["affinity"] = min(1000, r["affinity"] + self._gift_warmth(extra * self._price() if g == "food" else extra))
+            r["cause"] = rid
+            self._note(a["id"], f"gave {b['name']} {extra} {g} more")
+            self._note(b["id"], f"{a['name']} gave me {extra} {g} more")
+            self._claim(b, a, "gave", rid, f"{extra} {g}")
+            self._occasion(b, "gift", 400 + b["traits"]["agreeableness"] // 4, a["id"], rid, f"{extra} {g}")
+        self._close_contact(a, b, rid)
+        return rid
+
+    def _mend(self, o: dict, w: dict, bid: int, eid: int | None, by_give: bool = False) -> int:
         """Making good (Steering 2026-12-03 05:09Z): `o` hands `w` what breach `bid` left owed, in one `mended`
         event that cites the breach. In `w`, "broke their word to me" becomes "paid me late": half the breach's
         cooling comes back, credit returns to the level of someone heard of (half, _credit), not to full, and `w`
@@ -1367,13 +1463,16 @@ class Contracts:
         from .sim import offer_side
         b = self.events[bid]
         what, back = b.data["owed"], b.data["cost"] // 2
+        # part B: the gives that paid part of it since the breach, and what they left; only that moves now
+        left, paid = self._still_owed(bid), self._payments(b.data["contract"], b.data["clause"])
         mid = self._emit("mended", "rule", o["id"], {"contract": b.data["contract"], "clause": b.data["clause"],
-                                                     "to": w["id"], "gives": what, "breach": bid, "back": back},
+                                                     "to": w["id"], "gives": what, "breach": bid, "back": back,
+                                                     **({"payments": paid} if paid else {})},
                          [bid] + ([eid] if eid is not None else []))  # contract-2: by rule, the breach alone
         self._core_end(mid)
         for k in COUNTS:
-            o["inv"][k] -= what.get(k, 0)
-            w["inv"][k] += what.get(k, 0)
+            o["inv"][k] -= left.get(k, 0)
+            w["inv"][k] += left.get(k, 0)
         r = self._rel(w, o["id"])
         r["affinity"] = min(1000, r["affinity"] + back)
         r["note"], r["cause"] = "paid me late", mid
@@ -1390,10 +1489,11 @@ class Contracts:
         said = VOW_WHAT if come else offer_side(what)
         if come:
             w["beliefs"][f"late:{o['id']}"] = f"{o['name']} came round late"
+        how = ("paid", "the last of the ") if by_give else ("handed", "the rest of the ") if paid else ("handed", "the ")
         self._note(o["id"], f"went to find {w['name']} as I had promised, late" if come
-                   else f"handed {w['name']} the {said} I had promised, late")
+                   else f"{how[0]} {w['name']} {how[1]}{said} I had promised, late")
         self._note(w["id"], f"{o['name']} came to find me as they had promised, late" if come
-                   else f"{o['name']} handed me the {said} they had promised, late")
+                   else f"{o['name']} {how[0]} me {how[1]}{said} they had promised, late")
         self._occasion(w, "came_late" if come else "repaid", 300 + w["traits"]["agreeableness"] // 4, o["id"], mid,
                        "" if come else said)
         if self._relay() is not None:
@@ -1405,20 +1505,25 @@ class Contracts:
         self._close_contact(o, w, mid)
         return mid
 
-    def _perform(self, rec: dict, i: int, parents: list) -> int:
+    def _perform(self, rec: dict, i: int, parents: list, by_give: bool = False) -> int:
         """A clause is done: the goods move in one `kept` event that cites the contract, the one it was kept to
-        warms to the one who kept it, both remember it, and a record with nothing open leaves the state."""
+        warms to the one who kept it, both remember it, and a record with nothing open leaves the state. part B: the
+        `kept` names the clause as it was made (`gives`) and the gives that paid part of it (`payments`); it moves
+        only what is left (all of it, where none did; nothing, where a give paid the last of it: `by_give`)."""
         from .sim import offer_side
         c, agents = rec["clauses"][i], self.state["agents"]
         o, w = agents[c["by"]], agents[c["to"]]
+        terms, paid = self.events[rec["id"]].data["clauses"][i]["what"], self._payments(rec["id"], i)
+        moved = self._left(terms, paid)  # part B: what the gives paid toward it moved with them
         alone = bool(c.get("alone"))  # plans-1: it was at the place for its hour, and the other never came
         kid = self._emit("kept", "rule", o["id"], {"contract": rec["id"], "clause": i, "to": w["id"],
-                                                   "gives": c["what"], **({"place": c["place"]} if "place" in c else {}),
-                                                   **({"alone": 1} if alone else {})}, [rec["id"]] + list(parents))
+                                                   "gives": terms, **({"place": c["place"]} if "place" in c else {}),
+                                                   **({"alone": 1} if alone else {}), **({"payments": paid} if paid else {})},
+                         [rec["id"]] + list(parents))
         for k in COUNTS:
-            o["inv"][k] -= c["what"].get(k, 0)
-            w["inv"][k] += c["what"].get(k, 0)
-        c["state"], c["event"] = "done", kid
+            o["inv"][k] -= moved.get(k, 0)
+            w["inv"][k] += moved.get(k, 0)
+        c["state"], c["event"], c["what"] = "done", kid, dict(terms)  # (a clause done holds its terms again)
         self._core_end(kid)
         if alone:  # no warming, occasion or claim: the one it was kept to wasn't there (its cost is step 2's)
             x = self._plan_x(c)
@@ -1432,13 +1537,15 @@ class Contracts:
         r["cause"] = kid
         self._met(o, w["id"])
         come = c["kind"] == "come"  # G2: a promise to come is kept by coming
-        what = VOW_WHAT if come else offer_side(c["what"])
+        what = VOW_WHAT if come else offer_side(terms)
         place = PLAN_PLACES.get(c.get("place")) if come else None  # plans-1: a promise to meet at a place is kept by meeting there
+        # part B: a give paid the last of it, or this handed over the rest of what gives had paid part of
+        how = ("paid", "the last of the ") if by_give else ("handed", "the rest of the ") if paid else ("handed", "the ")
         self._note(o["id"], f"met {w['name']} {place}, as I promised" if place
-                   else f"went to find {w['name']}, as I promised" if come else f"handed {w['name']} the {what} I owed")
+                   else f"went to find {w['name']}, as I promised" if come else f"{how[0]} {w['name']} {how[1]}{what} I owed")
         self._note(w["id"], f"{o['name']} met me {place}, as they promised" if place
                    else f"{o['name']} came to find me, as they promised" if come
-                   else f"{o['name']} handed me the {what} they owed me")
+                   else f"{o['name']} {how[0]} me {how[1]}{what} they owed me")
         self._occasion(w, "came" if come else "repaid", 300 + w["traits"]["agreeableness"] // 4, o["id"], kid,
                        "" if come else what)
         # news as any act is (relay-1): what the one it was kept to holds, and may pass on. Never a body a player
@@ -1634,15 +1741,17 @@ class Contracts:
         mend = {"mend": 1} if met else \
             self._mend_will(rec, i, o, w) if self._proposing() and not self._own_word(rec, c) else {}  # plans-2a: the
         # player's half is made good by meeting them, by the end of the next day (_mends_due)
+        terms = self.events[rec["id"]].data["clauses"][i]["what"]  # part B: the breach names the clause as made
         bid = self._emit("breach", "rule", o["id"], {"contract": rec["id"], "clause": i, "to": w["id"],
-                                                     "owed": c["what"], "why": why, "paid": paid, "cost": cost,
+                                                     "owed": terms, "why": why, "paid": paid, "cost": cost,
                                                      **({"short": short} if short else {}), **mend,
                                                      **({"cause": c["cause"]} if wont and "cause" in c else {})},
                          [rec["id"]] + ([c["weighed"]] if "weighed" in c else []) + self._price_cause())
         if mend.get("mend"):  # G2: a come's mend is one more walk, from the next day (_vow_due)
             self.state["contracts"].setdefault("mending", []).append(
                 {"breach": bid, **({"mine": 1} if met else {"walk": 1} if come else {})})
-        c["state"], c["event"] = "broken", bid
+        left = dict(c["what"])  # part B: what it still owed as it broke (its terms, less what gives paid toward it)
+        c["state"], c["event"], c["what"] = "broken", bid, dict(terms)  # (a clause settled holds its terms again)
         self._core_end(bid)
         self._errand_over(o, rec, i)
         r = self._rel(w, o["id"])
@@ -1651,13 +1760,16 @@ class Contracts:
         key = f"broke:{o['id']}"
         w["beliefs"][key] = f"{o['name']} broke their word to me"
         w["belief_causes"][key] = bid
-        what, due = VOW_WHAT if come else offer_side(c["what"]), self._plan_x(c)
+        what, due = VOW_WHAT if come else offer_side(terms), self._plan_x(c)
+        part = not come and left != {k: v for k, v in terms.items() if v}  # part B: gives paid part of it; what was left is said
         self._note(w["id"], f"{o['name']} promised to {self._plan_verb(c, 'me')} {due} and didn't"
                                 + (" come" if come else "") if "at" in c
                    else f"{o['name']} promised to come and find me {due} and didn't come" if come
-                   else f"{o['name']} promised me {what} {due} and didn't hand it over")
+                   else f"{o['name']} promised me {what} {due} and didn't hand over the {offer_side(left)} still owed"
+                   if part else f"{o['name']} promised me {what} {due} and didn't hand it over")
         self._note(o["id"], f"didn't go to find {w['name']} as I promised {due}" if come
-                   else f"didn't hand {w['name']} the {what} I promised {due}")
+                   else f"didn't hand {w['name']} the {offer_side(left)} I still owed of the {what} I promised {due}"
+                   if part else f"didn't hand {w['name']} the {what} I promised {due}")
         self._occasion(w, "no_show" if come else "let_down", 500 + w["traits"]["emotionality"] // 3, o["id"], bid,
                        "" if come else what)
         # the breach becomes a claim the wronged side holds, and relay-1 carries it from there. A body a player holds

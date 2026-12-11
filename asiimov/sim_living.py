@@ -574,14 +574,24 @@ class Living:
                 if r["clauses"][i]["kind"] == "come"]
         for by, to in ((o, a), (a, o)):
             for bid in self._unmended(by["id"], to["id"])[-2:]:
-                owed = self.events[bid].data.get("owed")
-                if by is o:
-                    out.append(f"{n} promised you {offer_side(owed)} and has not handed it over." if owed else
-                               f"{n} promised to come and find you, and did not.")
+                b = self.events[bid].data
+                if b.get("owed"):  # part B: and what is still owed of it, where gives paid part of it
+                    out.append(self._unpaid_said(n, b["contract"], b["clause"], self._still_owed(bid), by is a) + ".")
                 else:
-                    out.append(f"You promised {n} {offer_side(owed)} and have not handed it over." if owed else
+                    out.append(f"{n} promised to come and find you, and did not." if by is o else
                                f"You promised to come and find {n}, and did not.")
         return out or [NO_OPEN.format(who=n)]
+
+    def _unpaid_said(self, n: str, cid: int, i: int, left: dict, mine: bool) -> str:
+        """part B (Steering 2026-12-11 15:35Z): a promise of goods not handed over, as said to one of its sides: what
+        it promised, and where gives paid part of it, what is still owed of it."""
+        terms = self.events[cid].data["clauses"][i]["what"]
+        full = left == {k: v for k, v in terms.items() if v}
+        if mine:
+            return f"You promised {n} {offer_side(terms)} and have not handed it over" if full else \
+                f"You promised {n} {offer_side(terms)} and still owe them {offer_side(left)} of it"
+        return f"{n} promised you {offer_side(terms)} and has not handed it over" if full else \
+            f"{n} promised you {offer_side(terms)} and still owes you {offer_side(left)} of it"
 
     def _owes_me(self, a: dict, o: dict) -> list:
         """What a `remind` to `o` rests on: the open clauses under which `o` owes `a` goods, and the `breach` events
@@ -599,7 +609,7 @@ class Living:
             return False
         owed = [(r, k) for r, k in self._owed(a["id"], i) if r["clauses"][k]["kind"] != "come"]
         held = [b for b in self._unmended(a["id"], i) if not self._breach_clause(b).get("mine")] if not owed else []
-        what = owed[0][0]["clauses"][owed[0][1]]["what"] if owed else self.events[held[-1]].data.get("owed") if held else None
+        what = owed[0][0]["clauses"][owed[0][1]]["what"] if owed else self._still_owed(held[-1]) if held else None
         return bool(what) and any(what.values()) and self._has(a, what)
 
     def _here(self, a: dict, o: dict, occupancy: dict) -> bool:
@@ -643,10 +653,11 @@ class Living:
             broken = self._unmended(o["id"], a["id"])
             late = [(r, i) for r, i in self._owed(o["id"], a["id"])
                     if r["clauses"][i]["due"] < tick and r["clauses"][i]["kind"] != "come"]
-            if broken or late:
-                owed = self.events[broken[-1]].data.get("owed") if broken else late[0][0]["clauses"][late[0][1]]["what"]
-                said = f"{n} promised you {offer_side(owed)} and has not handed it over" if owed else \
-                    f"{n} promised to come and find you, and did not"
+            if broken or late:  # part B: what is still owed of it, where gives paid part of it (_unpaid_said)
+                b = self.events[broken[-1]].data if broken else None
+                said = self._unpaid_said(n, b["contract"], b["clause"], self._still_owed(broken[-1]), False) \
+                    if b and b.get("owed") else f"{n} promised to come and find you, and did not" if b else \
+                    self._unpaid_said(n, late[0][0]["id"], late[0][1], late[0][0]["clauses"][late[0][1]]["what"], False)
                 cands.append((0 if here else 2, o["id"], f"owed:{o['id']}", said + where,
                               broken[-1] if broken else late[0][0]["id"]))
             mine = [(r, i) for r, i in self._owed(a["id"], o["id"])

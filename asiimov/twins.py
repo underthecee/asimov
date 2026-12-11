@@ -445,7 +445,7 @@ def interactions(events, actor: int, other: int, start: int, end: int) -> int:
         to = None
         if e.kind == "meet":
             to = e.data["with"]
-        elif e.kind == "receipt" and e.data["action"] in ("give_food", "give_coin") and e.data["why"] == "gave":
+        elif e.kind == "receipt" and e.data["action"] in ("give_food", "give_coin") and e.data["why"] in ("gave", "paid"):
             to = e.data["to"]
         elif e.kind == "receipt" and e.data["action"] in ("ask_kin", "ask_food", "buy_from", "steal") and "roll" in e.data:
             to = e.data.get("victim", e.data.get("to"))

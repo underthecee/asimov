@@ -439,8 +439,8 @@ def core_outcome(refs: list, agent: dict, state: dict, now: int | None = None) -
             elif "at" in c:
                 verb = f"bring {t} {_what(e['what'])}"
             else:
-                out.append(f"I still owe {t} {_what(e['what'])} {when}" if mine
-                           else f"{b} still owes me {_what(e['what'])} {when}")
+                out.append(f"I still owe {t} {_what(c['what'])} {when}" if mine  # (part B: what is left of it)
+                           else f"{b} still owes me {_what(c['what'])} {when}")
                 continue
             out.append(f"{b} {'have' if mine else 'has'} still to {verb} {when}")
         elif end[0] == "kept":
