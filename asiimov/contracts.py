@@ -229,6 +229,49 @@ def due_said(due: int, now: int, ticks_per_day: int) -> str:
     return f"by {slot} today" if days == 0 else f"by {slot} tomorrow" if days == 1 else due_words(due, ticks_per_day)
 
 
+# R4, say it back (core 2; Steering 2026-12-11 14:49Z, plan/three-cores-steering.md "R4"; design cause 4: a booking
+# made in silence shows a misread only hours later, as a wrong "kept" or a breach nobody saw coming). When a reading
+# books a villager's promise to the player, the villager says it back in one line of the engine's words, as a villager
+# would say it: a part of the day, never a clock. It is said only while the two are still face to face and before
+# either has said another line (never stale); otherwise nothing is said and the booking waits for the client's cue
+# (t3 #247). No call. It retires when Phase 4 step 2's meets voice their own clause.
+SAYBACK_TURN = "sayback"
+SAYBACK_PART = {"morning": ("this morning", "tomorrow morning"), "noon": ("at noon today", "at noon tomorrow"),
+                "afternoon": ("this afternoon", "tomorrow afternoon"), "dusk": ("at dusk today", "at dusk tomorrow"),
+                "night": ("tonight", "tomorrow night")}
+SAYBACK_DAY = ("today", "tomorrow", "the day after tomorrow")
+SAYBACK_LINES = ("said", "reply", "voiced", "spoke")  # the kinds of event that are a line said aloud
+
+
+def sayback_when(c: dict, now: int, ticks_per_day: int) -> str:
+    """R4: when villager's clause `c` falls, as said at tick `now`: its part of the day ("at dusk today", "tomorrow
+    morning"), "right away" for a place with no time of day (plans: gone to at once), else its due time ("by bedtime
+    tomorrow"). A day past the day after tomorrow is named as the clock names it."""
+    if "at" in c:
+        days = c["at"] // ticks_per_day - now // ticks_per_day
+        if c.get("time") not in SAYBACK_PART:
+            return "right away"
+        if days in (0, 1):
+            return SAYBACK_PART[c["time"]][days]
+        return f"{PLAN_SAID[c['time']]} on {day_name(c['at'], ticks_per_day)}"
+    days = c["due"] // ticks_per_day - now // ticks_per_day
+    slot = SLOTS.get(c["due"] % ticks_per_day, "bedtime")  # G2: a come falls due at the villager's bedtime
+    return f"by {slot} {SAYBACK_DAY[days]}" if 0 <= days < len(SAYBACK_DAY) else due_words(c["due"], ticks_per_day)
+
+
+def sayback_says(c: dict, now: int, ticks_per_day: int) -> str:
+    """R4: the line a villager says back to the player as a reading books its clause `c` at tick `now`: "Then I'll
+    meet you at the plaza at dusk today.", "Then I'll come and find you by bedtime tomorrow.", "Then I'll bring you
+    1 food by dusk tomorrow." Every byte is the engine's: the clause's kind, goods, place and time."""
+    from .sim_base import offer_side
+    place = PLAN_PLACES.get(c.get("place"))
+    if c["kind"] == "come":
+        do = f"meet you {place}" if place else "come and find you"
+    else:
+        do = f"bring you {offer_side(c['what'])}" + (f" {place}" if place else "")
+    return f"Then I'll {do} {sayback_when(c, now, ticks_per_day)}."
+
+
 def vow_prompt(who: str, to: str, reply: str) -> str:
     """G2: the `vow` reading's whole prompt (words-registration-g2.md, byte for byte as read): the reply's form, the
     reply as it was said, and the one question. The engine builds it, so it lives here; llm asks it at T0."""
@@ -2098,6 +2141,7 @@ class Contracts:
         x = self._plan_x(clause)
         self._note(a["id"], f"promised {sp['name']} to {self._plan_verb(clause, 'them')} {x}")
         self._note(sp["id"], f"{a['name']} promised to {self._plan_verb(clause, 'me')} {x}")
+        self._sayback(a, sp, rid, cid)  # R4: said back, if still face to face and nothing said since
         return cid
 
     def _plan_slots(self, a: dict, sp: dict, view: dict, out: dict) -> tuple:
@@ -2219,7 +2263,26 @@ class Contracts:
         x = self._plan_x(clause)
         self._note(a["id"], f"promised {sp['name']} to {self._plan_verb(clause, 'them')} {x}")
         self._note(sp["id"], f"{a['name']} promised to {self._plan_verb(clause, 'me')} {x}")
+        self._sayback(a, sp, rid, cid)  # R4: said back, if still face to face and nothing said since
         return cid
+
+    def _sayback(self, a: dict, sp: dict, rid: int, cid: int):
+        """R4: the reading of `a`'s reply `rid` to the player's body `sp` booked contract `cid`. `a` says it back in one
+        line (sayback_says), noted in both memories as a reply is, while the two are still face to face and neither
+        has said another line since the reply; otherwise nothing is said, and the booking waits for the client's cue."""
+        from .sim import TICKS_PER_DAY
+        from .sim_base import _quotable
+        if not self._possessed(sp) or a["asleep"] or sp["asleep"] or not self._near(a, sp) \
+                or any(e.kind in SAYBACK_LINES and e.actor in (a["id"], sp["id"]) for e in self.events[rid + 1:cid]):
+            return
+        says = sayback_says(self.events[cid].data["clauses"][0], self.state["tick"], TICKS_PER_DAY)
+        self._emit("voiced", "rule", a["id"], {"to": sp["id"], "says": says, "contract": cid, "turn": SAYBACK_TURN},
+                   [cid])
+        self._exchange(a)  # living-1: a line of the exchange, as its reply was
+        quoted = _quotable(says, 200)
+        self._note(a["id"], f'I told {sp["name"]}: "{quoted}"')
+        self._note(sp["id"], f'{a["name"]} said to me: "{quoted}"')
+        self._said_to(a["id"], sp["id"], quoted)
 
     def _vow_due(self, a: dict):
         """G2: a villager's promises to come, kept as relay-3's come is walked (Sim._come_due). Whether it means to
