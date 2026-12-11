@@ -18,8 +18,11 @@ Client only, like answer_first and --profile: no world rule reads a route, every
 answered, and replay serves the record. No --routes: every call is asked as before, byte for byte.
 
 A reading route takes only the kinds its verdict cell passed, and never `hear` (no bench): the hearing stays on the
-world's own client, or on --hear-url's where that is given. Routed clients share the world client's answer-hold and plan
-lane.
+world's own client, or on --hear-url's where that is given. A route to another server keeps its own answer-hold and plan
+lane (the lane the world client's size); a route to the world client's own server (the same endpoint, model and
+provider pin) shares the world's. An unchecked
+route may set its own transport: max_tokens, structured, template (vLLM's chat template arguments, thinking on or off).
+Every routed call is logged in runner.jsonl's `calls` lines with the model that answered.
 """
 import hashlib
 import json
@@ -28,7 +31,11 @@ import os
 from .llm import HEAR_KINDS, ROLE_KINDS, LLMMind
 
 ROLES = tuple(ROLE_KINDS)
-FIELDS = {"url", "model", "key_env", "body", "temperature", "verdict", "unchecked"}
+FIELDS = {"url", "model", "key_env", "body", "temperature", "verdict", "unchecked", "max_tokens", "structured", "template"}
+# A route's transport (Steering 2026-12-11 06:00Z, after the Neon audit): its own token room, structured output and
+# thinking switch (vLLM's chat template arguments; a hosted server's is in `body`). A verdict route asks as its bench
+# cell asked, so it takes none of these: they are for unchecked routes.
+TRANSPORT = ("max_tokens", "structured", "template")
 
 
 def _bad(path: str, why: str):
@@ -52,6 +59,16 @@ def load(path: str) -> dict:
             _bad(path, f"{role}: body is an object")
         if "verdict" in r and "unchecked" in r:
             _bad(path, f"{role}: a verdict or a reason to run unchecked, not both")
+        if "max_tokens" in r and not (isinstance(r["max_tokens"], int) and not isinstance(r["max_tokens"], bool)
+                                      and r["max_tokens"] > 0):
+            _bad(path, f"{role}: max_tokens is a positive integer")
+        if "structured" in r and not isinstance(r["structured"], bool):
+            _bad(path, f"{role}: structured is true or false")
+        if "template" in r and not isinstance(r["template"], dict):
+            _bad(path, f"{role}: template is an object (the chat template's arguments)")
+        if "verdict" in r and set(r) & set(TRANSPORT):
+            _bad(path, f"{role}: a verdict route asks as its bench cell did; {sorted(set(r) & set(TRANSPORT))} "
+                       "are for unchecked routes")
         if "verdict" not in r and not (isinstance(r.get("unchecked"), str) and r["unchecked"].strip()):
             _bad(path, f"{role}: needs a verdict (python -m asiimov.ablate read) or an `unchecked` reason")
     return spec
@@ -82,6 +99,22 @@ def earned(verdict_path: str, role: str, model: str, body: dict | None) -> dict:
     _bad(verdict_path, f"no cell asked {model} with body {body or {}} and the engine's prompts")
 
 
+def _server_key(c: LLMMind) -> tuple:
+    """What one hold and lane guard: one model at one endpoint and one pinned provider (OpenRouter fronts many
+    backends at one URL; the model and the provider pin say which)."""
+    only = ((c.server or {}).get("provider") or {}).get("only")
+    return c.base_url, c.model, tuple(only) if isinstance(only, list) else None
+
+
+def _same_server(a: LLMMind, b: LLMMind) -> bool:
+    return _server_key(a) == _server_key(b)
+
+
+def _lane_size(mind: LLMMind) -> int:
+    """The world client's plan lane size (0: no lane), for a route's lane of its own."""
+    return mind.plan_lane if mind._lane is not None else 0
+
+
 def apply(mind: LLMMind, path: str, unchecked_ok: bool = False) -> dict:
     """Build each route's client, check it is earned, and set mind.routes. Returns what runner.jsonl records.
     An unchecked route (Steering 2026-12-11 03:01Z) is for research worlds only: refused unless the launch says so
@@ -104,15 +137,24 @@ def apply(mind: LLMMind, path: str, unchecked_ok: bool = False) -> dict:
         else:
             how = {"unchecked": r["unchecked"]}
         c = LLMMind(r["url"], r["model"], api_key=key, temperature=r.get("temperature", mind.temperature),
-                    top_p=mind.top_p, max_tokens=mind.max_tokens, answer_first=mind.answer_first,
-                    answer_hold=mind.answer_hold)
-        # Review of #230 (F2): one answer-hold and one plan lane across every client, as the world's own client keeps
-        # them. A gate profile's template is not carried: a profile is for its own model only.
-        c._hs, c._lane = mind._hs, mind._lane
+                    top_p=mind.top_p, max_tokens=r.get("max_tokens", mind.max_tokens),
+                    structured=r.get("structured", mind.structured), answer_first=mind.answer_first,
+                    answer_hold=mind.answer_hold, plan_lane=_lane_size(mind))
+        # The hold and the lane guard a server (Steering 2026-12-11 06:00Z): a route to another server (endpoint, model,
+        # provider pin) keeps its own (made above); one to the world client's own shares the world's (Review of #230, F2). A
+        # gate profile's template is not carried: a profile is for its own model only.
         c.server = r.get("body")
+        if _same_server(c, mind):
+            c._hs, c._lane = mind._hs, mind._lane
+        for other in routes.values():  # two roles routed to one server share one hold and lane
+            if other is not c and _same_server(c, other) and other._hs is not mind._hs:
+                c._hs, c._lane = other._hs, other._lane
+                break
+        c.thinking = r.get("template")
         kinds = how.get("kinds") or [k for k in ROLE_KINDS[role] if not (role == "reading" and k in HEAR_KINDS)]
         for k in kinds:
             routes[k] = c
-        rec["roles"][role] = {"model": r["model"], "kinds": sorted(kinds), **{k: v for k, v in how.items() if k != "kinds"}}
+        rec["roles"][role] = {"model": r["model"], "kinds": sorted(kinds), **{k: r[k] for k in TRANSPORT if k in r},
+                              "own_hold": c._hs is not mind._hs, **{k: v for k, v in how.items() if k != "kinds"}}
     mind.routes = routes
     return rec
