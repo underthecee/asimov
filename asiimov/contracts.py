@@ -19,6 +19,13 @@ import re
 
 from .claims import day_name
 
+# core-outcome (Steering 2026-12-11 04:52Z): a core memory speaks of a promise between its author and someone it names
+# when it has one of these words, and isn't word of what someone said (a tell, a claim: never the pair's own ledger)
+CORE_PROMISE = re.compile(r"\b(owes?|owed|owing|promis\w*|borrow\w*|lent|lend\w*|loan\w*|repa\w*|pay|paid|pays|"
+                          r"debts?)\b", re.I)
+CORE_HEARSAY = re.compile(r"\b(told|tell|tells|heard|said|says)\b", re.I)
+CORE_END = {"kept": "kept", "breach": "broke", "mended": "mended"}
+
 DEFAULTS = {
     "keep_base": 900,     # of 1000: an average villager's odds of setting out to keep its word (_keep_limit)
     "credit_base": 60,    # percent of its worth a promised side counts for in the receiver's roll, at no affinity
@@ -182,6 +189,17 @@ def later_ok(later, ticks_per_day: int) -> bool:
 def due_words(due: int, ticks_per_day: int) -> str:
     """A due time as every prompt and note says it: "by noon on Day 3" (claims.day_name: days count from 1)."""
     return f"by {SLOTS.get(due % ticks_per_day, 'bedtime')} on {day_name(due, ticks_per_day)}"  # G2: a come's bedtime
+
+
+def plan_x(c: dict, now: int, said: bool = False) -> str:
+    """Contracts._plan_x at tick `now`: a clause's place and time in words (its due time where it has no `at`)."""
+    from .sim_base import TICKS_PER_DAY
+    if "at" not in c:
+        return due_said(c["due"], now, TICKS_PER_DAY) if said else due_words(c["due"], TICKS_PER_DAY)
+    days = c["at"] // TICKS_PER_DAY - now // TICKS_PER_DAY
+    day = "today" if said and days == 0 else "tomorrow" if said and days == 1 else f"on {day_name(c['at'], TICKS_PER_DAY)}"
+    time = PLAN_SAID.get(c.get("time"))
+    return " ".join(x for x in (PLAN_PLACES.get(c.get("place")), f"{time} {day}" if time else day) if x)
 
 
 def due_said(due: int, now: int, ticks_per_day: int) -> str:
@@ -379,6 +397,60 @@ class Contracts:
         out = [(r, i) for r in self._contracts() for i, c in enumerate(r["clauses"])
                if c["state"] == "open" and c["by"] == by and to in (None, c["to"])]
         return sorted(out, key=lambda x: (x[0]["clauses"][x[1]]["due"], x[0]["id"], x[1]))
+
+    def _core_link(self, a: dict, line: str, since: int) -> list:
+        """core-outcome (Steering 2026-12-11 04:52Z, plan/living-main-steering.md): the clauses of promise a core line
+        a reflection promotes speaks of. Steering found a loan remembered without its payment (Ritaro's dawn, seed
+        18 t184, results/raw/living/speed-105/): the line lasts for days, and nothing beside it said the coin came.
+        A line with a promise's words (CORE_PROMISE) that isn't word of what someone said (CORE_HEARSAY) speaks of
+        every contract between its author and a person it names (one person a mention) that was made, kept, broken
+        or made good since the author last slept: each clause with a due time, oldest first, with how it has ended
+        so far (from the log). [] for any other line, and in a world without promises."""
+        from .memory import named_people
+        if "contracts" not in self.state or not CORE_PROMISE.search(line) or CORE_HEARSAY.search(line):
+            return []
+        agents = self.state["agents"]
+        who = {next(iter(g)) for g in named_people(line, agents, a["id"]) if len(g) == 1}
+        if not who:
+            return []
+        cids = set()
+        for e in reversed(self.events):
+            if e.tick <= since:
+                break
+            cid = e.id if e.kind == "contract" else e.data.get("contract") if e.kind in CORE_END else None
+            if cid is not None:
+                cids.add(cid)
+        out = []
+        for cid in sorted(cids):
+            d = self.events[cid].data
+            ps = d["parties"]
+            if a["id"] not in ps or not ({p for p in ps if p != a["id"]} & who):
+                continue
+            for k, c in enumerate(d["clauses"]):
+                if c["due"] is not None:
+                    out.append({"c": cid, "k": k, "by": c["by"], "to": c["to"], "kind": c["kind"], "what": c["what"],
+                                "end": None})
+        if out:
+            ends = {(x["c"], x["k"]): x for x in out}
+            for e in self.events[min(ends)[0]:]:
+                x = ends.get((e.data.get("contract"), e.data.get("clause"))) if e.kind in CORE_END else None
+                if x is not None:
+                    x["end"] = self._core_end_of(e)
+        return out
+
+    def _core_end_of(self, e) -> list:
+        return [CORE_END[e.kind], e.tick] + ([1] if e.kind == "kept" and e.data.get("alone") else [])
+
+    def _core_end(self, eid: int):
+        """core-outcome: a clause a core memory speaks of has ended (kept, broke) or been made good: what came of it
+        is kept beside the line (agent["core_refs"]), as the log says it."""
+        e = self.events[eid]
+        key = (e.data["contract"], e.data["clause"])
+        for a in self.state["agents"]:
+            for refs in a.get("core_refs", ()):
+                for x in refs:
+                    if (x["c"], x["k"]) == key:
+                        x["end"] = self._core_end_of(e)
 
     def _between(self, a: int, b: int) -> list:
         return [r for r in self._contracts() if set(r["parties"]) == {a, b}]
@@ -1085,6 +1157,7 @@ class Contracts:
         mid = self._emit("mended", "rule", o["id"], {"contract": b.data["contract"], "clause": b.data["clause"],
                                                      "to": w["id"], "gives": what, "breach": bid, "back": back},
                          [bid] + ([eid] if eid is not None else []))  # contract-2: by rule, the breach alone
+        self._core_end(mid)
         for k in COUNTS:
             o["inv"][k] -= what.get(k, 0)
             w["inv"][k] += what.get(k, 0)
@@ -1130,6 +1203,7 @@ class Contracts:
             o["inv"][k] -= c["what"].get(k, 0)
             w["inv"][k] += c["what"].get(k, 0)
         c["state"], c["event"] = "done", kid
+        self._core_end(kid)
         if alone:  # no warming, occasion or claim: the one it was kept to wasn't there (its cost is step 2's)
             x = self._plan_x(c)
             self._note(o["id"], f"waited for {w['name']} {x} as I promised, and {w['name']} didn't come")
@@ -1336,6 +1410,7 @@ class Contracts:
             self.state["contracts"].setdefault("mending", []).append(
                 {"breach": bid, **({"mine": 1} if c.get("mine") else {"walk": 1} if come else {})})
         c["state"], c["event"] = "broken", bid
+        self._core_end(bid)
         self._errand_over(o, rec, i)
         r = self._rel(w, o["id"])
         r["affinity"] = max(-1000, r["affinity"] - cost)
@@ -1691,13 +1766,7 @@ class Contracts:
         """A come clause's place and time in words, after "promised to come and find them" or "to meet them": 67's
         due time for one with no `at`; "in the woods at dusk on Day 2", "at dusk today" (`said`), or the place alone
         where `at` is no named time of day."""
-        from .sim import TICKS_PER_DAY
-        if "at" not in c:
-            return self._due(c["due"], said)
-        days = c["at"] // TICKS_PER_DAY - self.state["tick"] // TICKS_PER_DAY
-        day = "today" if said and days == 0 else "tomorrow" if said and days == 1 else f"on {day_name(c['at'], TICKS_PER_DAY)}"
-        time = PLAN_SAID.get(c.get("time"))
-        return " ".join(x for x in (PLAN_PLACES.get(c.get("place")), f"{time} {day}" if time else day) if x)
+        return plan_x(c, self.state["tick"], said)
 
     @staticmethod
     def _plan_verb(c: dict, whom: str) -> str:
