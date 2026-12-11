@@ -120,7 +120,18 @@ class StubMind:
             lf, t = v["life"], v["traits"]
             why, people, here = lf["why"], lf["people"], lf["say_to"]
             out = {"thought": why, "say_to": "nobody", "say": "", "action": "wait", "target": "nobody"}
-            if why == "spoken" and here and lf["depth"] < 2:
+            if lf.get("owes"):  # living-2: someone here it owes, and it holds the goods: it hands them over
+                who = lf["owes"][0]
+                out.update({"say_to": who if who in here else "nobody", "say": "Here is what I owe you.",
+                            "action": "settle", "target": who})
+            elif why == "tension":  # and a turn the ledger woke it for: it asks for what it is owed, or goes to them
+                who = lf["who_name"]
+                if who in here:
+                    out.update({"say_to": who, "say": "There is a promise between us, and it is not kept.",
+                                "action": "remind" if "remind" in lf["offer"] else "talk", "target": who})
+                elif "seek" in lf["offer"]:
+                    out.update({"action": "seek", "target": who})
+            elif why == "spoken" and here and lf["depth"] < 2:
                 out.update({"say_to": here[0], "say": "I hear you."})
             elif why in ("trigger", "arrived") and here:
                 out.update({"say_to": here[0], "say": lf.get("detail") or "Good to see you.",

@@ -18,6 +18,7 @@ const Look := preload("res://scripts/game_look.gd")
 const WorldFX := preload("res://scripts/world_fx.gd")
 const VillageMap := preload("res://scripts/village_map.gd")
 const StallUI := preload("res://scripts/stall_ui.gd")
+const LedgerCue := preload("res://scripts/ledger_cue.gd")
 const COLORS := {"sleep": Color(0.35, 0.35, 0.5), "home": Color(0.6, 0.6, 0.7), "work": Color(0.85, 0.6, 0.2),
 		"shop": Color(0.3, 0.7, 0.4), "socialize": Color(0.8, 0.4, 0.7), "rest": Color(0.5, 0.7, 0.9),
 		"explore": Color(0.9, 0.9, 0.5)}  # sim.py ACTIVITIES plus sleep; anything newer is drawn white
@@ -547,6 +548,7 @@ func _draw_game() -> void:
 	_draw_game_hud(now, v, size)
 	_draw_story_thread(now, size, feet)
 	_draw_unprompted_cue(now, size, feet)
+	_draw_ledger_cue(now, size, feet)
 	_draw_game_brief(now, size, v)
 	_draw_hover_tip(over, size)
 
@@ -944,6 +946,28 @@ func _draw_unprompted_cue(now: float, size: Vector2, feet: Dictionary) -> void:
 	var convo_rect := Rect2(convo.position, convo.size) if convo != null and convo.visible else Rect2()
 	var at := unprompted_cue_pos(size, _hints_rect, convo_rect, _hud_bottom)
 	_shadowed(at["pos"], _fit(line, Look.FS, float(at["room"])), Look.FS, Color(1, 1, 1, 0.95 * a))
+
+
+func _draw_ledger_cue(now: float, size: Vector2, feet: Dictionary) -> void:
+	## P2: quiet plate-less confirmation when words or acts create, update or settle a promise or gift on the ledger.
+	var cue = player.get("ledger_cue")
+	if not (cue is Dictionary) or str(cue.get("text", "")) == "" or player.brief_open:
+		return
+	var a := LedgerCue.alpha_at(now - float(cue.get("born", -99.0)))
+	if a <= 0.01:
+		return
+	var called := _called_by(now, CALL_S)
+	var unprompted_up := called >= 0 and feet.has(called) and not _convo_on(called) and not player.chat_open
+	var convo = player.get("convo")
+	var convo_rect := Rect2(convo.position, convo.size) if convo != null and convo.visible else Rect2()
+	var at := LedgerCue.cue_pos(size, _hints_rect, convo_rect, _hud_bottom, unprompted_up)
+	var col := Color(LedgerCue.tone_color(str(cue.get("tone", ""))), 0.95 * a)
+	var pos: Vector2 = at["pos"]
+	var dot := pos + Vector2(3.0, -float(Look.FS_SMALL) * 0.35)
+	draw_circle(dot + Vector2(1.0, 1.5), 3.0, Color(0, 0, 0, 0.55 * a))
+	draw_circle(dot, 3.0, col)
+	_shadowed(pos + Vector2(11.0, 0.0), _fit(str(cue["text"]), Look.FS_SMALL + 1, maxf(40.0, float(at["room"]) - 11.0)),
+			Look.FS_SMALL + 1, col)
 
 
 func _draw_story_thread(now: float, size: Vector2, feet: Dictionary) -> void:

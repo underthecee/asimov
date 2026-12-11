@@ -64,7 +64,7 @@ def main():
     ap.add_argument("--living", action="store_true", help="living-1, a new world only: villagers get turns of their "
                     "own (sim_living.py)")
     ap.add_argument("--living-who", type=int, default=0, help="with --living: how many villagers (0: everyone)")
-    ap.add_argument("--living-triggers", choices=["self", "clock"], default="self")
+    ap.add_argument("--living-triggers", choices=["self", "clock", "both"], default="self")
     ap.add_argument("--goods-coin-pct", type=int, default=None, help="choose-1: villagers start with this %% of coin")
     ap.add_argument("--goods-price", default=None, help="choose-1: posted prices, e.g. wood=3,tools=3,remedy=5")
     ap.add_argument("--out", default="runs/demo")
