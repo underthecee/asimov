@@ -552,6 +552,10 @@ class LLMMind:
                 value = BUY_VALUES[1]
         except (RuntimeError, ValueError, RecursionError) as e:
             how = {"model": self.model, "error": f"{type(e).__name__}: {str(e)[:120]}"}
+        if value == BUY_VALUES[1] and "says" in req.buy:  # two-step buy: the seller's yes is the engine's quote, with
+            # no answer call; only the player's yes to it moves anything (Talk._quote)
+            out = {BUY_KEY: value, "answer": "yes", "says": req.buy["says"], "next": "carry_on"}
+            return MindReply(json.dumps(out), "engine", {"buy": how, "line": True}, "stop")
         if value == BUY_VALUES[1]:
             view = {**{k: v for k, v in req.view.items() if k != "gives"}, "answers": list(req.buy["answers"])}
             ask = MindRequest("answer", req.agent_id, req.tick, req.buy["prompt"], prompt_hash(req.buy["prompt"]), view,

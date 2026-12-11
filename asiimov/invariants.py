@@ -13,7 +13,7 @@ from .goods import EFFORT, GOODS, STALL_STEPS, stall_cap, stall_pays, stall_pric
 from .sim_living import SAY_CHARS as LIFE_SAY_CHARS, WAITS as LIFE_WAITS, new_life
 from .sim_living import CAUSES, FEEL_MAX, FEEL_TALK, MOOD_BY, TRUST_BY, TRUST_BY_WHY, mood_step, trust_step
 from .sim import (
-    ASK_WAIT_TICKS, DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SAY_ACTS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
+    ASK_WAIT_TICKS, BUY_MOVE, DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SAY_ACTS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
     offer_empty, offer_side_ok,
 )
 from .sim_voice import plea_back_says, plea_says
@@ -279,8 +279,30 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
     a gift, the sale's coin is the price less that gift (never under 0), `paid` says what was counted, and the deal
     cites the gift: no line costs more coin than the price of what it bought. And where such a line bought nothing
     (the answer was no, or the deal failed), the seller's own give_coin hands the gift back in the same commit,
-    citing the answer (or the failed deal) and the gift, or says why it could not (parted, or no coin left)."""
+    citing the answer (or the failed deal) and the gift, or says why it could not (parted, or no coin left).
+    two-step buy (Steering 2026-12-11 00:18Z): the seller's yes is no sale but a quote, an `ask` of action sell_to that
+    cites the answer, at its price (and paid and gift), with the engine's quote for words; a typed sale cites that
+    quote and the player's own yes to it (an `agree` receipt of the buyer's, after the quote), and is checked against
+    the answer the quote cites. A line whose quote stands has nothing handed back yet; one whose quote was refused,
+    lapsed or failed hands its gift back where that ended. And (Steering 2026-12-11 01:56Z) no quote answers a line
+    that its `hands` reading read as plain talk (telling, or other): a plain reading may veto an act, never cause one."""
+    from .sim_typed import PLAIN_ACTS
     out = []
+    for e in events[start:]:  # two-step buy: a quote is the seller's yes to a line read as a buy, in its own words
+        if e.kind != "ask" or e.data.get("action") != "sell_to":
+            continue
+        mind = events[e.parents[0]] if e.parents else None
+        sale = ((mind.data.get("typed") or {}).get("buy") or {}) if mind is not None and mind.kind == "mind_answer" else {}
+        if mind is None or mind.kind != "mind_answer" or mind.actor != e.actor or _field(mind, "buys") != "yes" \
+                or sale.get("answers") != ["yes"] or mind.data.get("offered") != ["yes"] \
+                or any(e.data.get(k) != sale.get(k) for k in ("price", "paid", "gift")) \
+                or _field(mind, "says") != sale.get("quote") or not sale.get("quote"):
+            out.append(f"event {e.id}: a quote that isn't the seller's yes to a line read as a buy")
+        line = mind.parents[0] if mind is not None and mind.parents else None
+        if line is not None and any(x.kind == "mind_hands" and x.parents[:1] == [line] and x.actor == e.actor
+                                    and (x.data.get("read") or {}).get("act") in PLAIN_ACTS
+                                    for x in events[line:e.id]):  # Steering 2026-12-11 01:56Z
+            out.append(f"event {e.id}: a quote to a line the `hands` reading read as plain talk")
     for e in events[start:]:
         if e.kind != "deal":
             continue
@@ -292,6 +314,16 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
         bought = typed and d["move"] == "wants_to_buy_food"  # buy-words: a typed line read as a buy
         said = next((events[p] for p in e.parents if events[p].kind == "said"), None)
         mind = next((events[p] for p in e.parents if events[p].kind == "mind_answer"), None)
+        if bought:  # two-step buy: the sale cites the seller's quote and the buyer's yes to it, after the quote
+            ask = next((events[p] for p in e.parents if events[p].kind == "ask"
+                        and events[p].data.get("action") == "sell_to"), None)
+            yes = next((events[p] for p in e.parents if events[p].kind == "receipt" and events[p].actor == d["to"]
+                        and events[p].data.get("action") == "agree" and events[p].data.get("ok")), None)
+            if ask is None or yes is None or yes.id < ask.id or ask.actor != d["from"] or ask.data.get("to") != d["to"] \
+                    or mind is not None:
+                out.append(f"event {e.id}: typed sale without the buyer's yes to the seller's quote")
+            mind = events[ask.parents[0]] if ask is not None and ask.parents else None
+            mind = mind if mind is not None and mind.kind == "mind_answer" else None
         if said is None or (("move" in said.data or d["move"] not in ("asks_food", "wants_to_buy_food")) if typed
                             else said.data.get("move") != d["move"]):
             out.append(f"event {e.id}: deal without a line said with its move")
@@ -344,7 +376,16 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
             if x.tick != e.tick:
                 break
             after.append(x)
-        deals = [x for x in after if x.kind == "deal" and e.id in x.parents]
+        quote = next((x for x in after if x.kind == "ask" and x.parents[:1] == [e.id]), None)
+        if quote is not None:  # two-step buy: it ends where the quote's answer ends it, or still stands
+            end = next((x for x in events[quote.id + 1:] if quote.id in x.parents and (
+                x.kind == "deal" or (x.kind == "receipt" and x.data.get("action") == "sell_to"))), None)
+            if end is None:
+                continue
+            after = [x for x in events[end.id:] if x.tick == end.tick]
+            deals, e = ([end] if end.kind == "deal" else []), end
+        else:
+            deals = [x for x in after if x.kind == "deal" and e.id in x.parents]
         backs = [x for x in after if x.kind == "receipt" and x.actor == e.actor and x.data.get("action") == "give_coin"
                  and gift.id in x.parents]
         if any(x.data.get("ok") for x in deals):
@@ -1483,7 +1524,7 @@ def answer_violations(events: list[Event], start: int = 0) -> list[str]:
 class Taps:
     """typed-acts (Steering 2026-12-10 15:24Z, 15:50Z, 16:00Z), followed from the log: for each villager, the goods
     (food, coin or both) that the player's last act toward them handed them (a chip: a yes to their ask, give_food,
-    give_coin, settle; or a typed yes) and the tick it did, while the player has said them no line since; and, for
+    give_coin, settle; or a typed yes; a yes to a seller's quote hands it coin) and the tick it did, while the player has said them no line since; and, for
     each line said, what stood for its listener as it was said, if the hour an ask waits had not passed."""
 
     def __init__(self):
@@ -1511,6 +1552,8 @@ class Taps:
                 self.yes[e.id] = d["to"]
             elif d["action"] in ("ask_food", "ask_kin", "buy_from") and any(p in self.yes for p in e.parents[1:]):
                 self.held[e.actor] = ["food"], e.tick
+        elif e.kind == "deal" and d.get("ok") and d.get("move") == BUY_MOVE and any(p in self.yes for p in e.parents):
+            self.held[e.actor] = ["coin"], e.tick  # two-step buy: the yes to the seller's quote paid it the price
 
 
 def typed_violations(sim: Sim, start: int = 0, taps: Taps | None = None) -> list[str]:
