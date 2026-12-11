@@ -378,6 +378,12 @@ class LLMMind:
         # (owe, buy, asks) included. None: no routes.
         self.routes: dict | None = None
 
+    # answer-hold's state lives in self._hs (shared by routed clients); these names are the ones subclasses and tools
+    # override (research/realness/tool/rw_world.py's broker hold), kept as they were before roles
+    _hold = property(lambda s: s._hs.cond, lambda s, v: setattr(s._hs, "cond", v))
+    _first = property(lambda s: s._hs.first, lambda s, v: setattr(s._hs, "first", v))
+    _first_end = property(lambda s: s._hs.first_end, lambda s, v: setattr(s._hs, "first_end", v))
+
     def clients(self) -> list:
         """This client and every routed one, each once: what a live world bounds and warms up."""
         out = [self]
@@ -628,13 +634,13 @@ class LLMMind:
         HOLD_MAX_S. Returns the seconds waited."""
         t = time.monotonic()
         end = t + HOLD_MAX_S
-        with self._hs.cond:
+        with self._hold:
             while True:
                 now = time.monotonic()
-                calm = self._hs.first_end + HOLD_GRACE_S
-                if now >= end or (self._hs.first == 0 and now >= calm):
+                calm = self._first_end + HOLD_GRACE_S
+                if now >= end or (self._first == 0 and now >= calm):
                     break
-                self._hs.cond.wait(min(end, calm if self._hs.first == 0 else end) - now)
+                self._hold.wait(min(end, calm if self._first == 0 else end) - now)
         return time.monotonic() - t
 
     def _ask(self, req: MindRequest) -> MindReply:
@@ -649,18 +655,18 @@ class LLMMind:
         if lane is not None:
             lane.acquire()
         if first:
-            with self._hs.cond:
-                self._hs.first += 1
+            with self._hold:
+                self._first += 1
         try:
             t0 = time.monotonic()
             resp = self.post("/v1/chat/completions", body)
             dt = time.monotonic() - t0
         finally:
             if first:
-                with self._hs.cond:
-                    self._hs.first -= 1
-                    self._hs.first_end = time.monotonic()
-                    self._hs.cond.notify_all()
+                with self._hold:
+                    self._first -= 1
+                    self._first_end = time.monotonic()
+                    self._hold.notify_all()
             if lane is not None:
                 lane.release()
         choice = resp["choices"][0]
