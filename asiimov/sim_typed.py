@@ -37,7 +37,7 @@ import json
 
 from .memory import prompt_hash, tokens
 from .minds import MindRequest
-from .sim_base import ASK_WAIT_TICKS
+from .sim_base import ASK_WAIT_TICKS, _is_int
 
 YESNO_ATTEMPT, HANDS_ATTEMPT = 10, 11  # the readings' mind events, found by the listener, the tick and these
 YESNO_VALUES = ("yes", "no", "neither")
@@ -102,6 +102,20 @@ def hands_prompt(who: str, to: str, line: str) -> str:
             f" for money, unnamed when the line names neither. For every other act hands is nothing. count is how"
             f" many {who} hands over: the number the line says, 1 when it says no number, all when it says all of"
             f" it; 1 when hands is nothing.")
+
+
+def gift_said(who: str, gift: dict) -> str:
+    """The refused gift (Steering 2026-12-11 04:52Z, plan/living-main-steering.md): what a line the `hands` reading
+    read as a gift did, in the ledger's words, for its answer's tail (Typed._gift_line). Never the food-ask decision."""
+    what, n, have = gift["hands"], gift["n"], gift["have"]
+    amount = f"all their {what}" if gift["count"] == "all" else f"{n} {what}"
+    if gift["tapped"]:
+        return f" {who} has just handed you {what}."
+    if gift["ok"]:
+        return f" {who} handed you {amount} just now."
+    if gift["why"] == f"no {what} to give":
+        return f" {who} offered you {amount} but had {'none' if have < 1 else f'only {have}'} to hand over. Nothing changed hands."
+    return f" {who} offered you {amount}. Nothing changed hands."
 
 
 def yesno_read(out) -> str:
@@ -173,6 +187,31 @@ class Typed:
                               attempt=HANDS_ATTEMPT)
             data = {"kind": "hands", "attempt": HANDS_ATTEMPT, "with": a["id"], **({"tapped": tapped} if tapped else {})}
             self.reads[t["id"]] = (req, [sid], tokens(prompt), data, self._hands_land)
+
+    def _gift_line(self, a: dict, sid: int | None) -> dict | None:
+        """The refused gift (Steering 2026-12-11 04:52Z): where the `hands` reading of the player's line `sid` to `a`
+        read a gift of food or coin made now (hands_gives), what came of it: the reading's event, the good and count
+        read, whether it moved (its receipt), why not, and what the body holds; else None. Such a line's answer gets
+        no food-ask decision: its tail says what happened (gift_said)."""
+        if sid is None or not self._typed_key("hands"):
+            return None
+        tick, m = self.events[sid].tick, None
+        for e in reversed(self.events):
+            if e.tick < tick:
+                return None
+            if e.kind == "mind_hands" and e.parents[:1] == [sid] and e.actor == a["id"]:
+                m = e
+                break
+        gives = hands_gives(m.data.get("read") or None) if m is not None else None
+        if gives is None:
+            return None
+        what, count = gives
+        body = self.state["agents"][self.events[sid].actor]
+        r = next((e for e in self.events[m.id + 1:] if e.kind == "receipt" and e.parents[:1] == [m.id]), None)
+        ok = r is not None and r.data["ok"]
+        n = r.data[what] if ok and _is_int(r.data.get(what)) else body["inv"][what] if count == "all" else int(count)
+        return {"event": m.id, "hands": what, "count": count, "n": n, "have": body["inv"][what], "ok": ok,
+                "tapped": r is None and what in m.data.get("tapped", ()), "why": r.data["why"] if r is not None else None}
 
     def _typed_body(self, data: dict) -> dict | None:
         """The body whose line a reading read, while its player still holds it; else None (nobody to act for)."""
