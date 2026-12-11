@@ -210,7 +210,7 @@ READING_KINDS = ("asks", "owe", "vow", "bring", "yesno", "hands", "buy", "hearin
 
 # The calls the plan lane holds back; the player's reply never waits on them. relay-2b: a pass said aloud and its
 # listener's answer wait there too, behind an answer-first call as plans do.
-LANE_KINDS = ("plan", "reflect", "pass", "heard", "plea", "plea_back")
+LANE_KINDS = ("plan", "reflect", "pass", "heard", "plea", "plea_back", "dawn", "turn")  # turns-later: and a villager's own turn and dawn, which land a tick on
 
 # The calls a reply to the player waits on: priority 0 under answer_first, and the ones answer-hold keeps the server
 # clear for.

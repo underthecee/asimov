@@ -260,7 +260,7 @@ PLAYER_ONLY = ("asleep", "bedtime", "falling asleep", "busy", "released",  # the
 OFFERED = ("not offered", "cooldown")                              # a player's act held to a mind's offer
 # living-1: a villager's own turn (sim_living): it was spoken to as its call was out; a reminder with nothing behind
 # it; a line with no words
-OWN_TURN = ("spoken to first", "nothing owed by them", "no words")
+OWN_TURN = ("spoken to first", "acted first", "nothing owed by them", "no words")
 QUOTE_END = ("declined", "not taken")  # two-step buy: how a seller's quote (an ask of sell_to) ended with no sale
 
 # Every `why` a receipt can carry, with its words for the one who acted ("you"), for the one it was aimed at
@@ -337,6 +337,7 @@ REASONS = {
     "no stock": {"you": "the market has no food left"},
     "unparseable or unknown action": {"you": "that isn't something you can do"},
     "spoken to first": {"you": "someone spoke to you first"},
+    "acted first": {"you": "you had already acted"},  # turns-later: its own answer or deliberation landed first
     "nothing owed by them": {"you": "they owe you nothing"},
     "no words": {"you": "you said nothing"},
     "heading there": {"you": "you set off"},
