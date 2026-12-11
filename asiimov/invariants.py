@@ -12,6 +12,7 @@ from .events import ORIGINS, Event
 from .goods import EFFORT, GOODS, STALL_STEPS, stall_cap, stall_pays, stall_price
 from .sim_living import SAY_CHARS as LIFE_SAY_CHARS, WAITS as LIFE_WAITS, new_life
 from .sim_living import CAUSES, FEEL_MAX, FEEL_TALK, MOOD_BY, TRUST_BY, TRUST_BY_WHY, mood_step, trust_step
+from .sim_living import AIM_CHARS, AIM_END, AIM_ENDS, IMPULSES, KIN, NEEDS as WANT_NEEDS, TENSE, WANTS, kin_line
 from .sim import (
     ASK_WAIT_TICKS, BUY_MOVE, DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SAY_ACTS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
     offer_empty, offer_side_ok,
@@ -1176,7 +1177,7 @@ def living_violations(sim: Sim, start: int = 0) -> list[str]:
             key, cid = d.get("key", ""), d.get("cites")
             c = events[cid] if isinstance(cid, int) and 0 <= cid < e.id else None
             kind, _, other = key.partition(":")
-            ok = cfg["triggers"] == "both" and c is not None and e.parents == [cid] and other == str(d["who"]) and (
+            ok = cfg["triggers"] in TENSE and c is not None and e.parents == [cid] and other == str(d["who"]) and (
                 kind == "owed" and c.kind == "breach" and c.actor == d["who"] and c.data["to"] == e.actor
                 and not any(x.kind == "mended" and x.data["breach"] == cid for x in events[cid + 1:e.id])
                 or kind == "owed" and c.kind == "contract"
@@ -1227,6 +1228,134 @@ def living_violations(sim: Sim, start: int = 0) -> list[str]:
         elif e.kind == "spoke":
             for x in (e.actor, d["to"]):
                 lines.setdefault(x, []).append((e.tick, e.id))
+    return out
+
+
+def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> list[str]:
+    """mind-wants (Steering 2026-12-11 12:53Z, bars 1 and 2 of plan/three-cores-steering.md): under triggers "wants" a
+    villager's intentions are a cache of the log, and each of its own turns has a cause the log holds. Re-derived from
+    the log alone: every own turn (a mind_turn of a villager the stake names) cites one `trigger` of its own that the
+    ledger, an intention, what was done to it or a need wakes it for, or the line it answers, or the turn whose seek
+    found the one it is with; no dawn call and no moment it set itself. An intention is set by a turn of its own, about
+    someone else, in its own words (no "done" or "drop"), one a person; it ends only by a turn of its own (done,
+    dropped, changed: the new one follows at once), by being one too many (crowded: the oldest), or by being held
+    `keep` days at a wake (lapsed, and every such one lapses); never otherwise. A wake for an intention cites it and
+    comes `press` ticks after it was set or last woke it; what was done to it cites the occasion its feelings moved
+    on, once; a need's pressure is its value / 2 + its own weight, at or over its line, and so is an adult of its
+    family's hunger with its kin_care; a pressure is its traits'.
+    The stored intentions and `raised` equal what the log gives. Read from the log's start (or where `carry` left
+    off); events from `start` on are reported."""
+    cfg = sim.state.get("stakes", {}).get("living") or {}
+    events, agents = sim.events, sim.state["agents"]
+    if cfg.get("triggers") != WANTS:
+        return [f"event {e.id}: {e.data.get('when')} trigger without triggers wants" for e in events[start:]
+                if e.kind == "trigger" and e.data.get("when") in ("want", "aim")] \
+            + [f"event {e.id}: an intention without triggers wants" for e in events[start:]
+               if e.kind == "life" and ("aim" in e.data or "aim_end" in e.data)]
+    from .sim_base import TICKS_PER_DAY
+    named = lambda i: cfg["who"] == "all" or i in cfg["who"]  # noqa: E731
+    c = carry if carry is not None else {}
+    if not c:
+        c.update(n=0, aims={}, raised={}, taken=set())
+    out = []
+    for e in events[c["n"]:]:
+        d, rep, a = e.data, e.id >= start, e.actor
+        held = c["aims"].setdefault(a, {}) if isinstance(a, int) else {}
+        bad = None
+        if e.kind == "mind_dawn":
+            bad = "a dawn call"
+        elif e.kind == "mind_turn" and named(a):
+            p = events[e.parents[0]] if len(e.parents) == 1 and 0 <= e.parents[0] < e.id else None
+            if not (p is not None and (p.kind == "trigger" and p.actor == a and p.data["when"] in ("tension", "want", "aim")
+                                       or p.kind == "spoke" and p.data["to"] == a
+                                       or p.kind == "mind_turn" and p.actor == a)):
+                bad = "an own turn with no cause it holds"
+        elif e.kind == "trigger":
+            w, key, who, cid = d["when"], d.get("key"), d.get("who"), d.get("cites")
+            t = agents[a]["traits"]
+            if w == "aim":
+                aim = held.get(who)
+                ok = aim is not None and cid == aim["event"] and e.parents == [cid] and key == f"aim:{who}" \
+                    and d["pressure"] == 500 + t["conscientiousness"] // 4 and d["do"] == aim["do"] \
+                    and e.tick - max(c["raised"].get((a, key), -cfg["press"]), aim["since"]) >= cfg["press"]
+            elif w == "want" and d.get("kind") in IMPULSES:
+                src = [x for x in events[cid + 1:e.id] if x.kind == "life" and x.actor == a and x.parents == [cid]
+                       and x.data.get("feel") == "mood" and x.data.get("why") == d["kind"] and x.data.get("who") == who] \
+                    if isinstance(cid, int) and 0 <= cid < e.id else []
+                ok = isinstance(who, int) and who != a and e.parents == [cid] and key == f"{d['kind']}:{who}" \
+                    and bool(src) and (a, d["kind"], cid) not in c["taken"]
+                c["taken"].add((a, d["kind"], cid))
+            elif w == "want" and d.get("kind") == "person":  # once a person a day (Sim._notice's noticed)
+                day = e.tick // TICKS_PER_DAY
+                ok = isinstance(who, int) and who != a and key == f"person:{who}" \
+                    and e.parents == ([cid] if cid is not None else []) and (a, who, day) not in c["taken"]
+                c["taken"].add((a, who, day))
+            elif w == "want" and d.get("kind") in WANT_NEEDS:
+                wt, nw = agents[a]["need_weights"], d.get("need")
+                need, weight, line = {"hungry": ("hungry", wt["hunger"], 550 + agents[a]["cognition"]["deliberation_threshold"] // 3),
+                                      "hungry_coin": ("hungry", wt["hunger"], 550 + agents[a]["cognition"]["deliberation_threshold"] // 3),
+                                      "tired": ("tired", wt["rest"], 800 - wt["rest"]),
+                                      "lonely": ("lonely", wt["belonging"], 600 - t["extraversion"] // 3 - wt["belonging"] // 2)}[d["kind"]]
+                ok = who is None and key == need and isinstance(nw, int) and nw >= line \
+                    and d["pressure"] == nw // 2 + weight and e.parents == ([cid] if cid is not None else []) \
+                    and e.tick - c["raised"].get((a, key), -cfg["press"]) >= cfg["press"]
+            elif w == "want" and d.get("kind") == KIN:  # an adult of its family hungry with no food (Living._want)
+                wt, nw, fam = agents[a]["need_weights"], d.get("need"), sim.state["families"][agents[a]["family"]]
+                ok = isinstance(who, int) and who != a and who in fam["members"] \
+                    and agents[who]["role"] not in ("child", "elder") and key == f"{KIN}:{who}" and isinstance(nw, int) \
+                    and nw >= kin_line(wt) and d["pressure"] == nw // 2 + wt["kin_care"] and e.parents == [] \
+                    and cid is None and e.tick - c["raised"].get((a, key), -cfg["press"]) >= cfg["press"]
+            elif w == "tension":
+                kind = (key or "").partition(":")[0]
+                ok = d.get("pressure") == 600 + ((1000 - t["agreeableness"]) if kind == "owed" else t["conscientiousness"]) // 4
+            else:
+                ok = False  # a moment it set itself, or the clock's
+            if not ok:
+                bad = f"a {w} trigger {d} the log doesn't give"
+            if w in ("aim", "tension") or w == "want" and d.get("kind") in WANT_NEEDS + (KIN,):
+                c["raised"][(a, key)] = e.tick
+        elif e.kind == "life" and "aim" in d:
+            x, p = d["aim"], events[e.parents[0]] if len(e.parents) == 1 and 0 <= e.parents[0] < e.id else None
+            ok = p is not None and p.kind == "mind_turn" and p.actor == a and isinstance(x.get("who"), int) \
+                and x["who"] != a and 0 <= x["who"] < len(agents) and isinstance(x.get("do"), str) and x["do"] \
+                and len(x["do"]) <= AIM_CHARS and " ".join(x["do"].split()) == x["do"] and not AIM_END.match(x["do"]) \
+                and x.get("since") == e.tick and x["who"] not in held and set(x) == {"who", "do", "since"}
+            if not ok:
+                bad = f"an intention {x} no turn of its own set"
+            held[x.get("who")] = {"who": x.get("who"), "do": x.get("do"), "since": x.get("since"), "event": e.id}
+        elif e.kind == "life" and "aim_end" in d:
+            x = d["aim_end"]
+            aim, why = held.get(x.get("who")), x.get("why")
+            p = events[e.parents[0]] if len(e.parents) == 1 and 0 <= e.parents[0] < e.id else None
+            turn = p is not None and p.kind == "mind_turn" and p.actor == a
+            nxt = events[e.id + 1] if e.id + 1 < len(events) else None
+            ok = aim is not None and x.get("set") == aim["event"] and why in AIM_ENDS and (
+                why in ("done", "dropped") and turn
+                or why == "changed" and turn and nxt is not None and nxt.kind == "life" and nxt.actor == a
+                and nxt.parents == e.parents and (nxt.data.get("aim") or {}).get("who") == x["who"]
+                or why == "crowded" and turn and len(held) == cfg["waits"] + 1
+                and aim["event"] == min(v["event"] for v in held.values())
+                or why == "lapsed" and e.parents == [aim["event"]] and e.tick - aim["since"] > cfg["keep"] * TICKS_PER_DAY)
+            if not ok:
+                bad = f"an intention ended {x} as the log doesn't give"
+            held.pop(x.get("who"), None)
+        elif e.kind == "wake" and named(a) and not d.get("free"):  # (a body a player holds free wakes unwatched)
+            stale = [v for v in held.values() if e.tick - v["since"] > cfg["keep"] * TICKS_PER_DAY]
+            if stale:
+                bad = f"intentions held past keep at a wake: {stale}"
+        if bad and rep:
+            out.append(f"event {e.id}: {bad}")
+    c["n"] = len(events)
+    for ag in agents:
+        lf = ag.get("life") or {}
+        if not named(ag["id"]) or "aims" not in lf:
+            continue
+        want = sorted(c["aims"].get(ag["id"], {}).values(), key=lambda v: v["event"])
+        raised = {k: v for (x, k), v in c["raised"].items() if x == ag["id"]}
+        if lf["aims"] != want or len(lf["aims"]) > cfg["waits"]:
+            out.append(f"agent {ag['id']}: its intentions are not what the log gives")
+        if lf["raised"] != raised:
+            out.append(f"agent {ag['id']}: what woke it (raised) is not what the log gives")
     return out
 
 
@@ -2190,6 +2319,7 @@ class Checker:
         self.where = {a["id"]: a["place"] for a in sim.state["agents"]}
         self.bodies = Bodies(sim)  # reach-1: where each one stands, followed from the log
         self._feel: dict = {}  # living-3: what the log gives each villager to feel (feel_violations)
+        self._wants: dict = {}  # mind-wants: the intentions the log gives each villager (wants_violations)
         self._stride: dict = {}  # stride-1: what the held body has kept of its real-time walking (stride_violations)
         self.things = Things(sim)  # things-1: the ledger of things, followed from the log
         self.taps = Taps()  # typed-acts: what a chip last handed whom, followed from the log
@@ -2271,6 +2401,7 @@ class Checker:
         out += typed_violations(sim, n0, self.taps)
         out += stride_violations(sim.events, n0, self._stride)
         out += feel_violations(sim, n0, self._feel)
+        out += wants_violations(sim, n0, self._wants)
         out += release_violations(sim.events, n0, self._released)
         if [a["traits"] for a in sim.state["agents"]] != self.traits:
             out.append("a mind changed someone's traits")
