@@ -370,3 +370,49 @@ def test_standing_there_with_the_goods_undoes_an_empty_handed_meeting_in_the_sam
     new = [e for e in sim.events[n:] if e.kind in ("breach", "missed")]
     assert [(e.kind, e.data.get("why")) for e in new] == [("missed", "alone")]
     assert c.get("owed") == 1 and "empty" not in c and me["beliefs"].get(f"broke:{t['id']}") is None
+
+
+def test_no_buying_trip_sets_out_in_the_promise_s_last_tick():
+    """bring-fix (check 1 v4-4; results/raw/realness/c1-ledger/standing/v4/at-f327b72/bring/, the every-key set's
+    worlds 2-fake-block at tick 550 and 3-fake-fly at tick 546): a villager short of the food it is to bring, whose
+    buying trips were each displaced before they reached the stall, set out on one more in the hour's last tick: an
+    errand with no tick left (state_violations). A trip is filed within the hour, never in its last tick."""
+    sim, me, t, mind = bringing()
+    t["inv"]["coin"] = 50
+    (rec,) = asked(sim, me, t)
+    c = rec["clauses"][0]
+    n = len(sim.events)
+    while sim.state["tick"] <= c["due"]:
+        t["inv"]["food"] = 0
+        sim.state["market_food"] = max(sim.state["market_food"], 5)
+        if t["override"] and t["override"]["do"] == "shop":
+            t["override"] = None  # displaced before it reaches the stall, as by a deliberation's one-off
+        sim.step([])
+        assert not state_violations(sim), state_violations(sim)
+    fetches = [e.tick for e in kinds(sim.events[n:], "fetch_due") if e.actor == t["id"]]
+    assert fetches and max(fetches) < c["due"] and not promise_violations(sim.events, n)
+
+
+def test_one_whose_nature_drew_no_but_waited_alone_with_the_goods_breaks_it_as_it_stands_when_they_meet():
+    """bring-fix (check 1 v4-4; standing/v4/at-051ee7b/bring/, the planning set's world 6-fake-fly at tick 213): a
+    villager whose nature drew not to keep its word stood at the place with the food all the same, and nobody came:
+    the food is owed with no due time, to hand over when the two next meet. Meeting them later without it, its
+    breach said "wouldn't", the draw's word, which a clause with no due time can't break by (promise_violations). It
+    breaks as it stands when they meet, as one that meant to keep it does: here "couldn't", the stall empty."""
+    sim, me, t, mind = bringing(mind=Brings(where="field"))
+    (rec,) = asked(sim, me, t, line="Can you bring me some bread to the field at dusk?")
+    c = rec["clauses"][0]
+    sim._keep_limit = lambda o, w: 0  # its nature draws no
+    sim.step([])
+    assert c["will"] == 0 and c["place"] == "field" == t["place"]
+    t["override"] = {"do": "stay", "target": None, "place": "field", "event": 0, "left": 100}
+    evs = run_to(sim, c["due"] + 2, {sim.state["tick"]: [{"kind": "act", "action": "go_to", "place": "plaza"}]})
+    assert [(e.kind, e.data.get("why")) for e in kinds(evs, "missed", "breach", "kept")] == [("missed", "alone")]
+    assert c.get("owed") == 1
+    back, n = sim.state["tick"], len(sim.events)
+    while not kinds(sim.events[n:], "breach") and sim.state["tick"] < back + 40:
+        t["inv"]["food"], sim.state["market_food"] = 0, 0
+        sim.step([{"kind": "act", "action": "go_to", "place": "field"}] if sim.state["tick"] == back else [])
+    (b,) = kinds(sim.events[n:], "breach")
+    assert b.actor == t["id"] and b.data["why"] == "couldn't" and b.data["short"] == "stall"
+    assert not promise_violations(sim.events, n) and not state_violations(sim)
