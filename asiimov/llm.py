@@ -669,13 +669,17 @@ def owe_prompt(who: str, to: str, line: str) -> str:
 # the player's words too, read the same way: one small call on the line alone. Before it, a typed line could only be
 # heard as asking for food or not (text-1's `gives`), so "can I buy food?" was an ask, and a held yes gave it for
 # nothing.
-# The reading is four small facts about the line, each one of a few values, and the line is a buy only where all four
-# say so (BUY_IS). The dev pass on hosted Qwen3-32B (2026-12-10, research/buy-words/lines.json, never scored): one
-# yes-or-no question read 25 of 30 buy lines and took 3 of 70 other lines for a buy ("sell me a loaf" was read as the
-# speaker selling); the four facts read 29 of 30 and none of the 70, three times running.
+# The reading is five small facts about the line, each one of a few values, and the line is a buy only where all five
+# say so (BUY_IS). The dev passes on hosted Qwen3-32B (2026-12-10/11, never scored): one yes-or-no question read 25 of
+# 30 buy lines and took 3 of 70 other lines for a buy ("sell me a loaf" was read as the speaker selling). Four facts
+# (line, what, to, pays) read 29 of 30 and none of the 70, but blind read 1 (results/raw/buy-words/read.md) took 11 of
+# 30 offers to SELL the player's food for buys: `to` came back "speaker" on them. The fifth fact, who would hand over
+# the coin, is read the other way round on such a line; with it the spent read-1 rows' sell offers go from 19 to 29 of
+# 30 read right, and buys stay 86 of 90 (dev lines and the spent buy rows).
 BUY_READ = (("line", ("asks or offers", "only talks")), ("what", ("food", "something else", "nothing")),
-            ("to", ("speaker", "listener", "nobody")), ("pays", ("nothing", "coin", "later or other")))
-BUY_IS = {"line": "asks or offers", "what": "food", "to": "speaker", "pays": "coin"}
+            ("to", ("speaker", "listener", "nobody")), ("pays", ("nothing", "coin", "later or other")),
+            ("coin_from", ("speaker", "listener", "nobody")))
+BUY_IS = {"line": "asks or offers", "what": "food", "to": "speaker", "pays": "coin", "coin_from": "speaker"}
 BUY_HEAD = "Reply with JSON only: {" + ",".join(f'"{k}":"' + "|".join(v) + '"' for k, v in BUY_READ) + "}"
 
 
@@ -709,7 +713,12 @@ def buy_prompt(who: str, to: str, line: str) -> str:
             f"coin: the line itself says buy, sell, purchase, pay, a price or coin, paid on the spot (\"can I buy"
             f" bread?\", \"buy a loaf?\", \"sell me a loaf\", \"I'll pay\", \"two coin for it\").\n"
             f"later or other: the payment comes at a later time, or is something other than coin: work, a favour,"
-            f" another thing in trade, a promise, a tab (\"I'll pay you tomorrow\", \"I'll trade you a flower for it\").")
+            f" another thing in trade, a promise, a tab (\"I'll pay you tomorrow\", \"I'll trade you a flower for it\").\n"
+            f"coin_from: who would hand over coin, if what the line asks or offers were done.\n"
+            f"speaker: {who} would pay {to}: {who} buys, or offers to pay (\"can I buy a loaf?\", \"I'll pay two coin\").\n"
+            f"listener: {to} would pay {who}: {who} sells, names their own price, or asks what {to} would pay"
+            f" (\"two coin and it's yours\", \"eggs for sale\", \"what will you give me for it?\").\n"
+            f"nobody: no coin would change hands.")
 
 
 # G2 (Steering 2026-12-05 15:03Z, plan/contract-1-spec.md "G2"): whether a villager's reply, said face to face to a
