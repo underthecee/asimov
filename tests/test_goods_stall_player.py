@@ -250,11 +250,11 @@ def test_a_tick_with_two_price_steps_replays_from_the_saved_log():
     two = [gs for gs in steps.values() if len(gs) > 1]
     assert two and all(gs == [g for g in G.GOODS if g in gs] for gs in two), steps
     log = saved(sim.events)  # the genesis a file holds has its keys sorted, so its goods come in another order
-    assert list(log[0].data["population"]["stakes"]["goods"]["items"]) == sorted(ITEMS) != list(G.GOODS)
+    assert list(log[0].data["population"]["stakes"]["goods"]["items"]) == sorted(ITEMS) != list(G.BASE)
     back = replay(log)
     assert back.state_hash() == sim.state_hash() and goods_log_violations(log) == []
     for s in (sim, back):
-        assert list(s.state["goods_stall"]) == list(s._goods()["items"]) == list(G.GOODS)
+        assert list(s.state["goods_stall"]) == list(s._goods()["items"]) == list(G.BASE)
 
 
 def test_the_stake_table_is_unchanged_by_the_players_acts():
