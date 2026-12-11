@@ -7,7 +7,7 @@ import random
 from concurrent.futures import Future
 
 from asiimov.interpret import (FIELDS, INTERPRET_LINE, INTERPRET_REPLY, NO_PLACE, OFF_LIST, interpret_prompt,
-                               interpret_read, interpret_schema, places, standing_words)
+                               interpret_read, interpret_schema, places, resolve_day, standing_words)
 from asiimov.llm import READING_KINDS, FIRST_KINDS, LANE_KINDS, schema_for
 from asiimov.minds import MindReply
 from asiimov.replay import replay
@@ -215,3 +215,19 @@ def test_the_stand_in_minds_read_every_line_as_chat():
             sim.step([])
         got = shadow(sim)
         assert got and all(e.data["read"] == {**READ, "quote": ""} for e in got)
+
+
+def test_the_engine_resolves_a_bare_clock_time_and_the_prompt_asks_only_the_day_word():
+    """Steering 2026-12-11 07:35Z, (b): the reading gives the line's own day word; a clock time with no day word is its
+    next occurrence, today while its hour is not over, else tomorrow. A day word, or no time, stands as read."""
+    assert resolve_day("not said", "15", 17) == "tomorrow"  # "at 3pm", said at 17:10
+    assert resolve_day("not said", "17", 17) == "today"  # its hour is not over ("now" too)
+    assert resolve_day("not said", "18", 17) == "today"
+    assert resolve_day("not said", "1", 23) == "tomorrow"  # past midnight is the next day
+    assert resolve_day("today", "15", 17) == "today"  # a day the line said stands, even a time gone by
+    assert resolve_day("another day", "9", 17) == "another day"
+    assert resolve_day("not said", "not said", 17) == "not said"
+    p = interpret_prompt("Mira Dunne", "Tod Harrow", "come over at 3pm", [], [], "Day 2, 17:10",
+                         places("Mira Dunne", "Tod Harrow"), 17)
+    assert "Never work the day out from the clock." in p and "today if that hour is still to come" not in p
+    assert "is a clear neither" in p and '"visit you"' in p and "is a visit by the listener" in p

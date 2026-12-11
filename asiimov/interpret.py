@@ -8,7 +8,10 @@ no soul and no memory: the last lines between the two, what stands between them,
 
 Step 1 (this module and Sim's shadow): the reading is asked off the critical path and logged as a mind event
 (`mind_interpret`) beside today's readings; it moves nothing. Step 2 books from it, and only after its registered
-blind read passes (research/interpret/read-1/registration.md). The prompt below is the one that read reads.
+blind read passes. Read 1 (research/interpret/read-1/) failed: the prompt left conventions open that the rows and the
+models settled apart. Read 2 (research/interpret/read-2/registration.md; Steering 2026-12-11 07:35Z, (a) to (f)) reads
+the prompt below: the line's own day word, never a day the reader works out (the engine resolves a bare clock time:
+`resolve_day`), `unsure` only where the line can't be told, a visit apart from a meeting, and no place a line doesn't name.
 """
 import json
 
@@ -43,6 +46,15 @@ def places(speaker: str, listener: str, world=PLACE_WORDS) -> list[str]:
 
 def clock(day: int, time: str) -> str:
     return f"Day {day}, {time}"
+
+
+def resolve_day(day: str, hour: str, hour_now: int) -> str:
+    """(b) (Steering 2026-12-11 07:35Z): the day a reading's slots hold. The reading gives the line's own day word;
+    a clock time with no day word is its next occurrence: today while its hour is not over (`hour_now` the clock's
+    hour, so "now" is today), else tomorrow. The engine books with this, and read 2's scorer books with it too."""
+    if day != NO_PLACE or hour == NO_PLACE:  # "not said" is the same word for a place, a day and an hour
+        return day
+    return "today" if int(hour) >= hour_now else "tomorrow"
 
 
 def _when(day: str, hour: str) -> str:
@@ -120,26 +132,31 @@ def interpret_prompt(speaker: str, listener: str, line: str, before: list, stand
             f" somewhere for {li}, and {li} need do nothing; proposes for asking for something later that needs {li}: to meet, to come, or to"
             f" bring something; answers for a yes, a no, or neither (a question back, thinking it over, putting it off)"
             f" to something that stands between them. A line that ignores what stands is not an answer to it.\n"
-            f"by: who will do it: speaker ({s}), listener ({li}), both for a meeting, someone else for another person."
-            f" speaker for chat, tells and answers.\n"
+            f"by: who is to do it: speaker ({s}), listener ({li}), both for a meeting, someone else for another person."
+            f" For asks, the listener, who is asked to hand it over; for chat, tells, gives and answers, the speaker.\n"
             f"what: the good; something else for any other thing; visit where one comes to the other or to a place"
-            f" for them; meeting where both come; nothing for chat, tells and answers.\n"
+            f" for them; meeting where both come; nothing for chat, tells and answers. Asking {li} to come to {s}, at"
+            f" {s}'s home or at a place {s} will be (\"come over\", \"come to me\"), is a visit by the listener:"
+            f" {s} waits there. Only a meeting both go to (\"let's meet\", \"meet me\") is a meeting, by both.\n"
             f"count: the number said; 1 for a, some or none said, and for a visit, a meeting or nothing; 2 for a"
             f" couple; 3 for a few; all for all or everything.\n"
             f"where: the place the line names for it, from the list. Words that plainly mean a listed place are it:"
             f" {s}'s place, house or home (\"my place\") is {home(s)}; {li}'s (\"your house\") is {home(li)}; the"
-            f" forest is the woods; the square is the plaza. {NO_PLACE} where no place is named; {OFF_LIST} for a"
-            f" place the list lacks, never the nearest listed one.\n"
-            f"day: today (tonight and this evening too), tomorrow, day after tomorrow, another day for any later day"
-            f" or a day left open, {DAY[3]} where no day and no time is named. A clock time with no day is today if"
-            f" that hour is still to come, else tomorrow.\n"
+            f" forest is the woods; the square is the plaza. {NO_PLACE} where no place is named: \"visit you\","
+            f" \"see you\", \"come by\" and \"come round\" name none. {OFF_LIST} for a place the list lacks,"
+            f" never the nearest listed one.\n"
+            f"day: the day word the line says, as it says it: today (today, tonight, this morning, this evening),"
+            f" tomorrow, day after tomorrow, another day for a later day the line names (next week, in three days),"
+            f" {DAY[3]} where the line says no day word: a clock time alone (\"at 3pm\"), later, sometime, soon,"
+            f" one day, or nothing. Never work the day out from the clock.\n"
             f"hour: the clock hour, 0 to 23: 6pm is 18, 6 in the morning is 6, noon is 12, midnight is 0; minutes"
             f" drop. dawn or sunrise 6; morning or breakfast 8; noon, midday or lunch 12; afternoon 15; evening, dusk,"
             f" sundown, sunset, supper or dinner time 18; night, tonight or after dark 20; now, right away or at once is"
             f" {hour_now}. not said where no time is named.\n"
             f"answer: yes, no or neither for answers; none for every other act.\n"
-            f"sure: clear where the line plainly does this; unsure where it might or might not (a maybe, a hedge, a"
-            f" joke, a line that breaks off).")
+            f"sure: clear where you can tell what the line does; unsure only where you can't: a promise or ask it"
+            f" might or might not make (\"I might come by\"), sarcasm, a joke, a line that breaks off. An answer that"
+            f" puts it off or hedges (maybe, perhaps, possibly, I'll think it over) is a clear neither.")
 
 
 def interpret_schema(where: list[str]) -> dict:
