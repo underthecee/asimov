@@ -750,7 +750,7 @@ def test_a_settle_that_lands_after_the_debt_is_paid_or_the_goods_are_gone_moves_
     sim, me, t = owing_world(mind)
     land = sim._life_land
 
-    def landing(aid, f, req, reply, acted):  # turns-later: after the turn was filed and asked, just before it lands
+    def landing(aid, f, req, reply, out, acted):  # turns-later: after the turn was filed and asked, just before it lands
         if req.kind == "turn" and aid == t["id"] and seen and len(seen) == 1:
             seen.append("landing")
             if gone == "paid":
@@ -758,7 +758,7 @@ def test_a_settle_that_lands_after_the_debt_is_paid_or_the_goods_are_gone_moves_
                 sim._perform(rec, i, [])
             else:
                 t["inv"]["coin"] = 0
-        return land(aid, f, req, reply, acted)
+        return land(aid, f, req, reply, out, acted)
     sim._life_land = landing
     coin, new = me["inv"]["coin"], []
     for _ in range(6):

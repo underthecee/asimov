@@ -28,9 +28,9 @@ def remember(sim, a, line):
     return refs
 
 
-def owed(mind=None, due=DUSK):
+def owed(mind=None, due=DUSK, **rows):
     """The body has promised the villager 3 coin by `due` for 1 food now: an open clause the body owes."""
-    sim, me, t = played(mind=mind or StubMind())
+    sim, me, t = played(mind=mind or StubMind(), **rows)
     force(sim, True)
     stepped(sim, [promise(t, want={"food": 1}, mine={"coin": 3}, due=due)], 2)
     assert sim._owed(me["id"], t["id"])
@@ -55,7 +55,7 @@ def test_a_kept_promise_in_a_core_memory_says_it_was_paid_and_when():
 
 
 def test_a_broken_promise_says_so_until_it_is_made_good():
-    sim, me, t = owed()
+    sim, me, t = owed(max_turns=0)  # no own turns: one would walk the villager off before the body can make good
     remember(sim, t, f"{me['name']} owes me 3 coin")
     r, k = sim._owed(me["id"], t["id"])[0]
     due = r["clauses"][k]["due"]

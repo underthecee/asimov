@@ -38,10 +38,10 @@ def test_a_turn_whose_villager_fell_asleep_as_it_was_out_lands_as_nothing():
     v = sim.state["agents"][int(key.split(":")[0])]
     land = sim._life_land
 
-    def landing(aid, f, req, reply, acted):  # asleep as the reply lands, as its own day might have put it to bed
+    def landing(aid, f, req, reply, out, acted):  # asleep as the reply lands, as its own day might have put it to bed
         v["asleep"] = aid == v["id"]
         try:
-            return land(aid, f, req, reply, acted)
+            return land(aid, f, req, reply, out, acted)
         finally:
             v["asleep"] = False
     sim._life_land = landing

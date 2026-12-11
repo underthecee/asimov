@@ -194,6 +194,7 @@ const WHY := {
 		"no stock": "the market has no food left",
 		"unparseable or unknown action": "that isn't something you can do",
 		"spoken to first": "someone spoke to you first",
+		"acted first": "you had already acted",
 		"nothing owed by them": "they owe you nothing",
 		"no words": "you said nothing",
 		"heading there": "you set off",

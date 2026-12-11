@@ -596,17 +596,15 @@ class Living:
             del st["living_out"]
         return due
 
-    def _life_land(self, aid: int, f: dict, req, reply, acted: bool):
+    def _life_land(self, aid: int, f: dict, req, reply, out, acted: bool):
         """turns-later: a life call lands a tick after it was filed: its mind event (found by its filing tick), then
         what it comes to, read again now. A dawn only sets moments. A turn whose villager has since been taken by a
         player does nothing (as before); one that fell asleep, or whose own call of this tick landed (it answered or
         acted), does nothing, with a receipt saying why, and the moment it was for is kept; the rest is read again as
         before (one responder a line, the one spoken to still here and awake, a debt still owed)."""
-        from .sim import _parse
         a = self.state["agents"][aid]
         eid = self._emit_mind(req, reply, {"kind": req.kind, "attempt": req.attempt, "filed": req.tick}, f["parents"],
                               f["prompt_tokens"])
-        out = _parse(reply)
         if req.kind == "dawn":
             return self._dawn_apply(a, eid, out, f["people"])
         ctx = {**f["ctx"], "owing": {int(i): ids for i, ids in f["ctx"]["owing"]}}

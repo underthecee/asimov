@@ -1092,8 +1092,9 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         # living-1: then each villager's dawn call and its own turn filed a tick ago, in _order (a villager's dawn
         # before its turn); turns-later: one whose own call of this tick landed (it acted) lands as nothing
         acted = {aid for _, _, aid, (req, *_), _ in entries if req.kind in ("answer", "deliberate", "decide")}
-        for aid, f, req, reply in [x for aid in self._order({x[0] for x in lives}) for x in lives if x[0] == aid]:
-            self._life_land(aid, f, req, reply, aid in acted)
+        lived = [x for aid in self._order(sorted({x[0] for x in lives})) for x in lives if x[0] == aid]
+        for aid, f, req, reply in lived:
+            self._life_land(aid, f, req, reply, _parse(reply), aid in acted)
         # relay-2b: a pass said aloud, or its listener's turn, lands after every other reply of the tick, in _order
         for aid in self._order(sorted(voiced)):
             flight, req, reply = voiced[aid]
