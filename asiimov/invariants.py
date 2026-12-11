@@ -11,6 +11,7 @@ from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, PLAN_DAY, PLAN_PLAC
 from .events import ORIGINS, Event
 from .goods import EFFORT, GOODS, STALL_STEPS, stall_cap, stall_pays, stall_price
 from .sim_living import SAY_CHARS as LIFE_SAY_CHARS, WAITS as LIFE_WAITS, new_life
+from .sim_living import CAUSES, FEEL_MAX, FEEL_TALK, MOOD_BY, TRUST_BY, TRUST_BY_WHY, mood_step, trust_step
 from .sim import (
     ASK_WAIT_TICKS, DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SAY_ACTS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
     offer_empty, offer_side_ok,
@@ -893,6 +894,99 @@ def living_violations(sim: Sim, start: int = 0) -> list[str]:
     return out
 
 
+def feel_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> list[str]:
+    """living-3 (Steering 2026-12-10 17:58Z, b): what a villager feels is a cache of the log. Re-derived from the
+    `life` events that carry `feel`, each held to the ledger event it cites: trust moves only on a kept, mended or
+    broken word toward it by the one it is about, by trust_step; mood only on an occasion of MOOD_BY's whys by
+    mood_step, or by half toward 0 at a night ("night", citing nothing); familiarity by 1 a pair-day on a line or a
+    talk between the two. Every kept, mended or broken word toward a villager whose feelings are kept moves its trust,
+    and every first talk of a pair-day its familiarity. The stored trust, familiarity, mood and causes equal what the
+    log gives. Read from the log's start (or from where `carry` left off); events from `start` on are reported."""
+    cfg = sim.state.get("stakes", {}).get("living") or {}
+    if not cfg.get("feel"):
+        return [f"event {e.id}: a feeling moved without the feel row" for e in sim.events[start:]
+                if e.kind == "life" and "feel" in e.data]
+    events, agents = sim.events, sim.state["agents"]
+    named = lambda i: cfg["who"] == "all" or i in cfg["who"]  # noqa: E731
+    c = carry if carry is not None else {}
+    if not c:
+        c.update(n=0, trust={}, known={}, met={}, mood={}, causes={}, owed={})
+    out = []
+    from .sim_base import TICKS_PER_DAY
+    for e in events[c["n"]:]:
+        d = e.data
+        rep = e.id >= start
+        if e.kind in TRUST_BY and isinstance(d.get("to"), int) and named(d["to"]) and d["to"] != e.actor:
+            c["owed"][e.id] = ("trust", d["to"], e.actor)
+        if e.kind in FEEL_TALK:
+            o = d.get("to", d.get("with"))
+            if isinstance(o, int) and o != e.actor:
+                for x, y in ((e.actor, o), (o, e.actor)):
+                    if named(x) and c["met"].get((x, y)) != e.tick // TICKS_PER_DAY:
+                        c["met"][(x, y)] = e.tick // TICKS_PER_DAY
+                        c["owed"][("known", e.id, x)] = ("known", x, y)
+        if e.kind != "life" or "feel" not in d:
+            continue
+        a, f, who, by, why = e.actor, d["feel"], d.get("who"), d.get("by"), d.get("why")
+        src = events[e.parents[0]] if e.parents and 0 <= e.parents[0] < e.id else None
+        t = agents[a]
+        ok = named(a) and isinstance(by, int)
+        if ok and f == "trust":
+            ok = (src is not None and e.parents == [src.id] and src.kind in TRUST_BY and src.actor == who
+                  and src.data.get("to") == a and why in TRUST_BY_WHY)
+            if ok:
+                old = c["trust"].get((a, who), 0)
+                new = max(-FEEL_MAX, min(FEEL_MAX, old + trust_step(t, TRUST_BY[src.kind])))
+                ok, c["trust"][(a, who)] = by == new - old, new
+                c["owed"].pop(src.id, None)
+        elif ok and f == "mood":
+            old = c["mood"].get(a, 0)
+            if why == "night":
+                new = (abs(old) // 2) * (1 if old > 0 else -1)
+                ok = e.parents == [] and who is None and old != 0
+            else:
+                ok = why in MOOD_BY and src is not None and e.parents == [src.id] and who is not None
+                new = max(-FEEL_MAX, min(FEEL_MAX, old + mood_step(t, MOOD_BY[why]))) if ok else old
+            ok = ok and by == new - old
+            c["mood"][a] = new
+        elif ok and f == "known":
+            ok = (by == 1 and src is not None and e.parents == [src.id] and src.kind in FEEL_TALK
+                  and c["owed"].pop(("known", src.id, a), None) == ("known", a, who))
+            if ok:
+                c["known"][(a, who)] = c["known"].get((a, who), 0) + 1
+        else:
+            ok = False
+        if ok and who is not None and why in MOOD_BY:
+            cs = c["causes"].setdefault((a, who), [])
+            if not cs or cs[-1][2] != src.id:
+                cs.append([e.tick, why, src.id])
+                del cs[:-CAUSES]
+        if not ok and rep:
+            out.append(f"event {e.id}: a feeling {f} {d} the ledger doesn't give")
+    c["n"] = len(events)
+    # a word kept, made good or broken toward it, or a pair-day's first line, that moved nothing (one tick's grace:
+    # the move is written in the tick of its event, so anything older than this tick is late)
+    now = sim.state["tick"]
+    for k, (f, x, y) in list(c["owed"].items()):
+        eid = k if f == "trust" else k[1]
+        if events[eid].tick < now - 1:
+            if eid >= start or carry is not None:
+                out.append(f"event {eid}: villager {x}'s {f} toward {y} did not move")
+            del c["owed"][k]
+    for a in agents:
+        lf = a.get("life") or {}
+        if not named(a["id"]) or "trust" not in lf:
+            continue
+        i = a["id"]
+        want_t = {str(o): v for (x, o), v in c["trust"].items() if x == i}
+        want_k = {str(o): v for (x, o), v in c["known"].items() if x == i}
+        want_c = {str(o): [[tk, w, eid] for tk, w, eid in v] for (x, o), v in c["causes"].items() if x == i}
+        got_c = {k: [x[:3] for x in v] for k, v in lf["causes"].items()}
+        if lf["trust"] != want_t or lf["known"] != want_k or lf["mood"] != c["mood"].get(i, 0) or got_c != want_c:
+            out.append(f"agent {i}: its feelings are not what the log gives")
+    return out
+
+
 def stride_violations(events: list[Event], start: int = 0, carry: dict | None = None) -> list[str]:
     """stride-1: in a world whose hold stake holds `stride`, every walk that carries `w` (the live runner's clock,
     in milliseconds) went no farther than real time allows, re-derived from the log alone: from each possess the
@@ -1735,6 +1829,7 @@ class Checker:
         self.traits = [dict(a["traits"]) for a in sim.state["agents"]]
         self.where = {a["id"]: a["place"] for a in sim.state["agents"]}
         self.bodies = Bodies(sim)  # reach-1: where each one stands, followed from the log
+        self._feel: dict = {}  # living-3: what the log gives each villager to feel (feel_violations)
         self._stride: dict = {}  # stride-1: what the held body has kept of its real-time walking (stride_violations)
         self.things = Things(sim)  # things-1: the ledger of things, followed from the log
         self.taps = Taps()  # typed-acts: what a chip last handed whom, followed from the log
@@ -1811,6 +1906,7 @@ class Checker:
         out += living_violations(sim, n0)
         out += typed_violations(sim, n0, self.taps)
         out += stride_violations(sim.events, n0, self._stride)
+        out += feel_violations(sim, n0, self._feel)
         if [a["traits"] for a in sim.state["agents"]] != self.traits:
             out.append("a mind changed someone's traits")
         return [f"tick {self._tick}: {v}" for v in out]

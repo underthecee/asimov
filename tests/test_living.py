@@ -12,13 +12,13 @@ import pytest
 from asiimov import inhabitant, persist
 from asiimov import sim as S
 from asiimov.events import read_jsonl, write_jsonl
-from asiimov.invariants import Checker, living_violations, state_violations, typed_violations
+from asiimov.invariants import Checker, feel_violations, living_violations, state_violations, typed_violations
 from asiimov.llm import LLMMind, schema_for
 from asiimov.minds import MindReply, StubMind
 from asiimov.params import generate_population
 from asiimov.replay import replay
 from asiimov.sim import TICKS_PER_DAY, WORKPLACE, Sim
-from asiimov.sim_living import ATTEMPT, LIVING_DEFAULTS, LIVING_MORE, NO_OPEN, living_check, living_stake
+from asiimov.sim_living import ATTEMPT, LIVING_DEFAULTS, LIVING_MORE, NO_OPEN, living_check, living_stake, mood_step, trust_step
 import test_contracts
 from test_contracts import DUSK, force, promise
 from test_relay import stakes as relay_stakes
@@ -50,7 +50,7 @@ class Turns(StubMind):
 def village(seed=17, n=25, mind=None, who=0, **rows):
     """A village with the layer and nothing else."""
     pop = generate_population(seed, n)
-    pop["stakes"] = {**json.loads(json.dumps(S.DEFAULT_STAKES)), "living": {**living_stake(pop, seed, who), **rows}}
+    pop["stakes"] = {**json.loads(json.dumps(S.DEFAULT_STAKES)), "living": {**living_stake(pop, seed, who, feel=False), **rows}}
     return Sim(seed, n, mind or StubMind(), genesis=pop)
 
 
@@ -59,7 +59,7 @@ def played(seed=5, n=40, mind=None, contracts=True, **rows):
     adult body possessed and a villager of another family kept beside it. Returns (sim, the body, the villager)."""
     pop = generate_population(seed, n)
     pop["stakes"] = {**relay_stakes(True), **({"contracts": {}} if contracts else {}), "meet": dict(S.MEET),
-                     "living": {**living_stake(pop, seed, 0, "clock"), "beat": 1, "turn_gap": 0, "max_turns": 999, **rows}}
+                     "living": {**living_stake(pop, seed, 0, "clock", feel=False), "beat": 1, "turn_gap": 0, "max_turns": 999, **rows}}
     sim = Sim(seed, n, mind or StubMind(), genesis=pop)
     sim.run_until(TICKS_PER_DAY // 2)
     b = next(a["id"] for a in sim.state["agents"] if not a["asleep"] and a["place"] is not None
@@ -122,11 +122,11 @@ def test_a_stake_that_is_not_whole_is_refused(bad):
 
 def test_who_as_a_number_names_working_adults_of_different_households_by_the_seed():
     pop = generate_population(17, 25)
-    cfg = living_stake(pop, 17, 5)
-    assert living_check(cfg) is None and len(cfg["who"]) == 5 and cfg == living_stake(pop, 17, 5)
+    cfg = living_stake(pop, 17, 5, feel=False)
+    assert living_check(cfg) is None and len(cfg["who"]) == 5 and cfg == living_stake(pop, 17, 5, feel=False)
     picked = [pop["agents"][i] for i in cfg["who"]]
     assert all(a["role"] in WORKPLACE for a in picked) and len({a["family"] for a in picked}) == 5
-    assert living_stake(pop, 17, 0)["who"] == "all" and living_stake(pop, 18, 5)["who"] != cfg["who"]
+    assert living_stake(pop, 17, 0, feel=False)["who"] == "all" and living_stake(pop, 18, 5, feel=False)["who"] != cfg["who"]
 
 
 # ---------------------------------------------------------------------- a village with the layer
@@ -464,7 +464,7 @@ def test_a_turn_a_line_overtook_lands_silent_and_replays_from_the_saved_log(tmp_
     the saved log replays (L61)."""
     pop = generate_population(5, 40)
     pop["stakes"] = {**relay_stakes(True), "contracts": {},
-                     "living": {**living_stake(pop, 5, 0, "clock"), "beat": 1, "turn_gap": 0, "max_turns": 999}}
+                     "living": {**living_stake(pop, 5, 0, "clock", feel=False), "beat": 1, "turn_gap": 0, "max_turns": 999}}
     sim = Sim(5, 40, Turns(speaks), genesis=pop)
     sim.run_until(TICKS_PER_DAY // 2)
     b = next(a["id"] for a in sim.state["agents"] if not a["asleep"] and a["place"] is not None
@@ -494,7 +494,7 @@ def test_a_turn_a_line_overtook_lands_silent_and_replays_from_the_saved_log(tmp_
 def test_a_silent_turn_keeps_the_moment_it_was_for():
     mind = Turns(speaks)
     pop = generate_population(5, 40)
-    pop["stakes"] = {**relay_stakes(True), "contracts": {}, "living": living_stake(pop, 5, 0)}
+    pop["stakes"] = {**relay_stakes(True), "contracts": {}, "living": living_stake(pop, 5, 0, feel=False)}
     sim = Sim(5, 40, mind, genesis=pop)
     sim.run_until(TICKS_PER_DAY // 2)
     b = next(a["id"] for a in sim.state["agents"] if not a["asleep"] and a["place"] is not None
@@ -569,7 +569,7 @@ def test_typed_readings_and_villagers_own_turns_share_a_ticks_second_round_and_r
     pop = generate_population(2, 30)
     pop["stakes"] = {**test_contracts.stakes(), "hold": {"on": 1, "free": 1},
                      "talk": {"consent": "private", "typed": 1, "answers": 1, "hands": 1},
-                     "living": living_stake(pop, 2, 0, triggers)}
+                     "living": living_stake(pop, 2, 0, triggers, feel=False)}
     sim = Sim(2, 30, StubMind(), genesis=pop)
     sim.run_until(46)
     me = next(a for a in sim.state["agents"] if not a["asleep"] and a["role"] in WORKPLACE)
@@ -596,7 +596,7 @@ def ledger_village(seed=3, n=40, mind=None, triggers="both", **rows):
     """A village with promises between villagers (contract-3) and the layer, no player."""
     pop = generate_population(seed, n)
     pop["stakes"] = {**relay_stakes(True), "contracts": {"propose": 1, "between": 1}, "meet": dict(S.MEET),
-                     "living": {**living_stake(pop, seed, 0, triggers), **rows}}
+                     "living": {**living_stake(pop, seed, 0, triggers, feel=False), **rows}}
     return Sim(seed, n, mind or StubMind(), genesis=pop)
 
 
@@ -622,7 +622,7 @@ def test_a_living_1_stake_is_still_whole_and_has_no_settle_and_no_tension():
     assert living_check({**old, **LIVING_MORE, "triggers": "both"}) is None
     assert living_check({**old, "settle": 1}) and living_check({**old, **LIVING_MORE, "settle": 2}) \
         and living_check({**old, **LIVING_MORE, "press": 0})
-    assert living_stake(pop, 17) == {**old, **LIVING_MORE}
+    assert living_stake(pop, 17, feel=False) == {**old, **LIVING_MORE}
     mind = Turns(settles)
     sim, me, t = owing_world(mind)
     cfg = sim.state["stakes"]["living"]
@@ -872,3 +872,119 @@ def test_a_turn_that_answers_a_line_past_the_last_depth_is_one_the_checker_names
         sid = sim._emit("spoke", "rule", 1, {"to": to, "text": "fine", "place": None, "depth": depth}, [said])
         sim._emit("mind_turn", "mind", 2, {"kind": "turn", "attempt": ATTEMPT["turn"]}, [sid], mind=mind)
         assert any("a turn answers line" in x for x in living_violations(sim, e0)) == bad
+
+
+# ---------------------------------------------------------------------- living-3: what a villager feels, and the gate
+def test_a_world_without_the_feel_row_keeps_no_feelings_and_a_new_one_has_it():
+    pop = generate_population(17, 25)
+    assert living_stake(pop, 17)["feel"] == 1 and "feel" not in living_stake(pop, 17, feel=False)
+    assert living_check({**living_stake(pop, 17), "feel": 2})
+    sim = village()
+    assert all("trust" not in a["life"] for a in sim.state["agents"])
+    sim.run_until(TICKS_PER_DAY)
+    assert not [e for e in sim.events if e.kind == "life" and "feel" in e.data]
+
+
+def test_a_broken_word_lowers_trust_and_mood_by_the_villagers_nature_and_its_turn_says_why():
+    mind = Turns()
+    sim, me, t = played(mind=mind, feel=1)
+    force(sim, True)
+    stepped(sim, [promise(t, want={"food": 1}, mine={"coin": 3}, due=DUSK)], 2)
+    me["inv"]["coin"] = 0
+    new = []
+    while not [e for e in new if e.kind == "breach" and e.actor == me["id"]]:
+        new += stepped(sim)
+        me["inv"]["coin"] = 0
+        me["sleep_tick"] = sim.state["tick"] + 400
+    bid = next(e.id for e in new if e.kind == "breach" and e.actor == me["id"])
+    moves = [e for e in sim.events if e.kind == "life" and "feel" in e.data and e.parents == [bid]]
+    assert {e.data["feel"] for e in moves} == {"trust", "mood"} and all(e.actor == t["id"] for e in moves)
+    trust = next(e for e in moves if e.data["feel"] == "trust")
+    assert trust.data["by"] == trust_step(t, -1) and t["life"]["trust"][str(me["id"])] == trust_step(t, -1)
+    assert t["life"]["known"][str(me["id"])] >= 1, "they spoke when the promise was made"
+    mind.reqs.clear()
+    stepped(sim, n=3)
+    turn = [r for r in mind.of("turn", t["id"]) if r.view["life"]["who"] == me["id"]] or mind.of("turn", t["id"])
+    feel = turn[-1].prompt.split("# How I feel\n")[1].split("\n\n")[0]
+    if turn[-1].view["life"]["who"] == me["id"]:
+        assert f"About {me['name']}:" in feel and "You don't trust them." in feel or "not sure you can count" in feel
+        assert f"{me['name']} did not hand you the 3 coin they promised you (today at" in feel
+    assert feel.splitlines()[-1].startswith("You feel")
+
+
+def test_a_night_halves_the_mood_and_the_checker_reads_every_feeling_from_the_log():
+    sim, me, t = played(feel=1)
+    check = Checker(sim)
+    assert check.step([{"kind": "act", "action": "give_food", "target": t["id"]}]) == []
+    while not [e for e in sim.events if e.kind == "wake" and e.actor == t["id"] and e.tick > sim.events[-1].tick - 2]:
+        assert check.step([]) == []
+        me["sleep_tick"] = sim.state["tick"] + 400
+        assert sim.state["tick"] < 4 * TICKS_PER_DAY
+    assert check.step([]) == []
+    sim.finish()
+    feels = [e for e in sim.events if e.kind == "life" and "feel" in e.data]
+    gift = next(e for e in feels if e.data["why"] == "gift" and e.actor == t["id"])
+    assert gift.data["feel"] == "mood" and gift.data["by"] == mood_step(t, 1) and gift.data["who"] == me["id"]
+    nights = [e for e in feels if e.data["why"] == "night" and e.actor == t["id"]]
+    assert nights and all(e.parents == [] and e.tick > gift.tick for e in nights)
+    assert {e.data["feel"] for e in feels} >= {"known", "mood"} and feel_violations(sim) == []
+    # a planted error: a stored trust the log doesn't give, and a move that cites the wrong event
+    t["life"]["trust"]["0"] = t["life"]["trust"].get("0", 0) + 7
+    assert any("its feelings are not what the log gives" in x for x in feel_violations(sim))
+    t["life"]["trust"]["0"] -= 7
+    if not t["life"]["trust"]["0"]:
+        del t["life"]["trust"]["0"]
+    e0 = len(sim.events)  # a trust move that cites the gift's own feeling, not a kept word
+    sim._emit("life", "rule", t["id"], {"feel": "trust", "who": me["id"], "by": 120, "why": "repaid"}, [gift.id])
+    assert any("a feeling trust" in x for x in feel_violations(sim, e0))
+
+
+def gated(hands, text="Nice weather today."):
+    """A held body and a living villager (feel) beside it, in a typed world with `hands`; the body says `text` and
+    the `hands` reading reads it as `hands` (None: the stub's own stand-in). Returns the villager's answer request."""
+    from test_typed_acts import Reads
+    pop = generate_population(5, 40)
+    pop["stakes"] = {**test_contracts.stakes(), "hold": {"on": 1, "free": 1},
+                     "talk": {"consent": "private", "typed": 1, "answers": 1, "hands": 1},
+                     "living": {**living_stake(pop, 5, 0, "self"), "max_turns": 0}}
+    mind = Reads(hands=hands)
+    sim = Sim(5, 40, mind, genesis=pop)
+    sim.run_until(TICKS_PER_DAY // 2)
+    me = next(a for a in sim.state["agents"] if not a["asleep"] and a["place"] is not None
+              and a["sleep_tick"] > sim.state["tick"] + 40 and a["role"] in WORKPLACE)
+    sim.step([{"kind": "possess", "agent": me["id"]}])
+    fam = sim.state["families"][me["family"]]["members"]
+    t = next(o for o in sim.state["agents"] if o["id"] not in fam and o["place"] == me["place"] and not o["asleep"]
+             and o["role"] in WORKPLACE)
+    hold(sim, t["id"])
+    me["override"] = {"do": "stay", "target": None, "place": me["place"], "event": 0, "left": 400}
+    stepped(sim, [say(t, text)], 3)
+    return [r for r in mind.reqs if r.kind == "answer" and r.agent_id == t["id"]][-1], sim, me, t
+
+
+def test_a_line_read_as_plain_talk_is_answered_with_the_ledger_and_nothing_changing_hands():
+    req, sim, me, t = gated(None)  # the stub reads a line that isn't "Here, take ..." as `other`
+    tail = req.prompt.split("You answer them now.")[1]
+    assert tail.startswith(" Open promises between you and " + me["name"] + ": none. Nothing changes hands in this talk.")
+    assert "made up your mind" not in req.prompt and "is not asking you for food" not in req.prompt
+    assert "gives" not in req.view and req.view["typed"]["plain"] == next(
+        e.id for e in sim.events if e.kind == "mind_hands" and e.actor == t["id"])
+    assert "# How I feel\nAbout " + me["name"] + ":" in req.prompt
+
+
+def test_a_line_read_as_anything_else_keeps_todays_tail():
+    req, sim, me, t = gated({"act": "asks for", "owed": "no", "hands": "food", "count": "1"}, "Could you spare some bread?")
+    assert "plain" not in req.view["typed"] and "Nothing else changes hands in this talk" in req.prompt
+
+
+@pytest.mark.parametrize("triggers", ["self", "both"])
+def test_a_village_that_keeps_feelings_runs_clean_and_replays_from_its_saved_log(triggers, tmp_path):
+    sim = ledger_village(triggers=triggers, feel=1)
+    check = Checker(sim)
+    for _ in range(2 * TICKS_PER_DAY):
+        assert check.step([]) == []
+    sim.finish()
+    feels = [e for e in sim.events if e.kind == "life" and "feel" in e.data]
+    assert {e.data["feel"] for e in feels} >= {"known", "mood", "trust"}, "vacuous: the ledger moved no trust"
+    assert feel_violations(sim) == [] and state_violations(sim) == []
+    through_json(sim, tmp_path)
