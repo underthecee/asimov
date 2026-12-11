@@ -225,6 +225,7 @@ class Player:
                 self._release()
             eid = self._emit("possess", "player", aid, {"agent": aid})
             self.state["player"] = {"agent": aid, "event": eid, "order": self.state["tick"]}
+            self._own_word_back(aid)  # Phase 4 step 1: its own word comes back with the body (Review of #251, F1)
             if "things" in self.state.get("stakes", {}) and "things" not in self.state:
                 self._make_things(eid)  # things-1 (B3.4): they appear at the first possess, and never without one
             if self._free_hold() and self.state["agents"][aid]["asleep"]:

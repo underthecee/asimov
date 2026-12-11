@@ -7,7 +7,7 @@ violation strings instead of raising, so a long run can report every one it hits
 import json
 
 from .claims import COME_ASK, CUT, RANK, WORDS, day_number, words
-from .contracts import GRUDGE, LAST_HOUR, LETS_GO, RESOLVED
+from .contracts import GRUDGE, LETS_GO, RESOLVED
 from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, PLAN_DAY, PLAN_PLACES, PLAN_TIME, PLAN_WAIT, PLAN_WINDOW, SLOTS, BRING_BACK, BRING_SLOT, BRING_WORDS, bring_count, bring_named, counts_ok, due_words, plan_anchor, plan_named, plan_unheld, vow_asked, vow_hedged
 from .events import ORIGINS, Event
 from .goods import EFFORT, GOODS, STALL_STEPS, stall_cap, stall_pays, stall_price
@@ -1382,7 +1382,9 @@ def cause_violations(events: list[Event], start: int = 0, carry: dict | None = N
     its `until` on, citing the `deciding`; "clash" cites an earlier contract, "grudge" holds an affinity at or under
     GRUDGE); and a `breach` "wouldn't" follows a `resolved` that let it go, citing it and carrying its cause, but for
     a player's own no-show (its half of a meeting, or its own word while it holds the body), which is the engine's
-    verdict on the player and carries no decision. A world without the key has neither event. Read from the log's start (or where `carry` left off); events from `start` on
+    verdict on the player and carries no decision. A possess takes a decision about the player's own word back
+    (Contracts._own_word_back): from then that clause may be put to the body and decided once more. It holds a rule's
+    cause to its kind, its cites and a grudge's affinity, not to the state the rule read, which the log doesn't carry. A world without the key has neither event. Read from the log's start (or where `carry` left off); events from `start` on
     are reported."""
     out = []
     c = carry if carry is not None else {}
@@ -1393,11 +1395,21 @@ def cause_violations(events: list[Event], start: int = 0, carry: dict | None = N
     if not events:
         return out
     on, asked, decided = c["on"], c["asked"], c["decided"]
+
+    def own(key, body):  # a player's own word: owed by the body that made the offer, not a villager's proposal
+        con = events[key[0]] if isinstance(key[0], int) and 0 <= key[0] < len(events) else None
+        cls = con.data.get("clauses") or [] if con is not None and con.kind == "contract" else []
+        cl = cls[key[1]] if isinstance(key[1], int) and 0 <= key[1] < len(cls) else None
+        return cl is not None and cl["by"] == body == con.actor and not con.data.get("proposed")
     for e in events[c["n"]:]:
         d, rep = e.data, e.id >= start
         bad = None
         if e.kind in ("possess", "release"):
             c["held"] = d.get("agent") if e.kind == "possess" else None
+        if e.kind == "possess" and on:  # its own word comes back with the body (Contracts._own_word_back): a decision
+            for key in [k for k in decided if own(k, d.get("agent"))]:  # made while it was let go falls away, and
+                del decided[key]  # let go again, the body may be asked and decide afresh
+                asked.pop(key, None)
         if e.kind in ("deciding", "resolved") and not on:
             bad = f"a {e.kind} without the key cause"
         elif e.kind == "weighed" and on:

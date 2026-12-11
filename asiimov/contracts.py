@@ -1151,6 +1151,20 @@ class Contracts:
         made = self.events[rec["id"]]  # contract-2: a promise a villager proposed is that villager's, never a player's
         return c["by"] == made.actor and not made.data.get("proposed") and self._possessed(self.state["agents"][c["by"]])
 
+    def _own_word_back(self, aid: int):
+        """Phase 4 step 1 (Review of #251, F1): a player who takes a body back takes back its own word (_own_word). A
+        decision the body's rule or its own turn made about such a promise while the player had let the body go falls
+        away at the possess: the promise is the player's to keep again, and a no-show is the player's (never
+        "wouldn't" with the body's cause). Let go again, the body decides afresh (_will). A promise put to the body and
+        not yet decided stays put to it. Only under the key: without it a keep roll stands as contract-1's does."""
+        if not (self._contract_params() or {}).get("cause"):
+            return
+        for rec, i in self._owed(aid):
+            c = rec["clauses"][i]
+            if "will" in c and self._own_word(rec, c):
+                for k in ("will", "cause", "weighed"):
+                    c.pop(k, None)
+
     def _rule_waits(self, o: dict, rec: dict, c: dict) -> bool:
         """Whether the rules leave clause `c` to the player this tick (Steering 2026-12-03 23:50Z, after Review at
         #136). Its own word: always (_own_word). One the body owed before the player took it: for an hour after

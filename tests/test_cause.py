@@ -224,3 +224,73 @@ def test_a_players_own_no_show_is_the_engines_verdict_and_carries_no_villager_de
     ev = list(sim.events)
     ev[b.id] = dataclasses.replace(b, data={**b.data, "cause": "word"})
     assert cause_violations(ev) == [f"event {b.id}: a player's no-show carries a villager's decision"]
+
+
+def _own_word_released(seed=5):
+    """The player's two-way promise to bring 1 food tomorrow at noon, then the body let go to a rule that can't stand
+    the one it is owed to: the body decides to let it go (grudge). Returns the world, its Checker, the contract, the
+    body and the bad lines so far."""
+    import test_twoway as TW
+
+    from asiimov.sim import WORKPLACE
+    pop = generate_population(seed, 40)
+    pop["stakes"] = TW.stakes(True, cause=1, propose=1, vows=1)
+    mind = TW.Reader()
+    sim = Sim(seed, 40, mind, genesis=pop)
+    sim.run_until(TICKS_PER_DAY // 2)
+    ag = sim.state["agents"]
+    me = next(a for a in ag if not a["asleep"] and a["place"] is not None and a["sleep_tick"] > sim.state["tick"] + 40
+              and a["role"] in WORKPLACE)
+    sim.step([{"kind": "possess", "agent": me["id"]}])
+    fam = sim.state["families"][me["family"]]["members"]
+    t = next(o for o in ag if o["id"] not in fam and o["place"] == me["place"] and not o["asleep"] and o["role"] in WORKPLACE)
+    TW.hold(sim, t["id"])
+    ck = Checker(sim)
+    mind.line = TW.promise("food", day="tomorrow", hour="12")
+    n = len(sim.events)
+    bad = ck.step([{"kind": "act", "action": "say", "target": t["id"], "text": "I'll bring you 1 food tomorrow at noon"}])
+    while not any(e.kind == "contract" for e in sim.events[n:]):
+        bad += ck.step([])
+    con = next(e for e in sim.events[n:] if e.kind == "contract")
+    assert con.data["clauses"][0]["by"] == me["id"]
+    me["relationships"].setdefault(str(t["id"]), {})["affinity"] = GRUDGE - 200  # the body can't stand them
+    bad += ck.step([{"kind": "release"}])
+    while not any(e.kind == "resolved" for e in sim.events[n:]):
+        bad += ck.step([])
+    r = next(e for e in sim.events[n:] if e.kind == "resolved")
+    assert (r.data["keeps"], r.data["cause"]) == (0, "grudge")
+    return sim, ck, con, me, bad
+
+
+def test_a_player_who_takes_the_body_back_takes_back_its_own_word():
+    """Review of #251, F1: a decision the body made about the player's own word while it was let go falls away when the
+    player takes the body back. Its no-show is then the player's: no "wouldn't", no cause, no decision cited."""
+    sim, ck, con, me, bad = _own_word_released()
+    bad += ck.step([{"kind": "possess", "agent": me["id"]}])
+    due = con.data["clauses"][0]["due"]
+    while sim.state["tick"] <= due + 2:
+        bad += ck.step([])
+    assert bad == [], bad
+    (b,) = [e for e in sim.events if e.kind == "breach" and e.data["contract"] == con.id]
+    assert b.data["why"] != "wouldn't" and "cause" not in b.data and b.parents[:1] == [con.id]
+    assert not [p for p in b.parents if sim.events[p].kind == "resolved"]
+    assert cause_violations(sim.events) == []
+
+
+def test_let_go_once_more_the_body_decides_its_promise_afresh():
+    """Review of #251, F1: taken back and let go again before the promise falls due, the body decides it once more,
+    from what it holds then, and that decision is the one its breach cites."""
+    sim, ck, con, me, bad = _own_word_released()
+    first = next(e for e in sim.events if e.kind == "resolved" and e.data["contract"] == con.id)
+    bad += ck.step([{"kind": "possess", "agent": me["id"]}])
+    bad += ck.step([])
+    bad += ck.step([{"kind": "release"}])
+    due = con.data["clauses"][0]["due"]
+    while sim.state["tick"] <= due + 2:
+        bad += ck.step([])
+    assert bad == [], bad
+    again = [e for e in sim.events if e.kind == "resolved" and e.data["contract"] == con.id and e.id > first.id]
+    assert len(again) == 1 and again[0].data["cause"] == "grudge"
+    (b,) = [e for e in sim.events if e.kind == "breach" and e.data["contract"] == con.id]
+    assert b.data["why"] == "wouldn't" and b.data["cause"] == "grudge" and again[0].id in b.parents
+    assert cause_violations(sim.events) == []
