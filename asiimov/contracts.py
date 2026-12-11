@@ -18,6 +18,7 @@ of this. The methods are a mixin of Sim so the hooks in sim.py stay a few lines 
 import re
 
 from .claims import day_name
+from .lexicon import day_carried, hours_carried, unclip
 
 # core-outcome (Steering 2026-12-11 04:52Z): a core memory speaks of a promise between its author and someone it names
 # when it has one of these words, and isn't word of what someone said (a tell, a claim: never the pair's own ledger)
@@ -263,8 +264,9 @@ VOW_HEDGE = re.compile(_VB + r"(?:if|unless|maybe|perhaps|might|possibly|probabl
 def vow_asked(line: str) -> bool:
     """vow-gate: whether the player's line asks its listener to come or to meet: a word for coming or meeting is
     left once the greetings, the "come on"s, a relayed ask's whole clause and the speaker's own coming are set
-    aside (asks_meet_v1, 707689fd, with a typed curly apostrophe read as the plain one)."""
-    text = " " + (line or "").replace("\u2019", "'").replace("\u2018", "'") + " "
+    aside (asks_meet_v1, 707689fd, with a typed curly apostrophe read as the plain one, and since R3 its long forms
+    contracted, lexicon.unclip: Steering 2026-12-11 13:33Z, "I will" is "I'll")."""
+    text = " " + unclip(line) + " "
     text = VOW_INTERJECT.sub(" ", VOW_GREET.sub(" ", text))
     text = VOW_OWN.sub(" ", re.sub(VOW_RELAY, " ", text, flags=re.I))
     return bool(VOW_MEET.search(text) or VOW_COME.search(text))
@@ -272,8 +274,9 @@ def vow_asked(line: str) -> bool:
 
 def vow_hedged(says: str) -> bool:
     """vow-gate: whether a reply holds its word back: an if, a maybe, a "we'll see" (hedge_v1, 1fb6fe54, with a curly
-    apostrophe read as the plain one)."""
-    return bool(VOW_HEDGE.search((says or "").replace("\u2019", "'").replace("\u2018", "'")))
+    apostrophe read as the plain one, and since R3 its long forms contracted: "I will try" holds back as "I'll try"
+    does, Review of #246)."""
+    return bool(VOW_HEDGE.search(unclip(says)))
 
 
 # plans-1 (engine 83; plan/plans-from-words.md, joon 2026-12-09 01:53Z): the mind fills a promise's slots from the
@@ -408,6 +411,31 @@ def plan_unheld(out: dict, line: str, says: str, place: str | None, time: str | 
     if (named and place != named) or (timed and time != timed):
         return "unheld"
     return None
+
+
+# R3 (core 2, slots anchored in the words; Steering 2026-12-11 13:33Z): the clock hours that carry each of plans' times
+# of day (asiimov/lexicon). Broad, since a time is only ever dropped: a word for a near hour only fails to drop it.
+PLAN_HOURS = {"morning": frozenset(range(4, 12)), "noon": frozenset(range(11, 14)), "afternoon": frozenset(range(12, 18)),
+              "dusk": frozenset(range(16, 20)), "night": frozenset((*range(19, 24), *range(0, 4)))}
+
+
+def plan_anchor(out, line: str, says: str, hour_now: int) -> tuple:
+    """R3 (core 2; Steering 2026-12-11 13:33Z): a plan reading's fields as the engine holds them, and the slots it
+    dropped (`unsaid`). A day (tomorrow or a later day) or a time of day that neither the player's line nor the reply
+    carries (lexicon.day_carried, hours_carried) falls to plans' own unset: today, and no time said. Only ever a
+    veto: nothing a reading left unset is filled. The place is plans-1c's already (plan_named). `hour_now`: the
+    clock's hour as the reply was said, for "now"."""
+    if not isinstance(out, dict):
+        return out, []
+    text, held, unsaid = f"{line}\n{says}", dict(out), []
+    if out.get("day") in ("tomorrow", PLAN_LATER) and not day_carried(out["day"], text):
+        held["day"] = "today"
+        unsaid.append("day")
+    time = out.get("time")
+    if isinstance(time, str) and time in PLAN_HOURS and not hours_carried(text, hour_now) & PLAN_HOURS[time]:
+        held["time"] = PLAN_NO_TIME
+        unsaid.append("time")
+    return held, unsaid
 
 
 def plan_where(to: str, places) -> list:
@@ -1712,6 +1740,10 @@ class Contracts:
         a, sp = self.state["agents"][req.agent_id], self.state["agents"][req.view["vow"]["to"]]
         yes = isinstance(out, dict) and out.get(VOW_KEY) == "yes" and not self._possessed(a) \
             and not self._vow_standing(a, sp)
+        if yes and "where" in req.view["vow"]:  # R3: a day or a time of day the two lines don't carry is unset
+            out, unsaid = plan_anchor(out, data.get("line", ""), self.events[rid].data["says"], self._said_hour(rid))
+            if unsaid:
+                data["unsaid"] = unsaid
         slots = self._plan_slots(a, sp, req.view["vow"], out) if yes and "where" in req.view["vow"] else ()
         unheld = plan_unheld(out, data.get("line", ""), self.events[rid].data["says"], slots[0], slots[2]) \
             if slots else None
@@ -1743,6 +1775,10 @@ class Contracts:
         data = {"kind": req.kind, "attempt": req.attempt, "reply": rid, "line": view["line"]}
         if req.tick != self.state["tick"]:
             data["filed"] = req.tick
+        # R3: a day or a time of day the two lines don't carry is unset, as for a come (plan_anchor)
+        out, unsaid = plan_anchor(out, view["line"], self.events[rid].data["says"], self._said_hour(rid))
+        if unsaid:
+            data["unsaid"] = unsaid
         eid = self._emit_mind(req, reply, data, [rid], tokens(req.prompt))
         a, sp = self.state["agents"][req.agent_id], self.state["agents"][view["to"]]
         if not isinstance(out, dict) or self._possessed(a) or self._vow_standing(a, sp):
@@ -1769,6 +1805,11 @@ class Contracts:
                 due += TICKS_PER_DAY
         mine = bool(place and cfg["plans_mine"] and plan_named(place, view["line"]))
         self._bring_made(a, sp, rid, eid, what, place, at, word, due, mine)
+
+    def _said_hour(self, eid: int) -> int:
+        """The clock's hour, 0 to 23, at event `eid` (R3: what "now" means in the words said then)."""
+        from .sim import TICKS_PER_DAY
+        return (self.events[eid].tick % TICKS_PER_DAY) * 24 // TICKS_PER_DAY
 
     def _bring_what(self, a: dict, view: dict, out: dict) -> dict | None:
         """plans-2b: the side a `bring` reading's fields hold, {good: count}, or None where a check fails (the giver,

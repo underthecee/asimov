@@ -162,7 +162,8 @@ def test_meeting_them_empty_handed_is_a_broken_word_once_the_hour_is_over():
 NOTHING = [({"giver": "you"}, SAYS, LINE), ({"giver": "someone else"}, SAYS, LINE), ({"giver": "nobody"}, SAYS, LINE),
            ({"what": contracts.BRING_ELSE}, SAYS, LINE), ({"what": "coin"}, SAYS, LINE),  # neither line names coin
            ({"back": "asks something back"}, SAYS, LINE), ({"count": "more"}, SAYS, LINE),
-           ({"when": "a later day at dusk"}, SAYS, LINE)]
+           ({"when": "a later day at dusk"}, SAYS, "Can you bring me some bread to the plaza at dusk next week?")]  # R3:
+# a later day is held only where the words carry one
 
 
 @pytest.mark.parametrize("fields,says,line", NOTHING)

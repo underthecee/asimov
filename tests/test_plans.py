@@ -34,13 +34,30 @@ WHEN = {"today at dusk": ("today", "dusk"), "today at noon": ("today", "noon"), 
         "tomorrow": ("tomorrow", "no time said"), "a later day": ("a later day", "no time said"), "this afternoon": ("today", "afternoon"), "tonight": ("today", "night")}
 
 
-class Plans(Vows):
-    """The stub, whose `vow` readings read a promise to come with this place and time."""
+# R3 (engine 120): a reading's day and time of day are held only where the words carry them, so each test says a
+# line that carries the day and time its reading reads (LINE carries dusk, today being plans' default)
+LINES = {"today at noon": "Meet me in the woods at noon.", "tomorrow morning": "Meet me in the woods tomorrow morning.",
+         "tomorrow at noon": "Meet me in the woods tomorrow at noon.", "tomorrow": "Meet me in the woods tomorrow.",
+         "a later day at dusk": "Meet me in the woods at dusk some other day.",
+         "a later day": "Meet me in the woods some other day.", "this afternoon": "Meet me in the woods this afternoon.",
+         "tonight": "Meet me in the woods tonight.", "morning": "Meet me in the woods in the morning."}
 
-    def __init__(self, where="woods", when="today at dusk", says=SAYS, reads="yes"):
+
+# the played worlds' days and times, as the lines say them and as a reading that reads them right reads them
+SAID_WHEN = {"at dusk": ("today", "dusk"), "this afternoon": ("today", "afternoon"), "tonight": ("today", "night"),
+             "tomorrow at noon": ("tomorrow", "noon"), "in the morning": ("today", "morning"),
+             "some other day": ("a later day", "no time said")}
+
+
+class Plans(Vows):
+    """The stub, whose `vow` readings read a promise to come with this place and time; `line` is a player's line
+    that carries them (LINES)."""
+
+    def __init__(self, where="woods", when="today at dusk", says=SAYS, reads="yes", line=None):
         super().__init__(says, reads)
         self.where = where
         self.day, self.time = WHEN.get(when, ("today", when))
+        self.line = line or LINES.get(when, LINE)
 
     def decide(self, req):
         reply = super().decide(req)  # the stub's, which records the request
@@ -61,7 +78,7 @@ def planned(sim, me, t, free=True):
     """The body says LINE; the villager answers; the reading lands. The villager is then let go, with a nature that
     always means to keep its word. Returns the clause the state holds, or None."""
     n = len(sim.events)
-    say(sim, t, LINE)
+    say(sim, t, getattr(sim.mind, "line", LINE))
     for _ in range(3):
         sim.step([])
     assert not state_violations(sim) and not promise_violations(sim.events, n) and not contract_violations(sim)
@@ -151,7 +168,7 @@ def test_a_time_it_sleeps_through_is_no_time(when, why):
     if why == "wakes late":
         t["rhythm"]["chronotype_min"] = 120  # up at 08:30 at the earliest: 08:00 is slept through
     c0 = sim.state["tick"]
-    say(sim, t, LINE)
+    say(sim, t, mind.line)
     t["sleep_tick"] = c0 + 20 if why == "early to bed" else t["sleep_tick"]  # in bed before dusk's hour is out
     for _ in range(3):
         sim.step([])
@@ -221,7 +238,7 @@ def test_a_later_days_time_it_sleeps_through_takes_the_place_with_it():
     """Review of #184, F1: the woods tomorrow morning, slept through, isn't the woods now."""
     sim, me, t, mind = planning(Plans("woods", "tomorrow morning"))
     t["rhythm"]["chronotype_min"] = 400  # up after the morning is over
-    say(sim, t, LINE)
+    say(sim, t, mind.line)
     for _ in range(3):
         sim.step([])
     # vow-hold: and nothing else is held in its stead (no come by bedtime tomorrow, kept anywhere)
@@ -284,8 +301,9 @@ def test_a_slot_that_isnt_real_is_dropped_and_what_is_left_is_held(where, when, 
         # reading said yes, and the reply stands as words only
         (r,) = kinds(sim.events, "mind_vow")
         assert c is None and json.loads(r.mind["raw_output"])["come"] == "yes" and r.data["unheld"] == left
-        assert contracts.plan_unheld(json.loads(r.mind["raw_output"]), LINE, sim.events[r.data["reply"]].data["says"],
-                                     None, None) == left
+        assert contracts.plan_unheld(json.loads(r.mind["raw_output"]), mind.line,
+                                     sim.events[r.data["reply"]].data["says"], None, None) == left
+        assert "unsaid" not in r.data  # the words carry the day and time it read (R3)
         assert not [n for n in me["recent"] if "promised" in n]
         return
     made = next(e for e in sim.events if e.kind == "contract").tick
@@ -339,7 +357,8 @@ def test_played_worlds_of_plans_hold_the_invariants_and_replay():
     seen = set()  # the readings and the held times of day, over the seeds
     for seed in (1, 2, 3):
         played(seed, seen)
-    assert {"afternoon", "night", "a later day", ("held", "afternoon"), ("held", "night")} <= seen, seen
+    assert {"afternoon", "night", "a later day", ("held", "afternoon"), ("held", "night"), ("dropped", "day"),
+            ("dropped", "time")} <= seen, seen
 
 
 def played(seed, READ, mine=False):
@@ -353,10 +372,14 @@ def played(seed, READ, mine=False):
                 said = [p for p in contracts.PLAN_PLACES if p in req.view["vow"]["line"]]
                 if said and r.random() < .6:  # more often than not it reads the place the line names
                     self.where = said[0]
+                when = [w for w in SAID_WHEN if w in req.view["vow"]["line"]]
+                if when and r.random() < .6:  # and the day and time it names (R3: the others are mostly dropped)
+                    self.day, self.time = SAID_WHEN[when[0]]
                 read.append((req.agent_id, req.tick, self.day, self.time))
             return super().decide(req)
-    lines = [f"Meet me {x} at dusk." for x in contracts.PLAN_PLACES.values()] + ["Meet me at the docks."]  # plans-1c: a
-    # place is held only when the words name it, so the lines name every place, and one the map lacks
+    # plans-1c: a place is held only when the words name it, so the lines name every place, and one the map lacks;
+    # R3: and a day or a time of day only when they carry it, so the lines say the days and times the readings read
+    lines = [f"Meet me {x} {w}." for x in contracts.PLAN_PLACES.values() for w in SAID_WHEN] + ["Meet me at the docks."]
     lines += ["Come and find me later."]  # vow-hold: words naming no place and no time keep 67's promise
     pop = generate_population(seed, 30)
     pop["stakes"] = stakes(propose=1, vows=1, plans=1, **({"plans_mine": 1} if mine else {}))
@@ -391,12 +414,17 @@ def played(seed, READ, mine=False):
     words = set()
     for e in sim.events:
         if e.kind == "contract" and e.data.get("vow") is not None and "time" in e.data["clauses"][0]:
-            c = e.data["clauses"][0]
+            # R3: the day and time the engine held, the reading's own with those its words don't carry dropped
+            c, (rep, m) = e.data["clauses"][0], (sim.events[p] for p in e.parents)
+            held, unsaid = contracts.plan_anchor(json.loads(m.mind["raw_output"]), m.data["line"], rep.data["says"],
+                                                 (rep.tick % TICKS_PER_DAY) * 24 // TICKS_PER_DAY)
             words.add(c["time"])
-            assert any(a == c["by"] and t <= e.tick and time == c["time"]
-                       and c["at"] // TICKS_PER_DAY - e.tick // TICKS_PER_DAY in ((1,) if day == "tomorrow" else (0, 1))
-                       for a, t, day, time in read if day != "a later day"), (e.tick, c)
+            READ.update(("dropped", x) for x in unsaid)
+            assert m.data.get("unsaid", []) == unsaid and held["time"] == c["time"] and held["day"] != "a later day" \
+                and c["at"] // TICKS_PER_DAY - e.tick // TICKS_PER_DAY in ((1,) if held["day"] == "tomorrow" else (0, 1)), \
+                (e.tick, c, held)
     READ.update(("held", w) for w in words)
+    READ.update(("dropped", x) for e in sim.events if e.kind == "mind_vow" for x in e.data.get("unsaid", []))
     # every prompt line that names a meeting's place and time agrees with a clause the log holds for that villager
     # (Steering 2026-12-09 01:57Z): the place is the clause's, and the time and day are its `at`
     times = {v: k for k, v in contracts.PLAN_SAID.items()}
