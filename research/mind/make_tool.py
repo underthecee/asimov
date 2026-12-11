@@ -21,7 +21,7 @@ def patch(s, anchor, new, where="before", count=1):
     if count > 1:  # the last one
         k = s.rindex(anchor)
         return s[:k] + (new + anchor if where == "before" else anchor + new) + s[k + len(anchor):]
-    return s.replace(anchor, new + anchor if where == "before" else anchor + new)
+    return s.replace(anchor, new if where == "replace" else new + anchor if where == "before" else anchor + new)
 
 
 out = src
@@ -274,6 +274,23 @@ out = patch(out, '''            for wb in secs.get("# What I am waiting for", []
             if kind in ("turn", "answer") and "# What I mean to do" not in secs and not (C.wanter(agent) and C.log.aims.get(agent)):
                 self._try("aims/stray", C.aims_presence, agent, kind, True, ctx)
 ''', where="after")
+# -- v4-8-wants-b (2026-12-11 14:40Z): a turn's ledger lines drop the player's half of a meeting once the villager's
+# clause broke. The engine voids that half then, with no event (Contracts._mine_after, "broke": "void, with no cost and
+# no belief, since nobody saw it"), and _owed lists open clauses only, so the turn rightly says nothing of it. v4-8's
+# interpret check already skips it (its "What stands between them now:"); life_said did not, and read the void half as
+# open (debt/ledger_missing and _extra on wall small34's seed 3 fake fly world at e09e6e9: Rolu Kata's turns after
+# contract 6883's breach at tick 403). A world where this never happens reads the same under either tool.
+out = patch(out, '''                    if c["by"] == by and c["to"] == to and c["state"] == "open" and c["kind"] == "come"]
+''', '''                    if c["by"] == by and c["to"] == to and c["state"] == "open" and c["kind"] == "come"
+                    and not (c.get("mine") and any(x["state"] == "broken" for x in rec["clauses"]))]
+''', where="replace")
+out = patch(out, "v4-7-wants (the mind thread, 2026-12-11; Steering 12:53Z", '''\
+v4-8-wants-b (the mind thread, 2026-12-11 14:40Z): v4-8-wants with one reading fixed in the living turn's ledger lines
+(`debt/ledger_...`): the player's half of a meeting is not open once the villager's clause of it broke (the engine
+voids it, Contracts._mine_after, as v4-8's interpret check already reads it).
+
+''')
+
 out = patch(out, "    def interp_run(self, prompt, sp, li, eid, tick, idx):\n", '''\
     def wants_plants(self, body, agent, kind, c2):
         """v4-7-wants: a wanting turn's why-line changed by one fact."""
