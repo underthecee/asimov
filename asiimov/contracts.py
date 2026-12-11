@@ -1379,6 +1379,11 @@ class Contracts:
                             o["override"] = {"do": "stay", "target": None, "place": self._dest(o), "event": kid,
                                              "left": LISTEN_TICKS, "talk": True}
                         continue
+                    if c.get("tw") is not None and c["kind"] == "hand" and "place" in c and not w["asleep"] \
+                            and self._near(o, w) and self._has(o, c["what"]):
+                        c["met"] = 1  # two-way (check 1 v4-7): they came, and the body held what it promised to
+                        # bring, which is the player's to hand over (`settle`): not handed over by the hour's end, the
+                        # word is broken, never waited out "alone"
                 if "place" in c and "there" not in c and c["at"] <= tick <= c["due"] and o["place"] == c["place"] \
                         and (c["kind"] == "come" or self._has(o, c["what"])):
                     # plans-1: it stood at the place at or after the time. That is what keeps the word, whatever
@@ -1390,11 +1395,13 @@ class Contracts:
                     c.pop("empty", None)
                 if tick <= c["due"]:
                     continue
-                if c.get("there") is not None and c["kind"] != "come" and not c.get("empty"):
+                if c.get("there") is not None and c["kind"] != "come" and not c.get("empty") and not c.get("met"):
                     # plans-2b: it stood there with the hour gone and nobody came to take it: no fault of its, and
                     # nothing is lost to a lapse (55's rule): owed with no due time, handed over when the two next
                     # meet. The clause keeps the place and time it was promised for, which a later breach of it
-                    # names. Under plans_mine that is the player's broken word (2a)
+                    # names. Under plans_mine that is the player's broken word (2a). two-way (check 1 v4-7): so is
+                    # the player's own promise to bring there, owed by the body that stood there with the goods
+                    # alone; the player hands it over (`settle`) when the two next meet
                     self._errand_over(o, rec, i)
                     x = self._plan_x(c)
                     del c["there"]

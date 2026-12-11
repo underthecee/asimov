@@ -249,6 +249,58 @@ def test_a_promise_to_bring_is_owed_said_in_the_tail_and_kept_with_settle():
     clean(sim)
 
 
+def test_a_promise_to_bring_to_a_place_waited_out_there_alone_is_owed_and_handed_over_when_they_next_meet():
+    # check 1 v4-7 (small34, seed 4): the body stood at the place with the food all through the hour and the villager
+    # never came. No fault of the body's: owed past its hour, as plans-2b's wait alone, and the player hands it over
+    # when the two next meet. Before this, promise_violations held any `missed` of the player's own word a fault
+    import copy
+    sim, me, t = pair(Reader(None))
+    place, was = elsewhere(sim, me), me["place"]
+    me["inv"]["food"] = 4
+    sim.mind.line = promise("food", where=f"the {place}", hour="15")
+    line(sim, t, f"I'll bring you some food at the {place} at three")
+    (rec,) = sim._between(me["id"], t["id"])
+    c, at = rec["clauses"][0], 15 * HOUR
+    assert (c["kind"], c["what"], c["place"], c["at"], c["tw"]) == ("hand", {"food": 1}, place, at, "hour")
+    evs = run_to(sim, at + HOUR + 2, {at - 12: [{"kind": "act", "action": "go_to", "place": place}]})  # every invariant
+    (m,) = of(evs, "missed")
+    assert m.actor == me["id"] and m.tick == at + HOUR + 1 and not of(evs, "kept") and not of(evs, "breach")
+    assert m.data == {"contract": rec["id"], "clause": 0, "to": t["id"], "due": None, "why": "alone"}
+    assert c["state"] == "open" and c["owed"] == 1 and "met" not in c
+    assert sim._owed_said(me["id"], t["id"]) == ["1 food when you next meet"]
+    assert f"waited for {t['name']} {sim._plan_x(c)} with the 1 food I promised, and {t['name']} didn't come; I'll hand" \
+           f" it over when we next meet" in " ".join(me["recent"])
+    planted = copy.deepcopy(sim.events)  # the checker's teeth: no place, and the wait alone is the player's to settle
+    del planted[rec["id"]].data["clauses"][0]["place"]
+    assert f"event {m.id}: missed by rule where the clause was the player's to settle" in promise_violations(planted)
+    evs = run_to(sim, at + 2 * HOUR + 2, {at + HOUR + 2: [{"kind": "act", "action": "go_to", "place": was}]})
+    assert not of(evs, "kept") and c["state"] == "open"  # met again, it waits on the player: their word, their hand
+    n = len(sim.events)
+    sim.step([{"kind": "act", "action": "settle", "target": t["id"]}])
+    (kept,) = of(sim.events[n:], "kept")
+    assert kept.data["gives"] == {"food": 1} and not sim._owed(me["id"], t["id"])
+    clean(sim)
+
+
+def test_a_promise_to_bring_to_a_place_both_came_to_that_isnt_handed_over_in_the_hour_is_broken():
+    # they met at the place within the hour, the body holding the food, and the player didn't hand it over: broken,
+    # never waited out "alone" (nor told to the body as the villager not coming)
+    sim, me, t = pair(Reader(None))
+    place = me["place"]  # where both are kept
+    assert place in ("market", "plaza", "woods", "field", "workshop") and t["place"] == place
+    me["inv"]["food"] = 4
+    sim.mind.line = promise("food", where=f"the {place}", hour="15")
+    line(sim, t, f"I'll bring you some food at the {place} at three")
+    (rec,) = sim._between(me["id"], t["id"])
+    c, at = rec["clauses"][0], 15 * HOUR
+    evs = run_to(sim, at + HOUR + 2)
+    (b,) = of(evs, "breach")
+    assert b.actor == me["id"] and b.tick == at + HOUR + 1 and b.data["why"] == "late" and not of(evs, "missed")
+    assert c["met"] == 1 and c["state"] == "broken"
+    assert t["beliefs"][f"broke:{me['id']}"] == f"{me['name']} broke their word to me"
+    assert "didn't come" not in " ".join(me["recent"])
+
+
 def test_the_villagers_tail_says_the_promise_to_come_and_its_reading_sees_it_stand():
     mind = Reader(promise())
     sim, me, t = pair(mind)

@@ -15,11 +15,14 @@ The engine resolves every slot and checks it against the world:
   the doer's bedtime tomorrow.
 A come is kept only by being there within its window: at the place, or beside the villager, awake (Contracts.
 _contracts_due); an early walk-up is not a kept word. A promise to bring is kept by the player's `settle`, as any word
-of its own. A slot the world can't hold books nothing, and is never dropped silently: an `unheld` event says why, and
-the villager's answers to the body within the hour say so in their tail (TW_UNHELD), so it can answer in its own
-words. The same promise said again books nothing new. Nor does a reading that lands once the hold its line was said
-under is over (the player let the body go, or took another, in the two ticks): `unheld`, why `released`, never said,
-as no act of a hold goes on after its release (the release fault, 109).
+of its own; one to bring to a place that the body waits out there with the goods, the other never coming, is no fault
+of the body's: owed past its hour (`missed`, why "alone", as plans-2b's), handed over when the two next meet, while if
+the other came and nothing was handed over by the hour's end it is broken. A slot the world can't hold books nothing,
+and is never dropped silently: an `unheld` event says why, and the villager's answers to the body within the hour say
+so in their tail (TW_UNHELD), so it can answer in its own words. The same promise said again books nothing new. Nor
+does a reading that lands once the hold its line was said under is over (the player let the body go, or took another,
+in the two ticks): `unheld`, why `released`, never said, as no act of a hold goes on after its release (the release
+fault, 109).
 """
 from .contracts import PLAN_PLACES, PLAN_WAIT, due_said, due_words
 from .interpret import NO_PLACE, OFF_LIST, PLACE_WORDS, home, resolve_day

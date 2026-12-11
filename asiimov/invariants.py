@@ -715,7 +715,8 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
     and only a "couldn't" carries why it couldn't, `short`); and a `mended` cites a `breach` of its actor's to the same one,
     hands over exactly what that left owed, gives back half its cost, and mends it once. And what the rules leave
     to the player (Review at #136; Steering 2026-12-03 23:50Z): a player's own word, the clause its body owes of a
-    contract that body offered, is handed over only by the player's `settle` and has no `missed`; a clause its
+    contract that body offered, is handed over only by the player's `settle` and has no `missed` (two-way: but a
+    promise to bring to a place, waited out there alone with the goods, is owed past its hour, why "alone"); a clause its
     body owed before the player took it has, within IDLE_TICKS of the player's last order, no `kept` but by
     `settle`, no `missed` but why "held" and no `breach` but one its nature had decided; and a `missed` says
     "held" only then. free-body: where the hold is free that hour never ends (_free_log)."""
@@ -741,11 +742,14 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
                 and not (by.kind == "mind_hands" and by.data.get("with") == e.actor)
             waits = own or (held and fresh)
             # plans-2a: the player's half of a meeting is judged by rule, by what the villager saw
-            ruled = e.kind in ("kept", "breach") and con.kind == "contract" \
-                and 0 <= d.get("clause", -1) < len(con.data["clauses"]) \
-                and (con.data["clauses"][d["clause"]].get("mine") == 1  # two-way: and a come on the player's own word
-                     or (con.data["clauses"][d["clause"]].get("tw") is not None
-                         and con.data["clauses"][d["clause"]]["kind"] == "come"))
+            cl = con.data["clauses"][d["clause"]] if con.kind == "contract" \
+                and 0 <= d.get("clause", -1) < len(con.data["clauses"]) else {}
+            ruled = e.kind in ("kept", "breach") and (cl.get("mine") == 1  # two-way: and a come on the player's own word
+                                                      or (cl.get("tw") is not None and cl["kind"] == "come"))
+            # two-way (check 1 v4-7): and the player's own promise to bring to a place, that the body stood at with the
+            # goods and the other never came to: owed past its hour with no due time (plans-2b's wait alone)
+            ruled = ruled or (e.kind == "missed" and cl.get("tw") is not None and cl["kind"] == "hand" and "place" in cl
+                              and d.get("why") == "alone" and d.get("due") is None and e.tick > cl["due"])
             if ruled:
                 pass
             elif (e.kind == "kept" and waits and by_rule) or (e.kind == "missed" and (own or (d.get("why") == "held") != waits)) \
