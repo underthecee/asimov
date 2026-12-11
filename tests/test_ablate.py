@@ -1,0 +1,169 @@
+"""Roles (asiimov.roles, LLMMind.routes) and the ablation runner (asiimov.ablate)."""
+import json
+import os
+
+import pytest
+
+from asiimov import ablate, roles
+from asiimov.llm import KIND_ROLE, ROLE_KINDS, LLMMind
+from asiimov.memory import prompt_hash
+from asiimov.minds import MindRequest
+
+HAVE_ROWS = os.path.isdir(os.path.join(ablate.ROOT, "research"))
+rows_needed = pytest.mark.skipif(not HAVE_ROWS, reason="the pinned bench rows live in the project files")
+
+
+@pytest.fixture(scope="module")
+def dry():
+    url, srv = ablate.dry_server()
+    yield url
+    srv.shutdown()
+
+
+def _req(kind, prompt="p", view=None, **kw):
+    return MindRequest(kind, 1, 0, prompt, prompt_hash(prompt), view or {}, **kw)
+
+
+def test_every_role_kind_has_one_role():
+    seen = [k for kinds in ROLE_KINDS.values() for k in kinds]
+    assert len(seen) == len(set(seen)) == len(KIND_ROLE)
+    assert {"asks", "owe", "vow", "bring", "yesno", "hands", "buy", "hear"} <= set(ROLE_KINDS["reading"])
+
+
+def test_no_routes_sends_every_call_as_before(dry):
+    a, b = LLMMind(dry, "m"), LLMMind(dry, "m")
+    b.routes = {}
+    for k in ("asks", "answer", "decide", "plan"):
+        assert a.body(_req(k)) == b.body(_req(k))
+        b.decide(_req(k))
+    assert [c["kind"] for c in b.calls] == ["asks", "answer", "decide", "plan"]
+    assert "routes" not in b.stats()
+
+
+def test_a_reading_route_takes_the_readings_inside_an_answer(dry):
+    main, reader = LLMMind(dry, "main-model"), LLMMind(dry, "reader-model")
+    main.routes = {"reading": reader}
+    line = {"who": "Ann", "to": "Bo", "line": "you owe me a loaf"}
+    for i in range(6):  # either reading value: the owe call is the reader's, any answer call the world's own
+        main.decide(_req("answer", f"answer {i}", owe={"line": line, "says": "Settled.", "hands": [], "prompt": f"q{i}"}))
+    main.decide(_req("plan"))
+    assert {c["kind"] for c in reader.calls} == {"owe"} and len(reader.calls) == 6
+    assert "owe" not in {c["kind"] for c in main.calls} and "plan" in {c["kind"] for c in main.calls}
+    st = main.stats()
+    assert st["calls"] == len(main.calls) + 6 and st["routes"] == {"reading": {"model": "reader-model", "calls": 6}}
+    assert main.clients() == [main, reader]
+
+
+def _verdict(tmp_path, model, body, earned=True, prompts="main"):
+    p = tmp_path / "verdict.json"
+    p.write_text(json.dumps({"ablate": 1, "cells": [{"cell": "c", "model": model, "think": "off", "prompts": prompts,
+                                                     "body": body, "roles": {"reading": {"earned": earned,
+                                                                                         "failed": [] if earned else ["buy"]}}}]}))
+    return str(p)
+
+
+def test_routes_are_earned_or_say_why_not(tmp_path, monkeypatch, dry):
+    monkeypatch.setenv("K", "secret")
+    body = {"reasoning": {"enabled": False}}
+    good = {"reading": {"url": dry, "model": "r", "key_env": "K", "body": body, "verdict": _verdict(tmp_path, "r", body)},
+            "voice": {"url": dry, "model": "v", "unchecked": "speed probe"}}
+    path = tmp_path / "routes.json"
+    path.write_text(json.dumps(good))
+    mind = LLMMind(dry, "m")
+    rec = roles.apply(mind, str(path))
+    assert mind.routes["reading"].model == "r" and mind.routes["reading"].server == body
+    assert mind.routes["reading"].api_key == "secret" and "secret" not in json.dumps(rec)
+    assert rec["roles"]["voice"] == {"model": "v", "unchecked": "speed probe"}
+    bad = [
+        {"reading": {**good["reading"], "body": {}}},  # asked with another body than the verdict's
+        {"reading": {**good["reading"], "verdict": _verdict(tmp_path, "r", body, earned=False)}},
+        {"reading": {**good["reading"], "verdict": _verdict(tmp_path, "r", body, prompts="plain")}},
+        {"voice": {"url": dry, "model": "v"}},  # no bench, no reason
+        {"voice": {"url": dry, "model": "v", "verdict": good["reading"]["verdict"]}},
+        {"talk": {"url": dry, "model": "v", "unchecked": "x"}},
+        {"reading": {**good["reading"], "extra": 1}},
+    ]
+    for spec in bad:
+        path.write_text(json.dumps(spec))
+        with pytest.raises(SystemExit):
+            roles.apply(LLMMind(dry, "m"), str(path))
+
+
+@rows_needed
+def test_main_prompts_rebuild_the_gate_banks_byte_for_byte():
+    for bench in ("asks", "owe", "vow"):
+        for r in ablate.bench_rows(bench):
+            assert ablate.request(bench, r, "main")[1] == r["prompt"], (bench, r["id"])
+
+
+def _truth(bench, r):
+    """The reply that says exactly what the row's writer meant."""
+    from asiimov import contracts
+    from asiimov.llm import BUY_IS
+    if bench in ("asks", "vow"):
+        return {"come": r["want"]}
+    if bench == "owe":
+        return {"owes": r["want"]}
+    if bench == "buy":
+        return dict(BUY_IS) if r["want"] == "yes" else {"line": "only talks", "what": "nothing", "to": "nobody",
+                                                        "pays": "nothing", "coin_from": "nobody"}
+    if bench == "yesno":
+        return {"answer": r["want"]}
+    if bench == "hands":
+        if r["group"] == "owed":
+            return {"act": "gives now", "owed": "yes", "hands": "food", "count": "1"}
+        if r["want"] == "nothing":
+            return {"act": "other", "owed": "no", "hands": "nothing", "count": "1"}
+        return {"act": "gives now", "owed": "no", "hands": r["want"], "count": str(r["count"])}
+    if bench == "bring":
+        if r["hold"] != "yes":
+            return {"giver": "nobody", "what": contracts.BRING_ELSE, "count": "1", "back": contracts.BRING_BACK[0],
+                    "where": "", "day": "today", "time": "no time said"}
+        n = int(r["count"])
+        return {"giver": r["villager"], "what": r["what"], "count": str(n) if n <= 3 else "more",
+                "back": contracts.BRING_BACK[0], "where": r["where"], "day": r["day"], "time": r["time"]}
+
+
+@rows_needed
+def test_a_reply_of_the_truth_passes_every_bar_and_earns_the_reading_role(tmp_path):
+    grid = {"api": "openrouter", "url": "x", "models": [{"name": "t", "model": "truth"}], "think": ["off"],
+            "prompts": ["main"], "benches": list(ablate.BENCHES)}
+    out = tmp_path / "run"
+    for cell in ablate.cells(grid):
+        for bench in grid["benches"]:
+            p = ablate._path(str(out), cell, bench)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w") as f:
+                for r in ablate.bench_rows(bench):
+                    if ablate.asked(bench, r):
+                        f.write(json.dumps({"id": r["id"], "rep": 0, "raw": json.dumps(_truth(bench, r)), "error": None,
+                                            "latency_s": 0.1, "cost": 0.00001}) + "\n")
+    (out / "grid.json").write_text(json.dumps(grid))
+    s = ablate.read(str(out))
+    c = s["cells"][0]
+    failed = {b: [x["bar"] for x in v["bars"] if not x["ok"]] for b, v in c["benches"].items() if not v["pass"]}
+    # bring: the engine's closed goods-word gate never asks 23 of the 60 yes rows (plans-2b read 1's first fault), so
+    # even a perfect reader holds 38 of 60. No model can earn A14 until that gate changes.
+    assert failed == {"bring": ["yes held as the row's"]}, failed
+    assert c["benches"]["bring"]["bars"][0]["got"] == 38
+    assert c["roles"]["reading"]["earned"] and c["out_of_form"] == 0
+    v = json.load(open(out / "verdict.json"))
+    assert roles.earned(str(out / "verdict.json"), "reading", "truth", {"reasoning": {"enabled": False}})["cell"] == c["cell"]
+    assert v["cells"][0]["roles"]["unlocks"] == ["buy", "hands"]
+
+
+@rows_needed
+def test_a_dry_run_walks_every_bench_and_resumes(tmp_path):
+    grid = {"api": "openrouter", "url": "x", "models": [{"name": "d", "model": "dry/m"}], "think": ["off", "low"],
+            "prompts": ["main", "plain"], "benches": list(ablate.BENCHES), "workers": 8}
+    g = tmp_path / "grid.json"
+    g.write_text(json.dumps(grid))
+    out = str(tmp_path / "dry")
+    s = ablate.main(["run", str(g), "--out", out, "--dry"])
+    assert len(s["cells"]) == 4 and all(c["errors"] == 0 for c in s["cells"])
+    assert all(v["missing"] == 0 for c in s["cells"] for v in c["benches"].values())
+    n = sum(1 for _ in open(ablate._path(out, ablate.cells(grid)[0], "asks")))
+    ablate.main(["run", str(g), "--out", out, "--dry"])  # resumes: nothing left to ask
+    assert sum(1 for _ in open(ablate._path(out, ablate.cells(grid)[0], "asks"))) == n
+    p = ablate.plan(grid, ablate.ROOT, price={"dry/m": (1e-7, 1e-6)})
+    assert p["calls"] == sum(c["calls"] for c in s["cells"]) and p["usd_estimate"] > 0

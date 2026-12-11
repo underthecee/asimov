@@ -220,6 +220,14 @@ HOLD_GRACE_S, HOLD_MAX_S = 0.3, 4.0
 # 28 with it off).
 VOICE_KINDS = ("answer", "pass", "heard", "plea", "plea_back", "plan")
 
+# roles (thread "Make minds swappable for smarter models", 2026-12-11): every call kind belongs to one role, and a world
+# may send a role to a model of its own (LLMMind.routes, asiimov.roles). A reading is a fact about words, asked apart
+# from any villager; the private decision; the voice; and a villager's own turn. A kind in none (narration) stays on
+# the world's own client. No routes: every call goes where it went before, byte for byte.
+ROLE_KINDS = {"reading": (*READING_KINDS, "hear"), "decide": ("decide",), "voice": (*VOICE_KINDS, "reflect"),
+              "turn": (*TURN_TOKENS, "choose", "deliberate")}
+KIND_ROLE = {k: role for role, kinds in ROLE_KINDS.items() for k in kinds}
+
 
 def _shut(sock) -> None:
     """Shut a socket where a call waits on it. socket.socket's own shutdown, so an SSL socket's is never cleared
@@ -351,6 +359,17 @@ class LLMMind:
         # tokens, 4-5 s on a 6-token reading, measured 2026-12-09); its thinking off is {"reasoning": {"enabled":
         # false}}. Client only, like answer_first: not in `sampling`, so the world log and replay don't see it.
         self.server: dict | None = None
+        # roles: {role: LLMMind}, each a client of its own (model, server, sampling). A call of a routed role is asked
+        # of that client, the readings inside an answer (owe, buy, asks) and the hearing included. None: no routes.
+        self.routes: dict | None = None
+
+    def clients(self) -> list:
+        """This client and every routed one, each once: what a live world bounds and warms up."""
+        out = [self]
+        for c in (self.routes or {}).values():
+            if all(c is not o for o in out):
+                out.append(c)
+        return out
 
     def _voiced(self, req: MindRequest) -> bool:
         # a hosted server (`server`) takes no chat template arguments: no call is voiced there, so none records one
@@ -604,6 +623,9 @@ class LLMMind:
         return time.monotonic() - t
 
     def _ask(self, req: MindRequest) -> MindReply:
+        routed = self.routes.get(KIND_ROLE.get(req.kind)) if self.routes else None
+        if routed is not None and routed is not self:
+            return routed._ask(req)
         body = self.body(req)
         lane = self._lane if req.kind in LANE_KINDS else None
         first = self.answer_hold and req.kind in FIRST_KINDS
@@ -645,14 +667,19 @@ class LLMMind:
         return MindReply(text.strip(), resp.get("model", self.model), sampling, choice.get("finish_reason"))
 
     def stats(self) -> dict:
-        if not self.calls:
+        calls = [c for client in self.clients() for c in client.calls]
+        if not calls:
             return {"calls": 0}
-        lat = sorted(c["latency_s"] for c in self.calls)
-        pt = sum(c["prompt_tokens"] or 0 for c in self.calls)
-        ct = sum(c["completion_tokens"] or 0 for c in self.calls)
-        return {"calls": len(lat), "latency_p50_s": lat[len(lat) // 2], "latency_p95_s": lat[int(len(lat) * .95)],
+        lat = sorted(c["latency_s"] for c in calls)
+        pt = sum(c["prompt_tokens"] or 0 for c in calls)
+        ct = sum(c["completion_tokens"] or 0 for c in calls)
+        by_role = {}
+        if self.routes:  # roles: each routed client's own share
+            for role, c in sorted(self.routes.items()):
+                by_role[role] = {"model": c.model, "calls": len(c.calls)}
+        return {"calls": len(lat), **({"routes": by_role} if by_role else {}), "latency_p50_s": lat[len(lat) // 2], "latency_p95_s": lat[int(len(lat) * .95)],
                 "wall_s_in_model": round(sum(lat), 1), "prompt_tokens": pt, "completion_tokens": ct,
-                "truncated": sum(1 for c in self.calls if c["finish_reason"] == "length")}
+                "truncated": sum(1 for c in calls if c["finish_reason"] == "length")}
 
 
 # text-1 (Steering 2026-11-19 07:40Z, ruling (e)): the pair's script arm hears a typed ask with the same model and the
