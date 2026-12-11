@@ -27,7 +27,11 @@ from asiimov.minds import MindRequest  # noqa: E402
 WHO, TO = "Kaluan Vota", "Roel Deka"
 # Steering 2026-12-10 16:35Z: the least right of a group's rows
 BARS = {"buy": 54, "ask": 29, "give": 29, "sell": 29, "price": 29, "other": 29, "later": 29, "chat": 30}
+FULL = {"buy": 60}  # a group's rows where it isn't 30
 FALSE_YES_MAX = 3  # over every row that wants no
+# read 2 (Steering 2026-12-11 00:01Z, plan/buy-words-steering.md "The blind read missed"): sell doubles to 60 rows,
+# false yes at most 2 of them; the rest as read 1
+READ2 = ({**BARS, "sell": 58}, {**FULL, "sell": 60})
 
 
 def load(path: str) -> list[dict]:
@@ -46,7 +50,9 @@ def main():
     ap.add_argument("--model", required=True)
     ap.add_argument("--key-env", default=None)
     ap.add_argument("--body", type=json.loads, default=None)
-    ap.add_argument("--apart", default=None, help="a lines.json whose lines, where a row repeats one, are scored apart (L63)")
+    ap.add_argument("--apart", nargs="*", default=[],
+                    help="lines.json or rows .jsonl files whose lines, where a row repeats one, are scored apart (L63)")
+    ap.add_argument("--read2", action="store_true", help="read 2's bars (sell 58 of 60)")
     ap.add_argument("--workers", type=int, default=8)
     args = ap.parse_args()
     mind = LLMMind(args.url, args.model, api_key=os.environ[args.key_env] if args.key_env else None, retries=2)
@@ -54,7 +60,7 @@ def main():
     if args.body:
         mind.server = args.body
     rows = load(args.lines)
-    seen = {l.strip().lower() for ls in json.load(open(args.apart)).values() for l in ls} if args.apart else set()
+    seen = {r["line"].strip().lower() for f in args.apart for r in load(f)}
 
     def ask(row):
         p = buy_prompt(row["player"], row["villager"], row["line"])
@@ -76,9 +82,9 @@ def main():
     blind = args.lines.endswith(".jsonl")
     passed = None
     if blind:  # a group short of its rows (some scored apart) keeps its allowed misses (L63)
-        full = {"buy": 60}
-        passed = all(counts[g][0] >= BARS[g] - (full.get(g, 30) - counts[g][1]) for g in BARS if g in counts) \
-            and set(BARS) <= set(counts) and false_yes <= FALSE_YES_MAX
+        bars, full = READ2 if args.read2 else (BARS, FULL)
+        passed = all(counts[g][0] >= bars[g] - (full.get(g, 30) - counts[g][1]) for g in bars if g in counts) \
+            and set(bars) <= set(counts) and false_yes <= FALSE_YES_MAX
     misses = [{k: r[k] for k in ("id", "group", "line", "want", "read", "finish")} for r in scored if r["read"] != r["want"]]
     out = {"model": args.model, "lines": args.lines, "counts": counts, "false_yes": false_yes,
            "errors": sum(r["finish"] == "error" for r in done), "apart": sum(bool(r.get("apart")) for r in done),
