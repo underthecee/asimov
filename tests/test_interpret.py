@@ -231,3 +231,4 @@ def test_the_engine_resolves_a_bare_clock_time_and_the_prompt_asks_only_the_day_
                          places("Mira Dunne", "Tod Harrow"), 17)
     assert "Never work the day out from the clock." in p and "today if that hour is still to come" not in p
     assert "is a clear neither" in p and '"visit you"' in p and "is a visit by the listener" in p
+    assert "hangs on a condition (if..., unless..., as long as...)" in p and "holds no one to an unsure line" in p

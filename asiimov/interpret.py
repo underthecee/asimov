@@ -9,9 +9,13 @@ no soul and no memory: the last lines between the two, what stands between them,
 Step 1 (this module and Sim's shadow): the reading is asked off the critical path and logged as a mind event
 (`mind_interpret`) beside today's readings; it moves nothing. Step 2 books from it, and only after its registered
 blind read passes. Read 1 (research/interpret/read-1/) failed: the prompt left conventions open that the rows and the
-models settled apart. Read 2 (research/interpret/read-2/registration.md; Steering 2026-12-11 07:35Z, (a) to (f)) reads
+models settled apart. Read 2 (research/interpret/read-2/registration.md; Steering 2026-12-11 07:35Z, (a) to (f)) read
 the prompt below: the line's own day word, never a day the reader works out (the engine resolves a bare clock time:
-`resolve_day`), `unsure` only where the line can't be told, a visit apart from a meeting, and no place a line doesn't name.
+`resolve_day`), a visit apart from a meeting, and no place a line doesn't name; it failed (results/raw/interpret/
+read-2/read.md), so the reply path parks as model-gate row A16. The promise read (research/interpret/promise-read/;
+joon's card of 2026-12-11 09:06Z) reads the same prompt for the player's own promises alone, which two-way books
+(sim_twoway): `unsure` where the line can't be told or holds back, a hedge or a condition, and the engine holds no
+one to an unsure line.
 """
 import json
 
@@ -154,9 +158,11 @@ def interpret_prompt(speaker: str, listener: str, line: str, before: list, stand
             f" sundown, sunset, supper or dinner time 18; night, tonight or after dark 20; now, right away or at once is"
             f" {hour_now}. not said where no time is named.\n"
             f"answer: yes, no or neither for answers; none for every other act.\n"
-            f"sure: clear where you can tell what the line does; unsure only where you can't: a promise or ask it"
-            f" might or might not make (\"I might come by\"), sarcasm, a joke, a line that breaks off. An answer that"
-            f" puts it off or hedges (maybe, perhaps, possibly, I'll think it over) is a clear neither.")
+            f"sure: clear where you can tell what the line does and it does it outright; unsure where you can't, or"
+            f" where it holds back: a promise or ask it might or might not make (\"I might come by\"; might, maybe,"
+            f" I'll try), or that hangs on a condition (if..., unless..., as long as...), sarcasm, a joke, a line that"
+            f" breaks off. The engine holds no one to an unsure line. An answer that puts it off or hedges (maybe,"
+            f" perhaps, possibly, I'll think it over) is a clear neither.")
 
 
 def interpret_schema(where: list[str]) -> dict:
