@@ -7,7 +7,7 @@ violation strings instead of raising, so a long run can report every one it hits
 import json
 
 from .claims import COME_ASK, CUT, RANK, WORDS, words
-from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, PLAN_DAY, PLAN_PLACES, PLAN_TIME, PLAN_WAIT, PLAN_WINDOW, SLOTS, BRING_BACK, BRING_SLOT, BRING_WORDS, bring_count, bring_named, counts_ok, due_words, plan_named, plan_unheld
+from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, PLAN_DAY, PLAN_PLACES, PLAN_TIME, PLAN_WAIT, PLAN_WINDOW, SLOTS, BRING_BACK, BRING_SLOT, BRING_WORDS, bring_count, bring_named, counts_ok, due_words, plan_named, plan_unheld, vow_asked, vow_hedged
 from .events import ORIGINS, Event
 from .goods import EFFORT, GOODS, STALL_STEPS, stall_cap, stall_pays, stall_price
 from .sim_living import SAY_CHARS as LIFE_SAY_CHARS, WAITS as LIFE_WAITS, new_life
@@ -16,6 +16,7 @@ from .sim import (
     ASK_WAIT_TICKS, BUY_MOVE, DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SAY_ACTS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
     offer_empty, offer_side_ok,
 )
+from .sim_base import SAY_MAX, _quotable
 from .sim_voice import plea_back_says, plea_says
 from .interpret import INTERPRET_LINE
 from .sim_twoway import HOUR_TICKS, TW_GOODS, TW_WHY, TW_WINDOWS
@@ -706,6 +707,19 @@ def _field(mind, key):
 SHORTS = ("fetched", "coin", "stall")  # 71: Contracts._short
 
 
+def _vow_line(events: list[Event], rep) -> str | None:
+    """vow-gate: the words of the player's line that a villager's `reply` answers, as its reading reads them (quoted
+    and clipped, as the occasion holds them), or None where the reply answers no line the player said (an offer's
+    sentence is the engine's, not a line)."""
+    for p in (rep.parents if rep is not None else ()):
+        ans = events[p] if 0 <= p < len(events) else None
+        for q in (ans.parents if ans is not None else ()):
+            said = events[q] if 0 <= q < len(events) else None
+            if said is not None and said.kind == "said" and said.data.get("with") == rep.actor:
+                return _quotable(said.data.get("text", ""), SAY_MAX)
+    return None
+
+
 def promise_violations(events: list[Event], start: int = 0) -> list[str]:
     """contract-1, from the log alone: a `contract` cites the `deal` that moved its now sides and the receiver's
     rolled yes to an offer with a promise in it; a `kept` or a `breach` cites its contract, is the act of the one
@@ -755,6 +769,13 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
             elif (e.kind == "kept" and waits and by_rule) or (e.kind == "missed" and (own or (d.get("why") == "held") != waits)) \
                     or (e.kind == "breach" and held and fresh and not own and d["why"] != "wouldn't"):
                 out.append(f"event {e.id}: {e.kind} by rule where the clause was the player's to settle")
+        if e.kind == "mind_vow" and d.get("kind") == "vow":
+            # vow-gate (engine 119): a reply is read for a promise to come only where it answers a line the player said
+            # that asks it to come or to meet, holds nothing back, and takes no message for someone else
+            rep = events[d["reply"]] if 0 <= d.get("reply", -1) < len(events) else None
+            line = _vow_line(events, rep)
+            if line is None or not vow_asked(line) or vow_hedged(rep.data.get("says", "")) or "tell" in rep.data:
+                out.append(f"event {e.id}: a reply read for a promise to come that answers no ask to come")
         if e.kind == "mind_vow" and "unheld" in d:
             # vow-hold: a yes held as words only names a place or a time the clause wouldn't hold, says which, and no
             # promise cites it
