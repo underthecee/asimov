@@ -714,7 +714,6 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 # between the two and that nothing changes hands; no private decision, no record of asks
                 typed = True
                 view["typed"] = {"plain": self._plain_line(a, parents[0])}
-                rec = self._talk_record(a, sp["id"])  # buy-words reads it: a plain line may still be read as a buy
                 ledger = self._ledger_said(a, sp) if self._contract_params() is not None else []
                 choice = "".join(" " + x for x in ledger) + NOTHING_CHANGES
             elif self._talk_params()["typed"]:  # text-1: a typed line; only a held yes leaves `gives` to the reply
@@ -743,8 +742,10 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                                                                                       rec["yes"], rec["no"]), known, asks)
             if not off:
                 tail = answer_tail(sp["name"], occ["detail"], fam, ask, choice, known, asks)
-            if typed and occ.get("buy") is not None:  # buy-words: the same line as a sale, should a reading find
-                # that it asks to buy food: the chip's own tail, at the stall's price as the line was said, with the
+            if typed and occ.get("buy") is not None and "plain" not in view["typed"]:  # buy-words: the same line as
+                # a sale, should a reading find that it asks to buy food (living-3, Steering 2026-12-11 01:56Z: never
+                # a line `hands` read as plain, whose tail says nothing changes hands; plain stops an act, never causes
+                # one): the chip's own tail, at the stall's price as the line was said, with the
                 # one answer its nature holds (or no, and why, where a limit rules a yes out now)
                 # buy x hands (Steering 2026-12-10 16:37Z): coin this line already handed over as a gift counts
                 # toward the price, up to the price; the sale takes the rest, and what is past the price stays a gift

@@ -1013,12 +1013,15 @@ def test_a_line_read_as_plain_talk_is_answered_with_the_ledger_and_nothing_chang
     assert "# How I feel\nAbout " + me["name"] + ":" in req.prompt
 
 
-def test_a_plain_line_in_a_world_with_buy_keeps_the_gate_and_the_sale_prompt():
-    """Review of #224 at 1c42ef6, F1: with `buy` on, every typed line may still be read as a buy; the gate's answer
-    keeps buy-words' sale prompt beside its plain tail (a plain `hands` reading is never more than a negative signal)."""
-    req, sim, me, t = gated(None, buy=1)
+def test_a_plain_line_in_a_world_with_buy_is_never_a_sale():
+    """Review of #224 at 1c42ef6, F1, and Steering 2026-12-11 01:56Z: with `buy` on too, a line `hands` read as plain
+    talk gets the gated tail and no sale prompt, and nothing moves: plain stops an act, never causes one."""
+    req, sim, me, t = gated(None, "Can I buy some food from you for 3 coin?", buy=1)
     assert " Nothing changes hands in this talk." in req.prompt and req.view["typed"]["plain"] is not None
-    assert req.buy is not None and "is offering" in req.buy["prompt"]
+    assert req.buy is None and "buy" not in req.view["typed"]
+    said = next(e for e in sim.events if e.kind == "said" and e.actor == me["id"])
+    assert not [e for e in sim.events[said.id:] if e.kind == "deal" or (e.kind == "receipt" and e.data.get("ok")
+                and e.data.get("action") in ("give_food", "give_coin", "sell_food") and t["id"] in (e.actor, e.data.get("to")))]
 
 
 def test_a_line_read_as_anything_else_keeps_todays_tail():
