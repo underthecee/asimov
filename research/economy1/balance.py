@@ -2,7 +2,7 @@
 numbers of the search's eight bars out, and a reader that says pass or fail for a set of worlds at one point.
 
     PYTHONPATH=. python balance.py world SEED [--agents 100] [--days 60] [--warm 12] [--point JSON]
-                                             [--shock tools|sick|cold|nudge] [--shock-day 36] [--check] > world.json
+                                             [--shock tools|sick|trees|cold|nudge] [--shock-day 36] [--check | --replay] > world.json
     PYTHONPATH=. python balance.py bars world.json ...      (worlds of ONE point: sizes, seeds, shocked twins)
 
 Stub minds, no player. A world runs the play set's promise stakes with goods, the goods stall and the purse (the
@@ -46,6 +46,7 @@ from asiimov.params import generate_population
 from asiimov.sim import DEFAULT_STAKES, HOLD, MEET, TICKS_PER_DAY, WORKPLACE, Sim
 
 HUNGRY = 800
+PLAYER_EARNED = ("receipt:sell_at_stall+goods",)  # what a held body's own sale at the goods stall is logged as
 EARNED = ("produce", "sell", "sell_good")  # and a sale's receipt, on the seller's side (never a gift's)
 STARVED = 990
 
@@ -63,9 +64,9 @@ def stakes(point: dict) -> dict:
     if point.get("work"):  # make-work-real step 2: sources and timed work (the point key "work": 1)
         from asiimov.goods import stake
         st["goods"] = json.loads(json.dumps(stake(True, True, work=True, wear=bool(point.get("wear")),
-                                                    split=bool(point.get("split")))))
+                                                    split=bool(point.get("split")), side=bool(point.get("side")))))
     for path, v in point.items():  # step 3a: tools that wear and are made of wood (the point key "wear": 1, with "work")
-        if path.startswith("const.") or path in ("work", "wear", "split"):  # step 3b: "split": 1, the hoe and the axe
+        if path.startswith("const.") or path in ("work", "wear", "split", "side"):  # step 3b: "split": 1, the hoe and the axe; step 5a: "side": 1
             continue
         *way, last = path.split(".")
         at = st
@@ -76,7 +77,7 @@ def stakes(point: dict) -> dict:
     return st
 
 
-def run(seed, agents=100, days=60, warm=12, point=None, shock=None, shock_day=36, check=False):
+def run(seed, agents=100, days=60, warm=12, point=None, shock=None, shock_day=36, check=False, player=None):
     point = point or {}
     for path, v in point.items():
         if path.startswith("const."):
@@ -89,12 +90,18 @@ def run(seed, agents=100, days=60, warm=12, point=None, shock=None, shock_day=36
     work_goods = [g for g, row in items.items() if row["use"] == "work"]
     held = [a["inv"]["coin"] for a in ag]
     out, got = defaultdict(Counter), defaultdict(Counter)  # by role: coin out of / into a villager's hands, by what
+    got_each, work_each = defaultdict(int), Counter()  # by villager: coin earned and ticks at work (bar 8)
+    stopped = Counter()  # by trade: ticks at the workplace with every good it makes at its hold and the stall full
+    side = Counter()  # by trade: ticks at work at another trade's source (step 5a)
+    waiting, starved = Counter(), Counter()  # by trade: ticks with no source open to it; at a bench with no input for any good
     emit, measuring = sim._emit, [False]
 
     def book(i, key):
         d = ag[i]["inv"]["coin"] - held[i]
         if d and measuring[0]:
             (got if d > 0 else out)[ag[i]["role"]][key] += abs(d)
+            if d > 0 and (earned(key) or key in PLAYER_EARNED and i == sim.state.get("player", {}).get("agent")):
+                got_each[i] += d
         held[i] = ag[i]["inv"]["coin"]
 
     def booked(kind, origin, actor, data=None, *a, **k):
@@ -107,10 +114,12 @@ def run(seed, agents=100, days=60, warm=12, point=None, shock=None, shock_day=36
 
     sim._emit = booked
     began = time.time()
-    checker, bad = (Checker(sim) if check and not shock else None), []
+    held_body = [None]  # the body a scripted player holds, once it has one
+    checker, bad = (Checker(sim) if check is True and not shock else None), []  # check="replay": no Checker, the replay alone
     by_day, n, work, bare_all, hungry_ticks, starved_ticks, ticks = [], 0, Counter(), 0, 0, 0, 0
     made, used, sold = (defaultdict(Counter) for _ in range(3))  # by half ("first", "last") and good
     empty, full, stock_at = Counter(), Counter(), {}
+    empty_t, full_t, window_t = Counter(), Counter(), 0  # the same two, counted every tick of the window
     coin_at, mid = {}, warm + (days - warm) // 2
     stock = lambda g: sum(a["inv"][g] for a in ag) + sim.state["goods_stall"][g]["stock"]
 
@@ -147,14 +156,20 @@ def run(seed, agents=100, days=60, warm=12, point=None, shock=None, shock_day=36
                 elif shock == "nudge":  # a control: one coin gone from one hand, to see how far a twin drifts alone
                     a = next(a for a in ag if a["inv"]["coin"] > 0)
                     a["inv"]["coin"] -= 1
+                elif shock == "trees":  # bar 6 from step 2: half of every stocked source's stock gone
+                    for src in sim.state.get("sources", {}).get("list", []):
+                        if "stock" in src:
+                            src["stock"] -= src["stock"] // 2
                 elif shock == "sick":
                     sim.state["stakes"]["sick"]["chance_pm"] *= 2
                 else:
                     raise SystemExit(f"no such shock: {shock}")
+        acts = player(sim, t) if player else []  # bar 8: a scripted player's acts of this tick (greedy.py)
         if checker:
-            bad += checker.step()
+            bad += checker.step(acts)
         else:
-            sim.step()
+            sim.step(acts)
+        held_body[0] = sim.state.get("player", {}).get("agent", held_body[0])
         for i in range(len(ag)):  # what no event's parties showed (a purse's giver is in `from`; this is the rest)
             book(i, "other")
         at = [a for a in adults if a["activity"] == "work" and a["place"] == WORKPLACE[a["role"]]]
@@ -165,6 +180,22 @@ def run(seed, agents=100, days=60, warm=12, point=None, shock=None, shock_day=36
         day["hungry"] += hung
         if d >= warm:
             work.update(a["role"] for a in at)
+            work_each.update(a["id"] for a in at)
+            away = [a for a in adults if a.get("side") and a["activity"] == "work" and a["place"] is not None
+                    and a["place"] != WORKPLACE[a["role"]]]
+            side.update(a["role"] for a in away)
+            work_each.update(a["id"] for a in away)
+            for a in at:
+                its = sim._goods_made(a["role"])
+                free = [g for g in its if a["inv"][g] < items[g]["hold"] or sim.state["goods_stall"][g]["stock"] < sim._stall_cap(g)[0]]
+                kind = sim._source_kind(a["role"]) if "sources" in sim.state else None
+                if its and not free:
+                    stopped[a["role"]] += 1
+                elif kind is not None and not any(i == a["id"] and at_t == t for r in sim.state["sources"]["list"]
+                                                  if r["kind"] == kind for i, at_t in r.get("by", [])):
+                    waiting[a["role"]] += 1  # step 5a's sizing (Steering 22:29Z): at work with no source open to it
+                elif free and all(any(a["inv"][m] < k for m, k in sim._wear().get(g, {}).get("takes", {}).items()) for g in free):
+                    starved[a["role"]] += 1  # a bench with nothing to make any of its goods of
             bare_all += idle
             hungry_ticks += hung
             starved_ticks += sum(1 for a in ag if a["needs"]["hunger"] >= STARVED)
@@ -183,6 +214,12 @@ def run(seed, agents=100, days=60, warm=12, point=None, shock=None, shock_day=36
                 for g, k in x["goods"].items():
                     sold[half][g] += k
         n = len(sim.events)
+        if d >= warm:
+            window_t += 1
+            for g in items:
+                s = sim.state["goods_stall"][g]["stock"]
+                empty_t[g] += s == 0
+                full_t[g] += s >= sim._stall_cap(g)[0]
         if t % TICKS_PER_DAY == TICKS_PER_DAY - 1 and d >= warm:
             for g in items:
                 s = sim.state["goods_stall"][g]["stock"]
@@ -201,12 +238,12 @@ def run(seed, agents=100, days=60, warm=12, point=None, shock=None, shock_day=36
     pay = {}
     for r in sorted(work):
         coin = sum(v for k, v in got[r].items() if earned(k))
-        pay[r] = {"coin": coin, "hours": round(work[r] / 6, 1), "coin_an_hour": round(coin * 6 / work[r], 2),
+        pay[r] = {"coin": coin, "hours": round((work[r] + side[r]) / 6, 1), "coin_an_hour": round(coin * 6 / (work[r] + side[r]), 2),
                   "by": {k: v for k, v in sorted(got[r].items()) if earned(k)}}
     post = [x for x in by_day if x["day"] >= warm]
     wall = time.time() - began
     same = None
-    if checker:  # L61: from the log as a file gives it back
+    if checker or check == "replay" and not shock:  # L61: from the log as a file gives it back
         sim._emit = emit
         sim.finish()
         same = replay([Event(**json.loads(e.to_json())) for e in sim.events]).state_hash() == sim.state_hash()
@@ -220,13 +257,38 @@ def run(seed, agents=100, days=60, warm=12, point=None, shock=None, shock_day=36
         "bare": {"share": round(bare_all / max(1, sum(work.values())), 4), "ticks": bare_all, "work_ticks": sum(work.values())},
         "goods": {g: {"made": made["last"][g], "used": used["last"][g], "sold": sold["last"][g],
                       "stock_start": stock_at[mid][g], "stock_end": stock(g),
-                      "stall_empty_days": round(empty[g] / span, 3), "stall_full_days": round(full[g] / span, 3)} for g in items},
+                      "stall_empty_days": round(empty[g] / span, 3), "stall_full_days": round(full[g] / span, 3),
+                      "stall_empty_ticks": round(empty_t[g] / max(1, window_t), 3),
+                      "stall_full_ticks": round(full_t[g] / max(1, window_t), 3)} for g in items},
         "coin": {"at_warm": coin_at[warm], "at_mid": coin_at[mid], "end": end, "drift_last_half": round(end / coin_at[mid] - 1, 4),
                  "top_tenth_share": round(sum(coins[len(coins) * 9 // 10:]) / max(1, sum(coins)), 4),
                  "p10": coins[len(coins) // 10], "meal": sim._price()},
         "flow": {"food": food_out, "goods": goods_out, "tithe": tithe, "other": all_out - food_out - goods_out - tithe,
                  "goods_share": round(goods_out / max(1, goods_out + food_out), 4)},
-        "pay": pay, "by_day": by_day}
+        "pay": pay, "by_day": by_day,
+        # Steering 20:28Z: a maker's share of its workplace hours spent stopped (every good it makes at its hold and
+        # the stall at its cap). Those ticks are among its hours at work, so a stopped maker is one that stayed.
+        "stopped": {r: {"goods": sim._goods_made(r), "share": round(stopped[r] / max(1, work[r]), 4)}
+                    for r in sorted(work) if sim._goods_made(r)},
+        # step 5a's sizing (Steering 22:29Z): the rest of a trade's workplace hours, split. `waiting`: its trade works
+        # a source and none was open to it (no stock, or no room); `starved`: a bench with no input for any good it
+        # could make; `working` is what is left after those and `stopped`.
+        "hours_split": {r: {"stopped": round(stopped[r] / max(1, work[r]), 4), "waiting": round(waiting[r] / max(1, work[r]), 4),
+                            "starved": round(starved[r] / max(1, work[r]), 4),
+                            "working": round((work[r] - stopped[r] - waiting[r] - starved[r]) / max(1, work[r]), 4),
+                            "heads": roles.get(r, 0), "side": round(side[r] / max(1, work[r] + side[r]), 4)}
+                        for r in sorted(work)},
+        # bar 8: each villager's own coin an hour, by trade (those with a working day's hours or more in the window)
+        "pay_each": {r: sorted(round(got_each[a["id"]] * 6 / work_each[a["id"]], 2) for a in adults
+                               if a["role"] == r and work_each[a["id"]] >= 48 and a["id"] != held_body[0])
+                     for r in sorted(work)},
+        "player": None if player is None else {
+            "agent": held_body[0], "role": ag[held_body[0]]["role"] if held_body[0] is not None else None,
+            "coin_earned": got_each[held_body[0]], "work_hours": round(work_each[held_body[0]] / 6, 1),
+            "coin_an_hour": round(got_each[held_body[0]] * 6 / max(1, work_each[held_body[0]]), 2),
+            "acts": dict(Counter(f"{e.data['action']}: {e.data.get('why')}" for e in sim.events
+                                 if e.kind == "receipt" and e.actor == held_body[0] and e.parents
+                                 and sim.events[e.parents[0]].origin == "player"))}}
 
 
 def week(w, key, d):
@@ -320,4 +382,4 @@ if __name__ == "__main__":
         get = lambda f, d: type(d)(arg[arg.index(f) + 1]) if f in arg else d
         print(json.dumps(run(int(arg[1]), get("--agents", 100), get("--days", 60), get("--warm", 12),
                              json.loads(get("--point", "{}")), get("--shock", "") or None, get("--shock-day", 36),
-                             "--check" in arg)))
+                             True if "--check" in arg else "replay" if "--replay" in arg else False)))
