@@ -18,7 +18,9 @@ Rules:
           list built from it in _commit), and only Sim._order reads the order setting (sim.py and its parts,
           SIM_PARTS: the files Sim's own bases live in)
   words   a decision prompt's builders (DECIDE_BUILDERS) read no player words: no `quote`, `text`, `says`, `line`
-          or `words` key, no event, and no parameter of those names (Phase 4 step 2; sim core)
+          or `words` key, no event, and no parameter of those names (Phase 4 step 2; the sim core, and every file
+          DECIDE_BUILDERS names whether or not the engine imports it yet; an entry whose function is not there is
+          itself a finding)
 
 The sim core is every package module the engine imports (CORE_ROOTS and what they import, by any import
 form: `from .x import y`, `from . import x`, `from asiimov import x`, `import asiimov.x [as y]`, subpackages
@@ -1009,8 +1011,21 @@ def sim_bases(pkg: str = PKG) -> list[Finding]:
     return out
 
 
+def builders(pkg: str = PKG) -> list[Finding]:
+    """words: a DECIDE_BUILDERS entry whose file doesn't define its function guards nothing."""
+    out, rel = [], os.path.dirname(pkg)
+    for name, fn in sorted(DECIDE_BUILDERS):
+        p = os.path.join(pkg, name)
+        defs = {n.name for n in ast.walk(_parse(p)) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))} \
+            if os.path.isfile(p) else set()
+        if fn not in defs:
+            out.append(Finding(os.path.relpath(p, rel), 1, "words", f"DECIDE_BUILDERS names `{fn}`, which this file "
+                                                                     "doesn't define: the entry guards nothing"))
+    return out
+
+
 def lint_package(pkg: str = PKG) -> list[Finding]:
-    out = set(unclassed(pkg)) | set(foreign_imports(pkg)) | set(sim_bases(pkg))
+    out = set(unclassed(pkg)) | set(foreign_imports(pkg)) | set(sim_bases(pkg)) | set(builders(pkg))
     rel = os.path.dirname(pkg)
     core = core_files(pkg)
 
@@ -1023,6 +1038,10 @@ def lint_package(pkg: str = PKG) -> list[Finding]:
         src, path = read(name)
         rules = ("int", "rng", "keyed", "words") + (("order",) if name == "sim.py" or name in SIM_PARTS else ())
         out.update(lint_source(src, path, rules))
+    for name in sorted({f for f, _ in DECIDE_BUILDERS} - set(core)):  # words: a builder's file is held to the rule
+        if os.path.isfile(os.path.join(pkg, name)):  # before the engine imports it (acts.py, until a decision reads it)
+            src, path = read(name)
+            out.update(lint_source(src, path, ("words",)))
     for name, classes in sim_subclasses(pkg).items():
         if name == "sim.py" or name in SIM_PARTS:
             continue  # all four rules already run on the whole of sim.py and of each of its parts

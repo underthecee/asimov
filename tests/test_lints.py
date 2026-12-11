@@ -409,6 +409,25 @@ def test_each_registered_decision_builder_is_a_live_function():
         assert fn in defs, (name, fn)
 
 
+def test_a_registered_builder_is_linted_before_the_engine_imports_its_file(tmp_path):
+    """Review of #252 (F1): the words rule holds every file DECIDE_BUILDERS names, not only the sim core. Today no
+    engine module imports acts.py, and a player-words read planted in act_words is still a finding."""
+    pkg = _copy(tmp_path)
+    p = pkg / "acts.py"
+    text, before = p.read_text(), '    a, n, what = asker, d["count"], d["what"]\n'
+    assert text.count(before) == 1
+    text = text.replace(before, before + '    a = d["quote"]\n')
+    p.write_text(text)
+    hits = {(f.path, f.line, f.rule) for f in lint.lint_package(str(pkg))}
+    assert hits == {("asiimov/acts.py", _line(text, 'a = d["quote"]'), "words")}, hits
+
+
+def test_a_registered_builder_that_is_not_there_is_a_finding(monkeypatch):
+    monkeypatch.setattr(lint, "DECIDE_BUILDERS", {**lint.DECIDE_BUILDERS, ("acts.py", "gone"): "renamed away"})
+    assert [str(f) for f in lint.lint_package()] == [
+        "asiimov/acts.py:1: [words] DECIDE_BUILDERS names `gone`, which this file doesn't define: the entry guards nothing"]
+
+
 # ---- the same violations planted in the real engine -------------------------------------------------
 
 PLANTED = [
