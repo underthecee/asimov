@@ -31,7 +31,7 @@ DUSK = 108
 # the tests' short names for a day and a time of day
 WHEN = {"today at dusk": ("today", "dusk"), "today at noon": ("today", "noon"), "tomorrow morning": ("tomorrow", "morning"),
         "tomorrow at noon": ("tomorrow", "noon"), "a later day at dusk": ("a later day", "dusk"),
-        "tomorrow": ("tomorrow", "no time said"), "this afternoon": ("today", "afternoon"), "tonight": ("today", "night")}
+        "tomorrow": ("tomorrow", "no time said"), "a later day": ("a later day", "no time said"), "this afternoon": ("today", "afternoon"), "tonight": ("today", "night")}
 
 
 class Plans(Vows):
@@ -218,14 +218,14 @@ def test_a_place_is_held_only_when_the_words_name_it():
 
 
 def test_a_later_days_time_it_sleeps_through_takes_the_place_with_it():
-    """Review of #184, F1: the woods tomorrow morning, slept through, isn't the woods now: 67's promise is left."""
+    """Review of #184, F1: the woods tomorrow morning, slept through, isn't the woods now."""
     sim, me, t, mind = planning(Plans("woods", "tomorrow morning"))
     t["rhythm"]["chronotype_min"] = 400  # up after the morning is over
     say(sim, t, LINE)
     for _ in range(3):
         sim.step([])
-    c = sim._between(t["id"], me["id"])[0]["clauses"][0]
-    assert "at" not in c and "place" not in c and (t["override"] or {}).get("do") != "go"
+    # vow-hold: and nothing else is held in its stead (no come by bedtime tomorrow, kept anywhere)
+    assert not sim._between(t["id"], me["id"]) and (t["override"] or {}).get("do") != "go"
 
 
 def test_the_two_at_the_place_within_the_hour_have_met_whatever_step_the_villager_is_on():
@@ -270,13 +270,24 @@ def test_one_that_wouldnt_never_sets_out_and_has_broken_its_word_an_hour_after_t
     (None, "no time said", "67"),                     # neither: 67's promise to come by bedtime tomorrow
     ("market", "today at dusk", "time, no place"),    # a listed place the words don't name is no place (plans-1c)
     ("somewhere not on this list", "today at dusk", "time, no place"),  # the reading's way out for an off-map place
-    ("woods", "a later day at dusk", "67"),           # a day the engine can't hold takes everything with it
-    ("woods", "tomorrow", "67"),                      # and so does tomorrow with no time of day
-    ("somewhere not on this list", "a later day at dusk", "67"),
+    ("woods", "a later day at dusk", "later_day"),    # vow-hold: a day the engine can't hold: words only, no promise
+    ("woods", "tomorrow", "no_time"),                 # and so is a named place tomorrow with no time of day
+    ("somewhere not on this list", "a later day at dusk", "later_day"),
+    (None, "a later day", "later_day"),               # a later day with nothing else named: not 67's bedtime tomorrow
+    (None, "tomorrow", "67"),                         # tomorrow with no place and no time: 67's promise
 ])
 def test_a_slot_that_isnt_real_is_dropped_and_what_is_left_is_held(where, when, left):
     sim, me, t, mind = planning(Plans(where, when))
     c = planned(sim, me, t)
+    if left in ("later_day", "no_time", "unheld"):
+        # vow-hold (joon's play 2: "6pm in the woods" held as a come by bedtime tomorrow, kept elsewhere at 13:00): the
+        # reading said yes, and the reply stands as words only
+        (r,) = kinds(sim.events, "mind_vow")
+        assert c is None and json.loads(r.mind["raw_output"])["come"] == "yes" and r.data["unheld"] == left
+        assert contracts.plan_unheld(json.loads(r.mind["raw_output"]), LINE, sim.events[r.data["reply"]].data["says"],
+                                     None, None) == left
+        assert not [n for n in me["recent"] if "promised" in n]
+        return
     made = next(e for e in sim.events if e.kind == "contract").tick
     if left == "67":
         assert "at" not in c and "place" not in c and c["due"] == t["sleep_tick"] + TICKS_PER_DAY
@@ -346,6 +357,7 @@ def played(seed, READ, mine=False):
             return super().decide(req)
     lines = [f"Meet me {x} at dusk." for x in contracts.PLAN_PLACES.values()] + ["Meet me at the docks."]  # plans-1c: a
     # place is held only when the words name it, so the lines name every place, and one the map lacks
+    lines += ["Come and find me later."]  # vow-hold: words naming no place and no time keep 67's promise
     pop = generate_population(seed, 30)
     pop["stakes"] = stakes(propose=1, vows=1, plans=1, **({"plans_mine": 1} if mine else {}))
     pop["stakes"]["relay"]["come"] = dict(COME)
