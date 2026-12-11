@@ -14,6 +14,7 @@ const Art := preload("res://scripts/art.gd")
 const Look := preload("res://scripts/game_look.gd")
 const Words := preload("res://scripts/inhabit_ui.gd")
 const GoodsTable := preload("res://scripts/goods_table.gd")
+const WorkUI := preload("res://scripts/work_ui.gd")
 
 const H := 42.0           # the strip's height
 const FOOT := 8.0         # its gap to the bottom edge: it spans h - 50 to h - 8
@@ -158,13 +159,14 @@ func _process(_delta: float) -> void:
 		_narrow = narrow
 		_pad(narrow)
 	var words_only := bool(ctl.get("words_only"))
+	var wear = v.get("wear", {})
 	var key := JSON.stringify([int(v.get("food", 0)), int(v.get("coin", 0)), carried, goods,
-			tbl.rows.size() if tbl != null else 0, int(v.get("sick", 0)), v.get("need", []), words_only])
+			tbl.rows.size() if tbl != null else 0, int(v.get("sick", 0)), v.get("need", []), wear, words_only])
 	if key != _key:
 		_key = key
 		_food.text = str(int(v.get("food", 0)))
 		_coin.text = str(int(v.get("coin", 0)))
-		show_goods(goods if goods is Dictionary else {}, tbl)
+		show_goods(goods if goods is Dictionary else {}, tbl, wear if wear is Dictionary else {})
 		show_body(v, tbl)
 		for c in _row.get_children().slice(6):
 			_row.remove_child(c)
@@ -186,34 +188,66 @@ func _process(_delta: float) -> void:
 		size = r.size
 
 
-func show_goods(goods: Dictionary, tbl) -> void:
+func show_goods(goods: Dictionary, tbl, wear: Dictionary = {}) -> void:
 	## economy-1: a badge a good you have, after your coin: its picture and count, or for a good with no picture
-	## yet a small pill with its name and count. Nothing at all in a world without goods.
+	## yet a small pill with its name and count. In a wear world (engine 98+), a tool with durability in `wear`
+	## shows a thin 3px life bar underneath (green -> amber -> red when low). Nothing at all without goods.
 	for c in _goods.get_children():
 		_goods.remove_child(c)
 		c.queue_free()
 	for it in goods_items(goods, tbl):
+		var gid := str(it["id"])
+		var has_wear := wear.has(gid)
+		var pct := clampi(int(wear.get(gid, 100)), 0, 100)
 		var tip := "%d %s" % [int(it["n"]), str(it["label"])]
+		if has_wear:
+			tip += " · %d%% life left%s" % [pct, " (worn!)" if pct <= WorkUI.LOW_WEAR else ""]
+		var host: Control = _goods
+		var col_box: VBoxContainer = null
+		if has_wear:
+			col_box = VBoxContainer.new()
+			col_box.add_theme_constant_override("separation", 1)
+			col_box.alignment = BoxContainer.ALIGNMENT_CENTER
+			col_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var inner := HBoxContainer.new()
+			inner.add_theme_constant_override("separation", 4)
+			inner.alignment = BoxContainer.ALIGNMENT_CENTER
+			inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			col_box.add_child(inner)
+			_goods.add_child(col_box)
+			host = inner
 		if it["icon"]:
 			var t := TextureRect.new()
-			t.texture = good_texture(str(it["id"]))
+			t.texture = good_texture(gid)
 			t.custom_minimum_size = Vector2(18, 18)
 			t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			t.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			t.tooltip_text = tip
-			_goods.add_child(t)
+			host.add_child(t)
 			var l := _label(str(int(it["n"])))
+			if has_wear and pct <= WorkUI.LOW_WEAR:
+				l.add_theme_color_override("font_color", Look.BAD)
 			l.tooltip_text = tip
-			_goods.add_child(l)
+			host.add_child(l)
 		else:
 			var pill := _label("%s %d" % [str(it["label"]), int(it["n"])])
-			var sb := Look.box(Color(Look.DOCK_INK.lightened(0.08)), Color(Look.DOCK_BRACKET, 0.45), 2, 1, 0)
+			var sb := Look.box(Color(Look.DOCK_INK.lightened(0.08)),
+					Look.BAD if (has_wear and pct <= WorkUI.LOW_WEAR) else Color(Look.DOCK_BRACKET, 0.45), 2, 1, 0)
 			sb.content_margin_left = 6
 			sb.content_margin_right = 6
 			pill.add_theme_stylebox_override("normal", sb)
 			pill.add_theme_font_size_override("font_size", Look.FS_SMALL)
 			pill.tooltip_text = tip
-			_goods.add_child(pill)
+			host.add_child(pill)
+		if col_box != null:
+			var bar := Control.new()
+			bar.custom_minimum_size = Vector2(26, 3)
+			bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var p_val := pct
+			bar.draw.connect(func():
+				bar.draw_rect(Rect2(Vector2.ZERO, bar.size), Color(0.14, 0.16, 0.22, 0.9))
+				bar.draw_rect(Rect2(Vector2.ZERO, Vector2(bar.size.x * float(p_val) / 100.0, bar.size.y)), WorkUI.wear_color(p_val)))
+			col_box.add_child(bar)
 	_goods.visible = _goods.get_child_count() > 0
 
 

@@ -29,6 +29,7 @@ const GoodsTable := preload("res://scripts/goods_table.gd")
 const StallUI := preload("res://scripts/stall_ui.gd")
 const StoryThread := preload("res://scripts/story_thread.gd")
 const LedgerCue := preload("res://scripts/ledger_cue.gd")
+const WorkUI := preload("res://scripts/work_ui.gd")
 
 const SIDE_SPLIT := 0.6  # the share of the right column above "What you can do": you, your day and who is here
 const WAIT_LINES := 2    # the line under "What you can do" keeps this many lines' height, whatever it says
@@ -129,6 +130,7 @@ var pockets = null
 var arc = null
 var nav = null
 var goods_tbl = GoodsTable.new()  # economy-1: the welcome's goods (goods_table.gd); empty in a world without goods
+var source_tbl := {}         # make-work-real: welcome.world.sources by kind
 var hover_id := -1           # the villager under the pointer (map_view rings their feet), or -1
 # Lane 7 slice B: the goods stall's page, whether this world's goods have one, what the pointer is over, and
 # --stall 1 (dev, screenshots): open the page once the body stands at the market
@@ -152,6 +154,8 @@ const REPLY_WAIT_S := 25.0   # a line of yours waits this long on its answer at 
 var awaiting_reply := {}     # id -> when your line to them went, in seconds, until they answer, it is lost, or they go
 var ledger_cue := {}         # P2: quiet plate-less ledger confirmation {text, tone, born}
 var orient_at := -99.0       # first-minute orientation pulse: set once on arrival / arrival card close
+var npc_pairs := {}          # speaker_id -> {with: listener_id, at: wall_s} for overheard NPC-to-NPC facing
+var journal_unread := false  # subtle pip on J keycap when a new promise/breach/settle lands while journal is closed
 var _emote_until := {}
 var _step_tile := Vector2i(1 << 30, 0)
 
@@ -942,6 +946,7 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 	ui["status"].text = ""
 	goods_tbl = GoodsTable.from_welcome(m)
 	GoodsTable.use(goods_tbl)  # the table in play, for what draws without one to hand (the stall's crates)
+	source_tbl = WorkUI.from_welcome(m)
 	has_goods_stall = GoodsTable.has_stall(m) and not goods_tbl.is_empty()
 	names[int(m["world"]["me"]["id"])] = m["world"]["me"]["name"]
 	for f in m["world"]["family"] + m["world"].get("people", []):
@@ -1019,8 +1024,19 @@ func _feed(evs: Array) -> void:
 			if e["kind"] in ["said", "reply", "deal", "ask", "offered", "voiced"]:  # say-1: spoken words (talk-1: and deals, asks; deal-1: offers; relay-2b: what villagers say to each other) go where talk is read
 				_append(ui["said"], at)
 				var words := str(e["data"].get("text" if e["kind"] == "said" else "says", ""))
-				if words != "" and _caught_up:
-					_bubble(int(e["actor"]), words, e["data"].get("with") != null and int(e["data"]["with"]) == int(client.me["id"]), 0.0)
+				var d_ev: Dictionary = e.get("data", {})
+				var to_val = d_ev.get("to") if e["kind"] == "voiced" else d_ev.get("with")
+				var to_id := int(to_val) if typeof(to_val) in [TYPE_INT, TYPE_FLOAT] else -1
+				var me_id_ev := int(client.me["id"])
+				if _caught_up:
+					if words != "":
+						if whose >= 0 and to_id >= 0 and whose != me_id_ev and to_id != me_id_ev:
+							npc_pairs[whose] = {"with": to_id, "at": Time.get_ticks_msec() / 1000.0}
+						_bubble(int(e["actor"]), words, to_id == me_id_ev, 0.0)
+					elif e["kind"] in ["reply", "voiced"] and not d_ev.has("says") and to_id == me_id_ev and _fresh(int(e["tick"])):
+						var mv = load("res://scripts/map_view.gd")
+						ledger_cue = {"text": mv.apart_line(str(names.get(whose, "Someone"))), "tone": "muted",
+								"born": Time.get_ticks_msec() / 1000.0}
 	if journal != null:
 		_slice_c_feed(evs)
 
@@ -1080,6 +1096,11 @@ func _slice_c_feed(evs: Array) -> void:
 		if not cues.is_empty():
 			var last: Dictionary = cues[-1]
 			ledger_cue = {"text": str(last["text"]), "tone": str(last["tone"]), "born": Time.get_ticks_msec() / 1000.0}
+		if journal != null and not journal.visible:
+			for e in fresh_evs:
+				if str(e.get("kind", "")) in ["contract", "kept", "breach", "mended", "missed"] and ConvoStage.involves(e, me_id):
+					journal_unread = true
+					break
 		var lsnd := LedgerCue.sound_for(fresh_evs, me_id)
 		if lsnd != "" and sfx != null:
 			sfx.play(lsnd)
@@ -1110,6 +1131,19 @@ func _choose_good(action: String, good: String, label: String) -> void:
 		return
 	armed = {}
 	pending = {"id": client.act(action, -1, "", "", "", -1, -1, null, null, null, good), "label": label,
+			"tick": int(client.view["tick"])}
+	if sfx != null:
+		sfx.play("click")
+	_refresh_inhabit()
+
+
+func _choose_work_at(source_id: int, label: String) -> void:
+	## Make-work-real: start timed work at source `source_id` (`{"action": "work_at", "source": id}`).
+	if not pending.is_empty():
+		_chat_note("Your last act hasn't landed yet. Try again in a moment.")
+		return
+	armed = {}
+	pending = {"id": client.act("work_at", -1, "", "", "", -1, -1, null, null, null, "", source_id), "label": label,
 			"tick": int(client.view["tick"])}
 	if sfx != null:
 		sfx.play("click")
@@ -1229,6 +1263,9 @@ func _on_heard(m: Dictionary) -> void:
 		var to_me: bool = lines[i].get("to") != null and str(lines[i].get("to")) == str(client.me["id"])
 		_bubble(int(lines[i]["who"]), str(lines[i]["text"]), to_me or (bool(m.get("to_player", false)) and not lines[i].has("to")), i * 2.0)
 		var who := int(lines[i]["who"]) if lines[i].get("who") != null else -1
+		var to_id := int(lines[i]["to"]) if typeof(lines[i].get("to")) in [TYPE_INT, TYPE_FLOAT] else -1
+		if who >= 0 and to_id >= 0 and who != me_id and to_id != me_id:
+			npc_pairs[who] = {"with": to_id, "at": Time.get_ticks_msec() / 1000.0}
 		if to_me and who >= 0 and who != me_id:
 			_spoken_to(who)
 
@@ -1249,9 +1286,15 @@ func _spoken_to(who: int) -> void:
 
 func _bubble(who: int, text: String, to_me: bool, delay: float) -> void:
 	## V3: words over their speaker, for BUBBLE_S seconds (drawing only; the log keeps every line).
-	bubbles = bubbles.filter(func(b): return b["who"] != who or b["born"] > Time.get_ticks_msec() / 1000.0)
-	bubbles.append({"who": who, "text": text, "mine": who == int(client.me["id"]), "to_me": to_me,
-			"born": Time.get_ticks_msec() / 1000.0 + delay, "life": Game.bubble_s(text) if game else 6.0})
+	## Living-world pacing: rapid overheard NPC lines queue briefly instead of wiping an unread bubble mid-read.
+	var now := Time.get_ticks_msec() / 1000.0
+	var mine := who == int(client.me["id"])
+	var mv = load("res://scripts/map_view.gd")
+	var paced: float = mv.bubble_delay(bubbles, who, to_me, mine, now, delay)
+	if mine or to_me or paced <= delay:
+		bubbles = bubbles.filter(func(b): return b["who"] != who or b["born"] > now)
+	bubbles.append({"who": who, "text": text, "mine": mine, "to_me": to_me,
+			"born": now + paced, "life": Game.bubble_s(text) if game else 6.0})
 
 
 func _on_inhabit_tick(m: Dictionary) -> void:
@@ -1872,7 +1915,7 @@ func _e_key() -> void:
 			stall.close()
 		# a deal goes to whoever a typed line would go to now: the nearest in earshot, or the one your line names
 		var to: int = int(aim_now.get("to", -1)) if str(aim_now.get("how", "")) == "say" else near_to
-		e_items = Game.items(client.view, near_to, names, to, roles, goods_tbl, not words_only)
+		e_items = Game.items(client.view, near_to, names, to, roles, goods_tbl, not words_only, source_tbl)
 		if e_items.is_empty():
 			_chat_note("Nothing to pick up or use here." if words_only else "Nothing to pick up, hand over or use here.")
 		return
@@ -1890,6 +1933,8 @@ func _e_pick(i: int) -> void:
 		_talk_with(int(it["target"]))
 	elif it["action"] == "stall":
 		stall.open()  # slice B: the goods stall's page
+	elif it["action"] == "work_at":
+		_choose_work_at(int(it.get("source", -1)), str(it.get("label", "Work here")))
 	else:
 		_choose(it["action"], int(it["target"]), "", it["label"], int(it.get("thing", -1)))
 
@@ -2050,10 +2095,12 @@ func _game_input(ev: InputEvent) -> void:
 		hover = {}
 		if map != null and not _overlay_open():
 			var things: Array = client.view.get("things", [])
-			var p := ClickNav.pick(ev.position, map.frame, int(client.me["id"]), hearers(), things, map.frame.get("goods_stall", Rect2()))
+			var srcs: Array = client.view.get("sources", [])
+			var work_ids: Array = client.view.get("offer", {}).get("work_at", []) if client.view.get("offer") is Dictionary else []
+			var p := ClickNav.pick(ev.position, map.frame, int(client.me["id"]), hearers(), things, map.frame.get("goods_stall", Rect2()), srcs)
 			hover_id = int(p["id"]) if str(p["kind"]) in ["person", "self"] else -1
 			hover = {"kind": str(p["kind"]), "id": int(p["id"]), "pos": ev.position,
-					"label": ClickNav.hover_label(p, names, hearers(), hailable(), things)}
+					"label": ClickNav.hover_label(p, names, hearers(), hailable(), things, srcs, source_tbl, work_ids)}
 		if hover_id != was and hover_id >= 0 and hover_id != int(client.me["id"]):
 			print("hover: %d" % hover_id)  # web_convo_smoke.js finds a villager to click by this line
 	elif ev is InputEventMouseButton and ev.pressed:
@@ -2115,7 +2162,7 @@ func _click(at: Vector2) -> void:
 	if map == null or client.view.get("asleep", true):
 		return
 	var p := ClickNav.pick(at, map.frame, int(client.me["id"]), hearers(), client.view.get("things", []),
-			map.frame.get("goods_stall", Rect2()))
+			map.frame.get("goods_stall", Rect2()), client.view.get("sources", []))
 	match str(p["kind"]):
 		"self":
 			nav.cancel()
@@ -2127,6 +2174,16 @@ func _click(at: Vector2) -> void:
 				nav.set_goal(p)
 			else:
 				_chat_note("The goods stall is at the market.")
+		"source":
+			var sid := int(p["id"])
+			var work_ids: Array = client.view.get("offer", {}).get("work_at", []) if client.view.get("offer") is Dictionary else []
+			if work_ids.has(sid):
+				nav.cancel()
+				_start_source(sid)
+			elif can_walk():
+				nav.set_goal(p)
+			else:
+				_chat_note("Walk closer to work there.")
 		"person":
 			if can_walk():
 				nav.set_goal(p)
@@ -2148,6 +2205,8 @@ func _nav_arrived(got: Dictionary) -> void:
 				convo.open(int(got["id"]), false)  # keys stay with your feet: 1 to 3 start, Enter types, WASD walks away
 		"thing":
 			_e_for_thing(int(got["id"]))
+		"source":
+			_start_source(int(got["id"]))
 		"goods_stall":
 			if client.view.has("stall"):
 				stall.open()
@@ -2155,6 +2214,19 @@ func _nav_arrived(got: Dictionary) -> void:
 				_stall_walk = int(client.view.get("tick", 0))  # the market's view is on its way
 		"lost":
 			_chat_note("You lost them on the way.")
+
+
+func _start_source(sid: int) -> void:
+	var work_ids: Array = client.view.get("offer", {}).get("work_at", []) if client.view.get("offer") is Dictionary else []
+	if not work_ids.has(sid):
+		_chat_note("Can't work there right now.")
+		return
+	var label := "Work here"
+	for s in client.view.get("sources", []):
+		if s is Dictionary and s.has("id") and int(s["id"]) == sid:
+			label = WorkUI.source_verb(s, source_tbl)
+			break
+	_choose_work_at(sid, label)
 
 
 func _answer_ask(yes: bool, from := -1) -> void:

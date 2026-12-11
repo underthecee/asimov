@@ -9,6 +9,7 @@
 extends RefCounted
 
 const VerbWords := preload("res://scripts/verb_words.gd")
+const WorkUI := preload("res://scripts/work_ui.gd")
 
 const BODY_W := 0.45   # half a person's width, in tiles: a click this near their feet's x is on them
 const BODY_H := 1.05   # a person's height, in tiles, up from their feet
@@ -28,11 +29,12 @@ static func tile_at(pos: Vector2, frame: Dictionary) -> Vector2i:
 	return Vector2i(floori(t.x), floori(t.y))
 
 
-static func pick(pos: Vector2, frame: Dictionary, me_id: int, hearers: Array, things: Array, stall_rect := Rect2()) -> Dictionary:
-	## What a click at `pos` is on: {"kind": "self"|"person"|"thing"|"goods_stall"|"ground", "id", "tile"}. A person
+static func pick(pos: Vector2, frame: Dictionary, me_id: int, hearers: Array, things: Array, stall_rect := Rect2(),
+		sources: Array = []) -> Dictionary:
+	## What a click at `pos` is on: {"kind": "self"|"person"|"thing"|"source"|"goods_stall"|"ground", "id", "tile"}. A person
 	## is their body as drawn (feet up BODY_H tiles); of two under the click, the one in front (lower on the screen),
-	## then one who can hear you, then the lower id. A thing is within THING_R of where it lies. The goods stall is
-	## `stall_rect` as drawn (map_view's frame.goods_stall; none in a world without one). Else the ground's tile.
+	## then one who can hear you, then the lower id. A thing or work source is within THING_R of where it lies. The
+	## goods stall is `stall_rect` as drawn (map_view's frame.goods_stall; none in a world without one). Else ground.
 	var k := maxf(float(frame.get("k", 1.0)), 0.001)
 	var feet: Dictionary = frame.get("feet", {})
 	var best := -1
@@ -55,15 +57,24 @@ static func pick(pos: Vector2, frame: Dictionary, me_id: int, hearers: Array, th
 			continue
 		if (spots[tid] as Vector2).distance_to(pos) <= THING_R * k:
 			return {"kind": "thing", "id": int(tid), "tile": Vector2i(int(t["pos"][0]), int(t["pos"][1]))}
+	var src_spots: Dictionary = frame.get("sources", {})
+	for s in sources:
+		if not (s is Dictionary) or not s.has("id"):
+			continue
+		var sid := int(s["id"])
+		if not src_spots.has(sid):
+			continue
+		if (src_spots[sid] as Vector2).distance_to(pos) <= THING_R * k:
+			return {"kind": "source", "id": sid, "tile": Vector2i(int(s["pos"][0]), int(s["pos"][1]))}
 	if stall_rect.size.x > 0.0 and stall_rect.has_point(pos):
 		return {"kind": "goods_stall", "id": -1, "tile": tile_at(stall_rect.get_center(), frame)}
 	return {"kind": "ground", "id": -1, "tile": tile_at(pos, frame)}
 
 
-static func hover_label(p: Dictionary, names: Dictionary, hearers: Array, hail: Array, things: Array) -> String:
+static func hover_label(p: Dictionary, names: Dictionary, hearers: Array, hail: Array, things: Array,
+		sources: Array = [], source_tbl: Dictionary = {}, work_at_ids: Array = []) -> String:
 	## What a click on what the pointer is over would do, for the pill beside it: talk to someone who can hear you,
-	## call to someone walking by, walk over to anyone else, use a thing, trade at the goods stall. "" for you or
-	## the ground.
+	## call to someone walking by, walk over to anyone else, use a thing, work a source, trade at the goods stall.
 	var id := int(p.get("id", -1))
 	match str(p.get("kind", "")):
 		"person":
@@ -80,6 +91,11 @@ static func hover_label(p: Dictionary, names: Dictionary, hearers: Array, hail: 
 					kind = str(t.get("kind", ""))
 			var name := str(VerbWords.THING_NAME.get(kind, kind.replace("_", " "))).trim_prefix("the ")
 			return "Click to use · %s" % (name.left(1).to_upper() + name.substr(1)) if name != "" else "Click to use"
+		"source":
+			for s in sources:
+				if s is Dictionary and s.has("id") and int(s["id"]) == id:
+					return WorkUI.hover_label(s, source_tbl, work_at_ids.has(id))
+			return "Click to work"
 		"goods_stall":
 			return "Click to trade · Goods stall"
 	return ""
@@ -150,6 +166,9 @@ func arrived(me_tile: Vector2i, hearers: Array, things: Array, at_market := fals
 			for t in things:
 				if t.get("id") != null and int(t["id"]) == int(goal["id"]) and t.get("reach", false):
 					return goal.duplicate()
+			if near <= 1:
+				return goal.duplicate()
+		"source":
 			if near <= 1:
 				return goal.duplicate()
 		"goods_stall":

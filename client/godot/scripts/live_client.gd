@@ -155,7 +155,7 @@ func fire(family: int) -> String:
 
 
 func act(action: String, target: int = -1, place: String = "", text: String = "", move: String = "",
-		price: int = -1, thing: int = -1, give = null, want = null, later = null, good := "") -> String:
+		price: int = -1, thing: int = -1, give = null, want = null, later = null, good := "", source: int = -1) -> String:
 	## economy-1 step 3a: `good` is the good a buy or sale at the goods stall names, and only theirs (no target).
 	## things-1: `thing` is the id of the thing a take, drop, use or hand names, and only theirs.
 	## deal-1: `give` and `want` are an offer's two sides (offer_box.side), and only an offer's: it carries both.
@@ -184,6 +184,8 @@ func act(action: String, target: int = -1, place: String = "", text: String = ""
 		args["want"] = want if want != null else {}
 	if good != "":
 		args["good"] = good
+	if source >= 0:
+		args["source"] = source
 	if later != null:
 		args["give"] = args.get("give", {})
 		args["want"] = args.get("want", {})

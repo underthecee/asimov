@@ -11,6 +11,7 @@ const LiveClient := preload("res://scripts/live_client.gd")
 const Offer := preload("res://scripts/offer_box.gd")
 const Promises := preload("res://scripts/promise_list.gd")
 const GoodsTable := preload("res://scripts/goods_table.gd")
+const WorkUI := preload("res://scripts/work_ui.gd")
 
 const VIEW_TILES := 13.0   # tiles from the top of the screen to its foot at zoom 1: worldmap.SEE each way and your own
 const SEE := 6.0           # worldmap.SEE: how far a body in the open sees
@@ -157,7 +158,7 @@ static func overheard(lines: Array, spots: Dictionary, me: Vector2, me_id: int) 
 
 
 static func items(v: Dictionary, target: int, names: Dictionary, deal_to := -1, roles := {}, tbl = null,
-		person_buttons := true) -> Array:
+		person_buttons := true, source_tbl := {}) -> Array:
 	## The E list: the server's offer, cut to E_PERSON for the one beside you, the things in reach or in your
 	## hands, and E_HERE. Each {label, action, target[, thing]}. Nothing is added to the offer here. `deal_to`:
 	## whom a typed line would go to now (aim), offered a deal where the server lets you trade with them.
@@ -193,6 +194,8 @@ static func items(v: Dictionary, target: int, names: Dictionary, deal_to := -1, 
 		out.append({"label": "Take a remedy (%d %s left)" % [days, "day" if days == 1 else "days"], "action": "take_remedy", "target": -1})
 	if t != null and not t.is_empty() and v.get("stall") is Dictionary:
 		out.append({"label": "Goods stall: buy or sell", "action": "stall", "target": -1})
+	for wit in WorkUI.offer_items(v, source_tbl):
+		out.append(wit)
 	for it in Words.thing_items(v, names):
 		if not person_buttons and str(it.get("action", "")) == "hand":
 			continue
