@@ -132,6 +132,9 @@ def schema_for(req: MindRequest) -> dict:
         state = req.view["voice"].get("state")
         props = {**({state[0]: {"type": "string", "enum": [state[1]]}} if state else {}), "says": {"type": "string"}}
         return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+    if req.kind == "interpret":  # interpret, step 1: every field a listed value, the place among this line's own
+        from .interpret import interpret_schema
+        return interpret_schema(req.view["interpret"]["where"])
     if req.kind in ("asks", "vow"):  # relay-3: the reading of a player's line apart from any villager (asks_prompt);
         # G2: and of a villager's reply (vow_prompt), in the same form
         plan = req.view.get("vow", {}) if req.kind == "vow" else {}  # plans-1: and the promise's place and time
@@ -201,7 +204,9 @@ def schema_for(req: MindRequest) -> dict:
 # with `hands`, asked on the words alone (no "made up your mind" line) at 0. It runs only where `hands` read the line as
 # asking for something, so it can only stop food moving, never start it; the day's paid run reports what it costs
 # real asks. Worlds without `hands` keep `hear`, at the mind's temperature.
-READING_KINDS = ("asks", "owe", "vow", "bring", "yesno", "hands", "buy", "hearing")  # plans-2b: `bring` at 0 too; it ships only if its read passes at 0
+# interpret, step 1 (Steering 2026-12-11 06:22Z): the one reading of a line that sees the conversation, asked at 0 in the
+# shadow (sim_interpret); it books nothing until its registered blind read passes.
+READING_KINDS = ("asks", "owe", "vow", "bring", "yesno", "hands", "buy", "hearing", "interpret")  # plans-2b: `bring` at 0 too; it ships only if its read passes at 0
 
 # The calls the plan lane holds back; the player's reply never waits on them. relay-2b: a pass said aloud and its
 # listener's answer wait there too, behind an answer-first call as plans do.
