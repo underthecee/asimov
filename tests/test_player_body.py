@@ -332,7 +332,9 @@ def test_an_act_before_a_release_in_its_tick_lands_first_and_never_reaches_the_f
                 not set(e.parents) & gone for e in sim.events
                 if e.kind not in ("receipt", "release", "possess") and e.actor == aid)), (aid, action)
             assert len(freed) == 2 and replay(sim.events).state_hash() == sim.state_hash()
-    assert cases == 2 * 6 * 4
+    # + each work step's "dropped at release" (Steering 2026-12-11 02:23Z): a step the player started ends with its
+    # hold, its receipt before the release (tests/test_release_fault.py)
+    assert cases == 2 * 6 * 4 + 2 * 6
 
 
 def test_a_possessed_villagers_talks_still_count_for_its_partner():
