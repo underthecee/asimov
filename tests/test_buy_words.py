@@ -581,7 +581,7 @@ def test_a_quote_turned_down_lapsed_or_left_moves_nothing_and_hands_the_lines_gi
 
 
 def test_a_typed_yes_to_the_quote_is_read_by_answers_and_moves_the_price_once():
-    sim, me, t, mind = pair()
+    sim, me, t, mind = pair(mind=Hands(0))  # a `hands` reading that reads the buy line as no plain talk (it fails)
     sim.state["stakes"]["talk"].update(answers=1, hands=1)
     price, mine, theirs = sim._price(), held(me), held(t)
     say(sim, t, LINE)
@@ -647,3 +647,30 @@ def test_a_coin_gift_said_just_after_a_yes_to_the_quote_moves_nothing_and_the_lo
     (r,) = [e for e in evs if e.kind == "mind_hands"]
     assert r.data["tapped"] == ["coin"] and held(me) == mine
     assert not typed_violations(sim)
+
+
+@pytest.mark.parametrize("act", ["tells", "other"])
+def test_a_line_hands_reads_as_plain_talk_gets_no_quote_and_no_sale(act):
+    # Steering 2026-12-11 01:56Z: a plain reading may veto an act but never cause one. With `hands` on, a line whose
+    # `hands` reading is telling or other is no buy, whatever the buy reading would say: no quote, nothing moves, and
+    # it is heard as talk (it names buying), so no held yes gives food for it either
+    sim, me, t, mind = both(Hands(0))
+    mind.gift = json.dumps({"act": act, "owed": "no", "hands": "nothing", "count": "1"})
+    mine, theirs = held(me), held(t)
+    evs = say(sim, t, LINE)
+    hands = next(e for e in evs if e.kind == "mind_hands")
+    ans = next(e for e in evs if e.kind == "mind_answer" and e.actor == t["id"])
+    assert hands.data["read"]["act"] == act and hands.parents[0] in ans.parents
+    assert not [e for e in evs if e.kind in ("ask", "deal")] and not quotes(sim, me)
+    assert "buy" not in (ans.data.get("typed") or {}) and not [r for r in mind.reqs if r.buy is not None]
+    assert held(me) == mine and held(t) == theirs
+    assert not deal_violations(sim.events)
+
+
+def test_the_log_check_finds_a_quote_to_a_line_read_as_plain_talk():
+    sim, me, t, mind = both(Hands(0))
+    mind.gift = json.dumps({"act": "tells", "owed": "no", "hands": "nothing", "count": "1"})
+    sim._buy_plain = lambda *a: None  # the veto taken out
+    say(sim, t, LINE)
+    assert quotes(sim, me)
+    assert any("read as plain talk" in v for v in deal_violations(sim.events))

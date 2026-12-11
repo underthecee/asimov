@@ -373,6 +373,14 @@ class Talk:
         if what == "coin" and occ is not None and occ.get("buy") is not None and occ["event"] == sid:
             occ["paid"], occ["gift"] = n, rid
 
+    def _buy_plain(self, t: dict, sid: int, rid: int):
+        """two-step buy (Steering 2026-12-11 01:56Z): the `hands` reading `rid` read the player's line `sid` as plain
+        talk (telling, or other). A plain reading may veto an act but never cause one: that line is read as no buy, so
+        it gets no quote and no sale (Sim._request leaves the buy out of its answer)."""
+        occ = t["occasion"]
+        if occ is not None and occ.get("buy") is not None and occ["event"] == sid:
+            occ["plain"] = rid
+
     def _buy_back(self, t: dict, sp: dict, cause: int, gift: int | None):
         """buy x hands (Steering 2026-12-10 17:23Z): a line read as a buy bought nothing (`cause`: the answer that
         said no, whatever the reason, or the deal that failed), and that same line had handed `t` coin as a gift

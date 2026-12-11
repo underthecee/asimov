@@ -59,6 +59,7 @@ def yesno_prompt(who: str, to: str, ask: str, line: str) -> str:
 
 
 HANDS_ACTS = ("gives now", "asks for", "offers", "promises later", "trades", "tells", "other")
+PLAIN_ACTS = ("tells", "other")  # a reading of plain talk: it may veto an act, never cause one
 HANDS_OWED = ("no", "yes")
 HANDS_VALUES = ("food", "coin", "unnamed", "nothing")
 HANDS_COUNT = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "all")
@@ -207,6 +208,8 @@ class Typed:
         read = hands_read(out)
         eid = self._emit_mind(req, reply, {**data, "read": read or {}}, parents, prompt_tokens)
         a, t, gives = self._typed_body(data), self.state["agents"][req.agent_id], hands_gives(read)
+        if read is not None and read["act"] in PLAIN_ACTS:  # two-step buy (Steering 2026-12-11 01:56Z): read as plain
+            self._buy_plain(t, parents[0], eid)  # talk, the line is no buy: no quote, no sale
         if gives is None or a is None or gives[0] in data.get("tapped", ()):  # the words of the chip's gift: no more moves
             return
         what, count = gives
