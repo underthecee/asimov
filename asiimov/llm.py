@@ -220,6 +220,27 @@ HOLD_GRACE_S, HOLD_MAX_S = 0.3, 4.0
 # 28 with it off).
 VOICE_KINDS = ("answer", "pass", "heard", "plea", "plea_back", "plan")
 
+# roles (thread "Make minds swappable for smarter models", 2026-12-11): every call kind belongs to one role, and a world
+# may send a role to a model of its own (LLMMind.routes, asiimov.roles). A reading is a fact about words, asked apart
+# from any villager; the private decision; the voice; and a villager's own turn. A kind in none (narration) stays on
+# the world's own client. No routes: every call goes where it went before, byte for byte.
+# "vow_plan" is a route key, not a request kind: the `vow` reading in a world with `plans` asks contracts.plan_prompt
+# (place and time as well), a different prompt from vow_prompt, so a route earns the two apart (route_key).
+ROLE_KINDS = {"reading": (*READING_KINDS, "vow_plan", "yesno_quote", "hear"), "decide": ("decide",), "voice": (*VOICE_KINDS, "reflect"),
+              "turn": (*TURN_TOKENS, "choose", "deliberate")}
+KIND_ROLE = {k: role for role, kinds in ROLE_KINDS.items() for k in kinds}
+
+
+def route_key(req: MindRequest) -> str:
+    """The key a route is looked up by: the request's kind, except a plans-world `vow` reading (plan_prompt) and a
+    `yesno` reading of the player's reply to a seller's quote (sim_typed.quote_prompt, the two-step buy): each is
+    its own prompt, so a route earns it on its own bench (Steering 2026-12-11 03:35Z)."""
+    if req.kind == "vow" and "where" in (req.view.get("vow") or {}):
+        return "vow_plan"
+    if req.kind == "yesno" and (req.view.get("read") or {}).get("ask") == "sell_to":
+        return "yesno_quote"
+    return req.kind
+
 
 def _shut(sock) -> None:
     """Shut a socket where a call waits on it. socket.socket's own shutdown, so an SSL socket's is never cleared
@@ -303,6 +324,13 @@ class _opened:
                 self.cut.timer.cancel()
 
 
+class _HoldState:
+    def __init__(self):
+        self.cond = threading.Condition()
+        self.first = 0  # FIRST_KINDS calls at the server now
+        self.first_end = float("-inf")  # when the last of them ended (monotonic)
+
+
 class LLMMind:
     """Calls /v1/chat/completions. Thread-safe; keeps simple per-call stats for cost reports."""
 
@@ -321,9 +349,9 @@ class LLMMind:
         # they are due, so the world log is the same with or without it. 0: no lane.
         self._lane = threading.BoundedSemaphore(plan_lane) if plan_lane > 0 else None
         self.answer_hold = answer_hold
-        self._hold = threading.Condition()
-        self._first = 0  # FIRST_KINDS calls at the server now
-        self._first_end = float("-inf")  # when the last of them ended (monotonic)
+        # answer-hold's state, an object so routed clients (roles) share it with the world's own client: the hold
+        # guards the player's reply against every background call, wherever each is served
+        self._hs = _HoldState()
         self.model = model
         self.temperature, self.top_p, self.max_tokens = temperature, top_p, max_tokens
         self.timeout, self.retries, self.structured = timeout, retries, structured
@@ -351,6 +379,24 @@ class LLMMind:
         # tokens, 4-5 s on a 6-token reading, measured 2026-12-09); its thinking off is {"reasoning": {"enabled":
         # false}}. Client only, like answer_first: not in `sampling`, so the world log and replay don't see it.
         self.server: dict | None = None
+        # roles: {kind: LLMMind}, the call kinds a route earned (asiimov.roles), each kind's client of its own (model,
+        # server, sampling). A routed kind is asked of that client wherever it is asked, the readings inside an answer
+        # (owe, buy, asks) included. None: no routes.
+        self.routes: dict | None = None
+
+    # answer-hold's state lives in self._hs (shared by routed clients); these names are the ones subclasses and tools
+    # override (research/realness/tool/rw_world.py's broker hold), kept as they were before roles
+    _hold = property(lambda s: s._hs.cond, lambda s, v: setattr(s._hs, "cond", v))
+    _first = property(lambda s: s._hs.first, lambda s, v: setattr(s._hs, "first", v))
+    _first_end = property(lambda s: s._hs.first_end, lambda s, v: setattr(s._hs, "first_end", v))
+
+    def clients(self) -> list:
+        """This client and every routed one, each once: what a live world bounds and warms up."""
+        out = [self]
+        for c in (self.routes or {}).values():
+            if all(c is not o for o in out):
+                out.append(c)
+        return out
 
     def _voiced(self, req: MindRequest) -> bool:
         # a hosted server (`server`) takes no chat template arguments: no call is voiced there, so none records one
@@ -608,6 +654,9 @@ class LLMMind:
         return time.monotonic() - t
 
     def _ask(self, req: MindRequest) -> MindReply:
+        routed = self.routes.get(route_key(req)) if self.routes else None
+        if routed is not None and routed is not self:
+            return routed._ask(req)
         body = self.body(req)
         lane = self._lane if req.kind in LANE_KINDS else None
         first = self.answer_hold and req.kind in FIRST_KINDS
@@ -649,14 +698,20 @@ class LLMMind:
         return MindReply(text.strip(), resp.get("model", self.model), sampling, choice.get("finish_reason"))
 
     def stats(self) -> dict:
-        if not self.calls:
+        calls = [c for client in self.clients() for c in client.calls]
+        if not calls:
             return {"calls": 0}
-        lat = sorted(c["latency_s"] for c in self.calls)
-        pt = sum(c["prompt_tokens"] or 0 for c in self.calls)
-        ct = sum(c["completion_tokens"] or 0 for c in self.calls)
-        return {"calls": len(lat), "latency_p50_s": lat[len(lat) // 2], "latency_p95_s": lat[int(len(lat) * .95)],
+        lat = sorted(c["latency_s"] for c in calls)
+        pt = sum(c["prompt_tokens"] or 0 for c in calls)
+        ct = sum(c["completion_tokens"] or 0 for c in calls)
+        by_role = {}
+        if self.routes:  # roles: each routed client's own share, by the role of its kinds
+            for c in self.clients()[1:]:
+                kinds = sorted(k for k, o in self.routes.items() if o is c)
+                by_role[KIND_ROLE[kinds[0]]] = {"model": c.model, "calls": len(c.calls)}
+        return {"calls": len(lat), **({"routes": by_role} if by_role else {}), "latency_p50_s": lat[len(lat) // 2], "latency_p95_s": lat[int(len(lat) * .95)],
                 "wall_s_in_model": round(sum(lat), 1), "prompt_tokens": pt, "completion_tokens": ct,
-                "truncated": sum(1 for c in self.calls if c["finish_reason"] == "length")}
+                "truncated": sum(1 for c in calls if c["finish_reason"] == "length")}
 
 
 # text-1 (Steering 2026-11-19 07:40Z, ruling (e)): the pair's script arm hears a typed ask with the same model and the
