@@ -60,6 +60,7 @@ def yesno_prompt(who: str, to: str, ask: str, line: str) -> str:
 
 HANDS_ACTS = ("gives now", "asks for", "offers", "promises later", "trades", "tells", "other")
 PLAIN_ACTS = ("tells", "other")  # a reading of plain talk: it may veto an act, never cause one
+NOTHING_CHANGES = " Nothing changes hands in this talk."  # the tail of a line read as plain talk (Typed._plain_line)
 HANDS_OWED = ("no", "yes")
 HANDS_VALUES = ("food", "coin", "unnamed", "nothing")
 HANDS_COUNT = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "all")
@@ -212,6 +213,23 @@ class Typed:
         n = r.data[what] if ok and _is_int(r.data.get(what)) else body["inv"][what] if count == "all" else int(count)
         return {"event": m.id, "hands": what, "count": count, "n": n, "have": body["inv"][what], "ok": ok,
                 "tapped": r is None and what in m.data.get("tapped", ()), "why": r.data["why"] if r is not None else None}
+
+    def _plain_line(self, a: dict, sid: int | None) -> int | None:
+        """The `hands` reading of the player's line `sid` to `a`, where it read the line as plain talk (telling, or
+        other), as that reading's event; else None (another reading, a failed one, none, or a world without `hands`).
+        Only ever a veto: such a line gets no private decision, no hearing and no record of asks, so nothing of the
+        listener's moves for it. living-3's gate (Steering 2026-12-10 17:58Z, d) for every listener since the
+        unasked-food fix (Steering 2026-12-11 06:00Z, plan/neon-audit-steering.md), not only one whose feelings are
+        kept: the hidden hearing had heard food in 3 of 11 plain lines of joon's play 2 (results/raw/clunk-core/)."""
+        if sid is None or not self._talk_params().get("hands"):
+            return None
+        tick = self.events[sid].tick
+        for e in reversed(self.events):
+            if e.tick < tick:
+                return None
+            if e.kind == "mind_hands" and e.parents[:1] == [sid] and e.actor == a["id"]:
+                return e.id if (e.data.get("read") or {}).get("act") in PLAIN_ACTS else None
+        return None
 
     def _typed_body(self, data: dict) -> dict | None:
         """The body whose line a reading read, while its player still holds it; else None (nobody to act for)."""

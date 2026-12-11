@@ -34,7 +34,9 @@ def test_the_readings_at_0_are_the_ones_that_passed_their_read():
     # passed a read yet: its stake part plans_bring is off and outside --sandbox until its read passes at 0.
     # typed-acts: `yesno` and `hands` passed at 0 (results/raw/typed-acts/read-1.md, read-2.md).
     # buy-words: `buy`, the reading of a typed line for a wish to buy food, is asked at 0 too (tests/test_buy_words.py)
-    assert llm.READING_KINDS == ("asks", "owe", "vow", "bring", "yesno", "hands", "buy")
+    # unasked food (Steering 2026-12-11 06:00Z, 06:04Z): `hearing`, the hearing of a world with `hands`, at 0 with no
+    # read: it runs only where `hands` read an ask, so it can only stop food moving (tests/test_unasked_food.py)
+    assert llm.READING_KINDS == ("asks", "owe", "vow", "bring", "yesno", "hands", "buy", "hearing")
 
 
 @pytest.mark.parametrize("kind,t", [("asks", 0), ("owe", 0), ("answer", 0.7)])

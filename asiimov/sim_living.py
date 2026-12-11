@@ -118,8 +118,6 @@ TRUST_BY = {"kept": 1, "mended": 1, "breach": -1}
 TRUST_BY_WHY = ("repaid", "came", "came_late", "let_down", "no_show")  # the occasions that cite such an event  # trust moves only on these (Steering: kept, came, breach, no_show,
 # mended: a coming kept is a `kept`, a no-show a `breach`), when the occasion cites one of them
 FEEL_TALK = ("talk", "said", "reply", "spoke")  # a day the two spoke: familiarity counts such days, once a pair-day
-PLAIN_ACTS = ("tells", "other")  # the `hands` reading's acts that make a line plain talk (only ever a negative signal)
-NOTHING_CHANGES = " Nothing changes hands in this talk."
 CAUSES = 2  # the causes shown a person: the latest moves of trust or mood about them
 
 
@@ -397,21 +395,6 @@ class Living:
                     a["life"]["met"][str(y)] = day
                     self._feel_move(a, "known", y, 1, e.kind, e.id)
         st["living_seen"] = len(self.events)
-
-    def _plain_line(self, a: dict, sid: int) -> int | None:
-        """living-3's gate (Steering 2026-12-10 17:58Z, d): the `hands` reading (typed-acts) of the player's line
-        `sid`, where it read the line as telling or other, as that reading's event; else None (another reading, a
-        failed one, none, or a listener whose feelings aren't kept). Used only as a negative signal: such a line is
-        plain talk, and its answer holds no private decision and no record of asks."""
-        if sid is None or not self._feels(a) or not self._talk_params().get("hands"):
-            return None
-        tick = self.events[sid].tick
-        for e in reversed(self.events):
-            if e.tick < tick:
-                return None
-            if e.kind == "mind_hands" and e.parents[:1] == [sid] and e.actor == a["id"]:
-                return e.id if (e.data.get("read") or {}).get("act") in PLAIN_ACTS else None
-        return None
 
     def _feel_block(self, a: dict, who) -> str:
         """ "# How I feel": about `who` (warmth from affinity, trust, the days they talked, up to two causes with

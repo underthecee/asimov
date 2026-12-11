@@ -47,7 +47,7 @@ from .contracts import HAND_NOW, KEPT_LINES, OWE_CLAIMED, OWE_LINES, OWE_NOTHING
 from .events import Event, canonical
 from .goods import DEFAULTS as GOODS_DEFAULTS, assign_jobs, carried as goods_carried, check as goods_check, ordered as goods_ordered
 from .sim_work import Work
-from .sim_typed import Typed, gift_said
+from .sim_typed import NOTHING_CHANGES, Typed, gift_said
 from .memory import (NAMED_KINDS, REFLECT_ASK, assemble_decide, assemble_prompt, is_bare_value, known_people, named_people, prompt_hash,
                      render_soul, shown_relationships, situation_budget, tokens)
 from .minds import MindRequest, ReplayDivergence, dispatch
@@ -83,7 +83,7 @@ from .sim_player import Player, act_cost
 from .sim_things import Things
 from .sim_deals import Deals, OFFERS_PER_DAY, OFFER_KEEP_FOOD, OFFER_MIN_AFFINITY, OFFER_WARMS, offer_said
 from .sim_voice import Voice, HEARD_ASK, HEARD_NOTHING, PASS_ASK, heard_tail, pass_tail
-from .sim_living import NOTHING_CHANGES, Living, living_check, new_life
+from .sim_living import Living, living_check, new_life
 
 COST = SUB // 10  # time-1b (B2.3): a sim-minute, the unit of an act's cost to the body (its row in verbs.py); words are free
 assert COST == MINUTE
@@ -178,6 +178,10 @@ def talk_choice(answers: list, why: str | None, move: str, price, name: str, giv
     return text + talk_record_line(name, given, refused)
 
 
+# text-1's question to the hearing (llm.Hearer): what it reads, and all it reads where `hands` is on (unasked food)
+HEAR_ASK = " gives is food if their words ask you for food, and nothing if they don't."
+
+
 def typed_choice(held: str | None, why: str | None, name: str, given: int, refused: int, promise: str = "") -> str:
     """text-1's part of the tail for a line typed with no chip, in a typed world: what the listener already decided
     about this speaker today (`held`), or why it can't give now (`why`, TALK_WHY's wording), or neither when it holds
@@ -186,12 +190,11 @@ def typed_choice(held: str | None, why: str | None, name: str, given: int, refus
         text = f" You can't give food now, as {why}."
     elif held == "yes" and promise:  # contract-2: T1, food later for nothing (Contracts._proposal)
         return (f" You have already made up your mind about {name} today, but you have no food to spare now: if they"
-                f" are asking you for food, you promise them 1 food {promise} and hand them nothing now. gives is food"
-                " if their words ask you for food, and nothing if they don't."
+                f" are asking you for food, you promise them 1 food {promise} and hand them nothing now." + HEAR_ASK
                 + talk_record_line(name, given, refused).replace(OWE_NOTHING, "") + PROMISE_CLOSE)
     elif held == "yes":
         text = (f" You have already made up your mind about {name} today: if they are asking you for food, you hand"
-                " them 1 food now. gives is food if their words ask you for food, and nothing if they don't.")
+                " them 1 food now." + HEAR_ASK)
     elif held == "no":
         text = (f" You have already made up your mind about {name} today: you won't give them food. If they ask,"
                 " tell them no.")
@@ -307,8 +310,9 @@ def deliberate_ask(offer, price: int = FOOD_PRICE) -> str:
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "111"  # 111 (main + 1 at merge, the loosened loop of 2026-12-11 05:42Z; pinned 110 until bring-fix #236 merged first) = the refused gift, after bring-fix (110, #236); Steering 2026-12-11 04:52Z and 06:00Z (plan/living-main-steering.md, plan/neon-audit-steering.md), unkeyed: in a world with `hands`, a typed line its `hands` reading read as a gift made now (gives now, owed no, food or coin) gets no food-ask decision in its answer (no held yes, no `gives`, no hearing, so no promise to the would-be giver), and the answer's tail holds the ledger between the two and what came of the gift in the ledger's words (sim_typed.gift_said: "X handed you 1 food just now." or "X offered you 1 food but had none to hand over. Nothing changed hands."). Before it, a refused gift was answered from the food-ask decision, and some answers opened a promise to the giver (living speed run, seed 17: 24 of 32 refused gifts' tails, 6 contracts; research/typed-acts/refused-gift/replay_cases.py). A world without `hands`, or with no such line, differs from 110 by the engine name alone.
-# 110 = bring-fix (#236, merged 2026-12-11 06:26:54Z; automatic, main + 1 at merge, joon 2026-12-11 05:42Z; pinned 109 until the release fault #229 merged first; Steering 2026-12-11 05:19Z, plan/living-main-steering.md) = bring-fix, after the release fault (109, #229). Check 1 v4-4's planning fake minds read bring (90, `plans_bring` in the contracts stake, off) for the first time and found two invariant breaches (results/raw/realness/c1-ledger/standing/v4/at-f327b72/bring/, at-051ee7b/bring/). (a) Contracts._vow_due filed a buying trip for a promise to bring in the hour's last tick, an errand with no tick left (an override left 0): it now files one within the hour only, as the hand path does. (b) A villager whose nature drew not to keep, yet stood at the place with the goods while nobody came, owed them with no due time; meeting the other later without them, Contracts._breach said "wouldn't" from the old draw, which a clause with no due time can't break by (invariants.promise_violations): such a clause now breaks as it stands when the two meet ("couldn't" or "late", as for one that meant to keep it). Only bring makes such clauses: a world without `plans_bring` differs from 109 only by the name.
+ENGINE_VERSION = "112"  # 112 (main + 1 at merge, the loosened loop of 2026-12-11 05:42Z; pinned 110, then 111, until bring-fix #236 and unasked food #241 merged first) = the refused gift, after unasked food (111, #241); Steering 2026-12-11 04:52Z and 06:00Z (plan/living-main-steering.md, plan/neon-audit-steering.md), unkeyed: in a world with `hands`, a typed line its `hands` reading read as a gift made now (gives now, owed no, food or coin) gets no food-ask decision in its answer (no held yes, no `gives`, no hearing, so no promise to the would-be giver), and the answer's tail holds the ledger between the two and what came of the gift in the ledger's words (sim_typed.gift_said: "X handed you 1 food just now." or "X offered you 1 food but had none to hand over. Nothing changed hands."). Before it, a refused gift was answered from the food-ask decision, and some answers opened a promise to the giver (living speed run, seed 17: 24 of 32 refused gifts' tails, 6 contracts; research/typed-acts/refused-gift/replay_cases.py). A world without `hands`, or with no such line, differs from 111 by the engine name alone.
+# 111 = unasked food (#241, merged 2026-12-11 07:18:37Z; automatic, main + 1 at merge, joon 2026-12-11 05:42Z; pinned 110 until bring-fix #236 merged first) = unasked food, after bring-fix (110, #236); Steering 2026-12-11 06:00Z and 06:04Z (plan/neon-audit-steering.md, point 3 and its addendum). In a world with the talk stake's `hands` (in --sandbox): a player's line the `hands` reading read as plain talk (telling, or other) is answered by EVERY listener with what the ledger says between the two and "Nothing changes hands in this talk.", with no private decision shown, no hearing and no record of asks (living-3's gate, which only a listener whose feelings were kept had; Typed._plain_line); and a held yes's hearing reads the words alone, with no "you have already made up your mind ... you hand them 1 food now" line, as a reading at temperature 0 (llm kind `hearing`; a world without `hands` keeps `hear` at the mind's temperature). The hidden hearing had heard food in 3 of 11 plain lines of joon's play 2 ("hey rine"), where `hands` read every one right (results/raw/clunk-core/README.md). A world without `hands` differs from 110 only by the name.
+# 110 = bring-fix (#236; automatic, main + 1 at merge, joon 2026-12-11 05:42Z; pinned 109 until the release fault #229 merged first; Steering 2026-12-11 05:19Z, plan/living-main-steering.md) = bring-fix, after the release fault (109, #229). Check 1 v4-4's planning fake minds read bring (90, `plans_bring` in the contracts stake, off) for the first time and found two invariant breaches (results/raw/realness/c1-ledger/standing/v4/at-f327b72/bring/, at-051ee7b/bring/). (a) Contracts._vow_due filed a buying trip for a promise to bring in the hour's last tick, an errand with no tick left (an override left 0): it now files one within the hour only, as the hand path does. (b) A villager whose nature drew not to keep, yet stood at the place with the goods while nobody came, owed them with no due time; meeting the other later without them, Contracts._breach said "wouldn't" from the old draw, which a clause with no due time can't break by (invariants.promise_violations): such a clause now breaks as it stands when the two meet ("couldn't" or "late", as for one that meant to keep it). Only bring makes such clauses: a world without `plans_bring` differs from 109 only by the name.
 # 109 = the release fault (#229, merged 2026-12-11 06:08:39Z; the next free number at merge; pinned 106, 107, then 108, until the two-step buy #227, side work #228 and quote-stands #234 merged first; Steering 2026-12-11 02:23Z, research/typed-acts/registration.md "Steering on the release fault") = the release fault, after quote-stands (108, #234), unkeyed: a step an act of the player's started (a give walking to its target, go_to, work_at, a step of the day) ends at the release of its hold with a receipt "dropped at release" citing the act, and nothing moves; a possess again doesn't bring it back. Under the fault the step walked on after the release and handed its goods over (Review's soak of #227). invariants.release_violations: no event cites a player's act after its hold's release. A world with no release mid-step differs from 108 by the engine name alone (the golden world).
 # 108 = quote-stands (#234, merged 2026-12-11 04:49:37Z; the next free number at merge, pinned 107 until side #228 merged first; Steering 2026-12-11 04:03Z, plan/buy-words-steering.md "A quote spoken that the ledger never holds") = quote-stands, after make work real step 5a, side work (107, #228). Check 1 v4-3 found, on a side-work world, a seller whose own ask stood with the player's body answer a line read as a buy with the quote, which Talk._quote then refused to file (no sell_to can stand beside the seller's own ask): words that said a sale the ledger never held, and a "yes" said to them was read against the seller's own ask. Now one decision, Talk._quote_stands (the body still the player's, no ask of the seller's own standing with it), gives both the words and the ask: where it is no, no quote is spoken (the reply has no words) and nothing is filed, and a coin gift the line made goes back. A line to a villager whose own ask stands is read for no buy at all (Talk._say, Sim._request: that line is the ask's answer alone). invariants.deal_violations fails a quote spoken that no sell_to ask holds. A world without `buy` differs from 107 only by the name.
 # 107 = side work (#228, merged 2026-12-11 04:08:18Z; the next free number at merge, Steering 2026-12-10 23:45Z, plan/economy-work-real-plan.md "Steering on step 5a's design") = make work real, step 5a: side work, after the two-step buy (106, #227), living-3 (105, #224) and step 3b (104, #221). Behind the goods stake's new key `side` (--goods-side, with --goods --goods-stall --goods-work; off by default, outside --sandbox): a villager at its work hours whose own trade has nothing to do (stopped or starved), or who lacks an input it can't pay for, works another trade's source where the village is short (the posted price is under the price now, or the good is its own need), paid only by what that unit makes; the source's own trade comes first (a side worker gives up its spot, a held body never does). New events `side` (the kind it works, or none when it stops), `took_up` and `left` (a source by id); the Checker binds a working body's place and every unit it makes to the source it took up. A world without the key differs from 103 by the name alone.
@@ -654,7 +658,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
     def _request(self, a: dict, kind: str, view: dict, parents, apply):
         """File a mind request for this tick. `apply(eid, out)` runs in the commit phase."""
         assert a["id"] not in self.pending, "one mind request per agent per tick"
-        hear = None  # contract-2: the tail, then the prompt, a T1 answer's hearing is asked on
+        hear, hearing = None, False  # contract-2: the tail, then the prompt, a T1 answer's hearing is asked on; unasked food: or any held yes's, where `hands` is on
         sale = None  # buy-words: the tail, then the request's part, of a typed line read as a buy
         day = self.state["tick"] // TICKS_PER_DAY
         if a["calls"]["day"] != day:
@@ -723,12 +727,12 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 rec = self._talk_record(a, sp["id"])  # read by a buy beside the gift (buy x hands), below
                 ledger = self._ledger_said(a, sp) if self._contract_params() is not None else []
                 choice = "".join(" " + x for x in ledger) + gift_said(sp["name"], gift)
-            elif self._talk_params()["typed"] and self._life() is not None \
-                    and self._plain_line(a, parents[0] if parents else None) is not None:
-                # living-3's gate: a line the `hands` reading read as plain talk. The tail holds what the ledger says
-                # between the two and that nothing changes hands; no private decision, no record of asks
+            elif self._talk_params()["typed"] and (plain := self._plain_line(a, parents[0] if parents else None)):
+                # living-3's gate, for every listener since the unasked-food fix (Typed._plain_line): a line the `hands`
+                # reading read as plain talk. The tail holds what the ledger says between the two and that nothing
+                # changes hands; no private decision, no hearing, no record of asks
                 typed = True
-                view["typed"] = {"plain": self._plain_line(a, parents[0])}
+                view["typed"] = {"plain": plain}
                 ledger = self._ledger_said(a, sp) if self._contract_params() is not None else []
                 choice = "".join(" " + x for x in ledger) + NOTHING_CHANGES
             elif self._talk_params()["typed"]:  # text-1: a typed line; only a held yes leaves `gives` to the reply
@@ -751,9 +755,13 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                     told = {g: answer_tail(sp["name"], occ["detail"], fam, "", typed_told(g, sp["name"], rec["yes"],
                                                                                          rec["no"], promise), known, asks)
                             for g in view["gives"]}
+                    if self._talk_params().get("hands"):  # unasked food (Steering 2026-12-11 06:00Z): the hearing
+                        # reads the words alone, with no "made up your mind" line to lean it toward a give, and is
+                        # asked as a reading, at temperature 0 (llm.Hearer: a `hearing` key)
+                        hear, hearing = answer_tail(sp["name"], occ["detail"], fam, "", HEAR_ASK, known, asks), True
                 choice = typed_choice(held and held["answer"], TALK_WHY[why] if why is not None else None, sp["name"],
                                       rec["yes"], rec["no"], promise)
-                if promise:  # contract-2 (Steering 2026-12-05 05:19Z): the hearing is asked on text-1's plain held yes,
+                if promise and not hearing:  # contract-2 (Steering 2026-12-05 05:19Z): the hearing is asked on text-1's plain held yes,
                     # the prompt the pilot read passed (on T1's own sentence it heard no ask, 0 of 72)
                     hear = answer_tail(sp["name"], occ["detail"], fam, "", typed_choice("yes", None, sp["name"],
                                                                                       rec["yes"], rec["no"]), known, asks)
@@ -863,7 +871,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         if kind == "answer" and hear is not None:  # contract-2: the hearing's prompt, as text-1's plain held yes is built
             hear = assemble_prompt(a, self.state, kind, self._situation(a, bare, kind, hear, free),
                                    gives=True, tell=tell, told=heard, states=states, promises=mine, own=own, feel=feel)[0]
-            view["typed"]["hear"] = prompt_hash(hear)
+            view["typed"]["hearing" if hearing else "hear"] = prompt_hash(hear)
         buy = None
         if sale is not None:  # buy-words: the line to read, and the prompt its words are written on if it asks to buy
             b = view["typed"]["buy"]
