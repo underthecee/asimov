@@ -18,7 +18,7 @@ SIM = os.path.join(lint.PKG, "sim.py")
 # Sim's parts, by name here and not from lint's own table: the files its bases live in since the split of 2026-12-03.
 PARTS = ("sim_movement.py", "sim_economy.py", "sim_sickness.py", "sim_talk.py", "sim_claims.py", "sim_player.py",
          "sim_things.py", "sim_deals.py", "sim_voice.py", "contracts.py", "sim_choose.py", "sim_work.py", "sim_living.py", "sim_typed.py",
-         "sim_interpret.py")
+         "sim_interpret.py", "sim_twoway.py")
 
 
 def found(src, rule, path="asiimov/sim.py"):

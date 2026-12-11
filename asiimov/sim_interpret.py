@@ -69,8 +69,13 @@ class Interpret:
                 if c["state"] != "open":
                     continue
                 side = "speaker" if c["by"] == speaker["id"] else "listener"
-                slots = self._interp_slots(c.get("at"), c["due"] if c["due"] is not None else self.state["tick"],
+                slots = self._interp_slots(c.get("at") if c.get("tw") != "soon" else None,
+                                           c["due"] if c["due"] is not None else self.state["tick"],
                                            c.get("place"), speaker, listener)
+                if c.get("tw") in ("day", "soon"):  # two-way: a day's waking hours name no hour, and G2's window no day
+                    slots["hour"] = "not said"
+                    if c["tw"] == "soon":
+                        slots["day"] = "not said"
                 if c["kind"] == "come":
                     items.append({"kind": "promise", "by": side, "what": "visit", "count": 1, **slots})
                 for g in GOODS:
@@ -143,9 +148,12 @@ class Interpret:
 
     def _interp_land(self, req: MindRequest, reply: MindReply, out):
         """A shadow reading lands: its mind event, citing the line it read, with what it read (empty where it was
-        out of form, failed or late). It moves nothing."""
+        out of form, failed or late). It moves nothing, unless the key `twoway` is on: then a reading of a player's
+        line books the player's own promise in it (TwoWay._tw_land)."""
         v = req.view["interpret"]
         read = interpret_read(out, v["where"]) if reply.finish_reason not in ("error", "late") else None
         data = {"kind": "interpret", "attempt": req.attempt, "line": v["line"], "speaker": v["speaker"],
                 "listener": v["listener"], "filed": req.tick, "read": read or {}}
-        self._emit_mind(req, reply, data, [v["line"]], tokens(req.prompt))
+        rid = self._emit_mind(req, reply, data, [v["line"]], tokens(req.prompt))
+        if req.attempt == INTERPRET_LINE and self._twoway():  # two-way, step 1: the player's own promise books
+            self._tw_land(v, read, rid, req.tick)
