@@ -93,6 +93,74 @@ def hands_prompt(who: str, to: str, line: str) -> str:
             f" it; 1 when hands is nothing.")
 
 
+# living-4 (Steering 2026-12-11 02:19Z, plan/living-4-design.md A): whether a player's typed line gives its word to
+# hand the listener something later, or to come and find them, is a fact about the player's words, read the way
+# buy-words reads a buy: several small facts, and the line is a promise only where every one says so (PROMISE_IS). It
+# ships only if its blind read passes.
+PROMISE_READ = (("asked back", None),  # free text: copied from the line, so the facts after it read from the line's words
+                ("time words", None),
+                ("line", ("other", "hands it over now", "speaks of an earlier promise", "gives their word")),
+                ("from", ("speaker", "listener", "someone else", "nobody")),
+                ("to", ("listener", "speaker", "someone else", "nobody")),
+                ("what", ("food", "coin", "a visit", "something else", "nothing")),
+                ("count", tuple(str(n) for n in range(1, 10))),
+                ("when", ("now", "today", "tomorrow", "a later day", "no time said")))
+PROMISE_IS = {"line": "gives their word", "from": "speaker", "to": "listener"}
+PROMISE_WHAT = ("food", "coin", "a visit")  # what a promise can hold; anything else opens nothing
+# "now" is a hand-over, not a word; "a later day" opens nothing (Steering 02:19Z, a named limit)
+PROMISE_WHEN = ("today", "tomorrow", "no time said")
+PROMISE_COUNT = dict(PROMISE_READ)["count"]
+PROMISE_HEAD = "Reply with JSON only: {" + ",".join(f'"{k}":"' + ("|".join(v) if v else "...") + '"' for k, v in PROMISE_READ) + "}"
+
+
+def promise_prompt(who: str, to: str, line: str) -> str:
+    """The reading's whole prompt: the reply's form, the line as it was said, and what each fact's values mean. The
+    engine holds a promise only where every fact agrees (promise_read)."""
+    return (f'{PROMISE_HEAD}\n\n{who} (the speaker) said to {to} (the listener): "{line}"\n\n'
+            f"asked back: the words of the line that name anything {who} gets or asks back for it: a thing bought, paid"
+            f" for or traded for (\"for your boots\"), or something {to} must do or give (\"once you mend my fence\","
+            f" \"if you help me\", \"bring me wood and\"), copied exactly, or \"\" where it has none.\n"
+            f"time words: the words of the line that say when, copied exactly, or \"\" where it has none.\n"
+            f"line: what the line does.\n"
+            f"other: a question, an offer (\"want some bread?\"), a request or order to {to} (\"come see me\", \"bring"
+            f" me eggs\"), a maybe, plain talk.\n"
+            f"hands it over now: a thing handed over as it is said (\"take this\", \"have my bread\", \"here\", \"it's"
+            f" yours\").\n"
+            f"speaks of an earlier promise: a promise made before, kept, broken, still owed or remembered.\n"
+            f"gives their word: {who} says, in this line, that someone will hand something over or come at a later"
+            f" time (\"I'll drop off some apples later\", \"you'll get your silver by tonight\", \"i'll look in on"
+            f" you\").\n"
+            f"from: who will hand it over or come: speaker, listener, someone else, or nobody.\n"
+            f"to: who will get it or be visited: listener, speaker, someone else, or nobody.\n"
+            f"what: food for anything to eat or drink; coin for money; a visit for coming to find or see them;"
+            f" something else for any other thing or help; nothing.\n"
+            f"count: how many, as the line says; 1 where it says no number, and 1 for a visit.\n"
+            f"when: only what the time words say, never a guess.\n"
+            f"now: handed over as the line is said.\n"
+            f"today: later today (tonight, by dusk, this afternoon, in a bit).\n"
+            f"tomorrow: tomorrow.\n"
+            f"a later day: the line names a day past tomorrow (in a few days, next week).\n"
+            f"no time said: the line names no day or time (sometime, soon, at some point, or no word of time at all).")
+
+
+def promise_read(out) -> dict | None:
+    """The promise a reading's parsed reply holds, as the engine takes it: {what, count, when}, or None. None where any
+    fact says otherwise; where the line names anything asked back for it (a conditional or a purchase is never a
+    promise); where what is not food, coin or a visit; or where the time is now (a hand-over, `hands` reads it) or a
+    later day (a named limit: such a line opens nothing). A line with no time words is "no time said", whatever `when`
+    reads: the copy is the line's own words, the label a guess about them."""
+    if not isinstance(out, dict) or any(out.get(k) != v for k, v in PROMISE_IS.items()):
+        return None
+    back, words = out.get("asked back"), out.get("time words")
+    if not isinstance(back, str) or not isinstance(words, str) or back.strip(" .,!?\"'"):
+        return None
+    what, count = out.get("what"), out.get("count")
+    when = out.get("when") if words.strip(" .,!?\"'") else "no time said"
+    if what not in PROMISE_WHAT or when not in PROMISE_WHEN or count not in PROMISE_COUNT:
+        return None
+    return {"what": what, "count": 1 if what == "a visit" else int(count), "when": when}
+
+
 def yesno_read(out) -> str:
     """The reading's value as the engine takes it: anything but a parsed yes or no is neither."""
     v = out.get("answer") if isinstance(out, dict) else None

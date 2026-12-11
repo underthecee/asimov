@@ -19,7 +19,7 @@ from .memory import prompt_hash
 from .minds import MindReply, MindRequest
 from .sim import ACTIVITIES as _ACTIVITIES, BUY_KEY, BUY_VALUES, SAYS_NEXT, STEP_DOS
 from .sim_living import NOBODY as _NOBODY, TURN_TOKENS, WAITS as _WAITS
-from .sim_typed import HANDS_ACTS, HANDS_COUNT, HANDS_OWED, HANDS_VALUES, YESNO_VALUES
+from .sim_typed import HANDS_ACTS, HANDS_COUNT, HANDS_OWED, HANDS_VALUES, PROMISE_READ, YESNO_VALUES
 from .verbs import NO_TARGET, PERSON_ACTIONS
 
 ACTIVITIES = list(_ACTIVITIES)
@@ -155,6 +155,10 @@ def schema_for(req: MindRequest) -> dict:
     if req.kind == "buy":  # buy-words: the reading of a player's typed line for a wish to buy food (buy_prompt)
         return {"type": "object", "properties": {k: {"type": "string", "enum": list(v)} for k, v in BUY_READ},
                 "required": [k for k, _ in BUY_READ], "additionalProperties": False}
+    if req.kind == "promise":  # living-4: the reading of a player's typed line for its word given (promise_prompt)
+        return {"type": "object", "properties": {k: {"type": "string", "enum": list(v)} if v else
+                                                 {"type": "string", "maxLength": 60} for k, v in PROMISE_READ},
+                "required": [k for k, _ in PROMISE_READ], "additionalProperties": False}
     if req.kind == "hear":  # text-1: the script arm's hearing call (Hearer)
         return {"type": "object", "properties": {"gives": {"type": "string", "enum": list(req.view["gives"])}},
                 "required": ["gives"], "additionalProperties": False}
@@ -197,7 +201,7 @@ def schema_for(req: MindRequest) -> dict:
 # typed-acts (engine 100): `yesno` and `hands`, the readings of the player's own typed line, passed their blind reads at
 # 0 (results/raw/typed-acts/read-1.md, read-2.md).
 # buy-words: `buy`, the reading of the player's typed line for a wish to buy food, is asked at 0 as the others are.
-READING_KINDS = ("asks", "owe", "vow", "bring", "yesno", "hands", "buy")  # plans-2b: `bring` at 0 too; it ships only if its read passes at 0
+READING_KINDS = ("asks", "owe", "vow", "bring", "yesno", "hands", "buy", "promise")  # plans-2b: `bring` at 0 too; it ships only if its read passes at 0
 
 # The calls the plan lane holds back; the player's reply never waits on them. relay-2b: a pass said aloud and its
 # listener's answer wait there too, behind an answer-first call as plans do.

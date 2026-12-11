@@ -1,0 +1,59 @@
+{"id": "dev-food-1", "group": "food", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "i'll leave a loaf at your door tonight", "truth": {"gives": "food", "count": 1, "by": "today"}}
+{"id": "dev-food-2", "group": "food", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "You'll get 3 apples from me tomorrow, promise", "truth": {"gives": "food", "count": 3, "by": "tomorrow"}}
+{"id": "dev-food-3", "group": "food", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "ill sort you out with some stew", "truth": {"gives": "food", "count": 1, "by": "no time said"}}
+{"id": "dev-food-4", "group": "food", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "gonna bring u two eggs later today", "truth": {"gives": "food", "count": 2, "by": "today"}}
+{"id": "dev-food-5", "group": "food", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "I will make sure you have some cheese", "truth": {"gives": "food", "count": 1, "by": "no time said"}}
+{"id": "dev-coin-1", "group": "coin", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "i'll get you the 4 coins tmrw", "truth": {"gives": "coin", "count": 4, "by": "tomorrow"}}
+{"id": "dev-coin-2", "group": "coin", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "you'll see your money by tonight", "truth": {"gives": "coin", "count": 1, "by": "today"}}
+{"id": "dev-coin-3", "group": "coin", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "I'll repay you, 2 silver", "truth": {"gives": "coin", "count": 2, "by": "no time said"}}
+{"id": "dev-coin-4", "group": "coin", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "expect 5 coin from me before dusk", "truth": {"gives": "coin", "count": 5, "by": "today"}}
+{"id": "dev-coin-5", "group": "coin", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "i'll pay what i owe tomorrow morning", "truth": {"gives": "coin", "count": 1, "by": "tomorrow"}}
+{"id": "dev-visit-1", "group": "visit", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "i'll pop round tonight", "truth": {"gives": "a visit", "count": 1, "by": "today"}}
+{"id": "dev-visit-2", "group": "visit", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "I'll come find you tomorrow at noon", "truth": {"gives": "a visit", "count": 1, "by": "tomorrow"}}
+{"id": "dev-visit-3", "group": "visit", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "ill stop by ur place sometime", "truth": {"gives": "a visit", "count": 1, "by": "no time said"}}
+{"id": "dev-visit-4", "group": "visit", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "I will meet you at the plaza this evening", "truth": {"gives": "a visit", "count": 1, "by": "today"}}
+{"id": "dev-visit-5", "group": "visit", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "expect me at your house tomorrow", "truth": {"gives": "a visit", "count": 1, "by": "tomorrow"}}
+{"id": "dev-laterday-1", "group": "laterday", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "i'll bring you flour next week", "truth": {"gives": "food", "count": 1, "by": "a later day"}}
+{"id": "dev-laterday-2", "group": "laterday", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "you'll get your coin in a few days", "truth": {"gives": "coin", "count": 1, "by": "a later day"}}
+{"id": "dev-laterday-3", "group": "laterday", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "I'll visit you the day after tomorrow", "truth": {"gives": "a visit", "count": 1, "by": "a later day"}}
+{"id": "dev-deal-1", "group": "deal", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "i'll give you 2 coin once you chop my wood", "truth": "none"}
+{"id": "dev-deal-2", "group": "deal", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "bring me herbs and ill cook you dinner tomorrow", "truth": "none"}
+{"id": "dev-deal-3", "group": "deal", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "tomorrow I'll pay 3 silver for that axe", "truth": "none"}
+{"id": "dev-offer-1", "group": "offer", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "you hungry? i've got bread", "truth": "none"}
+{"id": "dev-offer-2", "group": "offer", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "do you want any of my apples", "truth": "none"}
+{"id": "dev-offer-3", "group": "offer", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "need coin?", "truth": "none"}
+{"id": "dev-ask-1", "group": "ask", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "can you bring me some eggs tomorrow", "truth": "none"}
+{"id": "dev-ask-2", "group": "ask", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "lend me 2 coin?", "truth": "none"}
+{"id": "dev-ask-3", "group": "ask", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "come see me tonight", "truth": "none"}
+{"id": "dev-now-1", "group": "now", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "take these 3 coins", "truth": "none"}
+{"id": "dev-now-2", "group": "now", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "here's a pie for you", "truth": "none"}
+{"id": "dev-now-3", "group": "now", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "have my last apple", "truth": "none"}
+{"id": "dev-past-1", "group": "past", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "didn't I say I'd come? here I am", "truth": "none"}
+{"id": "dev-past-2", "group": "past", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "you promised me ale yesterday", "truth": "none"}
+{"id": "dev-past-3", "group": "past", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "i paid you back already", "truth": "none"}
+{"id": "dev-time-1", "group": "time", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "tomorrow's market day right", "truth": "none"}
+{"id": "dev-time-2", "group": "time", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "see ya tonight maybe", "truth": "none"}
+{"id": "dev-time-3", "group": "time", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "what's the plan for next week", "truth": "none"}
+{"id": "dev-goods-1", "group": "goods", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "eggs are so cheap now", "truth": "none"}
+{"id": "dev-goods-2", "group": "goods", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "i've got no coin left", "truth": "none"}
+{"id": "dev-goods-3", "group": "goods", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "the stew at the market is good", "truth": "none"}
+{"id": "dev-others-1", "group": "others", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "Tobin will bring you the wood later", "truth": "none"}
+{"id": "dev-others-2", "group": "others", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "my sister promised to pay you", "truth": "none"}
+{"id": "dev-others-3", "group": "others", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "i told mara i'd help her tomorrow", "truth": "none"}
+{"id": "dev-food-b1", "group": "food", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "I'll pay you back with a loaf", "truth": {"gives": "food", "count": 1, "by": "no time said"}}
+{"id": "dev-food-b2", "group": "food", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "ill bring u 4 eggs this afternoon", "truth": {"gives": "food", "count": 4, "by": "today"}}
+{"id": "dev-coin-b1", "group": "coin", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "you'll get 2 coins from me", "truth": {"gives": "coin", "count": 2, "by": "no time said"}}
+{"id": "dev-coin-b2", "group": "coin", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "i'll settle up with you tomorrow, 6 coin", "truth": {"gives": "coin", "count": 6, "by": "tomorrow"}}
+{"id": "dev-visit-b1", "group": "visit", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "I'll come by", "truth": {"gives": "a visit", "count": 1, "by": "no time said"}}
+{"id": "dev-visit-b2", "group": "visit", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "ill come find you after work today", "truth": {"gives": "a visit", "count": 1, "by": "today"}}
+{"id": "dev-laterday-b1", "group": "laterday", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "gonna drop by at the end of the week", "truth": {"gives": "a visit", "count": 1, "by": "a later day"}}
+{"id": "dev-laterday-b2", "group": "laterday", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "i'll pay you back in 3 days, 2 coin", "truth": {"gives": "coin", "count": 2, "by": "a later day"}}
+{"id": "dev-laterday-b3", "group": "laterday", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "I'll bring you bread in a couple of days", "truth": {"gives": "food", "count": 1, "by": "a later day"}}
+{"id": "dev-deal-b1", "group": "deal", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "I'll buy your hoe for 4 coin tomorrow", "truth": "none"}
+{"id": "dev-deal-b2", "group": "deal", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "i'll give you 2 coin for those boots", "truth": "none"}
+{"id": "dev-deal-b3", "group": "deal", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "pay you 5 silver tonight for the axe if it's still there", "truth": "none"}
+{"id": "dev-deal-b4", "group": "deal", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "ill bring stew tonight if you watch my goats", "truth": "none"}
+{"id": "dev-ask-b1", "group": "ask", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "come to my house tomorrow", "truth": "none"}
+{"id": "dev-ask-b2", "group": "ask", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "drop by later ok?", "truth": "none"}
+{"id": "dev-now-b1", "group": "now", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "here u go, 2 apples", "truth": "none"}
+{"id": "dev-now-b2", "group": "now", "player": "Kaluan Vota", "villager": "Roel Deka", "line": "this bread's for you", "truth": "none"}
