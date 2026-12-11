@@ -266,6 +266,37 @@ def test_the_checker_binds_a_body_at_work_to_the_spots_of_the_source_it_took_up(
     assert bodies.stands(a["id"], where) == [bodies.tile(a["id"], where)]  # left it: back to its slot alone
 
 
+def test_a_newer_took_up_ends_the_old_one_and_the_checker_binds_to_the_new_source():
+    """A took_up ends by left, by a newer took_up, or stays open (Steering 2026-12-11 02:25Z): after a newer one, the
+    body stands only at the new source's spots and its units must name the new source. The loose per-kind bound of a
+    world without side would have let it stand at any tree's spot: the planted error it missed."""
+    sim = world(per=1)  # a tree for every woodcutter, so the woods hold more than one
+    assert checked(sim, TICKS_PER_DAY) == []
+    a = at_work_on_a_tree(sim)
+    where = {b["id"]: b["place"] for b in sim.state["agents"]}
+    mine = sim.source(a["src"])
+    bodies = Bodies(sim)
+    other = next(r for r in trees(sim) if r["id"] != mine["id"] and bodies.src_spots[r["id"]][0] == where[a["id"]]
+                 and set(map(tuple, bodies.src_spots[r["id"]][1])) - set(map(tuple, bodies.src_spots[mine["id"]][1])))
+    only_other = [s for s in bodies.src_spots[other["id"]][1] if s not in bodies.src_spots[mine["id"]][1]]
+    only_mine = [s for s in bodies.src_spots[mine["id"]][1] if s not in bodies.src_spots[other["id"]][1]]
+    loose = Bodies(sim)
+    loose.side = False  # the bound of a world without side: every spot of its trade's kind at that place
+    if sim.state["agents"][a["id"]]["role"] == "woodcutter":
+        assert all(s in loose.stands(a["id"], where) for s in only_other)
+    assert not [s for s in only_other if s in bodies.stands(a["id"], where)]  # not yet: it took up `mine`
+    t = sim.state["tick"]
+    took = Event(len(sim.events), t, "took_up", "rule", a["id"], {"source": other["id"]}, [])
+    bodies.see(took, where)
+    stands = bodies.stands(a["id"], where)
+    assert all(s in stands for s in only_other) and not [s for s in only_mine if s in stands]
+    unit = next(e for e in sim.events if e.kind == "made" and "source" in e.data)
+    for src, flagged in ((mine["id"], True), (other["id"], False)):
+        made = Event(len(sim.events) + 1, t, "made", unit.origin, a["id"], {**unit.data, "source": src, "n": 1}, [])
+        bad = [b for b in source_log_violations(list(sim.events) + [took, made]) if "who took up" in b]
+        assert bool(bad) is flagged, (src, bad)
+
+
 @pytest.mark.parametrize("seed, agents", [(2, 100)])
 def test_a_larger_side_world_runs_clean(seed, agents):
     sim, bad = side_world(seed, agents, days=3)
