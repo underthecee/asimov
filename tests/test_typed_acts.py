@@ -185,7 +185,7 @@ def test_only_a_whole_well_formed_reading_is_read():
 def test_each_key_is_0_or_1_and_needs_typed(talk):
     pop = generate_population(3, 8)
     pop["stakes"] = {**json.loads(json.dumps(S.DEFAULT_STAKES)), "talk": talk}
-    with pytest.raises(ValueError, match="answers and hands"):
+    with pytest.raises(ValueError, match="answers, hands and buy"):
         Sim(3, 8, StubMind(), genesis=pop)
 
 
