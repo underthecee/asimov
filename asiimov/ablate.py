@@ -24,8 +24,9 @@ fresh blind rows, not a result that ships. Bars are the registered bars, scaled 
 or a cell sees fewer rows; rows that past reads scored apart (L63) are scored here with the rest, so a bar here can
 differ by a row from its read. 32B's own cell is the baseline every other cell is read beside.
 
-A reading role is earned (verdict.json, used by asiimov.roles) where a cell asked with the engine's prompts passes every
-SHIPS bar: the readings the engine ships on today. The other bars (UNLOCKS) are model-gate rows a cell would pass
+A reading role is earned (verdict.json, used by asiimov.roles) where a cell asked with the engine's prompts and
+thinking off passes every SHIPS bar (Steering 2026-12-11 03:01Z: a thinking cell also needs the world latency bar, and
+plain prompts earn nothing on these spent benches): the readings the engine ships on today. The other bars (UNLOCKS) are model-gate rows a cell would pass
 (A14 bring, typed pay-back, buy): reported, never required.
 """
 import argparse
@@ -372,6 +373,17 @@ def prices(grid: dict) -> dict:
     return {m["id"]: (float(m["pricing"]["prompt"]), float(m["pricing"]["completion"])) for m in data}
 
 
+def ceilings(benches: list[str], root: str = ROOT) -> dict:
+    """Each bench's perfect-reader ceiling: the bars a reply of the exact truth fails, through the engine's own gates
+    (bring's goods-word gate leaves rows unasked). A bar listed here no model can pass until the engine changes."""
+    out = {}
+    for bench in benches:
+        scored = [(r, want_row(bench, r, root) if asked(bench, r) else None, want_row(bench, r, root))
+                  for r in bench_rows(bench, root)]
+        out[bench] = [f"{b['bar']}: {b['got']}/{b['n']} (need {b['need']})" for b in score(bench, scored) if not b["ok"]]
+    return out
+
+
 def plan(grid: dict, root: str, price: dict | None = None) -> dict:
     """Calls and an upper-ish cost estimate: prompt tokens as characters / 3.5, completion 40 tokens thinking off and
     think_tokens / 3 thinking on (a thought rarely fills its room). Pricing from OpenRouter's list."""
@@ -388,7 +400,7 @@ def plan(grid: dict, root: str, price: dict | None = None) -> dict:
         pp, pc = price.get(cell["model"], (None, None))
         p["usd"] = None if pp is None or p["usd"] is None else p["usd"] + pt * pp + ct * pc
     total = sum(p["usd"] for p in per.values() if p["usd"] is not None)
-    return {"cells": dict(per), "calls": sum(p["calls"] for p in per.values()), "usd_estimate": round(total, 4),
+    return {"unreachable": {b: v for b, v in ceilings(grid["benches"], root).items() if v}, "cells": dict(per), "calls": sum(p["calls"] for p in per.values()), "usd_estimate": round(total, 4),
             "unpriced": sorted(c for c, p in per.items() if p["usd"] is None)}
 
 
@@ -401,13 +413,17 @@ def run(grid: dict, out: str, cap: float, root: str = ROOT, key: str | None = No
     seen, spent = _done(out)
     todo = [j for j in jobs(grid, root) if (j[0]["cell"], j[1], j[2]["id"], j[3]) not in seen]
     minds = {c["cell"]: client(grid, c, key) for c in cells(grid)}
-    lock, state = threading.Lock(), {"spent": spent, "stopped": 0, "asked": 0}
+    stall_s = grid.get("stall_s", 180)
+    lock = threading.Lock()
+    state = {"spent": spent, "stopped": 0, "asked": 0, "ok_at": time.monotonic(), "stalled": False}
     files = {}
 
     def one(job):
         cell, bench, r, rep = job
         with lock:
-            if state["spent"] >= cap:
+            # a hard cap, and a stall stop: no answered call for stall_s seconds (a dead key, a provider gone)
+            if state["spent"] >= cap or state["stalled"] or time.monotonic() - state["ok_at"] > stall_s:
+                state["stalled"] = state["stalled"] or state["spent"] < cap
                 state["stopped"] += 1
                 return
         mind = minds[cell["cell"]]
@@ -428,6 +444,8 @@ def run(grid: dict, out: str, cap: float, root: str = ROOT, key: str | None = No
         with lock:
             state["spent"] += rec.get("cost") or 0
             state["asked"] += 1
+            if rec.get("error") is None:
+                state["ok_at"] = time.monotonic()
             if p not in files:
                 os.makedirs(os.path.dirname(p), exist_ok=True)
                 files[p] = open(p, "a")
@@ -441,7 +459,8 @@ def run(grid: dict, out: str, cap: float, root: str = ROOT, key: str | None = No
     finally:
         for f in files.values():
             f.close()
-    return {"asked": state["asked"], "not_sent_at_cap": state["stopped"], "usd_spent_total": round(state["spent"], 4)}
+    return {"asked": state["asked"], "not_sent": state["stopped"], "stalled": state["stalled"],
+            "usd_spent_total": round(state["spent"], 4)}
 
 
 # ---- read ----------------------------------------------------------------------------------------------------------
@@ -493,8 +512,14 @@ def read(out: str, root: str = ROOT) -> dict:
                  usd_per_1k=round(cost / calls * 1000, 4) if calls else None, latency_p50=_pct(lat, .5),
                  latency_p95=_pct(lat, .95), reasoning_tokens_mean=round(sum(rt) / len(rt), 1) if rt else None,
                  accuracy=round(sum(v["right"] for v in benches.values()) / max(1, sum(v["scored"] for v in benches.values())), 4),
-                 roles={"reading": {"earned": complete and not ship_fail and cell["prompts"] == "main",
-                                    "failed": ship_fail, "complete": complete},
+                 roles={"reading": {"earned": complete and not ship_fail and cell["prompts"] == "main"
+                                    and cell["think"] == "off", "failed": ship_fail, "complete": complete,
+                                    # Steering 03:01Z: other prompts are spent here; thinking also needs the world's
+                                    # latency bar (32B thinking-off line-to-reply p95 + 0.3 s), which no bench measures
+                                    **({"not_earnable": "prompts other than main earn nothing on spent benches"}
+                                       if cell["prompts"] != "main" else
+                                       {"not_earnable": "thinking needs the latency bar in a world"}
+                                       if cell["think"] != "off" else {})},
                         "unlocks": sorted(b for b, v in benches.items() if v["pass"]
                                           and any(not x["ships"] for x in v["bars"]))})
         res.append(c)
@@ -504,8 +529,11 @@ def read(out: str, root: str = ROOT) -> dict:
     verdict = {"ablate": ABLATE, "cells": [{k: c[k] for k in ("cell", "model", "think", "prompts", "body", "roles")}
                                            for c in res]}
     json.dump(verdict, open(os.path.join(out, "verdict.json"), "w"), indent=1)
+    summary["unreachable"] = {b: v for b, v in ceilings(grid["benches"], root).items() if v}
     with open(os.path.join(out, "table.md"), "w") as f:
         f.write(table(res, grid["benches"]))
+        for b, v in summary["unreachable"].items():
+            f.write(f"\nNo model can pass on {b} as the engine stands (a perfect reader fails): {'; '.join(v)}\n")
     return summary
 
 

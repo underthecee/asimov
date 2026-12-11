@@ -69,8 +69,10 @@ def test_routes_are_earned_or_say_why_not(tmp_path, monkeypatch, dry):
             "voice": {"url": dry, "model": "v", "unchecked": "speed probe"}}
     path = tmp_path / "routes.json"
     path.write_text(json.dumps(good))
+    with pytest.raises(SystemExit, match="research worlds only"):  # unchecked needs the launch's word
+        roles.apply(LLMMind(dry, "m"), str(path))
     mind = LLMMind(dry, "m")
-    rec = roles.apply(mind, str(path))
+    rec = roles.apply(mind, str(path), unchecked_ok=True)
     assert mind.routes["reading"].model == "r" and mind.routes["reading"].server == body
     assert mind.routes["reading"].api_key == "secret" and "secret" not in json.dumps(rec)
     assert rec["roles"]["voice"] == {"model": "v", "unchecked": "speed probe"}
@@ -86,7 +88,7 @@ def test_routes_are_earned_or_say_why_not(tmp_path, monkeypatch, dry):
     for spec in bad:
         path.write_text(json.dumps(spec))
         with pytest.raises(SystemExit):
-            roles.apply(LLMMind(dry, "m"), str(path))
+            roles.apply(LLMMind(dry, "m"), str(path), unchecked_ok=True)
 
 
 @rows_needed
@@ -167,3 +169,36 @@ def test_a_dry_run_walks_every_bench_and_resumes(tmp_path):
     assert sum(1 for _ in open(ablate._path(out, ablate.cells(grid)[0], "asks"))) == n
     p = ablate.plan(grid, ablate.ROOT, price={"dry/m": (1e-7, 1e-6)})
     assert p["calls"] == sum(c["calls"] for c in s["cells"]) and p["usd_estimate"] > 0
+
+
+def test_live_takes_routes_only_for_an_llm_mind_and_unchecked_never_in_sandbox(tmp_path):
+    from asiimov import live
+    (tmp_path / "r.json").write_text("{}")
+    with pytest.raises(SystemExit, match="--mind llm"):
+        live.main(["--out", str(tmp_path / "w"), "--routes", str(tmp_path / "r.json")])
+
+
+@rows_needed
+def test_ceilings_flag_what_no_model_can_pass():
+    c = ablate.ceilings(list(ablate.BENCHES))
+    assert {b for b, v in c.items() if v} == {"bring"}
+    assert c["bring"] == ["yes held as the row's: 38/60 (need >= 57/60)"]
+
+
+@rows_needed
+def test_thinking_and_plain_cells_earn_nothing(tmp_path):
+    grid = {"api": "openrouter", "url": "x", "models": [{"name": "t", "model": "truth"}], "think": ["off", "low"],
+            "prompts": ["main", "plain"], "benches": ["asks"]}
+    out = tmp_path / "run"
+    for cell in ablate.cells(grid):
+        p = ablate._path(str(out), cell, "asks")
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w") as f:
+            for r in ablate.bench_rows("asks"):
+                f.write(json.dumps({"id": r["id"], "rep": 0, "raw": json.dumps({"come": r["want"]}), "error": None,
+                                    "latency_s": 0.1}) + "\n")
+    (out / "grid.json").write_text(json.dumps(grid))
+    got = {c["cell"]: c["roles"]["reading"] for c in ablate.read(str(out))["cells"]}
+    assert all(not v["failed"] for v in got.values())
+    assert [k for k, v in got.items() if v["earned"]] == ["t.off.main"]
+    assert "latency" in got["t.low.main"]["not_earnable"] and "spent" in got["t.off.plain"]["not_earnable"]

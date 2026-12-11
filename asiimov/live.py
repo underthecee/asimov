@@ -1599,6 +1599,8 @@ def main(argv=None):
     ap.add_argument("--no-warm-up", action="store_true", help="skip the one short call to each model server at start")
     ap.add_argument("--routes", help="roles: a routes.json sending a role of calls (reading, decide, voice, turn) to a "
                                      "model of its own (asiimov.roles); a reading route needs a passing ablate verdict")
+    ap.add_argument("--routes-unchecked", action="store_true", help="roles: allow routes with no bench (decide, voice, "
+                    "turn) in a research world; refused with --sandbox (play worlds take one only on joon's word)")
     ap.add_argument("--profile", help="a model gate profile (python -m asiimov.gate read): what this --mind llm model "
                                       "earned; refused for any other model. None: as before the gate")
     args = ap.parse_args(argv)
@@ -1638,7 +1640,9 @@ def main(argv=None):
         from . import roles
         if kind != "llm":
             raise SystemExit("--routes is for --mind llm")
-        routes = roles.apply(mind, args.routes)
+        if args.routes_unchecked and args.sandbox:
+            raise SystemExit("--routes-unchecked is for research worlds, not --sandbox play worlds")
+        routes = roles.apply(mind, args.routes, unchecked_ok=args.routes_unchecked)
         print("routes: " + ", ".join(f"{k} -> {v['model']}" for k, v in routes["roles"].items()), file=sys.stderr,
               flush=True)
     if args.typed and args.consent == "mind":

@@ -11,7 +11,8 @@ routes.json names a client for each role it routes; a role it leaves out stays o
 A route is earned, not declared. A reading route needs a verdict (python -m asiimov.ablate read) in which the same
 model, asked with the same body, the engine's own prompts and thinking as the route sends it, passed every reading
 bench. The other roles have no automatic bench yet (their quality needs blind graders, L51), so a route for one must
-say why it runs unchecked, and runner.jsonl records that. Keys come from the environment and are never written.
+say why it runs unchecked, the launch must pass --routes-unchecked (research worlds only: never --sandbox, and a world
+for joon's play takes one only on joon's word), and runner.jsonl records that. Keys come from the environment and are never written.
 
 Client only, like answer_first and --profile: no world rule reads a route, every mind event records the model that
 answered, and replay serves the record. No --routes: every call is asked as before, byte for byte.
@@ -65,14 +66,19 @@ def earned(verdict_path: str, role: str, model: str, body: dict | None) -> dict:
             got = (cell.get("roles") or {}).get(role) or {}
             if got.get("earned"):
                 return {"verdict": os.path.basename(verdict_path), "sha256": hashlib.sha256(raw).hexdigest(),
-                        "cell": cell.get("cell")}
+                        "cell": cell.get("cell"), "think": cell.get("think"), "prompts": cell.get("prompts")}
             _bad(verdict_path, f"{model} with body {body or {}} did not earn {role}: failed {got.get('failed')}")
     _bad(verdict_path, f"no cell asked {model} with body {body or {}} and the engine's prompts")
 
 
-def apply(mind: LLMMind, path: str) -> dict:
-    """Build each route's client, check it is earned, and set mind.routes. Returns what runner.jsonl records."""
+def apply(mind: LLMMind, path: str, unchecked_ok: bool = False) -> dict:
+    """Build each route's client, check it is earned, and set mind.routes. Returns what runner.jsonl records.
+    An unchecked route (Steering 2026-12-11 03:01Z) is for research worlds only: refused unless the launch says so
+    (unchecked_ok), never in a play world without joon's word, and it counts toward no bar."""
     spec = load(path)
+    loose = sorted(role for role, r in spec.items() if "unchecked" in r)
+    if loose and not unchecked_ok:
+        _bad(path, f"unchecked routes ({', '.join(loose)}) are for research worlds only: launch with --routes-unchecked")
     with open(path, "rb") as f:
         rec = {"name": os.path.basename(path), "sha256": hashlib.sha256(f.read()).hexdigest(), "roles": {}}
     routes = {}
