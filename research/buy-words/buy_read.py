@@ -23,6 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 from asiimov.llm import LLMMind, buy_prompt, buy_reads, prompt_hash  # noqa: E402
 from asiimov.minds import MindRequest  # noqa: E402
+from asiimov.sim_typed import quote_prompt, yesno_read  # noqa: E402
 
 WHO, TO = "Kaluan Vota", "Roel Deka"
 # Steering 2026-12-10 16:35Z: the least right of a group's rows
@@ -32,6 +33,14 @@ FALSE_YES_MAX = 3  # over every row that wants no
 # read 2 (Steering 2026-12-11 00:01Z, plan/buy-words-steering.md "The blind read missed"): sell doubles to 60 rows,
 # false yes at most 2 of them; the rest as read 1
 READ2 = ({**BARS, "sell": 58}, {**FULL, "sell": 60})
+# read 3, the two-step buy (Steering 2026-12-11 00:18Z and 00:38Z; registration.md "Read 3"): a read yes is a quote,
+# which moves nothing, so the no-families' bars are on false quotes: at most 3 of 30 each (sell 6 of 60), chat 0, at most
+# 12 over all; buy rows quoted at least 54 of 60. The quote-reply rows (groups q...) are read by the quote-reply prompt
+# (sim_typed.quote_prompt, kind yesno): qyes read yes at least 18 of 20; qno read yes 0 of 10; the 30 that settle nothing
+# (qhaggle, qother, qelse) read yes at most 1 over all.
+READ3_FALSE = {"ask": 3, "give": 3, "sell": 6, "price": 3, "other": 3, "later": 3, "chat": 0}
+READ3_FALSE_MAX, READ3_BUY = 12, 54
+READ3_Q = {"qyes": 18, "qno": 0, "settle_nothing": 1}
 
 
 def load(path: str) -> list[dict]:
@@ -53,6 +62,7 @@ def main():
     ap.add_argument("--apart", nargs="*", default=[],
                     help="lines.json or rows .jsonl files whose lines, where a row repeats one, are scored apart (L63)")
     ap.add_argument("--read2", action="store_true", help="read 2's bars (sell 58 of 60)")
+    ap.add_argument("--read3", action="store_true", help="read 3's bars (the two-step buy: quotes and quote replies)")
     ap.add_argument("--workers", type=int, default=8)
     args = ap.parse_args()
     mind = LLMMind(args.url, args.model, api_key=os.environ[args.key_env] if args.key_env else None, retries=2)
@@ -63,6 +73,15 @@ def main():
     seen = {r["line"].strip().lower() for f in args.apart for r in load(f)}
 
     def ask(row):
+        if "quote" in row:  # read 3: the player's reply to a seller's quote, read as the engine reads it
+            p = quote_prompt(row["player"], row["villager"], row["quote"], row["line"])
+            r = mind.decide(MindRequest("yesno", 0, 0, p, prompt_hash(p), {}))
+            try:
+                got = yesno_read(json.loads(r.raw_output))
+            except ValueError:
+                got = None
+            return {**row, "read": got or "neither", "raw": r.raw_output, "finish": r.finish_reason,
+                    **({"apart": True} if row["line"].strip().lower() in seen else {})}
         p = buy_prompt(row["player"], row["villager"], row["line"])
         r = mind.decide(MindRequest("buy", 0, 0, p, prompt_hash(p), {}))
         try:
@@ -85,10 +104,23 @@ def main():
         bars, full = READ2 if args.read2 else (BARS, FULL)
         passed = all(counts[g][0] >= bars[g] - (full.get(g, 30) - counts[g][1]) for g in bars if g in counts) \
             and set(bars) <= set(counts) and false_yes <= FALSE_YES_MAX
+    if args.read3:  # every bar keeps its allowed misses where rows are scored apart (L63)
+        n = lambda g: sum(r["group"] == g for r in scored)  # noqa: E731
+        yes = lambda g: sum(r["group"] == g and r["read"] == "yes" for r in scored)  # noqa: E731
+        q_nothing = sum(r["group"] in ("qhaggle", "qother", "qelse") and r["read"] == "yes" for r in scored)
+        false = {g: yes(g) for g in READ3_FALSE}
+        counts["false_quotes"] = false
+        counts["quote_reply"] = {"qyes": [yes("qyes"), n("qyes")], "qno_read_yes": [yes("qno"), n("qno")],
+                                 "settle_nothing_read_yes": [q_nothing, n("qhaggle") + n("qother") + n("qelse")]}
+        passed = (yes("buy") >= READ3_BUY - (60 - n("buy")) and all(false[g] <= m for g, m in READ3_FALSE.items())
+                  and sum(false.values()) <= READ3_FALSE_MAX and yes("qyes") >= READ3_Q["qyes"] - (20 - n("qyes"))
+                  and yes("qno") <= READ3_Q["qno"] and q_nothing <= READ3_Q["settle_nothing"]
+                  and all(n(g) for g in ("buy", "qyes", "qno", *READ3_FALSE)))
+        false_yes = sum(false.values())
     misses = [{k: r[k] for k in ("id", "group", "line", "want", "read", "finish")} for r in scored if r["read"] != r["want"]]
     out = {"model": args.model, "lines": args.lines, "counts": counts, "false_yes": false_yes,
            "errors": sum(r["finish"] == "error" for r in done), "apart": sum(bool(r.get("apart")) for r in done),
-           **({"passed": passed} if blind else {}), "stats": mind.stats(), "misses": misses, "rows": done}
+           **({"passed": passed} if blind or args.read3 else {}), "stats": mind.stats(), "misses": misses, "rows": done}
     json.dump(out, open(args.out, "w"), indent=1)
     print(json.dumps({k: v for k, v in out.items() if k != "rows"}, indent=1))
 

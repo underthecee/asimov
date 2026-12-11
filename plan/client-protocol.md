@@ -68,11 +68,14 @@ It gets:
   no receipt, unless another act toward them came between or an hour of the world (6 ticks) has passed. The `agree`,
   `decline`, `give_food`, `give_coin` and `settle` acts are unchanged, so a client may keep or drop their chips;
   paying a debt back, an offer, a sale and handing a thing are not read from words.
-  buy-words: in a world whose talk stake holds `buy` (--typed-buy; not in --sandbox), a typed line that asks to buy
-  food is answered as a chip's `wants_to_buy_food` is: the `reply` carries `answer`, and a yes writes the same `deal`
-  (`move` `wants_to_buy_food`, `food` 1, `coin` the stall's price as the line was said) with `typed: 1`. With
-  `hands` on too, coin the same line handed the seller counts toward the price. Nothing new is sent, and a client
-  that shows a chip's sale shows this one.
+  buy-words (the two-step buy, engine 106): in a world whose talk stake holds `buy` (--typed-buy; in --sandbox since the two-step buy, new worlds only),
+  a typed line that asks to buy food, where the villager would sell, is answered by the villager's quote ("I can sell
+  you 1 food for N coin. Do you want it?") and nothing moves. The quote is an ask aimed at the body, as a villager's
+  own ask is: an `ask` event with `action` `sell_to` (and its `price`), and an entry in the view's `asks` with that
+  action. The body's `agree` (chip, or with `answers` a typed yes) buys it: the same `deal` as a chip's sale (`move`
+  `wants_to_buy_food`, `food` 1, `coin`), with `typed: 1`. `decline`, silence for its hour, or a release ends it with
+  the seller's receipt for `sell_to` ("declined" or "not taken") and moves nothing. A typed yes naming less coin than
+  is due is refused ("price"). With `hands` on too, coin the buy line handed the seller counts toward the price.
 - `events` backlog and `tick` messages carrying only events it would witness: its own, those naming it
   (`data.with`, `to`, `target` or `household`), public ones (`fire`), and, on the tick they happen,
   those by people at its place. Of another villager's events it gets only what that villager does in

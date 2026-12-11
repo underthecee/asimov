@@ -125,9 +125,9 @@ def test_every_row_is_whole():
         assert row["starts"] is None or row["starts"] in S.STEP_DOS, name
         assert set(row["reasons"]) <= set(REASONS), (name, set(row["reasons"]) - set(REASONS))
         assert set(row["words"].get("told", {})) <= set(row["reasons"]), name  # the narrator tells only what can happen
-    for group in (verbs.ANY_ACT, verbs.PLAYER_ONLY, verbs.OFFERED, verbs.OWN_TURN):
+    for group in (verbs.ANY_ACT, verbs.PLAYER_ONLY, verbs.OFFERED, verbs.OWN_TURN, verbs.QUOTE_END):
         assert set(group) <= set(REASONS)
-    used = set(verbs.ANY_ACT) | set(verbs.PLAYER_ONLY) | set(verbs.OFFERED) | set(verbs.OWN_TURN) \
+    used = set(verbs.ANY_ACT) | set(verbs.PLAYER_ONLY) | set(verbs.OFFERED) | set(verbs.OWN_TURN) | set(verbs.QUOTE_END) \
         | {w for r in VERBS.values() for w in r["reasons"]}
     assert used == set(REASONS), set(REASONS) - used  # and no reason has words but no verb
 

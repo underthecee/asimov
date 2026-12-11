@@ -114,6 +114,8 @@ func _init() -> void:
 	check(Card.cues(sl, "Ari Kaor") == [["H", "hide this"]], "asleep cues")
 	check(Card.cues(v, "Ari Kaor")[1] == ["Enter", "talk to Ari Kaor"] and Card.cues(v, "")[1] == ["Enter", "talk"]
 			and Card.cues(v, "")[-1] == ["H", "hide this"] and Card.cues(v, "").size() == 4, "awake cues")
+	check(Card.cues(v, "", true, true)[1] == ["Enter", "talk · give · answer"]
+			and Card.cues(v, "", true, true)[2] == ["E", "use · work"], "words-only + typed-acts arrival cues")
 	check(not "The keys work once you wake." in Card.lines(me, fam, v, [], names, DAY).map(func(l): return l[0]), "awake keys line")
 
 	# what waits: an ask first, at most three, in order

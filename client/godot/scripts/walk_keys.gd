@@ -26,6 +26,22 @@ static func live_speed(walk_per_tick: int, tps: float, pull_min := 1.0) -> float
 	return minf(float(walk_per_tick) * eff_tps, MAX_TILES_S)
 
 
+static func world_stride(welcome: Dictionary) -> float:
+	## stride-1 (engine 99): real-clock tiles/s from `welcome.world.stride`, or 0.0 in a world without stride.
+	var w = welcome.get("world", {})
+	if w is Dictionary and typeof(w.get("stride")) in [TYPE_INT, TYPE_FLOAT]:
+		return maxf(0.0, float(w["stride"]))
+	return 0.0
+
+
+static func walk_speed(walk_per_tick: int, tps: float, stride: float, clean: bool, clean_cap := 7.0) -> float:
+	## Tiles a second to draw a held walk at: in a stride-1 world, never faster than `stride` (and capped at
+	## `clean_cap` in the clean view or MAX_TILES_S in panels); elsewhere, live_speed / speed as before.
+	if stride > 0.0:
+		return minf(stride, clean_cap if clean else MAX_TILES_S)
+	return minf(live_speed(walk_per_tick, tps), clean_cap) if clean else speed(walk_per_tick, tps)
+
+
 static func step(pos: Vector2, dir: Vector2i, tiles: float, bounds: Array) -> Vector2:
 	## `pos` moved `tiles` along `dir` (each of x and y is -1, 0 or 1). The engine counts tiles along x plus
 	## tiles along y, so a diagonal splits the distance between them. Kept on the map (`bounds`: x0, y0, x1, y1).
