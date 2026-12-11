@@ -2,8 +2,9 @@
 talk stake's key `interpret` (off by default, outside --sandbox), every line the player's body says to a villager, and
 every villager's reply to that body, is read by asiimov.interpret's one reading: filed as the line is said, sent at the
 next commit off the critical path (no reply waits on it), and landed two ticks on as a `mind_interpret` event that
-moves nothing. A reading not back by then lands as `late`, so it never holds a tick; the log keeps what happened, and a
-replay serves it from the record, byte for byte. The rows these readings make are tuning data only, never blind rows
+moves nothing. A reading not back by then lands as `late`, so it never holds a tick (but with two-way's key the reading
+of a player's line, which books, waits for its reply); the log keeps what happened, and a replay serves it from the
+record, byte for byte. The rows these readings make are tuning data only, never blind rows
 (L62). A world without the key never runs a line of this, and its state and log are as before."""
 import json
 from dataclasses import asdict
@@ -69,8 +70,13 @@ class Interpret:
                 if c["state"] != "open":
                     continue
                 side = "speaker" if c["by"] == speaker["id"] else "listener"
-                slots = self._interp_slots(c.get("at"), c["due"] if c["due"] is not None else self.state["tick"],
+                slots = self._interp_slots(c.get("at") if c.get("tw") != "soon" else None,
+                                           c["due"] if c["due"] is not None else self.state["tick"],
                                            c.get("place"), speaker, listener)
+                if c.get("tw") in ("day", "soon"):  # two-way: a day's waking hours name no hour, and G2's window no day
+                    slots["hour"] = "not said"
+                    if c["tw"] == "soon":
+                        slots["day"] = "not said"
                 if c["kind"] == "come":
                     items.append({"kind": "promise", "by": side, "what": "visit", "count": 1, **slots})
                 for g in GOODS:
@@ -116,7 +122,9 @@ class Interpret:
     def _interp_fly(self) -> dict:
         """Called only by Sim._commit, beside the vow readings: sends every filed reading not out yet, and returns
         those due now as {line event: (request, reply)}. One not back by its due tick lands as `late` (no words), so
-        a slow server never holds the tick; a replay serves each, `late` or not, from the record."""
+        a slow server never holds the tick; a replay serves each, `late` or not, from the record. two-way (check 1
+        v4-7): with the key `twoway`, the reading of a player's line books what it reads, so it waits for its reply at
+        its due tick, as G2's vow reading does: a slow server holds that tick rather than lose the player's word."""
         st, tick = self.state, self.state["tick"]
         filed = st.get("interpreting", {})
         for key in sorted((k for k in filed if int(k) not in self._ifut), key=int):
@@ -126,7 +134,8 @@ class Interpret:
             f, eid = filed.pop(key), int(key)
             req = MindRequest(**json.loads(f["req"]))
             fut = self._ifut.pop(eid)
-            if self.expected is None and (fut.cancelled() or not fut.done()):
+            if self.expected is None and (fut.cancelled() or not fut.done()) \
+                    and not (req.attempt == INTERPRET_LINE and self._twoway()):
                 fut.cancel()
                 due[eid] = (req, MindReply("", getattr(self.mind, "model", "unknown"), {"temperature": 0}, "late"))
                 continue
@@ -143,9 +152,12 @@ class Interpret:
 
     def _interp_land(self, req: MindRequest, reply: MindReply, out):
         """A shadow reading lands: its mind event, citing the line it read, with what it read (empty where it was
-        out of form, failed or late). It moves nothing."""
+        out of form, failed or late). It moves nothing, unless the key `twoway` is on: then a reading of a player's
+        line books the player's own promise in it (TwoWay._tw_land)."""
         v = req.view["interpret"]
         read = interpret_read(out, v["where"]) if reply.finish_reason not in ("error", "late") else None
         data = {"kind": "interpret", "attempt": req.attempt, "line": v["line"], "speaker": v["speaker"],
                 "listener": v["listener"], "filed": req.tick, "read": read or {}}
-        self._emit_mind(req, reply, data, [v["line"]], tokens(req.prompt))
+        rid = self._emit_mind(req, reply, data, [v["line"]], tokens(req.prompt))
+        if req.attempt == INTERPRET_LINE and self._twoway():  # two-way, step 1: the player's own promise books
+            self._tw_land(v, read, rid, req.tick)

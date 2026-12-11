@@ -60,7 +60,11 @@ TALK_WHY = {"food": "you have no food to spare", "coin": "they don't have {price
 # consent nature: today's roll answers, and the prompt offers only that answer; mind: the mind picks yes or no.
 TALK_DEFAULTS = {"consent": "nature", "min_food": 2, "min_affinity": -300, "yes_per_day": 1, "yes_per_day_kin": 2,
                  "no_wait_ticks": 12, "typed": 0, "hungry_at": 550, "think": 0, "answers": 0, "hands": 0, "buy": 0,
-                 "interpret": 0}  # interpret, step 1: the shadow reading of every line between the player and a villager (Interpret)
+                 "interpret": 0, "twoway": 0}  # interpret, step 1: the shadow reading of every line between the player and a villager (Interpret)
+# twoway (two-way, step 1; Steering 2026-12-11 06:22Z, point 3): 1, with `interpret` and the `contracts` stake, has the reading of
+#   a player's line book the player's own promise to come or to bring food or coin, at a clock hour, on a day or by
+#   bedtime tomorrow, at a place, a home or with the villager (sim_twoway.py); a slot the world can't hold books nothing
+#   and is said in the villager's tail for the hour after.
 # typed-acts (engine 100): answers 1: a typed yes or no to a villager's standing ask is the player's agree or decline;
 #   hands 1: a typed gift of food or coin is handed over as it is said (sim_typed.py). Each needs typed.
 # buy (buy-words; joon 2026-12-10 16:23Z: "if i ask people to buy food, they just give me food"): 1 in a typed world

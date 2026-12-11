@@ -17,6 +17,8 @@ from .sim import (
     offer_empty, offer_side_ok,
 )
 from .sim_voice import plea_back_says, plea_says
+from .interpret import INTERPRET_LINE
+from .sim_twoway import HOUR_TICKS, TW_GOODS, TW_WHY, TW_WINDOWS
 from .things import FIXTURES, GROWN, THINGS
 from .worldmap import REACH, SEE, near, on_map, own_tiles, place_at, slot, tile_at, travel_ticks
 
@@ -559,13 +561,16 @@ def contract_violations(sim: Sim) -> list[str]:
               and any(c["state"] == "open" for c in r["clauses"]))
         for c in r["clauses"] if ok else []:
             come = c["kind"] == "come"  # G2: a promise to come hands nothing over and falls due at a bedtime
-            ok = ok and c["kind"] in KINDS and {c["by"], c["to"]} == set(r["parties"]) and offer_side_ok(c["what"]) \
-                and offer_empty(c["what"]) == come and (not come or (cfg.get("vows") == 1 and (
-                    len(r["clauses"]) == 1 or _mine_ok(r["clauses"], cfg))))
-            ok = ok and ("mine" not in c or (c is r["clauses"][-1] and _mine_ok(r["clauses"], cfg))) \
-                and (c["state"] != "void" or (c.get("mine") == 1 and r["clauses"][0]["state"] == "broken"
-                                              and c["event"] == r["clauses"][0]["event"]))
-            if "at" in c or "place" in c or "time" in c:  # plans-1: a come's slots, only with `plans`: a time, a place
+            if "tw" in c:  # two-way: the player's own word, by its own rule
+                ok = ok and _tw_ok(sim, r, c, ev) and c["state"] in ("open", "done", "broken")
+            else:
+                ok = ok and c["kind"] in KINDS and {c["by"], c["to"]} == set(r["parties"]) and offer_side_ok(c["what"]) \
+                    and offer_empty(c["what"]) == come and (not come or (cfg.get("vows") == 1 and (
+                        len(r["clauses"]) == 1 or _mine_ok(r["clauses"], cfg))))
+                ok = ok and ("mine" not in c or (c is r["clauses"][-1] and _mine_ok(r["clauses"], cfg))) \
+                    and (c["state"] != "void" or (c.get("mine") == 1 and r["clauses"][0]["state"] == "broken"
+                                                  and c["event"] == r["clauses"][0]["event"]))
+            if "tw" not in c and ("at" in c or "place" in c or "time" in c):  # plans-1: a come's slots, only with `plans`: a time, a place
                 # of the map, and (plan-hours) the time of day the words named, whose window holds the time
                 # (plans-2b: and a promise to bring's, only with `plans_bring`)
                 ok = ok and (come or cfg.get("plans_bring") == 1) and cfg.get("plans") == 1 and type(c.get("at")) is int \
@@ -587,6 +592,21 @@ def contract_violations(sim: Sim) -> list[str]:
         if c is None or c["state"] != "open" or c["by"] != aid or c["to"] != ov["target"]:
             out.append(f"agent {aid} deliver errand {ov} with no open clause")
     return out
+
+
+def _tw_ok(sim: Sim, r: dict, c: dict, ev: Event) -> bool:
+    """two-way, step 1: a clause on the player's own word, only with the talk key `twoway`: alone in its record, owed
+    by the body that said it (the contract's actor) to the other party, a come or a promise to bring food or coin, in
+    one window: a clock hour (`at` on the hour, due an hour on), a day's waking hours (at most a day long), or G2's (by
+    a bedtime); at a place of the map or a home, or with the other wherever they are."""
+    at, due = c.get("at"), c.get("due")
+    return sim._talk_params().get("twoway") == 1 and len(r["clauses"]) == 1 and c["by"] == ev.actor \
+        and {c["by"], c["to"]} == set(r["parties"]) and c["kind"] in ("come", "hand") and offer_side_ok(c["what"]) \
+        and offer_empty(c["what"]) == (c["kind"] == "come") and set(c["what"]) <= set(TW_GOODS) \
+        and c["tw"] in TW_WINDOWS and type(at) is int and type(due) is int and at < due \
+        and (c["tw"] != "hour" or (at % HOUR_TICKS == 0 and due == at + PLAN_WAIT)) \
+        and (c["tw"] != "day" or due - at <= TICKS_PER_DAY) and "mine" not in c \
+        and ("place" not in c or c["place"] in sim.map["places"])
 
 
 def _mine_ok(clauses, cfg) -> bool:
@@ -695,7 +715,8 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
     and only a "couldn't" carries why it couldn't, `short`); and a `mended` cites a `breach` of its actor's to the same one,
     hands over exactly what that left owed, gives back half its cost, and mends it once. And what the rules leave
     to the player (Review at #136; Steering 2026-12-03 23:50Z): a player's own word, the clause its body owes of a
-    contract that body offered, is handed over only by the player's `settle` and has no `missed`; a clause its
+    contract that body offered, is handed over only by the player's `settle` and has no `missed` (two-way: but a
+    promise to bring to a place, waited out there alone with the goods, is owed past its hour, why "alone"); a clause its
     body owed before the player took it has, within IDLE_TICKS of the player's last order, no `kept` but by
     `settle`, no `missed` but why "held" and no `breach` but one its nature had decided; and a `missed` says
     "held" only then. free-body: where the hold is free that hour never ends (_free_log)."""
@@ -721,8 +742,14 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
                 and not (by.kind == "mind_hands" and by.data.get("with") == e.actor)
             waits = own or (held and fresh)
             # plans-2a: the player's half of a meeting is judged by rule, by what the villager saw
-            ruled = e.kind in ("kept", "breach") and con.kind == "contract" \
-                and 0 <= d.get("clause", -1) < len(con.data["clauses"]) and con.data["clauses"][d["clause"]].get("mine") == 1
+            cl = con.data["clauses"][d["clause"]] if con.kind == "contract" \
+                and 0 <= d.get("clause", -1) < len(con.data["clauses"]) else {}
+            ruled = e.kind in ("kept", "breach") and (cl.get("mine") == 1  # two-way: and a come on the player's own word
+                                                      or (cl.get("tw") is not None and cl["kind"] == "come"))
+            # two-way (check 1 v4-7): and the player's own promise to bring to a place, that the body stood at with the
+            # goods and the other never came to: owed past its hour with no due time (plans-2b's wait alone)
+            ruled = ruled or (e.kind == "missed" and cl.get("tw") is not None and cl["kind"] == "hand" and "place" in cl
+                              and d.get("why") == "alone" and d.get("due") is None and e.tick > cl["due"])
             if ruled:
                 pass
             elif (e.kind == "kept" and waits and by_rule) or (e.kind == "missed" and (own or (d.get("why") == "held") != waits)) \
@@ -773,6 +800,32 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
                                               or not plan_named(c["place"], mind.data.get("line", ""), rep.data["says"]))) \
                         or not (named or ("place" in c and "time" not in c and at - e.tick < TICKS_PER_DAY // 2)):
                     out.append(f"event {e.id}: a promise to come whose place or time its reading didn't name")
+        elif e.kind == "contract" and d.get("twoway") is not None:
+            # two-way, step 1: a promise on the player's own word cites the line its body said to the other party and
+            # the reading of that line, which read, sure, a promise by the speaker of what the one clause holds; owed
+            # by the body to the one it said it to, open
+            line, mind = (events[e.parents[0]], events[e.parents[1]]) if len(e.parents) == 2 else (None, None)
+            rd = (mind.data.get("read") or {}) if mind is not None else {}
+            c = d["clauses"][0] if len(d["clauses"]) == 1 else {}
+            want = {} if rd.get("what") in ("visit", "meeting") else \
+                {rd.get("what"): int(rd["count"])} if rd.get("what") in TW_GOODS and str(rd.get("count")).isdigit() else None
+            if line is None or line.kind != "said" or line.actor != e.actor or line.data.get("with") != d["with"] \
+                    or mind.kind != "mind_interpret" or mind.id != d["twoway"] or mind.data.get("line") != line.id \
+                    or mind.data.get("attempt") != INTERPRET_LINE or mind.data.get("speaker") != e.actor \
+                    or (rd.get("sure"), rd.get("act"), rd.get("by")) != ("clear", "promises", "speaker") \
+                    or d["parties"] != [e.actor, d["with"]] or want is None or c.get("what") != want \
+                    or (c.get("by"), c.get("to"), c.get("kind"), c.get("state"), c.get("event")) \
+                    != (e.actor, d["with"], "come" if want == {} else "hand", "open", None) or c.get("tw") not in TW_WINDOWS \
+                    or _tw_released(events, line, e.id):
+                out.append(f"event {e.id}: a promise on the player's own word without its line and its reading's promise")
+        elif e.kind == "unheld":
+            # two-way, step 1: a promise that held nothing cites the line and its reading, and says why
+            line, mind = (events[e.parents[0]], events[e.parents[1]]) if len(e.parents) == 2 else (None, None)
+            if line is None or line.kind != "said" or line.actor != e.actor or d.get("line") != line.id \
+                    or mind.kind != "mind_interpret" or mind.data.get("line") != line.id \
+                    or mind.data.get("listener") != d.get("to") or d.get("why") not in TW_WHY \
+                    or (d["why"] == "released") != _tw_released(events, line, e.id):
+                out.append(f"event {e.id}: unheld {d}")
         elif e.kind == "contract" and d.get("bring") is not None:
             if not _bring_made(e, events):
                 out.append(f"event {e.id}: a promise to bring that its reply and its reading's fields don't hold")
@@ -963,6 +1016,15 @@ def free_violations(sim: Sim, start: int = 0) -> list[str]:
             if nxt is None or nxt.kind != "wake" or nxt.parents != [e.id] or not nxt.data.get("free"):
                 out.append(f"event {e.id}: a body held free slept and wasn't woken")
     return out
+
+
+def _tw_released(events, line: Event, upto: int) -> bool:
+    """two-way: whether the hold the player's line was said under (its `said` cites the act, the act its possess) was
+    released before event `upto`. A possess while a body is held releases it first, so every hold ends in a release."""
+    act = events[line.parents[0]] if line.parents else None
+    hold = act.parents[0] if act is not None and act.kind == "act" and act.origin == "player" and act.parents else None
+    return hold is None or any(x.kind == "release" and x.parents and x.parents[0] == hold
+                               for x in events[line.id + 1:upto])
 
 
 def release_violations(events, start: int, released: dict) -> list[str]:

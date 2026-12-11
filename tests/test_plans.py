@@ -467,6 +467,20 @@ def test_standing_a_villager_up_is_my_broken_word_and_meeting_them_by_the_next_d
     assert not sim.state["contracts"]["mending"]
 
 
+def test_a_late_come_with_a_place_and_time_is_claimed_at_that_place_and_time():
+    """Check 1 v4-7 at #244 (Steering 2026-12-11 09:45Z): a clause with `at` made good late is claimed, as its kept and
+    broke claims are, at the place and time promised, never "by bedtime" (its due, an hour after `at`, is no slot)."""
+    sim, me, t, mind = planning(mine=1)
+    v, c = halves(sim, me, t)
+    run_to(sim, v["due"] + 2)
+    t["override"] = {"do": "stay", "target": None, "place": "woods", "event": 0, "left": 60}  # it lingers in the woods
+    evs = run_to(sim, v["due"] + 40, {v["due"] + 3: GO})
+    (m,) = kinds(evs, "mended")
+    (cl,) = [x for x in t.get("claims", []) if x["origin"] == m.id]
+    assert cl["k"] == "late_come" and cl["x"] == "in the woods at dusk on Day 1", cl
+    assert cl["what"] == f"{me['name']} promised to come to me in the woods at dusk on Day 1 and came late"
+
+
 def test_a_stand_up_not_made_good_by_the_end_of_the_next_day_stays_broken():
     sim, me, t, mind = planning(mine=1)
     v, c = halves(sim, me, t)

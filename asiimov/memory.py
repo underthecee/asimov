@@ -371,7 +371,7 @@ def core_outcome(refs: list, agent: dict, state: dict) -> str:
             if c is None or c["state"] != "open":  # its other side broke, and this one fell away (Contracts._mine_after)
                 out.append("that promise no longer stands")
                 continue
-            when = "when we next meet" if c.get("owed") else plan_x(c, state["tick"], True)
+            when = "when we next meet" if c.get("owed") else plan_x(c, state["tick"], True, agents)
             if c["kind"] == "come":
                 verb = f"meet {t}" if "place" in c else f"come and find {t}" if not mine else f"go and find {t}"
             elif "at" in c:

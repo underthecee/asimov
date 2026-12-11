@@ -191,9 +191,14 @@ def due_words(due: int, ticks_per_day: int) -> str:
     return f"by {SLOTS.get(due % ticks_per_day, 'bedtime')} on {day_name(due, ticks_per_day)}"  # G2: a come's bedtime
 
 
-def plan_x(c: dict, now: int, said: bool = False) -> str:
-    """Contracts._plan_x at tick `now`: a clause's place and time in words (its due time where it has no `at`)."""
+def plan_x(c: dict, now: int, said: bool = False, agents: list | None = None) -> str:
+    """Contracts._plan_x at tick `now`: a clause's place and time in words (its due time where it has no `at`). A
+    two-way clause (`tw`) is worded by sim_twoway.tw_x: its hour, its day or G2's window, at a place or a home (a home
+    is named from `agents`)."""
     from .sim_base import TICKS_PER_DAY
+    if c.get("tw") is not None:
+        from .sim_twoway import tw_x
+        return tw_x(c, now, agents, said)
     if "at" not in c:
         return due_said(c["due"], now, TICKS_PER_DAY) if said else due_words(c["due"], TICKS_PER_DAY)
     days = c["at"] // TICKS_PER_DAY - now // TICKS_PER_DAY
@@ -549,20 +554,22 @@ class Contracts:
         if self._contract_params() is None or OWE_NOTHING not in tail:
             return tail
         mine = [f"You owe {sp['name']} {x}." for x in self._owed_said(a["id"], sp["id"])]
-        theirs = [f"{sp['name']} owes you {x}." for x in self._owed_said(sp["id"], a["id"])]
+        theirs = [f"{sp['name']} owes you {x}." for x in self._owed_said(sp["id"], a["id"])] + self._tw_comes(sp, a)
+        unheld = "".join(" " + x for x in self._tw_unheld_said(a, sp))  # two-way: and why a promise held nothing
         i_broke, they_broke = self._wronged(sp, a["id"]), self._wronged(a, sp["id"])
         if not (mine or theirs):
             if i_broke:
-                return tail.replace(OWE_NOTHING, "")
+                return tail.replace(OWE_NOTHING, unheld)
             # record-lines (c): "no promise stands between you and them" is false while the speaker's broken word to
             # the listener stands unmended (contract-1d's reason for "no deal stands between us"); the side that owes
             # nothing is said, as below
-            return tail.replace(OWE_NOTHING, f" You owe {sp['name']} nothing.") if they_broke else tail
+            return tail.replace(OWE_NOTHING, f" You owe {sp['name']} nothing.{unheld}") if they_broke \
+                else tail.replace(OWE_NOTHING, OWE_NOTHING + unheld) if unheld else tail
         if mine:
             tail = tail.replace(HELD_NO, HELD_NO_OWING)
         said = mine + ([STANDS] if mine else [] if i_broke else [f"You owe {sp['name']} nothing."]) \
             + (theirs or ([] if they_broke else [f"{sp['name']} owes you nothing."]))
-        return tail.replace(OWE_NOTHING, " " + " ".join(said))
+        return tail.replace(OWE_NOTHING, " " + " ".join(said) + unheld)
 
     def _own_promises(self, a: dict) -> list | None:
         """own-promises (Steering 2026-12-08 08:15Z, after the real-minds rerun on 78): the lines of an answer's
@@ -960,6 +967,11 @@ class Contracts:
         return _clamp(self._contract_params()["keep_base"] + (tr["honesty"] - 500) // 4
                       + (tr["conscientiousness"] - 500) // 8 + affinity // 8)
 
+    @staticmethod
+    def _tw_come(c: dict) -> bool:
+        """two-way: whether clause `c` is a come on the player's own word, which only the key `twoway` books."""
+        return c.get("tw") is not None and c["kind"] == "come"
+
     def _own_word(self, rec: dict, c: dict) -> bool:
         """Whether clause `c` is a player's own word: owed by the body that made the offer (the `contract` event's
         actor; only a player's offer opens a contract), while a player holds that body. It is the player's to keep,
@@ -1208,7 +1220,10 @@ class Contracts:
                        "" if come else said)
         if self._relay() is not None:
             due = clause["due"]  # (the due time the contract was made with: a missed one's later due isn't kept)
-            self._claim(w, o, "late_come" if come else "late", mid, self._due(due) if come else f"{said} {self._due(due)}")
+            # a clause with `at` (plans-1, two-way) is claimed at the place and hour promised, as its kept and broke
+            # claims are (_plan_x); its due, an hour after `at`, is no slot of the day (check 1 v4-7, Steering 09:45Z)
+            when = self._plan_x(clause) if "at" in clause else self._due(due)
+            self._claim(w, o, "late_come" if come else "late", mid, when if come else f"{said} {when}")
         self._close_contact(o, w, mid)
         return mid
 
@@ -1340,13 +1355,19 @@ class Contracts:
                         else:
                             self._breach(rec, i)
                     continue
+                if c.get("parted") == 0 and (o["asleep"] or agents[c["to"]]["asleep"] or not self._near(o, agents[c["to"]])):
+                    c["parted"] = 1  # two-way: a visit with no place, promised for a window already begun, is kept by
+                    # coming: only once the two have been apart since (a word said face to face isn't kept by staying)
                 if "at" in c and c["at"] <= tick <= c["due"] and o["place"] == c.get("place", o["place"]) and not o["asleep"]:
                     # plans-1 (Review of #183, F3): the two at the place and awake within the hour have met, whatever
                     # step the one who promised is on: "alone" is only for one the other never came to. And so have
                     # the two together within the hour where no place was named (Review of #189, F2: its seek isn't
                     # the only way to keep a time)
                     w = agents[c["to"]]
-                    if not w["asleep"] and self._near(o, w) and not self._rule_waits(o, rec, c):
+                    if not w["asleep"] and self._near(o, w) and c.get("parted", 1) \
+                            and (self._tw_come(c) or not self._rule_waits(o, rec, c)):
+                        # two-way: a come on the player's own word is kept by the body coming, as anyone's is: nothing
+                        # in it is handed over, so nothing is left to the player's `settle`
                         from .sim import LISTEN_TICKS
                         self._errand_over(o, rec, i)
                         self._meet(o, w, c.get("weighed", rec["id"]))
@@ -1358,6 +1379,11 @@ class Contracts:
                             o["override"] = {"do": "stay", "target": None, "place": self._dest(o), "event": kid,
                                              "left": LISTEN_TICKS, "talk": True}
                         continue
+                    if c.get("tw") is not None and c["kind"] == "hand" and "place" in c and not w["asleep"] \
+                            and self._near(o, w) and self._has(o, c["what"]):
+                        c["met"] = 1  # two-way (check 1 v4-7): they came, and the body held what it promised to
+                        # bring, which is the player's to hand over (`settle`): not handed over by the hour's end, the
+                        # word is broken, never waited out "alone"
                 if "place" in c and "there" not in c and c["at"] <= tick <= c["due"] and o["place"] == c["place"] \
                         and (c["kind"] == "come" or self._has(o, c["what"])):
                     # plans-1: it stood at the place at or after the time. That is what keeps the word, whatever
@@ -1369,11 +1395,13 @@ class Contracts:
                     c.pop("empty", None)
                 if tick <= c["due"]:
                     continue
-                if c.get("there") is not None and c["kind"] != "come" and not c.get("empty"):
+                if c.get("there") is not None and c["kind"] != "come" and not c.get("empty") and not c.get("met"):
                     # plans-2b: it stood there with the hour gone and nobody came to take it: no fault of its, and
                     # nothing is lost to a lapse (55's rule): owed with no due time, handed over when the two next
                     # meet. The clause keeps the place and time it was promised for, which a later breach of it
-                    # names. Under plans_mine that is the player's broken word (2a)
+                    # names. Under plans_mine that is the player's broken word (2a). two-way (check 1 v4-7): so is
+                    # the player's own promise to bring there, owed by the body that stood there with the goods
+                    # alone; the player hands it over (`settle`) when the two next meet
                     self._errand_over(o, rec, i)
                     x = self._plan_x(c)
                     del c["there"]
@@ -1392,6 +1420,8 @@ class Contracts:
                     self._perform(rec, i, [c["weighed"]] if "weighed" in c else [])
                     continue
                 own = self._own_word(rec, c)
+                if own and self._tw_come(c):
+                    c["will"] = 0  # two-way: the player's no-show, as plans-2a's half's ("wouldn't")
                 why = "held" if not own and self._rule_waits(o, rec, c) else "sick" if str(o["id"]) in ill else None
                 if why and c.get("will") != 0 and not own:  # G2: a come falls due at the next bedtime
                     c["due"] = c["due"] + TICKS_PER_DAY if c["kind"] == "come" or "at" in c \
@@ -1422,7 +1452,8 @@ class Contracts:
                    if x["by"] == w["id"] and x["state"] == "done")
         cost = breach_cost(paid, self._price())
         # contract-2: whether a villager means to make good (never a player's own word, which `settle` makes good)
-        mend = {"mend": 1} if c.get("mine") else \
+        met = c.get("mine") or (self._tw_come(c) and self._own_word(rec, c))  # two-way: so is a come on its own word
+        mend = {"mend": 1} if met else \
             self._mend_will(rec, i, o, w) if self._proposing() and not self._own_word(rec, c) else {}  # plans-2a: the
         # player's half is made good by meeting them, by the end of the next day (_mends_due)
         bid = self._emit("breach", "rule", o["id"], {"contract": rec["id"], "clause": i, "to": w["id"],
@@ -1431,7 +1462,7 @@ class Contracts:
                          [rec["id"]] + ([c["weighed"]] if "weighed" in c else []) + self._price_cause())
         if mend.get("mend"):  # G2: a come's mend is one more walk, from the next day (_vow_due)
             self.state["contracts"].setdefault("mending", []).append(
-                {"breach": bid, **({"mine": 1} if c.get("mine") else {"walk": 1} if come else {})})
+                {"breach": bid, **({"mine": 1} if met else {"walk": 1} if come else {})})
         c["state"], c["event"] = "broken", bid
         self._core_end(bid)
         self._errand_over(o, rec, i)
@@ -1797,13 +1828,15 @@ class Contracts:
         """A come clause's place and time in words, after "promised to come and find them" or "to meet them": 67's
         due time for one with no `at`; "in the woods at dusk on Day 2", "at dusk today" (`said`), or the place alone
         where `at` is no named time of day."""
-        return plan_x(c, self.state["tick"], said)
+        return plan_x(c, self.state["tick"], said, self.state["agents"])
 
     @staticmethod
     def _plan_verb(c: dict, whom: str) -> str:
         if c["kind"] != "come":  # plans-2b: a promise to bring goods
             from .sim import offer_side
             return f"bring {whom} {offer_side(c['what'])}"
+        if c.get("tw") is not None:  # two-way: a meeting at a place of the map; a visit to them, or to a home
+            return f"meet {whom}" if c.get("place") in PLAN_PLACES else f"come and see {whom}"
         return f"meet {whom}" if "place" in c else f"come and find {whom}"
 
     def _vow_made(self, a: dict, sp: dict, rid: int, eid: int, place: str | None = None, at: int | None = None,
