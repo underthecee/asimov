@@ -84,6 +84,7 @@ from .sim_things import Things
 from .sim_deals import Deals, OFFERS_PER_DAY, OFFER_KEEP_FOOD, OFFER_MIN_AFFINITY, OFFER_WARMS, offer_said
 from .sim_voice import Voice, HEARD_ASK, HEARD_NOTHING, PASS_ASK, heard_tail, pass_tail
 from .sim_living import Living, living_check, new_life
+from .sim_interpret import Interpret
 
 COST = SUB // 10  # time-1b (B2.3): a sim-minute, the unit of an act's cost to the body (its row in verbs.py); words are free
 assert COST == MINUTE
@@ -310,7 +311,8 @@ def deliberate_ask(offer, price: int = FOOD_PRICE) -> str:
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "114"  # 114 (main + 1 at merge; Steering 2026-12-11 05:58Z, plan/living-main-steering.md "the vow fallback", the first step of the audit's Phase 3) = vow-hold, after core-outcome (113, #237). Keyed on nothing. joon's play 2 found a date ("lets go on a date later. 6pm in the woods") held as a plain promise to come by bedtime tomorrow, which a walk-up at 13:00 elsewhere "kept": the plan reading read "later" as a later day, Contracts._plan_slots holds no slot for that, and G2's timeless come stood in. Now a yes reading whose words name a place or a time of day that the clause _plan_slots would make doesn't hold (contracts.plan_unheld: a later day, a named place tomorrow with no time of day, a time or place the villager isn't up for or can't reach) holds nothing: the reply stands as words only, and the reading's `mind_vow` event says why (`unheld`: later_day, no_time, unheld). A come whose words name neither place nor time keeps G2's bedtime tomorrow. The reading's prompt is unchanged. invariants.promise_violations fails a come that drops what its words name, and an `unheld` without its reason. A world without `plans` differs from 113 only by the name.
+ENGINE_VERSION = "115"  # 115 (main + 1 at merge; pinned 114 until interpret step 1 #242 merged first; Steering 2026-12-11 05:58Z, plan/living-main-steering.md "the vow fallback", the first step of the audit's Phase 3) = vow-hold, after interpret step 1 (114, #242). Keyed on nothing. joon's play 2 found a date ("lets go on a date later. 6pm in the woods") held as a plain promise to come by bedtime tomorrow, which a walk-up at 13:00 elsewhere "kept": the plan reading read "later" as a later day, Contracts._plan_slots holds no slot for that, and G2's timeless come stood in. Now a yes reading whose words name a place or a time of day that the clause _plan_slots would make doesn't hold (contracts.plan_unheld: a later day, a named place tomorrow with no time of day, a time or place the villager isn't up for or can't reach) holds nothing: the reply stands as words only, and the reading's `mind_vow` event says why (`unheld`: later_day, no_time, unheld). A come whose words name neither place nor time keeps G2's bedtime tomorrow. The reading's prompt is unchanged. invariants.promise_violations fails a come that drops what its words name, and an `unheld` without its reason. A world without `plans` differs from 114 only by the name.
+# 114 = interpret step 1 (#242, merged 2026-12-11 09:16:36Z; automatic, main + 1 at merge, joon 2026-12-11 05:42Z; pinned 112 and 113 until the refused gift #240 and core-outcome #237 merged first) = interpret step 1, the shadow reading, after core-outcome (113, #237); Steering 2026-12-11 06:22Z (plan/interpret-design.md, accepted with six changes). Talk key `interpret` (off by default, `live --interpret`, needs --typed): each player line and each villager reply to the player gets ONE reading of the line that sees the conversation (asiimov/interpret.py: who does what, for whom, with which goods and how many, where, which day, which hour, the answer to what stands, and whether it is sure), at temperature 0, mind attempts 14 and 15. The reading flies beside the talk, off the critical path: filed at T, it lands as a `mind_interpret` event at T+2 if it is back, else as "late". It moves nothing: no clause, no hand, no answer, no feeling reads it. A world without `interpret` differs from 113 only by the name.
 # 113 = core-outcome (#237, merged 2026-12-11 08:19:55Z; main + 1 at merge; pinned 109 to 112 until the release fault #229, bring-fix #236, unasked food #241 and the refused gift #240 merged first; the loosened loop of 2026-12-11 05:42Z; Steering 2026-12-11 04:52Z, plan/living-main-steering.md "Turns off the critical path, Ritaro's stale wait, and the refused gift", PR A) = core-outcome, after the refused gift (112, #240). Keyed on nothing. A core memory a reflection promotes that speaks of a promise between its author and someone it names (Contracts._core_link: a promise's words, not word of what someone said) is linked to the clauses of every contract between the two made, kept, broken or made good since the author last slept (agent["core_refs"], one list a core line; the `sleep` event carries them as `refs`), and every prompt that shows the line says what came of it from the ledger, in the pair's words (memory.core_outcome: paid or handed and when, came, broke and not made good, broke then made good, still owed with its due), after the section is clipped as before, never cut. Contracts._core_end keeps each end beside the line as its kept, breach or mended event is emitted. Found by the living speed run (results/raw/living/speed-105/): Ritaro's day-2 dawn (seed 18, t184) showed a loan in its core memories and nothing of the payment, and set a wait to collect it. A living dawn's "# How I feel" also speaks of the people its latest causes name, with their Why lines, as a turn's does (SimLiving._dawn_about, at most 3). A world whose minds promote no promise line differs from 112 only by the name.
 # 112 = the refused gift (#240, merged 2026-12-11 07:58:22Z; main + 1 at merge, the loosened loop of 2026-12-11 05:42Z; pinned 110, then 111, until bring-fix #236 and unasked food #241 merged first) = the refused gift, after unasked food (111, #241); Steering 2026-12-11 04:52Z and 06:00Z (plan/living-main-steering.md, plan/neon-audit-steering.md), unkeyed: in a world with `hands`, a typed line its `hands` reading read as a gift made now (gives now, owed no, food or coin) gets no food-ask decision in its answer (no held yes, no `gives`, no hearing, so no promise to the would-be giver), and the answer's tail holds the ledger between the two and what came of the gift in the ledger's words (sim_typed.gift_said: "X handed you 1 food just now." or "X offered you 1 food but had none to hand over. Nothing changed hands."). Before it, a refused gift was answered from the food-ask decision, and some answers opened a promise to the giver (living speed run, seed 17: 24 of 32 refused gifts' tails, 6 contracts; research/typed-acts/refused-gift/replay_cases.py). A world without `hands`, or with no such line, differs from 111 by the engine name alone.
 # 111 = unasked food (#241, merged 2026-12-11 07:18:37Z; automatic, main + 1 at merge, joon 2026-12-11 05:42Z; pinned 110 until bring-fix #236 merged first) = unasked food, after bring-fix (110, #236); Steering 2026-12-11 06:00Z and 06:04Z (plan/neon-audit-steering.md, point 3 and its addendum). In a world with the talk stake's `hands` (in --sandbox): a player's line the `hands` reading read as plain talk (telling, or other) is answered by EVERY listener with what the ledger says between the two and "Nothing changes hands in this talk.", with no private decision shown, no hearing and no record of asks (living-3's gate, which only a listener whose feelings were kept had; Typed._plain_line); and a held yes's hearing reads the words alone, with no "you have already made up your mind ... you hand them 1 food now" line, as a reading at temperature 0 (llm kind `hearing`; a world without `hands` keeps `hear` at the mind's temperature). The hidden hearing had heard food in 3 of 11 plain lines of joon's play 2 ("hey rine"), where `hands` read every one right (results/raw/clunk-core/README.md). A world without `hands` differs from 110 only by the name.
@@ -462,7 +464,7 @@ def valid_blocks(out: dict | None) -> tuple[list[dict], int]:
     return blocks, dropped
 
 
-class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voice, Contracts, Choose, Work, Living, Typed):
+class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voice, Contracts, Choose, Work, Living, Typed, Interpret):
     def __init__(self, seed: int, n_agents: int, mind, genesis: dict | None = None,
                  expected: list[Event] | None = None, order: str = "id", workers: int = 1):
         self._setup(seed, mind, expected, order, workers)
@@ -563,6 +565,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         self._vlines: list = []  # plea-lines: the plea lines filed this commit, said after its voice replies
         self._vfut: dict[int, Future] = {}  # relay-2b: villager id -> its voice call's reply (state["voicing"] holds the rest)
         self._wfut: dict[int, Future] = {}  # G2: reply event -> its `vow` reading's reply (state["vowing"] holds the rest)
+        self._ifut: dict[int, Future] = {}  # interpret, step 1: line event -> its shadow reading (state["interpreting"])
         self._bg: ThreadPoolExecutor | None = None
         self._acts: dict[int, list] = {}  # agent id -> this tick's queued player acts: (event, action, target)
         self._spoken: dict[int, int] = {}  # hold-2: who a line recorded for this tick is for (in reach then) -> its act
@@ -1001,6 +1004,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         due = self._fly()
         voiced = self._voice_fly()  # relay-2b: the passes and turns that wait are asked, and those due now come back
         vows = self._vow_fly()  # G2: the readings of replies filed a tick or two ago that are due now
+        interps = self._interp_fly()  # interpret, step 1: the shadow readings due now
         aids = sorted(self.pending)
         reqs = [self.pending[i][0] for i in aids]
         if during is None:
@@ -1101,6 +1105,12 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         for rid in landing:
             req, reply = vows[rid]
             self._vow_land(req, reply, _parse(reply))
+        # interpret, step 1: the shadow readings, last of all, in _order of the villagers they read (by line within one)
+        shadow = [eid for aid in self._order(sorted({interps[e][0].agent_id for e in interps}))
+                  for eid in sorted(interps) if interps[eid][0].agent_id == aid]
+        for eid in shadow:
+            req, reply = interps[eid]
+            self._interp_land(req, reply, _parse(reply))
 
     def _emit_mind(self, req: MindRequest, reply, data: dict, parents, prompt_tokens: int) -> int:
         return self._emit(f"mind_{req.kind}", "mind", req.agent_id, data, parents, mind={
