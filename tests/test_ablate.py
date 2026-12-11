@@ -82,10 +82,11 @@ def test_routes_are_earned_or_say_why_not(tmp_path, monkeypatch, dry):
     assert "hear" not in mind.routes and "buy" not in mind.routes and mind.routes["answer"].model == "v"
     r = mind.routes["asks"]
     assert r.server == body and r.api_key == "secret" and "secret" not in json.dumps(rec)
-    assert rec["roles"]["voice"] == {"model": "v", "kinds": sorted(ROLE_KINDS["voice"]), "unchecked": "speed probe"}
+    assert rec["roles"]["voice"] == {"model": "v", "kinds": sorted(ROLE_KINDS["voice"]), "unchecked": "speed probe",
+                                     "own_hold": True}  # the same URL as the world's own, another model
     assert rec["roles"]["reading"]["kinds"] == ["asks", "owe"]
-    # one answer-hold and one plan lane across every client (Review F2)
-    assert all(c._hs is mind._hs and c._lane is mind._lane for c in mind.clients())
+    # a hold and a lane per server (Steering 2026-12-11 06:04Z): these routes are other models, so each has its own
+    assert all(c._hs is not mind._hs for c in mind.clients()[1:])
     bad = [
         {"reading": {**good["reading"], "body": {}}},  # asked with another body than the verdict's
         {"reading": {**good["reading"], "verdict": _verdict(tmp_path, "r", body, earned=False)}},
@@ -300,3 +301,58 @@ def test_fresh_rows_earn_only_when_registered(tmp_path, dry):
     (tmp_path / "verdict.json").write_text(json.dumps(v))
     with pytest.raises(SystemExit):
         roles.earned(str(tmp_path / "verdict.json"), "reading", "r", {})
+
+
+def test_an_unchecked_route_sets_its_own_transport_and_a_verdict_route_cannot(tmp_path, dry):
+    """Steering 2026-12-11 06:00Z: per-route token room, structured output and thinking; a verdict route asks as its
+    bench cell did."""
+    path = tmp_path / "routes.json"
+    path.write_text(json.dumps({"voice": {"url": dry, "model": "v", "unchecked": "probe", "max_tokens": 900,
+                                          "template": {"enable_thinking": True}},
+                                "turn": {"url": dry, "model": "t", "unchecked": "probe", "structured": False}}))
+    mind = LLMMind(dry, "m")
+    rec = roles.apply(mind, str(path), unchecked_ok=True)
+    b = mind.routes["plan"].body(_req("plan"))
+    assert b["max_tokens"] == 900 and "response_format" in b and b["chat_template_kwargs"] == {"enable_thinking": True}
+    assert "response_format" not in mind.routes["choose"].body(_req("choose", view={"choose": {}}))
+    assert mind.body(_req("plan"))["chat_template_kwargs"] == {"enable_thinking": False}  # the world's own: unchanged
+    assert mind.decide(_req("plan")).sampling["template"] == {"enable_thinking": True}
+    assert "template" not in mind.decide(_req("decide", "d")).sampling
+    assert rec["roles"]["voice"]["max_tokens"] == 900 and rec["roles"]["turn"]["structured"] is False
+    path.write_text(json.dumps({"reading": {"url": dry, "model": "r", "body": {}, "max_tokens": 50,
+                                            "verdict": _verdict(tmp_path, "r", {})}}))
+    with pytest.raises(SystemExit, match="asks as its bench cell did"):
+        roles.apply(LLMMind(dry, "m"), str(path))
+
+
+def test_a_route_to_another_server_keeps_its_own_hold_and_lane(tmp_path, dry):
+    """Steering 2026-12-11 06:00Z: the hold and the lane guard a server, so they are per server, not per world."""
+    other = "http://127.0.0.1:9"  # never called here
+    path = tmp_path / "routes.json"
+    path.write_text(json.dumps({"voice": {"url": other, "model": "v", "unchecked": "a"},
+                                "turn": {"url": other, "model": "v", "unchecked": "b"},
+                                "decide": {"url": dry, "model": "m", "unchecked": "c"},
+                                "reading": {"url": dry, "model": "r", "unchecked": "e"}}))
+    mind = LLMMind(dry, "m", answer_hold=True, plan_lane=2)
+    rec = roles.apply(mind, str(path), unchecked_ok=True)
+    v, t, d = mind.routes["plan"], mind.routes["choose"], mind.routes["decide"]
+    assert d._hs is mind._hs and d._lane is mind._lane  # the world's own server: shared, as before
+    assert v._hs is not mind._hs and v._lane is not mind._lane and v.plan_lane == 2 and v.answer_hold
+    assert t._hs is v._hs and t._lane is v._lane  # two roles on one other server share that server's
+    assert mind.routes["owe"]._hs is not mind._hs  # same URL, another model: another backend
+    assert rec["roles"]["voice"]["own_hold"] and not rec["roles"]["decide"]["own_hold"]
+
+
+def test_routed_calls_are_logged_in_runner_jsonl_with_their_model(tmp_path):
+    from asiimov import live
+    mind, reader = LLMMind("http://127.0.0.1:9", "m"), LLMMind("http://127.0.0.1:8", "r")
+    mind.routes = {"owe": reader}
+    runner = live.LiveRunner(str(tmp_path / "w"), mind, 7, 6)
+    mind.calls.append({"kind": "answer", "latency_s": 1.0})
+    reader.calls.append({"kind": "owe", "latency_s": 0.5})
+    runner._log_calls(0)
+    reader.calls.append({"kind": "owe", "latency_s": 0.4})
+    runner._log_calls(1)
+    rows = [r for r in map(json.loads, open(tmp_path / "w" / "runner.jsonl")) if r["kind"] == "calls"]
+    assert rows[0]["calls"] == [{"kind": "answer", "latency_s": 1.0}, {"kind": "owe", "latency_s": 0.5, "model": "r"}]
+    assert rows[1]["calls"] == [{"kind": "owe", "latency_s": 0.4, "model": "r"}]
