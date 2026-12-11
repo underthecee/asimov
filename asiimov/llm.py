@@ -155,7 +155,7 @@ def schema_for(req: MindRequest) -> dict:
     if req.kind == "buy":  # buy-words: the reading of a player's typed line for a wish to buy food (buy_prompt)
         return {"type": "object", "properties": {k: {"type": "string", "enum": list(v)} for k, v in BUY_READ},
                 "required": [k for k, _ in BUY_READ], "additionalProperties": False}
-    if req.kind == "hear":  # text-1: the script arm's hearing call (Hearer)
+    if req.kind in HEAR_KINDS:  # text-1: the script arm's hearing call (Hearer)
         return {"type": "object", "properties": {"gives": {"type": "string", "enum": list(req.view["gives"])}},
                 "required": ["gives"], "additionalProperties": False}
     if req.kind == "decide" and req.view.get("decide", {}).get("think"):  # think-1: the thought first, then the answer
@@ -197,7 +197,11 @@ def schema_for(req: MindRequest) -> dict:
 # typed-acts (engine 100): `yesno` and `hands`, the readings of the player's own typed line, passed their blind reads at
 # 0 (results/raw/typed-acts/read-1.md, read-2.md).
 # buy-words: `buy`, the reading of the player's typed line for a wish to buy food, is asked at 0 as the others are.
-READING_KINDS = ("asks", "owe", "vow", "bring", "yesno", "hands", "buy")  # plans-2b: `bring` at 0 too; it ships only if its read passes at 0
+# unasked food (Steering 2026-12-11 06:00Z and 06:04Z, plan/neon-audit-steering.md): `hearing`, the hearing of a world
+# with `hands`, asked on the words alone (no "made up your mind" line) at 0. It runs only where `hands` read the line as
+# asking for something, so it can only stop food moving, never start it; the day's paid run reports what it costs
+# real asks. Worlds without `hands` keep `hear`, at the mind's temperature.
+READING_KINDS = ("asks", "owe", "vow", "bring", "yesno", "hands", "buy", "hearing")  # plans-2b: `bring` at 0 too; it ships only if its read passes at 0
 
 # The calls the plan lane holds back; the player's reply never waits on them. relay-2b: a pass said aloud and its
 # listener's answer wait there too, behind an answer-first call as plans do.
@@ -205,7 +209,7 @@ LANE_KINDS = ("plan", "reflect", "pass", "heard", "plea", "plea_back")
 
 # The calls a reply to the player waits on: priority 0 under answer_first, and the ones answer-hold keeps the server
 # clear for.
-FIRST_KINDS = ("answer", "decide", "hear", "asks", "owe", "yesno", "hands", "buy")  # typed-acts and buy-words: the tick waits on its readings
+FIRST_KINDS = ("answer", "decide", "hear", "hearing", "asks", "owe", "yesno", "hands", "buy")  # typed-acts and buy-words: the tick waits on its readings
 # answer-hold (Steering 2026-12-08 08:18Z, after the realness-78 latency note): every other call waits to be sent
 # while one of these is at the server, and for HOLD_GRACE_S after the last one ends, so the decide -> answer gap
 # doesn't let the burst in; it is sent anyway after HOLD_MAX_S, so a player who keeps talking delays the world's
@@ -816,6 +820,7 @@ def buy_prompt(who: str, to: str, line: str) -> str:
 # player's body, promises that the villager will come to them later is a fact about the villager's words. It is read
 # after the reply is shown, apart from the villager (no soul, no memory), in `asks`'s form and field, one small call.
 HEAR_LINE = 'For kind=answer: {"gives":"food|nothing"}'
+HEAR_KINDS = ("hear", "hearing")  # the hearing's request kinds: a world without `hands`, and one with it (unasked food)
 ANSWER_FORM, GIVES_FIELD, TELL_SAYS = "For kind=answer: {", '"gives":"food|nothing"', " tell is "
 NOW_ANSWER = "\n\n# Now (answer)\n"
 
@@ -858,7 +863,8 @@ class Hearer:
     def __call__(self, req: MindRequest) -> tuple[str | None, dict]:
         try:
             prompt = hear_prompt(req.hear if req.hear is not None else req.prompt)  # contract-2: T1's, the plain one
-            reply = self.client.decide(MindRequest("hear", req.agent_id, req.tick, prompt, prompt_hash(prompt),
+            kind = "hearing" if "hearing" in (req.view.get("typed") or {}) else "hear"  # unasked food: at 0
+            reply = self.client.decide(MindRequest(kind, req.agent_id, req.tick, prompt, prompt_hash(prompt),
                                                    {"gives": list(req.view["gives"])}))
             if reply.finish_reason == "error":  # 73: the server failed; its reason, not a parse error of no words
                 return None, {"model": reply.model, **reply.sampling}

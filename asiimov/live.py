@@ -1817,7 +1817,8 @@ def main(argv=None):
             from .llm import schema_for
             from .minds import MindRequest
             held = [("decide", SCHEMAS["decide"])] + [
-                (k, schema_for(MindRequest(k, 0, 0, "", "", {"gives": ["food", "nothing"]}))) for k in ("answer", "hear")]
+                (k, schema_for(MindRequest(k, 0, 0, "", "", {"gives": ["food", "nothing"]})))
+                for k in ("answer", "hearing" if runner.sim._talk_params()["hands"] else "hear")]
         if runner.sim._come() is not None:  # relay-3: and the grammar of the reading of a player's line
             from .llm import schema_for
             from .minds import MindRequest
