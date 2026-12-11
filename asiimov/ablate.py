@@ -277,12 +277,15 @@ def score(bench: str, scored: list[tuple[dict, object, object]]) -> list[dict]:
     elif bench == "owe":  # registration 6; reminder never carried a bar
         for grp, (a, b) in {"claim": (70, 72), "held": (72, 72), "plain": (72, 72), "conduct": (51, 54)}.items():
             bars.append(_bar(f"{grp} right", *right(grp), a, b, True))
-    elif bench == "buy":  # read 2 (plan/buy-words-steering.md; research/buy-words/buy_read.py READ2)
-        for grp, (a, b) in {"buy": (54, 60), "sell": (58, 60), "ask": (29, 30), "give": (29, 30), "price": (29, 30),
-                            "other": (29, 30), "later": (29, 30), "chat": (30, 30)}.items():
-            bars.append(_bar(f"{grp} right", *right(grp), a, b, True))
+    elif bench == "buy":  # read 3, the two-step buy as --sandbox plays it since 106 (research/buy-words/buy_read.py
+        # READ3_*; Steering 2026-12-11 03:35Z): a read yes is a quote; quote replies are their own key, unbenched here
+        bars.append(_bar("buy quoted", *right("buy"), 54, 60, True))
+        for grp, m in {"ask": 3, "give": 3, "price": 3, "other": 3, "later": 3, "sell": 6, "chat": 0}.items():
+            v = g[grp]
+            bars.append(_bar(f"{grp} false quote", sum(h == "yes" for h, _ in v), len(v), m, 60 if grp == "sell" else 30,
+                             False))
         fy = sum(h == "yes" and w == "no" for v in g.values() for h, w in v)
-        bars.append(_bar("false yes over all no rows", fy, sum(len(v) for k, v in g.items() if k != "buy"), 3, 300,
+        bars.append(_bar("false quote over all no rows", fy, sum(len(v) for k, v in g.items() if k != "buy"), 12, 240,
                          False))
     elif bench == "yesno":  # typed-acts registration
         yes = g["yes"]

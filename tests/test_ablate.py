@@ -235,6 +235,25 @@ def test_a_vow_route_does_not_take_the_plans_form_of_the_reading(dry):
     assert [c["kind"] for c in reader.calls] == ["vow"] and [c["kind"] for c in main.calls] == ["vow"]
 
 
+def test_a_quote_reply_has_its_own_route_key():
+    from asiimov.llm import KIND_ROLE, route_key
+    read = {"who": "P", "to": "V", "line": "yes please"}
+    assert route_key(_req("yesno", "a", {"read": {**read, "ask": "sell_to"}})) == "yesno_quote"
+    assert route_key(_req("yesno", "b", {"read": {**read, "ask": "give_food"}})) == "yesno"
+    assert KIND_ROLE["yesno_quote"] == "reading"
+
+
+def test_buy_is_held_to_read_3s_bars():
+    rows = [({"group": "buy"}, "yes", "yes")] * 54 + [({"group": "buy"}, "no", "yes")] * 6
+    for g, f in {"ask": 3, "give": 2, "price": 2, "other": 2, "later": 2, "chat": 0}.items():  # 11 false quotes
+        rows += [({"group": g}, "yes", "no")] * f + [({"group": g}, "no", "no")] * (30 - f)
+    rows += [({"group": "sell"}, "yes", "no")] + [({"group": "sell"}, "no", "no")] * 59  # 12: at the cap
+    bars = {b["bar"]: b["ok"] for b in ablate.score("buy", rows)}
+    assert all(bars.values()), bars
+    rows[-1] = ({"group": "sell"}, "yes", "no")  # 13
+    assert not {b["bar"]: b["ok"] for b in ablate.score("buy", rows)}["false quote over all no rows"]
+
+
 def test_a_pinned_provider_voids_other_providers_and_worst_counts_out_of_form(tmp_path):
     assert ablate._pin({"provider": {"only": ["deepinfra"], "allow_fallbacks": False}}) == {"deepinfra"}
     assert ablate._pin({"provider": {"only": ["deepinfra"]}}) is None

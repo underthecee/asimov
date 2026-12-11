@@ -226,14 +226,20 @@ VOICE_KINDS = ("answer", "pass", "heard", "plea", "plea_back", "plan")
 # the world's own client. No routes: every call goes where it went before, byte for byte.
 # "vow_plan" is a route key, not a request kind: the `vow` reading in a world with `plans` asks contracts.plan_prompt
 # (place and time as well), a different prompt from vow_prompt, so a route earns the two apart (route_key).
-ROLE_KINDS = {"reading": (*READING_KINDS, "vow_plan", "hear"), "decide": ("decide",), "voice": (*VOICE_KINDS, "reflect"),
+ROLE_KINDS = {"reading": (*READING_KINDS, "vow_plan", "yesno_quote", "hear"), "decide": ("decide",), "voice": (*VOICE_KINDS, "reflect"),
               "turn": (*TURN_TOKENS, "choose", "deliberate")}
 KIND_ROLE = {k: role for role, kinds in ROLE_KINDS.items() for k in kinds}
 
 
 def route_key(req: MindRequest) -> str:
-    """The key a route is looked up by: the request's kind, except a plans-world `vow` reading (plan_prompt)."""
-    return "vow_plan" if req.kind == "vow" and "where" in (req.view.get("vow") or {}) else req.kind
+    """The key a route is looked up by: the request's kind, except a plans-world `vow` reading (plan_prompt) and a
+    `yesno` reading of the player's reply to a seller's quote (sim_typed.quote_prompt, the two-step buy): each is
+    its own prompt, so a route earns it on its own bench (Steering 2026-12-11 03:35Z)."""
+    if req.kind == "vow" and "where" in (req.view.get("vow") or {}):
+        return "vow_plan"
+    if req.kind == "yesno" and (req.view.get("read") or {}).get("ask") == "sell_to":
+        return "yesno_quote"
+    return req.kind
 
 
 def _shut(sock) -> None:
