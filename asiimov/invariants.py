@@ -7,12 +7,14 @@ violation strings instead of raising, so a long run can report every one it hits
 import json
 
 from .claims import COME_ASK, CUT, RANK, WORDS, day_number, words
+from .contracts import GRUDGE, LETS_GO, RESOLVED
 from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, PLAN_DAY, PLAN_PLACES, PLAN_TIME, PLAN_WAIT, PLAN_WINDOW, SLOTS, BRING_BACK, BRING_SLOT, BRING_WORDS, bring_count, bring_named, counts_ok, due_words, plan_anchor, plan_named, plan_unheld, vow_asked, vow_hedged
 from .events import ORIGINS, Event
 from .goods import EFFORT, GOODS, STALL_STEPS, stall_cap, stall_pays, stall_price
 from .sim_living import SAY_CHARS as LIFE_SAY_CHARS, WAITS as LIFE_WAITS, new_life
 from .sim_living import CAUSES, FEEL_MAX, FEEL_TALK, MOOD_BY, TRUST_BY, TRUST_BY_WHY, mood_step, trust_step
 from .sim_living import AIM_CHARS, AIM_END, AIM_ENDS, IMPULSES, KIN, NEEDS as WANT_NEEDS, TENSE, WANTS, kin_line
+from .sim_living import PROMISE, PROMISE_PRESSURE
 from .sim import (
     ASK_WAIT_TICKS, BUY_MOVE, DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SAY_ACTS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
     offer_empty, offer_side_ok,
@@ -1256,12 +1258,16 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
     named = lambda i: cfg["who"] == "all" or i in cfg["who"]  # noqa: E731
     c = carry if carry is not None else {}
     if not c:
-        c.update(n=0, aims={}, raised={}, taken=set())
+        c.update(n=0, aims={}, raised={}, taken=set(), decided=set(), ended=set())
     out = []
     for e in events[c["n"]:]:
         d, rep, a = e.data, e.id >= start, e.actor
         held = c["aims"].setdefault(a, {}) if isinstance(a, int) else {}
         bad = None
+        if e.kind == "resolved":  # Phase 4 step 1: a promise put to it is decided, and wakes it no more
+            c["decided"].update(x for x in e.parents if 0 <= x < e.id and events[x].kind == "deciding")
+        elif e.kind in ("kept", "breach"):
+            c["ended"].add((d.get("contract"), d.get("clause")))
         if e.kind == "mind_dawn":
             bad = "a dawn call"
         elif e.kind == "mind_turn" and named(a):
@@ -1305,6 +1311,13 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
                     and agents[who]["role"] not in ("child", "elder") and key == f"{KIN}:{who}" and isinstance(nw, int) \
                     and nw >= kin_line(wt) and d["pressure"] == nw // 2 + wt["kin_care"] and e.parents == [] \
                     and cid is None and e.tick - c["raised"].get((a, key), -cfg["press"]) >= cfg["press"]
+            elif w == "want" and d.get("kind") == PROMISE:  # Phase 4 step 1: a promise of its own put to it
+                ask = events[cid] if isinstance(cid, int) and 0 <= cid < e.id else None  # (Contracts._keep_decide)
+                ok = ask is not None and ask.kind == "deciding" and ask.actor == a and who == ask.data["to"] \
+                    and key == f"{PROMISE}:{ask.data['contract']}:{ask.data['clause']}" and e.parents == [cid] \
+                    and d["pressure"] == PROMISE_PRESSURE and cid not in c["decided"] and e.tick < ask.data["until"] \
+                    and (ask.data["contract"], ask.data["clause"]) not in c["ended"] \
+                    and e.tick - c["raised"].get((a, key), -cfg["press"]) >= cfg["press"]
             elif w == "tension":
                 kind = (key or "").partition(":")[0]
                 ok = d.get("pressure") == 600 + ((1000 - t["agreeableness"]) if kind == "owed" else t["conscientiousness"]) // 4
@@ -1312,7 +1325,7 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
                 ok = False  # a moment it set itself, or the clock's
             if not ok:
                 bad = f"a {w} trigger {d} the log doesn't give"
-            if w in ("aim", "tension") or w == "want" and d.get("kind") in WANT_NEEDS + (KIN,):
+            if w in ("aim", "tension") or w == "want" and d.get("kind") in WANT_NEEDS + (KIN, PROMISE):
                 c["raised"][(a, key)] = e.tick
         elif e.kind == "life" and "aim" in d:
             x, p = d["aim"], events[e.parents[0]] if len(e.parents) == 1 and 0 <= e.parents[0] < e.id else None
@@ -1356,6 +1369,102 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
             out.append(f"agent {ag['id']}: its intentions are not what the log gives")
         if lf["raised"] != raised:
             out.append(f"agent {ag['id']}: what woke it (raised) is not what the log gives")
+    return out
+
+
+def cause_violations(events: list[Event], start: int = 0, carry: dict | None = None) -> list[str]:
+    """Phase 4 step 1 (Steering 2026-12-11 13:49Z, plan/three-cores-steering.md; contracts key `cause`): whether a
+    villager keeps a promise comes from a cause, never by chance. From the log alone: in such a world no `weighed` (the
+    keep roll) and no mend roll; a `deciding` puts a clause to the villager that owes it, once, before its `until`; a
+    `resolved` decides a clause once, of the one who owes it, its cause one of RESOLVED: "chose" is its own turn's
+    (it cites the clause's `deciding` and then one `mind_turn` of its own that came after it, in that order, and keeps
+    either way), any other is its rule's (it keeps only for "word"; a clause put to it is decided by rule only from
+    its `until` on, citing the `deciding`; "clash" cites an earlier contract, "grudge" holds an affinity at or under
+    GRUDGE); and a `breach` "wouldn't" follows a `resolved` that let it go, citing it and carrying its cause, but for
+    a player's own no-show (its half of a meeting, or its own word while it holds the body), which is the engine's
+    verdict on the player and carries no decision. A possess takes a decision about the player's own word back
+    (Contracts._own_word_back): from then that clause may be put to the body and decided once more. It holds a rule's
+    cause to its kind, its cites and a grudge's affinity, not to the state the rule read, which the log doesn't carry. A world without the key has neither event. Read from the log's start (or where `carry` left off); events from `start` on
+    are reported."""
+    out = []
+    c = carry if carry is not None else {}
+    if not c and events:
+        c.update(n=0, asked={}, decided={}, held=None,  # (contract, clause) -> the deciding / the resolved event;
+                 # the body a player holds (a player's own no-show is the engine's verdict, never a villager's choice)
+                 on=bool(((events[0].data.get("population") or {}).get("stakes") or {}).get("contracts", {}).get("cause")))
+    if not events:
+        return out
+    on, asked, decided = c["on"], c["asked"], c["decided"]
+
+    def own(key, body):  # a player's own word: owed by the body that made the offer, not a villager's proposal
+        con = events[key[0]] if isinstance(key[0], int) and 0 <= key[0] < len(events) else None
+        cls = con.data.get("clauses") or [] if con is not None and con.kind == "contract" else []
+        cl = cls[key[1]] if isinstance(key[1], int) and 0 <= key[1] < len(cls) else None
+        return cl is not None and cl["by"] == body == con.actor and not con.data.get("proposed")
+    for e in events[c["n"]:]:
+        d, rep = e.data, e.id >= start
+        bad = None
+        if e.kind in ("possess", "release"):
+            c["held"] = d.get("agent") if e.kind == "possess" else None
+        if e.kind == "possess" and on:  # its own word comes back with the body (Contracts._own_word_back): a decision
+            for key in [k for k in decided if own(k, d.get("agent"))]:  # made while it was let go falls away, and
+                del decided[key]  # let go again, the body may be asked and decide afresh
+                asked.pop(key, None)
+        if e.kind in ("deciding", "resolved") and not on:
+            bad = f"a {e.kind} without the key cause"
+        elif e.kind == "weighed" and on:
+            bad = "a keep roll in a world where causes decide"
+        elif e.kind == "breach" and on and "mend_roll" in d:
+            bad = "a mend roll in a world where causes decide"
+        elif e.kind == "deciding":
+            con = events[d["contract"]] if 0 <= d.get("contract", -1) < e.id else None
+            cl = (con.data.get("clauses") or [])[d["clause"]] if con is not None and con.kind == "contract" \
+                and 0 <= d.get("clause", -1) < len(con.data.get("clauses") or []) else None
+            if cl is None or cl["by"] != e.actor or cl["to"] != d["to"] or e.parents != [d["contract"]] \
+                    or (d["contract"], d["clause"]) in asked or not e.tick < d["until"]:
+                bad = f"a promise put to {e.actor} as the log doesn't give: {d}"
+            asked[(d["contract"], d["clause"])] = e
+        elif e.kind == "resolved":
+            key, cause, keeps = (d.get("contract"), d.get("clause")), d.get("cause"), d.get("keeps")
+            con = events[key[0]] if isinstance(key[0], int) and 0 <= key[0] < e.id else None
+            cl = (con.data.get("clauses") or [])[key[1]] if con is not None and con.kind == "contract" \
+                and isinstance(key[1], int) and 0 <= key[1] < len(con.data.get("clauses") or []) else None
+            ask = asked.get(key)
+            rest = e.parents[1 + (ask is not None):]
+            ok = cl is not None and cl["by"] == e.actor and cl["to"] == d.get("to") and key not in decided \
+                and cause in RESOLVED and keeps in (0, 1) and e.parents[:1] == [key[0]] \
+                and (ask is None or e.parents[1:2] == [ask.id])
+            if ok and cause == "chose":
+                turn = events[rest[0]] if len(rest) == 1 and 0 <= rest[0] < e.id else None
+                ok = ask is not None and turn is not None and turn.kind == "mind_turn" and turn.actor == e.actor \
+                    and turn.id > ask.id
+            elif ok:
+                ok = keeps == int(cause not in LETS_GO) and (ask is None or e.tick >= ask.data["until"]) \
+                    and (rest == [] if cause in ("word", "hungry") else
+                         len(rest) == 1 and rest[0] < key[0] and events[rest[0]].kind == "contract" if cause == "clash"
+                         else len(rest) <= 1) \
+                    and (cause != "grudge" or isinstance(d.get("affinity"), int) and d["affinity"] <= GRUDGE)
+            if not ok:
+                bad = f"a promise decided as the log doesn't give: {d}"
+            decided[key] = e
+        elif e.kind == "breach" and on and d.get("why") == "wouldn't":
+            key = (d.get("contract"), d.get("clause"))
+            con = events[key[0]] if isinstance(key[0], int) and 0 <= key[0] < e.id else None
+            cl = (con.data.get("clauses") or [])[key[1]] if con is not None and con.kind == "contract" \
+                and isinstance(key[1], int) and 0 <= key[1] < len(con.data.get("clauses") or []) else None
+            # a player's half of a meeting (plans-2a) or a player's own word (Contracts._own_word): its no-show is the
+            # engine's verdict on the player, and no villager decided it
+            players = cl is not None and (bool(cl.get("mine")) or cl["by"] == c["held"] == con.actor
+                                          and not con.data.get("proposed"))
+            r = decided.get(key)
+            if players:
+                if r is not None or "cause" in d:
+                    bad = "a player's no-show carries a villager's decision"
+            elif r is None or r.data["keeps"] != 0 or r.id not in e.parents or d.get("cause") != r.data["cause"]:
+                bad = "a word broken by choice that no decision let go"
+        if bad and rep:
+            out.append(f"event {e.id}: {bad}")
+    c["n"] = len(events)
     return out
 
 
@@ -2320,6 +2429,7 @@ class Checker:
         self.bodies = Bodies(sim)  # reach-1: where each one stands, followed from the log
         self._feel: dict = {}  # living-3: what the log gives each villager to feel (feel_violations)
         self._wants: dict = {}  # mind-wants: the intentions the log gives each villager (wants_violations)
+        self._cause: dict = {}  # Phase 4 step 1: the promises put to villagers and decided (cause_violations)
         self._stride: dict = {}  # stride-1: what the held body has kept of its real-time walking (stride_violations)
         self.things = Things(sim)  # things-1: the ledger of things, followed from the log
         self.taps = Taps()  # typed-acts: what a chip last handed whom, followed from the log
@@ -2402,6 +2512,7 @@ class Checker:
         out += stride_violations(sim.events, n0, self._stride)
         out += feel_violations(sim, n0, self._feel)
         out += wants_violations(sim, n0, self._wants)
+        out += cause_violations(sim.events, n0, self._cause)
         out += release_violations(sim.events, n0, self._released)
         if [a["traits"] for a in sim.state["agents"]] != self.traits:
             out.append("a mind changed someone's traits")

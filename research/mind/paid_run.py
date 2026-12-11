@@ -58,6 +58,8 @@ def main(argv=None):
     ap.add_argument("--model", default="qwen/qwen3-32b")
     ap.add_argument("--provider", default="deepinfra")
     ap.add_argument("--fake", action="store_true", help="preplay-70's fake server ($0 dry run)")
+    ap.add_argument("--cause", action="store_true", help="Phase 4 step 1: the contracts key `cause` on (promises "
+                    "kept or broken from a cause)")
     a = ap.parse_args(argv)
     sys.path.insert(0, a.checkout)
     import asiimov
@@ -110,7 +112,7 @@ def main(argv=None):
                   voice=P.pop("relay_voice"), contracts=P.pop("contracts"), come=P.pop("relay_come"),
                   propose=P.pop("contracts_propose"), vows=P.pop("contracts_vows"), meet=P.pop("meet_work"),
                   hearsay=P.pop("relay_hearsay"), between=P.pop("contracts_between"), plans=P.pop("contracts_plans"),
-                  plans_mine=P.pop("contracts_plans_mine"),
+                  plans_mine=P.pop("contracts_plans_mine"), cause=a.cause,
                   goods=goods_stake(P.pop("goods_stall", False), P.pop("goods_purse", False)) if P.pop("goods", False) else None,
                   living=None if a.arm == "off" else {"who": 0, "triggers": a.arm})
     assert not P, f"a preset key this tool doesn't map: {P}"

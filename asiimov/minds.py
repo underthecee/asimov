@@ -166,6 +166,8 @@ class StubMind:
                 out["action"] = act if act in lf["offer"] else "wait"
             if lf["wait"]:
                 out.update({"wait_for": "nothing", "wait_who": "nobody", "wait_do": ""})
+            if lf.get("kind") == "promise":  # Phase 4 step 1: a stand-in, not a mind: the dishonest let a promise go
+                out["keep"] = "no" if t["honesty"] < 350 else "yes"
             if lf.get("aims"):  # an intention: set about whoever the turn is about, then done once acted on where
                 who = lf.get("who_name") or "nobody"  # they are, or dropped by the careless when they are not
                 aim = "" if who == "nobody" else "done" if why == "aim" and who in here else \

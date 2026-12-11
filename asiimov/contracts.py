@@ -59,6 +59,9 @@ DEFAULTS = {
     "plans": 0,           # plans-1 (engine 83; plan/plans-from-words.md): 1, the `vow` reading sees the player's line too
                           # and fills a promise to come's place and time (plan_prompt); the engine checks each slot and
                           # holds them on the `come` clause (`place`, `at`); needs `vows`
+    "cause": 0,           # Phase 4 step 1 (Steering 2026-12-11 13:49Z, joon's 13:49:46Z yes): 1, whether a villager means
+                          # to keep a due promise comes from a cause, never contract-1's keep roll (_keep_decide): a living
+                          # villager under triggers "wants" decides on its own turn, any other by its rule (_keep_cause)
     "plea_words": 0,      # plea-lines (Steering 2026-12-08 14:55Z; model gate A13): 0, a plea and its answer are the
                           # engine's own lines (sim_voice.plea_says, plea_back_says), no voice call; 1, each worded by
                           # the villager's mind on a voice turn (`plea`, `plea_back`), as engines 77 to 80 did
@@ -68,6 +71,15 @@ DUE_MIN = 6            # a due time is at least an hour off when the offer lands
 LAST_HOUR = 6          # ticks before a clause falls due from which its errand outranks the villager's work
 COUNTS = ("food", "coin")
 COUNT_MAX = 999
+# Phase 4 step 1 (key `cause`): what a `resolved` event may give as the cause of a villager's keeping or letting go
+# of a promise. "chose": its own turn's `keep`; by its rule (_keep_cause) "word" (it keeps it), "clash" (an earlier
+# promise of its own holds it elsewhere at that hour), "hungry" (the food it owes is its last, and it is hungry) and
+# "grudge" (it can't stand the one it owes: Sim._notice's line). A word let go for a need or another promise is made
+# good after (_mend_will); one it chose to let go, or a grudge, is not made good by rule
+RESOLVED = ("chose", "word", "clash", "hungry", "grudge")
+LETS_GO = ("clash", "hungry", "grudge")
+MENDS = ("clash", "hungry")
+GRUDGE = -600
 KEPT_WARMS = 50        # a kept word warms the one it was kept to, as a yes to an offer does
 BREACH_BASE = 100      # a broken word costs this much affinity, plus as much again per meal's price the wronged
 BREACH_MAX = 400       # side had already handed over, up to a theft's 400
@@ -994,6 +1006,8 @@ class Contracts:
         c = rec["clauses"][i]
         if c.get("will") != 0:
             return {"mend": 1}
+        if self._contract_params().get("cause"):  # Phase 4 step 1: from the cause it let the word go for, no roll
+            return {"mend": int(c.get("cause") in MENDS)}
         stream = f"mend:{o['id']}:{rec['id']}:{i}"
         roll, limit = self.rng.at(stream, c["due"], 0, 999), self._keep_limit(o, w) // 2
         return {"mend": int(roll < limit), "mend_roll": {"stream": stream, "index": c["due"], "roll": roll, "limit": limit}}
@@ -1035,6 +1049,86 @@ class Contracts:
     def _has(self, x: dict, what: dict) -> bool:
         return all(x["inv"][k] >= what.get(k, 0) for k in COUNTS)
 
+    def _will(self, a: dict, b: dict, rec: dict, i: int) -> int | None:
+        """Whether `a` means to keep clause `i` it owes `b`, decided the first time a rule asks (contract-1: one keyed
+        roll on its nature, `weighed`; Phase 4 step 1, key `cause`: from a cause, _keep_decide). None while a living
+        villager's own decision is awaited."""
+        c = rec["clauses"][i]
+        if "will" in c:
+            return c["will"]
+        if self._contract_params().get("cause"):
+            return self._keep_decide(a, b, rec, i)
+        stream = f"keep:{a['id']}:{rec['id']}:{i}"
+        roll, limit = self.rng.at(stream, c["due"], 0, 999), self._keep_limit(a, b)
+        c["will"] = 1 if roll < limit else 0
+        c["weighed"] = self._emit("weighed", "chance", a["id"], {
+            "contract": rec["id"], "clause": i, "to": b["id"], "keeps": c["will"], "stream": stream,
+            "index": c["due"], "roll": roll, "limit": limit}, [rec["id"]])
+        return c["will"]
+
+    def _keep_decide(self, a: dict, b: dict, rec: dict, i: int) -> int | None:
+        """Phase 4 step 1 (Steering 2026-12-11 13:49Z, plan/three-cores-steering.md; key `cause`): whether `a` means to
+        keep clause `i`, at the moment contract-1 drew its roll, from a cause and never by chance. A living villager
+        under triggers "wants" decides on its own turn: the clause is put to it (a `deciding` event, held as the
+        clause's `ask`), its want `promise` wakes it (Living._want), and its reply's `keep` decides
+        (Living._keep_reply, cause "chose"). Until then the clause waits, and from an hour before its hour (or its due
+        time: `until`) its rule decides for it. Any other villager decides by its rule at once (_keep_cause). The
+        decision is a `resolved` event, which every later step of the clause cites where contract-1's cited its
+        `weighed`. Returns the will, or None while it is awaited."""
+        c, tick = rec["clauses"][i], self.state["tick"]
+        until = self._keep_until(c)
+        if tick < until and ("ask" in c or self._wanting(a)):
+            if "ask" not in c:
+                c["ask"] = self._emit("deciding", "rule", a["id"], {"contract": rec["id"], "clause": i, "to": b["id"],
+                                                                     "until": until}, [rec["id"]])
+            return None
+        cause, cites, detail = self._keep_cause(a, b, rec, i)
+        return self._resolved(a, rec, i, int(cause not in LETS_GO), cause,
+                              ([c["ask"]] if "ask" in c else []) + cites, detail)
+
+    def _keep_until(self, c: dict) -> int:
+        """Phase 4 step 1: until when a promise waits on its villager's own turn: an hour before its hour (or its due
+        time), fixed when it is put to the villager (its `deciding`'s `until`), so a promise put off a day (held, sick)
+        is still decided by its rule from then on. Its want wakes the villager only before it (Living._want)."""
+        return self.events[c["ask"]].data["until"] if "ask" in c else c.get("at", c["due"]) - LAST_HOUR
+
+    def _resolved(self, a: dict, rec: dict, i: int, will: int, cause: str, cites: list, detail: dict) -> int:
+        """Phase 4 step 1: the clause's will and the `resolved` event that gives its cause."""
+        c = rec["clauses"][i]
+        c.pop("ask", None)
+        c["will"], c["cause"] = will, cause
+        c["weighed"] = self._emit("resolved", "rule", a["id"], {  # (the clause's decision, under contract-1's name)
+            "contract": rec["id"], "clause": i, "to": c["to"], "keeps": will, "cause": cause, **detail},
+            [rec["id"], *cites])
+        return will
+
+    def _keep_cause(self, a: dict, b: dict, rec: dict, i: int) -> tuple[str, list, dict]:
+        """Phase 4 step 1: a villager's rule for a promise it owes `b`, from what it holds, as (cause, cited events,
+        detail): an earlier promise of its own at the same hour somewhere else or to someone else holds it there
+        ("clash", the other contract); the food it owes is its last and it is hungry past its hunger line ("hungry");
+        it can't stand `b` ("grudge", the event its feeling last moved on); else it keeps its word ("word")."""
+        c = rec["clauses"][i]
+        if "at" in c:
+            for r, j in self._owed(a["id"]):
+                x = r["clauses"][j]
+                if r["id"] < rec["id"] and "at" in x and abs(x["at"] - c["at"]) < LAST_HOUR and x.get("will", 1) \
+                        and (x.get("place"), x["to"]) != (c.get("place"), c["to"]):
+                    return "clash", [r["id"]], {"with": r["id"]}
+        food = c["what"].get("food", 0)
+        if food and a["inv"]["food"] <= food and a["needs"]["hunger"] >= 550 + a["cognition"]["deliberation_threshold"] // 3:
+            return "hungry", [], {"hunger": a["needs"]["hunger"], "food": a["inv"]["food"]}
+        rel = a["relationships"].get(str(b["id"]), {})
+        if rel.get("affinity", 0) <= GRUDGE:
+            return "grudge", [rel["cause"]] if isinstance(rel.get("cause"), int) else [], {"affinity": rel["affinity"]}
+        return "word", [], {}
+
+    def _promise_words(self, c: dict, w: str) -> str:
+        """Phase 4 step 1: a clause a villager owes `w`, as its own turn about it says it: "you promised ..."."""
+        from .sim import offer_side
+        if "at" in c or c["kind"] == "come":  # a come, or goods brought to a place and hour, in the ledger's own verb
+            return f"you promised to {self._plan_verb(c, w)} {self._plan_x(c, True)}"
+        return f"you promised {w} {offer_side(c['what'])} {self._plan_x(c, True)}"
+
     def _keep_limit(self, o: dict, w: dict) -> int:
         """Under what roll (of 1000) a villager sets out to keep its word to `w`: keep_base, more for an honest
         and a careful nature and for someone it likes, less the other way."""
@@ -1056,6 +1150,20 @@ class Contracts:
         the clause is the body's, as any villager's is, since the goods went to it."""
         made = self.events[rec["id"]]  # contract-2: a promise a villager proposed is that villager's, never a player's
         return c["by"] == made.actor and not made.data.get("proposed") and self._possessed(self.state["agents"][c["by"]])
+
+    def _own_word_back(self, aid: int):
+        """Phase 4 step 1 (Review of #251, F1): a player who takes a body back takes back its own word (_own_word). A
+        decision the body's rule or its own turn made about such a promise while the player had let the body go falls
+        away at the possess: the promise is the player's to keep again, and a no-show is the player's (never
+        "wouldn't" with the body's cause). Let go again, the body decides afresh (_will). A promise put to the body and
+        not yet decided stays put to it. Only under the key: without it a keep roll stands as contract-1's does."""
+        if not (self._contract_params() or {}).get("cause"):
+            return
+        for rec, i in self._owed(aid):
+            c = rec["clauses"][i]
+            if "will" in c and self._own_word(rec, c):
+                for k in ("will", "cause", "weighed"):
+                    c.pop(k, None)
 
     def _rule_waits(self, o: dict, rec: dict, c: dict) -> bool:
         """Whether the rules leave clause `c` to the player this tick (Steering 2026-12-03 23:50Z, after Review at
@@ -1097,14 +1205,7 @@ class Contracts:
             if tick < c["due"] - cfg["window"] or tick >= c["due"]:
                 continue
             b = agents[c["to"]]
-            if "will" not in c:
-                stream = f"keep:{a['id']}:{rec['id']}:{i}"
-                roll, limit = self.rng.at(stream, c["due"], 0, 999), self._keep_limit(a, b)
-                c["will"] = 1 if roll < limit else 0
-                c["weighed"] = self._emit("weighed", "chance", a["id"], {
-                    "contract": rec["id"], "clause": i, "to": b["id"], "keeps": c["will"], "stream": stream,
-                    "index": c["due"], "roll": roll, "limit": limit}, [rec["id"]])
-            if not c["will"]:
+            if not self._will(a, b, rec, i):  # (or not yet: its own turn is to decide, _keep_decide)
                 continue
             if not free and tick < c["due"] - LAST_HOUR:
                 continue  # at work: it waits for its own time, until the promise's last hour, which outranks work
@@ -1535,7 +1636,8 @@ class Contracts:
         # player's half is made good by meeting them, by the end of the next day (_mends_due)
         bid = self._emit("breach", "rule", o["id"], {"contract": rec["id"], "clause": i, "to": w["id"],
                                                      "owed": c["what"], "why": why, "paid": paid, "cost": cost,
-                                                     **({"short": short} if short else {}), **mend},
+                                                     **({"short": short} if short else {}), **mend,
+                                                     **({"cause": c["cause"]} if wont and "cause" in c else {})},
                          [rec["id"]] + ([c["weighed"]] if "weighed" in c else []) + self._price_cause())
         if mend.get("mend"):  # G2: a come's mend is one more walk, from the next day (_vow_due)
             self.state["contracts"].setdefault("mending", []).append(
@@ -1995,13 +2097,8 @@ class Contracts:
                     or self._rule_waits(a, rec, c) or tick > c["due"]:
                 continue  # (plans-2a: the player's half is the player's to keep, never walked by rule)
             b = agents[c["to"]]
-            if "will" not in c:
-                stream = f"keep:{a['id']}:{rec['id']}:{i}"
-                roll, limit = self.rng.at(stream, c["due"], 0, 999), self._keep_limit(a, b)
-                c["will"] = 1 if roll < limit else 0
-                c["weighed"] = self._emit("weighed", "chance", a["id"], {
-                    "contract": rec["id"], "clause": i, "to": b["id"], "keeps": c["will"], "stream": stream,
-                    "index": c["due"], "roll": roll, "limit": limit}, [rec["id"]])
+            if self._will(a, b, rec, i) is None:  # Phase 4 step 1: its own turn is to decide, and hasn't yet
+                continue
             if c["will"] and "at" in c:  # plans-1: it sets out in time to be there at `at`, from work too
                 if c["kind"] != "come" and c["at"] - cfg["window"] <= tick < c["due"] and self._fetch(a, rec, i):
                     return  # plans-2b: short of the food it is to bring, it buys it first (71's leg); bring-fix
