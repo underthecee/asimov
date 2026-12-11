@@ -980,13 +980,13 @@ def test_a_word_kept_alone_moves_no_trust_and_the_checker_asks_none():
     assert feel_violations(sim) == []
 
 
-def gated(hands, text="Nice weather today."):
+def gated(hands, text="Nice weather today.", buy=0):
     """A held body and a living villager (feel) beside it, in a typed world with `hands`; the body says `text` and
     the `hands` reading reads it as `hands` (None: the stub's own stand-in). Returns the villager's answer request."""
     from test_typed_acts import Reads
     pop = generate_population(5, 40)
     pop["stakes"] = {**test_contracts.stakes(), "hold": {"on": 1, "free": 1},
-                     "talk": {"consent": "private", "typed": 1, "answers": 1, "hands": 1},
+                     "talk": {"consent": "private", "typed": 1, "answers": 1, "hands": 1, **({"buy": 1} if buy else {})},
                      "living": {**living_stake(pop, 5, 0, "self"), "max_turns": 0}}
     mind = Reads(hands=hands)
     sim = Sim(5, 40, mind, genesis=pop)
@@ -1011,6 +1011,14 @@ def test_a_line_read_as_plain_talk_is_answered_with_the_ledger_and_nothing_chang
     assert "gives" not in req.view and req.view["typed"]["plain"] == next(
         e.id for e in sim.events if e.kind == "mind_hands" and e.actor == t["id"])
     assert "# How I feel\nAbout " + me["name"] + ":" in req.prompt
+
+
+def test_a_plain_line_in_a_world_with_buy_keeps_the_gate_and_the_sale_prompt():
+    """Review of #224 at 1c42ef6, F1: with `buy` on, every typed line may still be read as a buy; the gate's answer
+    keeps buy-words' sale prompt beside its plain tail (a plain `hands` reading is never more than a negative signal)."""
+    req, sim, me, t = gated(None, buy=1)
+    assert " Nothing changes hands in this talk." in req.prompt and req.view["typed"]["plain"] is not None
+    assert req.buy is not None and "is offering" in req.buy["prompt"]
 
 
 def test_a_line_read_as_anything_else_keeps_todays_tail():
