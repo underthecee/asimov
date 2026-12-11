@@ -83,7 +83,7 @@ from .sim_player import Player, act_cost
 from .sim_things import Things
 from .sim_deals import Deals, OFFERS_PER_DAY, OFFER_KEEP_FOOD, OFFER_MIN_AFFINITY, OFFER_WARMS, offer_said
 from .sim_voice import Voice, HEARD_ASK, HEARD_NOTHING, PASS_ASK, heard_tail, pass_tail
-from .sim_living import Living, living_check, new_life
+from .sim_living import IMPULSES, Living, living_check, new_life
 from .sim_interpret import Interpret
 from .sim_twoway import TwoWay
 
@@ -312,7 +312,8 @@ def deliberate_ask(offer, price: int = FOOD_PRICE) -> str:
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "119"  # 119 (automatic, main + 1 at merge, joon 2026-12-11 05:42Z; provisional) = vow-gate, after two-way step 1 (118, #244); Steering 2026-12-11 12:43Z (plan/three-cores-steering.md, core 2 "the ledger", its first step: the false villager promise still live on 118). Keyed on nothing; a world with `vows` differs. Of the 13 comes the vow reading booked in the labelled play logs (play 1, play 2, the living speed worlds), 11 were false (replies to a greeting, a gift, "tell X to come find me", the player's "no", a date's "let's see how things go", "Promise stamped" said to the player's own coin promise), and no reading the engine already made of the player's line told them apart (results/raw/ledger-core/vow-gate/README.md). A reply is now read for a promise to come (Contracts._vow_file) only where it answers a line the player said (an offer's sentence is the engine's) that asks it to come or to meet (contracts.vow_asked: a word for coming or meeting, once greetings, "come on"s, a relayed ask's whole clause and the speaker's own coming are set aside), where the reply holds nothing back (contracts.vow_hedged: an if, a maybe, a "we'll see"), and where it takes no message for someone else. Over the labelled play logs that keeps both true comes and drops the 11 false ones (Steering 13:08Z); on unseen rows it opens 108 of 133 player lines that ask to meet and 35 of 1,007 that don't. A promise that answers no ask, or an ask without these words ("Plaza at noon?"), books nothing: missed, never false. The readings, their prompts and a bring's reading are unchanged. invariants.promise_violations fails a vow reading of any other reply.
+ENGINE_VERSION = "120"  # 120 (automatic, main + 1 at merge, joon 2026-12-11 05:42Z; provisional, after vow-gate = 119, #246; pinned 119 until #246 merged first) = mind-wants, Core 1 (joon 2026-12-11 12:40Z: "the mind of the agent (intentions, true agentic actions based on wants needs and impulses, persistent identity and state)"; diagnosis results/raw/mind/diagnosis.md; design plan/mind-wants-design.md; Steering 12:53Z, claiming bars 1 and 2 of plan/three-cores-steering.md). Behind the living stake's new triggers value `wants` (--living-triggers wants; off by default, outside --sandbox) and its row `keep` (sim_living.LIVING_WANTS): a living villager's own turn comes only from something it holds, each a `trigger` event the turn cites: the ledger's tensions (as under "both"), an intention it holds about someone, what someone just did to it (the engine's own occasions of MOOD_BY's whys at their own salience, no longer a deliberation), someone it feels strongly about here (Sim._notice), a need past its line, weighted by its own need weights (hunger, fatigue, loneliness), and an adult of its family hungry with no food while it holds food to spare (its kin_care; Neon's agency read, 13:24Z). No dawn call and no clock moments. A turn may set one intention a person in its own words (aim_who, aim), shown in "# What I mean to do" and waking it about that person until it writes done or drop, changes it, holds it `keep` days (lapsed) or sets one past `waits` (crowded), each a `life` event; its answers show the same block (the shared agenda: Neon's persistence read, 13:20Z, found the waits list only in life prompts). invariants.wants_violations re-derives the intentions and holds every own turn to a cause the log gives. A world without the value differs from 119 by the engine name alone (a both, self or clock world's log and state checked byte-identical).
+# 119 = vow-gate (#246, merged 2026-12-11 13:51:21Z; automatic, main + 1 at merge, joon 2026-12-11 05:42Z), after two-way step 1 (118, #244); Steering 2026-12-11 12:43Z (plan/three-cores-steering.md, core 2 "the ledger", its first step: the false villager promise still live on 118). Keyed on nothing; a world with `vows` differs. Of the 13 comes the vow reading booked in the labelled play logs (play 1, play 2, the living speed worlds), 11 were false (replies to a greeting, a gift, "tell X to come find me", the player's "no", a date's "let's see how things go", "Promise stamped" said to the player's own coin promise), and no reading the engine already made of the player's line told them apart (results/raw/ledger-core/vow-gate/README.md). A reply is now read for a promise to come (Contracts._vow_file) only where it answers a line the player said (an offer's sentence is the engine's) that asks it to come or to meet (contracts.vow_asked: a word for coming or meeting, once greetings, "come on"s, a relayed ask's whole clause and the speaker's own coming are set aside), where the reply holds nothing back (contracts.vow_hedged: an if, a maybe, a "we'll see"), and where it takes no message for someone else. Over the labelled play logs that keeps both true comes and drops the 11 false ones (Steering 13:08Z); on unseen rows it opens 108 of 133 player lines that ask to meet and 35 of 1,007 that don't. A promise that answers no ask, or an ask without these words ("Plaza at noon?"), books nothing: missed, never false. The readings, their prompts and a bring's reading are unchanged. invariants.promise_violations fails a vow reading of any other reply.
 # 118 = two-way, step 1 (#244, merged 2026-12-11 12:29:54Z) (automatic, main + 1 at merge, joon 2026-12-11 05:42Z; provisional, after turns-later = 117, #245; pinned 115, 116, then 117, until vow-hold #243, memory and repeats #239 and turns-later #245 merged first) = two-way, step 1, the engine side of the player's own word at clock hours; Steering 2026-12-11 06:22Z (plan/neon-audit-steering.md, point 3: "BUILD NOW, $0, keyed off"). Talk key `twoway` (off by default, not in --sandbox, `live --twoway`, needs `interpret` and the `contracts` stake): the reading of a line the player's body says to a villager books the player's own promise in it, a sure `promises` by the speaker to come or to bring food or coin, as a contract the body owes the villager (asiimov/sim_twoway.py). The engine resolves and checks each slot: a place of the map, either home, or none (kept beside the villager); the line's day word, a bare clock time being its next occurrence (interpret.resolve_day), at most max_days on; a clock hour holds that hour, in the doer's waking day (and the villager's, for a visit with no place); a day with no hour holds its waking hours; neither holds G2's window, by bedtime tomorrow. A come is kept only by being there within its window (an early walk-up keeps nothing; a visit already begun is kept only once the two have been apart, `parted`); a promise to bring by `settle`; a no-show is a breach ("wouldn't") made good by meeting by the end of the next day. A slot the world can't hold books nothing: an `unheld` event says why, and the villager's answers to the body say so in their tail for the hour after. The same promise said again books nothing new. A world without `twoway` differs from 117 only by the name, apart from one unkeyed fix (Steering 2026-12-11 09:45Z, found by check 1 v4-7): a late come with a place and time (a clause with `at`, plans-1's too) is claimed at that place and time, as its kept and broke claims are, never "by bedtime" (its due, an hour after `at`, is no slot of the day).
 # 117 = turns-later (#245, merged 2026-12-11 11:29:47Z; provisional, main + 1 at merge; pinned 116 until memory and repeats #239 merged first; Steering 2026-12-11 04:52Z, plan/living-main-steering.md "Turns off the critical path, Ritaro's stale wait, and the refused gift", PR B; the Neon audit's Change 1, Steering 06:00Z) = turns-later, after memory and repeats (116, #239). Keyed on nothing; only a world with the `living` stake differs. The living speed run (results/raw/living/speed-105/) found every one of the slowest 10% of replies in a tick with a villager's own turn or dawn call: both were asked in the commit's second round and applied in the tick that filed them, so the step, and the player's reply at its end, waited on them. Now each is sent as it is filed (SimLiving._life_fly) and kept in state["living_out"] (its request, parents and what its landing needs), and lands the next tick (SimLiving._life_land; its mind event carries `filed`, by which replay finds it), after the tick's decisions and choices as before. A turn is read again as it lands: one whose villager a player took does nothing, as before; one whose villager fell asleep, or whose own answer or deliberation landed that tick, does nothing, with a receipt ("asleep", "acted first") and the moment it was for kept; one a line overtook lands silent ("spoken to first"), and the rest of the turn's reads (the one spoken to here and awake, a debt still owed, the ledger's own hand-over) stand as they were. No villager files a turn while a call of its own is out. A call a restart lost is asked again as it lands. dawn and turn join the plan lane (llm.LANE_KINDS; timing only).
 # 116 = memory and repeats (#239, merged 2026-12-11 10:27:34Z; the next free number at merge, pinned 109 to 115 until the release fault #229, bring-fix #236, unasked food #241, the refused gift #240, core-outcome #237, interpret step 1 #242 and vow-hold #243 merged first, the loosened loop of plan/operating-model.md 2026-12-11 05:42Z) = memory and repeats, after quote-stands (108, #234); the Neon audit (Steering 2026-12-11 06:00Z, plan/neon-audit-steering.md point 3): "# Earlier" over its budget keeps its first whole lines (the most important and newest), not its tail; a note quoting words said aloud weighs 3 at bedtime, not 1; each of two keeps the last 6 lines said between them across days (`talks`), and an answer to one, or a living turn about one, shows those from before today as "# Lately with NAME"; and a living world runs no narrator. Worlds where nobody speaks log what 108 logs but the name; the rest move (prompts, episodes)
@@ -906,20 +907,23 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         feel = self._feel_block(a, view["occasion"]["who"]) if kind == "answer" and self._life() is not None else ""
         own = self._own_lines(a) if kind == "answer" else ()  # record-lines (a): its own acts of today and yesterday
         lately = self._lately(a, view["occasion"]["who"]) if kind == "answer" else ""  # its last lines with them
+        # mind-wants (the shared agenda): a wanting villager answers knowing what it means to do, as its turns do
+        aims = self._aims_block(a) if kind == "answer" and self._wanting(a) else ""
         prompt, counts = assemble_prompt(a, self.state, kind, situation, actions=actions,
                                          move=kind == "answer" and bool(view.get("answers")),
                                          gives=kind == "answer" and bool(view.get("gives")), tell=tell, told=heard,
-                                         states=states, promises=mine, own=own, feel=feel, lately=lately)
+                                         states=states, promises=mine, own=own, feel=feel, lately=lately, aims=aims)
         raw_told = told if kind == "answer" else {}  # contract-1c: the tails, before they become prompts
         if kind == "answer" and told:  # text-1: the same prompt with each thing a hearing can find stated in the tail
             # (each fits "Here:" to its own room, on a copy: what the request's own prompt showed stays the view's)
             told = {g: assemble_prompt(a, self.state, kind, fit(t), tell=tell, told=heard, states=states,
-                                       promises=mine, own=own, feel=feel, lately=lately)[0]
+                                       promises=mine, own=own, feel=feel, lately=lately, aims=aims)[0]
                     for g, t in told.items()}
             view["typed"]["told"] = {g: prompt_hash(p) for g, p in told.items()}
         if kind == "answer" and hear is not None:  # contract-2: the hearing's prompt, as text-1's plain held yes is built
             hear = assemble_prompt(a, self.state, kind, self._situation(a, bare, kind, hear, free),
-                                   gives=True, tell=tell, told=heard, states=states, promises=mine, own=own, feel=feel, lately=lately)[0]
+                                   gives=True, tell=tell, told=heard, states=states, promises=mine, own=own, feel=feel,
+                                   lately=lately, aims=aims)[0]
             view["typed"]["hearing" if hearing else "hear"] = prompt_hash(hear)
         buy = None
         if sale is not None:  # buy-words: the line to read, and the prompt its words are written on if it asks to buy
@@ -943,7 +947,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         elif settled is not None:  # contract-1c: the same prompts with the settled answer stated, for a reading's yes
             t_yes, field = settled
             ask = lambda t, gives: assemble_prompt(a, self.state, kind, fit(t), gives=gives, tell=tell, told=heard,
-                                                   states=states + [field], promises=mine, own=own, feel=feel, lately=lately)[0]
+                                                   states=states + [field], promises=mine, own=own, feel=feel,
+                                                   lately=lately, aims=aims)[0]
             owe = {"line": {"who": sp["name"], "to": a["name"], "line": occ["detail"]}, "hands": [field],
                    "prompt": ask(t_yes, bool(view.get("gives")))}
             if told:  # and each a hearing can find, as text-1 words them
@@ -1836,9 +1841,10 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         if self._possessed(a) and self._of_player_act(event):  # about the player's own act (a refusal, a failure)
             a["occasion"]["player"] = 1  # state holds no bools (invariants)
 
-    def _notice(self, a: dict, occupancy: dict) -> dict | None:
+    def _notice(self, a: dict, occupancy: dict, mark: bool = True) -> dict | None:
         """Someone the agent feels strongly about is here and awake, noticed at most once per person per
-        day. Strength is |affinity|; family counts as at least 200 + 2 * the kin_care need weight."""
+        day. Strength is |affinity|; family counts as at least 200 + 2 * the kin_care need weight. `mark` False
+        (mind-wants: a want weighed beside others) finds them without noting them noticed."""
         day = self.state["tick"] // TICKS_PER_DAY
         if a["noticed"]["day"] != day:
             a["noticed"] = {"day": day, "ids": []}
@@ -1856,7 +1862,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         if best is None:
             return None
         s, o, aff = best
-        a["noticed"]["ids"].append(o)
+        if mark:
+            a["noticed"]["ids"].append(o)
         feel = ("are fond of" if aff >= 600 else "like" if aff >= 200 else "can't stand" if aff <= -600
                 else "dislike" if aff <= -200 else "care about")  # the last: family, no strong feeling yet
         return {"why": "person", "salience": s, "who": o, "event": a["relationships"].get(str(o), {}).get("cause"),
@@ -1877,6 +1884,11 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         # say-1: a line said to it is answered now, cooldown or not, from its own SPOKEN_CALLS a day. Past
         # those, it waits like any other occasion.
         spoken = pending is not None and pending["why"] == "spoken" and self._spoken_left(a)
+        wanting = self._wanting(a)  # mind-wants: its hunger, the people it notices and what others did to it are its own
+        if wanting and not spoken and (pending is None or pending["why"] in IMPULSES):  # turn's (Living._want)
+            if pending is None:
+                a["occasion"] = None
+            return
         if not spoken and str(a["id"]) in self.state.get("inflight", {}):
             return  # deliberate-fly: one call in flight at a time; its occasion waits as any other does
         # Room is kept for this day's reflection and, after a late bedtime, a plan the same calendar day.
@@ -1884,11 +1896,11 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             return
         trigger = 550 + a["cognition"]["deliberation_threshold"] // 3
         refused = pending is not None and pending["why"] == "refused"
-        if a["inv"]["food"] == 0 and a["needs"]["hunger"] >= trigger and not refused and not spoken:
+        if a["inv"]["food"] == 0 and a["needs"]["hunger"] >= trigger and not refused and not spoken and not wanting:
             occ = {"why": "hungry_coin" if a["inv"]["coin"] >= self._price() else "hungry", "who": None,
                    "event": a["last_food_loss_event"]}
         else:
-            occ = pending or self._notice(a, occupancy)
+            occ = pending or (None if wanting else self._notice(a, occupancy))
             if occ is None:
                 a["occasion"] = None
                 return
