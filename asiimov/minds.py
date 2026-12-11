@@ -156,6 +156,9 @@ class StubMind:
                    else {"act": "other", "owed": "no", "hands": "nothing", "count": "1"})
         elif req.kind == "vow":  # G2: a stub can't read a promise to come in a reply; it reads none
             out = {"come": "no"}
+        elif req.kind == "interpret":  # interpret, step 1 (Review of #242, F1): nor any line; it reads each as chat
+            out = {"quote": "", "act": "chat", "by": "speaker", "what": "nothing", "count": "1", "where": "not said",
+                   "day": "not said", "hour": "not said", "answer": "none", "sure": "clear"}
         elif req.kind == "heard":  # and a listener answers in a line (behind the turn's state field, where it has one)
             state = v["voice"].get("state")
             out = {**({state[0]: state[1]} if state else {}), "says": "I hadn't heard that."}

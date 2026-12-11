@@ -202,3 +202,16 @@ def test_the_cli_asks_for_it_only_when_told():
     from asiimov.live import talk_params
     assert talk_params("private", True, interpret=True)["interpret"] == 1
     assert "interpret" not in talk_params("private", True)
+
+
+def test_the_stand_in_minds_read_every_line_as_chat():
+    """Review of #242, F1: `live --interpret` takes --mind stub and script too, so the stand-ins answer the reading
+    (every line read as chat, in form) rather than fall through to reflect."""
+    from asiimov.minds import ScriptMind, StubMind
+    for mind in (StubMind(), ScriptMind()):
+        sim, me, to, ag = ready(mind, talk=ON)
+        typed(sim, to, "hey tod, meet me at 6pm in the woods?")
+        for _ in range(3):
+            sim.step([])
+        got = shadow(sim)
+        assert got and all(e.data["read"] == {**READ, "quote": ""} for e in got)
