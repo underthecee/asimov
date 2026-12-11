@@ -27,6 +27,8 @@ fault, 109). The reading of a player's line waits for its reply at its landing t
 """
 from .contracts import PLAN_PLACES, PLAN_WAIT, due_said, due_words
 from .interpret import NO_PLACE, OFF_LIST, PLACE_WORDS, home, resolve_day
+from .lexicon import day_carried, home_carried, hours_carried, place_carried
+from .claims import day_number
 from .sim_base import TICKS_PER_DAY
 
 TW_WINDOWS = ("hour", "day", "soon")  # a clause's window: a clock hour, a day's waking hours, or G2's
@@ -44,6 +46,30 @@ TW_WHY = {"place": "the place they named isn't one in the village",
 # (no one holds the body to be told; the release fault, 109: nothing a hold's act starts goes on after its release)
 TW_UNHELD = " What {who} just promised you holds nothing: {why}."
 HOUR_TICKS = TICKS_PER_DAY // 24
+
+
+def tw_anchor(read: dict, text: str, speaker: str, listener: str, hour_now: int, day_now: int | None = None) -> tuple:
+    """R3 (core 2, slots anchored in the words; Steering 2026-12-11 13:33Z): a reading's slots as two-way holds them,
+    and those it dropped (`unsaid`). A place, a day or an hour that the line `text` doesn't carry (asiimov/lexicon)
+    falls to unset, "not said": no place is kept with the other person wherever they are, and no day or hour widens
+    the window to the day's waking hours or to G2's. Only ever a veto: nothing a reading left unset is filled, and a
+    place not on the list stays one (it holds nothing). `speaker`, `listener`: the two names, whose homes the
+    reading may name; `hour_now`: the clock's hour as the line was said, for "now"; `day_now`: its day as the clock
+    names it, for "on Day 2"."""
+    held, unsaid, where = dict(read), [], read["where"]
+    key = next((k for k, v in PLACE_WORDS.items() if v == where), None)
+    if (key is not None and not place_carried(key, text)) \
+            or (where == home(speaker) and not home_carried("speaker", text, speaker)) \
+            or (where == home(listener) and where != home(speaker) and not home_carried("listener", text, listener)):
+        held["where"] = NO_PLACE
+        unsaid.append("where")
+    if read["day"] != NO_PLACE and not day_carried(read["day"], text, day_now):
+        held["day"] = NO_PLACE
+        unsaid.append("day")
+    if read["hour"] != NO_PLACE and int(read["hour"]) not in hours_carried(text, hour_now):
+        held["hour"] = NO_PLACE
+        unsaid.append("hour")
+    return held, unsaid
 
 
 class TwoWay:
@@ -70,9 +96,13 @@ class TwoWay:
             kind, side = "hand", {what: int(read["count"])}
         else:
             return self._tw_unheld(o, w, "goods", v["line"], rid)
+        # R3: a slot the line doesn't carry is unset, and what was dropped is logged (`unsaid`)
+        read, unsaid = tw_anchor(read, self.events[v["line"]].data["text"], o["name"], w["name"],
+                                 (filed % TICKS_PER_DAY) // HOUR_TICKS, day_number(filed, TICKS_PER_DAY))
+        r3 = {"unsaid": unsaid} if unsaid else {}
         slots = self._tw_slots(o, w, read, filed)
         if isinstance(slots, str):
-            return self._tw_unheld(o, w, slots, v["line"], rid)
+            return self._tw_unheld(o, w, slots, v["line"], rid, r3)
         place, at, due, window = slots
         for rec in self._between(o["id"], w["id"]):  # said again: the promise stands already
             for c in rec["clauses"]:
@@ -85,7 +115,8 @@ class TwoWay:
                   **({"parted": 0} if kind == "come" and place is None and at <= self.state["tick"] else {})}
         cid = self._emit("contract", "rule", o["id"], {"parties": [o["id"], w["id"]], "with": w["id"],
                                                        "clauses": [dict(clause)], "twoway": rid,
-                                                       "said": self.events[v["line"]].data["text"]}, [v["line"], rid])
+                                                       "said": self.events[v["line"]].data["text"], **r3},
+                         [v["line"], rid])
         self.state.setdefault("contracts", {"open": []})["open"].append({"id": cid, "made": self.state["tick"], "parties": [o["id"], w["id"]],
                                                 "clauses": [clause]})
         x = self._plan_x(clause)
@@ -152,10 +183,10 @@ class TwoWay:
         down = (wake - r["jitter_max_min"]) // 10 + (1440 - r["sleep_need_min"]) // 10
         return day * TICKS_PER_DAY + up, day * TICKS_PER_DAY + down
 
-    def _tw_unheld(self, o: dict, w: dict, why: str, line: int, rid: int):
+    def _tw_unheld(self, o: dict, w: dict, why: str, line: int, rid: int, r3: dict | None = None):
         """The promise holds nothing, and the log says why. One the villager can be told of is said in its answers
-        to the body for the hour after (_tw_unheld_said)."""
-        eid = self._emit("unheld", "rule", o["id"], {"to": w["id"], "why": why, "line": line}, [line, rid])
+        to the body for the hour after (_tw_unheld_said). `r3`: what R3 dropped from the reading, as on a contract."""
+        eid = self._emit("unheld", "rule", o["id"], {"to": w["id"], "why": why, "line": line, **(r3 or {})}, [line, rid])
         if TW_WHY[why]:
             held = self.state.setdefault("contracts", {"open": []}).setdefault("unheld", [])
             held.append({"by": o["id"], "to": w["id"], "why": why, "tick": self.state["tick"], "event": eid})

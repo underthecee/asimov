@@ -206,7 +206,12 @@ def day_name(tick: int, ticks_per_day: int) -> str:
     the player's clock (contract-1b, Steering 2026-12-04 02:06Z: the engine counted from 0 and the client from 1,
     so a due day or the day of a piece of news, said aloud, was a day behind the screen; 25 of 240 spoken lines in
     contract-1's AI playtest). Ticks, and every `day` the state and the log keep, count from 0 as before."""
-    return f"Day {tick // ticks_per_day + FIRST_DAY}"
+    return f"Day {day_number(tick, ticks_per_day)}"
+
+
+def day_number(tick: int, ticks_per_day: int) -> int:
+    """The number of the day a tick falls on, as day_name says it (R3: "on Day 2" is counted from it)."""
+    return tick // ticks_per_day + FIRST_DAY
 
 
 def line(c: dict, names: dict, ticks_per_day: int, stranger: bool = False) -> str:

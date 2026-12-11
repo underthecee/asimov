@@ -318,6 +318,11 @@ def test_the_villagers_tail_says_the_promise_to_come_and_its_reading_sees_it_sta
 FAULTS = {"place": promise(where=OFF_LIST), "day": promise(day="another day"), "past": promise(hour="9"),
           "asleep": promise(day="tomorrow", hour="3"), "count": promise("food", count="9"),
           "goods": promise("wood", count="2"), "late": promise(hour="not said")}
+# R3 (engine 120): each line carries the slots its reading reads, so the fault is the world's, not a dropped slot
+FAULT_LINES = {"place": "I'll come by the mill at two today", "day": "I'll come and see you next week at two",
+               "past": "I'll come and see you at nine today", "asleep": "I'll come and see you tomorrow at three",
+               "count": "I'll bring you nine food at two today", "goods": "I'll bring you two wood at two today",
+               "late": "I'll come and see you today"}
 
 
 def test_a_slot_the_world_cant_hold_books_nothing_and_the_villager_is_told_why_for_the_hour_after():
@@ -326,7 +331,7 @@ def test_a_slot_the_world_cant_hold_books_nothing_and_the_villager_is_told_why_f
         sim, me, t = pair(mind)
         if why == "late":
             me["sleep_tick"] = sim.state["tick"] + 6  # bed within the hour: today holds no waking hour left
-        evs, said = line(sim, t, f"a promise ({why})")
+        evs, said = line(sim, t, FAULT_LINES[why])
         (u,) = of(evs, "unheld")
         assert not of(evs, "contract") and not sim._between(me["id"], t["id"]), why
         assert u.actor == me["id"] and u.data == {"to": t["id"], "why": why, "line": said.id}, why

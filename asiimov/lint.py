@@ -53,7 +53,7 @@ PKG = os.path.dirname(os.path.abspath(__file__))
 SIM_CORE = ("__init__.py", "sim.py", "rng.py", "params.py", "worldmap.py", "memory.py", "events.py", "replay.py", "persist.py", "verbs.py", "things.py", "goods.py", "claims.py", "contracts.py",
             "sim_base.py", "sim_movement.py", "sim_economy.py", "sim_sickness.py", "sim_talk.py", "sim_claims.py", "sim_player.py",
             "sim_things.py", "sim_deals.py", "sim_voice.py", "own_acts.py", "sim_choose.py", "sim_work.py", "sim_living.py", "sim_typed.py",
-            "interpret.py", "sim_interpret.py", "sim_twoway.py")
+            "interpret.py", "sim_interpret.py", "sim_twoway.py", "lexicon.py")
 # The parts of Sim: the files its own base classes live in (the split of 2026-12-03, a pure move out of sim.py). A
 # method of Sim is a method of Sim wherever it is written, so the order rule runs on these files whole, as it does
 # on sim.py. A base of Sim defined anywhere else is a finding (sim_bases).

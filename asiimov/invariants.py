@@ -6,8 +6,8 @@ violation strings instead of raising, so a long run can report every one it hits
 """
 import json
 
-from .claims import COME_ASK, CUT, RANK, WORDS, words
-from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, PLAN_DAY, PLAN_PLACES, PLAN_TIME, PLAN_WAIT, PLAN_WINDOW, SLOTS, BRING_BACK, BRING_SLOT, BRING_WORDS, bring_count, bring_named, counts_ok, due_words, plan_named, plan_unheld, vow_asked, vow_hedged
+from .claims import COME_ASK, CUT, RANK, WORDS, day_number, words
+from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, PLAN_DAY, PLAN_PLACES, PLAN_TIME, PLAN_WAIT, PLAN_WINDOW, SLOTS, BRING_BACK, BRING_SLOT, BRING_WORDS, bring_count, bring_named, counts_ok, due_words, plan_anchor, plan_named, plan_unheld, vow_asked, vow_hedged
 from .events import ORIGINS, Event
 from .goods import EFFORT, GOODS, STALL_STEPS, stall_cap, stall_pays, stall_price
 from .sim_living import SAY_CHARS as LIFE_SAY_CHARS, WAITS as LIFE_WAITS, new_life
@@ -19,8 +19,8 @@ from .sim import (
 )
 from .sim_base import SAY_MAX, _quotable
 from .sim_voice import plea_back_says, plea_says
-from .interpret import INTERPRET_LINE
-from .sim_twoway import HOUR_TICKS, TW_GOODS, TW_WHY, TW_WINDOWS
+from .interpret import INTERPRET_LINE, NO_PLACE
+from .sim_twoway import HOUR_TICKS, TW_GOODS, TW_WHY, TW_WINDOWS, tw_anchor
 from .things import FIXTURES, GROWN, THINGS
 from .worldmap import REACH, SEE, near, on_map, own_tiles, place_at, slot, tile_at, travel_ticks
 
@@ -673,7 +673,10 @@ def _bring_made(e, events) -> bool:
     if {k: v for k, v in c.items() if k not in ("due", "at", "place", "time")} != {
             "by": e.actor, "to": d["with"], "kind": "hand", "what": {good: n}, "state": "open", "event": None}:
         return False
-    word, days, today = _field(mind, "time"), PLAN_DAY.get(_field(mind, "day"), 0), e.tick // TICKS_PER_DAY
+    held, r3 = _plan_fields(mind, rep)  # R3: as the engine held the reading, a day or time its words don't carry dropped
+    if not r3:
+        return False
+    word, days, today = held["time"], PLAN_DAY.get(held["day"], 0), e.tick // TICKS_PER_DAY
     if days is None:
         return False
     if "at" not in c:
@@ -703,6 +706,40 @@ def _field(mind, key):
         return out.get(key) if isinstance(out, dict) else None
     except (ValueError, AttributeError, TypeError, RecursionError):
         return None
+
+
+def _plan_fields(mind, rep) -> tuple[dict, bool]:
+    """R3: a plan reading's fields (come, where, day, time) as the engine held them: the reading's own, with a day or
+    a time of day its two lines don't carry dropped (contracts.plan_anchor, at the hour the reply was said); and
+    whether the reading's logged `unsaid` names exactly those."""
+    out = {k: _field(mind, k) for k in ("come", "where", "day", "time")}
+    if rep is None or rep.kind != "reply":
+        return out, "unsaid" not in mind.data
+    held, unsaid = plan_anchor(out, mind.data.get("line", ""), rep.data.get("says", ""),
+                               (rep.tick % TICKS_PER_DAY) * 24 // TICKS_PER_DAY, day_number(rep.tick, TICKS_PER_DAY))
+    return held, mind.data.get("unsaid", []) == unsaid
+
+
+TW_SLOT_WHY = ("place", "day", "past", "late", "asleep", "away")  # two-way's unheld reasons once its slots are read
+
+
+def _tw_r3(e: Event, line: Event, read: dict, events: list[Event]) -> bool:
+    """R3: a promise on the player's own word (a contract, or an `unheld` for its slots) holds no slot its line
+    doesn't carry: its logged `unsaid` is what the lexicon drops from its reading (sim_twoway.tw_anchor, with the
+    two names from the population), and its clause holds no place, hour or day that was dropped."""
+    names = [a["name"] for a in events[0].data.get("population", {}).get("agents", [])]
+    who = (line.actor, line.data.get("with"))
+    if not read or not all(isinstance(x, int) and 0 <= x < len(names) for x in who):
+        return False
+    held, unsaid = tw_anchor(read, line.data.get("text", ""), names[who[0]], names[who[1]],
+                             (line.tick % TICKS_PER_DAY) // HOUR_TICKS, day_number(line.tick, TICKS_PER_DAY))
+    if e.data.get("unsaid", []) != unsaid:
+        return False
+    if e.kind != "contract":
+        return True
+    c = e.data["clauses"][0]
+    return not ((held["where"] == NO_PLACE and "place" in c) or (held["hour"] == NO_PLACE and c.get("tw") == "hour")
+                or (held["day"] == NO_PLACE and held["hour"] == NO_PLACE and c.get("tw") != "soon"))
 
 
 SHORTS = ("fetched", "coin", "stall")  # 71: Contracts._short
@@ -781,9 +818,9 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
             # vow-hold: a yes held as words only names a place or a time the clause wouldn't hold, says which, and no
             # promise cites it
             rep = events[d["reply"]] if 0 <= d.get("reply", -1) < len(events) else None
-            why = plan_unheld({k: _field(e, k) for k in ("come", "where", "day", "time")}, d.get("line", ""),
-                              rep.data.get("says", "") if rep is not None else "", None, None)
-            if _field(e, "come") != "yes" or d["unheld"] != why or any(
+            fields, r3 = _plan_fields(e, rep)  # R3: as the engine held them, a slot its words don't carry dropped
+            why = plan_unheld(fields, d.get("line", ""), rep.data.get("says", "") if rep is not None else "", None, None)
+            if _field(e, "come") != "yes" or d["unheld"] != why or not r3 or any(
                     x.kind == "contract" and e.id in x.parents for x in events[e.id + 1:e.id + 40]):
                 out.append(f"event {e.id}: a promise to come held as words only without the words' reason")
         if e.kind == "contract" and d.get("vow") is not None:
@@ -801,16 +838,20 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
                         "by": e.actor, "to": d["with"], "kind": "come", "what": {}, "state": "open", "event": None} \
                     or ("at" not in d["clauses"][0] and not d["clauses"][0]["due"] - rep.tick >= TICKS_PER_DAY):
                 out.append(f"event {e.id}: a promise to come without the villager's reply and its reading's yes")
-            elif "line" in mind.data and plan_unheld({k: _field(mind, k) for k in ("where", "day", "time")},
-                                                     mind.data["line"], rep.data["says"], d["clauses"][0].get("place"),
-                                                     d["clauses"][0].get("time")):
+            elif "line" in mind.data and not _plan_fields(mind, rep)[1]:
+                # R3: the reading's day and time of day are held only where its two lines carry them, and its event
+                # names what was dropped
+                out.append(f"event {e.id}: a promise to come that holds a day or a time its words don't carry")
+            elif "line" in mind.data and plan_unheld(_plan_fields(mind, rep)[0], mind.data["line"], rep.data["says"],
+                                                     d["clauses"][0].get("place"), d["clauses"][0].get("time")):
                 # vow-hold: words naming a place or a time of day the clause doesn't hold are words only
                 out.append(f"event {e.id}: a promise to come that drops the place or time its words name")
             elif "at" in d["clauses"][0] or "place" in d["clauses"][0]:
                 # plans-1: a come's place is the one its reading named, and its time the slot the reading named, a day
                 # at most ahead, or, where the reading named none that holds, a walk to the place from now; it falls
-                # due an hour after
-                c, word, day = d["clauses"][0], _field(mind, "time"), _field(mind, "day")
+                # due an hour after (R3: as the engine held the reading, a slot its words don't carry dropped)
+                held = _plan_fields(mind, rep)[0]
+                c, word, day = d["clauses"][0], held["time"], held["day"]
                 at, days, today = c.get("at"), PLAN_DAY.get(day, 0), e.tick // TICKS_PER_DAY
                 # plan-hours: the time is in the window of the reading's time of day, on the day the reading named:
                 # with no day said, today or, its usual hour passed, tomorrow
@@ -840,13 +881,17 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
                     != (e.actor, d["with"], "come" if want == {} else "hand", "open", None) or c.get("tw") not in TW_WINDOWS \
                     or _tw_released(events, line, e.id):
                 out.append(f"event {e.id}: a promise on the player's own word without its line and its reading's promise")
+            elif not _tw_r3(e, line, rd, events):
+                out.append(f"event {e.id}: a promise on the player's own word that holds a slot its line doesn't carry")
         elif e.kind == "unheld":
             # two-way, step 1: a promise that held nothing cites the line and its reading, and says why
             line, mind = (events[e.parents[0]], events[e.parents[1]]) if len(e.parents) == 2 else (None, None)
             if line is None or line.kind != "said" or line.actor != e.actor or d.get("line") != line.id \
                     or mind.kind != "mind_interpret" or mind.data.get("line") != line.id \
                     or mind.data.get("listener") != d.get("to") or d.get("why") not in TW_WHY \
-                    or (d["why"] == "released") != _tw_released(events, line, e.id):
+                    or (d["why"] == "released") != _tw_released(events, line, e.id) \
+                    or (d["why"] in TW_SLOT_WHY and not _tw_r3(e, line, mind.data.get("read") or {}, events)) \
+                    or (d["why"] not in TW_SLOT_WHY and "unsaid" in d):
                 out.append(f"event {e.id}: unheld {d}")
         elif e.kind == "contract" and d.get("bring") is not None:
             if not _bring_made(e, events):
