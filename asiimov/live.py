@@ -1551,8 +1551,9 @@ def main(argv=None):
                          "a line. Not part of --sandbox")
     ap.add_argument("--typed-buy", action="store_true",
                     help="buy-words, a new world only, with --typed: a typed line that asks to buy food (\"can I buy "
-                         "food?\") is a sale of 1 food at the stall's price, on the villager's own yes, read from the "
-                         "line by its own call; without it such a line can only be given food for nothing. Not part of --sandbox")
+                         "food?\"), read from the line by its own call, gets the villager's quote at the stall's price "
+                         "where it would sell, and the body's yes to the quote buys 1 food; a line that names buying and "
+                         "isn't read as a buy is only talk. Not part of --sandbox")
     ap.add_argument("--sandbox", action="store_true",
                     help="the sandbox's play preset: --things --hold --hold-free --hold-stride 12 --typed --consent private --relay "
                          "--relay-voice --relay-come --relay-hearsay --contracts --contracts-propose --contracts-vows "
