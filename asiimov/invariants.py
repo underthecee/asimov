@@ -448,7 +448,8 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
                          and g.data.get("action") == "give_coin" and g.data.get("ok") and g.data.get("to") == d["from"]
                          and g.parents and events[g.parents[0]].kind == "mind_hands"
                          and events[g.parents[0]].parents[:1] == [said.id]), None) if said is not None else None
-            paid = min(sale.get("price", 0), gift.data["coin"]) if gift is not None else 0
+            paid = min(sale.get("price", 0), gift.data["coin"] - gift.data.get("pays", 0)) if gift is not None else 0
+            # (player symmetry: coin of that line paid toward a debt the body owed the seller counts toward no price)
             if any(sale.get(k) != basis.get(k) for k in ("move", "price", "decided", "paid", "gift")) \
                     or sale.get("answers") != mind.data.get("offered") or d.get("coin") != sale.get("price", 0) - paid \
                     or d.get("paid", 0) != paid or sale.get("paid", 0) != paid \
@@ -497,7 +498,7 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
             continue
         cause = deals[0].id if deals else e.id
         if len(backs) != 1 or backs[0].parents[0] != cause or backs[0].data.get("to") != gift.actor \
-                or (backs[0].data["ok"] and not 1 <= backs[0].data.get("coin", 0) <= gift.data["coin"]):
+                or (backs[0].data["ok"] and not 1 <= backs[0].data.get("coin", 0) <= gift.data["coin"] - gift.data.get("pays", 0)):
             out.append(f"event {e.id}: a line read as a buy bought nothing and its gift was not handed back")
     return out
 
@@ -807,7 +808,11 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
             by = events[e.parents[-1]]
             # typed-acts: or by the reading of its typed gift of exactly what it owed (typed_violations holds it to that)
             by_rule = (by.kind, by.data.get("action")) != ("act", "settle") \
-                and not (by.kind == "mind_hands" and by.data.get("with") == e.actor)
+                and not (by.kind == "mind_hands" and by.data.get("with") == e.actor) \
+                and not (by.kind == "receipt" and by.data.get("why") == "paid" and by.actor == e.actor and by.parents
+                         and (events[by.parents[0]].kind, events[by.parents[0]].origin) in (("act", "player"),
+                                                                                         ("mind_hands", "mind")))
+            # (player symmetry: or by the body's own give, a chip's or a typed one's, that paid the last of it)
             waits = own or (held and fresh)
             # plans-2a: the player's half of a meeting is judged by rule, by what the villager saw
             cl = con.data["clauses"][d["clause"]] if con.kind == "contract" \
@@ -1020,32 +1025,35 @@ class Debts:
     """part B (Steering 2026-12-11 15:35Z), followed from the log: each clause of goods while it is open (`open`, by
     (contract, clause): its by, to, due as the last `missed` moved it, and what it still owes) or broken and not
     made good (`broken`, by breach), what still owes being its terms less the gives paid toward it (receipts with
-    `toward`, `paid`); and the body a player holds (`held`). Never a promise to come, nor one on the player's own
-    word (two-way's `tw`), which no give pays."""
+    `toward`, `paid`). A clause on the player's own word (two-way's `tw`) is followed too, though no give pays it:
+    `settle` alone hands it over; and a broken promise to come (`come`, owing nothing; the player's half of a
+    meeting `mine`), which settle may make good (player symmetry: Debts.settle mirrors settle's pick)."""
 
     def __init__(self):
-        self.n, self.open, self.broken, self.paid, self.held = 0, {}, {}, {}, None
+        self.n, self.open, self.broken, self.paid, self.come = 0, {}, {}, {}, {}
 
     def see(self, e: Event):
         d, self.n = e.data, e.id + 1
-        if e.kind == "possess":
-            self.held = d["agent"]
-        elif e.kind == "release":
-            self.held = None
-        elif e.kind == "contract":
+        if e.kind == "contract":
             for i, c in enumerate(d["clauses"]):
-                if c["state"] == "open" and c["kind"] != "come" and "tw" not in c:
+                if c["state"] == "open" and c["kind"] == "come":  # (only its breach is followed)
+                    self.come[(e.id, i)] = {"by": c["by"], "to": c["to"], "due": c["due"], "at": "at" in c,
+                                            "tw": "tw" in c, "mine": bool(c.get("mine")), "left": {}}
+                elif c["state"] == "open":
                     self.open[(e.id, i)] = {"by": c["by"], "to": c["to"], "due": c["due"], "at": "at" in c,
+                                            "tw": "tw" in c, "mine": False,
                                             "left": {k: v for k, v in c["what"].items() if v}}
         elif e.kind == "missed" and d.get("due") is not None and (d["contract"], d["clause"]) in self.open:  # (a
             # delivery that kept missing leaves the clause owed with no due time: the state keeps the last one)
             self.open[(d["contract"], d["clause"])]["due"] = d["due"]
         elif e.kind == "kept":
             self.open.pop((d["contract"], d["clause"]), None)
+            self.come.pop((d["contract"], d["clause"]), None)
         elif e.kind == "breach":
-            x = self.open.pop((d["contract"], d["clause"]), None)
+            key = (d["contract"], d["clause"])
+            x = self.open.pop(key, None) or self.come.pop(key, None)
             if x is not None:
-                self.broken[e.id] = {**x, "key": (d["contract"], d["clause"])}
+                self.broken[e.id] = {**x, "key": key}
         elif e.kind == "mended":
             self.broken.pop(d["breach"], None)
         elif e.kind == "receipt" and "toward" in d:
@@ -1059,14 +1067,28 @@ class Debts:
 
     def pick(self, by: int, to: int, g: str):
         """The debt a give of good `g` by `by` to `to` pays toward, as Contracts._pay_pick picks it: the open clause
-        due soonest that still owes some `g` (never a promise to bring to a place and hour while it stands), else the
-        latest broken one not made good that does; (contract, clause) or None."""
+        due soonest that still owes some `g` (never a promise to bring to a place and hour while it stands, nor one
+        on the player's own word), else the latest broken one not made good that does; (contract, clause) or None."""
         due = sorted((x["due"], k[0], k[1]) for k, x in self.open.items()  # (a promise to bring is kept at its place)
-                     if x["by"] == by and x["to"] == to and not x["at"] and x["left"].get(g, 0) > 0)
+                     if x["by"] == by and x["to"] == to and not x["at"] and not x["tw"] and x["left"].get(g, 0) > 0)
         if due:
             return due[0][1], due[0][2]
-        bids = [b for b, x in self.broken.items() if x["by"] == by and x["to"] == to and x["left"].get(g, 0) > 0]
+        bids = [b for b, x in self.broken.items()
+                if x["by"] == by and x["to"] == to and not x["tw"] and x["left"].get(g, 0) > 0]
         return self.broken[max(bids)]["key"] if bids else None
+
+    def settle(self, by: int, to: int) -> dict | None:
+        """player symmetry: what the player's `settle` from `by` would hand `to` now, as Contracts._settle_what reads
+        it from the state: what the open clause due soonest still owes (any but a promise to come), else what the
+        latest word broken and not made good still owes (never the player's half of a missed meeting); None with
+        neither."""
+        due = sorted((x["due"], k[0], k[1]) for k, x in self.open.items() if x["by"] == by and x["to"] == to)
+        if due:
+            x = self.open[due[0][1:]]
+        else:
+            bids = [b for b, y in self.broken.items() if y["by"] == by and y["to"] == to and not y["mine"]]
+            x = self.broken[max(bids)] if bids else None
+        return None if x is None else {k: x["left"][k] for k in PAID_GOOD.values() if x["left"].get(k, 0)}
 
     def left(self, key) -> dict | None:
         x = self.open.get(key) or next((b for b in self.broken.values() if b["key"] == key), None)
@@ -1074,16 +1096,17 @@ class Debts:
 
 
 def paid_violations(sim: Sim, start: int = 0, debts: Debts | None = None) -> list[str]:
-    """part B (Steering 2026-12-11 15:35Z, "plan-step gives"), from the log: a villager's give of a good it owes the
-    one it hands it to is paid toward that debt, picked in `settle`'s order among the debts that still owe that good
-    (Debts.pick; only within the good, since settle may hand another good first): its receipt says so (why
-    "paid", `toward` the clause, `pays` how much of it counted: all of it, up to what is still owed), and a give that
-    pays nothing (why "gave") is one of a good it doesn't owe them, or a body's a player holds, or a gift handed back
-    (Talk._buy_back, which cites the gift). A give that pays the last of a debt is followed at once by the `kept` (an
-    open clause) or the `mended` (a broken one) that cites it; every `kept` and `mended` names the gives that paid
-    toward it (`payments`), and one that hands nothing over itself is that one. And from the state: an open clause
-    of goods owes its terms less the gives paid toward it. `debts`: a Debts that has seen the log up to `start` (the
-    Checker's); made here when the whole log is read."""
+    """part B (Steering 2026-12-11 15:35Z, "plan-step gives"; player symmetry, 16:15Z), from the log: a give of a
+    good its giver owes the one it hands it to (a villager's or the player's) is paid toward that debt, picked in
+    `settle`'s order among the debts that still owe that good (Debts.pick; only within the good, since settle may
+    hand another good first): its receipt says so (why "paid", `toward` the clause, `pays` how much of it counted:
+    all of it, up to what is still owed), and a give that pays nothing (why "gave") is one of a good it doesn't owe
+    them, or a gift handed back (Talk._buy_back, which cites the gift). A typed give of exactly what `settle` would
+    hand (Debts.settle, as the log stood) is that settle, never a give paid toward it. A give that pays the last of
+    a debt is followed at once by the `kept` (an open clause) or the `mended` (a broken one) that cites it; every
+    `kept` and `mended` names the gives that paid toward it (`payments`), and one that hands nothing over itself
+    is that one. And from the state: an open clause of goods owes its terms less the gives paid toward it.
+    `debts`: a Debts that has seen the log up to `start` (the Checker's); made here when the whole log is read."""
     events, out = sim.events, []
     debts = Debts() if debts is None and start == 0 else debts
     if debts is None:
@@ -1094,7 +1117,7 @@ def paid_violations(sim: Sim, start: int = 0, debts: Debts | None = None) -> lis
         d = e.data
         if e.kind == "receipt" and d.get("action") in PAID_GOOD and d["ok"] and d["why"] in ("gave", "paid"):
             g = PAID_GOOD[d["action"]]
-            n, want = d.get(g), debts.pick(e.actor, d["to"], g) if e.actor != debts.held else None
+            n, want = d.get(g), debts.pick(e.actor, d["to"], g)
             if d["why"] == "gave":
                 handed_back = any(events[p].kind == "receipt" for p in e.parents[1:])
                 if want is not None and not handed_back:
@@ -1104,6 +1127,8 @@ def paid_violations(sim: Sim, start: int = 0, debts: Debts | None = None) -> lis
                 if want is None or tuple(d.get("toward", ())) != want or type(n) is not int \
                         or d.get("pays") != min(n, (left or {}).get(g, 0)):
                     out.append(f"event {e.id}: a give paid toward {d.get('toward')}, not the debt it pays ({want})")
+                elif events[e.parents[0]].kind == "mind_hands" and debts.settle(e.actor, d["to"]) == {g: n}:
+                    out.append(f"event {e.id}: a typed give of exactly what settle would hand {d['to']}, paid, not settled")
                 else:
                     rest = {k: v for k, v in left.items() if v - (d["pays"] if k == g else 0) > 0}
                     nxt = events[e.id + 1] if e.id + 1 < len(events) else None
@@ -2222,7 +2247,7 @@ class Taps:
             goods, tick = self.held.pop(d["with"], (None, 0))
             self.lines[e.id] = goods if e.tick < tick + ASK_WAIT_TICKS else None
         elif e.kind == "receipt" and e.parents and d["ok"]:
-            if e.parents[0] in self.acts and d["action"] in ("give_food", "give_coin") and d["why"] == "gave":
+            if e.parents[0] in self.acts and d["action"] in ("give_food", "give_coin") and d["why"] in ("gave", "paid"):
                 self.held[d["to"]] = [d["action"][5:]], e.tick
             elif e.parents[0] in self.acts and d["action"] == "settle":
                 word = next(events[p] for p in e.parents[1:] if events[p].kind in ("kept", "mended"))
@@ -2242,11 +2267,13 @@ def typed_violations(sim: Sim, start: int = 0, taps: Taps | None = None) -> list
     said with no chip to the villager the event stands under, in that tick, and its `read` is what its recorded reply
     parses to; a `yesno` cites the ask it answers, that villager's own, of that body. A reading sends at most one act,
     the body's, in its own tick: a yes an `agree`, a no a `decline`, to the one who asked, and a neither nothing; a
-    "gives now" of food or coin that pays nothing back a gift of that good to the one spoken to, of the count read
-    ("all": what it held, at least one), or the body's `settle` to them where the kept or mended word hands over
-    exactly that; any other reading nothing. And the rule of the ledger the other way, from the state as the step
-    left it: a typed gift that went through was not exactly what `settle` would have handed (checked where nothing
-    between the two was kept, broken, missed, mended or promised later in the step; `taps.skipped` counts those).
+    "gives now" of food or coin that pays nothing back a give of that good to the one spoken to, of the count read
+    ("all": what it held, at least one): a gift, or paid toward a debt where the body owes them that good (player
+    symmetry, Steering 2026-12-11 16:15Z: paid_violations holds it to the debt and to settle's rule); or the body's
+    `settle` to them where the kept or mended word hands over exactly that; any other reading nothing. And the rule
+    of the ledger the other way, from the state as the step left it: a typed gift that went through was not exactly
+    what `settle` would have handed (checked where nothing between the two was kept, broken, missed, mended or
+    promised later in the step; `taps.skipped` counts those).
     And one gift is never two (`taps`, a Taps that has seen the log up to `start`; made here when the whole log is
     read): a `hands` reading says under `tapped` the goods a chip of the player's handed its listener just before
     the line, exactly where the log holds one, and a gift of that good read from that line sends nothing."""
@@ -2295,6 +2322,8 @@ def typed_violations(sim: Sim, start: int = 0, taps: Taps | None = None) -> list
                 word = next((events[p] for p in e.parents[1:] if events[p].kind in ("kept", "mended")), None)
                 handed = _moved(events, word.data) if word is not None else {}  # part B: what the word itself moved
                 ok = ok and set(handed) == {what} and (n is None or handed[what] == n) and word.data["to"] == to
+            elif d["ok"] and d["why"] == "paid":  # player symmetry: paid toward a debt; paid_violations holds it to
+                ok = ok and d.get(what, 0) >= 1 and (n is None or d[what] == n)  # settle's rule, from the log
             elif d["ok"]:
                 later = any(x.kind in ("contract", "kept", "breach", "missed", "mended")
                             and {x.actor, x.data.get("to", x.data.get("with"))} == {body, to} for x in events[e.id + 1:])

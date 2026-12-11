@@ -373,7 +373,8 @@ class Talk:
         """buy x hands (Steering 2026-12-10 16:37Z): the player's line `sid` has just handed `t` `n` coin as a gift
         (a `hands` reading, receipt `rid`) and may yet be read as a buy. Kept on the line's own occasion, so a sale
         of that line takes only what remains of its price (Sim._request, _settle_talk). A gift of food, or coin that
-        paid a debt back (a settle), is no payment toward a sale."""
+        paid a debt back (a settle, or player symmetry's give paid toward a debt: only what was past it), is no
+        payment toward a sale."""
         occ = t["occasion"]
         if what == "coin" and occ is not None and occ.get("buy") is not None and occ["event"] == sid:
             occ["paid"], occ["gift"] = n, rid
@@ -394,7 +395,8 @@ class Talk:
         to buy never costs coin without food while the two are together."""
         if gift is None:
             return
-        n, to = min(self.events[gift].data["coin"], t["inv"]["coin"]), {"to": sp["id"]}
+        g = self.events[gift].data  # (player symmetry: of a give paid toward a debt, only what was past it)
+        n, to = min(g["coin"] - g.get("pays", 0), t["inv"]["coin"]), {"to": sp["id"]}
         if not self._near(t, sp):
             self._emit("receipt", "rule", t["id"], {"action": "give_coin", "ok": False, "why": "target not here", **to},
                        [cause, gift])
@@ -637,8 +639,9 @@ class Talk:
     def _give(self, a: dict, b: dict, do: str, eid: int, n: int | None = None, cites=(), pay: bool = False) -> int:
         """A gift: a transfer with a receipt. The receiver warms to the giver and may stop to think about it.
         typed-acts: `n` is the count a typed gift's reading read; the act's own is 1 food, or a meal's price in coin.
-        part B (`pay`, a villager's own give): a give of a good the giver owes the receiver is paid toward that debt
-        (Contracts._pay), and only what is past it is a gift."""
+        part B (`pay`: a plan or turn step's give, a villager's or the player's chip, and a typed gift; never a gift
+        handed back): a give of a good the giver owes the receiver is paid toward that debt (Contracts._pay), and only
+        what is past it is a gift."""
         what = "food" if do == "give_food" else "coin"
         n = n if n is not None else 1 if what == "food" else self._gift_coin()
         if a["inv"][what] < n:
