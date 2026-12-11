@@ -287,9 +287,10 @@ def test_fresh_rows_earn_only_when_registered(tmp_path, dry):
     """Review of #230, F3: a grid's own rows file certifies nothing; only pinned or registered rows earn a kind."""
     one = tmp_path / "rows" / "asks.jsonl"
     one.parent.mkdir()
-    one.write_text(json.dumps(ablate.bench_rows("asks")[0]) + "\n")
+    one.write_text(json.dumps({"id": "x", "group": "no", "player": "P", "villager": "V", "about": "A B", "line": "hi",
+                               "want": "no"}) + "\n")  # no project files needed (CI has none)
     sha = hashlib.sha256(one.read_bytes()).hexdigest()
-    rec = (ablate._use_rows({"rows": {"asks": [str(one), sha]}}), ablate.rows_record("asks", ablate.bench_rows("asks")))[1]
+    rec = (ablate._use_rows({"rows": {"asks": [str(one), sha]}}), ablate.rows_record("asks", ablate.bench_rows("asks", "/")))[1]
     ablate._use_rows({})
     assert rec["n"] == 1 and not rec["earns"] and rec["sha256"] == sha
     assert not ablate.earns("asks", sha) and ablate.earns("asks", ablate.BENCHES["asks"][1])
