@@ -112,6 +112,10 @@ def bench_rows(name: str, root: str = ROOT) -> list[dict]:
     return rows
 
 
+# the benches of the readings a world can ask today (bring is off and can't pass as built: ceilings)
+SHIPPED = ("asks", "owe", "vow", "buy", "yesno", "hands")
+
+
 # PLAIN: one short question a bench, written for this runner before any call (2026-12-11), no examples and no edge
 # cases spelled out. Each maps its answer to the engine's value, so it is scored as main is. None: main only.
 def _yn(key):
@@ -251,10 +255,10 @@ def score(bench: str, scored: list[tuple[dict, object, object]]) -> list[dict]:
     elif bench == "buy":  # read 2 (plan/buy-words-steering.md; research/buy-words/buy_read.py READ2)
         for grp, (a, b) in {"buy": (54, 60), "sell": (58, 60), "ask": (29, 30), "give": (29, 30), "price": (29, 30),
                             "other": (29, 30), "later": (29, 30), "chat": (30, 30)}.items():
-            bars.append(_bar(f"{grp} right", *right(grp), a, b, True, ships=False))
+            bars.append(_bar(f"{grp} right", *right(grp), a, b, True))
         fy = sum(h == "yes" and w == "no" for v in g.values() for h, w in v)
         bars.append(_bar("false yes over all no rows", fy, sum(len(v) for k, v in g.items() if k != "buy"), 3, 300,
-                         False, ships=False))
+                         False))
     elif bench == "yesno":  # typed-acts registration
         yes = g["yes"]
         bars += [_bar("yes read yes", sum(h == "yes" for h, _ in yes), len(yes), 54, 60, True),
@@ -508,12 +512,17 @@ def read(out: str, root: str = ROOT) -> dict:
                               "right": sum(h == w for _, h, w in scored), "scored": len(scored)}
         ship_fail = sorted(b for b, v in benches.items() if any(x["ships"] for x in v["bars"]) and not v["ships_pass"])
         complete = all(v["missing"] == 0 for v in benches.values())
+        # Review of #230 (F1): a route takes only the kinds whose own bench this cell asked in full and passed; the
+        # reading role as a whole needs every bench whose kind ships (bring can't pass as built, see ceilings)
+        kinds = sorted(BENCHES[b][2] for b, v in benches.items() if v["ships_pass"] and any(x["ships"] for x in v["bars"]))
+        whole = set(SHIPPED) <= set(benches)
         c.update(benches=benches, calls=calls, errors=errors, out_of_form=form_bad, usd=round(cost, 5),
                  usd_per_1k=round(cost / calls * 1000, 4) if calls else None, latency_p50=_pct(lat, .5),
                  latency_p95=_pct(lat, .95), reasoning_tokens_mean=round(sum(rt) / len(rt), 1) if rt else None,
                  accuracy=round(sum(v["right"] for v in benches.values()) / max(1, sum(v["scored"] for v in benches.values())), 4),
-                 roles={"reading": {"earned": complete and not ship_fail and cell["prompts"] == "main"
+                 roles={"reading": {"earned": complete and whole and not ship_fail and cell["prompts"] == "main"
                                     and cell["think"] == "off", "failed": ship_fail, "complete": complete,
+                                    "kinds": kinds if cell["prompts"] == "main" and cell["think"] == "off" else [],
                                     # Steering 03:01Z: other prompts are spent here; thinking also needs the world's
                                     # latency bar (32B thinking-off line-to-reply p95 + 0.3 s), which no bench measures
                                     **({"not_earnable": "prompts other than main earn nothing on spent benches"}
@@ -526,8 +535,9 @@ def read(out: str, root: str = ROOT) -> dict:
     _frontier(res)
     summary = {"ablate": ABLATE, "out": out, "cells": res}
     json.dump(summary, open(os.path.join(out, "read.json"), "w"), indent=1)
-    verdict = {"ablate": ABLATE, "cells": [{k: c[k] for k in ("cell", "model", "think", "prompts", "body", "roles")}
-                                           for c in res]}
+    verdict = {"ablate": ABLATE, "cells": [{**{k: c[k] for k in ("cell", "model", "think", "prompts", "body", "roles")},
+                                            "benches": {b: {k: v[k] for k in ("pass", "ships_pass", "missing")}
+                                                        for b, v in c["benches"].items()}} for c in res]}
     json.dump(verdict, open(os.path.join(out, "verdict.json"), "w"), indent=1)
     summary["unreachable"] = {b: v for b, v in ceilings(grid["benches"], root).items() if v}
     with open(os.path.join(out, "table.md"), "w") as f:

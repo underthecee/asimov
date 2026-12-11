@@ -16,6 +16,10 @@ for joon's play takes one only on joon's word), and runner.jsonl records that. K
 
 Client only, like answer_first and --profile: no world rule reads a route, every mind event records the model that
 answered, and replay serves the record. No --routes: every call is asked as before, byte for byte.
+
+A reading route takes only the kinds its verdict cell passed, and never `hear` (no bench): the hearing stays on the
+world's own client, or on --hear-url's where that is given. Routed clients share the world client's answer-hold and plan
+lane.
 """
 import hashlib
 import json
@@ -54,8 +58,9 @@ def load(path: str) -> dict:
 
 
 def earned(verdict_path: str, role: str, model: str, body: dict | None) -> dict:
-    """The verdict cell that earns `role` for this model and body, or SystemExit. Only a cell asked with the engine's
-    own prompts counts: a reworded prompt is a proposal for a registered read, not what the engine sends."""
+    """The verdict cell that earns reading kinds for this model and body, or SystemExit: the kinds whose own bench the
+    cell asked in full and passed (Review of #230, F1), never `hear` (no bench). Only a cell asked with the engine's own
+    prompts and thinking off counts: a reworded prompt is a proposal for a registered read, not what the engine sends."""
     with open(verdict_path, "rb") as f:
         raw = f.read()
     v = json.loads(raw)
@@ -64,10 +69,12 @@ def earned(verdict_path: str, role: str, model: str, body: dict | None) -> dict:
     for cell in v.get("cells", []):
         if cell.get("model") == model and (cell.get("body") or {}) == (body or {}) and cell.get("prompts") == "main":
             got = (cell.get("roles") or {}).get(role) or {}
-            if got.get("earned"):
+            kinds = sorted(k for k in got.get("kinds") or () if k in ROLE_KINDS[role] and k != "hear")
+            if kinds and cell.get("think") == "off":
                 return {"verdict": os.path.basename(verdict_path), "sha256": hashlib.sha256(raw).hexdigest(),
-                        "cell": cell.get("cell"), "think": cell.get("think"), "prompts": cell.get("prompts")}
-            _bad(verdict_path, f"{model} with body {body or {}} did not earn {role}: failed {got.get('failed')}")
+                        "cell": cell.get("cell"), "think": cell.get("think"), "prompts": cell.get("prompts"),
+                        "kinds": kinds}
+            _bad(verdict_path, f"{model} with body {body or {}} earned no {role} kind: failed {got.get('failed')}")
     _bad(verdict_path, f"no cell asked {model} with body {body or {}} and the engine's prompts")
 
 
@@ -93,9 +100,15 @@ def apply(mind: LLMMind, path: str, unchecked_ok: bool = False) -> dict:
         else:
             how = {"unchecked": r["unchecked"]}
         c = LLMMind(r["url"], r["model"], api_key=key, temperature=r.get("temperature", mind.temperature),
-                    top_p=mind.top_p, max_tokens=mind.max_tokens, answer_first=mind.answer_first)
+                    top_p=mind.top_p, max_tokens=mind.max_tokens, answer_first=mind.answer_first,
+                    answer_hold=mind.answer_hold)
+        # Review of #230 (F2): one answer-hold and one plan lane across every client, as the world's own client keeps
+        # them. A gate profile's template is not carried: a profile is for its own model only.
+        c._hs, c._lane = mind._hs, mind._lane
         c.server = r.get("body")
-        routes[role] = c
-        rec["roles"][role] = {"model": r["model"], **how}
+        kinds = how.get("kinds") or [k for k in ROLE_KINDS[role] if not (role == "reading" and k == "hear")]
+        for k in kinds:
+            routes[k] = c
+        rec["roles"][role] = {"model": r["model"], "kinds": sorted(kinds), **{k: v for k, v in how.items() if k != "kinds"}}
     mind.routes = routes
     return rec

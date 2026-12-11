@@ -42,7 +42,7 @@ def test_no_routes_sends_every_call_as_before(dry):
 
 def test_a_reading_route_takes_the_readings_inside_an_answer(dry):
     main, reader = LLMMind(dry, "main-model"), LLMMind(dry, "reader-model")
-    main.routes = {"reading": reader}
+    main.routes = {k: reader for k in ("owe", "asks", "buy")}
     line = {"who": "Ann", "to": "Bo", "line": "you owe me a loaf"}
     for i in range(6):  # either reading value: the owe call is the reader's, any answer call the world's own
         main.decide(_req("answer", f"answer {i}", owe={"line": line, "says": "Settled.", "hands": [], "prompt": f"q{i}"}))
@@ -54,10 +54,11 @@ def test_a_reading_route_takes_the_readings_inside_an_answer(dry):
     assert main.clients() == [main, reader]
 
 
-def _verdict(tmp_path, model, body, earned=True, prompts="main"):
+def _verdict(tmp_path, model, body, earned=True, prompts="main", kinds=("asks", "owe")):
     p = tmp_path / "verdict.json"
+    kinds = list(kinds) if earned and prompts == "main" else []
     p.write_text(json.dumps({"ablate": 1, "cells": [{"cell": "c", "model": model, "think": "off", "prompts": prompts,
-                                                     "body": body, "roles": {"reading": {"earned": earned,
+                                                     "body": body, "roles": {"reading": {"earned": earned, "kinds": kinds,
                                                                                          "failed": [] if earned else ["buy"]}}}]}))
     return str(p)
 
@@ -73,9 +74,15 @@ def test_routes_are_earned_or_say_why_not(tmp_path, monkeypatch, dry):
         roles.apply(LLMMind(dry, "m"), str(path))
     mind = LLMMind(dry, "m")
     rec = roles.apply(mind, str(path), unchecked_ok=True)
-    assert mind.routes["reading"].model == "r" and mind.routes["reading"].server == body
-    assert mind.routes["reading"].api_key == "secret" and "secret" not in json.dumps(rec)
-    assert rec["roles"]["voice"] == {"model": "v", "unchecked": "speed probe"}
+    # only the kinds the verdict passed go to the reader; the hearing and the rest stay on the world's own client
+    assert {k for k, c in mind.routes.items() if c.model == "r"} == {"asks", "owe"}
+    assert "hear" not in mind.routes and "buy" not in mind.routes and mind.routes["answer"].model == "v"
+    r = mind.routes["asks"]
+    assert r.server == body and r.api_key == "secret" and "secret" not in json.dumps(rec)
+    assert rec["roles"]["voice"] == {"model": "v", "kinds": sorted(ROLE_KINDS["voice"]), "unchecked": "speed probe"}
+    assert rec["roles"]["reading"]["kinds"] == ["asks", "owe"]
+    # one answer-hold and one plan lane across every client (Review F2)
+    assert all(c._hs is mind._hs and c._lane is mind._lane for c in mind.clients())
     bad = [
         {"reading": {**good["reading"], "body": {}}},  # asked with another body than the verdict's
         {"reading": {**good["reading"], "verdict": _verdict(tmp_path, "r", body, earned=False)}},
@@ -151,7 +158,8 @@ def test_a_reply_of_the_truth_passes_every_bar_and_earns_the_reading_role(tmp_pa
     assert c["roles"]["reading"]["earned"] and c["out_of_form"] == 0
     v = json.load(open(out / "verdict.json"))
     assert roles.earned(str(out / "verdict.json"), "reading", "truth", {"reasoning": {"enabled": False}})["cell"] == c["cell"]
-    assert v["cells"][0]["roles"]["unlocks"] == ["buy", "hands"]
+    assert v["cells"][0]["roles"]["unlocks"] == ["hands"]
+    assert v["cells"][0]["roles"]["reading"]["kinds"] == ["asks", "buy", "hands", "owe", "vow", "yesno"]
 
 
 @rows_needed
@@ -200,5 +208,16 @@ def test_thinking_and_plain_cells_earn_nothing(tmp_path):
     (out / "grid.json").write_text(json.dumps(grid))
     got = {c["cell"]: c["roles"]["reading"] for c in ablate.read(str(out))["cells"]}
     assert all(not v["failed"] for v in got.values())
-    assert [k for k, v in got.items() if v["earned"]] == ["t.off.main"]
+    # asks alone: its kind is earned, the reading role as a whole is not (Review F1)
+    assert not any(v["earned"] for v in got.values())
+    assert {k: v["kinds"] for k, v in got.items()} == {"t.off.main": ["asks"], "t.off.plain": [], "t.low.main": [],
+                                                      "t.low.plain": []}
     assert "latency" in got["t.low.main"]["not_earnable"] and "spent" in got["t.off.plain"]["not_earnable"]
+
+
+def test_a_verdict_routes_only_the_kinds_it_asked(tmp_path, dry):
+    (tmp_path / "routes.json").write_text(json.dumps({"reading": {"url": dry, "model": "r", "body": {},
+                                                                  "verdict": _verdict(tmp_path, "r", {}, kinds=["asks"])}}))
+    mind = LLMMind(dry, "m", answer_hold=True, plan_lane=2)
+    roles.apply(mind, str(tmp_path / "routes.json"))
+    assert list(mind.routes) == ["asks"] and mind.routes["asks"].answer_hold

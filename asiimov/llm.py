@@ -311,6 +311,13 @@ class _opened:
                 self.cut.timer.cancel()
 
 
+class _HoldState:
+    def __init__(self):
+        self.cond = threading.Condition()
+        self.first = 0  # FIRST_KINDS calls at the server now
+        self.first_end = float("-inf")  # when the last of them ended (monotonic)
+
+
 class LLMMind:
     """Calls /v1/chat/completions. Thread-safe; keeps simple per-call stats for cost reports."""
 
@@ -329,9 +336,9 @@ class LLMMind:
         # they are due, so the world log is the same with or without it. 0: no lane.
         self._lane = threading.BoundedSemaphore(plan_lane) if plan_lane > 0 else None
         self.answer_hold = answer_hold
-        self._hold = threading.Condition()
-        self._first = 0  # FIRST_KINDS calls at the server now
-        self._first_end = float("-inf")  # when the last of them ended (monotonic)
+        # answer-hold's state, an object so routed clients (roles) share it with the world's own client: the hold
+        # guards the player's reply against every background call, wherever each is served
+        self._hs = _HoldState()
         self.model = model
         self.temperature, self.top_p, self.max_tokens = temperature, top_p, max_tokens
         self.timeout, self.retries, self.structured = timeout, retries, structured
@@ -359,8 +366,9 @@ class LLMMind:
         # tokens, 4-5 s on a 6-token reading, measured 2026-12-09); its thinking off is {"reasoning": {"enabled":
         # false}}. Client only, like answer_first: not in `sampling`, so the world log and replay don't see it.
         self.server: dict | None = None
-        # roles: {role: LLMMind}, each a client of its own (model, server, sampling). A call of a routed role is asked
-        # of that client, the readings inside an answer (owe, buy, asks) and the hearing included. None: no routes.
+        # roles: {kind: LLMMind}, the call kinds a route earned (asiimov.roles), each kind's client of its own (model,
+        # server, sampling). A routed kind is asked of that client wherever it is asked, the readings inside an answer
+        # (owe, buy, asks) included. None: no routes.
         self.routes: dict | None = None
 
     def clients(self) -> list:
@@ -613,17 +621,17 @@ class LLMMind:
         HOLD_MAX_S. Returns the seconds waited."""
         t = time.monotonic()
         end = t + HOLD_MAX_S
-        with self._hold:
+        with self._hs.cond:
             while True:
                 now = time.monotonic()
-                calm = self._first_end + HOLD_GRACE_S
-                if now >= end or (self._first == 0 and now >= calm):
+                calm = self._hs.first_end + HOLD_GRACE_S
+                if now >= end or (self._hs.first == 0 and now >= calm):
                     break
-                self._hold.wait(min(end, calm if self._first == 0 else end) - now)
+                self._hs.cond.wait(min(end, calm if self._hs.first == 0 else end) - now)
         return time.monotonic() - t
 
     def _ask(self, req: MindRequest) -> MindReply:
-        routed = self.routes.get(KIND_ROLE.get(req.kind)) if self.routes else None
+        routed = self.routes.get(req.kind) if self.routes else None
         if routed is not None and routed is not self:
             return routed._ask(req)
         body = self.body(req)
@@ -634,18 +642,18 @@ class LLMMind:
         if lane is not None:
             lane.acquire()
         if first:
-            with self._hold:
-                self._first += 1
+            with self._hs.cond:
+                self._hs.first += 1
         try:
             t0 = time.monotonic()
             resp = self.post("/v1/chat/completions", body)
             dt = time.monotonic() - t0
         finally:
             if first:
-                with self._hold:
-                    self._first -= 1
-                    self._first_end = time.monotonic()
-                    self._hold.notify_all()
+                with self._hs.cond:
+                    self._hs.first -= 1
+                    self._hs.first_end = time.monotonic()
+                    self._hs.cond.notify_all()
             if lane is not None:
                 lane.release()
         choice = resp["choices"][0]
@@ -674,9 +682,10 @@ class LLMMind:
         pt = sum(c["prompt_tokens"] or 0 for c in calls)
         ct = sum(c["completion_tokens"] or 0 for c in calls)
         by_role = {}
-        if self.routes:  # roles: each routed client's own share
-            for role, c in sorted(self.routes.items()):
-                by_role[role] = {"model": c.model, "calls": len(c.calls)}
+        if self.routes:  # roles: each routed client's own share, by the role of its kinds
+            for c in self.clients()[1:]:
+                kinds = sorted(k for k, o in self.routes.items() if o is c)
+                by_role[KIND_ROLE[kinds[0]]] = {"model": c.model, "calls": len(c.calls)}
         return {"calls": len(lat), **({"routes": by_role} if by_role else {}), "latency_p50_s": lat[len(lat) // 2], "latency_p95_s": lat[int(len(lat) * .95)],
                 "wall_s_in_model": round(sum(lat), 1), "prompt_tokens": pt, "completion_tokens": ct,
                 "truncated": sum(1 for c in calls if c["finish_reason"] == "length")}
