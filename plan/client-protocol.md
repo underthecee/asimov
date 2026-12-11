@@ -68,7 +68,7 @@ It gets:
   no receipt, unless another act toward them came between or an hour of the world (6 ticks) has passed. The `agree`,
   `decline`, `give_food`, `give_coin` and `settle` acts are unchanged, so a client may keep or drop their chips;
   paying a debt back, an offer, a sale and handing a thing are not read from words.
-  buy-words (the two-step buy, engine 105): in a world whose talk stake holds `buy` (--typed-buy; not in --sandbox),
+  buy-words (the two-step buy, engine 106): in a world whose talk stake holds `buy` (--typed-buy; not in --sandbox),
   a typed line that asks to buy food, where the villager would sell, is answered by the villager's quote ("I can sell
   you 1 food for N coin. Do you want it?") and nothing moves. The quote is an ask aimed at the body, as a villager's
   own ask is: an `ask` event with `action` `sell_to` (and its `price`), and an entry in the view's `asks` with that
