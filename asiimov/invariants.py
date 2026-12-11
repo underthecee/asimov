@@ -774,13 +774,32 @@ def _vow_line(events: list[Event], rep) -> str | None:
     return None
 
 
+def _voids(events: list[Event], e: Event, con: Event) -> int | None:
+    """plans-2a, read from the log (Steering 2026-12-11 15:14Z): the player's half of a meeting that the villager's
+    breach `e` leaves void. It is the contract's `mine` clause, other than the one broken, still open (no earlier
+    kept or breach ends it, and no earlier breach voided it), unless the body stood at the place within the hour:
+    then it is kept, alone, in the same tick (Contracts._mine_after "broke")."""
+    cl = con.data["clauses"]
+    j = next((k for k, x in enumerate(cl) if x.get("mine") == 1 and k != e.data["clause"]), None)
+    if j is None or any(x.kind in ("kept", "breach") and x.parents[0] == con.id
+                        and j in (x.data["clause"], x.data.get("voids")) for x in events[con.id + 1:e.id]):
+        return None
+    for x in events[e.id + 1:]:
+        if x.tick != e.tick:
+            break
+        if x.kind == "kept" and x.parents[0] == con.id and x.data["clause"] == j and x.data.get("alone") == 1:
+            return None
+    return j
+
+
 def promise_violations(events: list[Event], start: int = 0) -> list[str]:
     """contract-1, from the log alone: a `contract` cites the `deal` that moved its now sides and the receiver's
     rolled yes to an offer with a promise in it; a `kept` or a `breach` cites its contract, is the act of the one
     who owed the clause it names, to the one it was owed, of exactly what the clause holds; a clause ends once; a
     `breach` comes after the clause's due time (as the last `missed` moved it), never before, and of a clause left
     with no due time only for want of the goods ("couldn't" if it couldn't have had them, else "late"; a "couldn't"
-    and only a "couldn't" carries why it couldn't, `short`); and a `mended` cites a `breach` of its actor's to the same one,
+    and only a "couldn't" carries why it couldn't, `short`); a `breach` names the player's half of a meeting that it
+    leaves void, and only that (_voids); and a `mended` cites a `breach` of its actor's to the same one,
     hands over exactly what that left owed, gives back half its cost, and mends it once. And what the rules leave
     to the player (Review at #136; Steering 2026-12-03 23:50Z): a player's own word, the clause its body owes of a
     contract that body offered, is handed over only by the player's `settle` and has no `missed` (two-way: but a
@@ -978,8 +997,9 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
             con = events[e.parents[0]]
             c = con.data["clauses"][d["clause"]] if con.kind == "contract" and d.get("contract") == con.id \
                 and 0 <= d["clause"] < len(con.data["clauses"]) else None
+            # a clause ends once: by its own kept or breach, or (plans-2a) void, named by the breach that voided it
             mine = [x for x in events[con.id + 1:e.id] if x.kind in ("kept", "breach", "missed")
-                    and x.parents[0] == con.id and x.data["clause"] == d["clause"]]
+                    and x.parents[0] == con.id and d["clause"] in (x.data["clause"], x.data.get("voids"))]
             due = ([c["due"]] + [x.data["due"] for x in mine if x.kind == "missed"])[-1] if c is not None else 0
             what = d.get("gives") if e.kind == "kept" else d.get("owed")
             early = e.kind == "breach" and (d["why"] == "wouldn't" if due is None else e.tick <= due)
@@ -988,6 +1008,9 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
             if c is None or e.actor != c["by"] or d["to"] != c["to"] or what != c["what"] \
                     or any(x.kind != "missed" for x in mine) or early:
                 out.append(f"event {e.id}: {e.kind} {d}")
+            elif e.kind == "breach" and _voids(events, e, con) != d.get("voids"):
+                out.append(f"event {e.id}: a breach that voids {d.get('voids')}, where the player's open half is "
+                           f"{_voids(events, e, con)}")
         elif e.kind == "mended":
             b = events[e.parents[0]]
             again = [x for x in events[b.id + 1:e.id] if x.kind == "mended" and x.parents[0] == b.id]
