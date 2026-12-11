@@ -40,6 +40,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import inhabitant, narrate, persist
 from .contracts import SLOTS, later_ok
+from .sim_base import _quotable
 from .llm import SCHEMAS
 from .minds import NoisyMind, ScriptMind, StubMind
 from .verbs import BUY_ACTS, STALL_ACTS, WORK_ACTS
@@ -120,6 +121,7 @@ class LiveRunner:
         # early(iid, ack, events): set by the Hub. An intent scheduled before the tick is acked at the fixed
         # point too, with its receipt, not at the tick's end (E4).
         self.early = None
+        self._ahead_n = 0  # alive-1: the events _read_ahead has looked at
         self.failed = False  # a tick raised: its state may be half-applied, so close() takes no snapshot of it
         self._tick_n0 = len(self.sim.events)  # where the coming tick's events start: those taken early, then its step's
         self._calls_logged = {id(c): len(c.calls) for c in self._clients()}  # F5: each client's calls written so far
@@ -507,12 +509,15 @@ class LiveRunner:
         """The tick's fixed point, while the minds' calls are out: take late acts until the calls are back
         and none is queued. Runs in the tick's thread, the only one touching the world."""
         self._ack_scheduled(sim)
+        self._read_ahead(sim)
         while True:
             with self.late_lock:
                 batch, self.late_q = self.late_q, []
                 self.late_wake.clear()
             for m, client, scope, send, f, w in batch:
                 send(*self._take_late(m, client, scope, f, w))
+            if batch:
+                self._read_ahead(sim)
             if not batch and done():
                 with self.late_lock:
                     if not self.late_q:
@@ -520,6 +525,25 @@ class LiveRunner:
                 continue
             if not batch:
                 self.late_wake.wait(0.01)
+
+    def _read_ahead(self, sim):
+        """alive-1 (latency): each line the inhabitant has said this tick so far has the readings its answer will ask
+        asked now (LLMMind.read_ahead), so they are back when the answer is asked a tick later. Only the mind client
+        sees this; the world asks what it always asked."""
+        read = getattr(self.mind, "read_ahead", None)
+        p = sim.state.get("player")
+        start = max(self._ahead_n, self._tick_n0)
+        self._ahead_n = len(sim.events)
+        if read is None or p is None or self.inhabitant is None:
+            return
+        kinds = (("owe",) if sim._contract_params() is not None else ()) + \
+                (("buy",) if sim._talk_params().get("buy") else ())
+        agents = sim.state["agents"]
+        for e in sim.events[start:]:
+            to = e.data.get("with") if e.kind == "said" else None
+            if kinds and e.actor == p["agent"] and _is_int(to) and isinstance(e.data.get("text"), str):
+                read(agents[e.actor]["name"], agents[to]["name"], _quotable(e.data["text"], SAY_MAX), to,
+                     sim.state["tick"], kinds)
 
     def _seen(self, events, aid) -> list[dict]:
         """Of `events` (this tick's, so far), what the inhabitant `aid` gets, as its tick message would."""

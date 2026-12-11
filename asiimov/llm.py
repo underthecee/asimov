@@ -12,6 +12,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 from . import claims as claim_rules
 from .contracts import vow_prompt  # noqa: F401 - G2: the engine builds the reading's prompt (sim core); the mind sends it
@@ -333,6 +334,10 @@ class _opened:
                 self.cut.timer.cancel()
 
 
+AHEAD_KINDS = ("owe", "buy")  # alive-1: the readings of a player's line that an answer asks one after another
+AHEAD_KEEP_S = 120.0  # alive-1: a reading asked ahead and not taken in this long is dropped
+
+
 class _HoldState:
     def __init__(self):
         self.cond = threading.Condition()
@@ -396,6 +401,11 @@ class LLMMind:
         # roles: an unchecked route's chat template arguments for its calls (thinking on, say) in place of thinking off.
         # None: thinking off, as every call before. Recorded in `sampling` where set, so a world log names it.
         self.thinking: dict | None = None
+        # alive-1 (latency): readings asked ahead (read_ahead), by (kind, prompt hash): {key: (future, when)}. A reading
+        # asked later with the same prompt and no seed of its own takes the future's reply instead of a call of its own.
+        self._ahead: dict = {}
+        self._ahead_lock = threading.Lock()
+        self._ahead_pool = None
 
     # answer-hold's state lives in self._hs (shared by routed clients on the same server); these names are the ones subclasses and tools
     # override (research/realness/tool/rw_world.py's broker hold), kept as they were before roles
@@ -667,7 +677,32 @@ class LLMMind:
                 self._hold.wait(min(end, calm if self._first == 0 else end) - now)
         return time.monotonic() - t
 
-    def _ask(self, req: MindRequest) -> MindReply:
+    def read_ahead(self, who: str, to: str, line: str, agent_id: int, tick: int, kinds=AHEAD_KINDS) -> None:
+        """alive-1 (latency): the player's line has just been said. Ask now, off every path, the soul-free readings its
+        answer will ask a tick later (owe_prompt, buy_prompt: the line alone, temperature 0, the prompt's own seed).
+        The answer's call then finds each asked or done, instead of asking them one after another in front of its
+        words. The request is the one the answer would send, so its reply is too; a reading the answer never asks is
+        a small call spent (in `calls` with the rest). Timing only: the world log is the same either way."""
+        prompts = {"owe": owe_prompt, "buy": buy_prompt}
+        now = time.monotonic()
+        with self._ahead_lock:
+            for k in [k for k, (_, t) in self._ahead.items() if now - t > AHEAD_KEEP_S]:
+                del self._ahead[k]  # a reading nobody asked for: let it go
+            if self._ahead_pool is None:
+                self._ahead_pool = ThreadPoolExecutor(4, thread_name_prefix="ahead")
+            for kind in kinds:
+                prompt = prompts[kind](who, to, line)
+                key = (kind, prompt_hash(prompt))
+                if key not in self._ahead:
+                    req = MindRequest(kind, agent_id, tick, prompt, key[1], {})
+                    self._ahead[key] = (self._ahead_pool.submit(self._ask, req, True), now)
+
+    def _ask(self, req: MindRequest, fresh: bool = False) -> MindReply:
+        if not fresh and req.seed is None and req.kind in AHEAD_KINDS and self._ahead:
+            with self._ahead_lock:
+                got = self._ahead.pop((req.kind, req.prompt_hash), None)
+            if got is not None:
+                return got[0].result()  # alive-1: asked ahead; its error, if it failed, is this call's error
         routed = self.routes.get(route_key(req)) if self.routes else None
         if routed is not None and routed is not self:
             return routed._ask(req)
