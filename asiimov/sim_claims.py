@@ -664,6 +664,8 @@ class Claims:
         for r in [r for r in a.get("relays", []) if tick - max(r["tick"], r["day"] * TICKS_PER_DAY) >= TICKS_PER_DAY]:
             a["relays"].remove(r)
             self._end_tell(a, r, "lapsed")
+            if (a["override"] or {}).get("relay") == r["event"]:
+                a["override"] = None  # its errand set off just before this bedtime: it has nowhere to go (as a come's)
             self._emit("lapsed", "rule", a["id"], {"to": r["to"], "for": r["for"]}, [r["event"]])
             self._note(a["id"], f"never got to tell {agents[r['to']]['name']} what {agents[r['for']]['name']} asked "
                                 "me to pass on")

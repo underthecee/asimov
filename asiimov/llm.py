@@ -18,6 +18,7 @@ from .contracts import vow_prompt  # noqa: F401 - G2: the engine builds the read
 from .memory import prompt_hash
 from .minds import MindReply, MindRequest
 from .sim import ACTIVITIES as _ACTIVITIES, BUY_KEY, BUY_VALUES, SAYS_NEXT, STEP_DOS
+from .sim_living import NOBODY as _NOBODY, TURN_TOKENS, WAITS as _WAITS
 from .sim_typed import HANDS_ACTS, HANDS_COUNT, HANDS_OWED, HANDS_VALUES, YESNO_VALUES
 from .verbs import NO_TARGET, PERSON_ACTIONS
 
@@ -91,6 +92,19 @@ def schema_for(req: MindRequest) -> dict:
                 "properties": {"thought": {"type": "string"}, "act": {"type": "string", "enum": c["acts"]},
                                "who": {"type": "string", "enum": c["who"]}, "says": {"type": "string"}},
                 "required": ["thought", "act", "who", "says"], "additionalProperties": False}
+    if req.kind in TURN_TOKENS:  # living-1: a villager's own turn, and the moments it sets at dawn
+        lf, s = req.view["life"], {"type": "string"}
+        names = {"type": "string", "enum": [*lf["people"], _NOBODY]}
+        if req.kind == "dawn":
+            props = {"waits": {"type": "array", "maxItems": 3, "items": {
+                "type": "object", "properties": {"for": {"type": "string", "enum": list(_WAITS)}, "who": names, "do": s},
+                "required": ["for", "who", "do"], "additionalProperties": False}}}
+        else:
+            props = {"thought": s, "say_to": {"type": "string", "enum": [*lf["say_to"], _NOBODY]}, "say": s,
+                     "action": {"type": "string", "enum": list(lf["offer"])}, "target": names,
+                     **({"wait_for": {"type": "string", "enum": [*_WAITS, "nothing"]}, "wait_who": names, "wait_do": s}
+                        if lf["wait"] else {})}
+        return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
     if req.kind == "answer":
         # talk-1: yes or no first, from what the world offers. text-1: a typed line under a held yes; what was
         # heard, first. relay-1 (R5): whom it will tell, by name or "nobody"; the schema stays strict. relay-1b: the
@@ -182,7 +196,6 @@ def schema_for(req: MindRequest) -> dict:
 # its read at 0 (results/raw/g2-vow/read-1.md: soft 60, nocome 60, hsoft 60, hno 57 of 60).
 # typed-acts (engine 100): `yesno` and `hands`, the readings of the player's own typed line, passed their blind reads at
 # 0 (results/raw/typed-acts/read-1.md, read-2.md).
-READING_KINDS = ("asks", "owe", "vow", "bring", "yesno", "hands")  # plans-2b: `bring` at 0 too; it ships only if its read passes at 0
 # buy-words: `buy`, the reading of the player's typed line for a wish to buy food, is asked at 0 as the others are.
 READING_KINDS = ("asks", "owe", "vow", "bring", "yesno", "hands", "buy")  # plans-2b: `bring` at 0 too; it ships only if its read passes at 0
 
@@ -356,7 +369,8 @@ class LLMMind:
             "messages": [{"role": "user", "content": req.prompt}],
             # relay-3c: a soul-free reading is a classification, not a voice, so it is asked at temperature 0.
             "temperature": 0 if req.kind in READING_KINDS else self.temperature, "top_p": self.top_p,
-            "max_tokens": self.voice_tokens if self._voiced(req) and self.voice_tokens else self.max_tokens,
+            "max_tokens": self.voice_tokens if self._voiced(req) and self.voice_tokens
+            else TURN_TOKENS.get(req.kind, self.max_tokens),  # living-1: a turn's reply holds more fields
             # Per-request seed from the prompt. vLLM does not promise identical samples across different
             # batch compositions, so this is not a reproducibility guarantee; replay uses the recording.
             # asiimov.probe sets req.seed to re-ask one prompt with independent samples.

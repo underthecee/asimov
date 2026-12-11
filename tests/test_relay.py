@@ -1481,6 +1481,33 @@ def test_a_tell_it_never_delivers_lapses_at_its_bedtime_the_day_after_and_the_re
     assert sim._ended_tells(t, me).startswith(" You never got to tell ")  # a day on, whatever its memory kept
 
 
+def test_a_tell_that_lapses_with_its_errand_on_the_way_ends_the_errand():
+    """An errand that only got its turn just before the bedtime its tell lapses at (a day too busy for it) has
+    nowhere to go once the tell is gone, as a come's has (living-1's standing check reached it: a villager kept busy
+    by its own turns; the Checker's "tell errand with no open tell")."""
+    sim, me = world()
+    t = listener(sim, me)
+    b = known(sim, t, me)
+    chk = Checker(sim)
+    assert not chk.step([{"kind": "act", "action": "say", "target": t["id"], "text": f"Please tell {b['name']} I said hi."}])
+    sim._told = lambda *a, **k: None  # the two never get to stand together
+    sim._near = (lambda near: lambda x, y: False if {x["id"], y["id"]} == {t["id"], b["id"]} else near(x, y))(sim._near)
+    free = sim._errand_free
+    sim._errand_free = lambda a: free(a) and a is not t
+    while not of(sim.events, "tell"):
+        assert not chk.step([])
+    (tell,) = of(sim.events, "tell")
+    last = lambda: (not t["asleep"] and sim.state["tick"] + 1 >= t["sleep_tick"]  # noqa: E731
+                    and t["sleep_tick"] - tell.tick >= TICKS_PER_DAY)
+    sim._errand_free = lambda a: free(a) and (a is not t or last())  # its day leaves it no time until the last tick
+    while not of(sim.events, "lapsed") and sim.state["tick"] < 3 * TICKS_PER_DAY:
+        assert not chk.step([])
+    (due,), (lapsed,) = of(sim.events, "tell_due"), of(sim.events, "lapsed")
+    assert lapsed.tick == due.tick + 1 and t["override"] is None and "relays" not in t
+    for _ in range(6):
+        assert not chk.step([])
+
+
 def test_a_world_resumed_mid_errand_goes_on_as_the_one_that_never_stopped():
     sim, me = world()
     t = listener(sim, me)

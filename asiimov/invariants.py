@@ -4,10 +4,13 @@ Shared by the property tests (tests/test_invariants.py, which assert there are n
 unattended run (asiimov/soak.py, which counts them and keeps going). Each check returns a list of
 violation strings instead of raising, so a long run can report every one it hits.
 """
+import json
+
 from .claims import COME_ASK, CUT, RANK, WORDS, words
 from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, PLAN_DAY, PLAN_PLACES, PLAN_TIME, PLAN_WAIT, PLAN_WINDOW, SLOTS, BRING_BACK, BRING_SLOT, BRING_WORDS, bring_count, bring_named, counts_ok, due_words, plan_named
 from .events import ORIGINS, Event
 from .goods import EFFORT, GOODS, STALL_STEPS, stall_cap, stall_pays, stall_price
+from .sim_living import SAY_CHARS as LIFE_SAY_CHARS, WAITS as LIFE_WAITS, new_life
 from .sim import (
     ASK_WAIT_TICKS, DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SAY_ACTS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
     offer_empty, offer_side_ok,
@@ -814,6 +817,91 @@ def free_violations(sim: Sim, start: int = 0) -> list[str]:
             nxt = next((x for x in events[e.id + 1:] if x.actor == b and x.kind != "day_rhythm"), None)  # its wake draw
             if nxt is None or nxt.kind != "wake" or nxt.parents != [e.id] or not nxt.data.get("free"):
                 out.append(f"event {e.id}: a body held free slept and wasn't woken")
+    return out
+
+
+LIFE_EVENTS = ("mind_turn", "mind_dawn", "life", "trigger", "spoke")
+
+
+def _clause_open(events, cid: int, by: int, to: int, before: int) -> bool:
+    """Whether contract `cid` holds a clause of goods by `by` to `to` that was still open as event `before` was
+    written: made open, and neither kept nor broken since."""
+    ended = {x.data["clause"] for x in events[cid + 1:before]
+             if x.kind in ("kept", "breach") and x.data.get("contract") == cid}
+    return any(x["by"] == by and x["to"] == to and x["kind"] != "come" and x.get("state", "open") == "open"
+               and i not in ended for i, x in enumerate(events[cid].data["clauses"]))
+
+
+def living_violations(sim: Sim, start: int = 0) -> list[str]:
+    """living-1: what the log holds of villagers' own turns since event `start`, re-derived from the log alone.
+    A world without the stake has no `life` on anyone and none of the layer's events. With it:
+    one writer a body: no rule `talk` or `snub` is with a villager within the stake's `lock` ticks of a line said to
+    it (`said`, `spoke`) or by it (`reply`, `spoke`); one responder a line: no own turn's line (a `spoke` that
+    answers none) comes within `once` ticks of such a line; every `spoke` is a turn's (its first parent the
+    speaker's own `mind_turn`), to someone else, in the engine's quoted form; a `remind` (a `spoke` with `owed`)
+    cites only what its listener owes its speaker as the line is said: a contract with a clause of goods by the one
+    to the other still open then, or a breach of the one's to the other that nothing mended before it; a turn whose action is `talk` moved nothing (the events
+    that cite it are its line, its own writes and its own receipt); `trigger` events are of villagers the stake
+    names; and each villager's private state is whole."""
+    cfg, events, agents = sim.state.get("stakes", {}).get("living"), sim.events, sim.state["agents"]
+    if cfg is None:
+        out = [f"agent {a['id']} has a life without the stake" for a in agents if "life" in a]
+        return out + [f"event {e.id}: {e.kind} without the living stake" for e in events[start:] if e.kind in LIFE_EVENTS]
+    out = []
+    for a in agents:
+        lf = a.get("life")
+        if not isinstance(lf, dict) or set(lf) != set(new_life()) or len(lf["triggers"]) > cfg["waits"] \
+                or any(t["when"] not in LIFE_WAITS or (t["when"] == "see") != (t["who"] is not None) for t in lf["triggers"]):
+            out.append(f"agent {a['id']} life {lf}")
+    if start >= len(events):
+        return out
+    back = events[start].tick - max(cfg["lock"], cfg["once"])
+    i0 = start
+    while i0 > 0 and events[i0 - 1].tick >= back:
+        i0 -= 1
+    lines = {}  # villager -> [(tick, event id)] of the lines said to it or by it
+    for e in events[i0:]:
+        d = e.data
+        if e.id >= start and e.kind in ("talk", "snub"):
+            for x in (e.actor, d.get("with")):
+                if any(0 <= e.tick - t <= cfg["lock"] for t, _ in lines.get(x, ())):
+                    out.append(f"event {e.id}: a rule {e.kind} with villager {x} inside an exchange")
+        if e.id >= start and e.kind == "trigger" and not (cfg["who"] == "all" or e.actor in cfg["who"]):
+            out.append(f"event {e.id}: a trigger of a villager the stake doesn't name")
+        if e.id >= start and e.kind == "spoke":
+            turn = events[e.parents[0]] if e.parents else None
+            if turn is None or turn.kind != "mind_turn" or turn.actor != e.actor or d["to"] == e.actor \
+                    or '"' in d["text"] or len(d["text"]) > LIFE_SAY_CHARS or not d["text"]:
+                out.append(f"event {e.id}: spoke {d} is no turn's line")
+            if d.get("re") is None and any(0 <= e.tick - t <= cfg["once"] for t, _ in lines.get(e.actor, ())):
+                out.append(f"event {e.id}: an own turn's line inside an exchange of villager {e.actor}")
+            if not (cfg["who"] == "all" or e.actor in cfg["who"]) and d.get("re") is None:
+                out.append(f"event {e.id}: an own line of a villager the stake doesn't name")
+            for cid in d.get("owed", ()):
+                c = events[cid] if isinstance(cid, int) and 0 <= cid < e.id else None
+                ok = c is not None and cid in e.parents and (
+                    c.kind == "contract" and _clause_open(events, cid, d["to"], e.actor, e.id)
+                    or c.kind == "breach" and c.actor == d["to"] and c.data["to"] == e.actor
+                    and not any(x.kind == "mended" and x.data["breach"] == cid for x in events[cid + 1:e.id]))
+                if not ok:
+                    out.append(f"event {e.id}: a remind cites {cid}, which its listener doesn't owe its speaker")
+        if e.id >= start and e.kind == "mind_turn":
+            try:
+                reply = json.loads(e.mind["raw_output"])
+            except ValueError:
+                reply = None
+            if isinstance(reply, dict) and reply.get("action") == "talk":
+                kids = [x for x in events[e.id + 1:] if x.parents[:1] == [e.id]]
+                if any(not (x.kind in ("spoke", "life") or x.kind == "receipt" and x.data["action"] in ("talk", "turn", "say"))
+                       for x in kids):
+                    out.append(f"event {e.id}: a talk turn moved something")
+        if e.kind == "said":
+            lines.setdefault(d["with"], []).append((e.tick, e.id))
+        elif e.kind == "reply" and d.get("says"):
+            lines.setdefault(e.actor, []).append((e.tick, e.id))
+        elif e.kind == "spoke":
+            for x in (e.actor, d["to"]):
+                lines.setdefault(x, []).append((e.tick, e.id))
     return out
 
 
@@ -1732,6 +1820,7 @@ class Checker:
         out += voice_violations(sim, n0)
         out += answer_violations(sim.events, n0)
         out += free_violations(sim, n0)
+        out += living_violations(sim, n0)
         out += typed_violations(sim, n0, self.taps)
         out += stride_violations(sim.events, n0, self._stride)
         if [a["traits"] for a in sim.state["agents"]] != self.traits:
