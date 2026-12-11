@@ -1390,8 +1390,11 @@ class Contracts:
         c, agents = rec["clauses"][i], self.state["agents"]
         o, w = agents[c["by"]], agents[c["to"]]
         come = c["kind"] == "come"  # G2: a promise to come is broken by not coming (never "couldn't")
-        short = None if c.get("will") == 0 or self._has(o, c["what"]) else self._short(o, c)
-        why = "wouldn't" if c.get("will") == 0 else "couldn't" if short else "late"
+        # bring-fix (check 1 v4-4): a clause owed with no due time (plans-2b's wait alone with the goods) has no due
+        # to refuse it by, whatever its nature drew before it stood there; it breaks as it stands when the two meet
+        wont = c.get("will") == 0 and not c.get("owed")
+        short = None if wont or self._has(o, c["what"]) else self._short(o, c)
+        why = "wouldn't" if wont else "couldn't" if short else "late"
         paid = sum(self._worth(self._side_words(x["what"])) for x in rec["clauses"]
                    if x["by"] == w["id"] and x["state"] == "done")
         cost = breach_cost(paid, self._price())
@@ -1833,8 +1836,9 @@ class Contracts:
                     "contract": rec["id"], "clause": i, "to": b["id"], "keeps": c["will"], "stream": stream,
                     "index": c["due"], "roll": roll, "limit": limit}, [rec["id"]])
             if c["will"] and "at" in c:  # plans-1: it sets out in time to be there at `at`, from work too
-                if c["kind"] != "come" and tick >= c["at"] - cfg["window"] and self._fetch(a, rec, i):
-                    return  # plans-2b: short of the food it is to bring, it buys it first (71's leg)
+                if c["kind"] != "come" and c["at"] - cfg["window"] <= tick < c["due"] and self._fetch(a, rec, i):
+                    return  # plans-2b: short of the food it is to bring, it buys it first (71's leg); bring-fix
+                    # (check 1 v4-4): never in the hour's last tick, which leaves the errand no tick to go
                 self._plan_go(a, b, rec, i)
                 if a["override"]:
                     return
