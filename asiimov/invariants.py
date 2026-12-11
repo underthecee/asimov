@@ -869,6 +869,10 @@ def state_violations(sim: Sim) -> list[str]:
                 out.append(f"agent {aid} plan block {b}")
         if not (len(a["core"]) <= 6 and all(isinstance(c, str) and len(c) <= 200 for c in a["core"])):
             out.append(f"agent {aid} core {a['core']!r}")
+        if "core_refs" in a and not (len(a["core_refs"]) == len(a["core"]) and all(
+                isinstance(r, list) and all(set(x) == {"c", "k", "by", "to", "kind", "what", "end"} for x in r)
+                for r in a["core_refs"])):  # core-outcome: a line's promises beside it, one list a line
+            out.append(f"agent {aid} core_refs {a['core_refs']!r}")
         it = a["intent"]
         if it and not (1 <= len(it["steps"]) <= 4 and 0 <= it["i"] < len(it["steps"])
                        and isinstance(it["goal"], str) and 0 < len(it["goal"]) <= 120):

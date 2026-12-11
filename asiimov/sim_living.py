@@ -121,6 +121,7 @@ FEEL_TALK = ("talk", "said", "reply", "spoke")  # a day the two spoke: familiari
 PLAIN_ACTS = ("tells", "other")  # the `hands` reading's acts that make a line plain talk (only ever a negative signal)
 NOTHING_CHANGES = " Nothing changes hands in this talk."
 CAUSES = 2  # the causes shown a person: the latest moves of trust or mood about them
+DAWN_ABOUT = 3  # core-outcome: the people a dawn's "# How I feel" speaks of, by their latest cause
 
 
 def mood_step(a: dict, sign: int) -> int:
@@ -419,8 +420,10 @@ class Living:
         if not self._feels(a):
             return ""
         lf, lines = a["life"], ["# How I feel"]
-        if who is not None and who != a["id"]:
-            o, k = self.state["agents"][who], str(who)
+        for w in (who if isinstance(who, list) else [who]):
+            if w is None or w == a["id"]:
+                continue
+            o, k = self.state["agents"][w], str(w)
             rel = a["relationships"].get(k, {})
             lines.append(f"About {o['name']}: {warmth_words(rel.get('affinity', 0))} "
                          f"{trust_words(lf['trust'].get(k))} {known_words(lf['known'].get(k, 0))}")
@@ -431,6 +434,15 @@ class Living:
                 lines.append("Why: " + "; ".join(cs) + ".")
         lines.append(mood_words(lf["mood"]))
         return "\n".join(lines)
+
+    def _dawn_about(self, a: dict) -> list:
+        """The people a dawn's "# How I feel" speaks of: those its kept causes name, the latest cause first, at most
+        DAWN_ABOUT. A turn's says why it feels as it does about the one the turn is about; a dawn is about no one, and
+        without the causes it showed a loan its core memory kept and not the payment that ended it (Ritaro, seed 18
+        t184: the turn the day before had "Why: Sami Lenneor handed you the 6 coin")."""
+        cs = a["life"]["causes"] if self._feels(a) else {}
+        return [int(k) for k, _ in sorted(((k, max(x[0] for x in v)) for k, v in cs.items() if v),
+                                          key=lambda kv: (-kv[1], int(kv[0])))][:DAWN_ABOUT]
 
     def _waits_block(self, a: dict) -> str:
         agents, trs = self.state["agents"], a["life"]["triggers"]
@@ -547,8 +559,10 @@ class Living:
     def _life_file(self, a: dict, kind: str, view: dict, situation: str, parents, apply):
         told = self._told_lines(a, "plan") if self._relay() is not None else ()
         mine = self._own_promises(a) if "contracts" in self.state else None
+        about = self._dawn_about(a) if kind == "dawn" else view["life"].get("who")  # living-3: about whom the turn is;
+        # core-outcome (Steering 2026-12-11 04:52Z): a dawn, about those its latest causes name, with their Why lines
         prompt, counts = life_prompt(a, self.state, kind, self._self_set(a), situation, self._waits_block(a), told, mine,
-                                     self._feel_block(a, view["life"].get("who")))  # living-3: about whom the turn is
+                                     self._feel_block(a, about))
         req = MindRequest(kind, a["id"], self.state["tick"], prompt, prompt_hash(prompt),
                           json.loads(json.dumps(view)), attempt=ATTEMPT[kind])
         return req, list(parents), sum(counts.values()), apply
