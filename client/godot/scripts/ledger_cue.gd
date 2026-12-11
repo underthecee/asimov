@@ -257,6 +257,33 @@ static func cue_pos(size: Vector2, hints_rect: Rect2, convo_rect: Rect2, hud_bot
 	return {"pos": Vector2(x, y), "room": maxf(40.0, size.x - 32.0)}
 
 
+static func sound_for(evs: Array, me_id: int) -> String:
+	## Subtle tactile SFX for ledger events not already sounded by contract/kept/breach or food/coin inventory diffs
+	## (e.g., missed promise moved, thing handed, typed yes/no, or refused typed gift). "" for none.
+	for e in evs:
+		if not (e is Dictionary):
+			continue
+		var kind := str(e.get("kind", ""))
+		var d = e.get("data", {})
+		if not (d is Dictionary):
+			continue
+		if kind == "missed" and _involves(e, me_id):
+			return "promise"
+		if kind == "receipt":
+			var actor := int(e["actor"]) if e.get("actor") != null else -1
+			var mine := actor == me_id
+			var act := str(d.get("action", ""))
+			var why := str(d.get("why", ""))
+			if not d.get("ok", false) and mine and act in ["give_food", "give_coin", "settle"] and why in REFUSED_GIVE_WHY:
+				return "broken"
+			if d.get("ok", false):
+				if act == "hand" and why == "handed" and (mine or (typeof(d.get("to")) in [TYPE_INT, TYPE_FLOAT] and int(d["to"]) == me_id)):
+					return "click"
+				if mine and ((act == "agree" and why == "said yes") or (act == "decline" and why == "said no")):
+					return "click"
+	return ""
+
+
 static func alpha_at(age: float) -> float:
 	## Smooth fade in and out over LIFE_S seconds; 0 outside.
 	if age < 0.0 or age >= LIFE_S:

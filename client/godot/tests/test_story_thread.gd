@@ -343,6 +343,11 @@ func _init() -> void:
 	check(s[0]["text"] == "How is your day going so far?", "no name: " + str(s))
 	var everything := Story.starters({"kind": "fire"}, 4, "Ari Kaor", sub, [{"from": 4}], {"offer": [4]}, v, 1)
 	check(everything.size() == 3 and everything[0]["label"] == "Ask for details", "the most to the point first: " + str(everything))
+	# words-only + typed-acts starters: natural yes/no for standing asks, exact-count gift for owed debts
+	var ta_ask := Story.starters({}, 4, "Ari Kaor", {}, [{"from": 4}], {}, base, 1, true, true, false)
+	check(ta_ask.map(func(x): return x["label"]) == ["Say yes", "Not now", "Ask for details"], "typed answers ask starters: " + str(ta_ask))
+	var ta_owe := Story.starters({}, 4, "Ari Kaor", {10: [{"by": 1, "to": 4, "kind": "hand", "what": {"coin": 3}, "state": "open"}]}, [], {}, base, 1, true, false, true)
+	check(ta_owe[0]["label"] == "Give 3 coin" and ta_owe[0]["text"] == "Here, take 3 coin.", "typed hands debt starter: " + str(ta_owe))
 	for set in [everything, s, Story.starters({}, 4, "Ari Kaor", sub, [], {}, base, 1)]:
 		check(set.size() >= 2 and set.size() <= 3, "starters not 2 to 3: " + str(set))
 		var labels := {}

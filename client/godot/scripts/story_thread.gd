@@ -39,15 +39,27 @@ static func active_thread(me: Dictionary, v: Dictionary, events: Array, names: D
 
 
 static func starters(thread: Dictionary, them_id: int, them_name: String, sub_promises: Dictionary, asks: Array,
-		offer: Dictionary, view: Dictionary, me_id: int) -> Array:
+		offer: Dictionary, view: Dictionary, me_id: int,
+		words_only := false, typed_answers := false, typed_hands := false) -> Array:
 	## Two or three things to open a talk with `them_id`: [{label, text}], most to the point first. `sub_promises`
-	## is the book between the two of you (convo_stage.sub_book); `offer` the view's.
+	## is the book between the two of you (convo_stage.sub_book); `offer` the view's. In typed-acts / words-only
+	## worlds, surfaces natural typed answers ("Yes, you can have it.") and exact-count gifts ("Here, take 3 coin.").
 	var out := []
-	if asks.any(func(q): return q is Dictionary and int(q.get("from", -1)) == them_id):
-		_add(out, "Ask for details", "Tell me more about what you need.")
+	var has_ask := asks.any(func(q): return q is Dictionary and int(q.get("from", -1)) == them_id)
+	if has_ask:
+		if typed_answers and words_only:
+			_add(out, "Say yes", "Yes, you can have it.")
+			_add(out, "Not now", "Sorry, I can't spare any right now.")
+			_add(out, "Ask for details", "Tell me more about what you need.")
+		else:
+			_add(out, "Ask for details", "Tell me more about what you need.")
+			if typed_answers:
+				_add(out, "Say yes", "Yes, you can have it.")
+				_add(out, "Not now", "Sorry, I can't spare any right now.")
 	var owed := false
 	var owe := false
 	var broken := false
+	var owe_what := ""
 	for cid in sub_promises:
 		for c in sub_promises[cid]:
 			if not c is Dictionary:
@@ -59,13 +71,22 @@ static func starters(thread: Dictionary, them_id: int, them_name: String, sub_pr
 			match str(c.get("state", "open")):
 				"open":
 					owed = owed or by == them_id
-					owe = owe or by == me_id
+					if by == me_id:
+						owe = true
+						if owe_what == "" and str(c.get("kind", "hand")) != "come":
+							var gw := _goods(c.get("what", {}))
+							if gw != "something":
+								owe_what = gw
 				"broken":
 					broken = true
 	if owed:
 		_add(out, "About the debt", "About what you owe me — how are things looking?")
 	if owe:
+		if typed_hands and words_only and owe_what != "":
+			_add(out, "Give %s" % owe_what, "Here, take %s." % owe_what)
 		_add(out, "About what I owe", "About what I owe you — can we work it out?")
+		if typed_hands and not words_only and owe_what != "":
+			_add(out, "Give %s" % owe_what, "Here, take %s." % owe_what)
 	if broken:
 		_add(out, "Make it right", "I want to clear the air between us.")
 	var kind := str(thread.get("kind", ""))

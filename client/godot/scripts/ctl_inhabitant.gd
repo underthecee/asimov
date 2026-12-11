@@ -151,6 +151,7 @@ var _talked_day := -1        # the village day talked_to is for
 const REPLY_WAIT_S := 25.0   # a line of yours waits this long on its answer at most (a slow mind takes 3 to 16 s)
 var awaiting_reply := {}     # id -> when your line to them went, in seconds, until they answer, it is lost, or they go
 var ledger_cue := {}         # P2: quiet plate-less ledger confirmation {text, tone, born}
+var orient_at := -99.0       # first-minute orientation pulse: set once on arrival / arrival card close
 var _emote_until := {}
 var _step_tile := Vector2i(1 << 30, 0)
 
@@ -709,6 +710,18 @@ func _brief_set(open: bool) -> void:
 	if brief_open != open:
 		brief_open = open
 		brief_at = Time.get_ticks_msec() / 1000.0
+		if not open and orient_at < 0.0:
+			orient_at = brief_at  # first time the arrival card closes: pulse the thread's compass briefly
+
+
+func pin_place(place_id: String, who_name: String) -> void:
+	## Journal People tab: show where this body last saw `who_name` on the village map (body's own memory only).
+	if place_id == "" or vmap == null:
+		return
+	if journal != null and journal.visible:
+		journal.close_page()
+	var first := who_name.strip_edges().split(" ")[0]
+	vmap.open_pin(place_id, "Last saw %s" % first if first != "" else "Last seen here")
 
 
 static func prune_awaiting(awaiting: Dictionary, now: float, hearers: Array, max_s: float = 25.0) -> Dictionary:
@@ -722,7 +735,8 @@ static func prune_awaiting(awaiting: Dictionary, now: float, hearers: Array, max
 
 
 func _starters_for(them: int, them_name: String, sub: Dictionary, asks: Array, offer: Dictionary, view: Dictionary, me_id: int) -> Array:
-	return StoryThread.starters(thread_now, them, them_name, sub, asks, offer, view, me_id)
+	return StoryThread.starters(thread_now, them, them_name, sub, asks, offer, view, me_id,
+			words_only, typed_answers(), typed_hands())
 
 
 func _update_thread() -> void:
@@ -745,7 +759,7 @@ func _brief_build() -> void:
 		return
 	var family: Array = client.welcome.get("world", {}).get("family", [])
 	brief_lines = Card.lines(client.me, family, client.view, client.seen_events, names, client.ticks_per_day())
-	brief_cues = Card.cues(client.view, str(names.get(near_to, "")))
+	brief_cues = Card.cues(client.view, str(names.get(near_to, "")), words_only, typed_answers() or typed_hands())
 	brief_ver += 1
 
 
@@ -895,6 +909,27 @@ func _typed() -> bool:
 	return client != null and int(client.welcome.get("talk", {}).get("typed", 0)) == 1
 
 
+func typed_answers() -> bool:
+	## typed-acts (engine 100): whether plain words answer a standing ask (welcome.talk.answers == 1).
+	return client != null and int(client.welcome.get("talk", {}).get("answers", 0)) == 1
+
+
+func typed_hands() -> bool:
+	## typed-acts (engine 100): whether plain words hand over food or coin (welcome.talk.hands == 1).
+	return client != null and int(client.welcome.get("talk", {}).get("hands", 0)) == 1
+
+
+static func talk_placeholder(answers: bool, hands: bool) -> String:
+	## Clean-view chat rail placeholder reflecting what plain words can do in this world.
+	if answers and hands:
+		return "say something, answer yes/no, or give food/coin"
+	if hands:
+		return "say something, or give food/coin"
+	if answers:
+		return "say something, or answer yes/no"
+	return "say something"
+
+
 func _learn_names(v: Dictionary) -> void:
 	Offer.learn(kinds, v)
 	for p in v.get("present", []) + v.get("kin", []):
@@ -917,11 +952,15 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 	_refresh_inhabit()
 	_update_thread()
 	get_tree().create_timer(1.0).timeout.connect(_catch_up)  # the backlog follows the welcome in chunks
+	if game and ui.has("talk_line"):
+		ui["talk_line"].placeholder_text = talk_placeholder(typed_answers(), typed_hands())
 	if brief_on:
 		_brief_build()
 		if not brief_shown:
 			brief_shown = true
 			_brief_set(true)
+	elif orient_at < 0.0:
+		orient_at = Time.get_ticks_msec() / 1000.0
 	if arc != null:
 		arc.take_view(m["view"], int(m["world"]["me"]["id"]))
 		journal.take_view(m["view"], int(m["world"]["me"]["id"]), names)
@@ -1041,6 +1080,9 @@ func _slice_c_feed(evs: Array) -> void:
 		if not cues.is_empty():
 			var last: Dictionary = cues[-1]
 			ledger_cue = {"text": str(last["text"]), "tone": str(last["tone"]), "born": Time.get_ticks_msec() / 1000.0}
+		var lsnd := LedgerCue.sound_for(fresh_evs, me_id)
+		if lsnd != "" and sfx != null:
+			sfx.play(lsnd)
 
 
 func _take_prices(v: Dictionary) -> void:
@@ -1747,7 +1789,8 @@ func _walk_keys(delta: float) -> void:
 		if walking and at != _step_tile and dir != Vector2i.ZERO:
 			sfx.play("step")
 		_step_tile = at
-	var tiles_s := minf(Keys.live_speed(per_tick, client.tps), Game.WALK_TILES_S) if game else Keys.speed(per_tick, client.tps)
+	var stride := Keys.world_stride(client.welcome)
+	var tiles_s := Keys.walk_speed(per_tick, client.tps, stride, game, Game.WALK_TILES_S)
 	var bounds: Array = client.welcome["verbs"]["act"]["to"]
 	if dir != Vector2i.ZERO:
 		if brief_open:
