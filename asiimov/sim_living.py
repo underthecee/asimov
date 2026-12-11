@@ -241,7 +241,7 @@ def how(kind: str, wait: bool) -> str:
 
 
 def life_prompt(agent: dict, state: dict, kind: str, wait: bool, situation: str, block: str, told=(),
-                promises=None, feel: str = "") -> tuple[str, dict]:
+                promises=None, feel: str = "", lately: str = "") -> tuple[str, dict]:
     """A life call's prompt: the engine's sections with people by name, the moments it waits for, then "# Now"."""
     files = render_files(agent, state, named=True)
     eps = sorted(agent["episodes"], key=lambda e: (-e["importance"], -e["tick"]))[:8]
@@ -256,6 +256,7 @@ def life_prompt(agent: dict, state: dict, kind: str, wait: bool, situation: str,
         "recent": files["recent.md"],
         **({"promises": "\n".join(["# My promises"] + [f"- {x}" for x in promises])} if promises else {}),
         **({"told": _fit_lines("# What I've been told", list(told), 200)} if told else {}),
+        **({"lately": lately} if lately else {}),
         **({"feel": feel} if feel else {}),
         **({"life": block} if block else {}),
         "situation": f"# Now ({kind})\n{situation}",
@@ -548,7 +549,8 @@ class Living:
         told = self._told_lines(a, "plan") if self._relay() is not None else ()
         mine = self._own_promises(a) if "contracts" in self.state else None
         prompt, counts = life_prompt(a, self.state, kind, self._self_set(a), situation, self._waits_block(a), told, mine,
-                                     self._feel_block(a, view["life"].get("who")))  # living-3: about whom the turn is
+                                     self._feel_block(a, view["life"].get("who")),  # living-3: about whom the turn is
+                                     self._lately(a, view["life"].get("who")))
         req = MindRequest(kind, a["id"], self.state["tick"], prompt, prompt_hash(prompt),
                           json.loads(json.dumps(view)), attempt=ATTEMPT[kind])
         return req, list(parents), sum(counts.values()), apply
@@ -767,6 +769,7 @@ class Living:
             x["needs"]["loneliness"] = _clamp(x["needs"]["loneliness"] - 100)
         self._note(target, f'{a["name"]} said to me: "{quoted}"')
         self._note(a["id"], f'I said to {t["name"]}: "{quoted}"')
+        self._said_to(a["id"], target, quoted)
         self._exchange(a, t)
         if self._possessed(t):
             self._listen(a, sid)  # it spoke to a player: it stands there a while, so the player can answer it

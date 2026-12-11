@@ -48,7 +48,7 @@ from .events import Event, canonical
 from .goods import DEFAULTS as GOODS_DEFAULTS, assign_jobs, carried as goods_carried, check as goods_check, ordered as goods_ordered
 from .sim_work import Work
 from .sim_typed import Typed
-from .memory import (NAMED_KINDS, REFLECT_ASK, assemble_decide, assemble_prompt, is_bare_value, known_people, named_people, prompt_hash,
+from .memory import (NAMED_KINDS, REFLECT_ASK, _fit_count, assemble_decide, assemble_prompt, is_bare_value, known_people, named_people, prompt_hash,
                      render_soul, shown_relationships, situation_budget, tokens)
 from .minds import MindRequest, ReplayDivergence, dispatch
 from . import own_acts as own_rules
@@ -307,7 +307,8 @@ def deliberate_ask(offer, price: int = FOOD_PRICE) -> str:
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "108"  # 108 (provisional; the next free number at merge, pinned 107 until side #228 merged first; Steering 2026-12-11 04:03Z, plan/buy-words-steering.md "A quote spoken that the ledger never holds") = quote-stands, after make work real step 5a, side work (107, #228). Check 1 v4-3 found, on a side-work world, a seller whose own ask stood with the player's body answer a line read as a buy with the quote, which Talk._quote then refused to file (no sell_to can stand beside the seller's own ask): words that said a sale the ledger never held, and a "yes" said to them was read against the seller's own ask. Now one decision, Talk._quote_stands (the body still the player's, no ask of the seller's own standing with it), gives both the words and the ask: where it is no, no quote is spoken (the reply has no words) and nothing is filed, and a coin gift the line made goes back. A line to a villager whose own ask stands is read for no buy at all (Talk._say, Sim._request: that line is the ask's answer alone). invariants.deal_violations fails a quote spoken that no sell_to ask holds. A world without `buy` differs from 107 only by the name.
+ENGINE_VERSION = "109"  # 109 (the next free number at merge, the loosened loop of plan/operating-model.md 2026-12-11 05:42Z) = memory and repeats, after quote-stands (108, #234); the Neon audit (Steering 2026-12-11 06:00Z, plan/neon-audit-steering.md point 3): "# Earlier" over its budget keeps its first whole lines (the most important and newest), not its tail; a note quoting words said aloud weighs 3 at bedtime, not 1; each of two keeps the last 6 lines said between them across days (`talks`), and an answer to one, or a living turn about one, shows those from before today as "# Lately with NAME"; and a living world runs no narrator. Worlds where nobody speaks log what 108 logs but the name; the rest move (prompts, episodes)
+# 108 = quote-stands (#234, merged 2026-12-11 04:49:37Z; the next free number at merge, pinned 107 until side #228 merged first; Steering 2026-12-11 04:03Z, plan/buy-words-steering.md "A quote spoken that the ledger never holds") = quote-stands, after make work real step 5a, side work (107, #228). Check 1 v4-3 found, on a side-work world, a seller whose own ask stood with the player's body answer a line read as a buy with the quote, which Talk._quote then refused to file (no sell_to can stand beside the seller's own ask): words that said a sale the ledger never held, and a "yes" said to them was read against the seller's own ask. Now one decision, Talk._quote_stands (the body still the player's, no ask of the seller's own standing with it), gives both the words and the ask: where it is no, no quote is spoken (the reply has no words) and nothing is filed, and a coin gift the line made goes back. A line to a villager whose own ask stands is read for no buy at all (Talk._say, Sim._request: that line is the ask's answer alone). invariants.deal_violations fails a quote spoken that no sell_to ask holds. A world without `buy` differs from 107 only by the name.
 # 107 = side work (#228, merged 2026-12-11 04:08:18Z; the next free number at merge, Steering 2026-12-10 23:45Z, plan/economy-work-real-plan.md "Steering on step 5a's design") = make work real, step 5a: side work, after the two-step buy (106, #227), living-3 (105, #224) and step 3b (104, #221). Behind the goods stake's new key `side` (--goods-side, with --goods --goods-stall --goods-work; off by default, outside --sandbox): a villager at its work hours whose own trade has nothing to do (stopped or starved), or who lacks an input it can't pay for, works another trade's source where the village is short (the posted price is under the price now, or the good is its own need), paid only by what that unit makes; the source's own trade comes first (a side worker gives up its spot, a held body never does). New events `side` (the kind it works, or none when it stops), `took_up` and `left` (a source by id); the Checker binds a working body's place and every unit it makes to the source it took up. A world without the key differs from 103 by the name alone.
 # 106 = the two-step buy (#227, merged 2026-12-11; the next free number at merge, pinned 104 then 105 until hoe and axe #221 and living-3 #224 merged first; Steering 2026-12-11 00:18Z and 01:09Z, plan/buy-words-steering.md "Read 2 missed; the two-step buy") = the two-step buy, after living-3 (105, #224); joon 2026-12-10 16:23Z ("if i ask people to buy food, they just give me food for some reason. need that fixed number one"). The talk stake's key `buy` (off, outside --sandbox: its read 3 missed one bar, sell offers quoted 8 of 60, results/raw/buy-words/read.md) changes: a typed line read as a buy whose seller's roll says yes and whose limits pass is answered by the engine's quote (sim_talk.quote_line: "I can sell you 1 food for N coin. Do you want it?", less what the same line handed over by `hands`), no words of the mind's, and the quote stands with the player's body as an ask of action sell_to (its price, paid, gift) for ASK_WAIT_TICKS (Talk._quote). Nothing moves at the quote. The player's yes to it (the agree chip, or with `answers` a typed line read yes by sim_typed.quote_prompt, kind yesno) settles the chip's sale, checked again live (Talk._quote_settle, _settle_talk, citing the quote and the yes); a no, a lapse or a release moves nothing (a sell_to receipt, "declined" or "not taken") and hands back a gift the line made. A yes that names less coin than is due takes nothing ("price"). A typed line that names buying (sim_talk.BUY_WORDS) and is not read as a buy, or that is said to a villager whose quote stands, is heard as talk: no text-1 decision, no hearing, so no held yes gives food for it, and a line to a standing quote is not read for a buy. With `hands` on, a line its `hands` reading read as plain talk (telling, or other) is no buy: no quote and no sale (Steering 2026-12-11 01:56Z: a plain reading may veto an act, never cause one). invariants.deal_violations re-derives every quote and holds every typed sale to the buyer's yes after it. A world without the key differs from 105 only by the name.
 # 105 = living-3 (#224, merged 2026-12-11 02:15:59Z; the next free number at merge, Steering 2026-12-10 17:58Z, plan/living-2-design.md) = living-3, after make work real 3b (104, #221): under the living stake's new row `feel` (on in a new living world, off outside it; the stake is outside --sandbox), each named villager keeps trust and familiarity per person and a mood, moved only by ledger events (trust by a word kept, made good or broken to it; mood by what happened to it; familiarity once a pair-day of talk; mood halves each night), each move a `life` event citing its event, read back in "# How I feel" in its turn, dawn and answer prompts; and where the `hands` reading reads a player's line as plain talk, the answer's tail is the ledger between the two and "Nothing changes hands in this talk." (no private decision). invariants.feel_violations re-derives every feeling. A world without the row differs from 104 by the engine name alone; a living world also gets a living-1 fault fix: an arrival turn ("you are with them now") only while the one found is still here, a new seek ending one not yet taken up.
@@ -423,7 +424,11 @@ DEFAULT_STAKES = {
     "alms": {"per_day": 3},
 }
 
-IMPORTANT_WORDS = {"stole": 8, "robbed": 9, "caught": 8, "fire": 9, "refused": 5, "gave": 4, "bought": 2}
+# ': "' marks a line said aloud (every note that quotes words: "X said to me:", "I told X:"): at 1 a day's talk fell out of
+# "# Earlier"'s top eight within a day or two, and villagers said the same thing again (Neon audit, Steering 2026-12-11)
+TALK_KEEP = 6  # lines said between two that each keeps in its talk with the other (Sim._said_to)
+LATELY_BUDGET = 150  # tokens of "# Lately with NAME" in an answer or a living turn (Sim._lately)
+IMPORTANT_WORDS = {"stole": 8, "robbed": 9, "caught": 8, "fire": 9, "refused": 5, "gave": 4, ': "': 3, "bought": 2}
 CORE_TIME = re.compile(r"(\d{1,2}):(\d\d)\b")  # core-day (70): a core line led by a bare time
 
 RETRY_PENALTY_MILLI = 1000  # frequency_penalty 1.0 on the T21 reflect retry (plan/t21-reflect-fix-spec.md)
@@ -628,6 +633,36 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         a = self.state["agents"][aid]
         a["recent"].append(f"{m // 60:02d}:{m % 60:02d} {text}")
         a.setdefault("recent_ticks", []).append(t)
+
+    def _said_to(self, speaker: int, listener: int, quoted: str):
+        """A line said aloud between two: each keeps it in its talk with the other (`talks`, keyed by the other's id),
+        the TALK_KEEP latest across days, as [tick, who said it, the words] (Neon audit, Steering 2026-12-11 06:00Z:
+        "# Earlier" lost them, and villagers said the same thing to the same person a day later)."""
+        t = self.state["tick"]
+        for x, y in ((speaker, listener), (listener, speaker)):
+            xs = self.state["agents"][x].setdefault("talks", {}).setdefault(str(y), [])
+            xs.append([t, speaker, quoted])
+            del xs[:-TALK_KEEP]
+
+    def _lately(self, a: dict, who) -> str:
+        """"# Lately with NAME": a's last lines with `who` from before today, oldest first, as many of the newest as
+        fit LATELY_BUDGET; "" when there are none (so a prompt with nothing to show is what it was)."""
+        if who is None:
+            return ""
+        today = self.state["tick"] // TICKS_PER_DAY
+        name = self.state["agents"][who]["name"]
+        lines = []
+        for t, by, words in a.get("talks", {}).get(str(who), []):
+            if t // TICKS_PER_DAY >= today:
+                continue
+            m = (t % TICKS_PER_DAY) * 10
+            lines.append(f'- day {t // TICKS_PER_DAY + claim_rules.FIRST_DAY} {m // 60:02d}:{m % 60:02d} '
+                         f'{"I" if by == a["id"] else name}: "{words}"')
+        if not lines:
+            return ""
+        head = f"# Lately with {name}"
+        keep = lines[::-1][:_fit_count(head, lines[::-1], LATELY_BUDGET)][::-1]
+        return "\n".join([head] + keep)
 
     def _rel(self, a: dict, other: int) -> dict:
         return a["relationships"].setdefault(str(other), {"affinity": 0, "note": ""})
@@ -837,26 +872,27 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         # living-3: what a living villager feels about the one it answers, kept by the ledger
         feel = self._feel_block(a, view["occasion"]["who"]) if kind == "answer" and self._life() is not None else ""
         own = self._own_lines(a) if kind == "answer" else ()  # record-lines (a): its own acts of today and yesterday
+        lately = self._lately(a, view["occasion"]["who"]) if kind == "answer" else ""  # its last lines with them
         prompt, counts = assemble_prompt(a, self.state, kind, situation, actions=actions,
                                          move=kind == "answer" and bool(view.get("answers")),
                                          gives=kind == "answer" and bool(view.get("gives")), tell=tell, told=heard,
-                                         states=states, promises=mine, own=own, feel=feel)
+                                         states=states, promises=mine, own=own, feel=feel, lately=lately)
         raw_told = told if kind == "answer" else {}  # contract-1c: the tails, before they become prompts
         if kind == "answer" and told:  # text-1: the same prompt with each thing a hearing can find stated in the tail
             # (each fits "Here:" to its own room, on a copy: what the request's own prompt showed stays the view's)
             told = {g: assemble_prompt(a, self.state, kind, fit(t), tell=tell, told=heard, states=states,
-                                       promises=mine, own=own, feel=feel)[0]
+                                       promises=mine, own=own, feel=feel, lately=lately)[0]
                     for g, t in told.items()}
             view["typed"]["told"] = {g: prompt_hash(p) for g, p in told.items()}
         if kind == "answer" and hear is not None:  # contract-2: the hearing's prompt, as text-1's plain held yes is built
             hear = assemble_prompt(a, self.state, kind, self._situation(a, bare, kind, hear, free),
-                                   gives=True, tell=tell, told=heard, states=states, promises=mine, own=own, feel=feel)[0]
+                                   gives=True, tell=tell, told=heard, states=states, promises=mine, own=own, feel=feel, lately=lately)[0]
             view["typed"]["hear"] = prompt_hash(hear)
         buy = None
         if sale is not None:  # buy-words: the line to read, and the prompt its words are written on if it asks to buy
             b = view["typed"]["buy"]
             b_prompt = assemble_prompt(a, self.state, kind, fit(sale), move=True, tell=tell, told=heard, states=states,
-                                       promises=mine, own=own)[0]
+                                       promises=mine, own=own, lately=lately)[0]
             buy = {"line": {"who": sp["name"], "to": a["name"], "line": occ["detail"]}, "answers": list(b["answers"]),
                    "prompt": b_prompt}
             if b["answers"] == ["yes"]:  # two-step buy: its yes is the engine's quote, and no words are asked for it
@@ -874,7 +910,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         elif settled is not None:  # contract-1c: the same prompts with the settled answer stated, for a reading's yes
             t_yes, field = settled
             ask = lambda t, gives: assemble_prompt(a, self.state, kind, fit(t), gives=gives, tell=tell, told=heard,
-                                                   states=states + [field], promises=mine, own=own, feel=feel)[0]
+                                                   states=states + [field], promises=mine, own=own, feel=feel, lately=lately)[0]
             owe = {"line": {"who": sp["name"], "to": a["name"], "line": occ["detail"]}, "hands": [field],
                    "prompt": ask(t_yes, bool(view.get("gives")))}
             if told:  # and each a hearing can find, as text-1 words them

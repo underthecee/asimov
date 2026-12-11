@@ -830,6 +830,7 @@ class Talk:
         quoted = _quotable(text, SAY_MAX)
         self._note(target, f'{a["name"]} said to me: "{quoted}"')
         self._note(a["id"], f'I said to {t["name"]}: "{quoted}"')
+        self._said_to(a["id"], target, quoted)
         self._claim(t, a, "said", sid, text=text)  # relay-1 (R2): what the player says is a claim its hearer holds
         # The talk window (Steering 06:52Z): for OCCASION_TICKS no deliberation of the listener gives to the
         # speaker, so words alone never move goods. Kept only while open; a world with no player never has it.
@@ -989,6 +990,7 @@ class Talk:
             quoted = _quotable(says, 200)
             self._note(a["id"], f'I told {self.state["agents"][occ["who"]]["name"]}: "{quoted}"')
             self._note(occ["who"], f'{a["name"]} said to me: "{quoted}"')
+            self._said_to(a["id"], occ["who"], quoted)
             if self._contract_params() is not None:  # G2: does it promise to come to them later? read off the path
                 self._vow_file(a, agents[occ["who"]], rid, says, apart, occ.get("detail", ""))
         return rid
