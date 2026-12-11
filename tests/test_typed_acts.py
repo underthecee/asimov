@@ -185,7 +185,7 @@ def test_only_a_whole_well_formed_reading_is_read():
 def test_each_key_is_0_or_1_and_needs_typed(talk):
     pop = generate_population(3, 8)
     pop["stakes"] = {**json.loads(json.dumps(S.DEFAULT_STAKES)), "talk": talk}
-    with pytest.raises(ValueError, match="answers and hands"):
+    with pytest.raises(ValueError, match="answers, hands and buy"):
         Sim(3, 8, StubMind(), genesis=pop)
 
 
@@ -691,7 +691,7 @@ def test_the_live_server_starts_the_keys_and_tells_the_client(tmp_path):
     assert live.talk_params("private", True, answers=True) == {"consent": "private", "typed": 1, "hungry_at": 550,
                                                                "answers": 1}
     assert live.talk_params("private", True) == {"consent": "private", "typed": 1, "hungry_at": 550}
-    assert not {"typed_answers", "typed_hands", "answers", "hands"} & set(live.SANDBOX)  # each joins on its own card
+    assert live.SANDBOX["typed_answers"] and live.SANDBOX["typed_hands"]  # both joined on joon's card, 2026-12-11 00:48Z
     out = str(tmp_path / "w")
     r = live.LiveRunner(out, StubMind(), 3, 8, mind_kind="stub", talk=live.talk_params("private", True, 0, True, True))
     try:
