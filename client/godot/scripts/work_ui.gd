@@ -54,6 +54,31 @@ static func source_doing(kind: String, table: Dictionary) -> String:
 	return "Working"
 
 
+static func has_id(ids, sid: int) -> bool:
+	## Type-safe membership check for integer IDs inside JSON-parsed arrays (JSON.parse_string yields floats).
+	if not (ids is Array):
+		return false
+	for x in ids:
+		if typeof(x) in [TYPE_INT, TYPE_FLOAT] and int(x) == sid:
+			return true
+	return false
+
+
+static func work_at_ids(v: Dictionary) -> Array:
+	## Normalized integer source IDs from `view.offer.work_at` (safe against JSON-parsed floats).
+	var offer = v.get("offer", {})
+	if not (offer is Dictionary):
+		return []
+	var raw = offer.get("work_at", [])
+	if not (raw is Array):
+		return []
+	var out := []
+	for x in raw:
+		if typeof(x) in [TYPE_INT, TYPE_FLOAT]:
+			out.append(int(x))
+	return out
+
+
 static func hover_label(s: Dictionary, table: Dictionary, can_work: bool) -> String:
 	## Hover pill for a map source: "Click to cut wood · 3 left", or why it can't be worked now.
 	var nm := source_name(s, table)
@@ -159,7 +184,7 @@ static func draw_sources(ci: CanvasItem, sources: Array, table: Dictionary, can_
 		var stock := int(s.get("stock", 1))
 		var empty := has_stock and stock <= 0
 		var active := sid == active_source
-		var ready := can_ids.has(sid) and not empty
+		var ready := has_id(can_ids, sid) and not empty
 		var kind := str(s.get("kind", ""))
 		var r := clampf(px * 0.34, 8.0, 22.0)
 		if active:

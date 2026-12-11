@@ -8,6 +8,7 @@ const VerbWords := preload("res://scripts/verb_words.gd")
 
 const PROTOCOL := 3
 const GOOD_ACTS := ["buy_at_stall", "sell_at_stall"]  # economy-1 step 3a: these name a good, never a person
+const NON_PERSON_OFFER := ["work_at", "buy_goods"]    # make-work-real: source ids; split goods: {maker_id: [goods]}
 const WorldModel := preload("res://scripts/world_model.gd")
 
 signal welcomed(msg: Dictionary)
@@ -225,8 +226,10 @@ static func menu(v: Dictionary) -> Array:
 	for action in offer:
 		if action in VerbWords.THING_ACTS:
 			continue  # things-1: these name things, and have their own list (inhabit_ui.thing_items)
-		if action in GOOD_ACTS:
-			continue  # economy-1: these name goods (the stall's page, stall_ui.gd), not villagers
+		if action in GOOD_ACTS or action in NON_PERSON_OFFER:
+			continue  # economy-1 / make-work-real: these name goods, sources, or per-maker metadata, not villagers
+		if not (offer[action] is Array):
+			continue  # defensive: a non-list offer entry (like split's buy_goods dict) must never abort menu()
 		var people: Array = offer[action]
 		if people.is_empty():
 			out.append({"label": action.replace("_", " "), "action": action, "target": -1})

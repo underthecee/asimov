@@ -1622,7 +1622,7 @@ func _answers(evs: Array) -> void:
 			awaiting_reply.erase(int(e["actor"]))
 
 
-func _choose(action: String, target: int, place: String, label: String, thing: int = -1) -> void:
+func _choose(action: String, target: int, place: String, label: String, thing: int = -1, good := "") -> void:
 	## A button or a map place: into the plan with "Plan ahead" on, else done now. A yes or no to an ask always
 	## goes now: it has a few ticks before your habits answer (aipt1 fix 3).
 	if action in Words.OFFER_ACTS:  # deal-1: an offer has two sides to pick first; the Trade panel sends it
@@ -1650,7 +1650,7 @@ func _choose(action: String, target: int, place: String, label: String, thing: i
 		_plan_run()
 	elif pending.is_empty():
 		armed = {}
-		pending = {"id": client.act(action, target, place, "", "", -1, thing), "label": label, "tick": int(client.view["tick"])}
+		pending = {"id": client.act(action, target, place, "", "", -1, thing, null, null, null, good), "label": label, "tick": int(client.view["tick"])}
 	_refresh_inhabit()
 
 
@@ -1936,7 +1936,7 @@ func _e_pick(i: int) -> void:
 	elif it["action"] == "work_at":
 		_choose_work_at(int(it.get("source", -1)), str(it.get("label", "Work here")))
 	else:
-		_choose(it["action"], int(it["target"]), "", it["label"], int(it.get("thing", -1)))
+		_choose(it["action"], int(it["target"]), "", it["label"], int(it.get("thing", -1)), str(it.get("good", "")))
 
 
 func _deal_pick(it: Dictionary) -> void:
@@ -2096,7 +2096,7 @@ func _game_input(ev: InputEvent) -> void:
 		if map != null and not _overlay_open():
 			var things: Array = client.view.get("things", [])
 			var srcs: Array = client.view.get("sources", [])
-			var work_ids: Array = client.view.get("offer", {}).get("work_at", []) if client.view.get("offer") is Dictionary else []
+			var work_ids: Array = WorkUI.work_at_ids(client.view)
 			var p := ClickNav.pick(ev.position, map.frame, int(client.me["id"]), hearers(), things, map.frame.get("goods_stall", Rect2()), srcs)
 			hover_id = int(p["id"]) if str(p["kind"]) in ["person", "self"] else -1
 			hover = {"kind": str(p["kind"]), "id": int(p["id"]), "pos": ev.position,
@@ -2176,7 +2176,7 @@ func _click(at: Vector2) -> void:
 				_chat_note("The goods stall is at the market.")
 		"source":
 			var sid := int(p["id"])
-			var work_ids: Array = client.view.get("offer", {}).get("work_at", []) if client.view.get("offer") is Dictionary else []
+			var work_ids: Array = WorkUI.work_at_ids(client.view)
 			if work_ids.has(sid):
 				nav.cancel()
 				_start_source(sid)
@@ -2217,7 +2217,7 @@ func _nav_arrived(got: Dictionary) -> void:
 
 
 func _start_source(sid: int) -> void:
-	var work_ids: Array = client.view.get("offer", {}).get("work_at", []) if client.view.get("offer") is Dictionary else []
+	var work_ids: Array = WorkUI.work_at_ids(client.view)
 	if not work_ids.has(sid):
 		_chat_note("Can't work there right now.")
 		return

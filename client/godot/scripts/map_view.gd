@@ -355,7 +355,7 @@ func _draw_game() -> void:
 	if bool(player.get("has_goods_stall")):
 		stall_rect = StallUI.screen_rect(client.places, v.get("things", []), to_screen, k)
 	var src_tbl: Dictionary = player.get("source_tbl") if player.get("source_tbl") is Dictionary else {}
-	var work_ids: Array = v.get("offer", {}).get("work_at", []) if v.get("offer") is Dictionary else []
+	var work_ids: Array = WorkUI.work_at_ids(v)
 	var work_info := WorkUI.work_progress(v, src_tbl)
 	var source_at := WorkUI.draw_sources(self, v.get("sources", []), src_tbl, work_ids,
 			int(work_info.get("source", -1)), to_screen, k, px, now)

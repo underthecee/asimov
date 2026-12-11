@@ -94,7 +94,7 @@ static func hover_label(p: Dictionary, names: Dictionary, hearers: Array, hail: 
 		"source":
 			for s in sources:
 				if s is Dictionary and s.has("id") and int(s["id"]) == id:
-					return WorkUI.hover_label(s, source_tbl, work_at_ids.has(id))
+					return WorkUI.hover_label(s, source_tbl, WorkUI.has_id(work_at_ids, id))
 			return "Click to work"
 		"goods_stall":
 			return "Click to trade · Goods stall"

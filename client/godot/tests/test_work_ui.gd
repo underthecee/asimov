@@ -10,6 +10,7 @@ const Game := preload("res://scripts/game_rules.gd")
 const ClickNav := preload("res://scripts/click_nav.gd")
 const Pockets := preload("res://scripts/pockets_bar.gd")
 const Look := preload("res://scripts/game_look.gd")
+const LiveClient := preload("res://scripts/live_client.gd")
 
 var bad := []
 
@@ -98,8 +99,57 @@ func _init() -> void:
 	check(nav.arrived(Vector2i(10, 8), [], []).is_empty(), "arrived too far from source")
 	check(nav.arrived(Vector2i(11, 8), [], [])["kind"] == "source", "didn't arrive beside source")
 
+	# 8. F1 regression: JSON.parse_string() yields float IDs (7.0, 4.0); work_at lookup, hover, draw_sources,
+	# and click-to-work must match them cleanly against integer source IDs.
+	var jv: Dictionary = JSON.parse_string(JSON.stringify(v))
+	check(typeof(jv["offer"]["work_at"][0]) == TYPE_FLOAT, "JSON.parse_string should yield float IDs")
+	var jw_ids := WorkUI.work_at_ids(jv)
+	check(jw_ids == [7] and jw_ids.has(7), "work_at_ids didn't normalize JSON floats: " + str(jw_ids))
+	check(WorkUI.has_id(jv["offer"]["work_at"], 7) and not WorkUI.has_id(jv["offer"]["work_at"], 9),
+			"has_id failed on JSON float array")
+	var jpicked := ClickNav.pick(Vector2(504, 342), frame, 1, [], [], Rect2(), jv["sources"])
+	check(ClickNav.hover_label(jpicked, {}, [], [], [], jv["sources"], tbl, jv["offer"]["work_at"]) == "Click to cut wood · 3 left",
+			"hover_label failed with raw JSON float work_at array")
+	check(ClickNav.hover_label(jpicked, {}, [], [], [], jv["sources"], tbl, jw_ids) == "Click to cut wood · 3 left",
+			"hover_label failed with normalized work_at_ids")
+
+	# 9. F2 regression: in a --goods-split world (hoe/axe), offer.buy_goods is a Dictionary {maker_id: [goods]}.
+	# LiveClient.menu() and Game.items() must NOT abort or drop give_food/give_coin, and JSON float buy_good IDs
+	# must still expose each good the maker produces.
+	var split_raw := """{
+		"tick": 60, "place": "workshop", "asleep": false, "food": 3, "coin": 12, "food_price": 4,
+		"present": [{"id": 4, "name": "Ari Kaor", "role": "crafter", "asleep": false}],
+		"prices": {"hoe": 4, "axe": 4, "wood": 2},
+		"sources": [{"id": 7, "kind": "tree", "pos": [12, 8], "room": 2, "working": 0, "stock": 3}],
+		"offer": {
+			"give_food": [4],
+			"give_coin": [4],
+			"buy_good": [4],
+			"buy_goods": {"4": ["hoe", "axe"]},
+			"work_at": [7],
+			"offer": [4]
+		}
+	}"""
+	var sv: Dictionary = JSON.parse_string(split_raw)
+	var smenu := LiveClient.menu(sv)
+	var smenu_acts := smenu.map(func(x): return str(x["action"]))
+	check(smenu_acts.has("give_food") and smenu_acts.has("give_coin"),
+			"F2: LiveClient.menu dropped give_food/give_coin in split world: " + str(smenu_acts))
+	check(not smenu_acts.has("buy_goods") and not smenu_acts.has("work_at"),
+			"F2: LiveClient.menu leaked non-person offer keys: " + str(smenu_acts))
+	var se := Game.items(sv, 4, {4: "Ari Kaor"}, 4, {4: "crafter"}, gt, true, tbl)
+	var se_acts := se.map(func(x): return str(x["action"]))
+	check(se_acts.has("give_food") and se_acts.has("give_coin"),
+			"F2: Game.items dropped give_food/give_coin in split world: " + str(se))
+	var buys := se.filter(func(x): return str(x["action"]) == "buy_good")
+	check(buys.size() == 2 and buys[0].get("good") == "hoe" and buys[1].get("good") == "axe"
+			and "Buy 1 hoe from Ari Kaor · 4 coin" == buys[0]["label"]
+			and "Buy 1 axe from Ari Kaor · 4 coin" == buys[1]["label"],
+			"F2: split-world buy_goods items: " + str(buys))
+	check(se_acts.has("work_at"), "F2: Game.items dropped work_at in split world: " + str(se))
+
 	if bad.is_empty():
-		print("work ui: ok (sources, hover, work_at E-list, work progress, tool wear, worn floater, click nav)")
+		print("work ui: ok (sources, hover, work_at E-list, work progress, tool wear, worn floater, click nav, JSON floats, split goods)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)
