@@ -67,6 +67,35 @@ func _init() -> void:
 	late["tick"] = DAY + 120
 	check(thread(me, late, [], {})["headline"] == "Evening in Aorangi", "20:00 isn't evening")
 
+	# 2b. Quiet-morning warming-up first quest: beat 2 adapts at the market, beat 3 settles after a real act
+	# since arrival/dawn, rejects started receipts and pre-arrival events, and yields at once to real ledger stakes.
+	var at_mkt := base.duplicate()
+	at_mkt["place"] = "market"
+	var mkt_b2 := thread(me, at_mkt, [], {4: true})
+	check(mkt_b2["beat"] == 2 and mkt_b2["beat_text"] == "Buy, trade, or lend a hand here" and mkt_b2["target_place"] == "",
+			"at market after talk: " + str(mkt_b2))
+	var s_q2 := Story.starters(mkt_b2, 4, "Ari Kaor", {}, [], {}, at_mkt, 1)
+	check(s_q2.size() == 3 and s_q2[2]["label"] == "Ask about trade", "quiet beat-2 starter: " + str(s_q2))
+	var started_rcpt := [{"id": 50, "kind": "receipt", "tick": 32, "actor": 1, "data": {"action": "give_food", "ok": true, "why": "started"}}]
+	var still_open := Story.active_thread(me, at_mkt, started_rcpt, NAMES, DAY, {4: true}, mkt_b2, 30)
+	check(not still_open["done"] and still_open["beat"] == 2, "started receipt settled warm-up quest: " + str(still_open))
+	var old_buy := [{"id": 51, "kind": "receipt", "tick": 20, "actor": 1, "data": {"action": "buy_food", "ok": true, "why": "bought"}}]
+	var before_session := Story.active_thread(me, at_mkt, old_buy, NAMES, DAY, {4: true}, mkt_b2, 30)
+	check(not before_session["done"], "pre-session buy settled warm-up quest: " + str(before_session))
+	var fresh_buy := [{"id": 52, "kind": "receipt", "tick": 34, "actor": 1, "data": {"action": "buy_food", "ok": true, "why": "bought"}}]
+	at_mkt["tick"] = 34
+	var q_done := Story.active_thread(me, at_mkt, fresh_buy, NAMES, DAY, {4: true}, mkt_b2, 30)
+	seen_threads.append(q_done)
+	check(q_done["done"] and q_done["kind"] == "quiet_morning" and q_done["beat"] == 3
+			and q_done["beat_text"] == "Settled into Aorangi" and q_done["since"] == 34,
+			"warm-up quest didn't settle: " + str(q_done))
+	var q_held := Story.active_thread(me, at_mkt, fresh_buy, NAMES, DAY, {4: true}, q_done, 30)
+	check(q_held == q_done, "settled warm-up quest didn't hold for the hour")
+	# a real stake emerging mid-quest beats quiet_morning immediately (even if a real act also occurred)
+	var mid_debt := fresh_buy + [contract(53, 34, 4, 1, {"food": 1}, 72)]
+	var preempted := Story.active_thread(me, at_mkt, mid_debt, NAMES, DAY, {4: true}, mkt_b2, 30)
+	check(preempted["kind"] == "debt_owed" and not preempted["done"], "quiet_morning didn't yield to real stake: " + str(preempted))
+
 	# 3. An ask waiting on you: find them, answer them; once it is gone, answered, for an hour of the clock.
 	var asked := base.duplicate()
 	asked["asks"] = [{"from": 6, "name": "Cal Vota", "action": "give_food", "says": "Spare a bite?", "until": 40},
