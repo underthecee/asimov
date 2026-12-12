@@ -142,3 +142,21 @@ def test_persistence_needs_wants_but_not_ledger_sides():
     assert cfg["persistence"] == 1 and "aim_on" not in cfg and living_check(cfg) is None
     assert living_check({**cfg, "persistence": 2})
     assert living_check({**living_stake({}, 1), "persistence": 1})
+
+
+def test_answer_can_name_a_booked_meeting_and_ends_when_it_is_over(tmp_path, monkeypatch):
+    from test_plans import Plans
+    sim = stack(tmp_path, monkeypatch, 1, FLAG)
+    check = Checker(sim)
+    me, t = meet(sim, check)
+    sim.mind = Plans()
+    play(sim, check, 62, {58: say(t, sim.mind.line)})
+    assert sim._side_open(t["id"], me["id"], "come_mine")
+    side = f"my promise to come to {me['name']}"
+    sim.mind = Dialogue(t["id"], {63: {"aim": "meet in the woods", "aim_on": side}})
+    play(sim, check, DAY, {62: say(t, "Remember our meeting?")})
+    aim, = edits(sim, t)
+    assert aim.data["aim"]["on"] == "come_mine"
+    end, = [e for e in sim.events if e.data.get("aim_end", {}).get("set") == aim.id]
+    assert end.data["aim_end"]["why"] == "settled" and sim.events[end.parents[0]].kind in ("breach", "kept")
+    check_replay(sim, tmp_path)
