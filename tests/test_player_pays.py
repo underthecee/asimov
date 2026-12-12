@@ -5,6 +5,7 @@ gift, a debt paid in full closes kept or made good. A typed give of exactly what
 settle, outcome unchanged. The listener's answer says what the give paid, in the ledger's words (gift_said), so the
 villager can acknowledge it in its own."""
 from asiimov.invariants import Checker, paid_violations, typed_violations
+from asiimov.sim import TICKS_PER_DAY
 from asiimov.sim_typed import gift_said
 import test_contracts as C
 from test_relay import of
@@ -141,6 +142,28 @@ def test_a_typed_line_after_the_chip_speaks_of_what_the_chip_paid():
     assert check.step([]) == []
     assert f" {me['name']} has just paid you {price} coin, toward the 5 coin they owe you; they still owe you" \
         f" {5 - price} coin." in answer(mind, t).prompt
+
+
+def test_agreeing_to_an_ask_replaces_the_previous_payment_for_the_next_line():
+    mind = Reads()
+    sim, me, t, _ = pair(mind=mind)
+    C.put(sim, C.promise(t, want={"coin": 1}, mine={"food": 3}))
+    check = Checker(sim)
+    paid = chip(check, "give_food", t)
+    assert any(e.actor == me["id"] and e.data.get("pays") == 1 for e in of(paid, "receipt"))
+    t["override"] = None
+    t["supplied"] = {n: sim.state["tick"] // TICKS_PER_DAY for n in sim._trade_needs(t)}
+    t["intent"] = {"goal": "get food", "steps": [{"do": "ask_food", "target": me["id"]}], "i": 0,
+                   "event": next(e.id for e in sim.events if e.kind == "possess"),
+                   "tick": sim.state["tick"], "left": 6}
+    assert check.step([]) == []
+    chip(check, "agree", t)
+    evs = line(check, t, "Here, take 1 food")
+    assert not mine(evs, me) and of(evs, "mind_hands")[0].data["tapped"] == ["food"]
+    assert check.step([]) == []
+    prompt = answer(mind, t).prompt
+    assert f"{me['name']} has just handed you food." in prompt
+    assert "paid you 1 food, toward the 3 food" not in prompt
 
 
 def test_a_typed_line_after_the_settle_chip_says_the_debt_was_paid():

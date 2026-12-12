@@ -248,15 +248,17 @@ class Typed:
                 "tapped": tapped, "why": r.data["why"] if r is not None else None, **({"paid": paid} if paid else {})}
 
     def _tapped_paid(self, body: int, to: int, what: str, sid: int):
-        """player symmetry: the receipt of the chip that handed `to` the `what` the body's line `sid` speaks of (its
-        last give or settle to them before the line, within the hour a chip's mark stands), or None."""
+        """The give or settle behind a live tap. A yes (chip or typed) replaces the tap without paying a debt."""
         tick = self.events[sid].tick
-        for e in reversed(self.events[:sid]):
-            if e.tick < tick - ASK_WAIT_TICKS:
+        for i in range(sid - 1, -1, -1):
+            e = self.events[i]
+            if e.tick <= tick - ASK_WAIT_TICKS:
+                break
+            if e.kind != "receipt" or e.actor != body or e.data.get("to") != to or not e.data["ok"]:
+                continue
+            if e.data["action"] == "agree":
                 return None
-            if e.kind == "receipt" and e.actor == body and e.data.get("to") == to and e.data["ok"] \
-                    and e.data.get("action") in (GIVES[what], "settle") and e.parents \
-                    and self.events[e.parents[0]].kind == "act":
+            if e.data["action"] in (GIVES[what], "settle") and e.parents and self.events[e.parents[0]].kind == "act":
                 return e
         return None
 
