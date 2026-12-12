@@ -39,8 +39,8 @@ def test_fixture():
 def test_player_reader_contrasts():
     prompt = interpret_prompt("Ada", "Bo", "hello", [], [], "Day 1, 12:00", places("Ada", "Bo"), 12)
     for words in ("later today", "later tonight", "later this evening", "conditional and unsure",
-                  "for those boots", "for that axe", "never promises", "gives for payment now",
-                  "tells for future repayment", "settle up", "i borrowed"):
+                  "conditional exchange", "never promises", "gives for paying back right now",
+                  "tells for future repayment", "square up", "borrowed tomorrow"):
         assert words in prompt.lower()
 
 

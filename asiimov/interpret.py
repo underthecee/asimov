@@ -129,13 +129,12 @@ def interpret_prompt(speaker: str, listener: str, line: str, before: list, stand
     buy = "" if legacy else " A request to buy food now asks the listener for food; count the food, not its price."
     payment = f", or paying back what {speaker} owes" if legacy else ", including repayment now"
     terms = "" if legacy else (
-        ' For a trade ("I\'ll give you 2 coin for those boots", "tomorrow I\'ll pay 3 silver for that axe")'
-        ' use proposes or tells, never promises: the speaker requires something in exchange.'
-        ' Repaying an existing debt never makes a new promise. Use gives for payment now, tells for future repayment'
-        ' ("I\'ll repay you, 2 silver", "I\'ll bring the 2 coin I owe you tonight", "I\'ll settle up tomorrow",'
-        ' "you\'ll get back the loaf I borrowed").')
+        ' For a conditional exchange ("I\'ll send 4 copper for that saddle", "next morning I\'ll count 5 brass for those shingles")'
+        ' use proposes or tells, never promises: the speaker requires something in return.'
+        ' Repaying or settling an existing debt never makes a new promise. Use gives for paying back right now, tells for future repayment'
+        ' ("You\'ll receive your 4 silver loan back tonight", "I\'ll return the oats I borrowed tomorrow", "I\'ll square up at dusk").')
     vague = "" if legacy else (
-        ' "Save me a seat and I\'ll come by tonight" is conditional and unsure even without "if".'
+        ' An imperative-plus-and condition ("Hold the gate open and I\'ll stop by tonight") is conditional and unsure even without "if".'
         ' A promise that explicitly uses vague timing words (sometime, soon, eventually, later)'
         ' with no concrete day or hour is unsure; an unadorned promise without a time word is still clear.'
         ' "Later today", "later tonight" and "later this evening" name a concrete day (today):'
