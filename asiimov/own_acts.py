@@ -158,6 +158,8 @@ class OwnActs:
                 text = f"handed {w} the rest of the {offer_side(d['gives'])} I owed"
             elif k == "kept":
                 text = f"went to find {w}, as I promised" if come else f"handed {w} the {offer_side(d['gives'])} I owed"
+            elif k == "breach" and "actor_note" in d:
+                text = d["actor_note"]  # the same private cause even after Today clips or folds the note
             elif k == "breach":
                 due = self.due.get((d["contract"], d["clause"]), c["due"])
                 # plans: a clause with a time says its place and time, not a slot it never fell due at (its due

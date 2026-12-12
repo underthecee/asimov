@@ -7,6 +7,7 @@ from .goods import EFFORT, bare, count_words, stall_cap, stall_pays, stall_price
 from .sim_base import DEFAULT_STEP_TICKS, TICKS_PER_DAY, TRADE_FAILS, TRADE_INPUT, WORKPLACE, _clamp
 from .sim_choose import KIN_ACTS
 
+OPENING_FOOD = 10
 FOOD_PRICE = 3
 FARMER_SELL_PRICE = 2
 # Food per completed unit of farm work. At 1, 33 farmers made about 100 food a day against about
@@ -22,6 +23,18 @@ GIFT_COIN = FOOD_PRICE      # give_coin hands over one meal's price: Sim._gift_c
 
 DEAR_PULL = 60  # _dear_pull: a wealth weight of 60 answers a good one coin dear
 STALL_PARENTS = 8  # a price step or failed buy cites at most this many of the latest stall buys (or sells)
+
+
+def market_cap(agents: list) -> int:
+    """MARKET_KEEP_DAYS of the village's meals, from each agent's metabolism and sleep."""
+    rise = sum((1440 - a["rhythm"]["sleep_need_min"]) // 10 * (a["body"]["metabolism"] // 100)
+               + a["rhythm"]["sleep_need_min"] // 10 * (a["body"]["metabolism"] // 200)
+               for a in agents)
+    return MARKET_KEEP_DAYS * rise // 450
+
+
+def food_price(prices: list, stock: int, need: int) -> int:
+    return prices[0] if stock >= need else prices[1] if 2 * stock >= need else prices[2] if 4 * stock >= need else prices[3]
 
 
 class Economy:
@@ -109,11 +122,7 @@ class Economy:
             self._stall_moved("sells", sid)
 
     def _market_cap(self) -> int:
-        """MARKET_KEEP_DAYS of the village's meals, from each agent's metabolism and sleep."""
-        rise = sum((1440 - a["rhythm"]["sleep_need_min"]) // 10 * (a["body"]["metabolism"] // 100)
-                   + a["rhythm"]["sleep_need_min"] // 10 * (a["body"]["metabolism"] // 200)
-                   for a in self.state["agents"])
-        return MARKET_KEEP_DAYS * rise // 450
+        return market_cap(self.state["agents"])
 
     def _work_rate(self, a: dict, job: str | None = None) -> int:
         """Work progress per tick: the body's own speed, pulled toward its trade's mean under pay (B5). The pull is
@@ -801,8 +810,7 @@ class Economy:
         return self._market_cap() // MARKET_KEEP_DAYS
 
     def _price_now(self) -> int:
-        p, s, n = self._year()["prices"], self.state["market_food"], self._day_need()
-        return p[0] if s >= n else p[1] if 2 * s >= n else p[2] if 4 * s >= n else p[3]
+        return food_price(self._year()["prices"], self.state["market_food"], self._day_need())
 
     def _stall_moved(self, side: str, eid: int):
         """Remember a buy or sell that moved the stall's stock, the cause a later price step or failed buy cites."""

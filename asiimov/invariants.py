@@ -7,7 +7,7 @@ violation strings instead of raising, so a long run can report every one it hits
 import json
 
 from .claims import COME_ASK, CUT, RANK, WORDS, day_number, refused_x, words
-from .contracts import GRUDGE, LETS_GO, RESOLVED
+from .contracts import GRUDGE, LETS_GO, RESOLVED, breach_note, plan_x
 from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, PLAN_DAY, PLAN_PLACES, PLAN_TIME, PLAN_WAIT, PLAN_WINDOW, SLOTS, BRING_BACK, BRING_SLOT, BRING_WORDS, bring_count, bring_named, counts_ok, due_words, plan_anchor, plan_named, plan_unheld, vow_asked, vow_hedged
 from .contracts import SAYBACK_TURN, sayback_intervenes, sayback_says
 from .events import ORIGINS, Event
@@ -22,6 +22,7 @@ from .sim import (
     offer_empty, offer_side_ok,
 )
 from .sim_base import SAY_MAX, _quotable
+from .sim_economy import FARMER_SELL_PRICE, FOOD_PRICE, MARKET_KEEP_DAYS, OPENING_FOOD, food_price, market_cap
 from .sim_voice import plea_back_says, plea_says
 from .interpret import INTERPRET_LINE, NO_PLACE
 from .sim_twoway import HOUR_TICKS, TW_GOODS, TW_WHY, TW_WINDOWS, tw_anchor
@@ -1630,6 +1631,65 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
     return out
 
 
+class MealLedger:
+    """Follow the price, stock and each purse up to the decision, including earlier acts in the same tick."""
+
+    def __init__(self, pop: dict):
+        agents, stakes = pop["agents"], pop["stakes"]
+        pct = stakes.get("goods", {}).get("coin_pct", 100)
+        self.lines = [550 + a["cognition"]["deliberation_threshold"] // 3 for a in agents]
+        self.coin = [a["start"]["coin"] * pct // 100 for a in agents]
+        self.stock = OPENING_FOOD
+        self.year = "year" in stakes
+        self.price = food_price(stakes["year"]["prices"], self.stock, market_cap(agents) // MARKET_KEEP_DAYS) \
+            if self.year else FOOD_PRICE
+
+    def see(self, e: Event, events: list[Event]):
+        k, a, d = e.kind, e.actor, e.data
+        if k == "price":
+            self.price = d["price"]
+        elif k == "sell":
+            self.stock += d["food"]
+            self.coin[a] += d["food"] * (self.price - 1 if self.year else FARMER_SELL_PRICE)
+        elif k in ("spoil", "blight"):
+            self.stock -= d["market_food_lost"]
+        elif k in ("produce", "sell_good", "alms"):
+            self.coin[a] += d.get("coin", 0)
+        elif k == "tithe":
+            self.coin[a] -= d["coin"]
+        elif k == "purse":
+            self.coin[d["from"]] -= d["coin"]
+            self.coin[a] += d["coin"]
+        elif k == "receipt" and d["ok"]:
+            if d["action"] == "buy_food":
+                self.stock -= d["food"]
+                self.coin[a] -= d["food"] * self.price
+            elif d["action"] in STALL_SELLS:
+                self.coin[a] += d["coin"]
+            elif d["action"] in STALL_BUYS:
+                self.coin[a] -= d["coin"]
+            elif d["action"] == "buy_from" or "coin" in d:
+                n = self.price if d["action"] == "buy_from" else d["coin"]
+                self.coin[a] -= n
+                self.coin[d["to"]] += n
+        elif k == "deal" and d["ok"]:
+            n = d.get("gives", {}).get("coin", 0) - d.get("gets", {}).get("coin", 0) - d.get("coin", 0)
+            self.coin[d["from"]] -= n
+            self.coin[d["to"]] += n
+        elif k in ("kept", "mended"):
+            n = _moved(events, d).get("coin", 0)
+            self.coin[a] -= n
+            self.coin[d["to"]] += n
+
+    def hungry(self, e: Event, cl: dict) -> bool:
+        d = e.data
+        return cl["what"].get("food", 0) > 0 and all(type(d.get(k)) is int and d[k] >= 0
+                                                    for k in ("hunger", "food", "coin", "price", "stall")) \
+            and d["food"] == 0 and self.lines[e.actor] <= d["hunger"] <= 1000 \
+            and (d["coin"], d["price"], d["stall"]) == (self.coin[e.actor], self.price, self.stock) \
+            and (d["coin"] < d["price"] or d["stall"] == 0)
+
+
 def cause_violations(events: list[Event], start: int = 0, carry: dict | None = None) -> list[str]:
     """Phase 4 step 1 (Steering 2026-12-11 13:49Z, plan/three-cores-steering.md; contracts key `cause`): whether a
     villager keeps a promise comes from a cause, never by chance. From the log alone: in such a world no `weighed` (the
@@ -1642,14 +1702,20 @@ def cause_violations(events: list[Event], start: int = 0, carry: dict | None = N
     a player's own no-show (its half of a meeting, or its own word while it holds the body), which is the engine's
     verdict on the player and carries no decision. A possess takes a decision about the player's own word back
     (Contracts._own_word_back): from then that clause may be put to the body and decided once more. It holds a rule's
-    cause to its kind, its cites and a grudge's affinity, not to the state the rule read, which the log doesn't carry. A world without the key has neither event. Read from the log's start (or where `carry` left off); events from `start` on
-    are reported."""
+    cause to its kind, cites and held values. Hunger requires no food and no affordable meal on the stall, checked
+    against the ledger. A breach by rule records the exact note its actor should receive (cause_note_violations).
+    A world without the key has neither decision event. Read from the log's start (or where `carry` left off).
+    Only events from `start` on are reported."""
     out = []
     c = carry if carry is not None else {}
     if not c and events:
         c.update(n=0, asked={}, decided={}, held=None,  # (contract, clause) -> the deciding / the resolved event;
                  # the body a player holds (a player's own no-show is the engine's verdict, never a villager's choice)
                  on=bool(((events[0].data.get("population") or {}).get("stakes") or {}).get("contracts", {}).get("cause")))
+        if c["on"]:
+            pop = events[0].data["population"]
+            c.update(meals=MealLedger(pop), due={}, paid={},
+                     people=[{"name": a["name"], "home": pop["families"][a["family"]]["home"]} for a in pop["agents"]])
     if not events:
         return out
     on, asked, decided = c["on"], c["asked"], c["decided"]
@@ -1662,6 +1728,12 @@ def cause_violations(events: list[Event], start: int = 0, carry: dict | None = N
     for e in events[c["n"]:]:
         d, rep = e.data, e.id >= start
         bad = None
+        if on:
+            c["meals"].see(e, events)
+            if e.kind == "missed" and d.get("due") is not None:
+                c["due"][d["contract"], d["clause"]] = d["due"]
+            if e.kind == "receipt" and "toward" in d:
+                c["paid"].setdefault(tuple(d["toward"]), []).append(e.id)
         if e.kind in ("possess", "release"):
             c["held"] = d.get("agent") if e.kind == "possess" else None
         if e.kind == "possess" and on:  # its own word comes back with the body (Contracts._own_word_back): a decision
@@ -1699,12 +1771,17 @@ def cause_violations(events: list[Event], start: int = 0, carry: dict | None = N
             elif ok:
                 ok = keeps == int(cause not in LETS_GO) and (ask is None or e.tick >= ask.data["until"]) \
                     and (rest == [] if cause in ("word", "hungry") else
-                         len(rest) == 1 and rest[0] < key[0] and events[rest[0]].kind == "contract" if cause == "clash"
+                         len(rest) == 1 and 0 <= rest[0] < key[0] and d.get("with") == rest[0]
+                         and events[rest[0]].kind == "contract" if cause == "clash"
                          else len(rest) <= 1) \
-                    and (cause != "grudge" or isinstance(d.get("affinity"), int) and d["affinity"] <= GRUDGE)
+                    and (cause != "grudge" or isinstance(d.get("affinity"), int) and d["affinity"] <= GRUDGE) \
+                    and (cause != "hungry" or c["meals"].hungry(e, cl))
             if not ok:
                 bad = f"a promise decided as the log doesn't give: {d}"
             decided[key] = e
+        elif e.kind == "breach" and "actor_note" in d and not (
+                on and d.get("why") == "wouldn't" and d.get("cause") in LETS_GO):
+            bad = "an actor note without a rule letting the promise go"
         elif e.kind == "breach" and on and d.get("why") == "wouldn't":
             key = (d.get("contract"), d.get("clause"))
             con = events[key[0]] if isinstance(key[0], int) and 0 <= key[0] < e.id else None
@@ -1718,11 +1795,43 @@ def cause_violations(events: list[Event], start: int = 0, carry: dict | None = N
             if players:
                 if r is not None or "cause" in d:
                     bad = "a player's no-show carries a villager's decision"
-            elif r is None or r.data["keeps"] != 0 or r.id not in e.parents or d.get("cause") != r.data["cause"]:
+            elif cl is None or r is None or r.data["keeps"] != 0 or r.id not in e.parents or d.get("cause") != r.data["cause"] \
+                    or e.actor != cl["by"] or d.get("to") != cl["to"]:
                 bad = "a word broken by choice that no decision let go"
+            elif r.data["cause"] in LETS_GO:
+                # Rebuild the word as it stood at breach, including a postponed hour or a partial payment.
+                due = c["due"].get(key, cl["due"])
+                now = {**cl, "due": due}
+                if "at" in cl:
+                    now["at"] += due - cl["due"]
+                left = _moved(events, {"gives": cl["what"], "payments": c["paid"][key]}) if key in c["paid"] else cl["what"]
+                who = c["people"][cl["to"]]["name"]
+                note = breach_note(who, plan_x(now, e.tick, agents=c["people"]), cl["what"], left, r.data["cause"])
+                if d.get("actor_note") != note:
+                    bad = "missing or wrong actor note for the cause of a broken promise"
         if bad and rep:
             out.append(f"event {e.id}: {bad}")
     c["n"] = len(events)
+    return out
+
+
+def cause_note_violations(sim: Sim, start: int = 0) -> list[str]:
+    """Check delivery to the actor, including a note folded by sleep in the breach tick. Older episodes can fade."""
+    from .own_acts import stamp
+    out = []
+    for e in sim.events[start:]:
+        if e.kind != "breach" or "actor_note" not in e.data:
+            continue
+        a = sim.state["agents"][e.actor]
+        line = f"{stamp(e.tick)} {e.data['actor_note']}"
+        if e.tick > a["slept_at"]:
+            found = (e.tick, line.split(" ", 2)[2]) in zip(a["recent_ticks"], a["recent"])
+        else:
+            if len(a["episodes"]) >= 80 - a["cognition"]["forgetting"] // 20:
+                continue  # the fold can discard this note
+            found = any(x["tick"] == e.tick and x["text"] == line for x in a["episodes"])
+        if not found:
+            out.append(f"event {e.id}: actor {e.actor} missing the note for a broken promise")
     return out
 
 
@@ -2823,6 +2932,8 @@ class Checker:
         out += feel_violations(sim, n0, self._feel)
         out += wants_violations(sim, n0, self._wants)
         out += cause_violations(sim.events, n0, self._cause)
+        if self._cause["on"]:
+            out += cause_note_violations(sim, n0)
         out += release_violations(sim.events, n0, self._released)
         if [a["traits"] for a in sim.state["agents"]] != self.traits:
             out.append("a mind changed someone's traits")

@@ -74,12 +74,18 @@ GIVE_GOOD = {"give_food": "food", "give_coin": "coin"}  # part B: the good a giv
 COUNT_MAX = 999
 # Phase 4 step 1 (key `cause`): what a `resolved` event may give as the cause of a villager's keeping or letting go
 # of a promise. "chose": its own turn's `keep`; by its rule (_keep_cause) "word" (it keeps it), "clash" (an earlier
-# promise of its own holds it elsewhere at that hour), "hungry" (the food it owes is its last, and it is hungry) and
+# promise of its own holds it elsewhere at that hour), "hungry" (it owes food, has none, is hungry, and it
+# can't buy more: less coin than the stall's food price, or no food on the stall; Steering 2026-12-12 02:41Z) and
 # "grudge" (it can't stand the one it owes: Sim._notice's line). A word let go for a need or another promise is made
 # good after (_mend_will); one it chose to let go, or a grudge, is not made good by rule
 RESOLVED = ("chose", "word", "clash", "hungry", "grudge")
 LETS_GO = ("clash", "hungry", "grudge")
 MENDS = ("clash", "hungry")
+DROP_REASON = {
+    "hungry": "I was hungry and had no food and no way to buy any",
+    "clash": "I had already made another promise for that hour",
+    "grudge": "I held a grudge against them",
+}
 GRUDGE = -600
 KEPT_WARMS = 50        # a kept word warms the one it was kept to, as a yes to an offer does
 BREACH_BASE = 100      # a broken word costs this much affinity, plus as much again per meal's price the wronged
@@ -203,6 +209,17 @@ def later_ok(later, ticks_per_day: int) -> bool:
 def due_words(due: int, ticks_per_day: int) -> str:
     """A due time as every prompt and note says it: "by noon on Day 3" (claims.day_name: days count from 1)."""
     return f"by {SLOTS.get(due % ticks_per_day, 'bedtime')} on {day_name(due, ticks_per_day)}"  # G2: a come's bedtime
+
+
+def breach_note(who: str, due: str, terms: dict, left: dict, cause: str | None) -> str:
+    """The actor's own account. Only a rule that actually broke the promise gives a private reason."""
+    from .sim_base import offer_side
+    if terms:
+        rest = f"{offer_side(left)} I still owed of the " if left != {k: v for k, v in terms.items() if v} else ""
+        text = f"didn't hand {who} the {rest}{offer_side(terms)} I promised {due}"
+    else:
+        text = f"didn't go to find {who} as I promised {due}"
+    return f"{text} because {DROP_REASON[cause]}" if cause in LETS_GO else text
 
 
 def plan_x(c: dict, now: int, said: bool = False, agents: list | None = None) -> str:
@@ -1224,8 +1241,9 @@ class Contracts:
     def _keep_cause(self, a: dict, b: dict, rec: dict, i: int) -> tuple[str, list, dict]:
         """Phase 4 step 1: a villager's rule for a promise it owes `b`, from what it holds, as (cause, cited events,
         detail): an earlier promise of its own at the same hour somewhere else or to someone else holds it there
-        ("clash", the other contract); the food it owes is its last and it is hungry past its hunger line ("hungry");
-        it can't stand `b` ("grudge", the event its feeling last moved on); else it keeps its word ("word")."""
+        ("clash", the other contract); it owes food, has none, is hungry past its line and can't buy a meal ("hungry").
+        The single market is always reachable (worldmap), and _fetch uses its stock and current price.
+        A "grudge" cites the last change in its feeling toward `b`. Otherwise it keeps its word ("word")."""
         c = rec["clauses"][i]
         if "at" in c:
             for r, j in self._owed(a["id"]):
@@ -1233,9 +1251,11 @@ class Contracts:
                 if r["id"] < rec["id"] and "at" in x and abs(x["at"] - c["at"]) < LAST_HOUR and x.get("will", 1) \
                         and (x.get("place"), x["to"]) != (c.get("place"), c["to"]):
                     return "clash", [r["id"]], {"with": r["id"]}
-        food = c["what"].get("food", 0)
-        if food and a["inv"]["food"] <= food and a["needs"]["hunger"] >= 550 + a["cognition"]["deliberation_threshold"] // 3:
-            return "hungry", [], {"hunger": a["needs"]["hunger"], "food": a["inv"]["food"]}
+        if c["what"].get("food", 0) and a["inv"]["food"] == 0 \
+                and a["needs"]["hunger"] >= 550 + a["cognition"]["deliberation_threshold"] // 3:
+            coin, price, stall = a["inv"]["coin"], self._price(), self.state["market_food"]
+            if coin < price or stall == 0:
+                return "hungry", [], {"hunger": a["needs"]["hunger"], "food": 0, "coin": coin, "price": price, "stall": stall}
         rel = a["relationships"].get(str(b["id"]), {})
         if rel.get("affinity", 0) <= GRUDGE:
             return "grudge", [rel["cause"]] if isinstance(rel.get("cause"), int) else [], {"affinity": rel["affinity"]}
@@ -1829,15 +1849,18 @@ class Contracts:
         # meeting that this breach leaves void (_mine_after "broke": the body never stood at the place) is named on it
         j = self._mine_open(rec, i)
         voids = {"voids": j} if j is not None and rec["clauses"][j].get("there") is None else {}
+        left, due = c["what"], self._plan_x(c)
+        cause = c.get("cause") if wont and self._contract_params().get("cause") else None
+        note = breach_note(w["name"], due, terms, left, cause)
         bid = self._emit("breach", "rule", o["id"], {"contract": rec["id"], "clause": i, "to": w["id"],
                                                      "owed": terms, "why": why, "paid": paid, "cost": cost,
                                                      **({"short": short} if short else {}), **mend, **voids,
-                                                     **({"cause": c["cause"]} if wont and "cause" in c else {})},
+                                                     **({"cause": cause} if cause else {}),
+                                                     **({"actor_note": note} if cause in LETS_GO else {})},
                          [rec["id"]] + ([c["weighed"]] if "weighed" in c else []) + self._price_cause())
         if mend.get("mend"):  # G2: a come's mend is one more walk, from the next day (_vow_due)
             self.state["contracts"].setdefault("mending", []).append(
                 {"breach": bid, **({"mine": 1} if met else {"walk": 1} if come else {})})
-        left = dict(c["what"])  # part B: what it still owed as it broke (its terms, less what gives paid toward it)
         c["state"], c["event"], c["what"] = "broken", bid, dict(terms)  # (a clause settled holds its terms again)
         self._core_end(bid)
         self._errand_over(o, rec, i)
@@ -1847,16 +1870,14 @@ class Contracts:
         key = f"broke:{o['id']}"
         w["beliefs"][key] = f"{o['name']} broke their word to me"
         w["belief_causes"][key] = bid
-        what, due = VOW_WHAT if come else offer_side(terms), self._plan_x(c)
+        what = VOW_WHAT if come else offer_side(terms)
         part = not come and left != {k: v for k, v in terms.items() if v}  # part B: gives paid part of it; what was left is said
         self._note(w["id"], f"{o['name']} promised to {self._plan_verb(c, 'me')} {due} and didn't"
                                 + (" come" if come else "") if "at" in c
                    else f"{o['name']} promised to come and find me {due} and didn't come" if come
                    else f"{o['name']} promised me {what} {due} and didn't hand over the {offer_side(left)} still owed"
                    if part else f"{o['name']} promised me {what} {due} and didn't hand it over")
-        self._note(o["id"], f"didn't go to find {w['name']} as I promised {due}" if come
-                   else f"didn't hand {w['name']} the {offer_side(left)} I still owed of the {what} I promised {due}"
-                   if part else f"didn't hand {w['name']} the {what} I promised {due}")
+        self._note(o["id"], note)
         self._occasion(w, "no_show" if come else "let_down", 500 + w["traits"]["emotionality"] // 3, o["id"], bid,
                        "" if come else what)
         # the breach becomes a claim the wronged side holds, and relay-1 carries it from there. A body a player holds

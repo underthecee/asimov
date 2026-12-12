@@ -71,7 +71,7 @@ from .sim_base import (
 from .sim_movement import Movement, ACTIVITY_PLACE
 from .sim_choose import KIN_ACTS, Choose
 from .sim_economy import (
-    Economy, FARMER_SELL_PRICE, FARM_YIELD, FOOD_PRICE, GIFT_COIN, MARKET_KEEP_DAYS, STALL_PARENTS, WORK_WAGE,
+    Economy, FARMER_SELL_PRICE, FARM_YIELD, FOOD_PRICE, GIFT_COIN, MARKET_KEEP_DAYS, OPENING_FOOD, STALL_PARENTS, WORK_WAGE,
 )
 from .sim_sickness import Sickness
 from .sim_talk import (
@@ -312,7 +312,8 @@ def deliberate_ask(offer, price: int = FOOD_PRICE) -> str:
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "133"  # 133 = Breach voids, a breach names the meeting clause it leaves void.
+ENGINE_VERSION = "134"  # Unified core v2 (provisional).
+# 133 = Breach voids, a breach names the meeting clause it leaves void.
 # 132 = R4, a villager says back a newly booked promise while the conversation is still current.
 # 131 (automatic, main + 1 at merge; provisional, after held body = 130) = player symmetry, the player's own give pays what its body owes; Steering 2026-12-11 16:15Z (plan/three-cores-steering.md), keyed on nothing, after part B (whose rule Steering made general at 16:13Z, however the give arose). The player's give, by chip or by a typed line the `hands` reading reads as a gift made now, of a good its body owes the one it hands it to is paid toward that debt as a villager's is (Contracts._pay): the debt `settle` would pick of that good; partial payments add up; what is past it is a gift. A typed give of exactly what `settle` would hand stays that settle (typed-acts' rule, Steering 2026-12-10 14:52Z), its outcome as before. A line read as paying something back (`owed` yes) still moves nothing (its read failed). The listener's answer says what paid the debt, in the ledger's words (sim_typed.gift_said: how much, toward which promise's goods, what is still owed, what past it is a gift): a typed give's, a typed settle's (its tail said "handed you" before) and a chip's that the words after it speak of. invariants.Debts follows two-way clauses and broken promises to come too, so Debts.settle is settle's pick from the log: paid_violations holds a typed give of exactly settle's goods to that settle, and typed_violations leaves a paid give's ledger rule to it. Part B's first cut kept a held body's give a gift.
 # 130 = held body (automatic, main + 1 at merge), after 3a (129, #261) = held body, a held debtor's meeting is seen (Steering 2026-12-12 00:58Z, 01:31Z and 01:34Z, plan/three-cores-steering.md), keyed on nothing: a come with an hour is kept by the body coming, whoever holds it (Contracts._contracts_due's met path keeps every come, as it kept the two-way come); a bring with a place that the other came for is marked met, as the two-way bring is, and the player's half of that meeting (plans-2a) is kept then; the hand-over stays the holder's `settle`, and the hour's end moves the bring a day on (the 2026-12-03 23:50Z held miss), met and there cleared. invariants.promise_violations: a kept come with an hour is the rules' whoever holds its body, and a bring missed alone at its place after its hour is the rules' as the two-way bring's. Before it, with the debtor's body held, the met path waited for the holder, so a meeting at the place was never seen and the clause ended "alone": "X didn't come" though X came (check 1's body-switch set, results/raw/realness/c1-ledger/standing/switch/). A world where no player takes a body that owes a meeting differs from 129 by the engine name alone.
@@ -496,7 +497,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         if "stakes" not in pop:  # recorded in genesis below, so the log carries every parameter
             pop = {**pop, "stakes": json.loads(json.dumps(DEFAULT_STAKES))}
         pop = assign_jobs(pop, self.rng.at)  # make-work-real: the work key's new trades, by their own keyed draws
-        self.state = {"tick": 0, "market_food": 10, "families": pop["families"], "agents": []}
+        self.state = {"tick": 0, "market_food": OPENING_FOOD, "families": pop["families"], "agents": []}
         if pop["stakes"]:  # a world with every stake off keeps engine 17's state, hashes included
             self.state.update({"stakes": json.loads(json.dumps(pop["stakes"])), "chest": 0})
         talk = self._talk_params()
