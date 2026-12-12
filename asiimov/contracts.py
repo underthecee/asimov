@@ -1668,9 +1668,10 @@ class Contracts:
                     # the only way to keep a time)
                     w = agents[c["to"]]
                     if not w["asleep"] and self._near(o, w) and c.get("parted", 1) \
-                            and (self._tw_come(c) or not self._rule_waits(o, rec, c)):
+                            and (c["kind"] == "come" or not self._rule_waits(o, rec, c)):
                         # two-way: a come on the player's own word is kept by the body coming, as anyone's is: nothing
-                        # in it is handed over, so nothing is left to the player's `settle`
+                        # in it is handed over, so nothing is left to the player's `settle`. held body (Steering
+                        # 2026-12-12 00:58Z, 01:34Z): so is one its body owed before the player took it, whoever holds it
                         from .sim import LISTEN_TICKS
                         self._errand_over(o, rec, i)
                         self._meet(o, w, c.get("weighed", rec["id"]))
@@ -1682,11 +1683,14 @@ class Contracts:
                             o["override"] = {"do": "stay", "target": None, "place": self._dest(o), "event": kid,
                                              "left": LISTEN_TICKS, "talk": True}
                         continue
-                    if c.get("tw") is not None and c["kind"] == "hand" and "place" in c and not w["asleep"] \
-                            and self._near(o, w) and self._has(o, c["what"]):
+                    if c["kind"] == "hand" and "place" in c and not w["asleep"] and self._near(o, w) \
+                            and self._has(o, c["what"]) and not c.get("met"):
                         c["met"] = 1  # two-way (check 1 v4-7): they came, and the body held what it promised to
                         # bring, which is the player's to hand over (`settle`): not handed over by the hour's end, the
-                        # word is broken, never waited out "alone"
+                        # word is broken, never waited out "alone". held body (Steering 2026-12-12 01:34Z): so for one
+                        # its body owed before the player took it, which the hour's end moves a day on (held, below);
+                        # and the two met, so the player's half of the meeting is kept now (plans-2a)
+                        self._mine_after(rec, i, "met")
                 if "place" in c and "there" not in c and c["at"] <= tick <= c["due"] and o["place"] == c["place"] \
                         and (c["kind"] == "come" or self._has(o, c["what"])):
                     # plans-1: it stood at the place at or after the time. That is what keeps the word, whatever
@@ -1698,6 +1702,11 @@ class Contracts:
                     c.pop("empty", None)
                 if tick <= c["due"]:
                     continue
+                if c.get("met") and c.get("tw") is None and not self._rule_waits(o, rec, c):
+                    # held body (Review of the held-body PR, F1): a meeting seen while the rule waited for the holder
+                    # stands at the hour's end only while it still waits (the held miss, below). A body let go, or
+                    # idle, by then is its own, judged as standing there alone with the goods: owed, no fault
+                    del c["met"]
                 if c.get("there") is not None and c["kind"] != "come" and not c.get("empty") and not c.get("met"):
                     # plans-2b: it stood there with the hour gone and nobody came to take it: no fault of its, and
                     # nothing is lost to a lapse (55's rule): owed with no due time, handed over when the two next
@@ -1727,6 +1736,8 @@ class Contracts:
                     c["will"] = 0  # two-way: the player's no-show, as plans-2a's half's ("wouldn't")
                 why = "held" if not own and self._rule_waits(o, rec, c) else "sick" if str(o["id"]) in ill else None
                 if why and c.get("will") != 0 and not own:  # G2: a come falls due at the next bedtime
+                    c.pop("met", None), c.pop("there", None)  # held body (Steering 2026-12-12 01:34Z): the hour a day
+                    # on is judged afresh (a bring met at its place and not handed over is owed then: 23:50Z's held miss)
                     c["due"] = c["due"] + TICKS_PER_DAY if c["kind"] == "come" or "at" in c \
                         else next_slot(c["due"], TICKS_PER_DAY)
                     if "at" in c:  # plans-1: the same hour, a day on
