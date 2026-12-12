@@ -1,12 +1,13 @@
 """two-way, step 1 (plan/interpret-design.md, "What the engine books"; Steering 2026-12-11 06:22Z, point 3): the engine
 side of the player's own word, at clock hours. Behind the talk key `twoway` (off by default, outside --sandbox; it
 needs `interpret` and the `contracts` stake), a reading of a line the player's body said to a villager that is sure the
-line promises, on the speaker's own word, to come or to bring food or coin (interpret: act `promises`, by `speaker`)
-opens a contract the body owes that villager. Nothing else in the reading books anything yet: asks, gifts and answers
-stay with today's readers, and so do the villager's replies.
+line promises, on the speaker's own word, to come or to bring a good (interpret: act `promises`, by `speaker`)
+opens a contract the body owes that villager.
 
 Step 2 (talk.sayback, off): read the player's line in the typed round. The engine echoes a promise, a proposed
 meeting (both go), or a visit (the listener goes). Only a typed yes to that ask can book it, exactly as heard.
+With acts too, a request for a future delivery goes to the villager's private decision instead. Only its yes
+books the villager's word. The answer that follows can word that choice but cannot change it.
 
 The engine resolves every slot and checks it against the world:
 - the place: a place of the map or either of the two homes, or none named (then it is kept with the villager,
@@ -28,15 +29,15 @@ in the two ticks): `unheld`, why `released`, never said, as no act of a hold goe
 fault, 109). The reading of a player's line waits for its reply at its landing tick, as G2's vow reading does
 (Interpret._interp_fly): a slow server holds that tick, and never loses the player's word to `late`.
 """
-from .contracts import Contracts, PLAN_PLACES, PLAN_WAIT, due_said, due_words
-from .interpret import NO_PLACE, OFF_LIST, PLACE_WORDS, home, reciprocal_meeting, resolve_day
+from .contracts import COUNTS, Contracts, PLAN_PLACES, PLAN_WAIT, due_said, due_words
+from .interpret import GOODS as TW_GOODS, NO_PLACE, OFF_LIST, PLACE_WORDS, home, reciprocal_meeting, resolve_day
 from .lexicon import day_carried, home_carried, hours_carried, place_carried
 from .claims import day_number
 from .sim_base import ASK_WAIT_TICKS, TICKS_PER_DAY
+from .sim_talk import LINE_ATTEMPTS
 
 TW_WINDOWS = ("hour", "day", "soon")  # a clause's window: a clock hour, a day's waking hours, or G2's
 TW_DAYS = {"today": 0, "tomorrow": 1, "day after tomorrow": 2}
-TW_GOODS = ("food", "coin")  # the goods a promise can hold today (contracts.COUNTS); others wait for step 4
 TW_WHY = {"unsure": None, "terms": None, "shape": None, "request": None, "busy": None, "duplicate": None,
           "place": "the place they named isn't one in the village",
           "day": "that day is too far off to hold them to",
@@ -141,12 +142,13 @@ def tw_span(a: dict, day: int, place: str | None, now: int, places: dict) -> tup
     return day * TICKS_PER_DAY + up, day * TICKS_PER_DAY + down
 
 
-def tw_draft(speaker, listener, read, text, filed, now, places, cfg, confirm):
+def tw_draft(speaker, listener, read, text, filed, now, places, cfg, confirm, goods=COUNTS, unified=False):
     """Derive the exact clause(s) or an unheld reason from the reading and world at filing.
     A meeting uses plans-2a's order: the villager goes first and the player's half follows it."""
     what = read["what"]
     meeting = confirm and reciprocal_meeting(read)
-    proposal = meeting or (read["act"], read["by"], what) == ("proposes", "listener", "visit")
+    proposal = meeting or (read["act"] == "proposes" and read["by"] == "listener"
+                           and (what == "visit" or (unified and what in TW_GOODS)))
     if confirm and (read["answer"] != "none" or
                     (not proposal and (read["act"] != "promises" or read["by"] != "speaker" or what == "meeting")) or
                     (what in ("visit", "meeting") and read["count"] != "1")):
@@ -154,8 +156,8 @@ def tw_draft(speaker, listener, read, text, filed, now, places, cfg, confirm):
     o, w = (listener, speaker) if proposal else (speaker, listener)
     if what in ("visit", "meeting"):
         kind, side = "come", {}
-    elif what in TW_GOODS:
-        if read["count"] == "all" or int(read["count"]) > cfg["max_" + what]:
+    elif what in TW_GOODS and what in goods:
+        if read["count"] == "all" or int(read["count"]) > cfg.get("max_" + what, 3):
             return "count", {}
         kind, side = "hand", {what: int(read["count"])}
     else:
@@ -220,7 +222,7 @@ class TwoWay:
         if not unified and self.state.get("player", {}).get("event") != self._tw_hold(line):
             return self._tw_unheld(o, w, "released", line, rid)
         clauses, r3 = tw_draft(o, w, read, self.events[line].data["text"], filed, now, self.map["places"],
-                               self._contract_params(), confirm)
+                               self._contract_params(), confirm, self._counts(), unified)
         if isinstance(clauses, str):
             return self._tw_unheld(o, w, clauses, line, rid, r3)
         keys = ("by", "kind", "what", "place", "due", "tw")
@@ -233,6 +235,26 @@ class TwoWay:
         if not confirm:
             return self._tw_book(clauses, [line, rid], r3)
         clause = clauses[0]
+        if clause["kind"] == "hand" and clause["by"] == w["id"]:
+            occ, act = w["occasion"], self.events[rid].data["act"]
+            if not occ or occ.get("event") != line or not act:
+                return self._tw_unheld(o, w, "busy", line, rid)
+            # No immediate food limit or cached food decision applies to a promise for these exact terms.
+            facts = [int(o["inv"]["food"] > 0), int(o["needs"]["hunger"] >= talk["hungry_at"])]
+            data = {"with": o["id"], "move": "asks_later", "facts": facts}
+            if talk["think"]:
+                data["think"] = talk["think"]
+
+            def commit(did, out):
+                yes = (out or {}).get("answer") == "yes" and self.events[did].mind["finish_reason"] not in (
+                    "error", "late", "length")
+                occ.update(bring="yes" if yes else "no", decision=did)
+                if yes:
+                    self._tw_book(clauses, [line, rid, did], r3, proposed=1)
+
+            if not self._act_decide(w, o, act, [line, rid], data, facts, commit, LINE_ATTEMPTS):
+                return self._tw_unheld(o, w, "busy", line, rid)
+            return
         question = tw_question(clause, now, agents, read["act"] == "proposes", len(clauses) == 2)
         reply = self._tw_reply(w, o, line, rid, question)
         until = min(clause["due"], now + ASK_WAIT_TICKS)
@@ -263,7 +285,7 @@ class TwoWay:
         if ok and yes:
             r3 = {"unsaid": ask.data["unsaid"]} if "unsaid" in ask.data else {}
             draft = ask.data["clauses"] if "clauses" in ask.data else [ask.data["clause"]]
-            result = self._tw_book([dict(c) for c in draft], [line, rid, *cite], r3)
+            result = self._tw_book([dict(c) for c in draft], [line, rid, *cite], r3, confirmed=answer.id)
         else:
             closure = "declined" if ok else "expired" if self.state["tick"] >= q["until"] else "dropped"
             result = self._emit("sayback_closed", "rule", w["id"], {"why": closure}, cite)
@@ -273,13 +295,12 @@ class TwoWay:
                                  extra={"to": w["id"]}, parents=[result])
         return result
 
-    def _tw_book(self, clauses: list, parents: list, r3: dict) -> int:
+    def _tw_book(self, clauses: list, parents: list, r3: dict, **consent) -> int:
         line, rid = parents[:2]
         clause = clauses[0]
         o, w = (self.state["agents"][clause[k]] for k in ("by", "to"))
-        confirmed = {"confirmed": parents[3]} if len(parents) == 4 else {}
         cid = self._emit("contract", "rule", o["id"], {"parties": [o["id"], w["id"]], "with": w["id"],
-                                                       "clauses": clauses, "twoway": rid, **confirmed,
+                                                       "clauses": clauses, "twoway": rid, **consent,
                                                        "said": self.events[line].data["text"], **r3}, parents)
         self.state.setdefault("contracts", {"open": []})["open"].append(
             {"id": cid, "made": self.state["tick"], "parties": [o["id"], w["id"]], "clauses": clauses})
@@ -300,6 +321,12 @@ class TwoWay:
         """The promise holds nothing, and the log says why. One the villager can be told of is said in its answers
         to the body for the hour after (_tw_unheld_said). `r3`: what R3 dropped from the reading, as on a contract."""
         eid = self._emit("unheld", "rule", o["id"], {"to": w["id"], "why": why, "line": line, **(r3 or {})}, [line, rid])
+        reading = self.events[rid].data
+        rd = reading["read"]
+        if "act" in reading and rd.get("act") == "proposes" and rd["by"] == "listener" and rd["what"] in TW_GOODS:
+            if (w["occasion"] or {}).get("event") == line:
+                w["occasion"].update(bring="unheld", decision=eid)
+            return
         if TW_WHY[why]:
             held = self.state.setdefault("contracts", {"open": []}).setdefault("unheld", [])
             held.append({"by": o["id"], "to": w["id"], "why": why, "tick": self.state["tick"], "event": eid})
