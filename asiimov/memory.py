@@ -189,6 +189,75 @@ def days_named(state: dict) -> bool:
     return bool(state.get("stakes", {}).get("memory", {}).get("days"))
 
 
+# 3a, each own act once under its own day (Core 1; Steering 2026-12-12 00:04Z, plan/three-cores-steering.md "paid run 2
+# read (mind)" point 3a; results/raw/mind/paid-run-2/README.md "What decides the next change" 1): record-lines (a)
+# led an answer's "# Earlier" with its own acts of today as well as yesterday's, so a give of today showed twice, once
+# under Earlier and once as its "# Today" note; six replies in paid run 2 told such a line as yesterday's, in every arm,
+# and one read one give as two (r015). With the `memory` stake's `today`, Earlier leads with its own acts of yesterday
+# alone, and each act of today is shown in "# Today" at its time: as its own note where Today shows it, and in its own
+# line where Today doesn't (a no writes the one who says it no note; a busy day's clip cuts the morning's notes: 18 of
+# 216 own acts of today in three of paid run 2's worlds). An act of yesterday whose note is still in Today (made
+# before midnight, read before the bedtime fold) is shown there only.
+MEMORY_TODAY = {"today": 1}  # the stake's row as a world started with it records it (persist.start's `memory_today`)
+
+
+def own_today(state: dict) -> bool:
+    """Whether an answer's own acts are shown once each, under their own day (the `memory` stake's `today`)."""
+    return bool(state.get("stakes", {}).get("memory", {}).get("today"))
+
+
+def place_own(agent: dict, state: dict, own) -> tuple:
+    """3a: where an answer's own acts go (`own`: own_acts.own_days's, newest first): ("# Today" as clipped to its
+    budget with each act of today in it at its tick, the lines Earlier leads with, the Earlier lines not to show
+    again). An act's note is the line the engine wrote its doer at that act's tick (a no writes none: `quiet`), so
+    a note-writing act is shown by its note wherever Today shows that tick; where the clip would cut that tick's
+    notes in two, it keeps them whole. Every other act of today is its own line, "HH:MM words", after Today's notes
+    of its tick and before later ones, and is never cut. Earlier leads with the acts of yesterday that Today doesn't
+    show, newest first, up to own_acts.OWN_SHOWN, then "And N more."; an Earlier line that is an act of today (a
+    note filed into Earlier after midnight on its own day) is not shown there."""
+    from .own_acts import OWN_SHOWN
+    today = state["tick"] // TICKS_PER_DAY
+    notes = _today(agent, state)
+    ticks = list(agent.get("recent_ticks", []))
+    if len(ticks) != len(notes):  # a state from before 69: no note's tick is known
+        ticks = [None] * len(notes)
+    shown = _clip("# Today\n" + "\n".join(f"- {r}" for r in notes), SECTION_BUDGETS["recent"])
+    body = shown.partition("\n")[2]
+    m, kept = 0, ""
+    for r in reversed(notes):  # the notes the clip kept whole: the last m
+        x = f"- {r}" + (f"\n{kept}" if m else "")
+        if not body.endswith(x):
+            break
+        kept, m = x, m + 1
+    first, noted = len(notes) - m, {t for t, _, quiet in own if not quiet}
+    while 0 < first < len(notes) and ticks[first] is not None and ticks[first] == ticks[first - 1] \
+            and ticks[first] in noted:
+        first -= 1  # the notes of one tick, an own act's among them, stay whole
+    at = set(ticks[first:])
+    add, earlier, drop = [], [], set()
+    for t, line, quiet in own:
+        if t // TICKS_PER_DAY == today:
+            drop.add(line)
+            if quiet or t not in at:
+                add.append((t, line.split(" ", 2)[2]))
+        elif quiet or t not in at:
+            earlier.append(line)
+    if not add and first == len(notes) - m:
+        today_text = shown
+    else:
+        cut = body[:len(body) - len(kept)].rstrip("\n") if first == len(notes) - m else ""
+        lines = [(ticks[j], f"- {notes[j]}") for j in range(first, len(notes))]
+        for t, x in reversed(add):  # oldest first; one tick's in the log's order
+            k = len(lines)
+            while k > 0 and (lines[k - 1][0] is None or lines[k - 1][0] > t):
+                k -= 1
+            lines.insert(k, (t, f"- {x}"))
+        today_text = "\n".join(["# Today"] + ([cut] if cut else []) + [x for _, x in lines])
+    more = [f"And {len(earlier) - OWN_SHOWN} more."] if len(earlier) > OWN_SHOWN else []
+    earlier = earlier[:OWN_SHOWN]
+    return today_text, earlier + more, drop | set(earlier)
+
+
 def day_word(day: int, now: int) -> str:
     """A day (counted from 0, as ticks are) as a prompt built at tick `now` names it."""
     today = now // TICKS_PER_DAY
@@ -545,6 +614,8 @@ def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=No
     files = render_files(agent, state, named=kind in NAMED_KINDS)
     top_episodes = sorted(agent["episodes"], key=lambda e: (-e["importance"], -e["tick"]))[:8]
     now = state["tick"] if days_named(state) else None  # remembered days: the tick its days are named at
+    placed = place_own(agent, state, own) if own and own_today(state) else None  # 3a: each own act under its own day
+    today_text, own, not_again = placed if placed else (None, own, own)
     sections = {
         "schema": schema_text(actions, answer=kind == "answer", move=move, gives=gives, tell=tell, states=states,
                               line=line),
@@ -554,8 +625,8 @@ def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=No
         "relationships": _fit_lines("# People I know", [x for x in files["relationships.md"].split("\n")[1:] if x],
                                     SECTION_BUDGETS["relationships"]),
         "beliefs": files["beliefs.md"],
-        "episodes": "# Earlier\n" + "\n".join(f"- {e['text']}" for e in top_episodes if e["text"] not in own),
-        "recent": files["recent.md"],
+        "episodes": "# Earlier\n" + "\n".join(f"- {e['text']}" for e in top_episodes if e["text"] not in not_again),
+        "recent": files["recent.md"] if today_text is None else today_text,
         **({"promises": "\n".join([PROMISES_HEADING] + [f"- {x}" for x in promises])} if promises else {}),
         **({"told": _fit_lines(TOLD_HEADING, list(told), TOLD_BUDGET)} if told else {}),
         **({"lately": lately} if lately else {}),
@@ -571,7 +642,8 @@ def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=No
     # a cut there took "# Now", the time, the place and the holdings off busy places (Steering 2026-11-19 01:39Z).
     # core-outcome: core memories come clipped with their outcomes (core_section), and only an edit's own core is clipped
     # here (Review of #237: an edit that left core as it was cut its outcomes)
-    parts = [text if name in ("situation", "feel", "lately", "aims") or (name == "core" and text == core) else
+    parts = [text if name in ("situation", "feel", "lately", "aims") or (name == "core" and text == core)
+             or (name == "recent" and text == today_text) else  # 3a: Today comes clipped, its own acts never cut
              _clip_head(text, budgets[name]) if name == "episodes" else _clip(text, budgets[name])
              for name, text in sections.items()]
     if own and "episodes" in sections:  # record-lines (a): ahead of Earlier's other lines, as clipped, and never cut

@@ -48,7 +48,7 @@ from .events import Event, canonical
 from .goods import DEFAULTS as GOODS_DEFAULTS, assign_jobs, carried as goods_carried, check as goods_check, ordered as goods_ordered
 from .sim_work import Work
 from .sim_typed import NOTHING_CHANGES, Typed, gift_said
-from .memory import (NAMED_KINDS, REFLECT_ASK, _fit_count, assemble_decide, assemble_prompt, days_named, is_bare_value, known_people, named_people, prompt_hash,
+from .memory import (NAMED_KINDS, REFLECT_ASK, _fit_count, assemble_decide, assemble_prompt, days_named, is_bare_value, known_people, named_people, own_today, prompt_hash,
                      render_soul, shown_relationships, situation_budget, tokens)
 from .minds import MindRequest, ReplayDivergence, dispatch
 from . import own_acts as own_rules
@@ -704,13 +704,18 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
 
     def _own_lines(self, a: dict) -> list:
         """record-lines (a): the lines of `a`'s own acts of today and yesterday that its answer's Earlier shows first,
-        from the log (own_acts.py). The index beside the Sim is read on, an event once; a new log is read anew."""
+        from the log (own_acts.py). The index beside the Sim is read on, an event once; a new log is read anew. 3a (the
+        `memory` stake's `today`): every one of those acts, with its tick and whether it wrote `a` a note, for
+        memory.place_own to show each once, under its own day."""
         if not own_rules.OWN_ACTS:
             return []
         ix = getattr(self, "_own_acts", None)
         if ix is None or ix.events is not self.events:
             ix = self._own_acts = own_rules.OwnActs(self.events)
-        return own_rules.own_lines(ix.read(self.state["agents"]).get(a["id"], []), self.state["tick"])
+        acts = ix.read(self.state["agents"]).get(a["id"], [])
+        if own_today(self.state):
+            return own_rules.own_days(acts, ix.quiet, self.state["tick"])
+        return own_rules.own_lines(acts, self.state["tick"])
 
     def _request(self, a: dict, kind: str, view: dict, parents, apply):
         """File a mind request for this tick. `apply(eid, out)` runs in the commit phase."""
