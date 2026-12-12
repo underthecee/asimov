@@ -213,8 +213,10 @@ def place_own(agent: dict, state: dict, own) -> tuple:
     a note-writing act is shown by its note wherever Today shows that tick; where the clip would cut that tick's
     notes in two, it keeps them whole. Every other act of today is its own line, "HH:MM words", after Today's notes
     of its tick and before later ones, and is never cut. Earlier leads with the acts of yesterday that Today doesn't
-    show, newest first, up to own_acts.OWN_SHOWN, then "And N more."; an Earlier line that is an act of today (a
-    note filed into Earlier after midnight on its own day) is not shown there."""
+    show, newest first, up to own_acts.OWN_SHOWN, then "And N more.". Earlier shows no line of a tick at which an act
+    of today that Today shows in its own line wrote its note: that note was filed into Earlier after midnight on its
+    own day, and its words may not be own_acts' (a kept meeting's note names the place: Review F1 on #261), so it is
+    known by its tick, and another note of that tick goes with it."""
     from .own_acts import OWN_SHOWN
     today = state["tick"] // TICKS_PER_DAY
     notes = _today(agent, state)
@@ -255,7 +257,9 @@ def place_own(agent: dict, state: dict, own) -> tuple:
         today_text = "\n".join(["# Today"] + ([cut] if cut else []) + [x for _, x in lines])
     more = [f"And {len(earlier) - OWN_SHOWN} more."] if len(earlier) > OWN_SHOWN else []
     earlier = earlier[:OWN_SHOWN]
-    return today_text, earlier + more, drop | set(earlier)
+    gone = {t for t, _, quiet in own if t // TICKS_PER_DAY == today and not quiet and t not in at}
+    folded = {e["text"] for e in agent.get("episodes", []) if e.get("tick") in gone}  # (by tick, never by words)
+    return today_text, earlier + more, drop | set(earlier) | folded
 
 
 def day_word(day: int, now: int) -> str:

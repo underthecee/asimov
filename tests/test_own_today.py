@@ -137,6 +137,27 @@ def test_an_earlier_line_that_is_an_act_of_today_is_not_shown_there():
     assert today_lines(p).count(f"- {hm(r.tick)} gave 1 food to {me['name']}, who asked") == 1
 
 
+def test_an_act_of_today_whose_note_is_in_earlier_in_other_words_is_shown_once():
+    """Review F1 on #261: a kept meeting's note names the place ("met X in the woods, as I promised") where own_acts
+    says "went to find X, as I promised". Filed into Earlier after midnight on its own day, it is known by its tick."""
+    from test_plans import GO, planned, planning, run_to
+    sim, me, t, mind = planning()
+    keyed(sim)
+    v = planned(sim, me, t)
+    run_to(sim, v["due"] + 2, {k: GO for k in range(sim.state["tick"], v["due"] + 2)})
+    k = next(e for e in sim.events if e.kind == "kept" and e.actor == t["id"])
+    noted = [r for r, at in zip(t["recent"], t["recent_ticks"]) if at == k.tick]
+    assert noted and all(stamp(k.tick).split(" ", 2)[2] in r for r in noted)
+    assert not [x for _, x, _ in sim._own_lines(t) if x.split(" ", 2)[2] in noted], "the words differ (the case)"
+    for r, at in zip(t["recent"], t["recent_ticks"]):  # (a test's shortcut) the fold after midnight
+        t["episodes"].append({"tick": at, "importance": 4, "text": f"day {at // D + 1} {r}"})
+    t["recent"], t["recent_ticks"] = [], []
+    p, _ = M.assemble_prompt(t, sim.state, "answer", f"{me['name']} is here.", own=sim._own_lines(t))  # as Sim's
+    assert [x for x in today_lines(p) if x.startswith(f"- {hm(k.tick)} ")] == \
+        [f"- {hm(k.tick)} went to find {me['name']}, as I promised"]
+    assert not [x for x in earlier(p) if f" {hm(k.tick)} " in x], "its note is not shown again in Earlier"
+
+
 def test_with_remembered_days_today_keeps_bare_times_and_earlier_is_in_time_order():
     sim, me, t, mind = pair()
     keyed(sim, **MEMORY_DAYS)
