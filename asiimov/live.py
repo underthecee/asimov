@@ -1555,6 +1555,10 @@ def main(argv=None):
                          "(both: a word broken to it, a word of its own falling due), every 3 hours (clock), or only "
                          "from what it holds (wants: the ledger's tensions, what was done to it, its needs, and the "
                          "intentions it sets and keeps until done or dropped; no dawn and no clock moments)")
+    ap.add_argument("--living-aim-on", action="store_true",
+                    help="with --living-triggers wants, a new world only: an intention may name the side of the ledger "
+                         "it is about (what I owe them, what they owe me), and ends once nothing is owed on that side. "
+                         "Not part of --sandbox")
     ap.add_argument("--goods-work", action="store_true",
                     help="make-work-real step 2, a new world only, with --goods: work is a timed act on a thing in the "
                          "world. Woodcutters (a new trade) cut wood from trees that regrow, farmers work field plots, "
@@ -1742,7 +1746,8 @@ def main(argv=None):
                         goods=goods_stake(args.goods_stall, args.goods_purse, args.goods_choose, args.goods_work,
                                           args.goods_wear, args.goods_split, args.goods_side) if args.goods else None,
                         free=args.hold_free, stride=args.hold_stride,
-                        living={"who": args.living_who, "triggers": args.living_triggers} if args.living else None,
+                        living={"who": args.living_who, "triggers": args.living_triggers,
+                                **({"aim_on": True} if args.living_aim_on else {})} if args.living else None,
                         cause=args.contracts_cause, memory_days=args.memory_days)
     preset = "; --sandbox sets it, so reopen this world without --sandbox" if args.sandbox else ""
     if args.contracts and "contracts" not in runner.sim.state.get("stakes", {}):
@@ -1769,6 +1774,9 @@ def main(argv=None):
         raise SystemExit(f"{args.out} was started without --hold; it applies to a new world{preset}")
     if args.living and "living" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --living; it applies to a new world{preset}")
+    if args.living_aim_on and not (runner.sim.state.get("stakes", {}).get("living") or {}).get("aim_on"):
+        raise SystemExit(f"{args.out} was started without --living --living-triggers wants --living-aim-on; it "
+                         f"applies to a new world{preset}")
     if args.hold_free and not runner.sim.state.get("stakes", {}).get("hold", {}).get("free"):
         raise SystemExit(f"{args.out} was started without --hold-free; it applies to a new world{preset}")
     if args.hold_stride and runner.sim._stride() != args.hold_stride:

@@ -61,6 +61,15 @@ LIVING_WANTS, which a world made before it lacks and then reads exactly as befor
             "# What I mean to do" and wakes it about that person, until it writes "done" or "drop: why", writes
             another for them ("changed"), holds it `keep` days ("lapsed") or sets one past `waits` ("crowded");
             each a `life` event. None ends unlogged (invariants.wants_violations re-derives them).
+  aim_on    (Steering 2026-12-11 17:33Z, plan/three-cores-steering.md; LIVING_AIM_ON, which a world made before it lacks
+            and then reads exactly as before) An intention may name the side of the ledger it is about, by the mind's
+            choice and never by its words: where the ledger holds a debt of goods between it and someone it may name,
+            the turn offers "what I owe NAME" or "what NAME owes me" (aim_on). Once nothing is owed on that side (no
+            open clause of goods, no word of goods broken and not made good, whatever closed it), the engine ends the
+            intention at the tick's end ("settled", citing the `kept` or `mended` that cleared it) and notes it in the
+            holder's day, so it is never silent: an intention about a debt no longer outlives the debt (paid run 1's
+            wants worlds: 9 of 15 did, and 5 gives to the one paid followed; results/raw/mind/aims-outlive-debts/).
+            A part payment or a breach ends nothing: the debt still stands.
 
 Not brought over: the feeling call (`appraise`: 36 feelings about the player, none warm, each pasted into the next
 prompt as fact; dropping it was the one change blind readers preferred, 12 of 15), the self document and the night
@@ -109,6 +118,11 @@ LIVING_FEEL = {
 LIVING_WANTS = {
     "keep": 2,          # triggers "wants": days an intention is held from when it was set, unless it is done or dropped
 }
+# aim_on's row (Steering 2026-12-11 17:33Z). A world made before it holds none and reads as before: no side named
+LIVING_AIM_ON = {
+    "aim_on": 1,        # triggers "wants": an intention may name its side of the ledger, and ends once that side is clear
+}
+MINE, THEIRS = "mine", "theirs"  # aim_on: an intention about what it owes them, or about what they owe it
 TRIGGERS = ("self", "clock", "none", "both", "wants")
 SELF_SET = ("self", "both")  # triggers under which a villager sets its own moments ("both": and the ledger's tensions)
 TENSE = ("both", "wants")  # triggers under which the ledger's tensions wake a villager
@@ -119,6 +133,7 @@ WAIT_AT = {"noon": 72, "dusk": 108}
 WAIT_WORDS = {"noon": "at noon", "dusk": "at dusk", "hungry": "when I am hungry", "free": "when my work is done"}
 SAY_CHARS, DO_CHARS = 240, 120
 NOBODY = "nobody"
+NONE_SIDE = "none"  # aim_on: the intention is about no side of the ledger
 TALK, REMIND, SETTLE = "talk", "remind", "settle"
 # a turn's actions that are done on the spot: one who speaks stays to hear the answer, so any other is not taken
 STAYS = ("wait", TALK, REMIND, SETTLE, "buy_food", "ask_kin", "ask_food", "buy_from", "steal")
@@ -148,7 +163,7 @@ NEEDS = ("hungry", "hungry_coin", "tired", "lonely")  # and its needs past their
 WANT_SAID = {"tired": "you are tired", "lonely": "you feel lonely"}  # (hunger is said as the occasion says it)
 KIN = "kin"  # and an adult of its family hungry with no food, while it has food to spare (a dependant the household
 KIN_MEAL, KIN_LINE, KIN_SPARE = 500, 700, 2  # feeds by rule): from the meal line (Economy._eat) up, by its kin_care
-AIM_ENDS = ("done", "dropped", "changed", "lapsed", "crowded")
+AIM_ENDS = ("done", "dropped", "changed", "lapsed", "crowded", "settled")  # settled: aim_on, its side clear
 PROMISE, PROMISE_PRESSURE = "promise", 1000  # Phase 4 step 1 (contracts key `cause`): a promise of its own the rule
 # asks it about (Contracts._keep_decide) wakes it first, and its turn's `keep` decides whether it keeps its word
 
@@ -222,9 +237,11 @@ def living_check(cfg) -> str | None:
     """Why a `living` stake can't be a world's, or None."""
     full = set(LIVING_DEFAULTS) | set(LIVING_MORE) | set(LIVING_FEEL)
     if not isinstance(cfg, dict) or set(cfg) not in (set(LIVING_DEFAULTS), set(LIVING_DEFAULTS) | set(LIVING_MORE),
-                                                     full, full | set(LIVING_WANTS)):
+                                                     full, full | set(LIVING_WANTS),
+                                                     full | set(LIVING_WANTS) | set(LIVING_AIM_ON)):
         return (f"living: the stake's keys are {sorted(LIVING_DEFAULTS)}, with or without {sorted(LIVING_MORE)}, "
-                f"and with those, {sorted(LIVING_FEEL)} or not, and with all of those, {sorted(LIVING_WANTS)} or not")
+                f"and with those, {sorted(LIVING_FEEL)} or not, and with all of those, {sorted(LIVING_WANTS)} or not, "
+                f"and with all of those, {sorted(LIVING_AIM_ON)} or not")
     who = cfg["who"]
     if who != "all" and not (isinstance(who, list) and all(_is_int(i) and i >= 0 for i in who)
                              and who == sorted(set(who))):
@@ -235,20 +252,21 @@ def living_check(cfg) -> str | None:
                 f"{sorted(LIVING_WANTS)} and only then")
     if not all(_is_int(cfg[k]) and cfg[k] >= 0 for k in cfg if k not in ("who", "triggers")) \
             or cfg["beat"] < 1 or cfg["waits"] < 1 or cfg.get("settle", 0) > 1 or cfg.get("press", 1) < 1 \
-            or cfg.get("feel", 0) > 1 or cfg.get("keep", 1) < 1 or ("keep" in cfg and cfg["feel"] != 1):
+            or cfg.get("feel", 0) > 1 or cfg.get("keep", 1) < 1 or ("keep" in cfg and cfg["feel"] != 1) \
+            or cfg.get("aim_on", 1) != 1:
         return ("living: every count is a whole number, beat, waits, press and keep at least 1, settle and feel 0 or 1, "
-                "feel 1 with keep")
+                "feel 1 with keep, aim_on 1")
     return None
 
 
-def living_stake(pop: dict, seed: int, who=0, triggers: str = "self", feel: bool = True) -> dict:
+def living_stake(pop: dict, seed: int, who=0, triggers: str = "self", feel: bool = True, aim_on: bool = False) -> dict:
     """The stake a new world records: the defaults, with `who` a number of villagers (that many working adults, one a
     household, those with the lowest scores on the world's own keyed stream `living:who`; 0 is everyone) or a list
     of ids. `feel` (living-3): with the row that keeps and shows what villagers feel; without it, a living-2 world.
-    triggers "wants" (mind-wants) brings its own row, and feel with it."""
+    triggers "wants" (mind-wants) brings its own row, and feel with it; `aim_on` its own row too, only with wants."""
     wants = triggers == WANTS
     cfg = {**LIVING_DEFAULTS, **LIVING_MORE, **(LIVING_FEEL if feel or wants else {}), **(LIVING_WANTS if wants else {}),
-           "triggers": triggers}
+           **(LIVING_AIM_ON if wants and aim_on else {}), "triggers": triggers}
     if isinstance(who, list):
         cfg["who"] = sorted(set(who))
     elif who:
@@ -263,10 +281,10 @@ def living_stake(pop: dict, seed: int, who=0, triggers: str = "self", feel: bool
 
 
 # ---------------------------------------------------------------------- prompts
-def how(kind: str, wait: bool, aims: bool = False, keep: bool = False) -> str:
+def how(kind: str, wait: bool, aims: bool = False, keep: bool = False, on=()) -> str:
     """A life call's "How you act": the reply's shape. `wait`: the villager sets its own moments (triggers self);
     `aims` (mind-wants): it holds intentions instead; `keep` (Phase 4 step 1): the turn is about a promise of its own,
-    and it says whether it keeps it."""
+    and it says whether it keeps it; `on` (aim_on): the sides of the ledger an intention may name, as said."""
     lines = ["# How you act",
              "You are one person living in a village. This is your own life: what you want, and what you do about it, "
              "is up to you."]
@@ -275,6 +293,7 @@ def how(kind: str, wait: bool, aims: bool = False, keep: bool = False) -> str:
                  '"target":"NAME or nobody"'] \
             + (['"wait_for":"see|noon|dusk|hungry|free|nothing"', '"wait_who":"NAME or nobody"', '"wait_do":"..."']
                if wait else []) + (['"aim_who":"NAME or nobody"', '"aim":"..."'] if aims else []) \
+            + (['"aim_on":"' + "|".join([*on, NONE_SIDE]) + '"'] if aims and on else []) \
             + (['"keep":"yes|no"'] if keep else [])
         lines += ["Reply with JSON only: {" + ",".join(shape) + "}",
                   "- say_to and say: to speak, name one person who is here and awake, and put your words in say. They "
@@ -291,6 +310,9 @@ def how(kind: str, wait: bool, aims: bool = False, keep: bool = False) -> str:
             lines.append('- aim_who and aim: someone you now mean to do something about, and what, in a few words. '
                          'It stays with you until you write "done" or "drop: why" as your aim for them. To change '
                          'nothing, use nobody and "".')
+            if on:
+                lines.append("- aim_on: if that aim is about what is owed between you and them, which side it is "
+                             "about; else none. Once nothing is owed on that side, the aim ends.")
         if keep:
             lines.append("- keep: yes if you will keep the promise this turn is about, no if you will not.")
     else:
@@ -302,7 +324,8 @@ def how(kind: str, wait: bool, aims: bool = False, keep: bool = False) -> str:
 
 
 def life_prompt(agent: dict, state: dict, kind: str, wait: bool, situation: str, block: str, told=(),
-                promises=None, feel: str = "", lately: str = "", aims: bool = False, keep: bool = False) -> tuple[str, dict]:
+                promises=None, feel: str = "", lately: str = "", aims: bool = False, keep: bool = False,
+                on=()) -> tuple[str, dict]:
     """A life call's prompt: the engine's sections with people by name, the moments it waits for (or, mind-wants, the
     intentions it holds), then "# Now". Remembered days (memory.name_days): each remembered line's day as the clock line
     names it, and "# Earlier" in time order, in a world whose `memory` stake has `days`."""
@@ -310,7 +333,7 @@ def life_prompt(agent: dict, state: dict, kind: str, wait: bool, situation: str,
     eps = sorted(agent["episodes"], key=lambda e: (-e["importance"], -e["tick"]))[:8]
     now = state["tick"] if days_named(state) else None
     sections = {
-        "schema": how(kind, wait, aims, keep),
+        "schema": how(kind, wait, aims, keep, on),
         "soul": files["soul.md"],
         "core": files["core.md"] if now is None else core_section(agent, state, now=now),
         "goals": files["goals.md"],
@@ -418,7 +441,8 @@ class Living:
         one too many (crowded), or the intention itself (lapsed)."""
         a["life"]["aims"].remove(aim)
         self._emit("life", "rule", a["id"], {"aim_end": {"who": aim["who"], "why": why, "set": aim["event"],
-                                                         **({"words": words} if words else {})}}, parents)
+                                                         **({"words": words} if words else {}),
+                                                         **({"on": aim["on"]} if why == "settled" else {})}}, parents)
 
     def _keep_reply(self, a: dict, eid: int, promise: list, keep) -> None:
         """Phase 4 step 1: a turn about a promise of its own lands: "yes" or "no" decides whether it keeps it (a
@@ -430,9 +454,12 @@ class Living:
             return
         self._resolved(a, rec, promise[1], int(keep == "yes"), "chose", [c["ask"], eid], {})
 
-    def _aim_reply(self, a: dict, eid: int, who, text):
+    def _aim_reply(self, a: dict, eid: int, who, text, on=None, sides=None):
         """A turn's aim_who and aim: an intention about that person in its own words, set (or changed: the one held
-        for them ends "changed"), or the one held ended "done" or "dropped" (the words after `drop` its why)."""
+        for them ends "changed"), or the one held ended "done" or "dropped" (the words after `drop` its why). aim_on:
+        `on`, the side of the ledger it names from those the turn offered (`sides`), kept with it where it is a side
+        between it and that person that the ledger still holds as the reply lands (_side_open); a side named anew for
+        the same words changes it."""
         if who is None or who == a["id"] or not isinstance(text, str) or not text.split():
             return
         words, lf = " ".join(text.split()), a["life"]
@@ -444,15 +471,70 @@ class Living:
                               (end.group(2) or "")[:AIM_CHARS])
             return
         do = words[:AIM_CHARS]
+        pick = (sides or {}).get(on) if isinstance(on, str) else None
+        side = pick[1] if pick is not None and pick[0] == who and self._side_open(a["id"], who, pick[1]) else None
         if held is not None:
-            if held["do"] == do:
+            if held["do"] == do and held.get("on") == side:
                 return
             self._aim_end(a, held, "changed", [eid])
-        aim = {"who": who, "do": do, "since": self.state["tick"]}
+        aim = {"who": who, "do": do, "since": self.state["tick"], **({"on": side} if side is not None else {})}
         aim["event"] = self._emit("life", "rule", a["id"], {"aim": dict(aim)}, [eid])
         lf["aims"].append(aim)
         if len(lf["aims"]) > self._life()["waits"]:
             self._aim_end(a, lf["aims"][0], "crowded", [eid])
+
+    # ------------------------------------------------------------------ aim_on: an intention's side of the ledger
+    def _aim_on(self) -> bool:
+        cfg = self._life()
+        return cfg is not None and cfg.get("aim_on") == 1
+
+    def _side_open(self, me: int, other: int, side: str) -> list:
+        """aim_on: what the ledger holds on one side between `me` and `other`, as event ids: on MINE what `me` owes
+        `other`, on THEIRS what `other` owes `me`; each the contract of an open clause of goods, and each word of goods
+        broken and not made good. [] when the side is clear (or in a world without promises)."""
+        if self._contract_params() is None:
+            return []
+        by, to = (me, other) if side == MINE else (other, me)
+        return sorted({r["id"] for r, i in self._owed(by, to) if r["clauses"][i]["kind"] != "come"}) \
+            + [b for b in self._unmended(by, to) if self.events[b].data.get("owed")]
+
+    def _aim_sides(self, a: dict, people: dict) -> dict:
+        """aim_on: the sides a turn offers, as said, each [the person's id, the side]: what it owes, and is owed by,
+        each person it may name (`people`, name -> id) with whom the ledger holds that side."""
+        out = {}
+        for name, i in sorted(people.items(), key=lambda x: x[1]):
+            if i != a["id"]:
+                for side, said in ((MINE, f"what I owe {name}"), (THEIRS, f"what {name} owes me")):
+                    if self._side_open(a["id"], i, side):
+                        out[said] = [i, side]
+        return out
+
+    def _side_cleared(self, me: int, other: int, side: str, since: int):
+        """aim_on: the latest `kept` or `mended` on that side after event `since`: what cleared it. None where there
+        is none, which the ledger should never leave (invariants.wants_violations reports it)."""
+        by, to = (me, other) if side == MINE else (other, me)
+        for e in reversed(self.events[since + 1:]):
+            if e.actor == by and (e.kind == "kept" and e.data.get("to") == to
+                                  or e.kind == "mended" and self.events[e.data["breach"]].data.get("to") == to):
+                return e.id
+        return None
+
+    def _aims_scan(self):
+        """aim_on, at the tick's end: each intention that names a side of the ledger now clear ends "settled", citing
+        what cleared it, with a note in the holder's day (Steering 17:33Z: the end is never silent; the ledger aim
+        ends, not the feeling, and its next turn may set another)."""
+        if not self._aim_on():
+            return
+        agents = self.state["agents"]
+        for a in agents:
+            for aim in [x for x in (a.get("life") or {}).get("aims", ()) if "on" in x]:
+                if self._side_open(a["id"], aim["who"], aim["on"]):
+                    continue
+                cite = self._side_cleared(a["id"], aim["who"], aim["on"], aim["event"])
+                self._aim_end(a, aim, "settled", [aim["event"] if cite is None else cite])
+                n = agents[aim["who"]]["name"]
+                self._note(a["id"], (f"I owe {n} nothing now" if aim["on"] == MINE else f"{n} owes me nothing now")
+                           + f"; I no longer mean to: {aim['do']}")
 
     def _aims_block(self, a: dict) -> str:
         """ "# What I mean to do": the intentions it holds, each with the one it is about and when it was set."""
@@ -710,6 +792,8 @@ class Living:
                 cands.append((int(rank >= 2), -p, key, {"when": "tension", "who": who, "key": key, "cites": cites,
                                                         "pressure": p, "text": text}))
         for aim in lf["aims"]:
+            if "on" in aim and not self._side_open(a["id"], aim["who"], aim["on"]):
+                continue  # aim_on: its side of the ledger is clear, and it ends at the tick's end (_aims_scan)
             o, key = agents[aim["who"]], f"aim:{aim['who']}"
             here = self._here(a, o, occupancy)
             if not o["asleep"] and (here or idle) and pressed(key, aim["since"]):
@@ -790,7 +874,8 @@ class Living:
         prompt, counts = life_prompt(a, self.state, kind, self._self_set(a), situation,
                                      self._aims_block(a) if wanting else self._waits_block(a), told, mine,
                                      self._feel_block(a, about), self._lately(a, view["life"].get("who")), wanting,
-                                     kind == "turn" and view["life"].get("kind") == PROMISE)
+                                     kind == "turn" and view["life"].get("kind") == PROMISE,
+                                     view["life"].get("aim_on", ()) if kind == "turn" else ())
         req = MindRequest(kind, a["id"], self.state["tick"], prompt, prompt_hash(prompt),
                           json.loads(json.dumps(view)), attempt=ATTEMPT[kind])
         return req, list(parents), sum(counts.values()), spec
@@ -1006,8 +1091,11 @@ class Living:
         situation = (self._life_head(a, view) + f"\nRight now: {doing}. " + self._economy(a).strip() + ledger
                      + f"\nWhy it is your turn: {reason}.\nYour action happens now. "
                      + ". ".join(clauses[x] for x in offer) + ".")
+        sides = self._aim_sides(a, people) if self._aim_on() and self._wanting(a) else {}
+        if sides:  # aim_on: the sides of the ledger its intention may name, only where the ledger holds them
+            view["life"]["aim_on"] = list(sides)
         ctx = {"people": people, "say_to": say_to, "offer": offer, "depth": depth, "owing": owing, "tick": tick,
-               **({"promise": promise} if promise is not None else {}),
+               **({"promise": promise} if promise is not None else {}), **({"aim_on": sides} if sides else {}),
                "re": parents[0] if cause == "spoken" else None, "do": detail if cause == "trigger" else "",
                "fired": fired}
         self.lives.append((a["id"], *self._life_file(a, "turn", view, situation, parents, {"ctx": ctx})))
@@ -1029,7 +1117,8 @@ class Living:
             if tr is not None:
                 self._emit("life", "rule", a["id"], {"wait": tr}, [eid])
         if self._wanting(a):  # mind-wants: an intention set, changed or ended in the turn's own words
-            self._aim_reply(a, eid, ctx["people"].get(name("aim_who")), out.get("aim"))
+            self._aim_reply(a, eid, ctx["people"].get(name("aim_who")), out.get("aim"), out.get("aim_on"),
+                            ctx.get("aim_on"))
         if "promise" in ctx:  # Phase 4 step 1: whether it keeps the promise the turn is about, in its own reply
             self._keep_reply(a, eid, ctx["promise"], out.get("keep"))
         says, action = out.get("say"), out.get("action")
