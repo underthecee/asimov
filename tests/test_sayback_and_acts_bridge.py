@@ -13,16 +13,19 @@ from asiimov.own_acts import OwnActs
 from asiimov.params import generate_population
 from asiimov.replay import replay
 from asiimov.sim import Sim, TICKS_PER_DAY
+from asiimov.sim_twoway import TW_WHY
 from test_twoway import CHAT, Reader, of, promise, stakes
 
 LINE = "I'll bring you 2 coin at the market tomorrow at noon"
 COIN = promise("coin", count="2", day="tomorrow", hour="12", where="the market")
 
 
-def world(read=COIN, enabled=True, workers=1, **contracts):
+def world(read=COIN, enabled=True, workers=1, unified=False, **contracts):
     pop = generate_population(5, 20)
     pop["stakes"] = stakes(**contracts)
     pop["stakes"]["talk"].update(typed=1, answers=1, hands=1, buy=1)
+    if unified:
+        pop["stakes"]["talk"]["acts"] = 1
     if enabled:
         pop["stakes"]["talk"]["sayback"] = 1
     sim = Sim(5, 20, Reader([read, CHAT]), genesis=pop, workers=workers)
@@ -97,23 +100,62 @@ def test_misread_no_and_unrelated_later_yes_leave_no_debt():
     complete(sim)
 
 
-@pytest.mark.parametrize("change,reason,words", [
-    ({"where": OFF_LIST}, "place", "Where"),
-    ({"what": "wood"}, "goods", "food or coin"),
-    ({"count": "all"}, "count", "How much"),
-    ({"sure": "unsure"}, "unsure", "What did you mean"),
-    ({"hour": "3", "day": "today"}, "past", "When"),
+def normal_answer(sim, events):
+    said, = of(events, "said")
+    assert sim.state["agents"][1]["occasion"]["event"] == said.id
+    assert not of(events, "reply") and not of(events, "ask") and not drafts(sim)
+    step(sim)
+    answer, = [r for r in sim.mind.answers(1) if r.tick == said.tick + 1]
+    assert said.data["text"] in answer.prompt
+    for event in of(events, "unheld"):
+        if why := TW_WHY[event.data["why"]]:
+            assert why in answer.prompt
+
+
+@pytest.mark.parametrize("change,reason", [
+    ({"where": OFF_LIST}, "place"),
+    ({"what": "wood"}, "goods"),
+    ({"count": "all"}, "count"),
+    ({"sure": "unsure"}, "unsure"),
+    ({"hour": "3", "day": "today"}, "past"),
 ])
-def test_unheld_or_uncertain_gets_a_clarification_not_a_draft(change, reason, words):
+def test_unheld_or_uncertain_leaves_the_answer_to_the_villager(change, reason):
     sim = world({**COIN, **change})
     events = step(sim, "I'll bring it at 3am today")
     unheld, = of(events, "unheld")
-    reply, = of(events, "reply")
-    assert unheld.data["why"] == reason and reply.parents == [unheld.id]
-    assert words in reply.data["says"] and reply.data["says"].endswith("?")
-    assert not of(events, "ask") and not drafts(sim)
+    assert unheld.data["why"] == reason
+    normal_answer(sim, events)
     step(sim, "yes")
-    assert not of(sim.events, "contract")
+    assert not of(sim.events, "contract") and not drafts(sim)
+    complete(sim)
+
+
+@pytest.mark.parametrize("act", ["chat", "tells", "answers"])
+def test_unsure_conversation_still_gets_an_answer(act):
+    sim = world(dict(CHAT, act=act, sure="unsure"), unified=True)
+    events = step(sim, "Maybe it will rain.")
+    assert not of(events, "unheld")
+    normal_answer(sim, events)
+    complete(sim)
+
+
+def test_unsupported_request_still_gets_an_answer():
+    sim = world(dict(CHAT, act="asks", by="listener", what="coin", count="5"), unified=True)
+    events = step(sim, "You owe me 5 coin")
+    unheld, = of(events, "unheld")
+    assert unheld.data["why"] == "request" and not of(events, "mind_decide")
+    normal_answer(sim, events)
+    complete(sim)
+
+
+@pytest.mark.parametrize("day,amount", [("today", 1), ("tomorrow", 0)])
+def test_unified_gift_with_clock_and_place(day, amount):
+    sim = world(dict(CHAT, act="gives", what="food", day=day, hour="9", where="the market"), unified=True)
+    giver, receiver = sim.state["agents"][:2]
+    before = giver["inv"]["food"], receiver["inv"]["food"]
+    events = step(sim, "Here, take 1 food")
+    assert (giver["inv"]["food"], receiver["inv"]["food"]) == (before[0] - amount, before[1] + amount)
+    assert not of(events, "mind_hands") and not drafts(sim)
     complete(sim)
 
 

@@ -33,10 +33,17 @@ def llm_from_args(args) -> tuple[LLMMind, dict | None]:
     key = args.llm_key or (rec or {}).get("api_key")
     if not url or not model:
         raise SystemExit("LLM mind needs --pod, or --llm-url and --llm-model")
-    mind = LLMMind(url, model, api_key=key, temperature=getattr(args, "temperature", 0.7),
-                   answer_first=getattr(args, "answer_first", False),
-                   plan_lane=getattr(args, "plan_lane", 0) or 0,
-                   answer_hold=getattr(args, "answer_hold", False))
+    mem = getattr(args, "mind_memory", None)
+    if mem is None:
+        mem = "fastweight" if getattr(args, "core_v2", False) else "none"
+    cls = LLMMind
+    if mem == "fastweight":
+        from .mind_fastweight import FastWeightLLMMind
+        cls = FastWeightLLMMind
+    mind = cls(url, model, api_key=key, temperature=getattr(args, "temperature", 0.7),
+               answer_first=getattr(args, "answer_first", False),
+               plan_lane=getattr(args, "plan_lane", 0) or 0,
+               answer_hold=getattr(args, "answer_hold", False))
     mind.server = getattr(args, "llm_body", None)
     return mind, rec
 
@@ -46,6 +53,8 @@ def main():
     ap.add_argument("--agents", type=int, default=100)
     ap.add_argument("--days", type=int, default=None, help="world length (default 3; on --resume, the planned length)")
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--mind-memory", choices=["none", "fastweight"], default=None,
+                    help="LLM memory (default fastweight with --core-v2, otherwise none)")
     ap.add_argument("--mind", choices=["stub", "noisy", "llm"], default=None, help="default stub; on --resume, the run's")
     ap.add_argument("--fire", type=str, default=None, help="player fire as FAMILY@DAY, e.g. 3@1")
     ap.add_argument("--goods", action="store_true", help="economy-1, a new world only: trade inputs are goods "

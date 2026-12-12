@@ -158,7 +158,10 @@ def check_story(sim):
     assert denied.id in at(DAY + 67, "sayback_closed", why="declined").parents
     assert not any(e.kind == "contract" and denied.id in e.parents for e in events)
     invalid = at(DAY + 68, "unheld", why="place")
-    assert any(e.kind == "reply" and e.parents == [invalid.id] and "Where" in e.data["says"] for e in events)
+    assert not any(e.kind == "ask" and invalid.data["line"] in e.parents for e in events)
+    assert not any(e.kind == "reply" and invalid.id in e.parents for e in events)
+    answer, = [r for r in sim.mind.requests if r.kind == "answer" and r.tick == DAY + 69 and r.agent_id == 8]
+    assert "the place they named isn't one in the village" in answer.prompt
     coin = at(DAY + 90, "contract", confirmed=at(DAY + 90, "mind_yesno", read="yes").id)
     assert coin.data["clauses"][0]["what"] == {"coin": 10}
     assert at(DAY + 97, "kept", contract=coin.id).data["gives"] == {"coin": 10}

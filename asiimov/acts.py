@@ -162,8 +162,10 @@ def from_interpret(read: dict, asker: str, villager: str, world=None, *, price=N
         act = "asks" if what in GOODS else "proposes_meet"
     elif act not in ("asks", "gives"):
         return None
-    d = record(act, by, what, r["count"], when="later" if later else "now",
-               day=r["day"], hour=r["hour"], where=r["where"], sure=r["sure"])
+    if not later and r["day"] not in (NO_PLACE, "today"):
+        return None
+    slots = {k: r[k] for k in ("day", "hour", "where")} if later else {}
+    d = record(act, by, what, r["count"], when="later" if later else "now", sure=r["sure"], **slots)
     rec = act_record(d, asker, villager, world)
     if price is not None and rec == from_move("asks_food"):
         return from_move("wants_to_buy_food", price)

@@ -27,6 +27,7 @@ from test_deal import offer
 from test_relay import say as relay_say
 from test_relay import stakes as relay_stakes
 from test_text1 import INJECTIONS, Mind, ready, typed
+from test_twoway import CHAT
 from test_wants import played
 from test_living import stepped
 
@@ -84,6 +85,15 @@ def test_the_key_is_0_or_1_and_needs_the_private_decision():
             Sim(5, 20, StubMind(), genesis=pop)
     pop["stakes"] = {"talk": {"consent": "private", "acts": 1}}
     Sim(5, 20, StubMind(), genesis=pop)
+
+
+@pytest.mark.parametrize("act,by", [("asks", "listener"), ("gives", "speaker")])
+def test_immediate_acts_discard_current_slots_but_reject_future_days(act, by):
+    read = dict(CHAT, act=act, by=by, what="food", hour="9", where="the market")
+    for day in ("today", "not said"):
+        assert act_rec.from_interpret(dict(read, day=day), "Ada", "Bo") == act_rec.record(act, by, "food")
+    for day in ("tomorrow", "day after tomorrow", "another day"):
+        assert act_rec.from_interpret(dict(read, day=day), "Ada", "Bo") is None
 
 
 # ------------------------------------------------------------------ a line's ask, decided from its record

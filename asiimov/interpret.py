@@ -127,8 +127,9 @@ def interpret_prompt(speaker: str, listener: str, line: str, before: list, stand
     counts = LEGACY_COUNT if legacy else COUNT
     food = "" if legacy else " food includes bread, stew, eggs, cheese, apples and meals;"
     buy = "" if legacy else " A request to buy food now asks the listener for food; count the food, not its price."
-    vague = "" if legacy else (" A vague promise with no concrete day or time (sometime, soon, eventually, later)"
-                               " is unsure.")
+    vague = "" if legacy else (" A promise that explicitly uses vague timing words (sometime, soon, eventually, later)"
+                               " with no concrete day or hour is unsure; an unadorned promise without a time word"
+                               " is still clear.")
     head = ('Reply with JSON only: {"quote":"<the words of the line that carry what it does>",'
             f'"act":"{"|".join(ACTS)}","by":"{"|".join(BY)}","what":"{"|".join(WHAT)}","count":"{"|".join(counts)}",'
             f'"where":"{"|".join(where)}","day":"{"|".join(DAY)}","hour":"0|1|...|23|not said",'

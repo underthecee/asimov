@@ -823,6 +823,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 typed = True
                 view["typed"] = {"plain": plain}
                 ledger = self._ledger_said(a, sp) if self._contract_params() is not None else []
+                if self._talk_params()["sayback"]:  # plain talk has no OWE_NOTHING marker for _tail_owed
+                    ledger.extend(self._tw_unheld_said(a, sp))
                 choice = "".join(" " + x for x in ledger) + NOTHING_CHANGES
             elif self._talk_params()["typed"]:  # text-1: a typed line; only a held yes leaves `gives` to the reply
                 typed = True

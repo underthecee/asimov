@@ -1091,7 +1091,7 @@ class Talk:
             self._note(a["id"], f'I told {self.state["agents"][occ["who"]]["name"]}: "{quoted}"')
             self._note(occ["who"], f'{a["name"]} said to me: "{quoted}"')
             self._said_to(a["id"], occ["who"], quoted)
-            if self.events[eid].kind in ("mind_interpret", "unheld"):  # engine question, no vow or shadow call
+            if self.events[eid].kind == "mind_interpret":  # engine question, no vow or shadow call
                 self._interp_said(a, agents[occ["who"]], says)
                 return rid
             if self._contract_params() is not None:  # G2: does it promise to come to them later? read off the path,

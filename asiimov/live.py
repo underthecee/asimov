@@ -1465,6 +1465,8 @@ def main(argv=None):
     ap.add_argument("--agents", type=int, default=25)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--order", choices=ORDERS, default="id", help="who acts first in a new world")
+    ap.add_argument("--mind-memory", choices=["none", "fastweight"], default=None,
+                    help="LLM memory (default fastweight with --core-v2, otherwise none)")
     ap.add_argument("--mind", choices=["stub", "noisy", "script", "llm"], default=None,
                     help="default stub; script: the stub saying fixed sentences (test 16's blind pair); on reopen, the run's")
     ap.add_argument("--pod", help="pod id from scripts/runpod_pod.py (url, model and key)")

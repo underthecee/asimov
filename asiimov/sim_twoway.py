@@ -208,12 +208,12 @@ class TwoWay:
                     return self._interp_act(o, w, rid, line)
             elif self._gift_line(w, line):
                 return
+            if read is not None and read["act"] not in ("promises", "proposes"):
+                return
             if self._asking(w, o["id"]) or self._apart(w, o) or w["asleep"] or o["asleep"]:
                 return self._tw_unheld(o, w, "busy", line, rid) if unified else None
             if not read or read["sure"] == "unsure":
                 return self._tw_unheld(o, w, "unsure", line, rid)
-            if read["act"] not in ("promises", "proposes"):
-                return
         elif not read or read["sure"] != "clear" or read["act"] != "promises" or read["by"] != "speaker" \
                 or read["what"] == "nothing":
             return
@@ -300,15 +300,6 @@ class TwoWay:
         """The promise holds nothing, and the log says why. One the villager can be told of is said in its answers
         to the body for the hour after (_tw_unheld_said). `r3`: what R3 dropped from the reading, as on a contract."""
         eid = self._emit("unheld", "rule", o["id"], {"to": w["id"], "why": why, "line": line, **(r3 or {})}, [line, rid])
-        if self._talk_params()["sayback"] and why != "released":
-            question = {"request": "Do you mean to ask for one food, or give me food or coin?",
-                        "duplicate": "We already agreed to that. Did you mean something else?",
-                        "busy": "Could you ask me again when we're together?",
-                        "place": "Where in the village do you mean?", "count": "How much can you bring?",
-                        "terms": "When should we meet?", "shape": "Who should go where, and when?",
-                        "goods": "Do you mean a visit, food or coin?", "unsure": "What did you mean?"}.get(
-                            why, "When could you do that instead?")
-            return self._tw_reply(w, o, line, eid, question)
         if TW_WHY[why]:
             held = self.state.setdefault("contracts", {"open": []}).setdefault("unheld", [])
             held.append({"by": o["id"], "to": w["id"], "why": why, "tick": self.state["tick"], "event": eid})

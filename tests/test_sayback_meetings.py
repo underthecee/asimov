@@ -10,7 +10,7 @@ from asiimov.invariants import contract_violations, promise_violations
 from asiimov.llm import schema_for
 from asiimov.sim import Sim
 from asiimov.sim_twoway import tw_anchor
-from test_sayback_and_acts_bridge import complete, drafts, step, world
+from test_sayback_and_acts_bridge import complete, drafts, normal_answer, step, world
 from test_twoway import CHAT, Reader, of, promise
 
 MEET = "let's meet in the woods at 6pm"
@@ -21,7 +21,8 @@ def test_player_prompt_distinguishes_food_and_uncertain_deadlines():
     prompt = interpret_prompt("Ada", "Bo", "hello", [], [], "Day 1, 10:00", places("Ada", "Bo"), 10)
     assert COUNT == tuple(map(str, range(1, 21))) + ("all",)
     assert "food includes bread, stew, eggs, cheese, apples and meals" in prompt
-    assert "no concrete day or time (sometime, soon, eventually, later) is unsure" in prompt
+    assert "explicitly uses vague timing words (sometime, soon, eventually, later) with no concrete day or hour is unsure" in prompt
+    assert "an unadorned promise without a time word is still clear" in prompt
 
 
 def proposal(sim, line):
@@ -133,11 +134,12 @@ def test_proposal_cannot_survive_refusal_or_departure(line, end):
     ("meet in the woods at 3am tomorrow", {"hour": "3", "day": "tomorrow"}),
     ("maybe meet in the woods at 6pm", {"sure": "unsure"}),
 ])
-def test_unheld_proposals_ask_again(line, change):
+def test_unheld_proposals_leave_the_answer_to_the_villager(line, change):
     read = promise("meeting", "the woods", NO_PLACE, "18", act="proposes", by="both")
     sim = world({**read, **change})
     evs = step(sim, line)
-    assert of(evs, "unheld") and of(evs, "reply")[0].data["says"].endswith("?") and not drafts(sim)
+    assert of(evs, "unheld")
+    normal_answer(sim, evs)
     step(sim, "yes")
     assert not of(sim.events, "contract")
     complete(sim)
@@ -193,7 +195,11 @@ def test_quantity_ceiling_and_world_cap_are_separate(good, n, cap, held):
     s = world(promise(good, day="tomorrow", hour="12", count=str(n)), **{"max_" + good: cap})
     events = step(s, f"I'll bring you {n} {good} tomorrow at noon")
     assert bool(drafts(s)) == held and bool(of(events, "unheld")) != held
-    assert not of(events, "contract") and of(events, "reply")[0].data["says"].endswith("?")
+    assert not of(events, "contract")
+    if held:
+        assert of(events, "reply")[0].data["says"].endswith("?")
+    else:
+        normal_answer(s, events)
     booked = of(step(s, "yes"), "contract")
     assert bool(booked) == held
     if held:
