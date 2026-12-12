@@ -98,6 +98,28 @@ def test_a_line_asks_to_come_or_meet_by_its_own_words(line, asks):
     assert contracts.vow_asked(line) == asks
 
 
+# Review of #258, F1 (reviews/repros/vowpast-258/eaten.py): a question about the past, typed with no punctuation, ends
+# where a clause joined to it asks for itself; a second verb after "and", "or" or "but" is still the past's own.
+@pytest.mark.parametrize("line,asks", [
+    ("Did you find the axe and can you come by tomorrow", True),
+    ("Did you see Ana yesterday and will you meet me at the well at dusk", True),
+    ("Have you met Sora - come meet me in the woods at dusk", True),
+    ("Have you met Sora \u2014 come meet me in the woods at dusk", True),
+    ("did u see my goat so meet me at the market at noon", True),
+    ("Did you come by yesterday and can you come again tomorrow?", True),
+    ("Didn't you wait for me there and won't you meet me tonight", True),
+    ("Did you stop by earlier because I want you to come to the woods at dusk", True),
+    ("did u find it can u come by later", True), ("Did you see it and please come by tomorrow", True),
+    ("did you find my goat cause I want you to come see me tonight", True),
+    ("Did you come and see me yesterday?", False), ("did you come and find me earlier", False),
+    ("Did you come by so you could see me?", False), ("Did you come by because you wanted to see me?", False),
+    ("Did you meet Ana and then come back?", False), ("Did you come by but meet nobody?", False),
+    ("Did you see me at the market or meet Ana there?", False),
+])
+def test_a_question_about_the_past_ends_where_a_joined_clause_asks(line, asks):
+    assert contracts.vow_asked(line) == asks
+
+
 @pytest.mark.parametrize("says,held", [
     ("Aye, I'll be there.", False), ("I'll come by at dusk.", False), ("Yes, I'll drop by later.", False),
     ("If I have time, I'll come.", True), ("Maybe. We'll see.", True), ("I might drop by.", True),

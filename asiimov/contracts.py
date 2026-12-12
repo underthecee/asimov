@@ -263,10 +263,18 @@ VOW_RELAY = (_VB + r"(?:tell|ask|have|get|send|let)\s+(?!me\b|us\b)[a-z]+(?:\s+[
              r"(?:come|meet|visit|find|see|stop|drop|swing)" + _VE + r"[^.,;!?]*")
 # a question about a coming that already happened asks no one to come ("Did you come by to see me yesterday?": paid
 # run 2's booked comes b014, b029, b053 and b069, and paid run 1's b006, all answered it): its whole clause is set
-# aside. Only did/have/had you + a word for the coming itself: "Did you say you'd come tomorrow?" still asks.
+# aside. Only did/have/had you + a word for the coming itself: "Did you say you'd come tomorrow?" still asks. The clause
+# ends at its own punctuation, or where a clause joined to it asks for itself (_VOW_JOIN; Review of #258, F1: "Did you
+# find the axe and can you come by tomorrow" asks): with a "can/will/would you" (its joining word may be left out: "did
+# u find it can u come by later"), an "I want you" or a "please", or after "so" or a dash with a bare word of coming
+# ("did u see my goat so meet me at noon"). After "and", "or" or "but" a bare verb is still the past's own: "Did you
+# come and see me yesterday?" asks nothing.
+_VOW_JOIN = (r"\s+(?:(?:(?:and|or|but|so|then|because|cause|cuz|[-\u2013\u2014])\s+)?(?:(?:can|could|will|would|won'?t|"
+             r"wouldn'?t|shall|should)\s+(?:you|ya|u)|i\s+(?:want|need|'?d\s+like|would\s+like)\s+(?:you|ya|u)|please)|"
+             r"(?:so|[-\u2013\u2014])\s+(?:come|cmon|meet|visit|drop|stop|swing|pop|join|let'?s))" + _VE)
 VOW_PAST = (_VB + r"(?:did|didn'?t|have|haven'?t|had|hadn'?t)\s+(?:you|ya|u)\s+(?:come|came|visit(?:ed)?|"
             r"drop(?:ped)?|stop(?:ped)?|swing|swung|pop(?:ped)?|find|found|see|seen|meet|met|wait(?:ed)?)" + _VE
-            + r"[^.,;!?]*")
+            + r"(?:(?!" + _VOW_JOIN + r")[^.,;!?])*")
 # the speaker's own coming ("I'll come by"): the player's promise, two-way's, never an ask of the listener
 VOW_OWN = re.compile(_VB + r"(?:i'?ll|i\s+will|i'?m|i\s+am|i\s+can|i\s+could|i'?d|i\s+would|let\s+me|i\s+might|"
                      r"i\s+may)\s+(?:be\s+)?(?:come|coming|visit|visiting|drop|stop|swing|pop)" + _VE, re.I)
