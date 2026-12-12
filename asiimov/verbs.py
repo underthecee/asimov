@@ -261,7 +261,7 @@ OFFERED = ("not offered", "cooldown")                              # a player's 
 # living-1: a villager's own turn (sim_living): it was spoken to as its call was out; a reminder with nothing behind
 # it; a line with no words
 OWN_TURN = ("spoken to first", "acted first", "nothing owed by them", "no words")
-QUOTE_END = ("declined", "not taken")  # two-step buy: how a seller's quote (an ask of sell_to) ended with no sale
+QUOTE_END = ("declined", "not taken", "not together")  # two-step buy: how a seller's quote (an ask of sell_to) ended with no sale
 
 # Every `why` a receipt can carry, with its words for the one who acted ("you"), for the one it was aimed at
 # ("to_you") and, by the target's name, for an act of yours a villager settled ("by_them", %s: their name).

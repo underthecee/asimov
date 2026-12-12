@@ -105,6 +105,8 @@ def schema_for(req: MindRequest) -> dict:
                      **({"wait_for": {"type": "string", "enum": [*_WAITS, "nothing"]}, "wait_who": names, "wait_do": s}
                         if lf["wait"] else {}),
                      **({"aim_who": names, "aim": s} if lf.get("aims") else {}),  # mind-wants: an intention
+                     **({"aim_on": {"type": "string", "enum": [*lf["aim_on"], "none"]}}  # aim_on: its side
+                        if lf.get("aims") and lf.get("aim_on") else {}),
                      **({"keep": {"type": "string", "enum": ["yes", "no"]}} if lf.get("kind") == "promise" else {})}
                 # (Phase 4 step 1: a turn about a promise of its own says whether it keeps it)
         return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}

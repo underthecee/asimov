@@ -580,6 +580,35 @@ def test_a_quote_turned_down_lapsed_or_left_moves_nothing_and_hands_the_lines_gi
     assert not [e for e in sim.events if e.kind == "deal"] and not quotes(sim, me) and not deal_violations(sim.events)
 
 
+def test_a_yes_to_the_quote_after_the_two_parted_is_no_sale_and_ends_the_quote_apart():
+    """mind thread 2026-12-11 20:23Z (a check-1 world, seed 3): the body walked off after the quote, and its yes was
+    filed "not together" (nothing was said) but still settled as a sale: a failed `deal` citing a failed yes, which
+    the two-step rule flags. A yes never said is no sale: the quote ends "not together", as an ask's does when the two
+    have parted, and the line's gift is handed back where it can be (apart, it can't)."""
+    sim, me, t, mind = both(Hands(2))
+    mine, theirs = held(me), held(t)
+    say(sim, t, LINE)  # the stand-in `hands` reading hands over 2 coin on it
+    assert quotes(sim, me) and held(me) == (mine[0], mine[1] - 2)
+    me["place"] = "woods" if t["place"] != "woods" else "field"  # the body has walked off
+    evs = answer(sim, t)
+    yes = next(e for e in evs if e.kind == "receipt" and e.data["action"] == "agree")
+    end = next(e for e in evs if e.kind == "receipt" and e.actor == t["id"] and e.data["action"] == "sell_to")
+    assert (yes.data["ok"], yes.data["why"]) == (False, "not together")
+    assert (end.data["ok"], end.data["why"]) == (False, "not together") and end.parents[-1] == yes.id
+    (back,) = gives(evs, t)
+    assert back.parents[0] == end.id and (back.data["ok"], back.data["why"]) == (False, "target not here")
+    assert held(me) == (mine[0], mine[1] - 2) and held(t) == (theirs[0], theirs[1] + 2)  # nothing moved at the yes
+    assert not [e for e in sim.events if e.kind == "deal"] and not quotes(sim, me)
+    assert not deal_violations(sim.events)
+    # the checker: an end "not together" after a yes that was said, and one apart with no yes apart behind it
+    evs = [Event(**json.loads(e.to_json())) for e in sim.events]
+    evs[yes.id].data = {**evs[yes.id].data, "ok": True, "why": "said yes"}
+    assert any("said yes to ended with no sale" in v for v in deal_violations(evs))
+    evs = [Event(**json.loads(e.to_json())) for e in sim.events]
+    evs[end.id].parents = evs[end.id].parents[:-1]
+    assert any("that no yes apart answered" in v for v in deal_violations(evs))
+
+
 def test_a_typed_yes_to_the_quote_is_read_by_answers_and_moves_the_price_once():
     sim, me, t, mind = pair(mind=Hands(0))  # a `hands` reading that reads the buy line as no plain talk (it fails)
     sim.state["stakes"]["talk"].update(answers=1, hands=1)
