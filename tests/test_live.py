@@ -498,3 +498,23 @@ def test_start_tick_steps_a_new_world_there_as_a_runner_would_and_is_refused_for
     with pytest.raises(SystemExit, match="--start-tick"):
         live.main(["--out", str(tmp_path / "c"), "--start-tick", "-1"])
     assert not os.path.exists(tmp_path / "c")
+
+
+def test_a_new_living_world_takes_triggers_wants_unless_told_otherwise(tmp_path, monkeypatch):
+    """The wants default (Core 1's bar 5 passed; Steering 2026-12-11 23:24Z): --living alone starts a world whose
+    living stake has triggers "wants", in live and in run. A flag still picks another, and a world already made reopens
+    with the stake it recorded."""
+    import subprocess
+    import sys
+    monkeypatch.delenv(live.TOKEN_ENV, raising=False)
+    triggers = lambda d: json.load(open(os.path.join(d, "run.json")))["living"]["triggers"]  # noqa: E731
+    a, b, c = (str(tmp_path / x) for x in "abc")
+    _served(monkeypatch, ["--out", a, "--agents", str(AGENTS), "--seed", str(SEED), "--living"])
+    _served(monkeypatch, ["--out", b, "--agents", str(AGENTS), "--seed", str(SEED), "--living",
+                          "--living-triggers", "self"])
+    assert triggers(a) == "wants" and triggers(b) == "self"
+    assert _served(monkeypatch, ["--out", b])["reopened"] and triggers(b) == "self"
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    subprocess.run([sys.executable, "-m", "asiimov.run", "--agents", "6", "--days", "1", "--mind", "stub", "--living",
+                    "--out", c], check=True, capture_output=True, cwd=root)
+    assert triggers(c) == "wants"
