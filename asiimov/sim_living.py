@@ -688,6 +688,35 @@ class Living:
         lines.append(mood_words(lf["mood"]))
         return "\n".join(lines)
 
+    def _act_mind(self, a: dict, sp: dict) -> str:
+        """acts (Phase 4 step 2; plan/phase4-reading-fields.md §2 and §6): what `a` holds of its own, for its decision
+        on `sp`'s act, in engine facts alone: how it feels about `sp` and its mood where living-3 keeps them (the head
+        line of "# How I feel", never its causes); a need past its line, as _want reads fatigue and loneliness; an
+        adult of its family with no food and hungry past the kin line while `a` holds KIN_SPARE food or more; and each
+        intention it holds, as whom it is about and when it was set, never its words (a turn's words may quote a line,
+        so they could carry one a hop on). Each a sentence with a space before it; empty where it holds none."""
+        out, agents, tick = [], self.state["agents"], self.state["tick"]
+        lf, k = a.get("life") or {}, str(sp["id"])
+        if self._feels(a):
+            rel = a["relationships"].get(k, {})
+            out.append(f"About {sp['name']}: {warmth_words(rel.get('affinity', 0))} {trust_words(lf['trust'].get(k))} "
+                       f"{known_words(lf['known'].get(k, 0))} {mood_words(lf['mood'])}")
+        t, w, n = a["traits"], a["need_weights"], a["needs"]
+        if n["fatigue"] >= 800 - w["rest"]:
+            out.append("You are tired.")
+        if n["loneliness"] >= 600 - t["extraversion"] // 3 - w["belonging"] // 2:
+            out.append("You feel lonely.")
+        if a["inv"]["food"] >= KIN_SPARE:
+            for m in self.state["families"][a["family"]]["members"]:
+                o = agents[m]
+                if m not in (a["id"], sp["id"]) and not o["inv"]["food"] and o["role"] not in ("child", "elder") \
+                        and o["needs"]["hunger"] >= kin_line(w):
+                    out.append(f"{o['name']} of your family is hungry and has no food.")
+        for aim in lf.get("aims", ()):
+            out.append(f"You mean to do something about {agents[aim['who']]['name']} "
+                       f"(set {when_words(aim['since'], tick)}).")
+        return "".join(" " + x for x in out)
+
     def _dawn_about(self, a: dict) -> list:
         """The people a dawn's "# How I feel" speaks of: those its kept causes name, the latest cause first, at most
         DAWN_ABOUT. A turn's says why it feels as it does about the one the turn is about; a dawn is about no one, and

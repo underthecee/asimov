@@ -6,6 +6,7 @@ prompt are byte for byte what they were.
 """
 import json
 
+from . import acts as act_rec
 from .events import canonical
 from .things import THINGS
 from .verbs import DELIBERATE_ACTIONS, GIFTS
@@ -16,6 +17,9 @@ from .sim_base import (
 )
 
 OFFERS_PER_DAY = 3     # distinct decided offers one giver may put to one receiver in a day (B5.7)
+# acts (Phase 4 step 2): the keys of the decisions keyed offers put to one receiver in a tick (minds.mind_key), beside
+# a line's (Talk's LINE_ATTEMPTS): as many as the distinct offers one giver may put to it in a day
+OFFER_ATTEMPTS = tuple(range(17, 17 + OFFERS_PER_DAY))
 OFFER_KEEP_FOOD = 1    # food the receiver keeps after any trade that takes food from it
 OFFER_MIN_AFFINITY = -300  # a grudge below this takes no offer
 OFFER_WARMS = 50       # a yes warms the one who offered to the one who took it, as a yes to an ask does
@@ -221,6 +225,20 @@ class Deals:
             return self._receipt(a, eid, "offer", False, "too many offers", extra=to)
         oid = self._emit("offered", "rule", a["id"], {"with": target, "gives": give, "gets": want, "place": a["place"],
                                                       **lt}, [eid])
+        priced = give.get("food") or want.get("food")  # food is weighed at the stall's price
+        priced = priced or later is not None and (later["give"].get("food") or later["want"].get("food"))
+        rec = act_rec.from_offer(gw, ww, later) if held is None and self._talk_params()["acts"] else None
+        if rec is not None and self._act_decide(
+                t, a, rec, [oid] + (self._price_cause() if priced else []),
+                {"with": a["id"], "move": "offer", "gives": gw, "gets": ww},
+                [int(a["inv"]["food"] > 0), int(a["needs"]["hunger"] >= self._talk_params()["hungry_at"])],
+                lambda did, out: self._offer_decided(t, a["id"], key, did, out), OFFER_ATTEMPTS):
+            # acts (Phase 4 step 2): its mind decides these terms in this tick's commit, from the act's record; held
+            # undecided until then, so the same terms again find them held, and answered the tick after (Sim's
+            # _maybe_deliberate), as a line is. Past OFFER_ATTEMPTS in one tick (a body changed hands in it), or
+            # terms the record can't hold, its nature answers as before
+            self._hold_offer(t, a["id"], key, None, None)
+            held = self._offer_book(t, a["id"])[key]
         if held is None:  # its nature answers these terms once today, on a stream of their own (T22)
             day = tick // TICKS_PER_DAY
             stream = f"offer:{target}:{a['id']}:{key}"
@@ -228,8 +246,6 @@ class Deals:
             limit, basis = self._offer_roll_limit(t, a, gw, ww, later) if later is not None \
                 else self._offer_roll_limit(t, a, gw, ww)
             answer = "yes" if roll < limit else "no"
-            priced = give.get("food") or want.get("food")  # food is weighed at the stall's price
-            priced = priced or later is not None and (later["give"].get("food") or later["want"].get("food"))
             did = self._emit("decided", "chance", target,
                              {"with": a["id"], "move": "offer", "gives": gw, "gets": ww, **lt, "answer": answer,
                               "stream": stream, "index": day, "roll": roll, "limit": limit, **basis},
@@ -258,6 +274,17 @@ class Deals:
                          "offer": {"gives": give, "gets": want, "words": [gw, ww], "key": key,
                                    "answer": held["answer"], "decided": held["event"], **lt}}
         return self._receipt(a, eid, "offer", True, "offered", extra=to, parents=[oid])
+
+    def _offer_decided(self, t: dict, giver: int, key: str, did: int, out: dict | None):
+        """acts: `t`'s mind has decided `giver`'s terms `key` (its `mind_decide`, `did`); anything but a parsed yes is
+        a no (text-1 spec §3.2). Held for the day as a roll's answer is, and given to the offer `t` is to answer, where
+        its occasion still holds these terms undecided."""
+        answer = "yes" if (out or {}).get("answer") == "yes" else "no"
+        self._hold_offer(t, giver, key, answer, did)
+        occ = t["occasion"]
+        off = (occ or {}).get("offer")
+        if off is not None and occ["who"] == giver and off["key"] == key and off["decided"] is None:
+            off["answer"], off["decided"] = answer, did
 
     def _offer_gift(self, a: dict, t: dict, eid: int, give: dict, gw: dict):
         """An offer that wants nothing (B5.3): it moves at once with a `deal`, and by give_food's rule the receiver
