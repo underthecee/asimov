@@ -101,11 +101,11 @@ def test_the_mind_side_is_only_minds_py():
 
 
 def test_every_sim_subclass_in_the_package_is_found():
-    """ArmSim is run and replayed by fork.py; ProbeSim and AuthorshipSim replay logs. Their bodies are linted.
+    """ArmSim is run and replayed by fork.py; ProbeSim, AuthorshipSim and _IdleTurns replay logs. Their bodies are linted.
     The AST finder must agree with Sim.__subclasses__() after importing every module."""
     _, subs = real_runtime()
     assert lint.sim_subclasses() == subs == {"scorecard.py": ["ArmSim"], "probe.py": ["ProbeSim"],
-                                             "authorship.py": ["AuthorshipSim"]}
+                                             "authorship.py": ["AuthorshipSim"], "invariants.py": ["_IdleTurns"]}
 
 
 # ---- every rule is applied to every file it covers (B1) ----------------------------------------------
@@ -135,7 +135,8 @@ CLASS_PLANT = """\
         e = self.mind.decide(None)
 """
 GENESIS_OR_RNG = {"params.py", "rng.py"}  # counter draws there are genesis's fixed sequence, or Rng itself
-SUBCLASSES = {"scorecard.py": "ArmSim", "probe.py": "ProbeSim", "authorship.py": "AuthorshipSim"}
+SUBCLASSES = {"scorecard.py": "ArmSim", "probe.py": "ProbeSim", "authorship.py": "AuthorshipSim",
+              "invariants.py": "_IdleTurns"}
 
 
 def _line(text, needle):
