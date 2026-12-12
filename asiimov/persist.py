@@ -19,7 +19,7 @@ from collections import defaultdict
 
 from .claims import COME, HEARSAY, RELAY, VOICE
 from .events import Event, write_jsonl
-from .memory import MEMORY_DAYS
+from .memory import MEMORY_DAYS, MEMORY_TODAY
 from .minds import ReplayMind
 from .params import generate_population
 from .sim import DEFAULT_STAKES, HOLD, MEET, TICKS_PER_DAY, Sim
@@ -110,7 +110,7 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
           hearsay: bool = False, between: bool = False, plans: bool = False,
           plans_mine: bool = False, plans_bring: bool = False, goods: dict | None = None,
           free: bool = False, stride: int = 0, living: dict | None = None, cause: bool = False,
-          memory_days: bool = False) -> Run:
+          memory_days: bool = False, memory_today: bool = False) -> Run:
     """Start a new world in `out`. Refuses a directory that already holds a log. `talk`: talk-1's parameters
     (sim.TALK_DEFAULTS) where they differ, recorded in genesis; a world without them is a default world.
     `things`: things-1's parameters (things.DEFAULTS), recorded in genesis; a world without them has no things.
@@ -142,6 +142,9 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
     `memory_days`: remembered days' stake (memory.MEMORY_DAYS, the `memory` stake), recorded in genesis: a prompt names the day
     of each remembered line as its clock line names days ("today", "yesterday", "Day N") and lists "# Earlier" in time
     order; a world without it is as before.
+    `memory_today`: 3a's row of the `memory` stake (memory.MEMORY_TODAY), recorded in genesis: an answer shows each of
+    its own acts once, under its own day: yesterday's lead "# Earlier", today's are in "# Today" at their time
+    (memory.place_own); a world without it is as before.
     `living`: living-1's stake, recorded in genesis: {"who": a number of villagers (0: everyone) or a
     list of ids, "triggers": "self" or "clock"} (sim_living.living_stake); villagers with turns of their own. A world
     without it has none."""
@@ -178,6 +181,7 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
               **({"between": 1} if between else {}), **({"plans": 1} if plans else {}),
               **({"plans_mine": 1} if plans_mine else {}), **({"plans_bring": 1} if plans_bring else {}),
               **({"cause": 1} if cause else {})}
+    mstake = {**(MEMORY_DAYS if memory_days else {}), **(MEMORY_TODAY if memory_today else {})}
     player = player or {}
     if os.path.exists(os.path.join(out, "events.jsonl")):
         raise FileExistsError(f"{out} already holds a run; resume it or pick another directory")
@@ -188,10 +192,10 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
            **({"things": things} if things else {}), **({"hold": hstake} if hold else {}),
            **({"relay": stake} if relay else {}), **({"contracts": cstake} if contracts else {}),
            **({"meet": MEET} if meet else {}), **({"goods": goods} if goods else {}),
-           **({"living": living} if living is not None else {}), **({"memory": MEMORY_DAYS} if memory_days else {})}
+           **({"living": living} if living is not None else {}), **({"memory": mstake} if mstake else {})}
     _atomic_write(os.path.join(out, "run.json"), json.dumps(cfg, indent=1))
     pop = None
-    if talk or things or hold or relay or contracts or meet or goods or living is not None or memory_days:
+    if talk or things or hold or relay or contracts or meet or goods or living is not None or mstake:
         pop = generate_population(seed, agents)
         pop["stakes"] = {**json.loads(json.dumps(DEFAULT_STAKES)), **({"talk": dict(talk)} if talk else {}),
                          **({"things": json.loads(json.dumps(things))} if things else {}),
@@ -203,7 +207,7 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
                          **({"living": living_stake(pop, seed, living.get("who", 0), living.get("triggers", "self"), living.get("feel", True),
                                                        bool(living.get("aim_on")))}
                             if living is not None else {}),
-                         **({"memory": dict(MEMORY_DAYS)} if memory_days else {})}
+                         **({"memory": dict(mstake)} if mstake else {})}
     run = Run(out, Sim(seed, agents, mind, genesis=pop, order=order, workers=workers), player, 0, 0, snapshot_every,
               days)
     run._append()

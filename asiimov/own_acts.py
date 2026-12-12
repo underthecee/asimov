@@ -64,6 +64,7 @@ class OwnActs:
     def __init__(self, events: list):
         self.events, self.n, self.by, self.due = events, 0, {}, {}
         self.paid, self.broke = {}, set()  # part B: by clause, what gives paid toward it; the clauses broken
+        self.quiet = set()  # 3a: the own acts (by event) that write the one who did them no note: every no but a plea's
 
     def read(self, agents: list) -> dict:
         for e in self.events[self.n:]:
@@ -71,8 +72,10 @@ class OwnActs:
         self.n = len(self.events)
         return self.by
 
-    def _add(self, holder: int, e, text: str):
+    def _add(self, holder: int, e, text: str, quiet: bool = False):
         self.by.setdefault(holder, []).append((e.id, e.tick, text))
+        if quiet:
+            self.quiet.add(e.id)
 
     def _one(self, e, agents: list):
         k, d, evs = e.kind, e.data, self.events
@@ -90,9 +93,9 @@ class OwnActs:
             elif act == "ask_food" and why == "gave":
                 self._add(d["to"], e, f"gave 1 food to {name(e.actor)}, who asked")
             elif (act, why) in (("ask_kin", "kin refused"), ("ask_food", "refused")):
-                self._add(d["to"], e, f"{name(e.actor)} asked me for food, and I said no")
+                self._add(d["to"], e, f"{name(e.actor)} asked me for food, and I said no", True)
             elif act == "buy_from" and why == "refused":
-                self._add(d["to"], e, f"{name(e.actor)} asked to buy food from me, and I said no")
+                self._add(d["to"], e, f"{name(e.actor)} asked to buy food from me, and I said no", True)
             elif act in ("give_food", "give_coin") and why == "gave":
                 what = "food" if act == "give_food" else "coin"
                 self._add(e.actor, e, f"gave {d[what]} {what} to {name(d['to'])}")
@@ -138,10 +141,10 @@ class OwnActs:
                 else:
                     x = f"asked me for {offer_side(ww)}" if offer_empty(gw) else \
                         f"offered me {offer_side(gw)} for {offer_side(ww)}"
-                self._add(e.actor, e, f"{who} {x}, and I said no")
+                self._add(e.actor, e, f"{who} {x}, and I said no", True)
             elif deal.get("move") in TALK_MOVES and deal.get("withheld") not in TALK_UNCOUNTED:
                 self._add(e.actor, e, f"{who} asked me for food, and I said no" if deal["move"] == "asks_food"
-                          else f"{who} asked to buy food from me, and I said no")
+                          else f"{who} asked to buy food from me, and I said no", True)
         elif k in ("kept", "breach", "mended"):
             c = evs[d["contract"]].data["clauses"][d["clause"]]
             come, w = c["kind"] == "come", name(d["to"])
@@ -180,3 +183,16 @@ def own_lines(acts: list, tick: int) -> list:
             break
         mine.append(f"{stamp(at)} {text}")
     return mine[:OWN_SHOWN] + ([f"And {len(mine) - OWN_SHOWN} more."] if len(mine) > OWN_SHOWN else [])
+
+
+def own_days(acts: list, quiet: set, tick: int) -> list:
+    """3a (the `memory` stake's `today`): the own acts of `acts` (one holder's, in log order) of today and yesterday,
+    newest first and all of them, each as (its tick, its line "day N HH:MM words", whether it writes the one who did it
+    no note: OwnActs.quiet). memory.place_own shows each once, under its own day."""
+    since = (tick // TICKS_PER_DAY - (OWN_DAYS - 1)) * TICKS_PER_DAY
+    out = []
+    for eid, at, text in reversed(acts):
+        if at < since:
+            break
+        out.append((at, f"{stamp(at)} {text}", eid in quiet))
+    return out
