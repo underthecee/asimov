@@ -37,7 +37,8 @@ from .sim_base import ASK_WAIT_TICKS, TICKS_PER_DAY
 TW_WINDOWS = ("hour", "day", "soon")  # a clause's window: a clock hour, a day's waking hours, or G2's
 TW_DAYS = {"today": 0, "tomorrow": 1, "day after tomorrow": 2}
 TW_GOODS = ("food", "coin")  # the goods a promise can hold today (contracts.COUNTS); others wait for step 4
-TW_WHY = {"unsure": None, "terms": None, "shape": None, "place": "the place they named isn't one in the village",
+TW_WHY = {"unsure": None, "terms": None, "shape": None, "request": None, "busy": None, "duplicate": None,
+          "place": "the place they named isn't one in the village",
           "day": "that day is too far off to hold them to",
           "past": "that hour has already passed",
           "late": "it is too late in the day for it",
@@ -195,12 +196,20 @@ class TwoWay:
         return tw_span(a, day, place, self.state["tick"], self.map["places"])
 
     def _tw_land(self, v: dict, read: dict | None, rid: int, filed: int):
-        confirm = self._talk_params()["sayback"]
+        talk = self._talk_params()
+        confirm, unified = talk["sayback"], talk["sayback"] and talk["acts"]
         agents, line, now = self.state["agents"], v["line"], self.state["tick"]
         o, w = agents[v["speaker"]], agents[v["listener"]]
         if confirm:
-            if self._asking(w, o["id"]) or self._apart(w, o) or w["asleep"] or o["asleep"] or self._gift_line(w, line):
+            if unified:
+                if self.state.get("player", {}).get("event") != self._tw_hold(line):
+                    return self._tw_unheld(o, w, "released", line, rid)
+                if read and read["sure"] == "clear" and read["act"] in ("asks", "gives"):
+                    return self._interp_act(o, w, rid, line)
+            elif self._gift_line(w, line):
                 return
+            if self._asking(w, o["id"]) or self._apart(w, o) or w["asleep"] or o["asleep"]:
+                return self._tw_unheld(o, w, "busy", line, rid) if unified else None
             if not read or read["sure"] == "unsure":
                 return self._tw_unheld(o, w, "unsure", line, rid)
             if read["act"] not in ("promises", "proposes"):
@@ -208,7 +217,7 @@ class TwoWay:
         elif not read or read["sure"] != "clear" or read["act"] != "promises" or read["by"] != "speaker" \
                 or read["what"] == "nothing":
             return
-        if self.state.get("player", {}).get("event") != self._tw_hold(line):
+        if not unified and self.state.get("player", {}).get("event") != self._tw_hold(line):
             return self._tw_unheld(o, w, "released", line, rid)
         clauses, r3 = tw_draft(o, w, read, self.events[line].data["text"], filed, now, self.map["places"],
                                self._contract_params(), confirm)
@@ -218,6 +227,8 @@ class TwoWay:
         for rec in self._between(o["id"], w["id"]):
             if any(c["state"] == "open" and all(c.get(k) == new.get(k) for k in keys)
                    for c in rec["clauses"] for new in clauses):
+                if unified:
+                    return self._tw_unheld(o, w, "duplicate", line, rid)
                 return  # already owed
         if not confirm:
             return self._tw_book(clauses, [line, rid], r3)
@@ -290,7 +301,10 @@ class TwoWay:
         to the body for the hour after (_tw_unheld_said). `r3`: what R3 dropped from the reading, as on a contract."""
         eid = self._emit("unheld", "rule", o["id"], {"to": w["id"], "why": why, "line": line, **(r3 or {})}, [line, rid])
         if self._talk_params()["sayback"] and why != "released":
-            question = {"place": "Where in the village do you mean?", "count": "How much can you bring?",
+            question = {"request": "Do you mean to ask for one food, or give me food or coin?",
+                        "duplicate": "We already agreed to that. Did you mean something else?",
+                        "busy": "Could you ask me again when we're together?",
+                        "place": "Where in the village do you mean?", "count": "How much can you bring?",
                         "terms": "When should we meet?", "shape": "Who should go where, and when?",
                         "goods": "Do you mean a visit, food or coin?", "unsure": "What did you mean?"}.get(
                             why, "When could you do that instead?")

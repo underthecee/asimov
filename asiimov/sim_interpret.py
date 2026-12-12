@@ -4,12 +4,14 @@ every villager's reply to that body, is read by asiimov.interpret's one reading:
 next commit off the critical path (no reply waits on it), and landed two ticks on as a `mind_interpret` event that
 moves nothing. A reading not back by then lands as `late`, so it never holds a tick (but with two-way's key the reading
 of a player's line, which books, waits for its reply); the log keeps what happened, and a replay serves it from the
-record, byte for byte. With sayback, a player line goes in the typed round of the same commit instead.
+record, byte for byte. With sayback, the player's line is read in the same commit. With acts as well,
+that single reading supplies any private decision or immediate gift. A standing ask takes only a yes/no.
 The rows these readings make are tuning data only, never blind rows
 (L62). A world without the key never runs a line of this, and its state and log are as before."""
 import json
 from dataclasses import asdict
 
+from . import acts
 from .claims import day_name
 from .events import canonical
 from .interpret import (EARLIER, GOODS, INTERPRET_LINE, INTERPRET_REPLY, NO_PLACE, OFF_LIST, PLACE_WORDS, home,
@@ -17,7 +19,8 @@ from .interpret import (EARLIER, GOODS, INTERPRET_LINE, INTERPRET_REPLY, NO_PLAC
 from .memory import prompt_hash, tokens
 from .minds import MindReply, MindRequest, ReplayDivergence
 from .sim_base import TICKS_PER_DAY
-from .sim_typed import YESNO_ASKS
+from .sim_talk import BUY_MOVE, TYPED_MOVE, buy_words
+from .sim_typed import YESNO_ASKS, typed_gift
 
 LAND_TICKS = 2  # a shadow reading lands this many ticks after its line: time enough to come back off the path
 ASK_FOOD = ("ask_food", "ask_kin")  # a villager's standing ask of the body for food, as the reading's rows hold one;
@@ -92,7 +95,7 @@ class Interpret:
             return f"{by} asked {other} {item['words']}, and {other} hasn't answered."
         return standing_words(item, speaker, listener)
 
-    def _interp_file(self, speaker: dict, listener: dict, eid: int, line: str, attempt: int, agent: int):
+    def _interp_file(self, speaker: dict, listener: dict, eid: int, line: str, attempt: int, agent: int, tapped=None):
         """File the reading of `line` (event `eid`), said by `speaker` to `listener`: its prompt is built now, from
         the state the line was said in; it is sent at the next commit and lands LAND_TICKS on (_interp_fly)."""
         tick = self.state["tick"]
@@ -108,6 +111,8 @@ class Interpret:
         view = {"interpret": {"line": eid, "speaker": speaker["id"], "listener": listener["id"], "where": where}}
         if wide:
             view["interpret"]["sayback"] = 1
+            if tapped and self._talk_params()["acts"]:
+                view["interpret"]["tapped"] = tapped
         req = MindRequest("interpret", agent, tick, prompt, prompt_hash(prompt), view, attempt=attempt)
         self._interp_said(speaker, listener, line)
         if wide:
@@ -116,13 +121,13 @@ class Interpret:
         fields = {k: v for k, v in asdict(req).items() if k not in ("told", "owe", "hear", "buy") or v is not None}
         self.state.setdefault("interpreting", {})[str(eid)] = {"req": canonical(fields), "due": tick + LAND_TICKS}
 
-    def _interp_line(self, a: dict, t: dict, sid: int, text: str):
+    def _interp_line(self, a: dict, t: dict, sid: int, text: str, tapped=None):
         """The player's body `a` said `text` to villager `t` (the `said` event `sid`)."""
         if self._interpreting() and self._possessed(a):
             if self._talk_params()["sayback"] and self._asking(t, a["id"]):
                 self._interp_said(a, t, text)  # yesno owns this line, never draft a second promise from it
             else:
-                self._interp_file(a, t, sid, text, INTERPRET_LINE, t["id"])
+                self._interp_file(a, t, sid, text, INTERPRET_LINE, t["id"], tapped)
 
     def _interp_reply(self, a: dict, sp: dict, rid: int, says: str, apart: bool):
         """Villager `a` answered the player's body `sp` aloud (the `reply` event `rid`), within reach."""
@@ -169,6 +174,33 @@ class Interpret:
         read = None if failed else interpret_read(out, v["where"], legacy=not v.get("sayback"))
         data = {"kind": "interpret", "attempt": req.attempt, "line": v["line"], "speaker": v["speaker"],
                 "listener": v["listener"], "filed": req.tick, "read": read or {}}
+        p = self._talk_params()
+        if v.get("sayback") and p["acts"]:
+            a, t = (self.state["agents"][v[k]] for k in ("speaker", "listener"))
+            price = self._price() if p["buy"] and buy_words(self.events[v["line"]].data["text"]) else None
+            data["act"] = acts.from_interpret(read, a["name"], t["name"], self.map["places"], price=price) or {}
+            if v.get("tapped"):
+                data["tapped"] = v["tapped"]
         rid = self._emit_mind(req, reply, data, [v["line"]], tokens(req.prompt))
-        if req.attempt == INTERPRET_LINE and self._twoway():  # two-way, step 1: the player's own promise books
+        if req.attempt == INTERPRET_LINE and self._twoway():
             self._tw_land(v, read, rid, req.tick)
+
+    def _interp_act(self, a: dict, t: dict, rid: int, sid: int):
+        """An immediate act has one path. A request outside the supported terms never shrinks to one food."""
+        event, occ = self.events[rid], t["occasion"]
+        act = event.data["act"]
+        gift = typed_gift(event)
+        if gift and self._typed_key("hands"):
+            if gift[0] not in event.data.get("tapped", ()):
+                self._typed_give(a, t, rid, sid, *gift)
+            return
+        buy = act.get("act") == "offers_buy"
+        move, price = (BUY_MOVE, self._price()) if buy else (TYPED_MOVE, None)
+        if act != acts.from_move(move, price):
+            return self._tw_unheld(a, t, "request", sid, rid)
+        if not occ or occ.get("event") != sid:
+            return self._tw_unheld(a, t, "busy", sid, rid)
+        occ.update(move=move, interpret=rid)
+        if buy:
+            occ["price"] = price
+        self._talk_decide(t, a, sid, move, price, reading=rid)

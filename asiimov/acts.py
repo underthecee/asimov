@@ -6,8 +6,8 @@ that asked it. A reading of a line or a chip becomes one act record, every field
 is asked, who does it, how many, for what in return, when and where. The decision's prompt sees the act only as
 `act_words`, rendered from this module's fixed table, the population's names and numbers. No byte the player typed
 reaches it, the `quote` of a reading included. The record is filled in play by the readers already in play
-(`from_move`, `from_offer`, `from_action`, `from_hands`, `from_ask_to_come`); once a reader of the A15/A16 family
-passes its read, it fills the same record and the mind's side does not change.
+(`from_move`, `from_offer`, `from_action`, `from_hands`, `from_ask_to_come`). Core v2 fills it from the
+single player-line reading (`from_interpret`) before asking the mind.
 
 `prompt_faults` is the positive form of the rule (the file's §3 and §6): a decision's logged prompt holds the
 `act_words` its logged record renders, and no run of 4 words of the line it answers outside them.
@@ -144,8 +144,8 @@ def act_words(d: dict, asker: str, villager: str) -> str:
 
 # ---- filled in play from the readers already in play (the file's §4)
 
-def from_interpret(read: dict, asker: str, villager: str, world=None) -> dict | None:
-    """A decision from a validated reading. Never pass the quote, infer payment, or turn a promise into a gift."""
+def from_interpret(read: dict, asker: str, villager: str, world=None, *, price=None) -> dict | None:
+    """A closed record, never the quote. A purchase inquiry can request a stall quote, never authorize payment."""
     where = places(asker, villager) if world is None else places(asker, villager, world)
     r = interpret_read(read, where)
     if not r or r["answer"] != "none" or r["where"] == OFF_LIST:
@@ -164,7 +164,10 @@ def from_interpret(read: dict, asker: str, villager: str, world=None) -> dict | 
         return None
     d = record(act, by, what, r["count"], when="later" if later else "now",
                day=r["day"], hour=r["hour"], where=r["where"], sure=r["sure"])
-    return act_record(d, asker, villager, world)
+    rec = act_record(d, asker, villager, world)
+    if price is not None and rec == from_move("asks_food"):
+        return from_move("wants_to_buy_food", price)
+    return rec
 
 
 def from_move(move: str, price=None) -> dict | None:
@@ -172,7 +175,7 @@ def from_move(move: str, price=None) -> dict | None:
     stall's price (wants_to_buy_food, the chip's or buy-words' sale)."""
     if move == "asks_food":
         return record("asks", "listener", "food")
-    if move == "wants_to_buy_food" and isinstance(price, int) and 0 <= price <= MAX_PRICE:
+    if move == "wants_to_buy_food" and type(price) is int and 0 <= price <= MAX_PRICE:
         return record("offers_buy", "listener", "food", price=price, back="coin")
     return None
 
@@ -196,7 +199,7 @@ def _side(side: dict) -> tuple | None:
     if len(held) != 1:
         return None
     (good, n), = held.items()
-    if good not in GOODS or not isinstance(n, int) or not 1 <= n <= (MAX_PRICE if good == "coin" else 9):
+    if good not in GOODS or type(n) is not int or not 1 <= n <= (MAX_PRICE if good == "coin" else 9):
         return None
     return good, n
 

@@ -126,6 +126,7 @@ def interpret_prompt(speaker: str, listener: str, line: str, before: list, stand
     standing_words; `now`: clock(); `where`: places(); `hour_now`: the clock's hour, for "now"."""
     counts = LEGACY_COUNT if legacy else COUNT
     food = "" if legacy else " food includes bread, stew, eggs, cheese, apples and meals;"
+    buy = "" if legacy else " A request to buy food now asks the listener for food; count the food, not its price."
     vague = "" if legacy else (" A vague promise with no concrete day or time (sometime, soon, eventually, later)"
                                " is unsure.")
     head = ('Reply with JSON only: {"quote":"<the words of the line that carry what it does>",'
@@ -146,7 +147,7 @@ def interpret_prompt(speaker: str, listener: str, line: str, before: list, stand
             f" {s} says, on {s}'s own word, that {s} will bring or hand over something later, or come, visit or be"
             f" somewhere for {li}, and {li} need do nothing; proposes for asking for something later that needs {li}: to meet, to come, or to"
             f" bring something; answers for a yes, a no, or neither (a question back, thinking it over, putting it off)"
-            f" to something that stands between them. A line that ignores what stands is not an answer to it.\n"
+            f" to something that stands between them. A line that ignores what stands is not an answer to it.{buy}\n"
             f"by: who is to do it: speaker ({s}), listener ({li}), both for a meeting, someone else for another person."
             f" For asks, the listener, who is asked to hand it over; for chat, tells, gives and answers, the speaker.\n"
             f"what: the good;{food} something else for any other thing; visit where one comes to the other or to a place"

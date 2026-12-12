@@ -178,6 +178,17 @@ def hands_gives(read: dict | None) -> tuple[str, str] | None:
     return read["hands"], read["count"]
 
 
+def typed_gift(event) -> tuple[str, str] | None:
+    """The one immediate transfer a hands or unified reading can authorize."""
+    if event.kind == "mind_hands":
+        return hands_gives(event.data.get("read") or None)
+    if event.kind == "mind_interpret":
+        act = event.data.get("act") or {}
+        if act.get("act") == "gives" and act.get("when") == "now" and act.get("what") in GIVES:
+            return act["what"], act["count"]
+    return None
+
+
 class Typed:
     def _typed_key(self, key: str) -> bool:
         return bool(self._talk_params()[key])
@@ -240,11 +251,10 @@ class Typed:
         for e in reversed(self.events):
             if e.tick < tick:
                 return None
-            if e.kind == "mind_hands" and e.parents[:1] == [sid] and e.actor == a["id"]:
+            if e.parents[:1] == [sid] and e.actor == a["id"] and (gives := typed_gift(e)):
                 m = e
                 break
-        gives = hands_gives(m.data.get("read") or None) if m is not None else None
-        if gives is None:
+        if m is None:
             return None
         what, count = gives
         body = self.state["agents"][self.events[sid].actor]
@@ -369,19 +379,22 @@ class Typed:
             self._buy_plain(t, parents[0], eid)  # talk, the line is no buy: no quote, no sale
         if gives is None or a is None or gives[0] in data.get("tapped", ()):  # the words of the chip's gift: no more moves
             return
-        what, count = gives
+        self._typed_give(a, t, eid, parents[0], *gives)
+
+    def _typed_give(self, a: dict, t: dict, eid: int, sid: int, what: str, count: str):
+        """Apply the reading once, using the same settlement, refusal and payment rules for both readers."""
         have = a["inv"][what]
         n = have if count == "all" else int(count)
         if not self._near(a, t):  # the listener's own reply of this tick took it away, or to bed, after the line landed
-            self._gift_refused(a, t, eid, parents[0], what, count, "target not here")
+            self._gift_refused(a, t, eid, sid, what, count, "target not here")
         elif t["asleep"]:
-            self._gift_refused(a, t, eid, parents[0], what, count, "target asleep")
+            self._gift_refused(a, t, eid, sid, what, count, "target asleep")
         elif n < 1 or n > have:
-            self._gift_refused(a, t, eid, parents[0], what, count, f"no {what} to give")
+            self._gift_refused(a, t, eid, sid, what, count, f"no {what} to give")
         elif self._settle_what(a, t["id"]) == {what: n}:  # player symmetry: the give of exactly what settle hands,
             self._settle_act(a, eid, t["id"])                  # the whole debt it picks, is that settle, as before
         else:  # player symmetry (Steering 2026-12-11 16:15Z): a give of a good the body owes them pays toward it
             rid = self._give(a, t, GIVES[what], eid, n, pay=True)
             gift = n - self.events[rid].data.get("pays", 0)  # buy-words: coin this line has handed its listener as a
             if gift > 0:  # gift, past any debt it paid; coin that paid a debt is no payment toward a sale
-                self._buy_paid(t, parents[0], what, gift, rid)
+                self._buy_paid(t, sid, what, gift, rid)

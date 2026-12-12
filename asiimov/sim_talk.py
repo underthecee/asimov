@@ -451,6 +451,14 @@ class Talk:
         limit = self._talk_roll_limit(t, sp, action)
         return ["yes"] if roll < limit else ["no"], None, {"stream": stream, "index": idx, "roll": roll, "limit": limit}
 
+    def _typed_buy_offer(self, t: dict, sp: dict, line: str, price: int, paid: int = 0):
+        """The price guard applies to both readers, before a seller can quote."""
+        answers, why, roll = self._talk_offer(t, sp, BUY_MOVE, price, price - paid)
+        named = coin_named(line)
+        if why is None and named and max(named) < price:
+            return ["no"], BUY_UNDER.format(price=price), {"withheld": "price"}
+        return answers, why, roll
+
     # ------------------------------------------------------------------ text-1: the private decision
     def _talk_decision(self, t: dict, speaker: int, move: str, price=None) -> dict | None:
         """The decision `t` holds today about `speaker`'s move, or None. A sale's is about one price."""
@@ -514,7 +522,8 @@ class Talk:
                                                {"kind": "decide", "attempt": attempt, **data}, apply)]
         return True
 
-    def _talk_decide(self, t: dict, sp: dict, sid: int, move: str | None, price, rolled: bool = False):
+    def _talk_decide(self, t: dict, sp: dict, sid: int, move: str | None, price, rolled: bool = False,
+                     reading: int | None = None):
         """text-1: when the player's line `sid` lands on `t` in a held world, decide once for the day whether `t`
         would give (or sell) `sp` 1 food. Under consent private its mind is asked, in this tick's commit; under
         nature the roll is made now. Nothing is decided when a limit already rules a yes out, or when a decision
@@ -543,11 +552,13 @@ class Talk:
                 **({"redo": 1} if redo else {}),
                 **({"think": p["think"]} if p["think"] and p["consent"] == "private" else {})}
         hold = lambda eid, answer: self._hold_decision(t, sp["id"], move, price, answer, eid, facts, redo)
-        rec = act_rec.from_move(move, price) if p["acts"] and not t1 else None
+        rec = self.events[reading].data["act"] if reading is not None else (
+            act_rec.from_move(move, price) if p["acts"] and not t1 else None)
         if rec is not None:  # acts: its mind decides from the act's record, a typed line's sale as its ask; an act the
             if rolled:  # record can't hold (a price past acts.MAX_PRICE) is decided as before
                 data["typed"] = 1
-            filed = self._act_decide(t, sp, rec, [sid], data, facts, lambda eid, out: hold(
+            parents = [sid, reading] if reading is not None else [sid]
+            filed = self._act_decide(t, sp, rec, parents, data, facts, lambda eid, out: hold(
                 eid, "yes" if (out or {}).get("answer") == "yes" else "no"), LINE_ATTEMPTS)
             assert filed, "one line lands on a listener per tick"
             return
@@ -898,7 +909,8 @@ class Talk:
             said["move"] = move
             if price is not None:
                 said["price"] = price
-        buys = move is None and bool(self._talk_params()["buy"])  # buy-words: the price a sale would be at
+        p = self._talk_params()
+        buys = move is None and bool(p["buy"])  # buy-words: the price a sale would be at
         sid = self._emit("said", "rule", a["id"], said, [eid] + (self._price_cause() if price is not None or buys else []))
         self._met(a, target)
         self._met(t, a["id"])
@@ -926,18 +938,20 @@ class Talk:
             t["occasion"]["move"] = move
             if price is not None:
                 t["occasion"]["price"] = price
-        quoted = self._quote_from(t, a) is not None  # two-step buy: a quote of t's stands with this body
-        if self._talk_params()["sayback"] and move is None and self._asking(t, a["id"]):
-            t["occasion"]["talk"] = 1  # a confirmation cannot also ask for food
-        elif move is None and self._talk_params()["buy"] and (quoted or buy_words(text)):  # heard as talk: no hearing,
+        standing = move is None and self._asking(t, a["id"])
+        unified = move is None and p["sayback"] and p["acts"] and self._possessed(a)
+        if unified or (p["sayback"] and standing):
+            t["occasion"]["talk"] = 1  # only a validated reading can open an ask or sale
+        elif buys and (self._quote_from(t, a) or buy_words(text)):  # heard as talk: no hearing,
             t["occasion"]["talk"] = 1  # so no held yes gives food for these words
         else:
             self._talk_decide(t, a, sid, move, price)  # text-1: its private decision, before any call reads the words
         tapped = self._tap(a, target, None)  # typed-acts: a line said to them, after whatever a chip handed them
         if move is None:  # a typed line is read for the yes, the no or the gift it may be
-            self._typed_file(a, t, sid, text, tapped)
-            self._interp_line(a, t, sid, text)  # interpret, step 1: and, in its shadow, by the one reading
-        if move is None and self._talk_params()["buy"] and not self._asking(t, a["id"]):  # buy-words: and whether it would sell them 1 food, at the
+            if not unified or standing:
+                self._typed_file(a, t, sid, text, tapped)
+            self._interp_line(a, t, sid, text, tapped)
+        if buys and not unified and not standing:  # buy-words: and whether it would sell them 1 food, at the
             # stall's price as the line was said (the said event cites its cause, as a chip's sale does)
             t["occasion"]["buy"] = self._price()
             self._talk_decide(t, a, sid, BUY_MOVE, t["occasion"]["buy"], rolled=True)
@@ -1006,6 +1020,8 @@ class Talk:
                 claim = self._tell_claim(a, next((c for c in a.get("claims", []) if c["origin"] == occ["event"]), None), whom)
                 why = self._tell_no(a, whom, claim, self.events[eid].data["tell"])
         quote = answer == "yes" and typed is not None and self.events[eid].data["deal"]["move"] != "offer"
+        if quote and "interpret" in occ:
+            out = {**(out or {}), "says": typed["buy"]["quote"]}
         if quote and not self._quote_stands(a, occ):  # two-step buy (Steering 2026-12-11 04:03Z): the quote is said
             out = {**(out or {}), "says": ""}  # only where it is filed (_quote); else no words, and nothing stands
         rid = self._reply(a, occ, eid, out, answer, gives, None if whom is None else {"tell": whom} if why is None
@@ -1032,7 +1048,8 @@ class Talk:
                 self._settle_talk(a, occ, eid, answer, deal.get("withheld"), deal.get("decided"), bought=deal["price"],
                                   paid=deal.get("paid", 0), gift=deal.get("gift"))
             else:
-                self._settle_talk(a, occ, eid, answer, deal.get("withheld"), deal.get("decided"))
+                self._settle_talk(a, occ, eid, answer, deal.get("withheld"), deal.get("decided"),
+                                  typed="interpret" in occ)
         elif gives == "food" and typed.get("promise"):  # contract-2: a held yes with nothing to spare promises
             self._propose(a, occ, eid, typed)
         elif gives == "food":

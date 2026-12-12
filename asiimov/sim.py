@@ -75,8 +75,8 @@ from .sim_economy import (
 )
 from .sim_sickness import Sickness
 from .sim_talk import (
-    Talk, BUY_KEY, BUY_MOVE, BUY_UNDER, BUY_VALUES, DECIDE_ATTEMPT, ID_REF, NEXT, REPLY_MIN_SENTENCE, TALK_DEFAULTS, TALK_WHY, THINK_ASK, TYPED_MOVE,
-    clip_reply, coin_named, decide_ask, quote_line, talk_record_line,
+    Talk, BUY_KEY, BUY_MOVE, BUY_VALUES, DECIDE_ATTEMPT, ID_REF, NEXT, REPLY_MIN_SENTENCE, TALK_DEFAULTS, TALK_WHY, THINK_ASK, TYPED_MOVE,
+    clip_reply, decide_ask, quote_line, talk_record_line,
 )
 from .sim_claims import Claims, TELL_ENDED, listed
 from .sim_player import Player, act_cost
@@ -793,9 +793,16 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                                           give, want, rec["yes"], rec["no"])
                     tail = offer_tail(sp["name"], give, want, fam, choice)
             elif move:  # talk-1: what is offered is decided here, from the state the prompt shows
-                answers, why, roll = self._talk_offer(a, sp, move, price)
+                answers, why, roll = (self._typed_buy_offer(a, sp, occ["detail"], price)
+                                      if "interpret" in occ and move == BUY_MOVE else self._talk_offer(a, sp, move, price))
                 view["answers"], view["deal"] = answers, {"move": move, **({"price": price} if price is not None else {}),
                                                           **roll}
+                if "interpret" in occ:
+                    view["deal"]["interpret"] = occ["interpret"]
+                    if move == BUY_MOVE:
+                        view["typed"] = {"buy": {**view["deal"], "answers": answers}}
+                        if answers == ["yes"]:
+                            view["typed"]["buy"]["quote"] = quote_line(price)
                 rec = self._talk_record(a, sp["id"])
                 ask = ("is asking you for 1 food" if move == "asks_food"
                        else f"is offering {price} coin for 1 of your food")
@@ -859,10 +866,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 # buy x hands (Steering 2026-12-10 16:37Z): coin this line already handed over as a gift counts
                 # toward the price, up to the price; the sale takes the rest, and what is past the price stays a gift
                 paid = min(occ["buy"], occ.get("paid", 0))
-                b_answers, b_why, b_roll = self._talk_offer(a, sp, BUY_MOVE, occ["buy"], occ["buy"] - paid)
-                named = coin_named(occ["detail"])
-                if b_why is None and named and max(named) < occ["buy"]:  # every sum the line names is under the price
-                    b_answers, b_why, b_roll = ["no"], BUY_UNDER.format(price=occ["buy"]), {"withheld": "price"}
+                b_answers, b_why, b_roll = self._typed_buy_offer(a, sp, occ["detail"], occ["buy"], paid)
                 view["typed"]["buy"] = {"answers": b_answers, "move": BUY_MOVE, "price": occ["buy"],
                                         **({"paid": paid, "gift": occ["gift"]} if paid else {}), **b_roll}
                 sale = self._tail_owed(a, sp, answer_tail(
@@ -1117,6 +1121,16 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 day = req.tick // TICKS_PER_DAY  # the day it was filed (pace-2 lands a reflection two ticks on)
                 retry[i] = replace(req, attempt=1, seed=self.rng.raw(f"reflect-retry:{aid}:{day}", 0) % 2 ** 32,
                                    frequency_penalty_milli=RETRY_PENALTY_MILLI)
+        # A unified line's private decision depends on its ledger record. Read it once before dispatching
+        # decisions, in the same tick. A standing question has its own yes/no reader and never reaches here.
+        if self._interp_now and self._talk_params()["acts"]:
+            now = {req.agent_id: (req, reply) for req, reply in
+                   zip(self._interp_now, dispatch(self.mind, self._interp_now, self.workers))}
+            assert len(now) == len(self._interp_now), "one line lands on a listener per tick"
+            self._interp_now.clear()
+            for aid in self._order(now):
+                req, reply = now[aid]
+                self._interp_land(req, reply, _parse(reply))
         # text-1: the private decisions filed by this tick's lines (_talk_decide, from _play or a late act) are asked
         # here, in the same round as the retries, and applied after every other reply, in _order.
         r_ids, d_ids, c_ids = sorted(retry), sorted(self.decides), sorted(self.chooses)  # choose-1: in this round too
@@ -1157,7 +1171,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             if req.kind == "answer" and "typed" in req.view:  # text-1: what a typed line could be given, and on what
                 data["typed"] = {"offered": req.view.get("gives", ["nothing"]), **req.view["typed"]}
                 b = req.view["typed"].get("buy")
-                if b is not None and (_parse(reply) or {}).get(BUY_KEY) == BUY_VALUES[1]:  # buy-words: the line was
+                if b is not None and "interpret" not in b and (_parse(reply) or {}).get(BUY_KEY) == BUY_VALUES[1]:  # buy-words: the line was
                     # read as a buy, so this answer is the sale's: what it could be, and what it rests on, as a chip's
                     data["offered"], data["deal"] = b["answers"], {k: v for k, v in b.items() if k not in ("answers", "yes")}
             if req.kind == "answer" and "agenda" in req.view:
@@ -2008,7 +2022,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         view = self._view(a, occupancy)
         view["occasion"] = {k: occ.get(k) for k in ("why", "who", "detail")}
         if occ.get("move"):  # talk-1: the line's move, for the answer's tail and offer
-            view["occasion"].update({k: occ[k] for k in ("move", "price") if k in occ})
+            view["occasion"].update({k: occ[k] for k in ("move", "price", "interpret") if k in occ})
         if occ.get("offer"):  # deal-1: the keyed offer, for the answer's tail
             view["occasion"]["offer"] = occ["offer"]
         if "buy" in occ:  # buy-words: the price a sale by this typed line would be at, for the same; and (buy x
@@ -2018,6 +2032,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         if "talk" in occ:  # two-step buy: heard as talk (Talk._say)
             view["occasion"]["talk"] = occ["talk"]
         parents = [occ["event"]] if occ["event"] is not None else []
+        if "interpret" in occ:
+            parents.append(occ["interpret"])
         if occ["why"] == "spoken":  # say-3: its own kind, words and what it does next; no action menu
             self._request(a, "answer", view, parents, lambda eid, out, occ=occ: self._answer_line(a, occ, eid, out))
         else:
