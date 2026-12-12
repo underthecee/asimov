@@ -7,6 +7,7 @@ world still validates every field and issues receipts, because a schema can't ch
 """
 import http.client
 import json
+import re
 import socket
 import threading
 import time
@@ -252,6 +253,30 @@ ROLE_KINDS = {"reading": (*READING_KINDS, "vow_plan", "yesno_quote", "hear"), "d
               "turn": (*TURN_TOKENS, "choose", "deliberate")}
 KIND_ROLE = {k: role for role, kinds in ROLE_KINDS.items() for k in kinds}
 
+# The prompt, recorded sampling and vLLM fields a hosted server replaces.
+LLM_BODY_OWN = {"model", "messages", "temperature", "top_p", "max_tokens", "seed", "frequency_penalty",
+                "response_format", "chat_template_kwargs", "priority"}
+
+
+def validate_server_body(body: dict) -> None:
+    if not isinstance(body, dict):
+        raise ValueError("body is an object")
+    taken = sorted(body.keys() & LLM_BODY_OWN)
+    if taken:
+        raise ValueError(f"{', '.join(taken)}: the mind's own field(s), not a server's")
+    provider = body.get("provider", {})
+    if not isinstance(provider, dict):
+        raise ValueError("provider is an object")
+    only = provider.get("only", [])
+    if not isinstance(only, list) or not all(isinstance(p, str) and p.strip() for p in only):
+        raise ValueError("provider.only is a list of provider names")
+
+
+def server_key(client) -> tuple:
+    """One endpoint, model and provider pin share a warm-up, hold and plan lane."""
+    provider = (getattr(client, "server", None) or {}).get("provider", {})
+    return client.base_url, client.model, tuple(provider.get("only", ()))
+
 
 def route_key(req: MindRequest) -> str:
     """The key a route is looked up by: the request's kind, except a plans-world `vow` reading (plan_prompt) and a
@@ -262,6 +287,57 @@ def route_key(req: MindRequest) -> str:
     if req.kind == "yesno" and (req.view.get("read") or {}).get("ask") == "sell_to":
         return "yesno_quote"
     return req.kind
+
+
+_LEAKS = {
+    "assistant_speak": re.compile(
+        r"\b(?:how (?:can|may) i (?:help|assist) you|i(?: am|['’]m) here to (?:help|assist)"
+        r"|is there anything else i can (?:help|assist)"
+        r"|let me know if you (?:have any (?:other )?questions|need (?:anything else|further assistance)))\b", re.I),
+    "identity_leak": re.compile(
+        r"\b(?:as |i(?: am|['’]m) )(?:an? |your )?(?:(?:large )?language model|ai|virtual assistant|chatbot"
+        r"|chatgpt|gemma|qwen|claude|gemini)\b|\b(?:system prompt|my programming)\b", re.I),
+}
+
+
+def leak_flags(text: str) -> list[str]:
+    """Phrase matches, not a quality verdict. Ignore quoted player input in structured readings."""
+    try:
+        out = json.loads(text)
+    except (ValueError, RecursionError):
+        out = text
+    if isinstance(out, dict):
+        text = "\n".join(v for k, v in out.items() if k != "quote" and isinstance(v, str))
+    return [name for name, pattern in _LEAKS.items() if pattern.search(text)]
+
+
+def _tokens(value):
+    return value if type(value) is int and value >= 0 else None
+
+
+def _summary(calls: list[dict]) -> dict:
+    lat = sorted(c["latency_s"] for c in calls)
+    # Unknown cache usage must not count as a cache miss. Weight reported hits by prompt size.
+    reported = [c for c in calls if c.get("cached_tokens") is not None and c.get("prompt_tokens")
+                and c["cached_tokens"] <= c["prompt_tokens"]]
+    cached = sum(c["cached_tokens"] for c in reported)
+    known = sum(c["prompt_tokens"] for c in reported)
+    return {"calls": len(lat), "latency_p50_s": lat[len(lat) // 2], "latency_p95_s": lat[int(len(lat) * .95)],
+            "wall_s_in_model": round(sum(lat), 1), "prompt_tokens": sum(c.get("prompt_tokens") or 0 for c in calls),
+            "completion_tokens": sum(c.get("completion_tokens") or 0 for c in calls),
+            "cached_tokens": cached, "cache_reported_prompt_tokens": known,
+            "cached_token_ratio": cached / known if known else None,
+            "truncated": sum(c.get("finish_reason") == "length" for c in calls),
+            "errors": sum(c.get("finish_reason") == "error" for c in calls),
+            **{name: sum(name in c.get("leaks", ()) for c in calls) for name in _LEAKS}}
+
+
+def role_stats(calls: list[dict]) -> dict:
+    """Summarize one runner.jsonl calls batch or a whole run, including fallback calls."""
+    groups = {}
+    for c in calls:
+        groups.setdefault(KIND_ROLE.get(c["kind"], "other"), []).append(c)
+    return {role: _summary(rows) for role, rows in groups.items()}
 
 
 def _shut(sock) -> None:
@@ -386,7 +462,7 @@ class LLMMind:
         # instead of filling the run with empty calls (Review of #162).
         self.live = False
         self.api_key = api_key
-        self.calls: list[dict] = []  # {kind, latency_s, prompt_tokens, completion_tokens}
+        self.calls: list[dict] = []  # append complete diagnostic rows only, never prompts or raw replies
         # text-1, after the first pilot (Steering 2026-11-19 12:36Z): hear(req) -> ("food" | "nothing" | None, how), a
         # Hearer on this same model. Set, an answer that offers a typed give is two calls: the hearing, with nothing of
         # the mind, and then the words, on the engine's prompt for what was heard (req.told). None: one call, `gives`
@@ -506,14 +582,11 @@ class LLMMind:
         call's mind event is the one error event a reader counts (L53): finish_reason "error", the reason under
         sampling["error"]; replay serves it from the record like any reply. Before 73 the RuntimeError ended the live
         server. Anywhere else (a batch or pod run) it still raises."""
-        t0 = time.monotonic()
         try:
             return self._decide(req)
         except RuntimeError as e:
             if not self.live:
                 raise
-            self.calls.append({"kind": req.kind, "latency_s": round(time.monotonic() - t0, 4), "prompt_tokens": None,
-                               "completion_tokens": None, "finish_reason": "error"})
             return MindReply("", self.model, {"error": f"{type(e).__name__}: {str(e)[:200]}"}, "error")
 
     def _decide(self, req: MindRequest) -> MindReply:
@@ -698,6 +771,12 @@ class LLMMind:
             t0 = time.monotonic()
             resp = self.post("/v1/chat/completions", body)
             dt = time.monotonic() - t0
+        except RuntimeError:
+            # Attribute a failed transport to the actual client, even for a reading inside an answer.
+            if self.live:
+                self.calls.append({"kind": req.kind, "latency_s": round(time.monotonic() - t0, 4),
+                                   "prompt_tokens": None, "completion_tokens": None, "finish_reason": "error"})
+            raise
         finally:
             if first:
                 with self._hold:
@@ -710,9 +789,13 @@ class LLMMind:
         text = choice["message"].get("content")
         text = text if isinstance(text, str) else ""  # null (or a non-string) content: no words, as None always was
         usage = resp.get("usage") if isinstance(resp.get("usage"), dict) else {}
+        details = usage.get("prompt_tokens_details")
+        cached = details.get("cached_tokens") if isinstance(details, dict) else None
         self.calls.append({"kind": req.kind, "latency_s": round(dt, 4),
-                           "prompt_tokens": usage.get("prompt_tokens"),
-                           "completion_tokens": usage.get("completion_tokens"),
+                           "prompt_tokens": _tokens(usage.get("prompt_tokens")),
+                           "completion_tokens": _tokens(usage.get("completion_tokens")),
+                           "cached_tokens": _tokens(cached if cached is not None else usage.get("cached_tokens")),
+                           "leaks": leak_flags(text),
                            "finish_reason": choice.get("finish_reason"),
                            **({"lane_wait_s": round(t0 - tq, 4)} if lane is not None else {}),
                            **({"hold_s": round(held, 4)} if held is not None else {})})
@@ -727,20 +810,16 @@ class LLMMind:
         return MindReply(text.strip(), resp.get("model", self.model), sampling, choice.get("finish_reason"))
 
     def stats(self) -> dict:
-        calls = [c for client in self.clients() for c in client.calls]
+        # Take one snapshot per append-only client so concurrent completions cannot skew the counts.
+        clients = [(client, client.calls.copy()) for client in self.clients()]
+        calls = [c for _, rows in clients for c in rows]
         if not calls:
             return {"calls": 0}
-        lat = sorted(c["latency_s"] for c in calls)
-        pt = sum(c["prompt_tokens"] or 0 for c in calls)
-        ct = sum(c["completion_tokens"] or 0 for c in calls)
-        by_role = {}
-        if self.routes:  # roles: each routed client's own share, by the role of its kinds
-            for c in self.clients()[1:]:
-                kinds = sorted(k for k, o in self.routes.items() if o is c)
-                by_role[KIND_ROLE[kinds[0]]] = {"model": c.model, "calls": len(c.calls)}
-        return {"calls": len(lat), **({"routes": by_role} if by_role else {}), "latency_p50_s": lat[len(lat) // 2], "latency_p95_s": lat[int(len(lat) * .95)],
-                "wall_s_in_model": round(sum(lat), 1), "prompt_tokens": pt, "completion_tokens": ct,
-                "truncated": sum(1 for c in calls if c["finish_reason"] == "length")}
+        routes = {}
+        for client, rows in clients[1:]:
+            role = next(KIND_ROLE[k] for k, c in self.routes.items() if c is client)
+            routes[role] = {"model": client.model, "calls": len(rows)}
+        return {**_summary(calls), "by_role": role_stats(calls), **({"routes": routes} if routes else {})}
 
 
 # text-1 (Steering 2026-11-19 07:40Z, ruling (e)): the pair's script arm hears a typed ask with the same model and the

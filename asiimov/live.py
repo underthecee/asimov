@@ -41,7 +41,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import inhabitant, narrate, persist
 from .contracts import SLOTS, later_ok
-from .llm import SCHEMAS
+from .llm import SCHEMAS, role_stats, server_key, validate_server_body
 from .minds import NoisyMind, ScriptMind, StubMind
 from .verbs import BUY_ACTS, STALL_ACTS, WORK_ACTS
 from .sim import (STRIDE, CONSENTS, ENGINE_VERSION, ORDERS, GO_ACTS, HAIL_ACTS, HAND_ACTS, OFFER_ACTS, THING_ACTS, PLAYER_ACTIONS, SAY_ACTS, SAY_MAX, SUB, TALK_DEFAULTS, TALK_MOVES, WALK_ACTS,
@@ -138,9 +138,9 @@ class LiveRunner:
     # ------------------------------------------------------------------ sidecar
     def _clients(self) -> list:
         """The mind's clients whose calls the sidecar logs: the world's own first, then each routed one (roles)."""
-        if getattr(self.mind, "calls", None) is None:
-            return []
-        return self.mind.clients() if hasattr(self.mind, "clients") else [self.mind]
+        if hasattr(self.mind, "clients"):
+            return self.mind.clients()
+        return [self.mind] if getattr(self.mind, "calls", None) is not None else []
 
     def _log_calls(self, tick: int):
         """F5 (Steering 2026-12-02, after the Build 1 AI playtest): every mind call that has finished since the last
@@ -151,7 +151,7 @@ class LiveRunner:
             out += [{**x, "model": c.model} for x in c.calls[done:n]] if i else c.calls[done:n]
             self._calls_logged[id(c)] = n
         if out:
-            self._side("calls", tick=tick, calls=out)
+            self._side("calls", tick=tick, calls=out, by_role=role_stats(out))
 
     def _side(self, kind: str, sync: bool = False, **data):
         wall = round(time.time(), 3)
@@ -648,6 +648,7 @@ class LiveRunner:
     def finish(self):
         """End the recording here (an end event). A live world normally stays open: use close()."""
         self.run.finish()
+        self._log_calls(self.sim.state["tick"])
         self.side.close()
 
     def close(self):
@@ -658,6 +659,7 @@ class LiveRunner:
             self.run._snapshot()  # not over actions taken early (time-1a): they aren't in the log before their tick
         os.fsync(self.run.log.fileno())
         self.run.log.close()
+        self._log_calls(self.sim.state["tick"])
         self._side("close", view_tick=self.sim.state["tick"])
         self.side.close()
 
@@ -1229,18 +1231,14 @@ async def serve(runner: LiveRunner, host: str = "127.0.0.1", port: int = 8765, t
             c.writer.close()
 
 
-# what LLMMind.body sets itself: the prompt, the sampling the log records, and vLLM's two that --llm-body replaces
-LLM_BODY_OWN = {"model", "messages", "temperature", "top_p", "max_tokens", "seed", "frequency_penalty",
-                "response_format", "chat_template_kwargs", "priority"}
-
-
 def _json_object(text: str) -> dict:
     out = json.loads(text)
     if not isinstance(out, dict) or not out:
         raise argparse.ArgumentTypeError("a non-empty JSON object")
-    taken = sorted(set(out) & LLM_BODY_OWN)
-    if taken:  # these are the request the world logs in `sampling`; a server's body may not restate them
-        raise argparse.ArgumentTypeError(f"{', '.join(taken)}: the mind's own field(s), not a server's")
+    try:
+        validate_server_body(out)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from e
     return out
 
 
@@ -1248,14 +1246,14 @@ def warm_up(clients, log=lambda *a: print(*a, file=sys.stderr, flush=True),
             grammars=()) -> list[tuple[str, float | None]]:
     """One short call to each model server before the world opens (Steering 2026-11-18 05:42Z): aipt2's line-7
     p95 of 6.08 s was its first, cold reply. Not a mind call: nothing is logged in the world or in calls. Each
-    server (url, model) once; a failure is printed and the world opens anyway. Returns (label, seconds|None).
+    server (url, model, provider pin) once; a failure is printed and the world opens anyway. Returns (label, seconds|None).
     `grammars` (text-1): (name, schema) pairs a structured mind is also asked once with, so the first private
     decision and the first typed answer don't pay their schema compile inside the reply the player waits on."""
     out, seen = [], set()
     for c in clients:
-        if c is None or not hasattr(c, "post") or (c.base_url, c.model) in seen:
+        if c is None or not hasattr(c, "post") or server_key(c) in seen:
             continue
-        seen.add((c.base_url, c.model))
+        seen.add(server_key(c))
         # The answer's own grammar for a structured mind, so its first reply doesn't pay the schema compile;
         # json_object for the narrator, as it asks (review of #89).
         fmt = ({"type": "json_schema", "json_schema": {"name": "answer", "schema": SCHEMAS["answer"], "strict": True}}
@@ -1926,8 +1924,9 @@ def main(argv=None):
         if args.reply_delays:
             with open(args.reply_delays) as f:
                 hold = ReplyHold(json.load(f), f"{args.seed}-{runner.sim.state['tick']}")
-    bound_calls(*(mind.clients() if kind == "llm" else ()), getattr(getattr(mind, "hear", None), "client", None),
-                getattr(narrator, "client", None))
+    clients = [*(mind.clients() if kind == "llm" else ()), getattr(narrator, "client", None)]
+    hear_client = getattr(getattr(mind, "hear", None), "client", None)
+    bound_calls(*clients, hear_client)
     if not args.no_warm_up:
         held = []
         if runner.sim._talk_held():  # text-1's two grammars, compiled before the first line is said
@@ -1949,9 +1948,8 @@ def main(argv=None):
             from .llm import schema_for
             from .minds import MindRequest
             held.append(("buy", schema_for(MindRequest("buy", 0, 0, "", "", {}))))
-        warm_up([*(mind.clients() if kind == "llm" else (None,)), getattr(narrator, "client", None),
-                 getattr(getattr(mind, "hear", None), "client", None)], grammars=held)
-    for c in (*(mind.clients() if kind == "llm" else ()), getattr(narrator, "client", None)):
+        warm_up([*clients, hear_client], grammars=held)
+    for c in clients:
         if c is not None and hasattr(c, "base_url"):
             runner._side("server", model=c.model, max_model_len=model_window(c))
     if routes is not None:

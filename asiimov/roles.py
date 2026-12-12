@@ -5,14 +5,20 @@
 routes.json names a client for each role it routes; a role it leaves out stays on the world's own client:
 
     {"reading": {"url": "https://openrouter.ai/api", "model": "qwen/qwen4-35b-a3b", "key_env": "OPENROUTER_API_KEY",
-                 "body": {"reasoning": {"enabled": false}}, "verdict": "runs/ablate/x/verdict.json"},
+                 "llm_body": {"reasoning": {"enabled": false}, "provider": {"only": ["example"]}},
+                 "verdict": "runs/ablate/x/verdict.json"},
      "voice":   {"url": "...", "model": "...", "unchecked": "why this runs without a bench"}}
+
+llm_body (also spelled body) has the same server-only fields as live --llm-body. It replaces vLLM's
+template and priority for that role alone. A wrapper delegates clients() to its underlying LLMMind,
+world client first, and can prepare character prompts before calling that mind's decide().
 
 A route is earned, not declared. A reading route needs a verdict (python -m asiimov.ablate read) in which the same
 model, asked with the same body, the engine's own prompts and thinking as the route sends it, passed every reading
 bench. The other roles have no automatic bench yet (their quality needs blind graders, L51), so a route for one must
-say why it runs unchecked, the launch must pass --routes-unchecked (research worlds only: never --sandbox, and a world
-for joon's play takes one only on joon's word), and runner.jsonl records that. Keys come from the environment and are never written.
+say why it runs unchecked, the launch must pass --routes-unchecked (research worlds only, never --sandbox or
+--core-v2), and runner.jsonl records that. A world for joon's play takes one only on joon's word.
+Keys come from the environment and are never written.
 
 Client only, like answer_first and --profile: no world rule reads a route, every mind event records the model that
 answered, and replay serves the record. No --routes: every call is asked as before, byte for byte.
@@ -22,16 +28,19 @@ world's own client, or on --hear-url's where that is given. A route to another s
 lane (the lane the world client's size); a route to the world client's own server (the same endpoint, model and
 provider pin) shares the world's. An unchecked
 route may set its own transport: max_tokens, structured, template (vLLM's chat template arguments, thinking on or off).
-Every routed call is logged in runner.jsonl's `calls` lines with the model that answered.
+Each runner.jsonl `calls` line includes a by_role summary for that batch. For a whole session, pass
+the concatenated calls to llm.role_stats or read mind.stats()["by_role"]. Cache ratios use only prompts
+with reported cache counts. Leak counts flag responses matching phrases for review.
 """
 import hashlib
 import json
 import os
 
-from .llm import HEAR_KINDS, ROLE_KINDS, LLMMind
+from .llm import HEAR_KINDS, ROLE_KINDS, LLMMind, server_key, validate_server_body
 
 ROLES = tuple(ROLE_KINDS)
-FIELDS = {"url", "model", "key_env", "body", "temperature", "verdict", "unchecked", "max_tokens", "structured", "template"}
+FIELDS = {"url", "model", "key_env", "body", "llm_body", "temperature", "verdict", "unchecked",
+          "max_tokens", "structured", "template"}
 # A route's transport (Steering 2026-12-11 06:00Z, after the Neon audit): its own token room, structured output and
 # thinking switch (vLLM's chat template arguments; a hosted server's is in `body`). A verdict route asks as its bench
 # cell asked, so it takes none of these: they are for unchecked routes.
@@ -55,8 +64,17 @@ def load(path: str) -> dict:
             _bad(path, f"{role}: url and model are needed")
         if set(r) - FIELDS:
             _bad(path, f"{role}: unknown fields {sorted(set(r) - FIELDS)}")
-        if "body" in r and not isinstance(r["body"], dict):
-            _bad(path, f"{role}: body is an object")
+        if "llm_body" in r:
+            if "body" in r:
+                _bad(path, f"{role}: use only one of body and llm_body")
+            r["body"] = r.pop("llm_body")
+        if "body" in r:
+            try:
+                validate_server_body(r["body"])
+            except ValueError as e:
+                _bad(path, f"{role}: {e}")
+            if "template" in r:
+                _bad(path, f"{role}: a hosted body replaces the chat template")
         if "verdict" in r and "unchecked" in r:
             _bad(path, f"{role}: a verdict or a reason to run unchecked, not both")
         if "max_tokens" in r and not (isinstance(r["max_tokens"], int) and not isinstance(r["max_tokens"], bool)
@@ -99,17 +117,6 @@ def earned(verdict_path: str, role: str, model: str, body: dict | None) -> dict:
     _bad(verdict_path, f"no cell asked {model} with body {body or {}} and the engine's prompts")
 
 
-def _server_key(c: LLMMind) -> tuple:
-    """What one hold and lane guard: one model at one endpoint and one pinned provider (OpenRouter fronts many
-    backends at one URL; the model and the provider pin say which)."""
-    only = ((c.server or {}).get("provider") or {}).get("only")
-    return c.base_url, c.model, tuple(only) if isinstance(only, list) else None
-
-
-def _same_server(a: LLMMind, b: LLMMind) -> bool:
-    return _server_key(a) == _server_key(b)
-
-
 def _lane_size(mind: LLMMind) -> int:
     """The world client's plan lane size (0: no lane), for a route's lane of its own."""
     return mind.plan_lane if mind._lane is not None else 0
@@ -125,6 +132,8 @@ def apply(mind: LLMMind, path: str, unchecked_ok: bool = False) -> dict:
         _bad(path, f"unchecked routes ({', '.join(loose)}) are for research worlds only: launch with --routes-unchecked")
     with open(path, "rb") as f:
         rec = {"name": os.path.basename(path), "sha256": hashlib.sha256(f.read()).hexdigest(), "roles": {}}
+    mind = mind.clients()[0]  # install on the dispatcher even when a wrapper delegates attribute reads only
+    servers = {server_key(mind): mind}
     routes = {}
     for role, r in sorted(spec.items()):
         key = os.environ.get(r["key_env"]) if r.get("key_env") else None
@@ -144,12 +153,8 @@ def apply(mind: LLMMind, path: str, unchecked_ok: bool = False) -> dict:
         # provider pin) keeps its own (made above); one to the world client's own shares the world's (Review of #230, F2). A
         # gate profile's template is not carried: a profile is for its own model only.
         c.server = r.get("body")
-        if _same_server(c, mind):
-            c._hs, c._lane = mind._hs, mind._lane
-        for other in routes.values():  # two roles routed to one server share one hold and lane
-            if other is not c and _same_server(c, other) and other._hs is not mind._hs:
-                c._hs, c._lane = other._hs, other._lane
-                break
+        shared = servers.setdefault(server_key(c), c)
+        c._hs, c._lane = shared._hs, shared._lane
         c.thinking = r.get("template")
         kinds = how.get("kinds") or [k for k in ROLE_KINDS[role] if not (role == "reading" and k in HEAR_KINDS)]
         for k in kinds:
