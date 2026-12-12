@@ -41,7 +41,7 @@ from concurrent.futures import ThreadPoolExecutor
 from . import inhabitant, narrate, persist
 from .contracts import SLOTS, later_ok
 from .sim_base import _quotable
-from .llm import SCHEMAS
+from .llm import SCHEMAS, says_so_far
 from .minds import NoisyMind, ScriptMind, StubMind
 from .verbs import BUY_ACTS, STALL_ACTS, WORK_ACTS
 from .sim import (STRIDE, CONSENTS, ENGINE_VERSION, GO_ACTS, HAIL_ACTS, HAND_ACTS, OFFER_ACTS, THING_ACTS, PLAYER_ACTIONS, SAY_ACTS, SAY_MAX, SUB, TALK_DEFAULTS, TALK_MOVES, WALK_ACTS,
@@ -61,6 +61,9 @@ PULL_MIN_S = 1.0           # E3: an inhabitant's act runs the next tick at least
 MAX_FRAME = 1 << 20        # client frames
 BACKLOG_CHUNK = 500        # events per backlog message
 SEND_QUEUE = 4096          # messages a slow client may fall behind before it is dropped
+SPEAK_EVERY_S = 0.05      # alive-1: a streamed answer's words go out at most this often (and once more when the call ends)
+NOTICE_S = 45.0           # alive-1: a villager notices the same newcomer at most once this many seconds
+NOTICE_MAX = 2            # alive-1: and at most this many villagers notice at once
 LIVE_CALL_S = 60.0         # 73 (Steering 2026-12-06): a live model call's whole wall time, 2 tries, drip included;
                            # about 3x the slowest successful call of the 62 and 67 playtests (6.2 s), floored at 60
 
@@ -121,7 +124,13 @@ class LiveRunner:
         # early(iid, ack, events): set by the Hub. An intent scheduled before the tick is acked at the fixed
         # point too, with its receipt, not at the tick's end (E4).
         self.early = None
+        # alive-1: speak(who, to, text, done, tick), set by the Hub: the words of an answer to the inhabitant as the
+        # model writes them. Each mind client that can stream is given _speaking; the world log never sees it.
+        self.speak = None
         self._ahead_n = 0  # alive-1: the events _read_ahead has looked at
+        for c in self._clients():
+            if hasattr(c, "speaking"):
+                c.speaking = self._speaking
         self.failed = False  # a tick raised: its state may be half-applied, so close() takes no snapshot of it
         self._tick_n0 = len(self.sim.events)  # where the coming tick's events start: those taken early, then its step's
         self._calls_logged = {id(c): len(c.calls) for c in self._clients()}  # F5: each client's calls written so far
@@ -140,6 +149,26 @@ class LiveRunner:
         if getattr(self.mind, "calls", None) is None:
             return []
         return self.mind.clients() if hasattr(self.mind, "clients") else [self.mind]
+
+    def _speaking(self, req):
+        """alive-1: the tap for one mind call: for an answer to the inhabitant's own line, a callable the mind client
+        feeds with the reply's raw text so far, which passes on the `says` it holds (llm.says_so_far), at most every
+        SPEAK_EVERY_S and once more when the call ends (done). None for every other call. Runs on the call's thread."""
+        speak, inh = self.speak, self.inhabitant
+        if speak is None or inh is None or req.kind != "answer":
+            return None
+        me = inh["agent"]
+        if ((req.view or {}).get("occasion") or {}).get("who") != me or req.agent_id == me:
+            return None
+        who, tick, last = req.agent_id, req.tick, {"text": "", "t": 0.0}
+
+        def tap(raw: str, done: bool = False):
+            text = says_so_far(raw) if raw else ""
+            now = time.monotonic()
+            if done or (text != last["text"] and now - last["t"] >= SPEAK_EVERY_S):
+                last.update(text=text, t=now)
+                speak(who, me, text, done, tick)
+        return tap
 
     def _log_calls(self, tick: int):
         """F5 (Steering 2026-12-02, after the Build 1 AI playtest): every mind call that has finished since the last
@@ -527,9 +556,9 @@ class LiveRunner:
                 self.late_wake.wait(0.01)
 
     def _read_ahead(self, sim):
-        """alive-1 (latency): each line the inhabitant has said this tick so far has the readings its answer will ask
-        asked now (LLMMind.read_ahead), so they are back when the answer is asked a tick later. Only the mind client
-        sees this; the world asks what it always asked."""
+        """alive-1: each line the inhabitant has said this tick so far has the readings its answer will ask asked now
+        (LLMMind.read_ahead), so they are back when the answer is asked a tick later, and its words start then.
+        Only the mind client sees this; the world asks what it always asked."""
         read = getattr(self.mind, "read_ahead", None)
         p = sim.state.get("player")
         start = max(self._ahead_n, self._tick_n0)
@@ -843,6 +872,9 @@ class Conn:
         self.name = f"c{Conn.count}"
         self.writer, self.queue = writer, asyncio.Queue()
         self.scope, self.ready, self.closed, self.agent = None, False, False, None
+        # alive-1: the last view this inhabitant was sent (whom its say can reach, read without touching the world
+        # mid-tick), who was within reach in it, and when each villager last noticed it (wall seconds)
+        self.view, self.near, self.noticed = None, None, {}
         self.task = asyncio.ensure_future(self._pump())
 
     def send_raw(self, data: bytes):
@@ -881,7 +913,7 @@ class Hub:
     in the tick loop; a tick itself runs in a worker thread so the server keeps reading while it does."""
 
     def __init__(self, runner: LiveRunner, tps: float = 1.0, paused: bool = False, token: str | None = None,
-                 pull_min: float | None = PULL_MIN_S, narrator=None):
+                 pull_min: float | None = PULL_MIN_S, narrator=None, alive: bool = True):
         self.runner, self.tps, self.paused, self.token = runner, tps, paused, token
         # E3 (plan/readable-world-spec.md): an inhabitant's act pulls the next tick forward, at least
         # pull_min seconds after the last one started, instead of waiting out the pace. None: never.
@@ -908,6 +940,12 @@ class Hub:
         self.last = None  # when the last tick started (the loop's clock); None on start and on leaving pause
         self.early: dict = {}  # conn -> ids of events it got early this tick, left out of its tick message
         runner.early = self._early_scheduled
+        # alive-1 (joon 2026-12-11, "the world can feel alive in a split second"): instant reactions from the rules
+        # (`react`) and the answer's words as they are written (`speaking`). Screen only: never in the world log.
+        self.alive = alive
+        self.spoke: set = set()  # (who, tick) of answers whose first word has gone out
+        if alive:
+            runner.speak = self._speak
 
     async def handle(self, reader, writer):
         if not await handshake(reader, writer):
@@ -938,6 +976,8 @@ class Hub:
                 elif m is None or m.get("type") not in ("intent", "control"):
                     conn.send(msg("ack", id=None, status="rejected", reason="bad_message"))
                     continue
+                elif self.alive and conn.ready and conn.scope == "inhabitant" and m["type"] == "intent":
+                    self._react_say(conn, m)  # before it is queued: the listener turns as the line leaves
                 elif self.stepping and conn.scope == "inhabitant" and conn.ready and m["type"] == "intent" \
                         and m.get("verb") == "act":
                     self._late(conn, m)
@@ -997,6 +1037,8 @@ class Hub:
         if (evs or view is not None) and conn.scope == "inhabitant":
             tick = evs[0]["tick"] if evs else view["tick"]
             conn.send(msg("early", tick=tick, events=evs, **({} if view is None else {"view": view})))
+            if view is not None:
+                self._noticed(conn, view)
             self.early.setdefault(conn, set()).update(e["id"] for e in evs)
         conn.send(ack)
 
@@ -1041,8 +1083,11 @@ class Hub:
         if since > len(events):
             conn.close("bad_since")
             return
-        conn.send(self.runner.welcome(conn.scope, self.paused, self.tps))
+        w = self.runner.welcome(conn.scope, self.paused, self.tps)
+        conn.send(w)
         if conn.scope == "inhabitant":  # its own, the ones naming it and public ones; no co-presence history
+            conn.near = None
+            self._noticed(conn, w["view"], welcome=True)
             mine = [inhabitant.scrub(e, conn.agent, events) for e in event_dicts(events[since:])
                     if inhabitant.witnessed(e, conn.agent, set(), -1)]
             for i in range(0, len(mine), BACKLOG_CHUNK):
@@ -1052,6 +1097,75 @@ class Hub:
                 conn.send(msg("events", events=event_dicts(events[i:i + BACKLOG_CHUNK])))
         conn.ready = True
         self.runner._side("client", client=conn.name, scope=conn.scope, since=since)
+
+    # ------------------------------------------------------------------ alive-1: what the screen gets at once
+    @staticmethod
+    def _reach(view: dict) -> dict:
+        """{id: name} of the awake villagers a view says the body can speak to: those here with it, and those in
+        sight within reach (reach-1)."""
+        out = {p["id"]: p["name"] for p in view.get("present", []) if not p.get("asleep")}
+        out.update({p["id"]: p["name"] for p in view.get("seen", []) if p.get("reach") and not p.get("asleep")})
+        return out
+
+    def _react(self, conn: "Conn", who: int, name: str, act: str, **extra):
+        conn.send(msg("react", who=who, name=name, to=conn.agent, act=act, **extra))
+        self.runner._side("react", who=who, act=act, client=conn.name, **extra)
+
+    def _react_say(self, conn: "Conn", m: dict):
+        """A say leaving the inhabitant: the one it is said to turns and listens (`listens`) until its words come,
+        and anyone else in reach whose name the line holds looks up (`looks`). From the last view sent, so nothing
+        here reads the world while a tick runs; a line the engine then refuses has its ack say so as always."""
+        args = m.get("args") if m.get("verb") == "act" else None
+        if not isinstance(args, dict) or args.get("action") != "say" or conn.view is None:
+            return
+        reach, to, text = self._reach(conn.view), args.get("target"), args.get("text")
+        if not _is_int(to) or to not in reach or not isinstance(text, str) or not text.strip():
+            return
+        self._react(conn, to, reach[to], "listens")
+        low = text.lower()
+        for o, name in reach.items():
+            first = name.split()[0].lower()
+            if o != to and any(w.strip(".,!?;:'\"") == first for w in low.split()):
+                self._react(conn, o, name, "looks")
+
+    def _noticed(self, conn: "Conn", view: dict, welcome: bool = False):
+        """Villagers who come within reach of the inhabitant glance its way (`notices`), at most NOTICE_MAX at once
+        and each at most every NOTICE_S. On the welcome, those already around it do."""
+        conn.view = view
+        if not self.alive:
+            return
+        reach = self._reach(view)
+        before, conn.near = conn.near, set(reach)
+        new = [o for o in sorted(reach) if (before is None or o not in before)]
+        now, n = time.monotonic(), 0
+        for o in new:
+            if n >= NOTICE_MAX or now - conn.noticed.get(o, -NOTICE_S) < NOTICE_S:
+                continue
+            conn.noticed[o] = now
+            n += 1
+            self._react(conn, o, reach[o], "notices", **({"welcome": True} if welcome else {}))
+
+    def _speak(self, who: int, to: int, text: str, done: bool, tick: int):
+        """From a mind call's thread: an answer's words so far, sent on the loop."""
+        loop = self.loop
+        if loop is not None:
+            loop.call_soon_threadsafe(self._speak_now, who, to, text, done, tick)
+
+    def _speak_now(self, who: int, to: int, text: str, done: bool, tick: int):
+        name = self.runner.sim.state["agents"][who]["name"]
+        sent = False
+        for c in self.conns:
+            if c.ready and c.scope == "inhabitant" and c.agent == to:
+                c.send(msg("speaking", who=who, name=name, to=to, text=text, done=done, tick=tick))
+                sent = True
+        key = (who, tick)
+        if sent and text and key not in self.spoke:
+            self.spoke.add(key)
+            self.runner._side("speaking", who=who, tick=tick, first=True)
+        if done:
+            self.spoke.discard(key)
+            if sent:
+                self.runner._side("speaking", who=who, tick=tick, done=True, chars=len(text))
 
     def _control(self, conn: Conn, m: dict):
         op, tps = m.get("op"), m.get("tps")
@@ -1128,7 +1242,9 @@ class Hub:
             for c in self.conns:
                 if c.ready and c.scope == "inhabitant":
                     sent = early.get(c, ())
-                    c.send(self.runner.inhabitant_tick(tick, [e for e in dicts if e["id"] not in sent], c.agent))
+                    it = self.runner.inhabitant_tick(tick, [e for e in dicts if e["id"] not in sent], c.agent)
+                    c.send(it)
+                    self._noticed(c, it["view"])
                 elif c.ready:
                     c.send(text)
             for ack in acks:
@@ -1222,9 +1338,9 @@ class ReplyHold:
 
 async def serve(runner: LiveRunner, host: str = "127.0.0.1", port: int = 8765, tps: float = 1.0,
                 paused: bool = False, started=None, token: str | None = None, pull_min: float | None = PULL_MIN_S,
-                narrator=None, reply_hold=None):
+                narrator=None, reply_hold=None, alive: bool = True):
     """Run the hub until cancelled. `started(port, hub)` is called once the socket listens."""
-    hub = Hub(runner, tps, paused, token, pull_min, narrator)
+    hub = Hub(runner, tps, paused, token, pull_min, narrator, alive)
     hub.reply_hold = reply_hold
     server = await asyncio.start_server(hub.handle, host, port, limit=1 << 16)
     if started:
@@ -1640,6 +1756,10 @@ def main(argv=None):
     ap.add_argument("--narrate-model")
     ap.add_argument("--narrate-key")
     ap.add_argument("--no-warm-up", action="store_true", help="skip the one short call to each model server at start")
+    ap.add_argument("--alive", choices=["on", "off"], default="on",
+                    help="alive-1: the inhabitant's screen gets `react` at once (the one spoken to listens, a villager "
+                         "coming within reach notices) and an answer's words as the model writes them (`speaking`). "
+                         "Screen only: the world log is the same either way. off: neither")
     ap.add_argument("--routes", help="roles: a routes.json sending a role of calls (reading, decide, voice, turn) to a "
                                      "model of its own (asiimov.roles); a reading route needs a passing ablate verdict")
     ap.add_argument("--routes-unchecked", action="store_true", help="roles: allow routes with no bench (decide, voice, "
@@ -1886,7 +2006,7 @@ def main(argv=None):
             print(f"stepped to tick {runner.sim.state['tick']}", file=sys.stderr, flush=True)
         asyncio.run(serve(runner, args.host, args.port, args.tps, args.paused, token=args.token,
                           pull_min=None if args.pull_min < 0 else args.pull_min, narrator=narrator,
-                          reply_hold=hold))
+                          reply_hold=hold, alive=args.alive == "on"))
     except KeyboardInterrupt:
         pass
     finally:

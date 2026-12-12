@@ -7,6 +7,7 @@ world still validates every field and issues receipts, because a schema can't ch
 """
 import http.client
 import json
+import re
 import socket
 import threading
 import time
@@ -334,7 +335,79 @@ class _opened:
                 self.cut.timer.cancel()
 
 
-AHEAD_KINDS = ("owe", "buy")  # alive-1: the readings of a player's line that an answer asks one after another
+def _streamed(resp, on_text) -> dict:
+    """alive-1: a server-sent-events completion (vLLM's and OpenRouter's `stream`) read line by line and put back
+    together as the one completion a plain call returns: the content, the last finish_reason, the usage and model.
+    on_text(content so far) after each piece. Comment lines (OpenRouter's ": OPENROUTER PROCESSING") are skipped."""
+    parts, finish, usage, model = [], None, None, None
+    for raw in resp:
+        line = raw.decode("utf-8", "replace").strip()
+        if not line.startswith("data:"):
+            continue
+        payload = line[5:].strip()
+        if payload == "[DONE]":
+            break
+        chunk = json.loads(payload)
+        if not isinstance(chunk, dict):
+            raise ValueError(f"bad stream chunk: {payload[:200]}")
+        if "error" in chunk:
+            raise ValueError(f"stream error: {str(chunk['error'])[:200]}")
+        model = chunk.get("model", model)
+        if isinstance(chunk.get("usage"), dict):
+            usage = chunk["usage"]
+        for ch in chunk.get("choices") or []:
+            piece = (ch.get("delta") or {}).get("content")
+            if isinstance(piece, str) and piece:
+                parts.append(piece)
+                on_text("".join(parts))
+            if ch.get("finish_reason"):
+                finish = ch["finish_reason"]
+    if finish is None and not parts:
+        raise ValueError("a stream that ended with no words and no finish")
+    out = {"choices": [{"message": {"content": "".join(parts)}, "finish_reason": finish}]}
+    if model is not None:
+        out["model"] = model
+    if usage is not None:
+        out["usage"] = usage
+    return out
+
+
+_SAYS = re.compile(r'"says"\s*:\s*"')
+_ESC = {'"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
+
+
+def says_so_far(raw: str) -> str:
+    """alive-1: the `says` field of an answer's JSON as far as it has been written, decoded: '' until the field
+    opens. A half-written escape at the end is left off until it is whole."""
+    m = _SAYS.search(raw)
+    if m is None:
+        return ""
+    out, i, n = [], m.end(), len(raw)
+    while i < n:
+        c = raw[i]
+        if c == '"':
+            break
+        if c == "\\":
+            if i + 1 >= n:
+                break
+            e = raw[i + 1]
+            if e == "u":
+                if i + 6 > n:
+                    break
+                try:
+                    out.append(chr(int(raw[i + 2:i + 6], 16)))
+                except ValueError:
+                    break
+                i += 6
+                continue
+            out.append(_ESC.get(e, e))
+            i += 2
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
 AHEAD_KEEP_S = 120.0  # alive-1: a reading asked ahead and not taken in this long is dropped
 
 
@@ -401,8 +474,11 @@ class LLMMind:
         # roles: an unchecked route's chat template arguments for its calls (thinking on, say) in place of thinking off.
         # None: thinking off, as every call before. Recorded in `sampling` where set, so a world log names it.
         self.thinking: dict | None = None
-        # alive-1 (latency): readings asked ahead (read_ahead), by (kind, prompt hash): {key: (future, when)}. A reading
-        # asked later with the same prompt and no seed of its own takes the future's reply instead of a call of its own.
+        # alive-1: speaking(req) -> a callable taking the reply's text so far, or None. Set by a live world (live.py), so
+        # the words of an answer to the player reach the screen as the model writes them. None: no call streams.
+        self.speaking = None
+        # alive-1: readings asked ahead (read_ahead), by (kind, prompt hash): {key: (future, when)}. A reading asked
+        # later with the same prompt and no seed of its own takes the future's reply instead of a call of its own.
         self._ahead: dict = {}
         self._ahead_lock = threading.Lock()
         self._ahead_pool = None
@@ -457,7 +533,12 @@ class LLMMind:
                 "name": req.kind, "schema": schema_for(req), "strict": True}}
         return self.served(b)
 
-    def post(self, path: str, body: dict) -> dict:
+    def post(self, path: str, body: dict, on_text=None) -> dict:
+        """One completion. With `on_text` (alive-1: the answer to a player's line), it is asked as a stream and
+        on_text(content so far) is called as the words come; what comes back is the same completion, assembled, so
+        nothing downstream knows it streamed. A try that fails restarts the text from nothing."""
+        if on_text is not None:
+            body = {**body, "stream": True, "stream_options": {"include_usage": True}}
         data = json.dumps(body).encode()
         headers = {"Content-Type": "application/json", "User-Agent": "asiimov-mind/0.1"}
         if self.api_key:
@@ -470,7 +551,7 @@ class LLMMind:
             try:
                 r = urllib.request.Request(self.base_url + path, data=data, headers=headers)
                 with _opened(r, self.timeout, left) as resp:
-                    out = json.loads(resp.read())
+                    out = _streamed(resp, on_text) if on_text is not None else json.loads(resp.read())
                 if not isinstance(out, dict) or not out.get("choices"):
                     raise ValueError(f"no choices in server reply: {str(out)[:200]}")
                 # a 200 whose choices aren't a list of objects with a message object is a bad body too (retried),
@@ -677,12 +758,12 @@ class LLMMind:
                 self._hold.wait(min(end, calm if self._first == 0 else end) - now)
         return time.monotonic() - t
 
-    def read_ahead(self, who: str, to: str, line: str, agent_id: int, tick: int, kinds=AHEAD_KINDS) -> None:
-        """alive-1 (latency): the player's line has just been said. Ask now, off every path, the soul-free readings its
-        answer will ask a tick later (owe_prompt, buy_prompt: the line alone, temperature 0, the prompt's own seed).
-        The answer's call then finds each asked or done, instead of asking them one after another in front of its
-        words. The request is the one the answer would send, so its reply is too; a reading the answer never asks is
-        a small call spent (in `calls` with the rest). Timing only: the world log is the same either way."""
+    def read_ahead(self, who: str, to: str, line: str, agent_id: int, tick: int, kinds=("owe", "buy")) -> None:
+        """alive-1: the player's line has just been said: ask now, off every path, the soul-free readings its answer
+        will ask a tick later (owe_prompt, buy_prompt: the line alone, temperature 0, the prompt's own seed). The
+        answer's call then finds each one asked or done, instead of asking them one after another in front of its
+        words. The request is the one the answer would send, so its reply is too; a reading the answer never asks
+        is a small call spent (and in `calls` with the rest)."""
         prompts = {"owe": owe_prompt, "buy": buy_prompt}
         now = time.monotonic()
         with self._ahead_lock:
@@ -698,7 +779,7 @@ class LLMMind:
                     self._ahead[key] = (self._ahead_pool.submit(self._ask, req, True), now)
 
     def _ask(self, req: MindRequest, fresh: bool = False) -> MindReply:
-        if not fresh and req.seed is None and req.kind in AHEAD_KINDS and self._ahead:
+        if not fresh and req.seed is None and req.kind in ("owe", "buy") and self._ahead:
             with self._ahead_lock:
                 got = self._ahead.pop((req.kind, req.prompt_hash), None)
             if got is not None:
@@ -707,6 +788,9 @@ class LLMMind:
         if routed is not None and routed is not self:
             return routed._ask(req)
         body = self.body(req)
+        # alive-1: the live server's tap for the words of an answer to the player, shown as they are written. Timing
+        # only: the body's `stream` is not in `sampling`, and the reply is the same completion, so the log is unchanged
+        tap = self.speaking(req) if self.speaking is not None and req.kind == "answer" else None
         lane = self._lane if req.kind in LANE_KINDS else None
         first = self.answer_hold and req.kind in FIRST_KINDS
         held = self._held() if self.answer_hold and not first else None
@@ -718,7 +802,12 @@ class LLMMind:
                 self._first += 1
         try:
             t0 = time.monotonic()
-            resp = self.post("/v1/chat/completions", body)
+            try:
+                resp = self.post("/v1/chat/completions", body, tap)
+            except BaseException:
+                if tap is not None:
+                    tap("", True)  # alive-1: no words came of it: whatever was shown is taken back
+                raise
             dt = time.monotonic() - t0
         finally:
             if first:
@@ -731,6 +820,8 @@ class LLMMind:
         choice = resp["choices"][0]
         text = choice["message"].get("content")
         text = text if isinstance(text, str) else ""  # null (or a non-string) content: no words, as None always was
+        if tap is not None:
+            tap(text, True)
         usage = resp.get("usage") if isinstance(resp.get("usage"), dict) else {}
         self.calls.append({"kind": req.kind, "latency_s": round(dt, 4),
                            "prompt_tokens": usage.get("prompt_tokens"),
