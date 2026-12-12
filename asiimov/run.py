@@ -14,12 +14,21 @@ from . import persist
 from .goods import stake as goods_stake
 from .memory import render_files
 from .metrics import summarize
-from .llm import LLMMind
+from .llm import LLMMind, validate_server_body
 from .minds import NoisyMind, StubMind
 from .sim import ORDERS, TICKS_PER_DAY
 
 
 POD_DIR = os.path.join(os.path.dirname(__file__), "..", "runs", "pods")
+
+
+def add_memory_args(ap):
+    ap.add_argument("--mind-memory", choices=("off", "fastweight", "consolidated", "v3"),
+                    type=lambda value: "off" if value == "none" else value,
+                    help="LLM memory (default off, fastweight with --core-v2)")
+    ap.add_argument("--v3-no-static-prefix", action="store_true", help="omit the shared v3 system message")
+    ap.add_argument("--v3-echo-window", type=int, default=12, help="recent spoken lines to compare within 4500 bytes (0 disables)")
+    ap.add_argument("--v3-no-salt", action="store_true", help="omit the v3 situation reminder")
 
 
 def llm_from_args(args) -> tuple[LLMMind, dict | None]:
@@ -35,16 +44,32 @@ def llm_from_args(args) -> tuple[LLMMind, dict | None]:
         raise SystemExit("LLM mind needs --pod, or --llm-url and --llm-model")
     mem = getattr(args, "mind_memory", None)
     if mem is None:
-        mem = "fastweight" if getattr(args, "core_v2", False) else "none"
-    cls = LLMMind
+        mem = "fastweight" if getattr(args, "core_v2", False) else "off"
+    cls, options = LLMMind, {}
     if mem == "fastweight":
         from .mind_fastweight import FastWeightLLMMind
         cls = FastWeightLLMMind
+    elif mem == "consolidated":
+        from .mind_consolidation import ConsolidatedLLMMind
+        cls = ConsolidatedLLMMind
+    elif mem == "v3":
+        from .mind_v3 import MindV3LLMMind
+        cls = MindV3LLMMind
+        options = dict(static_prefix=not getattr(args, "v3_no_static_prefix", False),
+                       echo_window=getattr(args, "v3_echo_window", 12),
+                       situational_salt=not getattr(args, "v3_no_salt", False))
+        if options["echo_window"] < 0:
+            raise SystemExit("--v3-echo-window must be nonnegative")
     mind = cls(url, model, api_key=key, temperature=getattr(args, "temperature", 0.7),
                answer_first=getattr(args, "answer_first", False),
                plan_lane=getattr(args, "plan_lane", 0) or 0,
-               answer_hold=getattr(args, "answer_hold", False))
+               answer_hold=getattr(args, "answer_hold", False), **options)
     mind.server = getattr(args, "llm_body", None)
+    if mind.server is not None:
+        try:
+            validate_server_body(mind.server)
+        except ValueError as e:
+            raise SystemExit(f"--llm-body: {e}") from e
     return mind, rec
 
 
@@ -53,8 +78,7 @@ def main():
     ap.add_argument("--agents", type=int, default=100)
     ap.add_argument("--days", type=int, default=None, help="world length (default 3; on --resume, the planned length)")
     ap.add_argument("--seed", type=int, default=1)
-    ap.add_argument("--mind-memory", choices=["none", "fastweight"], default=None,
-                    help="LLM memory (default fastweight with --core-v2, otherwise none)")
+    add_memory_args(ap)
     ap.add_argument("--mind", choices=["stub", "noisy", "llm"], default=None, help="default stub; on --resume, the run's")
     ap.add_argument("--fire", type=str, default=None, help="player fire as FAMILY@DAY, e.g. 3@1")
     ap.add_argument("--goods", action="store_true", help="economy-1, a new world only: trade inputs are goods "
