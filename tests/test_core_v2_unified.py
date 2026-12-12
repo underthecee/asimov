@@ -1,11 +1,12 @@
 """Run the live Core v2 preset through the real ledger, restart it mid-confirmation and replay from disk."""
 import hashlib
 import json
+import sys
 from collections import Counter
 
 import pytest
 
-from asiimov import acts, live, persist
+from asiimov import acts, live, persist, run
 from asiimov.events import read_jsonl, write_jsonl
 from asiimov.interpret import INTERPRET_LINE, NO_PLACE, OFF_LIST
 from asiimov.invariants import (Checker, acts_violations, cause_violations, deal_violations, paid_violations,
@@ -150,7 +151,8 @@ def check_story(sim):
     sold = at(DAY + 87, "deal", move="wants_to_buy_food", ok=True)
     assert sale.id in sold.parents and sold.data["coin"] == sale.data["price"]
     assert at(DAY + 56, "receipt", why="gave", to=3).data["coin"] == 1
-    assert not at(DAY + 64, "receipt", why="no food to give", to=3).data["ok"]
+    refused = at(DAY + 64, "receipt", why="no food to give", to=3)
+    assert not refused.data["ok"] and sim._of_player_act(refused.id)
 
     denied = at(DAY + 66, "ask", action="sayback")
     assert denied.id in at(DAY + 67, "sayback_closed", why="declined").parents
@@ -254,10 +256,23 @@ def test_engine_130_controls(tmp_path, monkeypatch):
     assert digest(sandbox) == "58986e81045b88ab575f6bfc01a5d7a73dc836023834f659b327f573e0232334"
 
 
-def play_lines(tmp_path, monkeypatch, lines, *, chip=False):
+def test_batch_and_live_start_the_same_world(tmp_path, monkeypatch):
+    flags = ["--core-v2", "--living-who", "3"]
+    sim = launch(tmp_path / "live", monkeypatch, 33, "shuffle", *flags)
+    assert len(sim.state["stakes"]["living"]["who"]) == 3
+    sim.run(1)
+    sim.finish()
+    write_jsonl(sim.events, tmp_path / "live.jsonl")
+    monkeypatch.setattr(sys, "argv", ["run", *flags, "--agents", "25", "--seed", "33", "--order", "shuffle",
+                                     "--days", "1", "--out", str(tmp_path / "batch")])
+    run.main()
+    assert (tmp_path / "live.jsonl").read_bytes() == (tmp_path / "batch" / "events.jsonl").read_bytes()
+
+
+def play_lines(tmp_path, monkeypatch, lines, *, chip=False, flags=("--core-v2",)):
     """One held speaker in the plaza. Keep the ledger and every receipt real."""
     monkeypatch.setattr(persist, "generate_population", population)
-    sim = launch(tmp_path / "pair", monkeypatch, 1, "shuffle", "--core-v2")
+    sim = launch(tmp_path / "pair", monkeypatch, 1, "shuffle", *flags)
     sim.mind = Script()
     check = Checker(sim)
     for tick in range(54):
@@ -273,6 +288,16 @@ def play_lines(tmp_path, monkeypatch, lines, *, chip=False):
     sim.finish()
     assert replay(sim.events).state_hash() == sim.state_hash()
     return sim, sim.events[first:]
+
+
+def test_chips_leave_no_gift_marker_without_typed_hands(tmp_path, monkeypatch):
+    flags = ("--interpret", "--twoway", "--typed", "--typed-answers", "--talk-acts",
+             "--sayback", "--consent", "private", "--contracts", "--hold", "--hold-free")
+    sim, events = play_lines(tmp_path, monkeypatch, [("Good morning!", CHAT)], chip=True, flags=flags)
+    reading, = [e for e in events if e.kind == "mind_interpret" and e.data["attempt"] == INTERPRET_LINE]
+    assert "tapped" not in reading.data and not typed_violations(sim)
+    monkeypatch.setitem(reading.data, "tapped", ["coin"])
+    assert typed_violations(sim)
 
 
 def test_rejected_readings_never_send_a_gift_or_decide_an_ask(tmp_path, monkeypatch):

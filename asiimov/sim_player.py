@@ -13,7 +13,7 @@ from .verbs import (
 )
 from .worldmap import on_map
 from .contracts import later_ok
-from .sim_typed import READ_EVENTS
+from .sim_typed import typed_gift
 from .sim_base import IDLE_TICKS, SAY_MAX, SUB, TALK_MOVES, TICKS_PER_DAY, _is_int, offer_empty, offer_side_ok
 
 
@@ -90,7 +90,7 @@ class Player:
         if event is None or self.events[event].kind != "receipt" or not self.events[event].parents:
             return False
         p = self.events[self.events[event].parents[0]]
-        return p.kind == "act" and p.origin == "player" or p.kind in READ_EVENTS
+        return p.kind == "act" and p.origin == "player" or p.kind == "mind_yesno" or typed_gift(p) is not None
 
     def _idle(self, a: dict) -> bool:
         """The possessed body has had no order (possess or act) for IDLE_TICKS: its own mind deliberates

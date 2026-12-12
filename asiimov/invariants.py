@@ -2976,8 +2976,10 @@ def typed_violations(sim: Sim, start: int = 0, taps: Taps | None = None) -> list
             lines[e.parents[0]] += 1
         if taps is not None:
             taps.see(e, events)
-            if (e.kind == "mind_hands" or direct) and e.parents and d.get("tapped") != taps.lines.get(e.parents[0]):
-                out.append(f"event {e.id}: a reading whose `tapped` isn't what a chip last handed {e.actor}")
+            if (e.kind == "mind_hands" or direct) and e.parents:
+                prior = taps.lines.get(e.parents[0]) if talk["hands"] else None
+                if d.get("tapped") != prior:
+                    out.append(f"event {e.id}: a reading whose `tapped` isn't what a chip last handed {e.actor}")
         if direct:
             said = events[e.parents[0]] if e.parents else None
             if said is None or said.kind != "said" or e.parents != [d.get("line")] or said.tick != e.tick \
