@@ -110,6 +110,9 @@ def test_history_survives_sleep_midnight_and_snapshot(tmp_path, monkeypatch):
     assert any(e.kind == "sleep" and e.actor == t["id"] for e in sim.events)
     block = sim._feel_block(t, me["id"])
     assert f"Lifetime from {me['name']} to you — gifts 3, loans 0, promises broken 1, made good 1." in block
+    # Only one coin was still due at noon. The other coin had already moved.
+    assert "did not hand you the remaining 1 coin" in block
+    assert "handed you the remaining 1 coin" in block
     assert block.count("(yesterday)") == 4 and block.count("gave you 1 coin") == 2
     assert [x[1] for x in t["life"]["causes"][str(me["id"])]] == ["gift", "gift", "let_down", "repaid"]
     assert feel_violations(sim) == []
