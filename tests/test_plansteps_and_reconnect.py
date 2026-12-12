@@ -241,6 +241,33 @@ def verify_trial(tmp_path, seed, order, **flags):
     return run.sim.events
 
 
+def test_reserved_pair_waits_only_for_the_filed_turn(tmp_path):
+    run = trial(tmp_path / "pair", 17, "id", plan_steps=True)
+    run.advance(202)
+    sim = run.sim
+    trigger = next(e for e in sim.events if e.kind == "trigger" and e.data["when"] == "step" and e.tick == 201)
+    busy, = [e for e in sim.events if e.kind == "receipt" and e.parents[1:] == [trigger.id]]
+    assert busy.data == dict(action="say", ok=False, why="busy", to=trigger.actor)
+    it = sim.state["agents"][trigger.actor]["intent"]
+    assert it.pop("step_turn") == trigger.id
+    assert wants_violations(sim)
+    it["step_turn"] = trigger.id
+    run.advance(203)
+    wait, = [e for e in sim.events if e.kind == "step_wait"]
+    assert wait.parents == [trigger.id] and wait.tick == trigger.tick + 1 and wait.actor == trigger.data["who"]
+    assert any(e.kind == "intent_step" and e.parents == trigger.parents for e in sim.events)
+    assert not wants_violations(sim)
+    for e in (busy, wait):
+        sim.events[e.id] = replace(e, parents=e.parents[:-1])
+        assert wants_violations(sim)
+        sim.events[e.id] = e
+    sim.events.append(replace(wait, id=len(sim.events)))
+    assert wants_violations(sim)
+    sim.events.pop()
+    run.finish()
+    assert replay(sim.events).state_hash() == sim.state_hash()
+
+
 def test_replaced_plan_cannot_be_completed_by_an_old_turn(tmp_path):
     sim, check = encounter("give_coin", delayed=True)
     assert check.step([dict(kind="fire", family=0)]) == []
@@ -311,7 +338,7 @@ class Quiet(StubMind):
         return super().decide(req)
 
 
-def at_home(pressure=300, speakers=(1,), until=4 * DAY, everyone=False, work=False):
+def at_home(pressure=300, speakers=(1,), until=4 * DAY, everyone=False, work=False, promise=False):
     pop = generate_population(1, 4)
     for a in pop["agents"]:
         a["start"]["food"] = 40
@@ -321,12 +348,19 @@ def at_home(pressure=300, speakers=(1,), until=4 * DAY, everyone=False, work=Fal
         a["traits"]["extraversion"] = 400
     cfg = living_stake(pop, 1, 0 if everyone else [0], "wants", proactive=True)
     pop["stakes"] = {**DEFAULT_STAKES, "living": cfg}
+    if promise:
+        pop["stakes"]["contracts"] = {"cause": 1, "window": 11}
     sim = Sim(1, 4, Quiet(work), genesis=pop)
     check = Checker(sim)
     acts = {}
     for i, speaker in enumerate(speakers):
         acts[50 + 4 * i] = [dict(kind="possess", agent=speaker), dict(kind="act", action="say", target=0, text="Hi.")]
         acts[52 + 4 * i] = [dict(kind="release")]
+    if promise:
+        acts[186] = [dict(kind="possess", agent=0)]
+        acts[187] = [dict(kind="act", action="offer", target=2, give={}, want={},
+                          later=dict(give={"coin": 1}, want={}, due=216))]
+        acts[188] = [dict(kind="release")]
     for tick in range(until):
         assert check.step(acts.get(tick, [])) == []
     return sim
@@ -344,6 +378,16 @@ def test_healthy_reconnect_is_one_turn_per_exchange_at_a_full_day(tmp_path):
     assert trigger.tick == last.tick + DAY and trigger.data["pressure"] == 300
     assert not [e for e in sim.events if e.kind in ("contract", "spoke") or "aim" in e.data]
     assert all(a["inv"]["food"] and not a["life"]["aims"] for a in sim.state["agents"])
+    exact(sim, tmp_path)
+
+
+def test_reconnect_waits_for_a_funded_promise_before_the_delivery_window(tmp_path):
+    sim = at_home(speakers=(1, 1), until=220, promise=True)
+    trigger, = reconnects(sim)
+    kept, = of(sim, "kept")
+    first = sim.events[trigger.data["cites"]].tick + DAY
+    assert 216 - sim._life()["soon"] <= first < of(sim, "deciding")[0].tick
+    assert kept.id < trigger.id and kept.tick == trigger.tick
     exact(sim, tmp_path)
 
 
