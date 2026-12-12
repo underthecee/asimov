@@ -74,7 +74,8 @@ GIVE_GOOD = {"give_food": "food", "give_coin": "coin"}  # part B: the good a giv
 COUNT_MAX = 999
 # Phase 4 step 1 (key `cause`): what a `resolved` event may give as the cause of a villager's keeping or letting go
 # of a promise. "chose": its own turn's `keep`; by its rule (_keep_cause) "word" (it keeps it), "clash" (an earlier
-# promise of its own holds it elsewhere at that hour), "hungry" (the food it owes is its last, and it is hungry) and
+# promise of its own holds it elsewhere at that hour), "hungry" (the food it owes is its last, it is hungry, and it
+# can't buy more: less coin than the stall's food price, or no food on the stall; Steering 2026-12-12 02:41Z) and
 # "grudge" (it can't stand the one it owes: Sim._notice's line). A word let go for a need or another promise is made
 # good after (_mend_will); one it chose to let go, or a grudge, is not made good by rule
 RESOLVED = ("chose", "word", "clash", "hungry", "grudge")
@@ -1177,8 +1178,10 @@ class Contracts:
     def _keep_cause(self, a: dict, b: dict, rec: dict, i: int) -> tuple[str, list, dict]:
         """Phase 4 step 1: a villager's rule for a promise it owes `b`, from what it holds, as (cause, cited events,
         detail): an earlier promise of its own at the same hour somewhere else or to someone else holds it there
-        ("clash", the other contract); the food it owes is its last and it is hungry past its hunger line ("hungry");
-        it can't stand `b` ("grudge", the event its feeling last moved on); else it keeps its word ("word")."""
+        ("clash", the other contract); the food it owes is its last, it is hungry past its hunger line, and it can't
+        buy more ("hungry": less coin than the stall's food price, or no food on the stall, which its `resolved`
+        carries; Steering 2026-12-12 02:41Z: one that can buy food goes the fetch way, _fetch); it can't stand `b`
+        ("grudge", the event its feeling last moved on); else it keeps its word ("word")."""
         c = rec["clauses"][i]
         if "at" in c:
             for r, j in self._owed(a["id"]):
@@ -1186,9 +1189,11 @@ class Contracts:
                 if r["id"] < rec["id"] and "at" in x and abs(x["at"] - c["at"]) < LAST_HOUR and x.get("will", 1) \
                         and (x.get("place"), x["to"]) != (c.get("place"), c["to"]):
                     return "clash", [r["id"]], {"with": r["id"]}
-        food = c["what"].get("food", 0)
-        if food and a["inv"]["food"] <= food and a["needs"]["hunger"] >= 550 + a["cognition"]["deliberation_threshold"] // 3:
-            return "hungry", [], {"hunger": a["needs"]["hunger"], "food": a["inv"]["food"]}
+        food, coin, price, stall = c["what"].get("food", 0), a["inv"]["coin"], self._price(), self.state["market_food"]
+        if food and a["inv"]["food"] <= food and a["needs"]["hunger"] >= 550 + a["cognition"]["deliberation_threshold"] // 3 \
+                and (coin < price or stall < 1):
+            return "hungry", [], {"hunger": a["needs"]["hunger"], "food": a["inv"]["food"], "coin": coin, "price": price,
+                                  "stall": stall}
         rel = a["relationships"].get(str(b["id"]), {})
         if rel.get("affinity", 0) <= GRUDGE:
             return "grudge", [rel["cause"]] if isinstance(rel.get("cause"), int) else [], {"affinity": rel["affinity"]}

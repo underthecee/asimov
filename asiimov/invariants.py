@@ -1581,7 +1581,9 @@ def cause_violations(events: list[Event], start: int = 0, carry: dict | None = N
     a player's own no-show (its half of a meeting, or its own word while it holds the body), which is the engine's
     verdict on the player and carries no decision. A possess takes a decision about the player's own word back
     (Contracts._own_word_back): from then that clause may be put to the body and decided once more. It holds a rule's
-    cause to its kind, its cites and a grudge's affinity, not to the state the rule read, which the log doesn't carry. A world without the key has neither event. Read from the log's start (or where `carry` left off); events from `start` on
+    cause to its kind, its cites, a grudge's affinity and a hunger's want of food (less coin than the stall's price,
+    or none on the stall, as its `resolved` gives them: Steering 2026-12-12 02:41Z), not to the state the rule read,
+    which the log doesn't carry. A world without the key has neither event. Read from the log's start (or where `carry` left off); events from `start` on
     are reported."""
     out = []
     c = carry if carry is not None else {}
@@ -1640,7 +1642,9 @@ def cause_violations(events: list[Event], start: int = 0, carry: dict | None = N
                     and (rest == [] if cause in ("word", "hungry") else
                          len(rest) == 1 and rest[0] < key[0] and events[rest[0]].kind == "contract" if cause == "clash"
                          else len(rest) <= 1) \
-                    and (cause != "grudge" or isinstance(d.get("affinity"), int) and d["affinity"] <= GRUDGE)
+                    and (cause != "grudge" or isinstance(d.get("affinity"), int) and d["affinity"] <= GRUDGE) \
+                    and (cause != "hungry" or all(isinstance(d.get(k), int) for k in ("coin", "price", "stall"))
+                         and (d["coin"] < d["price"] or d["stall"] < 1))
             if not ok:
                 bad = f"a promise decided as the log doesn't give: {d}"
             decided[key] = e
