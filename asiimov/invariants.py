@@ -995,6 +995,130 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
     return out
 
 
+PAID_GOOD = {"give_food": "food", "give_coin": "coin"}  # part B: the good a give hands over
+
+
+def _moved(events: list[Event], d: dict) -> dict:
+    """part B: what a `kept` or `mended` handed over itself: what it names (`gives`), less what the gives it names
+    (`payments`) paid toward it; a count paid in full is left out."""
+    left = dict(d["gives"])
+    for r in d.get("payments", ()):
+        x = events[r].data
+        left[PAID_GOOD[x["action"]]] = left.get(PAID_GOOD[x["action"]], 0) - x["pays"]
+    return {k: v for k, v in left.items() if v}
+
+
+class Debts:
+    """part B (Steering 2026-12-11 15:35Z), followed from the log: each clause of goods while it is open (`open`, by
+    (contract, clause): its by, to, due as the last `missed` moved it, and what it still owes) or broken and not
+    made good (`broken`, by breach), what still owes being its terms less the gives paid toward it (receipts with
+    `toward`, `paid`); and the body a player holds (`held`). Never a promise to come, nor one on the player's own
+    word (two-way's `tw`), which no give pays."""
+
+    def __init__(self):
+        self.n, self.open, self.broken, self.paid, self.held = 0, {}, {}, {}, None
+
+    def see(self, e: Event):
+        d, self.n = e.data, e.id + 1
+        if e.kind == "possess":
+            self.held = d["agent"]
+        elif e.kind == "release":
+            self.held = None
+        elif e.kind == "contract":
+            for i, c in enumerate(d["clauses"]):
+                if c["state"] == "open" and c["kind"] != "come" and "tw" not in c:
+                    self.open[(e.id, i)] = {"by": c["by"], "to": c["to"], "due": c["due"], "at": "at" in c,
+                                            "left": {k: v for k, v in c["what"].items() if v}}
+        elif e.kind == "missed" and d.get("due") is not None and (d["contract"], d["clause"]) in self.open:  # (a
+            # delivery that kept missing leaves the clause owed with no due time: the state keeps the last one)
+            self.open[(d["contract"], d["clause"])]["due"] = d["due"]
+        elif e.kind == "kept":
+            self.open.pop((d["contract"], d["clause"]), None)
+        elif e.kind == "breach":
+            x = self.open.pop((d["contract"], d["clause"]), None)
+            if x is not None:
+                self.broken[e.id] = {**x, "key": (d["contract"], d["clause"])}
+        elif e.kind == "mended":
+            self.broken.pop(d["breach"], None)
+        elif e.kind == "receipt" and "toward" in d:
+            key = tuple(d["toward"])
+            self.paid.setdefault(key, []).append(e.id)
+            x = self.open.get(key) or next((b for b in self.broken.values() if b["key"] == key), None)
+            if x is not None:
+                g = PAID_GOOD.get(d["action"])
+                x["left"][g] = x["left"].get(g, 0) - d.get("pays", 0)
+                x["left"] = {k: v for k, v in x["left"].items() if v}
+
+    def pick(self, by: int, to: int, g: str):
+        """The debt a give of good `g` by `by` to `to` pays toward, as Contracts._pay_pick picks it: the open clause
+        due soonest that still owes some `g` (never a promise to bring to a place and hour while it stands), else the
+        latest broken one not made good that does; (contract, clause) or None."""
+        due = sorted((x["due"], k[0], k[1]) for k, x in self.open.items()  # (a promise to bring is kept at its place)
+                     if x["by"] == by and x["to"] == to and not x["at"] and x["left"].get(g, 0) > 0)
+        if due:
+            return due[0][1], due[0][2]
+        bids = [b for b, x in self.broken.items() if x["by"] == by and x["to"] == to and x["left"].get(g, 0) > 0]
+        return self.broken[max(bids)]["key"] if bids else None
+
+    def left(self, key) -> dict | None:
+        x = self.open.get(key) or next((b for b in self.broken.values() if b["key"] == key), None)
+        return None if x is None else x["left"]
+
+
+def paid_violations(sim: Sim, start: int = 0, debts: Debts | None = None) -> list[str]:
+    """part B (Steering 2026-12-11 15:35Z, "plan-step gives"), from the log: a villager's give of a good it owes the
+    one it hands it to is paid toward that debt, picked in `settle`'s order among the debts that still owe that good
+    (Debts.pick; only within the good, since settle may hand another good first): its receipt says so (why
+    "paid", `toward` the clause, `pays` how much of it counted: all of it, up to what is still owed), and a give that
+    pays nothing (why "gave") is one of a good it doesn't owe them, or a body's a player holds, or a gift handed back
+    (Talk._buy_back, which cites the gift). A give that pays the last of a debt is followed at once by the `kept` (an
+    open clause) or the `mended` (a broken one) that cites it; every `kept` and `mended` names the gives that paid
+    toward it (`payments`), and one that hands nothing over itself is that one. And from the state: an open clause
+    of goods owes its terms less the gives paid toward it. `debts`: a Debts that has seen the log up to `start` (the
+    Checker's); made here when the whole log is read."""
+    events, out = sim.events, []
+    debts = Debts() if debts is None and start == 0 else debts
+    if debts is None:
+        return []
+    for e in events[debts.n:start]:
+        debts.see(e)
+    for e in events[start:]:
+        d = e.data
+        if e.kind == "receipt" and d.get("action") in PAID_GOOD and d["ok"] and d["why"] in ("gave", "paid"):
+            g = PAID_GOOD[d["action"]]
+            n, want = d.get(g), debts.pick(e.actor, d["to"], g) if e.actor != debts.held else None
+            if d["why"] == "gave":
+                handed_back = any(events[p].kind == "receipt" for p in e.parents[1:])
+                if want is not None and not handed_back:
+                    out.append(f"event {e.id}: a give of {g} toward nothing, from one who owes {d['to']} {g} ({want})")
+            else:
+                left = debts.left(tuple(d.get("toward", ()))) if want is not None else None
+                if want is None or tuple(d.get("toward", ())) != want or type(n) is not int \
+                        or d.get("pays") != min(n, (left or {}).get(g, 0)):
+                    out.append(f"event {e.id}: a give paid toward {d.get('toward')}, not the debt it pays ({want})")
+                else:
+                    rest = {k: v for k, v in left.items() if v - (d["pays"] if k == g else 0) > 0}
+                    nxt = events[e.id + 1] if e.id + 1 < len(events) else None
+                    end = "kept" if want in debts.open else "mended"
+                    if not rest and (nxt is None or nxt.kind != end or (nxt.data.get("contract"), nxt.data.get("clause"))
+                                     != want or e.id not in nxt.parents):
+                        out.append(f"event {e.id}: a give that paid the last of {want} without its {end}")
+        elif e.kind in ("kept", "mended"):
+            key = (d.get("contract"), d.get("clause"))
+            paid = debts.paid.get(key, [])
+            if d.get("payments", []) != paid or ("payments" in d and not paid):
+                out.append(f"event {e.id}: {e.kind} names the gives {d.get('payments')} that paid toward it, not {paid}")
+            elif paid and not _moved(events, d) and paid[-1] not in e.parents:
+                out.append(f"event {e.id}: {e.kind} handed over nothing, and cites no give that paid the last of it")
+        debts.see(e)
+    for r in sim.state.get("contracts", {}).get("open", []):
+        for i, c in enumerate(r["clauses"]):
+            if c["state"] == "open" and c["kind"] != "come" and "tw" not in c \
+                    and {k: v for k, v in c["what"].items() if v} != debts.left((r["id"], i)):
+                out.append(f"contract {r['id']} clause {i} owes {c['what']}, not what the log leaves ({debts.left((r['id'], i))})")
+    return out
+
+
 def state_violations(sim: Sim) -> list[str]:
     st = sim.state
     n = len(st["agents"])
@@ -2087,7 +2211,7 @@ class Taps:
                 self.held[d["to"]] = [d["action"][5:]], e.tick
             elif e.parents[0] in self.acts and d["action"] == "settle":
                 word = next(events[p] for p in e.parents[1:] if events[p].kind in ("kept", "mended"))
-                goods = [k for k in ("food", "coin") if word.data["gives"].get(k, 0)]
+                goods = [k for k in ("food", "coin") if _moved(events, word.data).get(k, 0)]  # (part B: what it moved)
                 if goods:
                     self.held[d["to"]] = goods, e.tick
             elif d["action"] == "agree" and (e.parents[0] in self.acts or events[e.parents[0]].kind == "mind_yesno"):
@@ -2154,7 +2278,7 @@ def typed_violations(sim: Sim, start: int = 0, taps: Taps | None = None) -> list
                 ok = False
             elif d["ok"] and d["action"] == "settle":
                 word = next((events[p] for p in e.parents[1:] if events[p].kind in ("kept", "mended")), None)
-                handed = {k: v for k, v in (word.data["gives"] if word is not None else {}).items() if v}
+                handed = _moved(events, word.data) if word is not None else {}  # part B: what the word itself moved
                 ok = ok and set(handed) == {what} and (n is None or handed[what] == n) and word.data["to"] == to
             elif d["ok"]:
                 later = any(x.kind in ("contract", "kept", "breach", "missed", "mended")
@@ -2506,10 +2630,12 @@ class Checker:
         self._stride: dict = {}  # stride-1: what the held body has kept of its real-time walking (stride_violations)
         self.things = Things(sim)  # things-1: the ledger of things, followed from the log
         self.taps = Taps()  # typed-acts: what a chip last handed whom, followed from the log
+        self.debts = Debts()  # part B: what each clause of goods still owes, followed from the log
         self._released: dict = {}  # the release fault: each possess's release (release_violations)
         release_violations(sim.events, 0, self._released)
         for e in sim.events:
             self.taps.see(e, sim.events)
+            self.debts.see(e)
 
     def before(self, acts=()):
         """Call right before sim.step(acts)."""
@@ -2582,6 +2708,7 @@ class Checker:
         out += free_violations(sim, n0)
         out += living_violations(sim, n0)
         out += typed_violations(sim, n0, self.taps)
+        out += paid_violations(sim, n0, self.debts)
         out += stride_violations(sim.events, n0, self._stride)
         out += feel_violations(sim, n0, self._feel)
         out += wants_violations(sim, n0, self._wants)

@@ -331,6 +331,8 @@ def test_the_narrator_tells_each_outcome_as_it_did():
             t = f"{a} gave food to {who}"
         elif act == "give_coin" and who and why == "gave":
             t = f"{a} gave coin to {who}"
+        elif act in ("give_food", "give_coin") and who and why == "paid":  # part B: a new outcome, told as a gift is
+            t = f"{a} paid {who} {act[5:]} toward what they owed"
         elif act == "trade" and who and why == "supplied":
             t, w = f"{a} got {S.TRADE_INPUT.get(role, 'goods')} from {who}, the {role}", "routine"
         return (w, t) if t else None

@@ -634,13 +634,18 @@ class Talk:
         self._note(b["id"], f"{a['name']} came to see me at the {a['place']}")
         self._close_contact(a, b, mid)
 
-    def _give(self, a: dict, b: dict, do: str, eid: int, n: int | None = None, cites=()) -> int:
+    def _give(self, a: dict, b: dict, do: str, eid: int, n: int | None = None, cites=(), pay: bool = False) -> int:
         """A gift: a transfer with a receipt. The receiver warms to the giver and may stop to think about it.
-        typed-acts: `n` is the count a typed gift's reading read; the act's own is 1 food, or a meal's price in coin."""
+        typed-acts: `n` is the count a typed gift's reading read; the act's own is 1 food, or a meal's price in coin.
+        part B (`pay`, a villager's own give): a give of a good the giver owes the receiver is paid toward that debt
+        (Contracts._pay), and only what is past it is a gift."""
         what = "food" if do == "give_food" else "coin"
         n = n if n is not None else 1 if what == "food" else self._gift_coin()
         if a["inv"][what] < n:
             return self._receipt(a, eid, do, False, f"no {what} to give", extra={"to": b["id"]})
+        debt = self._pay_pick(a, b["id"], what) if pay else None
+        if debt is not None:
+            return self._pay(a, b, do, n, eid, debt, cites)
         a["inv"][what] -= n
         b["inv"][what] += n
         rid = self._receipt(a, eid, do, True, "gave", extra={"to": b["id"], what: n},

@@ -779,25 +779,32 @@ def test_a_settle_that_lands_after_the_debt_is_paid_or_the_goods_are_gone_moves_
         assert not kept and me["inv"]["coin"] == coin and sim._owed(t["id"], me["id"])
 
 
-def test_a_villagers_gift_on_its_own_turn_leaves_its_debt_standing():
-    """Steering 2026-12-11 00:45Z (2): a gift never counts against a debt. A villager that owes the body 3 coin and
-    gives it 3 coin on its turn has made a gift; the clause stays open."""
+def test_a_villagers_give_on_its_own_turn_pays_its_debt():
+    """part B (Steering 2026-12-11 15:35Z, plan/three-cores-steering.md "plan-step gives"; 16:13Z: general, however
+    the give arose, which SUPERSEDES living-2's rule that a villager's gift never counts against its debt, Steering
+    2026-12-10 17:41Z C): a villager that owes the body 3 coin and gives it coin on its own turn pays that debt, as
+    the engine picks it (in `settle`'s order, among the debts that still owe coin); what is past the debt is a gift.
+    Settle stays on the living menu."""
     mind = Turns(lambda req: {"action": "give_coin", "target": req.view["life"]["owes"][0],
                               "say_to": req.view["life"]["owes"][0], "say": "Here, have some coin."}
                  if "settle" in req.view["life"]["offer"] and "give_coin" in req.view["life"]["offer"] else {})
     sim, me, t = owing_world(mind)
+    (rec, i), = sim._owed(t["id"], me["id"])
     coin, new = me["inv"]["coin"], []
     for _ in range(12):
         new += stepped(sim)
         if [e for e in new if e.kind == "receipt" and e.data["action"] == "give_coin" and e.actor == t["id"]
-                and e.data["why"] == "gave"]:
+                and e.data["why"] in ("gave", "paid")]:
             break
     gave = [e for e in new if e.kind == "receipt" and e.data["action"] == "give_coin" and e.actor == t["id"]
-            and e.data["why"] == "gave"]
-    assert gave and gave[0].data["ok"] and me["inv"]["coin"] > coin
-    assert not [e for e in new if e.kind in ("kept", "mended")]
-    (rec, i), = sim._owed(t["id"], me["id"])
-    assert rec["clauses"][i]["what"] == {"coin": 3} and rec["clauses"][i].get("state", "open") == "open"
+            and e.data["why"] in ("gave", "paid")]
+    assert gave and gave[0].data["ok"] and gave[0].data["why"] == "paid" and me["inv"]["coin"] > coin
+    assert gave[0].data["toward"] == [rec["id"], i] and gave[0].data["pays"] == min(3, gave[0].data["coin"])
+    if gave[0].data["coin"] >= 3:
+        kept = [e for e in new if e.kind == "kept"]
+        assert kept and kept[0].data["payments"] == [gave[0].id] and not sim._owed(t["id"], me["id"])
+    else:
+        assert rec["clauses"][i]["what"] == {"coin": 3 - gave[0].data["coin"]}
 
 
 def presses(req):

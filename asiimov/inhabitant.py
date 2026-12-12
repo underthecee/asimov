@@ -30,15 +30,16 @@ SEEN = {"activity": ("activity", "place", "arrive", "from"), "arrive": ("place",
         "offered": ("with", "gives", "gets", "place", "later"),  # deal-1: a keyed offer, put to someone in plain sight
         # contract-1: a promise made, kept or broken, to those it names. Never why it was broken: that is the
         # breaker's own (its nature's roll, or its empty hands), and the one it was owed can't see it
-        "contract": ("parties", "with", "clauses"), "kept": ("contract", "clause", "to", "gives"),
+        "contract": ("parties", "with", "clauses"), "kept": ("contract", "clause", "to", "gives", "payments"),
         "breach": ("contract", "clause", "to", "owed"), "missed": ("contract", "clause", "to", "due"),
-        "mended": ("contract", "clause", "to", "gives", "breach"),
+        "mended": ("contract", "clause", "to", "gives", "breach", "payments"),  # part B: the gives that paid toward it
         "halt": ("pos", "place", "depart", "arrive"),  # reach-1: a walker the player hailed or spoke to stops
         # relay-2b: what one villager says aloud to another as it passes something on, and the answer; overheard
         # within reach (the words), seen from further off (that it spoke)
         "voiced": ("to", "says", "turn")}
-SEEN_NAMING = {**SEEN, "receipt": ("action", "ok", "why", "to", "answered", "coin"),  # also a receipt for an act aimed at it
-               # (67's AI playtest, C3: how much coin a gift or a trade handed it, which it holds now)
+SEEN_NAMING = {**SEEN, "receipt": ("action", "ok", "why", "to", "answered", "coin", "toward", "pays"),  # also a receipt for
+               # an act aimed at it (67's AI playtest, C3: how much coin a gift or a trade handed it, which it holds now;
+               # part B: the promise a give paid toward, and how much of it counted)
                # relay-3 (R5): the one who asked for someone is told when they come (the `meet` before it is what
                # everyone in sight sees). Never the yes itself (`come`), nor its lapse: those are the comer's own
                "came": ("to", "via")}  # relay-3b (D): and through whom they asked
