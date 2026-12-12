@@ -1627,7 +1627,7 @@ def main(argv=None):
                          "part of --sandbox")
     ap.add_argument("--sayback", action="store_true",
                     help="with --twoway and --typed-answers, read player lines on the reply path and require "
-                         "a typed yes to the exact terms before booking a player promise. Off by default")
+                         "a typed yes before booking a promise, meeting or visit. Off by default")
     ap.add_argument("--sandbox", action="store_true",
                     help="the sandbox's play preset: --things --hold --hold-free --hold-stride 12 --typed --consent private --relay "
                          "--relay-voice --relay-come --relay-hearsay --contracts --contracts-propose --contracts-vows "

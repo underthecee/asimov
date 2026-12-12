@@ -2334,12 +2334,15 @@ class Contracts:
         makes good a broken come (`mending` with `walk`): from the day after the breach, once, within mend_days."""
         from .sim import TICKS_PER_DAY
         cfg = self._contract_params()
-        if cfg is None or not cfg["vows"] or a["override"] or str(a["id"]) in self.state.get("sick", {}).get("ill", {}):
+        if cfg is None or (not cfg["vows"] and not self._talk_params()["sayback"]) \
+                or a["override"] or str(a["id"]) in self.state.get("sick", {}).get("ill", {}):
             return
         agents, tick, day = self.state["agents"], self.state["tick"], self.state["tick"] // TICKS_PER_DAY
         free, rl = self._errand_free(a), self._relay()
         for rec, i in self._owed(a["id"]):
             c = rec["clauses"][i]
+            if (not cfg["vows"] and not self._tw_come(c)) or (c.get("parted") == 0 and "confirmed" in self.events[rec["id"]].data):
+                continue
             if (c["kind"] != "come" and ("at" not in c or c.get("owed"))) or c.get("mine") \
                     or self._rule_waits(a, rec, c) or tick > c["due"]:
                 continue  # (plans-2a: the player's half is the player's to keep, never walked by rule)
@@ -2367,6 +2370,8 @@ class Contracts:
             a["override"] = {"do": "seek", "target": b["id"], "left": min(rl["step_ticks"], max(1, c["due"] - tick)),
                              "event": eid, "vow": [rec["id"], i]}
             return
+        if not cfg["vows"]:
+            return  # relay's mend walks need a relay stake
         for m in self.state.get("contracts", {}).get("mending", []):
             b = self.events[m["breach"]]
             if "walk" not in m or b.actor != a["id"] or b.tick // TICKS_PER_DAY >= day:
@@ -2422,7 +2427,10 @@ class Contracts:
         if holder.get("vow") is not None:
             rec = self._contract(holder["vow"][0])
             if rec is not None and rec["clauses"][holder["vow"][1]]["state"] == "open":
-                if self._has(a, rec["clauses"][holder["vow"][1]]["what"]):
+                c = rec["clauses"][holder["vow"][1]]
+                if "confirmed" in self.events[rec["id"]].data and (self.state["tick"] < c["at"] or not c.get("parted", 1)):
+                    return  # arriving early or standing still cannot keep a confirmed visit
+                if self._has(a, c["what"]):
                     eid = self._perform(rec, holder["vow"][1], [holder["event"]])
                 else:  # plans-2b: it came without what it promised to bring: broken when the hour is over
                     rec["clauses"][holder["vow"][1]]["empty"] = 1

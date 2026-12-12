@@ -132,9 +132,9 @@ def test_key_off_matches_core_queue_bytes(tmp_path, monkeypatch):
     sim = stack(tmp_path, monkeypatch, 1)
     assert "persistence" not in sim._life()
     exercise_stack(sim, tmp_path)
-    # The complete three-day JSONL from c1a0f20, including prompts, player inputs and the end hash.
+    # Three-day log from c1a0f20 with only the genesis engine changed to 134.
     digest = hashlib.sha256((tmp_path / "original.jsonl").read_bytes()).hexdigest()
-    assert digest == "defb6184e46a8a12c940cfdf5e803e24cacaa2de0e988e809687d176755dc68f"
+    assert digest == "4753cf05f32e7686017feb72daf6a8904c0d929ea81494821ce917b0ffc83b34"
 
 
 def test_persistence_needs_wants_but_not_ledger_sides():

@@ -23,7 +23,9 @@ ACTS = ("chat", "tells", "asks", "gives", "promises", "proposes", "answers")
 BY = ("speaker", "listener", "both", "someone else")
 GOODS = ("food", "coin", "wood", "tools", "hoe", "axe", "remedy")
 WHAT = (*GOODS, "something else", "visit", "meeting", "nothing")
-COUNT = tuple(str(n) for n in range(1, 10)) + ("all",)
+LEGACY_COUNT = tuple(str(n) for n in range(1, 10)) + ("all",)
+MAX_COUNT = 20
+COUNT = tuple(str(n) for n in range(1, MAX_COUNT + 1)) + ("all",)
 NO_PLACE, OFF_LIST = "not said", "not on the list"
 DAY = ("today", "tomorrow", "day after tomorrow", "not said", "another day")
 HOUR = tuple(str(h) for h in range(24)) + ("not said",)
@@ -37,6 +39,11 @@ EARLIER = 4  # the earlier lines between the two the reading sees, oldest first
 INTERPRET_LINE, INTERPRET_REPLY = 14, 15  # the readings' mind events: a player's line (found by its listener, the
 # filing tick and this) and a villager's reply to the player (by the villager, the tick and this); minds.mind_key.
 # 12 and 13 are living's dawn and turn (sim_living.ATTEMPT), which a living villager can ask in the same tick.
+
+
+def reciprocal_meeting(read: dict) -> bool:
+    """Both 'let's meet' and 'I will meet you' commit both parties once confirmed."""
+    return read["what"] == "meeting" and read["act"] in ("promises", "proposes") and read["by"] in ("both", "speaker")
 
 
 def home(name: str) -> str:
@@ -114,11 +121,15 @@ def standing_words(item: dict, speaker: str, listener: str) -> str:
 
 
 def interpret_prompt(speaker: str, listener: str, line: str, before: list, standing: list[str], now: str,
-                     where: list[str], hour_now: int) -> str:
+                     where: list[str], hour_now: int, *, legacy=False) -> str:
     """The reading's whole prompt. `before`: up to EARLIER (name, words) pairs, oldest first; `standing`: lines of
     standing_words; `now`: clock(); `where`: places(); `hour_now`: the clock's hour, for "now"."""
+    counts = LEGACY_COUNT if legacy else COUNT
+    food = "" if legacy else " food includes bread, stew, eggs, cheese, apples and meals;"
+    vague = "" if legacy else (" A vague promise with no concrete day or time (sometime, soon, eventually, later)"
+                               " is unsure.")
     head = ('Reply with JSON only: {"quote":"<the words of the line that carry what it does>",'
-            f'"act":"{"|".join(ACTS)}","by":"{"|".join(BY)}","what":"{"|".join(WHAT)}","count":"{"|".join(COUNT)}",'
+            f'"act":"{"|".join(ACTS)}","by":"{"|".join(BY)}","what":"{"|".join(WHAT)}","count":"{"|".join(counts)}",'
             f'"where":"{"|".join(where)}","day":"{"|".join(DAY)}","hour":"0|1|...|23|not said",'
             f'"answer":"{"|".join(ANSWER)}","sure":"{"|".join(SURE)}"}}')
     earlier = "\n".join(f'{who}: "{says}"' for who, says in before[-EARLIER:]) or "(nothing yet)"
@@ -138,7 +149,7 @@ def interpret_prompt(speaker: str, listener: str, line: str, before: list, stand
             f" to something that stands between them. A line that ignores what stands is not an answer to it.\n"
             f"by: who is to do it: speaker ({s}), listener ({li}), both for a meeting, someone else for another person."
             f" For asks, the listener, who is asked to hand it over; for chat, tells, gives and answers, the speaker.\n"
-            f"what: the good; something else for any other thing; visit where one comes to the other or to a place"
+            f"what: the good;{food} something else for any other thing; visit where one comes to the other or to a place"
             f" for them; meeting where both come; nothing for chat, tells and answers. Asking {li} to come to {s}, at"
             f" {s}'s home or at a place {s} will be (\"come over\", \"come to me\"), is a visit by the listener:"
             f" {s} waits there. Only a meeting both go to (\"let's meet\", \"meet me\") is a meeting, by both.\n"
@@ -161,25 +172,28 @@ def interpret_prompt(speaker: str, listener: str, line: str, before: list, stand
             f"sure: clear where you can tell what the line does and it does it outright; unsure where you can't, or"
             f" where it holds back: a promise or ask it might or might not make (\"I might come by\"; might, maybe,"
             f" I'll try), or that hangs on a condition (if..., unless..., as long as...), sarcasm, a joke, a line that"
-            f" breaks off. The engine holds no one to an unsure line. An answer that puts it off or hedges (maybe,"
+            f" breaks off.{vague} The engine holds no one to an unsure line. An answer that puts it off or hedges (maybe,"
             f" perhaps, possibly, I'll think it over) is a clear neither.")
 
 
-def interpret_schema(where: list[str]) -> dict:
+def _enums(where, legacy):
+    return {"act": ACTS, "by": BY, "what": WHAT, "count": LEGACY_COUNT if legacy else COUNT,
+            "where": where, "day": DAY, "hour": HOUR, "answer": ANSWER, "sure": SURE}
+
+
+def interpret_schema(where: list[str], *, legacy=False) -> dict:
     """The strict schema the reading is asked under: every field, in FIELDS' order, each a listed value."""
-    enum = {"act": ACTS, "by": BY, "what": WHAT, "count": COUNT, "where": tuple(where), "day": DAY, "hour": HOUR,
-            "answer": ANSWER, "sure": SURE}
+    enum = _enums(where, legacy)
     props = {k: ({"type": "string"} if k == "quote" else {"type": "string", "enum": list(enum[k])}) for k in FIELDS}
     return {"type": "object", "properties": props, "required": list(FIELDS), "additionalProperties": False}
 
 
-def interpret_read(out, where: list[str]) -> dict | None:
+def interpret_read(out, where: list[str], *, legacy=False) -> dict | None:
     """A parsed reply as the reading it is, or None where it is out of form (a field missing or not a listed value):
     a reading out of form books nothing."""
     if not isinstance(out, dict):
         return None
-    enum = {"act": ACTS, "by": BY, "what": WHAT, "count": COUNT, "where": where, "day": DAY, "hour": HOUR,
-            "answer": ANSWER, "sure": SURE}
+    enum = _enums(where, legacy)
     if any(not isinstance(out.get(k), str) for k in FIELDS) or any(out[k] not in v for k, v in enum.items()):
         return None
     return {k: out[k] for k in FIELDS}

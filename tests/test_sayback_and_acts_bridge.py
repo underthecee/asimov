@@ -19,9 +19,9 @@ LINE = "I'll bring you 2 coin at the market tomorrow at noon"
 COIN = promise("coin", count="2", day="tomorrow", hour="12", where="the market")
 
 
-def world(read=COIN, enabled=True, workers=1):
+def world(read=COIN, enabled=True, workers=1, **contracts):
     pop = generate_population(5, 20)
-    pop["stakes"] = stakes()
+    pop["stakes"] = stakes(**contracts)
     pop["stakes"]["talk"].update(typed=1, answers=1, hands=1, buy=1)
     if enabled:
         pop["stakes"]["talk"]["sayback"] = 1
@@ -229,12 +229,12 @@ def test_key_requires_both_readers_and_a_ledger(missing):
         Sim(5, 20, Reader(CHAT), genesis=pop)
 
 
-def test_key_off_log_matches_c1a0f20():
+def test_key_off_log_matches_c1a0f20_except_engine_name():
     assert "sayback" not in talk_params("private", True, answers=True, interpret=True, twoway=True)
     sim = world({**COIN, "where": NO_PLACE}, enabled=False)
     for msg in (LINE, None, None, "yes", None, None, None):
         step(sim, msg)
-    assert hashlib.sha256(complete(sim)).hexdigest() == "a30edf8cbef2f6529559812fd396879b49dbb4f8b4b890125a82460808582729"
+    assert hashlib.sha256(complete(sim)).hexdigest() == "2485ff2f5a65151eb72ab2f0365ff6798aca5dba87fd9400de1a9094e89de5e2"
 
 
 @pytest.mark.parametrize("act,by,what,slots,words", [

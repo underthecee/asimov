@@ -102,12 +102,15 @@ class Interpret:
         where = places(speaker["name"], listener["name"], {k for k in PLACE_WORDS if k in self.map["places"]})
         m = (tick % TICKS_PER_DAY) * 10
         now = f"{day_name(tick, TICKS_PER_DAY)}, {m // 60:02d}:{m % 60:02d}"
+        wide = attempt == INTERPRET_LINE and self._talk_params()["sayback"]
         prompt = interpret_prompt(speaker["name"], listener["name"], line, before,
-                                  self._interp_standing(speaker, listener), now, where, m // 60)
+                                  self._interp_standing(speaker, listener), now, where, m // 60, legacy=not wide)
         view = {"interpret": {"line": eid, "speaker": speaker["id"], "listener": listener["id"], "where": where}}
+        if wide:
+            view["interpret"]["sayback"] = 1
         req = MindRequest("interpret", agent, tick, prompt, prompt_hash(prompt), view, attempt=attempt)
         self._interp_said(speaker, listener, line)
-        if attempt == INTERPRET_LINE and self._talk_params()["sayback"]:
+        if wide:
             self._interp_now.append(req)  # same commit as hands, before the listener can answer
             return
         fields = {k: v for k, v in asdict(req).items() if k not in ("told", "owe", "hear", "buy") or v is not None}
@@ -162,7 +165,8 @@ class Interpret:
         out of form, failed or late). It moves nothing, unless the key `twoway` is on: then a reading of a player's
         line books the player's own promise in it (TwoWay._tw_land)."""
         v = req.view["interpret"]
-        read = interpret_read(out, v["where"]) if reply.finish_reason not in ("error", "late") else None
+        failed = reply.finish_reason in ("error", "late") or (v.get("sayback") and reply.finish_reason == "length")
+        read = None if failed else interpret_read(out, v["where"], legacy=not v.get("sayback"))
         data = {"kind": "interpret", "attempt": req.attempt, "line": v["line"], "speaker": v["speaker"],
                 "listener": v["listener"], "filed": req.tick, "read": read or {}}
         rid = self._emit_mind(req, reply, data, [v["line"]], tokens(req.prompt))

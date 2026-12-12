@@ -181,6 +181,7 @@ const WHY := {
 		"works sick": "you work while sick",
 		"said yes": "they get what they asked for",
 		"said no": "they're told no",
+		"answer in words": "type your answer to confirm or decline",
 		"no ask": "they have no ask of you now",
 		"declined": "you turned their offer down",
 		"not taken": "their offer lapsed",

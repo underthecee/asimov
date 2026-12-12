@@ -146,7 +146,8 @@ def schema_for(req: MindRequest) -> dict:
         return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
     if req.kind == "interpret":  # interpret, step 1: every field a listed value, the place among this line's own
         from .interpret import interpret_schema
-        return interpret_schema(req.view["interpret"]["where"])
+        v = req.view["interpret"]
+        return interpret_schema(v["where"], legacy=not v.get("sayback"))
     if req.kind in ("asks", "vow"):  # relay-3: the reading of a player's line apart from any villager (asks_prompt);
         # G2: and of a villager's reply (vow_prompt), in the same form
         plan = req.view.get("vow", {}) if req.kind == "vow" else {}  # plans-1: and the promise's place and time

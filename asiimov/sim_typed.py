@@ -53,6 +53,12 @@ YESNO_ASKS = {"ask_food": "for some of {who}'s food",
               "trade": "to sell them some of what {who} makes"}
 
 
+def sayback_prompt(who: str, to: str, question: str, text: str) -> str:
+    return (f'{YESNO_HEAD}\n\n{to} asked {who}: "{question}"\n{who} replied: "{text}"\n\n'
+            'Does the reply confirm those exact terms? yes confirms them outright. no rejects them. '
+            'Changes, conditions and uncertainty are neither.')
+
+
 def yesno_prompt(who: str, to: str, ask: str, line: str) -> str:
     """who: the player's body. to: the villager whose ask stands. ask: what it asked, in words."""
     return (f'{YESNO_HEAD}\n\n{to} asked {who} {ask}.\n{who} then said to {to}: "{line}"\n\n'
@@ -205,9 +211,7 @@ class Typed:
                 return
             if q["action"] == "sayback":
                 question = self.events[q["event"]].data["question"]
-                prompt = (f'{YESNO_HEAD}\n\n{t["name"]} asked {a["name"]}: "{question}"\n'
-                          f'{a["name"]} replied: "{text}"\n\nDoes the reply confirm that exact promise? '
-                          'yes confirms it outright. no rejects it. Changes, conditions and uncertainty are neither.')
+                prompt = sayback_prompt(a["name"], t["name"], question, text)
             elif q["action"] == "sell_to":  # two-step buy: the line answers the seller's quote, in its own wording
                 prompt = quote_prompt(a["name"], t["name"], q["quote"], text)
             else:
