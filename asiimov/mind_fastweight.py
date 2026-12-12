@@ -159,6 +159,8 @@ def _size(slots):
 class FastWeightMemory:
     """Per-villager bounded rank-one factors. The lock never spans network I/O."""
 
+    byte_limit = 8000
+
     def __init__(self, max_slots=48, enable_unlearn=True):
         if not 1 <= max_slots <= 48:
             raise ValueError("max_slots must be between 1 and 48")
@@ -190,7 +192,7 @@ class FastWeightMemory:
             remove = [f for f in slots if f.side and f.polarity in ("ledger", "talk")
                       and (person is None or f.person.casefold() == person.casefold())
                       and (item is None or f.item == item.casefold())
-                      and (reason not in ("me", "them", "gift") or f.side in (reason, "claim"))
+                      and (reason not in ("me", "them", "gift", "claim") or f.side in (reason, "claim"))
                       and (reason != "debt" or f.side in ("me", "them", "claim"))]
             for f in remove:
                 del slots[f]
@@ -218,7 +220,7 @@ class FastWeightMemory:
                 slots[fact] = (tick, max(1, weight), x)
                 if len(slots) > self.max_slots:
                     self._evict(slots, tick)
-            while _size(slots) > 8000:
+            while _size(slots) > self.byte_limit:
                 self._evict(slots, tick)
             return removed
 
@@ -252,6 +254,16 @@ class FastWeightMemory:
                           "top_scores": [h["score"] for h in hits], "unlearned": removed}
 
 
+def _insert_recall(parts, hits, block):
+    for h in hits:
+        who = h["person"]
+        label = f"{who}: " if who and who not in h["text"] else ""
+        block.append(f"- {h['tag']} {label}{h['text']}")
+    pos = next((i for i, s in enumerate(parts) if s.startswith("# Now (")), len(parts))
+    parts.insert(pos, "\n".join(block))
+    return {"role": "user", "content": "\n\n".join(parts)}
+
+
 def _messages(prompt, hits):
     parts = prompt.split("\n\n")
     messages = []
@@ -260,20 +272,20 @@ def _messages(prompt, hits):
         del parts[1:3]
     block = ["# Associative recall (verified)",
              "Past observations only. Talk is unverified. Only the current ledger establishes what is owed."]
-    for h in hits:
-        who = h["person"]
-        label = f"{who}: " if who and who not in h["text"] else ""
-        block.append(f"- {h['tag']} {label}{h['text']}")
-    pos = next((i for i, s in enumerate(parts) if s.startswith("# Now (")), len(parts))
-    parts.insert(pos, "\n".join(block))
-    return [*messages, {"role": "user", "content": "\n\n".join(parts)}]
+    return [*messages, _insert_recall(parts, hits, block)]
 
 
 class FastWeightLLMMind(LLMMind):
+    memory_class = FastWeightMemory
+
     def __init__(self, *args, enable_unlearn: bool = True, top_k: int = 6, max_slots: int = 48, **kwargs):
         super().__init__(*args, **kwargs)
-        self.memory = FastWeightMemory(max_slots, enable_unlearn)
+        self.memory = self.memory_class(max_slots, enable_unlearn)
         self.top_k = top_k
+
+    def _prepare(self, req):
+        hits, metrics = self.memory.prepare(req, self.top_k)
+        return _messages(req.prompt, hits), metrics
 
     def _ask(self, req: MindRequest) -> MindReply:
         if req.kind in (*READING_KINDS, "decide", "hear"):
@@ -282,10 +294,10 @@ class FastWeightLLMMind(LLMMind):
         if routed is not None and routed is not self:
             return routed._ask(req)
 
-        hits, metrics = self.memory.prepare(req, self.top_k)
+        messages, metrics = self._prepare(req)
 
         def post(path, body):
-            body["messages"] = _messages(req.prompt, hits)
+            body["messages"] = messages
             response = self.post(path, body)
             usage = response.get("usage") if isinstance(response.get("usage"), dict) else {}
             metrics["cached_tokens"] = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
