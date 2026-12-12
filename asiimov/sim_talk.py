@@ -60,7 +60,7 @@ TALK_WHY = {"food": "you have no food to spare", "coin": "they don't have {price
 # consent nature: today's roll answers, and the prompt offers only that answer; mind: the mind picks yes or no.
 TALK_DEFAULTS = {"consent": "nature", "min_food": 2, "min_affinity": -300, "yes_per_day": 1, "yes_per_day_kin": 2,
                  "no_wait_ticks": 12, "typed": 0, "hungry_at": 550, "think": 0, "answers": 0, "hands": 0, "buy": 0,
-                 "interpret": 0, "twoway": 0}  # interpret, step 1: the shadow reading of every line between the player and a villager (Interpret)
+                 "interpret": 0, "twoway": 0, "sayback": 0}  # interpret, step 1: the shadow reading of every line between the player and a villager (Interpret)
 # twoway (two-way, step 1; Steering 2026-12-11 06:22Z, point 3): 1, with `interpret` and the `contracts` stake, has the reading of
 #   a player's line book the player's own promise to come or to bring food or coin, at a clock hour, on a day or by
 #   bedtime tomorrow, at a place, a home or with the villager (sim_twoway.py); a slot the world can't hold books nothing
@@ -868,7 +868,9 @@ class Talk:
             if price is not None:
                 t["occasion"]["price"] = price
         quoted = self._quote_from(t, a) is not None  # two-step buy: a quote of t's stands with this body
-        if move is None and self._talk_params()["buy"] and (quoted or buy_words(text)):  # heard as talk: no hearing,
+        if self._talk_params()["sayback"] and move is None and self._asking(t, a["id"]):
+            t["occasion"]["talk"] = 1  # a confirmation cannot also ask for food
+        elif move is None and self._talk_params()["buy"] and (quoted or buy_words(text)):  # heard as talk: no hearing,
             t["occasion"]["talk"] = 1  # so no held yes gives food for these words
         else:
             self._talk_decide(t, a, sid, move, price)  # text-1: its private decision, before any call reads the words
@@ -1010,6 +1012,9 @@ class Talk:
             self._note(a["id"], f'I told {self.state["agents"][occ["who"]]["name"]}: "{quoted}"')
             self._note(occ["who"], f'{a["name"]} said to me: "{quoted}"')
             self._said_to(a["id"], occ["who"], quoted)
+            if self.events[eid].kind in ("mind_interpret", "unheld"):  # engine question, no vow or shadow call
+                self._interp_said(a, agents[occ["who"]], says)
+                return rid
             if self._contract_params() is not None:  # G2: does it promise to come to them later? read off the path,
                 # where it answers a line the player said (vow-gate: not an offer's sentence) that asks it to come
                 said = occ.get("event") is not None and self.events[occ["event"]].kind == "said"
@@ -1048,6 +1053,8 @@ class Talk:
             del p["asks"]
         x, t, action = self.state["agents"][q["asker"]], self.state["agents"][p["agent"]], q["action"]
         cite, to = [q["event"]] + list(parents), {"to": t["id"]}
+        if action == "sayback":
+            return self._tw_finish(q, cite)
         if action == SELL_TO:  # two-step buy: the seller's quote, answered
             return self._quote_settle(x, t, q, yes, cite)
         if not self._near(x, t):
@@ -1082,6 +1089,10 @@ class Talk:
         q = next((q for q in self.state["player"].get("asks", []) if q["asker"] == target), None)
         if q is None:
             return self._receipt(a, eid, action, False, "no ask")
+        if q["action"] == "sayback":
+            if self.events[eid].kind != "mind_yesno":
+                return self._receipt(a, eid, action, False, "answer in words")
+            return self._settle_ask(q, None, [eid])
         if not self._near(a, self.state["agents"][target]):  # aipt1 t66/t120 (Steering 11:49Z): one of them has
             rid = self._receipt(a, eid, action, False, "not together", extra={"to": target})  # gone; nothing was said
         else:

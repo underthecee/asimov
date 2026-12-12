@@ -16,7 +16,7 @@ Nothing here moves state. A record that is off its lists is no act, and nothing 
 """
 import re
 
-from .interpret import COUNT, DAY, GOODS, HOUR, NO_PLACE, OFF_LIST, SURE, home, places
+from .interpret import COUNT, DAY, GOODS, HOUR, NO_PLACE, OFF_LIST, SURE, home, interpret_read, places
 
 ACT = ("asks", "offers_sale", "offers_buy", "offers_trade", "gives", "proposes_meet", "none")
 BY = ("speaker", "listener", "both")  # who does the act's doing: the speaker is the one who asks or offers
@@ -141,6 +141,23 @@ def act_words(d: dict, asker: str, villager: str) -> str:
 
 
 # ---- filled in play from the readers already in play (the file's §4)
+
+def from_interpret(read: dict, asker: str, villager: str, world=None) -> dict | None:
+    """A decision from a validated reading. Never pass the quote, infer payment, or turn a promise into a gift."""
+    where = places(asker, villager) if world is None else places(asker, villager, world)
+    r = interpret_read(read, where)
+    if not r or r["answer"] != "none" or r["where"] == OFF_LIST:
+        return None
+    act, what = r["act"], r["what"]
+    later = act == "proposes"
+    if later:
+        act = "asks" if what in GOODS else "proposes_meet"
+    elif act not in ("asks", "gives"):
+        return None
+    d = record(act, r["by"], what, r["count"], when="later" if later else "now",
+               day=r["day"], hour=r["hour"], where=r["where"], sure=r["sure"])
+    return act_record(d, asker, villager, world)
+
 
 def from_move(move: str, price=None) -> dict | None:
     """text-1's decision moves: a chip's or a typed line's ask for 1 food (asks_food), and a buy of 1 food at the

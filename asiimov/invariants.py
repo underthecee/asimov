@@ -24,7 +24,7 @@ from .sim import (
 from .sim_base import SAY_MAX, _quotable
 from .sim_voice import plea_back_says, plea_says
 from .interpret import INTERPRET_LINE, NO_PLACE
-from .sim_twoway import HOUR_TICKS, TW_GOODS, TW_WHY, TW_WINDOWS, tw_anchor
+from .sim_twoway import HOUR_TICKS, TW_GOODS, TW_WHY, TW_WINDOWS, tw_anchor, tw_question
 from .things import FIXTURES, GROWN, THINGS
 from .worldmap import REACH, SEE, near, on_map, own_tiles, place_at, slot, tile_at, travel_ticks
 
@@ -739,6 +739,45 @@ def _plan_fields(mind, rep) -> tuple[dict, bool]:
 TW_SLOT_WHY = ("place", "day", "past", "late", "asleep", "away")  # two-way's unheld reasons once its slots are read
 
 
+def _tw_confirmed(events: list[Event], con: Event) -> bool:
+    """The same hold answered this exact, still live question once, in words. Check even across Checker steps."""
+    if len(con.parents) != 4 or not all(type(i) is int and 0 <= i < con.id for i in con.parents):
+        return False
+    line, mind, ask, yes = (events[i] for i in con.parents)
+    if ask.kind != "ask" or ask.data.get("action") != "sayback" or len(ask.parents) != 3 \
+            or yes.kind != "mind_yesno" or len(yes.parents) != 2:
+        return False
+    c, d = ask.data.get("clause"), con.data
+    if not c or [c] != d["clauses"] or not (0 <= ask.parents[2] < ask.id and 0 <= yes.parents[0] < yes.id):
+        return False
+    reply, said = events[ask.parents[2]], events[yes.parents[0]]
+    pop = events[0].data["population"]
+    agents = {}
+    for i in (c["by"], c["to"]):
+        if type(i) is not int or not 0 <= i < len(pop["agents"]):
+            return False
+        a = pop["agents"][i]
+        agents[i] = {"name": a["name"], "home": pop["families"][a["family"]]["home"]}
+    question = tw_question(c, ask.tick, agents)
+    return (line.id < mind.id < reply.id < ask.id < said.id < yes.id and ask.origin == reply.origin == con.origin == "rule"
+            and ask.parents[:2] == [line.id, mind.id] and line.tick == mind.tick == reply.tick == ask.tick
+            and reply.kind == "reply" and reply.parents == [mind.id] and not reply.data.get("apart")
+            and reply.data.get("says") == ask.data.get("question") == question and reply.data.get("with") == con.actor
+            and ask.actor == reply.actor == yes.actor == d["with"] and ask.data.get("to") == con.actor
+            and ask.data.get("unsaid") == d.get("unsaid") and d.get("said") == line.data.get("text")
+            and con.tick < ask.data.get("until", 0) == min(c["due"], ask.tick + ASK_WAIT_TICKS)
+            and said.kind == "said" and said.actor == con.actor and said.data.get("with") == ask.actor
+            and "move" not in said.data and said.tick == yes.tick == con.tick
+            and line.parents and said.parents and events[said.parents[0]].kind == "act" and events[said.parents[0]].origin == "player"
+            and events[said.parents[0]].parents[:1] == events[line.parents[0]].parents[:1]
+            and yes.origin == "mind" and yes.parents[1] == yes.data.get("ask") == ask.id
+            and yes.data.get("with") == con.actor and yes.id == d.get("confirmed")
+            and yes.data.get("read") == _field(yes, "answer") == "yes"
+            and yes.mind.get("finish_reason") not in ("error", "late", "length")
+            and not any(x.kind in ("sayback_closed", "contract") and ask.id in x.parents
+                        for x in events[ask.id + 1:con.id]))
+
+
 def _tw_r3(e: Event, line: Event, read: dict, events: list[Event]) -> bool:
     """R3: a promise on the player's own word (a contract, or an `unheld` for its slots) holds no slot its line
     doesn't carry: its logged `unsaid` is what the lexicon drops from its reading (sim_twoway.tw_anchor, with the
@@ -910,17 +949,21 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
                                               or not plan_named(c["place"], mind.data.get("line", ""), rep.data["says"]))) \
                         or not (named or ("place" in c and "time" not in c and at - e.tick < TICKS_PER_DAY // 2)):
                     out.append(f"event {e.id}: a promise to come whose place or time its reading didn't name")
-        elif e.kind == "contract" and d.get("twoway") is not None:
+        elif e.kind == "contract" and ("twoway" in d or any("tw" in c for c in d["clauses"])):
             # two-way, step 1: a promise on the player's own word cites the line its body said to the other party and
             # the reading of that line, which read, sure, a promise by the speaker of what the one clause holds; owed
             # by the body to the one it said it to, open
-            line, mind = (events[e.parents[0]], events[e.parents[1]]) if len(e.parents) == 2 else (None, None)
+            confirm = events[0].data["population"].get("stakes", {}).get("talk", {}).get("sayback")
+            if confirm and not _tw_confirmed(events, e):
+                out.append(f"event {e.id}: say-back without a live draft and its typed yes")
+                continue
+            line, mind = (events[e.parents[0]], events[e.parents[1]]) if confirm or len(e.parents) == 2 else (None, None)
             rd = (mind.data.get("read") or {}) if mind is not None else {}
             c = d["clauses"][0] if len(d["clauses"]) == 1 else {}
             want = {} if rd.get("what") in ("visit", "meeting") else \
                 {rd.get("what"): int(rd["count"])} if rd.get("what") in TW_GOODS and str(rd.get("count")).isdigit() else None
             if line is None or line.kind != "said" or line.actor != e.actor or line.data.get("with") != d["with"] \
-                    or mind.kind != "mind_interpret" or mind.id != d["twoway"] or mind.data.get("line") != line.id \
+                    or mind.kind != "mind_interpret" or mind.id != d.get("twoway") or mind.data.get("line") != line.id \
                     or mind.data.get("attempt") != INTERPRET_LINE or mind.data.get("speaker") != e.actor \
                     or (rd.get("sure"), rd.get("act"), rd.get("by")) != ("clear", "promises", "speaker") \
                     or d["parties"] != [e.actor, d["with"]] or want is None or c.get("what") != want \

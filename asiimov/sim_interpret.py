@@ -4,7 +4,8 @@ every villager's reply to that body, is read by asiimov.interpret's one reading:
 next commit off the critical path (no reply waits on it), and landed two ticks on as a `mind_interpret` event that
 moves nothing. A reading not back by then lands as `late`, so it never holds a tick (but with two-way's key the reading
 of a player's line, which books, waits for its reply); the log keeps what happened, and a replay serves it from the
-record, byte for byte. The rows these readings make are tuning data only, never blind rows
+record, byte for byte. With sayback, a player line goes in the typed round of the same commit instead.
+The rows these readings make are tuning data only, never blind rows
 (L62). A world without the key never runs a line of this, and its state and log are as before."""
 import json
 from dataclasses import asdict
@@ -105,14 +106,20 @@ class Interpret:
                                   self._interp_standing(speaker, listener), now, where, m // 60)
         view = {"interpret": {"line": eid, "speaker": speaker["id"], "listener": listener["id"], "where": where}}
         req = MindRequest("interpret", agent, tick, prompt, prompt_hash(prompt), view, attempt=attempt)
+        self._interp_said(speaker, listener, line)
+        if attempt == INTERPRET_LINE and self._talk_params()["sayback"]:
+            self._interp_now.append(req)  # same commit as hands, before the listener can answer
+            return
         fields = {k: v for k, v in asdict(req).items() if k not in ("told", "owe", "hear", "buy") or v is not None}
         self.state.setdefault("interpreting", {})[str(eid)] = {"req": canonical(fields), "due": tick + LAND_TICKS}
-        self._interp_said(speaker, listener, line)
 
     def _interp_line(self, a: dict, t: dict, sid: int, text: str):
         """The player's body `a` said `text` to villager `t` (the `said` event `sid`)."""
         if self._interpreting() and self._possessed(a):
-            self._interp_file(a, t, sid, text, INTERPRET_LINE, t["id"])
+            if self._talk_params()["sayback"] and self._asking(t, a["id"]):
+                self._interp_said(a, t, text)  # yesno owns this line, never draft a second promise from it
+            else:
+                self._interp_file(a, t, sid, text, INTERPRET_LINE, t["id"])
 
     def _interp_reply(self, a: dict, sp: dict, rid: int, says: str, apart: bool):
         """Villager `a` answered the player's body `sp` aloud (the `reply` event `rid`), within reach."""
