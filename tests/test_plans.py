@@ -176,13 +176,16 @@ def test_a_time_it_sleeps_through_is_no_time(when, why):
     if why == "wakes late":  # plan-hours: held at the nearest hour of the morning it is up for, still "the morning"
         lo, hi = contracts.PLAN_WINDOW["morning"]
         assert c["time"] == "morning" and PLAN_TIME["morning"] < c["at"] % TICKS_PER_DAY < hi and sim._plan_awake(t, c["at"], None)
-        assert "in the morning on Day" in t["recent"][-1]
+        assert "in the morning on Day" in t["recent"][-2]  # R4: the line said back is noted after the promise
+        assert t["recent"][-1].endswith('"Then I\'ll come and find you tomorrow morning."')
     else:  # no hour of dusk is left today: it is tomorrow's dusk (plans-1c, Review of #189, F1)
         lo, hi = contracts.PLAN_WINDOW["dusk"]
         assert c["time"] == "dusk" and c["at"] // TICKS_PER_DAY == c0 // TICKS_PER_DAY + 1 and lo <= c["at"] % TICKS_PER_DAY < hi
         # the move is visible (Steering 2026-12-09 05:40Z): both sides' notes name the held day
         day = f"at dusk on Day {c['at'] // TICKS_PER_DAY + 1}"
-        assert day in t["recent"][-1] and any(day in x for x in me["recent"]), (t["recent"][-1], me["recent"][-3:])
+        assert day in t["recent"][-2] and any(day in x for x in me["recent"]), (t["recent"][-2:], me["recent"][-3:])
+        # R4: and said back, as speech: tomorrow's dusk, at once
+        assert t["recent"][-1].endswith('"Then I\'ll come and find you at dusk tomorrow."')
 
 
 def test_a_time_of_day_whose_hour_has_passed_is_tomorrows():
