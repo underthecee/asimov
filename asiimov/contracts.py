@@ -1541,6 +1541,13 @@ class Contracts:
         self._close_contact(a, b, rid)
         return rid
 
+    def _payment_detail(self, terms: str, paid: list, moved: dict) -> str:
+        """The occasion names what moved now. The claim still names the original promise."""
+        from .sim import offer_side
+        if paid and self._persistent():
+            return "remaining " + offer_side(moved) if moved else "last of the " + terms
+        return terms
+
     def _mend(self, o: dict, w: dict, bid: int, eid: int | None, by_give: bool = False) -> int:
         """Making good (Steering 2026-12-03 05:09Z): `o` hands `w` what breach `bid` left owed, in one `mended`
         event that cites the breach. In `w`, "broke their word to me" becomes "paid me late": half the breach's
@@ -1582,7 +1589,7 @@ class Contracts:
         self._note(w["id"], f"{o['name']} came to find me as they had promised, late" if come
                    else f"{o['name']} {how[0]} me {how[1]}{said} they had promised, late")
         self._occasion(w, "came_late" if come else "repaid", 300 + w["traits"]["agreeableness"] // 4, o["id"], mid,
-                       "" if come else said)
+                       "" if come else self._payment_detail(said, paid, left))
         if self._relay() is not None:
             due = clause["due"]  # (the due time the contract was made with: a missed one's later due isn't kept)
             # a clause with `at` (plans-1, two-way) is claimed at the place and hour promised, as its kept and broke
@@ -1634,7 +1641,7 @@ class Contracts:
                    else f"{o['name']} came to find me, as they promised" if come
                    else f"{o['name']} {how[0]} me {how[1]}{what} they owed me")
         self._occasion(w, "came" if come else "repaid", 300 + w["traits"]["agreeableness"] // 4, o["id"], kid,
-                       "" if come else what)
+                       "" if come else self._payment_detail(what, paid, moved))
         # news as any act is (relay-1): what the one it was kept to holds, and may pass on. Never a body a player
         # holds (Claims._claim: a villager's act on the player's body makes no claim; the player saw it)
         self._claim(w, o, "kept_come" if come else "kept", kid, self._plan_x(c) if come else f"{what} {self._plan_x(c)}")
@@ -1879,7 +1886,7 @@ class Contracts:
                    if part else f"{o['name']} promised me {what} {due} and didn't hand it over")
         self._note(o["id"], note)
         self._occasion(w, "no_show" if come else "let_down", 500 + w["traits"]["emotionality"] // 3, o["id"], bid,
-                       "" if come else what)
+                       "remaining " + offer_side(left) if part and self._persistent() else "" if come else what)
         # the breach becomes a claim the wronged side holds, and relay-1 carries it from there. A body a player holds
         # takes none (Claims._claim): its belief, its cooling and its note are the record, and the player saw it
         self._claim(w, o, "broke_come" if come else "broke", bid, due if come else f"{what} {due}")
