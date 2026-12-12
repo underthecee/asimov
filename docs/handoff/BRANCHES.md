@@ -12,6 +12,7 @@ Classes: IN-FLIGHT (open PR), PARKED, RESEARCH (no PR, results cite it), STALE (
 | handoff/mind-acts-step2-wip | f94a135 | Phase 4 step 2 mind half (`acts`, keyed off) applied to main 101d98c; 92 related tests pass. Not gated. |
 | handoff/a15-typed-promise-reading-parked | c79144d | A15 typed-promise reading (living-4). PARKED: promise read 2 failed 23:31Z. |
 | handoff/latency-alive-1-stream-react | 8910fa5 | Latency alive-1: read-ahead + streamed words + react (on b84fa5b). PARKED, conflicts with Steering 12:42Z rules. |
+| handoff/mind-cause-ac-wip | 1ea7c47 | `cause` (c) WIP on dd9ec58: hunger is a cause only when the villager can't get food. Tests not updated. |
 | handoff/economy-5b-till-wip | 0cbf2ce | Economy 5b `till` WIP on 600379b. HELD by Neon ruling. Untested. |
 
 ## Open PRs

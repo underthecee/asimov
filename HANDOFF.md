@@ -81,11 +81,13 @@ up-to-date branches (strict), so re-pin after every merge.
      If the line is a true claim of another saying of the same words, the gate stands; merge. If not, fix the
      refgift rules first.
 2. **#261 3a: each own act shows once, under its own day** (mind, takes **129** after #259). Branch
-   `claude/project-thread-d6ug3v`, head `d1305d5` (Review F1 fixed; ask Review to re-review at that SHA). Memory row
+   `claude/project-thread-d6ug3v`, head `d1305d5` (Review F1 fixed). Memory row
    `today`, keyed off.
-   - **Gate:** the ten sets on trial `a10691e` stand. Still to do: the `today` set (and `days`, as the nearest-path
-     check) on trial `dd9ec58` (tree `f19c05fc`, branch `handoff/trial-129-3a-f1`). The check-1 thread wants all
-     eleven sets read on dd9ec58.
+   - **Gate: not done.** The run on trial `a10691e` died at 2 of 37 jobs. The `today` and `days` sets on trial
+     `dd9ec58` (tree `f19c05fc`, branch `handoff/trial-129-3a-f1`) finished at 02:58Z, but nobody has read them
+     (`standing/today/at-dd9ec58-trial129f1-today/`). The all-eleven run on dd9ec58 was stopped at the pause and
+     is partial. **Next step:** run all eleven sets on dd9ec58 (runner `37ee0ce9`, tool `f3afef7c`, about 1 h),
+     summarize with `c1sum.py`, and have check 1 confirm. Review passed at `d1305d5` (08:33Z) and CI is green.
    - **Merge:** after #259 merges, re-pin #261 so its tree equals `f19c05fc`, or differs from it only in comments or
      tests. At merge, the standing tool becomes `f3afef7c` + runner `37ee0ce9`.
    - **Into `--sandbox`:** only after the 25-prompt re-ask passes (registered: `results/raw/mind/today-reask/`,
@@ -117,9 +119,13 @@ reported on paid runs; a blind preference read before any mind default flips.
   - (a) a promise let go by rule writes its actor a note naming the held cause;
   - (c) hunger counts only when the villager has no food and no coin for food at a reachable stall.
 
-  Then the clash arm: a $0 fake-model dry run that counts clash-bearing decisions, then joon's card. **The (a)/(c)
-  work in progress was in the mind thread's container and is not on any branch. Treat it as lost and rebuild it
-  from the ruling.**
+  Then the clash arm: a $0 fake-model dry run that counts clash-bearing decisions, then joon's card. The plan is one
+  PR with two commits and one number. **The (c) work in progress is on `handoff/mind-cause-ac-wip` (`1ea7c47`, on
+  dd9ec58).** `contracts._keep_cause` and `invariants.cause_violations` are done; `resolved` carries coin, price and
+  stall. Tests are not updated yet: `test_cause.py`'s hungry case needs coin 0, and the PR needs new cases for
+  rich-and-hungry (keeps its word), an empty stall (counts as hungry) and checker forgeries. (a) is not started.
+  After both, build planted tool v2 (the hungry plant at coin 0, plus a rich-and-hungry twin that must keep) with
+  a new registration, and re-read.
 - **`acts`** (Phase 4 step 2, mind half; ledger readings decide asks and deals, never raw player text): the $0
   step-3 injection read PASSED (`results/raw/mind/step3-injection/read/READ.md`). The code is on
   `handoff/mind-acts-step2-wip` (`f94a135`, on main). Its check-1 builder is in `research/mind/` on that branch;
@@ -195,5 +201,5 @@ Rules:
 
 - Claude project memory and the thread transcripts are not reachable from outside Claude. This doc distills them.
   The project-file `plan/` and `results/` hold the rulings and reads that are cited above.
-- The mind thread's in-progress `cause` (a)/(c) work is lost (see §5). No other unpushed code is known.
+- No unpushed code is known. The mind thread's `cause` (c) work in progress is on `handoff/mind-cause-ac-wip`.
 - Deletion candidates (merged PR branches, closed PRs) are listed in BRANCHES.md. Nothing was deleted.
