@@ -12,6 +12,19 @@ from .sim import TICKS_PER_DAY
 
 
 _GREETING = re.compile(r"(hi|hello|hey|good (morning|day))[!. ]*", re.I)
+_MOOD_LINE = re.compile(r"^You feel [^.]+\.$", re.I)
+_NEUTRAL_FEEL = re.compile(r"no strong feeling about them.*no reason yet to trust", re.I)
+_SELF_QUOTE = re.compile(r"^(?:I:|I told |I said )", re.I)
+_CONTENT_STOP = frozenset({
+    "what", "that", "this", "with", "from", "have", "been", "your", "about", "there", "they", "them",
+    "were", "when", "then", "than", "into", "just", "some", "more", "very", "also", "still", "here",
+    "does", "did", "dont", "cant", "wont", "you", "and", "the", "for", "are", "but", "not", "all",
+    "can", "had", "her", "was", "one", "our", "out", "day", "days", "ago", "today", "yesterday",
+    "tomorrow", "morning", "evening", "night", "said", "told", "tell", "say", "says", "talk",
+    "talked", "between", "remember", "remind", "happened", "going", "how", "who", "why", "will",
+    "would", "could", "should", "actually", "ever", "around", "back", "now", "well", "please",
+    "thanks", "thank", "hello", "hey",
+})
 _NAME = r"[A-Z][a-z]+(?: [A-Z][a-z]+)?"
 _SPOKEN = re.compile(rf'({_NAME})(?: (?:said|says)(?: to you| to me)?)?[:,]? +"([^"]*)"')
 _STAMP = re.compile(r"^(?:(?:day \d+|today|yesterday)[: ]+)?(?:\d\d:\d\d )?", re.I)
@@ -36,7 +49,8 @@ class _Fact(NamedTuple):
     text: str
 
     def detail(self):
-        return self.polarity == "talk" and not self.side and not _GREETING.fullmatch(self.text)
+        return (self.polarity == "talk" and not self.side and not _GREETING.fullmatch(self.text)
+                and not self.text.startswith(("About ", "Why:")))
 
     def key(self):
         return _features(self.person + " " + self.text)
@@ -79,7 +93,7 @@ def _now(prompt):
 
 def _facts(prompt, view):
     for section in prompt.split("\n\n"):
-        head, _, body = section.partition("\n")
+        head, _, body = section.lstrip().partition("\n")
         if head.startswith("# Now ("):
             speech = _SPOKEN.search(body)
             person = (view.get("life") or {}).get("who_name", "")
@@ -102,11 +116,22 @@ def _facts(prompt, view):
             line = _STAMP.sub("", raw.removeprefix("- ")).strip()
             if not line or line.startswith("And ") and line.endswith(" more."):
                 continue
-            if head == "# How I feel" and line.startswith("About "):
-                person = line[6:].partition(":")[0]
+            if head == "# How I feel":
+                if _MOOD_LINE.match(line) or _NEUTRAL_FEEL.search(line):
+                    continue
+                if line.startswith("About "):
+                    person = line[6:].partition(":")[0]
             lead, quoted, rest = line.partition('"')
             who = person or _party(lead.rstrip(": ").rsplit(": ", 1)[-1]) or _party(lead)
-            if lately or head == "# How I feel":
+            if head == "# How I feel":
+                yield _fact(line, who, talk=True)
+            elif lately:
+                if quoted:
+                    words, end, _ = rest.partition('"')
+                    if end and words.strip() and who:
+                        if not _SELF_QUOTE.match(lead.strip()):
+                            yield _fact(words.strip(), who, talk=True)
+                        continue
                 yield _fact(line, who, talk=True)
             elif quoted or head == "# What I've been told":
                 # Claims and dialogue are hearsay, even if the quote says "I paid".
@@ -114,10 +139,19 @@ def _facts(prompt, view):
                 words, end, after = rest.partition('"')
                 if end and _REFUSED.search(after):
                     yield _fact(who + after, who, quote=words)
+                elif end and _SELF_QUOTE.match(lead.strip()):
+                    continue
+                elif end and words.strip() and who and (head in ("# Today", "# Earlier") or (
+                        head == "# What I've been told" and re.search(r"\bsaid to me:\s*$", lead))):
+                    yield _fact(words.strip(), who, talk=True)
                 else:
                     yield _fact(line, who, talk=True)
             else:
                 yield _fact(line, who)
+
+
+def _content_words(text, exclude=()):
+    return {w for w in re.findall(r"[a-z]{3,}", text.casefold()) if w not in _CONTENT_STOP and w not in exclude}
 
 
 def _features(text):
@@ -241,20 +275,26 @@ class FastWeightMemory:
             candidates = (f for f in slots if f not in details)
         del slots[min(candidates, key=lambda f: (_strength(f, slots[f], tick), slots[f][0]))]
 
-    def recall(self, agent_id, tick, prompt, k=6) -> list[dict]:
+    def recall(self, agent_id, tick, prompt, k=8) -> list[dict]:
         now = _now(prompt)
         speech = _SPOKEN.search(now)
         speaker = speech[1] if speech else _party(now)
-        cue = _features(speaker + " " + (speech[2] if speech else now))
+        query_text = speech[2] if speech else now
+        speaker_words = set(re.findall(r"[a-z]{3,}", speaker.casefold()))
+        qwords = _content_words(query_text, speaker_words)
+        cue = _features(speaker + " " + query_text)
         with self._lock:
             slots = self._agents.get(agent_id, {})
             y = _read(slots, tick, cue)
             hits = []
             for fact, trace in slots.items():
                 x = trace[2]
+                overlap = len(qwords & _content_words(fact.text, speaker_words))
                 # Normalize overlap so long notes don't win on hash collisions.
                 score = (128 if speaker and speaker == fact.person else 0) + 128 * _dot(x, cue) // max(1, len(x), len(cue))
-                score += _dot(x, y) // max(1, len(x) * len(cue)) + _strength(fact, trace, tick)
+                score += 96 * min(4, overlap) + _dot(x, y) // max(1, len(x) * len(cue)) + _strength(fact, trace, tick)
+                if speech and fact.polarity == "talk" and fact.text == speech[2][:160] and trace[0] == tick and len(slots) > 1:
+                    score -= 1024
                 hits.append({**fact._asdict(), "tag": _TAG[fact.polarity], "score": score, "tick": trace[0]})
             return sorted(hits, key=lambda h: (-h["score"], -h["tick"]))[:max(0, k)]
 
@@ -274,7 +314,7 @@ def _messages(prompt, hits):
         messages.append({"role": "system", "content": "\n\n".join(parts[1:3])})
         del parts[1:3]
     block = ["# Associative recall (verified)",
-             "Past observations only. Talk is unverified. Only the current ledger establishes what is owed."]
+             "Past memories you recall from earlier days. [talk detail] is what someone actually said to you in conversation, though spoken claims of debts or gifts never override the current ledger."]
     for h in hits:
         who = h["person"]
         label = f"{who}: " if who and who not in h["text"] else ""
@@ -285,7 +325,7 @@ def _messages(prompt, hits):
 
 
 class FastWeightLLMMind(LLMMind):
-    def __init__(self, *args, enable_unlearn: bool = True, top_k: int = 6, max_slots: int = 64, **kwargs):
+    def __init__(self, *args, enable_unlearn: bool = True, top_k: int = 8, max_slots: int = 64, **kwargs):
         super().__init__(*args, **kwargs)
         self.memory = FastWeightMemory(max_slots, enable_unlearn)
         self.top_k = top_k

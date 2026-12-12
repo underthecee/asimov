@@ -213,6 +213,40 @@ def test_only_conversational_details_decay_every_other_day():
         assert second > third
 
 
+def test_core_v2_feel_boilerplate_and_self_echo_do_not_crowd_day1_detail():
+    m = FastWeightMemory()
+    detail = "my brother carved a cedar flute for the autumn fair"
+    feel = (
+        "# How I feel\n"
+        f"About {MIRA}: You have no strong feeling about them. You have no reason yet to trust them or not. You have talked with them on one day.\n"
+        "You feel steady."
+    )
+    quoted = (
+        f'# Today\n- 08:40 {MIRA} said to me: "{detail}"\n- 08:41 I: "That sounds nice."\n\n'
+        f'# Earlier\n- Day 1 08:40 {MIRA} said to me: "{detail}"\n'
+    )
+    m.observe_prompt(1, 56, "\n\n".join([feel, quoted, now(detail)]), {})
+    stored = [r[4] for r in m.snapshot()["agents"]["1"]]
+    assert not any("You feel steady." in t or "no strong feeling" in t or "That sounds nice" in t for t in stored)
+    assert stored.count(detail) == 1
+
+    for i in range(1, 51):
+        m.observe_prompt(1, 70 + i * 3, "\n\n".join([feel, f"# Now (turn)\n{MIRA} chatted about chore {i}."]), {})
+
+    d2_q = "Morning! Remind me what happened between us yesterday — the food, the fair, and what I said about coin?"
+    d2_p = "\n\n".join([feel, now(d2_q)])
+    m.observe_prompt(1, TICKS_PER_DAY + 54, d2_p, {})
+    d2_hits = m.recall(1, TICKS_PER_DAY + 54, d2_p)
+    assert d2_hits[0]["text"] != d2_q
+    assert any(h["text"] == detail for h in d2_hits)
+
+    d3_q = "Do you still remember what my brother carved and what I gave you on Day 1?"
+    d3_p = "\n\n".join([feel, now(d3_q)])
+    m.observe_prompt(1, 2 * TICKS_PER_DAY + 54, d3_p, {})
+    d3_hits = m.recall(1, 2 * TICKS_PER_DAY + 54, d3_p)
+    assert d3_hits[0]["text"] == detail
+
+
 def test_five_days_bounded_json_and_restore_continuation():
     m = FastWeightMemory()
     for tick in range(5 * TICKS_PER_DAY):
