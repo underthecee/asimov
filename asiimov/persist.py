@@ -205,7 +205,7 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
                          **({"meet": dict(MEET)} if meet else {}),
                          **({"goods": json.loads(json.dumps(goods))} if goods else {}),
                          **({"living": living_stake(pop, seed, living.get("who", 0), living.get("triggers", "self"), living.get("feel", True),
-                                                       bool(living.get("aim_on")))}
+                                                       bool(living.get("aim_on")), bool(living.get("persistence")))}
                             if living is not None else {}),
                          **({"memory": dict(mstake)} if mstake else {})}
     run = Run(out, Sim(seed, agents, mind, genesis=pop, order=order, workers=workers), player, 0, 0, snapshot_every,

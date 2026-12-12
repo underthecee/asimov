@@ -1008,6 +1008,9 @@ class Talk:
             out = {**(out or {}), "says": ""}  # only where it is filed (_quote); else no words, and nothing stands
         rid = self._reply(a, occ, eid, out, answer, gives, None if whom is None else {"tell": whom} if why is None
                           else {"tell_no": why})
+        agenda = self.events[eid].data.get("agenda")
+        if agenda is not None and out and self._wanting(a):
+            self._aim_reply(a, eid, occ["who"], out.get("aim"), out.get("aim_on"), agenda)
         if whom is not None and why is None:
             # relay-3 (R1): the request the message carries, as the answer's own field names it; held on the tell
             come = asks_come(self.state["agents"][occ["who"]]["name"])  # the value that names a visit to the speaker

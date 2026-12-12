@@ -55,6 +55,10 @@ def meet(sim, check):
 @pytest.mark.parametrize("seed", [1, 2, 3, 4, 5])
 def test_stack(seed, tmp_path, monkeypatch):
     sim = stack(tmp_path, monkeypatch, seed)
+    exercise_stack(sim, tmp_path)
+
+
+def exercise_stack(sim, tmp_path):
     check = Checker(sim)
     me, t = meet(sim, check)
     script = {58: say(t, "Here, take 1 coin"), 60: promise(t, mine={"coin": 2}, due=72),

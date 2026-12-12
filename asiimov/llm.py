@@ -120,7 +120,7 @@ def schema_for(req: MindRequest) -> dict:
         tell = req.view.get("tell")
         states = req.view.get("hands", [])  # contract-1: a fact the answer opens with, a field of one value
         opens = req.view.get("opens", [])  # relay-3b (A): what it drew about the speaker's request to come, first
-        if first is None and not tell and not states and not opens:
+        if first is None and not tell and not states and not opens and "agenda" not in req.view:
             return base
         props = {k: {"type": "string", "enum": [v]} for k, v in [*opens, *req.view.get("tells", []), *states]}
         if first is not None:
@@ -130,7 +130,12 @@ def schema_for(req: MindRequest) -> dict:
             rest.insert(0 if claim_rules.TELL_BEFORE_SAYS else rest.index("says") + 1, "tell")
         for key in rest:
             props[key] = {"type": "string", "enum": list(tell)} if key == "tell" else base["properties"][key]
-        return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+        required = list(props)  # an answer may leave its intention alone by omitting the fields
+        if "agenda" in req.view:
+            props["aim"] = {"type": "string"}
+            if req.view["agenda"]:
+                props["aim_on"] = {"type": "string", "enum": [*req.view["agenda"], "none"]}
+        return {"type": "object", "properties": props, "required": required, "additionalProperties": False}
     if req.kind in ("heard", "plea_back"):  # contract-3: the asked one's turn has the drawn answer's field first
         # relay-2b: a listener's turn is its words. Where its request carries the turn's state (claims.HEARD_STATE,
         # with claims.HEARD_STATES_NOTHING), that field opens the reply, with its one value.

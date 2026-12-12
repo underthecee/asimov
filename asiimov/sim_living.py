@@ -172,6 +172,7 @@ TRUST_BY = {"kept": 1, "mended": 1, "breach": -1}
 TRUST_BY_WHY = ("repaid", "came", "came_late", "let_down", "no_show")  # the occasions that cite such an event  # trust moves only on these (Steering: kept, came, breach, no_show,
 # mended: a coming kept is a `kept`, a no-show a `breach`), when the occasion cites one of them
 FEEL_TALK = ("talk", "said", "reply", "spoke")  # a day the two spoke: familiarity counts such days, once a pair-day
+HISTORY_CAUSES = 4  # with persistence
 CAUSES = 2  # the causes shown a person: the latest moves of trust or mood about them
 IMPULSES = tuple(MOOD_BY)  # mind-wants: the occasions that are a wanting villager's own turn, at their own salience
 NEEDS = ("hungry", "hungry_coin", "tired", "lonely")  # and its needs past their lines
@@ -231,11 +232,11 @@ def warmth_words(aff: int) -> str:
     return w[0].upper() + w[1:] + "."
 
 
-def when_words(tick: int, now: int) -> str:
+def when_words(tick: int, now: int, relative: bool = False) -> str:
     d, nd = tick // TICKS_PER_DAY, now // TICKS_PER_DAY
     m = (tick % TICKS_PER_DAY) * 10
     return (f"today at {m // 60:02d}:{m % 60:02d}" if d == nd else "yesterday" if d == nd - 1
-            else f"on {claim_rules.day_name(tick, TICKS_PER_DAY)}")
+            else f"{nd - d} days ago" if relative else f"on {claim_rules.day_name(tick, TICKS_PER_DAY)}")
 
 
 def new_life(cfg: dict | None = None) -> dict:
@@ -251,7 +252,7 @@ def new_life(cfg: dict | None = None) -> dict:
 def living_check(cfg) -> str | None:
     """Why a `living` stake can't be a world's, or None."""
     full = set(LIVING_DEFAULTS) | set(LIVING_MORE) | set(LIVING_FEEL)
-    if not isinstance(cfg, dict) or set(cfg) not in (set(LIVING_DEFAULTS), set(LIVING_DEFAULTS) | set(LIVING_MORE),
+    if not isinstance(cfg, dict) or set(cfg) - {"persistence"} not in (set(LIVING_DEFAULTS), set(LIVING_DEFAULTS) | set(LIVING_MORE),
                                                      full, full | set(LIVING_WANTS),
                                                      full | set(LIVING_WANTS) | set(LIVING_AIM_ON),
                                                      full | set(LIVING_WANTS) | set(LIVING_AIM_ON) | set(LIVING_AIM_COMES)):
@@ -259,6 +260,8 @@ def living_check(cfg) -> str | None:
                 f"and with those, {sorted(LIVING_FEEL)} or not, and with all of those, {sorted(LIVING_WANTS)} or not, "
                 f"and with all of those, {sorted(LIVING_AIM_ON)} or not, and with all of those, "
                 f"{sorted(LIVING_AIM_COMES)} or not")
+    if "persistence" in cfg and (cfg["triggers"] != WANTS or cfg["persistence"] != 1):
+        return "living: persistence requires wants and a value of 1"
     who = cfg["who"]
     if who != "all" and not (isinstance(who, list) and all(_is_int(i) and i >= 0 for i in who)
                              and who == sorted(set(who))):
@@ -276,15 +279,19 @@ def living_check(cfg) -> str | None:
     return None
 
 
-def living_stake(pop: dict, seed: int, who=0, triggers: str = "self", feel: bool = True, aim_on: bool = False) -> dict:
+def living_stake(pop: dict, seed: int, who=0, triggers: str = "self", feel: bool = True, aim_on: bool = False,
+                 persistence: bool = False) -> dict:
     """The stake a new world records: the defaults, with `who` a number of villagers (that many working adults, one a
     household, those with the lowest scores on the world's own keyed stream `living:who`; 0 is everyone) or a list
     of ids. `feel` (living-3): with the row that keeps and shows what villagers feel; without it, a living-2 world.
     triggers "wants" (mind-wants) brings its own row, and feel with it; `aim_on` its own row too, only with wants, and
-    aim_comes' with it (the same key)."""
+    aim_comes' with it (the same key). With wants, persistence lets answers update the speaker's entry and
+    shows the lifetime record with that person."""
     wants = triggers == WANTS
     cfg = {**LIVING_DEFAULTS, **LIVING_MORE, **(LIVING_FEEL if feel or wants else {}), **(LIVING_WANTS if wants else {}),
            **({**LIVING_AIM_ON, **LIVING_AIM_COMES} if wants and aim_on else {}), "triggers": triggers}
+    if wants and persistence:  # answers write intentions and both calls show the pair's history
+        cfg["persistence"] = 1
     if isinstance(who, list):
         cfg["who"] = sorted(set(who))
     elif who:
@@ -406,6 +413,9 @@ class Living:
     def _life(self) -> dict | None:
         return self.state.get("stakes", {}).get("living")
 
+    def _persistent(self) -> bool:
+        return bool((self._life() or {}).get("persistence"))
+
     def _alive(self, a: dict) -> bool:
         """Whether `a` has turns of its own: named by the stake, and not a body a player holds."""
         cfg = self._life()
@@ -509,6 +519,8 @@ class Living:
                               (end.group(2) or "")[:AIM_CHARS])
             return
         do = words[:AIM_CHARS]
+        if self._persistent():
+            do = do.rstrip()  # a cut at a word boundary must still be normalized
         pick = (sides or {}).get(on) if isinstance(on, str) else None
         side = pick[1] if pick is not None and pick[0] == who and self._side_open(a["id"], who, pick[1]) else None
         if held is not None:
@@ -627,7 +639,7 @@ class Living:
             cs = lf["causes"].setdefault(str(who), [])
             if not cs or cs[-1][2] != eid:
                 cs.append([self.state["tick"], why, eid, detail])
-                del cs[:-CAUSES]
+                del cs[:-(HISTORY_CAUSES if self._persistent() else CAUSES)]
         self._emit("life", "rule", a["id"], {"feel": field, "who": who, "by": by, "why": why}, [eid] if eid is not None else [])
 
     def _feel_occasion(self, a: dict, why: str, who, event, detail: str):
@@ -668,7 +680,7 @@ class Living:
         st["living_seen"] = len(self.events)
 
     def _feel_block(self, a: dict, who) -> str:
-        """ "# How I feel": about `who` (warmth from affinity, trust, the days they talked, up to two causes with
+        """ "# How I feel": about `who` (warmth from affinity, trust, the days they talked, the latest causes with
         their time), then the mood. Empty where nothing is kept."""
         if not self._feels(a):
             return ""
@@ -680,9 +692,11 @@ class Living:
             rel = a["relationships"].get(k, {})
             lines.append(f"About {o['name']}: {warmth_words(rel.get('affinity', 0))} "
                          f"{trust_words(lf['trust'].get(k))} {known_words(lf['known'].get(k, 0))}")
+            if self._persistent():
+                lines.extend(self._act_index().history(a["id"], w, o["name"]))
             from .sim import OCCASIONS
-            cs = [f"{OCCASIONS[w].format(who=o['name'], detail=d)} ({when_words(t, self.state['tick'])})"
-                  for t, w, _, d in lf["causes"].get(k, [])]
+            cs = [f"{OCCASIONS[why].format(who=o['name'], detail=d)} ({when_words(t, self.state['tick'], self._persistent())})"
+                  for t, why, _, d in lf["causes"].get(k, [])]
             if cs:
                 lines.append("Why: " + "; ".join(cs) + ".")
         lines.append(mood_words(lf["mood"]))

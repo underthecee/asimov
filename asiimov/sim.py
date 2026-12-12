@@ -713,6 +713,13 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         r["last"] = self.state["tick"]
         return r
 
+    def _act_index(self):
+        ix = getattr(self, "_own_acts", None)
+        if ix is None or ix.events is not self.events:
+            ix = self._own_acts = own_rules.OwnActs(self.events, self._persistent())
+        ix.read(self.state["agents"])
+        return ix
+
     def _own_lines(self, a: dict) -> list:
         """record-lines (a): the lines of `a`'s own acts of today and yesterday that its answer's Earlier shows first,
         from the log (own_acts.py). The index beside the Sim is read on, an event once; a new log is read anew. 3a (the
@@ -720,10 +727,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         memory.place_own to show each once, under its own day."""
         if not own_rules.OWN_ACTS:
             return []
-        ix = getattr(self, "_own_acts", None)
-        if ix is None or ix.events is not self.events:
-            ix = self._own_acts = own_rules.OwnActs(self.events)
-        acts = ix.read(self.state["agents"]).get(a["id"], [])
+        ix = self._act_index()
+        acts = ix.by.get(a["id"], [])
         if own_today(self.state):
             return own_rules.own_days(acts, ix.quiet, self.state["tick"])
         return own_rules.own_lines(acts, self.state["tick"])
@@ -933,15 +938,18 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         lately = self._lately(a, view["occasion"]["who"]) if kind == "answer" else ""  # its last lines with them
         # mind-wants (the shared agenda): a wanting villager answers knowing what it means to do, as its turns do
         aims = self._aims_block(a) if kind == "answer" and self._wanting(a) else ""
+        agenda = None  # an empty offer still allows a private intention without a ledger side
+        if kind == "answer" and self._wanting(a) and self._persistent():
+            agenda = view["agenda"] = self._aim_sides(a, {sp["name"]: sp["id"]}) if self._aim_on() else {}
         prompt, counts = assemble_prompt(a, self.state, kind, situation, actions=actions,
                                          move=kind == "answer" and bool(view.get("answers")),
                                          gives=kind == "answer" and bool(view.get("gives")), tell=tell, told=heard,
-                                         states=states, promises=mine, own=own, feel=feel, lately=lately, aims=aims)
+                                         states=states, promises=mine, own=own, feel=feel, lately=lately, aims=aims, agenda=agenda)
         raw_told = told if kind == "answer" else {}  # contract-1c: the tails, before they become prompts
         if kind == "answer" and told:  # text-1: the same prompt with each thing a hearing can find stated in the tail
             # (each fits "Here:" to its own room, on a copy: what the request's own prompt showed stays the view's)
             told = {g: assemble_prompt(a, self.state, kind, fit(t), tell=tell, told=heard, states=states,
-                                       promises=mine, own=own, feel=feel, lately=lately, aims=aims)[0]
+                                       promises=mine, own=own, feel=feel, lately=lately, aims=aims, agenda=agenda)[0]
                     for g, t in told.items()}
             view["typed"]["told"] = {g: prompt_hash(p) for g, p in told.items()}
         if kind == "answer" and hear is not None:  # contract-2: the hearing's prompt, as text-1's plain held yes is built
@@ -953,7 +961,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         if sale is not None:  # buy-words: the line to read, and the prompt its words are written on if it asks to buy
             b = view["typed"]["buy"]
             b_prompt = assemble_prompt(a, self.state, kind, fit(sale), move=True, tell=tell, told=heard, states=states,
-                                       promises=mine, own=own, lately=lately)[0]
+                                       promises=mine, own=own, lately=lately, agenda=agenda,
+                                       feel=feel if agenda is not None else "", aims=aims if agenda is not None else "")[0]
             buy = {"line": {"who": sp["name"], "to": a["name"], "line": occ["detail"]}, "answers": list(b["answers"]),
                    "prompt": b_prompt}
             if b["answers"] == ["yes"]:  # two-step buy: its yes is the engine's quote, and no words are asked for it
@@ -972,7 +981,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             t_yes, field = settled
             ask = lambda t, gives: assemble_prompt(a, self.state, kind, fit(t), gives=gives, tell=tell, told=heard,
                                                    states=states + [field], promises=mine, own=own, feel=feel,
-                                                   lately=lately, aims=aims)[0]
+                                                   lately=lately, aims=aims, agenda=agenda)[0]
             owe = {"line": {"who": sp["name"], "to": a["name"], "line": occ["detail"]}, "hands": [field],
                    "prompt": ask(t_yes, bool(view.get("gives")))}
             if told:  # and each a hearing can find, as text-1 words them
@@ -1145,6 +1154,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 if b is not None and (_parse(reply) or {}).get(BUY_KEY) == BUY_VALUES[1]:  # buy-words: the line was
                     # read as a buy, so this answer is the sale's: what it could be, and what it rests on, as a chip's
                     data["offered"], data["deal"] = b["answers"], {k: v for k, v in b.items() if k not in ("answers", "yes")}
+            if req.kind == "answer" and "agenda" in req.view:
+                data["agenda"] = req.view["agenda"]
             if req.kind == "answer" and "tell" in req.view:  # relay-1: whom its `tell` could name
                 data["tell"] = req.view["tell_ids"]
             if req.kind == "answer" and "asks" in req.view:  # relay-3: and what the message could ask of them
