@@ -194,7 +194,7 @@ def view(sim, aid: int) -> dict:
            "asks": [{"from": q["asker"], "name": agents[q["asker"]]["name"], "action": q["action"], "until": q["until"],
                      "says": says(sim.events, _ev(sim.events[q["event"]]), aid)}
                     for q in st.get("player", {}).get("asks", [])
-                    if st["player"]["agent"] == aid and q["until"] > tick]}  # one at `until` times out first
+                    if st["player"]["agent"] == aid and q["until"] > tick and q["action"] != "sayback"]}  # one at `until` times out first
     it = a["intent"]
     if it:  # its own mind's words: what this body meant to do (Steering, 2026-11-10; never another's)
         out["intent"] = {"goal": it["goal"], "i": it["i"],
@@ -330,6 +330,8 @@ def _witnessed(e: dict, aid: int, here: set, tick: int, near: set | None = None)
     tick it happens, live) one by someone in its sight (`here`: at its place, or seen across open ground, space-1).
     reach-1: of someone in sight who isn't in `near` (at its place or in reach; all of `here` when left out)
     only what SIGHT lists. Never a mind event: its own plan is in the view."""
+    if e["kind"] == "ask" and e["data"].get("action") == "sayback":
+        return False  # the reply carries the question. A second ask would offer a give chip.
     if e["origin"] == "mind" or e["kind"] in ("genesis", "checkpoint", "end"):
         return False
     if e["actor"] == aid or e["kind"] in PUBLIC:

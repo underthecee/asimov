@@ -203,7 +203,12 @@ class Typed:
         if q is not None:  # its ask stands: the line is read as an answer to it, and as nothing else
             if not self._typed_key("answers"):
                 return
-            if q["action"] == "sell_to":  # two-step buy: the line answers the seller's quote, in its own wording
+            if q["action"] == "sayback":
+                question = self.events[q["event"]].data["question"]
+                prompt = (f'{YESNO_HEAD}\n\n{t["name"]} asked {a["name"]}: "{question}"\n'
+                          f'{a["name"]} replied: "{text}"\n\nDoes the reply confirm that exact promise? '
+                          'yes confirms it outright. no rejects it. Changes, conditions and uncertainty are neither.')
+            elif q["action"] == "sell_to":  # two-step buy: the line answers the seller's quote, in its own wording
                 prompt = quote_prompt(a["name"], t["name"], q["quote"], text)
             else:
                 prompt = yesno_prompt(a["name"], t["name"], YESNO_ASKS[q["action"]].format(who=a["name"], price=self._price()), text)

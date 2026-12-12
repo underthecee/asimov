@@ -514,6 +514,9 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         if not (_is_int(talk["acts"]) and talk["acts"] in (0, 1)) or (talk["acts"] and talk["consent"] != "private"):
             # acts (Phase 4 step 2): the decision is the private one, made from the act's record
             raise ValueError("talk: acts is 0 or 1, and only the private decision decides from an act (consent private)")
+        if not _is_int(talk["sayback"]) or talk["sayback"] not in (0, 1) or (
+                talk["sayback"] and not (talk["answers"] and self._interpreting() and self._twoway())):
+            raise ValueError("talk: sayback is 0 or 1 and needs answers, interpret, twoway and contracts")
         if "sick" in self.state.get("stakes", {}):  # who is sick until when, who is immune, the source events (B5)
             self.state["sick"] = {"ill": {}, "immune": {}, "src": {}, "asked": {}}
             if "neighbor" in self.state["stakes"]:  # who knows of whose sickness, and who carries word (neighbor-1)
@@ -594,6 +597,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         self._vlines: list = []  # plea-lines: the plea lines filed this commit, said after its voice replies
         self._vfut: dict[int, Future] = {}  # relay-2b: villager id -> its voice call's reply (state["voicing"] holds the rest)
         self._wfut: dict[int, Future] = {}  # G2: reply event -> its `vow` reading's reply (state["vowing"] holds the rest)
+        self._interp_now: list[MindRequest] = []  # say-back: player readings in the typed round
         self._ifut: dict[int, Future] = {}  # interpret, step 1: line event -> its shadow reading (state["interpreting"])
         self._lfut: dict[str, Future] = {}  # turns-later: "villager:attempt" -> its life call's reply (state["living_out"])
         self._bg: ThreadPoolExecutor | None = None
@@ -615,7 +619,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         """Everything needed to continue this world from the next tick, as JSON. Taken between ticks.
         Serialize it without sort_keys, so a rule that iterates a dict sees the same order after restore."""
         assert not self.pending and not self.player_pending and not self.decides and not self.chooses \
-            and not self.reads and not self.lives and not self.acts_decides, "snapshots are taken between ticks"
+            and not self.reads and not self._interp_now and not self.lives and not self.acts_decides, "snapshots are taken between ticks"
         return {"engine": ENGINE_VERSION, "seed": self.seed, "order": self.order, "tick": self.state["tick"],
                 "n_events": len(self.events), "hash": self.state_hash(), "state": self.state,
                 "rng": self.rng.counters,
@@ -1125,13 +1129,15 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         a_ids = sorted(self.acts_decides)
         a_reqs = [x[0] for i in a_ids for x in self.acts_decides[i]]
         second = dispatch(self.mind, [retry[i] for i in r_ids] + [self.decides[i][0] for i in d_ids]
-                          + [self.chooses[i][0] for i in c_ids] + [self.reads[i][0] for i in t_ids] + a_reqs,
+                          + [self.chooses[i][0] for i in c_ids] + [self.reads[i][0] for i in t_ids] + self._interp_now + a_reqs,
                           self.workers)
-        retried, decided = dict(zip(r_ids, second)), dict(zip(d_ids, second[len(r_ids):]))
-        chosen = dict(zip(c_ids, second[len(r_ids) + len(d_ids):]))
-        read = dict(zip(t_ids, second[len(r_ids) + len(d_ids) + len(c_ids):]))
-        a_out = iter(second[len(r_ids) + len(d_ids) + len(c_ids) + len(t_ids):])
-        acted_on = {i: [(x, next(a_out)) for x in self.acts_decides[i]] for i in a_ids}
+        replies2 = iter(second)
+        retried, decided = dict(zip(r_ids, replies2)), dict(zip(d_ids, replies2))
+        chosen, read = dict(zip(c_ids, replies2)), dict(zip(t_ids, replies2))
+        for req, reply in zip(self._interp_now, replies2):
+            interps[req.view["interpret"]["line"]] = (req, reply)
+        self._interp_now.clear()
+        acted_on = {i: [(x, next(replies2)) for x in self.acts_decides[i]] for i in a_ids}
         chooses, self.chooses = self.chooses, {}
         reads, self.reads = self.reads, {}
         self.acts_decides = {}

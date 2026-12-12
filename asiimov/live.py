@@ -1321,7 +1321,7 @@ def model_window(c, timeout: float = 5.0) -> dict | None:
 
 def talk_params(consent: str | None, typed: bool, think: int = 0, answers: bool = False,
                 hands: bool = False, buy: bool = False, interpret: bool = False, twoway: bool = False,
-                acts: bool = False) -> dict | None:
+                acts: bool = False, sayback: bool = False) -> dict | None:
     """A new world's talk parameters as genesis records them: only what was asked for, so a world started with
     neither flag has none and is a default world (its log is engine 35's but for the engine field). A held world
     (consent private, or typed) also states where "They look hungry" starts (text-1, ruling (b))."""
@@ -1341,6 +1341,8 @@ def talk_params(consent: str | None, typed: bool, think: int = 0, answers: bool 
         talk["twoway"] = 1
     if acts:  # Phase 4 step 2, the mind's half: only when asked for, as the others
         talk["acts"] = 1
+    if sayback:
+        talk["sayback"] = 1
     return talk or None
 
 
@@ -1623,6 +1625,9 @@ def main(argv=None):
                          "your ask for food, a buy (by chip or typed) or a keyed offer is made by the villager's mind from "
                          "the engine's record of the act, never from your words; an offer is answered the tick after. Not "
                          "part of --sandbox")
+    ap.add_argument("--sayback", action="store_true",
+                    help="with --twoway and --typed-answers, read player lines on the reply path and require "
+                         "a typed yes to the exact terms before booking a player promise. Off by default")
     ap.add_argument("--sandbox", action="store_true",
                     help="the sandbox's play preset: --things --hold --hold-free --hold-stride 12 --typed --consent private --relay "
                          "--relay-voice --relay-come --relay-hearsay --contracts --contracts-propose --contracts-vows "
@@ -1719,6 +1724,8 @@ def main(argv=None):
         raise SystemExit("--typed-buy goes with --typed: it reads typed lines")
     if args.interpret and not args.typed:
         raise SystemExit("--interpret goes with --typed: it reads typed lines")
+    if args.sayback and not (args.twoway and args.typed_answers):
+        raise SystemExit("--sayback needs --twoway and --typed-answers")
     if args.twoway and not (args.interpret and args.contracts):
         raise SystemExit("--twoway goes with --interpret and --contracts: it books what the reading reads")
     if args.talk_acts and args.consent != "private":
@@ -1765,7 +1772,7 @@ def main(argv=None):
         raise SystemExit(f"--living-{next(iter(experiments)).replace('_', '-')} requires --living --living-triggers wants")
     runner = LiveRunner(args.out, mind, args.seed, args.agents, mind_kind=kind,
                         workers=args.workers or (64 if kind == "llm" else 1), talk=talk_params(args.consent, args.typed, args.think, args.typed_answers, args.typed_hands, args.typed_buy,
-                                                        args.interpret, args.twoway, args.talk_acts),
+                                                        args.interpret, args.twoway, acts=args.talk_acts, sayback=args.sayback),
                         things=json.loads(json.dumps(THING_DEFAULTS)) if args.things else None, hold=args.hold,
                         relay=args.relay, voice=args.relay_voice, contracts=args.contracts, come=args.relay_come,
                         propose=args.contracts_propose, vows=args.contracts_vows, meet=args.meet_work,
@@ -1854,6 +1861,8 @@ def main(argv=None):
         raise SystemExit(f"{args.out} was started without --typed-buy; it applies to a new world{preset}")
     if args.interpret and not params["interpret"]:
         raise SystemExit(f"{args.out} was started without --interpret; it applies to a new world")
+    if args.sayback and not params["sayback"]:
+        raise SystemExit(f"{args.out} was started without --sayback; it applies to a new world")
     if args.twoway and not params["twoway"]:
         raise SystemExit(f"{args.out} was started without --twoway; it applies to a new world")
     if args.talk_acts and not params["acts"]:
