@@ -17,7 +17,7 @@ from asiimov.replay import replay
 from asiimov.sim import ENGINE_VERSION, TICKS_PER_DAY as DAY, Sim
 from test_contracts import promise as offer
 from test_plansteps_and_reconnect import Trial, reply
-from test_twoway import CHAT, promise
+from test_twoway import CHAT, promise, slow
 
 FOOD = dict(CHAT, act="asks", by="listener", what="food")
 COIN = dict(CHAT, act="gives", what="coin")
@@ -191,7 +191,9 @@ def check_story(sim):
 
 
 def check_restart(path, seed, order, log, final_hash):
-    run = persist.start(str(path), seed, 25, Script(crash=True), order, script(), days=3, **live.core_v2_stakes())
+    run = persist.start(str(path), seed, 25, Script(crash=True), order, script(), workers=4, days=3,
+                        **live.core_v2_stakes())
+    slow(run.sim)  # reply readings are still pending at their due tick, regardless of thread scheduling
     cut = DAY + (93 if order == "id" else 90)
     run.advance(cut)
     run._snapshot()  # one outstanding draft, plus unsnapshotted tail in the shuffled case
@@ -199,7 +201,7 @@ def check_restart(path, seed, order, log, final_hash):
         run.advance(DAY + 94)
     run.log.close()
     assert any(e.kind == "said" and e.tick == DAY + 93 for e in read_jsonl(path / "crash.jsonl"))
-    resumed = persist.resume(str(path), Script())
+    resumed = persist.resume(str(path), Script(), workers=4)
     resumed.advance(3 * DAY)
     resumed.finish()
     assert (path / "events.jsonl").read_bytes() == log and resumed.sim.state_hash() == final_hash

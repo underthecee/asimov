@@ -1,13 +1,11 @@
-"""interpret, step 1 (plan/interpret-design.md; Steering 2026-12-11 06:22Z, point 2): the shadow reading. Behind the
-talk stake's key `interpret` (off by default, outside --sandbox), every line the player's body says to a villager, and
-every villager's reply to that body, is read by asiimov.interpret's one reading: filed as the line is said, sent at the
-next commit off the critical path (no reply waits on it), and landed two ticks on as a `mind_interpret` event that
-moves nothing. A reading not back by then lands as `late`, so it never holds a tick (but with two-way's key the reading
-of a player's line, which books, waits for its reply); the log keeps what happened, and a replay serves it from the
-record, byte for byte. With sayback, the player's line is read in the same commit. With acts as well,
-that single reading supplies any private decision or immediate gift. A standing ask takes only a yes/no.
-The rows these readings make are tuning data only, never blind rows
-(L62). A world without the key never runs a line of this, and its state and log are as before."""
+"""Face-to-face readings (plan/interpret-design.md). The optional `interpret` stake files a reading as a line
+is said. A shadow reading lands two ticks later as `mind_interpret`, or as `late` if it is still outstanding.
+Two-way waits for the player's reading because it can book a promise.
+
+With sayback the player's line is read in the same commit. A standing ask takes only a yes/no. With acts
+as well, that single reading supplies any private decision or immediate gift. A villager's reply reading
+then waits at its due tick so worker timing cannot change the log. Replay serves every reading from the
+record. These rows are tuning data only, never blind rows (L62)."""
 import json
 from dataclasses import asdict
 
@@ -96,8 +94,7 @@ class Interpret:
         return standing_words(item, speaker, listener)
 
     def _interp_file(self, speaker: dict, listener: dict, eid: int, line: str, attempt: int, agent: int, tapped=None):
-        """File the reading of `line` (event `eid`), said by `speaker` to `listener`: its prompt is built now, from
-        the state the line was said in; it is sent at the next commit and lands LAND_TICKS on (_interp_fly)."""
+        """Build the prompt at the time of the line and file it for this commit or for _interp_fly."""
         tick = self.state["tick"]
         names = {a["id"]: a["name"] for a in (speaker, listener)}
         before = [(names[who], words) for who, words in
@@ -136,10 +133,8 @@ class Interpret:
 
     def _interp_fly(self) -> dict:
         """Called only by Sim._commit, beside the vow readings: sends every filed reading not out yet, and returns
-        those due now as {line event: (request, reply)}. One not back by its due tick lands as `late` (no words), so
-        a slow server never holds the tick; a replay serves each, `late` or not, from the record. two-way (check 1
-        v4-7): with the key `twoway`, the reading of a player's line books what it reads, so it waits for its reply at
-        its due tick, as G2's vow reading does: a slow server holds that tick rather than lose the player's word."""
+        those due now as {line event: (request, reply)}. Only the original shadow may expire as `late`.
+        Two-way waits for the player's word. Core v2 also waits for the villager's recorded reading."""
         st, tick = self.state, self.state["tick"]
         filed = st.get("interpreting", {})
         for key in sorted((k for k in filed if int(k) not in self._ifut), key=int):
@@ -149,8 +144,9 @@ class Interpret:
             f, eid = filed.pop(key), int(key)
             req = MindRequest(**json.loads(f["req"]))
             fut = self._ifut.pop(eid)
-            if self.expected is None and (fut.cancelled() or not fut.done()) \
-                    and not (req.attempt == INTERPRET_LINE and self._twoway()):
+            talk = self._talk_params()
+            wait = (talk["acts"] and talk["sayback"]) or (req.attempt == INTERPRET_LINE and self._twoway())
+            if self.expected is None and (fut.cancelled() or not fut.done()) and not wait:
                 fut.cancel()
                 due[eid] = (req, MindReply("", getattr(self.mind, "model", "unknown"), {"temperature": 0}, "late"))
                 continue
@@ -166,9 +162,7 @@ class Interpret:
         return due
 
     def _interp_land(self, req: MindRequest, reply: MindReply, out):
-        """A shadow reading lands: its mind event, citing the line it read, with what it read (empty where it was
-        out of form, failed or late). It moves nothing, unless the key `twoway` is on: then a reading of a player's
-        line books the player's own promise in it (TwoWay._tw_land)."""
+        """Record the reading with its line, then route a two-way player line through the ledger."""
         v = req.view["interpret"]
         failed = reply.finish_reason in ("error", "late") or (v.get("sayback") and reply.finish_reason == "length")
         read = None if failed else interpret_read(out, v["where"], legacy=not v.get("sayback"))
