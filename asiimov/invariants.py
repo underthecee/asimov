@@ -784,8 +784,10 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
     contract that body offered, is handed over only by the player's `settle` and has no `missed` (two-way: but a
     promise to bring to a place, waited out there alone with the goods, is owed past its hour, why "alone"); a clause its
     body owed before the player took it has, within IDLE_TICKS of the player's last order, no `kept` but by
-    `settle`, no `missed` but why "held" and no `breach` but one its nature had decided; and a `missed` says
-    "held" only then. free-body: where the hold is free that hour never ends (_free_log)."""
+    `settle` (held body, Steering 2026-12-12 00:58Z: but a come with an hour is kept by where the body stood, whoever
+    holds it), no `missed` but why "held" (or, as the two-way bring, why "alone" once its hour is over) and no
+    `breach` but one its nature had decided; and a `missed` says "held" only then. free-body: where the hold is free
+    that hour never ends (_free_log)."""
     out = []
     whose, body, order = {}, None, 0  # by event id: whether a player held its actor, and for how long with no order
     if any(e.kind in ("kept", "breach", "missed") for e in events[start:]):
@@ -812,9 +814,15 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
                 and 0 <= d.get("clause", -1) < len(con.data["clauses"]) else {}
             ruled = e.kind in ("kept", "breach") and (cl.get("mine") == 1  # two-way: and a come on the player's own word
                                                       or (cl.get("tw") is not None and cl["kind"] == "come"))
-            # two-way (check 1 v4-7): and the player's own promise to bring to a place, that the body stood at with the
-            # goods and the other never came to: owed past its hour with no due time (plans-2b's wait alone)
-            ruled = ruled or (e.kind == "missed" and cl.get("tw") is not None and cl["kind"] == "hand" and "place" in cl
+            # held body (Steering 2026-12-12 00:58Z, 01:31Z; Review's repro reviews/repros/aimcomes-257/): a come with an
+            # hour has no settle act. It is kept by where its debtor's body stood at the place within the hour (or by
+            # the two together in it, where no place was named), whoever holds that body. A clause that hands goods
+            # over is never kept by rule for a player
+            ruled = ruled or (e.kind == "kept" and cl.get("kind") == "come" and "at" in cl)
+            # two-way (check 1 v4-7): and a promise to bring to a place, that the body stood at with the goods and the
+            # other never came to: owed past its hour with no due time (plans-2b's wait alone). The player's own, or one
+            # its body owed before the player took it (01:31Z): missed by rule only once its hour is over
+            ruled = ruled or (e.kind == "missed" and cl.get("kind") == "hand" and "place" in cl
                               and d.get("why") == "alone" and d.get("due") is None and e.tick > cl["due"])
             if ruled:
                 pass
