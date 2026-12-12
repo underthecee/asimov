@@ -1,31 +1,47 @@
 """acts (Core 1, the mind thread, 2026-12-11; Phase 4 step 2's mind half, Steering 18:08Z, plan/three-cores-steering.md;
 lesson L64: new prompt text brings its check-1 rules first): builds a check-1 tool that reads a world whose `talk`
-stake has `acts`, from v4-12 (sha256 f41a71e7: v4-11 with remembered days) or v4-13 (9888ba9c: v4-12 with player
-symmetry). In such a world a listener's mind decides a line's ask or sale, and a keyed offer, from the act's record:
+stake has `acts`, from the standing aim_comes tool, its refgift-today successor, or the original v4-12 and v4-13
+bases. In such a world a listener's mind decides a line's ask or sale, and a keyed offer, from the act's record:
 its decision's prompt holds the act in the engine's words, the stall's price where food is in it, and what the
 villager holds of its own (how it feels about the one asking, a need past its line, family in need, whom it means to
 do something about). The tool reads each of those against the log, and an offer the mind decided among the
-villager's own acts. Usage: python3 make_acts_tool.py BASE OUT"""
+villager's own acts. Usage: python3 make_acts_tool.py [BASE [OUT]]
+Defaults to the bundled c1_ledger-v4-12-apart-aimon-comes.py and writes BASE's name with -acts in the working directory."""
+import argparse
 import hashlib
-import pathlib
-import sys
+from pathlib import Path
 
-BASE, OUT = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-src = BASE.read_text()
-base_sha = hashlib.sha256(src.encode()).hexdigest()
-BASES = {"f41a71e7": "v4-12", "9888ba9c": "v4-13"}
-assert base_sha[:8] in BASES, base_sha
-NAME = BASES[base_sha[:8]]
-
-
-def patch(s, anchor, new, where="before"):
-    assert s.count(anchor) == 1, (anchor[:80], s.count(anchor))
-    return s.replace(anchor, new + anchor if where == "before" else anchor + new)
+kit = Path(__file__).resolve().parent.parent.parent / "docs/handoff/check1-kit"
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("base", type=Path, nargs="?", default=kit / "results/tools/c1-ledger/c1_ledger-v4-12-apart-aimon-comes.py")
+parser.add_argument("out", type=Path, nargs="?")
+args = parser.parse_args()
+OUT = args.out or Path(args.base.stem + "-acts.py")
+if OUT.exists() and OUT.samefile(args.base):
+    parser.error("output would overwrite the sealed input")
+raw = args.base.read_bytes()
+base_sha = hashlib.sha256(raw).hexdigest()
+BASES = {
+    "f41a71e74d8637e756db3150f0d1b53530b619acb1ecb754965bf6317c403f52": "v4-12",
+    "9888ba9c66771bd8162c662956f3f0c7880eab0cc2dad59e3d468fb667c6d6ef": "v4-13",
+    "d991e058b94ff55fe7af77e21f71f4641a87d500c2b83f081a079a60dd47c734": "v4-12-apart-aimon-comes",
+    "f3afef7c9b0bc10370f0ae91e3d1170334e96befa21fa364baaaf451edde96be": "v4-12-apart-aimon-comes-refgift-today",
+}
+if base_sha not in BASES:
+    parser.error(f"unsupported ledger SHA256 {base_sha}")
+NAME = BASES[base_sha]
+src = raw.decode("utf-8")
 
 
 def swap(s, old, new):
-    assert s.count(old) == 1, (old[:80], s.count(old))
+    count = s.count(old)
+    if count != 1:
+        parser.error(f"expected one anchor, found {count} for {old[:80]!r}")
     return s.replace(old, new)
+
+
+def patch(s, anchor, new, where="before"):
+    return swap(s, anchor, new + anchor if where == "before" else anchor + new)
 
 
 out = src
@@ -314,5 +330,7 @@ out = patch(out, "    def tw_plants(self, body, agent, kind, ctx):\n", r'''    d
 
 ''')
 
-OUT.write_text(out)
-print(base_sha[:8], "->", hashlib.sha256(out.encode()).hexdigest()[:8])
+compile(out, str(OUT), "exec")
+built = out.encode("utf-8")
+OUT.write_bytes(built)
+print(base_sha[:8], "->", hashlib.sha256(built).hexdigest())

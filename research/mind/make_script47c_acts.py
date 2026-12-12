@@ -4,25 +4,36 @@ without the key it plays exactly as v4-7c. With it, so that a decision on every 
 (1) in the hourly eight lines, the food ask is said with the ask's chip (move asks_food) and "Can I buy some food
 from you?" with the buy's chip (move wants_to_buy_food at the stall's price), so a typed ask comes from the other six; (2) the hourly goods
 gift goes by turns of three: the gift, an offer that asks for 2 food, and a trade of one of the body's goods for 1
-food. Usage: python3 make_script47c_acts.py BASE OUT"""
+food. Usage: python3 make_script47c_acts.py [BASE [OUT]]
+Defaults to the bundled check-sandbox-v4-7c.py and writes BASE's name with -acts in the working directory."""
+import argparse
 import hashlib
-import pathlib
-import sys
+from pathlib import Path
 
-BASE, OUT = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-src = BASE.read_text()
-base_sha = hashlib.sha256(src.encode()).hexdigest()
-assert base_sha[:8] == "78c63cdb", base_sha
-
-
-def patch(s, anchor, new, where="before"):
-    assert s.count(anchor) == 1, (anchor[:80], s.count(anchor))
-    return s.replace(anchor, new + anchor if where == "before" else anchor + new)
+kit = Path(__file__).resolve().parent.parent.parent / "docs/handoff/check1-kit"
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("base", type=Path, nargs="?", default=kit / "research/economy1/play/check-sandbox-v4-7c.py")
+parser.add_argument("out", type=Path, nargs="?")
+args = parser.parse_args()
+OUT = args.out or Path(args.base.stem + "-acts.py")
+if OUT.exists() and OUT.samefile(args.base):
+    parser.error("output would overwrite the sealed input")
+raw = args.base.read_bytes()
+base_sha = hashlib.sha256(raw).hexdigest()
+if base_sha != "78c63cdb180802de5f97460bdc06b3fa85a5d8cc715539ce631d57c9751cf70f":
+    parser.error(f"unsupported player SHA256 {base_sha}")
+src = raw.decode("utf-8")
 
 
 def swap(s, old, new):
-    assert s.count(old) == 1, (old[:80], s.count(old))
+    count = s.count(old)
+    if count != 1:
+        parser.error(f"expected one anchor, found {count} for {old[:80]!r}")
     return s.replace(old, new)
+
+
+def patch(s, anchor, new):
+    return swap(s, anchor, new + anchor)
 
 
 out = swap(src, '"""check-sandbox-v4-7c.py (check 1\'s `all` player', '''"""check-sandbox-v4-7c-acts.py (the mind thread, 2026-12-11; research/mind/make_script47c_acts.py): v4-7c below
@@ -57,5 +68,7 @@ out = patch(out, "        if turn == 1 and mine and near:\n", '''        if turn
 out = swap(out, '''                acts, k = [{"kind": "act", "action": "say", "target": o["id"], "text": text}], k + 1''',
            '''                acts, k = [{"kind": "act", "action": "say", "target": o["id"], "text": text, **acts_chip(k)}], k + 1''')
 
-OUT.write_text(out)
-print(base_sha[:8], "->", hashlib.sha256(out.encode()).hexdigest()[:8])
+compile(out, str(OUT), "exec")
+built = out.encode("utf-8")
+OUT.write_bytes(built)
+print(base_sha[:8], "->", hashlib.sha256(built).hexdigest())
