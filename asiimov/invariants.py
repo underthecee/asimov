@@ -18,6 +18,7 @@ from .sim_living import AIM_CHARS, AIM_END, AIM_ENDS, IMPULSES, KIN, MINE, NEEDS
 from .sim_living import COME_MINE, COME_SIDES
 from .sim_living import PROMISE, PROMISE_PRESSURE
 from .sim import (
+    DEFAULT_STEP_TICKS, INSTANT_STEPS, REACH_STEPS,
     ASK_WAIT_TICKS, BUY_MOVE, DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SAY_ACTS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
     offer_empty, offer_side_ok,
 )
@@ -1438,6 +1439,156 @@ def living_violations(sim: Sim, start: int = 0) -> list[str]:
     return out
 
 
+class _PlanSteps:
+    """Rebuild the current intent and its one permitted execution from events, including held asks."""
+
+    def __init__(self):
+        self.live, self.reserved, self.filed, self.turns = {}, {}, {}, {}
+        self.debts = Debts()
+        self.player = None
+        self.asleep, self.spoken, self.acted, self.where = set(), {}, {}, {}
+
+    def see(self, e, events, cfg, named):
+        a, d, k = e.actor, e.data, e.kind
+        p = e.parents[0] if e.parents else None
+        if k in ("activity", "arrive", "wake", "moved"):
+            self.where[a] = d["place"] if d.get("arrive", e.tick) == e.tick else None
+        if k == "possess":
+            self.player = a
+        elif k == "release":
+            self.player = None
+        elif k == "sleep":
+            self.asleep.add(a)
+        elif k == "wake":
+            self.asleep.discard(a)
+        elif k == "said":
+            self.spoken[d["with"]] = e.tick
+        elif k == "reply" and d.get("says"):
+            self.spoken[a] = e.tick
+        elif k == "spoke":
+            self.spoken[a] = self.spoken[d["to"]] = e.tick
+        elif k in ("mind_answer", "mind_deliberate"):
+            self.acted[a] = e.tick
+        elif k == "intent_set":
+            self.live[a] = (e.id, 0)
+        elif k == "intent_done":
+            self.live.pop(a, None)
+        r = self.reserved.get(a)
+        if k == "step_reserved":
+            i, target, do = d.get("i"), d.get("target"), d.get("do")
+            if not (cfg.get("plan_steps") and named(a) and self.player != a and e.origin == "rule" and not r
+                    and self.live.get(a) == (p, i) and events[p].actor == a and events[p].origin == "rule" and e.parents == [p] and type(i) is int
+                    and 0 <= i < len(events[p].data["steps"]) and do in PERSON_STEPS and do in INSTANT_STEPS + REACH_STEPS
+                    and type(target) is int and 0 <= target < len(events[0].data["population"]["agents"]) and target != a
+                    and events[p].data["steps"][i] == {"do": do, "target": target}
+                    and len(events[p].parents) == 1 and 0 <= events[p].parents[0] < p
+                    and events[events[p].parents[0]].kind == "mind_deliberate"
+                    and events[events[p].parents[0]].origin == "mind" and events[events[p].parents[0]].actor == a
+                    and type(d.get("until")) is int and e.tick < d["until"] <= e.tick + DEFAULT_STEP_TICKS
+                    and "debt" in d and d["debt"] == self.debt(a, d)):
+                return "duplicate or ungrounded step reservation"
+            self.reserved[a] = {"res": e}
+        elif k == "trigger" and d.get("when") == "step":
+            if e.origin != "rule" or not r or "file" in r or e.parents != r["res"].parents + [r["res"].id] \
+                    or d.get("cites") != r["res"].id or d.get("who") != r["res"].data["target"] \
+                    or d.get("do") != r["res"].data["do"] or e.tick >= r["res"].data["until"] \
+                    or self.player == a or e.tick - self.spoken.get(a, -TICKS_PER_DAY) <= cfg["once"]:
+                return "ungrounded step turn"
+            r["file"] = e
+            self.filed[e.id] = r
+        elif k == "mind_turn" and "reserved" in d and p not in self.filed:
+            return "step reply without its trigger"
+        elif k == "mind_turn" and p in self.filed:
+            f = self.filed[p]
+            if e.origin != "mind" or e.parents != [p] or a != f["res"].actor or "turn" in f or d.get("reserved") != f["res"].id \
+                    or d.get("filed") != events[p].tick or e.tick != events[p].tick + 1:
+                return "duplicate or stale step reply"
+            f["turn"] = e
+            self.turns[e.id] = f
+        elif k in ("intent_step", "intent_failed", "intent_dropped"):
+            if self.live.get(a) != (p, d.get("i")):
+                return "duplicate or stale intent outcome"
+            if k == "intent_step":
+                self.live[a] = (p, d["i"] + 1)
+            else:
+                self.live.pop(a)
+            if r:
+                self.reserved.pop(a)
+                if k == "intent_dropped":
+                    if "result" in r or "ask" in r:
+                        return "dropped a committed step"
+                else:
+                    result = r.get("result")
+                    if not result or e.parents != [p, r["res"].id] or d.get("do") != r["res"].data["do"] \
+                            or result.tick != e.tick or (result.data.get("ok", True) != ("why" not in d)) \
+                            or not result.data.get("ok", True) and d.get("why") != result.data.get("why"):
+                        return "step ended without its result"
+            elif len(e.parents) > 1 or k == "intent_step" and d.get("do") in PERSON_STEPS and d["do"] != "avoid" \
+                    and named(a) and self.player != a:
+                return "step ended without reservation"
+        elif k in ("ask", "receipt", "meet", "spoke", "life") and p in self.turns:
+            f = self.turns[p]
+            res, turn = f["res"], f["turn"]
+            target, do = res.data["target"], res.data["do"]
+            name = events[0].data["population"]["agents"][target]["name"]
+            if a != res.actor:
+                return "wrong step actor"
+            if k in ("spoke", "life"):
+                if not f.get("valid") or e.tick != turn.tick \
+                        or k == "spoke" and (d["to"] != target or _field(turn, "say_to") != name):
+                    return "stale or misdirected step words"
+            elif f is not r or "result" in r:
+                return "duplicate or stale step act"
+            elif k == "receipt" and d["action"] == "turn" and not d["ok"]:
+                if res.id not in e.parents or "ask" in r:
+                    return "ungrounded step failure"
+                r["result"] = e
+                r["valid"] = d["why"] == "declined" and _field(turn, "action") == "decline"
+            else:
+                held = r.get("ask")
+                if _field(turn, "action") != "proceed" or _field(turn, "target") != name \
+                        or (k == "meet") != (do == "seek") or d.get("action", do) != do \
+                        or d.get("with", d.get("victim", d.get("to", target if not d.get("ok", True) else None))) != target \
+                        or held and (k != "receipt" or held not in e.parents) \
+                        or not held and (e.tick != turn.tick or e.tick > res.data["until"] or self.player == a
+                                         or a in self.asleep or target in self.asleep or self.acted.get(a) == e.tick
+                                         or target != self.player and (self.where.get(a) is None or self.where.get(a) != self.where.get(target))
+                                         or self.spoken.get(a, -1) >= turn.tick - 1 or res.data["debt"] != self.debt(a, res.data)):
+                    return "stale or wrong-target step act"
+                if k == "ask":
+                    r["ask"] = e.id
+                else:
+                    r["result"] = e
+                r["valid"] = True
+        elif r and p == r["res"].parents[0] and k in ("receipt", "ask", "meet"):
+            if k != "receipt" or d["action"] != "turn" or d["ok"] or e.parents != [p, r["res"].id] or "file" in r:
+                return "mechanical act on a reserved step"
+            r["result"] = e
+        elif k in ("receipt", "ask", "meet") and p is not None and 0 <= p < e.id and events[p].kind == "intent_set" \
+                and named(a) and self.player != a and (k != "receipt" or d.get("action") in PERSON_STEPS):
+            return "person step bypassed its turn"
+        self.debts.see(e)
+
+    def debt(self, a, d):
+        if d["do"] in PAID_GOOD:
+            key = self.debts.pick(a, d["target"], PAID_GOOD[d["do"]])
+            if key:
+                bid = next((b for b, x in self.debts.broken.items() if x["key"] == key), None)
+                return [*key, bid, self.debts.left(key)]
+
+    def unfinished(self, sim):
+        asks = {q["event"] for q in sim.state.get("player", {}).get("asks", ())}
+        for a, r in self.reserved.items():
+            it = sim.state["agents"][a]["intent"] or {}
+            res = r["res"]
+            if it.get("reserved") != res.id or (it["event"], it["i"]) != self.live.get(a) or "result" in r \
+                    or ("ask" in r and (it.get("asked") != r["ask"] or r["ask"] not in asks)) \
+                    or "ask" not in r and ("turn" in r or sim.state["tick"] > res.data["until"]
+                                          or "file" in r and not any(f["parents"] == [r["file"].id]
+                                                                      for f in sim.state.get("living_out", {}).values())):
+                yield f"event {res.id}: abandoned step reservation"
+
+
 def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> list[str]:
     """mind-wants (Steering 2026-12-11 12:53Z, bars 1 and 2 of plan/three-cores-steering.md): under triggers "wants" a
     villager's intentions are a cache of the log, and each of its own turns has a cause the log holds. Re-derived from
@@ -1465,7 +1616,7 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
     events, agents = sim.events, sim.state["agents"]
     if cfg.get("triggers") != WANTS:
         return [f"event {e.id}: {e.data.get('when')} trigger without triggers wants" for e in events[start:]
-                if e.kind == "trigger" and e.data.get("when") in ("want", "aim")] \
+                if e.kind == "step_reserved" or e.kind == "trigger" and e.data.get("when") in ("want", "aim", "step")] \
             + [f"event {e.id}: an intention without triggers wants" for e in events[start:]
                if e.kind == "life" and ("aim" in e.data or "aim_end" in e.data)]
     from .sim_base import TICKS_PER_DAY
@@ -1473,7 +1624,7 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
     c = carry if carry is not None else {}
     if not c:
         c.update(n=0, aims={}, raised={}, taken=set(), decided=set(), ended=set(), debts={}, closer={}, comes={},
-                 come_closer={})
+                 come_closer={}, steps=_PlanSteps() if cfg.get("plan_steps") else None)
     on = cfg.get("aim_on") == 1
     comes_on = on and cfg.get("aim_comes") == 1  # aim_comes: its row rides aim_on's
     debts, closer = c["debts"], c["closer"]  # aim_on: (by, to) -> the debt of goods the log holds; its last closer
@@ -1523,6 +1674,12 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
         d, rep, a = e.data, e.id >= start, e.actor
         held = c["aims"].setdefault(a, {}) if isinstance(a, int) else {}
         bad = None
+        if c["steps"]:
+            problem = c["steps"].see(e, events, cfg, named)
+            if problem and rep:
+                out.append(f"event {e.id}: {problem}")
+        elif rep and (e.kind == "step_reserved" or e.kind == "mind_turn" and "reserved" in d):
+            out.append(f"event {e.id}: reservation without plan_steps")
         if on and e.kind == "contract":  # aim_on: each open clause of goods is a debt, by -> to
             for i, cl in enumerate(d.get("clauses") or ()):
                 if cl.get("kind") != "come" and cl.get("state", "open") == "open":
@@ -1558,14 +1715,16 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
             bad = "a dawn call"
         elif e.kind == "mind_turn" and named(a):
             p = events[e.parents[0]] if len(e.parents) == 1 and 0 <= e.parents[0] < e.id else None
-            if not (p is not None and (p.kind == "trigger" and p.actor == a and p.data["when"] in ("tension", "want", "aim")
+            if not (p is not None and (p.kind == "trigger" and p.actor == a and p.data["when"] in ("tension", "want", "aim", "step")
                                        or p.kind == "spoke" and p.data["to"] == a
                                        or p.kind == "mind_turn" and p.actor == a)):
                 bad = "an own turn with no cause it holds"
         elif e.kind == "trigger":
             w, key, who, cid = d["when"], d.get("key"), d.get("who"), d.get("cites")
             t = agents[a]["traits"]
-            if w == "aim":
+            if w == "step":
+                ok = bool(c["steps"])
+            elif w == "aim":
                 aim = held.get(who)
                 ok = aim is not None and cid == aim["event"] and e.parents == [cid] and key == f"aim:{who}" \
                     and d["pressure"] == 500 + t["conscientiousness"] // 4 and d["do"] == aim["do"] \
@@ -1654,6 +1813,8 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
         if bad and rep:
             out.append(f"event {e.id}: {bad}")
     c["n"] = len(events)
+    if c["steps"]:
+        out.extend(c["steps"].unfinished(sim))
     for ag in agents:
         lf = ag.get("life") or {}
         if not named(ag["id"]) or "aims" not in lf:

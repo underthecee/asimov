@@ -1452,6 +1452,13 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 self._maybe_turn(a, occupancy)  # living-1: a turn of its own, where the engine's occasions left room
 
         self._commit(late, during)
+        if (self._life() or {}).get("plan_steps"):
+            for a in agents:
+                it = a["intent"]
+                if it and "reserved" in it and "asked" not in it:
+                    res = self.events[it["reserved"]]
+                    if tick >= res.data["until"]:
+                        self._fail_step(a, res, "time ran out")
         self._talk()
         self._feel_scan()  # living-3: who spoke with whom this tick, a day of talking for each
         self._aims_scan()  # aim_on: an intention about a side of the ledger now clear ends, noted
@@ -1708,6 +1715,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 # hold-1: the player acted within the hour, so its own plan and habit author nothing. It keeps
                 # its place, tile and activity, and finishes a walk it was already on.
                 activity, place = a["activity"], self._dest(a)
+        elif "reserved" in holder:
+            activity, place, parent = a["activity"], self._dest(a), holder["reserved"]
         else:
             (activity, place), parent = self._step_activity(a, step), holder["event"]
         if place != self._dest(a) and (a["id"] in self._spoken or self._owes_answer(a)):
@@ -1767,6 +1776,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
     def _progress(self, a: dict, author: str, step: dict, holder: dict):
         """Advance the running step after the agent has acted this tick."""
         do, t = step["do"], step["target"]
+        if "reserved" in holder:
+            return  # the turn, its deadline or the held ask alone may now finish this step
         if do in TALK_BARRED and t in self._talk_guard(a):
             return  # say-2 (Steering 08:39Z): a gift or theft at a speaker waits out the talk window; no receipt, no time spent
         if do == "go" and holder.get("vow") is not None:  # plans-1: at its promise's place until the clause is settled
@@ -1791,6 +1802,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 return  # its ask waits on the player's answer (player-ask-1); _settle_ask ends the step
             if self._asking(a, t):  # an ask of its own act already waits on this body: the step starts after
                 return
+            if self._reserve_step(a, author, step, holder):
+                return
             rid = self._person_act(a, do, t, holder["event"])
             if self.events[rid].kind == "ask":
                 holder["asked"] = rid
@@ -1801,6 +1814,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             if self._near(a, b) and not b["asleep"] and not (do == "tell" and self._body_between(a, b)) \
                     and not (do == "deliver" and self._errand_waits(a, holder)) \
                     and not (do == "seek" and self._come_waits(a, holder)):  # contract-1, relay-3: left to the player
+                if self._reserve_step(a, author, step, holder):
+                    return
                 if do == "seek":
                     self._meet(a, b, holder["event"])
                     come, due = holder.get("come"), holder["event"]
@@ -1852,21 +1867,24 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             a["override"] = None
             return
         it = a["intent"]
+        parents = [it["event"]]
+        if "reserved" in it:
+            parents.append(it.pop("reserved"))
         c = a["traits"]["conscientiousness"]
         soft = not ok and it["steps"][it["i"]]["do"] in ASK_STEPS and why in ASK_NOS and it["i"] + 1 < len(it["steps"])
         if soft:  # a "no" moves on to the next step; a refusal has already fired its own occasion
             self._emit("intent_step", "rule", a["id"], {"i": it["i"], "do": it["steps"][it["i"]]["do"], "why": why},
-                       [it["event"]])
+                       parents)
             it["i"] += 1
             it["left"] = STEP_TICKS.get(it["steps"][it["i"]]["do"], DEFAULT_STEP_TICKS)
             return
         if not ok:
             self._emit("intent_failed", "rule", a["id"], {"i": it["i"], "do": it["steps"][it["i"]]["do"], "why": why},
-                       [it["event"]])
+                       parents)
             a["intent"] = None
             reason = f" ({BUY_FAIL_TEXT[why]})" if why in BUY_FAIL_TEXT else ""  # a shop step that couldn't buy
             return self._occasion(a, "blocked", 450 + c // 4, detail=it["goal"] + reason)
-        self._emit("intent_step", "rule", a["id"], {"i": it["i"], "do": it["steps"][it["i"]]["do"]}, [it["event"]])
+        self._emit("intent_step", "rule", a["id"], {"i": it["i"], "do": it["steps"][it["i"]]["do"]}, parents)
         it["i"] += 1
         if it["i"] == len(it["steps"]):
             self._emit("intent_done", "rule", a["id"], {"steps": it["i"]}, [it["event"]])
@@ -2050,6 +2068,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         then, dropped = self._steps(a, out.get("then"), no_gift)
         steps = ([first] if first else []) + then
         if goal and steps:
+            if self._step_held(a):
+                return  # the ask must settle before its step can be replaced
             if a["intent"]:
                 self._emit("intent_dropped", "rule", a["id"], {"i": a["intent"]["i"], "why": "replaced"},
                            [a["intent"]["event"]])
