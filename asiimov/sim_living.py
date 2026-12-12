@@ -246,13 +246,14 @@ def new_life(cfg: dict | None = None) -> dict:
     return {"triggers": [], "heard": None, "arrived": None, "seeking": None, "day": -1, "turns": 0, "replies": 0,
             "next_turn": 0, "spoke_at": -TICKS_PER_DAY, **({"raised": {}} if cfg is not None and "press" in cfg else {}),
             **(dict(FEEL_STATE, trust={}, known={}, met={}, causes={}) if cfg is not None and cfg.get("feel") else {}),
+            **({"reconnectable": {}, "reconnect_day": -1} if cfg and cfg.get("proactive") else {}),
             **({"aims": []} if cfg is not None and "keep" in cfg else {})}
 
 
 def living_check(cfg) -> str | None:
     """Why a `living` stake can't be a world's, or None."""
     full = set(LIVING_DEFAULTS) | set(LIVING_MORE) | set(LIVING_FEEL)
-    experiments = {"persistence", "plan_steps"}
+    experiments = {"persistence", "plan_steps", "proactive"}
     if not isinstance(cfg, dict) or set(cfg) - experiments not in (set(LIVING_DEFAULTS), set(LIVING_DEFAULTS) | set(LIVING_MORE),
                                                      full, full | set(LIVING_WANTS),
                                                      full | set(LIVING_WANTS) | set(LIVING_AIM_ON),
@@ -282,7 +283,7 @@ def living_check(cfg) -> str | None:
 
 
 def living_stake(pop: dict, seed: int, who=0, triggers: str = "self", feel: bool = True, aim_on: bool = False,
-                 persistence: bool = False, plan_steps: bool = False) -> dict:
+                 persistence: bool = False, plan_steps: bool = False, proactive: bool = False) -> dict:
     """The stake a new world records: the defaults, with `who` a number of villagers (that many working adults, one a
     household, those with the lowest scores on the world's own keyed stream `living:who`; 0 is everyone) or a list
     of ids. `feel` (living-3): with the row that keeps and shows what villagers feel; without it, a living-2 world.
@@ -296,6 +297,8 @@ def living_stake(pop: dict, seed: int, who=0, triggers: str = "self", feel: bool
         cfg["persistence"] = 1
     if wants and plan_steps:
         cfg["plan_steps"] = 1
+    if wants and proactive:
+        cfg["proactive"] = 1
     if isinstance(who, list):
         cfg["who"] = sorted(set(who))
     elif who:
@@ -678,7 +681,11 @@ class Living:
                 continue
             for x, y in ((e.actor, o), (o, e.actor)):
                 a = agents[x]
-                if self._feels(a) and a["life"]["met"].get(str(y)) != day:
+                if not self._feels(a):
+                    continue
+                if "reconnectable" in a["life"] and (e.kind != "reply" or e.data.get("says") and not e.data.get("apart")):
+                    a["life"]["reconnectable"][str(y)] = e.id  # latest direct line, even on the same day
+                if a["life"]["met"].get(str(y)) != day:
                     a["life"]["met"][str(y)] = day
                     self._feel_move(a, "known", y, 1, e.kind, e.id)
         st["living_seen"] = len(self.events)
@@ -961,7 +968,27 @@ class Living:
                         "when": "want", "kind": KIN, "who": m, "key": key, "cites": None, "pressure": p,
                         "need": o["needs"]["hunger"],
                         "text": f"{o['name']} of your family is hungry and has no food" + self._where(a, o, occupancy)}))
-        return min(cands, key=lambda c: c[:3])[3] if cands else None
+        if cands:
+            return min(cands, key=lambda c: c[:3])[3]
+        if cfg.get("proactive") and idle:
+            return self._reconnect(a)
+        return None
+
+    def _reconnect(self, a):
+        """One last reason for a turn. Neither an intention nor an instruction to seek."""
+        tick, lf, me = self.state["tick"], a["life"], a["id"]
+        pressure = min(499, a["need_weights"]["belonging"] + a["traits"]["extraversion"] // 4)
+        if pressure < 300 or lf["reconnect_day"] == tick // TICKS_PER_DAY:
+            return None
+        eligible = [int(y) for y, eid in lf["reconnectable"].items()
+                    if lf["known"].get(y) and tick - self.events[eid].tick >= TICKS_PER_DAY]
+        if not eligible:
+            return None
+        who = min(eligible, key=lambda y: (self.rng.at(f"reconnect:{me}:{y}", tick, 0, 2**63 - 1), y))
+        eid = lf["reconnectable"][str(who)]
+        name = self.state["agents"][who]["name"]
+        return {"when": "want", "kind": "reconnect", "who": who, "key": f"reconnect:{who}", "cites": eid,
+                "pressure": pressure, "text": f"you last spoke with {name} at least a day ago"}
 
     def _view_life(self, a: dict, occupancy: dict, extra=()) -> tuple[dict, dict]:
         """A life call's view: the engine's, with the people it may name (by name) and the layer's own state."""
@@ -1230,7 +1257,14 @@ class Living:
                     cause, who, parents = "step", wn["who"], [tid]
                     detail = f"your plan calls for {wn['do']} with {agents[who]['name']} now"
                 elif wn is not None:
-                    if wn["when"] == "want" and wn["kind"] in IMPULSES:
+                    cites = [wn["cites"]] if wn["cites"] is not None else []
+                    if wn.get("kind") == "reconnect":
+                        cites = [0, wn["cites"]]  # the drive is fixed by genesis
+                        # A direct exchange can wake either participant, once in all.
+                        del lf["reconnectable"][str(wn["who"])]
+                        agents[wn["who"]]["life"]["reconnectable"].pop(str(a["id"]), None)
+                        lf["reconnect_day"] = day
+                    elif wn["when"] == "want" and wn["kind"] in IMPULSES:
                         a["occasion"] = None  # what was done to it is taken up by its turn, as a deliberation's is
                     elif wn["when"] == "want" and wn["kind"] == "person":
                         a["noticed"]["ids"].append(wn["who"])  # noticed, as a deliberation notices them: once a day
@@ -1239,7 +1273,8 @@ class Living:
                     tid = self._emit("trigger", "rule", a["id"], {
                         "when": wn["when"], **({"kind": wn["kind"]} if "kind" in wn else {}), "who": wn["who"],
                         "do": wn.get("do", ""), "key": wn["key"], "cites": wn["cites"], "pressure": wn["pressure"],
-                        **({"need": wn["need"]} if "need" in wn else {})}, [wn["cites"]] if wn["cites"] is not None else [])
+                        **({"stream": f"reconnect:{a['id']}:{wn['who']}", "index": tick} if wn.get("kind") == "reconnect" else {}),
+                        **({"need": wn["need"]} if "need" in wn else {})}, cites)
                     cause, who, detail, parents = wn["when"], wn["who"], wn["text"], [tid]
                     wkind, promise = wn.get("kind"), wn.get("promise")
             if cause is None and cfg["triggers"] in SELF_SET:

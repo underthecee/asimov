@@ -1,6 +1,7 @@
 """Zero-cost encounter decisions with real deliberations, receipts and delayed turns."""
 import hashlib
 import json
+from collections import Counter
 from dataclasses import replace
 
 import pytest
@@ -12,8 +13,9 @@ from asiimov.llm import schema_for
 from asiimov.minds import MindReply, StubMind
 from asiimov.params import generate_population
 from asiimov.replay import replay
+from asiimov.rng import Rng
 from asiimov.sim import DEFAULT_STAKES, Sim, TICKS_PER_DAY as DAY
-from asiimov.sim_living import living_stake
+from asiimov.sim_living import FEEL_TALK, living_check, living_stake
 
 
 def reply(**fields):
@@ -197,9 +199,9 @@ class Trial(StubMind):
         return super().decide(req)
 
 
-def trial(path, seed, order, **flags):
+def trial(path, seed, order, workers=1, **flags):
     fires = {day * DAY + 52: [dict(kind="fire", family=i) for i in (0, 1)] for day in range(4)}
-    return persist.start(str(path), seed, 20, Trial(), order=order, days=4, player=fires, meet=True,
+    return persist.start(str(path), seed, 20, Trial(), order=order, workers=workers, days=4, player=fires, meet=True,
                          contracts=True, cause=True, propose=True, between=True,
                          living=dict(triggers="wants", aim_on=True, **flags))
 
@@ -224,9 +226,9 @@ def verify_trial(tmp_path, seed, order, **flags):
     write_jsonl(back.events, tmp_path / "replay.jsonl")
     assert (tmp_path / "replay.jsonl").read_bytes() == log
     assert back.state_hash() == run.sim.state_hash()
-    other = trial(restart, seed, order, **flags)
-    cut = next((e.tick + 1 for e in run.sim.events if e.kind == "trigger" and e.data["when"] == "step"
-                and e.tick >= DAY), 2 * DAY + 3)
+    other = trial(restart, seed, order, workers=4, **flags)
+    cut = next((e.tick + 1 for e in run.sim.events if e.kind == "trigger" and e.tick >= DAY
+                and (e.data["when"] == "step" if flags.get("plan_steps") else e.data.get("kind") == "reconnect")), 2 * DAY + 3)
     other.advance(cut)
     other._snapshot()  # restart with the request out, then recover an unsnapshotted tail
     if order == "shuffle":
@@ -238,6 +240,7 @@ def verify_trial(tmp_path, seed, order, **flags):
     assert (restart / "events.jsonl").read_bytes() == log
     return run.sim.events
 
+
 def test_replaced_plan_cannot_be_completed_by_an_old_turn(tmp_path):
     sim, check = encounter("give_coin", delayed=True)
     assert check.step([dict(kind="fire", family=0)]) == []
@@ -248,14 +251,36 @@ def test_replaced_plan_cannot_be_completed_by_an_old_turn(tmp_path):
     exact(sim, tmp_path)
 
 
+def measures(events):
+    # Follow-through counts completed seeks from the scripted intents, never a separate turn's walk.
+    steps = sum(step["do"] == "seek" for e in events if e.kind == "intent_set" for step in e.data["steps"])
+    done = sum(e.kind == "intent_step" and e.data["do"] == "seek" for e in events)
+    pairs = Counter((e.actor, e.data["to"]) for e in events if e.kind == "spoke" and not e.data["depth"])
+    return dict(planned=steps, completed=done, pairs=len(pairs), repeats=sum(pairs.values()) - len(pairs),
+                calls=sum(e.origin == "mind" for e in events),
+                reserved=sum(e.kind == "step_reserved" for e in events),
+                served=sum(e.kind == "mind_turn" and "reserved" in e.data for e in events),
+                reconnect=sum(e.kind == "trigger" and e.data.get("kind") == "reconnect" for e in events),
+                timeouts=sum(e.kind == "intent_failed" and e.data["why"] == "time ran out" for e in events),
+                missed=sum(e.kind == "missed" for e in events), breaches=sum(e.kind == "breach" for e in events),
+                cutoff=sum(e.kind == "resolved" and e.data["cause"] != "chose" and
+                           any(events[p].kind == "deciding" for p in e.parents) for e in events))
+
+
 @pytest.mark.parametrize("seed", [17, 18, 42])
 @pytest.mark.parametrize("order", ["id", "shuffle"])
 @pytest.mark.parametrize("steps", [False, True])
-def test_four_days(tmp_path, seed, order, steps):
-    events = verify_trial(tmp_path, seed, order, plan_steps=steps)
+@pytest.mark.parametrize("proactive", [False, True])
+def test_four_days(tmp_path, seed, order, steps, proactive):
+    events = verify_trial(tmp_path, seed, order, plan_steps=steps, proactive=proactive)
+    row = measures(events)
+    print(json.dumps(dict(seed=seed, order=order, steps=steps, proactive=proactive, **row)))
+    assert row["planned"] and row["completed"] <= row["planned"]
+    assert bool(row["reconnect"]) == proactive
+    assert row["served"] <= row["reserved"] <= row["planned"]
     assert any(e.kind == "intent_set" for e in events)
     assert any(e.kind == "trigger" and e.data.get("when") == "step" for e in events) == steps
-    if (seed, order, steps) == (17, "id", False):
+    if (seed, order, steps, proactive) == (17, "id", False, False):
         # Complete JSONL generated independently from git archive dcb2c80.
         assert hashlib.sha256((tmp_path / "full/events.jsonl").read_bytes()).hexdigest() == (
             "6da3c9a5746d2e0e593ab726f26d27cbf3c1556fc16eb15ca83b941d0742b7c6")
@@ -268,3 +293,107 @@ def test_decline_speaks_without_moving_goods(tmp_path):
     assert len(of(sim, "spoke")) == 1
     assert not [e for e in of(sim, "receipt") if e.data["action"] == "give_food"]
     exact(sim, tmp_path)
+
+
+class Quiet(StubMind):
+    """No unsolicited speech. Stay home unless the second day has a work block."""
+    def __init__(self, work):
+        self.work = work
+
+    def decide(self, req):
+        if req.kind == "plan":
+            if self.work and req.tick >= DAY:
+                return reply(plan=[dict(activity="work", start_h=0, end_h=12),
+                                   dict(activity="home", start_h=12, end_h=24)])
+            return reply(plan=[dict(activity="home", start_h=0, end_h=24)])
+        if req.kind == "turn":
+            return reply(action="wait")
+        return super().decide(req)
+
+
+def at_home(pressure=300, speakers=(1,), until=4 * DAY, everyone=False, work=False):
+    pop = generate_population(1, 4)
+    for a in pop["agents"]:
+        a["start"]["food"] = 40
+        a["cognition"]["deliberation_threshold"] = 1000
+        a["rhythm"].update(chronotype_min=0, jitter_max_min=0)
+        a["need_weights"]["belonging"] = pressure - 100
+        a["traits"]["extraversion"] = 400
+    cfg = living_stake(pop, 1, 0 if everyone else [0], "wants", proactive=True)
+    pop["stakes"] = {**DEFAULT_STAKES, "living": cfg}
+    sim = Sim(1, 4, Quiet(work), genesis=pop)
+    check = Checker(sim)
+    acts = {}
+    for i, speaker in enumerate(speakers):
+        acts[50 + 4 * i] = [dict(kind="possess", agent=speaker), dict(kind="act", action="say", target=0, text="Hi.")]
+        acts[52 + 4 * i] = [dict(kind="release")]
+    for tick in range(until):
+        assert check.step(acts.get(tick, [])) == []
+    return sim
+
+
+def reconnects(sim):
+    return [e for e in sim.events if e.kind == "trigger" and e.data.get("kind") == "reconnect"]
+
+
+def test_healthy_reconnect_is_one_turn_per_exchange_at_a_full_day(tmp_path):
+    sim = at_home(everyone=True)
+    trigger, = reconnects(sim)
+    last = sim.events[trigger.data["cites"]]
+    assert last.kind == "reply" and trigger.parents == [0, last.id]
+    assert trigger.tick == last.tick + DAY and trigger.data["pressure"] == 300
+    assert not [e for e in sim.events if e.kind in ("contract", "spoke") or "aim" in e.data]
+    assert all(a["inv"]["food"] and not a["life"]["aims"] for a in sim.state["agents"])
+    exact(sim, tmp_path)
+
+
+def test_drive_threshold_freshness_and_cooldown(tmp_path):
+    assert not reconnects(at_home(299))
+    assert not reconnects(at_home(speakers=()))
+    sim = at_home(550, speakers=(1, 1, 2))
+    first, second = reconnects(sim)
+    assert first.tick == 55 + DAY and first.data["pressure"] == 499
+    assert {first.data["who"], second.data["who"]} == {1, 2}
+    assert second.tick // DAY > first.tick // DAY
+    exact(sim, tmp_path)
+
+
+def test_reconnect_forgeries_and_superseded_parents():
+    sim = at_home(speakers=(1, 1, 2), until=2 * DAY)
+    trigger, = reconnects(sim)
+    old = next(e for e in sim.events if e.kind in FEEL_TALK)
+    for fields in (dict(parents=[old.id]), dict(parents=[0, old.id], data={**trigger.data, "cites": old.id}),
+                   dict(tick=trigger.tick - 1), dict(data={**trigger.data, "pressure": 301}),
+                   dict(data={**trigger.data, "who": 0}), dict(data={**trigger.data, "who": 2})):
+        sim.events[trigger.id] = replace(trigger, **fields)
+        assert any(f"event {trigger.id}:" in row for row in wants_violations(sim))
+        sim.events[trigger.id] = trigger
+    sim.events.append(replace(trigger, id=len(sim.events)))
+    assert wants_violations(sim)
+    sim.events.pop()
+    assert not wants_violations(sim)
+
+
+def test_both_experiments_require_wants_and_are_independent(tmp_path, monkeypatch):
+    from test_mind_stack_composition import stack
+    sim = stack(tmp_path, monkeypatch, 1, "--living-plan-steps", "--living-proactive")
+    cfg = sim._life()
+    assert cfg["plan_steps"] == cfg["proactive"] == 1 and "persistence" not in cfg
+    for key in ("plan_steps", "proactive"):
+        assert living_check({**cfg, key: 2})
+        assert living_check({**living_stake({}, 1), key: 1})
+
+
+def test_reconnect_waits_for_idle_and_picks_by_candidate_score():
+    busy = at_home(work=True, until=2 * DAY)
+    first, = reconnects(busy)
+    assert first.tick >= DAY + 72
+    sim = at_home(speakers=(1, 2, 3))
+    _, choice, later = reconnects(sim)
+    # Both remaining contacts are old enough on the next day.
+    candidates = (2, 3)
+    winner = min(candidates, key=lambda y: (Rng(1).at(f"reconnect:0:{y}", choice.tick, 0, 2**63 - 1), y))
+    assert choice.data["who"] == winner
+    # Even a genuine old exchange with the other person cannot win this draw.
+    sim.events[choice.id] = replace(choice, parents=later.parents, data={**later.data, "index": choice.tick})
+    assert any(f"event {choice.id}:" in row for row in wants_violations(sim))

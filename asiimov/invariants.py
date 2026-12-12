@@ -1439,6 +1439,63 @@ def living_violations(sim: Sim, start: int = 0) -> list[str]:
     return out
 
 
+class _IdleTurns(Sim):
+    """Recover the decision point, before replies change activity, possession, or an unlogged override.
+    Advance once through the recorded inputs, only as far as the latest reconnect being checked. The
+    candidate, pressure and cooldown checks below use the source log, never this world's choice.
+    """
+
+    def __init__(self, genesis):
+        from .minds import ReplayMind
+        pop = genesis["population"]
+        self.recorded = ReplayMind([])
+        super().__init__(genesis["seed"], len(pop["agents"]), self.recorded, genesis=pop, order=genesis["order"])
+        self.ready, self.read = set(), 0
+
+    def _reconnect(self, a):
+        # Reached only after all higher-priority candidates and turn gates. Check idleness here,
+        # independently of the returned want. Overrides can expire without emitting a receipt.
+        if not a["asleep"] and a["activity"] != "work" and not a["intent"] and not a["override"] and not self._possessed(a):
+            self.ready.add((self.state["tick"], a["id"], len(self.events)))
+        return super()._reconnect(a)
+
+    def check(self, events, tick):
+        from .minds import ReplayMind
+        actions = {}
+        self.ready.clear()
+        new = events[self.read:]
+        self.recorded.record.update(ReplayMind([e for e in new if e.origin == "mind"]).record)
+        for e in new:
+            if e.origin == "player":
+                actions.setdefault(e.tick, []).append({"kind": e.kind, **e.data})
+        self.run_until(tick + 1, actions)
+        self.read = len(events)
+
+
+def _reconnect_ok(e, events, c):
+    from .rng import Rng
+    a, tick, d = e.actor, e.tick, e.data
+    genesis = events[0].data
+    person = genesis["population"]["agents"][a]
+    pressure = min(499, person["need_weights"]["belonging"] + person["traits"]["extraversion"] // 4)
+    if pressure < 300 or c["day"].get(a) == tick // TICKS_PER_DAY or (tick, a, e.id) not in c["idle"].ready:
+        return False
+    rng = Rng(genesis["seed"])
+    candidates = [(rng.at(f"reconnect:{a}:{other}", tick, 0, 2**63 - 1), other, last)
+                  for other, last in c["contact"].get(a, {}).items()
+                  if tick - events[last].tick >= TICKS_PER_DAY and last not in c["used"]]
+    if not candidates:
+        return False
+    _, who, last = min(candidates)
+    if e.origin != "rule" or e.parents != [0, last] or d != {
+            "when": "want", "kind": "reconnect", "who": who, "key": f"reconnect:{who}",
+            "stream": f"reconnect:{a}:{who}", "index": tick, "cites": last, "pressure": pressure, "do": ""}:
+        return False
+    c["used"].add(last)
+    c["day"][a] = tick // TICKS_PER_DAY
+    return True
+
+
 class _PlanSteps:
     """Rebuild the current intent and its one permitted execution from events, including held asks."""
 
@@ -1624,7 +1681,8 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
     c = carry if carry is not None else {}
     if not c:
         c.update(n=0, aims={}, raised={}, taken=set(), decided=set(), ended=set(), debts={}, closer={}, comes={},
-                 come_closer={}, steps=_PlanSteps() if cfg.get("plan_steps") else None)
+                 come_closer={}, steps=_PlanSteps() if cfg.get("plan_steps") else None,
+                 contact={}, used=set(), day={}, idle=None)
     on = cfg.get("aim_on") == 1
     comes_on = on and cfg.get("aim_comes") == 1  # aim_comes: its row rides aim_on's
     debts, closer = c["debts"], c["closer"]  # aim_on: (by, to) -> the debt of goods the log holds; its last closer
@@ -1670,8 +1728,24 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
     def closed(s, me, other):  # what ended that side last: aim_on's kept or mended, aim_comes' kept or breach
         return (come_closer if s in COME_SIDES else closer).get(pair(s, me, other), -1)
     out = []
-    for e in events[c["n"]:]:
+    proactive = cfg.get("proactive")
+    new = events[c["n"]:]
+    if proactive and any(e.kind == "trigger" and e.data.get("kind") == "reconnect" for e in new):
+        from .minds import ReplayDivergence
+        if c["idle"] is None:
+            c["idle"] = _IdleTurns(events[0].data)
+        try:
+            c["idle"].check(events, sim.state["tick"] - 1)
+        except ReplayDivergence as exc:
+            out.append(f"cannot recover idle turns: {exc}")
+    for e in new:
         d, rep, a = e.data, e.id >= start, e.actor
+        if proactive and e.kind in FEEL_TALK and (e.kind != "reply" or d.get("says") and not d.get("apart")):
+            other = d.get("to", d.get("with"))
+            if type(other) is int and 0 <= other < len(agents) and a != other:
+                for x, y in ((a, other), (other, a)):
+                    if named(x):
+                        c["contact"].setdefault(x, {})[y] = e.id
         held = c["aims"].setdefault(a, {}) if isinstance(a, int) else {}
         bad = None
         if c["steps"]:
@@ -1730,6 +1804,8 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
                     and d["pressure"] == 500 + t["conscientiousness"] // 4 and d["do"] == aim["do"] \
                     and e.tick - max(c["raised"].get((a, key), -cfg["press"]), aim["since"]) >= cfg["press"] \
                     and ("on" not in aim or bool(side(a, who, aim["on"])))  # aim_on: never on a clear side
+            elif w == "want" and d.get("kind") == "reconnect":
+                ok = proactive and named(a) and _reconnect_ok(e, events, c)
             elif w == "want" and d.get("kind") in IMPULSES:
                 src = [x for x in events[cid + 1:e.id] if x.kind == "life" and x.actor == a and x.parents == [cid]
                        and x.data.get("feel") == "mood" and x.data.get("why") == d["kind"] and x.data.get("who") == who] \
@@ -1825,6 +1901,11 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
             out.append(f"agent {ag['id']}: its intentions are not what the log gives")
         if on and any("on" in x and not side(ag["id"], x["who"], x["on"]) for x in lf["aims"]):
             out.append(f"agent {ag['id']}: an intention held on a side of the ledger the log has clear")
+        if proactive:
+            aid = ag["id"]
+            available = {str(y): eid for y, eid in c["contact"].get(aid, {}).items() if eid not in c["used"]}
+            if lf.get("reconnectable") != available or lf.get("reconnect_day") != c["day"].get(aid, -1):
+                out.append(f"agent {aid}: direct exchanges or reconnect cooldowns differ from the log")
         if lf["raised"] != raised:
             out.append(f"agent {ag['id']}: what woke it (raised) is not what the log gives")
     return out

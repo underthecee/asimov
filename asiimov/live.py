@@ -1565,6 +1565,8 @@ def main(argv=None):
                          "from what it holds (wants: the ledger's tensions, what was done to it, its needs, and the "
                          "intentions it sets and keeps until done or dropped; no dawn and no clock moments). "
                          "Default wants")
+    ap.add_argument("--living-proactive", action="store_true",
+                    help="with living wants, consider reconnecting after a full day without a direct exchange")
     ap.add_argument("--living-plan-steps", action="store_true",
                     help="with living wants, decide whether to carry out a planned encounter on a turn")
     ap.add_argument("--living-persistence", action="store_true",
@@ -1758,7 +1760,7 @@ def main(argv=None):
         raise SystemExit("--goods-split goes with --goods-wear: each trade's tool is one that wears")
     if args.goods_side and not (args.goods_work and args.goods_stall):
         raise SystemExit("--goods-side goes with --goods-work and --goods-stall: side work is at sources, for what the stall is short of")
-    experiments = {key: True for key in ("persistence", "plan_steps") if getattr(args, "living_" + key)}
+    experiments = {key: True for key in ("persistence", "plan_steps", "proactive") if getattr(args, "living_" + key)}
     if experiments and (not args.living or args.living_triggers != "wants"):
         raise SystemExit(f"--living-{next(iter(experiments)).replace('_', '-')} requires --living --living-triggers wants")
     runner = LiveRunner(args.out, mind, args.seed, args.agents, mind_kind=kind,
