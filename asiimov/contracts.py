@@ -1702,6 +1702,11 @@ class Contracts:
                     c.pop("empty", None)
                 if tick <= c["due"]:
                     continue
+                if c.get("met") and c.get("tw") is None and not self._rule_waits(o, rec, c):
+                    # held body (Review of the held-body PR, F1): a meeting seen while the rule waited for the holder
+                    # stands at the hour's end only while it still waits (the held miss, below). A body let go, or
+                    # idle, by then is its own, judged as standing there alone with the goods: owed, no fault
+                    del c["met"]
                 if c.get("there") is not None and c["kind"] != "come" and not c.get("empty") and not c.get("met"):
                     # plans-2b: it stood there with the hour gone and nobody came to take it: no fault of its, and
                     # nothing is lost to a lapse (55's rule): owed with no due time, handed over when the two next
