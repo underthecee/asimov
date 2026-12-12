@@ -6,6 +6,7 @@ promise_violations holds both (run_to checks every invariant)."""
 import copy
 
 from asiimov.invariants import promise_violations
+from asiimov.sim import TICKS_PER_DAY
 from test_bring import GO as PLAZA, asked, bringing
 from test_g2_vow import kinds
 from test_plans import GO as WOODS, halves, planning, run_to
@@ -13,12 +14,18 @@ from test_plans import GO as WOODS, halves, planning, run_to
 SETTLE = "by rule where the clause was the player's to settle"
 
 
-def took(sim, me, t):
-    """The player lets its body go and takes the villager that owes it. The body let go stays where it is."""
+def took(sim, me, t, goes=None):
+    """The player lets its body go and takes the villager that owes it. The body let go stays where it is, or goes
+    to the place `goes` and stays there."""
     sim.step([{"kind": "release"}])
     sim.step([{"kind": "possess", "agent": t["id"]}])
     assert sim._possessed(t) and not sim._possessed(me)
-    me["override"] = {"do": "stay", "target": None, "place": me["place"], "event": 0, "left": 400}
+    me["override"] = {"do": "stay", "target": None, "place": goes or me["place"], "event": 0, "left": 400}
+
+
+def stood_up(*agents):
+    """Every note of the agents' that says someone didn't come."""
+    return [x for a in agents for x in a["recent"] if "didn't come" in x]
 
 
 def walked(sim, to, until, go):
@@ -71,3 +78,55 @@ def test_a_bring_waited_out_at_its_place_by_a_body_the_player_has_since_taken_is
     (kept,) = kinds(sim.events[n:], "kept")
     assert kept.actor == t["id"] and kept.data["gives"] == {"food": 1} and not sim._between(t["id"], me["id"])
     assert not promise_violations(sim.events)
+
+
+# ---------------------------------------------------------------- the held debtor's meeting (Steering 2026-12-12 01:34Z)
+def test_a_come_whose_body_the_player_holds_is_kept_by_meeting_there_and_so_is_my_half():
+    # the body let go comes to the woods too: the two meet there within the hour. Before, the rule waited for the
+    # holder, so the meeting was never seen: both halves were kept "alone", each noting the other didn't come
+    sim, me, t, mind = planning(mine=1)
+    v, c = halves(sim, me, t)
+    took(sim, me, t, goes="woods")
+    warm = sim._rel(me, t["id"])["affinity"]
+    evs = walked(sim, t, v["due"] + 2, WOODS)
+    theirs, mine = kinds(evs, "kept")
+    assert (theirs.actor, theirs.data["clause"], mine.actor, mine.data["clause"]) == (t["id"], 0, me["id"], 1)
+    assert "alone" not in theirs.data and "alone" not in mine.data and v["at"] <= theirs.tick == mine.tick <= v["due"]
+    assert not kinds(evs, "breach", "missed") and not sim._between(t["id"], me["id"]) and not stood_up(me, t)
+    assert sim._rel(me, t["id"])["affinity"] > warm
+    assert f"{t['name']} met me in the woods, as they promised" in " ".join(me["recent"])
+
+
+def test_a_bring_whose_body_the_player_holds_met_at_its_place_is_never_waited_out_alone():
+    # the one it is owed to comes to the plaza within the hour and the player doesn't hand the food over: no "alone",
+    # no "didn't come"; the hand-over is still the holder's, owed the same hour a day on (23:50Z's held miss)
+    sim, me, t, mind = bringing()
+    (rec,) = asked(sim, me, t)
+    v = rec["clauses"][0]
+    took(sim, me, t, goes="plaza")
+    at, due = v["at"], v["due"]
+    evs = walked(sim, t, due + 2, PLAZA)
+    (m,) = kinds(evs, "missed")
+    assert (m.actor, m.data["why"], m.tick, m.data["due"]) == (t["id"], "held", due + 1, due + TICKS_PER_DAY)
+    assert (v["at"], v["due"]) == (at + TICKS_PER_DAY, due + TICKS_PER_DAY) and "met" not in v and "there" not in v
+    assert not kinds(evs, "kept", "breach") and "owed" not in v and not stood_up(me, t)
+    n = len(sim.events)  # still beside the one it owes: the player hands it over
+    sim.step([{"kind": "act", "action": "settle", "target": me["id"]}])
+    (kept,) = kinds(sim.events[n:], "kept")
+    assert kept.actor == t["id"] and kept.data["gives"] == {"food": 1} and not sim._between(t["id"], me["id"])
+    assert not promise_violations(sim.events)
+
+
+def test_under_my_half_a_bring_whose_body_the_player_holds_keeps_my_half_when_the_two_meet():
+    # plans-2a's half: the body let go came, so its half of the meeting is kept when they meet, never broken
+    # "wouldn't" a day on with the bring the holder didn't hand over
+    sim, me, t, mind = bringing(mine=1)
+    (rec,) = asked(sim, me, t)
+    v, c = rec["clauses"]
+    assert c.get("mine") == 1 and c["kind"] == "come"
+    took(sim, me, t, goes="plaza")
+    evs = walked(sim, t, v["due"] + 2, PLAZA)
+    (k,), (m,) = kinds(evs, "kept"), kinds(evs, "missed")
+    assert (k.actor, k.data["clause"], m.actor, m.data["why"]) == (me["id"], 1, t["id"], "held") and k.tick < m.tick
+    assert "alone" not in k.data and c["state"] == "done" and v["state"] == "open" and not kinds(evs, "breach")
+    assert not stood_up(me, t) and f"met {t['name']} at the plaza, as I promised" in " ".join(me["recent"])
