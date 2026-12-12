@@ -64,7 +64,7 @@ class OwnActs:
     def __init__(self, events: list):
         self.events, self.n, self.by, self.due = events, 0, {}, {}
         self.paid, self.broke = {}, set()  # part B: by clause, what gives paid toward it; the clauses broken
-        self.quiet = set()  # 3a: the own acts (by event) that write the one who did them no note: a no, but a plea's
+        self.quiet = set()  # 3a: the own acts (by event) that write the one who did them no note: every no but a plea's
 
     def read(self, agents: list) -> dict:
         for e in self.events[self.n:]:

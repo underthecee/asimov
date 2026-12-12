@@ -1550,8 +1550,9 @@ def main(argv=None):
                          "its mind chooses the act (buy, stock up, haggle, barter, ask family, the stall, go without) "
                          "and the engine checks and settles it. Not part of --sandbox")
     ap.add_argument("--living", action="store_true",
-                    help="living-1, a new world only: villagers get turns of their own at moments they set (a line to "
-                         "someone here, one action); no rule talk for a villager in an exchange (sim_living.py)")
+                    help="living-1, a new world only: villagers get turns of their own (a line to someone here, one "
+                         "action), at the moments --living-triggers names; no rule talk for a villager in an exchange "
+                         "(sim_living.py)")
     ap.add_argument("--living-who", type=int, default=0,
                     help="with --living: how many villagers have turns of their own (working adults, one a household, "
                          "picked by the seed); 0 is everyone")
@@ -1559,7 +1560,8 @@ def main(argv=None):
                     help="with --living: a turn at moments the villager sets (self), those and the ledger's own tensions "
                          "(both: a word broken to it, a word of its own falling due), every 3 hours (clock), or only "
                          "from what it holds (wants: the ledger's tensions, what was done to it, its needs, and the "
-                         "intentions it sets and keeps until done or dropped; no dawn and no clock moments)")
+                         "intentions it sets and keeps until done or dropped; no dawn and no clock moments). "
+                         "Default wants")
     ap.add_argument("--living-aim-on", action="store_true",
                     help="with --living-triggers wants, a new world only: an intention may name the side of the ledger "
                          "it is about (what I owe them, what they owe me), and ends once nothing is owed on that side; "
