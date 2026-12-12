@@ -527,6 +527,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             self.state["goods_stall"] = {           # posted price, and what last moved each stock
                 g: {"stock": self._stall_cap(g)[1], "price": row["price"], "step": None, "buys": [], "sells": []}
                 for g, row in goods["items"].items()}
+        if goods is not None and "till" in goods:  # step 5b: the market's till, its opening coin
+            self.state["till"] = goods["till"]["start"] * len(self.state["agents"])
         self._emit("genesis", "chance", None,
                    {"engine": ENGINE_VERSION, "seed": seed, "order": order, "population": pop, "map": self.map}, [])
         if goods is not None and "work" in goods:  # make-work-real: the things work is done at, from the first tick
@@ -1235,6 +1237,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 # an idle body's own nature answers, as for anyone
                 self._settle_ask(q, None if self._idle(agents[self.state["player"]["agent"]]) else 0)
         if tick and tick % TICKS_PER_DAY == 0:
+            self._share()  # step 5b: with the till, a household's grown members even out a day's meals of coin first
             self._tithe()
         if "things" in st and tick % TICKS_PER_DAY == DAWN:
             self._grow_things()
@@ -1611,8 +1614,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                         # worked until bed, so 30-40 of about 100 a day reached the market.
                         self._farmer_sells(a)
                 else:
-                    a["inv"]["coin"] += WORK_WAGE
-                    self._emit("produce", "rule", a["id"], {"coin": WORK_WAGE}, [a["plan_event"]])
+                    self._wage(a)
         if step is not None:
             self._progress(a, author, step, holder)
 

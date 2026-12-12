@@ -1992,8 +1992,11 @@ def _purse_bad(e: Event, events: list[Event], cfg: dict | None, agents: list, pr
     the very next event is the buyer's own buy of one unit of that good at that price, at a maker or at the stall,
     which cites it. That `keep` is the meal's price in force is the Checker's to see (it holds the tick's price)."""
     d, who = e.data, f"event {e.id}: purse"
-    if not cfg or "purse" not in cfg or d.get("good") not in cfg["items"]:
+    meal = d.get("good") == "food"  # step 5b: a meal's price at the market, in a world with the till
+    if not cfg or "purse" not in cfg or d.get("good") not in cfg["items"] and not (meal and "till" in cfg):
         return [f"{who} {d} in a world without it"]
+    if meal:
+        price = {**price, "food": d.get("keep")}  # the meal's price in force, which the Checker holds `keep` to
     out, fam = [], agents[e.actor]["family"]
     house = d.get("house")
     if not (isinstance(house, list) and house and all(isinstance(h, list) and len(h) == 2 for h in house)) \
@@ -2007,9 +2010,32 @@ def _purse_bad(e: Event, events: list[Event], cfg: dict | None, agents: list, pr
         out.append(f"{who} from {d['from']}, of a house holding {house} that keeps {d['keep']}")
     nxt = events[e.id + 1] if e.id + 1 < len(events) else None
     if not (nxt is not None and nxt.kind == "receipt" and nxt.actor == e.actor and nxt.data["ok"]
-            and nxt.data["action"] in ("trade", "stall_buy") and nxt.data.get("goods") == {d["good"]: 1}
-            and nxt.data.get("coin") == price[d["good"]] and e.id in nxt.parents):
+            and (nxt.data["action"] in ("trade", "stall_buy") and nxt.data.get("goods") == {d["good"]: 1}
+                 and nxt.data.get("coin") == price[d["good"]] or meal and nxt.data["action"] == "buy_food"
+                 and nxt.data.get("food") == 1 and "goods" not in nxt.data) and e.id in nxt.parents):
         out.append(f"{who} with no buy of one {d['good']} after it")
+    return out
+
+
+def _share_bad(e: Event, cfg: dict | None, agents: list, keep: int) -> list[str]:
+    """step 5b: a midnight `share` re-derived from what it carries: only in a world with the till and the purse; the
+    taker and everyone in `house` are one family's grown members, the taker not among them; `keep` is a day's meals
+    at the price in force; the sum is what the taker lacked of it; the giver is the one of `house` carrying the most
+    coin, ties by id, among those who keep `keep` after it."""
+    d, who = e.data, f"event {e.id}: share"
+    if not cfg or "till" not in cfg or "purse" not in cfg:
+        return [f"{who} {d} in a world without the till"]
+    house, fam = d.get("house"), agents[e.actor]["family"]
+    if not (isinstance(house, list) and house and all(isinstance(h, list) and len(h) == 2 for h in house)) \
+            or agents[e.actor]["role"] == "child" \
+            or any(h[0] == e.actor or agents[h[0]]["family"] != fam or agents[h[0]]["role"] == "child" for h in house):
+        return [f"{who} house {house}"]
+    out = []
+    if d["keep"] != keep or d["coin"] < 1 or d["had"] < 0 or d["coin"] != d["keep"] - d["had"]:
+        out.append(f"{who} of {d['coin']} coin, the taker holding {d['had']}, keeping {d['keep']} (a day: {keep})")
+    able = [(coin, -i) for i, coin in house if coin >= d["coin"] + d["keep"]]
+    if not able or -max(able)[1] != d["from"]:
+        out.append(f"{who} from {d['from']}, of a house holding {house}")
     return out
 
 
@@ -2045,6 +2071,7 @@ class Checker:
         self._src_took = {a["id"]: a["src"] for a in sim.state["agents"] if a.get("src") is not None}  # step 5a
         self._worn = {(a["id"], g): n for a in sim.state["agents"] for g, n in a.get("wear", {}).items()}
         self._chest = sim.state.get("chest", 0)
+        self._till = sim.state.get("till")  # step 5b: the market's till, in a world with one
         self._price, self._sell = sim._price(), sim._sell_price()  # in force for the whole step (B5 year-1)
         burned = {act["family"] for act in acts if act["kind"] == "fire"}  # two fires on one family burn once
         self._burned = sum(sim.state["agents"][m]["inv"]["food"] for f in sorted(burned)
@@ -2078,8 +2105,18 @@ class Checker:
         if coin1 - coin0 != want_coin:
             out.append(f"coin ledger: {coin1 - coin0} vs {want_coin}")
         chest = sim.state.get("chest", 0)
-        if chest - self._chest != tithed - spent - alms or chest < 0:
-            out.append(f"chest ledger: {chest - self._chest} vs {tithed - spent - alms}")
+        paid = {k: sum(e.data["coin"] for e in new if e.kind == "produce" and e.data.get("from") == k) for k in ("chest", "till")}
+        if chest - self._chest != tithed - spent - alms - paid["chest"] or chest < 0:
+            out.append(f"chest ledger: {chest - self._chest} vs {tithed - spent - alms - paid['chest']}")
+        if self._till is not None:  # step 5b: the till's own ledger, and no coin from nowhere on any tick
+            till = sim.state["till"]
+            want_till = self._price * bought + stall_took + spent - self._sell * sold - stall_paid - paid["till"]
+            if till - self._till != want_till or till < 0:
+                out.append(f"till ledger: {till - self._till} vs {want_till}")
+            if (coin1 + chest + till) - (coin0 + self._chest + self._till) != 0:
+                out.append(f"coin from nowhere: {(coin1 + chest + till) - (coin0 + self._chest + self._till)}")
+            out += [f"event {e.id}: a wage from nowhere" for e in new
+                    if e.kind == "produce" and "coin" in e.data and e.data.get("from") not in ("chest", "till")]
         for g, held in goods_totals(sim).items():  # economy-1: a good is made only at work and goes only by use
             want = sum(e.data["goods"].get(g, 0) for e in new if e.kind == "made") \
                 - sum(e.data["goods"].get(g, 0) for e in new if e.kind == "spent")
@@ -2092,6 +2129,9 @@ class Checker:
         out += goods_log_violations(sim.events, n0, self._good_prices, self._good_stocks if self._good_stocks else None)
         out += [f"event {e.id}: purse keeps {e.data['keep']}, a meal costs {self._price}"  # step 3b: the meal's price
                 for e in new if e.kind == "purse" and e.data["keep"] != self._price]         # in force this step
+        from .sim_economy import SHARE_MEALS
+        out += [v for e in new if e.kind == "share"
+                for v in _share_bad(e, (sim.state.get("stakes") or {}).get("goods"), sim.state["agents"], SHARE_MEALS * self._price)]
         out += state_violations(sim)
         out += log_violations(sim.events, n0)
         out += presence_violations(sim.events, n0, self.where, self.bodies, self.things)

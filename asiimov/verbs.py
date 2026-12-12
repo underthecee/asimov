@@ -210,7 +210,7 @@ VERBS = {
                          reasons=("bought good", "none to sell", "no coin", "not at market", "not offered"),
                          label="Buy at the goods stall", doing="buy at the goods stall"),
     "sell_at_stall": _row(("player",), "_do_sell_at_stall", takes="good", needs=BODY + ("market",),
-                          reasons=("sold good", "nothing to sell", "stall full", "not at market", "not offered"),
+                          reasons=("sold good", "nothing to sell", "stall full", "till empty", "not at market", "not offered"),
                           label="Sell to the goods stall", doing="sell to the goods stall"),
     # make-work-real step 2, offered only in a world whose goods stake has the work key: the body works the source it
     # names (a tree, a field plot) while it stands beside it, whatever its trade, at the pace any villager works.
@@ -298,6 +298,7 @@ REASONS = {
     "sold good": {"you": "you sell it"},
     "nothing to sell": {"you": "you have none to sell"},
     "stall full": {"you": "the stall has all it can hold"},
+    "till empty": {"you": "the stall has no coin left to pay you"},
     "nothing left": {"you": "there is nothing left to take here"},  # make-work-real: a source run out
     "no room": {"you": "there is no room to work here"},
     "all you can carry": {"you": "you hold all of it you can carry"},

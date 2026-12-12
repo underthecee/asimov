@@ -74,7 +74,7 @@ ACT_FIELDS = {
     "took_up": ("source",),  # step 5a: the source a body at work starts on
     "left": ("source",),  # step 5a: back at its own bench from a source
 }
-NOT_ACTS = ("day_rhythm", "plan_receipt", "tithe", "stock", "sick", "recover", "alms", "sick_news", "trade_due", "spent", "purse", "sources", "regrew")  # B5 rules: tithe takes coin; stock places
+NOT_ACTS = ("day_rhythm", "plan_receipt", "tithe", "stock", "sick", "recover", "alms", "sick_news", "trade_due", "spent", "purse", "sources", "regrew", "share")  # B5 rules: tithe takes coin; stock places
 # the harvest day's winter order, whose shop trip and buy are the acts; sick, recover and alms happen to the agent
 CHATS = ("talk", "snub")  # chance encounters: whom an agent happens to talk to where it is
 CATEGORIES = ("act", "act_besides_chats", "thought")

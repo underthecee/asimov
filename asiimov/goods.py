@@ -161,6 +161,17 @@ SPLIT_WEAR = {"hoe": {"lasts": 12, "takes": {"wood": 1}, "stock": 4}, "axe": {"l
 # pace without that work's tool), the source's own trade first, paid only by what the unit makes. Until minds choose
 # it (a menu act, step 8) a rule takes it up for an idle maker (sim_work.Work._side_kind), and every source worker logs
 # the source it takes up (`took_up`), so the log names where each body works.
+# make-work-real step 5b (plan "Steps": close the coin loop): no coin from nowhere once genesis is done. An optional
+# key of the goods stake (`till`), in a world with side work. The market keeps a till: what is paid for food and goods
+# at the stalls goes into it, and a farmer's food and a maker's goods sold to the stalls are paid out of it, only while
+# it holds the coin (a dry till buys nothing). No work mints a wage: a maker lives by what it sells; a guard's unit is
+# paid by the village chest (or the till, where the chest is short) and a trader's by the till above its float; the chest keeps
+# its tithe and at the day's end hands what it holds above its reserve to the till, so that coin goes round again.
+#   start  coin a villager the till holds at genesis
+#   float  coin a villager the till keeps back for the stalls' sellers: a trader is paid only out of what is above it
+#   chest  coin a villager the chest keeps for its guards; above it, at the day's end, it goes to the till (the tithe
+#          stake's reserve is not read)
+TILL_DEFAULTS = {"start": 10, "float": 2, "chest": 2}
 SOURCE_WORDS = {"tree": {"name": "the tree", "work": "Cut wood from this tree", "doing": "cutting wood"},
                 "plot": {"name": "the field plot", "work": "Work this plot", "doing": "working the plot"}}
 
@@ -203,12 +214,12 @@ def split_items(cfg: dict, split: dict) -> dict:
 
 
 def stake(stall: bool = False, purse: bool = False, choose: bool = False, work: bool = False,
-          wear: bool = False, split: bool = False, side: bool = False) -> dict:
+          wear: bool = False, split: bool = False, side: bool = False, till: bool = False) -> dict:
     """A new world's goods stake: DEFAULTS, with the goods stall's STALL_DEFAULTS, the household purse (step 3b,
     `purse`: 1), work at sources (WORK_DEFAULTS, with the items work_items makes of them) and tools that wear
     (WEAR_DEFAULTS, with the items wear_items makes of them; it needs `work`) when asked for, and each trade's own
     tool (SPLIT_DEFAULTS, split_items; it needs `wear`), and side work (step 5a, `side`: 1; it needs `work` and the
-    stall)."""
+    stall), and the till (step 5b, TILL_DEFAULTS; it needs `side`)."""
     cfg = {k: ({g: {f: list(v) if f == "users" else v for f, v in row.items()} for g, row in v.items()}
                if k == "items" else v) for k, v in DEFAULTS.items()}
     if work:
@@ -220,7 +231,8 @@ def stake(stall: bool = False, purse: bool = False, choose: bool = False, work: 
     if split:  # step 3b: the hoe and the axe in place of tools (it needs `wear`)
         cfg = split_items(cfg, SPLIT_DEFAULTS)
     return {**cfg, **({"stall": dict(STALL_DEFAULTS)} if stall else {}), **({"purse": 1} if purse else {}),
-            **({"choose": 1} if choose else {}), **({"side": 1} if side else {})}
+            **({"choose": 1} if choose else {}), **({"side": 1} if side else {}),
+            **({"till": dict(TILL_DEFAULTS)} if till else {})}
 
 
 def assign_jobs(pop: dict, at) -> dict:
@@ -257,7 +269,7 @@ def _is_int(v) -> bool:
 def check(cfg) -> str | None:
     """Why `cfg` can't be a world's goods stake, or None."""
     counts = (("start", 0), ("first", 0), ("ahead", 1), ("cure_days", 0), ("immune_days", 0))
-    if not isinstance(cfg, dict) or set(cfg) - {"stall", "purse", "choose", "coin_pct", "work", "wear", "split", "side"} != {k for k, _ in counts} | {"items"}:
+    if not isinstance(cfg, dict) or set(cfg) - {"stall", "purse", "choose", "coin_pct", "work", "wear", "split", "side", "till"} != {k for k, _ in counts} | {"items"}:
         return "goods: start, first, ahead, cure_days, immune_days and items"
     stall = cfg.get("stall")
     if "stall" in cfg and not (isinstance(stall, dict) and set(stall) == set(STALL_DEFAULTS)
@@ -269,6 +281,10 @@ def check(cfg) -> str | None:
         return "goods: choose is 1 where minds choose their economic acts (choose-1)"
     if "side" in cfg and not (_is_int(cfg["side"]) and cfg["side"] == 1 and "work" in cfg and "stall" in cfg):
         return "goods: side is 1, with work and the stall, where a villager may work another trade's source (step 5a)"
+    till = cfg.get("till")
+    if "till" in cfg and not (isinstance(till, dict) and set(till) == set(TILL_DEFAULTS) and "side" in cfg
+                              and all(_is_int(v) and v >= 0 for v in till.values())):
+        return "goods: till needs start, float and chest of 0 or more, with side work (step 5b)"
     if "purse" in cfg and not (_is_int(cfg["purse"]) and cfg["purse"] == 1):
         return "goods: purse is 1 where a household shares its coin for goods"
     if not all(_is_int(cfg[k]) and cfg[k] >= lo for k, lo in counts) or cfg["first"] > cfg["ahead"]:
