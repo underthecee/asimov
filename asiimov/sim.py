@@ -504,6 +504,9 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         if any(not (_is_int(talk[k]) and talk[k] in (0, 1)) or (talk[k] and not talk["typed"]) for k in ("answers", "hands", "buy")):
             # typed-acts, buy-words: a reading of the player's own typed line, so only where lines are typed
             raise ValueError("talk: answers, hands and buy are 0 or 1, and each needs typed")
+        if not (_is_int(talk["acts"]) and talk["acts"] in (0, 1)) or (talk["acts"] and talk["consent"] != "private"):
+            # acts (Phase 4 step 2): the decision is the private one, made from the act's record
+            raise ValueError("talk: acts is 0 or 1, and only the private decision decides from an act (consent private)")
         if "sick" in self.state.get("stakes", {}):  # who is sick until when, who is immune, the source events (B5)
             self.state["sick"] = {"ill": {}, "immune": {}, "src": {}, "asked": {}}
             if "neighbor" in self.state["stakes"]:  # who knows of whose sickness, and who carries word (neighbor-1)
@@ -576,6 +579,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         self.player_pending: dict[int, tuple] = {}  # agent id -> a player act to apply in _commit (no mind call)
         self._own_tiles: dict[str, list] = {}  # place -> its own tiles, filled as bodies stand there (derived from the map)
         self.decides: dict[int, tuple] = {}  # text-1: listener id -> (request, parents, prompt tokens, data, apply)
+        self.acts_decides: dict[int, list] = {}  # acts: listener id -> its decisions on acts this tick, in the order filed
         self.chooses: dict[int, tuple] = {}  # choose-1: villager id -> (request, prompt tokens, data, apply)
         self.lives: list = []  # living-1: this tick's turn and dawn calls: (villager id, request, parents, prompt tokens, apply)
         self.reads: dict[int, tuple] = {}  # typed-acts: listener id -> (request, parents, prompt tokens, data, land)
@@ -604,7 +608,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         """Everything needed to continue this world from the next tick, as JSON. Taken between ticks.
         Serialize it without sort_keys, so a rule that iterates a dict sees the same order after restore."""
         assert not self.pending and not self.player_pending and not self.decides and not self.chooses \
-            and not self.reads and not self.lives, "snapshots are taken between ticks"
+            and not self.reads and not self.lives and not self.acts_decides, "snapshots are taken between ticks"
         return {"engine": ENGINE_VERSION, "seed": self.seed, "order": self.order, "tick": self.state["tick"],
                 "n_events": len(self.events), "hash": self.state_hash(), "state": self.state,
                 "rng": self.rng.counters,
@@ -1095,13 +1099,21 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         # turns-later: a villager's own turn and its dawn call are sent as they are filed and land a tick on
         # (SimLiving._life_fly), so this round never waits on them
         lives = self._life_fly()
+        # acts (Phase 4 step 2): the decisions on acts, last in the round (none in a world without the key), each
+        # listener's in the order filed
+        a_ids = sorted(self.acts_decides)
+        a_reqs = [x[0] for i in a_ids for x in self.acts_decides[i]]
         second = dispatch(self.mind, [retry[i] for i in r_ids] + [self.decides[i][0] for i in d_ids]
-                          + [self.chooses[i][0] for i in c_ids] + [self.reads[i][0] for i in t_ids], self.workers)
+                          + [self.chooses[i][0] for i in c_ids] + [self.reads[i][0] for i in t_ids] + a_reqs,
+                          self.workers)
         retried, decided = dict(zip(r_ids, second)), dict(zip(d_ids, second[len(r_ids):]))
         chosen = dict(zip(c_ids, second[len(r_ids) + len(d_ids):]))
         read = dict(zip(t_ids, second[len(r_ids) + len(d_ids) + len(c_ids):]))
+        a_out = iter(second[len(r_ids) + len(d_ids) + len(c_ids) + len(t_ids):])
+        acted_on = {i: [(x, next(a_out)) for x in self.acts_decides[i]] for i in a_ids}
         chooses, self.chooses = self.chooses, {}
         reads, self.reads = self.reads, {}
+        self.acts_decides = {}
         self.pending = {}
         decides, self.decides = self.decides, {}
         for i, (_, _, aid, (req, parents, prompt_tokens, apply), reply) in enumerate(entries):
@@ -1138,6 +1150,9 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         for aid in self._order(d_ids):
             req, parents, prompt_tokens, data, apply = decides[aid]
             apply(self._emit_mind(req, decided[aid], data, parents, prompt_tokens), _parse(decided[aid]))
+        acted = [x for aid in self._order(a_ids) for x in acted_on[aid]]  # acts: and the decisions on acts, in
+        for (req, parents, prompt_tokens, data, apply), reply in acted:  # _order, each listener's as filed
+            apply(self._emit_mind(req, reply, data, parents, prompt_tokens), _parse(reply))
         for aid in self._order(t_ids):  # typed-acts: what the line was read as, and the act it sends, after the
             req, parents, prompt_tokens, data, land = reads[aid]  # tick's private decisions, in _order
             land(req, read[aid], _parse(read[aid]), data, parents, prompt_tokens)
@@ -1903,6 +1918,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         today = a["calls"]["day"] == tick // TICKS_PER_DAY
         calls = a["calls"]["n"] if today else 0
         pending = a["occasion"] if a["occasion"] and tick - a["occasion"]["tick"] < OCCASION_TICKS else None
+        if pending is not None and pending.get("offer") is not None and pending["offer"]["decided"] is None:
+            return  # acts: its mind decides the offer in this tick's commit (Deals._offer_act); it answers the tick after
         # say-1: a line said to it is answered now, cooldown or not, from its own SPOKEN_CALLS a day. Past
         # those, it waits like any other occasion.
         spoken = pending is not None and pending["why"] == "spoken" and self._spoken_left(a)

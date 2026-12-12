@@ -21,6 +21,9 @@ from .sim import (
     offer_empty, offer_side_ok,
 )
 from .sim_base import SAY_MAX, _quotable
+from .sim_deals import OFFER_ATTEMPTS
+from .sim_talk import LINE_ATTEMPTS
+from .acts import from_move, from_offer
 from .sim_voice import plea_back_says, plea_says
 from .interpret import INTERPRET_LINE, NO_PLACE
 from .sim_twoway import HOUR_TICKS, TW_GOODS, TW_WHY, TW_WINDOWS, tw_anchor
@@ -507,7 +510,10 @@ def _offer_deal_violations(events: list[Event], e: Event) -> list[str]:
     wanted) moved, and cites the player's own act that named those sides. Any other cites the `offered` event with
     its sides, the receiver's own `decided` roll about this offerer and these terms, made before the answer, and the
     receiver's `mind_answer`, whose request rested on that roll; and one that moved goods rests on a rolled yes that
-    the request offered as the only answer, with nothing withheld. So no offer moves goods on a mind's word."""
+    the request offered as the only answer, with nothing withheld. So no offer moves goods on a mind's word.
+    acts (Phase 4 step 2): where the receiver's mind decided the terms, its own `mind_decide` (on the act's record,
+    acts_violations) stands for the roll, and a yes is its recorded reply's parsed yes: the answer's words still only
+    say what was decided."""
     d, out = e.data, []
     cited = [events[p] for p in e.parents]
     # contract-1: an offer with a promise in it (its `offered` carries `later`) may hand over nothing now, on one
@@ -526,7 +532,7 @@ def _offer_deal_violations(events: list[Event], e: Event) -> list[str]:
         return out
     off = next((c for c in cited if c.kind == "offered"), None)
     mind = next((c for c in cited if c.kind == "mind_answer"), None)
-    dec = next((c for c in cited if c.kind == "decided"), None)
+    dec = next((c for c in cited if c.kind in ("decided", "mind_decide")), None)
     if off is None or off.actor != d["from"] or off.data["with"] != d["to"] or off.data["gives"] != d["gives"] \
             or off.data["gets"] != d["gets"]:
         out.append(f"event {e.id}: deal without the offer it settles")
@@ -544,7 +550,8 @@ def _offer_deal_violations(events: list[Event], e: Event) -> list[str]:
     gone = not d["ok"] and d.get("why") == "gone"
     if dec is None or dec.actor != d["to"] or dec.data.get("with") != d["from"] or dec.data.get("move") != "offer" \
             or dec.id != basis.get("decided") or dec.id >= mind.id or (off is not None and off.id not in mind.parents) \
-            or (not gone and (dec.data.get("answer") != "yes" or dec.data["roll"] >= dec.data["limit"])):
+            or (not gone and not (_field(dec, "answer") == "yes" if dec.kind == "mind_decide"
+                                  else dec.data.get("answer") == "yes" and dec.data["roll"] < dec.data["limit"])):
         out.append(f"event {e.id}: deal without the receiver's own earlier rolled yes to this offer")
     if d["ok"] and (mind.data.get("offered") != ["yes"] or "withheld" in basis):
         out.append(f"event {e.id}: deal moved goods on an answer that wasn't the offered yes")
@@ -1665,6 +1672,59 @@ def cause_violations(events: list[Event], start: int = 0, carry: dict | None = N
     return out
 
 
+def acts_violations(events: list[Event], start: int = 0, carry: dict | None = None) -> list[str]:
+    """Phase 4 step 2, the mind's half (talk key `acts`; plan/phase4-reading-fields.md §6): a decision on the player's
+    ask or deal is the listener's mind's, made from the ledger's typed record of the act. From the log alone: a
+    `mind_decide` that carries a record (`act`) is in a world with the key, under a key of LINE_ATTEMPTS (a line's) or
+    OFFER_ATTEMPTS (a keyed offer's); its record is the one the engine fills from the terms it decides (acts.from_move
+    of its move and price; acts.from_offer of its sides), and it cites what filled it: the `said` line its `with` said
+    to it, or the `offered` offer its `with` put to it with those sides. In such a world a line's ask or sale that the
+    record holds is never rolled nor decided without its record (contract-2's T1 is rolled, as before), and a keyed
+    offer the record holds is rolled only where its tick had already put OFFER_ATTEMPTS offers to that receiver. A
+    world without the key has no record on any decision. Read from the log's start (or where `carry` left off);
+    events from `start` on are reported."""
+    out = []
+    c = carry if carry is not None else {}
+    if not c and events:
+        c.update(on=bool(((events[0].data.get("population") or {}).get("stakes") or {}).get("talk", {}).get("acts")),
+                 offers={})  # (receiver, tick) -> the offers its mind was asked to decide
+    if not events:
+        return out
+    for e in events[c.setdefault("n", 0):]:
+        c["n"] = e.id + 1
+        d, bad = e.data, None
+        if e.kind == "mind_decide" and "act" in d:
+            src = events[e.parents[0]] if e.parents and 0 <= e.parents[0] < e.id else None
+            if not c["on"]:
+                bad = "a decision on an act's record in a world without the key"
+            elif d.get("move") == "offer":
+                filed = c["offers"].setdefault((e.actor, d.get("filed", e.tick)), [])
+                filed.append(e.id)
+                if d.get("attempt") not in OFFER_ATTEMPTS or d["act"] != from_offer(d.get("gives"), d.get("gets")) \
+                        or src is None or src.kind != "offered" or src.actor != d.get("with") \
+                        or src.data.get("with") != e.actor or "later" in src.data \
+                        or from_offer(src.data.get("gives"), src.data.get("gets")) != d["act"]:
+                    bad = "an offer's decision that isn't its terms' record, from the offer"
+            elif d.get("attempt") not in LINE_ATTEMPTS or d["act"] != from_move(d.get("move"), d.get("price")) \
+                    or src is None or src.kind != "said" or src.actor != d.get("with") \
+                    or src.data.get("with") != e.actor or "t1" in d:
+                bad = "a line's decision that isn't its move's record, from the line"
+        elif c["on"] and e.kind == "mind_decide" and from_move(d.get("move"), d.get("price")) is not None:
+            bad = "a decision on a line's act without its record"
+        elif c["on"] and e.kind == "decided" and d.get("move") in ("asks_food", BUY_MOVE) and "t1" not in d \
+                and from_move(d["move"], d.get("price")) is not None:
+            bad = "a roll on a line's act the record holds"
+        if bad is not None and e.id >= start:
+            out.append(f"event {e.id}: {bad}")
+    if c["on"]:  # a keyed offer the record holds is rolled only past OFFER_ATTEMPTS in its tick
+        for e in events[start:]:
+            if e.kind == "decided" and e.data.get("move") == "offer" and "later" not in e.data \
+                    and from_offer(e.data.get("gives"), e.data.get("gets")) is not None \
+                    and len(c["offers"].get((e.actor, e.tick), ())) < len(OFFER_ATTEMPTS):
+                out.append(f"event {e.id}: a roll on an offer the record holds, with a decision's key free")
+    return out
+
+
 def feel_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> list[str]:
     """living-3 (Steering 2026-12-10 17:58Z, b): what a villager feels is a cache of the log. Re-derived from the
     `life` events that carry `feel`, each held to the ledger event it cites: trust moves only on a kept, mended or
@@ -2627,6 +2687,7 @@ class Checker:
         self._feel: dict = {}  # living-3: what the log gives each villager to feel (feel_violations)
         self._wants: dict = {}  # mind-wants: the intentions the log gives each villager (wants_violations)
         self._cause: dict = {}  # Phase 4 step 1: the promises put to villagers and decided (cause_violations)
+        self._acts: dict = {}  # Phase 4 step 2: the decisions on acts (acts_violations)
         self._stride: dict = {}  # stride-1: what the held body has kept of its real-time walking (stride_violations)
         self.things = Things(sim)  # things-1: the ledger of things, followed from the log
         self.taps = Taps()  # typed-acts: what a chip last handed whom, followed from the log
@@ -2713,6 +2774,7 @@ class Checker:
         out += feel_violations(sim, n0, self._feel)
         out += wants_violations(sim, n0, self._wants)
         out += cause_violations(sim.events, n0, self._cause)
+        out += acts_violations(sim.events, n0, self._acts)
         out += release_violations(sim.events, n0, self._released)
         if [a["traits"] for a in sim.state["agents"]] != self.traits:
             out.append("a mind changed someone's traits")

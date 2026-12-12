@@ -9,7 +9,8 @@ An own act is one of five kinds, each from the events that hold it:
   gave     handed someone food or coin for nothing, asked or not (ask_kin's or ask_food's yes, give_food, give_coin,
            talk-1's and text-1's yes, deal-1's met ask or gift), or lent food on a plea (contract-3)
   refused  said no to someone's ask, where the record holds a no: ask_kin's, ask_food's or buy_from's refusal, a
-           plea's no, talk-1's no as the answer's record line counts it, an offer's rolled no that was said
+           plea's no, talk-1's no as the answer's record line counts it, an offer's rolled no that was said (acts,
+           Phase 4 step 2: or its mind's no, as its decision's recorded reply holds it)
   kept     handed over what it had promised, or came as it had promised (`kept`)
   broke    a promise of its own fell due unkept (`breach`)
   mended   made good a word it broke (`mended`)
@@ -24,6 +25,8 @@ the engine's own no ("nothing to spare", or a yes that couldn't be had), a no fo
 the answer's record line has it), a typed line's held no (text-1 holds a decision for the day; no ask is read from
 typed words), and a promise made.
 """
+import json
+
 from . import claims as claim_rules
 from .contracts import PLAN_WAIT, T1_FOOD, due_words, plan_words
 from .sim_base import TALK_MOVES, TICKS_PER_DAY, offer_empty, offer_side
@@ -48,6 +51,18 @@ def _terms(give: dict, want: dict, later: dict) -> tuple:
         return " and ".join(([] if offer_empty(now) else [offer_side(now) + " now"])
                             + ([offer_side(then) + " " + due] if then else []))
     return side(give, later["give"]), side(want, later["want"])
+
+
+def decision(dec) -> str | None:
+    """A held decision's answer, read from the log: a roll's (`decided`), or (acts, Phase 4 step 2) a mind's
+    (`mind_decide`), whose anything but a parsed yes is a no, as the engine held it (Talk._act_decide)."""
+    if dec.kind == "decided":
+        return dec.data.get("answer")
+    try:
+        out = json.loads(dec.mind["raw_output"])
+    except (ValueError, TypeError, KeyError, RecursionError):
+        out = None
+    return "yes" if isinstance(out, dict) and out.get("answer") == "yes" else "no"
 
 
 def stamp(tick: int) -> str:
@@ -117,7 +132,7 @@ class OwnActs:
             if d["move"] == "asks_food":  # talk-1's and text-1's yes: the one asked hands 1 food
                 self._add(d["from"], e, f"gave 1 food to {name(d['to'])}, who asked")
             elif d["move"] == "offer":
-                dec = next((evs[p] for p in e.parents if evs[p].kind == "decided"), None)
+                dec = next((evs[p] for p in e.parents if evs[p].kind in ("decided", "mind_decide")), None)
                 if dec is None:  # deal-1's gift (Deals._offer_gift): it wants nothing back
                     if offer_empty(d["gets"]) and not d["gives"].get("things"):
                         self._add(d["from"], e, f"gave {offer_side(d['gives'])} to {name(d['to'])}")
@@ -127,9 +142,9 @@ class OwnActs:
             ans = next((evs[p] for p in e.parents if evs[p].kind == "mind_answer"), None)
             deal = (ans.data.get("deal") or {}) if ans is not None else {}
             who = name(d["with"])
-            if deal.get("move") == "offer":  # deal-1: the rolled no, said to the one who offered (Deals._settle_offer)
-                dec = evs[deal["decided"]]
-                if d.get("apart") or dec.data.get("answer") != "no":
+            if deal.get("move") == "offer":  # deal-1: the rolled no (acts: the mind's), said to the one who offered
+                dec = evs[deal["decided"]]  # (Deals._settle_offer)
+                if d.get("apart") or decision(dec) != "no":
                     return
                 gw, ww, later = dec.data["gives"], dec.data["gets"], dec.data.get("later")
                 if later:

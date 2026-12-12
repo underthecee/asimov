@@ -57,7 +57,7 @@ PKG = os.path.dirname(os.path.abspath(__file__))
 SIM_CORE = ("__init__.py", "sim.py", "rng.py", "params.py", "worldmap.py", "memory.py", "events.py", "replay.py", "persist.py", "verbs.py", "things.py", "goods.py", "claims.py", "contracts.py",
             "sim_base.py", "sim_movement.py", "sim_economy.py", "sim_sickness.py", "sim_talk.py", "sim_claims.py", "sim_player.py",
             "sim_things.py", "sim_deals.py", "sim_voice.py", "own_acts.py", "sim_choose.py", "sim_work.py", "sim_living.py", "sim_typed.py",
-            "interpret.py", "sim_interpret.py", "sim_twoway.py", "lexicon.py")
+            "interpret.py", "sim_interpret.py", "sim_twoway.py", "lexicon.py", "acts.py")
 # The parts of Sim: the files its own base classes live in (the split of 2026-12-03, a pure move out of sim.py). A
 # method of Sim is a method of Sim wherever it is written, so the order rule runs on these files whole, as it does
 # on sim.py. A base of Sim defined anywhere else is a finding (sim_bases).
@@ -137,6 +137,24 @@ DECIDE_BUILDERS = {
     ("acts.py", "_slots"): "act_words' place, hour and day",
     ("acts.py", "_theirs"): "act_words' goods",
     ("acts.py", "_yours"): "act_words' goods",
+    ("sim_talk.py", "act_ask"): "acts (step 2, the mind's half): the decision's question on an act's record",
+    ("sim_living.py", "_act_mind"): "acts: what the one deciding holds of its own, in engine facts",
+    ("sim_living.py", "warmth_words"): "_act_mind's feeling about the asker",
+    ("sim_living.py", "trust_words"): "_act_mind's trust in the asker",
+    ("sim_living.py", "known_words"): "_act_mind's days of talk with the asker",
+    ("sim_living.py", "mood_words"): "_act_mind's mood",
+    ("sim_living.py", "when_words"): "_act_mind's day an intention was set",
+    ("sim_choose.py", "_feel"): "warmth_words' affinity words",
+    ("contracts.py", "_tail_owed"): "the ledger between the two, in both decisions' prompts (its _wronged is a yes or no)",
+    ("contracts.py", "_owed_said"): "_tail_owed's debts",
+    ("contracts.py", "_plan_x"): "a clause's place and time",
+    ("contracts.py", "_plan_verb"): "a clause's verb",
+    ("contracts.py", "plan_x"): "_plan_x",
+    ("contracts.py", "due_words"): "plan_x's due time",
+    ("sim_twoway.py", "_tw_comes"): "_tail_owed's comes owed on the player's own word",
+    ("sim_twoway.py", "_tw_unheld_said"): "_tail_owed's promises that held nothing",
+    ("sim_twoway.py", "tw_x"): "plan_x's two-way place and window",
+    ("sim_base.py", "offer_side"): "a side's goods",
 }
 PLAYER_WORDS = ("quote", "text", "says", "line", "words")
 

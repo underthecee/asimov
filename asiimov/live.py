@@ -1319,7 +1319,8 @@ def model_window(c, timeout: float = 5.0) -> dict | None:
 
 
 def talk_params(consent: str | None, typed: bool, think: int = 0, answers: bool = False,
-                hands: bool = False, buy: bool = False, interpret: bool = False, twoway: bool = False) -> dict | None:
+                hands: bool = False, buy: bool = False, interpret: bool = False, twoway: bool = False,
+                acts: bool = False) -> dict | None:
     """A new world's talk parameters as genesis records them: only what was asked for, so a world started with
     neither flag has none and is a default world (its log is engine 35's but for the engine field). A held world
     (consent private, or typed) also states where "They look hungry" starts (text-1, ruling (b))."""
@@ -1337,6 +1338,8 @@ def talk_params(consent: str | None, typed: bool, think: int = 0, answers: bool 
         talk["interpret"] = 1
     if twoway:  # two-way, step 1: only when asked for, as the others
         talk["twoway"] = 1
+    if acts:  # Phase 4 step 2, the mind's half: only when asked for, as the others
+        talk["acts"] = 1
     return talk or None
 
 
@@ -1601,6 +1604,11 @@ def main(argv=None):
                          "body's line books your own promise to come, or to bring food or coin, at a clock hour, on a "
                          "day or by bedtime tomorrow, at a place, a home or with them; one the world can't hold books "
                          "nothing and the villager is told why. Not part of --sandbox")
+    ap.add_argument("--talk-acts", action="store_true",
+                    help="Phase 4 step 2 (the mind's half), a new world only, with --consent private: each decision on "
+                         "your ask for food, a buy (by chip or typed) or a keyed offer is made by the villager's mind from "
+                         "the engine's record of the act, never from your words; an offer is answered the tick after. Not "
+                         "part of --sandbox")
     ap.add_argument("--sandbox", action="store_true",
                     help="the sandbox's play preset: --things --hold --hold-free --hold-stride 12 --typed --consent private --relay "
                          "--relay-voice --relay-come --relay-hearsay --contracts --contracts-propose --contracts-vows "
@@ -1699,6 +1707,8 @@ def main(argv=None):
         raise SystemExit("--interpret goes with --typed: it reads typed lines")
     if args.twoway and not (args.interpret and args.contracts):
         raise SystemExit("--twoway goes with --interpret and --contracts: it books what the reading reads")
+    if args.talk_acts and args.consent != "private":
+        raise SystemExit("--talk-acts goes with --consent private: only the private decision decides from an act")
     if (args.hear_url or args.hear_model) and (kind != "script" or not (args.hear_url and args.hear_model)):
         raise SystemExit("--hear-url and --hear-model go together, for --mind script in a --typed world")
     if args.hold_free and not args.hold:
@@ -1738,7 +1748,7 @@ def main(argv=None):
         raise SystemExit("--goods-side goes with --goods-work and --goods-stall: side work is at sources, for what the stall is short of")
     runner = LiveRunner(args.out, mind, args.seed, args.agents, mind_kind=kind,
                         workers=args.workers or (64 if kind == "llm" else 1), talk=talk_params(args.consent, args.typed, args.think, args.typed_answers, args.typed_hands, args.typed_buy,
-                                                        args.interpret, args.twoway),
+                                                        args.interpret, args.twoway, args.talk_acts),
                         things=json.loads(json.dumps(THING_DEFAULTS)) if args.things else None, hold=args.hold,
                         relay=args.relay, voice=args.relay_voice, contracts=args.contracts, come=args.relay_come,
                         propose=args.contracts_propose, vows=args.contracts_vows, meet=args.meet_work,
@@ -1823,6 +1833,8 @@ def main(argv=None):
         raise SystemExit(f"{args.out} was started without --interpret; it applies to a new world")
     if args.twoway and not params["twoway"]:
         raise SystemExit(f"{args.out} was started without --twoway; it applies to a new world")
+    if args.talk_acts and not params["acts"]:
+        raise SystemExit(f"{args.out} was started without --talk-acts; it applies to a new world")
     if kind == "llm" and params["typed"]:  # the minds arm hears as the script arm does: its own call, on its own model
         from .llm import Hearer
         mind.hear = Hearer(mind)

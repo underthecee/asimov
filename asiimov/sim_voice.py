@@ -164,7 +164,7 @@ class Voice:
                 return "gone"
         if key in st.get("inflight", {}) or key in st.get("voicing", {}):
             return "in flight"
-        if a["id"] in self.pending or a["id"] in self.decides:
+        if a["id"] in self.pending or a["id"] in self.decides or a["id"] in self.acts_decides:
             return "busy"
         return None
 

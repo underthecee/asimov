@@ -9,6 +9,7 @@ import re
 import json
 from collections import defaultdict
 
+from . import acts as act_rec
 from .claims import COME_ASK, asks_come, day_name
 from .memory import assemble_decide, prompt_hash
 from .minds import MindRequest
@@ -60,7 +61,15 @@ TALK_WHY = {"food": "you have no food to spare", "coin": "they don't have {price
 # consent nature: today's roll answers, and the prompt offers only that answer; mind: the mind picks yes or no.
 TALK_DEFAULTS = {"consent": "nature", "min_food": 2, "min_affinity": -300, "yes_per_day": 1, "yes_per_day_kin": 2,
                  "no_wait_ticks": 12, "typed": 0, "hungry_at": 550, "think": 0, "answers": 0, "hands": 0, "buy": 0,
-                 "interpret": 0, "twoway": 0}  # interpret, step 1: the shadow reading of every line between the player and a villager (Interpret)
+                 "interpret": 0, "twoway": 0, "acts": 0}  # interpret, step 1: the shadow reading of every line between the player and a villager (Interpret)
+# acts (Phase 4 step 2, the mind's half; Steering 2026-12-11 13:50Z and 18:08Z, plan/three-cores-steering.md "Step 2";
+#   the act record: plan/phase4-reading-fields.md, acts.py): 1, with consent private, has each decision that the
+#   player's asks and deals put to a villager made by its mind from the ledger's typed reading of the act: a chip's or
+#   a typed line's ask for food, a chip's buy, a typed line's sale (rolled before) and a keyed offer of deal-1 (rolled
+#   before). The decision's prompt holds the act only as acts.act_words renders its record (Talk._decide_prompt's act), beside
+#   engine facts alone; the decide event logs the record and cites the line, chip or offer that filled it. contract-2's
+#   T1, an offer the record can't hold (one that promises, or holds two goods a side or a thing) and every villager's
+#   own act are as before. Off, and outside --sandbox, until step 3's blind injection read.
 # twoway (two-way, step 1; Steering 2026-12-11 06:22Z, point 3): 1, with `interpret` and the `contracts` stake, has the reading of
 #   a player's line book the player's own promise to come or to bring food or coin, at a clock hour, on a day or by
 #   bedtime tomorrow, at a place, a home or with the villager (sim_twoway.py); a slot the world can't hold books nothing
@@ -141,6 +150,13 @@ def buy_words(line: str) -> bool:
     """Whether a typed line names buying, selling, paying, coin or a price (the two-step buy's "heard as talk")."""
     return bool(BUY_WORDS.search(line))
 DECIDE_ATTEMPT = 2  # a decide call's key beside the listener's own request that tick (0) and a reflect retry (1)
+# acts: the keys of the decisions one line puts to its listener in a tick (minds.mind_key), in the order filed: its ask
+# (text-1's own key), then a typed line's sale beside it (buy-words). One line lands on a listener a tick, so two at
+# most; a keyed offer's are Deals' OFFER_ATTEMPTS (interpret has 14 and 15).
+LINE_ATTEMPTS = (DECIDE_ATTEMPT, 16)
+# acts: the decision's question, after the act's words: what a yes is, in the engine's words, with no advice (L50)
+ACT_QUESTION = {"asks": " Do you hand it over?", "offers_buy": " Do you sell it to them?",
+                "offers_sale": " Do you buy it from them?", "offers_trade": " Do you make the trade?"}
 
 
 def talk_record_line(name: str, given: int, refused: int) -> str:
@@ -157,6 +173,14 @@ def decide_ask(name: str, move: str, price, think: int = 0) -> str:
         return (f" {name} offers {price} coin for 1 of your food. Would you sell it to them now?{first}"
                 " answer is your own choice: yes or no.")
     return f" {name} asks you for 1 of your food. Do you hand it to them now?{first} answer is your own choice: yes or no."
+
+
+def act_ask(rec: dict, asker: str, villager: str, think: int = 0) -> str:
+    """acts (Phase 4 step 2): the decision's question on an act: the act as acts.act_words renders its record, what a
+    yes is (ACT_QUESTION), and decide_ask's close. Every byte is the engine's, the two names' or a number's."""
+    first = (f" thought is what goes through your mind first, in {THINK_ASK[think]}. Nobody hears it." if think else "")
+    return (f" {act_rec.act_words(rec, asker, villager)}{ACT_QUESTION[rec['act']]}{first}"
+            " answer is your own choice: yes or no.")
 
 
 ID_REF = re.compile(r"#(\d+)\b")
@@ -443,23 +467,50 @@ class Talk:
                                                    "redo": redo, **({"price": price} if price is not None else {})}
         t["talk_private"] = held
 
-    def _decide_prompt(self, t: dict, sp: dict, move: str, price, facts: list) -> tuple[str, dict]:
+    def _decide_prompt(self, t: dict, sp: dict, move: str | None, price, facts: list,
+                       act: dict | None = None) -> tuple[str, dict]:
         """The private decision's prompt (spec §3.2). Every byte is the engine's: the soul, the engine's own line
         on the speaker, the time and place, the holdings, the two facts it can see of the speaker, today's record
-        and the question. Never the speaker's words, nor any section that could hold them or a mind's text."""
-        tick = self.state["tick"]
+        and the question. Never the speaker's words, nor any section that could hold them or a mind's text.
+        acts (Phase 4 step 2; plan/phase4-reading-fields.md §2, §3, §6): with `act`, the decision on that act's
+        record (acts.act_record): the stall's price after the holdings, where food is in it; what `t` holds of its own
+        after the two facts (Living._act_mind: feelings, needs, family, intentions); and act_ask's question. Never the
+        line, a reading's quote or free text."""
+        tick, think = self.state["tick"], self._talk_params()["think"]
         m = (tick % TICKS_PER_DAY) * 10
         rel = t["relationships"].get(str(sp["id"]), {})
         known = f"- {sp['name']}: affinity {rel.get('affinity', 0)}" + (f", {rel['note']}" if rel.get("note") else "")
         kin = sp["id"] in self.state["families"][t["family"]]["members"]
         rec = self._talk_record(t, sp["id"])
+        food = act is not None and "food" in (act["what"], act["back_what"])
         situation = (f"{day_name(tick, TICKS_PER_DAY)}, {m // 60:02d}:{m % 60:02d}. You are at {t['place']}. "
                      f"Hunger {t['needs']['hunger']}/1000. You carry {t['inv']['food']} food and {t['inv']['coin']} coin. "
-                     f"{sp['name']} ({sp['role']}{', your family' if kin else ''}) is here with you. "
+                     + (f"1 food costs {self._price()} coin at the stall. " if food else "")
+                     + f"{sp['name']} ({sp['role']}{', your family' if kin else ''}) is here with you. "
                      f"They carry {'food' if facts[0] else 'no food'}." + (" They look hungry." if facts[1] else "")
+                     + (self._act_mind(t, sp) if act is not None else "")
                      + self._tail_owed(t, sp, talk_record_line(sp["name"], rec["yes"], rec["no"]))  # contract-1
-                     + decide_ask(sp["name"], move, price, self._talk_params()["think"]))
-        return assemble_decide(t, known, situation, think=bool(self._talk_params()["think"]))
+                     + (decide_ask(sp["name"], move, price, think) if act is None
+                        else act_ask(act, sp["name"], t["name"], think)))
+        return assemble_decide(t, known, situation, think=bool(think))
+
+    def _act_decide(self, t: dict, sp: dict, rec: dict, parents: list, data: dict, facts: list, apply, pool) -> bool:
+        """acts: file `t`'s decision on `sp`'s act `rec` (a record acts.act_record holds), asked in this tick's commit
+        beside text-1's and applied after them (Sim._commit), under the first key of `pool` not yet used on `t` this
+        tick. Its event logs the record and cites `parents`: the line, chip or offer that filled it. False, with
+        nothing filed, where `pool` has no key left."""
+        filed = self.acts_decides.get(t["id"], [])
+        attempt = next((n for n in pool if n not in {x[0].attempt for x in filed}), None)
+        if attempt is None:
+            return False
+        data = {**data, "act": dict(rec)}
+        prompt, counts = self._decide_prompt(t, sp, None, None, facts, rec)
+        view = {"role": t["role"], "traits": json.loads(json.dumps(t["traits"])), "decide": dict(data)}
+        req = MindRequest("decide", t["id"], self.state["tick"], prompt, prompt_hash(prompt), view, attempt=attempt)
+        # Anything but a parsed yes is a no (spec §3.2): a failed call never gives.
+        self.acts_decides[t["id"]] = filed + [(req, list(parents), sum(counts.values()),
+                                               {"kind": "decide", "attempt": attempt, **data}, apply)]
+        return True
 
     def _talk_decide(self, t: dict, sp: dict, sid: int, move: str | None, price, rolled: bool = False):
         """text-1: when the player's line `sid` lands on `t` in a held world, decide once for the day whether `t`
@@ -490,6 +541,14 @@ class Talk:
                 **({"redo": 1} if redo else {}),
                 **({"think": p["think"]} if p["think"] and p["consent"] == "private" else {})}
         hold = lambda eid, answer: self._hold_decision(t, sp["id"], move, price, answer, eid, facts, redo)
+        rec = act_rec.from_move(move, price) if p["acts"] and not t1 else None
+        if rec is not None:  # acts: its mind decides from the act's record, a typed line's sale as its ask; an act the
+            if rolled:  # record can't hold (a price past acts.MAX_PRICE) is decided as before
+                data["typed"] = 1
+            filed = self._act_decide(t, sp, rec, [sid], data, facts, lambda eid, out: hold(
+                eid, "yes" if (out or {}).get("answer") == "yes" else "no"), LINE_ATTEMPTS)
+            assert filed, "one line lands on a listener per tick"
+            return
         if p["consent"] != "private" or t1 or rolled:  # nature: the roll is the decision (the pair's script arm, ruling (e));
             # contract-2: T1's always (Steering 2026-12-05 05:19Z), as deal-1 settles offers; the mind speaks it
             if t1:
