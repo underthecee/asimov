@@ -1392,6 +1392,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             else:
                 self._reflect_request(a, occupancy)
 
+        encounters = []
         for a in agents:
             flight = st.get("inflight", {}).get(str(a["id"]))
             # pace-2: its plan or reflection is out until its due tick; it still answers the player. A body the player
@@ -1443,13 +1444,22 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 if self._possessed(a) and (a["occasion"] or {}).get("player"):
                     a["occasion"] = None  # the hand-back never asks the mind about the player's own act
                 self._sick_ask(a)
-                self._trade_due(a)
+                # A supply trip can wait for an encounter already reached. The reservation has a hard deadline.
+                if "reserved" not in (a["intent"] or {}) or self._step_held(a):
+                    self._trade_due(a)
                 self._tell_due(a)
                 self._deliver_due(a)  # contract-1: a villager sets out to hand over what it owes
                 self._come_due(a)
                 self._vow_due(a)  # G2: a villager walks to keep, or make good, a promise to come it made
                 self._maybe_deliberate(a, occupancy)
-                self._maybe_turn(a, occupancy)  # living-1: a turn of its own, where the engine's occasions left room
+                if "reserved" in (a["intent"] or {}):
+                    encounters.append(a)
+                else:
+                    self._maybe_turn(a, occupancy)
+
+        # Check arrival after both bodies have moved, before any replies land.
+        for a in encounters:
+            self._maybe_turn(a, occupancy)
 
         self._commit(late, during)
         if (self._life() or {}).get("plan_steps"):
@@ -1715,11 +1725,12 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 # hold-1: the player acted within the hour, so its own plan and habit author nothing. It keeps
                 # its place, tile and activity, and finishes a walk it was already on.
                 activity, place = a["activity"], self._dest(a)
-        elif "reserved" in holder:
+        elif "reserved" in holder and (step["do"] != "seek" or "step_turn" in holder):
             activity, place, parent = a["activity"], self._dest(a), holder["reserved"]
         else:
             (activity, place), parent = self._step_activity(a, step), holder["event"]
-        if place != self._dest(a) and (a["id"] in self._spoken or self._owes_answer(a)):
+        if place != self._dest(a) and (a["id"] in self._spoken or self._owes_answer(a)
+                                       or step is None and activity != "work" and self._wait_for_step(a)):
             # hold-2: a line typed to it while it stood in reach lands at this tick's fixed point. It doesn't set off
             # first (the AI playtest lost 2 lines of 14 to a listener whose turn came before the speaker's); the line's
             # listening hold takes over from there, and a line that fails costs it this one tick.

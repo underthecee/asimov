@@ -1441,7 +1441,7 @@ def living_violations(sim: Sim, start: int = 0) -> list[str]:
 
 class _IdleTurns(Sim):
     """Recover the decision point, before replies change activity, possession, or an unlogged override.
-    Advance once through the recorded inputs, only as far as the latest reconnect being checked. The
+    Replay recorded inputs up to the latest reconnect or step wait being checked. The
     candidate, pressure and cooldown checks below use the source log, never this world's choice.
     """
 
@@ -1450,13 +1450,21 @@ class _IdleTurns(Sim):
         pop = genesis["population"]
         self.recorded = ReplayMind([])
         super().__init__(genesis["seed"], len(pop["agents"]), self.recorded, genesis=pop, order=genesis["order"])
-        self.ready, self.read = set(), 0
+        self.ready, self.read = {}, 0
 
     def _reconnect(self, a):
         # Reached only after all higher-priority candidates and turn gates. Check idleness here,
         # independently of the returned want. Overrides can expire without emitting a receipt.
-        if not a["asleep"] and a["activity"] != "work" and not a["intent"] and not a["override"] and not self._possessed(a):
-            self.ready.add((self.state["tick"], a["id"], len(self.events)))
+        key = (self.state["tick"], a["id"], len(self.events))
+        if key in self.checking and not a["asleep"] and a["activity"] != "work" and not a["intent"] \
+                and not a["override"] and not self._possessed(a):
+            horizon = key[0] + max(self._life()["soon"], (self._contract_params() or {}).get("window", 0))
+            due = {x for r in self._contracts() for c in r["clauses"]
+                   if c["state"] == "open" and not c.get("owed") and c.get("at", c["due"]) <= horizon
+                   for x in (c["by"], c["to"])}
+            if a["id"] not in due:
+                self.ready[key] = {b["id"] for b in self.state["agents"]
+                                   if not b["asleep"] and b["id"] not in due and self._near(a, b)}
         return super()._reconnect(a)
 
     def check(self, events, tick):
@@ -1464,6 +1472,7 @@ class _IdleTurns(Sim):
         actions = {}
         self.ready.clear()
         new = events[self.read:]
+        self.checking = {(e.tick, e.actor, e.id) for e in new if e.kind == "trigger" and e.data.get("kind") == "reconnect"}
         self.recorded.record.update(ReplayMind([e for e in new if e.origin == "mind"]).record)
         for e in new:
             if e.origin == "player":
@@ -1478,12 +1487,13 @@ def _reconnect_ok(e, events, c):
     genesis = events[0].data
     person = genesis["population"]["agents"][a]
     pressure = min(499, person["need_weights"]["belonging"] + person["traits"]["extraversion"] // 4)
-    if pressure < 300 or c["day"].get(a) == tick // TICKS_PER_DAY or (tick, a, e.id) not in c["idle"].ready:
+    available = c["idle"].ready.get((tick, a, e.id))
+    if pressure < 300 or c["day"].get(a) == tick // TICKS_PER_DAY or not available:
         return False
     rng = Rng(genesis["seed"])
     candidates = [(rng.at(f"reconnect:{a}:{other}", tick, 0, 2**63 - 1), other, last)
                   for other, last in c["contact"].get(a, {}).items()
-                  if tick - events[last].tick >= TICKS_PER_DAY and last not in c["used"]]
+                  if other in available and tick - events[last].tick >= TICKS_PER_DAY and last not in c["used"]]
     if not candidates:
         return False
     _, who, last = min(candidates)
@@ -1501,6 +1511,7 @@ class _PlanSteps:
 
     def __init__(self):
         self.live, self.reserved, self.filed, self.turns = {}, {}, {}, {}
+        self.waited = {}
         self.debts = Debts()
         self.player = None
         self.asleep, self.spoken, self.acted, self.where = set(), {}, {}, {}
@@ -1523,6 +1534,9 @@ class _PlanSteps:
         elif k == "reply" and d.get("says"):
             self.spoken[a] = e.tick
         elif k == "spoke":
+            listener = self.reserved.get(d["to"], {})
+            if "file" in listener and "turn" not in listener and self.player != d["to"]:
+                return "spoke over a pending step"
             self.spoken[a] = self.spoken[d["to"]] = e.tick
         elif k in ("mind_answer", "mind_deliberate"):
             self.acted[a] = e.tick
@@ -1531,6 +1545,8 @@ class _PlanSteps:
         elif k == "intent_done":
             self.live.pop(a, None)
         r = self.reserved.get(a)
+        if k == "trade_due" and r and "ask" not in r:
+            return "supply trip interrupted a reserved step"
         if k == "step_reserved":
             i, target, do = d.get("i"), d.get("target"), d.get("do")
             if not (cfg.get("plan_steps") and named(a) and self.player != a and e.origin == "rule" and not r
@@ -1553,6 +1569,14 @@ class _PlanSteps:
                 return "ungrounded step turn"
             r["file"] = e
             self.filed[e.id] = r
+        elif k == "step_wait":
+            f = self.filed.get(p)
+            if not f or e.origin != "rule" or e.parents != [p] or d or "turn" in f or f["file"].tick + 1 != e.tick \
+                    or self.reserved.get(f["res"].actor) is not f or f["res"].data["target"] != a \
+                    or a in self.live or a == self.player or a in self.asleep or self.where.get(a) is None \
+                    or self.where[a] != self.where.get(f["res"].actor) or e.tick - self.waited.get(a, -TICKS_PER_DAY) <= LISTEN_TICKS:
+                return "ungrounded or repeated step wait"
+            self.waited[a] = e.tick
         elif k == "mind_turn" and "reserved" in d and p not in self.filed:
             return "step reply without its trigger"
         elif k == "mind_turn" and p in self.filed:
@@ -1583,6 +1607,16 @@ class _PlanSteps:
             elif len(e.parents) > 1 or k == "intent_step" and d.get("do") in PERSON_STEPS and d["do"] != "avoid" \
                     and named(a) and self.player != a:
                 return "step ended without reservation"
+        elif k == "receipt" and d.get("action") == "say" and d.get("why") == "busy" and "to" in d:
+            target = d["to"]
+            listener = self.reserved.get(target, {})
+            turn = events[p] if type(p) is int and 0 <= p < e.id else None
+            if "file" not in listener or "turn" in listener or target == self.player or e.origin != "rule" or d["ok"] \
+                    or e.parents != [p, listener["file"].id] or not turn or turn.kind != "mind_turn" or turn.actor != a \
+                    or turn.tick != e.tick or not _field(turn, "say") or not listener["file"].tick <= e.tick <= listener["file"].tick + 1 \
+                    or _field(turn, "say_to") != events[0].data["population"]["agents"][target]["name"] \
+                    or p in self.turns and (not self.turns[p].get("valid") or self.turns[p]["res"].data["target"] != target):
+                return "ungrounded busy listener"
         elif k in ("ask", "receipt", "meet", "spoke", "life") and p in self.turns:
             f = self.turns[p]
             res, turn = f["res"], f["turn"]
@@ -1635,8 +1669,17 @@ class _PlanSteps:
 
     def unfinished(self, sim):
         asks = {q["event"] for q in sim.state.get("player", {}).get("asks", ())}
-        for a, r in self.reserved.items():
-            it = sim.state["agents"][a]["intent"] or {}
+        for ag in sim.state["agents"]:
+            a, it = ag["id"], ag["intent"] or {}
+            if ag["life"].get("step_wait") != self.waited.get(a, -TICKS_PER_DAY):
+                yield f"agent {a}: step wait differs from the log"
+            r = self.reserved.get(a, {})
+            if it.get("step_turn") != (r["file"].id if "file" in r and "turn" not in r else None):
+                yield f"agent {a}: step turn differs from the log"
+            if not r:
+                if "reserved" in it:
+                    yield f"agent {a}: step reservation without event"
+                continue
             res = r["res"]
             if it.get("reserved") != res.id or (it["event"], it["i"]) != self.live.get(a) or "result" in r \
                     or ("ask" in r and (it.get("asked") != r["ask"] or r["ask"] not in asks)) \
@@ -1673,7 +1716,7 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
     events, agents = sim.events, sim.state["agents"]
     if cfg.get("triggers") != WANTS:
         return [f"event {e.id}: {e.data.get('when')} trigger without triggers wants" for e in events[start:]
-                if e.kind == "step_reserved" or e.kind == "trigger" and e.data.get("when") in ("want", "aim", "step")] \
+                if e.kind in ("step_reserved", "step_wait") or e.kind == "trigger" and e.data.get("when") in ("want", "aim", "step")] \
             + [f"event {e.id}: an intention without triggers wants" for e in events[start:]
                if e.kind == "life" and ("aim" in e.data or "aim_end" in e.data)]
     from .sim_base import TICKS_PER_DAY
@@ -1730,12 +1773,18 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
     out = []
     proactive = cfg.get("proactive")
     new = events[c["n"]:]
-    if proactive and any(e.kind == "trigger" and e.data.get("kind") == "reconnect" for e in new):
+    if (c["steps"] and any(e.kind == "step_wait" for e in new)) or (
+            proactive and any(e.kind == "trigger" and e.data.get("kind") == "reconnect" for e in new)):
         from .minds import ReplayDivergence
         if c["idle"] is None:
             c["idle"] = _IdleTurns(events[0].data)
         try:
             c["idle"].check(events, sim.state["tick"] - 1)
+            # A plan block, override or delivery can preclude waiting without an event of its own.
+            recovered = c["idle"].events
+            for e in new:
+                if e.kind == "step_wait" and (e.id >= len(recovered) or recovered[e.id] != e):
+                    out.append(f"event {e.id}: not an idle departure")
         except ReplayDivergence as exc:
             out.append(f"cannot recover idle turns: {exc}")
     for e in new:
@@ -1752,7 +1801,7 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
             problem = c["steps"].see(e, events, cfg, named)
             if problem and rep:
                 out.append(f"event {e.id}: {problem}")
-        elif rep and (e.kind == "step_reserved" or e.kind == "mind_turn" and "reserved" in d):
+        elif rep and (e.kind in ("step_reserved", "step_wait") or e.kind == "mind_turn" and "reserved" in d):
             out.append(f"event {e.id}: reservation without plan_steps")
         if on and e.kind == "contract":  # aim_on: each open clause of goods is a debt, by -> to
             for i, cl in enumerate(d.get("clauses") or ()):

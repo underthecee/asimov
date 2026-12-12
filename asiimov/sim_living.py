@@ -246,6 +246,7 @@ def new_life(cfg: dict | None = None) -> dict:
     return {"triggers": [], "heard": None, "arrived": None, "seeking": None, "day": -1, "turns": 0, "replies": 0,
             "next_turn": 0, "spoke_at": -TICKS_PER_DAY, **({"raised": {}} if cfg is not None and "press" in cfg else {}),
             **(dict(FEEL_STATE, trust={}, known={}, met={}, causes={}) if cfg is not None and cfg.get("feel") else {}),
+            **({"step_wait": -TICKS_PER_DAY} if cfg and cfg.get("plan_steps") else {}),
             **({"reconnectable": {}, "reconnect_day": -1} if cfg and cfg.get("proactive") else {}),
             **({"aims": []} if cfg is not None and "keep" in cfg else {})}
 
@@ -904,10 +905,16 @@ class Living:
                     "pressure": PROMISE_PRESSURE, "promise": [rec["id"], i],
                     "text": self._promise_words(c, o["name"]) + ", and whether you keep your word is up to you"}))
         it = a["intent"]
-        if it and "reserved" in it and "asked" not in it and not a["override"]:
-            if cands:  # pending promise decisions always go first
+        if cfg.get("plan_steps") and it and "asked" not in it and not a["override"] \
+                and ("reserved" in it or it["steps"][it["i"]]["do"] == "seek"):
+            # Don't file a competing turn on approach. Promise decisions still go first.
+            if cands:
                 return min(cands, key=lambda c: c[:3])[3]
+            if "reserved" not in it:
+                return None
             res = self.events[it["reserved"]]
+            if res.data["do"] == "seek" and not self._near(a, agents[res.data["target"]]):
+                return None  # keep following until the original deadline
             if tick < res.data["until"]:
                 return {"when": "step", "who": res.data["target"], "do": res.data["do"], "cites": res.id}
             return None
@@ -970,9 +977,15 @@ class Living:
                         "text": f"{o['name']} of your family is hungry and has no food" + self._where(a, o, occupancy)}))
         if cands:
             return min(cands, key=lambda c: c[:3])[3]
-        if cfg.get("proactive") and idle:
+        if cfg.get("proactive") and idle and not self._due_soon(a):
             return self._reconnect(a)
         return None
+
+    def _due_soon(self, a):
+        """Leave both sides of an imminent handover or meeting free to keep it."""
+        horizon = self.state["tick"] + max(self._life()["soon"], (self._contract_params() or {}).get("window", 0))
+        return any(c["state"] == "open" and a["id"] in (c["by"], c["to"]) and not c.get("owed")
+                   and c.get("at", c["due"]) <= horizon for r in self._contracts() for c in r["clauses"])
 
     def _reconnect(self, a):
         """One last reason for a turn. Neither an intention nor an instruction to seek."""
@@ -980,13 +993,16 @@ class Living:
         pressure = min(499, a["need_weights"]["belonging"] + a["traits"]["extraversion"] // 4)
         if pressure < 300 or lf["reconnect_day"] == tick // TICKS_PER_DAY:
             return None
+        # Reconnect in passing. A low-priority social turn should not send someone across town.
+        agents = self.state["agents"]
         eligible = [int(y) for y, eid in lf["reconnectable"].items()
-                    if lf["known"].get(y) and tick - self.events[eid].tick >= TICKS_PER_DAY]
+                    if lf["known"].get(y) and tick - self.events[eid].tick >= TICKS_PER_DAY
+                    and not (b := agents[int(y)])["asleep"] and self._near(a, b) and not self._due_soon(b)]
         if not eligible:
             return None
         who = min(eligible, key=lambda y: (self.rng.at(f"reconnect:{me}:{y}", tick, 0, 2**63 - 1), y))
         eid = lf["reconnectable"][str(who)]
-        name = self.state["agents"][who]["name"]
+        name = agents[who]["name"]
         return {"when": "want", "kind": "reconnect", "who": who, "key": f"reconnect:{who}", "cites": eid,
                 "pressure": pressure, "text": f"you last spoke with {name} at least a day ago"}
 
@@ -1154,6 +1170,24 @@ class Living:
             "debt": self._step_debt(a, step["do"], step["target"])}, [holder["event"]])
         return True
 
+    def _wait_for_step(self, a):
+        """Defer an idle departure for one landing only. Never chain waits or interrupt work or a promise."""
+        tick = self.state["tick"]
+        if "step_wait" not in a.get("life", {}) or tick - a["life"]["step_wait"] <= LISTEN_TICKS \
+                or self._possessed(a) or a["activity"] == "work" or self._due_soon(a):
+            return False
+        # Several seekers may arrive together. Snapshot key order must not choose the parent.
+        for f in sorted(self.state.get("living_out", {}).values(), key=lambda f: f["parents"]):
+            rid = f.get("ctx", {}).get("reserved")
+            if rid is None or f["due"] != tick or self.events[rid].data["target"] != a["id"]:
+                continue
+            seeker = self.state["agents"][self.events[rid].actor]
+            if self._step_here(seeker, self.events[rid]):
+                self._emit("step_wait", "rule", a["id"], {}, f["parents"])
+                a["life"]["step_wait"] = tick
+                return True
+        return False
+
     def _step_here(self, a, res):
         from .sim import TALK_BARRED
         author, step, it = self._running(a)
@@ -1177,6 +1211,7 @@ class Living:
         if not it or it.get("reserved") != res.id or "asked" in it or res.parents != [it["event"]] \
                 or it["i"] != res.data["i"] or res.actor != a["id"]:
             return
+        del it["step_turn"]
         if interrupted or self.state["tick"] != ctx["tick"] + 1 or self.state["tick"] > res.data["until"] \
                 or not self._step_here(a, res):
             return self._fail_step(a, res, "encounter lost", eid)
@@ -1254,6 +1289,7 @@ class Living:
                     if not self._step_here(a, res):
                         return self._fail_step(a, res, "encounter lost")
                     tid = self._emit("trigger", "rule", a["id"], wn, [res.parents[0], res.id])
+                    a["intent"]["step_turn"] = tid
                     cause, who, parents = "step", wn["who"], [tid]
                     detail = f"your plan calls for {wn['do']} with {agents[who]['name']} now"
                 elif wn is not None:
@@ -1420,6 +1456,11 @@ class Living:
         if t["asleep"]:
             self._receipt(a, eid, "say", False, "target asleep", extra={"to": target})
             return None
+        # A filed step owns the speaker's attention until its ordered landing. Player lines still interrupt.
+        busy = (t["intent"] or {}).get("step_turn")
+        if busy is not None and not self._possessed(t):
+            self._receipt(a, eid, "say", False, "busy", extra={"to": target}, parents=[busy])
+            return None
         quoted = _quotable(" ".join(text.split()), SAY_CHARS)
         sid = self._emit("spoke", "rule", a["id"], {"to": target, "text": quoted, "place": a["place"], "depth": depth,
                                                      **({"re": re_} if re_ is not None else {}),
@@ -1438,8 +1479,10 @@ class Living:
         elif depth < cfg["max_depth"]:
             t["life"]["heard"] = {"who": a["id"], "text": quoted, "event": sid, "depth": depth,
                                   "tick": self.state["tick"]}
-            self._listen(t, sid)
-            self._listen(a, sid)
+            # A living conversation must not pin either party through a delivery window.
+            for x in (t, a):
+                if not cfg.get("plan_steps") or not self._due_soon(x):
+                    self._listen(x, sid)
         return sid
 
     def _seek_ended(self, a: dict, step: dict, ok: bool):
