@@ -95,6 +95,8 @@ def schema_for(req: MindRequest) -> dict:
     if req.kind in TURN_TOKENS:  # living-1: a villager's own turn, and the moments it sets at dawn
         lf, s = req.view["life"], {"type": "string"}
         names = {"type": "string", "enum": [*lf["people"], _NOBODY]}
+        if lf.get("why") == "step":
+            names = {"type": "string", "enum": [lf["who_name"], _NOBODY]}
         if req.kind == "dawn":
             props = {"waits": {"type": "array", "maxItems": 3, "items": {
                 "type": "object", "properties": {"for": {"type": "string", "enum": list(_WAITS)}, "who": names, "do": s},

@@ -124,7 +124,9 @@ class StubMind:
             lf, t = v["life"], v["traits"]
             why, people, here = lf["why"], lf["people"], lf["say_to"]
             out = {"thought": why, "say_to": "nobody", "say": "", "action": "wait", "target": "nobody"}
-            if lf.get("owes"):  # living-2: someone here it owes, and it holds the goods: it hands them over
+            if why == "step":
+                out.update(action="decline", target=lf["who_name"])
+            elif lf.get("owes"):  # living-2: someone here it owes, and it holds the goods: it hands them over
                 who = lf["owes"][0]
                 out.update({"say_to": who if who in here else "nobody", "say": "Here is what I owe you.",
                             "action": "settle", "target": who})

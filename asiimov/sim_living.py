@@ -98,7 +98,7 @@ from .memory import _fit_lines, core_section, days_named, name_days, prompt_hash
 from .minds import MindRequest
 from .rng import Rng
 from .sim_base import LISTEN_TICKS, OCCASION_TICKS, TICKS_PER_DAY, WORKPLACE, _clamp, _is_int, _quotable, offer_side
-from .verbs import DELIBERATE_ACTIONS, VERBS
+from .verbs import DELIBERATE_ACTIONS, INSTANT_STEPS, VERBS
 
 LIVING_DEFAULTS = {
     "who": "all",       # "all", or the ids of the villagers that have turns of their own
@@ -252,7 +252,8 @@ def new_life(cfg: dict | None = None) -> dict:
 def living_check(cfg) -> str | None:
     """Why a `living` stake can't be a world's, or None."""
     full = set(LIVING_DEFAULTS) | set(LIVING_MORE) | set(LIVING_FEEL)
-    if not isinstance(cfg, dict) or set(cfg) - {"persistence"} not in (set(LIVING_DEFAULTS), set(LIVING_DEFAULTS) | set(LIVING_MORE),
+    experiments = {"persistence", "plan_steps"}
+    if not isinstance(cfg, dict) or set(cfg) - experiments not in (set(LIVING_DEFAULTS), set(LIVING_DEFAULTS) | set(LIVING_MORE),
                                                      full, full | set(LIVING_WANTS),
                                                      full | set(LIVING_WANTS) | set(LIVING_AIM_ON),
                                                      full | set(LIVING_WANTS) | set(LIVING_AIM_ON) | set(LIVING_AIM_COMES)):
@@ -260,8 +261,9 @@ def living_check(cfg) -> str | None:
                 f"and with those, {sorted(LIVING_FEEL)} or not, and with all of those, {sorted(LIVING_WANTS)} or not, "
                 f"and with all of those, {sorted(LIVING_AIM_ON)} or not, and with all of those, "
                 f"{sorted(LIVING_AIM_COMES)} or not")
-    if "persistence" in cfg and (cfg["triggers"] != WANTS or cfg["persistence"] != 1):
-        return "living: persistence requires wants and a value of 1"
+    for key in sorted(experiments.intersection(cfg)):
+        if cfg["triggers"] != WANTS or cfg[key] != 1:
+            return f"living: {key} requires wants and a value of 1"
     who = cfg["who"]
     if who != "all" and not (isinstance(who, list) and all(_is_int(i) and i >= 0 for i in who)
                              and who == sorted(set(who))):
@@ -280,7 +282,7 @@ def living_check(cfg) -> str | None:
 
 
 def living_stake(pop: dict, seed: int, who=0, triggers: str = "self", feel: bool = True, aim_on: bool = False,
-                 persistence: bool = False) -> dict:
+                 persistence: bool = False, plan_steps: bool = False) -> dict:
     """The stake a new world records: the defaults, with `who` a number of villagers (that many working adults, one a
     household, those with the lowest scores on the world's own keyed stream `living:who`; 0 is everyone) or a list
     of ids. `feel` (living-3): with the row that keeps and shows what villagers feel; without it, a living-2 world.
@@ -292,6 +294,8 @@ def living_stake(pop: dict, seed: int, who=0, triggers: str = "self", feel: bool
            **({**LIVING_AIM_ON, **LIVING_AIM_COMES} if wants and aim_on else {}), "triggers": triggers}
     if wants and persistence:  # answers write intentions and both calls show the pair's history
         cfg["persistence"] = 1
+    if wants and plan_steps:
+        cfg["plan_steps"] = 1
     if isinstance(who, list):
         cfg["who"] = sorted(set(who))
     elif who:
@@ -863,6 +867,14 @@ class Living:
                     "when": "want", "kind": PROMISE, "who": o["id"], "key": key, "cites": c["ask"],
                     "pressure": PROMISE_PRESSURE, "promise": [rec["id"], i],
                     "text": self._promise_words(c, o["name"]) + ", and whether you keep your word is up to you"}))
+        it = a["intent"]
+        if it and "reserved" in it and "asked" not in it and not a["override"]:
+            if cands:  # pending promise decisions always go first
+                return min(cands, key=lambda c: c[:3])[3]
+            res = self.events[it["reserved"]]
+            if tick < res.data["until"]:
+                return {"when": "step", "who": res.data["target"], "do": res.data["do"], "cites": res.id}
+            return None
         for rank, who, key, text, cites in self._tension_cands(a, occupancy):
             if pressed(key):
                 p = 600 + ((1000 - t["agreeableness"]) if key.startswith("owed:") else t["conscientiousness"]) // 4
@@ -1010,12 +1022,16 @@ class Living:
         acted), does nothing, with a receipt saying why, and the moment it was for is kept; the rest is read again as
         before (one responder a line, the one spoken to still here and awake, a debt still owed)."""
         a = self.state["agents"][aid]
-        eid = self._emit_mind(req, reply, {"kind": req.kind, "attempt": req.attempt, "filed": req.tick}, f["parents"],
-                              f["prompt_tokens"])
+        data = {"kind": req.kind, "attempt": req.attempt, "filed": req.tick}
+        if "reserved" in f.get("ctx", {}):
+            data["reserved"] = f["ctx"]["reserved"]
+        eid = self._emit_mind(req, reply, data, f["parents"], f["prompt_tokens"])
         if req.kind == "dawn":
             return self._dawn_apply(a, eid, out, f["people"])
         ctx = {**f["ctx"], "owing": {int(i): ids for i, ids in f["ctx"]["owing"]}}
         spoken = ctx["re"] is None and a["life"]["spoke_at"] >= ctx["tick"]  # one responder a line reads it first
+        if "reserved" in ctx:
+            return self._land_step(a, eid, out or {}, ctx, acted or spoken)
         if not self._possessed(a) and not spoken and (a["asleep"] or acted):
             if ctx["fired"] is not None:
                 a["life"]["triggers"] = (a["life"]["triggers"] + [ctx["fired"]])[-self._life()["waits"]:]
@@ -1060,6 +1076,83 @@ class Living:
             self._emit("life", "rule", a["id"], {"waits": set_}, [eid])
 
     # ------------------------------------------------------------------ the turn
+    @staticmethod
+    def _step_held(a):
+        it = a["intent"]
+        return it and "reserved" in it and "asked" in it
+
+    def _step_debt(self, a, do, target):
+        """A planned payment must not become a gift, or pay a different balance."""
+        if do in GIVES:
+            debt = self._pay_pick(a, target, do.removeprefix("give_"))
+            if debt:
+                return list(debt[1:])  # contract, clause, breach, remaining goods
+        return None
+
+    def _reserve_step(self, a, author, step, holder):
+        if author != "intent" or not (self._life() or {}).get("plan_steps") or not self._wanting(a) \
+                or self.events[holder["event"]].kind != "intent_set":
+            return False
+        holder["reserved"] = self._emit("step_reserved", "rule", a["id"], {
+            **step, "i": holder["i"], "until": self.state["tick"] + holder["left"],
+            "debt": self._step_debt(a, step["do"], step["target"])}, [holder["event"]])
+        return True
+
+    def _step_here(self, a, res):
+        from .sim import TALK_BARRED
+        author, step, it = self._running(a)
+        d = res.data
+        if author != "intent" or not self._wanting(a) or a["asleep"] or "asked" in it \
+                or res.actor != a["id"] or res.parents != [it["event"]] or it["i"] != d["i"] \
+                or step != {"target": d["target"], "do": d["do"]} or it.get("reserved") != res.id:
+            return False
+        b = self.state["agents"][d["target"]]
+        return not b["asleep"] and self._near(a, b) and not self._asking(a, b["id"]) \
+            and not (d["do"] in TALK_BARRED and b["id"] in self._talk_guard(a)) \
+            and d["debt"] == self._step_debt(a, d["do"], b["id"])
+
+    def _fail_step(self, a, res, why, eid=None):
+        self._receipt(a, eid if eid is not None else res.parents[0], "turn", False, why, parents=[res.id])
+        self._end_step(a, "intent", False, why)
+
+    def _land_step(self, a, eid, out, ctx, interrupted):
+        """Only the step whose turn this was can finish. A replacement already ended it."""
+        it, res = a["intent"], self.events[ctx["reserved"]]
+        if not it or it.get("reserved") != res.id or "asked" in it or res.parents != [it["event"]] \
+                or it["i"] != res.data["i"] or res.actor != a["id"]:
+            return
+        if interrupted or self.state["tick"] != ctx["tick"] + 1 or self.state["tick"] > res.data["until"] \
+                or not self._step_here(a, res):
+            return self._fail_step(a, res, "encounter lost", eid)
+        do, target = res.data["do"], res.data["target"]
+        b = self.state["agents"][target]
+        action, says = out.get("action"), out.get("say")
+        speak = isinstance(says, str) and says.strip()
+        targets = (b["name"],) if action == "proceed" else (None, NOBODY, b["name"])
+        if action not in ("proceed", "decline") or out.get("target") not in targets \
+                or speak and out.get("say_to") != b["name"]:
+            return self._fail_step(a, res, "invalid step reply", eid)
+        if action == "decline":
+            self._fail_step(a, res, "declined", eid)
+        elif do == "seek":
+            self._meet(a, b, eid)
+            self._end_step(a, "intent", True, "met")
+        else:
+            # The original handlers recheck stock, kinship and price. Only a give can pay.
+            rid = self._person_act(a, do, target, eid) if do in INSTANT_STEPS else self._give(a, b, do, eid, pay=True)
+            result = self.events[rid]
+            if result.kind == "ask":
+                it["asked"] = rid
+            else:
+                self._end_step(a, "intent", result.data["ok"], result.data["why"])
+                if not result.data["ok"]:
+                    return
+        who = out.get("aim_who")
+        if who == b["name"]:
+            self._aim_reply(a, eid, target, out.get("aim"), out.get("aim_on"), ctx.get("aim_on"))
+        if speak:
+            self._spoke(a, eid, target, says, 0, None)
+
     def _maybe_turn(self, a: dict, occupancy: dict):
         """After the engine's own occasions had their chance at this villager's one request of the tick."""
         cfg = self._life()
@@ -1100,7 +1193,14 @@ class Living:
                     cause, who, detail, parents = "tension", tn["who"], tn["text"], [tid]
             if cause is None and cfg["triggers"] == WANTS:  # mind-wants: only what it holds wakes it (_want)
                 wn = self._want(a, occupancy)
-                if wn is not None:
+                if wn is not None and wn["when"] == "step":
+                    res = self.events[wn["cites"]]
+                    if not self._step_here(a, res):
+                        return self._fail_step(a, res, "encounter lost")
+                    tid = self._emit("trigger", "rule", a["id"], wn, [res.parents[0], res.id])
+                    cause, who, parents = "step", wn["who"], [tid]
+                    detail = f"your plan calls for {wn['do']} with {agents[who]['name']} now"
+                elif wn is not None:
                     if wn["when"] == "want" and wn["kind"] in IMPULSES:
                         a["occasion"] = None  # what was done to it is taken up by its turn, as a deliberation's is
                     elif wn["when"] == "want" and wn["kind"] == "person":
@@ -1139,7 +1239,11 @@ class Living:
         owing = {i: ids for i, ids in owing.items() if ids}
         # living-2: `settle`, the hand-over the player has, where someone here is owed and the villager holds it
         owes = [i for i in say_ids if self._owes(a, i)] if alive and cfg.get("settle") else []
-        if alive:
+        if cause == "step":
+            offer = ["proceed", "decline"]
+            say_to = self._name_ids([who])
+            owes = []
+        elif alive:
             offer = [x for x in self._offer(a, view) if x in DELIBERATE_ACTIONS and x != "wait"]
             offer += ([TALK] if say_ids else []) + ([REMIND] if owing else []) + ([SETTLE] if owes else []) + ["wait"]
         else:
@@ -1147,7 +1251,7 @@ class Living:
         name = agents[who]["name"] if who is not None else ""
         view["life"].update({"why": cause, "who": who, "detail": detail, "depth": depth, "offer": offer,
                              "say_to": list(say_to), **({"owes": [agents[i]["name"] for i in owes]} if owes else {}),
-                             **({"who_name": name} if cause in ("tension", "want", "aim") and who is not None else {}),
+                             **({"who_name": name} if cause in ("tension", "want", "aim", "step") and who is not None else {}),
                              **({"kind": wkind} if wkind is not None else {})})
         when = {"noon": "it is noon", "dusk": "it is dusk", "hungry": "you are hungry", "free": "your work is done",
                 "see": f"{name} is here with you"}
@@ -1155,10 +1259,13 @@ class Living:
                   "arrived": f"you set out to find {name}, and you are with them now" + (f" (you meant to: {detail})" if detail else ""),
                   "trigger": (f"{when[fired['when']]}, a moment you were waiting for" + (f" (you meant to: {detail})" if detail else ""))
                   if fired is not None else "",
-                  "tension": detail or "", "want": detail or "", "aim": detail or "",
+                  "step": detail, "tension": detail or "", "want": detail or "", "aim": detail or "",
                   "beat": "time has passed, and it is your turn to decide what to do next"}[cause]
         doing = VERBS.get(a["activity"], {}).get("words", {}).get("now", a["activity"].capitalize())
         clauses = {**action_clauses(self._price()), **TURN_CLAUSES}
+        if cause == "step":
+            clauses.update(proceed=f"proceed carries out {wn['do']} once, with target {name}",
+                           decline="decline abandons this step. Speak only to the planned person or nobody")
         # the ledger's own word on what stands between it and whoever the turn is about, the player's body here, and
         # anyone here who owes it (the re-ask probe, 2026-12-10: without it 10 of 45 free turns handed food over on
         # an invented promise)
@@ -1174,7 +1281,7 @@ class Living:
         ctx = {"people": people, "say_to": say_to, "offer": offer, "depth": depth, "owing": owing, "tick": tick,
                **({"promise": promise} if promise is not None else {}), **({"aim_on": sides} if sides else {}),
                "re": parents[0] if cause == "spoken" else None, "do": detail if cause == "trigger" else "",
-               "fired": fired}
+               **({"reserved": res.id} if cause == "step" else {}), "fired": fired}
         self.lives.append((a["id"], *self._life_file(a, "turn", view, situation, parents, {"ctx": ctx})))
 
     def _turn_apply(self, a: dict, eid: int, out: dict | None, ctx: dict):
