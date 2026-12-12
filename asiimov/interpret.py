@@ -127,9 +127,19 @@ def interpret_prompt(speaker: str, listener: str, line: str, before: list, stand
     counts = LEGACY_COUNT if legacy else COUNT
     food = "" if legacy else " food includes bread, stew, eggs, cheese, apples and meals;"
     buy = "" if legacy else " A request to buy food now asks the listener for food; count the food, not its price."
-    vague = "" if legacy else (" A promise that explicitly uses vague timing words (sometime, soon, eventually, later)"
-                               " with no concrete day or hour is unsure; an unadorned promise without a time word"
-                               " is still clear.")
+    payment = f", or paying back what {speaker} owes" if legacy else ", including repayment now"
+    terms = "" if legacy else (
+        ' For a trade ("I\'ll give you 2 coin for those boots", "tomorrow I\'ll pay 3 silver for that axe")'
+        ' use proposes or tells, never promises: the speaker requires something in exchange.'
+        ' Repaying an existing debt never makes a new promise. Use gives for payment now, tells for future repayment'
+        ' ("I\'ll repay you, 2 silver", "I\'ll bring the 2 coin I owe you tonight", "I\'ll settle up tomorrow",'
+        ' "you\'ll get back the loaf I borrowed").')
+    vague = "" if legacy else (
+        ' "Save me a seat and I\'ll come by tonight" is conditional and unsure even without "if".'
+        ' A promise that explicitly uses vague timing words (sometime, soon, eventually, later)'
+        ' with no concrete day or hour is unsure; an unadorned promise without a time word is still clear.'
+        ' "Later today", "later tonight" and "later this evening" name a concrete day (today):'
+        ' an outright promise with any of these is clear.')
     head = ('Reply with JSON only: {"quote":"<the words of the line that carry what it does>",'
             f'"act":"{"|".join(ACTS)}","by":"{"|".join(BY)}","what":"{"|".join(WHAT)}","count":"{"|".join(counts)}",'
             f'"where":"{"|".join(where)}","day":"{"|".join(DAY)}","hour":"0|1|...|23|not said",'
@@ -144,11 +154,11 @@ def interpret_prompt(speaker: str, listener: str, line: str, before: list, stand
             f"quote: copy the words of the line that carry what it does.\n"
             f"act: chat for greetings, jokes, flirting, insults, small talk and questions about {li}; tells for news, gossip, feelings,"
             f" the past, {s}'s own plans that promise {li} nothing, or what other people said, want or will do; asks for asking {li} to hand over food,"
-            f" coin or a good now; gives for handing {li} something now, or paying back what {s} owes; promises where"
+            f" coin or a good now; gives for handing {li} something now{payment}; promises where"
             f" {s} says, on {s}'s own word, that {s} will bring or hand over something later, or come, visit or be"
             f" somewhere for {li}, and {li} need do nothing; proposes for asking for something later that needs {li}: to meet, to come, or to"
             f" bring something; answers for a yes, a no, or neither (a question back, thinking it over, putting it off)"
-            f" to something that stands between them. A line that ignores what stands is not an answer to it.{buy}\n"
+            f" to something that stands between them. A line that ignores what stands is not an answer to it.{buy}{terms}\n"
             f"by: who is to do it: speaker ({s}), listener ({li}), both for a meeting, someone else for another person."
             f" For asks, the listener, who is asked to hand it over; for chat, tells, gives and answers, the speaker.\n"
             f"what: the good;{food} something else for any other thing; visit where one comes to the other or to a place"

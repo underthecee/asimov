@@ -1068,11 +1068,14 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
         elif e.kind == "unheld":
             # two-way, step 1: a promise that held nothing cites the line and its reading, and says why
             line, mind = (events[e.parents[0]], events[e.parents[1]]) if len(e.parents) == 2 else (None, None)
+            rd = (mind.data.get("read") or {}) if mind is not None else {}
             if line is None or line.kind != "said" or line.actor != e.actor or d.get("line") != line.id \
                     or mind.kind != "mind_interpret" or mind.data.get("line") != line.id \
                     or mind.data.get("listener") != d.get("to") or d.get("why") not in TW_WHY \
                     or (d["why"] == "released") != _tw_released(events, line, e.id) \
-                    or (d["why"] in TW_SLOT_WHY and not _tw_r3(e, line, mind.data.get("read") or {}, events)) \
+                    or (d["why"] == "repayment" and (rd.get("sure"), rd.get("act"), rd.get("by"))
+                        != ("clear", "promises", "speaker")) \
+                    or (d["why"] in TW_SLOT_WHY and not _tw_r3(e, line, rd, events)) \
                     or (d["why"] not in TW_SLOT_WHY and "unsaid" in d):
                 out.append(f"event {e.id}: unheld {d}")
         elif e.kind == "contract" and d.get("bring") is not None:

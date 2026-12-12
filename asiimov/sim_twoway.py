@@ -28,6 +28,8 @@ in the two ticks): `unheld`, why `released`, never said, as no act of a hold goe
 fault, 109). The reading of a player's line waits for its reply at its landing tick, as G2's vow reading does
 (Interpret._interp_fly): a slow server holds that tick, and never loses the player's word to `late`.
 """
+import re
+
 from .contracts import Contracts, PLAN_PLACES, PLAN_WAIT, due_said, due_words
 from .interpret import NO_PLACE, OFF_LIST, PLACE_WORDS, home, reciprocal_meeting, resolve_day
 from .lexicon import day_carried, home_carried, hours_carried, place_carried
@@ -38,6 +40,7 @@ TW_WINDOWS = ("hour", "day", "soon")  # a clause's window: a clock hour, a day's
 TW_DAYS = {"today": 0, "tomorrow": 1, "day after tomorrow": 2}
 TW_GOODS = ("food", "coin")  # the goods a promise can hold today (contracts.COUNTS); others wait for step 4
 TW_WHY = {"unsure": None, "terms": None, "shape": None, "request": None, "busy": None, "duplicate": None,
+          "repayment": None,
           "place": "the place they named isn't one in the village",
           "day": "that day is too far off to hold them to",
           "past": "that hour has already passed",
@@ -50,6 +53,9 @@ TW_WHY = {"unsure": None, "terms": None, "shape": None, "request": None, "busy":
 # (no one holds the body to be told; the release fault, 109: nothing a hold's act starts goes on after its release)
 TW_UNHELD = " What {who} just promised you holds nothing: {why}."
 HOUR_TICKS = TICKS_PER_DAY // 24
+REPAYMENT = re.compile(r"\b(?:repay(?:ing)?|pay(?:ing)?\s+(?:\w+\s+){0,3}back|i\s+(?:owe|borrowed)|settle\s+up)\b", re.I)
+REVERSE_ASK = re.compile(r"^\s*(?:(?:can|could|will|would)\s+(?:you|u)\s+)?(?:please\s+)?"
+                         r"(?:bring|give|lend|send|pass|drop|spare)\s+(?:me|us)\b", re.I)
 
 
 def tw_anchor(read: dict, text: str, speaker: str, listener: str, hour_now: int, day_now: int | None = None) -> tuple:
@@ -219,8 +225,13 @@ class TwoWay:
             return
         if not unified and self.state.get("player", {}).get("event") != self._tw_hold(line):
             return self._tw_unheld(o, w, "released", line, rid)
-        clauses, r3 = tw_draft(o, w, read, self.events[line].data["text"], filed, now, self.map["places"],
-                               self._contract_params(), confirm)
+        text = self.events[line].data["text"]
+        own = read["act"] == "promises" and read["by"] == "speaker"
+        if own and REPAYMENT.search(text):
+            return self._tw_unheld(o, w, "repayment", line, rid)
+        if own and REVERSE_ASK.match(text):
+            return self._tw_unheld(o, w, "request", line, rid)
+        clauses, r3 = tw_draft(o, w, read, text, filed, now, self.map["places"], self._contract_params(), confirm)
         if isinstance(clauses, str):
             return self._tw_unheld(o, w, clauses, line, rid, r3)
         keys = ("by", "kind", "what", "place", "due", "tw")
@@ -230,6 +241,12 @@ class TwoWay:
                 if unified:
                     return self._tw_unheld(o, w, "duplicate", line, rid)
                 return  # already owed
+        # A changed deadline or amount must not reopen a debt. Include two-way words, which _pay_pick skips.
+        good = read["what"]
+        if own and good in TW_GOODS and (
+                any(r["clauses"][i]["what"].get(good) for r, i in self._owed(o["id"], w["id"])) or
+                any(self._still_owed(b).get(good) for b in self._unmended(o["id"], w["id"]))):
+            return self._tw_unheld(o, w, "repayment", line, rid)
         if not confirm:
             return self._tw_book(clauses, [line, rid], r3)
         clause = clauses[0]
