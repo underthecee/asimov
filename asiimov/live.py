@@ -1,6 +1,7 @@
 """Live runner: step a world in real time and serve it to clients over WebSocket (plan/client-protocol.md).
 
     python -m asiimov.live --out runs/live --agents 25 --seed 1 --tps 2      # new world, or reopen runs/live
+    python -m asiimov.live --out runs/core --core-v2                       # opt-in living and confirmed promises
     python -m asiimov.live --out runs/live --paused                          # reopen paused
 
 The engine stays the only source of truth. Clients get events and views, and send intents. An intent is
@@ -43,7 +44,7 @@ from .contracts import SLOTS, later_ok
 from .llm import SCHEMAS
 from .minds import NoisyMind, ScriptMind, StubMind
 from .verbs import BUY_ACTS, STALL_ACTS, WORK_ACTS
-from .sim import (STRIDE, CONSENTS, ENGINE_VERSION, GO_ACTS, HAIL_ACTS, HAND_ACTS, OFFER_ACTS, THING_ACTS, PLAYER_ACTIONS, SAY_ACTS, SAY_MAX, SUB, TALK_DEFAULTS, TALK_MOVES, WALK_ACTS,
+from .sim import (STRIDE, CONSENTS, ENGINE_VERSION, ORDERS, GO_ACTS, HAIL_ACTS, HAND_ACTS, OFFER_ACTS, THING_ACTS, PLAYER_ACTIONS, SAY_ACTS, SAY_MAX, SUB, TALK_DEFAULTS, TALK_MOVES, WALK_ACTS,
                   TICKS_PER_DAY, act_cost, offer_empty, offer_side_ok)
 from .goods import stake as goods_stake
 from .things import DEFAULTS as THING_DEFAULTS
@@ -1330,19 +1331,10 @@ def talk_params(consent: str | None, typed: bool, think: int = 0, answers: bool 
         talk["hungry_at"] = TALK_DEFAULTS["hungry_at"]
     if think:  # think-1: only when asked for, as the others
         talk["think"] = think
-    for key, on in (("answers", answers), ("hands", hands)):  # typed-acts: each only when asked for
+    for key, on in (("answers", answers), ("hands", hands), ("buy", buy), ("interpret", interpret),
+                    ("twoway", twoway), ("acts", acts), ("sayback", sayback)):
         if on:
             talk[key] = 1
-    if buy:  # buy-words: only when asked for, as the others
-        talk["buy"] = 1
-    if interpret:  # interpret, step 1: only when asked for, as the others
-        talk["interpret"] = 1
-    if twoway:  # two-way, step 1: only when asked for, as the others
-        talk["twoway"] = 1
-    if acts:  # Phase 4 step 2, the mind's half: only when asked for, as the others
-        talk["acts"] = 1
-    if sayback:
-        talk["sayback"] = 1
     return talk or None
 
 
@@ -1398,6 +1390,39 @@ SANDBOX = {"things": True, "hold": True, "typed": True, "consent": "private", "r
            "typed_buy": True}
 
 
+CORE_V2 = {**SANDBOX, "living": True, "living_triggers": "wants", "living_aim_on": True,
+           "living_persistence": True, "living_plan_steps": True, "living_proactive": True,
+           "contracts_cause": True, "memory_today": True, "talk_acts": True,
+           "interpret": True, "twoway": True, "sayback": True}
+
+
+def world_options(flags: dict) -> dict:
+    """Translate live flags to the inputs shared by LiveRunner and persist.start."""
+    get = flags.get
+    living = None
+    if get("living"):
+        living = {"who": get("living_who", 0), "triggers": get("living_triggers", "wants")}
+        living.update({k: True for k in ("aim_on", "persistence", "plan_steps", "proactive") if get("living_" + k)})
+    return dict(talk=talk_params(get("consent"), get("typed"), get("think", 0), get("typed_answers"),
+                                 get("typed_hands"), get("typed_buy"), get("interpret"), get("twoway"),
+                                 acts=get("talk_acts"), sayback=get("sayback")),
+                things=json.loads(json.dumps(THING_DEFAULTS)) if get("things") else None, hold=get("hold"),
+                relay=get("relay"), voice=get("relay_voice"), contracts=get("contracts"), come=get("relay_come"),
+                propose=get("contracts_propose"), vows=get("contracts_vows"), meet=get("meet_work"),
+                hearsay=get("relay_hearsay"), between=get("contracts_between"), plans=get("contracts_plans"),
+                plans_mine=get("contracts_plans_mine"), plans_bring=get("contracts_plans_bring", False),
+                goods=goods_stake(get("goods_stall"), get("goods_purse"), get("goods_choose", False),
+                                  get("goods_work", False), get("goods_wear", False), get("goods_split", False),
+                                  get("goods_side", False)) if get("goods") else None,
+                free=get("hold_free"), stride=get("hold_stride", 0), living=living,
+                cause=get("contracts_cause"), memory_days=get("memory_days", False), memory_today=get("memory_today"))
+
+
+def core_v2_stakes(living_who: int = 0, **flags) -> dict:
+    """New-world options. persist.start selects the living villagers from the seeded population."""
+    return world_options({**flags, **CORE_V2, "living_who": living_who})
+
+
 TOKEN_ENV = "ASIIMOV_LIVE_TOKEN"
 
 
@@ -1423,11 +1448,14 @@ def apply_sandbox(args) -> None:
     consent, relay with its voice, come and hearsay, contracts with propose, vows, between, plans and the player's half of a meeting, meet's work, and goods with the goods stall and the household's purse). On a
     reopen, the usual checks refuse a world that was started without any of
     them: such a world reopens without --sandbox, as the world it is."""
-    if not args.sandbox:
+    if not (args.sandbox or args.core_v2):
         return
-    if args.consent not in (None, SANDBOX["consent"]):
-        raise SystemExit(f"--sandbox sets --consent {SANDBOX['consent']}; drop --consent {args.consent}")
-    for k, v in SANDBOX.items():
+    name, flags = ("--core-v2", CORE_V2) if args.core_v2 else ("--sandbox", SANDBOX)
+    if args.consent not in (None, flags["consent"]):
+        raise SystemExit(f"{name} sets --consent {flags['consent']}; drop --consent {args.consent}")
+    if args.core_v2 and args.living_triggers != "wants":
+        raise SystemExit("--core-v2 requires --living-triggers wants")
+    for k, v in flags.items():
         setattr(args, k, v)
 
 
@@ -1436,6 +1464,7 @@ def main(argv=None):
     ap.add_argument("--out", default="runs/live", help="run directory; reopened if it holds a world")
     ap.add_argument("--agents", type=int, default=25)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--order", choices=ORDERS, default="id", help="who acts first in a new world")
     ap.add_argument("--mind", choices=["stub", "noisy", "script", "llm"], default=None,
                     help="default stub; script: the stub saying fixed sentences (test 16's blind pair); on reopen, the run's")
     ap.add_argument("--pod", help="pod id from scripts/runpod_pod.py (url, model and key)")
@@ -1628,6 +1657,9 @@ def main(argv=None):
     ap.add_argument("--sayback", action="store_true",
                     help="with --twoway and --typed-answers, read player lines on the reply path and require "
                          "a typed yes before booking a promise, meeting or visit. Off by default")
+    ap.add_argument("--core-v2", action="store_true",
+                    help="sandbox plus living wants, persistent aims, plan steps, reconnects, promise causes, "
+                         "today's memory, ledger decisions and typed confirmation of promises")
     ap.add_argument("--sandbox", action="store_true",
                     help="the sandbox's play preset: --things --hold --hold-free --hold-stride 12 --typed --consent private --relay "
                          "--relay-voice --relay-come --relay-hearsay --contracts --contracts-propose --contracts-vows "
@@ -1709,7 +1741,7 @@ def main(argv=None):
         from . import roles
         if kind != "llm":
             raise SystemExit("--routes is for --mind llm")
-        if args.routes_unchecked and args.sandbox:
+        if args.routes_unchecked and (args.sandbox or args.core_v2):
             raise SystemExit("--routes-unchecked is for research worlds, not --sandbox play worlds")
         routes = roles.apply(mind, args.routes, unchecked_ok=args.routes_unchecked)
         print("routes: " + ", ".join(f"{k} -> {v['model']}" for k, v in routes["roles"].items()), file=sys.stderr,
@@ -1767,25 +1799,13 @@ def main(argv=None):
         raise SystemExit("--goods-split goes with --goods-wear: each trade's tool is one that wears")
     if args.goods_side and not (args.goods_work and args.goods_stall):
         raise SystemExit("--goods-side goes with --goods-work and --goods-stall: side work is at sources, for what the stall is short of")
-    experiments = {key: True for key in ("persistence", "plan_steps", "proactive") if getattr(args, "living_" + key)}
+    experiments = [key for key in ("persistence", "plan_steps", "proactive") if getattr(args, "living_" + key)]
     if experiments and (not args.living or args.living_triggers != "wants"):
-        raise SystemExit(f"--living-{next(iter(experiments)).replace('_', '-')} requires --living --living-triggers wants")
-    runner = LiveRunner(args.out, mind, args.seed, args.agents, mind_kind=kind,
-                        workers=args.workers or (64 if kind == "llm" else 1), talk=talk_params(args.consent, args.typed, args.think, args.typed_answers, args.typed_hands, args.typed_buy,
-                                                        args.interpret, args.twoway, acts=args.talk_acts, sayback=args.sayback),
-                        things=json.loads(json.dumps(THING_DEFAULTS)) if args.things else None, hold=args.hold,
-                        relay=args.relay, voice=args.relay_voice, contracts=args.contracts, come=args.relay_come,
-                        propose=args.contracts_propose, vows=args.contracts_vows, meet=args.meet_work,
-                        hearsay=args.relay_hearsay, between=args.contracts_between, plans=args.contracts_plans,
-                        plans_mine=args.contracts_plans_mine, plans_bring=args.contracts_plans_bring,
-                        goods=goods_stake(args.goods_stall, args.goods_purse, args.goods_choose, args.goods_work,
-                                          args.goods_wear, args.goods_split, args.goods_side) if args.goods else None,
-                        free=args.hold_free, stride=args.hold_stride,
-                        living={"who": args.living_who, "triggers": args.living_triggers,
-                                **({"aim_on": True} if args.living_aim_on else {}),
-                                **experiments} if args.living else None,
-                        cause=args.contracts_cause, memory_days=args.memory_days, memory_today=args.memory_today)
-    preset = "; --sandbox sets it, so reopen this world without --sandbox" if args.sandbox else ""
+        raise SystemExit(f"--living-{experiments[0].replace('_', '-')} requires --living --living-triggers wants")
+    runner = LiveRunner(args.out, mind, args.seed, args.agents, order=args.order, mind_kind=kind,
+                        workers=args.workers or (64 if kind == "llm" else 1), **world_options(vars(args)))
+    name = "--core-v2" if args.core_v2 else "--sandbox"
+    preset = f"; {name} sets it, so reopen this world without {name}" if args.sandbox or args.core_v2 else ""
     if args.contracts and "contracts" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --contracts; it applies to a new world{preset}")
     if args.goods and "goods" not in runner.sim.state.get("stakes", {}):
