@@ -285,7 +285,7 @@ def vow_asked(line: str) -> bool:
     left once the greetings, the "come on"s, a relayed ask's whole clause, a question about the past's whole clause
     and the speaker's own coming are set aside (asks_meet_v1, 707689fd, with a typed curly apostrophe read as the
     plain one, and since R3 its long forms contracted, lexicon.unclip: Steering 2026-12-11 13:33Z, "I will" is
-    "I'll"; the past set aside since PASTNUM, Steering PASTRULING)."""
+    "I'll"; the past set aside since 126, Steering 2026-12-11 23:55Z and 23:59Z)."""
     text = " " + unclip(line) + " "
     text = VOW_INTERJECT.sub(" ", VOW_GREET.sub(" ", text))
     text = re.sub(VOW_PAST, " ", re.sub(VOW_RELAY, " ", text, flags=re.I), flags=re.I)
