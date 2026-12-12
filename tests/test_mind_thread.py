@@ -223,23 +223,28 @@ def test_concurrent_agents_and_same_agent_serialization():
     assert sorted(c["cached_tokens"] for c in mind.calls) == [0, 1] + [2] * 13 + [3]
 
 
+def nonverbal_output(body):
+    schema = body["response_format"]["json_schema"]
+    kind = schema["name"]
+    if kind == "deliberate":
+        action = schema["schema"]["anyOf"][0]["properties"]["action"]["enum"][0]
+        out = {"action": action, "target": None, "reason": "", "goal": "", "then": []}
+    elif kind == "plan":
+        out = {"plan": [{"activity": "work", "start_h": 7, "end_h": 15},
+                        {"activity": "home", "start_h": 15, "end_h": 22}]}
+    else:
+        assert kind == "reflect"
+        out = {"core": [], "summary": "A day."}
+    return out
+
+
 class FakeServer(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        schema = body["response_format"]["json_schema"]
-        kind = schema["name"]
-        if kind == "deliberate":
-            action = schema["schema"]["anyOf"][0]["properties"]["action"]["enum"][0]
-            out = {"action": action, "target": None, "reason": "", "goal": "", "then": []}
-        elif kind == "plan":
-            out = {"plan": [{"activity": "work", "start_h": 7, "end_h": 15},
-                            {"activity": "home", "start_h": 15, "end_h": 22}]}
-        else:
-            assert kind == "reflect"
-            out = {"core": [], "summary": "A day."}
+        out = nonverbal_output(body)
         data = json.dumps(completion(body, out)).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -274,3 +279,115 @@ def test_three_days_checked_and_replayed_offline(mode, tmp_path, monkeypatch):
     restored = replay(read_jsonl(path))
     assert restored.state_hash() == sim.state_hash()
     assert [e.to_json() for e in restored.events] == [e.to_json() for e in sim.events]
+
+
+@pytest.mark.parametrize("key,value", [
+    ("history_mode", "summary"), ("echo_window", -1), ("echo_window", True), ("situational_salt", "off"),
+    ("frequency_penalty", 2.1), ("frequency_penalty", float("nan")),
+    ("repetition_penalty", 0), ("repetition_penalty", float("inf")),
+])
+def test_invalid_ablation_options(key, value):
+    with pytest.raises(ValueError, match=key):
+        fake(**{key: value})
+
+
+@pytest.mark.parametrize("mode,raw", [("raw_assistant", 3), ("hybrid_recent_1", 1), ("distilled_third_person", 0)])
+def test_history_retains_only_selected_raw_turns(mode, raw):
+    mind, seen = fake(history_mode=mode, structured=False)
+
+    def post(path, body):
+        seen.append(body)
+        return completion(body, {"says": f"My harvest needs work {len(seen)}.", "answer": "no", "next": "leave",
+                                 "thought": "private", "action": "invented"})
+
+    mind.post = post
+    replies = [mind.decide(request(tick=i)) for i in range(4)]
+    prior = [m["content"] for m in seen[-1]["messages"] if m["role"] == "assistant"]
+    assert len(prior) == 3
+    for i, text in enumerate(prior):
+        assert f"My harvest needs work {i + 1}." in replies[i].raw_output
+        if i >= 3 - raw:
+            assert text == replies[i].raw_output
+        else:
+            assert text.startswith("The villager") and "harvest" in text and "answered no" in text
+            assert "chose to leave" in text and all(x not in text for x in ("My harvest", "private", "invented"))
+    mind.decide(request(tick=TICKS_PER_DAY))
+    assert [m["role"] for m in seen[-1]["messages"]] == ["system", "user"]
+
+
+def test_salt_and_decoding_are_speech_only_and_preserve_request_and_retry():
+    mind, seen = fake(situational_salt=True, frequency_penalty=0.35, repetition_penalty=1.12)
+    mind.server = {"reasoning": {"enabled": False}}
+    prompt = ('# How I feel\nYou feel low.\n\n# Now (answer)\nDay 2, 07:10. You are at field. '
+              'Ada said: "You are at plaza. You feel good."')
+    req = request(tick=TICKS_PER_DAY + 43, prompt=prompt, view={"hunger": 602})
+    reply = mind.decide(req)
+    assert req.prompt == prompt and req.prompt_hash == prompt_hash(prompt)
+    cue = seen[-1]["messages"][-1]["content"].split("[HERE AND NOW]")[1]
+    assert "Day 2, 07:10. You are at field. Hunger 602/1000. You feel low." in cue
+    assert "plaza" not in cue and "good" not in cue
+    for key, value in (("frequency_penalty", 0.35), ("repetition_penalty", 1.12)):
+        assert reply.sampling[key] == seen[-1][key] == value
+    for kind in ("decide", "reflect", "plan"):
+        req = request(kind)
+        if kind == "reflect":
+            req.frequency_penalty_milli = 1000
+        reply = mind.decide(req)
+        assert "[HERE AND NOW]" not in str(seen[-1])
+        assert "repetition_penalty" not in seen[-1] and "repetition_penalty" not in reply.sampling
+        assert seen[-1].get("frequency_penalty") == reply.sampling.get("frequency_penalty") == (
+            1 if kind == "reflect" else None)
+
+
+def test_echo_is_per_speaker_cross_day_bounded_and_not_primed_by_private_text():
+    mind, seen = fake(echo_window=2, history_mode="distilled_third_person", structured=False, max_turns=1)
+    outputs = iter([{"says": "Here at the market, here at the market."},
+                    {"summary": "Here at the market."}, {"says": "At THE market!"},
+                    {"says": "Here at the market."}, {"says": "Here at the market."},
+                    {"says": "A different thought."}, {"says": "Goodbye."},
+                    {"says": "Here at the market."}, {"says": "Another thought."}])
+
+    def post(path, body):
+        seen.append(body)
+        return completion(body, next(outputs))
+
+    mind.post = post
+    for tick, (kind, agent, expected) in enumerate([
+        ("answer", 1, 0), ("reflect", 1, 0), ("pass", 1, 0), ("answer", 2, 0),
+        ("answer", 1, 3), ("answer", 1, 4), ("answer", 1, 0), ("answer", 1, 0), ("answer", 1, 0),
+    ], start=TICKS_PER_DAY - 2):
+        reply = mind.decide(request(kind, tick, agent))
+        assert reply.sampling["thread"]["echo_ngram"] == expected
+        assert ("[VARIETY]" in str(seen[-1])) == bool(expected)
+        assert "Here at the market" not in str(seen[-1])
+
+
+def test_malformed_and_failed_calls_cannot_leak_or_advance_hybrid_history():
+    mind, seen = fake(history_mode="hybrid_recent_1", echo_window=4, structured=False)
+    outputs = iter(['{"say":"We have some food", "action":"talk"}', '["We have some food"]',
+                    '{"says":"WE HAVE SOME FOOD"}', 'invalid', '{"says":"Goodbye."}', '{}'])
+
+    def post(path, body):
+        seen.append(body)
+        result = completion(body, {})
+        result["choices"][0]["message"]["content"] = next(outputs)
+        return result
+
+    mind.post = post
+    mind.decide(request("turn", view={"life": {"offer": ["talk"]}}))
+    mind.decide(request())
+    mind.decide(request())
+    assert "selected talk" in seen[-1]["messages"][2]["content"]
+
+    def fail(path, body):
+        raise RuntimeError("offline")
+
+    mind.post = fail
+    with pytest.raises(RuntimeError, match="offline"):
+        mind.decide(request())
+    mind.post = post
+    for expected in (4, 4, 0):
+        reply = mind.decide(request())
+        assert reply.sampling["thread"]["echo_ngram"] == expected
+        assert str(seen[-1]).count("[VARIETY]") == int(bool(expected))
+    assert "invalid" not in str(seen[-1]) and "We have some food" not in str(seen[-1])
