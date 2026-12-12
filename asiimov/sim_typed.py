@@ -35,6 +35,7 @@ results/raw/typed-acts/read-1.md and read-2.md). tests/test_typed_acts.py pins t
 """
 import json
 
+from .claims import refused_x
 from .memory import prompt_hash, tokens
 from .minds import MindRequest
 from .sim_base import ASK_WAIT_TICKS, _is_int
@@ -117,6 +118,19 @@ def gift_said(who: str, gift: dict) -> str:
     if gift["why"] == f"no {what} to give":
         return f" {who} offered you {amount} but had {'none' if have < 1 else f'only {have}'} to hand over. Nothing changed hands."
     return f" {who} offered you {amount}. Nothing changed hands."
+
+
+def refused_note(who: str, why: str, g: str, count: str) -> str:
+    """refused-gift memory (Steering 2026-12-12 00:23Z, plan/three-cores-steering.md): the note its receiver keeps of
+    a typed gift the engine refused (Typed._gift_refused), naming the reason the receipt holds (L50: never one fixed
+    sentence for every case). A paid run's receivers told such words as a gift that happened (research/ledger-core/
+    failed-give/README.md): their notes held only what was said."""
+    amount = f"all their {g}" if count == "all" else f"{count} {g}"
+    if why == f"no {g} to give":
+        return (f"{who} offered me all their {g} but had none to hand over. Nothing changed hands." if count == "all"
+                else f"{who} offered me {amount} but didn't have it to hand over. Nothing changed hands.")
+    left = "fallen asleep" if why == "target asleep" else "left"
+    return f"{who} offered me {amount}, but I had {left} before it was handed over. Nothing changed hands."
 
 
 def yesno_read(out) -> str:
@@ -258,6 +272,20 @@ class Typed:
                 return
         self._answer(a, eid, action, t["id"])
 
+    def _gift_refused(self, a: dict, t: dict, eid: int, sid: int, what: str, count: str, why: str):
+        """A typed gift of `what` (the count read) from the player's body `a` to `t`, read from line `sid` by reading
+        `eid`, refused for `why`: nothing moves. refused-gift memory (Steering 2026-12-12 00:23Z): from the receipt
+        on, the receiver's note says what came of the words, with the receipt's reason (refused_note), and the `said`
+        claim the line made, in every holder's hands, carries it at every hop (claims.refused_x), so the line is never
+        told on as a gift that happened."""
+        self._receipt(a, eid, GIVES[what], False, why, extra={"to": t["id"]})
+        self._note(t["id"], refused_note(a["name"], why, what, count))
+        x = refused_x(why, what, count)
+        for o in self.state["agents"]:
+            for c in o.get("claims", ()):
+                if c["origin"] == sid and c["k"] == "said":
+                    c["x"] = x
+
     def _hands_land(self, req, reply, out, data, parents, prompt_tokens):
         """A `hands` reading lands: its mind event holds what was read. A "gives now" of food or coin that pays
         nothing back hands over the count read: the body's settle where it is exactly what settle would hand this
@@ -270,14 +298,14 @@ class Typed:
         if gives is None or a is None or gives[0] in data.get("tapped", ()):  # the words of the chip's gift: no more moves
             return
         what, count = gives
-        have, to = a["inv"][what], {"to": t["id"]}
+        have = a["inv"][what]
         n = have if count == "all" else int(count)
         if not self._near(a, t):  # the listener's own reply of this tick took it away, or to bed, after the line landed
-            self._receipt(a, eid, GIVES[what], False, "target not here", extra=to)
+            self._gift_refused(a, t, eid, parents[0], what, count, "target not here")
         elif t["asleep"]:
-            self._receipt(a, eid, GIVES[what], False, "target asleep", extra=to)
+            self._gift_refused(a, t, eid, parents[0], what, count, "target asleep")
         elif n < 1 or n > have:
-            self._receipt(a, eid, GIVES[what], False, f"no {what} to give", extra=to)
+            self._gift_refused(a, t, eid, parents[0], what, count, f"no {what} to give")
         elif self._settle_what(a, t["id"]) == {what: n}:
             self._settle_act(a, eid, t["id"])
         else:

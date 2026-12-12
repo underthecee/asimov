@@ -183,9 +183,26 @@ def cut(quote: str, n: int) -> str:
     return (head[:at] if at > 0 else body[:n]).rstrip(" ,;:.!?-") + CUT
 
 
+def refused_x(why: str, g: str, count: str) -> str:
+    """refused-gift memory (Steering 2026-12-12 00:23Z, plan/three-cores-steering.md): the `x` of a `said` claim
+    whose line's gift the engine refused (Typed._gift_refused), from the refusal's why, the good read and the count
+    read: what came of the words, in words that hold at any hop, hearsay included, said after the quote. Every other
+    `said` claim's `x` is "" (the sentence, `what`, never holds it: WORDS["said"] has no {x})."""
+    if why == f"no {g} to give":
+        return (f"but had no {g} to hand over, so nothing changed hands" if count == "all"
+                else f"but didn't have the {count} {g} to hand over, so nothing changed hands")
+    return "but nothing changed hands"
+
+
+def outcome(c: dict) -> str:
+    """refused-gift memory: what a `said` claim's line came to, after its quote ("" for every other claim)."""
+    return f", {c['x']}" if c.get("k") == "said" and c.get("x") else ""
+
+
 def said(c: dict) -> str:
-    """The claim as one sentence, with its quoted words where it has any."""
-    return c["what"] + (f': "{c["quote"]}"' if c["quote"] else "")
+    """The claim as one sentence, with its quoted words where it has any, and, for a line whose gift was refused,
+    what came of it (refused_x)."""
+    return c["what"] + (f': "{c["quote"]}"' if c["quote"] else "") + outcome(c)
 
 
 def yours(c: dict, by: str) -> str:
@@ -194,7 +211,8 @@ def yours(c: dict, by: str) -> str:
     which names no "me". `by`: the name of the one it is about."""
     if c["hops"]:
         return said(c)
-    return WORDS[c["k"]].format(p=by, w="you", W="You", wv="you", x=c["x"]) + (f': "{c["quote"]}"' if c["quote"] else "")
+    return (WORDS[c["k"]].format(p=by, w="you", W="You", wv="you", x=c["x"]) + (f': "{c["quote"]}"' if c["quote"] else "")
+            + outcome(c))
 
 
 FIRST_DAY = 1  # the number the engine's words give the world's first day (0 until contract-1b; a test sets it back

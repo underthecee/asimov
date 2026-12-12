@@ -6,7 +6,7 @@ violation strings instead of raising, so a long run can report every one it hits
 """
 import json
 
-from .claims import COME_ASK, CUT, RANK, WORDS, day_number, words
+from .claims import COME_ASK, CUT, RANK, WORDS, day_number, refused_x, words
 from .contracts import GRUDGE, LETS_GO, RESOLVED
 from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, PLAN_DAY, PLAN_PLACES, PLAN_TIME, PLAN_WAIT, PLAN_WINDOW, SLOTS, BRING_BACK, BRING_SLOT, BRING_WORDS, bring_count, bring_named, counts_ok, due_words, plan_anchor, plan_named, plan_unheld, vow_asked, vow_hedged
 from .events import ORIGINS, Event
@@ -2195,9 +2195,16 @@ class Taps:
 
     def __init__(self):
         self.held, self.acts, self.yes, self.lines, self.skipped, self.n = {}, {}, {}, {}, 0, 0
+        self.refused = {}  # refused-gift memory: a typed line's `said` event -> what its refused gift came to
 
     def see(self, e: Event, events: list):
         d, self.n = e.data, e.id + 1
+        m = events[e.parents[0]] if e.kind == "receipt" and e.parents and not d["ok"] else None
+        if m is not None and m.kind == "mind_hands" and m.parents:  # refused-gift memory: a typed gift refused
+            from .sim_typed import hands_gives
+            gives = hands_gives(m.data.get("read") or None)
+            if gives is not None and d["action"] == f"give_{gives[0]}":
+                self.refused[m.parents[0]] = refused_x(d["why"], *gives)
         if e.kind in ("possess", "release"):
             self.held, self.acts, self.yes = {}, {}, {}
         elif e.kind == "act" and type(d.get("target")) is int and d["action"] not in SAY_ACTS:
@@ -2289,6 +2296,11 @@ def typed_violations(sim: Sim, start: int = 0, taps: Taps | None = None) -> list
                     and (later or sim._settle_what(sim.state["agents"][body], to) != {what: d[what]})
         if not ok:
             out.append(f"event {e.id}: {d['action']} sent by reading {m.id}, which read {read}")
+    if taps is not None:  # refused-gift memory (Steering 2026-12-12 00:23Z): a `said` claim says what its line's
+        for a in sim.state["agents"]:  # refused gift came to, in every holder's hands, and no other says anything
+            for c in a.get("claims", ()):
+                if c["k"] == "said" and c["x"] != taps.refused.get(c["origin"], ""):
+                    out.append(f"agent {a['id']} holds a claim of line {c['origin']} saying {c['x']!r}")
     return out
 
 
