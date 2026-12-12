@@ -70,6 +70,14 @@ LIVING_WANTS, which a world made before it lacks and then reads exactly as befor
             holder's day, so it is never silent: an intention about a debt no longer outlives the debt (paid run 1's
             wants worlds: 9 of 15 did, and 5 gives to the one paid followed; results/raw/mind/aims-outlive-debts/).
             A part payment or a breach ends nothing: the debt still stands.
+  aim_comes (Steering 2026-12-12 00:04Z, plan/three-cores-steering.md point 3b; LIVING_AIM_COMES, which rides aim_on's
+            key and which a world made before it lacks, and then reads exactly as before) aim_on extends to comes:
+            where the ledger holds an open promise to come between it and someone it may name, the turn also offers
+            "my promise to come to NAME" or "NAME's promise to come to me". Once no such promise is open on that side
+            (each kept or broken), the engine ends the intention at the tick's end ("settled", citing the `kept` or
+            `breach` that ended the last of them) and notes it in the holder's day, so a meeting intention no longer
+            outlives the meeting (paid run 2: in the arm with `cause`, 16 of 26 comes kept left one open an hour or
+            more, 22 of 44 written by the turn that asked about the come; results/raw/mind/paid-run-2/README.md).
 
 Not brought over: the feeling call (`appraise`: 36 feelings about the player, none warm, each pasted into the next
 prompt as fact; dropping it was the one change blind readers preferred, 12 of 15), the self document and the night
@@ -122,7 +130,14 @@ LIVING_WANTS = {
 LIVING_AIM_ON = {
     "aim_on": 1,        # triggers "wants": an intention may name its side of the ledger, and ends once that side is clear
 }
+# aim_comes' row (Steering 2026-12-12 00:04Z point 3b). It rides aim_on's key: a world made before it holds none and
+# reads as before, no promise to come named
+LIVING_AIM_COMES = {
+    "aim_comes": 1,     # with aim_on: an intention may name a promise to come between the two, and ends once it is over
+}
 MINE, THEIRS = "mine", "theirs"  # aim_on: an intention about what it owes them, or about what they owe it
+COME_MINE, COME_THEIRS = "come_mine", "come_theirs"  # aim_comes: about its promise to come to them, or theirs to it
+COME_SIDES = (COME_MINE, COME_THEIRS)
 TRIGGERS = ("self", "clock", "none", "both", "wants")
 SELF_SET = ("self", "both")  # triggers under which a villager sets its own moments ("both": and the ledger's tensions)
 TENSE = ("both", "wants")  # triggers under which the ledger's tensions wake a villager
@@ -238,10 +253,12 @@ def living_check(cfg) -> str | None:
     full = set(LIVING_DEFAULTS) | set(LIVING_MORE) | set(LIVING_FEEL)
     if not isinstance(cfg, dict) or set(cfg) not in (set(LIVING_DEFAULTS), set(LIVING_DEFAULTS) | set(LIVING_MORE),
                                                      full, full | set(LIVING_WANTS),
-                                                     full | set(LIVING_WANTS) | set(LIVING_AIM_ON)):
+                                                     full | set(LIVING_WANTS) | set(LIVING_AIM_ON),
+                                                     full | set(LIVING_WANTS) | set(LIVING_AIM_ON) | set(LIVING_AIM_COMES)):
         return (f"living: the stake's keys are {sorted(LIVING_DEFAULTS)}, with or without {sorted(LIVING_MORE)}, "
                 f"and with those, {sorted(LIVING_FEEL)} or not, and with all of those, {sorted(LIVING_WANTS)} or not, "
-                f"and with all of those, {sorted(LIVING_AIM_ON)} or not")
+                f"and with all of those, {sorted(LIVING_AIM_ON)} or not, and with all of those, "
+                f"{sorted(LIVING_AIM_COMES)} or not")
     who = cfg["who"]
     if who != "all" and not (isinstance(who, list) and all(_is_int(i) and i >= 0 for i in who)
                              and who == sorted(set(who))):
@@ -253,9 +270,9 @@ def living_check(cfg) -> str | None:
     if not all(_is_int(cfg[k]) and cfg[k] >= 0 for k in cfg if k not in ("who", "triggers")) \
             or cfg["beat"] < 1 or cfg["waits"] < 1 or cfg.get("settle", 0) > 1 or cfg.get("press", 1) < 1 \
             or cfg.get("feel", 0) > 1 or cfg.get("keep", 1) < 1 or ("keep" in cfg and cfg["feel"] != 1) \
-            or cfg.get("aim_on", 1) != 1:
+            or cfg.get("aim_on", 1) != 1 or cfg.get("aim_comes", 1) != 1:
         return ("living: every count is a whole number, beat, waits, press and keep at least 1, settle and feel 0 or 1, "
-                "feel 1 with keep, aim_on 1")
+                "feel 1 with keep, aim_on 1, aim_comes 1")
     return None
 
 
@@ -263,10 +280,11 @@ def living_stake(pop: dict, seed: int, who=0, triggers: str = "self", feel: bool
     """The stake a new world records: the defaults, with `who` a number of villagers (that many working adults, one a
     household, those with the lowest scores on the world's own keyed stream `living:who`; 0 is everyone) or a list
     of ids. `feel` (living-3): with the row that keeps and shows what villagers feel; without it, a living-2 world.
-    triggers "wants" (mind-wants) brings its own row, and feel with it; `aim_on` its own row too, only with wants."""
+    triggers "wants" (mind-wants) brings its own row, and feel with it; `aim_on` its own row too, only with wants, and
+    aim_comes' with it (the same key)."""
     wants = triggers == WANTS
     cfg = {**LIVING_DEFAULTS, **LIVING_MORE, **(LIVING_FEEL if feel or wants else {}), **(LIVING_WANTS if wants else {}),
-           **(LIVING_AIM_ON if wants and aim_on else {}), "triggers": triggers}
+           **({**LIVING_AIM_ON, **LIVING_AIM_COMES} if wants and aim_on else {}), "triggers": triggers}
     if isinstance(who, list):
         cfg["who"] = sorted(set(who))
     elif who:
@@ -281,6 +299,27 @@ def living_stake(pop: dict, seed: int, who=0, triggers: str = "self", feel: bool
 
 
 # ---------------------------------------------------------------------- prompts
+def come_said(side: str, name: str) -> str:
+    """aim_comes: how a turn offers a promise to come between it and NAME."""
+    return f"my promise to come to {name}" if side == COME_MINE else f"{name}'s promise to come to me"
+
+
+def aim_on_line(on) -> str:
+    """aim_on's line in "How you act", as the sides offered are (`on`, as said): of goods (aim_on's own line, as it
+    was), promises to come (aim_comes), or both."""
+    comes = any(x.startswith("my promise to come to ") or x.endswith("'s promise to come to me") for x in on)
+    goods = any(x.startswith("what I owe ") or x.endswith(" owes me") for x in on)
+    if not comes:
+        return ("- aim_on: if that aim is about what is owed between you and them, which side it is about; else none. "
+                "Once nothing is owed on that side, the aim ends.")
+    if not goods:
+        return ("- aim_on: if that aim is about a promise to come between you and them, which one it is about; else "
+                "none. Once that promise is over, kept or broken, the aim ends.")
+    return ("- aim_on: if that aim is about what is owed between you and them, or about a promise to come between you, "
+            "which one it is about; else none. Once nothing is owed on that side, or that promise is over, kept or "
+            "broken, the aim ends.")
+
+
 def how(kind: str, wait: bool, aims: bool = False, keep: bool = False, on=()) -> str:
     """A life call's "How you act": the reply's shape. `wait`: the villager sets its own moments (triggers self);
     `aims` (mind-wants): it holds intentions instead; `keep` (Phase 4 step 1): the turn is about a promise of its own,
@@ -311,8 +350,7 @@ def how(kind: str, wait: bool, aims: bool = False, keep: bool = False, on=()) ->
                          'It stays with you until you write "done" or "drop: why" as your aim for them. To change '
                          'nothing, use nobody and "".')
             if on:
-                lines.append("- aim_on: if that aim is about what is owed between you and them, which side it is "
-                             "about; else none. Once nothing is owed on that side, the aim ends.")
+                lines.append(aim_on_line(on))
         if keep:
             lines.append("- keep: yes if you will keep the promise this turn is about, no if you will not.")
     else:
@@ -488,12 +526,20 @@ class Living:
         cfg = self._life()
         return cfg is not None and cfg.get("aim_on") == 1
 
+    def _aim_comes(self) -> bool:
+        """aim_comes: whether an intention may name a promise to come (the row rides aim_on's key)."""
+        cfg = self._life()
+        return self._aim_on() and cfg.get("aim_comes") == 1
+
     def _side_open(self, me: int, other: int, side: str) -> list:
         """aim_on: what the ledger holds on one side between `me` and `other`, as event ids: on MINE what `me` owes
         `other`, on THEIRS what `other` owes `me`; each the contract of an open clause of goods, and each word of goods
         broken and not made good. [] when the side is clear (or in a world without promises)."""
         if self._contract_params() is None:
             return []
+        if side in COME_SIDES:  # aim_comes: each contract with an open promise to come that way
+            by, to = (me, other) if side == COME_MINE else (other, me)
+            return sorted({r["id"] for r, i in self._owed(by, to) if r["clauses"][i]["kind"] == "come"})
         by, to = (me, other) if side == MINE else (other, me)
         return sorted({r["id"] for r, i in self._owed(by, to) if r["clauses"][i]["kind"] != "come"}) \
             + [b for b in self._unmended(by, to) if self.events[b].data.get("owed")]
@@ -501,10 +547,11 @@ class Living:
     def _aim_sides(self, a: dict, people: dict) -> dict:
         """aim_on: the sides a turn offers, as said, each [the person's id, the side]: what it owes, and is owed by,
         each person it may name (`people`, name -> id) with whom the ledger holds that side."""
-        out = {}
+        out, comes = {}, self._aim_comes()
         for name, i in sorted(people.items(), key=lambda x: x[1]):
             if i != a["id"]:
-                for side, said in ((MINE, f"what I owe {name}"), (THEIRS, f"what {name} owes me")):
+                for side, said in ((MINE, f"what I owe {name}"), (THEIRS, f"what {name} owes me"),
+                                   *(((s, come_said(s, name)) for s in COME_SIDES) if comes else ())):
                     if self._side_open(a["id"], i, side):
                         out[said] = [i, side]
         return out
@@ -512,6 +559,13 @@ class Living:
     def _side_cleared(self, me: int, other: int, side: str, since: int):
         """aim_on: the latest `kept` or `mended` on that side after event `since`: what cleared it. None where there
         is none, which the ledger should never leave (invariants.wants_violations reports it)."""
+        if side in COME_SIDES:  # aim_comes: the latest `kept` or `breach` of a promise to come that way
+            by, to = (me, other) if side == COME_MINE else (other, me)
+            for e in reversed(self.events[since + 1:]):
+                if e.actor == by and e.kind in ("kept", "breach") and e.data.get("to") == to \
+                        and self.events[e.data["contract"]].data["clauses"][e.data["clause"]]["kind"] == "come":
+                    return e.id
+            return None
         by, to = (me, other) if side == MINE else (other, me)
         for e in reversed(self.events[since + 1:]):
             if e.actor == by and (e.kind == "kept" and e.data.get("to") == to
@@ -533,7 +587,9 @@ class Living:
                 cite = self._side_cleared(a["id"], aim["who"], aim["on"], aim["event"])
                 self._aim_end(a, aim, "settled", [aim["event"] if cite is None else cite])
                 n = agents[aim["who"]]["name"]
-                self._note(a["id"], (f"I owe {n} nothing now" if aim["on"] == MINE else f"{n} owes me nothing now")
+                self._note(a["id"], {MINE: f"I owe {n} nothing now", THEIRS: f"{n} owes me nothing now",
+                                     COME_MINE: f"my promise to come to {n} is over",  # aim_comes
+                                     COME_THEIRS: f"{n}'s promise to come to me is over"}[aim["on"]]
                            + f"; I no longer mean to: {aim['do']}")
 
     def _aims_block(self, a: dict) -> str:
