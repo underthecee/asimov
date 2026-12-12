@@ -854,7 +854,7 @@ def _tw_decision(events, decision, con=None):
     draft = _tw_terms(events, line, mind, who, unified=True)
     if not draft:
         return False
-    agents, rd, clauses, _ = draft
+    agents, rd, clauses, r3 = draft
     act = from_interpret(rd, agents[line.actor]["name"], agents[who]["name"], events[0].data["map"]["places"])
     if not act or act["act"] != "asks" or act["when"] != "later" or act != mind.data.get("act") or act != d.get("act"):
         return False
@@ -864,7 +864,7 @@ def _tw_decision(events, decision, con=None):
             and con.parents == [line.id, mind.id, decision.id] and _field(decision, "answer") == "yes"
             and decision.mind.get("finish_reason") not in ("error", "late", "length")
             and con.data == {"parties": [who, line.actor], "with": line.actor, "clauses": clauses,
-                             "twoway": mind.id, "proposed": 1, "said": line.data["text"]}
+                             "twoway": mind.id, "proposed": 1, "said": line.data["text"], **r3}
             and not any(x.kind in ("contract", "ask", "unheld") and line.id in x.parents
                         for x in events[line.id + 1:con.id]))
 

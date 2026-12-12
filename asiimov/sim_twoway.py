@@ -162,11 +162,16 @@ def tw_draft(speaker, listener, read, text, filed, now, places, cfg, confirm, go
         kind, side = "hand", {what: int(read["count"])}
     else:
         return "goods", {}
+    hour_now = (filed % TICKS_PER_DAY) // HOUR_TICKS
     held, unsaid = tw_anchor(read, text, speaker["name"], listener["name"],
-                             (filed % TICKS_PER_DAY) // HOUR_TICKS, day_number(filed, TICKS_PER_DAY))
+                             hour_now, day_number(filed, TICKS_PER_DAY))
     r3 = {"unsaid": unsaid} if unsaid else {}
-    if proposal and unsaid:
-        return "place" if "where" in unsaid else "terms", r3
+    # A bare clock hour ("at dusk") resolves to its next occurrence; dropping a redundant day word
+    # that equals resolve_day(not said, hour, hour_now) does not shift the requested slot.
+    bad_unsaid = [k for k in unsaid if not (
+        k == "day" and held["hour"] != NO_PLACE and resolve_day(NO_PLACE, held["hour"], hour_now) == read["day"])]
+    if proposal and bad_unsaid:
+        return "place" if "where" in bad_unsaid else "terms", r3
     slots = tw_slots(o, w, held, filed, now, places, cfg["max_days"], meeting)
     if isinstance(slots, str):
         return slots, r3

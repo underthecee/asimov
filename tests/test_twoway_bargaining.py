@@ -248,3 +248,21 @@ def test_core_v2_keeps_future_requests_separate_from_food_now(tmp_path, monkeypa
     assert now.id in deal.parents and deal.data["ok"]
     assert not of(events, "ask") and not of(events, "mind_yesno")
     assert "You owe" in next(r.prompt for r in sim.mind.requests if r.kind == "decide" and r.tick == now.tick)
+
+
+def test_proposal_at_bare_clock_hour_tolerates_redundant_today_day_slot():
+    check = pair("yes", "stop")
+    sim = check.sim
+    # At midday (tick 72), "at dusk" resolves to today 18:00 even when the reader echoed day="today".
+    events = step(check, "Can you bring me 1 food at dusk?", request("food", day="today", hour="18"))
+    con, = of(events, "contract")
+    assert con.data["unsaid"] == ["day"]
+    assert con.data["clauses"] == [dict(by=1, to=0, kind="hand", what={"food": 1}, at=108, due=114,
+                                         tw="hour", state="open", event=None)]
+    exact(sim)
+
+    bad = pair("yes", "stop")
+    vetoed = step(bad, "Can you bring me 1 food at dusk?", request("food", day="tomorrow", hour="18"))
+    assert of(vetoed, "unheld")[0].data["why"] == "terms"
+    assert not of(vetoed, "mind_decide") and not of(vetoed, "contract")
+    exact(bad.sim)
