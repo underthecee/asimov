@@ -30,7 +30,7 @@ from .events import read_jsonl
 from .invariants import Checker
 from .minds import NoisyMind, ReplayMind, StubMind
 from .replay import replay
-from .sim import ENGINE_VERSION, TICKS_PER_DAY, Sim
+from .sim import engine_version, TICKS_PER_DAY, Sim
 
 KEEP = 50
 
@@ -98,8 +98,9 @@ def check(log: str, out: str | None = None) -> dict:
     genesis, end = events[0], events[-1]
     res = {"log": log, "events": len(events), "violations": 0, "first_violations": [], "per_day": [],
            "error": None, "run_hash": end.data.get("hash") if end.kind == "end" else None}
-    if genesis.kind != "genesis" or genesis.data.get("engine") != ENGINE_VERSION:
-        res["error"] = f"log was written by engine {genesis.data.get('engine')}, this is engine {ENGINE_VERSION}"
+    version = engine_version(genesis.data.get("population", {}))
+    if genesis.kind != "genesis" or genesis.data.get("engine") != version:
+        res["error"] = f"log was written by engine {genesis.data.get('engine')}, this is engine {version}"
     elif end.kind != "end":
         res["error"] = "log has no end event: the run stopped mid-way"
     sim = None

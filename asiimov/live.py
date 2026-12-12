@@ -594,9 +594,11 @@ class LiveRunner:
         view = inhabitant.view(sim, aid) if aid is not None else None
         return self._ack(iid, rec), self._seen(sim.events[n0:], aid), view
 
-    @staticmethod
-    def _ack(iid, rec: dict) -> dict:
-        out = msg("ack", id=iid, status=rec["status"])
+    def msg(self, type_: str, **fields) -> dict:
+        return msg(type_, engine=self.sim.events[0].data["engine"], **fields)
+
+    def _ack(self, iid, rec: dict) -> dict:
+        out = self.msg("ack", id=iid, status=rec["status"])
         if rec["status"] == "applied":
             out.update(tick=rec["tick"], event=rec["event"])
         else:
@@ -676,14 +678,14 @@ class LiveRunner:
     def inhabitant_tick(self, tick: int, events: list[dict], aid: int) -> dict:
         """A tick as an inhabitant gets it: the events it witnessed and its own whitelisted view."""
         here, near = set(inhabitant.sight_ids(self.sim, aid)), set(inhabitant.near_ids(self.sim, aid))
-        return msg("tick", tick=tick, events=[inhabitant.scrub(e, aid, self.sim.events, near) for e in events
+        return self.msg("tick", tick=tick, events=[inhabitant.scrub(e, aid, self.sim.events, near) for e in events
                                               if inhabitant.witnessed(e, aid, here, tick, near)],
                    view=inhabitant.view(self.sim, aid))
 
     def welcome(self, scope: str, paused: bool, tps: float) -> dict:
         if scope == "inhabitant":
             aid = self.inhabitant["agent"]
-            return msg("welcome", scope=scope, view_tick=self.sim.state["tick"], paused=paused, tps=tps,
+            return self.msg("welcome", scope=scope, view_tick=self.sim.state["tick"], paused=paused, tps=tps,
                        verbs={"act": self.verbs()["act"]}, world=inhabitant.welcome_world(self.sim, aid),
                        # text-1: for the say box. typed-acts: and, where it is so, that a typed yes or no (`answers`)
                        # or a typed gift (`hands`) is read as the act; absent in any other world
@@ -691,7 +693,7 @@ class LiveRunner:
                              if k in ("consent", "typed") or (k in ("answers", "hands") and v)},
                        view=inhabitant.view(self.sim, aid))
         g = self.sim.events[0].data
-        return msg("welcome", scope=scope, view_tick=self.sim.state["tick"], n_events=len(self.sim.events),
+        return self.msg("welcome", scope=scope, view_tick=self.sim.state["tick"], n_events=len(self.sim.events),
                    paused=paused, tps=tps, verbs=self.verbs(),
                    world={"seed": g["seed"], "order": g["order"], "map": g["map"], "population": g["population"],
                           "ticks_per_day": TICKS_PER_DAY})
@@ -914,7 +916,7 @@ class Hub:
                         break
                     conn.scope = m.get("scope", "god")
                 elif m is None or m.get("type") not in ("intent", "control"):
-                    conn.send(msg("ack", id=None, status="rejected", reason="bad_message"))
+                    conn.send(self.runner.msg("ack", id=None, status="rejected", reason="bad_message"))
                     continue
                 elif self.stepping and conn.scope == "inhabitant" and conn.ready and m["type"] == "intent" \
                         and m.get("verb") == "act":
@@ -974,7 +976,7 @@ class Hub:
             return
         if (evs or view is not None) and conn.scope == "inhabitant":
             tick = evs[0]["tick"] if evs else view["tick"]
-            conn.send(msg("early", tick=tick, events=evs, **({} if view is None else {"view": view})))
+            conn.send(self.runner.msg("early", tick=tick, events=evs, **({} if view is None else {"view": view})))
             self.early.setdefault(conn, set()).update(e["id"] for e in evs)
         conn.send(ack)
 
@@ -1024,10 +1026,10 @@ class Hub:
             mine = [inhabitant.scrub(e, conn.agent, events) for e in event_dicts(events[since:])
                     if inhabitant.witnessed(e, conn.agent, set(), -1)]
             for i in range(0, len(mine), BACKLOG_CHUNK):
-                conn.send(msg("events", events=mine[i:i + BACKLOG_CHUNK]))
+                conn.send(self.runner.msg("events", events=mine[i:i + BACKLOG_CHUNK]))
         else:
             for i in range(since, len(events), BACKLOG_CHUNK):
-                conn.send(msg("events", events=event_dicts(events[i:i + BACKLOG_CHUNK])))
+                conn.send(self.runner.msg("events", events=event_dicts(events[i:i + BACKLOG_CHUNK])))
         conn.ready = True
         self.runner._side("client", client=conn.name, scope=conn.scope, since=since)
 
@@ -1035,7 +1037,7 @@ class Hub:
         op, tps = m.get("op"), m.get("tps")
         if conn.scope != "god" or op not in ("pause", "run", "step", "speed") or \
                 (op == "speed" and not (isinstance(tps, (int, float)) and not isinstance(tps, bool) and 0.01 <= tps <= 1000)):
-            conn.send(msg("error", reason="bad_control"))
+            conn.send(self.runner.msg("error", reason="bad_control"))
             return
         if op == "pause":
             self.paused = True
@@ -1046,7 +1048,7 @@ class Hub:
         else:
             self.tps = float(tps)
         self.runner._side("control", client=conn.name, op=op, tps=self.tps)
-        status = json.dumps(msg("status", paused=self.paused, tps=self.tps, view_tick=self.runner.sim.state["tick"]))
+        status = json.dumps(self.runner.msg("status", paused=self.paused, tps=self.tps, view_tick=self.runner.sim.state["tick"]))
         for c in self.conns:
             if c.ready:
                 c.send(status)
@@ -1102,7 +1104,7 @@ class Hub:
             await asyncio.sleep(0)  # early acks the tick's thread queued go out before its tick message
             early, self.early = self.early, {}
             dicts = event_dicts(events)
-            text = json.dumps(msg("tick", tick=tick, events=dicts, view=self.runner.view()))
+            text = json.dumps(self.runner.msg("tick", tick=tick, events=dicts, view=self.runner.view()))
             for c in self.conns:
                 if c.ready and c.scope == "inhabitant":
                     sent = early.get(c, ())
@@ -1148,7 +1150,7 @@ class Hub:
                                    sort_keys=True) + "\n")
         self.narr.flush()
         if out and conn.ready and conn.agent == it["player"] and conn in self.conns:  # a dropped exchange: no words
-            conn.send(msg("heard", tick=it["tick"], event=it["event"], kind=it["kind"], to_player=it["to_player"],
+            conn.send(self.runner.msg("heard", tick=it["tick"], event=it["event"], kind=it["kind"], to_player=it["to_player"],
                           lines=out))
 
 
@@ -1613,7 +1615,7 @@ def main(argv=None):
                          "nothing and the villager is told why. Not part of --sandbox")
     ap.add_argument("--sayback", action="store_true",
                     help="with --twoway and --typed-answers, read player lines on the reply path and require "
-                         "a typed yes to the exact terms before booking a player promise. Off by default")
+                         "a typed yes before booking a promise, meeting or visit. Off by default")
     ap.add_argument("--sandbox", action="store_true",
                     help="the sandbox's play preset: --things --hold --hold-free --hold-stride 12 --typed --consent private --relay "
                          "--relay-voice --relay-come --relay-hearsay --contracts --contracts-propose --contracts-vows "
@@ -1856,7 +1858,7 @@ def main(argv=None):
     relay = runner.sim.state.get("stakes", {}).get("relay")
     contracts = runner.sim.state.get("stakes", {}).get("contracts")
     print(f"{'reopened' if runner.reopened else 'new world'} {args.out} at tick {runner.sim.state['tick']}, "
-          f"engine {ENGINE_VERSION}, consent {consent}{', typed' if params['typed'] else ''}"
+          f"engine {runner.sim.events[0].data['engine']}, consent {consent}{', typed' if params['typed'] else ''}"
           f"{''.join(w for k, w in (('answers', ', typed answers'), ('hands', ', typed gifts'), ('buy', ', typed buys')) if params[k])}"
           f"{', relay' + ''.join(w for k, w in (('voice', ' with voice'), ('come', ' and come'), ('hearsay', ' and hearsay')) if k in relay) if relay else ''}"
           f"{', contracts' + ''.join(w for k, w in (('propose', ' with propose'), ('vows', ' and vows'), ('between', ' and between'), ('plans', ' and plans'), ('plans_mine', ' and my half'), ('plans_bring', ' and bring'), ('cause', ' and causes')) if contracts.get(k)) if contracts is not None else ''}"

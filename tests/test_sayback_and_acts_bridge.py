@@ -19,9 +19,9 @@ LINE = "I'll bring you 2 coin at the market tomorrow at noon"
 COIN = promise("coin", count="2", day="tomorrow", hour="12", where="the market")
 
 
-def world(read=COIN, enabled=True, workers=1):
+def world(read=COIN, enabled=True, workers=1, **contracts):
     pop = generate_population(5, 20)
-    pop["stakes"] = stakes()
+    pop["stakes"] = stakes(**contracts)
     pop["stakes"]["talk"].update(typed=1, answers=1, hands=1, buy=1)
     if enabled:
         pop["stakes"]["talk"]["sayback"] = 1

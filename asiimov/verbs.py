@@ -146,10 +146,10 @@ VERBS = {
                  label="Wait", doing="wait"),
     # The player's alone: held to no offer, and never in a mind's menu.
     "agree": _row(("player",), "_do_answer", takes="person", needs=("awake", "ask"), cost=0,
-                  reasons=("said yes", "no ask", "not together", "price"),
+                  reasons=("said yes", "no ask", "not together", "price", "answer in words"),
                   label="Say yes to %s", short="give", doing="say yes", whom="say yes to %s"),
     "decline": _row(("player",), "_do_answer", takes="person", needs=("awake", "ask"), cost=0,
-                    reasons=("said no", "no ask", "not together"),
+                    reasons=("said no", "no ask", "not together", "answer in words"),
                     label="Say no to %s", short="not now", doing="say no", whom="say no to %s"),
     "go_to": _row(("player",), "_do_go_to", takes="place", needs=BODY, kind="go",
                   reasons=("heading there", "already here", "arrived", "time ran out")),
@@ -327,6 +327,7 @@ REASONS = {
     "works sick": {"you": "you work while sick"},
     "said yes": {"you": "they get what they asked for"},
     "said no": {"you": "they're told no"},
+    "answer in words": {"you": "type your answer to confirm or decline"},
     "no ask": {"you": "they have no ask of you now"},
     "declined": {"you": "you turned their offer down"},  # two-step buy: a seller's quote, answered no
     "not taken": {"you": "their offer lapsed"},  # two-step buy: a seller's quote, unanswered

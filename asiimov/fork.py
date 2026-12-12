@@ -38,7 +38,7 @@ from dataclasses import replace
 from .events import Event, write_jsonl
 from .memory import render_soul
 from .minds import MindReply, MindRequest, ReplayDivergence, mind_key, recorded_reply  # noqa: F401
-from .sim import ENGINE_VERSION, TICKS_PER_DAY, Sim
+from .sim import engine_version, TICKS_PER_DAY, Sim
 
 
 class ForkLeak(RuntimeError):
@@ -224,8 +224,9 @@ def build_sim(base, mind, arm: str | None = None, genesis: dict | None = None, w
     """A world like the base log's, from its genesis (or an edited copy), driven by `mind`.
     Scorecard arm logs need their arm: its prompts differ from the plain world's."""
     g = base[0]
-    if g.kind != "genesis" or g.data.get("engine") != ENGINE_VERSION:
-        raise ReplayDivergence(f"base log was written by engine {g.data.get('engine')}, this is {ENGINE_VERSION}")
+    version = engine_version(g.data.get("population", {}))
+    if g.kind != "genesis" or g.data.get("engine") != version:
+        raise ReplayDivergence(f"base log was written by engine {g.data.get('engine')}, this is {version}")
     pop = genesis if genesis is not None else g.data["population"]
     n = len(pop["agents"])
     if arm is None:

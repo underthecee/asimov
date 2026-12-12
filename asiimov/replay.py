@@ -3,15 +3,16 @@ from collections import defaultdict
 
 from .events import Event
 from .minds import ReplayDivergence, ReplayMind
-from .sim import ENGINE_VERSION, Sim
+from .sim import ENGINE_VERSION, Sim, engine_version
 
 
 def replay(events: list[Event]) -> Sim:
     genesis, end = events[0], events[-1]
     assert genesis.kind == "genesis"
     engine = genesis.data.get("engine")
-    if engine != ENGINE_VERSION:
-        raise ReplayDivergence(f"log was written by engine {engine}, this is engine {ENGINE_VERSION}")
+    version = engine_version(genesis.data["population"])
+    if engine != version:
+        raise ReplayDivergence(f"log was written by engine {engine}, this is engine {version}")
     if end.kind != "end":
         raise ReplayDivergence("log has no end event: the run stopped mid-way; resume it (asiimov.run --resume)")
     pop = genesis.data["population"]

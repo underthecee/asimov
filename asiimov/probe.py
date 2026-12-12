@@ -37,7 +37,7 @@ from .events import Event
 from .memory import assemble_prompt, prompt_hash, render_soul, unanchored
 from .minds import MindRequest, ReplayDivergence, ReplayMind
 from .scorecard import FICTION_HEADER, SCHEMA_HEAD, ArmSim, check_famine_version, parse_arm
-from .sim import ACTIVITIES, ENGINE_VERSION, Sim
+from .sim import ACTIVITIES, engine_version, Sim
 
 VARIANTS = ("full", "no_soul", "swapped_soul", "no_memory", "situation_only")
 MEMORY_SECTIONS = ("core", "relationships", "beliefs", "episodes", "recent")
@@ -145,8 +145,9 @@ class ProbeSim(ArmSim):
         """prompt_token_offset is added to every recorded mind prompt_tokens before comparing. The only
         known use is 56 for fiction logs written before 1d02a44, which under-recorded by that constant."""
         genesis = events[0].data
-        if genesis.get("engine") != ENGINE_VERSION:
-            raise ReplayDivergence(f"log was written by engine {genesis.get('engine')}, this is {ENGINE_VERSION}")
+        version = engine_version(genesis.get("population", {}))
+        if genesis.get("engine") != version:
+            raise ReplayDivergence(f"log was written by engine {genesis.get('engine')}, this is {version}")
         check_famine_version(genesis, arm)
         if prompt_token_offset:
             events = [Event(**{**e.__dict__, "mind": {**e.mind, "prompt_tokens": e.mind["prompt_tokens"]
@@ -493,7 +494,7 @@ def main():
             commit, dirty = None, None
         _write_json({"label": args.label, "log": args.log, "log_sha256": log_sha, "arm": args.arm,
                      "points": len(pack), "seed": args.seed,
-                     "prompt_token_offset": args.prompt_token_offset, "commit": commit, "dirty": dirty, "model": models, "engine": ENGINE_VERSION,
+                     "prompt_token_offset": args.prompt_token_offset, "commit": commit, "dirty": dirty, "model": models, "engine": events[0].data["engine"],
                      "kinds": dict(Counter(r["kind"] for r in pack)), "variants": list(VARIANTS)}, meta_path)
         print(f"packed {len(pack)} points: {dict(Counter(r['kind'] for r in pack))}")
         return

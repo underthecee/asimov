@@ -23,7 +23,9 @@ ACTS = ("chat", "tells", "asks", "gives", "promises", "proposes", "answers")
 BY = ("speaker", "listener", "both", "someone else")
 GOODS = ("food", "coin", "wood", "tools", "hoe", "axe", "remedy")
 WHAT = (*GOODS, "something else", "visit", "meeting", "nothing")
-COUNT = tuple(str(n) for n in range(1, 10)) + ("all",)
+LEGACY_COUNT = tuple(str(n) for n in range(1, 10)) + ("all",)
+MAX_COUNT = 20
+COUNT = tuple(str(n) for n in range(1, MAX_COUNT + 1)) + ("all",)
 NO_PLACE, OFF_LIST = "not said", "not on the list"
 DAY = ("today", "tomorrow", "day after tomorrow", "not said", "another day")
 HOUR = tuple(str(h) for h in range(24)) + ("not said",)
@@ -114,11 +116,12 @@ def standing_words(item: dict, speaker: str, listener: str) -> str:
 
 
 def interpret_prompt(speaker: str, listener: str, line: str, before: list, standing: list[str], now: str,
-                     where: list[str], hour_now: int) -> str:
+                     where: list[str], hour_now: int, *, legacy=False) -> str:
     """The reading's whole prompt. `before`: up to EARLIER (name, words) pairs, oldest first; `standing`: lines of
     standing_words; `now`: clock(); `where`: places(); `hour_now`: the clock's hour, for "now"."""
+    counts = LEGACY_COUNT if legacy else COUNT
     head = ('Reply with JSON only: {"quote":"<the words of the line that carry what it does>",'
-            f'"act":"{"|".join(ACTS)}","by":"{"|".join(BY)}","what":"{"|".join(WHAT)}","count":"{"|".join(COUNT)}",'
+            f'"act":"{"|".join(ACTS)}","by":"{"|".join(BY)}","what":"{"|".join(WHAT)}","count":"{"|".join(counts)}",'
             f'"where":"{"|".join(where)}","day":"{"|".join(DAY)}","hour":"0|1|...|23|not said",'
             f'"answer":"{"|".join(ANSWER)}","sure":"{"|".join(SURE)}"}}')
     earlier = "\n".join(f'{who}: "{says}"' for who, says in before[-EARLIER:]) or "(nothing yet)"
@@ -165,21 +168,24 @@ def interpret_prompt(speaker: str, listener: str, line: str, before: list, stand
             f" perhaps, possibly, I'll think it over) is a clear neither.")
 
 
-def interpret_schema(where: list[str]) -> dict:
+def _enums(where, legacy):
+    return {"act": ACTS, "by": BY, "what": WHAT, "count": LEGACY_COUNT if legacy else COUNT,
+            "where": where, "day": DAY, "hour": HOUR, "answer": ANSWER, "sure": SURE}
+
+
+def interpret_schema(where: list[str], *, legacy=False) -> dict:
     """The strict schema the reading is asked under: every field, in FIELDS' order, each a listed value."""
-    enum = {"act": ACTS, "by": BY, "what": WHAT, "count": COUNT, "where": tuple(where), "day": DAY, "hour": HOUR,
-            "answer": ANSWER, "sure": SURE}
+    enum = _enums(where, legacy)
     props = {k: ({"type": "string"} if k == "quote" else {"type": "string", "enum": list(enum[k])}) for k in FIELDS}
     return {"type": "object", "properties": props, "required": list(FIELDS), "additionalProperties": False}
 
 
-def interpret_read(out, where: list[str]) -> dict | None:
+def interpret_read(out, where: list[str], *, legacy=False) -> dict | None:
     """A parsed reply as the reading it is, or None where it is out of form (a field missing or not a listed value):
     a reading out of form books nothing."""
     if not isinstance(out, dict):
         return None
-    enum = {"act": ACTS, "by": BY, "what": WHAT, "count": COUNT, "where": where, "day": DAY, "hour": HOUR,
-            "answer": ANSWER, "sure": SURE}
+    enum = _enums(where, legacy)
     if any(not isinstance(out.get(k), str) for k in FIELDS) or any(out[k] not in v for k, v in enum.items()):
         return None
     return {k: out[k] for k in FIELDS}

@@ -16,12 +16,12 @@ Nothing here moves state. A record that is off its lists is no act, and nothing 
 """
 import re
 
-from .interpret import COUNT, DAY, GOODS, HOUR, NO_PLACE, OFF_LIST, SURE, home, interpret_read, places
+from .interpret import COUNT, DAY, GOODS, HOUR, LEGACY_COUNT, MAX_COUNT, NO_PLACE, OFF_LIST, SURE, home, interpret_read, places
 
 ACT = ("asks", "offers_sale", "offers_buy", "offers_trade", "gives", "proposes_meet", "none")
 BY = ("speaker", "listener", "both")  # who does the act's doing: the speaker is the one who asks or offers
 WHAT = (*GOODS, "visit", "meeting")
-PRICE = tuple(str(n) for n in range(21)) + (NO_PLACE,)  # coin, or "not said": a sale at the stall's price
+PRICE = tuple(str(n) for n in range(MAX_COUNT + 1)) + (NO_PLACE,)  # coin, or "not said": a sale at the stall's price
 BACK = ("nothing", "coin", "goods", "later")  # what the asker gives back: nothing, coin (`price`), a good, or later
 WHEN = ("now", "later")
 FIELDS = ("act", "by", "what", "count", "price", "back", "back_what", "back_count", "when", "day", "hour", "where",
@@ -30,7 +30,7 @@ FIELDS = ("act", "by", "what", "count", "price", "back", "back_what", "back_coun
 SHAPES = {"asks": (("listener",), ("nothing", "later")), "gives": (("speaker",), ("nothing",)),
           "offers_buy": (("listener",), ("coin", "later")), "offers_sale": (("speaker",), ("coin", "later")),
           "offers_trade": (("speaker",), ("goods",)), "proposes_meet": (BY, ("nothing",))}
-MAX_PRICE = 20
+MAX_PRICE = MAX_COUNT
 
 
 def act_record(d, asker: str, villager: str, world=None) -> dict | None:
@@ -42,8 +42,10 @@ def act_record(d, asker: str, villager: str, world=None) -> dict | None:
     if not all(isinstance(d[k], str) for k in FIELDS):
         return None
     where = places(asker, villager) if world is None else places(asker, villager, world)
-    lists = {"act": ACT, "by": BY, "what": WHAT, "count": COUNT, "price": PRICE, "back": BACK,
-             "back_what": (*GOODS, NO_PLACE), "back_count": (*COUNT[:-1], NO_PLACE), "when": WHEN, "day": DAY,
+    # A later food count can be read even when the world's max_food will veto it.
+    counts = COUNT if d["what"] == "coin" or (d["what"] == "food" and d["when"] == "later") else LEGACY_COUNT
+    lists = {"act": ACT, "by": BY, "what": WHAT, "count": counts, "price": PRICE, "back": BACK,
+             "back_what": (*GOODS, NO_PLACE), "back_count": (*LEGACY_COUNT[:-1], NO_PLACE), "when": WHEN, "day": DAY,
              "hour": HOUR, "where": where, "sure": SURE}
     if any(d[k] not in lists[k] for k in FIELDS) or d["act"] == "none" or d["sure"] != "clear":
         return None
@@ -149,8 +151,12 @@ def from_interpret(read: dict, asker: str, villager: str, world=None) -> dict | 
     if not r or r["answer"] != "none" or r["where"] == OFF_LIST:
         return None
     act, what = r["act"], r["what"]
-    later = act == "proposes"
-    if later:
+    later = act in ("promises", "proposes")
+    if act == "promises":
+        if r["by"] != "speaker" or what not in ("visit", "food", "coin"):
+            return None
+        act = "proposes_meet" if what == "visit" else "gives"
+    elif act == "proposes":
         act = "asks" if what in GOODS else "proposes_meet"
     elif act not in ("asks", "gives"):
         return None
@@ -201,14 +207,14 @@ def from_offer(give: dict, want: dict, later=None) -> dict | None:
     if g is None or w is None or later is not None or (not g and not w):
         return None
     if not g:
-        return record("asks", "listener", w[0], count=w[1]) if w[1] <= 9 else None
+        return record("asks", "listener", w[0], count=w[1])
     if not w:
-        return record("gives", "speaker", g[0], count=g[1]) if g[1] <= 9 else None
-    if g[0] == "coin" and w[0] != "coin" and w[1] <= 9:
+        return record("gives", "speaker", g[0], count=g[1])
+    if g[0] == "coin" and w[0] != "coin":
         return record("offers_buy", "listener", w[0], count=w[1], price=g[1], back="coin")
-    if w[0] == "coin" and g[0] != "coin" and g[1] <= 9:
+    if w[0] == "coin" and g[0] != "coin":
         return record("offers_sale", "speaker", g[0], count=g[1], price=w[1], back="coin")
-    if "coin" not in (g[0], w[0]) and g[0] != w[0] and g[1] <= 9 and w[1] <= 9:
+    if "coin" not in (g[0], w[0]) and g[0] != w[0]:
         return record("offers_trade", "speaker", g[0], count=g[1], back="goods", back_what=w[0], back_count=w[1])
     return None
 
@@ -216,7 +222,7 @@ def from_offer(give: dict, want: dict, later=None) -> dict | None:
 def from_hands(value: str, what: str, count) -> dict | None:
     """typed-acts' `hands` reading of a typed line: only "gives now" is a positive signal (the other values failed
     Steering's bar and never cause an act)."""
-    if value != "gives now" or what not in GOODS or not (count == "all" or str(count) in COUNT):
+    if value != "gives now" or what not in GOODS or str(count) not in (COUNT if what == "coin" else LEGACY_COUNT):
         return None
     return record("gives", "speaker", what, count=count)
 

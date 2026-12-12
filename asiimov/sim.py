@@ -312,6 +312,8 @@ def deliberate_ask(offer, price: int = FOOD_PRICE) -> str:
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
+# Only the opt-in player reading changes. Keep existing worlds and their snapshots byte-identical.
+SAYBACK_ENGINE_VERSION = "132"
 ENGINE_VERSION = "131"  # 131 (automatic, main + 1 at merge; provisional, after held body = 130) = player symmetry, the player's own give pays what its body owes; Steering 2026-12-11 16:15Z (plan/three-cores-steering.md), keyed on nothing, after part B (whose rule Steering made general at 16:13Z, however the give arose). The player's give, by chip or by a typed line the `hands` reading reads as a gift made now, of a good its body owes the one it hands it to is paid toward that debt as a villager's is (Contracts._pay): the debt `settle` would pick of that good; partial payments add up; what is past it is a gift. A typed give of exactly what `settle` would hand stays that settle (typed-acts' rule, Steering 2026-12-10 14:52Z), its outcome as before. A line read as paying something back (`owed` yes) still moves nothing (its read failed). The listener's answer says what paid the debt, in the ledger's words (sim_typed.gift_said: how much, toward which promise's goods, what is still owed, what past it is a gift): a typed give's, a typed settle's (its tail said "handed you" before) and a chip's that the words after it speak of. invariants.Debts follows two-way clauses and broken promises to come too, so Debts.settle is settle's pick from the log: paid_violations holds a typed give of exactly settle's goods to that settle, and typed_violations leaves a paid give's ledger rule to it. Part B's first cut kept a held body's give a gift.
 # 130 = held body (automatic, main + 1 at merge), after 3a (129, #261) = held body, a held debtor's meeting is seen (Steering 2026-12-12 00:58Z, 01:31Z and 01:34Z, plan/three-cores-steering.md), keyed on nothing: a come with an hour is kept by the body coming, whoever holds it (Contracts._contracts_due's met path keeps every come, as it kept the two-way come); a bring with a place that the other came for is marked met, as the two-way bring is, and the player's half of that meeting (plans-2a) is kept then; the hand-over stays the holder's `settle`, and the hour's end moves the bring a day on (the 2026-12-03 23:50Z held miss), met and there cleared. invariants.promise_violations: a kept come with an hour is the rules' whoever holds its body, and a bring missed alone at its place after its hour is the rules' as the two-way bring's. Before it, with the debtor's body held, the met path waited for the holder, so a meeting at the place was never seen and the clause ended "alone": "X didn't come" though X came (check 1's body-switch set, results/raw/realness/c1-ledger/standing/switch/). A world where no player takes a body that owes a meeting differs from 129 by the engine name alone.
 # 129 = 3a (#261; automatic, main + 1 at merge, joon 2026-12-11 05:42Z), after refused-gift (128, #259) = 3a, each own act once, under its own day, Core 1 (Steering 2026-12-12 00:04Z point 3a, plan/three-cores-steering.md; results/raw/mind/paid-run-2/README.md: 14 of check 6's 29 misses misread the day, and record-lines (82) showed an answer's own acts of today in "# Earlier" as well as in "# Today", where six replies told one as yesterday's, in every arm). Behind the `memory` stake's row `today` (--memory-today; off by default, outside --sandbox): "# Earlier" leads with yesterday's own acts alone, and each of today's is in "# Today" at its time, by its note where Today shows that tick's notes and otherwise in a line of its own that Today's clip never cuts (memory.place_own, own_acts.own_days; a no writes its sayer no note, OwnActs.quiet). Check 1's own_today rules hold it (L64). A world without the row differs from 128 by the engine name alone.
@@ -462,6 +464,10 @@ CORE_LEAD = re.compile(r"(today|yesterday|[Dd]ay (\d+)) (\d{1,2}):(\d\d)\b")  # 
 RETRY_PENALTY_MILLI = 1000  # frequency_penalty 1.0 on the T21 reflect retry (plan/t21-reflect-fix-spec.md)
 
 
+def engine_version(pop: dict) -> str:
+    return SAYBACK_ENGINE_VERSION if pop.get("stakes", {}).get("talk", {}).get("sayback") else ENGINE_VERSION
+
+
 def _parse(reply) -> dict | None:
     """A mind reply as the engine reads it: a JSON object, or None."""
     try:
@@ -564,7 +570,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 g: {"stock": self._stall_cap(g)[1], "price": row["price"], "step": None, "buys": [], "sells": []}
                 for g, row in goods["items"].items()}
         self._emit("genesis", "chance", None,
-                   {"engine": ENGINE_VERSION, "seed": seed, "order": order, "population": pop, "map": self.map}, [])
+                   {"engine": engine_version(pop), "seed": seed, "order": order, "population": pop, "map": self.map}, [])
         if goods is not None and "work" in goods:  # make-work-real: the things work is done at, from the first tick
             self._make_sources()
         for a in self.state["agents"]:
@@ -613,7 +619,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         Serialize it without sort_keys, so a rule that iterates a dict sees the same order after restore."""
         assert not self.pending and not self.player_pending and not self.decides and not self.chooses \
             and not self.reads and not self._interp_now and not self.lives, "snapshots are taken between ticks"
-        return {"engine": ENGINE_VERSION, "seed": self.seed, "order": self.order, "tick": self.state["tick"],
+        return {"engine": self.events[0].data["engine"], "seed": self.seed, "order": self.order, "tick": self.state["tick"],
                 "n_events": len(self.events), "hash": self.state_hash(), "state": self.state,
                 "rng": self.rng.counters,
                 "activity": [[d, h, act, n] for (d, h), c in self.metrics["activity"].items() for act, n in c.items()]}
@@ -622,8 +628,9 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
     def restore(cls, snap: dict, events: list[Event], mind, workers: int = 1,
                 expected: list[Event] | None = None) -> "Sim":
         """Continue a world from `snapshot()` and the log it was taken after (its first n_events)."""
-        if snap["engine"] != ENGINE_VERSION:
-            raise ValueError(f"snapshot is from engine {snap['engine']}, this is {ENGINE_VERSION}")
+        version = engine_version(snap["state"])
+        if snap["engine"] != version:
+            raise ValueError(f"snapshot is from engine {snap['engine']}, this is {version}")
         if len(events) < snap["n_events"]:
             raise ValueError(f"snapshot follows {snap['n_events']} events, the log has {len(events)}")
         sim = cls.__new__(cls)

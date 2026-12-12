@@ -3,10 +3,10 @@ side of the player's own word, at clock hours. Behind the talk key `twoway` (off
 needs `interpret` and the `contracts` stake), a reading of a line the player's body said to a villager that is sure the
 line promises, on the speaker's own word, to come or to bring food or coin (interpret: act `promises`, by `speaker`)
 opens a contract the body owes that villager. Nothing else in the reading books anything yet: asks, gifts and answers
-stay with today's readers, and so do proposals and the villager's replies.
+stay with today's readers, and so do the villager's replies.
 
-Step 2 (talk.sayback, off): read the player's line in the typed round. The engine answers a promise with a
-question holding the checked clause. Only a typed yes to that ask can book it, exactly as heard.
+Step 2 (talk.sayback, off): read the player's line in the typed round. The engine echoes a promise, a proposed
+meeting (both go), or a visit (the listener goes). Only a typed yes to that ask can book it, exactly as heard.
 
 The engine resolves every slot and checks it against the world:
 - the place: a place of the map or either of the two homes, or none named (then it is kept with the villager,
@@ -37,7 +37,7 @@ from .sim_base import ASK_WAIT_TICKS, TICKS_PER_DAY
 TW_WINDOWS = ("hour", "day", "soon")  # a clause's window: a clock hour, a day's waking hours, or G2's
 TW_DAYS = {"today": 0, "tomorrow": 1, "day after tomorrow": 2}
 TW_GOODS = ("food", "coin")  # the goods a promise can hold today (contracts.COUNTS); others wait for step 4
-TW_WHY = {"unsure": None, "place": "the place they named isn't one in the village",
+TW_WHY = {"unsure": None, "terms": None, "shape": None, "place": "the place they named isn't one in the village",
           "day": "that day is too far off to hold them to",
           "past": "that hour has already passed",
           "late": "it is too late in the day for it",
@@ -75,69 +75,160 @@ def tw_anchor(read: dict, text: str, speaker: str, listener: str, hour_now: int,
     return held, unsaid
 
 
-def tw_question(clause: dict, now: int, agents: list | dict) -> str:
-    """Only the resolved clause, in the same words as the ledger."""
-    return f"Do you mean you'll {Contracts._plan_verb(clause, 'me')} {tw_x(clause, now, agents, True)}?"
+def tw_slots(o: dict, w: dict, read: dict, filed: int, now: int, places: dict, max_days: int):
+    """The promise's place, window start, due tick and window kind as the world holds them, or why it can't
+    (a key of TW_WHY). `filed`: the tick the line was said, whose day and hour the line's words count from."""
+    meeting = read["by"] == "both" and read["act"] == "proposes"
+    where, place = read["where"], None
+    if where == OFF_LIST or (meeting and where == NO_PLACE):
+        return "place"
+    if where != NO_PLACE:
+        named = {PLACE_WORDS[k]: k for k in PLACE_WORDS if k in places}
+        named.update({home(o["name"]): o["home"], home(w["name"]): w["home"]})
+        place = named.get(where)
+        if place is None or place not in places:
+            return "place"
+    day = resolve_day(read["day"], read["hour"], (filed % TICKS_PER_DAY) // HOUR_TICKS)
+    if day == "another day" or TW_DAYS.get(day, 0) > max_days:
+        return "day"
+    today = filed // TICKS_PER_DAY
+    if read["hour"] != NO_PLACE:  # a clock hour: that hour, kept only within it
+        at = (today + TW_DAYS[day]) * TICKS_PER_DAY + int(read["hour"]) * HOUR_TICKS
+        if at + PLAN_WAIT <= now:
+            return "past"
+        if not _awake(o, at, place, now, places):
+            return "asleep"
+        if (meeting or place is None) and not _awake(w, at, place, now, places):
+            return "away"
+        return place, at, at + PLAN_WAIT, "hour"
+    if day != NO_PLACE:  # a day with no hour: its waking hours, there (Steering 2026-12-11 06:22Z, rule 3)
+        lo, hi = tw_span(o, today + TW_DAYS[day], place, now, places)
+        if meeting or place is None:
+            wl, wh = tw_span(w, today + TW_DAYS[day], place, now, places)
+            lo, hi = max(lo, wl), min(hi, wh)
+        if hi - lo < PLAN_WAIT:
+            return "late" if TW_DAYS[day] == 0 else "asleep"
+        return place, lo, hi, "day"
+    if meeting:
+        return "terms"
+    # no day and no hour: G2's window, by the doer's bedtime tomorrow (contracts._vow_made)
+    due = (o["sleep_tick"] if o["sleep_tick"] is not None else now) + TICKS_PER_DAY
+    while due - filed < TICKS_PER_DAY:
+        due += TICKS_PER_DAY
+    return place, now, due, "soon"
+
+
+def _awake(a, at, place, now, places):
+    if at // TICKS_PER_DAY == now // TICKS_PER_DAY:
+        return a["sleep_tick"] is None or at + PLAN_WAIT <= a["sleep_tick"]
+    lo, hi = tw_span(a, at // TICKS_PER_DAY, place, now, places)
+    return lo <= at and at + PLAN_WAIT <= hi
+
+
+def tw_span(a: dict, day: int, place: str | None, now: int, places: dict) -> tuple[int, int]:
+    """The ticks of `day` that `a` is surely up for and can be at `place` in: today, from now to its bedtime; a
+    later day, as plans-1 reckons one (Contracts._plan_awake): after the latest it wakes and the walk from
+    home, before the earliest it goes to bed."""
+    from .sim import VILLAGE_WAKE_MIN
+    from .worldmap import travel_ticks
+    if day == now // TICKS_PER_DAY:
+        return now, (a["sleep_tick"] if not a["asleep"] and a["sleep_tick"] is not None else now)
+    r = a["rhythm"]
+    wake = VILLAGE_WAKE_MIN + r["chronotype_min"]
+    walk = travel_ticks(places[a["home"]]["anchor"], places[place]["anchor"]) if place else 0
+    up = (wake + r["jitter_max_min"]) // 10 + 2 + walk
+    down = (wake - r["jitter_max_min"]) // 10 + (1440 - r["sleep_need_min"]) // 10
+    return day * TICKS_PER_DAY + up, day * TICKS_PER_DAY + down
+
+
+def tw_draft(speaker, listener, read, text, filed, now, places, cfg, confirm):
+    """Derive the exact clause(s) or an unheld reason from the reading and world at filing.
+    A meeting uses plans-2a's order: the villager goes first and the player's half follows it."""
+    proposal = read["act"] == "proposes"
+    what = read["what"]
+    if confirm and (read["answer"] != "none" or
+                    (proposal and (read["by"], what) not in (("both", "meeting"), ("listener", "visit"))) or
+                    (not proposal and (read["by"] != "speaker" or what == "meeting")) or
+                    (what in ("visit", "meeting") and read["count"] != "1")):
+        return "shape", {}
+    o, w = (listener, speaker) if proposal else (speaker, listener)
+    if what in ("visit", "meeting"):
+        kind, side = "come", {}
+    elif what in TW_GOODS:
+        if read["count"] == "all" or int(read["count"]) > cfg["max_" + what]:
+            return "count", {}
+        kind, side = "hand", {what: int(read["count"])}
+    else:
+        return "goods", {}
+    held, unsaid = tw_anchor(read, text, speaker["name"], listener["name"],
+                             (filed % TICKS_PER_DAY) // HOUR_TICKS, day_number(filed, TICKS_PER_DAY))
+    r3 = {"unsaid": unsaid} if unsaid else {}
+    if proposal and unsaid:
+        return "place" if "where" in unsaid else "terms", r3
+    slots = tw_slots(o, w, held, filed, now, places, cfg["max_days"])
+    if isinstance(slots, str):
+        return slots, r3
+    place, at, due, window = slots
+    clause = {"by": o["id"], "to": w["id"], "kind": kind, "what": side, "due": due, "state": "open",
+              "event": None, "at": at, "tw": window, **({"place": place} if place else {}),
+              **({"parted": 0} if kind == "come" and place is None and at <= now else {})}
+    if confirm and place == o["home"] == w["home"]:
+        # Family members can share the same map key. Keep whose home the line actually named.
+        clause["owner"] = o["id"] if held["where"] == home(o["name"]) else w["id"]
+    clauses = [clause]
+    if proposal and what == "meeting":
+        clauses.append({**clause, "by": w["id"], "to": o["id"], "mine": 1})
+    return clauses, r3
+
+
+def tw_question(clause: dict, now: int, agents: list | dict, proposal=False, meeting=False) -> str:
+    """Only the resolved terms, in the same words as the ledger."""
+    action = "we should meet" if meeting else "I should come and see you" if proposal else \
+        "you'll " + Contracts._plan_verb(clause, "me")
+    return f"Do you mean {action} {tw_x(clause, now, agents, True)}?"
 
 
 class TwoWay:
     def _twoway(self) -> bool:
         return bool(self._talk_params().get("twoway")) and self._contract_params() is not None
 
+    def _tw_span(self, a: dict, day: int, place: str | None) -> tuple[int, int]:
+        return tw_span(a, day, place, self.state["tick"], self.map["places"])
+
     def _tw_land(self, v: dict, read: dict | None, rid: int, filed: int):
-        """A reading of the player's line `v["line"]` landed (its mind event `rid`), with the key on: book the
-        speaker's own promise it reads, if any."""
-        if read is None:
-            return
         confirm = self._talk_params()["sayback"]
-        agents, cfg = self.state["agents"], self._contract_params()
+        agents, line, now = self.state["agents"], v["line"], self.state["tick"]
         o, w = agents[v["speaker"]], agents[v["listener"]]
         if confirm:
-            if self._asking(w, o["id"]) or self._apart(w, o) or w["asleep"] or o["asleep"]:
+            if self._asking(w, o["id"]) or self._apart(w, o) or w["asleep"] or o["asleep"] or self._gift_line(w, line):
                 return
-            if self._gift_line(w, v["line"]):
-                return  # the hand-over already has its own reply, including any refusal
-            if read["sure"] == "unsure":
-                return self._tw_unheld(o, w, "unsure", v["line"], rid)
-        if read["sure"] != "clear" or read["act"] != "promises" or read["by"] != "speaker" \
-                or (read["what"] == "nothing" and not confirm):
+            if not read or read["sure"] == "unsure":
+                return self._tw_unheld(o, w, "unsure", line, rid)
+            if read["act"] not in ("promises", "proposes"):
+                return
+        elif not read or read["sure"] != "clear" or read["act"] != "promises" or read["by"] != "speaker" \
+                or read["what"] == "nothing":
             return
-        if self.state.get("player", {}).get("event") != self._tw_hold(v["line"]):
-            return self._tw_unheld(o, w, "released", v["line"], rid)  # let go (or another body taken) in between
-        what = read["what"]
-        if what in ("visit", "meeting"):
-            kind, side = "come", {}
-        elif what in TW_GOODS:
-            cap = cfg["max_food"] if what == "food" else cfg["max_coin"]
-            if read["count"] == "all" or int(read["count"]) > cap:
-                return self._tw_unheld(o, w, "count", v["line"], rid)
-            kind, side = "hand", {what: int(read["count"])}
-        else:
-            return self._tw_unheld(o, w, "goods", v["line"], rid)
-        # R3: a slot the line doesn't carry is unset, and what was dropped is logged (`unsaid`)
-        read, unsaid = tw_anchor(read, self.events[v["line"]].data["text"], o["name"], w["name"],
-                                 (filed % TICKS_PER_DAY) // HOUR_TICKS, day_number(filed, TICKS_PER_DAY))
-        r3 = {"unsaid": unsaid} if unsaid else {}
-        slots = self._tw_slots(o, w, read, filed)
-        if isinstance(slots, str):
-            return self._tw_unheld(o, w, slots, v["line"], rid, r3)
-        place, at, due, window = slots
-        for rec in self._between(o["id"], w["id"]):  # said again: the promise stands already
-            for c in rec["clauses"]:
-                if c["state"] == "open" and c.get("tw") == window and (c["by"], c["kind"], c["what"], c.get("place"),
-                                                                       c["due"]) == (o["id"], kind, side, place, due):
-                    return
-        clause = {"by": o["id"], "to": w["id"], "kind": kind, "what": side, "due": due, "state": "open",
-                  "event": None, "at": at, "tw": window, **({"place": place} if place else {}),
-                  # a visit with no place whose window has begun is kept by coming, once the two have been apart
-                  **({"parted": 0} if kind == "come" and place is None and at <= self.state["tick"] else {})}
+        if self.state.get("player", {}).get("event") != self._tw_hold(line):
+            return self._tw_unheld(o, w, "released", line, rid)
+        clauses, r3 = tw_draft(o, w, read, self.events[line].data["text"], filed, now, self.map["places"],
+                               self._contract_params(), confirm)
+        if isinstance(clauses, str):
+            return self._tw_unheld(o, w, clauses, line, rid, r3)
+        keys = ("by", "kind", "what", "place", "due", "tw")
+        for rec in self._between(o["id"], w["id"]):
+            if any(c["state"] == "open" and all(c.get(k) == new.get(k) for k in keys)
+                   for c in rec["clauses"] for new in clauses):
+                return  # already owed
         if not confirm:
-            return self._tw_book(clause, [v["line"], rid], r3)
-        question = tw_question(clause, self.state["tick"], agents)
-        reply = self._tw_reply(w, o, v["line"], rid, question)
-        until = min(due, self.state["tick"] + ASK_WAIT_TICKS)
+            return self._tw_book(clauses, [line, rid], r3)
+        clause = clauses[0]
+        question = tw_question(clause, now, agents, read["act"] == "proposes", len(clauses) == 2)
+        reply = self._tw_reply(w, o, line, rid, question)
+        until = min(clause["due"], now + ASK_WAIT_TICKS)
+        terms = {"clauses": clauses} if len(clauses) == 2 else {"clause": clause}
         ask = self._emit("ask", "rule", w["id"], {"action": "sayback", "to": o["id"], "question": question,
-                                                   "clause": clause, "until": until, **r3}, [v["line"], rid, reply])
+                                                   **terms, "until": until, **r3}, [line, rid, reply])
         self.state["player"].setdefault("asks", []).append(
             {"asker": w["id"], "action": "sayback", "event": ask, "until": until})
 
@@ -161,89 +252,39 @@ class TwoWay:
         yes = typed and answer.data["read"] == "yes"
         if ok and yes:
             r3 = {"unsaid": ask.data["unsaid"]} if "unsaid" in ask.data else {}
-            result = self._tw_book(dict(ask.data["clause"]), [line, rid, *cite], r3)
+            draft = ask.data["clauses"] if "clauses" in ask.data else [ask.data["clause"]]
+            result = self._tw_book([dict(c) for c in draft], [line, rid, *cite], r3)
         else:
-            why = "declined" if ok else "expired" if self.state["tick"] >= q["until"] else "dropped"
-            result = self._emit("sayback_closed", "rule", w["id"], {"why": why}, cite)
+            closure = "declined" if ok else "expired" if self.state["tick"] >= q["until"] else "dropped"
+            result = self._emit("sayback_closed", "rule", w["id"], {"why": closure}, cite)
         if typed:
             return self._receipt(o, answer.id, "agree" if yes else "decline", ok,
                                  ("said yes" if yes else "said no") if ok else "no ask",
                                  extra={"to": w["id"]}, parents=[result])
         return result
 
-    def _tw_book(self, clause: dict, parents: list, r3: dict) -> int:
+    def _tw_book(self, clauses: list, parents: list, r3: dict) -> int:
         line, rid = parents[:2]
+        clause = clauses[0]
         o, w = (self.state["agents"][clause[k]] for k in ("by", "to"))
         confirmed = {"confirmed": parents[3]} if len(parents) == 4 else {}
         cid = self._emit("contract", "rule", o["id"], {"parties": [o["id"], w["id"]], "with": w["id"],
-                                                       "clauses": [clause], "twoway": rid, **confirmed,
+                                                       "clauses": clauses, "twoway": rid, **confirmed,
                                                        "said": self.events[line].data["text"], **r3}, parents)
         self.state.setdefault("contracts", {"open": []})["open"].append(
-            {"id": cid, "made": self.state["tick"], "parties": [o["id"], w["id"]], "clauses": [clause]})
+            {"id": cid, "made": self.state["tick"], "parties": [o["id"], w["id"]], "clauses": clauses})
         x = self._plan_x(clause)
-        self._note(o["id"], f"promised {w['name']} to {self._plan_verb(clause, 'them')} {x}")
-        self._note(w["id"], f"{o['name']} promised to {self._plan_verb(clause, 'me')} {x}")
+        if len(clauses) == 2:
+            for a, b in ((o, w), (w, o)):
+                self._note(a["id"], f"agreed with {b['name']} to meet {x}")
+        else:
+            self._note(o["id"], f"promised {w['name']} to {self._plan_verb(clause, 'them')} {x}")
+            self._note(w["id"], f"{o['name']} promised to {self._plan_verb(clause, 'me')} {x}")
         return cid
 
     def _tw_hold(self, line: int) -> int:
         """The possess the player's line `line` was said under: its `said` cites the act, and the act its hold."""
         return self.events[self.events[line].parents[0]].parents[0]
-
-    def _tw_slots(self, o: dict, w: dict, read: dict, filed: int):
-        """The promise's place, window start, due tick and window kind as the world holds them, or why it can't
-        (a key of TW_WHY). `filed`: the tick the line was said, whose day and hour the line's words count from."""
-        places, now = self.map["places"], self.state["tick"]
-        where, place = read["where"], None
-        if where == OFF_LIST:
-            return "place"
-        if where != NO_PLACE:
-            named = {PLACE_WORDS[k]: k for k in PLACE_WORDS if k in places}
-            named.update({home(o["name"]): o["home"], home(w["name"]): w["home"]})
-            place = named.get(where)
-            if place is None or place not in places:
-                return "place"
-        day = resolve_day(read["day"], read["hour"], (filed % TICKS_PER_DAY) // HOUR_TICKS)
-        if day == "another day" or TW_DAYS.get(day, 0) > self._contract_params()["max_days"]:
-            return "day"
-        today = filed // TICKS_PER_DAY
-        if read["hour"] != NO_PLACE:  # a clock hour: that hour, kept only within it
-            at = (today + TW_DAYS[day]) * TICKS_PER_DAY + int(read["hour"]) * HOUR_TICKS
-            if at + PLAN_WAIT <= now:
-                return "past"
-            if not self._plan_awake(o, at, place):
-                return "asleep"
-            if place is None and not self._plan_awake(w, at, None):
-                return "away"
-            return place, at, at + PLAN_WAIT, "hour"
-        if day != NO_PLACE:  # a day with no hour: its waking hours, there (Steering 2026-12-11 06:22Z, rule 3)
-            lo, hi = self._tw_span(o, today + TW_DAYS[day], place)
-            if place is None:
-                wl, wh = self._tw_span(w, today + TW_DAYS[day], None)
-                lo, hi = max(lo, wl), min(hi, wh)
-            if hi - lo < PLAN_WAIT:
-                return "late" if TW_DAYS[day] == 0 else "asleep"
-            return place, lo, hi, "day"
-        # no day and no hour: G2's window, by the doer's bedtime tomorrow (contracts._vow_made)
-        due = (o["sleep_tick"] if o["sleep_tick"] is not None else now) + TICKS_PER_DAY
-        while due - filed < TICKS_PER_DAY:
-            due += TICKS_PER_DAY
-        return place, now, due, "soon"
-
-    def _tw_span(self, a: dict, day: int, place: str | None) -> tuple[int, int]:
-        """The ticks of `day` that `a` is surely up for and can be at `place` in: today, from now to its bedtime; a
-        later day, as plans-1 reckons one (Contracts._plan_awake): after the latest it wakes and the walk from
-        home, before the earliest it goes to bed."""
-        from .sim import VILLAGE_WAKE_MIN
-        from .worldmap import travel_ticks
-        now = self.state["tick"]
-        if day == now // TICKS_PER_DAY:
-            return now, (a["sleep_tick"] if not a["asleep"] and a["sleep_tick"] is not None else now)
-        r, places = a["rhythm"], self.map["places"]
-        wake = VILLAGE_WAKE_MIN + r["chronotype_min"]
-        walk = travel_ticks(places[a["home"]]["anchor"], places[place]["anchor"]) if place else 0
-        up = (wake + r["jitter_max_min"]) // 10 + 2 + walk
-        down = (wake - r["jitter_max_min"]) // 10 + (1440 - r["sleep_need_min"]) // 10
-        return day * TICKS_PER_DAY + up, day * TICKS_PER_DAY + down
 
     def _tw_unheld(self, o: dict, w: dict, why: str, line: int, rid: int, r3: dict | None = None):
         """The promise holds nothing, and the log says why. One the villager can be told of is said in its answers
@@ -251,6 +292,7 @@ class TwoWay:
         eid = self._emit("unheld", "rule", o["id"], {"to": w["id"], "why": why, "line": line, **(r3 or {})}, [line, rid])
         if self._talk_params()["sayback"] and why != "released":
             question = {"place": "Where in the village do you mean?", "count": "How much can you bring?",
+                        "terms": "When should we meet?", "shape": "Who should go where, and when?",
                         "goods": "Do you mean a visit, food or coin?", "unsure": "What did you mean?"}.get(
                             why, "When could you do that instead?")
             return self._tw_reply(w, o, line, eid, question)
@@ -266,7 +308,13 @@ class TwoWay:
                 if u["by"] == sp["id"] and u["to"] == a["id"] and tick - u["tick"] <= PLAN_WAIT]
 
     def _tw_due(self):
-        """The tick's first look at promises that held nothing: those past their hour are no longer said."""
+        """Close separated drafts and forget unheld notices after an hour."""
+        player = self.state.get("player", {})
+        for q in list(player.get("asks", [])):
+            if q["action"] == "sayback":
+                a, b = (self.state["agents"][i] for i in (player["agent"], q["asker"]))
+                if a["asleep"] or b["asleep"] or not self._near(a, b):
+                    self._settle_ask(q, None)
         held = self.state.get("contracts", {}).get("unheld")
         if held:
             keep = [u for u in held if self.state["tick"] - u["tick"] <= PLAN_WAIT]
@@ -294,7 +342,8 @@ def tw_x(c: dict, now: int, agents: list | dict | None, said: bool) -> str:
     from .claims import day_name
     place = PLAN_PLACES.get(c.get("place"))
     if place is None and c.get("place") is not None and agents is not None:
-        owner = next((agents[i] for i in (c["to"], c["by"]) if agents[i]["home"] == c["place"]), None)
+        owner = agents[c["owner"]] if "owner" in c else next(
+            (agents[i] for i in (c["to"], c["by"]) if agents[i]["home"] == c["place"]), None)
         place = f"at {home(owner['name'])}" if owner is not None else None
     if c["tw"] == "soon":
         when = due_said(c["due"], now, TICKS_PER_DAY) if said else due_words(c["due"], TICKS_PER_DAY)
