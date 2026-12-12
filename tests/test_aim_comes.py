@@ -33,7 +33,7 @@ class Meeting(Plans):
 
     def __init__(self, keep="yes", **kw):
         super().__init__(**kw)
-        self.keep, self.who, self.body = keep, None, None
+        self.keep, self.who, self.body, self.pick = keep, None, None, "mine"
 
     def decide(self, req):
         reply = super().decide(req)
@@ -41,8 +41,8 @@ class Meeting(Plans):
             return reply
         out = json.loads(reply.raw_output)
         offered = req.view["life"].get("aim_on") or []
-        side = next((x for x in offered if self.body in x and "promise to come" in x), None)
-        if side is not None:
+        side = f"my promise to come to {self.body}" if self.pick == "mine" else f"{self.body}'s promise to come to me"
+        if side in offered:
             out.update({"aim_who": self.body, "aim": AIM, "aim_on": side})
         if req.view["life"].get("kind") == "promise":
             out["keep"] = self.keep
@@ -157,14 +157,30 @@ def test_an_intention_on_a_promise_to_come_ends_once_it_is_kept_or_broken(keep):
                 and e.data.get("when") == "aim" and e.data.get("who") == me["id"]], "it wakes its holder no more"
 
 
-def test_a_meeting_offers_both_halves_and_each_ends_with_its_own():
-    sim, me, t, mind = meeting(mine=1)
-    mind.line = "Meet me in the woods at dusk."
+@pytest.mark.parametrize("keep", ["yes", "no"])
+def test_a_meeting_offers_both_halves_and_an_intention_on_the_bodys_ends_with_it(keep):
+    """The body's half of a meeting is judged by what the villager saw (Contracts._mine_after), and the body stays away.
+    Where the villager came and waited alone, the body's word is broken. Where it never came, the body's half falls away
+    with that breach (void, no event of its own), and the intention on it ends citing the villager's breach."""
+    sim, me, t, mind = meeting(keep, mine=1)
+    mind.line, mind.pick = "Meet me in the woods at dusk.", "theirs"
     check, con = promised(sim, me, t)
     assert {(c["by"], c["to"]) for c in con.data["clauses"]} == {(t["id"], me["id"]), (me["id"], t["id"])}
-    until(sim, check, lambda ev: any(e.kind == "life" and e.actor == t["id"] and "aim" in e.data for e in ev), 60)
+    evs = until(sim, check, lambda ev: any(e.kind == "life" and e.actor == t["id"] and "aim_end" in e.data
+                                           for e in ev), 400)
     offered = {x for r in mind.of("turn", t["id"]) for x in r.view["life"].get("aim_on") or []}
     assert {f"my promise to come to {me['name']}", f"{me['name']}'s promise to come to me"} <= offered
+    ev = sim.events
+    (aim,) = [e for e in ev if e.kind == "life" and e.actor == t["id"] and (e.data.get("aim") or {}).get("on") == COME_THEIRS]
+    end = next(e for e in evs if e.kind == "life" and e.actor == t["id"] and "aim_end" in e.data)
+    assert end.data["aim_end"] == {"who": me["id"], "why": "settled", "set": aim.id, "on": COME_THEIRS}
+    closer = ev[end.parents[0]]
+    assert closer.kind == "breach" and closer.data["contract"] == con.id and end.tick == closer.tick
+    assert closer.actor == (me["id"] if keep == "yes" else t["id"])
+    mine = [e for e in ev if e.kind in ("kept", "breach") and e.actor == me["id"] and e.data["contract"] == con.id]
+    assert len(mine) == (1 if keep == "yes" else 0), "void: the body's half has no event of its own"
+    assert f"{me['name']}'s promise to come to me is over; I no longer mean to: {AIM}" in " ".join(t["recent"])
+    assert t["life"]["aims"] == [] and wants_violations(sim) == []
 
 
 def test_engine_124s_row_offers_no_promise_to_come():

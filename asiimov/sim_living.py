@@ -557,13 +557,20 @@ class Living:
         return out
 
     def _side_cleared(self, me: int, other: int, side: str, since: int):
-        """aim_on: the latest `kept` or `mended` on that side after event `since`: what cleared it. None where there
-        is none, which the ledger should never leave (invariants.wants_violations reports it)."""
-        if side in COME_SIDES:  # aim_comes: the latest `kept` or `breach` of a promise to come that way
+        """aim_on: the latest `kept` or `mended` on that side after event `since`: what cleared it (aim_comes, for a
+        promise to come: the latest that ended one that way). None where there is none, which the ledger should never
+        leave (invariants.wants_violations reports it)."""
+        if side in COME_SIDES:  # aim_comes: what ended the last promise to come that way: its own `kept` or `breach`,
+            # or, for a meeting's other half, the `breach` of the clause it hung on, with which it fell away (void, no
+            # event of its own: Contracts._mine_after; where it was kept alone instead, that `kept` comes later)
             by, to = (me, other) if side == COME_MINE else (other, me)
             for e in reversed(self.events[since + 1:]):
-                if e.actor == by and e.kind in ("kept", "breach") and e.data.get("to") == to \
-                        and self.events[e.data["contract"]].data["clauses"][e.data["clause"]]["kind"] == "come":
+                if e.kind not in ("kept", "breach"):
+                    continue
+                cl = self.events[e.data["contract"]].data["clauses"]
+                if e.actor == by and e.data.get("to") == to and cl[e.data["clause"]]["kind"] == "come" \
+                        or e.kind == "breach" and e.actor == to and e.data.get("to") == by \
+                        and any(c.get("mine") and c["kind"] == "come" and (c["by"], c["to"]) == (by, to) for c in cl):
                     return e.id
             return None
         by, to = (me, other) if side == MINE else (other, me)

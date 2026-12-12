@@ -1264,7 +1264,8 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
     fault); in the state, no intention is held on a side the log has clear.
     aim_comes (its row, with aim_on's): a side may also be a promise to come between the two (COME_MINE: its own to
     them; COME_THEIRS: theirs to it), named only while the log holds an open clause to come that way; it ends
-    "settled" only once none is open, citing the last `kept` or `breach` of a clause to come that way since it was set.
+    "settled" only once none is open, citing the last `kept` or `breach` of a clause to come that way since it was set
+    (for a meeting's other half that fell away with the first's breach, that breach).
     The stored intentions and `raised` equal what the log gives. Read from the log's start (or where `carry` left
     off); events from `start` on are reported."""
     cfg = sim.state.get("stakes", {}).get("living") or {}
@@ -1315,6 +1316,12 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
                 if comes_on and cl.get("kind") == "come":  # aim_comes: a promise to come is over, kept or broken
                     comes.get((cl["by"], cl["to"]), set()).discard((d["contract"], d["clause"]))
                     come_closer[(cl["by"], cl["to"])] = e.id
+                if comes_on and e.kind == "breach":  # aim_comes: a meeting's other half, still open, fell away with
+                    # it (void, no event of its own; kept alone, its `kept` follows): this breach ended it
+                    for j, x in enumerate(events[d["contract"]].data["clauses"]):
+                        if x.get("mine") and x.get("kind") == "come" and (d["contract"], j) in comes.get((x["by"], x["to"]), ()):
+                            comes[(x["by"], x["to"])].discard((d["contract"], j))
+                            come_closer[(x["by"], x["to"])] = e.id
                 if e.kind == "kept":
                     closer[(cl["by"], cl["to"])] = e.id
                 elif d.get("owed"):  # a word of goods broken stands as a debt until made good
