@@ -1557,8 +1557,9 @@ def main(argv=None):
                          "intentions it sets and keeps until done or dropped; no dawn and no clock moments)")
     ap.add_argument("--living-aim-on", action="store_true",
                     help="with --living-triggers wants, a new world only: an intention may name the side of the ledger "
-                         "it is about (what I owe them, what they owe me), and ends once nothing is owed on that side. "
-                         "Not part of --sandbox")
+                         "it is about (what I owe them, what they owe me), and ends once nothing is owed on that side; "
+                         "or a promise to come between the two (mine to them, theirs to me), and ends once it is over, "
+                         "kept or broken (the row aim_comes, on the same flag). Not part of --sandbox")
     ap.add_argument("--goods-work", action="store_true",
                     help="make-work-real step 2, a new world only, with --goods: work is a timed act on a thing in the "
                          "world. Woodcutters (a new trade) cut wood from trees that regrow, farmers work field plots, "
