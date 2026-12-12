@@ -61,8 +61,9 @@ class OwnActs:
     words)] in log order. Kept beside the Sim, never in its state: it is rebuilt from the log on a replay or a
     resume, and the log alone decides it."""
 
-    def __init__(self, events: list):
+    def __init__(self, events: list, persistence: bool = False):
         self.events, self.n, self.by, self.due = events, 0, {}, {}
+        self.pairs = {} if persistence else None
         self.paid, self.broke = {}, set()  # part B: by clause, what gives paid toward it; the clauses broken
         self.quiet = set()  # 3a: the own acts (by event) that write the one who did them no note: every no but a plea's
 
@@ -77,6 +78,22 @@ class OwnActs:
         if quiet:
             self.quiet.add(e.id)
 
+    def _count(self, by: int, to: int, kind: str):
+        if self.pairs is not None:
+            counts = self.pairs.setdefault((by, to), {})
+            counts[kind] = counts.get(kind, 0) + 1
+
+    def history(self, me: int, other: int, name: str) -> list[str]:
+        """Lifetime event counts in each direction, independent of notes, recent causes and outstanding balances."""
+        lines = []
+        for by, to, subject, target in ((me, other, "you", name), (other, me, name, "you")):
+            counts = self.pairs.get((by, to))
+            if counts:
+                lines.append(f"Lifetime from {subject} to {target} — gifts {counts.get('gift', 0)}, "
+                             f"loans {counts.get('loan', 0)}, promises broken {counts.get('breach', 0)}, "
+                             f"made good {counts.get('mended', 0)}.")
+        return lines
+
     def _one(self, e, agents: list):
         k, d, evs = e.kind, e.data, self.events
         name = lambda i: agents[i]["name"]
@@ -89,8 +106,10 @@ class OwnActs:
         elif k == "receipt":
             act, why = d.get("action"), d.get("why")
             if act == "ask_kin" and why == "kin gave food":
+                self._count(d["to"], e.actor, "gift")
                 self._add(d["to"], e, f"gave food to {name(e.actor)}")
             elif act == "ask_food" and why == "gave":
+                self._count(d["to"], e.actor, "gift")
                 self._add(d["to"], e, f"gave 1 food to {name(e.actor)}, who asked")
             elif (act, why) in (("ask_kin", "kin refused"), ("ask_food", "refused")):
                 self._add(d["to"], e, f"{name(e.actor)} asked me for food, and I said no", True)
@@ -98,10 +117,13 @@ class OwnActs:
                 self._add(d["to"], e, f"{name(e.actor)} asked to buy food from me, and I said no", True)
             elif act in ("give_food", "give_coin") and why == "gave":
                 what = "food" if act == "give_food" else "coin"
+                self._count(e.actor, d["to"], "gift")
                 self._add(e.actor, e, f"gave {d[what]} {what} to {name(d['to'])}")
             elif act in ("give_food", "give_coin") and why == "paid":  # part B: paid toward what it owed them
                 g, key = "food" if act == "give_food" else "coin", tuple(d["toward"])
                 terms = evs[key[0]].data["clauses"][key[1]]["what"]
+                if d[g] > d["pays"]:
+                    self._count(e.actor, d["to"], "gift")
                 paid = self.paid.setdefault(key, {})
                 paid[g] = paid.get(g, 0) + d["pays"]
                 left = {k: v - paid.get(k, 0) for k, v in terms.items() if v - paid.get(k, 0) > 0}
@@ -114,17 +136,22 @@ class OwnActs:
             if not d["yes"]:
                 self._add(d["to"], e, f"{name(e.actor)} asked me for food, and I said no")
             elif d["rule"] == "lend":
+                self._count(d["to"], e.actor, "loan")
                 self._add(d["to"], e, f"lent {offer_side({'food': T1_FOOD})} to {name(e.actor)}; they owe me "
                                       f"{offer_side({'coin': d['price']})} {due_words(d['due'], TICKS_PER_DAY)}")
         elif k == "deal" and d.get("ok"):
             if d["move"] == "asks_food":  # talk-1's and text-1's yes: the one asked hands 1 food
+                self._count(d["from"], d["to"], "gift")
                 self._add(d["from"], e, f"gave 1 food to {name(d['to'])}, who asked")
             elif d["move"] == "offer":
                 dec = next((evs[p] for p in e.parents if evs[p].kind == "decided"), None)
                 if dec is None:  # deal-1's gift (Deals._offer_gift): it wants nothing back
-                    if offer_empty(d["gets"]) and not d["gives"].get("things"):
-                        self._add(d["from"], e, f"gave {offer_side(d['gives'])} to {name(d['to'])}")
+                    if offer_empty(d["gets"]):
+                        self._count(d["from"], d["to"], "gift")
+                        if not d["gives"].get("things"):
+                            self._add(d["from"], e, f"gave {offer_side(d['gives'])} to {name(d['to'])}")
                 elif offer_empty(dec.data["gives"]) and "later" not in dec.data:  # a met ask, nothing promised
+                    self._count(d["to"], d["from"], "gift")
                     self._add(d["to"], e, f"gave {offer_side(dec.data['gets'])} to {name(d['from'])}, who asked")
         elif k == "reply" and d.get("answer") == "no":
             ans = next((evs[p] for p in e.parents if evs[p].kind == "mind_answer"), None)
@@ -150,6 +177,8 @@ class OwnActs:
             come, w = c["kind"] == "come", name(d["to"])
             paid = self.paid.get((d["contract"], d["clause"]))  # part B: what gives paid toward it
             rest = {g: v - paid.get(g, 0) for g, v in c["what"].items() if v - paid.get(g, 0) > 0} if paid else None
+            if k != "kept":
+                self._count(e.actor, d["to"], k)
             if k == "breach":
                 self.broke.add((d["contract"], d["clause"]))
             if k != "breach" and paid and not rest:

@@ -13,7 +13,7 @@ from .contracts import SAYBACK_LINES, SAYBACK_TURN, sayback_says
 from .events import ORIGINS, Event
 from .goods import EFFORT, GOODS, STALL_STEPS, stall_cap, stall_pays, stall_price
 from .sim_living import SAY_CHARS as LIFE_SAY_CHARS, WAITS as LIFE_WAITS, new_life
-from .sim_living import CAUSES, FEEL_MAX, FEEL_TALK, MOOD_BY, TRUST_BY, TRUST_BY_WHY, mood_step, trust_step
+from .sim_living import CAUSES, HISTORY_CAUSES, FEEL_MAX, FEEL_TALK, MOOD_BY, TRUST_BY, TRUST_BY_WHY, mood_step, trust_step
 from .sim_living import AIM_CHARS, AIM_END, AIM_ENDS, IMPULSES, KIN, MINE, NEEDS as WANT_NEEDS, TENSE, THEIRS, WANTS, kin_line
 from .sim_living import COME_MINE, COME_SIDES
 from .sim_living import PROMISE, PROMISE_PRESSURE
@@ -1431,9 +1431,9 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
     villager's intentions are a cache of the log, and each of its own turns has a cause the log holds. Re-derived from
     the log alone: every own turn (a mind_turn of a villager the stake names) cites one `trigger` of its own that the
     ledger, an intention, what was done to it or a need wakes it for, or the line it answers, or the turn whose seek
-    found the one it is with; no dawn call and no moment it set itself. An intention is set by a turn of its own, about
-    someone else, in its own words (no "done" or "drop"), one a person; it ends only by a turn of its own (done,
-    dropped, changed: the new one follows at once), by being one too many (crowded: the oldest), or by being held
+    found the one it is with; no dawn call and no moment it set itself. A turn can write one intention per person
+    in its own words. With persistence an answer can write only about the speaker. Both can end one (done,
+    dropped, changed: the new one follows at once). It can also end by being one too many (crowded: the oldest), or held
     `keep` days at a wake (lapsed, and every such one lapses); never otherwise. A wake for an intention cites it and
     comes `press` ticks after it was set or last woke it; what was done to it cites the occasion its feelings moved
     on, once; a need's pressure is its value / 2 + its own weight, at or over its line, and so is an adult of its
@@ -1472,6 +1472,37 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
 
     def side(me, other, s):  # aim_on: what the log holds on that side between them (empty: clear)
         return (comes if s in COME_SIDES else debts).get(pair(s, me, other), set())
+
+    def author(p, e, x):
+        if p is None or p.actor != e.actor:
+            return False
+        if p.kind == "mind_turn":
+            return True
+        if not (cfg.get("persistence") and named(e.actor) and p.kind == "mind_answer" and p.tick == e.tick
+                and isinstance(p.data.get("agenda"), dict) and len(p.parents) == 1 and 0 <= p.parents[0] < p.id):
+            return False
+        line = events[p.parents[0]]
+        if line.kind not in ("said", "offered") or line.data.get("with") != e.actor:
+            return False
+        if x.get("why") == "crowded":  # the oldest can be about someone other than this speaker
+            prev = events[e.id - 1]
+            return prev.parents == [p.id] and prev.actor == e.actor and "aim" in prev.data
+        raw = _field(p, "aim")
+        if x.get("who") != line.actor or not isinstance(raw, str) or not raw.strip():
+            return False
+        words = " ".join(raw.split())
+        end = AIM_END.match(words)
+        if end:
+            return x.get("why") == ("done" if end[1].lower() == "done" else "dropped") and \
+                x.get("words", "") == (end[2] or "")[:AIM_CHARS]
+        if x.get("why") == "changed":
+            return True  # the following set must have this same parent and speaker
+        label = _field(p, "aim_on")
+        pick = p.data["agenda"].get(label) if isinstance(label, str) else None
+        if pick is not None and not (isinstance(pick, list) and len(pick) == 2 and pick[0] == line.actor):
+            return False
+        on_side = pick[1] if pick and side(e.actor, line.actor, pick[1]) else None
+        return x.get("do") == words[:AIM_CHARS].rstrip() and x.get("on") == on_side
 
     def closed(s, me, other):  # what ended that side last: aim_on's kept or mended, aim_comes' kept or breach
         return (come_closer if s in COME_SIDES else closer).get(pair(s, me, other), -1)
@@ -1573,7 +1604,7 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
                 c["raised"][(a, key)] = e.tick
         elif e.kind == "life" and "aim" in d:
             x, p = d["aim"], events[e.parents[0]] if len(e.parents) == 1 and 0 <= e.parents[0] < e.id else None
-            ok = p is not None and p.kind == "mind_turn" and p.actor == a and isinstance(x.get("who"), int) \
+            ok = author(p, e, x) and isinstance(x.get("who"), int) \
                 and x["who"] != a and 0 <= x["who"] < len(agents) and isinstance(x.get("do"), str) and x["do"] \
                 and len(x["do"]) <= AIM_CHARS and " ".join(x["do"].split()) == x["do"] and not AIM_END.match(x["do"]) \
                 and x.get("since") == e.tick and x["who"] not in held and (set(x) == {"who", "do", "since"} or (
@@ -1587,7 +1618,7 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
             x = d["aim_end"]
             aim, why = held.get(x.get("who")), x.get("why")
             p = events[e.parents[0]] if len(e.parents) == 1 and 0 <= e.parents[0] < e.id else None
-            turn = p is not None and p.kind == "mind_turn" and p.actor == a
+            turn = author(p, e, x)
             nxt = events[e.id + 1] if e.id + 1 < len(events) else None
             ok = aim is not None and x.get("set") == aim["event"] and why in AIM_ENDS and (
                 why in ("done", "dropped") and turn
@@ -1790,7 +1821,7 @@ def feel_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> list
             cs = c["causes"].setdefault((a, who), [])
             if not cs or cs[-1][2] != src.id:
                 cs.append([e.tick, why, src.id])
-                del cs[:-CAUSES]
+                del cs[:-(HISTORY_CAUSES if cfg.get("persistence") else CAUSES)]
         if not ok and rep:
             out.append(f"event {e.id}: a feeling {f} {d} the ledger doesn't give")
     c["n"] = len(events)

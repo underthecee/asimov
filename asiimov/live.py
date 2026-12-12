@@ -1562,6 +1562,9 @@ def main(argv=None):
                          "from what it holds (wants: the ledger's tensions, what was done to it, its needs, and the "
                          "intentions it sets and keeps until done or dropped; no dawn and no clock moments). "
                          "Default wants")
+    ap.add_argument("--living-persistence", action="store_true",
+                    help="with --living --living-triggers wants: answers can update intentions about the speaker, "
+                         "and answers and turns recall lifetime exchanges and four recent causes")
     ap.add_argument("--living-aim-on", action="store_true",
                     help="with --living-triggers wants, a new world only: an intention may name the side of the ledger "
                          "it is about (what I owe them, what they owe me), and ends once nothing is owed on that side; "
@@ -1743,6 +1746,8 @@ def main(argv=None):
         raise SystemExit("--goods-split goes with --goods-wear: each trade's tool is one that wears")
     if args.goods_side and not (args.goods_work and args.goods_stall):
         raise SystemExit("--goods-side goes with --goods-work and --goods-stall: side work is at sources, for what the stall is short of")
+    if args.living_persistence and (not args.living or args.living_triggers != "wants"):
+        raise SystemExit("--living-persistence requires --living --living-triggers wants")
     runner = LiveRunner(args.out, mind, args.seed, args.agents, mind_kind=kind,
                         workers=args.workers or (64 if kind == "llm" else 1), talk=talk_params(args.consent, args.typed, args.think, args.typed_answers, args.typed_hands, args.typed_buy,
                                                         args.interpret, args.twoway),
@@ -1755,7 +1760,8 @@ def main(argv=None):
                                           args.goods_wear, args.goods_split, args.goods_side) if args.goods else None,
                         free=args.hold_free, stride=args.hold_stride,
                         living={"who": args.living_who, "triggers": args.living_triggers,
-                                **({"aim_on": True} if args.living_aim_on else {})} if args.living else None,
+                                **({"aim_on": True} if args.living_aim_on else {}),
+                                **({"persistence": True} if args.living_persistence else {})} if args.living else None,
                         cause=args.contracts_cause, memory_days=args.memory_days, memory_today=args.memory_today)
     preset = "; --sandbox sets it, so reopen this world without --sandbox" if args.sandbox else ""
     if args.contracts and "contracts" not in runner.sim.state.get("stakes", {}):
@@ -1782,6 +1788,8 @@ def main(argv=None):
         raise SystemExit(f"{args.out} was started without --hold; it applies to a new world{preset}")
     if args.living and "living" not in runner.sim.state.get("stakes", {}):
         raise SystemExit(f"{args.out} was started without --living; it applies to a new world{preset}")
+    if args.living_persistence and not runner.sim._persistent():
+        raise SystemExit(f"{args.out} was started without --living-persistence")
     if args.living_aim_on and not (runner.sim.state.get("stakes", {}).get("living") or {}).get("aim_on"):
         raise SystemExit(f"{args.out} was started without --living --living-triggers wants --living-aim-on; it "
                          f"applies to a new world{preset}")
