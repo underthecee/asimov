@@ -130,3 +130,30 @@ def test_under_my_half_a_bring_whose_body_the_player_holds_keeps_my_half_when_th
     assert (k.actor, k.data["clause"], m.actor, m.data["why"]) == (me["id"], 1, t["id"], "held") and k.tick < m.tick
     assert "alone" not in k.data and c["state"] == "done" and v["state"] == "open" and not kinds(evs, "breach")
     assert not stood_up(me, t) and f"met {t['name']} at the plaza, as I promised" in " ".join(me["recent"])
+
+
+def test_a_bring_met_while_held_whose_body_is_walked_off_and_let_go_before_the_hour_ends_breaks_nothing():
+    # Review of the held-body PR, F1 (reviews/repros/held-129/): the holder met the one owed with the food, didn't
+    # hand it over, walked the body off and let it go at the due tick. The meeting seen while the rule waited for the
+    # holder no longer stands once it doesn't wait: the bring is owed, no fault, as before the fix (never "late" on the
+    # villager, the 23:50Z rule's sense); let go beside the one owed, its own day hands it over at once
+    for away in (True, False):
+        sim, me, t, mind = bringing()
+        (rec,) = asked(sim, me, t)
+        v = rec["clauses"][0]
+        took(sim, me, t, goes="plaza")
+        evs = walked(sim, t, v["at"] + 3, PLAZA)
+        assert v.get("met") == 1 and sim._near(t, me) and not kinds(evs, "kept", "missed", "breach")
+        if away:
+            evs = walked(sim, t, v["due"], [{"kind": "act", "action": "go_to", "place": "woods"}])
+        n = len(sim.events)
+        sim.step([{"kind": "release"}])
+        run_to(sim, v["due"] + 2)
+        evs = sim.events[n:]
+        if away:
+            (m,) = kinds(evs, "missed")
+            assert (m.actor, m.data["why"], m.data["due"]) == (t["id"], "alone", None) and v["owed"] == 1
+            assert not kinds(evs, "breach") and f"broke:{t['id']}" not in me["beliefs"]
+        else:
+            (k,) = kinds(evs, "kept")
+            assert k.actor == t["id"] and k.data["gives"] == {"food": 1} and not sim._between(t["id"], me["id"])
