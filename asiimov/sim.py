@@ -792,6 +792,12 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                     choice = offer_choice(None if why is not None else off["answer"], OFFER_WHY.get(why), sp["name"],
                                           give, want, rec["yes"], rec["no"])
                     tail = offer_tail(sp["name"], give, want, fam, choice)
+            elif "bring" in occ:
+                choice = "".join(" " + x for x in self._ledger_said(a, sp)) + {
+                    "yes": " You agreed to bring it. Tell them in your own words.",
+                    "no": " You decided against promising this. Decline in your own words.",
+                    "unheld": " This request made no new promise.",
+                }[occ["bring"]]
             elif move:  # talk-1: what is offered is decided here, from the state the prompt shows
                 answers, why, roll = (self._typed_buy_offer(a, sp, occ["detail"], price)
                                       if "interpret" in occ and move == BUY_MOVE else self._talk_offer(a, sp, move, price))
@@ -2036,6 +2042,9 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         parents = [occ["event"]] if occ["event"] is not None else []
         if "interpret" in occ:
             parents.append(occ["interpret"])
+        if "bring" in occ:
+            view["occasion"]["bring"] = occ["bring"]
+            parents.append(occ["decision"])
         if occ["why"] == "spoken":  # say-3: its own kind, words and what it does next; no action menu
             self._request(a, "answer", view, parents, lambda eid, out, occ=occ: self._answer_line(a, occ, eid, out))
         else:

@@ -192,9 +192,9 @@ def _is_int(v) -> bool:
     return type(v) is int
 
 
-def counts_ok(side) -> bool:
-    """A promised side: counts of food and coin only (a unique thing can't be promised before it is in hand)."""
-    return isinstance(side, dict) and set(side) <= set(COUNTS) and all(
+def counts_ok(side, goods=COUNTS) -> bool:
+    """A promised side holds counts only. Two-way can also name the active craft goods."""
+    return isinstance(side, dict) and set(side) <= set(goods) and all(
         _is_int(v) and 1 <= v <= COUNT_MAX for v in side.values())
 
 
@@ -1183,7 +1183,7 @@ class Contracts:
 
     # ------------------------------------------------------------------ keeping it
     def _has(self, x: dict, what: dict) -> bool:
-        return all(x["inv"][k] >= what.get(k, 0) for k in COUNTS)
+        return all(x["inv"].get(k, 0) >= n for k, n in what.items())
 
     def _will(self, a: dict, b: dict, rec: dict, i: int) -> int | None:
         """Whether `a` means to keep clause `i` it owes `b`, decided the first time a rule asks (contract-1: one keyed
@@ -1471,7 +1471,7 @@ class Contracts:
             self._errand_over(a, owed[0][0], owed[0][1])
         rid = self._receipt(a, eid, "settle", True, "settled" if owed else "made good", extra=to, parents=[kid])
         if self.events[eid].kind == "act":  # typed-acts: the player's own chip handed these over (Typed._tap)
-            self._tap(a, target, [k for k in COUNTS if what.get(k, 0)])
+            self._tap(a, target, [k for k in self._counts() if what.get(k, 0)])
         self._keep(a, t, eid)
         return rid
 
@@ -1489,13 +1489,13 @@ class Contracts:
         return owed, held[-1] if held else None
 
     def _settle_what(self, a: dict, target: int) -> dict | None:
-        """typed-acts (Steering 2026-12-10 14:52Z): the food and coin `settle` would hand `target` now, zero counts
+        """typed-acts (Steering 2026-12-10 14:52Z): the goods `settle` would hand `target` now, zero counts
         left out, or None with nothing owed. A typed gift of exactly this is that settle (Typed._hands_land)."""
         owed, bid = self._settle_pick(a, target)
         if not owed and bid is None:
             return None
         what = owed[0][0]["clauses"][owed[0][1]]["what"] if owed else self._still_owed(bid)  # part B: what is left
-        return {k: what[k] for k in COUNTS if what.get(k, 0)}
+        return {k: n for k, n in what.items() if n}
 
     def _pay(self, a: dict, b: dict, do: str, n: int, eid: int, debt: tuple, cites=()) -> int:
         """part B (Steering 2026-12-11 15:35Z, plan/three-cores-steering.md "plan-step gives"): a villager's give of a
@@ -1564,9 +1564,7 @@ class Contracts:
                                                      **({"payments": paid} if paid else {})},
                          [bid] + ([eid] if eid is not None else []))  # contract-2: by rule, the breach alone
         self._core_end(mid)
-        for k in COUNTS:
-            o["inv"][k] -= left.get(k, 0)
-            w["inv"][k] += left.get(k, 0)
+        self._move(o, w, left)
         r = self._rel(w, o["id"])
         r["affinity"] = min(1000, r["affinity"] + back)
         r["note"], r["cause"] = "paid me late", mid
@@ -1614,9 +1612,7 @@ class Contracts:
                                                    "gives": terms, **({"place": c["place"]} if "place" in c else {}),
                                                    **({"alone": 1} if alone else {}), **({"payments": paid} if paid else {})},
                          [rec["id"]] + list(parents))
-        for k in COUNTS:
-            o["inv"][k] -= moved.get(k, 0)
-            w["inv"][k] += moved.get(k, 0)
+        self._move(o, w, moved)
         c["state"], c["event"], c["what"] = "done", kid, dict(terms)  # (a clause done holds its terms again)
         self._core_end(kid)
         if alone:  # no warming, occasion or claim: the one it was kept to wasn't there (its cost is step 2's)
@@ -1897,6 +1893,8 @@ class Contracts:
     def _could_have(self, o: dict, c: dict) -> bool:
         """71: whether `o` holds what the clause owes, or could buy it now: the coin it owes is its, and the stall
         holds the food it lacks at a price it can pay on top (as _fetch asks)."""
+        if any(k not in COUNTS for k in c["what"]):
+            return self._has(o, c["what"])  # fetch only buys food
         food, coin = c["what"].get("food", 0), c["what"].get("coin", 0)
         short = food - o["inv"]["food"]
         return o["inv"]["coin"] >= coin and (short <= 0 or (self.state["market_food"] >= short
@@ -1914,6 +1912,8 @@ class Contracts:
             return "fetched"
         if c.get("could") if not c.get("owed") else self._could_have(o, c):  # owed: no window, so as it stands
             return None
+        if any(k not in COUNTS for k in c["what"]):
+            return "goods"
         return "coin" if o["inv"]["coin"] < c["what"].get("coin", 0) else "stall"
 
     def _made_good(self, y: dict) -> set:
@@ -2341,7 +2341,10 @@ class Contracts:
         free, rl = self._errand_free(a), self._relay()
         for rec, i in self._owed(a["id"]):
             c = rec["clauses"][i]
-            if (not cfg["vows"] and not self._tw_come(c)) or (c.get("parted") == 0 and "confirmed" in self.events[rec["id"]].data):
+            made = self.events[rec["id"]].data
+            if not cfg["vows"] and not (self._tw_come(c) or ("twoway" in made and made.get("proposed"))):
+                continue
+            if c.get("parted") == 0 and "confirmed" in made:
                 continue
             if (c["kind"] != "come" and ("at" not in c or c.get("owed"))) or c.get("mine") \
                     or self._rule_waits(a, rec, c) or tick > c["due"]:
@@ -2428,8 +2431,10 @@ class Contracts:
             rec = self._contract(holder["vow"][0])
             if rec is not None and rec["clauses"][holder["vow"][1]]["state"] == "open":
                 c = rec["clauses"][holder["vow"][1]]
-                if "confirmed" in self.events[rec["id"]].data and (self.state["tick"] < c["at"] or not c.get("parted", 1)):
-                    return  # arriving early or standing still cannot keep a confirmed visit
+                made = self.events[rec["id"]].data
+                if "tw" in c and ("confirmed" in made or made.get("proposed")) and (
+                        self.state["tick"] < c["at"] or not c.get("parted", 1)):
+                    return  # arriving early cannot keep a timed visit or delivery
                 if self._has(a, c["what"]):
                     eid = self._perform(rec, holder["vow"][1], [holder["event"]])
                 else:  # plans-2b: it came without what it promised to bring: broken when the hour is over

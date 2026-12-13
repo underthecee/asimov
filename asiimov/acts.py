@@ -42,8 +42,8 @@ def act_record(d, asker: str, villager: str, world=None) -> dict | None:
     if not all(isinstance(d[k], str) for k in FIELDS):
         return None
     where = places(asker, villager) if world is None else places(asker, villager, world)
-    # A later food count can be read even when the world's max_food will veto it.
-    counts = COUNT if d["what"] == "coin" or (d["what"] == "food" and d["when"] == "later") else LEGACY_COUNT
+    # The world applies its own cap after reading the quantity of a future delivery.
+    counts = COUNT if d["what"] == "coin" or (d["what"] in GOODS and d["when"] == "later") else LEGACY_COUNT
     lists = {"act": ACT, "by": BY, "what": WHAT, "count": counts, "price": PRICE, "back": BACK,
              "back_what": (*GOODS, NO_PLACE), "back_count": (*LEGACY_COUNT[:-1], NO_PLACE), "when": WHEN, "day": DAY,
              "hour": HOUR, "where": where, "sure": SURE}
@@ -155,7 +155,7 @@ def from_interpret(read: dict, asker: str, villager: str, world=None, *, price=N
     if reciprocal_meeting(r):
         act, by = "proposes_meet", "both"
     elif act == "promises":
-        if r["by"] != "speaker" or what not in ("visit", "food", "coin"):
+        if r["by"] != "speaker" or what not in ("visit", *GOODS):
             return None
         act = "proposes_meet" if what == "visit" else "gives"
     elif act == "proposes":

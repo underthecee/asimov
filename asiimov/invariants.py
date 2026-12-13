@@ -7,7 +7,7 @@ violation strings instead of raising, so a long run can report every one it hits
 import json
 
 from .claims import COME_ASK, CUT, RANK, WORDS, day_number, refused_x, words
-from .contracts import GRUDGE, LETS_GO, RESOLVED, breach_note, plan_x
+from .contracts import COUNTS, GRUDGE, LETS_GO, RESOLVED, breach_note, plan_x
 from .contracts import DEFAULTS as CONTRACT_DEFAULTS, KINDS, PLAN_DAY, PLAN_PLACES, PLAN_TIME, PLAN_WAIT, PLAN_WINDOW, SLOTS, BRING_BACK, BRING_SLOT, BRING_WORDS, bring_count, bring_named, counts_ok, due_words, plan_anchor, plan_named, plan_unheld, vow_asked, vow_hedged
 from .contracts import SAYBACK_TURN, sayback_intervenes, sayback_says
 from .events import ORIGINS, Event
@@ -632,7 +632,7 @@ def contract_violations(sim: Sim) -> list[str]:
                     and ("place" not in c or (c["place"] in PLAN_PLACES and c["place"] in sim.map["places"]))
             if c["state"] == "open":
                 ok = ok and type(c["due"]) is int and (come or "at" in c or c["due"] % TICKS_PER_DAY in SLOTS) and c["event"] is None \
-                    and (c["due"] >= st["tick"] - 1 or c.get("owed") == 1) and counts_ok(c["what"])
+                    and (c["due"] >= st["tick"] - 1 or c.get("owed") == 1) and ("tw" in c or counts_ok(c["what"]))
             else:
                 ok = ok and c["state"] in ends and type(c["event"]) is int and 0 <= c["event"] < len(sim.events) \
                     and sim.events[c["event"]].kind in ends[c["state"]]
@@ -659,8 +659,9 @@ def _tw_ok(sim: Sim, r: dict, i: int, ev: Event) -> bool:
         return False
     at, due = c.get("at"), c.get("due")
     return sim._talk_params().get("twoway") == 1 and c["by"] == ev.data["parties"][i] \
-        and {c["by"], c["to"]} == set(r["parties"]) and c["kind"] in ("come", "hand") and offer_side_ok(c["what"]) \
-        and offer_empty(c["what"]) == (c["kind"] == "come") and set(c["what"]) <= set(TW_GOODS) \
+        and {c["by"], c["to"]} == set(r["parties"]) and c["kind"] in ("come", "hand") \
+        and counts_ok(c["what"], sim._counts()) and offer_empty(c["what"]) == (c["kind"] == "come") \
+        and len(c["what"]) <= 1 and set(c["what"]) <= set(TW_GOODS) \
         and c["tw"] in TW_WINDOWS and type(at) is int and type(due) is int and at < due \
         and (c["tw"] != "hour" or (at % HOUR_TICKS == 0 and due == at + PLAN_WAIT)) \
         and (c["tw"] != "day" or due - at <= TICKS_PER_DAY) and (c.get("mine", 0) == i) \
@@ -783,6 +784,91 @@ def _plan_fields(mind, rep) -> tuple[dict, bool]:
 TW_SLOT_WHY = ("terms", "place", "day", "past", "late", "asleep", "away")  # two-way's unheld reasons once its slots are read
 
 
+def _tw_speech_hold(events, speech, listener):
+    """The possess under which the player typed this exact line to the listener."""
+    if not speech.parents or type(speech.parents[0]) is not int or not 0 <= speech.parents[0] < speech.id \
+            or "move" in speech.data or not isinstance(speech.data.get("text"), str):
+        return None
+    act = events[speech.parents[0]]
+    if act.kind != "act" or act.origin != "player" or act.actor != speech.actor or act.data.get("action") != "say" \
+            or act.data.get("target") != listener or act.data.get("text") != speech.data["text"] \
+            or act.tick != speech.tick or not act.parents:
+        return None
+    hold = act.parents[0]
+    if type(hold) is int and 0 <= hold < act.id and events[hold].kind == "possess" and events[hold].actor == speech.actor:
+        return hold
+
+
+def _tw_terms(events, line, mind, listener, unified=False):
+    """Rebuild the filing window from genesis and wake events, independent of the logged draft or decision."""
+    pop, world = events[0].data["population"], events[0].data["map"]["places"]
+    agents = {}
+    for i in (line.actor, listener):
+        if type(i) is not int or not 0 <= i < len(pop["agents"]):
+            return None
+        a = pop["agents"][i]
+        history = (events[j] for j in range(line.id - 1, -1, -1) if events[j].actor == i)
+        wake = next((x for x in history if x.kind == "wake"), None)
+        if not wake:
+            return None
+        up = wake.tick
+        if wake.data.get("free"):
+            rhythm = next((x for x in history if x.kind == "day_rhythm"), None)
+            if rhythm is None:
+                return None
+            up = max(up, rhythm.data["wake_tick"])
+        agents[i] = {**a, "home": pop["families"][a["family"]]["home"], "asleep": False,
+                     "sleep_tick": up + Sim._awake_ticks(a)}
+    o, w = agents[line.actor], agents[listener]
+    rd = parse(mind.mind["raw_output"], places(o["name"], w["name"], world))
+    if not rd or rd != mind.data.get("read") or rd["sure"] != "clear" or rd["act"] not in ("promises", "proposes"):
+        return None
+    cfg = {**CONTRACT_DEFAULTS, **pop["stakes"]["contracts"]}
+    goods = (*COUNTS, *pop["stakes"].get("goods", {}).get("items", ()))
+    clauses, r3 = tw_draft(o, w, rd, line.data["text"], line.tick, line.tick, world, cfg, True, goods, unified)
+    return None if isinstance(clauses, str) else (agents, rd, clauses, r3)
+
+
+def _tw_decision(events, decision, con=None):
+    """Only the listener's private decision on this exact future request can book its delivery."""
+    if decision.kind != "mind_decide" or decision.origin != "mind" or len(decision.parents) != 2 \
+            or not all(type(i) is int and 0 <= i < decision.id for i in decision.parents):
+        return False
+    line, mind = (events[i] for i in decision.parents)
+    d, who = decision.data, decision.actor
+    stakes = events[0].data["population"].get("stakes", {})
+    talk = stakes.get("talk", {})
+    if not (talk.get("acts") and talk.get("sayback") and talk.get("twoway") and "contracts" in stakes
+            and talk.get("consent") == "private" and decision.mind
+            and line.kind == "said" and line.origin == "rule" and _tw_speech_hold(events, line, who) is not None
+            and line.actor == d.get("with") and line.data.get("with") == who == mind.actor
+            and mind.kind == "mind_interpret" and mind.origin == "mind" and mind.parents == [line.id]
+            and mind.data.get("line") == line.id and mind.data.get("attempt") == INTERPRET_LINE
+            and mind.data.get("speaker") == line.actor and mind.data.get("listener") == who
+            and line.id < mind.id and line.tick == mind.data.get("filed") == mind.tick == decision.tick
+            and mind.mind and isinstance(mind.mind.get("raw_output"), str)
+            and mind.mind.get("finish_reason") not in ("error", "late", "length")
+            and d.get("move") == "asks_later" and d.get("attempt") in LINE_ATTEMPTS
+            and not _tw_released(events, line, con.id if con else decision.id)):
+        return False
+    draft = _tw_terms(events, line, mind, who, unified=True)
+    if not draft:
+        return False
+    agents, rd, clauses, r3 = draft
+    act = from_interpret(rd, agents[line.actor]["name"], agents[who]["name"], events[0].data["map"]["places"])
+    if not act or act["act"] != "asks" or act["when"] != "later" or act != mind.data.get("act") or act != d.get("act"):
+        return False
+    if con is None:
+        return True
+    return (con.origin == "rule" and con.tick == decision.tick and con.actor == who and decision.id < con.id
+            and con.parents == [line.id, mind.id, decision.id] and _field(decision, "answer") == "yes"
+            and decision.mind.get("finish_reason") not in ("error", "late", "length")
+            and con.data == {"parties": [who, line.actor], "with": line.actor, "clauses": clauses,
+                             "twoway": mind.id, "proposed": 1, "said": line.data["text"], **r3}
+            and not any(x.kind in ("contract", "ask", "unheld") and line.id in x.parents
+                        for x in events[line.id + 1:con.id]))
+
+
 def _tw_confirmed(events: list[Event], con: Event) -> bool:
     """The same hold answered this exact, still live question once, in words. Check even across Checker steps."""
     if len(con.parents) != 4 or not all(type(i) is int and 0 <= i < con.id for i in con.parents):
@@ -813,50 +899,20 @@ def _tw_confirmed(events: list[Event], con: Event) -> bool:
             and all(m.mind and isinstance(m.mind.get("raw_output"), str)
                     and m.mind.get("finish_reason") not in ("error", "late", "length") for m in (mind, yes))):
         return False
-    for speech in (line, said):
-        if not speech.parents or type(speech.parents[0]) is not int or not 0 <= speech.parents[0] < speech.id \
-                or "move" in speech.data or not isinstance(speech.data.get("text"), str):
-            return False
-        act = events[speech.parents[0]]
-        if act.kind != "act" or act.origin != "player" or act.actor != line.actor or act.data.get("action") != "say" \
-                or act.data.get("target") != ask.actor or act.data.get("text") != speech.data.get("text") \
-                or act.tick != speech.tick or not act.parents:
-            return False
-    hold = events[line.parents[0]].parents[0]
-    if not (type(hold) is int and 0 <= hold < line.parents[0] and events[hold].kind == "possess" and events[hold].actor == line.actor
-            and events[said.parents[0]].parents[0] == hold) or _tw_released(events, line, con.id):
+    hold = _tw_speech_hold(events, line, ask.actor)
+    if hold is None or _tw_speech_hold(events, said, ask.actor) != hold or _tw_released(events, line, con.id):
         return False
     if any((x.kind == "sayback_closed" and ask.id in x.parents) or
            (x.kind == "contract" and (ask.id in x.parents or yes.id in x.parents or x.data.get("confirmed") == yes.id))
            for x in events[ask.id + 1:con.id]):
         return False
-    # Rebuild both windows from genesis and wake events, even if draft and contract were forged together.
-    pop, world = events[0].data["population"], events[0].data["map"]["places"]
-    agents = {}
-    for i in (line.actor, ask.actor):
-        if type(i) is not int or not 0 <= i < len(pop["agents"]):
-            return False
-        a = pop["agents"][i]
-        history = (events[j] for j in range(line.id - 1, -1, -1) if events[j].actor == i)
-        wake = next((x for x in history if x.kind == "wake"), None)
-        if not wake:
-            return False
-        up = wake.tick
-        if wake.data.get("free"):
-            rhythm = next((x for x in history if x.kind == "day_rhythm"), None)
-            if rhythm is None:
-                return False
-            up = max(up, rhythm.data["wake_tick"])
-        agents[i] = {**a, "home": pop["families"][a["family"]]["home"], "asleep": False,
-                     "sleep_tick": up + Sim._awake_ticks(a)}
+    draft = _tw_terms(events, line, mind, ask.actor)
+    if not draft:
+        return False
+    agents, rd, clauses, r3 = draft
+    if clauses != d["clauses"] or "proposed" in d:
+        return False
     o, w = agents[line.actor], agents[ask.actor]
-    rd = parse(mind.mind["raw_output"], places(o["name"], w["name"], world))
-    if not rd or rd != mind.data.get("read") or rd["sure"] != "clear" or rd["act"] not in ("promises", "proposes"):
-        return False
-    cfg = {**CONTRACT_DEFAULTS, **pop["stakes"]["contracts"]}
-    clauses, r3 = tw_draft(o, w, rd, line.data["text"], line.tick, line.tick, world, cfg, True)
-    if isinstance(clauses, str) or clauses != d["clauses"]:
-        return False
     c = clauses[0]
     terms = {"clauses": clauses} if len(clauses) == 2 else {"clause": c}
     question = tw_question(c, ask.tick, agents, rd["act"] == "proposes", len(clauses) == 2)
@@ -888,7 +944,7 @@ def _tw_r3(e: Event, line: Event, read: dict, events: list[Event]) -> bool:
                 or (held["day"] == NO_PLACE and held["hour"] == NO_PLACE and c.get("tw") != "soon"))
 
 
-SHORTS = ("fetched", "coin", "stall")  # 71: Contracts._short
+SHORTS = ("fetched", "coin", "stall", "goods")  # 71: Contracts._short
 
 
 def _vow_line(events: list[Event], rep) -> str | None:
@@ -1041,10 +1097,14 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
                         or not (named or ("place" in c and "time" not in c and at - e.tick < TICKS_PER_DAY // 2)):
                     out.append(f"event {e.id}: a promise to come whose place or time its reading didn't name")
         elif e.kind == "contract" and ("twoway" in d or "confirmed" in d or any("tw" in c for c in d["clauses"])):
-            # two-way, step 1: a promise on the player's own word cites the line its body said to the other party and
-            # the reading of that line, which read, sure, a promise by the speaker of what the one clause holds; owed
-            # by the body to the one it said it to, open
-            confirm = events[0].data["population"].get("stakes", {}).get("talk", {}).get("sayback")
+            # A villager's delivery needs its private yes. Player commitments in Say-Back need the typed yes.
+            stakes = events[0].data["population"].get("stakes", {})
+            confirm = stakes.get("talk", {}).get("sayback")
+            if d.get("proposed"):
+                if len(e.parents) != 3 or type(e.parents[2]) is not int or not 0 <= e.parents[2] < e.id \
+                        or not _tw_decision(events, events[e.parents[2]], e):
+                    out.append(f"event {e.id}: a delivery without the villager's private yes to those terms")
+                continue
             if confirm or "confirmed" in d:
                 if not confirm or not _tw_confirmed(events, e):
                     out.append(f"event {e.id}: say-back without a live draft and its typed yes")
@@ -1052,8 +1112,9 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
             line, mind = (events[e.parents[0]], events[e.parents[1]]) if len(e.parents) == 2 else (None, None)
             rd = (mind.data.get("read") or {}) if mind is not None else {}
             c = d["clauses"][0] if len(d["clauses"]) == 1 else {}
+            goods = (*COUNTS, *stakes.get("goods", {}).get("items", ()))
             want = {} if rd.get("what") in ("visit", "meeting") else \
-                {rd.get("what"): int(rd["count"])} if rd.get("what") in TW_GOODS and str(rd.get("count")).isdigit() else None
+                {rd.get("what"): int(rd["count"])} if rd.get("what") in goods and str(rd.get("count")).isdigit() else None
             if line is None or line.kind != "said" or line.actor != e.actor or line.data.get("with") != d["with"] \
                     or mind.kind != "mind_interpret" or mind.id != d.get("twoway") or mind.data.get("line") != line.id \
                     or mind.data.get("attempt") != INTERPRET_LINE or mind.data.get("speaker") != e.actor \
@@ -2318,6 +2379,9 @@ def acts_violations(events: list[Event], start: int = 0, carry: dict | None = No
             src = events[e.parents[0]] if e.parents and 0 <= e.parents[0] < e.id else None
             if not c["on"]:
                 bad = "a decision on an act's record in a world without the key"
+            elif d.get("move") == "asks_later":
+                if not _tw_decision(events, e):
+                    bad = "a delivery decision without its interpreted request"
             elif d.get("move") == "offer":
                 filed = c["offers"].setdefault((e.actor, d.get("filed", e.tick)), [])
                 filed.append(e.id)
@@ -2332,7 +2396,8 @@ def acts_violations(events: list[Event], start: int = 0, carry: dict | None = No
                 bad = "a line's decision that isn't its move's record, from the line"
             elif c["unified"] and "move" not in src.data and not _interpreted_move(events, e, d):
                 bad = "a decision without its interpreted act"
-        elif c["on"] and e.kind == "mind_decide" and from_move(d.get("move"), d.get("price")) is not None:
+        elif c["on"] and e.kind == "mind_decide" and (
+                d.get("move") == "asks_later" or from_move(d.get("move"), d.get("price")) is not None):
             bad = "a decision on a line's act without its record"
         elif c["on"] and e.kind == "decided" and d.get("move") in ("asks_food", BUY_MOVE) and "t1" not in d \
                 and from_move(d["move"], d.get("price")) is not None:
@@ -2935,7 +3000,8 @@ class Taps:
                 self.held[d["to"]] = [d["action"][5:]], e.tick
             elif e.parents[0] in self.acts and d["action"] == "settle":
                 word = next(events[p] for p in e.parents[1:] if events[p].kind in ("kept", "mended"))
-                goods = [k for k in ("food", "coin") if _moved(events, word.data).get(k, 0)]  # (part B: what it moved)
+                moved = _moved(events, word.data)
+                goods = [k for k in TW_GOODS if moved.get(k, 0)]
                 if goods:
                     self.held[d["to"]] = goods, e.tick
             elif d["action"] == "agree" and (e.parents[0] in self.acts or events[e.parents[0]].kind == "mind_yesno"):
@@ -3029,7 +3095,7 @@ def typed_violations(sim: Sim, start: int = 0, taps: Taps | None = None) -> list
             gives = typed_gift(m)
             what, count = gives or (None, None)
             n = None if count in (None, "all") else int(count)
-            if gives is None or d["action"] not in (GIVES[what], "settle") or what in m.data.get("tapped", ()):
+            if gives is None or d["action"] not in (GIVES.get(what), "settle") or what in m.data.get("tapped", ()):
                 ok = False
             elif d["ok"] and d["action"] == "settle":
                 word = next((events[p] for p in e.parents[1:] if events[p].kind in ("kept", "mended")), None)

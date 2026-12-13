@@ -179,7 +179,9 @@ def act_ask(rec: dict, asker: str, villager: str, think: int = 0) -> str:
     """acts (Phase 4 step 2): the decision's question on an act: the act as acts.act_words renders its record, what a
     yes is (ACT_QUESTION), and decide_ask's close. Every byte is the engine's, the two names' or a number's."""
     first = (f" thought is what goes through your mind first, in {THINK_ASK[think]}. Nobody hears it." if think else "")
-    return (f" {act_rec.act_words(rec, asker, villager)}{ACT_QUESTION[rec['act']]}{first}"
+    later = rec["act"] == "asks" and rec["when"] == "later"
+    question = " Do you promise to bring it to them?" if later else ACT_QUESTION[rec["act"]]
+    return (f" {act_rec.act_words(rec, asker, villager)}{question}{first}"
             " answer is your own choice: yes or no.")
 
 
@@ -493,8 +495,10 @@ class Talk:
         kin = sp["id"] in self.state["families"][t["family"]]["members"]
         rec = self._talk_record(t, sp["id"])
         food = act is not None and "food" in (act["what"], act["back_what"])
+        craft = act["what"] if act and act["when"] == "later" and act["what"] not in ("food", "coin") else None
         situation = (f"{day_name(tick, TICKS_PER_DAY)}, {m // 60:02d}:{m % 60:02d}. You are at {t['place']}. "
                      f"Hunger {t['needs']['hunger']}/1000. You carry {t['inv']['food']} food and {t['inv']['coin']} coin. "
+                     + (f"You carry {t['inv'][craft]} {craft}. " if craft else "")
                      + (f"1 food costs {self._price()} coin at the stall. " if food else "")
                      + f"{sp['name']} ({sp['role']}{', your family' if kin else ''}) is here with you. "
                      f"They carry {'food' if facts[0] else 'no food'}." + (" They look hungry." if facts[1] else "")
@@ -1094,8 +1098,8 @@ class Talk:
             if self.events[eid].kind == "mind_interpret":  # engine question, no vow or shadow call
                 self._interp_said(a, agents[occ["who"]], says)
                 return rid
-            if self._contract_params() is not None:  # G2: does it promise to come to them later? read off the path,
-                # where it answers a line the player said (vow-gate: not an offer's sentence) that asks it to come
+            # A delivery request already went through the ledger. The spoken reply cannot override its decision.
+            if self._contract_params() is not None and "bring" not in occ:
                 said = occ.get("event") is not None and self.events[occ["event"]].kind == "said"
                 self._vow_file(a, agents[occ["who"]], rid, says, apart, occ.get("detail", ""), said)
             self._interp_reply(a, agents[occ["who"]], rid, says, apart)  # interpret, step 1: the shadow reading

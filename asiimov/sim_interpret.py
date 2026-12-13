@@ -18,7 +18,7 @@ from .memory import prompt_hash, tokens
 from .minds import MindReply, MindRequest, ReplayDivergence
 from .sim_base import TICKS_PER_DAY
 from .sim_talk import BUY_MOVE, TYPED_MOVE, buy_words
-from .sim_typed import YESNO_ASKS, typed_gift
+from .sim_typed import GIVES, YESNO_ASKS, typed_gift
 
 LAND_TICKS = 2  # a shadow reading lands this many ticks after its line: time enough to come back off the path
 ASK_FOOD = ("ask_food", "ask_kin")  # a villager's standing ask of the body for food, as the reading's rows hold one;
@@ -185,9 +185,16 @@ class Interpret:
         act = event.data["act"]
         gift = typed_gift(event)
         if gift and self._typed_key("hands"):
-            if gift[0] not in event.data.get("tapped", ()):
-                self._typed_give(a, t, rid, sid, *gift)
-            return
+            what, count = gift
+            if what in event.data.get("tapped", ()):
+                return
+            if what in GIVES:
+                return self._typed_give(a, t, rid, sid, what, count)
+            # A typed craft handover can settle exactly one debt, never invent a new give action.
+            n = a["inv"].get(what, 0) if count == "all" else int(count)
+            if self._settle_what(a, t["id"]) == {what: n}:
+                return self._settle_act(a, rid, t["id"])
+            return self._tw_unheld(a, t, "request", sid, rid)
         buy = act.get("act") == "offers_buy"
         move, price = (BUY_MOVE, self._price()) if buy else (TYPED_MOVE, None)
         if act != acts.from_move(move, price):

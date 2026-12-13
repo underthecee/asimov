@@ -39,6 +39,7 @@ results/raw/typed-acts/read-1.md and read-2.md). tests/test_typed_acts.py pins t
 import json
 
 from .claims import refused_x
+from .interpret import GOODS
 from .memory import prompt_hash, tokens
 from .minds import MindRequest
 from .sim_base import ASK_WAIT_TICKS, _is_int, offer_side
@@ -184,7 +185,7 @@ def typed_gift(event) -> tuple[str, str] | None:
         return hands_gives(event.data.get("read") or None)
     if event.kind == "mind_interpret":
         act = event.data.get("act") or {}
-        if act.get("act") == "gives" and act.get("when") == "now" and act.get("what") in GIVES:
+        if act.get("act") == "gives" and act.get("when") == "now" and act.get("what") in GOODS:
             return act["what"], act["count"]
     return None
 
@@ -194,8 +195,8 @@ class Typed:
         return bool(self._talk_params()[key])
 
     def _tap(self, a: dict, to: int, goods: list | None):
-        """The player's own act toward villager `to` (a chip, or a typed yes) has just handed them `goods` (food, coin
-        or both, in GIVES' order), or (None) was any other act toward them or a line said to them: kept only in a
+        """The player's act toward villager `to` (a chip or a typed yes) just handed them `goods` in GOODS' order,
+        or (None) was any other act toward them or a line said to them. Kept only in a
         `hands` world, on the player's record, until the next one or for the hour an ask waits (ASK_WAIT_TICKS),
         whichever is first. Returns what stood before, None once its hour has passed."""
         if not self._possessed(a) or not self._typed_key("hands"):
@@ -204,7 +205,7 @@ class Typed:
         marks = {k: m for k, m in p.pop("tapped", {}).items() if now < m["until"]}  # the ones still in their hour
         was = marks.pop(str(to), None)
         if goods:
-            marks[str(to)] = {"goods": [g for g in GIVES if g in goods], "until": now + ASK_WAIT_TICKS}
+            marks[str(to)] = {"goods": [g for g in GOODS if g in goods], "until": now + ASK_WAIT_TICKS}
         if marks:
             p["tapped"] = marks
         return was and was["goods"]
@@ -260,6 +261,8 @@ class Typed:
         body = self.state["agents"][self.events[sid].actor]
         r = next((e for e in self.events[m.id + 1:] if e.kind == "receipt" and e.parents[:1] == [m.id]), None)
         ok = r is not None and r.data["ok"]
+        if what not in GIVES and r is None and what not in m.data.get("tapped", ()):
+            return None  # craft goods only move for an exact settlement
         n = r.data[what] if ok and _is_int(r.data.get(what)) else body["inv"][what] if count == "all" else int(count)
         tapped = r is None and what in m.data.get("tapped", ())
         paid = self._paid_said(r if ok else self._tapped_paid(body["id"], a["id"], what, sid) if tapped else None)
@@ -277,7 +280,7 @@ class Typed:
                 continue
             if e.data["action"] == "agree":
                 return None
-            if e.data["action"] in (GIVES[what], "settle") and e.parents and self.events[e.parents[0]].kind == "act":
+            if e.data["action"] in (GIVES.get(what), "settle") and e.parents and self.events[e.parents[0]].kind == "act":
                 return e
         return None
 
