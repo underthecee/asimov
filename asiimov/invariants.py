@@ -1250,9 +1250,10 @@ class Debts:
     """part B (Steering 2026-12-11 15:35Z), followed from the log: each clause of goods while it is open (`open`, by
     (contract, clause): its by, to, due as the last `missed` moved it, and what it still owes) or broken and not
     made good (`broken`, by breach), what still owes being its terms less the gives paid toward it (receipts with
-    `toward`, `paid`). A clause on the player's own word (two-way's `tw`) is followed too, though no give pays it:
-    `settle` alone hands it over; and a broken promise to come (`come`, owing nothing; the player's half of a
-    meeting `mine`), which settle may make good (player symmetry: Debts.settle mirrors settle's pick)."""
+    `toward`, `paid`). An open clause on the player's own word (two-way's `tw`) is followed too, though no give pays
+    it while open: `settle` alone hands it over, whereas once broken it is paid as any broken debt of goods; and a
+    broken promise to come (`come`, owing nothing; the player's half of a meeting `mine`), which settle may make good
+    (player symmetry: Debts.settle mirrors settle's pick)."""
 
     def __init__(self):
         self.n, self.open, self.broken, self.paid, self.come = 0, {}, {}, {}, {}
@@ -1294,14 +1295,15 @@ class Debts:
 
     def pick(self, by: int, to: int, g: str):
         """The debt a give of good `g` by `by` to `to` pays toward, as Contracts._pay_pick picks it: the open clause
-        due soonest that still owes some `g` (never a promise to bring to a place and hour while it stands, nor one
-        on the player's own word), else the latest broken one not made good that does; (contract, clause) or None."""
+        due soonest that still owes some `g` (never a promise to bring to a place and hour while it stands, nor an open
+        clause on the player's own word), else the latest broken one not made good that does (never the player's half
+        of a missed meeting); (contract, clause) or None."""
         due = sorted((x["due"], k[0], k[1]) for k, x in self.open.items()  # (a promise to bring is kept at its place)
                      if x["by"] == by and x["to"] == to and not x["at"] and not x["tw"] and x["left"].get(g, 0) > 0)
         if due:
             return due[0][1], due[0][2]
         bids = [b for b, x in self.broken.items()
-                if x["by"] == by and x["to"] == to and not x["tw"] and x["left"].get(g, 0) > 0]
+                if x["by"] == by and x["to"] == to and not x["mine"] and x["left"].get(g, 0) > 0]
         return self.broken[max(bids)]["key"] if bids else None
 
     def settle(self, by: int, to: int) -> dict | None:

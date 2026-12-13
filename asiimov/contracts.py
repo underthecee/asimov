@@ -898,10 +898,11 @@ class Contracts:
         debts that still owe some `g`. Settle itself may hand another good first: with food due before coin, a coin
         give pays the coin clause, where settle would hand the food. That is the open clause of goods `a` owes `to`,
         due soonest, that still owes some `g`; with none, the latest word `a` broke to `to` and hasn't made good that
-        still leaves some `g` owed (never the player's half of a missed meeting, as settle's rule, nor a clause on
-        the player's own word, two-way's, kept by its own rule). A promise to bring to a place and hour (plans-2b)
-        is kept there, by its own rules, while it stands; once broken it is a debt like any other. (record or None,
-        contract, clause, breach or None, what is still owed), or None."""
+        that still leaves some `g` owed (never the player's half of a missed meeting, as settle's rule, nor an open
+        clause on the player's own word, two-way's, kept by its own rule). A promise to bring to a place and hour
+        (plans-2b) or on the player's own word (two-way) is kept by its own rules while it stands; once broken, a
+        clause of goods is a debt like any other. (record or None, contract, clause, breach or None, what is still
+        owed), or None."""
         if self._contract_params() is None:
             return None
         for r, i in self._owed(a["id"], to):
@@ -910,7 +911,7 @@ class Contracts:
                 return r, r["id"], i, None, dict(c["what"])
         for bid in reversed(self._unmended(a["id"], to)):
             left, made = self._still_owed(bid), self._breach_clause(bid)
-            if left.get(g, 0) > 0 and not made.get("mine") and "tw" not in made:
+            if left.get(g, 0) > 0 and not made.get("mine"):
                 b = self.events[bid]
                 return None, b.data["contract"], b.data["clause"], bid, left
         return None

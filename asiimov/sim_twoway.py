@@ -249,7 +249,7 @@ class TwoWay:
                 if unified:
                     return self._tw_unheld(o, w, "duplicate", line, rid)
                 return  # already owed
-        # A changed deadline or amount must not reopen a debt. Include two-way words, which _pay_pick skips.
+        # A changed deadline or amount must not reopen a debt. Open two-way words still count as active debt here.
         good = read["what"]
         if own and good in TW_GOODS and (
                 any(r["clauses"][i]["what"].get(good) for r, i in self._owed(o["id"], w["id"])) or
