@@ -30,7 +30,7 @@ from dataclasses import asdict
 from . import claims as claim_rules
 from .claims import HEARD_ATTEMPT, PASS_ATTEMPT, PLEA_ATTEMPT, PLEA_BACK_ATTEMPT, RANK, yours as claim_yours
 from .events import canonical
-from .memory import PASS_LINE, PLEA_LINE, assemble_prompt, heard_line, plea_back_line, prompt_hash
+from .memory import PASS_LINE, PLEA_LINE, assemble_prompt, heard_line, plea_back_line, prompt_hash, recall_slot
 from .contracts import PLEA_STATE
 from .minds import MindRequest, due_reply
 from .sim_base import SAY_MAX, TICKS_PER_DAY, _quotable
@@ -248,7 +248,8 @@ class Voice:
             elif claim_rules.HEARD_STATES_NOTHING:
                 view["voice"]["state"] = list(claim_rules.HEARD_STATE)
             line, attempt = heard_line(view["voice"].get("state") if come else None), HEARD_ATTEMPT
-        prompt, counts = assemble_prompt(a, st, q["k"], situation, line=line)
+        prompt, counts = assemble_prompt(a, st, q["k"], situation, line=line,
+                                         recall=recall_slot(a, st, self.events, q["k"], view))
         view = json.loads(json.dumps(view))  # the mind gets a copy
         return MindRequest(q["k"], a["id"], tick, prompt, prompt_hash(prompt), view, attempt=attempt), sum(counts.values())
 
@@ -366,7 +367,8 @@ class Voice:
             view["voice"] = {"turn": "plea_back", "with": o["id"], "plea": p.id, "state": [PLEA_STATE, answer]}
             situation = self._situation(a, view, "plea_back", plea_back_tail(o["name"], heard, answer))
             line, attempt = plea_back_line(view["voice"]["state"]), PLEA_BACK_ATTEMPT
-        prompt, counts = assemble_prompt(a, st, q["k"], situation, line=line)
+        prompt, counts = assemble_prompt(a, st, q["k"], situation, line=line,
+                                         recall=recall_slot(a, st, self.events, q["k"], view))
         view = json.loads(json.dumps(view))
         return MindRequest(q["k"], a["id"], tick, prompt, prompt_hash(prompt), view, attempt=attempt), sum(counts.values())
 

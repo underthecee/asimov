@@ -18,7 +18,7 @@ Rules:
           list built from it in _commit), and only Sim._order reads the order setting (sim.py and its parts,
           SIM_PARTS: the files Sim's own bases live in)
   prose   branch on typed facts, never search or replace rendered sentences (sim core)
-  pure    facts.py is pure: restricted imports, frozen rows, no writes through parameters or globals
+  pure    facts.py and records.py are pure: restricted imports, frozen rows, no writes through parameters or globals
   words   a decision prompt's builders (DECIDE_BUILDERS) read no player words: no `quote`, `text`, `says`, `line`
           or `words` key, no event, and no parameter of those names (Phase 4 step 2; the sim core, and every file
           DECIDE_BUILDERS names whether or not the engine imports it yet; an entry whose function is not there is
@@ -59,7 +59,7 @@ PKG = os.path.dirname(os.path.abspath(__file__))
 SIM_CORE = ("__init__.py", "sim.py", "rng.py", "params.py", "worldmap.py", "memory.py", "events.py", "replay.py", "persist.py", "verbs.py", "things.py", "goods.py", "claims.py", "contracts.py", "facts.py",
             "sim_base.py", "sim_movement.py", "sim_economy.py", "sim_sickness.py", "sim_talk.py", "sim_claims.py", "sim_player.py",
             "sim_things.py", "sim_deals.py", "sim_voice.py", "own_acts.py", "sim_choose.py", "sim_work.py", "sim_living.py", "sim_typed.py",
-            "interpret.py", "sim_interpret.py", "sim_twoway.py", "lexicon.py", "acts.py")
+            "interpret.py", "sim_interpret.py", "sim_twoway.py", "lexicon.py", "acts.py", "records.py")
 # The parts of Sim: the files its own base classes live in (the split of 2026-12-03, a pure move out of sim.py). A
 # method of Sim is a method of Sim wherever it is written, so the order rule runs on these files whole, as it does
 # on sim.py. A base of Sim defined anywhere else is a finding (sim_bases).
@@ -185,7 +185,7 @@ SET_METHODS = ("union", "intersection", "difference", "symmetric_difference", "c
 ORDERED_CONSUMERS = ("list", "tuple", "enumerate", "iter", "next", "zip")
 
 RULES = ("int", "rng", "keyed", "order", "words")
-PURE = ("facts.py",)
+PURE = ("facts.py", "records.py")
 ALL_RULES = RULES + ("prose", "pure")
 SUPPRESS = re.compile(r"#\s*lint:\s*allow\s+(\S+)(?:\s+--\s*(.*))?$")
 

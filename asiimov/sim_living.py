@@ -94,7 +94,7 @@ import json
 import re
 
 from . import claims as claim_rules
-from .memory import _fit_lines, core_section, days_named, name_days, prompt_hash, render_files, shown_relationships, tokens
+from .memory import _fit_lines, core_section, days_named, name_days, prompt_hash, recall_slot, render_files, shown_relationships, tokens
 from .facts import Between, broken, comes_owed
 from .minds import MindRequest
 from .rng import Rng
@@ -379,7 +379,7 @@ def how(kind: str, wait: bool, aims: bool = False, keep: bool = False, on=()) ->
 
 def life_prompt(agent: dict, state: dict, kind: str, wait: bool, situation: str, block: str, told=(),
                 promises=None, feel: str = "", lately: str = "", aims: bool = False, keep: bool = False,
-                on=()) -> tuple[str, dict]:
+                on=(), recall: str = "") -> tuple[str, dict]:
     """A life call's prompt: the engine's sections with people by name, the moments it waits for (or, mind-wants, the
     intentions it holds), then "# Now". Remembered days (memory.name_days): each remembered line's day as the clock line
     names it, and "# Earlier" in time order, in a world whose `memory` stake has `days`."""
@@ -400,6 +400,7 @@ def life_prompt(agent: dict, state: dict, kind: str, wait: bool, situation: str,
         **({"lately": lately} if lately else {}),
         **({"feel": feel} if feel else {}),
         **({"life": block} if block else {}),
+        **({"recall": recall} if recall else {}),
         "situation": f"# Now ({kind})\n{situation}",
     }
     if now is not None:
@@ -1037,7 +1038,8 @@ class Living:
                                      self._aims_block(a) if wanting else self._waits_block(a), told, mine,
                                      self._feel_block(a, about), self._lately(a, view["life"].get("who")), wanting,
                                      kind == "turn" and view["life"].get("kind") == PROMISE,
-                                     view["life"].get("aim_on", ()) if kind == "turn" else ())
+                                     view["life"].get("aim_on", ()) if kind == "turn" else (),
+                                     recall=recall_slot(a, self.state, self.events, kind, view))
         req = MindRequest(kind, a["id"], self.state["tick"], prompt, prompt_hash(prompt),
                           json.loads(json.dumps(view)), attempt=ATTEMPT[kind])
         return req, list(parents), sum(counts.values()), spec

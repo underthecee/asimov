@@ -89,7 +89,7 @@ class LiveRunner:
                  vows: bool = False, meet: bool = False, hearsay: bool = False, between: bool = False,
                  plans: bool = False, plans_mine: bool = False, plans_bring: bool = False, goods: dict | None = None,
                  free: bool = False, stride: int = 0, living: dict | None = None, cause: bool = False,
-                 memory_days: bool = False, memory_today: bool = False):
+                 memory_days: bool = False, memory_today: bool = False, memory_records: bool = False):
         self.out = out
         self.mind = mind
         if os.path.exists(os.path.join(out, "events.jsonl")):
@@ -102,7 +102,7 @@ class LiveRunner:
                                      meet=meet, hearsay=hearsay, between=between, plans=plans,
                                      plans_mine=plans_mine, plans_bring=plans_bring, goods=goods, free=free,
                                      stride=stride, living=living, cause=cause, memory_days=memory_days,
-                                     memory_today=memory_today)
+                                     memory_today=memory_today, memory_records=memory_records)
             self.reopened = False
         self.sim = self.run.sim
         self.intents: dict[str, dict] = {}  # intent id -> {status, tick, slot, act, event | reason}
@@ -1415,7 +1415,8 @@ def world_options(flags: dict) -> dict:
                                   get("goods_work", False), get("goods_wear", False), get("goods_split", False),
                                   get("goods_side", False)) if get("goods") else None,
                 free=get("hold_free"), stride=get("hold_stride", 0), living=living,
-                cause=get("contracts_cause"), memory_days=get("memory_days", False), memory_today=get("memory_today"))
+                cause=get("contracts_cause"), memory_days=get("memory_days", False), memory_today=get("memory_today"),
+                memory_records=get("memory_records", False))
 
 
 def core_v2_stakes(living_who: int = 0, **flags) -> dict:
@@ -1465,7 +1466,7 @@ def main(argv=None):
     ap.add_argument("--agents", type=int, default=25)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--order", choices=ORDERS, default="id", help="who acts first in a new world")
-    from .run import add_memory_args, llm_from_args
+    from .run import add_memory_args, check_memory_args, llm_from_args
     add_memory_args(ap)
     ap.add_argument("--mind", choices=["stub", "noisy", "script", "llm"], default=None,
                     help="default stub; script: the stub saying fixed sentences (test 16's blind pair); on reopen, the run's")
@@ -1708,6 +1709,7 @@ def main(argv=None):
                                       "earned; refused for any other model. None: as before the gate")
     args = ap.parse_args(argv)
     apply_sandbox(args)
+    check_memory_args(args, os.path.exists(os.path.join(args.out, "run.json")))
     args.token = token_from(args.token, args.token_file)
     if args.start_tick is not None and args.start_tick < 0:
         raise SystemExit("--start-tick is a tick from 0 on")
