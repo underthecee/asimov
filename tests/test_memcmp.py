@@ -3,7 +3,6 @@ from collections import Counter
 from dataclasses import asdict
 import io
 import json
-from pathlib import Path
 import shutil
 import subprocess
 
@@ -13,6 +12,7 @@ from asiimov import ablate, live, persist
 from asiimov.events import read_jsonl
 from asiimov.memory import prompt_hash
 from asiimov.mind_v3 import MindV3LLMMind
+from asiimov.minds import ReplayDivergence
 from scripts import memcmp as m
 from test_core_v2_unified import DAY, Script, population, script
 from test_world import scripted_core
@@ -46,6 +46,9 @@ def test_every_prompt_hash_from_records_off(tmp_path, monkeypatch):
     assert any(e.mind and e.mind["prompt_hash"] != expected[e.id] for e in off)
     assert {eid: prompt_hash(prompt) for eid, prompt in prompts.items()} == expected
     assert m.capture(off[:-1]) == rows  # live sessions close without an end event
+    off[rows[0]["event"]].mind["prompt_hash"] = "wrong"
+    with pytest.raises(ReplayDivergence, match="mismatch"):
+        m.capture(off)
     off[0].data["engine"] = "wrong"
     with pytest.raises(ValueError, match="engine mismatch"):
         m.capture(off)

@@ -75,11 +75,13 @@ def capture(events):
             player[e.tick].append({"kind": e.kind, **e.data})
     pop = genesis["population"]
     world = Sim(genesis["seed"], len(pop["agents"]), Capture(minds), genesis=pop, expected=events, order=genesis["order"])
-    world.run_until(last.tick + int(last.kind != "end"), player)
     if last.kind == "end":
+        world.run_until(last.tick, player)
         for act in player[last.tick]:
             world.take(act)
         world.finish()
+    elif len(world.events) < len(events):
+        world.run_until(last.tick + 1, player)
     require(len(world.events) == len(events) and len(rows) == len(minds), "incomplete replay")
     return [rows[e.id] for e in minds]
 
@@ -117,7 +119,8 @@ def v3_bodies(events, rows, opens, env):
     client.server = json.loads(env["ASIIMOV_LLM_BODY"])
     packed = {}
     correct = total = 0
-    require(opens and opens == sorted(opens), "missing or unordered runner opens")
+    require(rows and opens and opens == sorted(opens) and 0 <= opens[0] <= rows[0]["event"] and opens[-1] <= len(events),
+            "missing or inconsistent runner opens")
     by_id = {r["event"]: r for r in rows}
     for start, stop in zip(opens, opens[1:] + [len(events)]):
         memories = defaultdict(MindV3Memory)
@@ -180,7 +183,9 @@ def historical_worker(op, out):
         folder = out / name
         events = read_jsonl(folder / "events.jsonl")
         if op == "dump":
-            save(folder / "prompts.json", capture(events))
+            rows = capture(events)
+            save(folder / "prompts.json", rows)
+            print(f"{name} verified {len(rows)} prompt hashes")
         else:
             env = tomllib.loads(Path("deploy/fly/fly.toml").read_text())["env"]
             bodies, hits, total = v3_bodies(events, read(folder / "prompts.json"), read(folder / "opens.json"), env)
@@ -258,7 +263,7 @@ def ask(out, approved):
 
     require(verified(out) == approved, "wrong seal")
     key = os.environ.get("OPENROUTER_API_KEY")
-    require(key, "OPENROUTER_API_KEY is required")
+    require(key and key.isascii() and key.isprintable(), "a valid OPENROUTER_API_KEY is required")
     require(not (out / "replies.jsonl").exists(), "refusing to repeat a paid read")
     packs = {arm: read(out / f"{arm}.json") for arm in ARMS}
     calls = [(p, arm, packs[arm][p]) for p in read(out / "points.json") for arm in ARMS]
@@ -269,15 +274,19 @@ def ask(out, approved):
         for point, arm, body in calls:
             inp, gen = (Decimal(str(n)) for n in rates[body["model"]])
             data = json.dumps(body).encode()
-            require(inp > 0 and gen > 0 and body["max_tokens"] > 0, "missing price or token limit")
+            require(inp.is_finite() and gen.is_finite() and inp > 0 and gen > 0 and body["max_tokens"] > 0,
+                    "missing price or token limit")
             reserve = (len(data) + 512) * inp + body["max_tokens"] * gen
             require(spent + reserve <= CAP, "next call risks exceeding $0.30")
             req = urllib.request.Request("https://openrouter.ai/api/v1/chat/completions", data,
-                                         {"Content-Type": "application/json", "Authorization": "Bearer " + key})
-            with urllib.request.urlopen(req, timeout=120) as response:
-                raw = response.read().decode()
-            require(key not in raw, "credential in response")
-            reply = json.loads(raw)
+                                         {"Content-Type": "application/json"})
+            req.add_unredirected_header("Authorization", "Bearer " + key)
+            try:
+                with urllib.request.urlopen(req, timeout=120) as response:
+                    reply = json.load(response)
+            except (OSError, ValueError):
+                raise ValueError(f"provider request failed for {point}/{arm}, stopping without retry") from None
+            require(key not in json.dumps(reply), "credential in response")
             f.write(json.dumps(dict(point=point, arm=arm, reply=reply)) + "\n")
             f.flush()
             cost = Decimal(str(reply["usage"]["cost"]))

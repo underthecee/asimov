@@ -235,3 +235,25 @@ def test_serial_and_parallel_llm_logs(tmp_path, monkeypatch):
 
     monkeypatch.setattr(LLMMind, "decide", delayed)
     assert simulate(4) == serial
+
+
+def test_cli_live_and_batch_enable_records_and_refuse_retrofit(tmp_path, monkeypatch):
+    from test_core_v2_unified import launch
+
+    flags = ["--core-v2", "--memory-records"]
+    world = launch(tmp_path / "live", monkeypatch, 1, "id", *flags)
+    assert world.state["records_upto"] == 0
+    assert world.state["stakes"]["memory"]["records"] == 1
+    world.run(1)
+    world.finish()
+    write_jsonl(world.events, tmp_path / "live.jsonl")
+    batch = tmp_path / "batch"
+    monkeypatch.setattr(sys, "argv", ["run", *flags, "--agents", "25", "--days", "1", "--out", str(batch)])
+    run.main()
+    assert (tmp_path / "live.jsonl").read_bytes() == (batch / "events.jsonl").read_bytes()
+    with pytest.raises(SystemExit, match="--memory-records replaces"):
+        live.main(["--out", str(batch), "--mind-memory", "fastweight"])
+    other = tmp_path / "existing"
+    persist.start(str(other), 1, 12, StubMind()).finish()
+    with pytest.raises(SystemExit, match="was started without --memory-records"):
+        live.main(["--out", str(other), "--memory-records"])
