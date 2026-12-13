@@ -178,10 +178,12 @@ def answer_tail(who: str, quoted: str, family: str = "", ask: str = "", choice: 
 
 
 def talk_choice(answers: list, why: str | None, move: str, price, name: str, given: int, refused: int,
-                standing: str = OWE_NOTHING) -> str:
+                standing: str = OWE_NOTHING, count=None) -> str:
     """talk-1's yes-or-no part of the tail: what a yes does, the answer when only one is offered and why, and the
     record line (Steering 11:32Z), whose last sentence holds because the engine keeps no promises in talk-1."""
     does = "hands them 1 food now" if move == "asks_food" else f"sells them 1 food for {price} coin now"
+    if count:
+        does = f"hands them your chosen amount of food now (1 to {count})"
     if answers == ["yes", "no"]:
         text = f" answer is your own choice: yes or no. A yes {does}."
     elif answers == ["yes"]:
@@ -332,7 +334,7 @@ def deliberate_ask(offer, price: int = FOOD_PRICE) -> str:
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "137"  # memory.records: personal history from the committed log, off by default
+ENGINE_VERSION = "138"  # talk.declare: villager visits and quantities, off by default
 # 133 = Breach voids, a breach names the meeting clause it leaves void.
 # 132 = R4, a villager says back a newly booked promise while the conversation is still current.
 # 131 (automatic, main + 1 at merge; provisional, after held body = 130) = player symmetry, the player's own give pays what its body owes; Steering 2026-12-11 16:15Z (plan/three-cores-steering.md), keyed on nothing, after part B (whose rule Steering made general at 16:13Z, however the give arose). The player's give, by chip or by a typed line the `hands` reading reads as a gift made now, of a good its body owes the one it hands it to is paid toward that debt as a villager's is (Contracts._pay): the debt `settle` would pick of that good; partial payments add up; what is past it is a gift. A typed give of exactly what `settle` would hand stays that settle (typed-acts' rule, Steering 2026-12-10 14:52Z), its outcome as before. A line read as paying something back (`owed` yes) still moves nothing (its read failed). The listener's answer says what paid the debt, in the ledger's words (sim_typed.gift_said: how much, toward which promise's goods, what is still owed, what past it is a gift): a typed give's, a typed settle's (its tail said "handed you" before) and a chip's that the words after it speak of. invariants.Debts follows two-way clauses and broken promises to come too, so Debts.settle is settle's pick from the log: paid_violations holds a typed give of exactly settle's goods to that settle, and typed_violations leaves a paid give's ledger rule to it. Part B's first cut kept a held body's give a gift.
@@ -516,6 +518,10 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         pop = genesis if genesis is not None else generate_population(seed, n_agents)
         if "stakes" not in pop:  # recorded in genesis below, so the log carries every parameter
             pop = {**pop, "stakes": json.loads(json.dumps(DEFAULT_STAKES))}
+        if type(pop["stakes"].get("talk", {}).get("declare")) is int and pop["stakes"]["talk"]["declare"] == 0:
+            stakes = dict(pop["stakes"])
+            params = {k: v for k, v in stakes.pop("talk").items() if k != "declare"}
+            pop = {**pop, "stakes": {**stakes, **({"talk": params} if params else {})}}
         pop = assign_jobs(pop, self.rng.at)  # make-work-real: the work key's new trades, by their own keyed draws
         self.state = {"tick": 0, "market_food": OPENING_FOOD, "families": pop["families"], "agents": []}
         if pop["stakes"]:  # a world with every stake off keeps engine 17's state, hashes included
@@ -531,6 +537,9 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         if any(not (_is_int(talk[k]) and talk[k] in (0, 1)) or (talk[k] and not talk["typed"]) for k in ("answers", "hands", "buy")):
             # typed-acts, buy-words: a reading of the player's own typed line, so only where lines are typed
             raise ValueError("talk: answers, hands and buy are 0 or 1, and each needs typed")
+        if not _is_int(talk["declare"]) or talk["declare"] not in (0, 1) or (
+                talk["declare"] and not (talk["acts"] and talk["sayback"])):
+            raise ValueError("talk key declare needs acts and sayback")
         if not (_is_int(talk["acts"]) and talk["acts"] in (0, 1)) or (talk["acts"] and talk["consent"] != "private"):
             # acts (Phase 4 step 2): the decision is the private one, made from the act's record
             raise ValueError("talk: acts is 0 or 1, and only the private decision decides from an act (consent private)")
@@ -800,6 +809,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 asks = tell_ask(sp["name"], len(telling) if spent else 0)
             known += self._pending_ask_fact(f, a, sp)
             free = len(known) + len(asks)
+            if self._declaring() and "move" not in occ and parents:
+                view["declare"] = self._declare_view(a, sp, occ, parents[0], {}, f)
             if off:  # deal-1: a keyed offer. Its answer is made already (the roll when it landed); what can still
                 # stop it is checked here, live, from the state the prompt shows, and the mind only words it
                 why = self._offer_limit(sp, a, off["gives"], off["gets"])
@@ -822,6 +833,9 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                     choice = offer_choice(None if why is not None else off["answer"], OFFER_WHY.get(why), sp["name"],
                                           give, want, rec["yes"], rec["no"], standing=st)
                     tail = offer_tail(sp["name"], give, want, fam, choice)
+            elif "come_asked" in occ:
+                ledger_in = True
+                choice = "".join(" " + x for x in self._ledger_said(f, a, sp))
             elif "bring" in occ:
                 ledger_in = True
                 choice = "".join(" " + x for x in self._ledger_said(f, a, sp)) + {
@@ -841,10 +855,15 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                         if answers == ["yes"]:
                             view["typed"]["buy"]["quote"] = quote_line(price)
                 rec = self._talk_record(a, sp["id"])
-                ask = ("is asking you for 1 food" if move == "asks_food"
+                n = 1
+                if self._declaring() and move == TYPED_MOVE and "interpret" in occ:
+                    n = int(self.events[occ["interpret"]].data["act"]["count"])
+                    view["declare"] = self._declare_view(a, sp, occ, parents[0], view["deal"], f)
+                ask = (f"is asking you for {n} food" if move == "asks_food"
                        else f"is offering {price} coin for 1 of your food")
                 slot = True
-                choice = talk_choice(answers, why, move, price, sp["name"], rec["yes"], rec["no"], standing=st)
+                choice = talk_choice(answers, why, move, price, sp["name"], rec["yes"], rec["no"], standing=st,
+                                     count=view.get("declare", {}).get("count"))
             elif self._talk_params()["typed"] and (gift := self._gift_line(a, parents[0] if parents else None)):
                 # the refused gift (Steering 2026-12-11 04:52Z): a line the `hands` reading read as a gift made now
                 # gets no food-ask decision (no held yes, no hearing, so no promise to the giver). The tail holds what
@@ -998,7 +1017,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         prompt, counts = assemble_prompt(a, self.state, kind, situation, actions=actions, recall=recall,
                                          move=kind == "answer" and bool(view.get("answers")),
                                          gives=kind == "answer" and bool(view.get("gives")), tell=tell, told=heard,
-                                         states=states, promises=mine, own=own, feel=feel, lately=lately, aims=aims, agenda=agenda)
+                                         states=states, promises=mine, own=own, feel=feel, lately=lately, aims=aims,
+                                         agenda=agenda, declare=view.get("declare"))
         if kind == "answer" and told:  # text-1: the same prompt with each thing a hearing can find stated in the tail
             # (each fits "Here:" to its own room, on a copy: what the request's own prompt showed stays the view's)
             told = {g: assemble_prompt(a, self.state, kind, fit(t), tell=tell, told=heard, states=states, recall=recall,
@@ -1215,6 +1235,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 if b is not None and "interpret" not in b and (_parse(reply) or {}).get(BUY_KEY) == BUY_VALUES[1]:  # buy-words: the line was
                     # read as a buy, so this answer is the sale's: what it could be, and what it rests on, as a chip's
                     data["offered"], data["deal"] = b["answers"], {k: v for k, v in b.items() if k not in ("answers", "yes")}
+            if req.kind == "answer" and req.view.get("declare"):
+                data["declare"] = req.view["declare"]
             if req.kind == "answer" and "agenda" in req.view:
                 data["agenda"] = req.view["agenda"]
             if req.kind == "answer" and "tell" in req.view:  # relay-1: whom its `tell` could name
@@ -1926,7 +1948,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                     self._told(a, b, holder["event"], holder["relay"])
                     return self._end_step(a, author, True, "told")
                 rid = self._trade(a, b, holder["event"]) if do == "trade" else \
-                    self._give(a, b, do, holder["event"], pay=True)  # part B: a give of what it owes pays it (the player's too)
+                    self._give(a, b, do, holder["event"], n=holder.get("count"), pay=True)  # part B: a give of what it owes pays it (the player's too)
                 return self._end_step(a, author, self.events[rid].data["ok"], self.events[rid].data["why"])
         holder["left"] -= 1
         if holder["left"] <= 0:  # activities and avoid are done when their time is up; the rest ran out of it
@@ -2088,7 +2110,11 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         parents = [occ["event"]] if occ["event"] is not None else []
         if "interpret" in occ:
             parents.append(occ["interpret"])
+        if "come_asked" in occ:
+            view["occasion"].update(come_asked=occ["come_asked"], interpret=occ["interpret"])
         if "bring" in occ:
+            if "draft" in occ:
+                view["occasion"]["decision"] = occ["decision"]
             view["occasion"]["bring"] = occ["bring"]
             parents.append(occ["decision"])
         if occ["why"] == "spoken":  # say-3: its own kind, words and what it does next; no action menu
@@ -2169,6 +2195,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             a["intent"] = {"goal": goal, "steps": steps, "i": 0, "event": iid, "tick": self.state["tick"],
                            "left": STEP_TICKS.get(steps[0]["do"], DEFAULT_STEP_TICKS)}
         elif first:
+            if "count" in out and self.events[eid].kind == "mind_turn":
+                first["count"] = out["count"]
             a["override"] = {**first, "event": eid, "left": STEP_TICKS.get(first["do"], DEFAULT_STEP_TICKS)}
 
     def _do_wait(self, a: dict, eid: int, action: str, target):

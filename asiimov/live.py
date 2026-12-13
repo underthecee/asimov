@@ -1320,7 +1320,7 @@ def model_window(c, timeout: float = 5.0) -> dict | None:
 
 def talk_params(consent: str | None, typed: bool, think: int = 0, answers: bool = False,
                 hands: bool = False, buy: bool = False, interpret: bool = False, twoway: bool = False,
-                acts: bool = False, sayback: bool = False) -> dict | None:
+                acts: bool = False, sayback: bool = False, declare: bool = False) -> dict | None:
     """A new world's talk parameters as genesis records them: only what was asked for, so a world started with
     neither flag has none and is a default world (its log is engine 35's but for the engine field). A held world
     (consent private, or typed) also states where "They look hungry" starts (text-1, ruling (b))."""
@@ -1330,7 +1330,7 @@ def talk_params(consent: str | None, typed: bool, think: int = 0, answers: bool 
     if think:  # think-1: only when asked for, as the others
         talk["think"] = think
     for key, on in (("answers", answers), ("hands", hands), ("buy", buy), ("interpret", interpret),
-                    ("twoway", twoway), ("acts", acts), ("sayback", sayback)):
+                    ("twoway", twoway), ("acts", acts), ("sayback", sayback), ("declare", declare)):
         if on:
             talk[key] = 1
     return talk or None
@@ -1405,7 +1405,7 @@ def world_options(flags: dict) -> dict:
         living.update({k: True for k in ("aim_on", "persistence", "plan_steps", "proactive") if get("living_" + k)})
     return dict(talk=talk_params(get("consent"), get("typed"), get("think", 0), get("typed_answers"),
                                  get("typed_hands"), get("typed_buy"), get("interpret"), get("twoway"),
-                                 acts=get("talk_acts"), sayback=get("sayback")),
+                                 acts=get("talk_acts"), sayback=get("sayback"), declare=get("talk_declare")),
                 things=json.loads(json.dumps(THING_DEFAULTS)) if get("things") else None, hold=get("hold"),
                 relay=get("relay"), voice=get("relay_voice"), contracts=get("contracts"), come=get("relay_come"),
                 propose=get("contracts_propose"), vows=get("contracts_vows"), meet=get("meet_work"),
@@ -1657,6 +1657,8 @@ def main(argv=None):
                          "your ask for food, a buy (by chip or typed) or a keyed offer is made by the villager's mind from "
                          "the engine's record of the act, never from your words; an offer is answered the tick after. Not "
                          "part of --sandbox")
+    ap.add_argument("--talk-declare", action="store_true",
+                    help="with --talk-acts and --sayback, villagers declare visits and gift quantities")
     ap.add_argument("--sayback", action="store_true",
                     help="with --twoway and --typed-answers, read player lines on the reply path and require "
                          "a typed yes before booking a promise, meeting or visit. Off by default")
@@ -1763,6 +1765,8 @@ def main(argv=None):
         raise SystemExit("--sayback needs --twoway and --typed-answers")
     if args.twoway and not (args.interpret and args.contracts):
         raise SystemExit("--twoway goes with --interpret and --contracts: it books what the reading reads")
+    if args.talk_declare and not (args.talk_acts and args.sayback):
+        raise SystemExit("--talk-declare needs --talk-acts and --sayback")
     if args.talk_acts and args.consent != "private":
         raise SystemExit("--talk-acts goes with --consent private: only the private decision decides from an act")
     if (args.hear_url or args.hear_model) and (kind != "script" or not (args.hear_url and args.hear_model)):
@@ -1888,6 +1892,8 @@ def main(argv=None):
         raise SystemExit(f"{args.out} was started without --sayback; it applies to a new world")
     if args.twoway and not params["twoway"]:
         raise SystemExit(f"{args.out} was started without --twoway; it applies to a new world")
+    if args.talk_declare and not params["declare"]:
+        raise SystemExit(f"{args.out} was started without --talk-declare; it applies to a new world")
     if args.talk_acts and not params["acts"]:
         raise SystemExit(f"{args.out} was started without --talk-acts; it applies to a new world")
     if kind == "llm" and params["typed"]:  # the minds arm hears as the script arm does: its own call, on its own model

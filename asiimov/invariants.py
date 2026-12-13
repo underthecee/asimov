@@ -7,7 +7,7 @@ violation strings instead of raising, so a long run can report every one it hits
 import json
 from collections import Counter
 
-from . import records
+from . import declare, records
 from .memory import contract_ancestors
 
 from .claims import COME_ASK, CUT, RANK, WORDS, day_number, refused_x, words
@@ -29,13 +29,13 @@ from .sim import (
 from .sim_base import SAY_MAX, _quotable
 from .sim_economy import FARMER_SELL_PRICE, FOOD_PRICE, MARKET_KEEP_DAYS, OPENING_FOOD, food_price, market_cap
 from .sim_deals import OFFER_ATTEMPTS
-from .sim_talk import LINE_ATTEMPTS, buy_words, quote_line
+from .sim_talk import LINE_ATTEMPTS, TALK_DEFAULTS, buy_words, quote_line
 from .acts import from_interpret, from_move, from_offer
 from .sim_voice import plea_back_says, plea_says
-from .interpret import INTERPRET_LINE, NO_PLACE, parse, places
+from .interpret import DAY, HOUR, INTERPRET_LINE, INTERPRET_REPLY, NO_PLACE, parse, places
 from .memory import prompt_hash
 from .sim_typed import YESNO_ATTEMPT, sayback_prompt, typed_gift
-from .sim_twoway import HOUR_TICKS, TW_GOODS, TW_WHY, TW_WINDOWS, tw_anchor, tw_draft, tw_question
+from .sim_twoway import HOUR_TICKS, TW_GOODS, TW_WHY, TW_WINDOWS, tw_anchor, tw_draft, tw_question, tw_slots
 from .things import FIXTURES, GROWN, THINGS
 from .worldmap import REACH, SEE, near, on_map, own_tiles, place_at, slot, tile_at, travel_ticks
 
@@ -356,6 +356,247 @@ def thing_violations(sim: Sim, things: Things) -> list[str]:
     return out
 
 
+def _declared_move(events, act, expected):
+    stakes = events[0].data.get("population", {}).get("stakes", {})
+    cap = min(3, stakes.get("contracts", {}).get("max_food", 3))
+    return (stakes.get("talk", {}).get("declare") and expected == from_move("asks_food")
+            and isinstance(act, dict) and act.get("count") in tuple(map(str, range(1, cap + 1)))
+            and act == {**expected, "count": act["count"]})
+
+
+def _declaration(events, effect):
+    """Resolve a causal citation in both directions, including the speaker and the original occasion."""
+    did = effect.data.get("declared")
+    if type(did) is not int or did not in effect.parents or not 0 <= did < effect.id:
+        return None
+    ev = events[did]
+    if (ev.kind == "declared" and len(ev.parents) == 2 and all(type(i) is int and 0 <= i < did for i in ev.parents)
+            and ev.actor == effect.actor and ev.tick == effect.tick and effect.parents
+            and ev.data.get("line") == effect.parents[0] and ev.data.get("by") == effect.actor
+            and ev.data.get("to") == effect.data.get("with", effect.data.get("to"))):
+        return ev
+
+
+def _declared_gift(events, deal, dec, spare):
+    """Both the current request and the decision (possibly held from a prior request) bound a gift."""
+    n = deal.data.get("food")
+    if type(n) is not int or not 1 <= n <= min(3, spare):
+        return False
+    if not dec:
+        return n == 1
+    ans = events[dec.parents[0]]
+    terms = ans.data.get("deal", {})
+    sid, mid, yes = dec.data.get("line"), terms.get("interpret"), terms.get("decided")
+    if not all(type(i) is int and 0 <= i < ans.id for i in (sid, mid, yes)):
+        return False
+    decision = events[yes]
+    return (dec.data.get("act") == "give" and dec.data.get("count") == n and ans.parents == [sid, mid]
+            and deal.parents == [sid, ans.id, yes, dec.id] and terms.get("move") == "asks_food"
+            and "withheld" not in terms and decision.kind == "mind_decide" and decision.actor == deal.actor
+            and decision.data.get("with") == deal.data["to"] and _field(decision, "answer") == "yes"
+            and _interpreted_move(events, ans, terms)
+            and all(_declared_move(events, act, from_move("asks_food")) and n <= int(act["count"])
+                    for act in (decision.data.get("act"), events[mid].data.get("act"))))
+
+
+def _declared_contract(events, con):
+    """Reconstruct a delivery from the private yes, or a visit from the answer and the world's clock."""
+    pop = events[0].data["population"]
+    stakes, d = pop["stakes"], con.data
+    if not stakes.get("talk", {}).get("declare") or con.origin != "rule" or len(d["clauses"]) != 1 \
+            or len(con.parents) < 3 or not all(type(i) is int and 0 <= i < con.id for i in con.parents):
+        return False
+    sid, mid, *rest = con.parents
+    said, reading = events[sid], events[mid]
+    who, to = con.actor, said.actor
+    if (said.kind != "said" or said.data.get("with") != who or _tw_speech_hold(events, said, who) is None
+            or reading.kind != "mind_interpret" or reading.actor != who or reading.parents != [sid] or not reading.mind
+            or reading.mind.get("finish_reason") in ("error", "late", "length")
+            or reading.data.get("line") != sid or reading.data.get("listener") != who or reading.data.get("speaker") != to
+            or not said.tick == reading.tick == reading.data.get("filed")
+            or reading.data.get("attempt") != INTERPRET_LINE or d.get("twoway") != mid
+            or d.get("parties") != [who, to] or d.get("with") != to or d.get("said") != said.data["text"]
+            or "confirmed" in d or _tw_released(events, said, con.id)
+            or any(x.kind in ("ask", "unheld", "contract") and sid in x.parents for x in events[sid + 1:con.id])):
+        return False
+    terms = _tw_terms(events, said, reading, who, unified=True)
+    if not terms:
+        return False
+    agents, rd, clauses, r3 = terms
+    dec = _declaration(events, con)
+    if dec and ("refused" in dec.data or "proposed" in d):
+        return False
+    if rd["what"] in TW_GOODS:
+        yes = events[rest[0]]
+        if (not _tw_decision(events, yes) or yes.parents != [sid, mid] or _field(yes, "answer") != "yes"
+                or yes.mind["finish_reason"] in ("error", "late", "length") or d.get("unsaid") != r3.get("unsaid")):
+            return False
+        n = int(rd["count"])
+        if dec:
+            k = dec.data.get("count")
+            if (rest != [yes.id, dec.id] or dec.data.get("act") != "promise" or type(k) is not int or not 1 <= k <= n
+                    or events[dec.parents[0]].parents != [sid, yes.id]):
+                return False
+            clauses[0]["what"] = {rd["what"]: k}
+        elif ("declared" in d or not d.get("proposed") or rest != [yes.id] or n < 2 or not any(
+                x.kind == "mind_answer" and x.actor == who and x.parents == [sid, yes.id] and x.tick == con.tick
+                and (x.mind["finish_reason"] in ("error", "late", "length") or _field(x, "count") is None)
+                for x in events[yes.id + 1:con.id])):
+            return False
+        return d["clauses"] == clauses
+    if (not dec or rest != [dec.id] or dec.data.get("act") != "come" or "unsaid" in d
+            or (rd["act"], rd["by"], rd["what"]) != ("proposes", "listener", "visit")
+            or any(x.kind == "mind_decide" and sid in x.parents for x in events[sid + 1:con.id])):
+        return False
+    ans = events[dec.parents[0]]
+    read = dec.data.get("read", {})
+    if (ans.parents != [sid, mid] or _field(ans, "action") != "come" or _field(ans, "tell") not in (None, "nobody")
+            or read != {k: _field(ans, k) for k in declare.SLOTS} or read["day"] not in DAY or read["hour"] not in HOUR
+            or read["where"] not in ans.data.get("declare", {}).get("where", ())):
+        return False
+    slots = tw_slots(agents[who], agents[to], read, ans.data.get("filed", ans.tick), con.tick,
+                     events[0].data["map"]["places"], stakes["contracts"].get("max_days", CONTRACT_DEFAULTS["max_days"]))
+    c = d["clauses"][0]
+    return (not isinstance(slots, str) and (c.get("place"), c.get("at"), c.get("due"), c.get("tw")) == slots
+            and (c.get("by"), c.get("to"), c.get("kind"), c.get("what"), c.get("state")) == (who, to, "come", {}, "open"))
+
+
+def _food_event(food, e, events):
+    """Reconstruct holdings from genesis and transfers, independent of the giver's claimed spare."""
+    k, a, d = e.kind, e.actor, e.data
+    if k == "fire":
+        for i in events[0].data["population"]["families"][d["family"]]["members"]:
+            food[i] = 0
+    elif k in ("produce", "used"):
+        food[a] += d.get("food", 0)
+    elif k == "eat":
+        food[d.get("household", a)] -= 1
+    elif k == "sell":
+        food[a] -= d["food"]
+    elif k == "deal" and d["ok"]:
+        n = d.get("food", 0) + d.get("gives", {}).get("food", 0) - d.get("gets", {}).get("food", 0)
+        food[d["from"]] -= n
+        food[d["to"]] += n
+    elif k in ("kept", "mended"):
+        n = _moved(events, d).get("food", 0)
+        food[a] -= n
+        food[d["to"]] += n
+    elif k == "plea" and d["yes"] and d["rule"] == "lend":
+        food[a] += 1
+        food[d["to"]] -= 1
+    elif k == "receipt" and d["ok"]:
+        action = d["action"]
+        if action == "buy_food":
+            food[a] += d["food"]
+        elif action in ("ask_food", "ask_kin", "buy_from", "steal"):
+            food[a] += 1
+            food[d.get("victim", d.get("to"))] -= 1
+        elif action in ("give_food", "barter") and "food" in d:
+            food[a] -= d["food"]
+            food[d["to"]] += d["food"]
+
+
+def declared_violations(events, start=0, carry=None):
+    """D1–D8. Follow the log independently, carrying possession, outstanding visits and effect citations."""
+    if not events:
+        return []
+    state = {} if carry is None else carry
+    if not state:
+        talk = events[0].data.get("population", {}).get("stakes", {}).get("talk", {})
+        state.update(on=talk.get("declare"), minimum=talk.get("min_food", TALK_DEFAULTS["min_food"]),
+                     body=None, visits={}, pending={}, n=0)
+        if state["on"]:
+            state["food"] = [a["start"]["food"] for a in events[0].data["population"]["agents"]]
+    if not state["on"]:
+        return [f"event {e.id}: declaration without stake" for e in events[start:] if e.kind == "declared"]
+    visits, pending, out = state["visits"], state["pending"], []
+    for e in events[state["n"]:]:
+        d = e.data
+        state["n"] = e.id + 1
+        if e.kind == "deal" and d["ok"] and d["move"] == "asks_food":
+            spare = state["food"][e.actor] - state["minimum"] + 1
+            if not _declared_gift(events, e, _declaration(events, e), spare):
+                out.append(f"event {e.id}: D5 gift outside the private decision or live spare")
+                if type(d.get("food")) is not int:
+                    continue
+        _food_event(state["food"], e, events)
+        if e.kind == "possess":
+            state["body"] = e.actor
+        elif e.kind == "release":
+            state["body"] = None
+        elif e.kind in ("kept", "breach"):
+            visits.pop((d["contract"], d["clause"]), None)
+        elif e.kind == "mind_vow" or e.kind == "mind_interpret" and d.get("attempt") == INTERPRET_REPLY:
+            out.append(f"event {e.id}: D1 legacy reading")
+        elif e.kind == "declared":
+            sid = d.get("line")
+            if (len(e.parents) != 2 or not all(type(i) is int and 0 <= i < e.id for i in e.parents)
+                    or type(sid) is not int or not 0 <= sid < e.id):
+                out.append(f"event {e.id}: D7 invalid declaration parents")
+                continue
+            ans, rep = (events[i] for i in e.parents)
+            offer = ans.data.get("declare", {})
+            if (e.origin != "rule" or ans.kind != "mind_answer" or ans.origin != "mind" or not ans.mind or ans.parents[:1] != [sid]
+                    or ans.mind["finish_reason"] in ("error", "late", "length") or events[sid].kind != "said"
+                    or rep.kind != "reply" or rep.parents != [ans.id] or rep.data.get("with") != d.get("to")
+                    or not ans.actor == rep.actor == e.actor == d.get("by") == events[sid].data.get("with")
+                    or not ans.tick == rep.tick == e.tick or events[sid].actor != d.get("to")):
+                out.append(f"event {e.id}: D7 invalid declaration source")
+                continue
+            if "refused" in d:
+                if d["refused"] not in declare.REFUSALS and d["refused"] not in {"slot:" + k for k in TW_WHY}:
+                    out.append(f"event {e.id}: D7 unknown refusal")
+                continue
+            if any(x.kind == "mind_decide" and sid in x.parents and _field(x, "answer") != "yes"
+                   for x in events[sid + 1:e.id]):
+                out.append(f"event {e.id}: D4 private refusal overridden")
+            k = d.get("count")
+            if (d["to"] != state["body"] or d["by"] == state["body"] or _tw_released(events, events[sid], e.id)
+                    or not (d.get("act") == "come" and "come" in offer.get("actions", ()) and not rep.data.get("apart")
+                            or d.get("act") in ("give", "promise") and type(k) is int and type(_field(ans, "count")) is int
+                            and k == _field(ans, "count") and 1 <= k <= offer.get("count", 0))):
+                out.append(f"event {e.id}: D7 declaration outside the offer")
+            pending[e.id] = "deal" if d.get("act") == "give" else "contract"
+        elif e.kind in ("contract", "deal"):
+            dec = _declaration(events, e)
+            refs = [i for i in e.parents if type(i) is int and 0 <= i < e.id and events[i].kind == "declared"]
+            if ("declared" in d or refs) and (not dec or refs != [dec.id] or (
+                    pending.pop(dec.id, None) != e.kind if d.get("ok", True) else
+                    not dec.data.get("refused") or d.get("why") != dec.data["refused"])):
+                out.append(f"event {e.id}: D7 invalid or repeated declaration effect")
+            if dec and e.kind == "deal" and d["ok"] and d.get("move") != "asks_food":
+                out.append(f"event {e.id}: D5 declaration on a different move")
+            if dec and e.kind == "contract" and not _declared_contract(events, e):
+                out.append(f"event {e.id}: D2/D6 invalid declared contract")
+            for i, c in enumerate(d.get("clauses", ())):
+                pair = c["by"], c["to"]
+                if c["kind"] == "come":
+                    if pair[1] == state["body"] and pair[0] != state["body"]:
+                        if not dec:
+                            out.append(f"event {e.id}: D2/D3 visit without the listener's independent declaration")
+                        if pair in visits.values():
+                            out.append(f"event {e.id}: D3 visit already open")
+                    if c["state"] == "open":
+                        visits[e.id, i] = pair
+                elif not dec and "twoway" in d and (d.get("proposed") or c["to"] == state["body"]):
+                    single = (list(c["what"].values()) == [1] and len(e.parents) == 3
+                              and _tw_decision(events, events[e.parents[2]], e))
+                    if not (single or _declared_contract(events, e)):
+                        out.append(f"event {e.id}: D6 delivery differs from its decision")
+        elif e.kind == "receipt" and d["action"] in ("give_food", "give_coin") and e.parents:
+            turn = events[e.parents[0]]
+            if turn.kind == "mind_turn" and "count" in turn.data and _field(turn, "count") is not None:
+                k = _field(turn, "count")
+                if d["why"] == "started" or not d["ok"] and d["why"] in ("not in talk", "no target named", "no such person"):
+                    continue
+                if not (not d["ok"] and d["why"] == "count" or d["ok"] and type(k) is int
+                        and 1 <= k <= turn.data["count"] and d.get(d["action"][5:]) == k):
+                    out.append(f"event {e.id}: D8 give differs from its turn")
+    if carry is None or events[-1].kind == "end":
+        out.extend(f"event {i}: D7 declaration without effect" for i in pending)
+    return out
+
+
 def _interpreted_move(events, mind, deal) -> bool:
     """A direct private decision or answer cites the exact typed line and the ledger act that opened it."""
     if len(mind.parents) != 2 or not all(type(i) is int and 0 <= i < mind.id for i in mind.parents):
@@ -364,7 +605,9 @@ def _interpreted_move(events, mind, deal) -> bool:
     expected = from_move(deal.get("move"), deal.get("price"))
     return (line.kind == "said" and "move" not in line.data and reading.kind == "mind_interpret"
             and reading.parents == [line.id] and reading.actor == mind.actor and reading.tick == line.tick
-            and expected is not None and reading.data.get("act") == expected
+            and expected is not None and (reading.data.get("act") == expected
+                 or _declared_move(events, reading.data.get("act"), expected))
+            and (mind.kind != "mind_decide" or mind.data.get("act") == reading.data.get("act"))
             and (mind.kind == "mind_decide" or deal.get("interpret") == reading.id))
 
 
@@ -460,7 +703,11 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
         if said is None or (("move" in said.data or d["move"] not in ("asks_food", "wants_to_buy_food")) if typed
                             else said.data.get("move") != d["move"]):
             out.append(f"event {e.id}: deal without a line said with its move")
-        if d.get("food") != 1 or e.actor != d["from"] or d["from"] == d["to"] or d["from"] == possessed \
+        dec = _declaration(events, e)
+        counted = (dec and d["move"] == "asks_food" and dec.data.get("act") == "give" and "refused" not in dec.data
+                   and d.get("food") == dec.data.get("count") and type(d["food"]) is int and 1 <= d["food"] <= 3
+                   and events[0].data["population"]["stakes"].get("talk", {}).get("declare"))
+        if not (d.get("food") == 1 or counted) or e.actor != d["from"] or d["from"] == d["to"] or d["from"] == possessed \
                 or (typed and ("coin" in d) != bought):
             out.append(f"event {e.id}: deal {d}")
         if mind is None or mind.actor != d["from"]:
@@ -1014,7 +1261,7 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
         if e.kind in ("kept", "breach", "missed"):
             held, fresh = whose[e.id]
             con = events[e.parents[0]]  # contract-2: a promise a villager proposed is never a player's own word
-            own = held and con.actor == e.actor and not con.data.get("proposed")
+            own = held and con.actor == e.actor and not con.data.get("proposed") and "declared" not in con.data
             by = events[e.parents[-1]]
             # typed-acts: or by the reading of its typed gift of exactly what it owed (typed_violations holds it to that)
             by_rule = (by.kind, by.data.get("action")) != ("act", "settle") \
@@ -1104,6 +1351,8 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
             # A villager's delivery needs its private yes. Player commitments in Say-Back need the typed yes.
             stakes = events[0].data["population"].get("stakes", {})
             confirm = stakes.get("talk", {}).get("sayback")
+            if ("declared" in d or d.get("proposed")) and _declared_contract(events, e):
+                continue
             if d.get("proposed"):
                 if len(e.parents) != 3 or type(e.parents[2]) is not int or not 0 <= e.parents[2] < e.id \
                         or not _tw_decision(events, events[e.parents[2]], e):
@@ -2249,7 +2498,8 @@ def cause_violations(events: list[Event], start: int = 0, carry: dict | None = N
         con = events[key[0]] if isinstance(key[0], int) and 0 <= key[0] < len(events) else None
         cls = con.data.get("clauses") or [] if con is not None and con.kind == "contract" else []
         cl = cls[key[1]] if isinstance(key[1], int) and 0 <= key[1] < len(cls) else None
-        return cl is not None and cl["by"] == body == con.actor and not con.data.get("proposed")
+        return (cl is not None and cl["by"] == body == con.actor and not con.data.get("proposed")
+                and "declared" not in con.data)
     for e in events[c["n"]:]:
         d, rep = e.data, e.id >= start
         bad = None
@@ -2315,7 +2565,7 @@ def cause_violations(events: list[Event], start: int = 0, carry: dict | None = N
             # a player's half of a meeting (plans-2a) or a player's own word (Contracts._own_word): its no-show is the
             # engine's verdict on the player, and no villager decided it
             players = cl is not None and (bool(cl.get("mine")) or cl["by"] == c["held"] == con.actor
-                                          and not con.data.get("proposed"))
+                                          and not con.data.get("proposed") and "declared" not in con.data)
             r = decided.get(key)
             if players:
                 if r is not None or "cause" in d:
@@ -2396,7 +2646,10 @@ def acts_violations(events: list[Event], start: int = 0, carry: dict | None = No
                         or src.data.get("with") != e.actor or "later" in src.data \
                         or from_offer(src.data.get("gives"), src.data.get("gets")) != d["act"]:
                     bad = "an offer's decision that isn't its terms' record, from the offer"
-            elif d.get("attempt") not in LINE_ATTEMPTS or d["act"] != from_move(d.get("move"), d.get("price")) \
+            elif d.get("attempt") not in LINE_ATTEMPTS or not (
+                    d["act"] == from_move(d.get("move"), d.get("price"))
+                    or src is not None and "move" not in src.data and _declared_move(
+                        events, d["act"], from_move(d.get("move"), d.get("price")))) \
                     or src is None or src.kind != "said" or src.actor != d.get("with") \
                     or src.data.get("with") != e.actor or "t1" in d:
                 bad = "a line's decision that isn't its move's record, from the line"
@@ -2796,10 +3049,15 @@ def sayback_violations(events: list[Event], start: int = 0) -> list[str]:
         con = events[cid] if type(cid) is int and 0 <= cid < e.id else None
         c = con.data["clauses"][0] if con is not None and con.kind == "contract" else None
         rid = None if c is None else con.data["vow"] if "vow" in con.data else con.data.get("bring")
+        agents = None
+        if con and "declared" in con.data and _declared_contract(events, con):
+            rid = events[con.data["declared"]].parents[1]
+            pop = events[0].data["population"]
+            agents = {i: {**a, "home": pop["families"][a["family"]]["home"]} for i, a in enumerate(pop["agents"])}
         ok = (type(rid) is int and set(d) == {"to", "says", "contract", "turn"} and e.parents == [cid]
               and e.id == cid + 1 and e.tick == con.tick and e.origin == "rule"
               and (e.actor, d["to"]) == (c["by"], c["to"]) == (con.actor, con.data["with"])
-              and bodies.get(e.id) == d["to"] and d["says"] == sayback_says(c, e.tick, TICKS_PER_DAY)
+              and bodies.get(e.id) == d["to"] and d["says"] == sayback_says(c, e.tick, TICKS_PER_DAY, agents)
               and not any(sayback_intervenes(x) and x.actor in (e.actor, d["to"]) for x in events[rid + 1:cid]))
         if not ok:
             out.append(f"event {e.id}: a line said back {d} that is not its booking's")
@@ -3523,6 +3781,7 @@ class Checker:
         self._feel: dict = {}  # living-3: what the log gives each villager to feel (feel_violations)
         self._wants: dict = {}  # mind-wants: the intentions the log gives each villager (wants_violations)
         self._cause: dict = {}  # Phase 4 step 1: the promises put to villagers and decided (cause_violations)
+        self._declared: dict = {}
         self._acts: dict = {}  # Phase 4 step 2: the decisions on acts (acts_violations)
         self._stride: dict = {}  # stride-1: what the held body has kept of its real-time walking (stride_violations)
         self.things = Things(sim)  # things-1: the ledger of things, followed from the log
@@ -3616,6 +3875,9 @@ class Checker:
         if self._cause["on"]:
             out += cause_note_violations(sim, n0)
         out += acts_violations(sim.events, n0, self._acts)
+        out += declared_violations(sim.events, n0, self._declared)
+        if self._declared["pending"]:
+            out.append("D7 declaration without a same-tick effect")
         out += release_violations(sim.events, n0, self._released)
         if [a["traits"] for a in sim.state["agents"]] != self.traits:
             out.append("a mind changed someone's traits")

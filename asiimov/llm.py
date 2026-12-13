@@ -107,6 +107,7 @@ def schema_for(req: MindRequest) -> dict:
         else:
             props = {"thought": s, "say_to": {"type": "string", "enum": [*lf["say_to"], _NOBODY]}, "say": s,
                      "action": {"type": "string", "enum": list(lf["offer"])}, "target": names,
+                     **({"count": {"type": "integer", "minimum": 1, "maximum": lf["count"]}} if "count" in lf else {}),
                      **({"wait_for": {"type": "string", "enum": [*_WAITS, "nothing"]}, "wait_who": names, "wait_do": s}
                         if lf["wait"] else {}),
                      **({"aim_who": names, "aim": s} if lf.get("aims") else {}),  # mind-wants: an intention
@@ -125,14 +126,21 @@ def schema_for(req: MindRequest) -> dict:
         tell = req.view.get("tell")
         states = req.view.get("hands", [])  # contract-1: a fact the answer opens with, a field of one value
         opens = req.view.get("opens", [])  # relay-3b (A): what it drew about the speaker's request to come, first
-        if first is None and not tell and not states and not opens and "agenda" not in req.view:
+        menu = req.view.get("declare", {})
+        if not menu and first is None and not tell and not states and not opens and "agenda" not in req.view:
             return base
         props = {k: {"type": "string", "enum": [v]} for k, v in [*opens, *req.view.get("tells", []), *states]}
         if first is not None:
             props[first] = {"type": "string", "enum": list(req.view["answers" if first == "answer" else "gives"])}
+        if "count" in menu:
+            props["count"] = {"type": "integer", "minimum": 1, "maximum": menu["count"]}
+        if "actions" in menu:
+            from .interpret import DAY, HOUR
+            for k, values in (("action", menu["actions"]), ("day", DAY), ("hour", HOUR), ("where", menu["where"])):
+                props[k] = {"type": "string", "enum": list(values)}
         rest = list(base["required"])  # says, next
         if tell:  # relay-3: `asks` isn't the villager's to write; the mind puts it into the reply (LLMMind._asked)
-            rest.insert(0 if claim_rules.TELL_BEFORE_SAYS else rest.index("says") + 1, "tell")
+            rest.insert(0 if menu or claim_rules.TELL_BEFORE_SAYS else rest.index("says") + 1, "tell")
         for key in rest:
             props[key] = {"type": "string", "enum": list(tell)} if key == "tell" else base["properties"][key]
         required = list(props)  # an answer may leave its intention alone by omitting the fields
@@ -140,7 +148,7 @@ def schema_for(req: MindRequest) -> dict:
             props["aim"] = {"type": "string"}
             if req.view["agenda"]:
                 props["aim_on"] = {"type": "string", "enum": [*req.view["agenda"], "none"]}
-        return {"type": "object", "properties": props, "required": required, "additionalProperties": False}
+        return {"type": "object", "properties": props, "required": list(props) if menu else required, "additionalProperties": False}
     if req.kind in ("heard", "plea_back"):  # contract-3: the asked one's turn has the drawn answer's field first
         # relay-2b: a listener's turn is its words. Where its request carries the turn's state (claims.HEARD_STATE,
         # with claims.HEARD_STATES_NOTHING), that field opens the reply, with its one value.

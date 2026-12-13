@@ -56,7 +56,7 @@ PKG = os.path.dirname(os.path.abspath(__file__))
 # The sim core: what runs or rebuilds a world (asiimov.sim's imports within the package, plus replay and
 # persist). tests/test_lints.py checks this against the actual import graph, so a new module the engine
 # imports has to be put here or in MIND_SIDE.
-SIM_CORE = ("__init__.py", "sim.py", "rng.py", "params.py", "worldmap.py", "memory.py", "events.py", "replay.py", "persist.py", "verbs.py", "things.py", "goods.py", "claims.py", "contracts.py", "facts.py",
+SIM_CORE = ("__init__.py", "sim.py", "rng.py", "params.py", "worldmap.py", "memory.py", "events.py", "replay.py", "persist.py", "verbs.py", "things.py", "goods.py", "claims.py", "contracts.py", "facts.py", "declare.py",
             "sim_base.py", "sim_movement.py", "sim_economy.py", "sim_sickness.py", "sim_talk.py", "sim_claims.py", "sim_player.py",
             "sim_things.py", "sim_deals.py", "sim_voice.py", "own_acts.py", "sim_choose.py", "sim_work.py", "sim_living.py", "sim_typed.py",
             "interpret.py", "sim_interpret.py", "sim_twoway.py", "lexicon.py", "acts.py", "records.py")
@@ -162,6 +162,44 @@ DECIDE_BUILDERS = {
     ("sim_twoway.py", "tw_x"): "plan_x's two-way place and window",
     ("sim_base.py", "offer_side"): "a side's goods",
 }
+LEDGER_BUILDERS = {("declare.py", "menu"), ("declare.py", "validate"), ("declare.py", "standing"),
+                   ("sim_talk.py", "_declare_ctx"), ("sim_talk.py", "_declare_view"), ("sim_talk.py", "_declare_land")}
+
+# Every existing regex reader, including compiled patterns used through a local variable.
+SPEECH_READERS = {
+    ("sim.py", "_core_day"): "memory day stamps",
+    ("memory.py", "_name_matcher"): "compile name boundaries",
+    ("memory.py", "_stamped"): "episode timestamps",
+    ("memory.py", "_told_day"): "reported days",
+    ("memory.py", "_when"): "relative timestamps",
+    ("memory.py", "assemble_prompt"): "earlier episodes",
+    ("memory.py", "is_bare_value"): "value labels",
+    ("memory.py", "known_people"): "names in memory",
+    ("memory.py", "named_people"): "names in text",
+    ("contracts.py", "_core_link"): "promise memories",
+    ("contracts.py", "bring_count"): "delivery quantity",
+    ("contracts.py", "bring_goods"): "delivery good",
+    ("contracts.py", "plan_named"): "plan place",
+    ("contracts.py", "vow_asked"): "legacy visit request",
+    ("contracts.py", "vow_hedged"): "legacy visit hedge",
+    ("lexicon.py", "_rx"): "compile slot alternatives",
+    ("lexicon.py", "unclip"): "expand clipped hours",
+    ("lexicon.py", "clock_hours"): "clock expressions",
+    ("lexicon.py", "day_carried"): "day anchor",
+    ("lexicon.py", "home_carried"): "home anchor",
+    ("lexicon.py", "hours_carried"): "hour anchor",
+    ("lexicon.py", "place_carried"): "place anchor",
+    ("sim_talk.py", "_reply"): "ID_REF",
+    ("sim_voice.py", "_voice_says"): "ID_REF",
+    ("sim_talk.py", "buy_words"): "sale vocabulary",
+    ("sim_talk.py", "coin_named"): "offered price",
+    ("sim_twoway.py", "_tw_land"): "repayment and reversed ask",
+    ("sim_living.py", "_aim_reply"): "end an aim",
+    ("sim_claims.py", "_in_line_order"): "order names by their first mention",
+    ("sim_claims.py", "at"): "name position",
+    ("acts.py", "_words"): "decision prompt audit",
+}
+
 PLAYER_WORDS = ("quote", "text", "says", "line", "words")
 
 # int: math functions that stay in the integers.
@@ -185,8 +223,8 @@ SET_METHODS = ("union", "intersection", "difference", "symmetric_difference", "c
 ORDERED_CONSUMERS = ("list", "tuple", "enumerate", "iter", "next", "zip")
 
 RULES = ("int", "rng", "keyed", "order", "words")
-PURE = ("facts.py", "records.py")
-ALL_RULES = RULES + ("prose", "pure")
+PURE = ("facts.py", "declare.py", "records.py")
+ALL_RULES = RULES + ("prose", "pure", "speech")
 SUPPRESS = re.compile(r"#\s*lint:\s*allow\s+(\S+)(?:\s+--\s*(.*))?$")
 
 
@@ -726,25 +764,55 @@ def check_words(cx) -> list[Finding]:
     out = []
     for node in cx.nodes():
         fn = cx.func(node)
-        if (cx.base, fn) not in DECIDE_BUILDERS:
+        ledger = (cx.base, fn) in LEDGER_BUILDERS
+        if not ledger and (cx.base, fn) not in DECIDE_BUILDERS:
             continue
         key = None
-        if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) and node.slice.value in PLAYER_WORDS:
+        words = (*PLAYER_WORDS, "detail", "raw_output") if ledger else PLAYER_WORDS
+        if ledger and (isinstance(node, ast.Attribute) and node.attr in (*words, "told", "owe", "hear", "buy")
+                       or isinstance(node, ast.Name) and node.id in words):
+            out.append(Finding(cx.path, node.lineno, "words", f"`{fn}` reads prose or a legacy request field"))
+        if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) and node.slice.value in words:
             key = node.slice.value
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.args \
                 and node.func.attr in ("get", "pop", "setdefault") and isinstance(node.args[0], ast.Constant) \
-                and node.args[0].value in PLAYER_WORDS:
+                and node.args[0].value in words:
             key = node.args[0].value
         if key is not None:
             out.append(Finding(cx.path, node.lineno, "words", f"`{fn}` builds a decision's prompt and reads `{key}`: "
                                                                "what someone said never reaches a decision"))
-        elif isinstance(node, ast.Attribute) and node.attr == "events" and isinstance(node.value, ast.Name) \
+        elif not ledger and isinstance(node, ast.Attribute) and node.attr == "events" and isinstance(node.value, ast.Name) \
                 and node.value.id == "self":
             out.append(Finding(cx.path, node.lineno, "words", f"`{fn}` builds a decision's prompt and reads an event: "
                                                                "a `said` event's data is the line"))
-        elif isinstance(node, ast.arg) and node.arg in PLAYER_WORDS:
+        elif isinstance(node, ast.arg) and node.arg in words:
             out.append(Finding(cx.path, node.lineno, "words", f"`{fn}` builds a decision's prompt and takes "
                                                                f"`{node.arg}`: it reads engine state and act_words only"))
+    return out
+
+
+def check_speech(cx) -> list[Finding]:
+    out, seen = [], set()
+    compiled = {cx.canon(t) for a in cx.nodes() if isinstance(a, ast.Assign) and isinstance(a.value, ast.Call)
+                and cx.canon(a.value.func) == "re.compile" for t in a.targets if cx.canon(t)}
+    for n in cx.nodes():
+        if not isinstance(n, ast.Call):
+            continue
+        if not ((cx.canon(n.func) or "").startswith("re.") or isinstance(n.func, ast.Attribute)
+                and (n.func.attr in ("search", "match", "fullmatch", "findall", "finditer", "sub", "subn", "scanner")
+                     or n.func.attr == "split" and cx.canon(n.func.value) in compiled)):
+            continue
+        for scope in _ancestors(n):
+            if not isinstance(scope, FUNCS):
+                continue
+            fn = scope.name
+            key = (cx.base, fn)
+            seen.add(key)
+            if not SPEECH_READERS.get(key) or cx.base == "declare.py" or fn.startswith("_declare_"):
+                out.append(Finding(cx.path, n.lineno, "speech", f"unregistered regex reader `{fn}`"))
+    for name, fn in sorted(SPEECH_READERS.keys() - seen):
+        if name == cx.base:
+            out.append(Finding(cx.path, 1, "speech", f"stale regex reader `{fn}`"))
     return out
 
 
@@ -812,6 +880,9 @@ def check_pure(cx) -> list[Finding]:
     out = []
     for n in cx.nodes():
         msg = None
+        if cx.base == "declare.py" and isinstance(n, ast.ImportFrom) and n.level == 1 and n.module == "facts" \
+                and [a.name for a in n.names] == ["Between"]:
+            continue
         if isinstance(n, ast.ImportFrom) and (n.level or n.module not in PURE_IMPORTS) or \
                 isinstance(n, ast.Import) and any(a.name not in PURE_IMPORTS for a in n.names):
             msg = "facts may import only immutable data and typing helpers"
@@ -832,7 +903,7 @@ def check_pure(cx) -> list[Finding]:
 
 
 CHECKS = {"int": check_int, "rng": check_rng, "keyed": check_keyed, "order": check_order, "words": check_words,
-          "pure": check_pure, "prose": check_prose}
+          "pure": check_pure, "prose": check_prose, "speech": check_speech}
 
 
 # ---- suppressions -------------------------------------------------------------------------------------
@@ -1123,14 +1194,15 @@ def sim_bases(pkg: str = PKG) -> list[Finding]:
 
 
 def builders(pkg: str = PKG) -> list[Finding]:
-    """words: a DECIDE_BUILDERS entry whose file doesn't define its function guards nothing."""
+    """words: a registered builder whose file doesn't define its function guards nothing."""
     out, rel = [], os.path.dirname(pkg)
-    for name, fn in sorted(DECIDE_BUILDERS):
+    for name, fn in sorted(DECIDE_BUILDERS.keys() | LEDGER_BUILDERS):
         p = os.path.join(pkg, name)
         defs = {n.name for n in ast.walk(_parse(p)) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))} \
             if os.path.isfile(p) else set()
         if fn not in defs:
-            out.append(Finding(os.path.relpath(p, rel), 1, "words", f"DECIDE_BUILDERS names `{fn}`, which this file "
+            registry = "LEDGER_BUILDERS" if (name, fn) in LEDGER_BUILDERS else "DECIDE_BUILDERS"
+            out.append(Finding(os.path.relpath(p, rel), 1, "words", f"{registry} names `{fn}`, which this file "
                                                                      "doesn't define: the entry guards nothing"))
     return out
 
@@ -1148,11 +1220,11 @@ def lint_package(pkg: str = PKG) -> list[Finding]:
     sentences = set().union(*(_sentences(_parse(os.path.join(pkg, name))) for name in core))
     for name in core:
         src, path = read(name)
-        rules = ("int", "rng", "keyed", "words", "prose") + (("order",) if name == "sim.py" or name in SIM_PARTS else ())
+        rules = ("int", "rng", "keyed", "words", "prose", "speech") + (("order",) if name == "sim.py" or name in SIM_PARTS else ())
         if name in PURE:
             rules += ("pure",)
         out.update(lint_source(src, path, rules, sentences=sentences))
-    for name in sorted({f for f, _ in DECIDE_BUILDERS} - set(core)):  # words: a builder's file is held to the rule
+    for name in sorted({f for f, _ in DECIDE_BUILDERS.keys() | LEDGER_BUILDERS} - set(core)):
         if os.path.isfile(os.path.join(pkg, name)):  # before the engine imports it (acts.py, until a decision reads it)
             src, path = read(name)
             out.update(lint_source(src, path, ("words",)))

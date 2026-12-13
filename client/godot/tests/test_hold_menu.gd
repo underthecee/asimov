@@ -65,6 +65,10 @@ func _init() -> void:
 		check(not str(table.get("give_coin", "")).contains("a coin"), "a word says one coin: " + str(table.get("give_coin", "")))
 	var food := Words.confirm_line("give_food", "give food", "Kaluan Vota", 3)
 	check(food == "Give Kaluan Vota 1 food? Press \"give food\" again to give it.", food)
+	var gift := {"from": 4, "to": 3, "move": "asks_food", "ok": true, "food": 2}
+	check("Ari gave you 2 food." in Words.deal_line(gift, 3, {4: "Ari"}), "the deal lost its count")
+	gift.merge({"ok": false, "why": "short"}, true)
+	check("no longer have enough" in Words.deal_line(gift, 3, {4: "Ari"}), "unworded gift refusal")
 	var thing := Words.confirm_line("hand", "Hand the basket to Ari", "Ari Vota", 3)
 	check(thing == "Hand the basket to Ari? Press it again to do it.", thing)
 	check(Words.GIVES.all(func(a): return Words.SHORT.has(a) or a == "hand"), "a give has no button words")

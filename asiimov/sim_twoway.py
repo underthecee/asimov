@@ -149,6 +149,17 @@ def tw_span(a: dict, day: int, place: str | None, now: int, places: dict) -> tup
     return day * TICKS_PER_DAY + up, day * TICKS_PER_DAY + down
 
 
+def tw_clause(o, w, kind, side, slots, now, where, confirm=True):
+    place, at, due, window = slots
+    clause = {"by": o["id"], "to": w["id"], "kind": kind, "what": side, "due": due, "state": "open",
+              "event": None, "at": at, "tw": window, **({"place": place} if place else {}),
+              **({"parted": 0} if kind == "come" and place is None and at <= now else {})}
+    if confirm and place == o["home"] == w["home"]:
+        # Family members can share the same map key. Keep whose home the line actually named.
+        clause["owner"] = o["id"] if where == home(o["name"]) else w["id"]
+    return clause
+
+
 def tw_draft(speaker, listener, read, text, filed, now, places, cfg, confirm, goods=COUNTS, unified=False):
     """Derive the exact clause(s) or an unheld reason from the reading and world at filing.
     A meeting uses plans-2a's order: the villager goes first and the player's half follows it."""
@@ -182,13 +193,7 @@ def tw_draft(speaker, listener, read, text, filed, now, places, cfg, confirm, go
     slots = tw_slots(o, w, held, filed, now, places, cfg["max_days"], meeting)
     if isinstance(slots, str):
         return slots, r3
-    place, at, due, window = slots
-    clause = {"by": o["id"], "to": w["id"], "kind": kind, "what": side, "due": due, "state": "open",
-              "event": None, "at": at, "tw": window, **({"place": place} if place else {}),
-              **({"parted": 0} if kind == "come" and place is None and at <= now else {})}
-    if confirm and place == o["home"] == w["home"]:
-        # Family members can share the same map key. Keep whose home the line actually named.
-        clause["owner"] = o["id"] if held["where"] == home(o["name"]) else w["id"]
+    clause = tw_clause(o, w, kind, side, slots, now, held["where"], confirm)
     clauses = [clause]
     if meeting:
         clauses.append({**clause, "by": w["id"], "to": o["id"], "mine": 1})
@@ -209,7 +214,7 @@ class TwoWay:
     def _tw_span(self, a: dict, day: int, place: str | None) -> tuple[int, int]:
         return tw_span(a, day, place, self.state["tick"], self.map["places"])
 
-    def _tw_land(self, v: dict, read: dict | None, rid: int, filed: int):
+    def _tw_land(self, v: dict, read: dict | None, rid: int, filed: int, sale: bool = False):
         talk = self._talk_params()
         confirm, unified = talk["sayback"], talk["sayback"] and talk["acts"]
         agents, line, now = self.state["agents"], v["line"], self.state["tick"]
@@ -219,7 +224,7 @@ class TwoWay:
                 if self.state.get("player", {}).get("event") != self._tw_hold(line):
                     return self._tw_unheld(o, w, "released", line, rid)
                 if read and read["sure"] == "clear" and read["act"] in ("asks", "gives"):
-                    return self._interp_act(o, w, rid, line)
+                    return self._interp_act(o, w, rid, line, sale)
             elif self._gift_line(w, line):
                 return
             if read is not None and read["act"] not in ("promises", "proposes"):
@@ -241,6 +246,8 @@ class TwoWay:
             return self._tw_unheld(o, w, "request", line, rid)
         clauses, r3 = tw_draft(o, w, read, text, filed, now, self.map["places"],
                                self._contract_params(), confirm, self._counts(), unified)
+        if talk["declare"] and reciprocal_meeting(read):
+            return self._tw_unheld(o, w, "terms", line, rid, r3)
         if isinstance(clauses, str):
             return self._tw_unheld(o, w, clauses, line, rid, r3)
         keys = ("by", "kind", "what", "place", "due", "tw")
@@ -259,6 +266,12 @@ class TwoWay:
         if not confirm:
             return self._tw_book(clauses, [line, rid], r3)
         clause = clauses[0]
+        if talk["declare"] and clause["kind"] == "come" and clause["by"] == w["id"]:
+            occ = w["occasion"]
+            if not occ or occ.get("event") != line:
+                return self._tw_unheld(o, w, "busy", line, rid)
+            occ.update(come_asked={k: read[k] for k in ("day", "hour", "where")}, interpret=rid)
+            return
         if clause["kind"] == "hand" and clause["by"] == w["id"]:
             occ, act = w["occasion"], self.events[rid].data["act"]
             if not occ or occ.get("event") != line or not act:
@@ -273,7 +286,9 @@ class TwoWay:
                 yes = (out or {}).get("answer") == "yes" and self.events[did].mind["finish_reason"] not in (
                     "error", "late", "length")
                 occ.update(bring="yes" if yes else "no", decision=did)
-                if yes:
+                if yes and talk["declare"] and int(act["count"]) >= 2:
+                    occ["draft"] = {"clause": clause, "r3": r3}
+                elif yes:
                     self._tw_book(clauses, [line, rid, did], r3, proposed=1)
 
             if not self._act_decide(w, o, act, [line, rid], data, facts, commit, LINE_ATTEMPTS):

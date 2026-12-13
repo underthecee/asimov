@@ -408,6 +408,8 @@ static func _receipt(e: Dictionary, d: Dictionary, mine: bool, a: String, me: Di
 		var line := "%s %s" % [a, ASKED.get(str(d.get("action", "")), "tried to " + doing + " with you")]
 		if str(d.get("action", "")) == "give_coin" and why == "gave" and d.has("coin"):  # C3: how much came
 			line = "%s gave you %d coin" % [a, int(d["coin"])]
+		if str(d.get("action", "")) == "give_food" and why == "gave" and int(d.get("food", 1)) > 1:
+			line = "%s gave you %d food" % [a, int(d["food"])]
 		# C2 (62's AI playtest): a gift to you is no ask, and nothing of yours answered it. Its "gave" read as an
 		# ask's answer: "Ankade Sasa gave you food: you didn't answer, so your habits did: you gave them 1 food."
 		var ask := str(d.get("action", "")) in ASKS_OF_YOU
@@ -487,6 +489,8 @@ static func why_not(d: Dictionary, name: String) -> String:
 
 
 const DEAL_WHY := {"not together": "you're no longer together", "asleep": "they fell asleep",
+		"count": "they can't give that amount", "short": "they no longer have enough to spare",
+		"off_menu": "they couldn't offer that",
 		"nothing to spare": "they have nothing to spare now", "no coin": "you don't have the coin now"}
 
 
@@ -588,10 +592,10 @@ static func deal_line(d: Dictionary, me_id: int, names: Dictionary, kinds := {})
 	if d.get("to") != null and int(d["to"]) == me_id:
 		if buy:
 			return "[color=#80d080]You bought 1 food from %s for %d coin.[/color]" % [giver, int(d.get("coin", 0))]
-		return "[color=#80d080]%s gave you 1 food.[/color]" % giver
+		return "[color=#80d080]%s gave you %d food.[/color]" % [giver, int(d.get("food", 1))]
 	if buy:
 		return "%s sold 1 food to %s for %d coin." % [giver, to, int(d.get("coin", 0))]
-	return "%s gave 1 food to %s." % [giver, to]
+	return "%s gave %d food to %s." % [giver, int(d.get("food", 1)), to]
 
 
 # talk-1's chip hint (Steering 2026-11-19 02:22Z): 32B replies to chipless asks claimed a handover in .27 of samples
