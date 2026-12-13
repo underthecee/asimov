@@ -22,6 +22,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import signal
 import socket
 import ssl
@@ -79,7 +80,17 @@ TALK_KINDS = ("talk", "said", "reply", "voiced")
 TALKING_TICKS = 6                   # a talk this recent still reads as "talking with"
 STATUS = {101: "Switching Protocols", 200: "OK", 301: "Moved Permanently", 302: "Found", 303: "See Other",
           304: "Not Modified", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
-          431: "Request Header Fields Too Large", 503: "Service Unavailable"}
+          409: "Conflict", 411: "Length Required", 413: "Payload Too Large", 415: "Unsupported Media Type",
+          431: "Request Header Fields Too Large", 500: "Internal Server Error", 503: "Service Unavailable"}
+# --per-visitor: each tester's own world, named by a session id the gateway minted (aw_sid), and its exit note
+SID_COOKIE = "aw_sid"
+SID_AGE = 24 * 3600
+SID_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6,16}$")
+FEEDBACK_MAX = 4096       # a POST /api/feedback body
+REASON_MAX, NOTE_MAX = 200, 2000
+# what a visitor's copy of the template leaves behind: the template's own sidecar, log and narration, so a
+# visitor's digest holds their session only
+COPY_SKIP = ("live.log", "runner.jsonl", "narration.jsonl", "*.tmp", ".*")
 
 
 def log(*a):
@@ -404,6 +415,9 @@ class Session:
         self.invite_ok = True
         self.stop_ev = asyncio.Event()
         self.stop_why = (1001, "gateway_stopping")
+        self.last_input = time.monotonic()  # the browser's last text message (pings and pongs aren't input)
+        self.first = None                   # a browser read begun before the relay (--per-visitor's start-up)
+        self.end = None                     # what ended the relay
 
     def to_dict(self) -> dict:
         return {"id": self.id, "scope": self.scope, "agent": self.agent, "state": self.state,
@@ -463,9 +477,7 @@ class Session:
                 await self.refuse("bad_hello")
                 return
             gw = self.gw
-            why = gw.policy.refuse(hello, invite_ok=self.invite_ok,
-                                   inhabitant_busy=any(s.scope == "inhabitant" for s in gw.active),
-                                   open_sessions=len(gw.active))
+            why = self._admit(hello)
             if why:
                 await self.refuse(why)
                 return
@@ -480,16 +492,34 @@ class Session:
         finally:
             self.gw.sessions.discard(self)
 
+    def _admit(self, hello: dict) -> str | None:
+        gw = self.gw
+        return gw.policy.refuse(hello, invite_ok=self.invite_ok,
+                                inhabitant_busy=any(s.scope == "inhabitant" for s in gw.active),
+                                open_sessions=len(gw.active))
+
+    async def _connect(self):
+        return await ws_connect(self.gw.upstream, CONNECT_S)
+
+    def _rewrite(self, hello: dict) -> bytes:
+        return self.gw.policy.rewrite(hello)
+
+    def _watchers(self) -> list:
+        return []
+
     async def _proxy(self, hello: dict):
         try:
-            self.ur, self.uw = await ws_connect(self.gw.upstream, CONNECT_S)
+            self.ur, self.uw = await self._connect()
         except Exception as e:
             log(f"session {self.id}: upstream down ({type(e).__name__})")
             await self.refuse("upstream_down")
             return
+        if self.uw is None:  # gone, or stopped, before there was anything to connect to
+            return
         self.state = "open"
-        self._to_upstream(1, self.gw.policy.rewrite(hello))  # never logged: it carries the token
-        tasks = [asyncio.ensure_future(t) for t in (self._b2u(), self._u2b(), self._ping(), self._stopped())]
+        self._to_upstream(1, self._rewrite(hello))  # never logged: it carries the token
+        tasks = [asyncio.ensure_future(t) for t in (self._b2u(), self._u2b(), self._ping(), self._stopped(),
+                                                     *self._watchers())]
         try:
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             try:
@@ -501,6 +531,7 @@ class Session:
             for t in tasks:
                 t.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+        self.end = end
         self.state = "closing"
         await self._end(*end)
         self.state = "closed"
@@ -534,7 +565,12 @@ class Session:
             self._to_browser(10, d)
         while True:
             try:
-                op, p = await read_message(self.br, masked=True, max_size=MAX_UP, on_ping=ping, on_pong=self._touch)
+                if self.first is not None:
+                    first, self.first = self.first, None
+                    op, p = await first
+                else:
+                    op, p = await read_message(self.br, masked=True, max_size=MAX_UP, on_ping=ping,
+                                               on_pong=self._touch)
             except WSProtoError as e:
                 return ("browser_error", e.code, str(e))
             except (asyncio.IncompleteReadError, ConnectionError, OSError):
@@ -542,6 +578,7 @@ class Session:
             self._touch()
             if op == 8:
                 return ("browser_close", *parse_close(p))
+            self.last_input = time.monotonic()
             self._count_down(p)
             try:
                 self._to_upstream(1, p)
@@ -616,6 +653,359 @@ class Session:
         if t == "welcome":
             self.welcomed = True
         _bump(self.up, t)
+
+
+# ---------------------------------------------------------------------- --per-visitor: a world of one's own
+def utc_now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def write_json(path: str, data, mode: int = 0o644):
+    """`data` as JSON at `path`, whole or not at all (a temp file beside it, then os.replace)."""
+    d = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(dir=d, prefix=".tmp-")
+    try:
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def copy_world(src: str, dst: str):
+    """The template's world into `dst`, without its sidecar, log and narration (COPY_SKIP); `dst` appears whole."""
+    part = os.path.join(os.path.dirname(dst), "." + os.path.basename(dst) + ".partial")
+    shutil.rmtree(part, ignore_errors=True)
+    shutil.copytree(src, part, ignore=shutil.ignore_patterns(*COPY_SKIP))
+    os.replace(part, dst)
+
+
+def one_line(text: str, n: int) -> str:
+    """A tester's words for a markdown line: control characters and line breaks are spaces, so no heading."""
+    safe = text.encode("utf-8", "replace").decode("utf-8")
+    return re.sub(r"[\x00-\x1f\x7f\u0085\u2028\u2029\s]+", " ", safe).strip()[:n]
+
+
+def exit_note(reason: str, note: str, at: str) -> str:
+    return (f"\n## Tester exit note\n\n- Why they stopped: {one_line(reason, REASON_MAX) or '(none picked)'}\n"
+            f"- Note: {one_line(note, NOTE_MAX) or '(none)'}\n- Sent: {at}\n")
+
+
+@dataclass
+class World:
+    """One visitor's world: its session id (its directory's name) and the asiimov.live serving it."""
+    sid: str
+    agent: int | None = None
+    agent_name: str | None = None
+    launcher: object = None   # its Launcher, once started (no string annotation: tests load this file unregistered)
+    started: float = 0.0      # monotonic, for --max-session-s
+    started_at: str = ""
+    end_reason: str | None = None
+    ending: bool = False
+
+
+class Visitors:
+    """--per-visitor: each inhabitant gets a copy of the warm template world, served by its own asiimov.live, which
+    stops when the browser goes, falls idle or runs out of time. Then its digest and a meta file go to digests_dir
+    (kept), its raw run stays in sessions_dir (the newest keep_sessions only), and the visitor is asked once why
+    they stopped."""
+
+    def __init__(self, template: str, sessions_dir: str, digests_dir: str, *, agents: int = 25, seed: int = 1,
+                 sandbox: bool = False, tps: float = 1.0, paused: bool = False, extra=(), native: bool = True,
+                 max_worlds: int = 4, idle_timeout: float = 600.0, max_session_s: float = 2700.0,
+                 keep_sessions: int = 15, live_wait: float = 120.0, core_v2: bool = False):
+        self.template, self.sessions_dir, self.digests_dir = template, sessions_dir, digests_dir
+        self.agents, self.seed, self.sandbox, self.tps, self.paused = agents, seed, sandbox, tps, paused
+        self.core_v2 = core_v2
+        self.extra, self.native = list(extra), native  # extra: the hosted mind's flags, key and all: never logged
+        self.max_worlds, self.idle_timeout, self.max_session_s = max_worlds, idle_timeout, max_session_s
+        self.keep_sessions, self.live_wait = keep_sessions, live_wait
+        self.worlds: dict[str, World] = {}   # running (or starting, or stopping)
+        self.meta: dict[str, dict] = {}      # ended: what <sid>.meta.json says
+        self.minted: dict[str, float] = {}   # set as a cookie by /play/, no world yet
+        self.teardowns: set = set()
+        self.stopping = False
+
+    def _path(self, sid: str, suffix: str) -> str:
+        return os.path.join(self.digests_dir, sid + suffix)
+
+    def load(self):
+        """The ended sessions a previous gateway left (their exit prompts still pending), and a digest and meta
+        for a raw run it never got to finish."""
+        os.makedirs(self.sessions_dir, exist_ok=True)
+        os.makedirs(self.digests_dir, exist_ok=True)
+        for n in os.listdir(self.digests_dir):
+            sid = n[:-len(".meta.json")] if n.endswith(".meta.json") else ""
+            if not SID_RE.fullmatch(sid):
+                continue
+            try:
+                with open(os.path.join(self.digests_dir, n), encoding="utf-8") as f:
+                    m = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if isinstance(m, dict) and m.get("sid") == sid:
+                self.meta[sid] = m
+        for n in os.listdir(self.sessions_dir):
+            path = os.path.join(self.sessions_dir, n)
+            if n.startswith(".") and n.endswith(".partial"):
+                shutil.rmtree(path, ignore_errors=True)
+            elif SID_RE.fullmatch(n) and n not in self.meta and os.path.exists(os.path.join(path, "events.jsonl")):
+                try:
+                    write_digest(path, self._path(n, ".md"))
+                except Exception as e:
+                    log(f"world {n}: digest failed ({type(e).__name__}: {e})")
+                m = {"sid": n, "agent": None, "agent_name": None, "started_at": None, "ended_at": utc_now(),
+                     "end_reason": "interrupted", "feedback_pending": True}
+                write_json(self._path(n, ".meta.json"), m)
+                self.meta[n] = m
+        for path in self.prunable():
+            shutil.rmtree(path, ignore_errors=True)
+
+    def _taken(self, sid: str) -> bool:
+        return sid in self.worlds or sid in self.meta or os.path.exists(os.path.join(self.sessions_dir, sid))
+
+    def mint(self) -> str:
+        now = time.monotonic()
+        for k in [k for k, t in self.minted.items() if now - t > SID_AGE] + list(self.minted)[:-1023]:
+            self.minted.pop(k, None)
+        while True:
+            sid = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + secrets.token_hex(8)
+            if sid not in self.minted and not self._taken(sid):
+                self.minted[sid] = now
+                return sid
+
+    def reserve(self, cookie_sid: str | None, agent, name: str | None) -> World:
+        """A world's place, taken before anything awaits so --max-worlds holds. Its id is the visitor's cookie when
+        it is one this gateway minted and nothing has used yet, else a fresh one."""
+        if cookie_sid is not None and SID_RE.fullmatch(cookie_sid) and cookie_sid in self.minted \
+                and not self._taken(cookie_sid):
+            sid = cookie_sid
+            self.minted.pop(sid)
+        else:
+            sid = self.mint()
+            self.minted.pop(sid)
+        w = World(sid, agent if type(agent) is int else None, name, started=time.monotonic(), started_at=utc_now())
+        self.worlds[sid] = w
+        return w
+
+    async def spawn(self, w: World, sess: "VisitorSession") -> str:
+        """Copy the template and start w's asiimov.live: "ready" once it listens; "gone" when the browser left,
+        "stopped" when the gateway is stopping, "failed" otherwise."""
+        dst = os.path.join(self.sessions_dir, w.sid)
+        try:
+            await asyncio.to_thread(copy_world, self.template, dst)
+            L = Launcher(dst, self.agents, self.seed, self.sandbox, self.tps, self.paused,
+                         os.path.join(dst, "live.log"), self.extra, start_tick=0, native=self.native,
+                         core_v2=self.core_v2)
+            L.start()
+        except OSError as e:
+            log(f"world {w.sid}: could not start ({type(e).__name__}: {e})")
+            return "failed"
+        w.launcher = L
+        log(f"world {w.sid}: asiimov.live starting on {L.url} (pid {L.proc.pid})")
+        abort = asyncio.Event()
+        ready = asyncio.ensure_future(L.wait_ready(self.live_wait, abort))
+        stopped = asyncio.ensure_future(sess.stop_ev.wait())
+        first = sess.first
+        got = None
+        try:
+            while got is None:
+                waits = [t for t in (ready, stopped, first) if t is not None]
+                done, _ = await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+                if stopped in done:
+                    got = "stopped"
+                elif first is not None and first in done:
+                    if first.cancelled() or first.exception() is not None or first.result()[0] == 8:
+                        got = "gone"
+                    first = None  # a message for the world: the relay sends it on
+                elif ready in done:
+                    got = "ready" if ready.result() else "failed"
+        finally:
+            if got != "ready":
+                abort.set()
+            stopped.cancel()
+            await asyncio.gather(ready, stopped, return_exceptions=True)
+        if got == "failed":
+            log(f"world {w.sid}: asiimov.live did not come up (exit {L.proc.poll()}; see {L.live_log})")
+        return got
+
+    def end(self, w: World, reason: str):
+        """Stop w's world (when its browser went, idled, ran out of time or the gateway stops) in a task of its
+        own, which Gateway.stop waits for: never cancelled with the socket that ended it."""
+        if w.ending:
+            return
+        w.ending = True
+        w.end_reason = w.end_reason or reason
+        t = asyncio.ensure_future(self._teardown(w))
+        self.teardowns.add(t)
+        t.add_done_callback(self.teardowns.discard)
+
+    async def _teardown(self, w: World):
+        try:
+            if w.launcher is not None:
+                await w.launcher.stop()
+                log(f"world {w.sid}: stopped ({w.end_reason})")
+                await self._record(w)
+        except Exception as e:
+            log(f"world {w.sid}: teardown failed ({type(e).__name__}: {e})")
+        finally:
+            self.worlds.pop(w.sid, None)
+        victims = self.prunable()
+        if victims:
+            await asyncio.to_thread(lambda: [shutil.rmtree(v, ignore_errors=True) for v in victims])
+            log(f"pruned {len(victims)} raw session run(s); their digests stay")
+
+    async def _record(self, w: World):
+        run_dir = os.path.join(self.sessions_dir, w.sid)
+        if os.path.exists(os.path.join(run_dir, "events.jsonl")):
+            md = self._path(w.sid, ".md")
+            try:
+                summary = await asyncio.to_thread(write_digest, run_dir, md)
+                log(f"world {w.sid}: digest {md} ({summary})")
+            except Exception as e:
+                log(f"world {w.sid}: digest failed ({type(e).__name__}: {e})")
+        m = {"sid": w.sid, "agent": w.agent, "agent_name": w.agent_name, "started_at": w.started_at,
+             "ended_at": utc_now(), "end_reason": w.end_reason, "feedback_pending": True}
+        try:
+            await asyncio.to_thread(write_json, self._path(w.sid, ".meta.json"), m)
+        except OSError as e:
+            log(f"world {w.sid}: meta not written ({type(e).__name__}: {e})")
+        self.meta[w.sid] = m  # after the file: a quick exit note's write can't be overtaken by this one
+
+    def prunable(self) -> list[str]:
+        """The oldest ended raw runs past --keep-sessions (never a world still running). Read on the event loop, so
+        the set of running worlds can't change under it; a sid is never reused, so the list stays right."""
+        try:
+            names = sorted(n for n in os.listdir(self.sessions_dir) if SID_RE.fullmatch(n))
+        except OSError:
+            return []
+        ended = [n for n in names if n not in self.worlds]
+        return [os.path.join(self.sessions_dir, n) for n in ended[:max(0, len(ended) - self.keep_sessions)]]
+
+    def pending(self, headers: dict) -> dict | None:
+        """The caller's own ended session still waiting for its exit note, by its aw_sid cookie only."""
+        sid = cookies(headers).get(SID_COOKIE, "")
+        m = self.meta.get(sid) if SID_RE.fullmatch(sid) else None
+        return m if m is not None and m.get("feedback_pending") is True else None
+
+    def write_feedback(self, meta: dict, reason: str, note: str, skip: bool):
+        sid = meta["sid"]
+        write_json(self._path(sid, ".meta.json"), meta)
+        if skip:
+            return
+        at = utc_now()
+        write_json(self._path(sid, ".feedback.json"), {"sid": sid, "agent": meta.get("agent"),
+                                                        "agent_name": meta.get("agent_name"), "reason": reason,
+                                                        "note": note, "at": at}, 0o600)
+        with open(self._path(sid, ".md"), "a", encoding="utf-8") as f:
+            f.write(exit_note(reason, note, at))
+
+    async def close(self):
+        """Every world stopped and recorded."""
+        self.stopping = True
+        for w in list(self.worlds.values()):
+            self.end(w, "gateway_stopping")
+        while self.teardowns:
+            await asyncio.gather(*list(self.teardowns), return_exceptions=True)
+
+
+class VisitorSession(Session):
+    """--per-visitor: past the gateway's checks, a browser's hello starts a world of its own from the template, and
+    the relay goes there with that world's token. Its going (or its silence) stops the world."""
+
+    def __init__(self, gw: "Gateway", reader, writer, peer: str, sid: str | None):
+        super().__init__(gw, reader, writer, peer)
+        self.sid = sid
+        self.world: World | None = None
+
+    def _admit(self, hello: dict) -> str | None:
+        gw, vis = self.gw, self.gw.visitors
+        why = gw.policy.refuse(hello, invite_ok=self.invite_ok, inhabitant_busy=False,
+                               open_sessions=len(gw.active))
+        if why:
+            return why
+        if vis.stopping:
+            return "gateway_stopping"
+        if len(vis.worlds) >= vis.max_worlds:
+            return "worlds_full"
+        agent = hello.get("agent")
+        if type(agent) is not int:
+            return "bad_agent"
+        if gw.observer is not None and gw.observer.villagers \
+                and not any(v.get("id") == agent for v in gw.observer.villagers):
+            return "bad_agent"
+        name = gw.observer.name(agent) if gw.observer is not None else None
+        self.world = vis.reserve(self.sid, agent, name)
+        return None
+
+    async def _connect(self):
+        def ping(d):
+            self._touch()
+            self._to_browser(10, d)
+        self.state = "starting"
+        self.first = asyncio.ensure_future(read_message(self.br, masked=True, max_size=MAX_UP, on_ping=ping,
+                                                        on_pong=self._touch))
+        got = await self.gw.visitors.spawn(self.world, self)
+        if got == "ready":
+            try:
+                return await ws_connect(self.world.launcher.url, CONNECT_S)
+            except BaseException:
+                self._drop_first()
+                raise
+        self._drop_first()
+        if got == "failed":
+            self.world.end_reason = "start_failed"
+            raise RuntimeError("the world did not start")
+        self.world.end_reason = "browser_gone" if got == "gone" else self.stop_why[1]
+        if got == "stopped":
+            self._to_browser(8, close_payload(*self.stop_why))
+            await self._linger(self.br, self.bw, CLOSE_WAIT_S)
+        else:
+            self.bw.close()
+        return None, None
+
+    def _drop_first(self):
+        f, self.first = self.first, None
+        if f is not None:
+            if f.done():
+                if not f.cancelled():
+                    f.exception()
+            else:
+                f.cancel()
+
+    def _rewrite(self, hello: dict) -> bytes:
+        h = dict(hello)
+        h["token"] = self.world.launcher.token
+        return json.dumps(h).encode("utf-8")
+
+    def _watchers(self) -> list:
+        return [self._watch()]
+
+    async def _watch(self):
+        vis = self.gw.visitors
+        while True:
+            now = time.monotonic()
+            idle = vis.idle_timeout - (now - self.last_input)
+            life = vis.max_session_s - (now - self.world.started)
+            if idle <= 0:
+                return ("stop", 1001, "idle_timeout")
+            if life <= 0:
+                return ("stop", 1001, "session_limit")
+            await asyncio.sleep(min(idle, life, 1.0))
+
+    async def run(self):
+        try:
+            await super().run()
+        finally:
+            w = self.world
+            if w is not None:
+                e = self.end
+                reason = ("browser_closed" if e[0] in ("browser_close", "browser_gone") else
+                          e[2] if e[0] == "stop" else e[0]) if e is not None else "start_failed"
+                self.gw.visitors.end(w, reason)
 
 
 # ---------------------------------------------------------------------- the observer
@@ -921,8 +1311,9 @@ class Observer:
 class Gateway:
     def __init__(self, upstream: str, policy: Policy, build: str | None = None, *, default_agent: int = 29,
                  public_urls=(), observer: bool = True, gzip_on: bool = True, debug_status: bool = False,
-                 ping_s: float = PING_S, pong_timeout_s: float = PONG_TIMEOUT_S):
+                 ping_s: float = PING_S, pong_timeout_s: float = PONG_TIMEOUT_S, visitors: Visitors | None = None):
         self.upstream, self.policy, self.build = upstream, policy, build
+        self.visitors = visitors  # --per-visitor; then `observer` is the template's baseline, never started
         self.default_agent = policy.agent if policy.agent is not None else default_agent
         self.public_urls = list(public_urls)
         self.public_origins = set()
@@ -954,11 +1345,13 @@ class Gateway:
         self.listen_host = host
         self.server = await asyncio.start_server(self._handle, host, port, limit=1 << 16)
         self.listen_port = self.server.sockets[0].getsockname()[1]
-        if self.observer is not None:
+        if self.observer is not None and self.visitors is None:
             self.observer.start()
         return self.listen_port
 
     async def stop(self):
+        if self.visitors is not None:
+            self.visitors.stopping = True
         if self.server is not None:
             self.server.close()
         for s in list(self.sessions):
@@ -975,8 +1368,12 @@ class Gateway:
                 s.uw.close()
         if self.observer is not None:
             await self.observer.stop()
-        for t in list(self.conns):
+        conns = list(self.conns)
+        for t in conns:
             t.cancel()
+        if self.visitors is not None:
+            await asyncio.gather(*conns, return_exceptions=True)  # each schedules its world's teardown as it ends
+            await self.visitors.close()
 
     # -- status
     def status(self, headers: dict) -> dict:
@@ -985,7 +1382,8 @@ class Gateway:
         if p.invite is not None and not ok:
             return {"gateway": {"invite": True, "invite_ok": False}}
         ob = self.observer
-        held = ob.held if ob is not None else None
+        vis = self.visitors
+        held = ob.held if (ob is not None and vis is None) else None
         web = next((s for s in self.active if s.scope == "inhabitant" and s.agent == held), None)
         who = ({str(v["id"]): ob.situation(v["id"], ob.view_tick or 0) for v in ob.villagers}
                if (ob and ob.view_known) else {})
@@ -993,7 +1391,8 @@ class Gateway:
             "gateway": {"version": VERSION, "allow_god": p.allow_god, "agent": p.agent,
                         "default_agent": self.default_agent, "invite": p.invite is not None, "invite_ok": ok,
                         "build": self._build_sha()},
-            "upstream": {"url": safe_url(self.upstream), "up": ob.up if ob is not None else None,
+            "upstream": {"url": safe_url(self.upstream) if vis is None else None,
+                         "up": ob.up if ob is not None else None,
                          "engine": ob.engine if ob is not None else None,
                          "error": ob.error if ob is not None else None},
             "world": {"view_tick": ob.view_tick if ob else None, "ticks_per_day": ob.ticks_per_day if ob else None,
@@ -1011,6 +1410,13 @@ class Gateway:
                 "who": who,
             },
         }
+        if vis is not None:
+            n = len(vis.worlds)
+            out["worlds"] = {"active": n, "max": vis.max_worlds, "full": n >= vis.max_worlds}
+            fb = vis.pending(headers)
+            if fb is not None:
+                out["feedback_pending"] = {"session": fb["sid"], "agent": fb.get("agent"),
+                                           "agent_name": fb.get("agent_name")}
         if self.debug_status:
             out["detail"] = [s.to_dict() for s in sorted(self.sessions | self.active, key=lambda s: s.id)]
         return out
@@ -1059,6 +1465,9 @@ class Gateway:
         except ValueError:
             await self._respond(writer, 400, body=b"bad request\n")
             return
+        if req.method == "POST" and req.path == "/api/feedback" and self.visitors is not None:
+            await self._feedback(reader, writer, req)
+            return
         if req.method not in ("GET", "HEAD"):
             await self._respond(writer, 405, {"Allow": "GET, HEAD"}, b"method not allowed\n")
             return
@@ -1073,7 +1482,7 @@ class Gateway:
             if "inhabit" not in req.query and "live" not in req.query:
                 await self._respond(writer, 302, {"Location": "/"}, head_only=head_only)
             else:
-                await self._static(writer, req, "index.html", head_only)
+                await self._static(writer, req, "index.html", head_only, self._sid_cookie(req))
         elif path.startswith("/play/"):
             await self._static(writer, req, path[len("/play/"):], head_only)
         elif path == "/ws" and req.method == "GET":
@@ -1101,18 +1510,91 @@ class Gateway:
             writer.write(body)
         await writer.drain()
 
+    def _secure(self, req: Request) -> bool:
+        """Whether this request came over HTTPS (a proxy's word, or a public https url's Host): cookies get Secure."""
+        req_host = host_key(req.headers.get("x-forwarded-host", "").split(",")[0] or req.headers.get("host", ""))
+        return req.headers.get("x-forwarded-proto", "").lower() == "https" or req_host in self.public_https_origins
+
+    def _sid_cookie(self, req: Request) -> dict | None:
+        """--per-visitor: a fresh session id for an invited visitor entering, which names the world they get."""
+        if self.visitors is None or req.method != "GET" or "inhabit" not in req.query \
+                or not self.policy.invite_ok(req.headers):
+            return None
+        sid = self.visitors.mint()
+        return {"Set-Cookie": f"{SID_COOKIE}={sid}; HttpOnly; SameSite=Lax; Path=/; Max-Age={SID_AGE}"
+                              + ("; Secure" if self._secure(req) else "")}
+
+    async def _feedback(self, reader, writer, req: Request):
+        """POST /api/feedback: the one exit note of the caller's own ended session (its aw_sid), same-origin and
+        invited only, once. Its words go to <sid>.feedback.json and the end of <sid>.md; skip sends none."""
+        h, vis = req.headers, self.visitors
+        jh = {"Content-Type": "application/json", "Cache-Control": "no-store"}
+
+        async def no(status: int, why: str):
+            await self._respond(writer, status, jh, json.dumps({"ok": False, "error": why}).encode())
+        if "origin" not in h or not self._origin_ok(h):  # a browser's fetch POST always says where it is from
+            return await no(403, "origin")
+        if not self.policy.invite_ok(h):
+            return await no(403, "invite_required")
+        sid = cookies(h).get(SID_COOKIE, "")
+        meta = vis.meta.get(sid) if SID_RE.fullmatch(sid) else None
+        if meta is None:
+            return await no(404, "no_session")
+        if meta.get("feedback_pending") is not True:
+            return await no(409, "already_sent")
+        cl = h.get("content-length", "")
+        if "transfer-encoding" in h or not re.fullmatch(r"[0-9]{1,9}", cl):
+            return await no(411, "length_required")
+        n = int(cl)
+        if n > FEEDBACK_MAX:
+            await no(413, "too_large")
+            try:  # what is already here, so the close doesn't reset the answer away
+                await asyncio.wait_for(reader.read(min(n, 1 << 16)), 1.0)
+            except (asyncio.TimeoutError, ConnectionError, OSError):
+                pass
+            return
+        if h.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            return await no(415, "json_only")
+        try:
+            body = await asyncio.wait_for(reader.readexactly(n), HEAD_S)
+        except (asyncio.TimeoutError, asyncio.IncompleteReadError):
+            return
+        try:
+            m = json.loads(body)
+        except (ValueError, RecursionError):
+            m = None
+        reason = m.get("reason", "") if isinstance(m, dict) else None
+        note = m.get("note", "") if isinstance(m, dict) else None
+        skip = m.get("skip", False) if isinstance(m, dict) else None
+        if not (isinstance(reason, str) and len(reason) <= REASON_MAX and isinstance(note, str)
+                and len(note) <= NOTE_MAX and isinstance(skip, bool)):
+            return await no(400, "bad_feedback")
+        try:
+            reason.encode("utf-8")
+            note.encode("utf-8")
+        except UnicodeEncodeError:
+            return await no(400, "bad_feedback")
+        meta = vis.meta.get(sid)
+        if meta is None or meta.get("feedback_pending") is not True:  # another answer came while this one read
+            return await no(409, "already_sent")
+        meta = vis.meta[sid] = {**meta, "feedback_pending": False}  # before any await: one note per session
+        try:
+            await asyncio.to_thread(vis.write_feedback, meta, reason, note, skip)
+        except (OSError, ValueError) as e:
+            log(f"world {sid}: exit note not written ({type(e).__name__}: {e})")
+            return await no(500, "not_saved")
+        log(f"world {sid}: exit note {'skipped' if skip else 'received'}")
+        clear = f"{SID_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0" + ("; Secure" if self._secure(req) else "")
+        await self._respond(writer, 200, {**jh, "Set-Cookie": clear}, b'{"ok": true}')
+
     async def _start_page(self, writer, req: Request, head_only: bool):
         p = self.policy
         bad = False
         if "invite" in req.query and p.invite is not None:
             got = req.query["invite"].strip()
             if hmac.compare_digest(got.encode("utf-8", "replace"), p.invite.encode()):
-                req_host = host_key(req.headers.get("x-forwarded-host", "").split(",")[0]
-                                    or req.headers.get("host", ""))
-                secure = (req.headers.get("x-forwarded-proto", "").lower() == "https"
-                          or req_host in self.public_https_origins)
                 cookie = (f"{COOKIE}={p.invite_cookie_value()}; HttpOnly; SameSite=Lax; Path=/; Max-Age={COOKIE_AGE}"
-                          + ("; Secure" if secure else ""))
+                          + ("; Secure" if self._secure(req) else ""))
                 await self._respond(writer, 303, {"Location": "/", "Set-Cookie": cookie, "Cache-Control": "no-store"},
                                     head_only=head_only)
                 return
@@ -1147,20 +1629,21 @@ class Gateway:
                     writer.write(chunk)
                     await writer.drain()
 
-    async def _static(self, writer, req: Request, name: str, head_only: bool):
+    async def _static(self, writer, req: Request, name: str, head_only: bool, extra: dict | None = None):
+        extra = extra or {}
         if not self.build or not os.path.isdir(self.build):
-            await self._respond(writer, 503, {"Content-Type": "text/plain"},
+            await self._respond(writer, 503, {"Content-Type": "text/plain", **extra},
                                 b"no web build here: export the Godot client to --build (see client/godot/README.md)\n",
                                 head_only)
             return
         path = static_path(self.build, name)
         if path is None:
-            await self._respond(writer, 404, {"Content-Type": "text/plain"}, b"not found\n", head_only)
+            await self._respond(writer, 404, {"Content-Type": "text/plain", **extra}, b"not found\n", head_only)
             return
         st = os.stat(path)
         etag = f'"{st.st_size}-{st.st_mtime_ns}"'
         ext = os.path.splitext(name)[1]
-        h = {"Content-Type": MIME[ext], "Cache-Control": "no-cache", "ETag": etag}
+        h = {"Content-Type": MIME[ext], "Cache-Control": "no-cache", "ETag": etag, **extra}
         if ext in GZIP_EXT and self.gzip_on:
             h["Vary"] = "Accept-Encoding"
         if req.headers.get("if-none-match") == etag:
@@ -1249,7 +1732,11 @@ class Gateway:
                       f"Sec-WebSocket-Accept: {accept_key(h['sec-websocket-key'])}\r\n\r\n").encode("latin-1"))
         await writer.drain()
         keepalive(writer.get_extra_info("socket"))
-        s = Session(self, reader, writer, str(writer.get_extra_info("peername")))
+        peer = str(writer.get_extra_info("peername"))
+        if self.visitors is not None:
+            s = VisitorSession(self, reader, writer, peer, cookies(h).get(SID_COOKIE))
+        else:
+            s = Session(self, reader, writer, peer)
         s.invite_ok = self.policy.invite_ok(h)
         self.sessions.add(s)
         await s.run()
@@ -1260,12 +1747,10 @@ START_PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{GAME_TITLE}}</title>
 <style nonce="{{NONCE}}">
-:root{color-scheme:dark;--bg:#4b86c4;--ink:#f2f6fb;--dim:#a8bfd4;--glass:rgba(15,28,42,.8);--glass2:rgba(10,20,32,.88);
---line:rgba(218,234,248,.26);--line2:rgba(232,242,252,.48);--amber:#de9a52;--amber2:#b06c2c;--amber3:#754417;
---ok:#7fd05a;--warn:#ebb062;--bad:#ea7a6e}
+:root{color-scheme:dark;--bg:#4b86c4;--ink:#ffffff;--dim:rgba(255,255,255,.72);--mute:rgba(255,255,255,.52);--bad:#ffaba2;--warn:#ffe0a3}
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%}
-body{background:var(--bg);color:var(--ink);font:15px/1.55 "Trebuchet MS","Gill Sans","Segoe UI",system-ui,sans-serif;overflow-x:hidden}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 "Avenir Next","Helvetica Neue","Segoe UI",system-ui,sans-serif;overflow-x:hidden;-webkit-font-smoothing:antialiased}
 .hero{position:fixed;inset:0;z-index:0;image-rendering:pixelated;image-rendering:crisp-edges;
 background:
  radial-gradient(ellipse 68% 20% at 50% 62%,rgba(232,245,254,.55),transparent 72%),
@@ -1274,127 +1759,130 @@ background:
  radial-gradient(ellipse 92% 30% at 50% 80%,#5e82a6 0 58%,transparent 59%),
  linear-gradient(180deg,#4b86c4 0%,#77b0de 38%,#b6dbf0 62%,#6d93b5 80%,#3c5f50 100%)}
 body.vista .hero{background:
- linear-gradient(180deg,rgba(24,54,92,.16) 0%,rgba(24,54,92,.04) 24%,rgba(24,54,92,0) 44%,rgba(14,28,44,.06) 68%,rgba(14,28,44,.44) 100%),
- url("/art/hill_vista.jpg") center 62%/cover no-repeat,#4b86c4}
+ linear-gradient(180deg,rgba(10,22,36,0) 0%,rgba(10,22,36,0) 74%,rgba(8,18,30,.46) 100%),
+ url("/art/hill_vista.jpg") center bottom/cover no-repeat,#4b86c4}
 main{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;min-height:100vh;min-height:100dvh;
-max-width:1120px;margin:0 auto;padding:34px 16px 24px}
-.lockup{text-align:center;max-width:680px}
-h1{margin:0;padding-left:.28em;font:400 clamp(44px,7.2vw,76px)/1.04 Georgia,"Palatino Linotype","Book Antiqua",serif;letter-spacing:.28em;color:#ffffff;
-text-shadow:0 2px 18px rgba(18,44,78,.44),0 1px 2px rgba(18,44,78,.36)}
-.badge{display:inline-block;margin:12px 0 0;color:rgba(248,252,255,.88);font:400 10px/1 Georgia,"Palatino Linotype",serif;letter-spacing:.34em;text-transform:uppercase;
-text-shadow:0 1px 10px rgba(18,44,78,.46)}
-.badge::before,.badge::after{content:"";display:inline-block;width:26px;height:1px;margin:0 12px;vertical-align:middle;background:rgba(255,255,255,.58)}
-.story{margin:14px auto 0;max-width:580px;font:italic 16px/1.6 Georgia,"Palatino Linotype",serif;color:#f7fbff;
-text-shadow:0 1px 14px rgba(16,42,74,.55),0 1px 2px rgba(16,42,74,.38)}
-.vale{flex:1 0 clamp(68px,15vh,300px)}
-.dock{position:relative;width:100%;max-width:680px;background:linear-gradient(180deg,var(--glass),var(--glass2));
-border:1px solid var(--line);border-radius:14px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
-box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 20px 54px rgba(10,24,40,.46)}
-.dock.locked{max-width:460px}
-.dock h2{margin:0;font:400 18px/1.3 Georgia,"Palatino Linotype",serif;letter-spacing:.04em;color:#f4f8fc}
-.dock .bad{margin:0;padding:12px 20px 0;text-align:center}
-.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.dot{width:9px;height:9px;border-radius:50%;background:#7e96ad;display:inline-block;box-shadow:0 0 0 2px rgba(255,255,255,.12)}
-.dot.on{background:var(--ok);box-shadow:0 0 10px rgba(127,208,90,.55)}.dot.off{background:var(--bad)}
-.dim{color:var(--dim)}.bad{color:var(--bad);font-weight:600}.warn{color:var(--warn);font-weight:600}
-.ribbon{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 14px;margin:0;padding:10px 22px 9px;
-background:rgba(255,255,255,.05);color:#eaf2fa;border-bottom:1px solid rgba(218,234,248,.16);border-radius:13px 13px 0 0;font-size:13.5px}
-.status{display:inline-flex;gap:8px;align-items:center}
-#clock{font:400 13.5px/1.3 Georgia,serif;color:#f0c684;letter-spacing:.04em}
-#occ{flex:1 0 100%;margin:2px 0 0;color:var(--dim);font-size:12.5px;line-height:1.4}
-#occ:empty{display:none}
-select,input{background:rgba(9,18,29,.76);color:var(--ink);border:1px solid rgba(218,234,248,.26);border-radius:9px;padding:9px 12px;font:inherit;min-width:0;max-width:100%}
-select option{background:#101f30;color:var(--ink)}
-input::placeholder{color:#7c95ac}
-button{background:linear-gradient(180deg,#d8944c,var(--amber2));color:#fffaf2;border:1px solid rgba(250,222,174,.48);border-radius:10px;padding:10px 20px;
-font:600 15px/1.2 Georgia,"Palatino Linotype",serif;letter-spacing:.05em;cursor:pointer;
-box-shadow:inset 0 1px 0 rgba(255,248,232,.3),0 4px 16px rgba(176,108,44,.34);text-shadow:0 1px 2px rgba(24,14,5,.42)}
-button:hover:not(:disabled){filter:brightness(1.07)}button:active:not(:disabled){transform:translateY(1px)}
-button:disabled{background:rgba(30,48,68,.65);border-color:rgba(218,234,248,.14);color:#758ca2;cursor:not-allowed;box-shadow:none;text-shadow:none}
-button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
-.gate{padding:20px 24px 22px;text-align:center}
-.gate p{margin:6px 0 14px;font:italic 14.5px/1.5 Georgia,serif;color:var(--dim)}
-.gate form{flex-wrap:nowrap}.gate input{flex:1 1 auto;width:100%}.gate button{flex:0 0 auto;padding:9px 18px;font-size:14.5px}
-.spotbox{padding:14px 20px 4px}
-.spotbox h2{display:inline;margin-right:8px}
-#spotnote{display:inline;margin:0;font-size:12.5px}
-#spots{margin-top:10px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;max-height:236px;overflow-y:auto;padding:2px 2px 4px}
-button.spot{display:flex;gap:10px;align-items:center;width:100%;min-width:0;text-align:left;background:rgba(22,38,56,.68);color:var(--ink);
-border:1px solid rgba(218,234,248,.18);box-shadow:none;border-radius:10px;font-family:inherit;font-weight:400;font-size:13.5px;line-height:1.32;
-letter-spacing:0;padding:8px 10px;text-shadow:none}
-button.spot:hover{border-color:rgba(232,188,124,.5);background:rgba(30,50,72,.84);filter:none}
-button.spot.active{border-color:rgba(236,184,112,.88);background:rgba(58,48,34,.74);box-shadow:0 0 0 1px rgba(236,184,112,.38),0 6px 20px rgba(222,154,82,.18)}
-.spot canvas{flex:0 0 44px;width:44px;height:44px;image-rendering:pixelated;image-rendering:crisp-edges;
-background:radial-gradient(circle at 50% 62%,rgba(164,206,236,.26),rgba(14,27,42,.92) 74%);border:1px solid rgba(218,234,248,.28);border-radius:8px}
-.spot .who{display:block;min-width:0;overflow-wrap:anywhere}.spot strong{display:inline;font:600 14.5px/1.2 Georgia,serif;color:#f5f9fd}
-.spot em{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;background:rgba(218,234,248,.14);color:#cde0f2;font:600 10px/16px "Trebuchet MS",sans-serif;
-letter-spacing:.08em;text-transform:uppercase;vertical-align:2px}
-.spot span span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin-top:2px;color:var(--dim);font-size:12.5px}
-.play{padding:12px 20px 14px}
-#situation{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin:0 0 10px;padding:6px 11px;border-left:2px solid var(--amber);
-background:rgba(222,154,82,.1);border-radius:0 8px 8px 0;font-size:13px;line-height:1.42;color:#e4edf6}
-#situation:empty{display:none}#situation p{display:inline;margin:0}#situation p+p::before{content:" · "}
-#wholabel{display:block;margin:0 0 5px;font:italic 13.5px/1.3 Georgia,serif;color:var(--dim)}
-.bar{display:flex;gap:10px;align-items:center}
-.bar select,.bar input{flex:1 1 auto;width:100%}
-#pinned{flex:1 1 auto;font:600 16px/1.3 Georgia,serif;color:#f4f8fc}
-#enter{flex:0 0 auto;font-size:16px;padding:10px 24px;letter-spacing:.06em}
-.fine{margin:9px 0 0;font-size:12px;line-height:1.45;color:var(--dim)}
-#why{color:var(--warn);font-weight:600}#why:not(:empty)::after{content:" "}
-#mobile{margin:6px 0 0;font-size:12.5px}
-.controls-drawer{position:absolute;top:16px;right:16px;z-index:5;max-width:calc(100vw - 32px)}
-.controls-drawer summary{display:block;width:max-content;margin-left:auto;list-style:none;cursor:pointer;padding:6px 14px 6px 9px;border-radius:999px;
-background:rgba(18,38,60,.58);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.34);color:#f7fbff;
-font:400 13.5px/20px Georgia,serif;letter-spacing:.05em;box-shadow:0 8px 24px rgba(14,34,58,.28)}
+width:100%;max-width:1280px;margin:0 auto;padding:clamp(64px,13vh,136px) clamp(20px,3.5vw,44px) clamp(22px,3.5vh,34px)}
+.lockup{text-align:center}
+h1{margin:0;padding-left:.38em;font:400 clamp(38px,6.2vw,68px)/1.05 "Avenir Next","Helvetica Neue","Segoe UI",system-ui,sans-serif;
+letter-spacing:.38em;color:#ffffff;text-shadow:0 2px 18px rgba(18,46,82,.26)}
+.vale{flex:1 0 64px}
+.dock{width:100%;max-width:1200px;background:none;border:none;box-shadow:none}
+.dock.locked{max-width:440px}
+.dock .bad{margin:0 0 12px;text-align:center}
+.row{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.dim{color:var(--dim)}.bad{color:var(--bad);font-weight:500}.warn{color:var(--warn);font-weight:500}
+input,select,textarea{background:transparent;color:var(--ink);border:none;border-radius:0;font:inherit;min-width:0;max-width:100%}
+select option{background:#0e1d2e;color:#ffffff}
+input::placeholder,textarea::placeholder{color:var(--mute)}
+button{background:none;color:var(--ink);border:none;border-radius:0;padding:0;font:inherit;cursor:pointer;text-shadow:0 1px 8px rgba(8,18,30,.45)}
+button:disabled{opacity:.38;cursor:not-allowed}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:1px solid rgba(255,255,255,.85);outline-offset:4px}
+.gate{padding:0 0 8px}
+.gate form{flex-wrap:nowrap;align-items:flex-end;gap:18px}
+.gate input{flex:1 1 auto;width:100%;padding:6px 2px;border-bottom:1px solid rgba(255,255,255,.55);font-size:15px;letter-spacing:.04em}
+.gate input:focus{border-bottom-color:#ffffff;outline:none}
+.gate button{flex:0 0 auto;padding:6px 0 5px;border-bottom:1.5px solid rgba(255,255,255,.9);font-size:15px;letter-spacing:.18em;text-transform:uppercase}
+.gate button::after{content:"  \u2192"}
+.gate button:hover{opacity:.82}
+#feedbackbox{max-width:560px;margin:0 0 24px;padding:16px 18px;background:rgba(11,21,33,.92);border:1px solid rgba(255,255,255,.22)}
+#feedbackbox h2{margin:0;font:500 14px/1.3 "Avenir Next","Helvetica Neue",system-ui,sans-serif;letter-spacing:.06em;color:#ffffff}
+#fbwho{margin:4px 0 10px;font-size:13px}
+textarea{display:block;width:100%;min-height:60px;resize:vertical;background:rgba(6,13,22,.72);border:1px solid rgba(255,255,255,.2);
+padding:8px 10px;margin:10px 0 0;font-size:13.5px}
+.chips{gap:8px;margin:6px 0}
+button.chip{padding:4px 10px;border:1px solid rgba(255,255,255,.26);font-size:12.5px;color:var(--dim);text-shadow:none}
+button.chip:hover{border-color:rgba(255,255,255,.6);color:#ffffff}
+button.chip[aria-pressed="true"]{background:#ffffff;border-color:#ffffff;color:#0b1521}
+#feedbackbox .fbact{margin:12px 0 0;gap:18px}
+#fbsend{padding:0 0 3px;border-bottom:1.5px solid #ffffff;font-size:13px;letter-spacing:.14em;text-transform:uppercase;text-shadow:none}
+button.quiet{font-size:13px;color:var(--dim);letter-spacing:.08em;text-transform:uppercase;text-shadow:none}
+button.quiet:hover{color:#ffffff}
+#fbthanks{margin:0 0 18px;font-size:13.5px;letter-spacing:.04em;color:#ffffff;text-shadow:0 1px 10px rgba(8,18,30,.75)}
+.play{display:flex;align-items:flex-end;justify-content:space-between;gap:28px;width:100%}
+.roster{display:flex;flex-direction:column;align-items:flex-start;gap:10px;min-width:0}
+.spotbox{min-width:0}
+#spots{display:flex;align-items:flex-end;gap:clamp(18px,2.8vw,34px);flex-wrap:wrap}
+button.spot{display:flex;flex-direction:column;align-items:center;gap:6px;padding:0;color:var(--dim);font-size:15px;letter-spacing:.02em}
+button.spot canvas{display:block;width:64px;height:64px;image-rendering:pixelated;image-rendering:crisp-edges;background:none;border:none;
+filter:drop-shadow(0 3px 6px rgba(8,18,30,.42))}
+button.spot .who{display:block;padding-bottom:3px;border-bottom:1.5px solid transparent;text-shadow:0 1px 10px rgba(8,18,30,.72)}
+button.spot:hover{color:#ffffff}
+button.spot.active{color:#ffffff}
+button.spot.active .who{border-bottom-color:#ffffff}
+.meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-height:22px;text-shadow:0 1px 10px rgba(8,18,30,.75)}
+#situation{font-size:14px;letter-spacing:.03em;color:rgba(255,255,255,.86)}
+#situation:empty{display:none}
+#who{width:20px;height:20px;padding:0;color:transparent;opacity:.62;cursor:pointer;
+background:linear-gradient(45deg,transparent 50%,rgba(255,255,255,.85) 50%) 4px 8px/5px 5px no-repeat,
+ linear-gradient(315deg,transparent 50%,rgba(255,255,255,.85) 50%) 9px 8px/5px 5px no-repeat;
+-webkit-appearance:none;appearance:none}
+#who:hover,#who:focus{opacity:1}
+#whonum{width:76px;padding:2px 0;border-bottom:1px solid rgba(255,255,255,.45);font-size:14px}
+#pinned{font-size:15px;letter-spacing:.03em;color:#ffffff}
+.act{display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:0 0 auto;padding-bottom:2px}
+#enter{padding:0 0 6px;border-bottom:1.5px solid rgba(255,255,255,.92);font:400 17px/1.2 "Avenir Next","Helvetica Neue","Segoe UI",system-ui,sans-serif;
+letter-spacing:.18em;text-transform:uppercase;color:#ffffff;text-shadow:0 1px 10px rgba(8,18,30,.68);white-space:nowrap}
+#enter::after{content:"  \u2192"}
+#enter:hover:not(:disabled){opacity:.8}
+#why{font-size:13px;color:var(--warn);text-shadow:0 1px 8px rgba(8,18,30,.75)}
+#why:empty{display:none}
+#mobile{margin:6px 0 0;font-size:12.5px;color:var(--warn);text-shadow:0 1px 8px rgba(8,18,30,.75)}
+.controls-drawer{position:fixed;top:22px;right:clamp(20px,3.5vw,38px);z-index:5;max-width:calc(100vw - 40px)}
+.controls-drawer summary{display:block;width:max-content;margin-left:auto;list-style:none;cursor:pointer;padding:2px 0;
+color:rgba(255,255,255,.9);font:400 15px/1.2 "Avenir Next","Helvetica Neue","Segoe UI",system-ui,sans-serif;letter-spacing:.04em;
+text-shadow:0 1px 10px rgba(14,34,58,.35)}
 .controls-drawer summary::-webkit-details-marker{display:none}
-.controls-drawer summary::before{content:"?";display:inline-block;width:19px;height:19px;margin-right:7px;border-radius:50%;
-border:1px solid rgba(255,255,255,.46);color:#f0c684;text-align:center;font:600 12px/17px Georgia,serif}
-.controls-drawer[open] summary{border-color:rgba(255,255,255,.55);background:rgba(16,32,50,.84)}
-.keys{width:min(360px,calc(100vw - 32px));margin-top:8px;padding:14px 16px 15px;background:linear-gradient(180deg,rgba(15,28,42,.92),rgba(10,20,32,.96));
-backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:12px;
-box-shadow:0 18px 44px rgba(10,24,40,.52);font-size:13.5px}
-.keys h2{margin:0 0 8px;font:400 16px/1.25 Georgia,serif;letter-spacing:.04em;color:#f4f8fc}
-kbd{display:inline-block;min-width:24px;text-align:center;background:rgba(26,44,64,.92);border:1px solid rgba(218,234,248,.32);border-bottom-width:2px;border-radius:5px;
-padding:0 6px;font:600 12px/19px ui-monospace,Menlo,monospace;color:#f1f6fb}
+.controls-drawer summary:hover{color:#ffffff}
+.keys{width:min(330px,calc(100vw - 40px));margin-top:10px;padding:14px 16px;background:rgba(11,21,33,.94);
+border:1px solid rgba(255,255,255,.2);font-size:13px;color:rgba(255,255,255,.88)}
+.keys h2{margin:0 0 8px;font:500 12px/1.2 "Avenir Next","Helvetica Neue",system-ui,sans-serif;letter-spacing:.16em;text-transform:uppercase;color:var(--dim)}
+kbd{display:inline-block;min-width:20px;text-align:center;border:1px solid rgba(255,255,255,.28);padding:0 5px;
+font:500 11.5px/18px ui-monospace,Menlo,monospace;color:#ffffff}
 table{border-collapse:collapse;width:100%}td{padding:3px 10px 3px 0;vertical-align:middle}td:first-child{white-space:nowrap}
-.more{margin:9px 0 0;font-size:12px}
+.more{margin:9px 0 0;font-size:11.5px;color:var(--dim)}
 .hidden{display:none!important}
-@media (max-width:620px){main{padding-top:64px}.story{font-size:14.5px}.story br{display:none}.spotbox h2,#spotnote{display:block}
-#spots{grid-template-columns:minmax(0,1fr);max-height:none}
-.vale{flex-basis:clamp(60px,14vh,200px)}}
-@media (max-width:420px){.gate{padding:16px 14px 18px}.gate form{flex-wrap:wrap}.gate button{width:100%}.spotbox,.play{padding-left:14px;padding-right:14px}
-.ribbon{padding:9px 14px 8px}.bar{flex-wrap:wrap}#enter{width:100%}td:first-child{white-space:normal}}
-@media (prefers-reduced-motion:no-preference){button{transition:filter .15s,transform .05s,border-color .15s,background-color .15s}}
+@media (max-width:720px){main{padding-top:88px}.play{flex-direction:column;align-items:flex-start;gap:20px}.act{align-items:flex-start;width:100%}
+button.spot canvas{width:56px;height:56px}}
+@media (max-width:420px){.gate form{flex-wrap:wrap}.gate button{margin-left:auto}td:first-child{white-space:normal}}
+@media (prefers-reduced-motion:no-preference){button.spot canvas{transition:transform .14s ease}button.spot:hover canvas,button.spot.active canvas{transform:translateY(-3px)}
+#enter,.gate button{transition:opacity .14s ease}}
 </style></head><body class="{{VISTA}}"><div class="hero" aria-hidden="true"></div>
-<details class="controls-drawer"><summary>Controls</summary><div class="keys"><h2>How to get around</h2><table>
-<tr><td><kbd>Enter</kbd></td><td><strong>talk</strong>: the main way to act</td></tr>
+<details class="controls-drawer"><summary>Controls</summary><div class="keys"><h2>Controls</h2><table>
+<tr><td><kbd>Enter</kbd></td><td><strong>talk</strong></td></tr>
 <tr><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows / click</td><td>walk</td></tr>
-<tr><td><kbd>E</kbd></td><td>use or take what is near</td></tr>
+<tr><td><kbd>E</kbd></td><td>use or take</td></tr>
 <tr><td><kbd>M</kbd></td><td>map</td></tr>
 <tr><td><kbd>J</kbd></td><td>journal</td></tr>
-<tr><td><kbd>H</kbd></td><td>show or hide the arrival card</td></tr>
-<tr><td><kbd>Esc</kbd></td><td>menu, close a box</td></tr>
+<tr><td><kbd>H</kbd></td><td>arrival card</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>menu / close</td></tr>
 </table>
-<p class="more dim"><kbd>1</kbd>–<kbd>9</kbd> pick a choice · <kbd>Y</kbd>/<kbd>N</kbd> answer · <kbd>R</kbd> rejoin · wheel zooms · <kbd>F11</kbd> full screen</p>
+<p class="more"><kbd>1</kbd>–<kbd>9</kbd> choice · <kbd>Y</kbd>/<kbd>N</kbd> answer · <kbd>R</kbd> rejoin · wheel zooms · <kbd>F11</kbd> full screen</p>
 </div></details>
 <main>
-<header class="lockup"><h1>{{GAME_TITLE}}</h1><span class="badge">working title</span>
-<p class="story">A hollow beneath the mist, where twenty-five lives keep their own counsel.<br>
-Walk among them for a while. What you promise is not forgotten.</p></header>
+<header class="lockup"><h1>{{GAME_TITLE}}</h1></header>
 <div class="vale" aria-hidden="true"></div>
 <div class="dock" id="dock">{{BAD}}
-<section class="gate" id="invitebox"><h2>An invitation is required</h2>
-<p class="dim">Follow your link, or enter a code to pass the mist.</p>
+<section class="gate" id="invitebox">
 <form method="get" action="/" class="row"><input name="invite" autocomplete="off" placeholder="invite code" aria-label="invite code"><button type="submit">Enter</button></form></section>
-<div class="ribbon" id="worldbox"><span class="status"><span class="dot" id="dot"></span><strong id="live">Listening for the village…</strong></span>
-<span id="clock"></span><p id="occ"></p></div>
-<section class="spotbox hidden" id="spotbox"><h2>Step into a life</h2><p class="dim" id="spotnote"></p><div id="spots"></div></section>
-<section class="play" id="playbox"><div id="situation" class="dim"></div>
-<label for="who" id="wholabel">Or choose anyone in the hollow</label>
-<div class="bar" id="pick"><select id="who" class="hidden"></select><input id="whonum" class="hidden" type="number" min="0" step="1" aria-label="villager number">
-<strong id="pinned" class="hidden"></strong><button id="enter" disabled>Enter Village</button></div>
-<p class="fine"><span id="why"></span>Closing the tab releases your villager to live on by themselves.</p>
-<p class="warn hidden" id="mobile">This needs a keyboard: on a phone or tablet it will not play well.</p></section>
+<section class="hidden" id="feedbackbox"><h2>Before you go — why did you stop? (or what broke?)</h2>
+<p class="dim" id="fbwho"></p>
+<div class="row chips" id="fbchips" role="group" aria-label="quick reasons">
+<button type="button" class="chip" aria-pressed="false">Got stuck / didn't know what to do</button>
+<button type="button" class="chip" aria-pressed="false">Something felt broken or weird</button>
+<button type="button" class="chip" aria-pressed="false">Too slow</button>
+<button type="button" class="chip" aria-pressed="false">Just finished testing</button></div>
+<textarea id="fbnote" maxlength="2000" rows="3" placeholder="Anything else? What happened, what you expected (optional)" aria-label="a note (optional)"></textarea>
+<p class="row fbact"><button type="button" id="fbsend">Send</button><button type="button" class="quiet" id="fbskip">Skip</button><span class="dim" id="fbwhy"></span></p></section>
+<p class="hidden" id="fbthanks" role="status">Thanks — noted.</p>
+<section class="play" id="playbox">
+<div class="roster">
+<div class="spotbox hidden" id="spotbox"><div id="spots"></div></div>
+<div class="meta" id="pick"><span id="situation"></span><select id="who" class="hidden" aria-label="choose villager"></select><input id="whonum" class="hidden" type="number" min="0" step="1" aria-label="villager number"><span id="pinned" class="hidden"></span></div>
+<p class="hidden" id="mobile">Best played with a keyboard.</p>
+</div>
+<div class="act"><span id="why"></span><button id="enter" disabled>Enter Village</button></div>
+</section>
 </div>
 </main>
 <script nonce="{{NONCE}}">
@@ -1402,7 +1890,9 @@ Walk among them for a while. What you promise is not forgotten.</p></header>
 const $ = (id) => document.getElementById(id);
 const show = (el, on) => el.classList.toggle("hidden", !on);
 let filled = false;
+let picked = false;
 let state = null;
+const BUSY = "All villages are busy right now — try again in a few minutes";
 if (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) show($("mobile"), true);
 // A villager's looks, as the client draws them (art.gd): one integer hash of the id, frozen.
 const ROLE_TINT = { farmer: "#8cc759", guard: "#668ce6", trader: "#b880d9", crafter: "#f29e4d", child: "#fad966", elder: "#bfbfcc", healer: "#73d9cc" };
@@ -1456,6 +1946,12 @@ async function portrait(canvas, id, role) {
     // no preview, the card still works
   }
 }
+function cap(s) {
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : "";
+}
+function first(name) {
+  return String(name || "").trim().split(/\\s+/)[0] || "";
+}
 function chosen() {
   const g = state && state.gateway;
   if (!g) return null;
@@ -1464,37 +1960,24 @@ function chosen() {
   const n = parseInt($("whonum").value, 10);
   return Number.isInteger(n) && n >= 0 ? n : null;
 }
-function clock(w) {
-  if (w.view_tick === null || w.view_tick === undefined || !w.ticks_per_day) return "";
-  const day = Math.floor(w.view_tick / w.ticks_per_day) + 1;
-  const mins = Math.floor((w.view_tick % w.ticks_per_day) * 1440 / w.ticks_per_day);
-  const hh = String(Math.floor(mins / 60)).padStart(2, "0"), mm = String(mins % 60).padStart(2, "0");
-  return "Day " + day + ", " + hh + ":" + mm + (w.paused ? " · paused" : (w.tps ? " · " + w.tps + " ticks/s" : ""));
-}
 function render(s) {
   state = s;
   const g = s.gateway || {};
   const needInvite = !!g.invite && !g.invite_ok;
   show($("invitebox"), needInvite);
   $("dock").classList.toggle("locked", needInvite);
-  show($("worldbox"), !needInvite);
   show($("playbox"), !needInvite);
-  if (needInvite) { show($("spotbox"), false); $("enter").disabled = true; return; }
+  if (needInvite) { show($("spotbox"), false); show($("feedbackbox"), false); $("enter").disabled = true; return; }
+  feedback(s);
   const up = s.upstream || {}, w = s.world || {}, occ = s.occupancy || {};
   const live = up.up !== false;
-  $("dot").className = "dot " + (up.up === true ? "on" : (up.up === false ? "off" : ""));
-  $("live").textContent = up.up === true ? "The village is live" : (up.up === false ? "The village is offline" : "Village status unknown");
-  $("clock").textContent = clock(w);
-  if (occ.playing) {
-    $("occ").textContent = "Someone is playing " + (occ.name || ("villager " + occ.agent)) + " right now. One player at a time: please wait until they leave.";
-  } else {
-    $("occ").textContent = live ? "Free: nobody is playing right now." : "";
-  }
+  const full = !!(s.worlds && s.worlds.full);
   const vs = Array.isArray(w.villagers) ? w.villagers : [];
+  const k = s.stakes || {};
+  const sug = Array.isArray(k.suggested) ? k.suggested : [];
   if (g.agent !== null && g.agent !== undefined) {
     const v = vs.find((x) => x.id === g.agent);
-    $("wholabel").textContent = "You play";
-    $("pinned").textContent = v ? v.name + " (" + v.role + ")" : "villager " + g.agent;
+    $("pinned").textContent = v ? v.name : "Villager " + g.agent;
     show($("pinned"), true); show($("who"), false); show($("whonum"), false);
   } else if (vs.length) {
     if (!filled) {
@@ -1503,11 +1986,15 @@ function render(s) {
       for (const v of vs) {
         const o = document.createElement("option");
         o.value = String(v.id);
-        o.textContent = v.name + " (" + v.role + ")";
+        o.textContent = v.name + " · " + cap(v.role);
         sel.appendChild(o);
       }
-      if (vs.some((x) => x.id === g.default_agent)) sel.value = String(g.default_agent);
+      if (sug.length && vs.some((x) => x.id === sug[0].id)) sel.value = String(sug[0].id);
+      else if (vs.some((x) => x.id === g.default_agent)) sel.value = String(g.default_agent);
       filled = true;
+    } else if (!picked && sug.length && vs.some((x) => x.id === sug[0].id)) {
+      $("who").value = String(sug[0].id);
+      picked = true;
     }
     show($("who"), true); show($("whonum"), false); show($("pinned"), false);
   } else {
@@ -1515,28 +2002,23 @@ function render(s) {
     show($("whonum"), true); show($("who"), false); show($("pinned"), false);
   }
   spotlight(s, g);
+  for (const b of $("spots").children) b.disabled = full;
   let why = "";
-  if (!live) why = "The village is offline.";
-  else if (occ.playing) why = "Someone else is playing.";
-  else if (chosen() === null) why = "Pick a villager.";
+  if (!live) why = "Offline";
+  else if (full) why = BUSY;
+  else if (occ.playing) why = "Occupied";
+  else if (chosen() === null) why = "Choose a villager";
   $("enter").disabled = why !== "";
   $("why").textContent = why;
 }
 function situate(s, id) {
   const box = $("situation");
-  box.textContent = "";
-  const k = (s && s.stakes) || {};
-  if (!k.known) { box.textContent = "Where people are shows once the village moves."; return; }
-  const who = (k.who || {})[String(id)];
-  if (!who) return;
-  const lines = [who.where];
-  if (Array.isArray(who.near) && who.near.length) lines.push("Near: " + who.near.join(", "));
-  for (const f of who.facts || []) lines.push(f);
-  for (const t of lines) {
-    const p = document.createElement("p");
-    p.textContent = t;
-    box.appendChild(p);
-  }
+  const vs = Array.isArray((s && s.world && s.world.villagers)) ? s.world.villagers : [];
+  const sug = Array.isArray((s && s.stakes && s.stakes.suggested)) ? s.stakes.suggested.slice(0, 4) : [];
+  const v = vs.find((x) => x.id === id) || sug.find((x) => x.id === id);
+  if (!v) { box.textContent = ""; return; }
+  const inRow = sug.some((x) => x.id === id);
+  box.textContent = inRow ? cap(v.role) : (first(v.name) + (v.role ? " — " + cap(v.role) : ""));
 }
 let spotKey = null;
 function mark(id) {
@@ -1545,16 +2027,15 @@ function mark(id) {
 function spotlight(s, g) {
   const k = s.stakes || {};
   const pinned = g.agent !== null && g.agent !== undefined;
-  const sug = Array.isArray(k.suggested) ? k.suggested : [];
+  const sug = Array.isArray(k.suggested) ? k.suggested.slice(0, 4) : [];
   show($("spotbox"), !pinned && !!k.known && sug.length > 0);
   if (pinned) { situate(s, g.agent); return; }
-  if (!k.known) { situate(s, null); return; }
-  const key = JSON.stringify(sug.map((x) => [x.id, x.line]));
+  if (!k.known) { situate(s, chosen()); return; }
+  const key = JSON.stringify(sug.map((x) => [x.id, x.name, x.role]));
   if (key !== spotKey) {
     spotKey = key;
     const box = $("spots");
     box.textContent = "";
-    $("spotnote").textContent = "These neighbours have something going on right now.";
     for (const x of sug) {
       const b = document.createElement("button");
       b.type = "button";
@@ -1562,25 +2043,16 @@ function spotlight(s, g) {
       b.dataset.id = String(x.id);
       b.setAttribute("aria-label", "Play as " + x.name);
       const c = document.createElement("canvas");
-      c.width = 48; c.height = 48;
+      c.width = 64; c.height = 64;
       c.setAttribute("aria-hidden", "true");
       portrait(c, x.id, x.role);
       const t = document.createElement("span");
       t.className = "who";
-      const n = document.createElement("strong");
-      n.textContent = x.name;
-      t.appendChild(n);
-      if (x.role) {
-        const r = document.createElement("em");
-        r.textContent = x.role;
-        t.appendChild(r);
-      }
-      const l = document.createElement("span");
-      l.textContent = x.line;
-      t.appendChild(l);
+      t.textContent = first(x.name);
       b.appendChild(c);
       b.appendChild(t);
       b.addEventListener("click", () => {
+        picked = true;
         const sel = $("who");
         if (!sel.classList.contains("hidden")) sel.value = String(x.id);
         else $("whonum").value = String(x.id);
@@ -1594,6 +2066,38 @@ function spotlight(s, g) {
   mark(id);
   situate(s, id);
 }
+// The exit prompt: once, for the visitor's own last session (the server knows it by their cookie).
+let fbDone = null;
+function feedback(s) {
+  const f = s.feedback_pending;
+  const on = !!(f && f.session && f.session !== fbDone);
+  show($("feedbackbox"), on);
+  if (on) $("fbwho").textContent = f.agent_name ? "You were " + f.agent_name + "." : "";
+}
+for (const b of $("fbchips").querySelectorAll("button.chip")) {
+  b.addEventListener("click", () => b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") === "true" ? "false" : "true"));
+}
+async function sendFeedback(skip) {
+  const f = state && state.feedback_pending;
+  if (!f) return;
+  const picked = Array.from($("fbchips").querySelectorAll('button.chip[aria-pressed="true"]'), (b) => b.textContent);
+  const body = skip ? { skip: true } : { reason: picked.join("; ").slice(0, 200), note: $("fbnote").value.slice(0, 2000) };
+  $("fbsend").disabled = true; $("fbskip").disabled = true;
+  $("fbwhy").textContent = "";
+  try {
+    const r = await fetch("/api/feedback", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!r.ok && r.status !== 404 && r.status !== 409) throw new Error(String(r.status));
+    fbDone = f.session;
+    show($("feedbackbox"), false);
+    if (!skip) { show($("fbthanks"), true); setTimeout(() => show($("fbthanks"), false), 4000); }
+  } catch (e) {
+    $("fbwhy").textContent = "That didn't go through. Try again?";
+  } finally {
+    $("fbsend").disabled = false; $("fbskip").disabled = false;
+  }
+}
+$("fbsend").addEventListener("click", () => sendFeedback(false));
+$("fbskip").addEventListener("click", () => sendFeedback(true));
 async function poll() {
   try {
     const r = await fetch("/api/status", { cache: "no-store" });
@@ -1607,8 +2111,8 @@ $("enter").addEventListener("click", () => {
   if (id === null || $("enter").disabled) return;
   location.href = "/play/?inhabit=" + encodeURIComponent(String(id));
 });
-$("whonum").addEventListener("input", () => state && render(state));
-$("who").addEventListener("change", () => state && render(state));
+$("whonum").addEventListener("input", () => { picked = true; state && render(state); });
+$("who").addEventListener("change", () => { picked = true; state && render(state); });
 poll();
 setInterval(poll, 3000);
 </script></body></html>
@@ -1642,8 +2146,9 @@ class Launcher:
 
     def __init__(self, out: str, agents: int = 25, seed: int = 1, sandbox: bool = False, tps: float = 1.0,
                  paused: bool = False, live_log: str | None = None, extra=(), start_tick: int = 0,
-                 warm_wait: float = 600.0, native: bool = True):
+                 warm_wait: float = 600.0, native: bool = True, core_v2: bool = False):
         self.out, self.agents, self.seed, self.sandbox, self.tps, self.paused = out, agents, seed, sandbox, tps, paused
+        self.core_v2 = core_v2
         self.start_tick, self.warm_wait, self.native = start_tick, warm_wait, native
         self.native_to: int | None = None
         self.live_log = live_log or os.path.join(out, "live.log")
@@ -1659,7 +2164,8 @@ class Launcher:
         new = not os.path.exists(os.path.join(self.out, "events.jsonl"))
         self.native_to = self.start_tick - 1 if (self.native and new and self.start_tick >= 2) else None
         return [sys.executable, "-m", "asiimov.live", "--out", self.out, "--agents", str(self.agents),
-                "--seed", str(self.seed), *(["--sandbox"] if self.sandbox else []), "--tps", str(self.tps),
+                "--seed", str(self.seed), *(["--core-v2"] if self.core_v2 else ["--sandbox"] if self.sandbox else []),
+                "--tps", str(self.tps),
                 *(["--paused"] if (self.paused or self.start_tick > 0) else []), "--host", "127.0.0.1",
                 "--port", str(self.port), *(["--start-tick", str(self.native_to)] if self.native_to is not None else []),
                 *self.extra]
@@ -1770,6 +2276,50 @@ class Launcher:
         finally:
             writer.close()
 
+    async def baseline(self, view: dict | None, stop: asyncio.Event | None = None, wait: float = 60.0):
+        """A god socket's read of the world as it stands (its welcome and whole log) into an Observer that is never
+        started, so it stays as it was: --per-visitor's start page once the template is stopped. `view`, the one
+        warm() brought back, says where people are (a paused world sends no tick). None once `stop` is set."""
+        ob = Observer(self.url, None)
+        if view is not None:
+            ob.seed(view)
+        deadline = time.monotonic() + wait
+        reader, writer = await ws_connect(self.url, CONNECT_S)
+        try:
+            writer.write(encode_frame(1, json.dumps({"type": "hello", "protocol": PROTOCOL, "scope": "god",
+                                                     "since": 0, "token": self.token}).encode(), mask=True))
+            need, got = None, 0
+            while need is None or got < need:
+                pong = lambda d: writer.write(encode_frame(10, d, mask=True))  # noqa: E731
+                rd = asyncio.ensure_future(read_message(reader, masked=False, max_size=MAX_DOWN, on_ping=pong))
+                tasks = [rd] + ([asyncio.ensure_future(stop.wait())] if stop is not None else [])
+                try:
+                    done, _ = await asyncio.wait(tasks, timeout=max(0.0, deadline - time.monotonic()),
+                                                 return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    for x in tasks:
+                        if not x.done():
+                            x.cancel()
+                if rd not in done:
+                    if stop is not None and stop.is_set():
+                        return None
+                    raise asyncio.TimeoutError
+                op, p = rd.result()
+                if op == 8:
+                    raise RuntimeError(f"asiimov.live closed the baseline read: {parse_close(p)}")
+                m = json.loads(p)
+                if m.get("type") == "error":
+                    raise RuntimeError(f"asiimov.live refused the baseline read: {m.get('reason')}")
+                if m.get("type") == "welcome":
+                    need = int(m.get("n_events") or 0)
+                elif m.get("type") == "events":
+                    got += len(m.get("events") or ())
+                ob.feed(p)
+            writer.write(encode_frame(8, close_payload(1000), mask=True))
+            return ob
+        finally:
+            writer.close()
+
     async def control(self, op: str):
         """Best effort: one god-scope control message (after a warm-up that ran out of time)."""
         try:
@@ -1852,6 +2402,113 @@ def write_ready(path: str, data: dict):
         raise
 
 
+# ---------------------------------------------------------------------- --per-visitor's template
+def _extra_mind(extra) -> str:
+    """The mind asiimov.live is given after --, read as argparse reads it (--mind, a prefix of it down to --mi, or
+    --mind=X; the last one wins); stub when there is none."""
+    mind = "stub"
+    for i, a in enumerate(extra):
+        flag, sep, val = a.partition("=")
+        if flag.startswith("--mi") and "--mind".startswith(flag):
+            mind = val if sep else (extra[i + 1] if i + 1 < len(extra) else mind)
+    return mind
+
+
+def template_key(seed: int, agents: int, start_tick: int, mind: str, sandbox: bool, core_v2: bool = False) -> str:
+    """The template's folder name: a world warmed from other inputs is another template."""
+    preset = "-core-v2" if core_v2 else "-sandbox" if sandbox else ""
+    key = f"template-s{seed}-a{agents}-t{start_tick}-{mind}{preset}"
+    return re.sub(r"[^A-Za-z0-9_-]", "_", key)
+
+
+class StaleTemplate(Exception):
+    """A template this engine can't reopen, or one an older engine wrote."""
+
+
+def _genesis_engine(run_dir: str):
+    try:
+        with open(os.path.join(run_dir, "events.jsonl"), "rb") as f:
+            g = json.loads(f.readline())
+        return (g.get("data") or {}).get("engine") if g.get("kind") == "genesis" else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+async def warm_template(args, stop: asyncio.Event) -> tuple["Observer | None", int]:
+    """The template world, warmed once to --start-tick (or reopened as it was left), read for the start page and
+    stopped: (its baseline, 0), or (None, the exit code) when it fails or `stop` is set. No asiimov.live is left
+    running. A template an older engine wrote is warmed anew."""
+    key = template_key(args.seed, args.agents, args.start_tick, _extra_mind(args.extra), args.sandbox, args.core_v2)
+    tdir = os.path.join(args.template_dir, key)
+    for attempt in (0, 1):
+        try:
+            return await _template_once(args, tdir, stop)
+        except StaleTemplate as e:
+            if attempt:
+                log(f"template {key}: {e}, again after warming it anew")
+                return None, 3
+            log(f"template {key}: {e}; warming a new one")
+            await asyncio.to_thread(shutil.rmtree, tdir, True)
+            try:
+                os.unlink(tdir + ".baseline.json")
+            except OSError:
+                pass
+    return None, 3
+
+
+async def _template_once(args, tdir: str, stop: asyncio.Event) -> tuple["Observer | None", int]:
+    key = os.path.basename(tdir)
+    base_file = tdir + ".baseline.json"
+    existed = os.path.exists(os.path.join(tdir, "events.jsonl"))
+    os.makedirs(args.template_dir, exist_ok=True)
+    L = Launcher(tdir, args.agents, args.seed, args.sandbox, args.tps, True, os.path.join(tdir, "live.log"),
+                 args.extra, start_tick=args.start_tick, warm_wait=args.warm_wait, native=not args.llm,
+                 core_v2=args.core_v2)
+    try:
+        L.start()
+        log(f"template {key}: asiimov.live {'reopening' if existed else 'starting'} on {L.url} (pid {L.proc.pid}, "
+            f"log {L.live_log})")
+        budget = args.live_wait + (args.warm_wait if L.native_to is not None else 0)
+        if not await L.wait_ready(budget, stop=stop):
+            if stop.is_set():
+                return None, 0
+            if existed:
+                raise StaleTemplate(f"asiimov.live could not reopen it (see {L.live_log})")
+            log(f"template {key}: asiimov.live did not come up in {budget:g}s (see {L.live_log})")
+            return None, 3
+        try:
+            warmed = await L.warm(stop)
+            if stop.is_set():
+                return None, 0
+            view = warmed.get("view") if warmed else None
+            if view is None:
+                try:
+                    with open(base_file, encoding="utf-8") as f:
+                        view = json.load(f).get("view")
+                except (OSError, ValueError, AttributeError):
+                    view = None
+            ob = await L.baseline(view if isinstance(view, dict) else None, stop)
+        except (TimeoutError, asyncio.TimeoutError, asyncio.IncompleteReadError, ConnectionError, OSError,
+                WSProtoError, WSHandshakeError, RuntimeError, ValueError, KeyError, TypeError) as e:
+            if stop.is_set():
+                return None, 0
+            log(f"template {key}: warm-up failed ({type(e).__name__}: {e}); see {L.live_log}")
+            return None, 3
+        if ob is None:
+            return None, 0
+        made = _genesis_engine(tdir)
+        if made != ob.engine:
+            raise StaleTemplate(f"engine {made} wrote it, this is engine {ob.engine}")
+        if warmed and warmed.get("view") is not None:
+            write_json(base_file, {"engine": ob.engine, "view_tick": ob.view_tick, "view": warmed["view"]})
+        ob.paused, ob.tps = args.paused, args.tps  # as each visitor's copy will run, not as the template sits
+        log(f"template {key}: at tick {ob.view_tick} with {len(ob.villagers)} villagers"
+            + (f" (warmed from {warmed['from']})" if warmed and warmed["to"] != warmed["from"] else ""))
+        return ob, 0
+    finally:
+        await L.stop()
+
+
 # ---------------------------------------------------------------------- main
 def parse_args(argv):
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -1863,6 +2520,8 @@ def parse_args(argv):
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--upstream", help="ws:// or wss:// url of a running asiimov.live")
     mode.add_argument("--launch", action="store_true", help="start asiimov.live as a child on a free loopback port")
+    mode.add_argument("--per-visitor", action="store_true",
+                      help="each inhabitant gets a world of their own, copied from a template warmed once")
     ap.add_argument("--build", default="build/web-live", help="the Godot web export served under /play/")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8080)
@@ -1885,6 +2544,7 @@ def parse_args(argv):
     ap.add_argument("--agents", type=int, default=25)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--sandbox", action="store_true")
+    ap.add_argument("--core-v2", action="store_true")
     ap.add_argument("--tps", type=float, default=1.0)
     ap.add_argument("--paused", action="store_true")
     ap.add_argument("--live-log", help="launch: asiimov.live's output (default OUT/live.log)")
@@ -1894,53 +2554,78 @@ def parse_args(argv):
     ap.add_argument("--warm-wait", type=float, default=600.0, help="launch: wall seconds the warm-up may take")
     ap.add_argument("--digest", nargs="?", const="", default=None, metavar="FILE.md",
                     help="launch: on stop, write the playtest digest here (bare: OUT.digest.md beside --out)")
+    ap.add_argument("--sessions-dir", help="per-visitor: each visitor's raw run (default OUT/sessions)")
+    ap.add_argument("--digests-dir", help="per-visitor: digests, meta and exit notes, all kept (default OUT/digests)")
+    ap.add_argument("--template-dir", help="per-visitor: the warm template worlds (default OUT/templates)")
+    ap.add_argument("--max-worlds", type=int, default=4, help="per-visitor: worlds running at once")
+    ap.add_argument("--idle-timeout", type=float, default=600.0,
+                    help="per-visitor: seconds without a message from the player before their world stops")
+    ap.add_argument("--max-session-s", type=float, default=2700.0, help="per-visitor: the longest a world runs")
+    ap.add_argument("--keep-sessions", type=int, default=15, help="per-visitor: raw runs kept after they end")
     args = ap.parse_args(argv)
     args.extra = extra
     args.llm = False
+    if args.sandbox and args.core_v2:
+        ap.error("--sandbox and --core-v2 are mutually exclusive")
     if args.digest is not None and not args.launch:
         ap.error("--digest is for --launch")
     if args.start_tick is not None and args.start_tick < 0:
         ap.error("--start-tick must be 0 or more")
     if args.start_tick is not None and args.upstream:
         ap.error("--start-tick is for --launch: a world it didn't start is not the gateway's to step")
-    if args.launch and args.start_tick is None:
+    if (args.launch or args.per_visitor) and args.start_tick is None:
         args.start_tick = 48
-    if args.launch:
-        if not args.out:
-            ap.error("--launch needs --out")
-        args.out = os.path.abspath(args.out)
+    if not args.per_visitor:
+        for flag in ("sessions_dir", "digests_dir", "template_dir"):
+            if getattr(args, flag) is not None:
+                ap.error(f"--{flag.replace('_', '-')} is for --per-visitor")
+    if args.launch or args.per_visitor:
         if args.upstream_token or args.upstream_token_file:
-            ap.error("--launch makes its own upstream token: drop --upstream-token / --upstream-token-file")
+            ap.error("--launch and --per-visitor make their own upstream tokens: drop --upstream-token / "
+                     "--upstream-token-file")
         reserved = ("--host", "--port", "--token", "--token-file", "--out", "--start-tick")
         bad = [a for a in extra if (f := a.split("=")[0]).startswith("--") and len(f) >= 3
                and any(r.startswith(f) for r in reserved)]
         if bad:
             ap.error(f"the gateway sets these for asiimov.live itself: {' '.join(bad)}")
-        def _is_mind_llm(i: int, a: str) -> bool:
-            flag, sep, val = a.partition("=")
-            if not (flag.startswith("--mi") and "--mind".startswith(flag)):
-                return False
-            return val == "llm" if sep else extra[i + 1:i + 2] == ["llm"]
-        llm = any(_is_mind_llm(i, a) for i, a in enumerate(extra))
-        args.llm = llm
+        args.llm = llm = _extra_mind(extra) == "llm"
         if llm and args.start_tick > TICKS_PER_DAY:
             print(f"warning: --start-tick {args.start_tick} with --mind llm calls the model for every villager on "
                   "every warm-up tick past the first day", file=sys.stderr, flush=True)
+    if args.per_visitor:
+        if not args.out and not (args.sessions_dir and args.digests_dir and args.template_dir):
+            ap.error("--per-visitor needs --out (or all of --sessions-dir, --digests-dir and --template-dir)")
+        if args.allow_god:
+            ap.error("--per-visitor serves inhabitants only: each one's world is their own")
+        if args.max_worlds < 1:
+            ap.error("--max-worlds must be 1 or more")
+        if not args.idle_timeout > 0 or not args.max_session_s > 0:
+            ap.error("--idle-timeout and --max-session-s must be more than 0")
+        if args.keep_sessions < 0:
+            ap.error("--keep-sessions must be 0 or more")
+        if args.out:
+            args.out = os.path.abspath(args.out)
+        for flag, sub in (("sessions_dir", "sessions"), ("digests_dir", "digests"), ("template_dir", "templates")):
+            setattr(args, flag, os.path.abspath(getattr(args, flag) or os.path.join(args.out, sub)))
+    if args.launch:
+        if not args.out:
+            ap.error("--launch needs --out")
+        args.out = os.path.abspath(args.out)
         if args.digest == "":
             args.digest = os.path.normpath(args.out) + ".digest.md"
         elif args.digest is not None:
             args.digest = os.path.abspath(args.digest)
         if args.digest is not None and _digest_mod()._inside(args.digest, args.out):
             ap.error(f"--digest {args.digest} is inside --out; nothing is written there")
-    elif extra:
-        ap.error("arguments after -- are for --launch")
+    elif extra and not args.per_visitor:
+        ap.error("arguments after -- are for --launch or --per-visitor")
     return args
 
 
 def main(argv=None) -> int:
     args = parse_args(argv)
     token = None
-    if not args.launch:
+    if args.upstream:
         if args.upstream_token_file:
             with open(args.upstream_token_file) as f:
                 token = f.read().strip() or None
@@ -1986,11 +2671,13 @@ async def _run(args, token, invite) -> int:
             loop.add_signal_handler(sig, stop.set)
         except (NotImplementedError, RuntimeError):
             pass
+    if args.per_visitor:
+        return await _run_visitors(args, invite, stop)
     try:
         if args.launch:
             launcher = Launcher(args.out, args.agents, args.seed, args.sandbox, args.tps, args.paused, args.live_log,
                                 args.extra, start_tick=args.start_tick or 0, warm_wait=args.warm_wait,
-                                native=not args.llm)
+                                native=not args.llm, core_v2=args.core_v2)
             token, upstream = launcher.token, launcher.url
             launcher.start()
             log(f"asiimov.live starting on {launcher.url} (pid {launcher.proc.pid}, log {launcher.live_log})")
@@ -2093,6 +2780,60 @@ async def _run(args, token, invite) -> int:
                         log(f"digest failed ({type(e).__name__}: {e}); run: python3 scripts/playtest_digest.py "
                             f"{args.out} --out {args.digest}")
             log("stopped")
+
+
+async def open_visitors(args, invite, stop: asyncio.Event) -> tuple["Gateway | None", int]:
+    """--per-visitor's gateway, not yet listening, over a template warmed (or reopened) and stopped again; or
+    (None, the exit code)."""
+    baseline, code = await warm_template(args, stop)
+    if baseline is None:
+        return None, code
+    key = template_key(args.seed, args.agents, args.start_tick, _extra_mind(args.extra), args.sandbox, args.core_v2)
+    vis = Visitors(os.path.join(args.template_dir, key), args.sessions_dir, args.digests_dir, agents=args.agents,
+                   seed=args.seed, sandbox=args.sandbox, tps=args.tps, paused=args.paused, extra=args.extra,
+                   native=not args.llm, max_worlds=args.max_worlds, idle_timeout=args.idle_timeout,
+                   max_session_s=args.max_session_s, keep_sessions=args.keep_sessions, live_wait=args.live_wait,
+                   core_v2=args.core_v2)
+    await asyncio.to_thread(vis.load)
+    policy = Policy(allow_god=False, agent=args.agent, invite=invite, token=None, max_sessions=args.max_sessions)
+    default = args.default_agent if args.default_agent is not None else 29
+    gw = Gateway("", policy, args.build, default_agent=default, public_urls=args.public_url, observer=False,
+                 gzip_on=not args.no_gzip, debug_status=args.debug_status, visitors=vis)
+    gw.observer = baseline
+    return gw, 0
+
+
+async def _run_visitors(args, invite, stop: asyncio.Event) -> int:
+    """--per-visitor: warm (or reopen) the template, stop it, then serve; each inhabitant's world starts with their
+    hello and stops when they go. Nothing of asiimov.live runs while nobody plays."""
+    gw = None
+    try:
+        gw, code = await open_visitors(args, invite, stop)
+        if gw is None:
+            return code
+        vis = gw.visitors
+        try:
+            port = await gw.start(args.host, args.port)
+        except OSError as e:
+            log(f"cannot listen on {args.host}:{args.port}: {e}")
+            return 2
+        hostpart = f"[{args.host}]" if ":" in args.host else args.host
+        url = f"http://{hostpart}:{port}/"
+        log(f"serving {url}: a world for each visitor (at most {args.max_worlds}) from {vis.template} "
+            f"(build {args.build})")
+        if invite is not None and args.invite == "auto":
+            for base in (args.public_url or [url]):
+                note = "  (replace 0.0.0.0/:: with this machine's LAN IP)" if (
+                    not args.public_url and args.host in ("0.0.0.0", "::")) else ""
+                print(f"share: {base.rstrip('/')}/?invite={invite}{note}", flush=True)
+        if args.ready_file:
+            write_ready(args.ready_file, {"port": port, "url": url, "upstream": None, "live_pid": None})
+        await stop.wait()
+        return 0
+    finally:
+        if gw is not None:
+            await gw.stop()
+        log("stopped")
 
 
 if __name__ == "__main__":

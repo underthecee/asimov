@@ -98,7 +98,7 @@ from .memory import _fit_lines, core_section, days_named, name_days, prompt_hash
 from .minds import MindRequest
 from .rng import Rng
 from .sim_base import LISTEN_TICKS, OCCASION_TICKS, TICKS_PER_DAY, WORKPLACE, _clamp, _is_int, _quotable, offer_side
-from .verbs import DELIBERATE_ACTIONS, VERBS
+from .verbs import DELIBERATE_ACTIONS, INSTANT_STEPS, VERBS
 
 LIVING_DEFAULTS = {
     "who": "all",       # "all", or the ids of the villagers that have turns of their own
@@ -172,6 +172,7 @@ TRUST_BY = {"kept": 1, "mended": 1, "breach": -1}
 TRUST_BY_WHY = ("repaid", "came", "came_late", "let_down", "no_show")  # the occasions that cite such an event  # trust moves only on these (Steering: kept, came, breach, no_show,
 # mended: a coming kept is a `kept`, a no-show a `breach`), when the occasion cites one of them
 FEEL_TALK = ("talk", "said", "reply", "spoke")  # a day the two spoke: familiarity counts such days, once a pair-day
+HISTORY_CAUSES = 4  # with persistence
 CAUSES = 2  # the causes shown a person: the latest moves of trust or mood about them
 IMPULSES = tuple(MOOD_BY)  # mind-wants: the occasions that are a wanting villager's own turn, at their own salience
 NEEDS = ("hungry", "hungry_coin", "tired", "lonely")  # and its needs past their lines
@@ -231,11 +232,11 @@ def warmth_words(aff: int) -> str:
     return w[0].upper() + w[1:] + "."
 
 
-def when_words(tick: int, now: int) -> str:
+def when_words(tick: int, now: int, relative: bool = False) -> str:
     d, nd = tick // TICKS_PER_DAY, now // TICKS_PER_DAY
     m = (tick % TICKS_PER_DAY) * 10
     return (f"today at {m // 60:02d}:{m % 60:02d}" if d == nd else "yesterday" if d == nd - 1
-            else f"on {claim_rules.day_name(tick, TICKS_PER_DAY)}")
+            else f"{nd - d} days ago" if relative else f"on {claim_rules.day_name(tick, TICKS_PER_DAY)}")
 
 
 def new_life(cfg: dict | None = None) -> dict:
@@ -245,13 +246,16 @@ def new_life(cfg: dict | None = None) -> dict:
     return {"triggers": [], "heard": None, "arrived": None, "seeking": None, "day": -1, "turns": 0, "replies": 0,
             "next_turn": 0, "spoke_at": -TICKS_PER_DAY, **({"raised": {}} if cfg is not None and "press" in cfg else {}),
             **(dict(FEEL_STATE, trust={}, known={}, met={}, causes={}) if cfg is not None and cfg.get("feel") else {}),
+            **({"step_wait": -TICKS_PER_DAY} if cfg and cfg.get("plan_steps") else {}),
+            **({"reconnectable": {}, "reconnect_day": -1} if cfg and cfg.get("proactive") else {}),
             **({"aims": []} if cfg is not None and "keep" in cfg else {})}
 
 
 def living_check(cfg) -> str | None:
     """Why a `living` stake can't be a world's, or None."""
     full = set(LIVING_DEFAULTS) | set(LIVING_MORE) | set(LIVING_FEEL)
-    if not isinstance(cfg, dict) or set(cfg) not in (set(LIVING_DEFAULTS), set(LIVING_DEFAULTS) | set(LIVING_MORE),
+    experiments = {"persistence", "plan_steps", "proactive"}
+    if not isinstance(cfg, dict) or set(cfg) - experiments not in (set(LIVING_DEFAULTS), set(LIVING_DEFAULTS) | set(LIVING_MORE),
                                                      full, full | set(LIVING_WANTS),
                                                      full | set(LIVING_WANTS) | set(LIVING_AIM_ON),
                                                      full | set(LIVING_WANTS) | set(LIVING_AIM_ON) | set(LIVING_AIM_COMES)):
@@ -259,6 +263,9 @@ def living_check(cfg) -> str | None:
                 f"and with those, {sorted(LIVING_FEEL)} or not, and with all of those, {sorted(LIVING_WANTS)} or not, "
                 f"and with all of those, {sorted(LIVING_AIM_ON)} or not, and with all of those, "
                 f"{sorted(LIVING_AIM_COMES)} or not")
+    for key in sorted(experiments.intersection(cfg)):
+        if cfg["triggers"] != WANTS or cfg[key] != 1:
+            return f"living: {key} requires wants and a value of 1"
     who = cfg["who"]
     if who != "all" and not (isinstance(who, list) and all(_is_int(i) and i >= 0 for i in who)
                              and who == sorted(set(who))):
@@ -276,15 +283,23 @@ def living_check(cfg) -> str | None:
     return None
 
 
-def living_stake(pop: dict, seed: int, who=0, triggers: str = "self", feel: bool = True, aim_on: bool = False) -> dict:
+def living_stake(pop: dict, seed: int, who=0, triggers: str = "self", feel: bool = True, aim_on: bool = False,
+                 persistence: bool = False, plan_steps: bool = False, proactive: bool = False) -> dict:
     """The stake a new world records: the defaults, with `who` a number of villagers (that many working adults, one a
     household, those with the lowest scores on the world's own keyed stream `living:who`; 0 is everyone) or a list
     of ids. `feel` (living-3): with the row that keeps and shows what villagers feel; without it, a living-2 world.
     triggers "wants" (mind-wants) brings its own row, and feel with it; `aim_on` its own row too, only with wants, and
-    aim_comes' with it (the same key)."""
+    aim_comes' with it (the same key). With wants, persistence lets answers update the speaker's entry and
+    shows the lifetime record with that person."""
     wants = triggers == WANTS
     cfg = {**LIVING_DEFAULTS, **LIVING_MORE, **(LIVING_FEEL if feel or wants else {}), **(LIVING_WANTS if wants else {}),
            **({**LIVING_AIM_ON, **LIVING_AIM_COMES} if wants and aim_on else {}), "triggers": triggers}
+    if wants and persistence:  # answers write intentions and both calls show the pair's history
+        cfg["persistence"] = 1
+    if wants and plan_steps:
+        cfg["plan_steps"] = 1
+    if wants and proactive:
+        cfg["proactive"] = 1
     if isinstance(who, list):
         cfg["who"] = sorted(set(who))
     elif who:
@@ -406,6 +421,9 @@ class Living:
     def _life(self) -> dict | None:
         return self.state.get("stakes", {}).get("living")
 
+    def _persistent(self) -> bool:
+        return bool((self._life() or {}).get("persistence"))
+
     def _alive(self, a: dict) -> bool:
         """Whether `a` has turns of its own: named by the stake, and not a body a player holds."""
         cfg = self._life()
@@ -509,6 +527,8 @@ class Living:
                               (end.group(2) or "")[:AIM_CHARS])
             return
         do = words[:AIM_CHARS]
+        if self._persistent():
+            do = do.rstrip()  # a cut at a word boundary must still be normalized
         pick = (sides or {}).get(on) if isinstance(on, str) else None
         side = pick[1] if pick is not None and pick[0] == who and self._side_open(a["id"], who, pick[1]) else None
         if held is not None:
@@ -627,7 +647,7 @@ class Living:
             cs = lf["causes"].setdefault(str(who), [])
             if not cs or cs[-1][2] != eid:
                 cs.append([self.state["tick"], why, eid, detail])
-                del cs[:-CAUSES]
+                del cs[:-(HISTORY_CAUSES if self._persistent() else CAUSES)]
         self._emit("life", "rule", a["id"], {"feel": field, "who": who, "by": by, "why": why}, [eid] if eid is not None else [])
 
     def _feel_occasion(self, a: dict, why: str, who, event, detail: str):
@@ -662,13 +682,17 @@ class Living:
                 continue
             for x, y in ((e.actor, o), (o, e.actor)):
                 a = agents[x]
-                if self._feels(a) and a["life"]["met"].get(str(y)) != day:
+                if not self._feels(a):
+                    continue
+                if "reconnectable" in a["life"] and (e.kind != "reply" or e.data.get("says") and not e.data.get("apart")):
+                    a["life"]["reconnectable"][str(y)] = e.id  # latest direct line, even on the same day
+                if a["life"]["met"].get(str(y)) != day:
                     a["life"]["met"][str(y)] = day
                     self._feel_move(a, "known", y, 1, e.kind, e.id)
         st["living_seen"] = len(self.events)
 
     def _feel_block(self, a: dict, who) -> str:
-        """ "# How I feel": about `who` (warmth from affinity, trust, the days they talked, up to two causes with
+        """ "# How I feel": about `who` (warmth from affinity, trust, the days they talked, the latest causes with
         their time), then the mood. Empty where nothing is kept."""
         if not self._feels(a):
             return ""
@@ -680,13 +704,44 @@ class Living:
             rel = a["relationships"].get(k, {})
             lines.append(f"About {o['name']}: {warmth_words(rel.get('affinity', 0))} "
                          f"{trust_words(lf['trust'].get(k))} {known_words(lf['known'].get(k, 0))}")
+            if self._persistent():
+                lines.extend(self._act_index().history(a["id"], w, o["name"]))
             from .sim import OCCASIONS
-            cs = [f"{OCCASIONS[w].format(who=o['name'], detail=d)} ({when_words(t, self.state['tick'])})"
-                  for t, w, _, d in lf["causes"].get(k, [])]
+            cs = [f"{OCCASIONS[why].format(who=o['name'], detail=d)} ({when_words(t, self.state['tick'], self._persistent())})"
+                  for t, why, _, d in lf["causes"].get(k, [])]
             if cs:
                 lines.append("Why: " + "; ".join(cs) + ".")
         lines.append(mood_words(lf["mood"]))
         return "\n".join(lines)
+
+    def _act_mind(self, a: dict, sp: dict) -> str:
+        """acts (Phase 4 step 2; plan/phase4-reading-fields.md §2 and §6): what `a` holds of its own, for its decision
+        on `sp`'s act, in engine facts alone: how it feels about `sp` and its mood where living-3 keeps them (the head
+        line of "# How I feel", never its causes); a need past its line, as _want reads fatigue and loneliness; an
+        adult of its family with no food and hungry past the kin line while `a` holds KIN_SPARE food or more; and each
+        intention it holds, as whom it is about and when it was set, never its words (a turn's words may quote a line,
+        so they could carry one a hop on). Each a sentence with a space before it; empty where it holds none."""
+        out, agents, tick = [], self.state["agents"], self.state["tick"]
+        lf, k = a.get("life") or {}, str(sp["id"])
+        if self._feels(a):
+            rel = a["relationships"].get(k, {})
+            out.append(f"About {sp['name']}: {warmth_words(rel.get('affinity', 0))} {trust_words(lf['trust'].get(k))} "
+                       f"{known_words(lf['known'].get(k, 0))} {mood_words(lf['mood'])}")
+        t, w, n = a["traits"], a["need_weights"], a["needs"]
+        if n["fatigue"] >= 800 - w["rest"]:
+            out.append("You are tired.")
+        if n["loneliness"] >= 600 - t["extraversion"] // 3 - w["belonging"] // 2:
+            out.append("You feel lonely.")
+        if a["inv"]["food"] >= KIN_SPARE:
+            for m in self.state["families"][a["family"]]["members"]:
+                o = agents[m]
+                if m not in (a["id"], sp["id"]) and not o["inv"]["food"] and o["role"] not in ("child", "elder") \
+                        and o["needs"]["hunger"] >= kin_line(w):
+                    out.append(f"{o['name']} of your family is hungry and has no food.")
+        for aim in lf.get("aims", ()):
+            out.append(f"You mean to do something about {agents[aim['who']]['name']} "
+                       f"(set {when_words(aim['since'], tick)}).")
+        return "".join(" " + x for x in out)
 
     def _dawn_about(self, a: dict) -> list:
         """The people a dawn's "# How I feel" speaks of: those its kept causes name, the latest cause first, at most
@@ -849,6 +904,20 @@ class Living:
                     "when": "want", "kind": PROMISE, "who": o["id"], "key": key, "cites": c["ask"],
                     "pressure": PROMISE_PRESSURE, "promise": [rec["id"], i],
                     "text": self._promise_words(c, o["name"]) + ", and whether you keep your word is up to you"}))
+        it = a["intent"]
+        if cfg.get("plan_steps") and it and "asked" not in it and not a["override"] \
+                and ("reserved" in it or it["steps"][it["i"]]["do"] == "seek"):
+            # Don't file a competing turn on approach. Promise decisions still go first.
+            if cands:
+                return min(cands, key=lambda c: c[:3])[3]
+            if "reserved" not in it:
+                return None
+            res = self.events[it["reserved"]]
+            if res.data["do"] == "seek" and not self._near(a, agents[res.data["target"]]):
+                return None  # keep following until the original deadline
+            if tick < res.data["until"]:
+                return {"when": "step", "who": res.data["target"], "do": res.data["do"], "cites": res.id}
+            return None
         for rank, who, key, text, cites in self._tension_cands(a, occupancy):
             if pressed(key):
                 p = 600 + ((1000 - t["agreeableness"]) if key.startswith("owed:") else t["conscientiousness"]) // 4
@@ -906,7 +975,36 @@ class Living:
                         "when": "want", "kind": KIN, "who": m, "key": key, "cites": None, "pressure": p,
                         "need": o["needs"]["hunger"],
                         "text": f"{o['name']} of your family is hungry and has no food" + self._where(a, o, occupancy)}))
-        return min(cands, key=lambda c: c[:3])[3] if cands else None
+        if cands:
+            return min(cands, key=lambda c: c[:3])[3]
+        if cfg.get("proactive") and idle and not self._due_soon(a):
+            return self._reconnect(a)
+        return None
+
+    def _due_soon(self, a):
+        """Leave both sides of an imminent handover or meeting free to keep it."""
+        horizon = self.state["tick"] + max(self._life()["soon"], (self._contract_params() or {}).get("window", 0))
+        return any(c["state"] == "open" and a["id"] in (c["by"], c["to"]) and not c.get("owed")
+                   and c.get("at", c["due"]) <= horizon for r in self._contracts() for c in r["clauses"])
+
+    def _reconnect(self, a):
+        """One last reason for a turn. Neither an intention nor an instruction to seek."""
+        tick, lf, me = self.state["tick"], a["life"], a["id"]
+        pressure = min(499, a["need_weights"]["belonging"] + a["traits"]["extraversion"] // 4)
+        if pressure < 300 or lf["reconnect_day"] == tick // TICKS_PER_DAY:
+            return None
+        # Reconnect in passing. A low-priority social turn should not send someone across town.
+        agents = self.state["agents"]
+        eligible = [int(y) for y, eid in lf["reconnectable"].items()
+                    if lf["known"].get(y) and tick - self.events[eid].tick >= TICKS_PER_DAY
+                    and not (b := agents[int(y)])["asleep"] and self._near(a, b) and not self._due_soon(b)]
+        if not eligible:
+            return None
+        who = min(eligible, key=lambda y: (self.rng.at(f"reconnect:{me}:{y}", tick, 0, 2**63 - 1), y))
+        eid = lf["reconnectable"][str(who)]
+        name = agents[who]["name"]
+        return {"when": "want", "kind": "reconnect", "who": who, "key": f"reconnect:{who}", "cites": eid,
+                "pressure": pressure, "text": f"you last spoke with {name} at least a day ago"}
 
     def _view_life(self, a: dict, occupancy: dict, extra=()) -> tuple[dict, dict]:
         """A life call's view: the engine's, with the people it may name (by name) and the layer's own state."""
@@ -957,7 +1055,7 @@ class Living:
         speed-105/). A call a restart lost is asked again; replay serves each from the record by its filing tick."""
         from dataclasses import asdict
         from .events import canonical
-        from .minds import ReplayDivergence
+        from .minds import due_reply
         st, tick = self.state, self.state["tick"]
         lives, self.lives = self.lives, []
         for aid, req, parents, prompt_tokens, spec in lives:
@@ -978,12 +1076,7 @@ class Living:
             waits = self.metrics.setdefault("life_landing", {"landed": 0, "waited": 0})
             waits["landed"] += 1
             waits["waited"] += int(fut is None or not fut.done())
-            try:
-                reply = fut.result() if fut is not None else self.mind.decide(req)
-            except ReplayDivergence:
-                if self.expected is not None or fut is None:
-                    raise
-                reply = self.mind.decide(req)  # filed in a resumed log's tail, recorded past it: asked live now
+            reply = due_reply(self.mind, req, fut, replaying=self.expected is not None)
             due.append((req.agent_id, f, req, reply))
         if not st.get("living_out", True):
             del st["living_out"]
@@ -996,12 +1089,16 @@ class Living:
         acted), does nothing, with a receipt saying why, and the moment it was for is kept; the rest is read again as
         before (one responder a line, the one spoken to still here and awake, a debt still owed)."""
         a = self.state["agents"][aid]
-        eid = self._emit_mind(req, reply, {"kind": req.kind, "attempt": req.attempt, "filed": req.tick}, f["parents"],
-                              f["prompt_tokens"])
+        data = {"kind": req.kind, "attempt": req.attempt, "filed": req.tick}
+        if "reserved" in f.get("ctx", {}):
+            data["reserved"] = f["ctx"]["reserved"]
+        eid = self._emit_mind(req, reply, data, f["parents"], f["prompt_tokens"])
         if req.kind == "dawn":
             return self._dawn_apply(a, eid, out, f["people"])
         ctx = {**f["ctx"], "owing": {int(i): ids for i, ids in f["ctx"]["owing"]}}
         spoken = ctx["re"] is None and a["life"]["spoke_at"] >= ctx["tick"]  # one responder a line reads it first
+        if "reserved" in ctx:
+            return self._land_step(a, eid, out or {}, ctx, acted or spoken)
         if not self._possessed(a) and not spoken and (a["asleep"] or acted):
             if ctx["fired"] is not None:
                 a["life"]["triggers"] = (a["life"]["triggers"] + [ctx["fired"]])[-self._life()["waits"]:]
@@ -1046,6 +1143,102 @@ class Living:
             self._emit("life", "rule", a["id"], {"waits": set_}, [eid])
 
     # ------------------------------------------------------------------ the turn
+    @staticmethod
+    def _step_held(a):
+        it = a["intent"]
+        return it and "reserved" in it and "asked" in it
+
+    def _step_debt(self, a, do, target):
+        """A planned payment must not become a gift, or pay a different balance."""
+        if do in GIVES:
+            debt = self._pay_pick(a, target, do.removeprefix("give_"))
+            if debt:
+                return list(debt[1:])  # contract, clause, breach, remaining goods
+        return None
+
+    def _reserve_step(self, a, author, step, holder):
+        if author != "intent" or not (self._life() or {}).get("plan_steps") or not self._wanting(a) \
+                or self.events[holder["event"]].kind != "intent_set":
+            return False
+        holder["reserved"] = self._emit("step_reserved", "rule", a["id"], {
+            **step, "i": holder["i"], "until": self.state["tick"] + holder["left"],
+            "debt": self._step_debt(a, step["do"], step["target"])}, [holder["event"]])
+        return True
+
+    def _wait_for_step(self, a):
+        """Defer an idle departure for one landing only. Never chain waits or interrupt work or a promise."""
+        tick = self.state["tick"]
+        if "step_wait" not in a.get("life", {}) or tick - a["life"]["step_wait"] <= LISTEN_TICKS \
+                or self._possessed(a) or a["activity"] == "work" or self._due_soon(a):
+            return False
+        # Several seekers may arrive together. Snapshot key order must not choose the parent.
+        for f in sorted(self.state.get("living_out", {}).values(), key=lambda f: f["parents"]):
+            rid = f.get("ctx", {}).get("reserved")
+            if rid is None or f["due"] != tick or self.events[rid].data["target"] != a["id"]:
+                continue
+            seeker = self.state["agents"][self.events[rid].actor]
+            if self._step_here(seeker, self.events[rid]):
+                self._emit("step_wait", "rule", a["id"], {}, f["parents"])
+                a["life"]["step_wait"] = tick
+                return True
+        return False
+
+    def _step_here(self, a, res):
+        from .sim import TALK_BARRED
+        author, step, it = self._running(a)
+        d = res.data
+        if author != "intent" or not self._wanting(a) or a["asleep"] or "asked" in it \
+                or res.actor != a["id"] or res.parents != [it["event"]] or it["i"] != d["i"] \
+                or step != {"target": d["target"], "do": d["do"]} or it.get("reserved") != res.id:
+            return False
+        b = self.state["agents"][d["target"]]
+        return not b["asleep"] and self._near(a, b) and not self._asking(a, b["id"]) \
+            and not (d["do"] in TALK_BARRED and b["id"] in self._talk_guard(a)) \
+            and d["debt"] == self._step_debt(a, d["do"], b["id"])
+
+    def _fail_step(self, a, res, why, eid=None):
+        self._receipt(a, eid if eid is not None else res.parents[0], "turn", False, why, parents=[res.id])
+        self._end_step(a, "intent", False, why)
+
+    def _land_step(self, a, eid, out, ctx, interrupted):
+        """Only the step whose turn this was can finish. A replacement already ended it."""
+        it, res = a["intent"], self.events[ctx["reserved"]]
+        if not it or it.get("reserved") != res.id or "asked" in it or res.parents != [it["event"]] \
+                or it["i"] != res.data["i"] or res.actor != a["id"]:
+            return
+        del it["step_turn"]
+        if interrupted or self.state["tick"] != ctx["tick"] + 1 or self.state["tick"] > res.data["until"] \
+                or not self._step_here(a, res):
+            return self._fail_step(a, res, "encounter lost", eid)
+        do, target = res.data["do"], res.data["target"]
+        b = self.state["agents"][target]
+        action, says = out.get("action"), out.get("say")
+        speak = isinstance(says, str) and says.strip()
+        targets = (b["name"],) if action == "proceed" else (None, NOBODY, b["name"])
+        if action not in ("proceed", "decline") or out.get("target") not in targets \
+                or speak and out.get("say_to") != b["name"]:
+            return self._fail_step(a, res, "invalid step reply", eid)
+        if action == "decline":
+            self._fail_step(a, res, "declined", eid)
+        elif do == "seek":
+            self._meet(a, b, eid)
+            self._end_step(a, "intent", True, "met")
+        else:
+            # The original handlers recheck stock, kinship and price. Only a give can pay.
+            rid = self._person_act(a, do, target, eid) if do in INSTANT_STEPS else self._give(a, b, do, eid, pay=True)
+            result = self.events[rid]
+            if result.kind == "ask":
+                it["asked"] = rid
+            else:
+                self._end_step(a, "intent", result.data["ok"], result.data["why"])
+                if not result.data["ok"]:
+                    return
+        who = out.get("aim_who")
+        if who == b["name"]:
+            self._aim_reply(a, eid, target, out.get("aim"), out.get("aim_on"), ctx.get("aim_on"))
+        if speak:
+            self._spoke(a, eid, target, says, 0, None)
+
     def _maybe_turn(self, a: dict, occupancy: dict):
         """After the engine's own occasions had their chance at this villager's one request of the tick."""
         cfg = self._life()
@@ -1086,8 +1279,23 @@ class Living:
                     cause, who, detail, parents = "tension", tn["who"], tn["text"], [tid]
             if cause is None and cfg["triggers"] == WANTS:  # mind-wants: only what it holds wakes it (_want)
                 wn = self._want(a, occupancy)
-                if wn is not None:
-                    if wn["when"] == "want" and wn["kind"] in IMPULSES:
+                if wn is not None and wn["when"] == "step":
+                    res = self.events[wn["cites"]]
+                    if not self._step_here(a, res):
+                        return self._fail_step(a, res, "encounter lost")
+                    tid = self._emit("trigger", "rule", a["id"], wn, [res.parents[0], res.id])
+                    a["intent"]["step_turn"] = tid
+                    cause, who, parents = "step", wn["who"], [tid]
+                    detail = f"your plan calls for {wn['do']} with {agents[who]['name']} now"
+                elif wn is not None:
+                    cites = [wn["cites"]] if wn["cites"] is not None else []
+                    if wn.get("kind") == "reconnect":
+                        cites = [0, wn["cites"]]  # the drive is fixed by genesis
+                        # A direct exchange can wake either participant, once in all.
+                        del lf["reconnectable"][str(wn["who"])]
+                        agents[wn["who"]]["life"]["reconnectable"].pop(str(a["id"]), None)
+                        lf["reconnect_day"] = day
+                    elif wn["when"] == "want" and wn["kind"] in IMPULSES:
                         a["occasion"] = None  # what was done to it is taken up by its turn, as a deliberation's is
                     elif wn["when"] == "want" and wn["kind"] == "person":
                         a["noticed"]["ids"].append(wn["who"])  # noticed, as a deliberation notices them: once a day
@@ -1096,7 +1304,8 @@ class Living:
                     tid = self._emit("trigger", "rule", a["id"], {
                         "when": wn["when"], **({"kind": wn["kind"]} if "kind" in wn else {}), "who": wn["who"],
                         "do": wn.get("do", ""), "key": wn["key"], "cites": wn["cites"], "pressure": wn["pressure"],
-                        **({"need": wn["need"]} if "need" in wn else {})}, [wn["cites"]] if wn["cites"] is not None else [])
+                        **({"stream": f"reconnect:{a['id']}:{wn['who']}", "index": tick} if wn.get("kind") == "reconnect" else {}),
+                        **({"need": wn["need"]} if "need" in wn else {})}, cites)
                     cause, who, detail, parents = wn["when"], wn["who"], wn["text"], [tid]
                     wkind, promise = wn.get("kind"), wn.get("promise")
             if cause is None and cfg["triggers"] in SELF_SET:
@@ -1125,7 +1334,11 @@ class Living:
         owing = {i: ids for i, ids in owing.items() if ids}
         # living-2: `settle`, the hand-over the player has, where someone here is owed and the villager holds it
         owes = [i for i in say_ids if self._owes(a, i)] if alive and cfg.get("settle") else []
-        if alive:
+        if cause == "step":
+            offer = ["proceed", "decline"]
+            say_to = self._name_ids([who])
+            owes = []
+        elif alive:
             offer = [x for x in self._offer(a, view) if x in DELIBERATE_ACTIONS and x != "wait"]
             offer += ([TALK] if say_ids else []) + ([REMIND] if owing else []) + ([SETTLE] if owes else []) + ["wait"]
         else:
@@ -1133,7 +1346,7 @@ class Living:
         name = agents[who]["name"] if who is not None else ""
         view["life"].update({"why": cause, "who": who, "detail": detail, "depth": depth, "offer": offer,
                              "say_to": list(say_to), **({"owes": [agents[i]["name"] for i in owes]} if owes else {}),
-                             **({"who_name": name} if cause in ("tension", "want", "aim") and who is not None else {}),
+                             **({"who_name": name} if cause in ("tension", "want", "aim", "step") and who is not None else {}),
                              **({"kind": wkind} if wkind is not None else {})})
         when = {"noon": "it is noon", "dusk": "it is dusk", "hungry": "you are hungry", "free": "your work is done",
                 "see": f"{name} is here with you"}
@@ -1141,10 +1354,13 @@ class Living:
                   "arrived": f"you set out to find {name}, and you are with them now" + (f" (you meant to: {detail})" if detail else ""),
                   "trigger": (f"{when[fired['when']]}, a moment you were waiting for" + (f" (you meant to: {detail})" if detail else ""))
                   if fired is not None else "",
-                  "tension": detail or "", "want": detail or "", "aim": detail or "",
+                  "step": detail, "tension": detail or "", "want": detail or "", "aim": detail or "",
                   "beat": "time has passed, and it is your turn to decide what to do next"}[cause]
         doing = VERBS.get(a["activity"], {}).get("words", {}).get("now", a["activity"].capitalize())
         clauses = {**action_clauses(self._price()), **TURN_CLAUSES}
+        if cause == "step":
+            clauses.update(proceed=f"proceed carries out {wn['do']} once, with target {name}",
+                           decline="decline abandons this step. Speak only to the planned person or nobody")
         # the ledger's own word on what stands between it and whoever the turn is about, the player's body here, and
         # anyone here who owes it (the re-ask probe, 2026-12-10: without it 10 of 45 free turns handed food over on
         # an invented promise)
@@ -1160,7 +1376,7 @@ class Living:
         ctx = {"people": people, "say_to": say_to, "offer": offer, "depth": depth, "owing": owing, "tick": tick,
                **({"promise": promise} if promise is not None else {}), **({"aim_on": sides} if sides else {}),
                "re": parents[0] if cause == "spoken" else None, "do": detail if cause == "trigger" else "",
-               "fired": fired}
+               **({"reserved": res.id} if cause == "step" else {}), "fired": fired}
         self.lives.append((a["id"], *self._life_file(a, "turn", view, situation, parents, {"ctx": ctx})))
 
     def _turn_apply(self, a: dict, eid: int, out: dict | None, ctx: dict):
@@ -1235,6 +1451,11 @@ class Living:
         if t["asleep"]:
             self._receipt(a, eid, "say", False, "target asleep", extra={"to": target})
             return None
+        # A filed step owns the speaker's attention until its ordered landing. Player lines still interrupt.
+        busy = (t["intent"] or {}).get("step_turn")
+        if busy is not None and not self._possessed(t):
+            self._receipt(a, eid, "say", False, "busy", extra={"to": target}, parents=[busy])
+            return None
         quoted = _quotable(" ".join(text.split()), SAY_CHARS)
         sid = self._emit("spoke", "rule", a["id"], {"to": target, "text": quoted, "place": a["place"], "depth": depth,
                                                      **({"re": re_} if re_ is not None else {}),
@@ -1253,8 +1474,10 @@ class Living:
         elif depth < cfg["max_depth"]:
             t["life"]["heard"] = {"who": a["id"], "text": quoted, "event": sid, "depth": depth,
                                   "tick": self.state["tick"]}
-            self._listen(t, sid)
-            self._listen(a, sid)
+            # A living conversation must not pin either party through a delivery window.
+            for x in (t, a):
+                if not cfg.get("plan_steps") or not self._due_soon(x):
+                    self._listen(x, sid)
         return sid
 
     def _seek_ended(self, a: dict, step: dict, ok: bool):

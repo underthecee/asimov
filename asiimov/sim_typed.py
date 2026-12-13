@@ -39,6 +39,7 @@ results/raw/typed-acts/read-1.md and read-2.md). tests/test_typed_acts.py pins t
 import json
 
 from .claims import refused_x
+from .interpret import GOODS
 from .memory import prompt_hash, tokens
 from .minds import MindRequest
 from .sim_base import ASK_WAIT_TICKS, _is_int, offer_side
@@ -51,6 +52,12 @@ YESNO_ASKS = {"ask_food": "for some of {who}'s food",
               "buy_from": "to sell them some food for {price} coin",
               "ask_kin": "for some food, as family",
               "trade": "to sell them some of what {who} makes"}
+
+
+def sayback_prompt(who: str, to: str, question: str, text: str) -> str:
+    return (f'{YESNO_HEAD}\n\n{to} asked {who}: "{question}"\n{who} replied: "{text}"\n\n'
+            'Does the reply confirm those exact terms? yes confirms them outright. no rejects them. '
+            'Changes, conditions and uncertainty are neither.')
 
 
 def yesno_prompt(who: str, to: str, ask: str, line: str) -> str:
@@ -172,13 +179,24 @@ def hands_gives(read: dict | None) -> tuple[str, str] | None:
     return read["hands"], read["count"]
 
 
+def typed_gift(event) -> tuple[str, str] | None:
+    """The one immediate transfer a hands or unified reading can authorize."""
+    if event.kind == "mind_hands":
+        return hands_gives(event.data.get("read") or None)
+    if event.kind == "mind_interpret":
+        act = event.data.get("act") or {}
+        if act.get("act") == "gives" and act.get("when") == "now" and act.get("what") in GOODS:
+            return act["what"], act["count"]
+    return None
+
+
 class Typed:
     def _typed_key(self, key: str) -> bool:
         return bool(self._talk_params()[key])
 
     def _tap(self, a: dict, to: int, goods: list | None):
-        """The player's own act toward villager `to` (a chip, or a typed yes) has just handed them `goods` (food, coin
-        or both, in GIVES' order), or (None) was any other act toward them or a line said to them: kept only in a
+        """The player's act toward villager `to` (a chip or a typed yes) just handed them `goods` in GOODS' order,
+        or (None) was any other act toward them or a line said to them. Kept only in a
         `hands` world, on the player's record, until the next one or for the hour an ask waits (ASK_WAIT_TICKS),
         whichever is first. Returns what stood before, None once its hour has passed."""
         if not self._possessed(a) or not self._typed_key("hands"):
@@ -187,7 +205,7 @@ class Typed:
         marks = {k: m for k, m in p.pop("tapped", {}).items() if now < m["until"]}  # the ones still in their hour
         was = marks.pop(str(to), None)
         if goods:
-            marks[str(to)] = {"goods": [g for g in GIVES if g in goods], "until": now + ASK_WAIT_TICKS}
+            marks[str(to)] = {"goods": [g for g in GOODS if g in goods], "until": now + ASK_WAIT_TICKS}
         if marks:
             p["tapped"] = marks
         return was and was["goods"]
@@ -203,7 +221,10 @@ class Typed:
         if q is not None:  # its ask stands: the line is read as an answer to it, and as nothing else
             if not self._typed_key("answers"):
                 return
-            if q["action"] == "sell_to":  # two-step buy: the line answers the seller's quote, in its own wording
+            if q["action"] == "sayback":
+                question = self.events[q["event"]].data["question"]
+                prompt = sayback_prompt(a["name"], t["name"], question, text)
+            elif q["action"] == "sell_to":  # two-step buy: the line answers the seller's quote, in its own wording
                 prompt = quote_prompt(a["name"], t["name"], q["quote"], text)
             else:
                 prompt = yesno_prompt(a["name"], t["name"], YESNO_ASKS[q["action"]].format(who=a["name"], price=self._price()), text)
@@ -231,16 +252,17 @@ class Typed:
         for e in reversed(self.events):
             if e.tick < tick:
                 return None
-            if e.kind == "mind_hands" and e.parents[:1] == [sid] and e.actor == a["id"]:
+            if e.parents[:1] == [sid] and e.actor == a["id"] and (gives := typed_gift(e)):
                 m = e
                 break
-        gives = hands_gives(m.data.get("read") or None) if m is not None else None
-        if gives is None:
+        if m is None:
             return None
         what, count = gives
         body = self.state["agents"][self.events[sid].actor]
         r = next((e for e in self.events[m.id + 1:] if e.kind == "receipt" and e.parents[:1] == [m.id]), None)
         ok = r is not None and r.data["ok"]
+        if what not in GIVES and r is None and what not in m.data.get("tapped", ()):
+            return None  # craft goods only move for an exact settlement
         n = r.data[what] if ok and _is_int(r.data.get(what)) else body["inv"][what] if count == "all" else int(count)
         tapped = r is None and what in m.data.get("tapped", ())
         paid = self._paid_said(r if ok else self._tapped_paid(body["id"], a["id"], what, sid) if tapped else None)
@@ -258,7 +280,7 @@ class Typed:
                 continue
             if e.data["action"] == "agree":
                 return None
-            if e.data["action"] in (GIVES[what], "settle") and e.parents and self.events[e.parents[0]].kind == "act":
+            if e.data["action"] in (GIVES.get(what), "settle") and e.parents and self.events[e.parents[0]].kind == "act":
                 return e
         return None
 
@@ -360,19 +382,22 @@ class Typed:
             self._buy_plain(t, parents[0], eid)  # talk, the line is no buy: no quote, no sale
         if gives is None or a is None or gives[0] in data.get("tapped", ()):  # the words of the chip's gift: no more moves
             return
-        what, count = gives
+        self._typed_give(a, t, eid, parents[0], *gives)
+
+    def _typed_give(self, a: dict, t: dict, eid: int, sid: int, what: str, count: str):
+        """Apply the reading once, using the same settlement, refusal and payment rules for both readers."""
         have = a["inv"][what]
         n = have if count == "all" else int(count)
         if not self._near(a, t):  # the listener's own reply of this tick took it away, or to bed, after the line landed
-            self._gift_refused(a, t, eid, parents[0], what, count, "target not here")
+            self._gift_refused(a, t, eid, sid, what, count, "target not here")
         elif t["asleep"]:
-            self._gift_refused(a, t, eid, parents[0], what, count, "target asleep")
+            self._gift_refused(a, t, eid, sid, what, count, "target asleep")
         elif n < 1 or n > have:
-            self._gift_refused(a, t, eid, parents[0], what, count, f"no {what} to give")
+            self._gift_refused(a, t, eid, sid, what, count, f"no {what} to give")
         elif self._settle_what(a, t["id"]) == {what: n}:  # player symmetry: the give of exactly what settle hands,
             self._settle_act(a, eid, t["id"])                  # the whole debt it picks, is that settle, as before
         else:  # player symmetry (Steering 2026-12-11 16:15Z): a give of a good the body owes them pays toward it
             rid = self._give(a, t, GIVES[what], eid, n, pay=True)
             gift = n - self.events[rid].data.get("pays", 0)  # buy-words: coin this line has handed its listener as a
             if gift > 0:  # gift, past any debt it paid; coin that paid a debt is no payment toward a sale
-                self._buy_paid(t, parents[0], what, gift, rid)
+                self._buy_paid(t, sid, what, gift, rid)

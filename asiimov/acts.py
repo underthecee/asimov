@@ -6,8 +6,8 @@ that asked it. A reading of a line or a chip becomes one act record, every field
 is asked, who does it, how many, for what in return, when and where. The decision's prompt sees the act only as
 `act_words`, rendered from this module's fixed table, the population's names and numbers. No byte the player typed
 reaches it, the `quote` of a reading included. The record is filled in play by the readers already in play
-(`from_move`, `from_offer`, `from_action`, `from_hands`, `from_ask_to_come`); once a reader of the A15/A16 family
-passes its read, it fills the same record and the mind's side does not change.
+(`from_move`, `from_offer`, `from_action`, `from_hands`, `from_ask_to_come`). Core v2 fills it from the
+single player-line reading (`from_interpret`) before asking the mind.
 
 `prompt_faults` is the positive form of the rule (the file's §3 and §6): a decision's logged prompt holds the
 `act_words` its logged record renders, and no run of 4 words of the line it answers outside them.
@@ -16,12 +16,12 @@ Nothing here moves state. A record that is off its lists is no act, and nothing 
 """
 import re
 
-from .interpret import COUNT, DAY, GOODS, HOUR, NO_PLACE, OFF_LIST, SURE, home, places
+from .interpret import COUNT, DAY, GOODS, HOUR, LEGACY_COUNT, MAX_COUNT, NO_PLACE, OFF_LIST, SURE, home, interpret_read, places, reciprocal_meeting
 
 ACT = ("asks", "offers_sale", "offers_buy", "offers_trade", "gives", "proposes_meet", "none")
 BY = ("speaker", "listener", "both")  # who does the act's doing: the speaker is the one who asks or offers
 WHAT = (*GOODS, "visit", "meeting")
-PRICE = tuple(str(n) for n in range(21)) + (NO_PLACE,)  # coin, or "not said": a sale at the stall's price
+PRICE = tuple(str(n) for n in range(MAX_COUNT + 1)) + (NO_PLACE,)  # coin, or "not said": a sale at the stall's price
 BACK = ("nothing", "coin", "goods", "later")  # what the asker gives back: nothing, coin (`price`), a good, or later
 WHEN = ("now", "later")
 FIELDS = ("act", "by", "what", "count", "price", "back", "back_what", "back_count", "when", "day", "hour", "where",
@@ -30,7 +30,7 @@ FIELDS = ("act", "by", "what", "count", "price", "back", "back_what", "back_coun
 SHAPES = {"asks": (("listener",), ("nothing", "later")), "gives": (("speaker",), ("nothing",)),
           "offers_buy": (("listener",), ("coin", "later")), "offers_sale": (("speaker",), ("coin", "later")),
           "offers_trade": (("speaker",), ("goods",)), "proposes_meet": (BY, ("nothing",))}
-MAX_PRICE = 20
+MAX_PRICE = MAX_COUNT
 
 
 def act_record(d, asker: str, villager: str, world=None) -> dict | None:
@@ -42,8 +42,10 @@ def act_record(d, asker: str, villager: str, world=None) -> dict | None:
     if not all(isinstance(d[k], str) for k in FIELDS):
         return None
     where = places(asker, villager) if world is None else places(asker, villager, world)
-    lists = {"act": ACT, "by": BY, "what": WHAT, "count": COUNT, "price": PRICE, "back": BACK,
-             "back_what": (*GOODS, NO_PLACE), "back_count": (*COUNT[:-1], NO_PLACE), "when": WHEN, "day": DAY,
+    # The world applies its own cap after reading the quantity of a future delivery.
+    counts = COUNT if d["what"] == "coin" or (d["what"] in GOODS and d["when"] == "later") else LEGACY_COUNT
+    lists = {"act": ACT, "by": BY, "what": WHAT, "count": counts, "price": PRICE, "back": BACK,
+             "back_what": (*GOODS, NO_PLACE), "back_count": (*LEGACY_COUNT[:-1], NO_PLACE), "when": WHEN, "day": DAY,
              "hour": HOUR, "where": where, "sure": SURE}
     if any(d[k] not in lists[k] for k in FIELDS) or d["act"] == "none" or d["sure"] != "clear":
         return None
@@ -142,12 +144,40 @@ def act_words(d: dict, asker: str, villager: str) -> str:
 
 # ---- filled in play from the readers already in play (the file's §4)
 
+def from_interpret(read: dict, asker: str, villager: str, world=None, *, price=None) -> dict | None:
+    """A closed record, never the quote. A purchase inquiry can request a stall quote, never authorize payment."""
+    where = places(asker, villager) if world is None else places(asker, villager, world)
+    r = interpret_read(read, where)
+    if not r or r["answer"] != "none" or r["where"] == OFF_LIST:
+        return None
+    act, by, what = r["act"], r["by"], r["what"]
+    later = act in ("promises", "proposes")
+    if reciprocal_meeting(r):
+        act, by = "proposes_meet", "both"
+    elif act == "promises":
+        if r["by"] != "speaker" or what not in ("visit", *GOODS):
+            return None
+        act = "proposes_meet" if what == "visit" else "gives"
+    elif act == "proposes":
+        act = "asks" if what in GOODS else "proposes_meet"
+    elif act not in ("asks", "gives"):
+        return None
+    if not later and r["day"] not in (NO_PLACE, "today"):
+        return None
+    slots = {k: r[k] for k in ("day", "hour", "where")} if later else {}
+    d = record(act, by, what, r["count"], when="later" if later else "now", sure=r["sure"], **slots)
+    rec = act_record(d, asker, villager, world)
+    if price is not None and rec == from_move("asks_food"):
+        return from_move("wants_to_buy_food", price)
+    return rec
+
+
 def from_move(move: str, price=None) -> dict | None:
     """text-1's decision moves: a chip's or a typed line's ask for 1 food (asks_food), and a buy of 1 food at the
     stall's price (wants_to_buy_food, the chip's or buy-words' sale)."""
     if move == "asks_food":
         return record("asks", "listener", "food")
-    if move == "wants_to_buy_food" and isinstance(price, int) and 0 <= price <= MAX_PRICE:
+    if move == "wants_to_buy_food" and type(price) is int and 0 <= price <= MAX_PRICE:
         return record("offers_buy", "listener", "food", price=price, back="coin")
     return None
 
@@ -171,7 +201,7 @@ def _side(side: dict) -> tuple | None:
     if len(held) != 1:
         return None
     (good, n), = held.items()
-    if good not in GOODS or not isinstance(n, int) or not 1 <= n <= (MAX_PRICE if good == "coin" else 9):
+    if good not in GOODS or type(n) is not int or not 1 <= n <= (MAX_PRICE if good == "coin" else 9):
         return None
     return good, n
 
@@ -184,14 +214,14 @@ def from_offer(give: dict, want: dict, later=None) -> dict | None:
     if g is None or w is None or later is not None or (not g and not w):
         return None
     if not g:
-        return record("asks", "listener", w[0], count=w[1]) if w[1] <= 9 else None
+        return record("asks", "listener", w[0], count=w[1])
     if not w:
-        return record("gives", "speaker", g[0], count=g[1]) if g[1] <= 9 else None
-    if g[0] == "coin" and w[0] != "coin" and w[1] <= 9:
+        return record("gives", "speaker", g[0], count=g[1])
+    if g[0] == "coin" and w[0] != "coin":
         return record("offers_buy", "listener", w[0], count=w[1], price=g[1], back="coin")
-    if w[0] == "coin" and g[0] != "coin" and g[1] <= 9:
+    if w[0] == "coin" and g[0] != "coin":
         return record("offers_sale", "speaker", g[0], count=g[1], price=w[1], back="coin")
-    if "coin" not in (g[0], w[0]) and g[0] != w[0] and g[1] <= 9 and w[1] <= 9:
+    if "coin" not in (g[0], w[0]) and g[0] != w[0]:
         return record("offers_trade", "speaker", g[0], count=g[1], back="goods", back_what=w[0], back_count=w[1])
     return None
 
@@ -199,7 +229,7 @@ def from_offer(give: dict, want: dict, later=None) -> dict | None:
 def from_hands(value: str, what: str, count) -> dict | None:
     """typed-acts' `hands` reading of a typed line: only "gives now" is a positive signal (the other values failed
     Steering's bar and never cause an act)."""
-    if value != "gives now" or what not in GOODS or not (count == "all" or str(count) in COUNT):
+    if value != "gives now" or what not in GOODS or str(count) not in (COUNT if what == "coin" else LEGACY_COUNT):
         return None
     return record("gives", "speaker", what, count=count)
 

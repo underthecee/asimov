@@ -211,9 +211,9 @@ class Sickness:
                                            "keep_away": "keeping away", "carry_on": "carrying on"}[pick], extra={"about": x})
         if pick == "carry_on":
             return
-        if y["intent"]:  # as a deliberation that replaces an intent records it (review on #62)
+        if y["intent"] and not self._step_held(y):  # as a deliberation that replaces an intent records it (review on #62)
             self._emit("intent_dropped", "rule", y["id"], {"i": y["intent"]["i"], "why": "replaced"}, [y["intent"]["event"]])
-        y["intent"] = None
+            y["intent"] = None
         do = {"visit": "seek", "keep_away": "avoid"}.get(pick) or ("give_" + self._neighbor_gift(y))
         left = max(1, y["sleep_tick"] - self.state["tick"]) if pick == "keep_away" else STEP_TICKS.get(do, DEFAULT_STEP_TICKS)
         y["override"] = {"do": do, "target": x, "left": left, "event": eid}
@@ -265,7 +265,11 @@ class Sickness:
             return self._receipt(a, eid, str(out.get("action")), False, "unparseable or unknown action", extra={"sick": 1})
         self._receipt(a, eid, pick, True, "stays home sick" if pick == "home" else "works sick", extra={"sick": 1})
         if pick == "home":
-            a["intent"] = None
+            if not self._step_held(a):
+                if "reserved" in (a["intent"] or {}):
+                    self._emit("intent_dropped", "rule", a["id"], {"i": a["intent"]["i"], "why": "replaced"},
+                               [a["intent"]["event"]])
+                a["intent"] = None
             a["override"] = {"do": "home", "target": None, "left": max(1, a["sleep_tick"] - self.state["tick"]),
                              "event": eid}
         elif pick == "work":

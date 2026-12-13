@@ -61,7 +61,7 @@ def test_a_plain_line_gets_no_decision_and_no_food_from_a_villager_whose_feeling
     [areq] = mind.of("answer", to)
     assert PRIMER not in areq.prompt and "gives" not in areq.view and areq.hear is None and areq.told is None
     assert areq.view["typed"] == {"plain": read.id}
-    assert areq.prompt.split("You answer them now.")[1].startswith(NOTHING_CHANGES)
+    assert areq.prompt.split(f"You answer {ag[me]['name']} now.")[1].startswith(NOTHING_CHANGES)
     assert not mind.client.bodies, "no hearing, and no words through the hearing's client"
     assert not food_moved(evs, to) and ag[me]["inv"]["food"] == food
 

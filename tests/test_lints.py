@@ -101,11 +101,11 @@ def test_the_mind_side_is_only_minds_py():
 
 
 def test_every_sim_subclass_in_the_package_is_found():
-    """ArmSim is run and replayed by fork.py; ProbeSim and AuthorshipSim replay logs. Their bodies are linted.
+    """ArmSim is run and replayed by fork.py; ProbeSim, AuthorshipSim and _IdleTurns replay logs. Their bodies are linted.
     The AST finder must agree with Sim.__subclasses__() after importing every module."""
     _, subs = real_runtime()
     assert lint.sim_subclasses() == subs == {"scorecard.py": ["ArmSim"], "probe.py": ["ProbeSim"],
-                                             "authorship.py": ["AuthorshipSim"]}
+                                             "authorship.py": ["AuthorshipSim"], "invariants.py": ["_IdleTurns"]}
 
 
 # ---- every rule is applied to every file it covers (B1) ----------------------------------------------
@@ -135,7 +135,8 @@ CLASS_PLANT = """\
         e = self.mind.decide(None)
 """
 GENESIS_OR_RNG = {"params.py", "rng.py"}  # counter draws there are genesis's fixed sequence, or Rng itself
-SUBCLASSES = {"scorecard.py": "ArmSim", "probe.py": "ProbeSim", "authorship.py": "AuthorshipSim"}
+SUBCLASSES = {"scorecard.py": "ArmSim", "probe.py": "ProbeSim", "authorship.py": "AuthorshipSim",
+              "invariants.py": "_IdleTurns"}
 
 
 def _line(text, needle):
@@ -409,17 +410,25 @@ def test_each_registered_decision_builder_is_a_live_function():
         assert fn in defs, (name, fn)
 
 
-def test_a_registered_builder_is_linted_before_the_engine_imports_its_file(tmp_path):
-    """Review of #252 (F1): the words rule holds every file DECIDE_BUILDERS names, not only the sim core. Today no
-    engine module imports acts.py, and a player-words read planted in act_words is still a finding."""
+def test_a_registered_builder_is_linted_before_the_engine_imports_its_file(tmp_path, monkeypatch):
+    """Review of #252 (F1): the words rule holds every file DECIDE_BUILDERS names, not only the sim core. The engine
+    imports acts.py since the mind's half of step 2 (sim_talk, sim_deals), and a player-words read planted in act_words
+    is a finding; so is one planted in a registered builder whose file no engine module imports yet."""
     pkg = _copy(tmp_path)
     p = pkg / "acts.py"
     text, before = p.read_text(), '    a, n, what = asker, d["count"], d["what"]\n'
     assert text.count(before) == 1
     text = text.replace(before, before + '    a = d["quote"]\n')
     p.write_text(text)
+    assert "acts.py" in lint.core_files(str(pkg))
     hits = {(f.path, f.line, f.rule) for f in lint.lint_package(str(pkg))}
     assert hits == {("asiimov/acts.py", _line(text, 'a = d["quote"]'), "words")}, hits
+    p.write_text(text.replace('    a = d["quote"]\n', ""))
+    (pkg / "later_builder.py").write_text('def said_back(d):\n    return d["says"]\n')
+    monkeypatch.setattr(lint, "DECIDE_BUILDERS", {**lint.DECIDE_BUILDERS, ("later_builder.py", "said_back"): "a plant"})
+    assert "later_builder.py" not in lint.core_files(str(pkg))
+    hits = {(f.path, f.line, f.rule) for f in lint.lint_package(str(pkg))}
+    assert hits == {("asiimov/later_builder.py", 2, "words")}, hits
 
 
 def test_a_registered_builder_that_is_not_there_is_a_finding(monkeypatch):

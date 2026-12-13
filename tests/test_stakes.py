@@ -710,7 +710,9 @@ def test_the_players_body_is_exempt_and_a_buy_from_it_waits_for_its_answer():
         assert a["override"]["do"] == "trade" and a["override"]["target"] == b["id"]
         sim.step([{"kind": "act", "action": "wait"}])
         ask = next(e for e in sim.events if e.kind == "ask" and e.actor == a["id"])
-        assert ask.data == {"action": "trade", "to": b["id"]} and a["override"].get("asked") == ask.id
+        # Engine 135 names the item and price even for a supply run without the goods stake.
+        assert ask.data == {"action": "trade", "to": b["id"], "what": "tools", "price": 1}
+        assert a["override"].get("asked") == ask.id
         sim.step([{"kind": "act", "action": answer, "target": a["id"]}])
         r = next(e for e in reversed(sim.events) if e.kind == "receipt" and e.actor == a["id"] and e.data["action"] == "trade")
         assert r.data["why"] == why and ask.id in r.parents and a["override"] is None

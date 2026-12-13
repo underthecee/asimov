@@ -467,7 +467,7 @@ def test_crowded_plaza_keeps_the_head():
     here = now.split("Here: ", 1)[1].split(". Your family", 1)[0]
     assert name in here and " others" in here
     assert f'{name} said to you: "{S._quotable(line.strip(), S.SAY_MAX)}", and is asking you for 1 food.' in now
-    assert "answer is your own choice: yes or no." in now and now.endswith(S.SAYS_NEXT)
+    assert "answer is your own choice: yes or no." in now and now.endswith(S.says_next(name))
 
 
 @pytest.mark.parametrize("answers", [["no"], ["yes"]])

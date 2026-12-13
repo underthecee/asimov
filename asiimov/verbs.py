@@ -146,10 +146,10 @@ VERBS = {
                  label="Wait", doing="wait"),
     # The player's alone: held to no offer, and never in a mind's menu.
     "agree": _row(("player",), "_do_answer", takes="person", needs=("awake", "ask"), cost=0,
-                  reasons=("said yes", "no ask", "not together", "price"),
+                  reasons=("said yes", "no ask", "not together", "price", "answer in words"),
                   label="Say yes to %s", short="give", doing="say yes", whom="say yes to %s"),
     "decline": _row(("player",), "_do_answer", takes="person", needs=("awake", "ask"), cost=0,
-                    reasons=("said no", "no ask", "not together"),
+                    reasons=("said no", "no ask", "not together", "answer in words"),
                     label="Say no to %s", short="not now", doing="say no", whom="say no to %s"),
     "go_to": _row(("player",), "_do_go_to", takes="place", needs=BODY, kind="go",
                   reasons=("heading there", "already here", "arrived", "time ran out")),
@@ -237,6 +237,7 @@ VERBS = {
     # Only a rule starts these.
     "trade": _row(("rule",), "_trade", takes="person", needs=("reach", "coin"), kind="reach",
                   reasons=("supplied", "no coin", "refused", "time ran out", "none to sell"),  # none to sell: economy-1
+                  asked="wanted to buy supplies from you",
                   told={"supplied": ("routine", "{a} got {goods} from {who}, the {role}")}),
     # economy-1 step 3a: a villager whose maker had none to sell goes on to the market and buys at the goods stall
     # (Sim._goods_due starts a `shop` step that names the good; Sim._stall_buy settles it).
@@ -283,7 +284,7 @@ REASONS = {
     "taking them something": {"you": "you take them something"},
     "keeping away": {"you": "you keep away"},
     "carrying on": {"you": "you carry on"},
-    "supplied": {"you": "you buy what your work needs"},
+    "supplied": {"you": "you buy what your work needs", "to_you": "you sold them what they came for"},
     "not offered": {"you": "it wasn't possible any more by the time it came up"},
     "cooldown": {"you": "too soon after your last ask; wait a little"},
     "unknown target": {"you": "they aren't here any more", "by_them": "%s isn't here any more."},
@@ -327,6 +328,7 @@ REASONS = {
     "works sick": {"you": "you work while sick"},
     "said yes": {"you": "they get what they asked for"},
     "said no": {"you": "they're told no"},
+    "answer in words": {"you": "type your answer to confirm or decline"},
     "no ask": {"you": "they have no ask of you now"},
     "declined": {"you": "you turned their offer down"},  # two-step buy: a seller's quote, answered no
     "not taken": {"you": "their offer lapsed"},  # two-step buy: a seller's quote, unanswered

@@ -1217,6 +1217,8 @@ def test_launcher_command_keeps_the_token_out_of_argv_and_steps_natively_only_wh
     for L in (wp.Launcher(str(tmp_path / "w1"), start_tick=1), wp.Launcher(str(tmp_path / "w2"), start_tick=48,
                                                                           native=False)):
         assert "--start-tick" not in L.command() and L.native_to is None
+    core_cmd = wp.Launcher(str(tmp_path / "w3"), agents=25, seed=17, start_tick=48, core_v2=True).command()
+    assert "--core-v2" in core_cmd and "--sandbox" not in core_cmd
 
 
 def test_launch_new_world_steps_natively_then_once_over_the_socket(tmp_path):
@@ -1312,3 +1314,375 @@ def test_launch_reopen_and_digest_work_from_another_cwd(tmp_path):
     assert (work / "relworld.digest.md").exists() and (work / "relworld.digest.md").read_text().startswith("# ")
     assert wp.parse_args(["--launch", "--out", "x", "--", "--mi", "llm"]).llm is True
     assert wp.parse_args(["--launch", "--out", "x", "--", "--min=llm"]).llm is True
+
+
+# ---------------------------------------------------------------------- 14. --per-visitor: a world of one's own
+INVITE = "letmein"
+
+
+@pytest.fixture(scope="module")
+def template_dir(tmp_path_factory):
+    """One warm template for the in-process tests below (each reopens it, none re-warms it)."""
+    return str(tmp_path_factory.mktemp("templates"))
+
+
+def pv_args(tmp_path, template_dir, *flags, extra=()):
+    b = tmp_path / "pvbuild"
+    b.mkdir(exist_ok=True)
+    (b / "index.html").write_text("<!doctype html><title>game</title>")
+    return wp.parse_args(["--per-visitor", "--out", str(tmp_path / "pv"), "--template-dir", template_dir,
+                          "--agents", "8", "--tps", "5", "--build", str(b), *flags, *(["--", *extra] if extra else [])])
+
+
+async def pv_gateway(args, invite=INVITE, ping_s=wp.PING_S):
+    gw, code = await wp.open_visitors(args, invite, asyncio.Event())
+    assert gw is not None, code
+    gw.ping_s = ping_s
+    port = await gw.start("127.0.0.1", 0)
+    return gw, port
+
+
+def invited(sid=None, extra=None):
+    """Cookie headers of an invited visitor (and their aw_sid)."""
+    c = f"{wp.COOKIE}={wp.Policy(invite=INVITE).invite_cookie_value()}" + (f"; {wp.SID_COOKIE}={sid}" if sid else "")
+    return {"Cookie": c, **(extra or {})}
+
+
+async def enter(port, agent=2):
+    """GET /play/?inhabit=N as an invited visitor: the aw_sid the gateway mints."""
+    s, h, _ = await http(port, f"/play/?inhabit={agent}", headers=invited())
+    assert s == 200, s
+    m = re.match(r"aw_sid=([^;]+); HttpOnly; SameSite=Lax; Path=/; Max-Age=86400$", h["set-cookie"])
+    assert m and wp.SID_RE.fullmatch(m.group(1)), h["set-cookie"]
+    return m.group(1)
+
+
+async def play(port, agent=2, sid=None, ticks=2):
+    """An inhabitant welcomed into its own world, after one act and `ticks` steps of that world."""
+    c = await Client.open(port, headers=invited(sid))
+    c.send(hello(scope="inhabitant", agent=agent))
+    w = await c.recv(60)
+    assert isinstance(w, dict) and w["type"] == "welcome", w
+    c.send({"type": "intent", "id": f"a{agent}", "verb": "act", "args": {"action": "wait"},
+            "seen_tick": w["view_tick"]})
+    t0 = w["view_tick"]
+    while True:
+        m = await c.recv(30)
+        assert isinstance(m, dict), m
+        if m.get("type") == "tick" and m["tick"] >= t0 + ticks:
+            return c
+
+
+async def vstatus(port, headers=None):
+    return json.loads((await http(port, "/api/status", headers=headers or invited()))[2])
+
+
+async def post(port, path, body: bytes, headers=None, origin=True):
+    r, w = await asyncio.open_connection("127.0.0.1", port)
+    h = {"Content-Type": "application/json", "Content-Length": str(len(body)),
+         **({"Origin": f"http://127.0.0.1:{port}"} if origin else {}), **(headers or {})}
+    hs = "".join(f"{k}: {v}\r\n" for k, v in h.items() if v is not None)
+    w.write(f"POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{hs}\r\n".encode("latin-1") + body)
+    await w.drain()
+    data = await asyncio.wait_for(r.read(), 10)
+    w.close()
+    head, _, rest = data.partition(b"\r\n\r\n")
+    lines = head.decode("latin-1").split("\r\n")
+    hdrs = {k.strip().lower(): v.strip() for k, _, v in (l.partition(":") for l in lines[1:])}
+    return int(lines[0].split(" ")[1]), hdrs, rest
+
+
+def running(pid) -> bool:
+    return subprocess.run(["ps", "-p", str(pid)], capture_output=True).returncode == 0
+
+
+def possessed(run_dir) -> set:
+    with open(os.path.join(run_dir, "events.jsonl")) as f:
+        evs = [json.loads(l) for l in f if l.strip()]
+    return {e["data"].get("agent", e.get("actor")) for e in evs if e["kind"] == "possess"}
+
+
+def test_per_visitor_argument_checks(tmp_path):
+    for argv in (["--per-visitor"], ["--per-visitor", "--launch", "--out", "x"],
+                 ["--per-visitor", "--upstream", "ws://x/", "--out", "x"],
+                 ["--per-visitor", "--out", "x", "--max-worlds", "0"],
+                 ["--per-visitor", "--out", "x", "--idle-timeout", "0"],
+                 ["--per-visitor", "--out", "x", "--max-session-s", "-1"],
+                 ["--per-visitor", "--out", "x", "--keep-sessions", "-1"],
+                 ["--per-visitor", "--out", "x", "--allow-god"],
+                 ["--per-visitor", "--out", "x", "--upstream-token", "t"],
+                 ["--per-visitor", "--out", "x", "--digest"],
+                 ["--per-visitor", "--out", "x", "--", "--port", "1"],
+                 ["--per-visitor", "--out", "x", "--", "--start-tick", "5"],
+                 ["--launch", "--out", "x", "--sessions-dir", "s"],
+                 ["--per-visitor", "--sessions-dir", "s", "--digests-dir", "d"],
+                 ["--per-visitor", "--out", "x", "--sandbox", "--core-v2"]):
+        with pytest.raises(SystemExit) as e:
+            wp.parse_args(argv)
+        assert e.value.code == 2, argv
+    a = wp.parse_args(["--per-visitor", "--out", str(tmp_path), "--core-v2", "--", "--mind", "llm", "--llm-body", "{}"])
+    assert a.core_v2 is True and a.sandbox is False
+    a = wp.parse_args(["--per-visitor", "--out", str(tmp_path), "--", "--mind", "llm", "--llm-body", "{}"])
+    assert a.start_tick == 48 and a.llm is True and a.core_v2 is False and a.extra == ["--mind", "llm", "--llm-body", "{}"]
+    assert (a.max_worlds, a.idle_timeout, a.max_session_s, a.keep_sessions) == (4, 600.0, 2700.0, 15)
+    assert (a.sessions_dir, a.digests_dir, a.template_dir) == tuple(str(tmp_path / d) for d in
+                                                                    ("sessions", "digests", "templates"))
+    a = wp.parse_args(["--per-visitor", "--sessions-dir", "s", "--digests-dir", "d", "--template-dir", "t"])
+    assert a.sessions_dir == os.path.abspath("s") and a.llm is False
+    assert wp._extra_mind([]) == "stub" and wp._extra_mind(["--mind=noisy"]) == "noisy"
+    assert wp._extra_mind(["--mi", "llm", "--mind", "stub"]) == "stub"
+    assert wp.template_key(17, 25, 48, "llm", True) == "template-s17-a25-t48-llm-sandbox"
+    assert wp.template_key(17, 25, 48, "llm", False, core_v2=True) == "template-s17-a25-t48-llm-core-v2"
+    assert wp.template_key(1, 8, 6, "a/../b c", False) == "template-s1-a8-t6-a____b_c"
+
+
+def test_per_visitor_template_warms_once_and_nothing_runs_at_idle(tmp_path):
+    """Test 1: the template is warmed once and stopped: the start page has its villagers and stakes with no
+    asiimov.live running; a restart reopens it and steps nothing. The hosted mind's flags are never logged."""
+    out = tmp_path / "pv"
+    secret = "sk-or-SECRET-never-logged-123"
+    tdir = out / "templates" / "template-s1-a8-t48-stub"
+
+    def launch(name):
+        ready = tmp_path / name
+        p = subprocess.Popen([sys.executable, SCRIPT, "--per-visitor", "--out", str(out), "--agents", "8",
+                              "--port", "0", "--ready-file", str(ready), "--build", str(tmp_path / "nobuild"),
+                              "--", "--mind", "stub", "--llm-key", secret],
+                             cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        deadline = time.monotonic() + 120
+        while not ready.exists() and p.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert ready.exists(), p.communicate(timeout=5)
+        return p, json.loads(ready.read_text())
+
+    def stop(p):
+        p.send_signal(signal.SIGINT)
+        assert p.wait(timeout=60) == 0
+        return p.stderr.read().decode()
+
+    logs = []
+    for name in ("r1.json", "r2.json"):
+        p, info = launch(name)
+        try:
+            assert info["live_pid"] is None and info["upstream"] is None
+            kids = subprocess.run(["pgrep", "-P", str(p.pid)], capture_output=True, text=True).stdout.split()
+            assert kids == [], kids  # no asiimov.live while nobody plays
+            st = asyncio.run(vstatus(info["port"], headers={}))
+            assert st["upstream"]["up"] is True and st["world"]["view_tick"] == 48
+            assert len(st["world"]["villagers"]) == 8 and st["occupancy"]["playing"] is False
+            assert st["stakes"]["known"] is True and 0 < len(st["stakes"]["suggested"]) <= 4
+            assert st["worlds"] == {"active": 0, "max": 4, "full": False}
+            assert "feedback_pending" not in st
+        finally:
+            logs.append(stop(p))
+        if name == "r1.json":
+            steps = len(_steps(tdir))
+            assert steps == 48 and (out / "templates" / "template-s1-a8-t48-stub.baseline.json").exists()
+    assert len(_steps(tdir)) == steps  # reopened, never re-warmed
+    assert "reopening" in logs[1] and "warmed from" not in logs[1]
+    assert all(secret not in l and "--llm-key" not in l for l in logs)
+
+
+def test_per_visitor_worlds_are_concurrent_and_isolated(tmp_path, template_dir):
+    """Test 2: two visitors at once get two worlds on two ports; one's acts never reach the other's log."""
+    async def main():
+        gw, port = await pv_gateway(pv_args(tmp_path, template_dir))
+        try:
+            ca, cb = await asyncio.wait_for(asyncio.gather(play(port, 2), play(port, 3)), 90)
+            worlds = list(gw.visitors.worlds.values())
+            assert len(worlds) == 2 and len({w.launcher.port for w in worlds}) == 2
+            assert len({w.launcher.token for w in worlds}) == 2
+            st = await vstatus(port)
+            assert st["worlds"] == {"active": 2, "max": 4, "full": False} and st["occupancy"]["playing"] is False
+            by_agent = {w.agent: w.sid for w in worlds}
+            ca.close()
+            cb.close()
+            assert await until(lambda: not gw.visitors.worlds, 30)
+            return by_agent
+        finally:
+            await gw.stop()
+    by_agent = asyncio.run(main())
+    sess = tmp_path / "pv" / "sessions"
+    assert possessed(sess / by_agent[2]) == {2} and possessed(sess / by_agent[3]) == {3}
+    for sid in by_agent.values():  # the template's sidecar and log stay behind: each digest is its own session
+        assert not any(r.get("kind") == "step" and r["tick"] < 48 for r in side(sess / sid))
+
+
+def test_per_visitor_capacity_cap(tmp_path, template_dir):
+    """Test 3: past --max-worlds a visitor is refused (worlds_full, 4000) before anything starts."""
+    async def main():
+        gw, port = await pv_gateway(pv_args(tmp_path, template_dir, "--max-worlds", "2"))
+        try:
+            ca, cb = await asyncio.wait_for(asyncio.gather(play(port, 2, ticks=0), play(port, 2, ticks=0)), 90)
+            assert (await vstatus(port))["worlds"] == {"active": 2, "max": 2, "full": True}
+            c = await Client.open(port, headers=invited())
+            c.send(hello(scope="inhabitant", agent=4))
+            err, cl = await refused_with(c)
+            assert err["reason"] == "worlds_full" and cl == ("close", 4000, "worlds_full")
+            assert len(gw.visitors.worlds) == 2 and len(os.listdir(tmp_path / "pv" / "sessions")) == 2
+            g = await Client.open(port, headers=invited())
+            g.send(hello(scope="god", since=0))
+            assert (await refused_with(g))[0]["reason"] == "god_refused"
+            st = await vstatus(port)
+            assert st["worlds"]["full"] is True and st["sessions"]["refused"]["worlds_full"] >= 1
+            for c in (ca, cb):
+                c.close()
+            assert await until(lambda: not gw.visitors.worlds, 30)
+            assert (await vstatus(port))["worlds"]["full"] is False
+        finally:
+            await gw.stop()
+    asyncio.run(main())
+
+
+def test_per_visitor_teardown_writes_digest_and_meta(tmp_path, template_dir):
+    """Test 4: a visitor closing the tab stops their world (no process left) and leaves <sid>.md and
+    <sid>.meta.json with the exit prompt pending."""
+    async def main():
+        gw, port = await pv_gateway(pv_args(tmp_path, template_dir))
+        try:
+            sid = await enter(port, 2)
+            c = await play(port, 2, sid)
+            w = gw.visitors.worlds[sid]
+            pid = w.launcher.proc.pid
+            assert running(pid)
+            c.close()
+            assert await until(lambda: sid in gw.visitors.meta, 30)
+            assert not running(pid) and not gw.visitors.worlds
+            return sid, gw.observer.name(2)
+        finally:
+            await gw.stop()
+    sid, name = asyncio.run(main())
+    dg = tmp_path / "pv" / "digests"
+    assert (dg / f"{sid}.md").read_text().startswith("# ")
+    meta = json.loads((dg / f"{sid}.meta.json").read_text())
+    assert meta["sid"] == sid and meta["agent"] == 2 and meta["agent_name"] == name
+    assert meta["feedback_pending"] is True and meta["end_reason"] == "browser_closed"
+    assert meta["started_at"] <= meta["ended_at"]
+    assert possessed(tmp_path / "pv" / "sessions" / sid) == {2}
+
+
+def test_per_visitor_exit_prompt_and_feedback(tmp_path, template_dir):
+    """Test 5: only that visitor's cookie sees their pending exit prompt; one note goes to their digest and
+    feedback file, once; every other kind of POST is refused; skip sends none."""
+    async def main():
+        gw, port = await pv_gateway(pv_args(tmp_path, template_dir))
+        try:
+            sid = await enter(port, 2)
+            (await play(port, 2, sid)).close()
+            other = await enter(port, 3)
+            (await play(port, 3, other)).close()
+            assert await until(lambda: {sid, other} <= set(gw.visitors.meta), 30)
+            st = await vstatus(port, invited(sid))
+            assert st["feedback_pending"] == {"session": sid, "agent": 2, "agent_name": gw.observer.name(2)}
+            assert (await vstatus(port, invited(other)))["feedback_pending"]["session"] == other
+            stranger = await enter(port, 4)  # minted, never played
+            for h in (invited(), invited(stranger), invited("../../" + sid), invited(sid + "x"),
+                      {"Cookie": f"aw_sid={sid}"}):
+                assert "feedback_pending" not in await vstatus(port, h), h
+            again = wp.Visitors(gw.visitors.template, gw.visitors.sessions_dir, gw.visitors.digests_dir)
+            again.load()  # a restarted gateway still asks
+            assert again.pending({"cookie": invited(sid)["Cookie"]})["sid"] == sid
+
+            note = json.dumps({"reason": "Too slow", "note": "it hung\n## Spoofed heading\r\nthen \x07 ok"}).encode()
+            assert (await post(port, "/api/feedback", note, invited(sid), origin=False))[0] == 403
+            assert (await post(port, "/api/feedback", note, invited(sid, {"Origin": "http://evil.example"}),
+                               origin=False))[0] == 403
+            assert (await post(port, "/api/feedback", note, {"Cookie": f"aw_sid={sid}"}))[0] == 403
+            assert (await post(port, "/api/feedback", note, invited("../../etc/passwd")))[0] == 404
+            assert (await post(port, "/api/feedback", note, invited(stranger)))[0] == 404
+            assert (await post(port, "/api/feedback", b"x" * 5000, invited(sid)))[0] == 413
+            assert (await post(port, "/api/feedback", note, invited(sid, {"Content-Type": "text/plain"})))[0] == 415
+            assert (await post(port, "/api/feedback", b'{"note": 5}', invited(sid)))[0] == 400
+            long_note = json.dumps({"note": "x" * 2001}).encode()
+            assert (await post(port, "/api/feedback", long_note, invited(sid)))[0] == 400
+            s, h, _ = await http(port, "/api/feedback", "PUT", invited(sid))
+            assert s == 405 and h["allow"] == "GET, HEAD"
+            assert gw.visitors.meta[sid]["feedback_pending"] is True  # nothing refused took the one note
+            s, h, body = await post(port, "/api/feedback", note, invited(sid))
+            assert s == 200 and json.loads(body) == {"ok": True}
+            assert h["set-cookie"] == "aw_sid=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"
+            assert (await post(port, "/api/feedback", note, invited(sid)))[0] == 409
+            assert "feedback_pending" not in await vstatus(port, invited(sid))
+            s, h, _ = await post(port, "/api/feedback", b'{"skip": true}',
+                                 invited(other, {"X-Forwarded-Proto": "https"}))
+            assert s == 200 and h["set-cookie"].endswith("; Max-Age=0; Secure")
+            assert "feedback_pending" not in await vstatus(port, invited(other))
+            return sid, other
+        finally:
+            await gw.stop()
+    sid, other = asyncio.run(main())
+    dg = tmp_path / "pv" / "digests"
+    md = (dg / f"{sid}.md").read_text()
+    assert md.count("## Tester exit note") == 1 and "- Why they stopped: Too slow" in md
+    assert "it hung ## Spoofed heading then ok" in md and not re.search(r"^## Spoofed", md, re.M)
+    fb = json.loads((dg / f"{sid}.feedback.json").read_text())
+    assert fb["reason"] == "Too slow" and fb["agent"] == 2 and fb["sid"] == sid
+    assert json.loads((dg / f"{sid}.meta.json").read_text())["feedback_pending"] is False
+    assert json.loads((dg / f"{other}.meta.json").read_text())["feedback_pending"] is False
+    assert not (dg / f"{other}.feedback.json").exists() and "Tester exit note" not in (dg / f"{other}.md").read_text()
+
+
+def test_per_visitor_timeouts_and_pruning(tmp_path, template_dir):
+    """Test 6: a player who sends nothing is stopped at --idle-timeout though their socket answers every ping;
+    --max-session-s ends even a busy one; raw runs are pruned to --keep-sessions, every digest stays."""
+    async def main():
+        args = pv_args(tmp_path, template_dir, "--idle-timeout", "1.5", "--max-session-s", "60",
+                       "--keep-sessions", "1")
+        gw, port = await pv_gateway(args, ping_s=0.2)
+        try:
+            ends = []
+            for n in range(2):
+                c = await play(port, 2, ticks=0)
+                t0, pings = time.monotonic(), []
+
+                def pong(d, c=c):
+                    pings.append(d)
+                    c.w.write(wp.encode_frame(10, d, mask=True))
+                while True:  # pings are answered, nothing is sent
+                    op, p = await asyncio.wait_for(
+                        wp.read_message(c.r, masked=False, max_size=1 << 30, on_ping=pong), 15)
+                    if op == 8:
+                        ends.append((wp.parse_close(p), time.monotonic() - t0))
+                        break
+                assert len(pings) >= 3, pings
+                c.close()
+            gw.visitors.idle_timeout, gw.visitors.max_session_s = 60.0, 1.5
+            c = await play(port, 3, ticks=0)
+            t0 = time.monotonic()
+            while True:  # busy: an act every 0.3s
+                c.send({"type": "intent", "id": f"b{time.monotonic()}", "verb": "act", "args": {"action": "wait"},
+                        "seen_tick": 0})
+                try:
+                    op, p = await c.recv_raw(0.3)
+                except asyncio.TimeoutError:
+                    continue
+                if op == 8:
+                    ends.append((wp.parse_close(p), time.monotonic() - t0))
+                    break
+            c.close()
+            assert await until(lambda: not gw.visitors.worlds and len(gw.visitors.meta) == 3, 30)
+            return ends, dict(gw.visitors.meta)
+        finally:
+            await gw.stop()
+    ends, meta = asyncio.run(main())
+    assert [e[0] for e in ends] == [(1001, "idle_timeout")] * 2 + [(1001, "session_limit")], ends
+    assert all(1.0 <= e[1] < 10 for e in ends), ends
+    assert sorted(m["end_reason"] for m in meta.values()) == ["idle_timeout", "idle_timeout", "session_limit"]
+    sess = [n for n in os.listdir(tmp_path / "pv" / "sessions") if wp.SID_RE.fullmatch(n)]
+    assert len(sess) <= 1 and sess == [max(meta)]  # the newest kept
+    dg = tmp_path / "pv" / "digests"
+    assert sorted(f[:-3] for f in os.listdir(dg) if f.endswith(".md")) == sorted(meta)
+
+
+def test_per_visitor_start_page_markup():
+    p = wp.START_PAGE
+    assert p.count("Enter Village") == 1 and "innerHTML" not in p and "onclick" not in p and "style=" not in p
+    assert p.count('id="feedbackbox"') == 1 and 'class="hidden" id="feedbackbox"' in p
+    assert p.index('id="feedbackbox"') < p.index('id="spotbox"') < p.index('id="who"')
+    assert "Before you go — why did you stop? (or what broke?)" in p
+    for chip in ("Got stuck / didn't know what to do", "Something felt broken or weird", "Too slow",
+                 "Just finished testing"):
+        assert f'aria-pressed="false">{chip}</button>' in p
+    assert 'id="fbnote"' in p and 'id="fbsend"' in p and 'id="fbskip"' in p and "Thanks — noted." in p
+    assert 'fetch("/api/feedback", { method: "POST"' in p and "s.worlds && s.worlds.full" in p
+    assert "All villages are busy right now — try again in a few minutes" in p

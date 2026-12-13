@@ -13,7 +13,7 @@ from asiimov import contracts, llm
 from asiimov.claims import COME
 from asiimov.contracts import PLAN_DAY, PLAN_TIME, PLAN_WAIT
 from asiimov.events import Event
-from asiimov.invariants import Checker, contract_violations, promise_violations, state_violations
+from asiimov.invariants import Checker, Debts, contract_violations, promise_violations, state_violations
 from asiimov.memory import prompt_hash
 from asiimov.minds import MindReply, MindRequest, StubMind
 from asiimov.params import generate_population
@@ -176,13 +176,16 @@ def test_a_time_it_sleeps_through_is_no_time(when, why):
     if why == "wakes late":  # plan-hours: held at the nearest hour of the morning it is up for, still "the morning"
         lo, hi = contracts.PLAN_WINDOW["morning"]
         assert c["time"] == "morning" and PLAN_TIME["morning"] < c["at"] % TICKS_PER_DAY < hi and sim._plan_awake(t, c["at"], None)
-        assert "in the morning on Day" in t["recent"][-1]
+        assert "in the morning on Day" in t["recent"][-2]  # R4: the line said back is noted after the promise
+        assert t["recent"][-1].endswith('"Then I\'ll come and find you tomorrow morning."')
     else:  # no hour of dusk is left today: it is tomorrow's dusk (plans-1c, Review of #189, F1)
         lo, hi = contracts.PLAN_WINDOW["dusk"]
         assert c["time"] == "dusk" and c["at"] // TICKS_PER_DAY == c0 // TICKS_PER_DAY + 1 and lo <= c["at"] % TICKS_PER_DAY < hi
         # the move is visible (Steering 2026-12-09 05:40Z): both sides' notes name the held day
         day = f"at dusk on Day {c['at'] // TICKS_PER_DAY + 1}"
-        assert day in t["recent"][-1] and any(day in x for x in me["recent"]), (t["recent"][-1], me["recent"][-3:])
+        assert day in t["recent"][-2] and any(day in x for x in me["recent"]), (t["recent"][-2:], me["recent"][-3:])
+        # R4: and said back, as speech: tomorrow's dusk, at once
+        assert t["recent"][-1].endswith('"Then I\'ll come and find you at dusk tomorrow."')
 
 
 def test_a_time_of_day_whose_hour_has_passed_is_tomorrows():
@@ -555,10 +558,67 @@ def test_where_the_villager_never_came_my_half_is_kept_alone_or_void(there):
         (k,) = kept
         assert k.actor == me["id"] and k.data["alone"] == 1 and k.data["clause"] == 1 and k.tick == b.tick
         assert f"waited for {t['name']} in the woods at dusk on Day 1 as I promised" in " ".join(me["recent"])
+        assert "voids" not in b.data  # Steering 2026-12-11 15:14Z: the breach names only a half it leaves void
     else:
-        assert not kept and (c["state"], c["event"]) == ("void", b.id)
+        assert not kept and (c["state"], c["event"]) == ("void", b.id) and b.data["voids"] == 1
     assert sim._rel(t, me["id"])["affinity"] == warm and f"broke:{me['id']}" not in t["beliefs"]
     assert not sim._between(t["id"], me["id"]) and not [m for m in sim.state["contracts"].get("mending", []) if "mine" in m]
+    assert not promise_violations(sim.events) and not state_violations(sim)
+
+
+def test_the_breach_names_the_half_it_voids_and_the_log_holds_it_to_that():
+    """Steering 2026-12-11 15:14Z: every change of the ledger is legible in the log. The player's half of a meeting the
+    villager never came to goes void with the villager's breach, which names it (`voids`); the player's client sees
+    it; and promise_violations fails a breach that names the wrong half, none, or one kept alone, and a voided half
+    that is later kept."""
+    from asiimov.inhabitant import SEEN
+    sim, me, t, mind = planning(mine=1)
+    v, c = halves(sim, me, t)
+    t["traits"]["honesty"], t["traits"]["conscientiousness"] = -4000, -4000
+    evs = run_to(sim, v["due"] + 2)
+    (b,) = kinds(evs, "breach")
+    assert b.data["voids"] == 1 and c["state"] == "void" and "voids" in SEEN["breach"]
+    assert not promise_violations(sim.events)
+    good = b.data
+
+    def tampered(**data):
+        b.data = {**{k: x for k, x in good.items() if k != "voids"}, **data}
+        try:
+            return promise_violations(sim.events)
+        finally:
+            b.data = good
+    assert any("voids None" in x for x in tampered())
+    assert any("voids 0" in x for x in tampered(voids=0))
+    for index in (True, 1.0):
+        assert any(f"voids {index}" in x for x in tampered(voids=index))
+    assert not tampered(voids=1)
+    con = sim.events[b.parents[0]]
+    late = Event(len(sim.events), b.tick + 1, "kept", "rule", me["id"],
+                 {"contract": con.id, "clause": 1, "to": t["id"], "gives": {}}, [con.id])
+    assert any(x.startswith(f"event {late.id}: kept") for x in promise_violations(sim.events + [late]))
+    sim, me, t, mind = planning(mine=1)  # the body stood at the place: kept, alone, and the breach names nothing
+    v, c = halves(sim, me, t)
+    t["traits"]["honesty"], t["traits"]["conscientiousness"] = -4000, -4000
+    evs = run_to(sim, v["due"] + 2, {v["at"] - 12: GO})
+    (b,) = kinds(evs, "breach")
+    assert "voids" not in b.data and not promise_violations(sim.events)
+    b.data = {**b.data, "voids": 1}
+    assert any("voids 1" in x for x in promise_violations(sim.events))
+
+
+def test_breach_removes_the_voided_meeting_half_from_debts():
+    sim, me, t, _ = planning(mine=1)
+    v, _ = halves(sim, me, t)
+    t["traits"]["honesty"] = t["traits"]["conscientiousness"] = -4000
+    (b,) = kinds(run_to(sim, v["due"] + 2), "breach")
+    key = (b.data["contract"], b.data["voids"])
+    debts = Debts()
+    for e in sim.events[:b.id]:
+        debts.see(e)
+    assert key in debts.come
+    debts.see(b)
+    assert key not in debts.come
+    assert debts.broken[b.id]["key"] == (b.data["contract"], b.data["clause"])
 
 
 def test_a_place_only_the_villager_named_or_a_world_without_the_part_leaves_me_no_word():
@@ -619,6 +679,7 @@ def test_standing_there_in_an_hour_that_moved_a_day_on_is_not_standing_there_in_
     evs = run_to(sim, v["due"] + 3)
     (b,) = kinds(evs, "breach")
     assert b.actor == t["id"] and c["state"] == "void" and not [k for k in kinds(evs, "kept") if k.actor == me["id"]]
+    assert b.data["voids"] == 1 and not promise_violations(sim.events)
 
 
 def test_a_settle_does_not_make_good_a_missed_meeting_once_its_window_is_over():

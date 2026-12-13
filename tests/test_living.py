@@ -1022,7 +1022,7 @@ def gated(hands, text="Nice weather today.", buy=0):
 
 def test_a_line_read_as_plain_talk_is_answered_with_the_ledger_and_nothing_changing_hands():
     req, sim, me, t = gated(None)  # the stub reads a line that isn't "Here, take ..." as `other`
-    tail = req.prompt.split("You answer them now.")[1]
+    tail = req.prompt.split(f"You answer {me['name']} now.")[1]
     assert tail.startswith(" Open promises between you and " + me["name"] + ": none. Nothing changes hands in this talk.")
     assert "made up your mind" not in req.prompt and "is not asking you for food" not in req.prompt
     assert "gives" not in req.view and req.view["typed"]["plain"] == next(
