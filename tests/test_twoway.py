@@ -166,7 +166,7 @@ def test_a_home_is_a_place_a_promise_holds_and_says():
     assert (c["place"], c["at"], c["tw"]) == (t["home"], TICKS_PER_DAY + 10 * HOUR, "hour")
     assert sim._plan_verb(c, "you") == "come and see you"
     assert sim._plan_x(c, True) == f"at {t['name']}'s home at 10:00 tomorrow"
-    assert sim._tw_comes(me, t) == [f"{me['name']} promised to come and see you at {t['name']}'s home at 10:00 tomorrow."]
+    assert sim._tw_comes(sim._facts(me["id"], t["id"]), me, t) == [f"{me['name']} promised to come and see you at {t['name']}'s home at 10:00 tomorrow."]
 
 
 def test_a_core_memory_of_the_promise_says_its_hour_or_window_as_the_ledger_holds_it():
@@ -268,7 +268,7 @@ def test_a_promise_to_bring_to_a_place_waited_out_there_alone_is_owed_and_handed
     assert m.actor == me["id"] and m.tick == at + HOUR + 1 and not of(evs, "kept") and not of(evs, "breach")
     assert m.data == {"contract": rec["id"], "clause": 0, "to": t["id"], "due": None, "why": "alone"}
     assert c["state"] == "open" and c["owed"] == 1 and "met" not in c
-    assert sim._owed_said(me["id"], t["id"]) == ["1 food when you next meet"]
+    assert sim._owed_said(sim._facts(me["id"], t["id"]), me["id"], t["id"]) == ["1 food when you next meet"]
     assert f"waited for {t['name']} {sim._plan_x(c)} with the 1 food I promised, and {t['name']} didn't come; I'll hand" \
            f" it over when we next meet" in " ".join(me["recent"])
     planted = copy.deepcopy(sim.events)  # the checker's teeth: no place, and the wait alone is the player's to settle

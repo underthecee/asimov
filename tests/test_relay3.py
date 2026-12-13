@@ -597,6 +597,8 @@ def test_a_played_world_without_the_stake_is_engine_55s(monkeypatch, seed):
     # aside here (tests/test_deliberate_fly.py covers the rule itself)
     monkeypatch.setattr(S, "FLOWN", ("plan", "reflect"))
     monkeypatch.setattr(S.Sim, "_far", lambda self, a, o: self._apart(a, o))  # but for heard-1's lines (test_heard1)
+    # Engine 55 waited for every running step. Engine 136 lets a tell interrupt discretionary activity.
+    monkeypatch.setattr(S.Sim, "_discretionary_override", staticmethod(lambda a: False))
     sim = played(seed, False)
     assert not of(sim.events, *COME_KINDS) and not any("ask" in e.data for e in of(sim.events, "tell"))
     assert digest(sim) == ENGINE_55_PLAYED[seed]

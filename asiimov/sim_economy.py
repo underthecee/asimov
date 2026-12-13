@@ -874,7 +874,7 @@ class Economy:
         n = 3 * winter * self._stock_share(a)
         eid = self._emit("stock", "rule", a["id"], {"order": n, "winter_days": winter}, [])
         st["orders"][str(a["id"])] = {"n": n, "event": eid}  # filled only by this trip's buy, dropped at day's end
-        a["override"] = {"do": "shop", "target": None, "left": DEFAULT_STEP_TICKS, "event": eid}
+        a["override"] = {"do": "shop", "target": None, "left": DEFAULT_STEP_TICKS, "event": eid, "stock": 1}
 
     def _stock_share(self, a: dict) -> int:
         """The people a worker stocks for: itself and its share of the family's children and elders, split among

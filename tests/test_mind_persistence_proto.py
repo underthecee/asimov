@@ -1,5 +1,4 @@
 """Script the answer fields, never the ledger or the villagers' private state."""
-import hashlib
 import json
 
 import pytest
@@ -12,6 +11,7 @@ from asiimov.sim_living import living_check, living_stake
 from test_contracts import promise
 from test_living import say
 from test_mind_stack_composition import DAY, check_replay, exercise_stack, meet, stack
+from test_world import log_digest_as
 
 FLAG = "--living-persistence"
 
@@ -133,7 +133,7 @@ def test_key_off_matches_core_queue_bytes(tmp_path, monkeypatch):
     assert "persistence" not in sim._life()
     exercise_stack(sim, tmp_path)
     # Engine 135: even without persistence, a promise interrupts discretionary activity at tick 54.
-    digest = hashlib.sha256((tmp_path / "original.jsonl").read_bytes()).hexdigest()
+    digest = log_digest_as((tmp_path / "original.jsonl").read_bytes(), "135")
     assert digest == "0bc77ffed8e38b816e398d2de1adddcc12407d6f5ed69c2a67770bd509e8437c"
 
 

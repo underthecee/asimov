@@ -1,4 +1,4 @@
-"""End-to-end regression tests for the four playtest v3 fixes (Engine 135)."""
+"""End-to-end regressions for playtest v3 and relay preemption."""
 import json
 
 import pytest
@@ -207,6 +207,68 @@ def test_bug1_deliver_due_preempts_discretionary_and_spares_binding(tmp_path, mo
     assert replay(sim.events).state_hash() == sim.state_hash()
 
 
+def test_tell_preempts_repeated_discretionary_steps():
+    from test_relay3 import asked, of
+
+    sim, _, courier, _, evs = asked()
+    tell, = of(evs, "tell")
+    check = Checker(sim)
+    chosen = []
+    while sim.state["tick"] < 3 * TICKS_PER_DAY:
+        # Renew the choice before it runs out, leaving all binding steps (including the answer) alone.
+        step = courier["override"]
+        if not courier["asleep"] and (not step or sim._discretionary_override(courier) and step["left"] == 1):
+            chosen.append(sim.state["tick"])
+            sim._resolve(courier, {"action": "socialize"}, tell.id)
+        bad = check.step([])
+        assert not bad, bad
+        if of(sim.events[tell.id:], "told", "lapsed"):
+            break
+    outcome = of(sim.events[tell.id:], "tell_due", "told", "lapsed")
+    assert [e.kind for e in outcome] == ["tell_due", "told"]
+    due, told = outcome
+    assert chosen == [due.tick] and tell.id in told.parents
+    assert told.tick - due.tick <= sim._relay()["step_ticks"]
+
+
+def test_come_preempts_socializing_but_waits_for_work():
+    from test_relay3b import YES, told_no
+
+    sim, _, _, visitor, _, told = told_no(YES)
+    sim._resolve(visitor, {"action": "work"}, told.id)
+    sim._come_due(visitor)
+    assert visitor["override"]["do"] == "work"
+    sim._resolve(visitor, {"action": "socialize"}, told.id)
+    sim._come_due(visitor)
+    assert visitor["override"]["come"] == visitor["comes"][0]["event"]
+
+
+def test_winter_stock_trip_is_not_preempted_by_held_tell():
+    from test_relay3 import asked
+
+    sim, _, courier, _, _ = asked()
+    assert "year" in sim.state["stakes"]
+    today = sim.state["tick"] // TICKS_PER_DAY
+    sim._winter = lambda d: d in (today + 1, today + 2)
+    courier["inv"]["coin"] = max(courier["inv"]["coin"], 40)
+    sim.state["market_food"] = 200
+    n0 = len(sim.events)
+    check = Checker(sim)
+    while sim.state["tick"] < (today + 1) * TICKS_PER_DAY - 1 and not courier["asleep"]:
+        bad = check.step([])
+        assert not bad, bad
+    mine = [e for e in sim.events[n0:] if e.actor == courier["id"]]
+    stocks = [e for e in mine if e.kind == "stock"]
+    assert stocks
+    assert not [e for e in mine if e.kind == "receipt" and e.data.get("action") == "shop" and e.data.get("why") == "superseded"]
+    assert sim.state["stall"].get("orders", {}).get(str(courier["id"])) is None
+    buys = [e for e in mine if e.kind == "receipt" and e.data.get("action") == "buy_food" and e.data.get("ok")]
+    dues = [e for e in mine if e.kind == "tell_due"]
+    tolds = [e for e in mine if e.kind == "told"]
+    assert buys and dues and tolds
+    assert buys[0].id < dues[0].id < tolds[0].id
+
+
 def test_bug2_pending_ask_terms_and_mind_answer_awareness(tmp_path, monkeypatch):
     """`trade` asks carry `what`/`price` in `ask` events and `inhabitant.view`, inject pending-ask facts into
     `mind_answer` (never `mind_decide`), `ask_food` injects too, and expired asks are excluded."""
@@ -290,7 +352,7 @@ def test_bug2_pending_ask_terms_and_mind_answer_awareness(tmp_path, monkeypatch)
     until = next(q["until"] for q in sim.state["player"].get("asks", []) if q["asker"] == asker["id"])
     while sim.state["tick"] <= until:
         assert check.step([]) == []
-    assert sim._pending_ask_fact(asker, sp) == ""
+    assert sim._pending_ask_fact(sim._facts(asker["id"], sp["id"]), asker, sp) == ""
     sim.finish()
     assert replay(sim.events).state_hash() == sim.state_hash()
 

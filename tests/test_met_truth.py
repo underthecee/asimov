@@ -15,7 +15,7 @@ from asiimov.contracts import OWE_NOTHING
 from asiimov.minds import StubMind
 from asiimov.sim import Sim
 from test_ask_food import share_world
-from test_contracts import DUSK, never, promise, put, run
+from test_contracts import DUSK, never, promise, put, run, standing
 from test_contracts import pair as promise_pair
 from test_intents import awake, deliberate_now
 from test_relay import held, of, others, say
@@ -164,29 +164,28 @@ def test_no_owe_nothing_beside_the_listeners_own_broken_word_and_it_comes_back_w
     put(sim, promise(t, give={"coin": 3}, theirs={"food": 1}))
     run(sim, DUSK + 2, free=[t])
     assert sim._broken_to(me, t["id"]) is not None and not sim._owed(t["id"], me["id"])
-    assert sim._tail_owed(t, me, "A." + OWE_NOTHING + " B.") == "A. B."  # t broke its word to the body
+    assert "A." + standing(sim, t, me) + " B." == "A. B."  # t broke its word to the body
     # the body broke none; record-lines (82, c): t's own broken word stands, so no "no promise stands between you",
     # only the side that owes nothing
-    assert sim._tail_owed(me, t, "A." + OWE_NOTHING + " B.") == f"A. You owe {t['name']} nothing. B."
+    assert "A." + standing(sim, me, t) + " B." == f"A. You owe {t['name']} nothing. B."
     breach = sim._broken_to(me, t["id"])
     for k, v in sim.events[breach].data["owed"].items():  # made good: own-promises-2 reads the record, so a
         t["inv"][k] += v  # `mended` citing the breach, not a belief moved by hand
     sim._mend(t, me, breach, None)
-    assert breach is not None and sim._broken_to(me, t["id"]) is None and sim._tail_owed(t, me, "A." + OWE_NOTHING + " B.") == "A." + OWE_NOTHING + " B."
+    assert breach is not None and sim._broken_to(me, t["id"]) is None and "A." + standing(sim, t, me) + " B." == "A." + OWE_NOTHING + " B."
 
 
 def test_no_one_owes_nothing_beside_their_own_broken_word_where_a_promise_is_open():
     sim, me, t, _ = promise_pair()
     put(sim, promise(t, give={"coin": 3}, theirs={"food": 1}))
     (c,) = [r for r in sim.state["contracts"]["open"]]
-    tail = "A." + OWE_NOTHING + " B."
-    opened = sim._tail_owed(me, t, tail)
+    opened = "A." + standing(sim, me, t) + " B."
     assert f" You owe {t['name']} nothing." in opened and f"{t['name']} owes you 1 food" in opened
     bid = sim._emit("breach", "rule", me["id"], {"contract": c["id"], "clause": 0, "to": t["id"]}, [])  # a shortcut:
     t["beliefs"][f"broke:{me['id']}"], t["belief_causes"][f"broke:{me['id']}"] = "x", bid  # the body broke one word
-    said = sim._tail_owed(me, t, tail)
+    said = "A." + standing(sim, me, t) + " B."
     assert f"You owe {t['name']} nothing." not in said and f"{t['name']} owes you 1 food" in said
-    back = sim._tail_owed(t, me, tail)  # and from the villager's side: the body owes it, never "nothing"
+    back = "A." + standing(sim, t, me) + " B."  # and from the villager's side: the body owes it, never "nothing"
     assert f"{me['name']} owes you nothing." not in back and f"You owe {me['name']} 1 food" in back
 
 

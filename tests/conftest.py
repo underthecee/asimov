@@ -86,7 +86,8 @@ def no_record_lines(monkeypatch):
     for mod in (contracts, S):
         monkeypatch.setattr(mod, "OWE_NOTHING", old)
     for mod in (sim_talk, S):  # the talk's own decide prompt, and every tail
-        monkeypatch.setattr(mod, "talk_record_line", lambda name, given, refused: line(name, given, refused).replace(new, old))
+        monkeypatch.setattr(mod, "talk_record_line",
+                            lambda name, given, refused, standing=new: line(name, given, refused, standing).replace(new, old))
     monkeypatch.setattr(contracts, "HEARD_BROKE", "{name} broke their word ({heard})")
     monkeypatch.setattr(contracts, "HEARD_LATE", "{name} broke their word and paid late ({heard})")
     monkeypatch.setattr(sim_claims, "BROKEN", ())
@@ -99,4 +100,4 @@ def no_playtest_v3(monkeypatch):
     from asiimov import sim as S
     monkeypatch.setattr(S, "answer_to", lambda who: "them")
     monkeypatch.setattr(S.Sim, "_ask_terms", lambda self, a, t, action: {})
-    monkeypatch.setattr(S.Sim, "_pending_ask_fact", lambda self, a, sp: "")
+    monkeypatch.setattr(S.Sim, "_pending_ask_fact", lambda self, f, a, sp: "")

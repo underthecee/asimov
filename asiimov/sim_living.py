@@ -95,6 +95,7 @@ import re
 
 from . import claims as claim_rules
 from .memory import _fit_lines, core_section, days_named, name_days, prompt_hash, render_files, shown_relationships, tokens
+from .facts import Between, broken, comes_owed
 from .minds import MindRequest
 from .rng import Rng
 from .sim_base import LISTEN_TICKS, OCCASION_TICKS, TICKS_PER_DAY, WORKPLACE, _clamp, _is_int, _quotable, offer_side
@@ -322,8 +323,8 @@ def come_said(side: str, name: str) -> str:
 def aim_on_line(on) -> str:
     """aim_on's line in "How you act", as the sides offered are (`on`, as said): of goods (aim_on's own line, as it
     was), promises to come (aim_comes), or both."""
-    comes = any(x.startswith("my promise to come to ") or x.endswith("'s promise to come to me") for x in on)
-    goods = any(x.startswith("what I owe ") or x.endswith(" owes me") for x in on)
+    comes = any(x.startswith("my promise to come to ") or x.endswith("'s promise to come to me") for x in on)  # lint: allow prose -- A4 owns aim-side templates
+    goods = any(x.startswith("what I owe ") or x.endswith(" owes me") for x in on)  # lint: allow prose -- A4 owns aim-side templates
     if not comes:
         return ("- aim_on: if that aim is about what is owed between you and them, which side it is about; else none. "
                 "Once nothing is owed on that side, the aim ends.")
@@ -760,38 +761,34 @@ class Living:
         return "\n".join(["# What I am waiting for"] + [f"- {moment(t)}{': ' + t['do'] if t['do'] else ''}" for t in trs])
 
     # ------------------------------------------------------------------ what a call is shown
-    def _ledger_said(self, a: dict, o: dict) -> list:
+    def _ledger_said(self, f: Between, a: dict, o: dict) -> list:
         """What the ledger holds between `a` and `o`, each way, as it is said to `a`: open clauses, words broken and
         not made good, and where there is neither, that nothing is open. Empty in a world without promises."""
-        if self._contract_params() is None:
+        if not f.contracts:
             return []
         n = o["name"]
-        out = [f"{n} owes you {x}." for x in self._owed_said(o["id"], a["id"])]
-        out += [f"You owe {n} {x}." for x in self._owed_said(a["id"], o["id"])]
-        out += [f"{n} promised to come and find you {self._plan_x(r['clauses'][i], True)}." for r, i in self._owed(o["id"], a["id"])
-                if r["clauses"][i]["kind"] == "come"]
-        out += [f"You promised to come and find {n} {self._plan_x(r['clauses'][i], True)}." for r, i in self._owed(a["id"], o["id"])
-                if r["clauses"][i]["kind"] == "come"]
+        out = [f"{n} owes you {x}." for x in self._owed_said(f, o["id"], a["id"])]
+        out += [f"You owe {n} {x}." for x in self._owed_said(f, a["id"], o["id"])]
+        out += [f"{n} promised to come and find you {self._plan_x(c.terms, True)}." for c in comes_owed(f, o["id"], a["id"])]
+        out += [f"You promised to come and find {n} {self._plan_x(c.terms, True)}." for c in comes_owed(f, a["id"], o["id"])]
         for by, to in ((o, a), (a, o)):
-            for bid in self._unmended(by["id"], to["id"])[-2:]:
-                b = self.events[bid].data
-                if b.get("owed"):  # part B: and what is still owed of it, where gives paid part of it
-                    out.append(self._unpaid_said(n, b["contract"], b["clause"], self._still_owed(bid), by is a) + ".")
+            for b in broken(f, by["id"], to["id"])[-2:]:
+                if b.goods:
+                    out.append(self._unpaid_said(n, b.promised, b.left, by is a) + ".")
                 else:
                     out.append(f"{n} promised to come and find you, and did not." if by is o else
                                f"You promised to come and find {n}, and did not.")
         return out or [NO_OPEN.format(who=n)]
 
-    def _unpaid_said(self, n: str, cid: int, i: int, left: dict, mine: bool) -> str:
+    def _unpaid_said(self, n: str, promised, left, mine: bool) -> str:
         """part B (Steering 2026-12-11 15:35Z): a promise of goods not handed over, as said to one of its sides: what
         it promised, and where gives paid part of it, what is still owed of it."""
-        terms = self.events[cid].data["clauses"][i]["what"]
-        full = left == {k: v for k, v in terms.items() if v}
+        full = left == {k: v for k, v in promised.items() if v}
         if mine:
-            return f"You promised {n} {offer_side(terms)} and have not handed it over" if full else \
-                f"You promised {n} {offer_side(terms)} and still owe them {offer_side(left)} of it"
-        return f"{n} promised you {offer_side(terms)} and has not handed it over" if full else \
-            f"{n} promised you {offer_side(terms)} and still owes you {offer_side(left)} of it"
+            return f"You promised {n} {offer_side(promised)} and have not handed it over" if full else \
+                f"You promised {n} {offer_side(promised)} and still owe them {offer_side(left)} of it"
+        return f"{n} promised you {offer_side(promised)} and has not handed it over" if full else \
+            f"{n} promised you {offer_side(promised)} and still owes you {offer_side(left)} of it"
 
     def _owes_me(self, a: dict, o: dict) -> list:
         """What a `remind` to `o` rests on: the open clauses under which `o` owes `a` goods, and the `breach` events
@@ -854,10 +851,14 @@ class Living:
             late = [(r, i) for r, i in self._owed(o["id"], a["id"])
                     if r["clauses"][i]["due"] < tick and r["clauses"][i]["kind"] != "come"]
             if broken or late:  # part B: what is still owed of it, where gives paid part of it (_unpaid_said)
-                b = self.events[broken[-1]].data if broken else None
-                said = self._unpaid_said(n, b["contract"], b["clause"], self._still_owed(broken[-1]), False) \
-                    if b and b.get("owed") else f"{n} promised to come and find you, and did not" if b else \
-                    self._unpaid_said(n, late[0][0]["id"], late[0][1], late[0][0]["clauses"][late[0][1]]["what"], False)
+                if broken:
+                    bid = broken[-1]
+                    said = self._unpaid_said(n, self._breach_clause(bid)["what"], self._still_owed(bid), False) \
+                        if self.events[bid].data.get("owed") else f"{n} promised to come and find you, and did not"
+                else:
+                    rec, i = late[0]
+                    promised = self.events[rec["id"]].data["clauses"][i]["what"]
+                    said = self._unpaid_said(n, promised, rec["clauses"][i]["what"], False)
                 cands.append((0 if here else 2, o["id"], f"owed:{o['id']}", said + where,
                               broken[-1] if broken else late[0][0]["id"]))
             mine = [(r, i) for r, i in self._owed(a["id"], o["id"])
@@ -1028,7 +1029,7 @@ class Living:
 
     def _life_file(self, a: dict, kind: str, view: dict, situation: str, parents, spec: dict):
         told = self._told_lines(a, "plan") if self._relay() is not None else ()
-        mine = self._own_promises(a) if "contracts" in self.state else None
+        mine = self._own_promises(self._own_facts(a["id"]), a) if "contracts" in self.state else None
         about = self._dawn_about(a) if kind == "dawn" else view["life"].get("who")  # living-3: about whom the turn is;
         # core-outcome (Steering 2026-12-11 04:52Z): a dawn, about those its latest causes name, with their Why lines
         wanting = self._wanting(a)  # mind-wants: the intentions it holds where the moments it waits for were
@@ -1365,7 +1366,7 @@ class Living:
         # anyone here who owes it (the re-ask probe, 2026-12-10: without it 10 of 45 free turns handed food over on
         # an invented promise)
         about = dict.fromkeys(i for i in (who, held if held in say_ids else None, *sorted(owing), *owes) if i is not None)
-        ledger = "".join("\n" + " ".join(self._ledger_said(a, agents[i])) for i in about
+        ledger = "".join("\n" + " ".join(self._ledger_said(self._facts(a["id"], i), a, agents[i])) for i in about
                          if self._contract_params() is not None)
         situation = (self._life_head(a, view) + f"\nRight now: {doing}. " + self._economy(a).strip() + ledger
                      + f"\nWhy it is your turn: {reason}.\nYour action happens now. "

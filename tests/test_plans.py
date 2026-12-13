@@ -118,7 +118,7 @@ def test_meet_me_in_the_woods_at_dusk_is_a_come_with_that_place_and_time_and_is_
     at = day * TICKS_PER_DAY + DUSK
     assert (c["kind"], c["place"], c["at"], c["due"]) == ("come", "woods", at, at + PLAN_WAIT)
     assert f"{t['name']} promised to meet me in the woods at dusk on Day {day + 1}" in " ".join(me["recent"])
-    assert sim._own_promises(t) == [f"I promised to meet {me['name']} in the woods at dusk today."]
+    assert sim._own_promises(sim._own_facts(t["id"]), t) == [f"I promised to meet {me['name']} in the woods at dusk today."]
     assert sim._plan_state(t, me["id"]) == "yes: you meet them in the woods at dusk today"  # its answers' COME_STATE
     was = t["place"]
     evs = run_to(sim, at - 1, {at - 12: [{"kind": "act", "action": "go_to", "place": "woods"}]})
@@ -467,7 +467,7 @@ def test_a_meeting_at_a_place_my_line_names_is_my_word_too_and_meeting_keeps_bot
     v, c = halves(sim, me, t)
     assert c == {**v, "by": me["id"], "to": t["id"], "mine": 1}
     con = next(e for e in sim.events if e.kind == "contract")
-    assert con.data["clauses"][1]["mine"] == 1 and sim._own_promises(me) == [f"I promised to meet {t['name']} in the woods at dusk today."]
+    assert con.data["clauses"][1]["mine"] == 1 and sim._own_promises(sim._own_facts(me["id"]), me) == [f"I promised to meet {t['name']} in the woods at dusk today."]
     warm = sim._rel(t, me["id"])["affinity"]
     evs = run_to(sim, v["due"] + 2, {v["at"] - 12: GO})
     theirs, mine = kinds(evs, "kept")

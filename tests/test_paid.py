@@ -56,8 +56,8 @@ def test_a_give_toward_a_debt_pays_part_of_it_and_the_rest_stays_owed():
                for x in notes(sim, t))
     assert any(f"{t['name']} paid me {price} coin toward the {whole} they owe me; they still owe me {still}" in x
                for x in notes(sim, me))
-    assert sim._owed_said(t["id"], me["id"]) == [f"{still} by dusk today"]
-    assert sim._own_promises(t) == [f"I owe {me['name']} {still} by dusk today."]
+    assert sim._owed_said(sim._facts(t["id"], me["id"]), t["id"], me["id"]) == [f"{still} by dusk today"]
+    assert sim._own_promises(sim._own_facts(t["id"]), t) == [f"I owe {me['name']} {still} by dusk today."]
 
 
 def test_payments_add_up_and_what_is_past_the_debt_is_a_gift():
@@ -127,7 +127,7 @@ def test_a_broken_word_is_paid_off_by_gives_and_made_good():
     first = give(sim, t, me)
     assert first.data["why"] == "paid" and first.data["toward"] == [rec["id"], i] and first.data["pays"] == price
     assert sim._still_owed(bid) == {"coin": 5 - price} and sim._unmended(t["id"], me["id"]) == [bid]
-    assert f"I still owe them {5 - price} coin of it." in sim._own_promises(t)[0]
+    assert f"I still owe them {5 - price} coin of it." in sim._own_promises(sim._own_facts(t["id"]), t)[0]
     second = give(sim, t, me)
     mended = sim.events[second.id + 1]
     assert mended.kind == "mended" and mended.data["breach"] == bid and mended.data["gives"] == {"coin": 5}

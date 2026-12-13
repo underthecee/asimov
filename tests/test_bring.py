@@ -77,7 +77,7 @@ def test_a_promise_to_bring_food_is_a_hand_clause_with_the_place_and_time():
     (req,) = mind.of("bring", t["id"])
     assert req.prompt == contracts.bring_prompt(t["name"], me["name"], LINE, SAYS, req.view["bring"]["where"])
     assert f"promised {me['name']} to bring them 1 food at the plaza at dusk on Day 1" in " ".join(t["recent"])
-    assert sim._own_promises(t) == [f"I promised to bring {me['name']} 1 food at the plaza at dusk today."]
+    assert sim._own_promises(sim._own_facts(t["id"]), t) == [f"I promised to bring {me['name']} 1 food at the plaza at dusk today."]
 
 
 GO = [{"kind": "act", "action": "go_to", "place": "plaza"}]
@@ -129,7 +129,7 @@ def test_waiting_alone_with_the_goods_breaks_nothing_and_they_are_handed_over_at
     assert not kinds(evs, "kept") and not kinds(evs, "breach")
     assert c.get("owed") == 1 and "there" not in c and c["place"] == "plaza" and sim._between(t["id"], me["id"])
     assert "I'll hand it over when we next meet" in " ".join(t["recent"])
-    assert "when we next meet" in sim._own_promises(t)[0]
+    assert "when we next meet" in sim._own_promises(sim._own_facts(t["id"]), t)[0]
     t["inv"]["food"] = max(t["inv"]["food"], 1)
     t["override"] = {"do": "stay", "target": None, "place": "plaza", "event": 0, "left": 60}
     evs = run_to(sim, due + 40, {due + 3: GO})
@@ -268,7 +268,7 @@ def test_a_broken_planned_promise_s_own_line_names_its_place_and_time_not_a_bedt
     starved(sim, t, c["due"] + 2, {c["at"] - 12: GO}, market=0)
     own = " ".join(sim._own_lines(t))
     assert f"didn't hand {me['name']} the 1 food I promised at the plaza at dusk on Day 1" in own and "bedtime" not in own
-    assert "at the plaza at dusk on Day 1" in " ".join(sim._own_promises(t))
+    assert "at the plaza at dusk on Day 1" in " ".join(sim._own_promises(sim._own_facts(t["id"]), t))
 
 
 def test_the_gate_and_the_count_read_whole_words():

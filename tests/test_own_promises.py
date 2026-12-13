@@ -24,13 +24,13 @@ def test_a_world_without_promises_has_no_section():
     sim, me, t, mind = pair(contracts=False)
     say(sim, t, ASK)
     assert PROMISES_HEADING not in mind.of("answer", t["id"])[-1].prompt
-    assert sim._own_promises(t) is None
+    assert sim._own_promises(sim._own_facts(t["id"]), t) is None
 
 
 def test_with_nothing_owed_there_is_no_section():
     sim, me, t, mind = pair()
     say(sim, t, ASK)
-    assert PROMISES_HEADING not in mind.of("answer", t["id"])[-1].prompt and sim._own_promises(t) == []
+    assert PROMISES_HEADING not in mind.of("answer", t["id"])[-1].prompt and sim._own_promises(sim._own_facts(t["id"]), t) == []
 
 
 def test_an_open_promise_and_then_a_broken_one_are_in_the_section():
@@ -60,17 +60,18 @@ def test_a_promise_to_another_villager_is_in_the_section():
     (r, i), = sim._owed(a["id"])
     c = r["clauses"][i]
     assert sim.events[r["id"]].data.get("between") is not None  # contract-3's: two villagers, no player in it
-    assert sim._own_promises(a) == [f"I owe {agents[c['to']]['name']} {offer_side(c['what'])} "
+    assert sim._own_promises(sim._own_facts(a["id"]), a) == [f"I owe {agents[c['to']]['name']} {offer_side(c['what'])} "
                                     f"{sim._due(c['due'], said=True)}."]
 
 
 def test_newest_first_up_to_three_and_how_many_more(monkeypatch):
     sim, me, t, mind = pair()
     names = [a["name"] for a in sim.state["agents"][:4]]
-    recs = [{"id": 100 + k, "clauses": [{"by": t["id"], "to": k, "kind": "hand", "what": {"food": k + 1},
-                                         "due": TICKS_PER_DAY + DUSK, "state": "open"}]} for k in range(4)]
-    monkeypatch.setattr(sim, "_owed", lambda by, to=None: [(r, 0) for r in recs] if by == t["id"] else [])
-    assert sim._own_promises(t) == [f"I owe {names[3]} 4 food by dusk tomorrow.",
+    recs = [{"id": 100 + k, "parties": [t["id"], k],
+             "clauses": [{"by": t["id"], "to": k, "kind": "hand", "what": {"food": k + 1},
+                          "due": TICKS_PER_DAY + DUSK, "state": "open"}]} for k in range(4)]
+    monkeypatch.setitem(sim.state, "contracts", {"open": recs})
+    assert sim._own_promises(sim._own_facts(t["id"]), t) == [f"I owe {names[3]} 4 food by dusk tomorrow.",
                                     f"I owe {names[2]} 3 food by dusk tomorrow.",
                                     f"I owe {names[1]} 2 food by dusk tomorrow.", "And 1 more."]
 
@@ -95,7 +96,7 @@ def test_every_unmended_breach_to_one_villager_is_listed(twice):
     every = [e.id for e in sim.events if e.kind == "breach" and e.actor == 40
              and not any(m.kind == "mended" and m.data["breach"] == e.id for m in sim.events)]
     assert sim._unmended(40) == every
-    lines = sim._own_promises(a)
+    lines = sim._own_promises(sim._own_facts(a["id"]), a)
     n = len(sim._owed(40)) + len(every)
     assert len(lines) == min(n, PROMISES_SHOWN) + (n > PROMISES_SHOWN)
     if n > PROMISES_SHOWN:

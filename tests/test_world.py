@@ -16,6 +16,14 @@ from asiimov.sim import ENGINE_VERSION, TICKS_PER_DAY, Sim
 FIRE = {TICKS_PER_DAY + 60: [{"kind": "fire", "family": 2}]}
 
 
+def log_digest_as(log: bytes, version: str) -> str:
+    """Compare a historical pin with the current log, changing only the version in genesis."""
+    genesis, events = log.split(b"\n", 1)
+    assert json.loads(genesis)["data"]["engine"] == ENGINE_VERSION
+    genesis = genesis.replace(f'"engine":"{ENGINE_VERSION}"'.encode(), f'"engine":"{version}"'.encode(), 1)
+    return hashlib.sha256(genesis + b"\n" + events).hexdigest()
+
+
 def run(mind, agents=30, days=2, seed=7, player=None):
     sim = Sim(seed, agents, mind)
     sim.run(days, player or {})
@@ -33,6 +41,25 @@ def test_same_seed_same_world():
     s1, s2 = run(StubMind(), player=FIRE), run(StubMind(), player=FIRE)
     assert [e.to_json() for e in s1.events] == [e.to_json() for e in s2.events]
     assert s1.state_hash() == s2.state_hash()
+
+
+def test_observer_failure_cannot_leave_a_mind_event_unapplied():
+    def fail():
+        raise RuntimeError("observer failed")
+
+    class BrokenObserver(StubMind):
+        def decide(self, req):
+            reply = super().decide(req)
+            if req.kind == "plan":
+                reply.on_commit = (fail,)
+            return reply
+
+    sim = Sim(1, 10, BrokenObserver())
+    with pytest.raises(RuntimeError, match="observer failed"):
+        sim.run_until(TICKS_PER_DAY)
+    plan = next(e for e in sim.events if e.kind == "mind_plan")
+    assert sim.state["agents"][plan.actor]["plan_event"] == plan.id
+    assert any(e.kind == "plan_receipt" and plan.id in e.parents for e in sim.events)
 
 
 def test_noisy_minds_diverge_but_each_log_replays_exactly(tmp_path):
@@ -300,6 +327,7 @@ GOLDEN = {"1": "fa6d1e9898c97fe570590e1ad322d952375b2941c4828001b5ea933c6e4d369b
           "109": "6be50828d529e2cb8aec43a14a1509714504b6dab0e9c4d957c066064daf0c47",  # the release fault (provisional, after quote-stands 108): a started step ends with its hold; this world releases no body mid-step, so only the name differs from 108
           "112": "03e4c8d9857190f22b00f9eb0228d8adb5a6cfdbec55858005a550cb4cb8e18b",  # the refused gift (after unasked food 111): a line read as a gift gets no food-ask decision; this world types no line, so only the name differs from 111
           "114": "1bef2dcd092201d2c678f3cca686b186a7afb6e19170ea0b2e85a7ebddc1d814",  # interpret step 1, the shadow reading (after core-outcome 113): one reading of each player line and each reply to the player, landed two ticks on as a mind event that moves nothing (talk key `interpret`, off): this world has no such key, so only the name differs from 113 (checked: with the name set back to 113 it hashes 113's)
+          "136": "7867bc9bf5c889401520f42a15992f28cdfd78fa32fcf1767bb60fa4a2cd9927",  # typed standing, relay preemption, observers after apply, movement during reflection
           "135": "5fe3d79c31adaa6411db7e36f158b4ed1b2b3923a425a6d53a2176aa552f054b",  # commitment preemption, pending-ask awareness, explicit addressee naming
           "134": "8bd5cd9aa8bdf7061768ecc3321d6154c619b23b415a120b76cee81940401a06",  # Unified core v2, name only here
           "133": "e7a02c762b9f15c9b074eb6420dcc4e571fdd740e92a421f9967fb620a49d6d2",  # Breach voids, a breach names the meeting clause it leaves void.

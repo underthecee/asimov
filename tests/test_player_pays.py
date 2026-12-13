@@ -119,13 +119,13 @@ def test_a_broken_word_is_paid_off_by_typed_gives_and_made_good():
     (r,) = mine(line(check, t, "Here, take 4 coin"), me)  # part of the 5 it broke its word over
     assert (r.data["why"], r.data["pays"]) == ("paid", 4) and sim._unmended(me["id"], t["id"]) == [br.id]
     assert sim._still_owed(br.id) == {"coin": 1}
-    assert any("I still owe them 1 coin of it." in x for x in sim._own_promises(me))
+    assert any("I still owe them 1 coin of it." in x for x in sim._own_promises(sim._own_facts(me["id"]), me))
     evs = line(check, t, "Here, take 2 coin")  # the last 1, and 1 past it
     (r2,) = mine(evs, me)
     (mended,) = of(evs, "mended")
     assert (r2.data["why"], r2.data["pays"]) == ("paid", 1) and mended.data["payments"] == [r.id, r2.id]
     assert mended.data["breach"] == br.id and r2.id in mended.parents
-    assert sim._unmended(me["id"], t["id"]) == [] and sim._own_promises(me) == []
+    assert sim._unmended(me["id"], t["id"]) == [] and sim._own_promises(sim._own_facts(me["id"]), me) == []
     assert t["beliefs"][f"late:{me['id']}"] == f"{me['name']} paid me late"
     assert check.step([]) == []
     assert f" {me['name']} paid you 1 coin just now, the last of the 5 coin they owed you. The other 1 coin is a gift." \
