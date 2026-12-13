@@ -3,7 +3,6 @@ import hashlib
 import json
 import re
 import threading
-from copy import copy
 from typing import NamedTuple
 
 from .llm import LLMMind, READING_KINDS, route_key
@@ -339,19 +338,9 @@ class FastWeightLLMMind(LLMMind):
 
         hits, metrics = self.memory.prepare(req, self.top_k)
 
-        def post(path, body):
-            body["messages"] = _messages(req.prompt, hits)
-            response = self.post(path, body)
-            usage = response.get("usage") if isinstance(response.get("usage"), dict) else {}
-            metrics["cached_tokens"] = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
-            return response
-
-        # Keep the base routing, sampling, lane and shared hold state. A private
-        # call list lets concurrent completions attach usage to their own row.
-        call = copy(self)
-        call.calls = []
-        call.post = post
-        reply = LLMMind._ask(call, req)
-        self.calls.append({**call.calls[0], "cached_tokens": metrics["cached_tokens"]})
+        body = self.body(req)
+        body["messages"] = _messages(req.prompt, hits)
+        reply, row = self._complete(req, body)
+        metrics["cached_tokens"] = row["cached_tokens"]
         reply.sampling["fastweight"] = metrics
         return reply
