@@ -90,7 +90,7 @@ DROP_REASON = {
 GRUDGE = -600
 # Binding step keys on `a["override"]`: only discretionary activity overrides (`work`, `socialize`, etc.
 # without one of these keys) yield when a scheduled promise delivery or departure falls due.
-_BINDING_OVERRIDE_KEYS = ("contract", "vow", "mend", "relay", "owes", "asked", "talk", "good", "come")
+_BINDING_OVERRIDE_KEYS = ("contract", "vow", "mend", "relay", "owes", "asked", "talk", "good", "come", "stock")
 KEPT_WARMS = 50        # a kept word warms the one it was kept to, as a yes to an offer does
 BREACH_BASE = 100      # a broken word costs this much affinity, plus as much again per meal's price the wronged
 BREACH_MAX = 400       # side had already handed over, up to a theft's 400

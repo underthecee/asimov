@@ -243,6 +243,32 @@ def test_come_preempts_socializing_but_waits_for_work():
     assert visitor["override"]["come"] == visitor["comes"][0]["event"]
 
 
+def test_winter_stock_trip_is_not_preempted_by_held_tell():
+    from test_relay3 import asked
+
+    sim, _, courier, _, _ = asked()
+    assert "year" in sim.state["stakes"]
+    today = sim.state["tick"] // TICKS_PER_DAY
+    sim._winter = lambda d: d in (today + 1, today + 2)
+    courier["inv"]["coin"] = max(courier["inv"]["coin"], 40)
+    sim.state["market_food"] = 200
+    n0 = len(sim.events)
+    check = Checker(sim)
+    while sim.state["tick"] < (today + 1) * TICKS_PER_DAY - 1 and not courier["asleep"]:
+        bad = check.step([])
+        assert not bad, bad
+    mine = [e for e in sim.events[n0:] if e.actor == courier["id"]]
+    stocks = [e for e in mine if e.kind == "stock"]
+    assert stocks
+    assert not [e for e in mine if e.kind == "receipt" and e.data.get("action") == "shop" and e.data.get("why") == "superseded"]
+    assert sim.state["stall"].get("orders", {}).get(str(courier["id"])) is None
+    buys = [e for e in mine if e.kind == "receipt" and e.data.get("action") == "buy_food" and e.data.get("ok")]
+    dues = [e for e in mine if e.kind == "tell_due"]
+    tolds = [e for e in mine if e.kind == "told"]
+    assert buys and dues and tolds
+    assert buys[0].id < dues[0].id < tolds[0].id
+
+
 def test_bug2_pending_ask_terms_and_mind_answer_awareness(tmp_path, monkeypatch):
     """`trade` asks carry `what`/`price` in `ask` events and `inhabitant.view`, inject pending-ask facts into
     `mind_answer` (never `mind_decide`), `ask_food` injects too, and expired asks are excluded."""
