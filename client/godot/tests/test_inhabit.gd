@@ -43,10 +43,15 @@ func _init() -> void:
 	var waiting := Words.asks({"tick": 100, "asks": [{"from": 4, "name": "Ari", "action": "ask_food", "until": 104}]}, {}, 20.0)
 	var said := Words.describe({"kind": "ask", "actor": 4, "origin": "rule", "data": {"action": "buy_from", "to": 3}},
 			{"id": 3, "name": "Me"}, {4: "Ari"})
+	var trade_wait := Words.asks({"tick": 100, "asks": [{"from": 5, "name": "Bo", "action": "trade", "what": "cloth", "price": 3, "until": 104}]}, {}, 20.0)
+	var trade_said := Words.describe({"kind": "ask", "actor": 5, "origin": "rule", "data": {"action": "trade", "to": 3, "what": "cloth", "price": 3}},
+			{"id": 3, "name": "Me"}, {5: "Bo"})
 	if not ("Ari asked you for food" in waiting and "4 ticks" in waiting and "80s" in waiting) \
 			or said != "Ari wanted to buy food from you. Give, or not now?" \
+			or not ("Bo wants to buy 1 cloth from you for 3 coin" in trade_wait and "\nSell, or not now?" in trade_wait) \
+			or trade_said != "Bo wants to buy 1 cloth from you for 3 coin. Sell, or not now?" \
 			or not Words.shown({"action": "agree", "target": 4}, {}) or not Words.shown({"action": "decline", "target": 4}, {}):
-		printerr("an ask doesn't read right: %s | %s" % [waiting, said])
+		printerr("an ask doesn't read right: %s | %s | %s | %s" % [waiting, said, trade_wait, trade_said])
 		quit(1)
 		return
 	# Someone setting off: up close you see what for; from afar (reach-1's sight) only where, and the line

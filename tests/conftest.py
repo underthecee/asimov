@@ -2,7 +2,7 @@ import pytest
 
 
 @pytest.fixture
-def days_from_0(monkeypatch, days_at_landing, tail_clip, met_by_record, no_record_lines, no_lately):
+def days_from_0(monkeypatch, days_at_landing, tail_clip, met_by_record, no_record_lines, no_lately, no_playtest_v3):
     """Until contract-1b the engine's words named the world's first day "Day 0"; from it on, "Day 1"
     (claims.FIRST_DAY). That moved every prompt and so every log. A test that pins an earlier engine's bytes asks
     for the old count, and so shows that nothing else has moved since. Every such engine also filed notes under the
@@ -90,3 +90,13 @@ def no_record_lines(monkeypatch):
     monkeypatch.setattr(contracts, "HEARD_BROKE", "{name} broke their word ({heard})")
     monkeypatch.setattr(contracts, "HEARD_LATE", "{name} broke their word and paid late ({heard})")
     monkeypatch.setattr(sim_claims, "BROKEN", ())
+
+
+@pytest.fixture
+def no_playtest_v3(monkeypatch):
+    """Until engine 135 (playtest-v3 fixes), answer/offer tails said `You answer them now.` and `back to them`,
+    `trade` asks emitted no `what`/`price` fields, and `mind_answer` did not surface pending-ask context."""
+    from asiimov import sim as S
+    monkeypatch.setattr(S, "answer_to", lambda who: "them")
+    monkeypatch.setattr(S.Sim, "_ask_terms", lambda self, a, t, action: {})
+    monkeypatch.setattr(S.Sim, "_pending_ask_fact", lambda self, a, sp: "")

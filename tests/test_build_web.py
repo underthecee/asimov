@@ -216,7 +216,7 @@ def test_style_index_html_dresses_the_loading_screen_and_leaves_godots_boot_alon
     assert "linear-gradient(180deg, #4b86c4 0%, #8fc2e6 55%, #3c5f50 100%)" in head
     assert "object-fit: cover" in head and "object-position: center bottom" in head
     for part in ("::-webkit-progress-bar", "::-webkit-progress-value", "::-moz-progress-bar",
-                 "linear-gradient(90deg, #b87333, #eab96e)", "bottom: 11%", "width: min(76vw, 380px)"):
+                 "height: 2px", "bottom: 11%", "width: min(76vw, 380px)"):
         assert part in head, part
     assert head.count("<style>") == 1 and head.count("</style>") == 1
     # Godot's boot script, canvas and status ids are as they were; one caption sits inside #status

@@ -9,12 +9,14 @@ import re
 import json
 from collections import defaultdict
 
+from . import acts as act_rec
 from .claims import COME_ASK, asks_come, day_name
+from .goods import bare
 from .memory import assemble_decide, prompt_hash
 from .minds import MindRequest
 from .sim_base import (
     ASK_WAIT_TICKS, LISTEN_TICKS, OCCASION_TICKS, SAY_MAX, SHARE_BASE, SHARE_KIN, SHARE_MAX, SUB, TALK_MOVES,
-    TICKS_PER_DAY, _clamp, _is_int, _quotable,
+    TICKS_PER_DAY, TRADE_INPUT, _clamp, _is_int, _quotable,
 )
 from .verbs import PLAYER_STEPS, WALK_ACTS
 
@@ -60,7 +62,15 @@ TALK_WHY = {"food": "you have no food to spare", "coin": "they don't have {price
 # consent nature: today's roll answers, and the prompt offers only that answer; mind: the mind picks yes or no.
 TALK_DEFAULTS = {"consent": "nature", "min_food": 2, "min_affinity": -300, "yes_per_day": 1, "yes_per_day_kin": 2,
                  "no_wait_ticks": 12, "typed": 0, "hungry_at": 550, "think": 0, "answers": 0, "hands": 0, "buy": 0,
-                 "interpret": 0, "twoway": 0}  # interpret, step 1: the shadow reading of every line between the player and a villager (Interpret)
+                 "interpret": 0, "twoway": 0, "acts": 0, "sayback": 0}  # interpret, step 1: the shadow reading of every line between the player and a villager (Interpret)
+# acts (Phase 4 step 2, the mind's half; Steering 2026-12-11 13:50Z and 18:08Z, plan/three-cores-steering.md "Step 2";
+#   the act record: plan/phase4-reading-fields.md, acts.py): 1, with consent private, has each decision that the
+#   player's asks and deals put to a villager made by its mind from the ledger's typed reading of the act: a chip's or
+#   a typed line's ask for food, a chip's buy, a typed line's sale (rolled before) and a keyed offer of deal-1 (rolled
+#   before). The decision's prompt holds the act only as acts.act_words renders its record (Talk._decide_prompt's act), beside
+#   engine facts alone; the decide event logs the record and cites the line, chip or offer that filled it. contract-2's
+#   T1, an offer the record can't hold (one that promises, or holds two goods a side or a thing) and every villager's
+#   own act are as before. Off, and outside --sandbox, until step 3's blind injection read.
 # twoway (two-way, step 1; Steering 2026-12-11 06:22Z, point 3): 1, with `interpret` and the `contracts` stake, has the reading of
 #   a player's line book the player's own promise to come or to bring food or coin, at a clock hour, on a day or by
 #   bedtime tomorrow, at a place, a home or with the villager (sim_twoway.py); a slot the world can't hold books nothing
@@ -141,6 +151,13 @@ def buy_words(line: str) -> bool:
     """Whether a typed line names buying, selling, paying, coin or a price (the two-step buy's "heard as talk")."""
     return bool(BUY_WORDS.search(line))
 DECIDE_ATTEMPT = 2  # a decide call's key beside the listener's own request that tick (0) and a reflect retry (1)
+# acts: the keys of the decisions one line puts to its listener in a tick (minds.mind_key), in the order filed: its ask
+# (text-1's own key), then a typed line's sale beside it (buy-words). One line lands on a listener a tick, so two at
+# most; a keyed offer's are Deals' OFFER_ATTEMPTS (interpret has 14 and 15).
+LINE_ATTEMPTS = (DECIDE_ATTEMPT, 16)
+# acts: the decision's question, after the act's words: what a yes is, in the engine's words, with no advice (L50)
+ACT_QUESTION = {"asks": " Do you hand it over?", "offers_buy": " Do you sell it to them?",
+                "offers_sale": " Do you buy it from them?", "offers_trade": " Do you make the trade?"}
 
 
 def talk_record_line(name: str, given: int, refused: int) -> str:
@@ -157,6 +174,16 @@ def decide_ask(name: str, move: str, price, think: int = 0) -> str:
         return (f" {name} offers {price} coin for 1 of your food. Would you sell it to them now?{first}"
                 " answer is your own choice: yes or no.")
     return f" {name} asks you for 1 of your food. Do you hand it to them now?{first} answer is your own choice: yes or no."
+
+
+def act_ask(rec: dict, asker: str, villager: str, think: int = 0) -> str:
+    """acts (Phase 4 step 2): the decision's question on an act: the act as acts.act_words renders its record, what a
+    yes is (ACT_QUESTION), and decide_ask's close. Every byte is the engine's, the two names' or a number's."""
+    first = (f" thought is what goes through your mind first, in {THINK_ASK[think]}. Nobody hears it." if think else "")
+    later = rec["act"] == "asks" and rec["when"] == "later"
+    question = " Do you promise to bring it to them?" if later else ACT_QUESTION[rec["act"]]
+    return (f" {act_rec.act_words(rec, asker, villager)}{question}{first}"
+            " answer is your own choice: yes or no.")
 
 
 ID_REF = re.compile(r"#(\d+)\b")
@@ -427,6 +454,14 @@ class Talk:
         limit = self._talk_roll_limit(t, sp, action)
         return ["yes"] if roll < limit else ["no"], None, {"stream": stream, "index": idx, "roll": roll, "limit": limit}
 
+    def _typed_buy_offer(self, t: dict, sp: dict, line: str, price: int, paid: int = 0):
+        """The price guard applies to both readers, before a seller can quote."""
+        answers, why, roll = self._talk_offer(t, sp, BUY_MOVE, price, price - paid)
+        named = coin_named(line)
+        if why is None and named and max(named) < price:
+            return ["no"], BUY_UNDER.format(price=price), {"withheld": "price"}
+        return answers, why, roll
+
     # ------------------------------------------------------------------ text-1: the private decision
     def _talk_decision(self, t: dict, speaker: int, move: str, price=None) -> dict | None:
         """The decision `t` holds today about `speaker`'s move, or None. A sale's is about one price."""
@@ -445,25 +480,55 @@ class Talk:
                                                    "redo": redo, **({"price": price} if price is not None else {})}
         t["talk_private"] = held
 
-    def _decide_prompt(self, t: dict, sp: dict, move: str, price, facts: list) -> tuple[str, dict]:
+    def _decide_prompt(self, t: dict, sp: dict, move: str | None, price, facts: list,
+                       act: dict | None = None) -> tuple[str, dict]:
         """The private decision's prompt (spec §3.2). Every byte is the engine's: the soul, the engine's own line
         on the speaker, the time and place, the holdings, the two facts it can see of the speaker, today's record
-        and the question. Never the speaker's words, nor any section that could hold them or a mind's text."""
-        tick = self.state["tick"]
+        and the question. Never the speaker's words, nor any section that could hold them or a mind's text.
+        acts (Phase 4 step 2; plan/phase4-reading-fields.md §2, §3, §6): with `act`, the decision on that act's
+        record (acts.act_record): the stall's price after the holdings, where food is in it; what `t` holds of its own
+        after the two facts (Living._act_mind: feelings, needs, family, intentions); and act_ask's question. Never the
+        line, a reading's quote or free text."""
+        tick, think = self.state["tick"], self._talk_params()["think"]
         m = (tick % TICKS_PER_DAY) * 10
         rel = t["relationships"].get(str(sp["id"]), {})
         known = f"- {sp['name']}: affinity {rel.get('affinity', 0)}" + (f", {rel['note']}" if rel.get("note") else "")
         kin = sp["id"] in self.state["families"][t["family"]]["members"]
         rec = self._talk_record(t, sp["id"])
+        food = act is not None and "food" in (act["what"], act["back_what"])
+        craft = act["what"] if act and act["when"] == "later" and act["what"] not in ("food", "coin") else None
         situation = (f"{day_name(tick, TICKS_PER_DAY)}, {m // 60:02d}:{m % 60:02d}. You are at {t['place']}. "
                      f"Hunger {t['needs']['hunger']}/1000. You carry {t['inv']['food']} food and {t['inv']['coin']} coin. "
-                     f"{sp['name']} ({sp['role']}{', your family' if kin else ''}) is here with you. "
+                     + (f"You carry {t['inv'][craft]} {craft}. " if craft else "")
+                     + (f"1 food costs {self._price()} coin at the stall. " if food else "")
+                     + f"{sp['name']} ({sp['role']}{', your family' if kin else ''}) is here with you. "
                      f"They carry {'food' if facts[0] else 'no food'}." + (" They look hungry." if facts[1] else "")
+                     + (self._act_mind(t, sp) if act is not None else "")
                      + self._tail_owed(t, sp, talk_record_line(sp["name"], rec["yes"], rec["no"]))  # contract-1
-                     + decide_ask(sp["name"], move, price, self._talk_params()["think"]))
-        return assemble_decide(t, known, situation, think=bool(self._talk_params()["think"]))
+                     + (decide_ask(sp["name"], move, price, think) if act is None
+                        else act_ask(act, sp["name"], t["name"], think)))
+        return assemble_decide(t, known, situation, think=bool(think))
 
-    def _talk_decide(self, t: dict, sp: dict, sid: int, move: str | None, price, rolled: bool = False):
+    def _act_decide(self, t: dict, sp: dict, rec: dict, parents: list, data: dict, facts: list, apply, pool) -> bool:
+        """acts: file `t`'s decision on `sp`'s act `rec` (a record acts.act_record holds), asked in this tick's commit
+        beside text-1's and applied after them (Sim._commit), under the first key of `pool` not yet used on `t` this
+        tick. Its event logs the record and cites `parents`: the line, chip or offer that filled it. False, with
+        nothing filed, where `pool` has no key left."""
+        filed = self.acts_decides.get(t["id"], [])
+        attempt = next((n for n in pool if n not in {x[0].attempt for x in filed}), None)
+        if attempt is None:
+            return False
+        data = {**data, "act": dict(rec)}
+        prompt, counts = self._decide_prompt(t, sp, None, None, facts, rec)
+        view = {"role": t["role"], "traits": json.loads(json.dumps(t["traits"])), "decide": dict(data)}
+        req = MindRequest("decide", t["id"], self.state["tick"], prompt, prompt_hash(prompt), view, attempt=attempt)
+        # Anything but a parsed yes is a no (spec §3.2): a failed call never gives.
+        self.acts_decides[t["id"]] = filed + [(req, list(parents), sum(counts.values()),
+                                               {"kind": "decide", "attempt": attempt, **data}, apply)]
+        return True
+
+    def _talk_decide(self, t: dict, sp: dict, sid: int, move: str | None, price, rolled: bool = False,
+                     reading: int | None = None):
         """text-1: when the player's line `sid` lands on `t` in a held world, decide once for the day whether `t`
         would give (or sell) `sp` 1 food. Under consent private its mind is asked, in this tick's commit; under
         nature the roll is made now. Nothing is decided when a limit already rules a yes out, or when a decision
@@ -492,6 +557,16 @@ class Talk:
                 **({"redo": 1} if redo else {}),
                 **({"think": p["think"]} if p["think"] and p["consent"] == "private" else {})}
         hold = lambda eid, answer: self._hold_decision(t, sp["id"], move, price, answer, eid, facts, redo)
+        rec = self.events[reading].data["act"] if reading is not None else (
+            act_rec.from_move(move, price) if p["acts"] and not t1 else None)
+        if rec is not None:  # acts: its mind decides from the act's record, a typed line's sale as its ask; an act the
+            if rolled:  # record can't hold (a price past acts.MAX_PRICE) is decided as before
+                data["typed"] = 1
+            parents = [sid, reading] if reading is not None else [sid]
+            filed = self._act_decide(t, sp, rec, parents, data, facts, lambda eid, out: hold(
+                eid, "yes" if (out or {}).get("answer") == "yes" else "no"), LINE_ATTEMPTS)
+            assert filed, "one line lands on a listener per tick"
+            return
         if p["consent"] != "private" or t1 or rolled:  # nature: the roll is the decision (the pair's script arm, ruling (e));
             # contract-2: T1's always (Steering 2026-12-05 05:19Z), as deal-1 settles offers; the mind speaks it
             if t1:
@@ -839,7 +914,8 @@ class Talk:
             said["move"] = move
             if price is not None:
                 said["price"] = price
-        buys = move is None and bool(self._talk_params()["buy"])  # buy-words: the price a sale would be at
+        p = self._talk_params()
+        buys = move is None and bool(p["buy"])  # buy-words: the price a sale would be at
         sid = self._emit("said", "rule", a["id"], said, [eid] + (self._price_cause() if price is not None or buys else []))
         self._met(a, target)
         self._met(t, a["id"])
@@ -867,16 +943,20 @@ class Talk:
             t["occasion"]["move"] = move
             if price is not None:
                 t["occasion"]["price"] = price
-        quoted = self._quote_from(t, a) is not None  # two-step buy: a quote of t's stands with this body
-        if move is None and self._talk_params()["buy"] and (quoted or buy_words(text)):  # heard as talk: no hearing,
+        standing = move is None and self._asking(t, a["id"])
+        unified = move is None and p["sayback"] and p["acts"] and self._possessed(a)
+        if unified or (p["sayback"] and standing):
+            t["occasion"]["talk"] = 1  # only a validated reading can open an ask or sale
+        elif buys and (self._quote_from(t, a) or buy_words(text)):  # heard as talk: no hearing,
             t["occasion"]["talk"] = 1  # so no held yes gives food for these words
         else:
             self._talk_decide(t, a, sid, move, price)  # text-1: its private decision, before any call reads the words
         tapped = self._tap(a, target, None)  # typed-acts: a line said to them, after whatever a chip handed them
         if move is None:  # a typed line is read for the yes, the no or the gift it may be
-            self._typed_file(a, t, sid, text, tapped)
-            self._interp_line(a, t, sid, text)  # interpret, step 1: and, in its shadow, by the one reading
-        if move is None and self._talk_params()["buy"] and not self._asking(t, a["id"]):  # buy-words: and whether it would sell them 1 food, at the
+            if not unified or standing:
+                self._typed_file(a, t, sid, text, tapped)
+            self._interp_line(a, t, sid, text, tapped)
+        if buys and not unified and not standing:  # buy-words: and whether it would sell them 1 food, at the
             # stall's price as the line was said (the said event cites its cause, as a chip's sale does)
             t["occasion"]["buy"] = self._price()
             self._talk_decide(t, a, sid, BUY_MOVE, t["occasion"]["buy"], rolled=True)
@@ -945,10 +1025,15 @@ class Talk:
                 claim = self._tell_claim(a, next((c for c in a.get("claims", []) if c["origin"] == occ["event"]), None), whom)
                 why = self._tell_no(a, whom, claim, self.events[eid].data["tell"])
         quote = answer == "yes" and typed is not None and self.events[eid].data["deal"]["move"] != "offer"
+        if quote and "interpret" in occ:
+            out = {**(out or {}), "says": typed["buy"]["quote"]}
         if quote and not self._quote_stands(a, occ):  # two-step buy (Steering 2026-12-11 04:03Z): the quote is said
             out = {**(out or {}), "says": ""}  # only where it is filed (_quote); else no words, and nothing stands
         rid = self._reply(a, occ, eid, out, answer, gives, None if whom is None else {"tell": whom} if why is None
                           else {"tell_no": why})
+        agenda = self.events[eid].data.get("agenda")
+        if agenda is not None and out and self._wanting(a):
+            self._aim_reply(a, eid, occ["who"], out.get("aim"), out.get("aim_on"), agenda)
         if whom is not None and why is None:
             # relay-3 (R1): the request the message carries, as the answer's own field names it; held on the tell
             come = asks_come(self.state["agents"][occ["who"]]["name"])  # the value that names a visit to the speaker
@@ -968,7 +1053,8 @@ class Talk:
                 self._settle_talk(a, occ, eid, answer, deal.get("withheld"), deal.get("decided"), bought=deal["price"],
                                   paid=deal.get("paid", 0), gift=deal.get("gift"))
             else:
-                self._settle_talk(a, occ, eid, answer, deal.get("withheld"), deal.get("decided"))
+                self._settle_talk(a, occ, eid, answer, deal.get("withheld"), deal.get("decided"),
+                                  typed="interpret" in occ)
         elif gives == "food" and typed.get("promise"):  # contract-2: a held yes with nothing to spare promises
             self._propose(a, occ, eid, typed)
         elif gives == "food":
@@ -1010,8 +1096,11 @@ class Talk:
             self._note(a["id"], f'I told {self.state["agents"][occ["who"]]["name"]}: "{quoted}"')
             self._note(occ["who"], f'{a["name"]} said to me: "{quoted}"')
             self._said_to(a["id"], occ["who"], quoted)
-            if self._contract_params() is not None:  # G2: does it promise to come to them later? read off the path,
-                # where it answers a line the player said (vow-gate: not an offer's sentence) that asks it to come
+            if self.events[eid].kind == "mind_interpret":  # engine question, no vow or shadow call
+                self._interp_said(a, agents[occ["who"]], says)
+                return rid
+            # A delivery request already went through the ledger. The spoken reply cannot override its decision.
+            if self._contract_params() is not None and "bring" not in occ:
                 said = occ.get("event") is not None and self.events[occ["event"]].kind == "said"
                 self._vow_file(a, agents[occ["who"]], rid, says, apart, occ.get("detail", ""), said)
             self._interp_reply(a, agents[occ["who"]], rid, says, apart)  # interpret, step 1: the shadow reading
@@ -1027,6 +1116,39 @@ class Talk:
         p = self.state.get("player")
         return p is not None and t == p["agent"] and any(q["asker"] == a["id"] for q in p.get("asks", []))
 
+    def _ask_terms(self, a: dict, t: dict, action: str) -> dict:
+        """Exact item and coin price for a `trade` ask so logs, client UI, and prompts carry what was asked."""
+        if action != "trade":
+            return {}
+        if self._goods():
+            good = self._sold_to(a, t)
+            if good is not None:
+                return {"what": bare(good), "price": self._good_price(good)}
+        tr = self.state.get("stakes", {}).get("trade") or {}
+        return {"what": TRADE_INPUT.get(t["role"], "supplies"), "price": tr.get("price", 1)}
+
+    def _pending_ask_fact(self, a: dict, sp: dict) -> str:
+        """Fact of `a`'s unanswered ask to possessed `sp` for `answer` prompts (never `decide`)."""
+        p = self.state.get("player")
+        if p is None or p["agent"] != sp["id"]:
+            return ""
+        q = next((x for x in p.get("asks", [])
+                  if x["asker"] == a["id"] and x["action"] != "sayback" and x["until"] > self.state["tick"]), None)
+        if q is None:
+            return ""
+        act = q["action"]
+        if act == "trade":
+            return (f" You came to ask {sp['name']} to sell you 1 {q.get('what', 'supplies')} for"
+                    f" {q.get('price', 1)} coin, and have not yet heard their answer.")
+        if act in ("ask_food", "ask_kin"):
+            return f" You just asked {sp['name']} for 1 food, and have not yet heard their answer."
+        if act == "buy_from":
+            return f" You just offered {sp['name']} {self._price()} coin for 1 food, and have not yet heard their answer."
+        if act == SELL_TO:
+            return (f" You just offered to sell {sp['name']} 1 food for {q.get('price', self._price())} coin,"
+                    " and have not yet heard their answer.")
+        return ""
+
     def _hold_ask(self, a: dict, t: dict, action: str, eid: int) -> int:
         """An ask aimed at the player's body: logged as an `ask` the body witnesses, answered by the player
         (agree or decline) within ASK_WAIT_TICKS, or by its next other act or a release, when the body's own
@@ -1034,9 +1156,10 @@ class Talk:
         asks = self.state["player"].setdefault("asks", [])
         if any(q["asker"] == a["id"] for q in asks):
             return self._receipt(a, eid, action, False, "already asked", extra={"to": t["id"]})
-        qid = self._emit("ask", "rule", a["id"], {"action": action, "to": t["id"]}, [eid])
+        terms = self._ask_terms(a, t, action)
+        qid = self._emit("ask", "rule", a["id"], {"action": action, "to": t["id"], **terms}, [eid])
         asks.append({"asker": a["id"], "action": action, "event": qid, "src": eid,
-                     "until": self.state["tick"] + ASK_WAIT_TICKS})
+                     "until": self.state["tick"] + ASK_WAIT_TICKS, **terms})
         return qid
 
     def _settle_ask(self, q: dict, yes: int | None, parents=()) -> int:
@@ -1048,6 +1171,8 @@ class Talk:
             del p["asks"]
         x, t, action = self.state["agents"][q["asker"]], self.state["agents"][p["agent"]], q["action"]
         cite, to = [q["event"]] + list(parents), {"to": t["id"]}
+        if action == "sayback":
+            return self._tw_finish(q, cite)
         if action == SELL_TO:  # two-step buy: the seller's quote, answered
             return self._quote_settle(x, t, q, yes, cite)
         if not self._near(x, t):
@@ -1082,6 +1207,10 @@ class Talk:
         q = next((q for q in self.state["player"].get("asks", []) if q["asker"] == target), None)
         if q is None:
             return self._receipt(a, eid, action, False, "no ask")
+        if q["action"] == "sayback":
+            if self.events[eid].kind != "mind_yesno":
+                return self._receipt(a, eid, action, False, "answer in words")
+            return self._settle_ask(q, None, [eid])
         if not self._near(a, self.state["agents"][target]):  # aipt1 t66/t120 (Steering 11:49Z): one of them has
             rid = self._receipt(a, eid, action, False, "not together", extra={"to": target})  # gone; nothing was said
         else:

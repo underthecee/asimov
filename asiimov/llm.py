@@ -7,6 +7,7 @@ world still validates every field and issues receipts, because a schema can't ch
 """
 import http.client
 import json
+import re
 import socket
 import threading
 import time
@@ -95,6 +96,8 @@ def schema_for(req: MindRequest) -> dict:
     if req.kind in TURN_TOKENS:  # living-1: a villager's own turn, and the moments it sets at dawn
         lf, s = req.view["life"], {"type": "string"}
         names = {"type": "string", "enum": [*lf["people"], _NOBODY]}
+        if lf.get("why") == "step":
+            names = {"type": "string", "enum": [lf["who_name"], _NOBODY]}
         if req.kind == "dawn":
             props = {"waits": {"type": "array", "maxItems": 3, "items": {
                 "type": "object", "properties": {"for": {"type": "string", "enum": list(_WAITS)}, "who": names, "do": s},
@@ -120,7 +123,7 @@ def schema_for(req: MindRequest) -> dict:
         tell = req.view.get("tell")
         states = req.view.get("hands", [])  # contract-1: a fact the answer opens with, a field of one value
         opens = req.view.get("opens", [])  # relay-3b (A): what it drew about the speaker's request to come, first
-        if first is None and not tell and not states and not opens:
+        if first is None and not tell and not states and not opens and "agenda" not in req.view:
             return base
         props = {k: {"type": "string", "enum": [v]} for k, v in [*opens, *req.view.get("tells", []), *states]}
         if first is not None:
@@ -130,7 +133,12 @@ def schema_for(req: MindRequest) -> dict:
             rest.insert(0 if claim_rules.TELL_BEFORE_SAYS else rest.index("says") + 1, "tell")
         for key in rest:
             props[key] = {"type": "string", "enum": list(tell)} if key == "tell" else base["properties"][key]
-        return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+        required = list(props)  # an answer may leave its intention alone by omitting the fields
+        if "agenda" in req.view:
+            props["aim"] = {"type": "string"}
+            if req.view["agenda"]:
+                props["aim_on"] = {"type": "string", "enum": [*req.view["agenda"], "none"]}
+        return {"type": "object", "properties": props, "required": required, "additionalProperties": False}
     if req.kind in ("heard", "plea_back"):  # contract-3: the asked one's turn has the drawn answer's field first
         # relay-2b: a listener's turn is its words. Where its request carries the turn's state (claims.HEARD_STATE,
         # with claims.HEARD_STATES_NOTHING), that field opens the reply, with its one value.
@@ -139,7 +147,8 @@ def schema_for(req: MindRequest) -> dict:
         return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
     if req.kind == "interpret":  # interpret, step 1: every field a listed value, the place among this line's own
         from .interpret import interpret_schema
-        return interpret_schema(req.view["interpret"]["where"])
+        v = req.view["interpret"]
+        return interpret_schema(v["where"], legacy=not v.get("sayback"))
     if req.kind in ("asks", "vow"):  # relay-3: the reading of a player's line apart from any villager (asks_prompt);
         # G2: and of a villager's reply (vow_prompt), in the same form
         plan = req.view.get("vow", {}) if req.kind == "vow" else {}  # plans-1: and the promise's place and time
@@ -244,6 +253,30 @@ ROLE_KINDS = {"reading": (*READING_KINDS, "vow_plan", "yesno_quote", "hear"), "d
               "turn": (*TURN_TOKENS, "choose", "deliberate")}
 KIND_ROLE = {k: role for role, kinds in ROLE_KINDS.items() for k in kinds}
 
+# The prompt, recorded sampling and vLLM fields a hosted server replaces.
+LLM_BODY_OWN = {"model", "messages", "temperature", "top_p", "max_tokens", "seed", "frequency_penalty",
+                "response_format", "chat_template_kwargs", "priority"}
+
+
+def validate_server_body(body: dict) -> None:
+    if not isinstance(body, dict):
+        raise ValueError("body is an object")
+    taken = sorted(body.keys() & LLM_BODY_OWN)
+    if taken:
+        raise ValueError(f"{', '.join(taken)}: the mind's own field(s), not a server's")
+    provider = body.get("provider", {})
+    if not isinstance(provider, dict):
+        raise ValueError("provider is an object")
+    only = provider.get("only", [])
+    if not isinstance(only, list) or not all(isinstance(p, str) and p.strip() for p in only):
+        raise ValueError("provider.only is a list of provider names")
+
+
+def server_key(client) -> tuple:
+    """One endpoint, model and provider pin share a warm-up, hold and plan lane."""
+    provider = (getattr(client, "server", None) or {}).get("provider", {})
+    return client.base_url, client.model, tuple(provider.get("only", ()))
+
 
 def route_key(req: MindRequest) -> str:
     """The key a route is looked up by: the request's kind, except a plans-world `vow` reading (plan_prompt) and a
@@ -254,6 +287,57 @@ def route_key(req: MindRequest) -> str:
     if req.kind == "yesno" and (req.view.get("read") or {}).get("ask") == "sell_to":
         return "yesno_quote"
     return req.kind
+
+
+_LEAKS = {
+    "assistant_speak": re.compile(
+        r"\b(?:how (?:can|may) i (?:help|assist) you|i(?: am|['’]m) here to (?:help|assist)"
+        r"|is there anything else i can (?:help|assist)"
+        r"|let me know if you (?:have any (?:other )?questions|need (?:anything else|further assistance)))\b", re.I),
+    "identity_leak": re.compile(
+        r"\b(?:as |i(?: am|['’]m) )(?:an? |your )?(?:(?:large )?language model|ai|virtual assistant|chatbot"
+        r"|chatgpt|gemma|qwen|claude|gemini)\b|\b(?:system prompt|my programming)\b", re.I),
+}
+
+
+def leak_flags(text: str) -> list[str]:
+    """Phrase matches, not a quality verdict. Ignore quoted player input in structured readings."""
+    try:
+        out = json.loads(text)
+    except (ValueError, RecursionError):
+        out = text
+    if isinstance(out, dict):
+        text = "\n".join(v for k, v in out.items() if k != "quote" and isinstance(v, str))
+    return [name for name, pattern in _LEAKS.items() if pattern.search(text)]
+
+
+def _tokens(value):
+    return value if type(value) is int and value >= 0 else None
+
+
+def _summary(calls: list[dict]) -> dict:
+    lat = sorted(c["latency_s"] for c in calls)
+    # Unknown cache usage must not count as a cache miss. Weight reported hits by prompt size.
+    reported = [c for c in calls if c.get("cached_tokens") is not None and c.get("prompt_tokens")
+                and c["cached_tokens"] <= c["prompt_tokens"]]
+    cached = sum(c["cached_tokens"] for c in reported)
+    known = sum(c["prompt_tokens"] for c in reported)
+    return {"calls": len(lat), "latency_p50_s": lat[len(lat) // 2], "latency_p95_s": lat[int(len(lat) * .95)],
+            "wall_s_in_model": round(sum(lat), 1), "prompt_tokens": sum(c.get("prompt_tokens") or 0 for c in calls),
+            "completion_tokens": sum(c.get("completion_tokens") or 0 for c in calls),
+            "cached_tokens": cached, "cache_reported_prompt_tokens": known,
+            "cached_token_ratio": cached / known if known else None,
+            "truncated": sum(c.get("finish_reason") == "length" for c in calls),
+            "errors": sum(c.get("finish_reason") == "error" for c in calls),
+            **{name: sum(name in c.get("leaks", ()) for c in calls) for name in _LEAKS}}
+
+
+def role_stats(calls: list[dict]) -> dict:
+    """Summarize one runner.jsonl calls batch or a whole run, including fallback calls."""
+    groups = {}
+    for c in calls:
+        groups.setdefault(KIND_ROLE.get(c["kind"], "other"), []).append(c)
+    return {role: _summary(rows) for role, rows in groups.items()}
 
 
 def _shut(sock) -> None:
@@ -378,7 +462,7 @@ class LLMMind:
         # instead of filling the run with empty calls (Review of #162).
         self.live = False
         self.api_key = api_key
-        self.calls: list[dict] = []  # {kind, latency_s, prompt_tokens, completion_tokens}
+        self.calls: list[dict] = []  # append complete diagnostic rows only, never prompts or raw replies
         # text-1, after the first pilot (Steering 2026-11-19 12:36Z): hear(req) -> ("food" | "nothing" | None, how), a
         # Hearer on this same model. Set, an answer that offers a typed give is two calls: the hearing, with nothing of
         # the mind, and then the words, on the engine's prompt for what was heard (req.told). None: one call, `gives`
@@ -498,14 +582,11 @@ class LLMMind:
         call's mind event is the one error event a reader counts (L53): finish_reason "error", the reason under
         sampling["error"]; replay serves it from the record like any reply. Before 73 the RuntimeError ended the live
         server. Anywhere else (a batch or pod run) it still raises."""
-        t0 = time.monotonic()
         try:
             return self._decide(req)
         except RuntimeError as e:
             if not self.live:
                 raise
-            self.calls.append({"kind": req.kind, "latency_s": round(time.monotonic() - t0, 4), "prompt_tokens": None,
-                               "completion_tokens": None, "finish_reason": "error"})
             return MindReply("", self.model, {"error": f"{type(e).__name__}: {str(e)[:200]}"}, "error")
 
     def _decide(self, req: MindRequest) -> MindReply:
@@ -676,7 +757,10 @@ class LLMMind:
         routed = self.routes.get(route_key(req)) if self.routes else None
         if routed is not None and routed is not self:
             return routed._ask(req)
-        body = self.body(req)
+        return self._complete(req, self.body(req))[0]
+
+    def _complete(self, req: MindRequest, body: dict) -> tuple[MindReply, dict]:
+        """Keep the reply paired with its diagnostic row even when completions overlap."""
         lane = self._lane if req.kind in LANE_KINDS else None
         first = self.answer_hold and req.kind in FIRST_KINDS
         held = self._held() if self.answer_hold and not first else None
@@ -690,6 +774,12 @@ class LLMMind:
             t0 = time.monotonic()
             resp = self.post("/v1/chat/completions", body)
             dt = time.monotonic() - t0
+        except RuntimeError:
+            # Attribute a failed transport to the actual client, even for a reading inside an answer.
+            if self.live:
+                self.calls.append({"kind": req.kind, "latency_s": round(time.monotonic() - t0, 4),
+                                   "prompt_tokens": None, "completion_tokens": None, "finish_reason": "error"})
+            raise
         finally:
             if first:
                 with self._hold:
@@ -702,12 +792,17 @@ class LLMMind:
         text = choice["message"].get("content")
         text = text if isinstance(text, str) else ""  # null (or a non-string) content: no words, as None always was
         usage = resp.get("usage") if isinstance(resp.get("usage"), dict) else {}
-        self.calls.append({"kind": req.kind, "latency_s": round(dt, 4),
-                           "prompt_tokens": usage.get("prompt_tokens"),
-                           "completion_tokens": usage.get("completion_tokens"),
-                           "finish_reason": choice.get("finish_reason"),
-                           **({"lane_wait_s": round(t0 - tq, 4)} if lane is not None else {}),
-                           **({"hold_s": round(held, 4)} if held is not None else {})})
+        details = usage.get("prompt_tokens_details")
+        cached = details.get("cached_tokens") if isinstance(details, dict) else None
+        row = {"kind": req.kind, "latency_s": round(dt, 4),
+               "prompt_tokens": _tokens(usage.get("prompt_tokens")),
+               "completion_tokens": _tokens(usage.get("completion_tokens")),
+               "cached_tokens": _tokens(cached if cached is not None else usage.get("cached_tokens")),
+               "leaks": leak_flags(text),
+               "finish_reason": choice.get("finish_reason"),
+               **({"lane_wait_s": round(t0 - tq, 4)} if lane is not None else {}),
+               **({"hold_s": round(held, 4)} if held is not None else {})}
+        self.calls.append(row)
         sampling = {"temperature": body["temperature"], "top_p": self.top_p, "max_tokens": body["max_tokens"],
                     "seed": body["seed"], "structured": self.structured}
         if self._voiced(req):  # model gate: only a profile's voice calls carry it, so a world without one is unchanged
@@ -716,23 +811,19 @@ class LLMMind:
             sampling["template"] = dict(self.thinking)
         if "frequency_penalty" in body:
             sampling["frequency_penalty"] = body["frequency_penalty"]
-        return MindReply(text.strip(), resp.get("model", self.model), sampling, choice.get("finish_reason"))
+        return MindReply(text.strip(), resp.get("model", self.model), sampling, choice.get("finish_reason")), row
 
     def stats(self) -> dict:
-        calls = [c for client in self.clients() for c in client.calls]
+        # Take one snapshot per append-only client so concurrent completions cannot skew the counts.
+        clients = [(client, client.calls.copy()) for client in self.clients()]
+        calls = [c for _, rows in clients for c in rows]
         if not calls:
             return {"calls": 0}
-        lat = sorted(c["latency_s"] for c in calls)
-        pt = sum(c["prompt_tokens"] or 0 for c in calls)
-        ct = sum(c["completion_tokens"] or 0 for c in calls)
-        by_role = {}
-        if self.routes:  # roles: each routed client's own share, by the role of its kinds
-            for c in self.clients()[1:]:
-                kinds = sorted(k for k, o in self.routes.items() if o is c)
-                by_role[KIND_ROLE[kinds[0]]] = {"model": c.model, "calls": len(c.calls)}
-        return {"calls": len(lat), **({"routes": by_role} if by_role else {}), "latency_p50_s": lat[len(lat) // 2], "latency_p95_s": lat[int(len(lat) * .95)],
-                "wall_s_in_model": round(sum(lat), 1), "prompt_tokens": pt, "completion_tokens": ct,
-                "truncated": sum(1 for c in calls if c["finish_reason"] == "length")}
+        routes = {}
+        for client, rows in clients[1:]:
+            role = next(KIND_ROLE[k] for k, c in self.routes.items() if c is client)
+            routes[role] = {"model": client.model, "calls": len(rows)}
+        return {**_summary(calls), "by_role": role_stats(calls), **({"routes": routes} if routes else {})}
 
 
 # text-1 (Steering 2026-11-19 07:40Z, ruling (e)): the pair's script arm hears a typed ask with the same model and the
@@ -833,6 +924,7 @@ HEAR_LINE = 'For kind=answer: {"gives":"food|nothing"}'
 HEAR_KINDS = ("hear", "hearing")  # the hearing's request kinds: a world without `hands`, and one with it (unasked food)
 ANSWER_FORM, GIVES_FIELD, TELL_SAYS = "For kind=answer: {", '"gives":"food|nothing"', " tell is "
 NOW_ANSWER = "\n\n# Now (answer)\n"
+_SAYS_LINE = re.compile(r" says is what you say back to [^,]+, aloud, in one line\.")
 
 
 def hear_prompt(prompt: str) -> str:
@@ -851,11 +943,14 @@ def hear_prompt(prompt: str) -> str:
     if len(form) != 1 or GIVES_FIELD not in head[form[0]] or NOW_ANSWER not in prompt:
         raise ValueError("not an answer prompt that offers a give")
     now = prompt[prompt.rindex(NOW_ANSWER):]
-    says, rest = SAYS_NEXT[:SAYS_NEXT.index(" next is")], SAYS_NEXT[SAYS_NEXT.index(" next is"):]
-    if now.endswith(SAYS_NEXT) and not claim_rules.TELL_BEFORE_SAYS:
-        now = now[:-len(SAYS_NEXT)]
-    elif now.endswith(rest) and says + TELL_SAYS in now and not claim_rules.TELL_BEFORE_SAYS:
-        now = now[:now.rindex(says + TELL_SAYS)]  # the last: the engine's, after the quoted line
+    rest = SAYS_NEXT[SAYS_NEXT.index(" next is"):]
+    matches = list(_SAYS_LINE.finditer(now))
+    if not matches or not now.endswith(rest) or claim_rules.TELL_BEFORE_SAYS:
+        raise ValueError("not an answer prompt that offers a give")
+    last = matches[-1]
+    between = now[last.end():-len(rest)]
+    if between == "" or between.startswith(TELL_SAYS):
+        now = now[:last.start()]  # the last: the engine's, after the quoted line
     else:
         raise ValueError("not an answer prompt that offers a give")
     head[form[0]] = HEAR_LINE

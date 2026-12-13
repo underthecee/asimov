@@ -1,0 +1,54 @@
+app = "play-joonk-nl"
+primary_region = "sjc"
+kill_signal = "SIGTERM"
+kill_timeout = "25s"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  ASIIMOV_AGENTS = "25"
+  ASIIMOV_CORE_V2 = "1"
+  ASIIMOV_DIGEST = "/data/world-v3.digest.md"
+  ASIIMOV_DIGESTS_DIR = "/data/digests-v3"
+  ASIIMOV_IDLE_TIMEOUT = "600"
+  ASIIMOV_KEEP_SESSIONS = "15"
+  ASIIMOV_LLM_BODY = '{"reasoning": {"enabled": false}}'
+  ASIIMOV_LLM_EXTRA = "--mind-memory v3 --v3-no-static-prefix --answer-hold"
+  ASIIMOV_LLM_MODEL = "google/gemma-4-31b-it"
+  ASIIMOV_LLM_URL = "https://openrouter.ai/api"
+  ASIIMOV_MAX_SESSION_S = "2700"
+  ASIIMOV_MAX_WORLDS = "4"
+  ASIIMOV_MIND = "llm"
+  ASIIMOV_OUT = "/data/world-v3"
+  ASIIMOV_PER_VISITOR = "1"
+  ASIIMOV_PUBLIC_URLS = "https://play.joonk.nl"
+  ASIIMOV_SEED = "17"
+  ASIIMOV_SESSIONS_DIR = "/data/sessions-v3"
+  ASIIMOV_START_TICK = "48"
+  ASIIMOV_TEMPLATE_DIR = "/data/templates-v3"
+  ASIIMOV_TPS = "0.033"
+  PORT = "8080"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    grace_period = "240s"
+    interval = "15s"
+    method = "GET"
+    timeout = "5s"
+    path = "/healthz"
+
+[[mounts]]
+  source = "asiimov_data"
+  destination = "/data"
+  initial_size = "1gb"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"

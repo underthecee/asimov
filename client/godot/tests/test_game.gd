@@ -252,6 +252,9 @@ func _init() -> void:
 			{"from": 4, "name": "Ari Kaor", "action": "ask_food", "until": 64, "says": "I've had nothing today."}]})
 	check(ask.get("from") == 4 and "Ari Kaor asked you for food." in ask["text"] and "Y: give   N: not now" in ask["text"]
 			and "nothing today" in ask["text"], "the ask waiting on you reads %s" % [ask])
+	var trade_ask := Game.ask_prompt({"asks": [{"from": 6, "name": "Cor Deka", "action": "trade", "what": "cloth", "price": 3, "until": 65, "says": "Need cloth today."}]})
+	check(trade_ask.get("from") == 6 and "Cor Deka wants to buy 1 cloth from you for 3 coin." in trade_ask["text"]
+			and "Y: sell   N: not now" in trade_ask["text"], "trade ask prompt reads %s" % [trade_ask])
 	check(Game.ask_prompt({"asks": []}).is_empty(), "an ask with nobody asking")
 	check(ask.get("line") == "Ari Kaor asked you for food. “I've had nothing today.”", "the ask's own line reads %s" % [ask.get("line")])
 	var parts := Game.status_parts({"tick": 60, "food": 0, "coin": 1, "hunger": 800, "asleep": false, "route": {"to": "market"},

@@ -24,14 +24,15 @@ NAMES = ("with", "to", "target", "household")  # data fields that name the villa
 # is that villager's mind (intent_*, plan_receipt), its body clock (day_rhythm) or its memory (sleep's counts).
 SEEN = {"activity": ("activity", "place", "arrive", "from"), "arrive": ("place",), "wake": ("place",),
         "sleep": (), "talk": ("with", "place", "gossip"), "meet": ("with", "place"), "snub": ("with",),
-        "eat": ("household",), "sell": ("food",), "sell_good": ("goods",), "fire": ("family",), "ask": ("action", "to"),
+        "eat": ("household",), "sell": ("food",), "sell_good": ("goods",), "fire": ("family",), "ask": ("action", "to", "what", "price"),
         "said": ("with", "text", "place", "move", "price"), "reply": ("with", "says", "answer"),  # say-1, talk-1
         "deal": ("move", "from", "to", "food", "coin", "gives", "gets", "ok", "why"),  # talk-1, deal-1: what a yes moved, in plain sight
         "offered": ("with", "gives", "gets", "place", "later"),  # deal-1: a keyed offer, put to someone in plain sight
         # contract-1: a promise made, kept or broken, to those it names. Never why it was broken: that is the
-        # breaker's own (its nature's roll, or its empty hands), and the one it was owed can't see it
+        # breaker's own (its nature's roll, or its empty hands), and the one it was owed can't see it. A breach
+        # names the player's half of a meeting that it leaves void (`voids`): what that body no longer owes
         "contract": ("parties", "with", "clauses"), "kept": ("contract", "clause", "to", "gives", "payments"),
-        "breach": ("contract", "clause", "to", "owed"), "missed": ("contract", "clause", "to", "due"),
+        "breach": ("contract", "clause", "to", "owed", "voids"), "missed": ("contract", "clause", "to", "due"),
         "mended": ("contract", "clause", "to", "gives", "breach", "payments"),  # part B: the gives that paid toward it
         "halt": ("pos", "place", "depart", "arrive"),  # reach-1: a walker the player hailed or spoke to stops
         # relay-2b: what one villager says aloud to another as it passes something on, and the answer; overheard
@@ -191,9 +192,10 @@ def view(sim, aid: int) -> dict:
            "occasion": None, "offer": {}, "cooldown_until": a["cooldown_until"], "food_price": sim._price(),
            "intent": None,
            "asks": [{"from": q["asker"], "name": agents[q["asker"]]["name"], "action": q["action"], "until": q["until"],
-                     "says": says(sim.events, _ev(sim.events[q["event"]]), aid)}
+                     "says": says(sim.events, _ev(sim.events[q["event"]]), aid),
+                     **{k: q[k] for k in ("what", "price") if k in q}}
                     for q in st.get("player", {}).get("asks", [])
-                    if st["player"]["agent"] == aid and q["until"] > tick]}  # one at `until` times out first
+                    if st["player"]["agent"] == aid and q["until"] > tick and q["action"] != "sayback"]}  # one at `until` times out first
     it = a["intent"]
     if it:  # its own mind's words: what this body meant to do (Steering, 2026-11-10; never another's)
         out["intent"] = {"goal": it["goal"], "i": it["i"],
@@ -329,6 +331,8 @@ def _witnessed(e: dict, aid: int, here: set, tick: int, near: set | None = None)
     tick it happens, live) one by someone in its sight (`here`: at its place, or seen across open ground, space-1).
     reach-1: of someone in sight who isn't in `near` (at its place or in reach; all of `here` when left out)
     only what SIGHT lists. Never a mind event: its own plan is in the view."""
+    if e["kind"] == "ask" and e["data"].get("action") == "sayback":
+        return False  # the reply carries the question. A second ask would offer a give chip.
     if e["origin"] == "mind" or e["kind"] in ("genesis", "checkpoint", "end"):
         return False
     if e["actor"] == aid or e["kind"] in PUBLIC:

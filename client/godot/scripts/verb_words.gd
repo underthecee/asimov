@@ -108,7 +108,8 @@ const ASKED := {
 		"steal": "tried to steal from you",
 		"give_food": "gave you food",
 		"give_coin": "gave you coin",
-		"seek": "came to see you"}
+		"seek": "came to see you",
+		"trade": "wanted to buy supplies from you"}
 const VERB := {
 		"work": "work",
 		"socialize": "see people",
@@ -181,6 +182,7 @@ const WHY := {
 		"works sick": "you work while sick",
 		"said yes": "they get what they asked for",
 		"said no": "they're told no",
+		"answer in words": "type your answer to confirm or decline",
 		"no ask": "they have no ask of you now",
 		"declined": "you turned their offer down",
 		"not taken": "their offer lapsed",
@@ -245,6 +247,7 @@ const WHY := {
 		"broke word": "they won't take your word again",
 		"too much to promise": "that is more than can be promised"}
 const TO_YOU := {
+		"supplied": "you sold them what they came for",
 		"target not here": "you weren't there any more",
 		"target asleep": "you were asleep",
 		"target has no food": "you had no food",

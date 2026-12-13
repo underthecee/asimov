@@ -477,9 +477,8 @@ static func ask_prompt(v: Dictionary) -> Dictionary:
 	if best.is_empty():
 		return {}
 	var said := str(best.get("says", "")) if best.get("says") != null else ""
-	var line := "%s %s.%s" % [str(best["name"]), Words.ASKED.get(str(best["action"]), "asked you something"),
-			" “%s”" % said if said != "" else ""]
-	return {"from": int(best["from"]), "line": line, "text": line + "   Y: give   N: not now"}
+	var line := "%s %s.%s" % [str(best["name"]), Words.ask_phrase(best), " “%s”" % said if said != "" else ""]
+	return {"from": int(best["from"]), "line": line, "text": "%s   Y: %s   N: not now" % [line, Words.ask_verb(best).to_lower()]}
 
 
 static func clear_tiles(v: Dictionary, places: Dictionary, me: Vector2) -> float:

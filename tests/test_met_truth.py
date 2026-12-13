@@ -129,7 +129,7 @@ def test_an_answer_says_you_know_x_only_of_one_met_and_x_is_here_of_a_stranger_h
         if x is here:
             assert re.search(rf"Here: (?:.*, )?{re.escape(here['name'])} \(", now)  # and the list shows them
         if x is heard:
-            assert x["name"] not in tail.split(" You answer them now.")[0]  # no fact at all of one only heard of
+            assert x["name"] not in tail.split(f" You answer {me['name']} now.")[0]  # no fact at all of one only heard of
 
 
 def test_a_villager_told_of_someone_it_only_heard_of_notes_that_it_never_met_them():

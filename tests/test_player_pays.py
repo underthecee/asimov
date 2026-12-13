@@ -269,3 +269,73 @@ def test_coin_a_buying_line_hands_a_seller_it_owes_pays_the_debt_and_only_the_re
             assert (back.data["why"], back.data["coin"]) == ("gave", price) and r.id in back.parents
             assert held(me) == (mine[0], mine[1] - 2) and not [e for e in evs if e.kind == "deal"]  # the debt stays paid
         assert not deal_violations(sim.events)
+
+
+def test_broken_twoway_promise_is_paid_and_mended_by_typed_gives():
+    """Once a two-way (`tw`) goods promise breaks, partial typed gives pay it down (`paid`) and mend it."""
+    from asiimov.params import generate_population
+    from asiimov.replay import replay
+    from asiimov.sim import Sim
+    from test_twoway import CHAT, Reader, promise, stakes
+
+    def unified_pair():
+        mind = Reader()
+        pop = generate_population(5, 20)
+        st = pop["stakes"] = stakes(True, cause=1)
+        st["hold"] = {"on": 1, "free": 1}
+        st["talk"] = {**st["talk"], "answers": 1, "hands": 1, "buy": 1, "sayback": 1, "acts": 1}
+        pop["agents"][0]["start"]["coin"] = 40
+        sim = Sim(5, 20, mind, genesis=pop)
+        sim.run_until(TICKS_PER_DAY // 2)
+        check = Checker(sim)
+        assert check.step([{"kind": "possess", "agent": 0}]) == []
+        me = sim.state["agents"][0]
+        t = next(o for o in sim.state["agents"][1:] if sim._near(me, o) and not o["asleep"])
+        mind.line = promise("coin", count="4", hour="13")
+        line(check, t, "I'll give you 4 coin today at 1pm.")
+        con, = of(line(check, t, "yes"), "contract")
+        assert con.data["clauses"][0]["tw"] == "hour" and con.data["clauses"][0]["what"] == {"coin": 4}
+        while not of(sim.events, "breach"):
+            assert check.step([]) == []
+        br, = of(sim.events, "breach")
+        assert sim._unmended(me["id"], t["id"]) == [br.id]
+        while not sim._near(me, t) or t["asleep"]:
+            act = [{"kind": "act", "action": "go_to", "place": t["place"]}] if t["place"] and not t["asleep"] else []
+            assert check.step(act) == []
+        return sim, me, t, mind, check, con, br
+
+    # 1 coin partial give -> 3 coin exact settle-via-typed-give
+    sim, me, t, mind, check, con, br = unified_pair()
+    mind.line = {**CHAT, "act": "gives", "what": "coin", "count": "1"}
+    evs1 = line(check, t, "Here, take 1 coin")
+    (r1,) = mine(evs1, me)
+    assert (r1.data["action"], r1.data["why"], r1.data["pays"], r1.data["toward"]) == \
+        ("give_coin", "paid", 1, [con.id, 0])
+    assert sim._still_owed(br.id) == {"coin": 3} and sim._unmended(me["id"], t["id"]) == [br.id]
+    mind.line = {**CHAT, "act": "gives", "what": "coin", "count": "3"}
+    evs2 = line(check, t, "Here, take 3 coin")
+    (s2,) = mine(evs2, me)
+    (mended2,) = of(evs2, "mended")
+    assert (s2.data["action"], s2.data["why"]) == ("settle", "made good")
+    assert mended2.data["breach"] == br.id and mended2.data["payments"] == [r1.id]
+    assert sim._unmended(me["id"], t["id"]) == []
+    assert paid_violations(sim) == [] and typed_violations(sim) == []
+    sim.finish()
+    assert replay(sim.events).state_hash() == sim.state_hash()
+
+    # 1 coin partial give -> 4 coin (pays remaining 3 coin as `paid`, plus 1 coin gift)
+    sim2, me2, t2, mind2, check2, con2, br2 = unified_pair()
+    mind2.line = {**CHAT, "act": "gives", "what": "coin", "count": "1"}
+    e1 = line(check2, t2, "Here, take 1 coin")
+    (p1,) = mine(e1, me2)
+    assert (p1.data["why"], p1.data["pays"]) == ("paid", 1)
+    mind2.line = {**CHAT, "act": "gives", "what": "coin", "count": "4"}
+    e2 = line(check2, t2, "Here, take 4 coin")
+    (p2,) = mine(e2, me2)
+    (mended,) = of(e2, "mended")
+    assert (p2.data["action"], p2.data["why"], p2.data["pays"], p2.data["coin"]) == ("give_coin", "paid", 3, 4)
+    assert mended.data["breach"] == br2.id and mended.data["payments"] == [p1.id, p2.id]
+    assert sim2._unmended(me2["id"], t2["id"]) == []
+    assert paid_violations(sim2) == [] and typed_violations(sim2) == []
+    sim2.finish()
+    assert replay(sim2.events).state_hash() == sim2.state_hash()
