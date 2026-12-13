@@ -109,12 +109,22 @@ def native_prompts(events, rows):
     return result
 
 
+_EARLY_FLY = frozenset({"plan", "reflect", "deliberate"})
+_VOICE_FLY = frozenset({"pass", "heard", "plea", "plea_back"})
+
+
+def _legacy_order(row):
+    k = row["kind"]
+    return (row["filed"], 0 if k in _EARLY_FLY else 1 if k in _VOICE_FLY else 2, row["event"])
+
+
 def v3_bodies(events, rows, opens, env):
-    """Run the historical renderer with recorded completions. Each read sees only earlier landed observations."""
+    """Run the historical renderer with recorded completions. Match 89d456a or post-7019fec call semantics."""
     from asiimov.mind_v3 import MindV3LLMMind, MindV3Memory, _CHARACTER, _SPEECH_KINDS
     from asiimov.minds import MindRequest, recorded_reply
     from asiimov.sim import _parse
 
+    staged = hasattr(MindV3LLMMind, "stage")
     client = MindV3LLMMind("", env["ASIIMOV_LLM_MODEL"], static_prefix=False, echo_window=12, situational_salt=True)
     client.server = json.loads(env["ASIIMOV_LLM_BODY"])
     packed = {}
@@ -125,39 +135,47 @@ def v3_bodies(events, rows, opens, env):
     for start, stop in zip(opens, opens[1:] + [len(events)]):
         memories = defaultdict(MindV3Memory)
         pending = [by_id[i] for i in range(start, stop) if i in by_id]
+        ordered = sorted(pending, key=lambda r: r["filed"]) if staged else sorted(pending, key=_legacy_order)
         landed = 0
-        for row in sorted(pending, key=lambda r: r["filed"]):
-            while landed < len(pending) and events[pending[landed]["event"]].tick < row["filed"]:
-                prior = pending[landed]
-                landed += 1
-                if "mind_v3" not in prior["sampling"]:
-                    continue
-                i, tick, kind = prior["agent"], prior["filed"], prior["kind"]
-                if kind in _CHARACTER:
-                    memories[i].observe_prompt(i, tick, prior["prompt"], prior["view"])
-                if kind in _SPEECH_KINDS:
-                    out = _parse(recorded_reply(events[prior["event"]])) or {}
-                    if kind != "turn" or out.get("say_to") != "nobody":
-                        memories[i].observe_speech(i, tick, out.get("say" if kind == "turn" else "says"))
+        for row in ordered:
+            if staged:
+                while landed < len(pending) and events[pending[landed]["event"]].tick < row["filed"]:
+                    prior = pending[landed]
+                    landed += 1
+                    if "mind_v3" not in prior["sampling"]:
+                        continue
+                    i, tick, kind = prior["agent"], prior["filed"], prior["kind"]
+                    if kind in _CHARACTER:
+                        memories[i].observe_prompt(i, tick, prior["prompt"], prior["view"])
+                    if kind in _SPEECH_KINDS:
+                        out = _parse(recorded_reply(events[prior["event"]])) or {}
+                        if kind != "turn" or out.get("say_to") != "nobody":
+                            memories[i].observe_speech(i, tick, out.get("say" if kind == "turn" else "says"))
 
             kind, i, eid, sampling = row["kind"], row["agent"], row["event"], row["sampling"]
             if kind not in _CHARACTER and kind not in _SPEECH_KINDS:
                 continue
-            # 135 predates the stage/fork interface. Restore into a private copy for each filing.
+            # Restore into a private copy (post-7019fec) or the active per-agent memory (pre-7019fec).
             client.memory.restore(memories[i].snapshot())
             client.temperature = sampling.get("temperature", 0.7)
             client.top_p = sampling.get("top_p", 0.9)
             req = MindRequest(kind, i, row["filed"], row["prompt"], row["prompt_hash"], row["view"])
+            captured = []
 
-            def offline(path, body):
-                if kind in GROUPS:
-                    packed[eid] = body
-                return {"choices": [{"message": {"content": events[eid].mind["raw_output"]}, "finish_reason": "stop"}]}
+            def offline(path, body, _eid=eid, _kind=kind, _captured=captured):
+                if _kind in GROUPS:
+                    _captured.append(body)
+                return {"choices": [{"message": {"content": events[_eid].mind["raw_output"]}, "finish_reason": "stop"}]}
 
             client.post = offline
             got = client._ask(req).sampling["mind_v3"]
+            if not staged:
+                memories[i].restore(client.memory.snapshot())
+            matched = got == sampling.get("mind_v3")
             total += 1
-            correct += got == sampling.get("mind_v3")
+            correct += matched
+            if matched and captured:
+                packed[eid] = captured[0]
     require(total and 100 * correct >= 95 * total, f"MindV3 fidelity below 95%: {correct}/{total}")
     return packed, correct, total
 
@@ -239,6 +257,8 @@ def pack(out):
         for row in rows:
             if row["kind"] in GROUPS:
                 eid = row["event"]
+                if str(eid) not in v3:
+                    continue
                 body = v3[str(eid)]
                 candidates[f"{session}/{eid}"] = dict(kind=row["kind"], prompt=row["prompt"], v3=body,
                     native={**body, "messages": [{"role": "user", "content": native[eid]}]})

@@ -376,9 +376,9 @@ GOLDEN_CORE_V2 = {
         "core-v2": ("a669eba570a38a82dd76d17966ec90f03662f205f8d1c0bbafd4253525dd0c9b",
                     "7b6b76662d4bc95c482a4fe3fe4e503663542d938cf8df398c1e0f9565376ca2",
                     "4ce5b6f09fde7f41e0a6aedce10d00fb344e0a15cd23ad1873286d1392e026fe"),
-        "core-v2+records": ("05f4a873e2999c95d3db5212f955cba2c93ea7a9d26471939b7fb8b349d1931a",
-                            "56c0774c4a0d89d35c5bc3a434d173ea365e54f7b7d2ef1ab6e096faebbf81d2",
-                            "923e92f33d8a38afa9a7bd78b73d729c53d588768aea4358f1bd8972e2f23302"),
+        "core-v2+records": ("88c751f5aa269b438a9644827556b651253a6ee3de8d7f4d434044a80b87b58b",
+                            "f690f8be5593ee83cb4429a088244070ad2d2b71d1eadaaa7979257f75cb21ab",
+                            "f317fedaea26d440f99671186f498896748c87c25b24ef52f26b0eb5a2c6d4ec"),
     },
 }
 FLOORS = dict(contract=4, kept=3, breach=2, mended=1, ask=3, unheld=1, said=9, reply=10, deal=1, fire=1)

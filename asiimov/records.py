@@ -64,8 +64,9 @@ def fold(ev: Ev, rows: Mapping[int, tuple[Record, ...]], members: Mapping[int, t
         for owner in (actor, to):
             drop(owner, "told", (d["line"],))
     elif kind in ("kept", "mended"):
+        retired_gifts = frozenset(ev.parents) | frozenset(d.get("payments", ()))
         for owner, other, side in ((actor, to, "by"), (to, actor, "to")):
-            drop(owner, "gift", ev.parents)
+            drop(owner, "gift", retired_gifts)
             add(owner, kind, other, LEDGER, 40, side, d["contract"], d["gives"])
     elif kind == "receipt":
         action = d["action"]

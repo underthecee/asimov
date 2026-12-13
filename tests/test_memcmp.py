@@ -170,3 +170,65 @@ def test_exact_sign_test_and_ledger_veto():
     assert not m.score(rows, key)["switch_allowed"]
     rows[0]["contradicts_B"] = True
     assert m.score(rows, key)["switch_allowed"]
+
+
+def test_legacy_v3_replay_order_and_mismatch_exclusion(monkeypatch):
+    from asiimov import mind_v3
+    from asiimov.llm import LLMMind
+
+    class StageLessMindV3(LLMMind):
+        def __init__(self, *args, static_prefix=True, echo_window=12, situational_salt=True, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.memory = mind_v3.MindV3Memory(echo_window=echo_window)
+            self.static_prefix, self.situational_salt = static_prefix, situational_salt
+
+        def _ask(self, req):
+            if req.kind not in mind_v3._CHARACTER and req.kind not in mind_v3._SPEECH_KINDS:
+                return super()._ask(req)
+            body = self.body(req)
+            hits, stance, metrics = self.memory.context(req, 6)
+            metrics.update(static_prefix=False, situational_salt=self.situational_salt and req.kind in mind_v3._SPEECH_KINDS)
+            reply, _ = self._complete(req, body)
+            if req.kind in mind_v3._SPEECH_KINDS:
+                out = json.loads(reply.raw_output)
+                self.memory.observe_speech(req.agent_id, req.tick, out.get("say" if req.kind == "turn" else "says"))
+            reply.sampling["mind_v3"] = metrics
+            return reply
+
+    monkeypatch.setattr(mind_v3, "MindV3LLMMind", StageLessMindV3)
+    mem = mind_v3.MindV3Memory(echo_window=12)
+    env = {"ASIIMOV_LLM_MODEL": "local", "ASIIMOV_LLM_BODY": "{}"}
+    line = "Bring your cedar flute to the autumn fair."
+    pass_raw = json.dumps({"says": line})
+    turn_raw = json.dumps({"thought": "ok", "say_to": "Ben", "say": line, "action": "wait", "target": "nobody"})
+    turn_view = {"life": {"people": ["Ben"], "say_to": ["Ben"], "offer": ["wait"], "wait": False}}
+    # Event 0: pass filed at tick 10, lands at 12; Event 1: turn filed at tick 10 (sees pass immediately in pre-7019fec);
+    # Event 2: answer filed at tick 12 (same tick as pass lands). Extra turns reach >=21 rows so 1 mismatch passes >=95%.
+    events = [
+        type("E", (), dict(tick=12, mind={"raw_output": pass_raw}))(),
+        type("E", (), dict(tick=11, mind={"raw_output": turn_raw}))(),
+        type("E", (), dict(tick=13, mind={"raw_output": json.dumps({"says": "Good day"})}))(),
+    ]
+    rows = [
+        dict(event=0, kind="pass", agent=0, filed=10, prompt="# Now (pass)\nTell Ben.", prompt_hash="0000000000000000", view={}),
+        dict(event=1, kind="turn", agent=0, filed=10, prompt="# Now (turn)\nAt plaza.", prompt_hash="0000000000000001", view=turn_view),
+        dict(event=2, kind="answer", agent=0, filed=12, prompt="# Now (answer)\nBen greets you.", prompt_hash="0000000000000002", view={}),
+    ]
+    for k in range(3, 21):
+        events.append(type("E", (), dict(tick=20 + k, mind={"raw_output": turn_raw}))())
+        rows.append(dict(event=k, kind="turn", agent=1, filed=20 + k, prompt="# Now (turn)\nQuiet morning.", prompt_hash=f"{k:016x}", view=turn_view))
+    for idx, r in enumerate(rows):
+        req = type("Q", (), dict(kind=r["kind"], agent_id=r["agent"], tick=r["filed"], prompt=r["prompt"], view=r["view"]))()
+        _, _, metrics = mem.context(req, 6)
+        metrics.update(static_prefix=False, situational_salt=r["kind"] in mind_v3._SPEECH_KINDS)
+        if r["kind"] in mind_v3._SPEECH_KINDS:
+            out = json.loads(events[idx].mind["raw_output"])
+            mem.observe_speech(r["agent"], r["filed"], out.get("say" if r["kind"] == "turn" else "says"))
+        r["sampling"] = {"mind_v3": metrics}
+
+    packed, hits, total = m.v3_bodies(events, rows, [0], env)
+    assert (hits, total) == (21, 21) and set(packed) == set(range(1, 21))
+
+    rows[2]["sampling"]["mind_v3"] = {"slots": -1}  # one mismatched row keeps >=95% overall, but stays out of packed
+    packed2, hits2, total2 = m.v3_bodies(events, rows, [0], env)
+    assert (hits2, total2) == (20, 21) and 2 not in packed2 and set(packed2) == set(range(1, 21)) - {2}

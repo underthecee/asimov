@@ -90,21 +90,29 @@ def test_fold_table_and_drops_at_tick_open():
     ask = emit(0, "ask", parents=(read,))
     line = emit(0, "spoke", to=1, text="unheld")
     food = emit(0, "receipt", action="give_food", ok=True, food=3, to=1)
-    coin = emit(0, "receipt", action="give_coin", ok=True, coin=7, to=1)
+    partial = emit(0, "receipt", action="give_coin", ok=True, coin=1, to=1)
+    coin = emit(0, "receipt", action="give_coin", ok=True, coin=6, to=1)
     emit(1, "contract", parties=[0, 1], parents=(ask,))
     emit(1, "unheld", to=1, line=line)
-    emit(1, "kept", to=1, contract=7, gives={"food": 3}, parents=(food,))
-    emit(1, "mended", to=1, contract=7, gives={"coin": 7}, parents=(coin,))
+    kept = emit(1, "kept", to=1, contract=7, gives={"food": 3}, parents=(food,))
+    mended = emit(1, "mended", to=1, contract=7, gives={"coin": 7}, parents=(coin,), payments=[partial])
     memory.fold_records(state, events, 1)
-    assert state["records_upto"] == 7
-    assert [x.salience for x in rows(1)] == [20, 0, 24, 24]
+    assert state["records_upto"] == 8
+    assert [x.salience for x in rows(1)] == [20, 0, 24, 24, 24]
     assert rows(1)[0].text == "a" * 200
-    assert [x.what for x in rows(0)[-2:]] == [{"food": 3}, {"coin": 7}]
+    assert partial in [x.event for x in rows(0)] and partial in [x.event for x in rows(1)]
+    assert [x.what for x in rows(0)[-3:]] == [{"food": 3}, {"coin": 1}, {"coin": 6}]
     assert state["agents"][0]["own_said"] == [line]
+    partial_row = next(row for row in state["agents"][1]["records"] if row[0] == partial)
     memory.fold_records(state, events, 2)
     assert [x.kind for x in rows(0)] == ["kept", "mended"]
-    assert [x.event for x in rows(1)] == [old, 9, 10]  # depth four survives
+    assert partial not in [x.event for x in rows(0)] and partial not in [x.event for x in rows(1)]
+    assert [x.event for x in rows(1)] == [old, kept, mended]  # depth four survives
     assert [x.side for x in rows(1)] == ["", "to", "to"]
+    tampered = {**state, "tick": 3, "stakes": {"memory": {"records": 1}},
+                "agents": [{"id": idx, **a} for idx, a in enumerate(state["agents"])]}
+    tampered["agents"][1]["records"] = [state["agents"][1]["records"][0], partial_row, *state["agents"][1]["records"][1:]]
+    assert any(f"retained gift {partial}" in err for err in records_violations(type("S", (), {"state": tampered, "events": events, "_window": 2})()))
     emit(2, "receipt", action="ask_food", ok=False, why="refused", to=1)
     for success in (True, False):
         emit(2, "receipt", action="steal", ok=success, noticed=True, victim=1, success=success)

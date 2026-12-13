@@ -3475,7 +3475,8 @@ def records_violations(sim: Sim, carry=None) -> list[str]:
         elif e.kind == "unheld":
             retired.update((owner, "told", e.data["line"]) for owner in (e.actor, e.data["to"]))
         elif e.kind in ("kept", "mended"):
-            retired.update((owner, "gift", p) for owner in (e.actor, e.data["to"]) for p in e.parents)
+            retired_gifts = set(e.parents) | set(e.data.get("payments", ()))
+            retired.update((owner, "gift", p) for owner in (e.actor, e.data["to"]) for p in retired_gifts)
     carry["cursor"] = cursor
     out = []
     for a in st["agents"]:
