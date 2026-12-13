@@ -15,7 +15,7 @@ from .events import canonical
 from .interpret import (EARLIER, GOODS, INTERPRET_LINE, INTERPRET_REPLY, NO_PLACE, OFF_LIST, PLACE_WORDS, home,
                         interpret_prompt, interpret_read, places, standing_words)
 from .memory import prompt_hash, tokens
-from .minds import MindReply, MindRequest, ReplayDivergence
+from .minds import MindReply, MindRequest, due_reply
 from .sim_base import TICKS_PER_DAY
 from .sim_talk import BUY_MOVE, TYPED_MOVE, buy_words
 from .sim_typed import GIVES, YESNO_ASKS, typed_gift
@@ -150,12 +150,7 @@ class Interpret:
                 fut.cancel()
                 due[eid] = (req, MindReply("", getattr(self.mind, "model", "unknown"), {"temperature": 0}, "late"))
                 continue
-            try:
-                reply = fut.result()
-            except ReplayDivergence:
-                if self.expected is not None:
-                    raise
-                reply = self.mind.decide(req)  # filed in a resumed log's tail, recorded past it: asked live now
+            reply = due_reply(self.mind, req, fut, replaying=self.expected is not None)
             due[eid] = (req, reply)
         if not st.get("interpreting", True):
             del st["interpreting"]

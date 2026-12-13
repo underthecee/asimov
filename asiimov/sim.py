@@ -50,7 +50,7 @@ from .sim_work import Work
 from .sim_typed import NOTHING_CHANGES, Typed, gift_said
 from .memory import (NAMED_KINDS, REFLECT_ASK, _fit_count, assemble_decide, assemble_prompt, days_named, is_bare_value, known_people, named_people, own_today, prompt_hash,
                      render_soul, shown_relationships, situation_budget, tokens)
-from .minds import MindRequest, ReplayDivergence, dispatch
+from .minds import MindRequest, ReplayDivergence, dispatch, due_reply, mind_call
 from . import own_acts as own_rules
 from .params import generate_population
 from .rng import Rng
@@ -1071,12 +1071,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             f, aid = st["inflight"].pop(key), int(key)
             req = MindRequest(**json.loads(f["req"]))
             fut = self._fut.pop(aid, None)
-            try:
-                reply = fut.result() if fut is not None else self.mind.decide(req)
-            except ReplayDivergence:
-                if self.expected is not None or fut is None:
-                    raise
-                reply = self.mind.decide(req)  # filed in a resumed log's tail, recorded past it: asked live now
+            reply = due_reply(self.mind, req, fut, replaying=self.expected is not None)
             a = self.state["agents"][aid]
             if req.kind == "deliberate":
                 apply = lambda eid, out, a=a, req=req: self._resolve_landed(a, req, eid, out)  # noqa: E731
@@ -1098,17 +1093,17 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         self._resolve(a, out, eid, sick, no_gift=self._talk_guard(a))
 
     def _send(self, req: MindRequest) -> Future:
+        call = mind_call(self.mind, req)
         if self.workers <= 1:  # tests and rule minds: asked here, in order, so nothing depends on threads
             fut = Future()
             try:
-                fut.set_result(self.mind.decide(req))
+                fut.set_result(call())
             except Exception as e:  # noqa: BLE001 - kept for the due tick, as a thread's would be
                 fut.set_exception(e)
             return fut
         if self._bg is None:
             self._bg = ThreadPoolExecutor(self.workers)
-        mind = self.mind
-        return self._bg.submit(mind.decide, req)
+        return self._bg.submit(call)
 
     def _commit(self, late=(), during=None):
         """Ask every pending request at once, then validate and apply replies in `_order`. The tick's player
@@ -1249,10 +1244,14 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             self._interp_land(req, reply, _parse(reply))
 
     def _emit_mind(self, req: MindRequest, reply, data: dict, parents, prompt_tokens: int) -> int:
-        return self._emit(f"mind_{req.kind}", "mind", req.agent_id, data, parents, mind={
+        eid = self._emit(f"mind_{req.kind}", "mind", req.agent_id, data, parents, mind={
             "model": reply.model, "prompt_hash": req.prompt_hash, "prompt_tokens": prompt_tokens,
             "output_tokens": tokens(reply.raw_output), "sampling": reply.sampling,
             "finish_reason": reply.finish_reason, "raw_output": reply.raw_output})
+        # Every reply reaches this point in _commit's acting order, including delayed calls and retries.
+        for observe in reply.on_commit:
+            observe()
+        return eid
 
     # ------------------------------------------------------------------ views
     def _hour(self):

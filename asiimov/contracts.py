@@ -2060,7 +2060,7 @@ class Contracts:
         yet (those of the last tick's replies, and any a restart lost), and returns the readings due now as
         {reply event: (request, reply)}, unapplied: _commit lands them (_vow_land) after every other reply of the
         tick, in _order. Replay serves each from the record."""
-        from .minds import MindRequest, ReplayDivergence
+        from .minds import MindRequest, due_reply
         import json
         st, tick = self.state, self.state["tick"]
         filed = st.get("vowing", {})
@@ -2070,12 +2070,7 @@ class Contracts:
         for key in sorted((k for k, f in filed.items() if f["due"] <= tick), key=int):
             f, rid = filed.pop(key), int(key)
             req = MindRequest(**json.loads(f["req"]))
-            try:
-                reply = self._wfut.pop(rid).result()
-            except ReplayDivergence:
-                if self.expected is not None:
-                    raise
-                reply = self.mind.decide(req)  # filed in a resumed log's tail, recorded past it: asked live now
+            reply = due_reply(self.mind, req, self._wfut.pop(rid), replaying=self.expected is not None)
             due[rid] = (req, reply)
         if not st.get("vowing", True):
             del st["vowing"]

@@ -32,7 +32,7 @@ from .claims import HEARD_ATTEMPT, PASS_ATTEMPT, PLEA_ATTEMPT, PLEA_BACK_ATTEMPT
 from .events import canonical
 from .memory import PASS_LINE, PLEA_LINE, assemble_prompt, heard_line, plea_back_line, prompt_hash
 from .contracts import PLEA_STATE
-from .minds import MindRequest, ReplayDivergence
+from .minds import MindRequest, due_reply
 from .sim_base import SAY_MAX, TICKS_PER_DAY, _quotable
 from .sim_talk import ID_REF, clip_reply
 
@@ -209,12 +209,7 @@ class Voice:
             f, aid = st["voicing"].pop(key), int(key)
             req = MindRequest(**json.loads(f["req"]))
             fut = self._vfut.pop(aid, None)
-            try:
-                reply = fut.result() if fut is not None else self.mind.decide(req)
-            except ReplayDivergence:
-                if self.expected is not None or fut is None:
-                    raise
-                reply = self.mind.decide(req)  # filed in a resumed log's tail, recorded past it: asked live now
+            reply = due_reply(self.mind, req, fut, replaying=self.expected is not None)
             due[aid] = (f, req, reply)
         if not st.get("voicing", True):
             del st["voicing"]

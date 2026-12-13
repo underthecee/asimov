@@ -4,11 +4,10 @@ import hashlib
 import json
 import math
 import re
-import threading
-from collections import defaultdict
+from functools import partial
 
 from .claims import day_name
-from .llm import LLMMind, route_key
+from .llm import MemoryLLMMind, route_key
 from .mind_consolidation import DAY, ConsolidatedMemory, _BUDGET, _NAME, _SPEECH, _size
 from .sim import _parse
 from .sim_talk import clip_reply
@@ -146,6 +145,15 @@ class MindV3Memory(ConsolidatedMemory):
     def _voice(self, i):
         return [self._echo.get(i, 0), [base64.b64encode(line).decode() for line in self._lines.get(i, ())]]
 
+    def fork(self, i):
+        with self._lock:
+            local = super().fork(i)
+            local.echo_window = self.echo_window
+            local.inner_stance[i] = self.inner_stance.get(i, []).copy()
+            local._lines[i] = self._lines.get(i, []).copy()
+            local._echo[i] = self._echo.get(i, 0)
+            return local
+
     def snapshot(self):
         with self._lock:
             return {**super().snapshot(),
@@ -246,7 +254,7 @@ class MindV3Memory(ConsolidatedMemory):
             return hits, stance, metrics
 
 
-class MindV3LLMMind(LLMMind):
+class MindV3LLMMind(MemoryLLMMind):
     def __init__(self, *args, top_k=6, static_prefix: bool = True, echo_window: int = 12,
                  situational_salt: bool = True, frequency_penalty: float | None = None,
                  repetition_penalty: float | None = None, **kwargs):
@@ -263,19 +271,14 @@ class MindV3LLMMind(LLMMind):
                     or repetition_penalty <= 0):
                 raise ValueError("repetition_penalty must be finite and positive")
             self.penalties["repetition_penalty"] = repetition_penalty
-        self._agent_locks = defaultdict(threading.RLock)
 
     def _ask(self, req):
         if req.kind not in _CHARACTER and req.kind not in _SPEECH_KINDS:
             return super()._ask(req)
-        # Serialize one villager's observation and response, never the server
-        # calls of different villagers. Private readings bypass this lock.
-        with self._agent_locks[req.agent_id]:
-            return self._character(req)
-
-    def _character(self, req):
         client = (self.routes or {}).get(route_key(req), self)
         body = client.body(req)
+        if req.kind in _CHARACTER:
+            self._stage_prompt(req)
         hits, stance, metrics = self.memory.context(req, self.top_k)
         speech = req.kind in _SPEECH_KINDS
         metrics.update(static_prefix=self.static_prefix and req.kind in _CHARACTER,
@@ -307,7 +310,11 @@ class MindV3LLMMind(LLMMind):
         if speech:
             out = _parse(reply) or {}
             if req.kind != "turn" or out.get("say_to") != "nobody":
-                self.memory.observe_speech(req.agent_id, req.tick, out.get("say" if req.kind == "turn" else "says"))
+                text = out.get("say" if req.kind == "turn" else "says")
+                if self._target is None:
+                    self.memory.observe_speech(req.agent_id, req.tick, text)
+                else:
+                    self._writes.append(partial(self._target.observe_speech, req.agent_id, req.tick, text))
             if "repetition_penalty" in body:
                 reply.sampling["repetition_penalty"] = body["repetition_penalty"]
         reply.sampling["mind_v3"] = metrics

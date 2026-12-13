@@ -1055,7 +1055,7 @@ class Living:
         speed-105/). A call a restart lost is asked again; replay serves each from the record by its filing tick."""
         from dataclasses import asdict
         from .events import canonical
-        from .minds import ReplayDivergence
+        from .minds import due_reply
         st, tick = self.state, self.state["tick"]
         lives, self.lives = self.lives, []
         for aid, req, parents, prompt_tokens, spec in lives:
@@ -1076,12 +1076,7 @@ class Living:
             waits = self.metrics.setdefault("life_landing", {"landed": 0, "waited": 0})
             waits["landed"] += 1
             waits["waited"] += int(fut is None or not fut.done())
-            try:
-                reply = fut.result() if fut is not None else self.mind.decide(req)
-            except ReplayDivergence:
-                if self.expected is not None or fut is None:
-                    raise
-                reply = self.mind.decide(req)  # filed in a resumed log's tail, recorded past it: asked live now
+            reply = due_reply(self.mind, req, fut, replaying=self.expected is not None)
             due.append((req.agent_id, f, req, reply))
         if not st.get("living_out", True):
             del st["living_out"]

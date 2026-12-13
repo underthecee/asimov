@@ -3,6 +3,7 @@ import json
 import sys
 from dataclasses import replace
 from statistics import median
+from threading import Event
 
 import pytest
 
@@ -215,7 +216,8 @@ def test_routed_character_retains_prefix_and_stance(tmp_path, servers):
     assert not mind.calls and mind.stats()["by_role"]["voice"]["calls"] == 3
 
 
-def test_three_day_core_v2(tmp_path, monkeypatch):
+@pytest.mark.parametrize("cls", [MindV3LLMMind, FastWeightLLMMind])
+def test_three_day_core_v2(tmp_path, monkeypatch, cls):
     monkeypatch.setattr(persist, "generate_population", population)
 
     def offline(path, body):
@@ -231,7 +233,7 @@ def test_three_day_core_v2(tmp_path, monkeypatch):
 
     def simulate(workers):
         folder = tmp_path / str(workers)
-        mind = MindV3LLMMind("http://unused", "offline")
+        mind = cls("http://unused", "offline")
         mind.post = offline
         player = {40: [dict(kind="possess", agent=2), dict(kind="act", action="go_to", place="plaza")]}
         for tick, line in ((54, PROMISE), (56, "Yes."), (60, ASK), (DAY + 60, ASK), (2 * DAY + 60, ASK)):
@@ -245,16 +247,35 @@ def test_three_day_core_v2(tmp_path, monkeypatch):
             assert check.after() == []
         world.finish()
         assert typed_violations(sim) == acts_violations(sim.events) == sayback_violations(sim.events) == []
-        stats = [e.mind["sampling"]["mind_v3"] for e in sim.events if e.mind and "mind_v3" in e.mind["sampling"]]
-        assert any(s["recall_k"] for s in stats) and any(s["echo_ngram"] for s in stats)
-        assert all(s["bytes"] <= 14000 for s in stats)
-        snapshot = restored(mind.memory).snapshot()
-        sizes = [len(json.dumps({k: {i: rows[i]} for k, rows in snapshot.items() if i in rows}).encode())
-                 for i in snapshot["agents"]]
-        assert median(sizes) < 5000 and max(sizes) <= 14000
-        return (folder / "events.jsonl").read_bytes(), sim.state_hash(), snapshot
+        key = "mind_v3" if cls is MindV3LLMMind else "fastweight"
+        stats = [e.mind["sampling"][key] for e in sim.events if e.mind and key in e.mind["sampling"]]
+        assert any(s["recall_k"] for s in stats)
+        if cls is MindV3LLMMind:
+            assert any(s["echo_ngram"] for s in stats)
+            assert all(s["bytes"] <= 14000 for s in stats)
+            snapshot = restored(mind.memory).snapshot()
+            sizes = [len(json.dumps({k: {i: rows[i]} for k, rows in snapshot.items() if i in rows}).encode())
+                     for i in snapshot["agents"]]
+            assert median(sizes) < 5000 and max(sizes) <= 14000
+        else:
+            assert all(s["bytes"] <= 8000 for s in stats)
+            snapshot = mind.memory.snapshot()
+        return (folder / "events.jsonl").read_bytes(), sim.state_hash(), json.dumps(snapshot).encode()
 
     serial = simulate(1)
+    # Agent 3's turn is filed before its answer but both land at tick 205, answer first.
+    # Force the opposite completion order from serial without relying on worker timing.
+    answered, decide = Event(), cls.decide
+
+    def delayed(self, req):
+        if (req.agent_id, req.tick, req.kind) == (3, DAY + 60, "turn"):
+            assert answered.wait(10)
+        reply = decide(self, req)
+        if (req.agent_id, req.tick, req.kind) == (3, DAY + 61, "answer"):
+            answered.set()
+        return reply
+
+    monkeypatch.setattr(cls, "decide", delayed)
     assert simulate(4) == serial
     back = replay(read_jsonl(tmp_path / "1/events.jsonl"))
     write_jsonl(back.events, tmp_path / "back.jsonl")

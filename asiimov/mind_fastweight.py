@@ -5,7 +5,7 @@ import re
 import threading
 from typing import NamedTuple
 
-from .llm import LLMMind, READING_KINDS, route_key
+from .llm import MemoryLLMMind, READING_KINDS, route_key
 from .minds import MindReply, MindRequest
 from .sim import TICKS_PER_DAY
 
@@ -205,6 +205,12 @@ class FastWeightMemory:
         self._agents = {}
         self._lock = threading.RLock()
 
+    def fork(self, i):
+        with self._lock:
+            local = FastWeightMemory(self.max_slots, self.enable_unlearn)
+            local._agents[i] = self._agents.get(i, {}).copy()
+            return local
+
     def snapshot(self) -> dict:
         with self._lock:
             return {"max_slots": self.max_slots, "enable_unlearn": self.enable_unlearn,
@@ -323,7 +329,7 @@ def _messages(prompt, hits):
     return [*messages, {"role": "user", "content": "\n\n".join(parts)}]
 
 
-class FastWeightLLMMind(LLMMind):
+class FastWeightLLMMind(MemoryLLMMind):
     def __init__(self, *args, enable_unlearn: bool = True, top_k: int = 8, max_slots: int = 64, **kwargs):
         super().__init__(*args, **kwargs)
         self.memory = FastWeightMemory(max_slots, enable_unlearn)
@@ -336,6 +342,7 @@ class FastWeightLLMMind(LLMMind):
         if routed is not None and routed is not self:
             return routed._ask(req)
 
+        self._stage_prompt(req)
         hits, metrics = self.memory.prepare(req, self.top_k)
 
         body = self.body(req)

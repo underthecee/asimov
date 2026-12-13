@@ -7,8 +7,10 @@ It is NOT the product's mind; it exists to exercise the pipeline and as a no-LLM
 import json
 import re
 import os
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import partial
 
 
 @dataclass
@@ -45,6 +47,8 @@ class MindReply:
     model: str
     sampling: dict
     finish_reason: str | None = None  # the server's ("stop", "length"); "stop" for rule minds
+    # Local side effects only. Recorded replies carry no callbacks.
+    on_commit: tuple[Callable[[], None], ...] = field(default=(), repr=False, compare=False)
 
 
 def mind_key(tick: int, actor: int, attempt: int = 0) -> tuple[int, int, int]:
@@ -430,15 +434,33 @@ class ReplayMind:
         return recorded_reply(ev)
 
 
+def mind_call(mind, req: MindRequest) -> Callable[[], MindReply]:
+    """Freeze any sidecar reads at filing time, before a worker can fall behind the world."""
+    return mind.stage(req) if hasattr(mind, "stage") else partial(mind.decide, req)
+
+
+def due_reply(mind, req: MindRequest, future, *, replaying: bool) -> MindReply:
+    """A restart can lose a call or file it during replay with its reply past the recorded tail.
+    Ask it live through the same staging path. A mismatch during replay must still fail."""
+    if future is not None:
+        try:
+            return future.result()
+        except ReplayDivergence:
+            if replaying:
+                raise
+    return mind_call(mind, req)()
+
+
 def dispatch(mind, reqs: list[MindRequest], workers: int = 1) -> list[MindReply]:
     """Ask the mind every request of a tick; replies come back in request order, however they arrive.
 
     workers > 1 calls the mind from that many threads, so the mind must be thread-safe (LLMMind is).
     """
     if workers <= 1 or len(reqs) <= 1:
-        return [mind.decide(r) for r in reqs]
+        return [mind_call(mind, r)() for r in reqs]
     with ThreadPoolExecutor(min(workers, len(reqs))) as ex:
-        return list(ex.map(mind.decide, reqs))
+        futures = [ex.submit(mind_call(mind, r)) for r in reqs]
+        return [f.result() for f in futures]
 
 
 class ForbiddenMind:

@@ -13,6 +13,8 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from copy import copy
+from functools import partial
 
 from . import claims as claim_rules
 from .contracts import vow_prompt  # noqa: F401 - G2: the engine builds the reading's prompt (sim core); the mind sends it
@@ -824,6 +826,34 @@ class LLMMind:
             role = next(KIND_ROLE[k] for k, c in self.routes.items() if c is client)
             routes[role] = {"model": client.model, "calls": len(rows)}
         return {**_summary(calls), "by_role": role_stats(calls), **({"routes": routes} if routes else {})}
+
+
+class MemoryLLMMind(LLMMind):
+    """Workers recall from one villager's memory as filed. Only landed replies update shared memory."""
+
+    _target = None
+
+    def stage(self, req):
+        if req.kind in (*READING_KINDS, "decide", "hear"):
+            return partial(self.decide, req)
+        local = copy(self)  # share transport, routes, lanes and call stats
+        local.memory = self.memory.fork(req.agent_id)
+        local._target = self.memory
+        local._writes = []
+
+        def call():
+            reply = local.decide(req)
+            # Replay observations, never replace the agent with a stale copy. An overlapping
+            # call may already have landed. Attach after any nested readings wrap the reply.
+            reply.on_commit = tuple(local._writes)
+            return reply
+
+        return call
+
+    def _stage_prompt(self, req):
+        # Use the actual prompt selected by the hearing, buy or debt reading.
+        if self._target is not None:
+            self._writes.append(partial(self._target.observe_prompt, req.agent_id, req.tick, req.prompt, req.view))
 
 
 # text-1 (Steering 2026-11-19 07:40Z, ruling (e)): the pair's script arm hears a typed ask with the same model and the

@@ -5,7 +5,7 @@ import threading
 from dataclasses import replace
 from typing import NamedTuple
 
-from .llm import LLMMind, route_key
+from .llm import MemoryLLMMind, route_key
 from .sim_base import TICKS_PER_DAY as DAY
 
 
@@ -224,6 +224,12 @@ class ConsolidatedMemory:
         self._agents = {}
         self._lock = threading.RLock()
 
+    def fork(self, i):
+        with self._lock:
+            local = type(self)()
+            local._agents[i] = self._agents.get(i, {}).copy()
+            return local
+
     def snapshot(self):
         with self._lock:
             return {"agents": {str(i): [list(r) for r in rows.values()] for i, rows in sorted(self._agents.items())}}
@@ -319,7 +325,7 @@ class ConsolidatedMemory:
                           "unlearned": removed}
 
 
-class ConsolidatedLLMMind(LLMMind):
+class ConsolidatedLLMMind(MemoryLLMMind):
     """Change only the local character call. Leave private readings and routing intact."""
 
     def __init__(self, *args, top_k=6, **kwargs):
@@ -334,6 +340,7 @@ class ConsolidatedLLMMind(LLMMind):
         if req.kind not in ("answer", "turn", "dawn", "plan", "deliberate") or (
                 route is not None and route is not self):
             return super()._ask(req)
+        self._stage_prompt(req)
         hits, metrics = self.memory.prepare(req, self.top_k)
         if hits:
             block = ["# Episodic recall", "Past only. Talk and rumors are unverified. Use the current ledger for debts."]
