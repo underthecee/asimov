@@ -1,4 +1,5 @@
 import hashlib
+from collections import Counter
 import json
 
 import pytest
@@ -327,6 +328,7 @@ GOLDEN = {"1": "fa6d1e9898c97fe570590e1ad322d952375b2941c4828001b5ea933c6e4d369b
           "109": "6be50828d529e2cb8aec43a14a1509714504b6dab0e9c4d957c066064daf0c47",  # the release fault (provisional, after quote-stands 108): a started step ends with its hold; this world releases no body mid-step, so only the name differs from 108
           "112": "03e4c8d9857190f22b00f9eb0228d8adb5a6cfdbec55858005a550cb4cb8e18b",  # the refused gift (after unasked food 111): a line read as a gift gets no food-ask decision; this world types no line, so only the name differs from 111
           "114": "1bef2dcd092201d2c678f3cca686b186a7afb6e19170ea0b2e85a7ebddc1d814",  # interpret step 1, the shadow reading (after core-outcome 113): one reading of each player line and each reply to the player, landed two ticks on as a mind event that moves nothing (talk key `interpret`, off): this world has no such key, so only the name differs from 113 (checked: with the name set back to 113 it hashes 113's)
+          "137": "91cb82567c0cfd009bf26cefb1d3430ac3dba9606ff16335fe82a583bb5d4330",  # records off: name only
           "136": "7867bc9bf5c889401520f42a15992f28cdfd78fa32fcf1767bb60fa4a2cd9927",  # typed standing, relay preemption, observers after apply, movement during reflection
           "135": "5fe3d79c31adaa6411db7e36f158b4ed1b2b3923a425a6d53a2176aa552f054b",  # commitment preemption, pending-ask awareness, explicit addressee naming
           "134": "8bd5cd9aa8bdf7061768ecc3321d6154c619b23b415a120b76cee81940401a06",  # Unified core v2, name only here
@@ -361,3 +363,47 @@ def test_log_changes_bump_the_engine_version():
     s = run(StubMind(), agents=20, days=2, seed=3, player=FIRE)
     digest = hashlib.sha256("".join(e.to_json() + "\n" for e in s.events).encode()).hexdigest()
     assert GOLDEN.get(ENGINE_VERSION) == digest, f"engine {ENGINE_VERSION} log hash is now {digest}"
+
+
+# Same scripted world as live Core v2. Each pin covers log bytes, the ordered prompt hashes and final state.
+GOLDEN_CORE_V2 = {
+    "136": {
+        "core-v2": ("2f79ae2ac0b49527572ce90df46ce37359b8ca95d0f001a22dd571b32e4dfca4",
+                    "7b6b76662d4bc95c482a4fe3fe4e503663542d938cf8df398c1e0f9565376ca2",
+                    "4ce5b6f09fde7f41e0a6aedce10d00fb344e0a15cd23ad1873286d1392e026fe"),
+    },
+    "137": {
+        "core-v2": ("a669eba570a38a82dd76d17966ec90f03662f205f8d1c0bbafd4253525dd0c9b",
+                    "7b6b76662d4bc95c482a4fe3fe4e503663542d938cf8df398c1e0f9565376ca2",
+                    "4ce5b6f09fde7f41e0a6aedce10d00fb344e0a15cd23ad1873286d1392e026fe"),
+        "core-v2+records": ("05f4a873e2999c95d3db5212f955cba2c93ea7a9d26471939b7fb8b349d1931a",
+                            "56c0774c4a0d89d35c5bc3a434d173ea365e54f7b7d2ef1ab6e096faebbf81d2",
+                            "923e92f33d8a38afa9a7bd78b73d729c53d588768aea4358f1bd8972e2f23302"),
+    },
+}
+FLOORS = dict(contract=4, kept=3, breach=2, mended=1, ask=3, unheld=1, said=9, reply=10, deal=1, fire=1)
+
+
+def scripted_core(path, monkeypatch, records=False, crash=False, workers=1):
+    from asiimov import live, persist
+    from test_core_v2_unified import Script, population, script
+
+    monkeypatch.setattr(persist, "generate_population", population)
+    return persist.start(str(path), 1, 25, Script(crash=crash), "id", script(), workers=workers, days=3,
+                         **live.core_v2_stakes(memory_records=records))
+
+
+@pytest.mark.parametrize("name", ["core-v2", "core-v2+records"])
+def test_core_v2_log_changes_bump_the_engine_version(tmp_path, monkeypatch, name):
+    world = scripted_core(tmp_path, monkeypatch, records=name == "core-v2+records")
+    world.advance(3 * TICKS_PER_DAY)
+    world.finish()
+    events = world.sim.events
+    log = (tmp_path / "events.jsonl").read_bytes()
+    chain = "\n".join(e.mind["prompt_hash"] for e in events if e.mind).encode()
+    got = hashlib.sha256(log).hexdigest(), hashlib.sha256(chain).hexdigest(), world.sim.state_hash()
+    assert GOLDEN_CORE_V2.get(ENGINE_VERSION, {}).get(name) == got, f"{name} on {ENGINE_VERSION} is now {got}"
+    counts = Counter(e.kind for e in events)
+    assert all(counts[k] >= n for k, n in FLOORS.items()), counts
+    if name == "core-v2":
+        assert (log_digest_as(log, "136"), *got[1:]) == GOLDEN_CORE_V2["136"][name]

@@ -23,12 +23,26 @@ POD_DIR = os.path.join(os.path.dirname(__file__), "..", "runs", "pods")
 
 
 def add_memory_args(ap):
+    ap.add_argument("--memory-records", action="store_true", help="engine-native episodic recall (new worlds)")
     ap.add_argument("--mind-memory", choices=("off", "fastweight", "consolidated", "v3"),
                     type=lambda value: "off" if value == "none" else value,
                     help="LLM memory (default off, fastweight with --core-v2)")
     ap.add_argument("--v3-no-static-prefix", action="store_true", help="omit the shared v3 system message")
     ap.add_argument("--v3-echo-window", type=int, default=12, help="recent spoken lines to compare within 4500 bytes (0 disables)")
     ap.add_argument("--v3-no-salt", action="store_true", help="omit the v3 situation reminder")
+
+
+def check_memory_args(args, reopening):
+    """A reopened records world must not silently add the core-v2 default sidecar."""
+    if reopening:
+        recorded = bool(persist.config(args.out).get("memory", {}).get("records"))
+        if args.memory_records and not recorded:
+            raise SystemExit(f"{args.out} was started without --memory-records; it applies to a new world")
+        args.memory_records = recorded
+    if args.memory_records:
+        if args.mind_memory not in (None, "off"):
+            raise SystemExit("--memory-records replaces --mind-memory: use --mind-memory off")
+        args.mind_memory = "off"
 
 
 def llm_from_args(args) -> tuple[LLMMind, dict | None]:
@@ -115,6 +129,7 @@ def main():
     ap.add_argument("--workers", type=int, default=None,
                     help="concurrent mind calls per tick (default 64 for llm, else 1); never changes the log")
     args = ap.parse_args()
+    check_memory_args(args, args.resume)
     rec = None
     if args.mind is None:
         args.mind = (persist.config(args.out).get("mind") if args.resume else None) or "stub"
@@ -124,7 +139,8 @@ def main():
             raise SystemExit("--core-v2 requires --living-triggers wants")
         options = core_v2_stakes(**vars(args))
     else:
-        options = {"living": {"who": args.living_who, "triggers": args.living_triggers} if args.living else None}
+        options = {"memory_records": args.memory_records,
+                   "living": {"who": args.living_who, "triggers": args.living_triggers} if args.living else None}
         if args.goods:
             options["goods"] = goods_stake(args.goods_stall, args.goods_purse, args.goods_choose, args.goods_work,
                                            args.goods_wear, args.goods_split, args.goods_side)

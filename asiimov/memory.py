@@ -11,7 +11,8 @@ import re
 from . import claims as claim_rules
 from .claims import HEADING as TOLD_HEADING
 from .params import VALUES
-from .sim_base import TICKS_PER_DAY
+from . import records
+from .sim_base import TICKS_PER_DAY, offer_side
 
 SECTION_BUDGETS = {  # approximate tokens (chars / 4)
     "schema": 300, "soul": 400, "core": 300, "goals": 200, "relationships": 150,
@@ -179,6 +180,117 @@ def known_people(agent: dict, state: dict) -> set[int]:
 
 def tokens(text: str) -> int:
     return (len(text) + 3) // 4
+
+
+MEMORY_RECORDS = {"records": 1}
+RECALL_HEAD = "# Episodic recall\nPast only. Talk and rumors are unverified. Use the current ledger for debts."
+VOICE_VARIETY = "[VOICE VARIETY] Your last line reused a phrase. Vary the wording while keeping the facts."
+_TAGS = ("[rumor: unverified]", "[talk detail]", "[witnessed]", "[ledger]")
+_LINES = {
+    ("kept", "by"): "you kept your word to {who}: you handed over {what}.",
+    ("kept", "to"): "{who} kept their word to you: you got {what}.",
+    ("mended", "by"): "you made good your broken word to {who}: {what}.",
+    ("mended", "to"): "{who} made good their broken word to you: {what}.",
+    ("gift", "by"): "you gave {who} {what}.",
+    ("gift", "to"): "{who} gave you {what}.",
+    ("refused", "by"): "you turned {who} down: {text}.",
+    ("refused", "to"): "{who} turned you down: {text}.",
+    ("stolen", ""): "{who} stole {what} from you.",
+    ("fire", ""): "a fire struck your family.",
+    ("met", ""): "you met {who} at {text}.",
+    ("told", ""): '{who} said to you: "{text}"',
+    ("rumor", ""): '{who} passed on: "{text}"',
+}
+# Kept meetings (including waiting alone) and mended meetings move no goods.
+_NO_GOODS = {
+    ("kept", "by"): "you kept your word to {who} about a meeting.",
+    ("kept", "to"): "{who} kept their word to you about a meeting.",
+    ("mended", "by"): "you made good your broken word to {who} about a meeting.",
+    ("mended", "to"): "{who} made good their broken word to you about a meeting.",
+    ("stolen", ""): "{who} tried to rob you.",
+}
+
+
+def init_records(state):
+    state["records_upto"] = 0
+    for a in state["agents"]:
+        a["records"], a["own_said"] = [], []
+
+
+def contract_ancestors(events, e):
+    level = e.parents
+    seen = set(level)
+    for _ in range(2):
+        level = [p for i in level for p in events[i].parents]
+        seen.update(level)
+    return frozenset(seen)
+
+
+class _Histories(dict):
+    """Decode only the owners read by this batch of events."""
+
+    def __init__(self, agents):
+        super().__init__()
+        self.agents = agents
+
+    def get(self, owner, default=()):
+        if owner not in self:
+            self[owner] = tuple(records.Record(*r) for r in self.agents[owner]["records"])
+        return self[owner]
+
+
+def fold_records(state, events, now):
+    """Open one tick. Prune touched owners once after all of their updates."""
+    agents = state["agents"]
+    rows = _Histories(agents)
+    cursor = state["records_upto"]
+    while cursor < len(events) and events[cursor].tick < now:
+        e = events[cursor]
+        cursor += 1
+        if e.kind not in records.FOLD_KINDS:
+            continue
+        if e.kind in records.SPEECH:
+            a = agents[e.actor]
+            a["own_said"] = (a["own_said"] + [e.id])[-records.OWN_SAID_KEEP:]
+        members = {}
+        if e.kind == "fire":
+            family = e.data["family"]
+            members[family] = tuple(state["families"][family]["members"])
+        ancestors = contract_ancestors(events, e) if e.kind == "contract" else frozenset()
+        ev = records.Ev(e.id, e.tick, e.kind, e.actor, e.data, tuple(e.parents))
+        rows.update(records.fold(ev, rows, members, ancestors))
+    for owner, history in rows.items():
+        agents[owner]["records"] = [list(vars(r).values()) for r in records.prune(history, now)]
+    state["records_upto"] = cursor
+
+
+def recall_section(hits, agents):
+    if not hits:
+        return ""
+    lines = [RECALL_HEAD]
+    for r in hits:
+        day, tick = divmod(r.tick, TICKS_PER_DAY)
+        hour, minute = divmod(tick * 10, 60)
+        key = r.kind, r.side
+        template = _LINES[key] if r.what else _NO_GOODS.get(key, _LINES[key])
+        line = template.format(who=agents[r.who]["name"] if r.who is not None else "",
+                               what=offer_side(r.what) if r.what else "", text=r.text)
+        lines.append(f"- {_TAGS[r.tier]} Day {day + claim_rules.FIRST_DAY} {hour:02d}:{minute:02d}: {line}")
+    return "\n".join(lines)
+
+
+def recall_slot(agent, state, events, kind, view):
+    if "records_upto" not in state:
+        return ""
+    section = ""
+    if kind in ("answer", "turn", "dawn", "plan", "deliberate"):
+        focus = view["occasion"]["who"] if kind == "answer" else view["life"].get("who") if kind == "turn" else None
+        hits = records.recall((records.Record(*r) for r in agent["records"]), state["tick"], focus)
+        section = recall_section(hits, state["agents"])
+    if kind in ("answer", "turn", "pass", "heard", "plea", "plea_back"):
+        if records.echo([records.speech(events[i].data) for i in agent["own_said"]]) >= 3:
+            return section + "\n" + VOICE_VARIETY if section else VOICE_VARIETY
+    return section
 
 
 # remembered days (Core 1; Steering 2026-12-11 15:31Z, plan/three-cores-steering.md): with the `memory` stake's `days`,
@@ -601,7 +713,7 @@ TOLD_BUDGET = 200  # relay-1: the "What I've been told" section, in tokens: thre
 def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=None, actions=None,
                     move: bool = False, gives: bool = False, tell: bool = False, told=(), states=(),
                     line: str | None = None, promises=None, own=(), feel: str = "", lately: str = "",
-                    aims: str = "", agenda=None) -> tuple[str, dict]:
+                    aims: str = "", agenda=None, recall: str = "") -> tuple[str, dict]:
     """Stable sections first (prefix-cacheable), changing tail last. `actions`: a deliberation's offered
     actions, which its SCHEMA line lists. relay-1: `tell`, an answer's SCHEMA line has the tell field; `told`, the
     lines of claims the world shows this call (Sim._told_lines), as their own section just above "# Now", and
@@ -644,6 +756,7 @@ def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=No
         **({"lately": lately} if lately else {}),
         **({"feel": feel} if feel else {}),
         **({"aims": aims} if aims else {}),
+        **({"recall": recall} if recall else {}),
         "situation": f"# Now ({kind})\n{situation}",
     }
     core = sections.get("core")
@@ -654,7 +767,7 @@ def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=No
     # a cut there took "# Now", the time, the place and the holdings off busy places (Steering 2026-11-19 01:39Z).
     # core-outcome: core memories come clipped with their outcomes (core_section), and only an edit's own core is clipped
     # here (Review of #237: an edit that left core as it was cut its outcomes)
-    parts = [text if (name == "schema" and agenda is not None) or name in ("situation", "feel", "lately", "aims")
+    parts = [text if (name == "schema" and agenda is not None) or name in ("situation", "feel", "lately", "aims", "recall")
              or (name == "core" and text == core)
              or (name == "recent" and text == today_text) else  # 3a: Today comes clipped, its own acts never cut
              _clip_head(text, budgets[name]) if name == "episodes" else _clip(text, budgets[name])

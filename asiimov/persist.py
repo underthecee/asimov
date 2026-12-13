@@ -19,7 +19,7 @@ from collections import defaultdict
 
 from .claims import COME, HEARSAY, RELAY, VOICE
 from .events import Event, write_jsonl
-from .memory import MEMORY_DAYS, MEMORY_TODAY
+from .memory import MEMORY_DAYS, MEMORY_RECORDS, MEMORY_TODAY
 from .minds import ReplayMind
 from .params import generate_population
 from .sim import DEFAULT_STAKES, HOLD, MEET, TICKS_PER_DAY, Sim
@@ -110,7 +110,7 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
           hearsay: bool = False, between: bool = False, plans: bool = False,
           plans_mine: bool = False, plans_bring: bool = False, goods: dict | None = None,
           free: bool = False, stride: int = 0, living: dict | None = None, cause: bool = False,
-          memory_days: bool = False, memory_today: bool = False) -> Run:
+          memory_days: bool = False, memory_today: bool = False, memory_records: bool = False) -> Run:
     """Start a new world in `out`. Refuses a directory that already holds a log. `talk`: talk-1's parameters
     (sim.TALK_DEFAULTS) where they differ, recorded in genesis; a world without them is a default world.
     `things`: things-1's parameters (things.DEFAULTS), recorded in genesis; a world without them has no things.
@@ -142,6 +142,7 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
     `memory_days`: remembered days' stake (memory.MEMORY_DAYS, the `memory` stake), recorded in genesis: a prompt names the day
     of each remembered line as its clock line names days ("today", "yesterday", "Day N") and lists "# Earlier" in time
     order; a world without it is as before.
+    `memory_records`: fold closed outcomes and speech into bounded personal history at tick open.
     `memory_today`: 3a's row of the `memory` stake (memory.MEMORY_TODAY), recorded in genesis: an answer shows each of
     its own acts once, under its own day: yesterday's lead "# Earlier", today's are in "# Today" at their time
     (memory.place_own); a world without it is as before.
@@ -181,7 +182,8 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
               **({"between": 1} if between else {}), **({"plans": 1} if plans else {}),
               **({"plans_mine": 1} if plans_mine else {}), **({"plans_bring": 1} if plans_bring else {}),
               **({"cause": 1} if cause else {})}
-    mstake = {**(MEMORY_DAYS if memory_days else {}), **(MEMORY_TODAY if memory_today else {})}
+    mstake = {**(MEMORY_DAYS if memory_days else {}), **(MEMORY_TODAY if memory_today else {}),
+              **(MEMORY_RECORDS if memory_records else {})}
     player = player or {}
     if os.path.exists(os.path.join(out, "events.jsonl")):
         raise FileExistsError(f"{out} already holds a run; resume it or pick another directory")

@@ -5,6 +5,10 @@ unattended run (asiimov/soak.py, which counts them and keeps going). Each check 
 violation strings instead of raising, so a long run can report every one it hits.
 """
 import json
+from collections import Counter
+
+from . import records
+from .memory import contract_ancestors
 
 from .claims import COME_ASK, CUT, RANK, WORDS, day_number, refused_x, words
 from .contracts import COUNTS, GRUDGE, LETS_GO, RESOLVED, breach_note, plan_x
@@ -3446,6 +3450,65 @@ def totals(sim: Sim) -> tuple[int, int]:
     return sum(a["inv"]["food"] for a in ag) + sim.state["market_food"], sum(a["inv"]["coin"] for a in ag)
 
 
+_RECORD_TIERS = {"kept": records.LEDGER, "mended": records.LEDGER, "gift": records.LEDGER,
+                 "refused": records.LEDGER, "stolen": records.WITNESSED, "met": records.WITNESSED,
+                 "fire": records.WITNESSED, "told": records.TOLD, "rumor": records.RUMOR}
+
+
+def records_violations(sim: Sim, carry=None) -> list[str]:
+    """Audit the visible prefix, including retired lines. Checker indexes exclusions once as the cursor moves."""
+    st, events = sim.state, sim.events
+    if not st.get("stakes", {}).get("memory", {}).get("records"):
+        return []
+    cursor = st.get("records_upto")
+    now = sim._window if sim._window is not None else max(0, st["tick"] - 1)
+    if type(cursor) is not int or not 0 <= cursor <= len(events) or (cursor and events[cursor - 1].tick >= now) \
+            or (cursor < len(events) and events[cursor].tick < now):
+        return [f"records cursor {cursor} does not end before tick {now}"]
+    if carry is None:
+        carry = {}
+    retired = carry.setdefault("retired", set())
+    for i in range(carry.get("cursor", 0), cursor):
+        e = events[i]
+        if e.kind == "contract":
+            retired.update((owner, "told", p) for owner in e.data["parties"] for p in contract_ancestors(events, e))
+        elif e.kind == "unheld":
+            retired.update((owner, "told", e.data["line"]) for owner in (e.actor, e.data["to"]))
+        elif e.kind in ("kept", "mended"):
+            retired.update((owner, "gift", p) for owner in (e.actor, e.data["to"]) for p in e.parents)
+    carry["cursor"] = cursor
+    out = []
+    for a in st["agents"]:
+        owner = a["id"]
+        said, rows = a.get("own_said"), a.get("records")
+        if not isinstance(said, list) or len(said) > records.OWN_SAID_KEEP or any(
+                type(i) is not int or not 0 <= i < cursor or events[i].actor != owner or events[i].kind not in records.SPEECH
+                for i in said) or sorted(set(said)) != said:
+            out.append(f"agent {owner}: invalid own_said")
+        if not isinstance(rows, list):
+            out.append(f"agent {owner}: missing records")
+            continue
+        counts, last = Counter(), -1
+        for row in rows:
+            if not isinstance(row, list) or len(row) != 10:
+                out.append(f"agent {owner}: malformed record")
+                continue
+            r = records.Record(*row)
+            if type(r.event) is not int or not last < r.event < cursor or r.tick != events[r.event].tick or r.tick >= now:
+                out.append(f"agent {owner}: record {r.event} out of order or outside the visible prefix")
+                continue
+            last = r.event
+            if r.kind not in _RECORD_TIERS or r.tier != _RECORD_TIERS[r.kind]:
+                out.append(f"agent {owner}: wrong tier for {r.kind}")
+                continue
+            if (owner, r.kind, r.event) in retired:
+                out.append(f"agent {owner}: retained {r.kind} {r.event}")
+            counts[r.tier] += 1
+        if any(n > records.CAPS[tier] for tier, n in counts.items()):
+            out.append(f"agent {owner}: records over cap {counts}")
+    return out
+
+
 class Checker:
     """Wraps sim.step: the food and coin ledgers balance against the tick's events, and the state,
     the new log entries and every agent's traits (which no mind may change) stay valid."""
@@ -3455,6 +3518,7 @@ class Checker:
         self.traits = [dict(a["traits"]) for a in sim.state["agents"]]
         self.where = {a["id"]: a["place"] for a in sim.state["agents"]}
         self.bodies = Bodies(sim)  # reach-1: where each one stands, followed from the log
+        self._records: dict = {}
         self._feel: dict = {}  # living-3: what the log gives each villager to feel (feel_violations)
         self._wants: dict = {}  # mind-wants: the intentions the log gives each villager (wants_violations)
         self._cause: dict = {}  # Phase 4 step 1: the promises put to villagers and decided (cause_violations)
@@ -3528,6 +3592,8 @@ class Checker:
         out += [f"event {e.id}: purse keeps {e.data['keep']}, a meal costs {self._price}"  # step 3b: the meal's price
                 for e in new if e.kind == "purse" and e.data["keep"] != self._price]         # in force this step
         out += state_violations(sim)
+        if sim.state.get("stakes", {}).get("memory", {}).get("records"):
+            out += records_violations(sim, self._records)
         out += log_violations(sim.events, n0)
         out += presence_violations(sim.events, n0, self.where, self.bodies, self.things)
         out += thing_violations(sim, self.things)

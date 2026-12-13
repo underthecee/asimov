@@ -51,7 +51,7 @@ from .goods import DEFAULTS as GOODS_DEFAULTS, assign_jobs, carried as goods_car
 from .sim_work import Work
 from .sim_typed import NOTHING_CHANGES, Typed, gift_said
 from .memory import (NAMED_KINDS, REFLECT_ASK, _fit_count, assemble_decide, assemble_prompt, days_named, is_bare_value, known_people, named_people, own_today, prompt_hash,
-                     render_soul, shown_relationships, situation_budget, tokens)
+                     fold_records, init_records, recall_slot, render_soul, shown_relationships, situation_budget, tokens)
 from .minds import MindRequest, ReplayDivergence, dispatch, due_reply, mind_call
 from . import own_acts as own_rules
 from .params import generate_population
@@ -332,7 +332,7 @@ def deliberate_ask(offer, price: int = FOOD_PRICE) -> str:
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "136"  # typed standing, relay preemption, observers after apply, movement during reflection
+ENGINE_VERSION = "137"  # memory.records: personal history from the committed log, off by default
 # 133 = Breach voids, a breach names the meeting clause it leaves void.
 # 132 = R4, a villager says back a newly booked promise while the conversation is still current.
 # 131 (automatic, main + 1 at merge; provisional, after held body = 130) = player symmetry, the player's own give pays what its body owes; Steering 2026-12-11 16:15Z (plan/three-cores-steering.md), keyed on nothing, after part B (whose rule Steering made general at 16:13Z, however the give arose). The player's give, by chip or by a typed line the `hands` reading reads as a gift made now, of a good its body owes the one it hands it to is paid toward that debt as a villager's is (Contracts._pay): the debt `settle` would pick of that good; partial payments add up; what is past it is a gift. A typed give of exactly what `settle` would hand stays that settle (typed-acts' rule, Steering 2026-12-10 14:52Z), its outcome as before. A line read as paying something back (`owed` yes) still moves nothing (its read failed). The listener's answer says what paid the debt, in the ledger's words (sim_typed.gift_said: how much, toward which promise's goods, what is still owed, what past it is a gift): a typed give's, a typed settle's (its tail said "handed you" before) and a chip's that the words after it speak of. invariants.Debts follows two-way clauses and broken promises to come too, so Debts.settle is settle's pick from the log: paid_violations holds a typed give of exactly settle's goods to that settle, and typed_violations leaves a paid give's ledger rule to it. Part B's first cut kept a held body's give a gift.
@@ -582,6 +582,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                         goods["first"] if row["use"] == "work" and a["role"] in row["users"] else 0
                 if goods.get("coin_pct") is not None:  # choose-1 (feasibility): a poorer village, from the recorded stake
                     a["inv"]["coin"] = a["inv"]["coin"] * goods["coin_pct"] // 100
+        if self.state.get("stakes", {}).get("memory", {}).get("records"):
+            init_records(self.state)
         self.map = build_map([f["home"] for f in pop["families"]])
         if "stall" in self.state:
             self.state["stall"]["price"] = self._price_now()
@@ -992,26 +994,27 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         agenda = None  # an empty offer still allows a private intention without a ledger side
         if kind == "answer" and self._wanting(a) and self._persistent():
             agenda = view["agenda"] = self._aim_sides(a, {sp["name"]: sp["id"]}) if self._aim_on() else {}
-        prompt, counts = assemble_prompt(a, self.state, kind, situation, actions=actions,
+        recall = recall_slot(a, self.state, self.events, kind, view)
+        prompt, counts = assemble_prompt(a, self.state, kind, situation, actions=actions, recall=recall,
                                          move=kind == "answer" and bool(view.get("answers")),
                                          gives=kind == "answer" and bool(view.get("gives")), tell=tell, told=heard,
                                          states=states, promises=mine, own=own, feel=feel, lately=lately, aims=aims, agenda=agenda)
         if kind == "answer" and told:  # text-1: the same prompt with each thing a hearing can find stated in the tail
             # (each fits "Here:" to its own room, on a copy: what the request's own prompt showed stays the view's)
-            told = {g: assemble_prompt(a, self.state, kind, fit(t), tell=tell, told=heard, states=states,
+            told = {g: assemble_prompt(a, self.state, kind, fit(t), tell=tell, told=heard, states=states, recall=recall,
                                        promises=mine, own=own, feel=feel, lately=lately, aims=aims, agenda=agenda)[0]
                     for g, t in told.items()}
             view["typed"]["told"] = {g: prompt_hash(p) for g, p in told.items()}
         if kind == "answer" and hear is not None:  # contract-2: the hearing's prompt, as text-1's plain held yes is built
             hear = assemble_prompt(a, self.state, kind, self._situation(a, bare, kind, hear, free),
                                    gives=True, tell=tell, told=heard, states=states, promises=mine, own=own, feel=feel,
-                                   lately=lately, aims=aims)[0]
+                                   lately=lately, aims=aims, recall=recall)[0]
             view["typed"]["hearing" if hearing else "hear"] = prompt_hash(hear)
         buy = None
         if sale is not None:  # buy-words: the line to read, and the prompt its words are written on if it asks to buy
             b = view["typed"]["buy"]
             b_prompt = assemble_prompt(a, self.state, kind, fit(sale), move=True, tell=tell, told=heard, states=states,
-                                       promises=mine, own=own, lately=lately, agenda=agenda,
+                                       promises=mine, own=own, lately=lately, agenda=agenda, recall=recall,
                                        feel=feel if agenda is not None else "", aims=aims if agenda is not None else "")[0]
             buy = {"line": {"who": sp["name"], "to": a["name"], "line": occ["detail"]}, "answers": list(b["answers"]),
                    "prompt": b_prompt}
@@ -1032,7 +1035,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             t_yes = mk_tail(OWE_CLAIMED + unheld)
             ask = lambda t, gives: assemble_prompt(a, self.state, kind, fit(t), gives=gives, tell=tell, told=heard,
                                                    states=states + [field], promises=mine, own=own, feel=feel,
-                                                   lately=lately, aims=aims, agenda=agenda)[0]
+                                                   lately=lately, aims=aims, agenda=agenda, recall=recall)[0]
             owe = {"line": {"who": sp["name"], "to": a["name"], "line": occ["detail"]}, "hands": [field],
                    "prompt": ask(t_yes, bool(view.get("gives")))}
             if told:  # and each a hearing can find, as text-1 words them
@@ -1396,6 +1399,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         """Open the tick's window for player actions, once: its scratch starts empty. step() opens it, or the
         first take() before it."""
         if self._window != self.state["tick"]:
+            if "records_upto" in self.state:
+                fold_records(self.state, self.events, self.state["tick"])
             self._window, self._taken, self._f = self.state["tick"], [], 0
             self._acts, self._branch, self._acted, self._spoken = {}, {}, set(), {}
 
