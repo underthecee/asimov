@@ -132,9 +132,9 @@ def test_key_off_matches_core_queue_bytes(tmp_path, monkeypatch):
     sim = stack(tmp_path, monkeypatch, 1)
     assert "persistence" not in sim._life()
     exercise_stack(sim, tmp_path)
-    # Three-day log from c1a0f20 with only the genesis engine changed to 134.
+    # Engine 135: even without persistence, a promise interrupts discretionary activity at tick 54.
     digest = hashlib.sha256((tmp_path / "original.jsonl").read_bytes()).hexdigest()
-    assert digest == "4753cf05f32e7686017feb72daf6a8904c0d929ea81494821ce917b0ffc83b34"
+    assert digest == "0bc77ffed8e38b816e398d2de1adddcc12407d6f5ed69c2a67770bd509e8437c"
 
 
 def test_persistence_needs_wants_but_not_ledger_sides():

@@ -272,8 +272,7 @@ def test_a_family_member_in_need_is_a_fact_of_the_decision_where_the_villager_ha
     t["inv"]["food"] = 3
     fam = [sim.state["agents"][m] for m in sim.state["families"][t["family"]]["members"]
            if m != t["id"] and sim.state["agents"][m]["role"] not in ("child", "elder")]
-    if not fam:
-        pytest.skip("no adult kin in this family")
+    assert fam, "the seeded family must include another adult"
     o = fam[0]
     o["inv"]["food"], o["needs"]["hunger"] = 0, 999
     assert f"{o['name']} of your family is hungry and has no food." in sim._act_mind(t, me)

@@ -271,12 +271,13 @@ def test_key_requires_both_readers_and_a_ledger(missing):
         Sim(5, 20, Reader(CHAT), genesis=pop)
 
 
-def test_key_off_log_matches_c1a0f20_except_engine_name():
+def test_sayback_off_log():
     assert "sayback" not in talk_params("private", True, answers=True, interpret=True, twoway=True)
     sim = world({**COIN, "where": NO_PLACE}, enabled=False)
     for msg in (LINE, None, None, "yes", None, None, None):
         step(sim, msg)
-    assert hashlib.sha256(complete(sim)).hexdigest() == "2485ff2f5a65151eb72ab2f0365ff6798aca5dba87fd9400de1a9094e89de5e2"
+    # Engine 135 records trade terms and names the addressee in both answers even with sayback off.
+    assert hashlib.sha256(complete(sim)).hexdigest() == "e2e4a198917e03af25c7a75a7bc6baedad9eaff1b0cf2ae227a285bfc5edb765"
 
 
 @pytest.mark.parametrize("act,by,what,slots,words", [

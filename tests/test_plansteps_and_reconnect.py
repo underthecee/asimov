@@ -308,9 +308,9 @@ def test_four_days(tmp_path, seed, order, steps, proactive):
     assert any(e.kind == "intent_set" for e in events)
     assert any(e.kind == "trigger" and e.data.get("when") == "step" for e in events) == steps
     if (seed, order, steps, proactive) == (17, "id", False, False):
-        # Complete log from dcb2c80 with only the genesis engine changed to 134.
+        # Engine 135: fetching promised food preempts a discretionary step at tick 354 with both keys off.
         assert hashlib.sha256((tmp_path / "full/events.jsonl").read_bytes()).hexdigest() == (
-            "b307c63bde6f9a84d861594b8b01601d1ea60e7bfda7c7178b35a863aec1ac3a")
+            "35c2fb1f17b7f58ab867be4e4eaf4061b9d7eea3c7e4632685b1e821cf1dcc2d")
 
 
 def test_decline_speaks_without_moving_goods(tmp_path):
