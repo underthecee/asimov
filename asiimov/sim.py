@@ -132,9 +132,19 @@ CONSENTS = ("nature", "mind", "private")
 
 # say-3b (Steering 2026-11-17 08:28Z): 32B read "leave walks away" as "go somewhere" (leave on 9/20 base
 # lines, once after agreeing to come along), while the engine runs leave as avoiding the speaker.
-SAYS_NEXT = (" says is what you say back to them, aloud, in one line."
-             " next is what you do after: stay keeps you here talking with them; carry_on ends the talk and you go"
+NEXT_TAIL = (" next is what you do after: stay keeps you here talking with them; carry_on ends the talk and you go"
              " on with your day; leave means you want to get away from them, and you avoid them for a while.")
+SAYS_NEXT = " says is what you say back to them, aloud, in one line." + NEXT_TAIL
+
+
+def answer_to(who: str) -> str:
+    """Addressee label used by answer/offer prompts (isolated by historical pin fixtures)."""
+    return who
+
+
+def says_next(who: str) -> str:
+    """Explicit addressee form of SAYS_NEXT so minds know they answer `who`, not a third bystander."""
+    return f" says is what you say back to {who}, aloud, in one line." + NEXT_TAIL
 
 
 def tell_ask(who: str, spent: int = 0) -> str:
@@ -157,10 +167,12 @@ def answer_tail(who: str, quoted: str, family: str = "", ask: str = "", choice: 
     names (whether the listener knows them) and about what it still has to pass on for the speaker, and `tell`,
     the tell field's sentence (tell_ask), which comes before the `says` sentence or after it as the field does
     (relay-1b, F-c: claims.TELL_BEFORE_SAYS)."""
-    cut = SAYS_NEXT.index(" next is")
-    end = tell + SAYS_NEXT if claim_rules.TELL_BEFORE_SAYS or not tell else SAYS_NEXT[:cut] + tell + SAYS_NEXT[cut:]
+    to = answer_to(who)
+    sn = says_next(to)
+    cut = sn.index(" next is")
+    end = tell + sn if claim_rules.TELL_BEFORE_SAYS or not tell else sn[:cut] + tell + sn[cut:]
     return (f' {who} said to you: "{quoted}"' + (f", and {ask}." if ask else ".")
-            + (f" {who}'s family: {family}." if family else "") + known + " You answer them now." + choice + end)
+            + (f" {who}'s family: {family}." if family else "") + known + f" You answer {to} now." + choice + end)
 
 
 def talk_choice(answers: list, why: str | None, move: str, price, name: str, given: int, refused: int) -> str:
@@ -253,7 +265,8 @@ def offer_tail(who: str, give: dict, want: dict, family: str = "", choice: str =
     already made (`choice`), and the words only speak it."""
     said = (f" {who} asks you for {offer_side(want, yours=True)}." if offer_empty(give)
             else f" {who} offers you {offer_side(give)} for {offer_side(want, yours=True)}.")
-    return said + (f" {who}'s family: {family}." if family else "") + " You answer them now." + choice + SAYS_NEXT
+    to = answer_to(who)
+    return said + (f" {who}'s family: {family}." if family else "") + f" You answer {to} now." + choice + says_next(to)
 
 
 def offer_choice(held: str | None, why: str | None, name: str, give: dict, want: dict, given: int, refused: int) -> str:
@@ -312,7 +325,7 @@ def deliberate_ask(offer, price: int = FOOD_PRICE) -> str:
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "134"  # Unified core v2 (provisional).
+ENGINE_VERSION = "135"  # commitment preemption, pending-ask awareness, explicit addressee naming
 # 133 = Breach voids, a breach names the meeting clause it leaves void.
 # 132 = R4, a villager says back a newly booked promise while the conversation is still current.
 # 131 (automatic, main + 1 at merge; provisional, after held body = 130) = player symmetry, the player's own give pays what its body owes; Steering 2026-12-11 16:15Z (plan/three-cores-steering.md), keyed on nothing, after part B (whose rule Steering made general at 16:13Z, however the give arose). The player's give, by chip or by a typed line the `hands` reading reads as a gift made now, of a good its body owes the one it hands it to is paid toward that debt as a villager's is (Contracts._pay): the debt `settle` would pick of that good; partial payments add up; what is past it is a gift. A typed give of exactly what `settle` would hand stays that settle (typed-acts' rule, Steering 2026-12-10 14:52Z), its outcome as before. A line read as paying something back (`owed` yes) still moves nothing (its read failed). The listener's answer says what paid the debt, in the ledger's words (sim_typed.gift_said: how much, toward which promise's goods, what is still owed, what past it is a gift): a typed give's, a typed settle's (its tail said "handed you" before) and a chip's that the words after it speak of. invariants.Debts follows two-way clauses and broken promises to come too, so Debts.settle is settle's pick from the log: paid_violations holds a typed give of exactly settle's goods to that settle, and typed_violations leaves a paid give's ledger rule to it. Part B's first cut kept a held body's give a gift.
@@ -770,6 +783,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 named, known, names_any = self._line_people(a, sp, occ["detail"], view)
                 known += self._open_tells(a, sp) + self._ended_tells(a, sp) + self._come_facts(a, sp)
                 asks = tell_ask(sp["name"], len(telling) if spent else 0)
+            known += self._pending_ask_fact(a, sp)
             free = len(known) + len(asks)
             if off:  # deal-1: a keyed offer. Its answer is made already (the roll when it landed); what can still
                 # stop it is checked here, live, from the state the prompt shows, and the mind only words it

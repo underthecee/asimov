@@ -54,9 +54,10 @@ def test_a_relay_world_hears_a_typed_ask_and_the_held_yes_hands_the_food():
     sentence = S.tell_ask(ag[me]["name"])
     assert plain.count(sentence) == 1
     plain = plain.replace(sentence, "", 1)
-    assert GIVES_ANSWER_LINE in plain and plain.endswith(S.SAYS_NEXT)
+    sn = S.says_next(ag[me]["name"])
+    assert GIVES_ANSWER_LINE in plain and plain.endswith(sn)
     old = plain.split("\n\n", 1)[0].replace(GIVES_ANSWER_LINE, HEAR_LINE, 1) \
-        + plain[plain.rindex("\n\n# Now (answer)\n"):-len(S.SAYS_NEXT)]
+        + plain[plain.rindex("\n\n# Now (answer)\n"):-len(sn)]
     assert cut == old
     ans = next(e for e in evs if e.kind == "mind_answer")
     assert ans.mind["sampling"]["told"] == "food" and "error" not in ans.mind["sampling"]["hear"]

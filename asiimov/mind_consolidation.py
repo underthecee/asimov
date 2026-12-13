@@ -117,6 +117,14 @@ def _dated(raw, tick):
     return max(0, min(at, tick)), line[stamp.end():]
 
 
+def _witnessed(at, line):
+    """Build a low-trust firsthand observation trace, tagging salient breaches or crises."""
+    name = re.search(_NAME, line)
+    important = _BREACH.search(line) or re.search(
+        r"\b(fire|burned|robbed|stole|mended|settled|had promised, late)\b", line)
+    return _Trace(at, "witnessed", name[0] if name else "", line[:180], salience=40 if important else 0)
+
+
 def _observations(prompt, tick, view):
     for section in prompt.split("\n\n"):
         head, _, body = section.partition("\n")
@@ -144,12 +152,23 @@ def _observations(prompt, tick, view):
             elif head == "# My promises":
                 if '"' not in line and (fact := _balance(at, line, "")):
                     yield fact
-            elif head == "# What I've been told" or _REPORT.search(line.partition('"')[0]):
-                # A relay can carry a verbatim refusal suffix too. Only the
-                # first-hand engine form has no teller and says "to me".
+            elif _REPORT.search(line.partition('"')[0]):
+                yield from _speech(at, "", line, report=True)
+            elif head == "# What I've been told":
+                # Hop-0 lines without a relay prefix are firsthand to this villager:
+                # preserve direct talks as talk and firsthand receipts/actions rather
+                # than downgrading them to [rumor: unverified].
                 m = _SPEECH.match(line)
                 if m and m[0].startswith(m[1] + " said to me:") and "nothing changed hands" in line[m.end():]:
                     yield _Trace(at, "ledger", m[1], m[1] + " offered a gift" + line[m.end():], "refused", "them", 32)
+                elif m:
+                    yield from _speech(at, m[1], m[2], report=False)
+                elif fact := _receipt(at, line):
+                    yield fact
+                elif "nothing now" in line and (fact := _balance(at, line.partition(";")[0], "")):
+                    yield fact
+                elif re.search(r"^(?:I\b)|\b(?:me|my)\b", line.partition('"')[0]):
+                    yield _witnessed(at, line)
                 else:
                     yield from _speech(at, "", line, report=True)
             elif lately or '"' in line:
@@ -162,10 +181,7 @@ def _observations(prompt, tick, view):
             elif "nothing now" in line and (fact := _balance(at, line.partition(";")[0], "")):
                 yield fact
             elif line:
-                name = re.search(_NAME, line)
-                important = _BREACH.search(line) or re.search(
-                    r"\b(fire|burned|robbed|stole|mended|settled|had promised, late)\b", line)
-                yield _Trace(at, "witnessed", name[0] if name else "", line[:180], salience=40 if important else 0)
+                yield _witnessed(at, line)
 
 
 def _size(rows):
@@ -271,6 +287,7 @@ class ConsolidatedMemory:
 
     def recall(self, agent_id, tick, prompt, k=6):
         now = prompt.rsplit("\n\n# Now (", 1)[-1]
+        visible = "\n".join(s for s in prompt.split("\n\n") if s.startswith(("# Today\n", "# Now (")))
         speech = _SPEECH.search(now)
         cue = _terms(speech[2] if speech else now)
         with self._lock:
@@ -278,6 +295,9 @@ class ConsolidatedMemory:
             for r in self._agents.get(agent_id, {}).values():
                 strength = r.strength(tick)
                 if not strength or r.tick > tick:
+                    continue
+                needle = r.text.removeprefix("I said: ")
+                if r.source in ("talk", "rumor") and visible and needle and needle in visible:
                     continue
                 focus = bool(r.person and (r.person == speech[1] if speech else r.person in now))
                 overlap = len(cue & _terms(r.text))

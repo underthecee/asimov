@@ -133,9 +133,9 @@ def test_the_words_after_a_keyed_offer_speak_an_answer_already_made(give, want):
              for k, (held, why) in {"yes": ("yes", None), "no": ("no", None), "cant": (None, S.TALK_WHY["food"]),
                                     "none": (None, None)}.items()}
     for k, t in tails.items():
-        assert t.startswith(said + " Bel's family: Ari Orra. You answer them now.") and t.endswith(S.SAYS_NEXT)
-        assert '"' not in t.replace(S.SAYS_NEXT, ""), "a keyed offer has no line, so nothing is quoted"
-        assert t.count(S.talk_record_line("Bel", 1, 2) + S.OFFER_CLOSE + S.SAYS_NEXT) == 1
+        assert t.startswith(said + " Bel's family: Ari Orra. You answer Bel now.") and t.endswith(S.says_next("Bel"))
+        assert '"' not in t.replace(S.says_next("Bel"), ""), "a keyed offer has no line, so nothing is quoted"
+        assert t.count(S.talk_record_line("Bel", 1, 2) + S.OFFER_CLOSE + S.says_next("Bel")) == 1
         assert "gives" not in t and "answer is your own choice" not in t  # the words choose nothing
         assert ("Tell them no." in t) == (k != "yes")
     if ask:

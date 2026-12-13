@@ -924,6 +924,7 @@ HEAR_LINE = 'For kind=answer: {"gives":"food|nothing"}'
 HEAR_KINDS = ("hear", "hearing")  # the hearing's request kinds: a world without `hands`, and one with it (unasked food)
 ANSWER_FORM, GIVES_FIELD, TELL_SAYS = "For kind=answer: {", '"gives":"food|nothing"', " tell is "
 NOW_ANSWER = "\n\n# Now (answer)\n"
+_SAYS_LINE = re.compile(r" says is what you say back to [^,]+, aloud, in one line\.")
 
 
 def hear_prompt(prompt: str) -> str:
@@ -942,11 +943,14 @@ def hear_prompt(prompt: str) -> str:
     if len(form) != 1 or GIVES_FIELD not in head[form[0]] or NOW_ANSWER not in prompt:
         raise ValueError("not an answer prompt that offers a give")
     now = prompt[prompt.rindex(NOW_ANSWER):]
-    says, rest = SAYS_NEXT[:SAYS_NEXT.index(" next is")], SAYS_NEXT[SAYS_NEXT.index(" next is"):]
-    if now.endswith(SAYS_NEXT) and not claim_rules.TELL_BEFORE_SAYS:
-        now = now[:-len(SAYS_NEXT)]
-    elif now.endswith(rest) and says + TELL_SAYS in now and not claim_rules.TELL_BEFORE_SAYS:
-        now = now[:now.rindex(says + TELL_SAYS)]  # the last: the engine's, after the quoted line
+    rest = SAYS_NEXT[SAYS_NEXT.index(" next is"):]
+    matches = list(_SAYS_LINE.finditer(now))
+    if not matches or not now.endswith(rest) or claim_rules.TELL_BEFORE_SAYS:
+        raise ValueError("not an answer prompt that offers a give")
+    last = matches[-1]
+    between = now[last.end():-len(rest)]
+    if between == "" or between.startswith(TELL_SAYS):
+        now = now[:last.start()]  # the last: the engine's, after the quoted line
     else:
         raise ValueError("not an answer prompt that offers a give")
     head[form[0]] = HEAR_LINE

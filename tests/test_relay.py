@@ -1241,7 +1241,7 @@ def test_an_open_tell_is_stated_in_the_answers_tail_until_it_is_delivered():
     assert sim._open_tells(t, me) == f" You have not yet told {b['name']} what {me['name']} asked you to pass on."
     say(sim, t, f"Did you tell {b['name']} what I asked?")
     req = mind.of("answer", t["id"])[-1]
-    assert f" You know {b['name']}. You have not yet told {b['name']} what {me['name']} asked you to pass on. You answer them now." in req.prompt
+    assert f" You know {b['name']}. You have not yet told {b['name']} what {me['name']} asked you to pass on. You answer {me['name']} now." in req.prompt
     mind.whom = c["name"]
     say(sim, t, f"Please tell {c['name']} I said hi.")
     mind.whom = "nobody"
@@ -1359,7 +1359,7 @@ def test_how_a_tell_ended_is_stated_to_its_asker_while_the_claim_is_held():
     t["recent"], t["episodes"] = [], []  # its own note of it is gone, as after a busy day
     say(sim, t, f"Did you tell {b['name']} what I asked?")
     req = mind.of("answer", t["id"])[-1]
-    assert f" You know {b['name']}.{told(b['name'])} You answer them now." in req.prompt and "not yet told" not in req.prompt
+    assert f" You know {b['name']}.{told(b['name'])} You answer {me['name']} now." in req.prompt and "not yet told" not in req.prompt
     assert "asked me to pass on" not in req.prompt  # the fact is the world's, not its memory's
     # a second thing for the same person: an answer can't take it on while the first stands (F-b, _passing); the
     # verb, which names its claim, can, and then the open tell is the one fact about them
@@ -1617,13 +1617,13 @@ def test_an_answers_prompt_offers_a_tell_field_and_names_who_the_line_names(orde
     assert not {me["id"], t["id"]} & set(req.view["tell_ids"]) and s["id"] in req.view["tell_ids"]  # F-d: a stranger it names
     assert req.view["tell_ids"] == sorted([b["id"], s["id"]])  # F-f: a line that names anyone offers only those it names
     assert set(req.view["tell_ids"]) <= sim._has_met(t) | {o["id"] for o in ag if sim._together(t, o)} | {s["id"]}
-    assert f" You know {b['name']}. You answer them now." in req.prompt and "never met" not in req.prompt
+    assert f" You know {b['name']}. You answer {me['name']} now." in req.prompt and "never met" not in req.prompt
     ask = S.tell_ask(me["name"])
     assert ask == (f" tell is who you now agree to pass {me['name']}'s message on to: one person, by name, or nobody. If you"
                    " name someone, you go and tell them when you next have time of your own.")
-    says = " says is what you say back to them, aloud, in one line."
+    says = f" says is what you say back to {me['name']}, aloud, in one line."
     tail = ask + says if two[0] == "tell" else says + ask  # F-c: each sentence stands where its field does
-    assert " You answer them now." in req.prompt and f"{tail} next is what you do after" in req.prompt
+    assert f" You answer {me['name']} now." in req.prompt and f"{tail} next is what you do after" in req.prompt
     assert f'{text},"next"' in req.prompt
     schema = llm.schema_for(req)
     assert list(schema["properties"])[-3:] == [*two, "next"] and schema["required"] == list(schema["properties"])

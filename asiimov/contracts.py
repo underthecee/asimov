@@ -87,6 +87,9 @@ DROP_REASON = {
     "grudge": "I held a grudge against them",
 }
 GRUDGE = -600
+# Binding step keys on `a["override"]`: only discretionary activity overrides (`work`, `socialize`, etc.
+# without one of these keys) yield when a scheduled promise delivery or departure falls due.
+_BINDING_OVERRIDE_KEYS = ("contract", "vow", "mend", "relay", "owes", "asked", "talk", "good", "come")
 KEPT_WARMS = 50        # a kept word warms the one it was kept to, as a yes to an offer does
 BREACH_BASE = 100      # a broken word costs this much affinity, plus as much again per meal's price the wronged
 BREACH_MAX = 400       # side had already handed over, up to a theft's 400
@@ -680,11 +683,12 @@ class Contracts:
 
     def _promise_tail(self, who: str, give: dict, want: dict, later: dict, family: str, choice: str) -> str:
         """The answer's tail for a keyed offer with a promise in it (offer_tail's manner)."""
-        from .sim import SAYS_NEXT
+        from . import sim as S
         g, w = self._terms(give, want, later, True, said=True)
         said = f" {who} asks you for {w}." if not g else f" {who} promises you {g}." if not w \
             else f" {who} offers you {g} for {w}."
-        return said + (f" {who}'s family: {family}." if family else "") + " You answer them now." + choice + SAYS_NEXT
+        to = S.answer_to(who)
+        return said + (f" {who}'s family: {family}." if family else "") + f" You answer {to} now." + choice + S.says_next(to)
 
     def _promise_choice(self, held, why, name: str, give: dict, want: dict, later: dict, given: int,
                         refused: int) -> str:
@@ -1317,9 +1321,30 @@ class Contracts:
         rec = self._contract(holder["contract"])
         return rec is not None and self._rule_waits(a, rec, rec["clauses"][holder["clause"]])
 
+    @staticmethod
+    def _discretionary_override(a: dict) -> bool:
+        """True if `a["override"]` is a non-binding activity step (e.g. a turn's `work` or `socialize`)."""
+        from .sim import ACTIVITIES
+        ov = a["override"]
+        return (ov is not None and ov.get("do") in ACTIVITIES
+                and not any(k in ov for k in _BINDING_OVERRIDE_KEYS))
+
+    def _errand_free_or_discretionary(self, a: dict) -> bool:
+        """Outside work blocks and not held/sick, allowing non-work discretionary activity overrides to yield."""
+        ov = a["override"]
+        if ov is None:
+            return self._errand_free(a)
+        return ov.get("do") != "work" and not (
+            self._possessed(a) or self._in_work_block(a)
+            or str(a["id"]) in self.state.get("sick", {}).get("ill", {}))
+
+    def _preempt_discretionary(self, a: dict):
+        if self._discretionary_override(a):
+            self._end_step(a, "deliberate", False, "superseded")
+
     def _deliver_due(self, a: dict):
         """The rule that keeps a villager's word: from `window` ticks before a clause falls due, a villager with
-        no one-off step running, not sick and holding what it owes sets out to the one it owes, to hand it over
+        no binding one-off step running, not sick and holding what it owes sets out to the one it owes, to hand it over
         (a `deliver` errand, like a supply run or a tell's; a running intent waits). It goes in its own free time
         (Sim._errand_free), and from work only in the clause's last hour. Whether it means to is its nature's, one
         keyed roll per clause when the window opens (`weighed`). One that means to and holds less food than it
@@ -1327,11 +1352,11 @@ class Contracts:
         keep with `settle`; a body a player holds comes here only once it has been idle for an hour (Sim.step), and
         then sets out for what it owed before the player took it (_rule_waits)."""
         cfg = self._contract_params()
-        if cfg is None or a["override"] or not self._contracts() \
+        if cfg is None or (a["override"] and not self._discretionary_override(a)) or not self._contracts() \
                 or str(a["id"]) in self.state.get("sick", {}).get("ill", {}):
             return
         agents, tick = self.state["agents"], self.state["tick"]
-        free = self._errand_free(a)  # relay-1's gate for a rule's errand: its own time, outside a work block
+        free = self._errand_free_or_discretionary(a)  # relay-1's gate for a rule's errand: its own time, outside work
         for rec, i in self._owed(a["id"]):
             c = rec["clauses"][i]
             if c["kind"] == "come" or self._rule_waits(a, rec, c):  # G2: a come is walked by _vow_due
@@ -1353,6 +1378,7 @@ class Contracts:
                 return
             if b["asleep"] or not self._has(a, c["what"]):
                 continue
+            self._preempt_discretionary(a)
             eid = self._emit("deliver_due", "rule", a["id"], {"to": b["id"], "contract": rec["id"], "clause": i},
                              [rec["id"], c["weighed"]])
             a["override"] = {"do": "deliver", "target": b["id"], "left": c["due"] - tick, "event": eid,
@@ -1373,6 +1399,7 @@ class Contracts:
         if short <= 0 or c.get("fetched") or self.state["market_food"] < short \
                 or a["inv"]["coin"] - short * self._price() < c["what"].get("coin", 0):
             return False
+        self._preempt_discretionary(a)
         eid = self._emit("fetch_due", "rule", a["id"], {"to": c["to"], "contract": rec["id"], "clause": i, "food": short},
                          [rec["id"], c["weighed"]])
         left = DEFAULT_STEP_TICKS if c.get("owed") else min(DEFAULT_STEP_TICKS, c["due"] - tick)
@@ -2336,10 +2363,11 @@ class Contracts:
         from .sim import TICKS_PER_DAY
         cfg = self._contract_params()
         if cfg is None or (not cfg["vows"] and not self._talk_params()["sayback"]) \
-                or a["override"] or str(a["id"]) in self.state.get("sick", {}).get("ill", {}):
+                or (a["override"] and not self._discretionary_override(a)) \
+                or str(a["id"]) in self.state.get("sick", {}).get("ill", {}):
             return
         agents, tick, day = self.state["agents"], self.state["tick"], self.state["tick"] // TICKS_PER_DAY
-        free, rl = self._errand_free(a), self._relay()
+        free, rl = self._errand_free_or_discretionary(a), self._relay()
         for rec, i in self._owed(a["id"]):
             c = rec["clauses"][i]
             made = self.events[rec["id"]].data
@@ -2358,7 +2386,7 @@ class Contracts:
                     return  # plans-2b: short of the food it is to bring, it buys it first (71's leg); bring-fix
                     # (check 1 v4-4): never in the hour's last tick, which leaves the errand no tick to go
                 self._plan_go(a, b, rec, i)
-                if a["override"]:
+                if a["override"] and not self._discretionary_override(a):
                     return
                 continue
             if c["will"] and not c.get("parted"):  # it goes to them only once the two have parted: a promise to
@@ -2369,13 +2397,14 @@ class Contracts:
                     or (not free and tick < c["due"] - LAST_HOUR) \
                     or self._bed_near(b):
                 continue
+            self._preempt_discretionary(a)
             eid = self._emit("deliver_due", "rule", a["id"], {"to": b["id"], "contract": rec["id"], "clause": i},
                              [rec["id"], c["weighed"]])
             a["override"] = {"do": "seek", "target": b["id"], "left": min(rl["step_ticks"], max(1, c["due"] - tick)),
                              "event": eid, "vow": [rec["id"], i]}
             return
-        if not cfg["vows"]:
-            return  # relay's mend walks need a relay stake
+        if not cfg["vows"] or a["override"]:
+            return  # relay's mend walks need a relay stake and do not preempt a running override
         for m in self.state.get("contracts", {}).get("mending", []):
             b = self.events[m["breach"]]
             if "walk" not in m or b.actor != a["id"] or b.tick // TICKS_PER_DAY >= day:
@@ -2399,6 +2428,7 @@ class Contracts:
             return
         if "place" not in c and (b["asleep"] or to is None):
             return
+        self._preempt_discretionary(a)
         eid = self._emit("deliver_due", "rule", a["id"], {"to": b["id"], "contract": rec["id"], "clause": i,
                                                          **({"place": c["place"]} if "place" in c else {})},
                          [rec["id"], c["weighed"]])

@@ -11,11 +11,12 @@ from collections import defaultdict
 
 from . import acts as act_rec
 from .claims import COME_ASK, asks_come, day_name
+from .goods import bare
 from .memory import assemble_decide, prompt_hash
 from .minds import MindRequest
 from .sim_base import (
     ASK_WAIT_TICKS, LISTEN_TICKS, OCCASION_TICKS, SAY_MAX, SHARE_BASE, SHARE_KIN, SHARE_MAX, SUB, TALK_MOVES,
-    TICKS_PER_DAY, _clamp, _is_int, _quotable,
+    TICKS_PER_DAY, TRADE_INPUT, _clamp, _is_int, _quotable,
 )
 from .verbs import PLAYER_STEPS, WALK_ACTS
 
@@ -1115,6 +1116,39 @@ class Talk:
         p = self.state.get("player")
         return p is not None and t == p["agent"] and any(q["asker"] == a["id"] for q in p.get("asks", []))
 
+    def _ask_terms(self, a: dict, t: dict, action: str) -> dict:
+        """Exact item and coin price for a `trade` ask so logs, client UI, and prompts carry what was asked."""
+        if action != "trade":
+            return {}
+        if self._goods():
+            good = self._sold_to(a, t)
+            if good is not None:
+                return {"what": bare(good), "price": self._good_price(good)}
+        tr = self.state.get("stakes", {}).get("trade") or {}
+        return {"what": TRADE_INPUT.get(t["role"], "supplies"), "price": tr.get("price", 1)}
+
+    def _pending_ask_fact(self, a: dict, sp: dict) -> str:
+        """Fact of `a`'s unanswered ask to possessed `sp` for `answer` prompts (never `decide`)."""
+        p = self.state.get("player")
+        if p is None or p["agent"] != sp["id"]:
+            return ""
+        q = next((x for x in p.get("asks", [])
+                  if x["asker"] == a["id"] and x["action"] != "sayback" and x["until"] > self.state["tick"]), None)
+        if q is None:
+            return ""
+        act = q["action"]
+        if act == "trade":
+            return (f" You came to ask {sp['name']} to sell you 1 {q.get('what', 'supplies')} for"
+                    f" {q.get('price', 1)} coin, and have not yet heard their answer.")
+        if act in ("ask_food", "ask_kin"):
+            return f" You just asked {sp['name']} for 1 food, and have not yet heard their answer."
+        if act == "buy_from":
+            return f" You just offered {sp['name']} {self._price()} coin for 1 food, and have not yet heard their answer."
+        if act == SELL_TO:
+            return (f" You just offered to sell {sp['name']} 1 food for {q.get('price', self._price())} coin,"
+                    " and have not yet heard their answer.")
+        return ""
+
     def _hold_ask(self, a: dict, t: dict, action: str, eid: int) -> int:
         """An ask aimed at the player's body: logged as an `ask` the body witnesses, answered by the player
         (agree or decline) within ASK_WAIT_TICKS, or by its next other act or a release, when the body's own
@@ -1122,9 +1156,10 @@ class Talk:
         asks = self.state["player"].setdefault("asks", [])
         if any(q["asker"] == a["id"] for q in asks):
             return self._receipt(a, eid, action, False, "already asked", extra={"to": t["id"]})
-        qid = self._emit("ask", "rule", a["id"], {"action": action, "to": t["id"]}, [eid])
+        terms = self._ask_terms(a, t, action)
+        qid = self._emit("ask", "rule", a["id"], {"action": action, "to": t["id"], **terms}, [eid])
         asks.append({"asker": a["id"], "action": action, "event": qid, "src": eid,
-                     "until": self.state["tick"] + ASK_WAIT_TICKS})
+                     "until": self.state["tick"] + ASK_WAIT_TICKS, **terms})
         return qid
 
     def _settle_ask(self, q: dict, yes: int | None, parents=()) -> int:

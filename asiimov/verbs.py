@@ -237,6 +237,7 @@ VERBS = {
     # Only a rule starts these.
     "trade": _row(("rule",), "_trade", takes="person", needs=("reach", "coin"), kind="reach",
                   reasons=("supplied", "no coin", "refused", "time ran out", "none to sell"),  # none to sell: economy-1
+                  asked="wanted to buy supplies from you",
                   told={"supplied": ("routine", "{a} got {goods} from {who}, the {role}")}),
     # economy-1 step 3a: a villager whose maker had none to sell goes on to the market and buys at the goods stall
     # (Sim._goods_due starts a `shop` step that names the good; Sim._stall_buy settles it).
@@ -283,7 +284,7 @@ REASONS = {
     "taking them something": {"you": "you take them something"},
     "keeping away": {"you": "you keep away"},
     "carrying on": {"you": "you carry on"},
-    "supplied": {"you": "you buy what your work needs"},
+    "supplied": {"you": "you buy what your work needs", "to_you": "you sold them what they came for"},
     "not offered": {"you": "it wasn't possible any more by the time it came up"},
     "cooldown": {"you": "too soon after your last ask; wait a little"},
     "unknown target": {"you": "they aren't here any more", "by_them": "%s isn't here any more."},

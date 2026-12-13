@@ -824,7 +824,7 @@ def test_the_engine_writes_the_prompt_for_each_thing_a_hearing_can_find():
     for g, p in areq.told.items():
         # the request's own prompt with the reply rule and the one sentence changed, and nothing else
         assert p == areq.prompt.replace(GIVES_ANSWER_LINE, ANSWER_LINE).replace(yes, told[g])
-        assert "gives" not in p and p.endswith(S.SAYS_NEXT)
+        assert "gives" not in p and p.endswith(S.says_next(name))
         assert f"Today you have given {name} 0 food and refused them 0 times." in p
         assert "Nothing else changes hands in this talk: no coin, and nothing later." in p
     ans = next(e for e in sim.events if e.kind == "mind_answer" and e.actor == to)

@@ -17,8 +17,8 @@ const DOING := VerbWords.DOING
 const DOING_WHOM := VerbWords.DOING_WHOM
 const WHY := VerbWords.WHY
 const TO_YOU := VerbWords.TO_YOU
-const ANSWERS := ["gave", "sold", "refused", "kin gave food", "kin refused"]  # an ask's yes or no
-const ASKS_OF_YOU := ["ask_food", "ask_kin", "buy_from"]  # the acts aimed at you that your yes or no answers
+const ANSWERS := ["gave", "sold", "supplied", "refused", "kin gave food", "kin refused"]  # an ask's yes or no
+const ASKS_OF_YOU := ["ask_food", "ask_kin", "buy_from", "trade"]  # the acts aimed at you that your yes or no answers
 # What a villager did with your own act aimed at them, by name (%s): the outcome first, then the why.
 const BY_THEM := VerbWords.BY_THEM
 const ASKING := VerbWords.ASKING
@@ -328,9 +328,13 @@ static func _line(e: Dictionary, me: Dictionary, names: Dictionary, kinds := {})
 		"fire":
 			return "Fire! A family's food stores burn."
 		"ask":
-			var what: String = ASKED.get(str(d.get("action", "")), "asked you something")
+			if str(d.get("action", "")) == "trade" and d.has("what") and d.has("price"):
+				if d.get("to") != null and int(d["to"]) == me_id:
+					return "%s %s. %s, or not now?" % [a, ask_phrase(d), ask_verb(d)]
+				return "%s wanted to buy 1 %s from %s." % [a, str(d["what"]), _who(d.get("to"), me_id, names)]
+			var what: String = ask_phrase(d)
 			if d.get("to") != null and int(d["to"]) == me_id:
-				return "%s %s. Give, or not now?" % [a, what]
+				return "%s %s. %s, or not now?" % [a, what, ask_verb(d)]
 			return "%s %s." % [a, what.replace("you", _who(d.get("to"), me_id, names))]
 		"said":  # say-1: words spoken aloud, the player's own included; talk-1: and the chip it was said with
 			if not d.has("text"):  # reach-1: seen speaking, from too far to hear the words
@@ -739,14 +743,26 @@ static func plan(v: Dictionary, per_day: int, names := {}, free_body := false) -
 	return "\n".join(out)
 
 
+static func ask_phrase(d: Dictionary) -> String:
+	## Exact phrasing for a pending or logged ask aimed at you (shared by _line, asks, and Game.ask_prompt).
+	if str(d.get("action", "")) == "trade" and d.has("what") and d.has("price"):
+		return "wants to buy 1 %s from you for %d coin" % [str(d["what"]), int(d["price"])]
+	return ASKED.get(str(d.get("action", "")), "asked you something")
+
+
+static func ask_verb(d: Dictionary) -> String:
+	## Action verb for answering a pending ask (`Sell` for trade buys, `Give` for food asks/offers).
+	return "Sell" if str(d.get("action", "")) == "trade" else "Give"
+
+
 static func asks(v: Dictionary, names: Dictionary, secs_per_tick: float) -> String:
 	## Asks waiting on this villager's answer (player-ask-1), with how long is left. talk-1 (design §2.4): left
 	## unanswered while you play, it's a no; only a body you've left idle answers by its habits.
 	var out := []
 	for q in v.get("asks", []):
 		var left := int(q["until"]) - int(v["tick"])
-		out.append("[color=#f0c060][b]%s %s.[/b]%s\nGive, or not now? You have %d tick%s (about %ds); no answer counts as not now.[/color]"
-				% [q["name"], ASKED.get(str(q["action"]), "asked you something"), said(q), left, "" if left == 1 else "s",
+		out.append("[color=#f0c060][b]%s %s.[/b]%s\n%s, or not now? You have %d tick%s (about %ds); no answer counts as not now.[/color]"
+				% [q["name"], ask_phrase(q), said(q), ask_verb(q), left, "" if left == 1 else "s",
 				int(left * secs_per_tick)])
 	return "\n".join(out)
 
