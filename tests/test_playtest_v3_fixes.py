@@ -1,4 +1,4 @@
-"""End-to-end regression tests for the four playtest v3 fixes (Engine 135)."""
+"""End-to-end regressions for playtest v3 and relay preemption."""
 import json
 
 import pytest
@@ -205,6 +205,42 @@ def test_bug1_deliver_due_preempts_discretionary_and_spares_binding(tmp_path, mo
     assert not any(e.kind == "breach" and e.actor == 1 for e in sim.events)
     sim.finish()
     assert replay(sim.events).state_hash() == sim.state_hash()
+
+
+def test_tell_preempts_repeated_discretionary_steps():
+    from test_relay3 import asked, of
+
+    sim, _, courier, _, evs = asked()
+    tell, = of(evs, "tell")
+    check = Checker(sim)
+    chosen = []
+    while sim.state["tick"] < 3 * TICKS_PER_DAY:
+        # Renew the choice before it runs out, leaving all binding steps (including the answer) alone.
+        step = courier["override"]
+        if not courier["asleep"] and (not step or sim._discretionary_override(courier) and step["left"] == 1):
+            chosen.append(sim.state["tick"])
+            sim._resolve(courier, {"action": "socialize"}, tell.id)
+        bad = check.step([])
+        assert not bad, bad
+        if of(sim.events[tell.id:], "told", "lapsed"):
+            break
+    outcome = of(sim.events[tell.id:], "tell_due", "told", "lapsed")
+    assert [e.kind for e in outcome] == ["tell_due", "told"]
+    due, told = outcome
+    assert chosen == [due.tick] and tell.id in told.parents
+    assert told.tick - due.tick <= sim._relay()["step_ticks"]
+
+
+def test_come_preempts_socializing_but_waits_for_work():
+    from test_relay3b import YES, told_no
+
+    sim, _, _, visitor, _, told = told_no(YES)
+    sim._resolve(visitor, {"action": "work"}, told.id)
+    sim._come_due(visitor)
+    assert visitor["override"]["do"] == "work"
+    sim._resolve(visitor, {"action": "socialize"}, told.id)
+    sim._come_due(visitor)
+    assert visitor["override"]["come"] == visitor["comes"][0]["event"]
 
 
 def test_bug2_pending_ask_terms_and_mind_answer_awareness(tmp_path, monkeypatch):

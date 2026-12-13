@@ -131,7 +131,8 @@ def test_a_sleeping_body_gets_up_at_the_possess_and_no_plan_is_asked():
     assert b["asleep"] and ("receipt", "asleep") in [(k, w) for _, k, w in forced(sim, b["id"], e0)]
 
 
-def test_a_reflection_out_when_the_player_takes_the_body_folds_its_day_and_leaves_it_up():
+@pytest.mark.parametrize("act", [WAVE, {"kind": "act", "action": "go_to", "place": "woods"}], ids=["wait", "walk"])
+def test_a_reflection_out_when_the_player_takes_the_body_folds_its_day_and_leaves_it_up(act):
     """pace-2: in a held world with a player in it a reflection flies for two ticks. A body taken in those two ticks is
     the player's at once; when its reflection lands, its day is folded into memory as any night's and it is up."""
     sim = world(talk=PRIVATE, seed=1, n=40)
@@ -148,11 +149,18 @@ def test_a_reflection_out_when_the_player_takes_the_body_folds_its_day_and_leave
     a, check, e0 = sim.state["agents"][to], Checker(sim), len(sim.events)
     assert check.step([{"kind": "possess", "agent": to}]) == []
     while sim.state["tick"] <= flight["due"]:
-        assert check.step([WAVE]) == []
+        assert check.step([act]) == []
         assert not a["asleep"]
     mine = [e for e in sim.events[e0:] if e.actor == to and e.kind in ("mind_reflect", "sleep", "wake")]
     assert [e.kind for e in mine] == ["mind_reflect", "sleep", "wake"]
     assert mine[2].parents == [mine[1].id] and mine[2].data["free"] == 1 and a["recent"] == []
+    if act["action"] == "go_to":
+        assert mine[2].data["place"] is a["place"] is None
+        assert a["route"]["to"] == a["override"]["place"] == act["place"] and a["activity"] == "visit"
+        arrival = a["route"]["arrive"]
+        while sim.state["tick"] <= arrival:
+            assert check.step([]) == []
+        assert a["place"] == act["place"] and a["route"] is None
     assert [e.data["ok"] for e in sim.events[e0:] if e.actor == to and e.kind == "receipt"] and all(
         e.data["ok"] for e in sim.events[e0:] if e.actor == to and e.kind == "receipt")
     sim.finish()

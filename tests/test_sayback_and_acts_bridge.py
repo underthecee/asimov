@@ -1,5 +1,4 @@
 """Player promises require a separate, witnessed yes. No model, manual state edits or network."""
-import hashlib
 import json
 from copy import deepcopy
 
@@ -15,6 +14,7 @@ from asiimov.replay import replay
 from asiimov.sim import Sim, TICKS_PER_DAY
 from asiimov.sim_twoway import TW_WHY
 from test_twoway import CHAT, Reader, of, promise, stakes
+from test_world import log_digest_as
 
 LINE = "I'll bring you 2 coin at the market tomorrow at noon"
 COIN = promise("coin", count="2", day="tomorrow", hour="12", where="the market")
@@ -277,7 +277,7 @@ def test_sayback_off_log():
     for msg in (LINE, None, None, "yes", None, None, None):
         step(sim, msg)
     # Engine 135 records trade terms and names the addressee in both answers even with sayback off.
-    assert hashlib.sha256(complete(sim)).hexdigest() == "e2e4a198917e03af25c7a75a7bc6baedad9eaff1b0cf2ae227a285bfc5edb765"
+    assert log_digest_as(complete(sim), "135") == "e2e4a198917e03af25c7a75a7bc6baedad9eaff1b0cf2ae227a285bfc5edb765"
 
 
 @pytest.mark.parametrize("act,by,what,slots,words", [

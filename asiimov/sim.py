@@ -332,7 +332,7 @@ def deliberate_ask(offer, price: int = FOOD_PRICE) -> str:
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "135"  # commitment preemption, pending-ask awareness, explicit addressee naming
+ENGINE_VERSION = "136"  # typed standing, relay preemption, observers after apply, movement during reflection
 # 133 = Breach voids, a breach names the meeting clause it leaves void.
 # 132 = R4, a villager says back a newly booked promise while the conversation is still current.
 # 131 (automatic, main + 1 at merge; provisional, after held body = 130) = player symmetry, the player's own give pays what its body owes; Steering 2026-12-11 16:15Z (plan/three-cores-steering.md), keyed on nothing, after part B (whose rule Steering made general at 16:13Z, however the give arose). The player's give, by chip or by a typed line the `hands` reading reads as a gift made now, of a good its body owes the one it hands it to is paid toward that debt as a villager's is (Contracts._pay): the debt `settle` would pick of that good; partial payments add up; what is past it is a gift. A typed give of exactly what `settle` would hand stays that settle (typed-acts' rule, Steering 2026-12-10 14:52Z), its outcome as before. A line read as paying something back (`owed` yes) still moves nothing (its read failed). The listener's answer says what paid the debt, in the ledger's words (sim_typed.gift_said: how much, toward which promise's goods, what is still owed, what past it is a gift): a typed give's, a typed settle's (its tail said "handed you" before) and a chip's that the words after it speak of. invariants.Debts follows two-way clauses and broken promises to come too, so Debts.settle is settle's pick from the log: paid_violations holds a typed give of exactly settle's goods to that settle, and typed_violations leaves a paid give's ledger rule to it. Part B's first cut kept a held body's give a gift.
@@ -606,6 +606,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         self.order = order
         self.workers = workers  # concurrent mind calls per tick; never changes the log
         self.pending: dict[int, tuple] = {}  # agent id -> (request, parents, prompt tokens, apply)
+        self._observers: list = []  # local mind callbacks in emission order, including delayed replies and retries
         self.player_pending: dict[int, tuple] = {}  # agent id -> a player act to apply in _commit (no mind call)
         self._own_tiles: dict[str, list] = {}  # place -> its own tiles, filled as bodies stand there (derived from the map)
         self.decides: dict[int, tuple] = {}  # text-1: listener id -> (request, parents, prompt tokens, data, apply)
@@ -1262,15 +1263,17 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         for eid in shadow:
             req, reply = interps[eid]
             self._interp_land(req, reply, _parse(reply))
+        # Apply the whole batch before a sidecar can fail. Detach first so a callback is never run twice.
+        observers, self._observers = self._observers, []
+        for observe in observers:
+            observe()
 
     def _emit_mind(self, req: MindRequest, reply, data: dict, parents, prompt_tokens: int) -> int:
         eid = self._emit(f"mind_{req.kind}", "mind", req.agent_id, data, parents, mind={
             "model": reply.model, "prompt_hash": req.prompt_hash, "prompt_tokens": prompt_tokens,
             "output_tokens": tokens(reply.raw_output), "sampling": reply.sampling,
             "finish_reason": reply.finish_reason, "raw_output": reply.raw_output})
-        # Every reply reaches this point in _commit's acting order, including delayed calls and retries.
-        for observe in reply.on_commit:
-            observe()
+        self._observers.extend(reply.on_commit)
         return eid
 
     # ------------------------------------------------------------------ views
@@ -1708,15 +1711,20 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         # Today's plan ends with today: left in place, the next wake prompt showed it as "Today's plan"
         # and 86% of 4B plans copied it (engine 3).
         a["plan"] = []
-        a["asleep"], a["slept_at"] = True, tick
-        a["activity"], a["place"], a["override"] = "sleep", a["home"], None
+        # A player may have taken the body and started moving since this reflection was filed.
+        # Fold the old day without interrupting the player's current step or moving the body home.
+        free = self._free(a)
+        a["slept_at"] = tick
+        if not free:
+            a["asleep"] = True
+            a["activity"], a["place"], a["override"] = "sleep", a["home"], None
         a.pop("drawn", None)  # come-timing: a draw made while the reflection was in flight (65) ends with the day too
         sid = self._emit("sleep", "rule", a["id"], {"promoted": len(promoted), "rejected": rejected,
                                                        "unknown_person": unknown,
                                                        **({"refs": [[[x["c"], x["k"]] for x in r] for r in links]}
                                                           if any(links) else {})}, [eid])
         self._schedule_wake(a, tick)
-        if self._free(a):  # free-body: its reflection was out when the player took it; the day is folded, the body is up
+        if free:
             self._rouse(a, sid)
 
     def _running(self, a: dict):

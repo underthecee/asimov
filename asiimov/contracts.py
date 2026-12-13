@@ -1321,15 +1321,6 @@ class Contracts:
         return (ov is not None and ov.get("do") in ACTIVITIES
                 and not any(k in ov for k in _BINDING_OVERRIDE_KEYS))
 
-    def _errand_free_or_discretionary(self, a: dict) -> bool:
-        """Outside work blocks and not held/sick, allowing non-work discretionary activity overrides to yield."""
-        ov = a["override"]
-        if ov is None:
-            return self._errand_free(a)
-        return ov.get("do") != "work" and not (
-            self._possessed(a) or self._in_work_block(a)
-            or str(a["id"]) in self.state.get("sick", {}).get("ill", {}))
-
     def _preempt_discretionary(self, a: dict):
         if self._discretionary_override(a):
             self._end_step(a, "deliberate", False, "superseded")
@@ -1348,7 +1339,7 @@ class Contracts:
                 or str(a["id"]) in self.state.get("sick", {}).get("ill", {}):
             return
         agents, tick = self.state["agents"], self.state["tick"]
-        free = self._errand_free_or_discretionary(a)  # relay-1's gate for a rule's errand: its own time, outside work
+        free = self._errand_free(a)
         for rec, i in self._owed(a["id"]):
             c = rec["clauses"][i]
             if c["kind"] == "come" or self._rule_waits(a, rec, c):  # G2: a come is walked by _vow_due
@@ -2354,7 +2345,7 @@ class Contracts:
                 or str(a["id"]) in self.state.get("sick", {}).get("ill", {}):
             return
         agents, tick, day = self.state["agents"], self.state["tick"], self.state["tick"] // TICKS_PER_DAY
-        free, rl = self._errand_free_or_discretionary(a), self._relay()
+        free, rl = self._errand_free(a), self._relay()
         for rec, i in self._owed(a["id"]):
             c = rec["clauses"][i]
             made = self.events[rec["id"]].data

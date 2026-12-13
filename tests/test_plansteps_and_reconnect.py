@@ -1,5 +1,4 @@
 """Zero-cost encounter decisions with real deliberations, receipts and delayed turns."""
-import hashlib
 import json
 from collections import Counter
 from dataclasses import replace
@@ -16,6 +15,7 @@ from asiimov.replay import replay
 from asiimov.rng import Rng
 from asiimov.sim import DEFAULT_STAKES, Sim, TICKS_PER_DAY as DAY
 from asiimov.sim_living import FEEL_TALK, living_check, living_stake
+from test_world import log_digest_as
 
 
 def reply(**fields):
@@ -309,7 +309,7 @@ def test_four_days(tmp_path, seed, order, steps, proactive):
     assert any(e.kind == "trigger" and e.data.get("when") == "step" for e in events) == steps
     if (seed, order, steps, proactive) == (17, "id", False, False):
         # Engine 135: fetching promised food preempts a discretionary step at tick 354 with both keys off.
-        assert hashlib.sha256((tmp_path / "full/events.jsonl").read_bytes()).hexdigest() == (
+        assert log_digest_as((tmp_path / "full/events.jsonl").read_bytes(), "135") == (
             "35c2fb1f17b7f58ab867be4e4eaf4061b9d7eea3c7e4632685b1e821cf1dcc2d")
 
 

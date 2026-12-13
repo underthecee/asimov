@@ -120,8 +120,9 @@ class Player:
         possess, or the sleep its own reflection, out when the player took it, landed as). No plan is asked: the
         day is the player's. What a day's plan would be cited for (work's produce, a habit's step once it is
         released) cites this wake: a body taken before its first morning has no plan event at all."""
-        a["asleep"] = False
-        a["activity"] = "home"
+        if a["asleep"]:  # A reflection landing after possession finds the player already awake.
+            a["asleep"] = False
+            a["activity"] = "home"
         # its own clock is kept: the day it was woken into ends at the bedtime its own morning would have set
         a["sleep_tick"] = max(self.state["tick"], a["wake_tick"]) + self._awake_ticks(a)
         a["plan_event"] = self._emit("wake", "rule", a["id"], {"place": a["place"], "free": 1}, [cause])
