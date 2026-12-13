@@ -110,7 +110,7 @@ def stall_cmd(stall_s: int, every: int = 30, mark: str = STALL_MARK) -> str:
             f'echo "asiimov: weight download stalled $still s at $sz bytes, restarting the server once"; '
             f"date +%s > {mark}; "
             f"for p in $(pgrep -f 'vllm serve'); do "
-            f'case "$(tr \'\\0\' \' \' < /proc/$p/cmdline 2>/dev/null)" in bash*|sh*|/bin/bash*|/bin/sh*|/usr/bin/bash*|/usr/bin/sh*) ;; *) kill $p;; esac; '
+            'case "$(ps -p "$p" -o comm= 2>/dev/null)" in ""|*sh) ;; *) kill "$p";; esac; '
             f"done; still=0; fi; "  # keep watching: a PID 1 that ignores the kill still meets the second freeze
             f'if [ $still -ge {stall_s} ]; then echo "asiimov: weight download stalled $still s at $sz bytes, terminating"; '
             f"while true; do echo {b64} | base64 -d | python3; sleep 60; done; fi; done) & ")
