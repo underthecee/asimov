@@ -12,6 +12,7 @@ from dataclasses import asdict
 from . import acts
 from .claims import day_name
 from .events import canonical
+from .facts import Between, asks_by
 from .interpret import (EARLIER, GOODS, INTERPRET_LINE, INTERPRET_REPLY, NO_PLACE, OFF_LIST, PLACE_WORDS, home,
                         interpret_prompt, interpret_read, places, standing_words)
 from .memory import prompt_hash, tokens
@@ -51,39 +52,33 @@ class Interpret:
         hour = str((when % TICKS_PER_DAY) // 6) if at is not None else "not said"
         return {"where": where, "day": day, "hour": hour}
 
-    def _interp_standing(self, speaker: dict, listener: dict) -> list[str]:
+    def _interp_standing(self, f: Between, speaker: dict, listener: dict) -> list[str]:
         """What stands between the two as the line is said, in the engine's words (interpret.standing_words): an ask
         or a quote of the villager's standing with the player's body, and every open clause between them."""
-        p, items = self.state.get("player") or {}, []
-        body, villager = (speaker, listener) if p.get("agent") == speaker["id"] else (listener, speaker)
-        for q in p.get("asks", []):
-            if q["asker"] != villager["id"]:
-                continue
-            side = "speaker" if q["asker"] == speaker["id"] else "listener"
-            if q["action"] == "sell_to":  # the two-step buy: the villager's quote
-                items.append({"kind": "quote", "by": side, "what": "food", "count": 1, "price": q["price"] - q.get("paid", 0)})
-            elif q["action"] in ASK_FOOD:
+        items = []
+        body, villager = (speaker, listener) if f.body == speaker["id"] else (listener, speaker)
+        for q in asks_by(f, villager["id"]):
+            side = "speaker" if q.asker == speaker["id"] else "listener"
+            if q.action == "sell_to":  # the two-step buy: the villager's quote
+                items.append({"kind": "quote", "by": side, "what": "food", "count": 1, "price": q.price - q.paid})
+            elif q.action in ASK_FOOD:
                 items.append({"kind": "ask", "by": side, "what": "food", "count": 1})
-            elif q["action"] in YESNO_ASKS:
-                items.append({"kind": "asked", "by": side, "words": YESNO_ASKS[q["action"]].format(
+            elif q.action in YESNO_ASKS:
+                items.append({"kind": "asked", "by": side, "words": YESNO_ASKS[q.action].format(
                     who=body["name"], price=self._price())})
-        for rec in self._between(speaker["id"], listener["id"]) if self._contract_params() is not None else []:
-            for c in rec["clauses"]:
-                if c["state"] != "open":
-                    continue
-                side = "speaker" if c["by"] == speaker["id"] else "listener"
-                slots = self._interp_slots(c.get("at") if c.get("tw") != "soon" else None,
-                                           c["due"] if c["due"] is not None else self.state["tick"],
-                                           c.get("place"), speaker, listener)
-                if c.get("tw") in ("day", "soon"):  # two-way: a day's waking hours name no hour, and G2's window no day
-                    slots["hour"] = "not said"
-                    if c["tw"] == "soon":
-                        slots["day"] = "not said"
-                if c["kind"] == "come":
-                    items.append({"kind": "promise", "by": side, "what": "visit", "count": 1, **slots})
+        for c in f.clauses if f.contracts else ():
+            side = "speaker" if c.by == speaker["id"] else "listener"
+            slots = self._interp_slots(c.at if c.tw != "soon" else None, c.due, c.place, speaker, listener)
+            if c.tw in ("day", "soon"):
+                slots["hour"] = "not said"
+                if c.tw == "soon":
+                    slots["day"] = "not said"
+            if c.kind == "come":
+                items.append({"kind": "promise", "by": side, "what": "visit", "count": 1, **slots})
+            else:
                 for g in GOODS:
-                    if c["kind"] != "come" and c["what"].get(g):
-                        items.append({"kind": "promise", "by": side, "what": g, "count": c["what"][g], **slots})
+                    if c.what.get(g):
+                        items.append({"kind": "promise", "by": side, "what": g, "count": c.what[g], **slots})
         return [self._interp_words(i, speaker["name"], listener["name"]) for i in items]
 
     @staticmethod
@@ -103,8 +98,9 @@ class Interpret:
         m = (tick % TICKS_PER_DAY) * 10
         now = f"{day_name(tick, TICKS_PER_DAY)}, {m // 60:02d}:{m % 60:02d}"
         wide = attempt == INTERPRET_LINE and self._talk_params()["sayback"]
+        f = self._facts(speaker["id"], listener["id"])
         prompt = interpret_prompt(speaker["name"], listener["name"], line, before,
-                                  self._interp_standing(speaker, listener), now, where, m // 60, legacy=not wide)
+                                  self._interp_standing(f, speaker, listener), now, where, m // 60, legacy=not wide)
         view = {"interpret": {"line": eid, "speaker": speaker["id"], "listener": listener["id"], "where": where}}
         if wide:
             view["interpret"]["sayback"] = 1

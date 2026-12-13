@@ -18,6 +18,7 @@ of this. The methods are a mixin of Sim so the hooks in sim.py stay a few lines 
 import re
 
 from .claims import day_name, day_number
+from .facts import Between, Breach, OwnWord, between, comes_owed, freeze, goods_owed, owed, owed_all, own_word, wronged
 from .lexicon import day_carried, hours_carried, unclip
 
 # core-outcome (Steering 2026-12-11 04:52Z): a core memory speaks of a promise between its author and someone it names
@@ -131,7 +132,7 @@ LATER_WHY = {"broke word": "they have broken their word before",
 # each other nothing. "Every yes of yours was handed over at once" read to 32B as a deal it had paid off (23 of 72,
 # I7) and stood in plain tails on main until 81 (r056: "as we had arranged", with no yes at all); the pair-record
 # wording L50 confirmed (0 of 72) says only what the record holds between the two. Where the speaker broke its word
-# to the listener and hasn't made good, a promise is still owed between them, and _tail_owed says the side instead.
+# to the listener and hasn't made good, a promise is still owed between them, and _standing names only the side that owes nothing.
 OWE_NOTHING = " No promise stands between you and them, so you owe them nothing."
 # text-1's held no to a line (sim.typed_choice), and what it becomes while the listener owes the speaker something
 HELD_NO = "you won't give them food. If they ask, tell them no."
@@ -599,6 +600,21 @@ class Contracts:
                if c["state"] == "open" and c["by"] == by and to in (None, c["to"])]
         return sorted(out, key=lambda x: (x[0]["clauses"][x[1]]["due"], x[0]["id"], x[1]))
 
+    def _breach_row(self, bid: int) -> Breach:
+        b = self.events[bid]
+        d, made = b.data, self._breach_clause(bid)
+        return Breach(bid, b.actor, d["to"], d["contract"], d["clause"], made["kind"], bool(d.get("owed")),
+                      freeze(d.get("owed") or {}), freeze(made.get("what") or {}),
+                      freeze(self._still_owed(bid) if "owed" in d else {}),
+                      bool(self._payments(d["contract"], d["clause"])), freeze(made))
+
+    def _facts(self, a: int, b: int) -> Between:
+        ids = self._unmended(a, b) + self._unmended(b, a)
+        return between(self.state, tuple(self._breach_row(i) for i in ids), a, b)
+
+    def _own_facts(self, a: int) -> OwnWord:
+        return own_word(self.state, tuple(self._breach_row(i) for i in self._unmended(a)), a)
+
     def _core_link(self, a: dict, line: str, since: int) -> list:
         """core-outcome (Steering 2026-12-11 04:52Z, plan/living-main-steering.md): the clauses of promise a core line
         a reflection promotes speaks of. Steering found a loan remembered without its payment (Ritaro's dawn, seed
@@ -714,38 +730,30 @@ class Contracts:
                 + " ".join(x[0].upper() + x[1:] + "." for x in now + owed)
         else:
             text = " You have already made up your mind: you turn it down. Tell them no."
-        return text + talk_record_line(name, given, refused).replace(OWE_NOTHING, "") + CLOSE
+        return text + talk_record_line(name, given, refused, standing="") + CLOSE
 
-    def _tail_owed(self, a: dict, sp: dict, tail: str) -> str:
-        """An answer's tail in a world that holds promises: where a clause is open between the two, the record
-        line's "you owe them nothing" gives way to what is owed, each way, and to "nothing" said of the side that
-        owes nothing. A held no to the speaker's line is then a no to anything beyond what the listener owes them:
-        "you won't give them food" beside its own promise of food reads as calling the promise off (the words
-        read, 5 of 24). met-truth (realness check 1): nothing says a side owes nothing while it broke its word to
-        the other and hasn't made good; that line is dropped, and no words are put in its place. record-lines (c):
-        nor does a tail say no promise stands between the two while the speaker's broken word to the listener does;
-        it says only that the listener owes nothing. Any other tail is untouched."""
-        if self._contract_params() is None or OWE_NOTHING not in tail:
-            return tail
-        mine = [f"You owe {sp['name']} {x}." for x in self._owed_said(a["id"], sp["id"])]
-        theirs = [f"{sp['name']} owes you {x}." for x in self._owed_said(sp["id"], a["id"])] + self._tw_comes(sp, a)
-        unheld = "".join(" " + x for x in self._tw_unheld_said(a, sp))  # two-way: and why a promise held nothing
-        i_broke, they_broke = self._wronged(sp, a["id"]), self._wronged(a, sp["id"])
+    def _standing(self, f: Between, a: dict, sp: dict) -> tuple[str, str]:
+        """The record's standing and its unheld suffix. Never deny an unmended breach."""
+        if not f.contracts:
+            return OWE_NOTHING, ""
+        i, j = a["id"], sp["id"]
+        mine = [f"You owe {sp['name']} {x}." for x in self._owed_said(f, i, j)]
+        theirs = [f"{sp['name']} owes you {x}." for x in self._owed_said(f, j, i)] + self._tw_comes(f, sp, a)
+        unheld = "".join(" " + x for x in self._tw_unheld_said(f, a, sp))
+        i_broke, they_broke = wronged(f, j, i), wronged(f, i, j)
         if not (mine or theirs):
-            if i_broke:
-                return tail.replace(OWE_NOTHING, unheld)
-            # record-lines (c): "no promise stands between you and them" is false while the speaker's broken word to
-            # the listener stands unmended (contract-1d's reason for "no deal stands between us"); the side that owes
-            # nothing is said, as below
-            return tail.replace(OWE_NOTHING, f" You owe {sp['name']} nothing.{unheld}") if they_broke \
-                else tail.replace(OWE_NOTHING, OWE_NOTHING + unheld) if unheld else tail
-        if mine:
-            tail = tail.replace(HELD_NO, HELD_NO_OWING)
+            nothing = "" if i_broke else f" You owe {sp['name']} nothing." if they_broke else OWE_NOTHING
+            return nothing + unheld, unheld
         said = mine + ([STANDS] if mine else [] if i_broke else [f"You owe {sp['name']} nothing."]) \
             + (theirs or ([] if they_broke else [f"{sp['name']} owes you nothing."]))
-        return tail.replace(OWE_NOTHING, " " + " ".join(said) + unheld)
+        return " " + " ".join(said) + unheld, unheld
 
-    def _own_promises(self, a: dict) -> list | None:
+    def _nothing_stands(self, f: Between, a: dict, sp: dict) -> bool:
+        i, j = a["id"], sp["id"]
+        return not (goods_owed(f, i, j) or goods_owed(f, j, i) or any(c.tw for c in comes_owed(f, j, i))
+                    or wronged(f, j, i) or wronged(f, i, j))
+
+    def _own_promises(self, w: OwnWord, a: dict) -> list | None:
         """own-promises (Steering 2026-12-08 08:15Z, after the real-minds rerun on 78): the lines of an answer's
         "# My promises" section, what `a` itself owes anyone under open clauses and the words it broke to anyone and
         hasn't made good, newest first, up to PROMISES_SHOWN, in contract-1's words; empty where there is none, and
@@ -754,44 +762,32 @@ class Contracts:
         owe each other, so "Do you owe anyone anything?" got "no" beside a clause open to someone else (2 of the
         rerun's misses). No reading of the line."""
         from .sim import offer_side
-        if self._contract_params() is None:
+        if not w.contracts:
             return None
         agents, items = self.state["agents"], []
-        for r, i in self._owed(a["id"]):
-            c, w = r["clauses"][i], agents[r["clauses"][i]["to"]]["name"]
-            due = "when we next meet" if c.get("owed") else self._due(c["due"], said=True)
-            items.append((r["id"], f"I promised to {self._plan_verb(c, w)} {self._plan_x(c, True)}." if "at" in c and not c.get("owed")
-                          else f"I promised to come and find {w} {due}." if c["kind"] == "come"
-                          else f"I owe {w} {offer_side(c['what'])} {due}."))
-        for bid in self._unmended(a["id"]):  # own-promises-2: every word it broke and hasn't made good, to anyone
-            b, w = self.events[bid], agents[self.events[bid].data["to"]]
-            c = self.events[b.data["contract"]].data["clauses"][b.data["clause"]]
-            due = self._plan_x(c)
-            paid = self._payments(b.data["contract"], b.data["clause"])  # part B: gives that paid part of it
-            left = self._still_owed(bid) if paid else None
-            items.append((bid, f"I broke my word to {w['name']}: I didn't go to find them {due} as I promised, and "
-                               "I haven't made good." if c["kind"] == "come" else
-                          f"I broke my word to {w['name']}: I didn't hand them the {offer_side(b.data['owed'])} I "
-                          f"promised {due}, and I haven't made good." if not paid else
-                          f"I broke my word to {w['name']}: I didn't hand them the {offer_side(b.data['owed'])} I "
-                          f"promised {due}, and I still owe them {offer_side(left)} of it."))
+        for c in owed_all(w):
+            name = agents[c.to]["name"]
+            due = "when we next meet" if c.carried else self._due(c.due, said=True)
+            items.append((c.contract, f"I promised to {self._plan_verb(c.terms, name)} {self._plan_x(c.terms, True)}."
+                          if c.timed and not c.carried else f"I promised to come and find {name} {due}."
+                          if c.kind == "come" else f"I owe {name} {offer_side(c.what)} {due}."))
+        for b in w.breaches:
+            name, due = agents[b.to]["name"], self._plan_x(b.terms)
+            missed = (f"go to find them {due} as I promised" if b.kind == "come" else
+                      f"hand them the {offer_side(b.owed)} I promised {due}")
+            end = f"I still owe them {offer_side(b.left)} of it." if b.paid else "I haven't made good."
+            items.append((b.event, f"I broke my word to {name}: I didn't {missed}, and {end}"))
         items.sort(key=lambda x: -x[0])
         lines = [t for _, t in items[:PROMISES_SHOWN]]
         if len(items) > PROMISES_SHOWN:
             lines.append(f"And {len(items) - PROMISES_SHOWN} more.")
         return lines
 
-    def _owe_settled(self, a: dict, sp: dict, tail: str) -> tuple | None:
-        """contract-1c: (the tail, the field) an answer to `sp`'s typed line takes where a reading finds that the line
-        claims `a` owes `sp` something; None where no reading is asked: a world without promises, a speaker no player
-        holds, or a tail without 55's "you owe them nothing", which is any where a promise is open between the two."""
-        if self._contract_params() is None or not self._possessed(sp) or OWE_NOTHING not in tail:
-            return None
-        if self._owed(a["id"], sp["id"]) or self._broken_to(sp, a["id"]) is not None:
-            return None  # a debt the record holds: never settled as nothing
-        if self._broken_to(a, sp["id"]) is not None:  # contract-1d: nor where the speaker broke its word to the
-            return None  # listener and hasn't made good: "no deal stands between us" would be false (third AI session)
-        return tail.replace(OWE_NOTHING, OWE_CLAIMED), [OWE_SETTLED[0], OWE_SETTLED[1].format(who=sp["name"])]
+    def _owe_settled(self, f: Between, a: dict, sp: dict) -> list | None:
+        """The settled field for a typed claim only where the ledger can truthfully deny it."""
+        if f.contracts and self._possessed(sp) and self._nothing_stands(f, a, sp) and not owed(f, a["id"], sp["id"]):
+            return [OWE_SETTLED[0], OWE_SETTLED[1].format(who=sp["name"])]
+        return None
 
     def _kept_to(self, a: dict, sp: dict):
         """contract-2b: the latest promised clause `a` handed `sp` (its `kept`, or the `mended` that made good one it
@@ -804,23 +800,19 @@ class Contracts:
                 return e
         return None
 
-    def _owed_said(self, by: int, to: int) -> list:
+    def _owed_said(self, f: Between, by: int, to: int) -> list:
         """What `by` owes `to` under open clauses, each as it is said: "5 coin by noon tomorrow". A clause that
         kept missing has no due time left: it is handed over "when you next meet"."""
         from .sim import offer_side
-        return [f"{offer_side(r['clauses'][i]['what'])} "
-                + ("when you next meet" if r["clauses"][i].get("owed") else self._plan_x(r["clauses"][i], True))
-                for r, i in self._owed(by, to) if r["clauses"][i]["kind"] != "come"]  # G2: H3's field says a come
+        return [f"{offer_side(c.what)} " + ("when you next meet" if c.carried else self._plan_x(c.terms, True))
+                for c in goods_owed(f, by, to)]
 
-    def _owed_state(self, a: dict, sp: dict, tail: str) -> list | None:
-        """The field a later talk's answer opens with (OWED_TO): [name, what the speaker owes the listener], where
-        the tail states that debt; None anywhere else."""
-        if self._contract_params() is None:
+    def _owed_state(self, f: Between, a: dict, sp: dict, stated: bool) -> list | None:
+        """Open with the speaker's debt only when the builder states it in the answer."""
+        if not f.contracts or not stated:
             return None
-        owed = self._owed_said(sp["id"], a["id"])
-        if not owed or any(f"{sp['name']} owes you {x}." not in tail for x in owed):
-            return None
-        return [OWED_TO, " and ".join(owed)]
+        debts = self._owed_said(f, sp["id"], a["id"])
+        return [OWED_TO, " and ".join(debts)] if debts else None
 
     # ------------------------------------------------------------------ making one
     def _later_limit(self, a: dict, t: dict, later: dict, landing: bool = False) -> str | None:

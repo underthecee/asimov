@@ -12,6 +12,7 @@ from .claims import (
     cut as cut_quote,
 )
 from .memory import named_people
+from .facts import Between, drawn_for
 from .sim_base import (
     LISTEN_TICKS, OCCASION_TICKS, SAY_MAX, TICKS_PER_DAY, _clamp, _is_int, _quotable, offer_empty, offer_side,
 )
@@ -569,14 +570,14 @@ class Claims:
         self._note(x["id"], f"mean to go and find {asker['name']}, who asked for me")
         return "yes"
 
-    def _come_facts(self, a: dict, sp: dict) -> str:
+    def _come_facts(self, f: Between, a: dict, sp: dict) -> str:
         """relay-3b (A): the answer's tail to `sp`, who asked for `a` to come: the draw while it holds, in the hearer's
         turn's own sentence (sim_voice.HEARD_COME)."""
         from .sim_voice import HEARD_COME
         # G2 (Steering 2026-12-05 15:14Z, L50): only a drawn request says "{asker} asks you": a promise to come the
         # villager made itself (an open `come` clause) opens the answer with H3's field alone (_come_held)
-        d = next((d for d in a.get("drawn", []) if d["to"] == sp["id"]), None) if self._come() is not None else None
-        return "" if d is None else HEARD_COME[d["drawn"]].format(asker=sp["name"])
+        d = drawn_for(f, a["id"], sp["id"]) if self._come() is not None else None
+        return "" if d is None else HEARD_COME[d.drawn].format(asker=sp["name"])
 
     def _come_held(self, x: dict, asker: int) -> str | None:
         """relay-3b (A, C; Steering 2026-12-04 07:19Z): what `x` drew about `asker`'s request to come, while the draw

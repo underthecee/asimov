@@ -987,3 +987,54 @@ def test_stdlib_and_package_imports_in_the_engine_are_not_foreign(tmp_path):
     pkg = _copy(tmp_path)
     (pkg / "events.py").write_text((pkg / "events.py").read_text() + "\nimport json\nfrom asiimov import rng as _r\n")
     assert lint.foreign_imports(str(pkg)) == []
+
+
+def test_prose_and_pure_plants(tmp_path):
+    pkg = _copy(tmp_path)
+    core, _ = real_runtime()
+    for name in core - {"minds.py"}:
+        with (pkg / name).open("a") as out:
+            out.write('''
+def _p(t): return " owes you nothing." in t
+def _q(t): return t.replace("You owe them nothing.", "")
+''')
+    with (pkg / "facts.py").open("a") as out:
+        out.write('''
+from .sim import Sim
+def _r(state): state["x"] = 1
+def _s(state): state.setdefault("x", 1)
+@dataclass
+class Mutable: pass
+''')
+    hits = lint.lint_package(str(pkg))
+    assert sorted(f.path for f in hits if f.rule == "prose") == sorted(
+        [f"asiimov/{name}" for name in core - {"minds.py"}] * 2)
+    assert [f.path for f in hits if f.rule == "pure"] == ["asiimov/facts.py"] * 4
+
+
+def test_prose_includes_named_sentences_across_modules_and_f_strings(tmp_path):
+    pkg = _copy(tmp_path)
+    with (pkg / "sim.py").open("a") as out:
+        out.write('''
+def _p(t, x):
+    return (OWE_NOTHING not in t
+            or t.endswith(contracts.HELD_NO)
+            or t.count(f"{x} owes you food."))
+''')
+    assert [f.rule for f in lint.lint_package(str(pkg))] == ["prose"] * 3
+    assert not found('def ok(t): return "key" in t or t.split(" ")', "prose")
+
+
+def test_pure_checks_nested_mutations_and_scope():
+    src = """
+        def bad(state):
+            global outside
+            state["things"][0].value = 1
+            del state.items[2]
+            state.get("list").append(4)
+            def inner():
+                nonlocal state
+                state["things"].clear()
+    """
+    assert len(found(src, "pure", "asiimov/facts.py")) == 6
+    assert not found(src, "pure")

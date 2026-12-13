@@ -9,6 +9,7 @@ means to make good: always for "couldn't" and "late", on one keyed draw at half 
 over what it owed when the two next meet with it in hand, for two days. All behind the stake's `propose`."""
 import json
 import random
+from types import SimpleNamespace
 
 import pytest
 
@@ -152,7 +153,10 @@ def test_nothing_is_offered_where_a_limit_stands(how):
     if how == "no price, no farm":
         t["role"] = next(r for r in WORKPLACE if r != "farmer")
     if how == "broke word":
-        sim._broken_to = lambda x, by: 1 if (x["id"], by) == (me["id"], t["id"]) else None
+        # Only this pair's history was stubbed. Both the proposal rule and its standing now read this query.
+        breach = SimpleNamespace(event=1, by=t["id"], to=me["id"])
+        sim._unmended = lambda by, to=None: [breach.event] if (by, to) == (breach.by, breach.to) else []
+        sim._breach_row = lambda bid: breach
     if how == "bad terms":
         t["relationships"].setdefault(str(me["id"]), {"affinity": 0})["affinity"] = -500
     evs = say(sim, t, ASK)

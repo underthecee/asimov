@@ -17,6 +17,8 @@ Rules:
   order   mind replies are fetched and applied only in Sim._commit, inside a loop over `self._order(...)` (or a
           list built from it in _commit), and only Sim._order reads the order setting (sim.py and its parts,
           SIM_PARTS: the files Sim's own bases live in)
+  prose   branch on typed facts, never search or replace rendered sentences (sim core)
+  pure    facts.py is pure: restricted imports, frozen rows, no writes through parameters or globals
   words   a decision prompt's builders (DECIDE_BUILDERS) read no player words: no `quote`, `text`, `says`, `line`
           or `words` key, no event, and no parameter of those names (Phase 4 step 2; the sim core, and every file
           DECIDE_BUILDERS names whether or not the engine imports it yet; an entry whose function is not there is
@@ -54,7 +56,7 @@ PKG = os.path.dirname(os.path.abspath(__file__))
 # The sim core: what runs or rebuilds a world (asiimov.sim's imports within the package, plus replay and
 # persist). tests/test_lints.py checks this against the actual import graph, so a new module the engine
 # imports has to be put here or in MIND_SIDE.
-SIM_CORE = ("__init__.py", "sim.py", "rng.py", "params.py", "worldmap.py", "memory.py", "events.py", "replay.py", "persist.py", "verbs.py", "things.py", "goods.py", "claims.py", "contracts.py",
+SIM_CORE = ("__init__.py", "sim.py", "rng.py", "params.py", "worldmap.py", "memory.py", "events.py", "replay.py", "persist.py", "verbs.py", "things.py", "goods.py", "claims.py", "contracts.py", "facts.py",
             "sim_base.py", "sim_movement.py", "sim_economy.py", "sim_sickness.py", "sim_talk.py", "sim_claims.py", "sim_player.py",
             "sim_things.py", "sim_deals.py", "sim_voice.py", "own_acts.py", "sim_choose.py", "sim_work.py", "sim_living.py", "sim_typed.py",
             "interpret.py", "sim_interpret.py", "sim_twoway.py", "lexicon.py", "acts.py")
@@ -145,14 +147,18 @@ DECIDE_BUILDERS = {
     ("sim_living.py", "mood_words"): "_act_mind's mood",
     ("sim_living.py", "when_words"): "_act_mind's day an intention was set",
     ("sim_choose.py", "_feel"): "warmth_words' affinity words",
-    ("contracts.py", "_tail_owed"): "the ledger between the two, in both decisions' prompts (its _wronged is a yes or no)",
-    ("contracts.py", "_owed_said"): "_tail_owed's debts",
+    ("contracts.py", "_standing"): "the ledger between the two, in both decisions' prompts",
+    ("contracts.py", "_nothing_stands"): "whether the ledger can deny a debt",
+    **{("facts.py", fn): "the typed relations behind the decision's record" for fn in
+       ("freeze", "_clause", "_ask", "between", "_due_order", "owed", "goods_owed", "comes_owed",
+        "broken", "wronged", "unheld_within")},
+    ("contracts.py", "_owed_said"): "_standing's debts",
     ("contracts.py", "_plan_x"): "a clause's place and time",
     ("contracts.py", "_plan_verb"): "a clause's verb",
     ("contracts.py", "plan_x"): "_plan_x",
     ("contracts.py", "due_words"): "plan_x's due time",
-    ("sim_twoway.py", "_tw_comes"): "_tail_owed's comes owed on the player's own word",
-    ("sim_twoway.py", "_tw_unheld_said"): "_tail_owed's promises that held nothing",
+    ("sim_twoway.py", "_tw_comes"): "_standing's comes owed on the player's own word",
+    ("sim_twoway.py", "_tw_unheld_said"): "_standing's promises that held nothing",
     ("sim_twoway.py", "tw_x"): "plan_x's two-way place and window",
     ("sim_base.py", "offer_side"): "a side's goods",
 }
@@ -179,6 +185,8 @@ SET_METHODS = ("union", "intersection", "difference", "symmetric_difference", "c
 ORDERED_CONSUMERS = ("list", "tuple", "enumerate", "iter", "next", "zip")
 
 RULES = ("int", "rng", "keyed", "order", "words")
+PURE = ("facts.py",)
+ALL_RULES = RULES + ("prose", "pure")
 SUPPRESS = re.compile(r"#\s*lint:\s*allow\s+(\S+)(?:\s+--\s*(.*))?$")
 
 
@@ -740,7 +748,91 @@ def check_words(cx) -> list[Finding]:
     return out
 
 
-CHECKS = {"int": check_int, "rng": check_rng, "keyed": check_keyed, "order": check_order, "words": check_words}
+PROSE_METHODS = ("replace", "find", "rfind", "index", "rindex", "count", "startswith", "endswith",
+                 "split", "rsplit", "partition", "rpartition")
+
+
+def _sentence(node):
+    if isinstance(node, ast.JoinedStr):
+        return re.search(r"\S \S", "".join(x.value for x in node.values if isinstance(x, ast.Constant)))
+    return isinstance(node, ast.Constant) and isinstance(node.value, str) and re.search(r"\S \S", node.value)
+
+
+def _sentences(tree):
+    names = set()
+    for n in tree.body:
+        if isinstance(n, (ast.Assign, ast.AnnAssign)) and _sentence(n.value):
+            for target in n.targets if isinstance(n, ast.Assign) else [n.target]:
+                if isinstance(target, ast.Name):
+                    names.add(target.id)
+    return names
+
+
+def check_prose(cx) -> list[Finding]:
+    sentences = _sentences(cx.tree) | cx.sentences
+    sentences.update(alias for alias, name in cx.alias.items() if name.rsplit(".", 1)[-1] in sentences)
+
+    def sentence(node):
+        return (_sentence(node) or isinstance(node, ast.Name) and node.id in sentences
+                or isinstance(node, ast.Attribute) and node.attr in sentences)
+
+    out = []
+    for n in cx.nodes():
+        if isinstance(n, ast.Compare):
+            reads = any(isinstance(op, (ast.In, ast.NotIn)) and sentence(left)
+                        for left, op in zip([n.left, *n.comparators], n.ops))
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.args:
+            reads = n.func.attr in PROSE_METHODS and sentence(n.args[0])
+        else:
+            continue
+        if reads:
+            out.append(Finding(cx.path, n.lineno, "prose", "the engine reads words it rendered: branch on asiimov/facts.py"))
+    return out
+
+
+PURE_IMPORTS = ("dataclasses", "types", "typing", "collections.abc", "__future__")
+MUTATORS = ("append", "extend", "insert", "pop", "popitem", "remove", "clear", "update", "setdefault",
+            "sort", "reverse", "add", "discard", "__setitem__", "__delitem__")
+
+
+def _parameter_root(node):
+    """Follow a chain like state.get('contracts')['open'] back to a parameter."""
+    root = node
+    while isinstance(root, (ast.Attribute, ast.Subscript, ast.Call)):
+        root = root.func if isinstance(root, ast.Call) else root.value
+    if not isinstance(root, ast.Name):
+        return False
+    return any(a.arg == root.id for scope in _ancestors(node) if isinstance(scope, SCOPES)
+               for a in ast.iter_child_nodes(scope.args) if isinstance(a, ast.arg))
+
+
+def check_pure(cx) -> list[Finding]:
+    if cx.base not in PURE:
+        return []
+    out = []
+    for n in cx.nodes():
+        msg = None
+        if isinstance(n, ast.ImportFrom) and (n.level or n.module not in PURE_IMPORTS) or \
+                isinstance(n, ast.Import) and any(a.name not in PURE_IMPORTS for a in n.names):
+            msg = "facts may import only immutable data and typing helpers"
+        elif isinstance(n, (ast.Global, ast.Nonlocal)):
+            msg = "facts must not use global or nonlocal"
+        elif isinstance(n, (ast.Subscript, ast.Attribute)) and isinstance(n.ctx, (ast.Store, ast.Del)) and _parameter_root(n):
+            msg = "facts must not write to a parameter"
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in MUTATORS and _parameter_root(n.func):
+            msg = "facts must not mutate a parameter"
+        elif isinstance(n, ast.ClassDef) and not any(
+                isinstance(d, ast.Call) and cx.canon(d.func) in ("dataclass", "dataclasses.dataclass")
+                and any(k.arg == "frozen" and isinstance(k.value, ast.Constant) and k.value.value is True for k in d.keywords)
+                for d in n.decorator_list):
+            msg = "facts classes must be frozen dataclasses"
+        if msg:
+            out.append(Finding(cx.path, n.lineno, "pure", msg))
+    return out
+
+
+CHECKS = {"int": check_int, "rng": check_rng, "keyed": check_keyed, "order": check_order, "words": check_words,
+          "pure": check_pure, "prose": check_prose}
 
 
 # ---- suppressions -------------------------------------------------------------------------------------
@@ -762,9 +854,9 @@ def _suppressions(src, path):
         if m is None:
             bad.append(Finding(path, line, "suppress", f"unreadable suppression {t.string!r}: "
                                                        "write `# lint: allow <rule> -- <reason>`"))
-        elif m.group(1) not in RULES:
+        elif m.group(1) not in ALL_RULES:
             bad.append(Finding(path, line, "suppress", f"suppression of unknown rule {m.group(1)!r} "
-                                                       f"(rules: {', '.join(RULES)})"))
+                                                       f"(rules: {', '.join(ALL_RULES)})"))
         elif not (m.group(2) or "").strip():
             bad.append(Finding(path, line, "suppress", f"suppression of `{m.group(1)}` without a reason "
                                                        "(`-- <why this is not a violation>`)"))
@@ -773,11 +865,12 @@ def _suppressions(src, path):
     return sup, bad
 
 
-def lint_source(src: str, path: str, rules=RULES, classes=None) -> list[Finding]:
+def lint_source(src: str, path: str, rules=ALL_RULES, classes=None, sentences=frozenset()) -> list[Finding]:
     """Lint one module; with `classes` (names), only those class bodies."""
     tree = ast.parse(src, filename=path)
     roots = [tree] if classes is None else [n for n in ast.walk(tree) if isinstance(n, ast.ClassDef) and n.name in classes]
     cx = Ctx(tree, path, roots)
+    cx.sentences = sentences
     found = set()
     for r in rules:
         found.update(CHECKS[r](cx))
@@ -1052,10 +1145,13 @@ def lint_package(pkg: str = PKG) -> list[Finding]:
         with open(p) as fh:
             return fh.read(), os.path.relpath(p, rel)
 
+    sentences = set().union(*(_sentences(_parse(os.path.join(pkg, name))) for name in core))
     for name in core:
         src, path = read(name)
-        rules = ("int", "rng", "keyed", "words") + (("order",) if name == "sim.py" or name in SIM_PARTS else ())
-        out.update(lint_source(src, path, rules))
+        rules = ("int", "rng", "keyed", "words", "prose") + (("order",) if name == "sim.py" or name in SIM_PARTS else ())
+        if name in PURE:
+            rules += ("pure",)
+        out.update(lint_source(src, path, rules, sentences=sentences))
     for name in sorted({f for f, _ in DECIDE_BUILDERS} - set(core)):  # words: a builder's file is held to the rule
         if os.path.isfile(os.path.join(pkg, name)):  # before the engine imports it (acts.py, until a decision reads it)
             src, path = read(name)

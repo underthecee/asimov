@@ -519,7 +519,7 @@ def test_a_typed_gift_of_exactly_a_broken_words_debt_makes_it_good_and_any_other
     sim, me, t, check = pair()
     br = C.broke(sim, me, t)
     check = Checker(sim)
-    assert any("I broke my word to" in x for x in sim._own_promises(me))
+    assert any("I broke my word to" in x for x in sim._own_promises(sim._own_facts(me["id"]), me))
     evs = line(check, t, "Here, take 4 food")  # not the good it owes: a gift, and the word stays broken
     (r,) = mine(evs, me)
     assert (r.data["action"], r.data["why"]) == ("give_food", "gave") and sim._unmended(me["id"], t["id"]) == [br.id]
@@ -533,7 +533,7 @@ def test_a_typed_gift_of_exactly_a_broken_words_debt_makes_it_good_and_any_other
     (r,) = mine(evs, me)
     assert (r.data["action"], r.data["why"]) == ("settle", "made good") and r.parents == [m.id, mended.id]
     assert mended.parents == [br.id, m.id] and mended.data["gives"] == {"coin": 5}
-    assert sim._unmended(me["id"], t["id"]) == [] and sim._own_promises(me) == []  # "# My promises" holds it no more
+    assert sim._unmended(me["id"], t["id"]) == [] and sim._own_promises(sim._own_facts(me["id"]), me) == []  # "# My promises" holds it no more
     assert t["beliefs"][f"late:{me['id']}"] == f"{me['name']} paid me late"
     evs = line(check, t, "Here, take 5 coin")  # and the same words once more are a gift
     assert mine(evs, me)[0].data["action"] == "give_coin"

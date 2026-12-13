@@ -11,6 +11,8 @@ from collections import defaultdict
 
 from . import acts as act_rec
 from .claims import COME_ASK, asks_come, day_name
+from .contracts import OWE_NOTHING
+from .facts import Between, asks_by
 from .goods import bare
 from .memory import assemble_decide, prompt_hash
 from .minds import MindRequest
@@ -160,9 +162,8 @@ ACT_QUESTION = {"asks": " Do you hand it over?", "offers_buy": " Do you sell it 
                 "offers_sale": " Do you buy it from them?", "offers_trade": " Do you make the trade?"}
 
 
-def talk_record_line(name: str, given: int, refused: int) -> str:
-    return (f" Today you have given {name} {given} food and refused them {refused} times."
-            " No promise stands between you and them, so you owe them nothing.")  # record-lines (c): contracts.OWE_NOTHING
+def talk_record_line(name: str, given: int, refused: int, standing: str = OWE_NOTHING) -> str:
+    return f" Today you have given {name} {given} food and refused them {refused} times." + standing
 
 
 def decide_ask(name: str, move: str, price, think: int = 0) -> str:
@@ -495,6 +496,7 @@ class Talk:
         known = f"- {sp['name']}: affinity {rel.get('affinity', 0)}" + (f", {rel['note']}" if rel.get("note") else "")
         kin = sp["id"] in self.state["families"][t["family"]]["members"]
         rec = self._talk_record(t, sp["id"])
+        standing, _ = self._standing(self._facts(t["id"], sp["id"]), t, sp)
         food = act is not None and "food" in (act["what"], act["back_what"])
         craft = act["what"] if act and act["when"] == "later" and act["what"] not in ("food", "coin") else None
         situation = (f"{day_name(tick, TICKS_PER_DAY)}, {m // 60:02d}:{m % 60:02d}. You are at {t['place']}. "
@@ -504,7 +506,7 @@ class Talk:
                      + f"{sp['name']} ({sp['role']}{', your family' if kin else ''}) is here with you. "
                      f"They carry {'food' if facts[0] else 'no food'}." + (" They look hungry." if facts[1] else "")
                      + (self._act_mind(t, sp) if act is not None else "")
-                     + self._tail_owed(t, sp, talk_record_line(sp["name"], rec["yes"], rec["no"]))  # contract-1
+                     + talk_record_line(sp["name"], rec["yes"], rec["no"], standing=standing)
                      + (decide_ask(sp["name"], move, price, think) if act is None
                         else act_ask(act, sp["name"], t["name"], think)))
         return assemble_decide(t, known, situation, think=bool(think))
@@ -1127,25 +1129,24 @@ class Talk:
         tr = self.state.get("stakes", {}).get("trade") or {}
         return {"what": TRADE_INPUT.get(t["role"], "supplies"), "price": tr.get("price", 1)}
 
-    def _pending_ask_fact(self, a: dict, sp: dict) -> str:
+    def _pending_ask_fact(self, f: Between, a: dict, sp: dict) -> str:
         """Fact of `a`'s unanswered ask to possessed `sp` for `answer` prompts (never `decide`)."""
-        p = self.state.get("player")
-        if p is None or p["agent"] != sp["id"]:
+        if f.body != sp["id"]:
             return ""
-        q = next((x for x in p.get("asks", [])
-                  if x["asker"] == a["id"] and x["action"] != "sayback" and x["until"] > self.state["tick"]), None)
+        q = next((x for x in asks_by(f, a["id"])
+                  if x.action != "sayback" and x.until is not None and x.until > f.tick), None)
         if q is None:
             return ""
-        act = q["action"]
+        act = q.action
         if act == "trade":
-            return (f" You came to ask {sp['name']} to sell you 1 {q.get('what', 'supplies')} for"
-                    f" {q.get('price', 1)} coin, and have not yet heard their answer.")
+            return (f" You came to ask {sp['name']} to sell you 1 {q.what or 'supplies'} for"
+                    f" {q.price if q.price is not None else 1} coin, and have not yet heard their answer.")
         if act in ("ask_food", "ask_kin"):
             return f" You just asked {sp['name']} for 1 food, and have not yet heard their answer."
         if act == "buy_from":
             return f" You just offered {sp['name']} {self._price()} coin for 1 food, and have not yet heard their answer."
         if act == SELL_TO:
-            return (f" You just offered to sell {sp['name']} 1 food for {q.get('price', self._price())} coin,"
+            return (f" You just offered to sell {sp['name']} 1 food for {q.price if q.price is not None else self._price()} coin,"
                     " and have not yet heard their answer.")
         return ""
 

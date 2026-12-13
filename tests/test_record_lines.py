@@ -18,7 +18,7 @@ from asiimov.own_acts import OWN_SHOWN, OwnActs, own_lines, stamp
 from asiimov.replay import replay
 from asiimov.sim import TICKS_PER_DAY
 from test_between import village
-from test_contracts import DUSK, never, pair, promise, put, run
+from test_contracts import DUSK, never, pair, promise, put, run, standing
 from test_relay import act, chat, credulous, held, of, others, say
 
 ASK = "What did you do yesterday?"
@@ -194,6 +194,5 @@ def test_with_the_speakers_broken_word_standing_the_tail_says_only_that_the_list
     put(sim, promise(t, want={"food": 1}, mine={"coin": 5}))
     run(sim, DUSK + 2)
     assert sim._wronged(t, me["id"]) and not sim._owed(me["id"], t["id"]) and not sim._owed(t["id"], me["id"])
-    tail = "A." + OWE_NOTHING + " B."
-    assert sim._tail_owed(t, me, tail) == f"A. You owe {me['name']} nothing. B."  # the body broke its word to t
-    assert sim._tail_owed(me, t, tail) == "A. B."  # and the body owes: never "nothing" (met-truth)
+    assert "A." + standing(sim, t, me) + " B." == f"A. You owe {me['name']} nothing. B."  # the body broke its word to t
+    assert "A." + standing(sim, me, t) + " B." == "A. B."  # and the body owes: never "nothing" (met-truth)

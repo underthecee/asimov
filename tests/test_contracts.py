@@ -69,6 +69,10 @@ def force(sim, yes):
         1000 if yes else 0, {"terms": 0, "in": 0, "out": 0, "loss": 0, "kin": False})
 
 
+def standing(sim, a, sp):
+    return sim._standing(sim._facts(a["id"], sp["id"]), a, sp)[0]
+
+
 def promise(t, give=None, want=None, mine=None, theirs=None, due=DUSK):
     """An offer with a promise in it: `give` for `want` now, `mine` for `theirs` by `due`."""
     return {"kind": "act", "action": "offer", "target": t["id"], "give": give or {}, "want": want or {},
@@ -720,7 +724,7 @@ def test_a_delivery_that_finds_nobody_falls_due_again_and_then_is_owed_until_the
     c = record(sim)["clauses"][1]
     assert (c["state"], c["owed"], c["misses"]) == ("open", 1, 3) and seen[-1].tick < sim.state["tick"] - TICKS_PER_DAY // 2
     assert not any(k.startswith("broke:") for k in me["beliefs"])
-    assert f"{t['name']} owes you 1 food when you next meet." in sim._tail_owed(me, t, contracts.OWE_NOTHING)
+    assert f"{t['name']} owes you 1 food when you next meet." in standing(sim, me, t)
     # the next time the two are in reach it is handed over by rule; or, with nothing left to hand over, broken
     sim._near = near
     t.update(place=me["place"], route=None, asleep=False, override=None)

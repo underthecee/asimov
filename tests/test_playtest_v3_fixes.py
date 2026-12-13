@@ -290,7 +290,7 @@ def test_bug2_pending_ask_terms_and_mind_answer_awareness(tmp_path, monkeypatch)
     until = next(q["until"] for q in sim.state["player"].get("asks", []) if q["asker"] == asker["id"])
     while sim.state["tick"] <= until:
         assert check.step([]) == []
-    assert sim._pending_ask_fact(asker, sp) == ""
+    assert sim._pending_ask_fact(sim._facts(asker["id"], sp["id"]), asker, sp) == ""
     sim.finish()
     assert replay(sim.events).state_hash() == sim.state_hash()
 

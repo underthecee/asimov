@@ -32,6 +32,7 @@ fault, 109). The reading of a player's line waits for its reply at its landing t
 import re
 
 from .contracts import COUNTS, Contracts, PLAN_PLACES, PLAN_WAIT, due_said, due_words
+from .facts import Between, comes_owed, unheld_within
 from .interpret import GOODS as TW_GOODS, NO_PLACE, OFF_LIST, PLACE_WORDS, home, reciprocal_meeting, resolve_day
 from .lexicon import day_carried, home_carried, hours_carried, place_carried
 from .claims import day_number
@@ -354,12 +355,10 @@ class TwoWay:
             held = self.state.setdefault("contracts", {"open": []}).setdefault("unheld", [])
             held.append({"by": o["id"], "to": w["id"], "why": why, "tick": self.state["tick"], "event": eid})
 
-    def _tw_unheld_said(self, a: dict, sp: dict) -> list[str]:
+    def _tw_unheld_said(self, f: Between, a: dict, sp: dict) -> list[str]:
         """The tail's lines for `sp`'s promises to `a` that held nothing, within the hour."""
-        tick = self.state["tick"]
-        return [TW_UNHELD.format(who=sp["name"], why=TW_WHY[u["why"]]).strip()
-                for u in self.state.get("contracts", {}).get("unheld", [])
-                if u["by"] == sp["id"] and u["to"] == a["id"] and tick - u["tick"] <= PLAN_WAIT]
+        return [TW_UNHELD.format(who=sp["name"], why=TW_WHY[u.why]).strip()
+                for u in unheld_within(f, sp["id"], a["id"], PLAN_WAIT)]
 
     def _tw_due(self):
         """Close separated drafts and forget unheld notices after an hour."""
@@ -377,12 +376,11 @@ class TwoWay:
             else:
                 del self.state["contracts"]["unheld"]
 
-    def _tw_comes(self, by: dict, to: dict) -> list[str]:
+    def _tw_comes(self, f: Between, by: dict, to: dict) -> list[str]:
         """The tail's lines for the comes `by` owes `to` on its own word: "X promised to come and see you at 15:00
         tomorrow." (A promise to bring is said as what is owed: Contracts._owed_said.)"""
-        return [f"{by['name']} promised to {self._plan_verb(r['clauses'][i], 'you')} {self._plan_x(r['clauses'][i], True)}."
-                for r, i in self._owed(by["id"], to["id"])
-                if r["clauses"][i].get("tw") and r["clauses"][i]["kind"] == "come"]
+        return [f"{by['name']} promised to {self._plan_verb(c.terms, 'you')} {self._plan_x(c.terms, True)}."
+                for c in comes_owed(f, by["id"], to["id"]) if c.tw]
 
     def _tw_x(self, c: dict, said: bool) -> str:
         """A two-way clause's place and window in words (tw_x)."""
