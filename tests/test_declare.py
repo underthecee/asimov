@@ -91,7 +91,11 @@ def of(sim, kind):
 
 
 @pytest.mark.parametrize("enabled", [True, False])
-@pytest.mark.parametrize("read,cause", [(FOOD, "mind_interpret"), (LATER, "mind_decide")])
+@pytest.mark.parametrize("read,cause", [
+    (FOOD, "mind_interpret"),
+    (LATER, "mind_decide"),
+    (dict(LATER, count="4"), "unheld"),
+])
 def test_answer_aim_with_multiple_parents(tmp_path, monkeypatch, enabled, read, cause):
     sim = probe(tmp_path, monkeypatch, read, output={"aim": "check on them"}, enabled=enabled)
     line, = of(sim, "said")
