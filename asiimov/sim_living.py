@@ -336,7 +336,7 @@ def aim_on_line(on) -> str:
             "broken, the aim ends.")
 
 
-def how(kind: str, wait: bool, aims: bool = False, keep: bool = False, on=()) -> str:
+def how(kind: str, wait: bool, aims: bool = False, keep: bool = False, on=(), count=None) -> str:
     """A life call's "How you act": the reply's shape. `wait`: the villager sets its own moments (triggers self);
     `aims` (mind-wants): it holds intentions instead; `keep` (Phase 4 step 1): the turn is about a promise of its own,
     and it says whether it keeps it; `on` (aim_on): the sides of the ledger an intention may name, as said."""
@@ -350,6 +350,8 @@ def how(kind: str, wait: bool, aims: bool = False, keep: bool = False, on=()) ->
                if wait else []) + (['"aim_who":"NAME or nobody"', '"aim":"..."'] if aims else []) \
             + (['"aim_on":"' + "|".join([*on, NONE_SIDE]) + '"'] if aims and on else []) \
             + (['"keep":"yes|no"'] if keep else [])
+        if count:
+            shape.insert(5, '"count":1')
         lines += ["Reply with JSON only: {" + ",".join(shape) + "}",
                   "- say_to and say: to speak, name one person who is here and awake, and put your words in say. They "
                   'hear exactly those words and may answer. To say nothing, use nobody and "".',
@@ -379,7 +381,7 @@ def how(kind: str, wait: bool, aims: bool = False, keep: bool = False, on=()) ->
 
 def life_prompt(agent: dict, state: dict, kind: str, wait: bool, situation: str, block: str, told=(),
                 promises=None, feel: str = "", lately: str = "", aims: bool = False, keep: bool = False,
-                on=(), recall: str = "") -> tuple[str, dict]:
+                on=(), recall: str = "", count=None) -> tuple[str, dict]:
     """A life call's prompt: the engine's sections with people by name, the moments it waits for (or, mind-wants, the
     intentions it holds), then "# Now". Remembered days (memory.name_days): each remembered line's day as the clock line
     names it, and "# Earlier" in time order, in a world whose `memory` stake has `days`."""
@@ -387,7 +389,7 @@ def life_prompt(agent: dict, state: dict, kind: str, wait: bool, situation: str,
     eps = sorted(agent["episodes"], key=lambda e: (-e["importance"], -e["tick"]))[:8]
     now = state["tick"] if days_named(state) else None
     sections = {
-        "schema": how(kind, wait, aims, keep, on),
+        "schema": how(kind, wait, aims, keep, on, count),
         "soul": files["soul.md"],
         "core": files["core.md"] if now is None else core_section(agent, state, now=now),
         "goals": files["goals.md"],
@@ -1039,7 +1041,8 @@ class Living:
                                      self._feel_block(a, about), self._lately(a, view["life"].get("who")), wanting,
                                      kind == "turn" and view["life"].get("kind") == PROMISE,
                                      view["life"].get("aim_on", ()) if kind == "turn" else (),
-                                     recall=recall_slot(a, self.state, self.events, kind, view))
+                                     recall=recall_slot(a, self.state, self.events, kind, view),
+                                     count=view["life"].get("count"))
         req = MindRequest(kind, a["id"], self.state["tick"], prompt, prompt_hash(prompt),
                           json.loads(json.dumps(view)), attempt=ATTEMPT[kind])
         return req, list(parents), sum(counts.values()), spec
@@ -1093,6 +1096,8 @@ class Living:
         before (one responder a line, the one spoken to still here and awake, a debt still owed)."""
         a = self.state["agents"][aid]
         data = {"kind": req.kind, "attempt": req.attempt, "filed": req.tick}
+        if "count" in req.view["life"]:
+            data["count"] = req.view["life"]["count"]
         if "reserved" in f.get("ctx", {}):
             data["reserved"] = f["ctx"]["reserved"]
         eid = self._emit_mind(req, reply, data, f["parents"], f["prompt_tokens"])
@@ -1228,7 +1233,7 @@ class Living:
             self._end_step(a, "intent", True, "met")
         else:
             # The original handlers recheck stock, kinship and price. Only a give can pay.
-            rid = self._person_act(a, do, target, eid) if do in INSTANT_STEPS else self._give(a, b, do, eid, pay=True)
+            rid = self._person_act(a, do, target, eid) if do in INSTANT_STEPS else self._give(a, b, do, eid, n=res.data.get("count"), pay=True)
             result = self.events[rid]
             if result.kind == "ask":
                 it["asked"] = rid
@@ -1241,6 +1246,10 @@ class Living:
             self._aim_reply(a, eid, target, out.get("aim"), out.get("aim_on"), ctx.get("aim_on"))
         if speak:
             self._spoke(a, eid, target, says, 0, None)
+
+    @staticmethod
+    def _give_cap(a, action):
+        return min(3, a["inv"]["food"]) if action == "give_food" else min(30, a["inv"]["coin"])
 
     def _maybe_turn(self, a: dict, occupancy: dict):
         """After the engine's own occasions had their chance at this villager's one request of the tick."""
@@ -1361,6 +1370,13 @@ class Living:
                   "beat": "time has passed, and it is your turn to decide what to do next"}[cause]
         doing = VERBS.get(a["activity"], {}).get("words", {}).get("now", a["activity"].capitalize())
         clauses = {**action_clauses(self._price()), **TURN_CLAUSES}
+        if self._declaring():
+            limits = {k: self._give_cap(a, k) for k in GIVES if k in offer}
+            cap = max(limits.values(), default=0)
+            if cap >= 2:
+                view["life"]["count"] = cap
+                for k, n in limits.items():
+                    clauses[k] = f"{k} hands them count {k[5:]} (1 to {n})"
         if cause == "step":
             clauses.update(proceed=f"proceed carries out {wn['do']} once, with target {name}",
                            decline="decline abandons this step. Speak only to the planned person or nobody")
@@ -1435,7 +1451,13 @@ class Living:
         elif action == SETTLE:  # the ledger's own hand-over, read again as the reply lands (Contracts._settle_act): the
             self._settle_act(a, eid, target)  # clause due soonest, or the latest broken word; a gift is never this
         elif action != "wait":  # a wait carries on: no receipt to read, and no step ends
-            self._resolve(a, {"action": action, "target": target}, eid, no_gift=self._talk_guard(a))
+            step = {"action": action, "target": target}
+            if action in GIVES and "count" in out and self._declaring():
+                n = out["count"]
+                if not _is_int(n) or not 1 <= n <= min(self.events[eid].data.get("count", 0), self._give_cap(a, action)):
+                    return self._receipt(a, eid, action, False, "count")
+                step["count"] = n
+            self._resolve(a, step, eid, no_gift=self._talk_guard(a))
             ov = a["override"]
             if action == "seek":  # living-3: a new seek ends any arrival not yet taken up
                 a["life"]["arrived"] = None

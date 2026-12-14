@@ -47,10 +47,11 @@ def health(sim) -> dict:
                if "sick" in sim.state else {})}
 
 
-def soak(out: str, seed: int, agents: int, days: int, mind_kind: str = "stub", player: dict | None = None) -> dict:
+def soak(out: str, seed: int, agents: int, days: int, mind_kind: str = "stub", player: dict | None = None,
+         **options) -> dict:
     mind = StubMind() if mind_kind == "stub" else NoisyMind()
     t0 = time.monotonic()
-    run = persist.start(out, seed, agents, mind, player=player or {}, days=days, mind_kind=mind_kind)
+    run = persist.start(out, seed, agents, mind, player=player or {}, days=days, mind_kind=mind_kind, **options)
     sim, checker = run.sim, Checker(run.sim)
     res = {"seed": seed, "agents": agents, "days": days, "mind": mind_kind, "violations": 0,
            "first_violations": [], "per_day": [], "error": None}
@@ -155,7 +156,11 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--mind", choices=["stub", "noisy"], default="stub")
     ap.add_argument("--fire", action="append", default=[], help="a fire as FAMILY@DAY (repeatable)")
+    ap.add_argument("--core-v2", action="store_true")
+    ap.add_argument("--talk-declare", action="store_true", help="enable declared acts with --core-v2")
     args = ap.parse_args()
+    if args.talk_declare and not args.core_v2:
+        ap.error("--talk-declare requires --core-v2")
     if args.check:
         res = check(args.check, args.out)
         print(json.dumps({k: v for k, v in res.items() if k != "per_day"}, indent=1))
@@ -166,7 +171,11 @@ def main():
     for spec in args.fire:
         fam, day = (int(x) for x in spec.split("@"))
         player.setdefault(day * TICKS_PER_DAY + 60, []).append({"kind": "fire", "family": fam})
-    res = soak(args.out, args.seed, args.agents, args.days, args.mind, player)
+    options = {}
+    if args.core_v2:
+        from .live import core_v2_stakes
+        options = core_v2_stakes(talk_declare=args.talk_declare)
+    res = soak(args.out, args.seed, args.agents, args.days, args.mind, player, **options)
     print(json.dumps({k: v for k, v in res.items() if k != "per_day"}, indent=1))
     sys.exit(0 if res["ok"] else 1)
 

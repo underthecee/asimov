@@ -121,6 +121,7 @@ WORDS = {
     "stole": "{p} stole food from {w}",
     "rob_tried": "{p} tried to steal food from {w}",
     "asked_yes": "{p} asked {w} for food, and {wv} gave 1 food",
+    "asked_yes_n": "{p} asked {w} for food, and {wv} gave {x} food",
     "asked_no": "{p} asked {w} for food, and {wv} said no",
     "bought_yes": "{p} bought 1 food from {w} for {x} coin",
     "bought_no": "{p} offered {w} {x} coin for 1 food, and {wv} said no",
@@ -152,7 +153,7 @@ WORDS = {
 # the first news of a promise worth carrying; a word kept, or kept late, ranks with a gift.
 RANK = {"stole": 0, "rob_tried": 0, "broke": 0, "broke_come": 0, "kept_come": 2, "late_come": 2,
         "asked_no": 1, "ask_refused": 1, "ask_none": 1, "want_no": 1,
-        "said": 2, "gave": 2, "asked_yes": 2, "ask_met": 2, "want_yes": 2, "kept": 2, "late": 2,
+        "said": 2, "gave": 2, "asked_yes": 2, "asked_yes_n": 2, "ask_met": 2, "want_yes": 2, "kept": 2, "late": 2,
         "offer_yes": 3, "offer_no": 3, "offer_gone": 3, "want_gone": 3, "bought_yes": 3, "bought_no": 3,
         "buy_met": 3, "buy_refused": 3, "buy_none": 3, "trade_met": 3, "trade_refused": 3}
 assert set(RANK) == set(WORDS)

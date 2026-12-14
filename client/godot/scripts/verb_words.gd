@@ -194,6 +194,7 @@ const WHY := {
 		"falling asleep": "you're falling asleep",
 		"no food to give": "you have no food to give",
 		"no coin to give": "you have no coin to give",
+		"count": "you can't give that amount",
 		"no stock": "the market has no food left",
 		"unparseable or unknown action": "that isn't something you can do",
 		"spoken to first": "someone spoke to you first",

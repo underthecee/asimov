@@ -284,11 +284,14 @@ def sayback_when(c: dict, now: int, ticks_per_day: int) -> str:
     return f"by {slot} {SAYBACK_DAY[days]}" if 0 <= days < len(SAYBACK_DAY) else due_words(c["due"], ticks_per_day)
 
 
-def sayback_says(c: dict, now: int, ticks_per_day: int) -> str:
+def sayback_says(c: dict, now: int, ticks_per_day: int, agents=None) -> str:
     """R4: the line a villager says back to the player as a reading books its clause `c` at tick `now`: "Then I'll
     meet you at the plaza at dusk today.", "Then I'll come and find you by bedtime tomorrow.", "Then I'll bring you
     1 food by dusk tomorrow." Every byte is the engine's: the clause's kind, goods, place and time."""
     from .sim_base import offer_side
+    if c.get("tw"):
+        from .sim_twoway import tw_x
+        return f"Then I'll come and see you {tw_x(c, now, agents, True)}."
     place = PLAN_PLACES.get(c.get("place"))
     if c["kind"] == "come":
         do = f"meet you {place}" if place else "come and find you"
@@ -1285,7 +1288,8 @@ class Contracts:
         with `settle`, idle or not, and past its due time it is broken (C6, C7). Once the player lets that body go
         the clause is the body's, as any villager's is, since the goods went to it."""
         made = self.events[rec["id"]]  # contract-2: a promise a villager proposed is that villager's, never a player's
-        return c["by"] == made.actor and not made.data.get("proposed") and self._possessed(self.state["agents"][c["by"]])
+        return (c["by"] == made.actor and not made.data.get("proposed") and "declared" not in made.data
+                and self._possessed(self.state["agents"][c["by"]]))
 
     def _own_word_back(self, aid: int):
         """Phase 4 step 1 (Review of #251, F1): a player who takes a body back takes back its own word (_own_word). A
@@ -2322,7 +2326,7 @@ class Contracts:
         if not self._possessed(sp) or a["asleep"] or sp["asleep"] or not self._near(a, sp) \
                 or any(sayback_intervenes(e) and e.actor in (a["id"], sp["id"]) for e in self.events[rid + 1:cid]):
             return
-        says = sayback_says(self.events[cid].data["clauses"][0], self.state["tick"], TICKS_PER_DAY)
+        says = sayback_says(self.events[cid].data["clauses"][0], self.state["tick"], TICKS_PER_DAY, self.state["agents"])
         self._emit("voiced", "rule", a["id"], {"to": sp["id"], "says": says, "contract": cid, "turn": SAYBACK_TURN},
                    [cid])
         self._exchange(a)  # living-1: a line of the exchange, as its reply was
@@ -2349,9 +2353,9 @@ class Contracts:
         for rec, i in self._owed(a["id"]):
             c = rec["clauses"][i]
             made = self.events[rec["id"]].data
-            if not cfg["vows"] and not (self._tw_come(c) or ("twoway" in made and made.get("proposed"))):
+            if not cfg["vows"] and not (self._tw_come(c) or "declared" in made or ("twoway" in made and made.get("proposed"))):
                 continue
-            if c.get("parted") == 0 and "confirmed" in made:
+            if c.get("parted") == 0 and ("confirmed" in made or "declared" in made):
                 continue
             if (c["kind"] != "come" and ("at" not in c or c.get("owed"))) or c.get("mine") \
                     or self._rule_waits(a, rec, c) or tick > c["due"]:
@@ -2441,7 +2445,7 @@ class Contracts:
             if rec is not None and rec["clauses"][holder["vow"][1]]["state"] == "open":
                 c = rec["clauses"][holder["vow"][1]]
                 made = self.events[rec["id"]].data
-                if "tw" in c and ("confirmed" in made or made.get("proposed")) and (
+                if "tw" in c and ("confirmed" in made or made.get("proposed") or "declared" in made) and (
                         self.state["tick"] < c["at"] or not c.get("parted", 1)):
                     return  # arriving early cannot keep a timed visit or delivery
                 if self._has(a, c["what"]):

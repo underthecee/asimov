@@ -88,6 +88,7 @@ class Between:
     unheld: tuple[Unheld, ...]
     asks: tuple[Ask, ...]
     drawn: tuple[Drawn, ...]
+    comes: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -121,8 +122,10 @@ def between(state: Mapping, breaches: tuple[Breach, ...], a: int, b: int) -> Bet
     asks = tuple(_ask(q) for q in player.get("asks", ()) if q["asker"] in pair)
     drawn = tuple(Drawn(agent, asker, d["drawn"], d["event"]) for agent, asker in ((a, b), (b, a))
                   for d in state["agents"][agent].get("drawn", ()) if d["to"] == asker)
+    comes = tuple((agent, other) for agent, other in ((a, b), (b, a))
+                  for c in state["agents"][agent].get("comes", ()) if c["to"] == other and "end" not in c)
     return Between(a, b, state["tick"], (state.get("stakes") or {}).get("contracts") is not None,
-                   player.get("agent"), clauses, broken, unheld, asks, drawn)
+                   player.get("agent"), clauses, broken, unheld, asks, drawn, comes)
 
 
 def own_word(state: Mapping, breaches: tuple[Breach, ...], agent: int) -> OwnWord:

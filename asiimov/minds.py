@@ -205,6 +205,16 @@ class StubMind:
             out = {**({state[0]: state[1]} if state else {}), "says": "I hadn't heard that."}
         else:
             out = self._reflect(v)
+        menu = v.get("declare", {})
+        if "count" in menu or req.kind == "turn" and "count" in v["life"]:
+            out["count"] = 1
+        if "actions" in menu:
+            from .interpret import DAY, HOUR
+            out.update(action="none", day=DAY[0], hour=HOUR[0], where=menu["where"][0])
+        if menu and "agenda" in v:
+            out["aim"] = ""
+            if v["agenda"]:
+                out["aim_on"] = "none"
         if req.kind == "answer" and v.get("tell"):
             # relay-1: a stub can't read a promise either. It names the first person it may tell whose name the
             # line holds (a full name before a first name: with strangers offered, relay-1b, first names are shared

@@ -9,10 +9,10 @@ import re
 import json
 from collections import defaultdict
 
-from . import acts as act_rec
+from . import acts as act_rec, declare
 from .claims import COME_ASK, asks_come, day_name
 from .contracts import OWE_NOTHING
-from .facts import Between, asks_by
+from .facts import Between, asks_by, comes_owed
 from .goods import bare
 from .memory import assemble_decide, prompt_hash
 from .minds import MindRequest
@@ -64,7 +64,7 @@ TALK_WHY = {"food": "you have no food to spare", "coin": "they don't have {price
 # consent nature: today's roll answers, and the prompt offers only that answer; mind: the mind picks yes or no.
 TALK_DEFAULTS = {"consent": "nature", "min_food": 2, "min_affinity": -300, "yes_per_day": 1, "yes_per_day_kin": 2,
                  "no_wait_ticks": 12, "typed": 0, "hungry_at": 550, "think": 0, "answers": 0, "hands": 0, "buy": 0,
-                 "interpret": 0, "twoway": 0, "acts": 0, "sayback": 0}  # interpret, step 1: the shadow reading of every line between the player and a villager (Interpret)
+                 "interpret": 0, "twoway": 0, "acts": 0, "sayback": 0, "declare": 0}  # interpret, step 1: the shadow reading of every line between the player and a villager (Interpret)
 # acts (Phase 4 step 2, the mind's half; Steering 2026-12-11 13:50Z and 18:08Z, plan/three-cores-steering.md "Step 2";
 #   the act record: plan/phase4-reading-fields.md, acts.py): 1, with consent private, has each decision that the
 #   player's asks and deals put to a villager made by its mind from the ledger's typed reading of the act: a chip's or
@@ -326,13 +326,13 @@ class Talk:
         self._occasion(a, "refused", 450 + (1000 - a["traits"]["agreeableness"]) // 4, t["id"], rid)
         return rid
 
-    def _hand_food(self, a: dict, t: dict, action: str, price: int, r: dict, paid: int = 0):
-        """A yes to ask_food or buy_from (and talk-1's deal): `t` hands `a` 1 food, for `price` coin on a sale.
+    def _hand_food(self, a: dict, t: dict, action: str, price: int, r: dict, paid: int = 0, n: int = 1):
+        """A yes to ask_food or buy_from (and talk-1's deal): `t` hands `a` n food, for `price` coin on a sale.
         buy x hands (`paid`; Steering 2026-12-10 17:23Z): coin the buyer's own line handed over just before counts
         toward the price; the sale moves `price`, and the notes name the whole price, so no mind later reads a loaf
         as cheaper than it was."""
-        t["inv"]["food"] -= 1
-        a["inv"]["food"] += 1
+        t["inv"]["food"] -= n
+        a["inv"]["food"] += n
         if action == "buy_from":
             a["inv"]["coin"] -= price
             t["inv"]["coin"] += price
@@ -340,8 +340,8 @@ class Talk:
             self._note(a["id"], f"bought 1 food from {t['name']} for {price + paid} coin{before}")
             self._note(t["id"], f"sold 1 food to {a['name']} for {price + paid} coin{before}")
         else:
-            self._note(a["id"], f"{t['name']} gave me 1 food when I asked")
-            self._note(t["id"], f"gave 1 food to {a['name']}, who asked")
+            self._note(a["id"], f"{t['name']} gave me {n} food when I asked")
+            self._note(t["id"], f"gave {n} food to {a['name']}, who asked")
         r["affinity"] = min(1000, r["affinity"] + 50)
 
     def _refused_food(self, a: dict, t: dict, action: str, r: dict):
@@ -594,8 +594,8 @@ class Talk:
 
     def _settle_talk(self, t: dict, occ: dict, eid: int, answer: str, withheld: str | None = None,
                      decided: int | None = None, typed: bool = False, bought: int | None = None, paid: int = 0,
-                     gift: int | None = None, cites=()) -> int | None:
-        """talk-1 §2.6: after the reply's words. An offered yes is checked again, live, then moves 1 food (and the
+                     gift: int | None = None, cites=(), n: int = 1) -> int | None:
+        """talk-1 §2.6: after the reply's words. An offered yes is checked again, live, then moves n food (and the
         price back) as ask_food's or buy_from's yes does, with a `deal`; a failed check logs a deal that moved
         nothing. A no is their no, with no deal. A sale is at the price offered, which was the stall's when said (the
         said event cites its cause): the stall may move by the answer's tick, but the two agreed on that price.
@@ -630,14 +630,18 @@ class Talk:
             self._occasion(sp, "refused", 450 + (1000 - sp["traits"]["agreeableness"]) // 4, t["id"], eid)
             return
         price = price - paid if price is not None else None  # what the sale still takes
-        data = {"move": move, "from": t["id"], "to": sp["id"], "food": 1, **({"coin": price} if price is not None else {}),
+        data = {"move": move, "from": t["id"], "to": sp["id"], "food": n, **({"coin": price} if price is not None else {}),
                 **({"paid": paid} if paid else {}), **({"typed": 1} if typed else {})}
+        if "declared" in occ:
+            data["declared"] = occ["declared"]
         why = None
-        if not self._near(t, sp):
+        if "declared" in occ and "refused" in self.events[occ["declared"]].data:
+            why = self.events[occ["declared"]].data["refused"]
+        elif not self._near(t, sp):
             why = "not together"
         elif t["asleep"]:
             why = "asleep"
-        elif t["inv"]["food"] < p["min_food"]:
+        elif t["inv"]["food"] < p["min_food"] + n - 1:
             why = "nothing to spare"
         elif action == "buy_from" and sp["inv"]["coin"] < price:  # at the price offered (the stall's when said)
             why = "no coin"
@@ -648,10 +652,10 @@ class Talk:
             did = self._emit("deal", "rule", t["id"], {**data, "ok": False, "why": why}, parents)
             self._buy_back(t, sp, did, gift)
             return did
-        self._hand_food(sp, t, action, price, r, paid)
+        self._hand_food(sp, t, action, price, r, paid, n)
         rec["yes"] += 1
         did = self._emit("deal", "rule", t["id"], {**data, "ok": True}, parents)
-        self._ask_claim(sp, t, action, did, True, "chance", price + paid if price is not None else None)  # the whole price
+        self._ask_claim(sp, t, action, did, True, "chance", price + paid if price is not None else None, n)  # the whole price
         return did
 
     def _quote_from(self, t: dict, a: dict) -> dict | None:
@@ -722,7 +726,9 @@ class Talk:
         what = "food" if do == "give_food" else "coin"
         n = n if n is not None else 1 if what == "food" else self._gift_coin()
         if a["inv"][what] < n:
-            return self._receipt(a, eid, do, False, f"no {what} to give", extra={"to": b["id"]})
+            turn = self.events[eid]
+            why = "count" if turn.kind == "mind_turn" and "count" in turn.data else f"no {what} to give"
+            return self._receipt(a, eid, do, False, why, extra={"to": b["id"]})
         debt = self._pay_pick(a, b["id"], what) if pay else None
         if debt is not None:
             return self._pay(a, b, do, n, eid, debt, cites)
@@ -995,6 +1001,84 @@ class Talk:
         tick = self.state["tick"]
         return frozenset(int(k) for k, v in a.get("talk_until", {}).items() if v > tick)
 
+    def _declaring(self) -> bool:
+        return bool(self.state.get("stakes", {}).get("talk", {}).get("declare"))
+
+    def _declare_ctx(self, a, sp, occ, sid, deal, f, apart, tell=False):
+        from .interpret import places
+        by, to = a["id"], sp["id"]
+        p = self._talk_params()
+        kind, n, decided, where = None, 1, None, ()
+        if (self.events[sid].kind == "said" and f.body == to and by != to and "withheld" not in deal
+                and self.state["player"]["event"] == self._tw_hold(sid)):
+            if occ.get("move") == TYPED_MOVE and "interpret" in occ and "decided" in deal:
+                held = self._talk_decision(a, to, TYPED_MOVE)
+                if held and held["event"] == deal["decided"]:
+                    kind, decided = "give_now", held["answer"]
+                    # A repeat can narrow a held decision, never enlarge the original request.
+                    n = min(int(self.events[i].data["act"]["count"]) for i in (occ["interpret"], held["event"]))
+            elif "bring" in occ and "decision" in occ and occ["bring"] == "yes":
+                kind, decided = "give_later", "yes"
+                n = int(self.events[occ["decision"]].data["act"]["count"])
+            elif "come_asked" in occ and "decision" not in occ and not deal:
+                kind = "come"
+                where = tuple(places(sp["name"], a["name"], self.map["places"]))
+                if any(e.kind == "mind_decide" and sid in e.parents for e in self.events[sid + 1:]):
+                    decided = "no"
+        return declare.Ctx(kind, n, a["inv"]["food"], p["min_food"], min(3, self._contract_params()["max_food"]),
+                           decided, declare.standing(f, by, to), bool(comes_owed(f, by, to)), tell, apart, where)
+
+    def _declare_view(self, a, sp, occ, sid, deal, f):
+        return declare.menu(self._declare_ctx(a, sp, occ, sid, deal, f, self._apart(a, sp)))
+
+    def _declare_land(self, a, sp, occ, eid, rid, out, apart):
+        """Resolve only typed fields against the offer recorded at filing, even on a silent reply."""
+        from .interpret import DAY, HOUR
+        from .sim_twoway import tw_clause, tw_slots
+        answer, sid = self.events[eid], occ["event"]
+        if answer.kind != "mind_answer" or self.events[sid].kind != "said":
+            return
+        if not out or answer.mind["finish_reason"] in ("error", "late", "length"):
+            out = {}
+        by, to = a["id"], sp["id"]
+        live = self._declare_ctx(a, sp, occ, sid, answer.data.get("deal", {}), self._facts(by, to),
+                                 apart, "tell" in out and out["tell"] != "nobody")
+        result, value = declare.validate(out, answer.data.get("declare", {}), live)
+        draft = occ.get("draft")
+        if result == "default":
+            if draft and live.kind == "give_later":
+                self._tw_book([draft["clause"]], [*self.events[occ["decision"]].parents, occ["decision"]],
+                              draft["r3"], proposed=1)
+            return
+        act = "promise" if draft else "give" if "count" in out and "action" not in out else "come"
+        data = {"by": by, "to": to, "line": sid, "act": act}
+        if act == "come":
+            data["read"] = {k: out.get(k) for k in declare.SLOTS}
+            if result == "book":
+                slots = "shape" if value["day"] not in DAY or value["hour"] not in HOUR else tw_slots(
+                    a, sp, value, answer.data.get("filed", answer.tick), self.state["tick"], self.map["places"],
+                    self._contract_params()["max_days"])
+                if isinstance(slots, str):
+                    result, value = "refuse", "slot:" + slots
+        elif _is_int(out.get("count")):
+            data["count"] = out["count"]
+        if result == "refuse":
+            data["refused"] = value
+        did = self._emit("declared", "rule", by, data, [eid, rid])
+        if live.kind == "give_now" and live.decided == "yes":
+            occ["declared"] = did
+            if result == "book":
+                occ["count"] = value
+        elif result == "book" and draft:
+            clause = draft["clause"]
+            good, = clause["what"]
+            self._tw_book([{**clause, "what": {good: value}}],
+                          [*self.events[occ["decision"]].parents, occ["decision"], did], draft["r3"], declared=did)
+        elif result == "book":
+            clause = tw_clause(a, sp, "come", {}, slots, self.state["tick"], value["where"])
+            cid = self._tw_book([clause], [sid, occ["interpret"], did], {}, declared=did)
+            self._sayback(a, sp, rid, cid)
+
     def _answer_line(self, a: dict, occ: dict, eid: int, out: dict | None):
         """say-3: the words, then what it does next. stay holds it where it is for the talk window; leave walks it
         away from the speaker for as long; carry_on goes on as before. talk-1: a line said with a move is answered
@@ -1056,7 +1140,8 @@ class Talk:
                                   paid=deal.get("paid", 0), gift=deal.get("gift"))
             else:
                 self._settle_talk(a, occ, eid, answer, deal.get("withheld"), deal.get("decided"),
-                                  typed="interpret" in occ)
+                                  typed="interpret" in occ, n=occ.get("count", 1),
+                                  cites=[occ["declared"]] if "declared" in occ else ())
         elif gives == "food" and typed.get("promise"):  # contract-2: a held yes with nothing to spare promises
             self._propose(a, occ, eid, typed)
         elif gives == "food":
@@ -1101,6 +1186,12 @@ class Talk:
             if self.events[eid].kind == "mind_interpret":  # engine question, no vow or shadow call
                 self._interp_said(a, agents[occ["who"]], says)
                 return rid
+        if self._declaring():
+            if says and not apart and self._possessed(agents[occ["who"]]) and not self._possessed(a):
+                self._interp_said(a, agents[occ["who"]], says)
+            self._declare_land(a, agents[occ["who"]], occ, eid, rid, out, apart)
+            return rid
+        if says:
             # A delivery request already went through the ledger. The spoken reply cannot override its decision.
             if self._contract_params() is not None and "bring" not in occ:
                 said = occ.get("event") is not None and self.events[occ["event"]].kind == "said"

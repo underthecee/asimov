@@ -160,6 +160,7 @@ class Interpret:
         data = {"kind": "interpret", "attempt": req.attempt, "line": v["line"], "speaker": v["speaker"],
                 "listener": v["listener"], "filed": req.tick, "read": read or {}}
         p = self._talk_params()
+        price = None
         if v.get("sayback") and p["acts"]:
             a, t = (self.state["agents"][v[k]] for k in ("speaker", "listener"))
             price = self._price() if p["buy"] and buy_words(self.events[v["line"]].data["text"]) else None
@@ -168,9 +169,9 @@ class Interpret:
                 data["tapped"] = v["tapped"]
         rid = self._emit_mind(req, reply, data, [v["line"]], tokens(req.prompt))
         if req.attempt == INTERPRET_LINE and self._twoway():
-            self._tw_land(v, read, rid, req.tick)
+            self._tw_land(v, read, rid, req.tick, sale=price is not None)
 
-    def _interp_act(self, a: dict, t: dict, rid: int, sid: int):
+    def _interp_act(self, a: dict, t: dict, rid: int, sid: int, sale: bool):
         """An immediate act has one path. A request outside the supported terms never shrinks to one food."""
         event, occ = self.events[rid], t["occasion"]
         act = event.data["act"]
@@ -188,7 +189,12 @@ class Interpret:
             return self._tw_unheld(a, t, "request", sid, rid)
         buy = act.get("act") == "offers_buy"
         move, price = (BUY_MOVE, self._price()) if buy else (TYPED_MOVE, None)
-        if act != acts.from_move(move, price):
+        expected = acts.from_move(move, price)
+        if self._declaring() and not buy and not sale:
+            n = act.get("count", "")
+            if n.isdigit() and 1 <= int(n) <= min(3, self._contract_params()["max_food"]):
+                expected = {**expected, "count": n}
+        if act != expected:
             return self._tw_unheld(a, t, "request", sid, rid)
         if not occ or occ.get("event") != sid:
             return self._tw_unheld(a, t, "busy", sid, rid)

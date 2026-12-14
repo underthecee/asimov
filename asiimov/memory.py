@@ -83,7 +83,7 @@ def heard_line(state=None) -> str:
 
 
 def schema_text(actions=None, answer: bool = False, move: bool = False, gives: bool = False, tell: bool = False,
-                states=(), line: str | None = None, agenda=None) -> str:
+                states=(), line: str | None = None, agenda=None, declare=None) -> str:
     """The SCHEMA section, with the deliberate line cut to `actions` when given, or swapped for the answer line
     (talk-1: the move answer's line for a line said with a chip; text-1: the gives line for a typed one; relay-1:
     any of them with the `tell` field, where the world offers one; relay-1b, F-a: `states`, [name, value] of the
@@ -94,8 +94,17 @@ def schema_text(actions=None, answer: bool = False, move: bool = False, gives: b
         return SCHEMA.replace(DELIBERATE_LINE, line, 1)
     if answer:
         line = MOVE_ANSWER_LINE if move else GIVES_ANSWER_LINE if gives else ANSWER_LINE
-        both = f"{TELL_FIELD},{SAYS_FIELD}" if claim_rules.TELL_BEFORE_SAYS else f"{SAYS_FIELD},{TELL_FIELD}"
-        line = line.replace(SAYS_FIELD, both) if tell else line
+        fields, meaning = SAYS_FIELD, ""
+        if tell:
+            fields = f"{TELL_FIELD},{SAYS_FIELD}" if declare or claim_rules.TELL_BEFORE_SAYS else f"{SAYS_FIELD},{TELL_FIELD}"
+        if declare and "count" in declare:
+            fields = '"count":1,' + fields
+            meaning = f' Choose "count" from 1 to {declare["count"]} for how many you {"give" if move else "promise"}. Say how many.'
+        if declare and "actions" in declare:
+            fields = '"action":"none|come","day":"...","hour":"...","where":"...",' + fields
+            meaning = (' "come" books a visit you must keep at the day, hour and place you give. '
+                       '"none" books nothing. Say what you chose.')
+        line = line.replace(SAYS_FIELD, fields)
         if agenda is not None:
             line = line[:-1] + ',"aim":"..."'
             if agenda:
@@ -105,7 +114,7 @@ def schema_text(actions=None, answer: bool = False, move: bool = False, gives: b
             if agenda:
                 line += " Use aim_on only for a listed obligation. The aim ends when that side clears."
         first = "".join(f'"{k}":"{v}",' for k, v in states)
-        return SCHEMA.replace(DELIBERATE_LINE, line.replace("{", "{" + first, 1), 1)
+        return SCHEMA.replace(DELIBERATE_LINE, line.replace("{", "{" + first, 1) + meaning, 1)
     if actions is None:
         return SCHEMA
     return SCHEMA.replace(f'"action":"{E9_ACTIONS}"', '"action":"' + "|".join(actions) + '"', 1)
@@ -713,7 +722,7 @@ TOLD_BUDGET = 200  # relay-1: the "What I've been told" section, in tokens: thre
 def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=None, actions=None,
                     move: bool = False, gives: bool = False, tell: bool = False, told=(), states=(),
                     line: str | None = None, promises=None, own=(), feel: str = "", lately: str = "",
-                    aims: str = "", agenda=None, recall: str = "") -> tuple[str, dict]:
+                    aims: str = "", agenda=None, recall: str = "", declare=None) -> tuple[str, dict]:
     """Stable sections first (prefix-cacheable), changing tail last. `actions`: a deliberation's offered
     actions, which its SCHEMA line lists. relay-1: `tell`, an answer's SCHEMA line has the tell field; `told`, the
     lines of claims the world shows this call (Sim._told_lines), as their own section just above "# Now", and
@@ -742,7 +751,7 @@ def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=No
     today_text, own, not_again = placed if placed else (None, own, own)
     sections = {
         "schema": schema_text(actions, answer=kind == "answer", move=move, gives=gives, tell=tell, states=states,
-                              line=line, agenda=agenda),
+                              line=line, agenda=agenda, declare=declare),
         "soul": files["soul.md"],
         "core": core_section(agent, state, SECTION_BUDGETS["core"], now),  # core-outcome: clipped as before, outcomes never cut
         "goals": files["goals.md"],

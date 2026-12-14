@@ -128,7 +128,10 @@ def main():
     ap.add_argument("--order", choices=ORDERS, default="id", help="who acts first when agents contest")
     ap.add_argument("--workers", type=int, default=None,
                     help="concurrent mind calls per tick (default 64 for llm, else 1); never changes the log")
+    ap.add_argument("--talk-declare", action="store_true", help="enable declared acts with --core-v2")
     args = ap.parse_args()
+    if args.talk_declare and not args.core_v2:
+        ap.error("--talk-declare requires --core-v2")
     check_memory_args(args, args.resume)
     rec = None
     if args.mind is None:
