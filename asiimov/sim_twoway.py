@@ -33,7 +33,8 @@ import re
 
 from .contracts import COUNTS, Contracts, PLAN_PLACES, PLAN_WAIT, due_said, due_words
 from .facts import Between, comes_owed, unheld_within
-from .interpret import GOODS as TW_GOODS, NO_PLACE, OFF_LIST, PLACE_WORDS, home, reciprocal_meeting, resolve_day
+from .interpret import (DEAL_ACTS, GOODS as TW_GOODS, NO_PLACE, OFF_LIST, PLACE_WORDS, home, reciprocal_meeting,
+                        resolve_day)
 from .lexicon import day_carried, home_carried, hours_carried, place_carried
 from .claims import day_number
 from .sim_base import ASK_WAIT_TICKS, TICKS_PER_DAY
@@ -297,12 +298,12 @@ class TwoWay:
             if unified:
                 if self.state.get("player", {}).get("event") != self._tw_hold(line):
                     return self._tw_unheld(o, w, "released", line, rid)
-                if read and read["sure"] == "clear" and read["act"] in ("asks", "gives"):
+                if read and read["sure"] == "clear" and read["act"] in ("asks", "gives", *DEAL_ACTS):
                     return self._interp_act(o, w, rid, line, sale)
             elif self._gift_line(w, line):
                 return
             if read is not None and read["act"] not in (
-                    ("promises", "proposes", "asks", "gives") if unified else ("promises", "proposes")):
+                    ("promises", "proposes", "asks", "gives", *DEAL_ACTS) if unified else ("promises", "proposes")):
                 return
             if self._asking(w, o["id"]) or self._apart(w, o) or w["asleep"] or o["asleep"]:
                 return self._tw_unheld(o, w, "busy", line, rid) if unified else None

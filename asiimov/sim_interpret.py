@@ -13,12 +13,13 @@ from . import acts, calls
 from .claims import day_name
 from .events import canonical
 from .facts import Between, asks_by
-from .interpret import (EARLIER, GOODS, INTERPRET_LINE, INTERPRET_REPLY, NO_PLACE, OFF_LIST, PLACE_WORDS, home,
-                        interpret_prompt, interpret_read, places, standing_words)
+from .interpret import (DEAL_ACTS, EARLIER, GOODS, INTERPRET_LINE, INTERPRET_REPLY, NO_PLACE, OFF_LIST, PLACE_WORDS,
+                        home, interpret_prompt, interpret_read, places, standing_words)
 from .memory import prompt_hash, tokens
 from .minds import MindReply, MindRequest, due_reply
-from .sim_base import TICKS_PER_DAY
-from .sim_talk import BUY_MOVE, TYPED_MOVE, buy_words
+from .sim_base import TICKS_PER_DAY, offer_side
+from .sim_deals import OFFERS_PER_DAY
+from .sim_talk import BUY_MOVE, DEAL_MOVE, DEAL_QUOTE, LINE_ATTEMPTS, TYPED_MOVE, buy_words
 from .sim_typed import GIVES, YESNO_ASKS, typed_gift
 
 LAND_TICKS = 2  # a shadow reading lands this many ticks after its line: time enough to come back off the path
@@ -61,6 +62,12 @@ class Interpret:
             side = "speaker" if q.asker == speaker["id"] else "listener"
             if q.action == "sell_to":  # the two-step buy: the villager's quote
                 items.append({"kind": "quote", "by": side, "what": "food", "count": 1, "price": q.price - q.paid})
+            elif q.action == DEAL_QUOTE and q.gives and q.gets:
+                g, w = dict(q.gives), dict(q.gets)
+                terms = (f"if they want to buy {offer_side(w)} for {g['coin']} coin" if list(g) == ["coin"]
+                         else f"if they want to sell {offer_side(g)} for {w['coin']} coin" if list(w) == ["coin"]
+                         else f"to trade {offer_side(w)} for {offer_side(g)}")
+                items.append({"kind": "asked", "by": side, "words": terms})
             elif q.action in ASK_FOOD:
                 items.append({"kind": "ask", "by": side, "what": "food", "count": 1})
             elif q.action in YESNO_ASKS:
@@ -88,6 +95,9 @@ class Interpret:
             return f"{by} asked {other} {item['words']}, and {other} hasn't answered."
         return standing_words(item, speaker, listener)
 
+    def _deal_prices(self) -> dict[str, int]:
+        return {"food": self._price(), **{g: self._good_price(g) for g in (self._goods() or {}).get("items", {})}}
+
     def _interp_file(self, speaker: dict, listener: dict, eid: int, line: str, attempt: int, agent: int, tapped=None):
         """Build the prompt at the time of the line and file it for this commit or for _interp_fly."""
         tick = self.state["tick"]
@@ -98,12 +108,16 @@ class Interpret:
         m = (tick % TICKS_PER_DAY) * 10
         now = f"{day_name(tick, TICKS_PER_DAY)}, {m // 60:02d}:{m % 60:02d}"
         wide = attempt == INTERPRET_LINE and self._talk_params()["sayback"]
+        deals = wide and bool(self._talk_params()["acts"]) and bool(self._talk_params()["buy"])
         f = self._facts(speaker["id"], listener["id"])
         prompt = interpret_prompt(speaker["name"], listener["name"], line, before,
-                                  self._interp_standing(f, speaker, listener), now, where, m // 60, legacy=not wide)
+                                  self._interp_standing(f, speaker, listener), now, where, m // 60, legacy=not wide,
+                                  deals=deals)
         view = {"interpret": {"line": eid, "speaker": speaker["id"], "listener": listener["id"], "where": where}}
         if wide:
             view["interpret"]["sayback"] = 1
+            if deals:
+                view["interpret"]["deals"] = 1
             if tapped and self._talk_params()["acts"]:
                 view["interpret"]["tapped"] = tapped
         req = MindRequest("interpret", agent, tick, prompt, prompt_hash(prompt), view, attempt=attempt)
@@ -155,8 +169,9 @@ class Interpret:
     def _interp_land(self, req: MindRequest, reply: MindReply, out):
         """Record the reading with its line, then route a two-way player line through the ledger."""
         v = req.view["interpret"]
+        deals = bool(v.get("deals"))
         failed = reply.finish_reason in ("error", "late") or (v.get("sayback") and reply.finish_reason == "length")
-        read = None if failed else interpret_read(out, v["where"], legacy=not v.get("sayback"))
+        read = None if failed else interpret_read(out, v["where"], legacy=not v.get("sayback"), deals=deals)
         data = {"kind": "interpret", "attempt": req.attempt, "line": v["line"], "speaker": v["speaker"],
                 "listener": v["listener"], "filed": req.tick, "read": read or {}}
         p = self._talk_params()
@@ -164,7 +179,9 @@ class Interpret:
         if v.get("sayback") and p["acts"]:
             a, t = (self.state["agents"][v[k]] for k in ("speaker", "listener"))
             price = self._price() if p["buy"] and buy_words(self.events[v["line"]].data["text"]) else None
-            data["act"] = acts.from_interpret(read, a["name"], t["name"], self.map["places"], price=price) or {}
+            prices = self._deal_prices() if deals else None
+            data["act"] = acts.from_interpret(read, a["name"], t["name"], self.map["places"], price=price,
+                                              prices=prices) or {}
             if v.get("tapped"):
                 data["tapped"] = v["tapped"]
         rid = self._emit_mind(req, reply, data, [v["line"]], tokens(req.prompt))
@@ -185,6 +202,47 @@ class Interpret:
             if what in self._counts():
                 return self._typed_give_good(a, t, rid, sid, what, count)
             return self._tw_unheld(a, t, "request", sid, rid)
+        if act.get("act") in DEAL_ACTS and act != acts.from_move(BUY_MOVE, self._price()):
+            sides = acts.deal_sides(act)
+            counts = set(self._counts())
+            if sides is None or not (set(sides[0]) <= counts and set(sides[1]) <= counts):
+                return self._tw_unheld(a, t, "request", sid, rid)
+            if not occ or occ.get("event") != sid:
+                return self._tw_unheld(a, t, "busy", sid, rid)
+            give, want = sides
+            key = canonical({"g": give, "w": want})
+            why = self._offer_limit(a, t, give, want, dialogue=True)
+            book = self._offer_book(t, a["id"])
+            held = book.get(key)
+            occ["interpret"] = rid
+            if why is not None:
+                occ["dialogue_deal"] = {"gives": give, "gets": want, "key": key, "interpret": rid,
+                                        "answer": "no", "decided": None, "withheld": why}
+                return
+            if held is not None and held.get("done") and self._worth(want) > self._worth(give):
+                occ["dialogue_deal"] = {"gives": give, "gets": want, "key": key, "interpret": rid,
+                                        "answer": "no", "decided": None, "withheld": "already traded"}
+                return
+            if held is not None:
+                occ["dialogue_deal"] = {"gives": give, "gets": want, "key": key, "interpret": rid,
+                                        "answer": held["answer"], "decided": held["event"]}
+                return
+            if len(book) >= OFFERS_PER_DAY:
+                occ["dialogue_deal"] = {"gives": give, "gets": want, "key": key, "interpret": rid,
+                                        "answer": "no", "decided": None, "withheld": "too many offers"}
+                return
+            p = self._talk_params()
+            facts = [int(a["inv"]["food"] > 0), int(a["needs"]["hunger"] >= p["hungry_at"])]
+            data = {"with": a["id"], "move": DEAL_MOVE, "gives": give, "gets": want,
+                    **({"think": p["think"]} if p["think"] and p["consent"] == "private" else {})}
+            self._hold_offer(t, a["id"], key, None, None)
+            occ["dialogue_deal"] = {"gives": give, "gets": want, "key": key, "interpret": rid,
+                                    "answer": None, "decided": None}
+            filed = self._act_decide(t, a, act, [sid, rid], data, facts,
+                                     lambda did, out: self._dialogue_deal_decided(t, a["id"], key, did, out),
+                                     LINE_ATTEMPTS)
+            assert filed, "one line lands on a listener per tick"
+            return
         buy = act.get("act") == "offers_buy"
         move, price = (BUY_MOVE, self._price()) if buy else (TYPED_MOVE, None)
         expected = acts.from_move(move, price)

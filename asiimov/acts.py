@@ -16,7 +16,10 @@ Nothing here moves state. A record that is off its lists is no act, and nothing 
 """
 import re
 
-from .interpret import COUNT, DAY, GOODS, HOUR, LEGACY_COUNT, MAX_COUNT, NO_PLACE, OFF_LIST, SURE, home, interpret_read, places, reciprocal_meeting
+from .interpret import (
+    COUNT, DAY, DEAL_ACTS, GOODS, HOUR, LEGACY_COUNT, MAX_COUNT, NO_PLACE, OFF_LIST, SURE, home, interpret_read,
+    places, reciprocal_meeting,
+)
 
 ACT = ("asks", "offers_sale", "offers_buy", "offers_trade", "gives", "proposes_meet", "none")
 BY = ("speaker", "listener", "both")  # who does the act's doing: the speaker is the one who asks or offers
@@ -144,13 +147,71 @@ def act_words(d: dict, asker: str, villager: str) -> str:
 
 # ---- filled in play from the readers already in play (the file's §4)
 
-def from_interpret(read: dict, asker: str, villager: str, world=None, *, price=None) -> dict | None:
+def deal_sides(d: dict) -> tuple[dict, dict] | None:
+    """For an immediate deal act (`offers_buy`, `offers_sale`, `offers_trade`), return `(give, want)`
+    from the speaker/player side (`give` leaves speaker, `want` leaves listener), or None."""
+    if not isinstance(d, dict) or d.get("act") not in DEAL_ACTS or d.get("when") != "now":
+        return None
+    count = d.get("count")
+    if not isinstance(count, str) or not count.isdigit() or int(count) < 1:
+        return None
+    n, what, act = int(count), d.get("what"), d["act"]
+    if what not in GOODS or what == "coin":
+        return None
+    if act == "offers_buy":
+        price = d.get("price")
+        if not isinstance(price, str) or not price.isdigit() or int(price) < 1:
+            return None
+        return {"coin": int(price)}, {what: n}
+    if act == "offers_sale":
+        price = d.get("price")
+        if not isinstance(price, str) or not price.isdigit() or int(price) < 1:
+            return None
+        return {what: n}, {"coin": int(price)}
+    back_what, back_count = d.get("back_what"), d.get("back_count")
+    if back_what not in GOODS or back_what == "coin" or back_what == what:
+        return None
+    if not isinstance(back_count, str) or not back_count.isdigit() or int(back_count) < 1:
+        return None
+    return {what: n}, {back_what: int(back_count)}
+
+
+def from_interpret(read: dict, asker: str, villager: str, world=None, *, price=None, prices=None) -> dict | None:
     """A closed record, never the quote. A purchase inquiry can request a stall quote, never authorize payment."""
     where = places(asker, villager) if world is None else places(asker, villager, world)
-    r = interpret_read(read, where)
+    has_deal = (prices is not None
+                or (isinstance(read, dict) and (any(k in read for k in ("price", "back_what", "back_count"))
+                                               or read.get("act") in DEAL_ACTS)))
+    r = interpret_read(read, where, deals=has_deal)
     if not r or r["answer"] != "none" or r["where"] == OFF_LIST:
         return None
     act, by, what = r["act"], r["by"], r["what"]
+    if act in DEAL_ACTS:
+        if r["day"] not in (NO_PLACE, "today") or not r["count"].isdigit() or what not in GOODS or what == "coin":
+            return None
+        n = int(r["count"])
+        if act == "offers_trade":
+            if (by != "speaker" or r["price"] != NO_PLACE or r["back_what"] not in GOODS
+                    or r["back_what"] == "coin" or r["back_what"] == what or not r["back_count"].isdigit()):
+                return None
+            d = record("offers_trade", "speaker", what, r["count"], back="goods", back_what=r["back_what"],
+                       back_count=r["back_count"], when="now", sure=r["sure"])
+            return act_record(d, asker, villager, world)
+        want_by = "listener" if act == "offers_buy" else "speaker"
+        if by != want_by or r["back_what"] != NO_PLACE or r["back_count"] != NO_PLACE:
+            return None
+        if r["price"] != NO_PLACE:
+            total = int(r["price"])
+        elif prices and what in prices:
+            total = prices[what] * n
+        elif price is not None and what == "food" and n == 1:
+            total = price
+        else:
+            return None
+        if not 1 <= total <= MAX_PRICE:
+            return None
+        d = record(act, want_by, what, r["count"], price=total, back="coin", when="now", sure=r["sure"])
+        return act_record(d, asker, villager, world)
     later = act in ("promises", "proposes")
     if reciprocal_meeting(r):
         act, by = "proposes_meet", "both"

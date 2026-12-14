@@ -100,7 +100,7 @@ class Deals:
                 return False
         return all(x["inv"][k] >= side.get(k, 0) for k in self._counts())
 
-    def _offer_limit(self, a: dict, t: dict, give: dict, want: dict) -> str | None:
+    def _offer_limit(self, a: dict, t: dict, give: dict, want: dict, *, dialogue: bool = False) -> str | None:
         """Why `a`'s offer of `give` for `want` can't be put to `t`, or settled with it, as things stand (B5.7):
         the receipt's reason, or None. Out of reach, asleep, the giver lacks what it offers, the receiver lacks
         what is wanted, the receiver would keep under OFFER_KEEP_FOOD food, a grudge below OFFER_MIN_AFFINITY, or
@@ -125,7 +125,8 @@ class Deals:
             for g, row in (self._goods() or {}).get("items", {}).items():
                 if want.get(g, 0) > self._sellable(t, g) + give.get(g, 0):
                     return "nothing to spare"
-                if give.get(g, 0) > want.get(g, 0) and t["role"] not in row["users"]:
+                if (give.get(g, 0) > want.get(g, 0) and t["role"] not in row["users"]
+                        and not (dialogue and t["role"] == "trader")):
                     return "no use for it"
         cap = self.state.get("stakes", {}).get("things", {}).get("carry", 0)
         more = len(give.get("things", ())) - len(want.get("things", ()))  # things the receiver ends up with, net
@@ -285,6 +286,15 @@ class Deals:
         off = (occ or {}).get("offer")
         if off is not None and occ["who"] == giver and off["key"] == key and off["decided"] is None:
             off["answer"], off["decided"] = answer, did
+
+    def _dialogue_deal_decided(self, t: dict, giver: int, key: str, did: int, out: dict | None):
+        """acts: `t`'s mind has decided `giver`'s dialogue deal terms `key`; held for the day as an offer is."""
+        answer = "yes" if (out or {}).get("answer") == "yes" else "no"
+        self._hold_offer(t, giver, key, answer, did)
+        occ = t["occasion"]
+        dd = (occ or {}).get("dialogue_deal")
+        if dd is not None and occ["who"] == giver and dd["key"] == key and dd["decided"] is None:
+            dd["answer"], dd["decided"] = answer, did
 
     def _offer_gift(self, a: dict, t: dict, eid: int, give: dict, gw: dict):
         """An offer that wants nothing (B5.3): it moves at once with a `deal`, and by give_food's rule the receiver
