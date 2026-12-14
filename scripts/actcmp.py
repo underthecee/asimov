@@ -1,7 +1,7 @@
 """Blind A6 comparison on real, scripted Core v2 twins. Only ask can contact a provider.
 
     python scripts/actcmp.py dump NAME [SESSION_DIR ...]
-    python scripts/actcmp.py pack NAME --model OPENROUTER_MODEL_ID
+    python scripts/actcmp.py pack NAME --model OPENROUTER_MODEL_ID [--body JSON]
     python scripts/actcmp.py SEAL NAME
     python scripts/actcmp.py ask NAME --seal SHA --cap USD
     python scripts/actcmp.py sheet NAME
@@ -36,7 +36,7 @@ from asiimov.contracts import plan_x
 from asiimov.events import read_jsonl
 from asiimov.interpret import INTERPRET_LINE, INTERPRET_REPLY, NO_PLACE, PLACE_WORDS, home
 from asiimov.invariants import Checker, MealLedger, _field, _food_event, declared_violations
-from asiimov.llm import LLMMind
+from asiimov.llm import LLMMind, validate_server_body
 from asiimov.minds import MindReply, MindRequest, StubMind
 from asiimov.sim import Sim, TICKS_PER_DAY
 
@@ -195,16 +195,18 @@ def twin(case, arm, serve):
     return sim, events, hits
 
 
-def client(model):
+def client(model, server=None):
+    if server is not None:
+        validate_server_body(server)
     llm = LLMMind("", model, retries=0)
-    llm.server = {}
+    llm.server = dict(server) if server is not None else {}
     return llm
 
 
-def pack(out, model):
+def pack(out, model, server=None):
     """Stop at the first answer request. An engine question has no answer call of its own."""
     require(not (out / "replies.jsonl").exists() and not (out / "SEAL").exists(), "already asked or sealed")
-    llm = client(model)
+    llm = client(model, server)
     points = {}
 
     class Filed(Exception):
@@ -226,7 +228,7 @@ def pack(out, model):
                 req = filed.args[0]
                 arms[arm] = dict(request=req, body=llm.body(MindRequest(**req)))
         points[case["id"]] = arms
-    save(out / "points.json", dict(model=model, seed=SEED, points=points))
+    save(out / "points.json", dict(model=model, server=llm.server, seed=SEED, points=points))
     stamp = seal(out)
     with (out / "SEAL").open("x") as f:
         f.write(stamp + "\n")
@@ -266,7 +268,7 @@ def ask(out, approved, cap):
             and len(key) > 20, "a valid OPENROUTER_API_KEY is required")
     require(not (out / "replies.jsonl").exists(), "refusing to repeat a paid read")
     points = read(out / "points.json")
-    llm = client(points["model"])
+    llm = client(points["model"], points.get("server"))
     rates = prices({"api": "openrouter"})[llm.model]
     spent = Decimal(0)
 
@@ -401,6 +403,8 @@ def main(argv=None):
             sub.add_argument("--pack", type=Path, default=PACK)
         if cmd == "pack":
             sub.add_argument("--model", required=True)
+            sub.add_argument("--body", type=json.loads, default=None, metavar="JSON",
+                             help="server fields to seal and send with every request")
         if cmd == "ask":
             sub.add_argument("--seal", required=True)
             sub.add_argument("--cap", type=Decimal, required=True)
@@ -410,7 +414,7 @@ def main(argv=None):
     if args.command == "dump":
         dump(out, args.sessions, args.pack)
     elif args.command == "pack":
-        print("SEAL", pack(out, args.model))
+        print("SEAL", pack(out, args.model, args.body))
     elif args.command == "SEAL":
         print("SEAL", verified(out))
     elif args.command == "ask":

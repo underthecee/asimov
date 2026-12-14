@@ -155,11 +155,12 @@ static func from_event(e: Dictionary, me_id: int, names: Dictionary, kinds: Dict
 				return _cue("Traded with %s · %s for %s" % [who, g_words if from_id == me_id else w_words,
 						w_words if from_id == me_id else g_words], "good", other)
 			var buy := str(d.get("move", "")) == "wants_to_buy_food"
+			var n := maxi(1, int(d.get("food", 1)))
 			if buy:
 				var coin := int(d.get("coin", 0))
-				return _cue(("Bought 1 food from %s · %d coin" % [who, coin]) if to_id == me_id
-						else ("Sold 1 food to %s · %d coin" % [who, coin]), "good", other)
-			return _cue(("%s gave you 1 food" % who) if to_id == me_id else ("Gave %s 1 food" % who), "good", other)
+				return _cue(("Bought %d food from %s · %d coin" % [n, who, coin]) if to_id == me_id
+						else ("Sold %d food to %s · %d coin" % [n, who, coin]), "good", other)
+			return _cue(("%s gave you %d food" % [who, n]) if to_id == me_id else ("Gave %s %d food" % [who, n]), "good", other)
 		"receipt":
 			var act := str(d.get("action", ""))
 			if not (act in LEDGER_RECEIPTS):

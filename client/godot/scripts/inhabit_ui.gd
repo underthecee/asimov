@@ -589,13 +589,14 @@ static func deal_line(d: Dictionary, me_id: int, names: Dictionary, kinds := {})
 	if not d.get("ok", false):
 		var why: String = DEAL_WHY.get(str(d.get("why", "")), str(d.get("why", "")))
 		return "[color=#e07070]%s said yes, but nothing changed hands: %s.[/color]" % [giver, why]
+	var n := maxi(1, int(d.get("food", 1)))
 	if d.get("to") != null and int(d["to"]) == me_id:
 		if buy:
-			return "[color=#80d080]You bought 1 food from %s for %d coin.[/color]" % [giver, int(d.get("coin", 0))]
-		return "[color=#80d080]%s gave you %d food.[/color]" % [giver, int(d.get("food", 1))]
+			return "[color=#80d080]You bought %d food from %s for %d coin.[/color]" % [n, giver, int(d.get("coin", 0))]
+		return "[color=#80d080]%s gave you %d food.[/color]" % [giver, n]
 	if buy:
-		return "%s sold 1 food to %s for %d coin." % [giver, to, int(d.get("coin", 0))]
-	return "%s gave %d food to %s." % [giver, int(d.get("food", 1)), to]
+		return "%s sold %d food to %s for %d coin." % [giver, n, to, int(d.get("coin", 0))]
+	return "%s gave %d food to %s." % [giver, n, to]
 
 
 # talk-1's chip hint (Steering 2026-11-19 02:22Z): 32B replies to chipless asks claimed a handover in .27 of samples
