@@ -270,9 +270,13 @@ def test_the_neighbor_channel_gives_the_speaker_nothing_in_the_talk_window():
     say(sim, me, to, "hello")
     sim._neighbor_pick = lambda y: "help"
     eid = sim.events[-1].id
+    listener = t["override"]["event"]
     sim._neighbor_resolve(t, eid, me)
     assert t["override"]["do"] == "seek" and t["override"]["target"] == me
-    assert sim.events[-1].data["why"] == "going to see them"
+    receipt, displaced = sim.events[eid + 1:]
+    assert receipt.kind == "receipt" and receipt.data["why"] == "going to see them"
+    assert displaced.kind == "displaced" and displaced.parents == [listener, eid]
+    assert displaced.data == {"kind": "listen", "by": "neighbor"}
     t["talk_until"] = {}
     sim._neighbor_resolve(t, eid, me)
     assert t["override"]["do"] in S.GIFTS

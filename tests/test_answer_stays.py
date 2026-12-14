@@ -82,7 +82,10 @@ def on_a_supply_run(rule=True, spent=0):
                 assert not t["asleep"] and t["place"] == ag[me]["place"] and t["route"] is None
                 b = sim._supplier(t, need)
                 assert b is not None and not b["asleep"] and sim._dest(b) != t["place"]
-            t["override"] = t["intent"] = None
+            if (it := t["intent"]) is not None:
+                sim._emit("intent_dropped", "rule", t["id"], {"i": it["i"], "why": "replaced"}, [it["event"]])
+                sim._intent_clear(t)
+            sim._agenda_clear(t, "supply run fixture")
             t["supplied"], t["trade_try"] = {}, {}  # nothing bought today or yesterday, and no try used up
             t["plan"] = [{"activity": t["activity"], "start_h": 0, "end_h": 24}]  # its own day keeps it here
             n = len(sim.events)

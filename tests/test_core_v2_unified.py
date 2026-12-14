@@ -246,7 +246,7 @@ def test_unified(tmp_path, monkeypatch, seed, order):
                           violations=0, replay="exact", resume="exact", sha256=hashlib.sha256(log).hexdigest())))
 
 
-def test_engine_130_controls(tmp_path, monkeypatch):
+def test_engine_130_controls(tmp_path, monkeypatch, before_139):
     # Pinned from origin/main 558e1ed. Only the genesis engine field is normalized for this comparison.
     def digest(sim):
         sim.finish()
@@ -258,7 +258,10 @@ def test_engine_130_controls(tmp_path, monkeypatch):
     assert digest(plain) == "546ed721ac75040fc0af2e9c24eeb36547a92153218bf00ac55659653dde1d1d"
     sandbox = launch(tmp_path / "sandbox", monkeypatch, 1, "id", "--sandbox")
     sandbox.run(3)
-    assert digest(sandbox) == "58986e81045b88ab575f6bfc01a5d7a73dc836023834f659b327f573e0232334"
+    if before_139:
+        assert digest(sandbox) == "58986e81045b88ab575f6bfc01a5d7a73dc836023834f659b327f573e0232334"
+    else:
+        assert digest(sandbox) == "42de40875ab7317c578373ca17b4b7c84652042fa0beac58ee21bf3c966f44bb"
 
 
 def test_batch_and_live_start_the_same_world(tmp_path, monkeypatch):

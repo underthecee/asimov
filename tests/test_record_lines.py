@@ -91,7 +91,7 @@ def test_every_own_act_is_worded_as_the_note_its_actor_got_and_a_no_without_one_
         note(aid, text)
         notes.setdefault((aid, sim.state["tick"]), []).append(sim.state["agents"][aid]["recent"][-1])
     sim._note = keep
-    for _ in range(2 * TICKS_PER_DAY):
+    for _ in range(7 * TICKS_PER_DAY):  # first mended word on day seven under engine 139
         sim.step([])
     acts = OwnActs(sim.events).read(sim.state["agents"])
     seen = {}

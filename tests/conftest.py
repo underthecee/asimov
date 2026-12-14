@@ -2,7 +2,8 @@ import pytest
 
 
 @pytest.fixture
-def days_from_0(monkeypatch, days_at_landing, tail_clip, met_by_record, no_record_lines, no_lately, no_playtest_v3):
+def days_from_0(monkeypatch, days_at_landing, tail_clip, met_by_record, no_record_lines, no_lately,
+                no_playtest_v3, no_displaced):
     """Until contract-1b the engine's words named the world's first day "Day 0"; from it on, "Day 1"
     (claims.FIRST_DAY). That moved every prompt and so every log. A test that pins an earlier engine's bytes asks
     for the old count, and so shows that nothing else has moved since. Every such engine also filed notes under the
@@ -11,6 +12,29 @@ def days_from_0(monkeypatch, days_at_landing, tail_clip, met_by_record, no_recor
     (no_record_lines), and kept memory as before memory-and-repeats (no_lately)."""
     from asiimov import claims
     monkeypatch.setattr(claims, "FIRST_DAY", 0)
+
+
+@pytest.fixture
+def no_displaced(monkeypatch):
+    """Before 139 a rule step lost its slot without a displaced event. Preserve the old event ids for byte pins."""
+    from dataclasses import replace
+    from asiimov.sim import Sim
+
+    take = Sim._agenda_take
+
+    def before_139(self, a, kind):
+        grant = take(self, a, kind)
+        return replace(grant, displaced=None) if grant and grant.displaced else grant
+
+    monkeypatch.setattr(Sim, "_agenda_take", before_139)
+
+
+@pytest.fixture(params=[False, True], ids=["current", "before-139"])
+def before_139(request):
+    """Check the current log and keep the original byte control for the same inputs."""
+    if request.param:
+        request.getfixturevalue("no_displaced")
+    return request.param
 
 
 @pytest.fixture

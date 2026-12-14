@@ -128,13 +128,16 @@ def test_history_survives_sleep_midnight_and_snapshot(tmp_path, monkeypatch):
     check_replay(sim, tmp_path)
 
 
-def test_key_off_matches_core_queue_bytes(tmp_path, monkeypatch):
+def test_key_off_matches_core_queue_bytes(tmp_path, monkeypatch, before_139):
     sim = stack(tmp_path, monkeypatch, 1)
     assert "persistence" not in sim._life()
     exercise_stack(sim, tmp_path)
     # Engine 135: even without persistence, a promise interrupts discretionary activity at tick 54.
     digest = log_digest_as((tmp_path / "original.jsonl").read_bytes(), "135")
-    assert digest == "0bc77ffed8e38b816e398d2de1adddcc12407d6f5ed69c2a67770bd509e8437c"
+    if before_139:
+        assert digest == "0bc77ffed8e38b816e398d2de1adddcc12407d6f5ed69c2a67770bd509e8437c"
+    else:
+        assert digest == "54bf4d3fb7ba8b1366d94fa3d6498f87d92cea8b840a93c64a7f59c64cadff97"
 
 
 def test_persistence_needs_wants_but_not_ledger_sides():
