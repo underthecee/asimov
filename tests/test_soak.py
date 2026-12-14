@@ -75,3 +75,22 @@ def test_an_unfinished_log_fails_the_check(tmp_path):
     log.write_text("".join(log.read_text().splitlines(keepends=True)[:-1]))  # drop the end event
     rep = check(str(log), str(tmp_path / "rep.json"))
     assert not rep["ok"] and "no end event" in rep["error"]
+
+
+def test_soak_core_v2_enables_declared_acts_by_default(tmp_path, monkeypatch):
+    import sys
+    import pytest
+    from asiimov import soak as soak_mod
+
+    seen = {}
+
+    def fake_soak(out, seed, agents, days, mind, player, **options):
+        seen["options"] = options
+        return {"ok": True, "per_day": []}
+
+    monkeypatch.setattr(soak_mod, "soak", fake_soak)
+    monkeypatch.setattr(sys, "argv", ["asiimov.soak", "--out", str(tmp_path), "--core-v2"])
+    with pytest.raises(SystemExit) as exc:
+        soak_mod.main()
+    assert exc.value.code == 0
+    assert seen["options"]["talk"]["declare"] == 1
