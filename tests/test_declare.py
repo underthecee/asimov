@@ -15,6 +15,7 @@ from asiimov.own_acts import OwnActs
 from asiimov.replay import replay
 from asiimov.sim import Sim
 from asiimov.sim_twoway import TW_UNHELD, TW_WHY
+from asiimov.world import CORE_V2, WorldSpec
 from test_core_v2_unified import CHAT, FOOD, LINES, Script, population, reply, script, DAY as TICKS
 
 LINE = "Can you come by and bring me 1 food at dusk?"
@@ -409,7 +410,7 @@ def test_log_bytes(tmp_path, monkeypatch):
         probe(tmp_path / str(i), monkeypatch, LATER, output={"count": 2}, workers=workers, restart=restart)
     assert len({(p / "events.jsonl").read_bytes() for p in tmp_path.iterdir()}) == 1
     pop = population(5, 12)
-    pop["stakes"] = {"talk": live.core_v2_stakes()["talk"], "contracts": {}}
+    pop["stakes"] = {"talk": live.core_v2_stakes(talk_declare=False)["talk"], "contracts": {}}
     before = Sim(5, 12, StubMind(), genesis=pop)
     pop["stakes"]["talk"]["declare"] = 0
     after = Sim(5, 12, StubMind(), genesis=pop)
@@ -420,6 +421,21 @@ def test_log_bytes(tmp_path, monkeypatch):
     for bad in (True, 2, -1, 1):
         with pytest.raises(ValueError, match="talk key declare needs acts and sayback"):
             Sim(5, 12, StubMind(), genesis={**pop, "stakes": {"talk": {"declare": bad}}})
+
+
+def test_declared_where_omits_off_list_and_core_v2_defaults(tmp_path, monkeypatch):
+    sim = probe(tmp_path / "omit", monkeypatch, VISIT, output=dict(COME, where=OFF_LIST))
+    req = sim.mind.requests[-1]
+    where_enum = req.view["declare"]["where"]
+    assert OFF_LIST not in where_enum
+    assert OFF_LIST not in schema_for(req)["properties"]["where"]["enum"]
+    assert of(sim, "declared")[0].data["refused"] == "slot:place"
+    assert not of(sim, "contract")
+
+    assert CORE_V2["talk_declare"] is True
+    assert WorldSpec.from_flags(CORE_V2).talk_declare is True
+    assert live.core_v2_stakes()["talk"]["declare"] == 1
+    assert "declare" not in live.core_v2_stakes(talk_declare=False)["talk"]
 
 
 @given(st.integers(-3, 40), st.integers(0, 10), st.integers(1, 8), st.booleans())

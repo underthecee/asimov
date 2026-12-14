@@ -207,7 +207,7 @@ def test_core_v2_fortnight(tmp_path):
             first_day = prompt.rsplit("# Now (turn)\n", 1)[-1].startswith("Day 1,")
             to = spec["schema"]["properties"]["say_to"]["enum"][0]
             words = FLUTE if first_day and body["seed"] % 4 == 0 else "Good morning!"
-            out = dict(thought=prompt_hash(prompt), action="wait", target="nobody", say_to=to,
+            out = dict(thought=prompt_hash(prompt), action="wait", target="nobody", count=1, say_to=to,
                        say=words if to != "nobody" else "", aim_who="nobody", aim="", aim_on="none", keep="yes")
             return completion({k: out[k] for k in spec["schema"]["required"]})
         if kind in ("pass", "heard", "plea", "plea_back"):

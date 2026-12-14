@@ -331,6 +331,7 @@ GOLDEN = {"1": "fa6d1e9898c97fe570590e1ad322d952375b2941c4828001b5ea933c6e4d369b
           "139": "e24b6d34247899871baa326f2f538e23ccad3f91f74996ef154e5a913ec5d668",  # agenda (5A-2): winter stock defer/refile, sick intent_dropped, displaced rule events (3 supply->intent here)
           "140": "612ea337dbf1164d3e0c7348e235035d994eb64d42f2fad6f1119a3aa7861016",  # no player talk, name only
           "141": "02deab2ed1eb0975c595e1fcb1e4381be2de990eb65671ebd07070344453cf82",  # declared mutual meetings and waking-hour visit counter-proposals (name only here)
+          "142": "12278ee8e678a1ab362433aaafe2a5c8eb759fa6f273280a6051df02ffbfa303",  # core-v2 default declare and drop OFF_LIST from declared where (name only here)
           "138": "e64d58e27de9638c348f709f62987099e03db9fc26111e8140c4b9d50412dd0f",  # declare off: name only
           "137": "91cb82567c0cfd009bf26cefb1d3430ac3dba9606ff16335fe82a583bb5d4330",  # records off: name only
           "136": "7867bc9bf5c889401520f42a15992f28cdfd78fa32fcf1767bb60fa4a2cd9927",  # typed standing, relay preemption, observers after apply, movement during reflection
@@ -416,26 +417,36 @@ GOLDEN_CORE_V2 = {
                             "7ac00ac79c7563ef01e8242f8d54533df4a746effcf55e95599b5c3496c93a7e",
                             "f317fedaea26d440f99671186f498896748c87c25b24ef52f26b0eb5a2c6d4ec"),
     },
+    "142": {
+        "core-v2": ("8737159c1b1031e1134922727abf499513747c02ca622794531774b1c3ba614c",
+                    "076a28935c5b9b8a3401e7bef6e68686f97c754760d598299cadf25bda56e622",
+                    "e0324dbb4ad4bd916095b9d82a72b12dc5223e24235fd8d375f8109a55119094"),
+        "core-v2+records": ("00aa7cee297e5bf804b2ba05072e802a07955aa60398b697daf4b3c62825d336",
+                            "5ba201fcb168d779a50fd7e63be3052b3e0eb2a49f98bf511e63953354d20e34",
+                            "a9de7acecbb5e4bbb5e96b3dc7d40782ef443ad878c7bb50efa08cdc9164488d"),
+    },
 }
 FLOORS = dict(contract=4, kept=3, breach=2, mended=1, ask=3, unheld=1, said=9, reply=10, deal=1, fire=1)
 
 
-def scripted_core(path, monkeypatch, records=False, crash=False, workers=1):
+def scripted_core(path, monkeypatch, records=False, crash=False, workers=1, declare=True):
     from asiimov import live, persist
     from test_core_v2_unified import Script, population, script
 
     monkeypatch.setattr(persist, "generate_population", population)
     return persist.start(str(path), 1, 25, Script(crash=crash), "id", script(), workers=workers, days=3,
-                         **live.core_v2_stakes(memory_records=records))
+                         **live.core_v2_stakes(memory_records=records, talk_declare=declare))
 
 
 @pytest.mark.parametrize("name", ["core-v2", "core-v2+records"])
 @pytest.mark.parametrize("version", [ENGINE_VERSION, "139"])
 def test_core_v2_log_changes_bump_the_engine_version(tmp_path, monkeypatch, name, version):
-    if version == "139":  # The off-map meeting changed one answer prompt in 140.
+    if version == "139":  # The off-map meeting and default declared acts changed answer prompts in 140 and 142.
         from asiimov import sim_twoway
+        from test_core_v2_unified import DAY, LINES
         monkeypatch.setattr(sim_twoway, "TW_UNHELD", " What {who} just promised you holds nothing: {why}.")
-    world = scripted_core(tmp_path, monkeypatch, records=name == "core-v2+records")
+        monkeypatch.setitem(LINES, DAY + 93, (9, "Yes.", None))
+    world = scripted_core(tmp_path, monkeypatch, records=name == "core-v2+records", declare=version != "139")
     world.advance(3 * TICKS_PER_DAY)
     world.finish()
     events = world.sim.events

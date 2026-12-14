@@ -9,8 +9,9 @@ import pytest
 from asiimov import acts, live, persist, run
 from asiimov.events import read_jsonl, write_jsonl
 from asiimov.interpret import INTERPRET_LINE, NO_PLACE, OFF_LIST
-from asiimov.invariants import (Checker, acts_violations, cause_violations, deal_violations, paid_violations,
-                                promise_violations, sayback_violations, typed_violations, wants_violations)
+from asiimov.invariants import (Checker, acts_violations, cause_violations, deal_violations, declared_violations,
+                                paid_violations, promise_violations, sayback_violations, typed_violations,
+                                wants_violations)
 from asiimov.minds import StubMind
 from asiimov.params import generate_population
 from asiimov.replay import replay
@@ -41,7 +42,6 @@ LINES = {
     DAY + 90: (6, "Yes.", None),
     DAY + 92: (9, "I will meet you in the woods today at 6pm.",
                promise("meeting", by="both", where="the woods", hour="18")),
-    DAY + 93: (9, "Yes.", None),
     DAY + 97: (6, "Here, take 10 coin.", dict(COIN, count="10")),
     2 * DAY + 64: (3, "What happened between us yesterday?", CHAT),
 }
@@ -80,7 +80,7 @@ class Script(Trial):
         self.crash, self.requests = crash, []
 
     def decide(self, req):
-        if self.crash and req.tick == DAY + 93 and req.kind == "yesno":
+        if self.crash and req.tick == DAY + 90 and req.kind == "yesno":
             raise RuntimeError("interrupted confirmation")
         if req.kind in ("decide", "answer"):
             self.requests.append(req)
@@ -95,6 +95,8 @@ class Script(Trial):
             if req.tick == DAY + 61:
                 side, = req.view["agenda"]
                 out.update(aim="collect coin", aim_on=side)
+            if "actions" in req.view.get("declare", {}):
+                out.update(action="come", day="today", hour="18", where="the woods")
             return reply(**dict(out, next="stay"))
         if req.kind == "plan":
             # A seek is filed just before these villagers would leave, testing the single tick wait.
@@ -165,9 +167,10 @@ def check_story(sim):
     coin = at(DAY + 90, "contract", confirmed=at(DAY + 90, "mind_yesno", read="yes").id)
     assert coin.data["clauses"][0]["what"] == {"coin": 10}
     assert at(DAY + 97, "kept", contract=coin.id).data["gives"] == {"coin": 10}
-    meeting = at(DAY + 93, "contract", confirmed=at(DAY + 93, "mind_yesno", read="yes").id)
+    dec = at(DAY + 93, "declared", act="come")
+    meeting = at(DAY + 93, "contract", declared=dec.id)
     assert [(c["by"], c["to"], c["place"], c["at"]) for c in meeting.data["clauses"]] == [
-        (9, 2, "woods", DAY + 108), (2, 9, "woods", DAY + 108)]
+        (9, 2, "woods", DAY + 108)]
     hungry = at(56, "contract", confirmed=at(56, "mind_yesno", read="yes").id)
     drop, = [e for e in events if e.kind == "resolved" and e.data["contract"] == hungry.id]
     breach, = [e for e in events if e.kind == "breach" and e.data["contract"] == hungry.id]
@@ -197,13 +200,13 @@ def check_restart(path, seed, order, log, final_hash):
     run = persist.start(str(path), seed, 25, Script(crash=True), order, script(), workers=4, days=3,
                         **live.core_v2_stakes())
     slow(run.sim)  # reply readings are still pending at their due tick, regardless of thread scheduling
-    cut = DAY + (93 if order == "id" else 90)
+    cut = DAY + (90 if order == "id" else 89)
     run.advance(cut)
     run._snapshot()  # one outstanding draft, plus unsnapshotted tail in the shuffled case
     with pytest.raises(RuntimeError, match="interrupted confirmation"):
-        run.advance(DAY + 94)
+        run.advance(DAY + 91)
     run.log.close()
-    assert any(e.kind == "said" and e.tick == DAY + 93 for e in read_jsonl(path / "crash.jsonl"))
+    assert any(e.kind == "said" and e.tick == DAY + 90 for e in read_jsonl(path / "crash.jsonl"))
     resumed = persist.resume(str(path), Script(), workers=4)
     resumed.advance(3 * DAY)
     resumed.finish()
@@ -218,7 +221,7 @@ def test_unified(tmp_path, monkeypatch, seed, order):
     s = sim.state["stakes"]
     assert s["living"]["triggers"] == "wants"
     assert all(s["living"][k] == 1 for k in ("feel", "aim_on", "aim_comes", "persistence", "plan_steps", "proactive"))
-    assert all(s["talk"][k] == 1 for k in ("acts", "interpret", "twoway", "sayback", "answers", "hands", "buy"))
+    assert all(s["talk"][k] == 1 for k in ("acts", "interpret", "twoway", "sayback", "declare", "answers", "hands", "buy"))
     assert s["memory"]["today"] == s["contracts"]["cause"] == s["hold"]["free"] == 1
     sim.mind = Script()
     check, player = Checker(sim), script()
@@ -228,7 +231,7 @@ def test_unified(tmp_path, monkeypatch, seed, order):
     events = sim.events
     assert wants_violations(sim) == cause_violations(events) == typed_violations(sim) == []
     assert sayback_violations(events) == promise_violations(events) == acts_violations(events) == []
-    assert paid_violations(sim) == deal_violations(events) == []
+    assert paid_violations(sim) == deal_violations(events) == declared_violations(events) == []
     check_story(sim)
     src, dst = tmp_path / "original.jsonl", tmp_path / "replayed.jsonl"
     write_jsonl(events, src)
@@ -313,7 +316,7 @@ def test_chips_leave_no_gift_marker_without_typed_hands(tmp_path, monkeypatch):
 
 def test_rejected_readings_never_send_a_gift_or_decide_an_ask(tmp_path, monkeypatch):
     sim, events = play_lines(tmp_path, monkeypatch, [
-        ("Can you spare two apples?", dict(FOOD, count="2")),
+        ("Can you spare four apples?", dict(FOOD, count="4")),
         ("Here, have a spoon.", dict(COIN, what="something else")),
         ("I might bring cheese later.", dict(promise("food"), sure="unsure")),
         ("Here, take 21 coins.", dict(COIN, count="21")),

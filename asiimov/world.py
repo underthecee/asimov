@@ -59,7 +59,7 @@ SANDBOX = {"things": True, "hold": True, "typed": True, "consent": "private", "r
 CORE_V2 = {**SANDBOX, "living": True, "living_triggers": "wants", "living_aim_on": True,
            "living_persistence": True, "living_plan_steps": True, "living_proactive": True,
            "contracts_cause": True, "memory_today": True, "talk_acts": True,
-           "interpret": True, "twoway": True, "sayback": True}
+           "interpret": True, "twoway": True, "sayback": True, "talk_declare": True}
 
 
 def world_options(flags: dict) -> dict:
@@ -87,7 +87,7 @@ def world_options(flags: dict) -> dict:
 
 def core_v2_stakes(living_who: int = 0, **flags) -> dict:
     """New-world options. persist.start selects the living villagers from the seeded population."""
-    return world_options({**flags, **CORE_V2, "living_who": living_who})
+    return world_options({**CORE_V2, **flags, "living_who": living_who})
 
 
 def preset_name(args) -> str | None:
@@ -514,7 +514,7 @@ def add_flags(ap):
                          "the engine's record of the act, never from your words; an offer is answered the tick after. Not "
                          "part of --sandbox")
     ap.add_argument("--talk-declare", action="store_true",
-                    help="with --talk-acts and --sayback, villagers declare visits and gift quantities")
+                    help="with --talk-acts and --sayback, villagers declare visits and gift quantities (included in --core-v2)")
     ap.add_argument("--sayback", action="store_true",
                     help="with --twoway and --typed-answers, read player lines on the reply path and require "
                          "a typed yes before booking a promise, meeting or visit. Off by default")
