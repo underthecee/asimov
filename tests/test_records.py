@@ -1,4 +1,5 @@
 """A9. Closed outcomes, filing boundaries, restart and worker-order controls at zero model cost."""
+import hashlib
 import json
 import sys
 from collections import Counter
@@ -140,13 +141,16 @@ def test_fold_table_and_drops_at_tick_open():
     assert memory.recall_slot(a, state, events, "choose", {}) == ""
 
 
-def test_records_off_is_a_name_only_change():
+def test_records_off_is_a_name_only_change(before_139):
     world = plain_world(StubMind(), agents=20, days=2, seed=3, player=FIRE)
     assert "records_upto" not in world.state
     assert all("records" not in a and "own_said" not in a for a in world.state["agents"])
     assert not any(p.get("memory_records") for p in (live.SANDBOX, live.CORE_V2))
     log = "".join(e.to_json() + "\n" for e in world.events).encode()
-    assert log_digest_as(log, "136") == GOLDEN["136"]
+    if before_139:
+        assert log_digest_as(log, "136") == GOLDEN["136"]
+    else:
+        assert hashlib.sha256(log).hexdigest() == GOLDEN[sim.ENGINE_VERSION]
 
 
 @pytest.mark.parametrize("entry", [live.main, run.main])

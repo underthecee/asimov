@@ -1768,6 +1768,25 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         return not (self._guard(a) > agenda.DISCRETIONARY or self._possessed(a) or self._in_work_block(a)
                     or str(a["id"]) in self.state.get("sick", {}).get("ill", {}))
 
+    def _rule_displaced(self, a: dict) -> tuple[int, str] | None:
+        ov = a["override"]
+        if ov is None:
+            return None
+        old = self.events[ov["event"]]
+        if old.origin != "rule":
+            return None
+        return (old.id, agenda.kind_of(ov, old.kind, old.origin) or old.kind)
+
+    def _displaced(self, a: dict, displaced: tuple[int, str] | None, by: str, new_event: int):
+        if displaced is None:
+            return
+        old, kind = displaced
+        self._emit("displaced", "rule", a["id"], {"kind": kind, "by": by}, [old, new_event])
+        if kind == "winter_stock":
+            stall = self.state["stall"]
+            stall["orders"].pop(str(a["id"]), None)
+            stall["stocked"].pop(str(a["id"]), None)
+
     def _agenda_take(self, a: dict, kind: str) -> agenda.Grant | None:
         """Run the end hook before the writer emits its due event, as on a normal step ending."""
         k = agenda.KIND[kind]
@@ -1775,12 +1794,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         verdict = agenda.admit(g, k.reach, k.preempts, k.holds)
         if verdict == agenda.REFUSE:
             return None
-        displaced = None
-        if verdict in (agenda.PREEMPT, agenda.DISPLACE):
-            ov = a["override"]
-            old = self.events[ov["event"]]
-            if old.origin == "rule":
-                displaced = (old.id, agenda.kind_of(ov, old.kind, old.origin) or old.kind)
+        displaced = self._rule_displaced(a) if verdict in (agenda.PREEMPT, agenda.DISPLACE) else None
         if verdict == agenda.PREEMPT:
             self._end_step(a, "deliberate", False, "superseded")
         return agenda.Grant(a["id"], kind, verdict, g, displaced)
@@ -1791,13 +1805,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         bad = agenda.check(grant.kind, step)
         if bad:
             raise ValueError(f"agenda {grant.kind}: {bad}")
-        if grant.displaced is not None:
-            old, kind = grant.displaced
-            self._emit("displaced", "rule", a["id"], {"kind": kind, "by": grant.kind}, [old, step["event"]])
-            if kind == "winter_stock":
-                stall = self.state["stall"]
-                stall["orders"].pop(str(a["id"]), None)
-                stall["stocked"].pop(str(a["id"]), None)
+        self._displaced(a, grant.displaced, grant.kind, step["event"])
         a["override"] = step
 
     def _agenda_clear(self, a: dict, why: str):
@@ -2244,11 +2252,13 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         if goal and steps:
             if self._step_held(a):
                 return  # the ask must settle before its step can be replaced
+            displaced = self._rule_displaced(a)
             if a["intent"]:
                 self._emit("intent_dropped", "rule", a["id"], {"i": a["intent"]["i"], "why": "replaced"},
                            [a["intent"]["event"]])
             steps = steps[:MAX_STEPS]
             iid = self._emit("intent_set", "rule", a["id"], {"goal": goal, "steps": steps, "dropped": dropped}, [eid])
+            self._displaced(a, displaced, "intent", iid)
             self._agenda_clear(a, "new intent")
             self._intent_set(a, {"goal": goal, "steps": steps, "i": 0, "event": iid, "tick": self.state["tick"],
                                  "left": STEP_TICKS.get(steps[0]["do"], DEFAULT_STEP_TICKS)})

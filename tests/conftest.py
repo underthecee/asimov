@@ -17,16 +17,9 @@ def days_from_0(monkeypatch, days_at_landing, tail_clip, met_by_record, no_recor
 @pytest.fixture
 def no_displaced(monkeypatch):
     """Before 139 a rule step lost its slot without a displaced event. Preserve the old event ids for byte pins."""
-    from dataclasses import replace
     from asiimov.sim import Sim
 
-    take = Sim._agenda_take
-
-    def before_139(self, a, kind):
-        grant = take(self, a, kind)
-        return replace(grant, displaced=None) if grant and grant.displaced else grant
-
-    monkeypatch.setattr(Sim, "_agenda_take", before_139)
+    monkeypatch.setattr(Sim, "_displaced", lambda self, a, displaced, by, new_event: None)
 
 
 @pytest.fixture(params=[False, True], ids=["current", "before-139"])

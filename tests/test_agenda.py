@@ -9,7 +9,7 @@ from asiimov.events import Event
 from asiimov.minds import StubMind
 from asiimov.replay import replay
 from asiimov.sim import TICKS_PER_DAY, Sim
-from test_intents import awake, deliberate_now
+from test_intents import Scripted, awake, deliberate_now
 
 
 def test_registry():
@@ -174,10 +174,16 @@ def test_winter_stock_preempts_a_discretionary_step_through_its_end_hook(monkeyp
     _finish_stock(sim, 0, 615)
 
 
-@pytest.mark.parametrize("by", ["oneoff", "act"])
+@pytest.mark.parametrize("by", ["oneoff", "act", "intent"])
 def test_displaced_stock_refiles_and_replays_without_a_failed_occasion(by, monkeypatch):
-    # A sick mind chooses home on the filing tick. A player takes over during the walk.
-    sim = Sim(5, 10, StubMind()) if by == "oneoff" else Sim(9, 1, StubMind())
+    # A sick mind chooses home on the filing tick; a player acts during the walk; a fire triggers a new goal.
+    if by == "oneoff":
+        sim = Sim(5, 10, StubMind())
+    elif by == "act":
+        sim = Sim(9, 1, StubMind())
+    else:
+        sim = Sim(9, 1, Scripted(lambda req: {"action": "work", "goal": "earn for tomorrow", "then": []}
+                                 if req.tick == 616 else None))
     sim.run_until(576 if by == "oneoff" else 616)
     a, stall = sim.state["agents"][0], sim.state["stall"]
     occasions, occasion = [], sim._occasion
@@ -188,10 +194,20 @@ def test_displaced_stock_refiles_and_replays_without_a_failed_occasion(by, monke
         return occasion(agent, why, *args, **kwargs)
 
     monkeypatch.setattr(sim, "_occasion", observe)
-    sim.step([] if by == "oneoff" else [dict(kind="possess", agent=0), dict(kind="act", action="home")])
+    if by == "oneoff":
+        sim.step([])
+    elif by == "act":
+        sim.step([dict(kind="possess", agent=0), dict(kind="act", action="home")])
+    else:
+        sim.step([dict(kind="fire", family=a["family"])])
     old, = [e for e in sim.events if e.actor == 0 and e.kind == "stock"]
-    new = sim.events[a["override"]["event"]]
-    assert new.origin == ("mind" if by == "oneoff" else "player")
+    if by == "intent":
+        assert a["override"] is None and a["intent"] is not None
+        new = sim.events[a["intent"]["event"]]
+        assert new.kind == "intent_set"
+    else:
+        new = sim.events[a["override"]["event"]]
+        assert new.origin == ("mind" if by == "oneoff" else "player")
     ev, = [e for e in sim.events if e.actor == 0 and e.kind == "displaced" and old.id in e.parents]
     assert ev.origin == "rule" and ev.data == {"kind": "winter_stock", "by": by}
     assert ev.parents == [old.id, new.id] and "failed" not in occasions
@@ -200,6 +216,8 @@ def test_displaced_stock_refiles_and_replays_without_a_failed_occasion(by, monke
     if by == "act":
         sim.step([dict(kind="release", agent=0)])
     _finish_stock(sim, 0, ev.tick + 1)
+    assert invariants.agenda_violations(sim) == []
+    assert invariants.intent_violations(sim) == []
     sim.finish()
     assert replay(sim.events).state_hash() == sim.state_hash()
 

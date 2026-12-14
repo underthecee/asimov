@@ -328,7 +328,7 @@ GOLDEN = {"1": "fa6d1e9898c97fe570590e1ad322d952375b2941c4828001b5ea933c6e4d369b
           "109": "6be50828d529e2cb8aec43a14a1509714504b6dab0e9c4d957c066064daf0c47",  # the release fault (provisional, after quote-stands 108): a started step ends with its hold; this world releases no body mid-step, so only the name differs from 108
           "112": "03e4c8d9857190f22b00f9eb0228d8adb5a6cfdbec55858005a550cb4cb8e18b",  # the refused gift (after unasked food 111): a line read as a gift gets no food-ask decision; this world types no line, so only the name differs from 111
           "114": "1bef2dcd092201d2c678f3cca686b186a7afb6e19170ea0b2e85a7ebddc1d814",  # interpret step 1, the shadow reading (after core-outcome 113): one reading of each player line and each reply to the player, landed two ticks on as a mind event that moves nothing (talk key `interpret`, off): this world has no such key, so only the name differs from 113 (checked: with the name set back to 113 it hashes 113's)
-          "139": "02ce1636ad1f3c486237c3d4cc78e6389a08708681046e85e8ce42d304b319cc",  # agenda: name only in this world
+          "139": "e24b6d34247899871baa326f2f538e23ccad3f91f74996ef154e5a913ec5d668",  # agenda (5A-2): winter stock defer/refile, sick intent_dropped, displaced rule events (3 supply->intent here)
           "138": "e64d58e27de9638c348f709f62987099e03db9fc26111e8140c4b9d50412dd0f",  # declare off: name only
           "137": "91cb82567c0cfd009bf26cefb1d3430ac3dba9606ff16335fe82a583bb5d4330",  # records off: name only
           "136": "7867bc9bf5c889401520f42a15992f28cdfd78fa32fcf1767bb60fa4a2cd9927",  # typed standing, relay preemption, observers after apply, movement during reflection

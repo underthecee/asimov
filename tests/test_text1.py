@@ -364,7 +364,7 @@ def test_hostile_minds_and_lines_keep_every_invariant_and_replay_exactly(seed, t
     typed deal with them; the run is longer now so that seeds 2 and 3 each still end in one (Steering 21:40Z: the
     floor stays, the fuzz grows). hold-2 moved seed 3's again (a line typed to a listener about to set off now
     lands: "target not here" fell from 22 to 7 over the three seeds), so it grows to four days and a half, where
-    all three seeds end in one and seed 1 needs no exemption. With 139's displacement events, seed 3's first
+    all three seeds end in one and seed 1 needs no exemption. With 139's winter-stock deferral (B1), seed 3's first
     typed deal lands on day six."""
     sim, me, to = world(Hostile(seed), dict(talk), seed=seed)
     r = random.Random(seed)
