@@ -318,29 +318,66 @@ func _process(_delta: float) -> void:
 			_centre(p)
 
 
+static func beat_span(view_w: float, card_open: bool) -> Vector2:
+	## The arrival beat's band across the screen, [left, width]: the whole width, or, while the arrival card is up
+	## (map_view._draw_game_brief: min(440, 42%) wide, 16 from the right), what is left of it, so neither covers
+	## the other.
+	if not card_open:
+		return Vector2(0.0, view_w)
+	return Vector2(0.0, maxf(160.0, view_w - minf(440.0, view_w * 0.42) - 32.0))
+
+
 func _draw() -> void:
 	var a := beat_alpha(Time.get_ticks_msec() / 1000.0)
 	if a <= 0.0:
 		return
-	# Frameless arrival beat matching the Frame B landing screen: bare shadowed title, pale-gold hairline, premise.
+	# Frameless arrival beat matching the Frame B landing screen: bare shadowed title, pale-gold hairline, the
+	# premise, and on a line of its own whom you have stepped into.
 	var view := get_viewport_rect().size
+	var span := beat_span(view.x, ctl != null and bool(ctl.get("brief_open")))
+	var mid := span.x + span.y / 2.0
 	var big := Look.FS + 25
 	var tw := Look.width(GAME_TITLE, big, Look.bold())
-	var sub := "%s  You are %s." % [PREMISE, _beat_name] if _beat_name != "" else PREMISE
-	var fs := Look.FS if Look.width(sub, Look.FS) <= view.x - 80.0 else Look.FS_SMALL
-	var sw := minf(Look.width(sub, fs), view.x - 80.0)
 	var top := 82.0 - 8.0 * (1.0 - a)
 	var sh := Color(0.03, 0.06, 0.09, 0.72 * a)
-	var tx := (view.x - tw) / 2.0
+	var tx := mid - tw / 2.0
 	var ty := top + big
 	draw_string(Look.bold(), Vector2(tx, ty + 2.0), GAME_TITLE, HORIZONTAL_ALIGNMENT_LEFT, -1, big, sh)
 	draw_string(Look.bold(), Vector2(tx, ty), GAME_TITLE, HORIZONTAL_ALIGNMENT_LEFT, -1, big, Color(Look.DOCK_TEXT, a))
 	var rule_y := ty + 14.0
-	draw_line(Vector2(view.x / 2.0 - 36.0, rule_y), Vector2(view.x / 2.0 + 36.0, rule_y), Color(Look.DOCK_BRACKET, 0.85 * a), 1.5)
-	var sx := (view.x - sw) / 2.0
-	var sy := rule_y + Look.FS + 12.0
-	draw_string(ThemeDB.fallback_font, Vector2(sx, sy + 1.5), sub, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, sh)
-	draw_string(ThemeDB.fallback_font, Vector2(sx, sy), sub, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(Look.DOCK_TEXT, 0.94 * a))
+	draw_line(Vector2(mid - 36.0, rule_y), Vector2(mid + 36.0, rule_y), Color(Look.DOCK_BRACKET, 0.85 * a), 1.5)
+	var y := rule_y + Look.FS + 12.0
+	var room := span.y - 40.0
+	var rows := []  # [text, font, size]
+	var fs := Look.FS if Look.width(PREMISE, Look.FS) <= room else Look.FS_SMALL
+	for row in wrap_words(PREMISE, room, func(t): return Look.width(t, fs)):
+		rows.append([row, ThemeDB.fallback_font, fs])
+	if _beat_name != "":
+		var you := "You are %s." % _beat_name
+		for row in wrap_words(you, room, func(t): return Look.width(t, Look.FS, Look.bold())):
+			rows.append([row, Look.bold(), Look.FS])
+	for r in rows:
+		var sx := mid - Look.width(r[0], r[2], r[1]) / 2.0
+		draw_string(r[1], Vector2(sx, y + 1.5), r[0], HORIZONTAL_ALIGNMENT_LEFT, -1, r[2], sh)
+		draw_string(r[1], Vector2(sx, y), r[0], HORIZONTAL_ALIGNMENT_LEFT, -1, r[2], Color(Look.DOCK_TEXT, 0.94 * a))
+		y += r[2] + 10.0
+
+
+static func wrap_words(text: String, room: float, width_of: Callable) -> Array:
+	## `text` in rows no wider than `room` by `width_of`, broken between words (a word wider than the room
+	## stands alone on its row).
+	var rows := []
+	var row := ""
+	for w in text.split(" ", false):
+		var next := w if row == "" else row + " " + w
+		if row != "" and float(width_of.call(next)) > room:
+			rows.append(row)
+			row = w
+		else:
+			row = next
+	if row != "":
+		rows.append(row)
+	return rows
 
 
 func menu_open() -> bool:

@@ -36,16 +36,23 @@ the world wherever it got to. `--start-tick` is for `--launch` only: a world the
 step. With `--mind llm` the warm-up calls the model for every waking villager (and warns past tick `144`), so keep it
 short.
 
-**Ready-to-play villagers.** The start page (`/`) shows a few spotlight cards above the full list (hidden when
-`--agent` pins a single villager): villagers with something going on right now, each with its name, role and one line
-saying why. Every card is derived from the engine's own events, never from a client's guess or a narrator's words.
-Pick one, or anyone from the list below.
+**Ready-to-play villagers.** The start page (`/`) shows up to four spotlight cards (hidden when `--agent` pins a
+single villager): villagers with the most at stake right now, each with a portrait, a first name and one line said to
+whoever would step in ("Kaluan Vota owes you 6 coin by noon today.", "You owe Kasavo Vota 6 coin by noon today.").
+Under the row, the chosen villager's whole reading: name and role, where you'd stand and with whom, then what is at
+stake. Every word is the gateway's `Observer.situation` (`hook` and `you` in `/api/status`), read off the engine's
+own events (promises open, words broken, fires, deals, talk) and the view, never a client's guess, a mind's words
+or a narrator's. **or anyone** opens the full list.
 
-**The arrival card.** On entering a villager, the clean view opens a card: who you are, where, who is awake here,
-what you carry, and up to three things waiting on you (an ask first). It is on by default in the browser (`?brief=0`
-in the URL turns it off) and off on the desktop unless `--brief 1`. **H** or **?** shows or hides it at any time;
-walking, talking, **E**, **Esc**, or clicking the map puts it away. It never shows in a `--screenshot`, `--deal`,
-`--panels`, `--say`, or `--trade` launch.
+**The arrival card.** On entering a villager, the clean view's title rises for a few seconds (beside the card, never
+under it), and the card opens once the welcome's event backlog is in, so a promise made before you arrived is on it
+from the first look: who you are, then up to three things waiting on you (an ask first; with none, whoever Enter
+would talk to, to greet), then the hour and the place, who is awake here, your family, what you carry, and how to
+begin ("Walk up to anyone and press Enter to say anything"). It is on by default in the browser (`?brief=0` in the
+URL turns it off) and off on the desktop unless `--brief 1`. **H** or **?** shows or hides it at any time; walking,
+talking, **E**, **Esc**, or clicking the map puts it away, and the story thread's line under your name (the most
+pressing of those stakes and its next step, with an edge marker toward whom or where it points) stays. It never
+shows in a `--screenshot`, `--deal`, `--panels`, `--say`, or `--trade` launch.
 
 ## Attaching to a world that is already running
 

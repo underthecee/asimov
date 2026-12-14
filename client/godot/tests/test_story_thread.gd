@@ -58,6 +58,7 @@ func _init() -> void:
 	v["present"] = [bo_asleep, ari]
 	t = thread(me, v, [], {})
 	check(t["target_id"] == 4 and t["target_place"] == "", "the first one awake here is whom to greet: " + str(t))
+	check(t["beat_text"] == "Say hello to Ari", "whom to greet, by name: " + str(t))
 	t = thread(me, v, [], {5: true})
 	check(t["beat"] == 2 and t["beat_text"] == "Visit the market or strike a deal" and t["target_place"] == "market",
 			"after a talk, the market: " + str(t))

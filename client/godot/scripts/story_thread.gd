@@ -378,14 +378,16 @@ static func _shortage_good(cx: Dictionary, good: String) -> Dictionary:
 
 
 static func _quiet(cx: Dictionary) -> Dictionary:
-	## Nothing pressing: say hello to someone, then go where the day's trade is. Named for the hour, not the dawn.
+	## Nothing pressing: say hello to whoever is awake beside you (by name), then go where the day's trade is.
+	## Named for the hour, not the dawn.
 	var mins := (int(cx["tick"]) % int(cx["per_day"])) * 1440 / int(cx["per_day"])
 	var head := "Morning in Aorangi" if mins < 720 else ("Afternoon in Aorangi" if mins < 1080 else "Evening in Aorangi")
 	if not cx["talked"].is_empty():
 		return _thread("morning", "quiet_morning", head, 2, "Visit the market or strike a deal", -1, "market")
 	for p in cx["v"].get("present", []):
 		if p is Dictionary and not p.get("asleep", false) and int(p.get("id", -1)) != int(cx["me_id"]):
-			return _thread("morning", "quiet_morning", head, 1, "Greet someone nearby", int(p["id"]), "")
+			return _thread("morning", "quiet_morning", head, 1,
+					"Say hello to %s" % _first(cx, int(p["id"]), str(p.get("name", ""))), int(p["id"]), "")
 	return _thread("morning", "quiet_morning", head, 1, "Greet someone nearby", -1, "plaza")
 
 

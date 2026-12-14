@@ -1,8 +1,9 @@
 # Headless, no server:  godot --headless --path client/godot --script res://tests/test_onboard_card.gd
 # The clean view's arrival card (onboard_card.gd): when it shows (on in a browser, off on the desktop unless
 # --brief 1, never in a launch that saves a frame or opens a deal, the panels, a say or a trade), what stands
-# between this body and others (promises open, words broken and not made good, fires), and its lines: who, where,
-# who is awake here, what you carry, at most three things waiting on you with an ask first, and colours that read.
+# between this body and others (promises open, words broken and not made good, fires), and its lines: who, at most
+# three things waiting on you with an ask first (else a hello to whoever is awake beside you), where, who is awake
+# here, family, what you carry, how to begin, and colours that read.
 extends SceneTree
 
 const Card := preload("res://scripts/onboard_card.gd")
@@ -73,20 +74,28 @@ func _init() -> void:
 	var present := [{"id": 4, "name": "Ari Kaor"}, {"id": 5, "name": "Bo Lumi", "asleep": true}, {"id": 6, "name": "Cal Vota"},
 			{"id": 7, "name": "Ari Deka", "asleep": true}, {"id": 9, "name": "Dena Roelmi"}]
 	var v := {"tick": 75, "place": "market", "asleep": false, "present": present, "food": 3, "coin": 12, "food_price": 4}
+	# who you are, then what is alive for you (nothing waits: whoever is awake beside you), where, who is here,
+	# family, what you carry, and how to begin
 	var ls := Card.lines(me, fam, v, [], names, DAY)
 	var t := ls.map(func(l): return l[0])
-	check(t[0] == "You are Mimi Sasa (farmer)." and ls[0][2], "who: " + str(t[0]))
-	check(t[1] == "Your family: Kiri Sasa, Oti Sasa.", "family: " + str(t[1]))
+	check(t[0] == "You are Mimi Sasa, a farmer." and ls[0][2], "who: " + str(t[0]))
+	check(t[1] == "Ari Kaor is right here. Say hello." and ls[1][1] == Look.WARM, "nothing waits, someone here: " + str(t[1]))
 	check(t[2] == "Day 1, 12:30. You are at the market.", "where: " + str(t[2]))
 	check(t[3] == "3 people here: Ari Kaor, Cal Vota, Dena Roelmi.", "who is here: " + str(t[3]))
-	check(t[4] == "You carry 3 food and 12 coin. Food sells for 4 coin.", "holdings: " + str(t[4]))
-	check(t[-1] == "All of this is what Mimi Sasa knows right now." and ls[-1][1] == Look.MUTED, "footer: " + str(t[-1]))
-	check(ls.size() == 6, "nothing waits, yet: " + str(t))
+	check(t[4] == "Your family: Kiri Sasa, Oti Sasa.", "family: " + str(t[4]))
+	check(t[5] == "You carry 3 food and 12 coin. Food sells for 4 coin.", "holdings: " + str(t[5]))
+	check(t[-1] == Card.BEGIN and ls[-1][1] == Look.MUTED and Card.BEGIN.contains("Enter"), "how to begin: " + str(t[-1]))
+	check(ls.size() == 7, "nothing waits, yet: " + str(t))
+	check(Card.lines(me, fam, v, [], names, DAY, "Cal Vota")[1][0] == "Cal Vota is right here. Say hello.",
+			"the hello isn't whom Enter talks to")
+	var elder := me.duplicate()
+	elder["role"] = "elder"
+	check(Card.lines(elder, fam, v, [], names, DAY)[0][0] == "You are Mimi Sasa, an elder.", "an elder")
 	check("You live alone." in Card.lines(me, [], v, [], names, DAY).map(func(l): return l[0]), "alone")
 	var many := []
 	for i in 6:
 		many.append({"id": 30 + i, "name": "N%d" % i})
-	check(Card.lines(me, many, v, [], names, DAY)[1][0] == "Your family: N0, N1, N2, N3 and 2 more.", "a big family")
+	check(Card.lines(me, many, v, [], names, DAY)[4][0] == "Your family: N0, N1, N2, N3 and 2 more.", "a big family")
 	var four := present.duplicate()
 	four.append({"id": 8, "name": "Eli Moro"})
 	v["present"] = four
@@ -94,7 +103,9 @@ func _init() -> void:
 	v["present"] = [{"id": 4, "name": "Ari Kaor"}]
 	check(Card.lines(me, fam, v, [], names, DAY)[3][0] == "1 person here: Ari Kaor.", "one here")
 	v["present"] = []
-	check(Card.lines(me, fam, v, [], names, DAY)[3][0] == "Nobody is awake here with you.", "nobody")
+	ls = Card.lines(me, fam, v, [], names, DAY)
+	check(ls[2][0] == "Nobody is awake here with you.", "nobody")
+	check(not ls.any(func(l): return l[1] == Look.WARM), "nobody here, yet a hello: " + str(ls))
 	v["present"] = present
 	var walk := v.duplicate()
 	walk["place"] = null
@@ -109,11 +120,12 @@ func _init() -> void:
 	sl["place"] = "house_3"
 	ls = Card.lines(me, fam, sl, [], names, DAY)
 	t = ls.map(func(l): return l[0])
-	check(t[2] == "Day 1, 12:30. You are asleep at your home; you'll wake on your own.", "asleep: " + str(t[2]))
-	check(t[-2] == "The keys work once you wake." and ls[-2][1] == Look.MUTED, "asleep keys line: " + str(t))
-	check(Card.cues(sl, "Ari Kaor") == [["H", "hide this"]], "asleep cues")
+	check(t[1] == "Day 1, 12:30. You are asleep at your home; you'll wake on your own.", "asleep: " + str(t[1]))
+	check(not ls.any(func(l): return l[1] == Look.WARM), "asleep, yet a hello: " + str(t))
+	check(t[-1] == "The keys work once you wake." and ls[-1][1] == Look.MUTED, "asleep keys line: " + str(t))
+	check(Card.cues(sl, "Ari Kaor") == [["H", "hide · bring back"]], "asleep cues")
 	check(Card.cues(v, "Ari Kaor")[1] == ["Enter", "talk to Ari Kaor"] and Card.cues(v, "")[1] == ["Enter", "talk"]
-			and Card.cues(v, "")[-1] == ["H", "hide this"] and Card.cues(v, "").size() == 4, "awake cues")
+			and Card.cues(v, "")[-1] == ["H", "hide · bring back"] and Card.cues(v, "").size() == 4, "awake cues")
 	check(Card.cues(v, "", true, true)[1] == ["Enter", "talk · give · answer"]
 			and Card.cues(v, "", true, true)[2] == ["E", "use · work"], "words-only + typed-acts arrival cues")
 	check(not "The keys work once you wake." in Card.lines(me, fam, v, [], names, DAY).map(func(l): return l[0]), "awake keys line")
@@ -125,6 +137,7 @@ func _init() -> void:
 	ls = Card.lines(me, fam, asked, evs, names, DAY)
 	var warm := ls.filter(func(l): return l[1] == Look.WARM).map(func(l): return l[0])
 	check(warm.size() == 3, "not three warm lines: " + str(warm))
+	check(ls[1][1] == Look.WARM and ls[3][1] == Look.WARM and ls[4][1] == Look.TEXT, "what waits isn't right under who: " + str(ls))
 	check(str(warm[0]).ends_with(" Y gives, N doesn't.") and str(warm[0]).begins_with("Ari Kaor"), "the ask isn't first: " + str(warm))
 	check(warm[1] == "Dena Roelmi broke their word to you.", "a breach second: " + str(warm))
 	check(str(warm[2]).begins_with("You owe Ari Kaor 5 coin by dusk today."), "a promise third: " + str(warm))
@@ -145,7 +158,7 @@ func _init() -> void:
 	warm = Card.lines(me, fam, late, fires, names, DAY).filter(func(l): return l[1] == Look.WARM).map(func(l): return l[0])
 	check(warm == ["Ari Kaor owes you a visit."], "yesterday's fire is today's: " + str(warm))
 	quiet["occasion"] = {"text": "x".repeat(121)}
-	check(Card.lines(me, fam, quiet, [], names, DAY).size() == 6, "a long occasion was shown")
+	check(Card.lines(me, fam, quiet, [], names, DAY)[1][0] == "Ari Kaor is right here. Say hello.", "a long occasion was shown")
 
 	# 4. Every line: words, short enough, and colours that read on the plate over the brightest map.
 	var long_me := me.duplicate()
@@ -160,7 +173,7 @@ func _init() -> void:
 			check(l[1] is Color and Look.contrast(l[1], under) >= 4.5, "a colour that doesn't read: " + str(l[1]))
 			check(l[2] is bool, "bold isn't a bool")
 	check(Look.contrast(Look.TEXT, under) >= 7.0, "the card's text under 7:1")
-	check(Card.lines({}, [], {}, [], {}, DAY)[0][0] == "You are Villager (villager).", "an empty welcome")
+	check(Card.lines({}, [], {}, [], {}, DAY)[0][0] == "You are Villager, a villager.", "an empty welcome")
 
 	if bad.is_empty():
 		print("onboard card: ok (when it shows, promises and words broken, fires, the lines, their colours)")

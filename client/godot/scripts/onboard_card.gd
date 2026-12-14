@@ -1,7 +1,9 @@
 # The clean view's arrival card (Lane 2 Slice B): what the body knows the moment the player arrives, in a few
-# plain lines over the map's top right, as that villager would know it: who you are and with whom you live, the
-# hour and where you stand, who is awake here, what you carry, then up to three things waiting on you (an ask, a
-# word broken, a promise open, a fire today, what is on your mind), and the keys that work now. Pure functions over
+# plain lines over the map's top right, as that villager would know it: who you are, then up to three things
+# waiting on you (an ask, a word broken, a promise open, a fire today, what is on your mind) or, with none, who is
+# awake beside you; then the hour and where you stand, who is awake here, your family, what you carry, how to
+# begin, and the keys that work now. It opens once the welcome's backlog is in (ctl_inhabitant._catch_up), so what
+# waits on you is on it from the first look. Pure functions over
 # the view and the events the client has seen, so tests/test_onboard_card.gd runs headless; ctl_inhabitant.gd
 # holds whether it shows, map_view.gd draws it. It follows promises on its own walk over the events, not
 # promise_list.gd's book.
@@ -16,6 +18,7 @@ const MAX_LEN := 160    # a line's most letters: the card is read at a glance
 const WARM_MAX := 3     # the most lines of what waits on you
 const OCCASION_MAX := 120
 const OFF := ["screenshot", "deal", "panels", "say", "trade"]  # a dev or test launch keeps its frame as it was
+const BEGIN := "Walk up to anyone and press Enter to say anything, in your own words."
 
 
 static func enabled(args: Dictionary, web: bool, game: bool) -> bool:
@@ -96,23 +99,29 @@ static func stakes(events: Array, me_id: int, my_family: int = -1) -> Dictionary
 	return out
 
 
-static func lines(me: Dictionary, family: Array, v: Dictionary, events: Array, names: Dictionary, per_day: int) -> Array:
-	## The card's lines, top to bottom: [text, colour, bold]. Each is a sentence of its own, never empty, at most
-	## MAX_LEN letters; the colours read on a plate over the brightest map.
+static func lines(me: Dictionary, family: Array, v: Dictionary, events: Array, names: Dictionary, per_day: int,
+		near_name := "") -> Array:
+	## The card's lines, top to bottom: [text, colour, bold]. Who you are, then what is alive for you right now
+	## (what waits on you, else whoever is awake beside you), then where and with whom, your family, what you
+	## carry, and how to begin. `near_name` is whom Enter would talk to now (the hello names them, so the card and
+	## the key agree); else the first awake here. Each is a sentence of its own, never empty, at most MAX_LEN letters; the colours
+	## read on a plate over the brightest map.
 	var out := []
 	var me_id := int(me.get("id", -1))
-	out.append([_fit("You are %s (%s)." % [me.get("name", "Villager"), me.get("role", "villager")]), Look.TEXT, true])
-	var fam := []
-	for f in family:
-		if f is Dictionary and int(f.get("id", -2)) != me_id:
-			fam.append(str(f.get("name", "someone")))
-	var fam_line := "You live alone."
-	if fam.size() > 4:
-		fam_line = "Your family: %s and %d more." % [", ".join(fam.slice(0, 4)), fam.size() - 4]
-	elif not fam.is_empty():
-		fam_line = "Your family: %s." % ", ".join(fam)
-	out.append([_fit(fam_line), Look.TEXT, false])
+	var role := str(me.get("role", "villager"))
+	out.append([_fit("You are %s, %s %s." % [me.get("name", "Villager"), "an" if role.left(1).to_lower() in ["a", "e", "i", "o", "u"] else "a", role]),
+			Look.TEXT, true])
+	var awake := []
+	for p in v.get("present", []):
+		if p is Dictionary and not p.get("asleep", false):
+			awake.append(str(p.get("name", "someone")))
 	var tick := int(v.get("tick", 0))
+	var waiting := _waiting(v, events, names, me_id, int(me.get("family", -1)), tick, per_day).slice(0, WARM_MAX)
+	for w in waiting:
+		out.append([_fit(w), Look.WARM, false])
+	if waiting.is_empty() and not awake.is_empty() and not v.get("asleep", false):
+		var hi := near_name if near_name != "" else str(awake[0])
+		out.append([_fit("%s is right here. Say hello." % hi), Look.WARM, false])
 	var clk := Words.clock(tick, per_day)
 	var where: String
 	if v.get("asleep", false):
@@ -124,10 +133,6 @@ static func lines(me: Dictionary, family: Array, v: Dictionary, events: Array, n
 	else:
 		where = "%s. You are at %s." % [clk, Words.place(v.get("place"), me)]
 	out.append([_fit(where), Look.TEXT, false])
-	var awake := []
-	for p in v.get("present", []):
-		if p is Dictionary and not p.get("asleep", false):
-			awake.append(str(p.get("name", "someone")))
 	var n := awake.size()
 	var here := "Nobody is awake here with you."
 	if n == 1:
@@ -137,23 +142,32 @@ static func lines(me: Dictionary, family: Array, v: Dictionary, events: Array, n
 	elif n > 1:
 		here = "%d people here: %s." % [n, ", ".join(awake)]
 	out.append([_fit(here), Look.TEXT, false])
+	var fam := []
+	for f in family:
+		if f is Dictionary and int(f.get("id", -2)) != me_id:
+			fam.append(str(f.get("name", "someone")))
+	var fam_line := "You live alone."
+	if fam.size() > 4:
+		fam_line = "Your family: %s and %d more." % [", ".join(fam.slice(0, 4)), fam.size() - 4]
+	elif not fam.is_empty():
+		fam_line = "Your family: %s." % ", ".join(fam)
+	out.append([_fit(fam_line), Look.TEXT, false])
 	out.append([_fit("You carry %d food and %d coin. Food sells for %d coin." % [int(v.get("food", 0)), int(v.get("coin", 0)),
 			int(v.get("food_price", 0))]), Look.TEXT, false])
-	for w in _waiting(v, events, names, me_id, int(me.get("family", -1)), tick, per_day).slice(0, WARM_MAX):
-		out.append([_fit(w), Look.WARM, false])
 	if v.get("asleep", false):
 		out.append(["The keys work once you wake.", Look.MUTED, false])
-	out.append([_fit("All of this is what %s knows right now." % me.get("name", "you")), Look.MUTED, false])
+	else:
+		out.append([BEGIN, Look.MUTED, false])
 	return out
 
 
 static func cues(v: Dictionary, near_name: String, words_only := false, typed_acts := false) -> Array:
 	## The keys under the card: [key, what it does]. Asleep, only H works.
 	if v.get("asleep", false):
-		return [["H", "hide this"]]
+		return [["H", "hide · bring back"]]
 	var enter := ("talk to " + near_name) if near_name != "" else ("talk · give · answer" if typed_acts else "talk")
 	var e_act := "use · work" if words_only else "deal · give · work"
-	return [["WASD", "walk"], ["Enter", enter], ["E", e_act], ["H", "hide this"]]
+	return [["WASD", "walk"], ["Enter", enter], ["E", e_act], ["H", "hide · bring back"]]
 
 
 static func _waiting(v: Dictionary, events: Array, names: Dictionary, me_id: int, my_family: int, tick: int, per_day: int) -> Array:

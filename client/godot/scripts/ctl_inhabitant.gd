@@ -762,7 +762,8 @@ func _brief_build() -> void:
 	if not brief_on or client == null or client.view.is_empty():
 		return
 	var family: Array = client.welcome.get("world", {}).get("family", [])
-	brief_lines = Card.lines(client.me, family, client.view, client.seen_events, names, client.ticks_per_day())
+	brief_lines = Card.lines(client.me, family, client.view, client.seen_events, names, client.ticks_per_day(),
+			str(names.get(near_to, "")))
 	brief_cues = Card.cues(client.view, str(names.get(near_to, "")), words_only, typed_answers() or typed_hands())
 	brief_ver += 1
 
@@ -960,10 +961,7 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 	if game and ui.has("talk_line"):
 		ui["talk_line"].placeholder_text = talk_placeholder(typed_answers(), typed_hands())
 	if brief_on:
-		_brief_build()
-		if not brief_shown:
-			brief_shown = true
-			_brief_set(true)
+		_brief_build()  # it opens with the backlog in (_brief_first): the promises and asks are in what follows
 	elif orient_at < 0.0:
 		orient_at = Time.get_ticks_msec() / 1000.0
 	if arc != null:
@@ -982,6 +980,19 @@ func _catch_up() -> void:
 	var day0 := int(v["tick"]) - int(v["tick"]) % client.ticks_per_day()
 	_feed(client.seen_events.filter(func(e): return int(e["tick"]) >= day0))
 	_update_thread()
+	_brief_first()
+
+
+func _brief_first() -> void:
+	## The arrival card, built from the view and every event the welcome's backlog carried (a promise made before
+	## the player arrived names this body, so it is there), and opened once a session. Before the backlog is in,
+	## the card would miss what waits on you until the next tick: half a minute in a slow world.
+	if not brief_on:
+		return
+	_brief_build()
+	if not brief_shown:
+		brief_shown = true
+		_brief_set(true)
 
 
 func _feed(evs: Array) -> void:
@@ -1344,8 +1355,7 @@ func _on_inhabit_tick(m: Dictionary) -> void:
 	_plan_run()
 	_refresh_inhabit()
 	_update_thread()
-	if brief_on:
-		_brief_build()
+	_brief_first()  # the first tick may beat the catch-up timer: it has the backlog too
 
 
 func _on_early(m: Dictionary) -> void:
