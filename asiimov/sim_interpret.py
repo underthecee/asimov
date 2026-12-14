@@ -182,10 +182,8 @@ class Interpret:
                 return
             if what in GIVES:
                 return self._typed_give(a, t, rid, sid, what, count)
-            # A typed craft handover can settle exactly one debt, never invent a new give action.
-            n = a["inv"].get(what, 0) if count == "all" else int(count)
-            if self._settle_what(a, t["id"]) == {what: n}:
-                return self._settle_act(a, rid, t["id"])
+            if what in self._counts():
+                return self._typed_give_good(a, t, rid, sid, what, count)
             return self._tw_unheld(a, t, "request", sid, rid)
         buy = act.get("act") == "offers_buy"
         move, price = (BUY_MOVE, self._price()) if buy else (TYPED_MOVE, None)

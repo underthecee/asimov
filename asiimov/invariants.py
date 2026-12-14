@@ -35,7 +35,7 @@ from .sim_voice import plea_back_says, plea_says
 from .interpret import DAY, HOUR, INTERPRET_LINE, INTERPRET_REPLY, NO_PLACE, parse, places, reciprocal_meeting
 from .memory import prompt_hash
 from .sim_typed import YESNO_ATTEMPT, sayback_prompt, typed_gift
-from .sim_twoway import HOUR_TICKS, TW_GOODS, TW_WHY, TW_WINDOWS, tw_anchor, tw_draft, tw_question, tw_sleep_clash, tw_slots
+from .sim_twoway import HOUR_TICKS, TW_GOODS, TW_WHY, TW_WINDOWS, tw_anchor, tw_draft, tw_question, tw_sleep_clash, tw_slots, tw_untimed_meeting
 from .things import FIXTURES, GROWN, THINGS
 from .worldmap import REACH, SEE, near, on_map, own_tiles, place_at, slot, tile_at, travel_ticks
 
@@ -809,8 +809,18 @@ def _offer_deal_violations(events: list[Event], e: Event) -> list[str]:
         return [f"event {e.id}: deal {d}"]
     if offer_empty(d["gets"]) and not later:
         act = next((c for c in cited if c.kind == "act" and c.origin == "player"), None)
-        if not (d["ok"] and act is not None and act.actor == d["from"] and act.data.get("target") == d["to"]
-                and act.data.get("give") == d["gives"] and act.data.get("want") == {}):
+        reading = next((c for c in cited if c.kind == "mind_interpret"), None)
+        gives_read = typed_gift(reading) if reading is not None else None
+        typed_ok = (d["ok"] and reading is not None and gives_read is not None
+                    and gives_read[0] not in ("food", "coin") and gives_read[0] in goods
+                    and gives_read[0] not in reading.data.get("tapped", ())
+                    and reading.data.get("speaker") == d["from"] and reading.data.get("listener") == d["to"]
+                    and list(d["gives"]) == [gives_read[0]] and type(d["gives"][gives_read[0]]) is int
+                    and d["gives"][gives_read[0]] >= 1
+                    and (gives_read[1] == "all" or d["gives"][gives_read[0]] == int(gives_read[1])))
+        act_ok = (d["ok"] and act is not None and act.actor == d["from"] and act.data.get("target") == d["to"]
+                  and act.data.get("give") == d["gives"] and act.data.get("want") == {})
+        if not (act_ok or typed_ok):
             out.append(f"event {e.id}: a gift's deal without the act that gave it")
         return out
     off = next((c for c in cited if c.kind == "offered"), None)
@@ -1085,6 +1095,9 @@ def _tw_terms(events, line, mind, listener, unified=False, allow_sleep=False):
                 (rd["act"], rd["by"], rd["what"]) == ("proposes", "listener", "visit") or reciprocal_meeting(rd)):
             if tw_sleep_clash(w, o, rd, line.data["text"], line.tick, line.tick, world,
                               clauses, reciprocal_meeting(rd)) is not None:
+                return agents, rd, None, r3
+        if allow_sleep and clauses == "terms" and reciprocal_meeting(rd):
+            if tw_untimed_meeting(w, o, rd, line.data["text"], line.tick, line.tick, world) is not None:
                 return agents, rd, None, r3
         return None
     return agents, rd, clauses, r3
@@ -3366,7 +3379,7 @@ class Taps:
         m = events[e.parents[0]] if e.kind == "receipt" and e.parents and not d["ok"] else None
         if m is not None and m.parents:  # refused-gift memory: a typed gift refused
             gives = typed_gift(m)
-            if gives is not None and d["action"] == f"give_{gives[0]}":
+            if gives is not None and d["action"] in (f"give_{gives[0]}", "offer"):
                 self.refused[m.parents[0]] = refused_x(d["why"], *gives)
         if e.kind in ("possess", "release"):
             self.held, self.acts, self.yes = {}, {}, {}
@@ -3476,12 +3489,26 @@ def typed_violations(sim: Sim, start: int = 0, taps: Taps | None = None) -> list
             gives = typed_gift(m)
             what, count = gives or (None, None)
             n = None if count in (None, "all") else int(count)
-            if gives is None or d["action"] not in (GIVES.get(what), "settle") or what in m.data.get("tapped", ()):
+            expected_action = GIVES.get(what) if what in GIVES else ("offer" if what in sim._counts() else None)
+            if gives is None or d["action"] not in ({expected_action, "settle"} - {None}) or what in m.data.get("tapped", ()):
                 ok = False
             elif d["ok"] and d["action"] == "settle":
                 word = next((events[p] for p in e.parents[1:] if events[p].kind in ("kept", "mended")), None)
                 handed = _moved(events, word.data) if word is not None else {}  # part B: what the word itself moved
                 ok = ok and set(handed) == {what} and (n is None or handed[what] == n) and word.data["to"] == to
+            elif d["ok"] and d["action"] == "offer":
+                later = any(x.kind in ("contract", "kept", "breach", "missed", "mended")
+                            and {x.actor, x.data.get("to", x.data.get("with"))} == {body, to} for x in events[e.id + 1:])
+                if later and taps is not None:
+                    taps.skipped += 1
+                deal = events[e.parents[1]] if len(e.parents) >= 2 else None
+                handed = (deal.data.get("gives") or {}).get(what) if deal is not None else None
+                ok = (ok and what not in GIVES and deal is not None and deal.kind == "deal"
+                      and deal.data.get("move") == "offer" and deal.data.get("ok")
+                      and deal.data.get("from") == body and deal.data.get("to") == to
+                      and deal.data.get("gets") == {} and list(deal.data.get("gives", ())) == [what]
+                      and type(handed) is int and handed >= 1 and (n is None or handed == n)
+                      and (later or sim._settle_what(sim.state["agents"][body], to) != {what: handed}))
             elif d["ok"] and d["why"] == "paid":  # player symmetry: paid toward a debt; paid_violations holds it to
                 ok = ok and d.get(what, 0) >= 1 and (n is None or d[what] == n)  # settle's rule, from the log
             elif d["ok"]:
