@@ -1277,9 +1277,53 @@ class Observer:
         if company >= 1:
             tags.append("company")
         facts = facts[:4]
+        you = self._you(aid, now, place, asleep, me.get("route_to"), near_ids, open_, fid, burned, dl, tk, nm)
+        stakes = you[1:]
         return {"id": aid, "name": v.get("name"), "role": v.get("role"), "awake": bool(me) and not asleep,
                 "place": place, "where": where, "company": company, "near": [nm(o) for o in near_ids[:4]],
-                "tags": tags, "facts": facts, "line": " · ".join([where, *facts][:4])}
+                "tags": tags, "facts": facts, "line": " · ".join([where, *facts][:4]),
+                "hook": stakes[0] if stakes else you[0], "you": " ".join(you[:3])}
+
+    def _you(self, aid, now, place, asleep, route_to, near_ids, open_, fid, burned, dl, tk, nm) -> list[str]:
+        """The same public record, said to whoever would step into this villager: where you'd stand and with whom,
+        then what is at stake for you, most pressing first. Whole sentences, full names (first names repeat)."""
+        at = self._place_words(aid, place) if place is not None else None
+        if asleep:
+            first = f"You're asleep at {at}."
+        elif place is None:
+            to = self._place_words(aid, route_to) if route_to else None
+            first = "You're out walking." if to is None else "You're walking home." if to == "home" else \
+                f"You're walking to {to}."
+        elif not near_ids:
+            first = f"You're alone at {at}."
+        else:
+            ns = [nm(o) for o in near_ids]
+            who = (ns[0] if len(ns) == 1 else f"{', '.join(ns[:-1])} and {ns[-1]}" if len(ns) <= 3
+                   else f"{', '.join(ns[:2])} and {len(ns) - 2} others")
+            first = f"You're at {at} with {who}."
+        out = [first]
+        for c in open_:
+            if c["by"] == aid:
+                when = _when(c["due"], now).replace("when they next meet", "when you next meet")
+                out.append(f"You promised to visit {nm(c['to'])} {when}." if c["kind"] == "come"
+                           else f"You owe {nm(c['to'])} {_goods(c['what'])} {when}.")
+        for c in open_:
+            if c["to"] == aid and c["by"] != aid:
+                when = _when(c["due"], now).replace("when they next meet", "when you next meet")
+                out.append(f"{nm(c['by'])} promised to visit you {when}." if c["kind"] == "come"
+                           else f"{nm(c['by'])} owes you {_goods(c['what'])} {when}.")
+        for b in self.breaches.values():
+            if not b["mended"] and b["by"] == aid:
+                out.append(f"You broke a promise to {nm(b['to'])}.")
+            elif not b["mended"] and b["to"] == aid:
+                out.append(f"{nm(b['by'])} broke a promise to you.")
+        if any(x in (0, 1) for x in burned):
+            out.append("A fire burned your family's food " + ("today." if 0 in burned else "yesterday."))
+        if dl is not None and isinstance(dl[0], int) and dl[0] // TICKS_PER_DAY == now // TICKS_PER_DAY:
+            out.append(f"You made a deal with {nm(dl[1])} today.")
+        if tk is not None and isinstance(tk[0], int) and now - tk[0] <= TALKING_TICKS and not asleep:
+            out.append(f"You're talking with {nm(tk[1])}.")
+        return out
 
     def suggested(self, now: int, held: int | None, pinned: int | None,
                   spots: dict[str, dict] | None = None) -> list[dict]:
@@ -1759,7 +1803,7 @@ background:
  radial-gradient(ellipse 92% 30% at 50% 80%,#5e82a6 0 58%,transparent 59%),
  linear-gradient(180deg,#4b86c4 0%,#77b0de 38%,#b6dbf0 62%,#6d93b5 80%,#3c5f50 100%)}
 body.vista .hero{background:
- linear-gradient(180deg,rgba(10,22,36,0) 0%,rgba(10,22,36,0) 74%,rgba(8,18,30,.46) 100%),
+ linear-gradient(180deg,rgba(10,22,36,0) 0%,rgba(10,22,36,0) 62%,rgba(8,18,30,.34) 80%,rgba(8,18,30,.62) 100%),
  url("/art/hill_vista.jpg") center bottom/cover no-repeat,#4b86c4}
 main{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;min-height:100vh;min-height:100dvh;
 width:100%;max-width:1280px;margin:0 auto;padding:clamp(64px,13vh,136px) clamp(20px,3.5vw,44px) clamp(22px,3.5vh,34px)}
@@ -1802,16 +1846,23 @@ button.quiet:hover{color:#ffffff}
 .play{display:flex;align-items:flex-end;justify-content:space-between;gap:28px;width:100%}
 .roster{display:flex;flex-direction:column;align-items:flex-start;gap:10px;min-width:0}
 .spotbox{min-width:0}
-#spots{display:flex;align-items:flex-end;gap:clamp(18px,2.8vw,34px);flex-wrap:wrap}
-button.spot{display:flex;flex-direction:column;align-items:center;gap:6px;padding:0;color:var(--dim);font-size:15px;letter-spacing:.02em}
+#spots{display:flex;align-items:flex-start;gap:clamp(18px,2.8vw,34px);flex-wrap:wrap}
+button.spot{display:flex;flex-direction:column;align-items:center;gap:6px;padding:0;color:var(--dim);font-size:15px;letter-spacing:.02em;
+width:clamp(132px,15vw,184px);text-align:center}
 button.spot canvas{display:block;width:64px;height:64px;image-rendering:pixelated;image-rendering:crisp-edges;background:none;border:none;
 filter:drop-shadow(0 3px 6px rgba(8,18,30,.42))}
 button.spot .who{display:block;padding-bottom:3px;border-bottom:1.5px solid transparent;text-shadow:0 1px 10px rgba(8,18,30,.72)}
+button.spot .hook{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;font-size:13px;line-height:1.35;
+letter-spacing:0;color:rgba(255,255,255,.88);text-shadow:0 1px 3px rgba(8,18,30,.9),0 0 12px rgba(8,18,30,.7)}
+button.spot:hover .hook,button.spot.active .hook{color:#ffffff}
 button.spot:hover{color:#ffffff}
 button.spot.active{color:#ffffff}
 button.spot.active .who{border-bottom-color:#ffffff}
 .meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-height:22px;text-shadow:0 1px 10px rgba(8,18,30,.75)}
-#situation{font-size:14px;letter-spacing:.03em;color:rgba(255,255,255,.86)}
+#situation{max-width:680px;font-size:14px;letter-spacing:.02em;line-height:1.45;color:rgba(255,255,255,.9)}
+#situation b{font-weight:500;color:#ffffff}
+#anyone{font-size:13px;color:var(--dim);cursor:pointer;margin-left:6px}
+#anyone:hover{color:#ffffff}
 #situation:empty{display:none}
 #who{width:20px;height:20px;padding:0;color:transparent;opacity:.62;cursor:pointer;
 background:linear-gradient(45deg,transparent 50%,rgba(255,255,255,.85) 50%) 4px 8px/5px 5px no-repeat,
@@ -1878,7 +1929,7 @@ button.spot canvas{width:56px;height:56px}}
 <section class="play" id="playbox">
 <div class="roster">
 <div class="spotbox hidden" id="spotbox"><div id="spots"></div></div>
-<div class="meta" id="pick"><span id="situation"></span><select id="who" class="hidden" aria-label="choose villager"></select><input id="whonum" class="hidden" type="number" min="0" step="1" aria-label="villager number"><span id="pinned" class="hidden"></span></div>
+<div class="meta" id="pick"><span id="situation"></span><label for="who" id="anyone" class="hidden">or anyone</label><select id="who" class="hidden" aria-label="choose villager"></select><input id="whonum" class="hidden" type="number" min="0" step="1" aria-label="villager number"><span id="pinned" class="hidden"></span></div>
 <p class="hidden" id="mobile">Best played with a keyboard.</p>
 </div>
 <div class="act"><span id="why"></span><button id="enter" disabled>Enter Village</button></div>
@@ -1997,6 +2048,7 @@ function render(s) {
       picked = true;
     }
     show($("who"), true); show($("whonum"), false); show($("pinned"), false);
+    show($("anyone"), !!(s.stakes && s.stakes.known && sug.length));
   } else {
     if ($("whonum").value === "") $("whonum").value = String(g.default_agent ?? 0);
     show($("whonum"), true); show($("who"), false); show($("pinned"), false);
@@ -2012,13 +2064,20 @@ function render(s) {
   $("why").textContent = why;
 }
 function situate(s, id) {
+  // Whom you'd step into: their name and role, then the gateway's own reading of the public record, said to you.
   const box = $("situation");
   const vs = Array.isArray((s && s.world && s.world.villagers)) ? s.world.villagers : [];
   const sug = Array.isArray((s && s.stakes && s.stakes.suggested)) ? s.stakes.suggested.slice(0, 4) : [];
+  const who = (s && s.stakes && s.stakes.who) || {};
   const v = vs.find((x) => x.id === id) || sug.find((x) => x.id === id);
-  if (!v) { box.textContent = ""; return; }
-  const inRow = sug.some((x) => x.id === id);
-  box.textContent = inRow ? cap(v.role) : (first(v.name) + (v.role ? " — " + cap(v.role) : ""));
+  box.textContent = "";
+  if (!v) return;
+  const b = document.createElement("b");
+  b.textContent = first(v.name) + (v.role ? ", " + v.role : "");
+  box.appendChild(b);
+  const w = who[String(id)];
+  const said = w && typeof w.you === "string" ? w.you : "";
+  if (said) box.appendChild(document.createTextNode(" — " + said));
 }
 let spotKey = null;
 function mark(id) {
@@ -2031,7 +2090,7 @@ function spotlight(s, g) {
   show($("spotbox"), !pinned && !!k.known && sug.length > 0);
   if (pinned) { situate(s, g.agent); return; }
   if (!k.known) { situate(s, chosen()); return; }
-  const key = JSON.stringify(sug.map((x) => [x.id, x.name, x.role]));
+  const key = JSON.stringify(sug.map((x) => [x.id, x.name, x.role, x.hook]));
   if (key !== spotKey) {
     spotKey = key;
     const box = $("spots");
@@ -2041,7 +2100,7 @@ function spotlight(s, g) {
       b.type = "button";
       b.className = "spot";
       b.dataset.id = String(x.id);
-      b.setAttribute("aria-label", "Play as " + x.name);
+      b.setAttribute("aria-label", "Play as " + x.name + (x.hook ? ". " + x.hook : ""));
       const c = document.createElement("canvas");
       c.width = 64; c.height = 64;
       c.setAttribute("aria-hidden", "true");
@@ -2051,6 +2110,13 @@ function spotlight(s, g) {
       t.textContent = first(x.name);
       b.appendChild(c);
       b.appendChild(t);
+      if (typeof x.hook === "string" && x.hook) {
+        // what is alive for them right now, from the engine's events (never a guess): why you'd step in
+        const h = document.createElement("span");
+        h.className = "hook";
+        h.textContent = x.hook;
+        b.appendChild(h);
+      }
       b.addEventListener("click", () => {
         picked = true;
         const sel = $("who");

@@ -985,13 +985,18 @@ def test_observer_follows_promises_places_and_fires():
                             "made a deal with Bo today", "1 person nearby"]
     assert ann["line"] == "Awake at the plaza · owes Cy 5 coin by dusk today · Cy owes them 2 food by noon tomorrow" \
                           " · made a deal with Bo today"
+    # the same record, said to whoever would step in (the start page's cards and its line)
+    assert ann["you"] == "You're at the plaza with Bo. You owe Cy 5 coin by dusk today. Cy owes you 2 food by noon tomorrow."
+    assert ann["hook"] == "You owe Cy 5 coin by dusk today."
     cy = ob.situation(2, 48)
     assert cy["where"] == "Awake at the Reed home" and cy["company"] == 0
+    assert cy["you"].startswith("You're alone at the Reed home. You owe Ann 2 food by noon tomorrow.")
     assert cy["facts"] == ["owes Ann 2 food by noon tomorrow", "Ann owes them 5 coin by dusk today",
                            "a fire burned their family's food today", "talking with Di"]  # four at most
     assert ob.situation(3, 48)["company"] == 0  # walking: nobody shares no place
     di = ob.situation(3, 48)
-    assert di["where"] == "Walking to the market"
+    assert di["where"] == "Walking to the market" and di["you"].startswith("You're walking to the market.")
+    assert "You broke a promise to Bo." in di["you"] or di["hook"] == "Bo promised to visit you by bedtime on Day 4."
     assert "Bo promised to visit them by bedtime on Day 4" in di["facts"] and "broke a promise to Bo" in di["facts"]
     bo = ob.situation(1, 48)
     assert bo["facts"][:3] == ["promised to visit Di by bedtime on Day 4", "Di broke a promise to them",
@@ -1027,6 +1032,7 @@ def test_observer_follows_promises_places_and_fires():
     ob.feed(_welcome(48))
     assert ob.view_known and ob.contracts == {} and ob.breaches == {} and ob.fires == []
     assert ob.situation(0, 48)["line"] == "Awake at the field · 3 people nearby"
+    assert ob.situation(0, 48)["you"] == ob.situation(0, 48)["hook"] == "You're at the field with Bo, Cy and Di."
     assert ob.situation(0, 48)["tags"] == ["company"] and ob.situation(0, 48)["near"] == ["Bo", "Cy", "Di"]
     ob.seed(_view(48, [("woods", False), ("home_1", False), ("home_1", True), ("market", True)]))
     ob.feed(_welcome(48))
