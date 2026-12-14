@@ -7,7 +7,7 @@ violation strings instead of raising, so a long run can report every one it hits
 import json
 from collections import Counter
 
-from . import declare, records
+from . import calls, declare, records
 from .memory import contract_ancestors
 
 from .claims import COME_ASK, CUT, RANK, WORDS, day_number, refused_x, words
@@ -1631,6 +1631,26 @@ def paid_violations(sim: Sim, start: int = 0, debts: Debts | None = None) -> lis
             if c["state"] == "open" and c["kind"] != "come" and "tw" not in c \
                     and {k: v for k, v in c["what"].items() if v} != debts.left((r["id"], i)):
                 out.append(f"contract {r['id']} clause {i} owes {c['what']}, not what the log leaves ({debts.left((r['id'], i))})")
+    return out
+
+
+def slot_violations(sim_or_state: Sim | dict) -> list[str]:
+    """Replay identifies a queued request by its filing tick, agent and attempt, regardless of queue or due tick."""
+    state = sim_or_state if isinstance(sim_or_state, dict) else sim_or_state.state
+    seen, out = {}, []
+    for path, _ in calls.QUEUES.values():
+        for index, flight in state.get(path, {}).items():
+            where = f"{path}[{index}]"
+            try:
+                req = json.loads(flight["req"])
+                # The request's tick becomes the landing event's 'filed'.
+                key = req["tick"], req["agent_id"], req.get("attempt", 0)
+                first = seen.setdefault(key, where)
+            except (KeyError, TypeError, ValueError):
+                out.append(f"invalid mind request in {where}")
+                continue
+            if first != where:
+                out.append(f"duplicate mind slot {key} in {first} and {where}")
     return out
 
 
@@ -3852,6 +3872,7 @@ class Checker:
         out += [f"event {e.id}: purse keeps {e.data['keep']}, a meal costs {self._price}"  # step 3b: the meal's price
                 for e in new if e.kind == "purse" and e.data["keep"] != self._price]         # in force this step
         out += state_violations(sim)
+        out += slot_violations(sim)
         if sim.state.get("stakes", {}).get("memory", {}).get("records"):
             out += records_violations(sim, self._records)
         out += log_violations(sim.events, n0)

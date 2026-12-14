@@ -27,7 +27,7 @@ note with both, in the engine's words, and a line that drifts from the claim mov
 import json
 from dataclasses import asdict
 
-from . import claims as claim_rules
+from . import calls, claims as claim_rules
 from .claims import HEARD_ATTEMPT, PASS_ATTEMPT, PLEA_ATTEMPT, PLEA_BACK_ATTEMPT, RANK, yours as claim_yours
 from .events import canonical
 from .memory import PASS_LINE, PLEA_LINE, assemble_prompt, heard_line, plea_back_line, prompt_hash, recall_slot
@@ -201,7 +201,8 @@ class Voice:
             if q["k"] == "pass":  # its day's share is counted as it is asked, like its own calls
                 day = tick // TICKS_PER_DAY
                 a["voiced"] = {"day": day, "n": (a["voiced"]["n"] if a.get("voiced", {}).get("day") == day else 0) + 1}
-            st.setdefault("voicing", {})[str(a["id"])] = {"req": canonical({k: v for k, v in asdict(req).items() if k not in ("hear", "buy") or v is not None}), "prompt_tokens": prompt_tokens,
+            fields = calls.frozen(asdict(req), "voicing")
+            st.setdefault("voicing", {})[str(a["id"])] = {"req": canonical(fields), "prompt_tokens": prompt_tokens,
                                                           "due": tick + 2 if self._pace2() else tick, "q": q}
             self._vfut[a["id"]] = self._send(req)
         due = {}
