@@ -17,6 +17,7 @@ of this. The methods are a mixin of Sim so the hooks in sim.py stay a few lines 
 """
 import re
 
+from . import calls
 from .claims import day_name, day_number
 from .facts import Between, Breach, OwnWord, between, comes_owed, freeze, goods_owed, owed, owed_all, own_word, wronged
 from .lexicon import day_carried, hours_carried, unclip
@@ -2023,7 +2024,7 @@ class Contracts:
                 view.update(where=where, day=list(PLAN_DAY), time=list(PLAN_TIME), line=line)
                 prompt = plan_prompt(a["name"], sp["name"], line, says, where)
             req = MindRequest("vow", a["id"], tick, prompt, prompt_hash(prompt), {"vow": view}, attempt=VOW_ATTEMPT)
-            fields = {k: v for k, v in asdict(req).items() if k not in ("told", "owe", "hear", "buy") or v is not None}
+            fields = calls.frozen(asdict(req), "vowing")
             self.state.setdefault("vowing", {})[str(rid)] = {"req": canonical(fields),
                                                              "due": tick + (2 if self._pace2() else 1)}
         if cfg["plans"] and cfg["plans_bring"] and bring_goods(line, says) \
@@ -2038,7 +2039,7 @@ class Contracts:
                     "what": [*BRING_WORDS, BRING_ELSE], "count": list(BRING_COUNT), "back": list(BRING_BACK)}
             prompt = bring_prompt(a["name"], sp["name"], line, says, where)
             req = MindRequest("bring", a["id"], tick, prompt, prompt_hash(prompt), {"bring": view}, attempt=BRING_ATTEMPT)
-            fields = {k: v for k, v in asdict(req).items() if k not in ("told", "owe", "hear", "buy") or v is not None}
+            fields = calls.frozen(asdict(req), "vowing")
             self.state.setdefault("vowing", {})[str(-rid)] = {"req": canonical(fields),
                                                               "due": tick + (2 if self._pace2() else 1)}
 

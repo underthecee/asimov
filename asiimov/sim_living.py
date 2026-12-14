@@ -93,7 +93,7 @@ number. A turn is filed only for a villager with no request of its own that tick
 import json
 import re
 
-from . import claims as claim_rules
+from . import calls, claims as claim_rules
 from .memory import _fit_lines, core_section, days_named, name_days, prompt_hash, recall_slot, render_files, shown_relationships, tokens
 from .facts import Between, broken, comes_owed
 from .minds import MindRequest
@@ -1068,7 +1068,7 @@ class Living:
             key = f"{aid}:{req.attempt}"
             spec = json.loads(json.dumps({**spec, **({"ctx": {**spec["ctx"], "owing": sorted(spec["ctx"]["owing"].items())}}
                                                       if "ctx" in spec else {})}))
-            fields = {k: v for k, v in asdict(req).items() if k not in ("told", "owe", "hear", "buy") or v is not None}
+            fields = calls.frozen(asdict(req), "living_out")
             st.setdefault("living_out", {})[key] = {"req": canonical(fields), "parents": list(parents),
                                                    "prompt_tokens": prompt_tokens, "due": tick + 1, **spec}
             self._lfut[key] = self._send(req)
