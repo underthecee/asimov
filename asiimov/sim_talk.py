@@ -655,7 +655,7 @@ class Talk:
         self._hand_food(sp, t, action, price, r, paid, n)
         rec["yes"] += 1
         did = self._emit("deal", "rule", t["id"], {**data, "ok": True}, parents)
-        self._ask_claim(sp, t, action, did, True, "chance", price + paid if price is not None else None)  # the whole price
+        self._ask_claim(sp, t, action, did, True, "chance", price + paid if price is not None else None, n)  # the whole price
         return did
 
     def _quote_from(self, t: dict, a: dict) -> dict | None:
@@ -1046,7 +1046,7 @@ class Talk:
         result, value = declare.validate(out, answer.data.get("declare", {}), live)
         draft = occ.get("draft")
         if result == "default":
-            if draft and live.kind == "give_later" and not apart:
+            if draft and live.kind == "give_later":
                 self._tw_book([draft["clause"]], [*self.events[occ["decision"]].parents, occ["decision"]],
                               draft["r3"], proposed=1)
             return

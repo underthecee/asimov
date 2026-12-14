@@ -55,8 +55,8 @@ def validate(out: dict | None, menu: dict, live: Ctx) -> tuple[str, object]:
                 return "refuse", "count"
             if live.food - live.min_food + 1 < k:
                 return "refuse", "short"
-        if live.apart:
-            return "refuse", "apart"
+            if live.apart:
+                return "refuse", "apart"
         return "book", k
     if not visit:
         return "default", None

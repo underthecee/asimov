@@ -674,13 +674,15 @@ class Claims:
         if "relays" in a and not a["relays"]:
             del a["relays"]
 
-    def _ask_claim(self, a: dict, t: dict, action: str, eid: int, yes: bool, origin: str, price=None):
+    def _ask_claim(self, a: dict, t: dict, action: str, eid: int, yes: bool, origin: str, price=None, n: int = 1):
         """relay-1 (R2): an ask for food and its answer, as a claim. A player's own ask is one the villager it asked
         holds; a villager's ask that the player itself answered (agree or decline: origin "rule") is one that
         villager holds. A roll on a held body's own nature is no act of the player's."""
         buy = action == "buy_from"
         if self._possessed(a):
-            self._claim(t, a, ("bought_" if buy else "asked_") + ("yes" if yes else "no"), eid, str(price) if buy else "")
+            kind = "asked_yes_n" if not buy and yes and n > 1 else ("bought_" if buy else "asked_") + ("yes" if yes else "no")
+            x = str(price) if buy else str(n) if not buy and yes and n > 1 else ""
+            self._claim(t, a, kind, eid, x)
         elif self._possessed(t) and origin == "rule":
             self._claim(a, t, ("buy_" if buy else "ask_") + ("met" if yes else "refused"), eid)
         elif not self._possessed(t) and (not yes or not buy):

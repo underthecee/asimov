@@ -5,11 +5,12 @@ from pathlib import Path
 import pytest
 from hypothesis import given, strategies as st
 
-from asiimov import declare, lint, live, persist
+from asiimov import claims, declare, lint, live, persist
 from asiimov.interpret import DAY, HOUR, INTERPRET_REPLY, NO_PLACE
 from asiimov.invariants import Checker, declared_violations
 from asiimov.llm import schema_for
 from asiimov.minds import StubMind
+from asiimov.own_acts import OwnActs
 from asiimov.replay import replay
 from asiimov.sim import Sim
 from test_core_v2_unified import CHAT, FOOD, LINES, Script, population, reply, script, DAY as TICKS
@@ -39,7 +40,7 @@ class Probe(Script):
 
 
 def probe(path, monkeypatch, read, decision="yes", output=None, *, enabled=True, finish="stop", food=14,
-          confirm=False, workers=1, restart=False, shrink=False, text=LINE):
+          confirm=False, workers=1, restart=False, shrink=False, apart=False, text=LINE):
     def opening(seed, n):
         pop = population(seed, n)
         pop["agents"][3]["start"]["food"] = food + 1  # one meal before the player arrives
@@ -52,32 +53,37 @@ def probe(path, monkeypatch, read, decision="yes", output=None, *, enabled=True,
         monkeypatch.setitem(LINES, 61, (3, "Yes.", CHAT))
         player[61] = [dict(kind="act", action="say", target=3, text="Yes.")]
     mind = Probe(decision, output or {}, finish)
-    run = persist.start(str(path), 5, 12, mind, "shuffle", player, workers=workers, **live.core_v2_stakes(talk_declare=enabled))
-    if restart:
-        run.advance(61)
-        run._snapshot()
-        run.log.close()
-        run = persist.resume(str(path), Probe(decision, output or {}, finish), workers=workers)
-    sim = run.sim
-    if shrink:
-        land = sim._declare_land
+    with monkeypatch.context() as mp:
+        if apart:
+            real_apart = Sim._apart
+            mp.setattr(Sim, "_apart",
+                       lambda self, a, sp: real_apart(self, a, sp) or bool(self.events and self.events[-1].kind == "mind_answer"))
+        run = persist.start(str(path), 5, 12, mind, "shuffle", player, workers=workers, **live.core_v2_stakes(talk_declare=enabled))
+        if restart:
+            run.advance(61)
+            run._snapshot()
+            run.log.close()
+            run = persist.resume(str(path), Probe(decision, output or {}, finish), workers=workers)
+        sim = run.sim
+        if shrink:
+            land = sim._declare_land
 
-        def drop(a, sp, occ, eid, *args):
-            sim._give(a, sim.state["agents"][4], "give_food", eid, n=1)
-            return land(a, sp, occ, eid, *args)
+            def drop(a, sp, occ, eid, *args):
+                sim._give(a, sim.state["agents"][4], "give_food", eid, n=1)
+                return land(a, sp, occ, eid, *args)
 
-        monkeypatch.setattr(sim, "_declare_land", drop)
-    check = Checker(sim)
-    while sim.state["tick"] < 65:
-        tick = sim.state["tick"]
-        check.before(player.get(tick, []))
-        run.advance(tick + 1)
-        assert check.after() == []
-    run.finish()
-    assert not declared_violations(sim.events)
-    if not shrink:
-        assert replay(sim.events).state_hash() == sim.state_hash()
-    return sim
+            mp.setattr(sim, "_declare_land", drop)
+        check = Checker(sim)
+        while sim.state["tick"] < 65:
+            tick = sim.state["tick"]
+            check.before(player.get(tick, []))
+            run.advance(tick + 1)
+            assert check.after() == []
+        run.finish()
+        assert not declared_violations(sim.events)
+        if not shrink:
+            assert replay(sim.events).state_hash() == sim.state_hash()
+        return sim
 
 
 def of(sim, kind):
@@ -291,3 +297,47 @@ def test_ledger_lints():
     assert lint.lint_source("def other(): pass", "acts.py", ("speech",))
     for name in lint.SIM_CORE:
         assert not lint.lint_source((Path(lint.PKG) / name).read_text(), name, ("speech",))
+
+
+def test_give_later_apart_still_books(tmp_path, monkeypatch):
+    default = probe(tmp_path / "default", monkeypatch, LATER, output={}, apart=True)
+    assert of(default, "reply")[-1].data.get("apart") is True
+    assert not of(default, "declared")
+    assert of(default, "contract")[0].data["clauses"][0]["what"] == {"food": 3}
+
+    narrowed = probe(tmp_path / "narrowed", monkeypatch, LATER, output={"count": 2}, apart=True)
+    dec, = of(narrowed, "declared")
+    assert dec.data == {"by": 3, "to": 2, "line": of(narrowed, "said")[0].id, "act": "promise", "count": 2}
+    assert of(narrowed, "contract")[0].data["clauses"][0]["what"] == {"food": 2}
+
+    now = probe(tmp_path / "now", monkeypatch, THREE, output={"count": 2}, food=3, apart=True)
+    dec_now, = of(now, "declared")
+    deal_now, = of(now, "deal")
+    assert dec_now.data["refused"] == "apart"
+    assert not deal_now.data["ok"] and deal_now.data["why"] == "apart"
+
+
+def test_multi_food_gift_wording_in_own_acts_and_claims(tmp_path, monkeypatch):
+    two = probe(tmp_path / "two", monkeypatch, THREE, food=3, output={"count": 2})
+    deal, = of(two, "deal")
+    assert deal.data["ok"] and deal.data["food"] == 2
+    agents = two.state["agents"]
+    asker, giver = agents[2]["name"], agents[3]["name"]
+    assert any(f"gave 2 food to {asker}, who asked" in note for note in agents[3]["recent"])
+    claim = next(c for c in agents[3]["claims"] if c["origin"] == deal.id)
+    assert (claim["k"], claim["x"]) == ("asked_yes_n", "2")
+    assert f"gave 2 food" in claims.yours(claim, asker)
+    for hops in (0, 1, 2):
+        assert "gave 2 food" in claims.words(claim["k"], claim["x"], asker, giver, hops)
+    acts = OwnActs(two.events).read(agents)[3]
+    assert any(eid == deal.id and text == f"gave 2 food to {asker}, who asked" for eid, _, text in acts)
+
+    one = probe(tmp_path / "one", monkeypatch, FOOD, food=3)
+    deal1, = of(one, "deal")
+    assert deal1.data["ok"] and deal1.data["food"] == 1
+    agents1 = one.state["agents"]
+    claim1 = next(c for c in agents1[3]["claims"] if c["origin"] == deal1.id)
+    assert (claim1["k"], claim1["x"]) == ("asked_yes", "")
+    assert "gave 1 food" in claims.words(claim1["k"], claim1["x"], agents1[2]["name"], agents1[3]["name"], 0)
+    assert any(eid == deal1.id and text == f"gave 1 food to {agents1[2]['name']}, who asked"
+               for eid, _, text in OwnActs(one.events).read(agents1)[3])

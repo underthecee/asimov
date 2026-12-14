@@ -155,9 +155,9 @@ class OwnActs:
                 self._add(d["to"], e, f"lent {offer_side({'food': T1_FOOD})} to {name(e.actor)}; they owe me "
                                       f"{offer_side({'coin': d['price']})} {due_words(d['due'], TICKS_PER_DAY)}")
         elif k == "deal" and d.get("ok"):
-            if d["move"] == "asks_food":  # talk-1's and text-1's yes: the one asked hands 1 food
+            if d["move"] == "asks_food":  # talk-1's and text-1's yes: the one asked hands n food
                 self._count(d["from"], d["to"], "gift")
-                self._add(d["from"], e, f"gave 1 food to {name(d['to'])}, who asked")
+                self._add(d["from"], e, f"gave {d.get('food', 1)} food to {name(d['to'])}, who asked")
             elif d["move"] == "offer":
                 dec = next((evs[p] for p in e.parents if evs[p].kind in ("decided", "mind_decide")), None)
                 if dec is None:  # deal-1's gift (Deals._offer_gift): it wants nothing back

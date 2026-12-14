@@ -490,7 +490,7 @@ static func why_not(d: Dictionary, name: String) -> String:
 
 const DEAL_WHY := {"not together": "you're no longer together", "asleep": "they fell asleep",
 		"count": "they can't give that amount", "short": "they no longer have enough to spare",
-		"off_menu": "they couldn't offer that",
+		"off_menu": "they couldn't offer that", "apart": "you're no longer together",
 		"nothing to spare": "they have nothing to spare now", "no coin": "you don't have the coin now"}
 
 
