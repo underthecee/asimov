@@ -969,8 +969,16 @@ def check_agenda(cx) -> list[Finding]:
                 refresh = fn == "_agenda_refresh" and key == "left"
                 if cx.base != "sim.py" or not (runtime or refresh):
                     flag(n, f"illegal override field write in {fn}: {key!r}")
-        elif isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name) and _override_ref(cx, n.target):
-            flag(n, "in-place mutation of an override alias")
+        elif isinstance(n, ast.AugAssign):
+            if isinstance(n.target, ast.Name) and _override_ref(cx, n.target):
+                flag(n, "in-place mutation of an override alias")
+            elif isinstance(n.op, ast.BitOr) and isinstance(n.value, ast.Dict) and any(
+                    _literal(key) in ("override", "intent") for key in n.value.keys):
+                flag(n, "agenda mutation through |=")
+        elif isinstance(n, ast.Call) and (cx.canon(n.func) or "").lstrip(".") in ("Grant", "agenda.Grant", "asiimov.agenda.Grant"):
+            owner = _scope(n, (ast.ClassDef,))
+            if cx.base != "sim.py" or fn != "_agenda_take" or getattr(owner, "name", None) != "Sim":
+                flag(n, "construct Grant only in Sim._agenda_take")
         elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute):
             method = n.func.attr
             if method in ("pop", "setdefault", "update", "__setitem__", "__delitem__", "clear", "popitem"):

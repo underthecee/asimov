@@ -334,7 +334,7 @@ def deliberate_ask(offer, price: int = FOOD_PRICE) -> str:
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "138"  # talk.declare: villager visits and quantities, off by default
+ENGINE_VERSION = "139"  # winter stock retries, rule displacements and sick intent outcomes
 # 133 = Breach voids, a breach names the meeting clause it leaves void.
 # 132 = R4, a villager says back a newly booked promise while the conversation is still current.
 # 131 (automatic, main + 1 at merge; provisional, after held body = 130) = player symmetry, the player's own give pays what its body owes; Steering 2026-12-11 16:15Z (plan/three-cores-steering.md), keyed on nothing, after part B (whose rule Steering made general at 16:13Z, however the give arose). The player's give, by chip or by a typed line the `hands` reading reads as a gift made now, of a good its body owes the one it hands it to is paid toward that debt as a villager's is (Contracts._pay): the debt `settle` would pick of that good; partial payments add up; what is past it is a gift. A typed give of exactly what `settle` would hand stays that settle (typed-acts' rule, Steering 2026-12-10 14:52Z), its outcome as before. A line read as paying something back (`owed` yes) still moves nothing (its read failed). The listener's answer says what paid the debt, in the ledger's words (sim_typed.gift_said: how much, toward which promise's goods, what is still owed, what past it is a gift): a typed give's, a typed settle's (its tail said "handed you" before) and a chip's that the words after it speak of. invariants.Debts follows two-way clauses and broken promises to come too, so Debts.settle is settle's pick from the log: paid_violations holds a typed give of exactly settle's goods to that settle, and typed_violations leaves a paid give's ledger rule to it. Part B's first cut kept a held body's give a gift.
@@ -1775,9 +1775,15 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         verdict = agenda.admit(g, k.reach, k.preempts, k.holds)
         if verdict == agenda.REFUSE:
             return None
+        displaced = None
+        if verdict in (agenda.PREEMPT, agenda.DISPLACE):
+            ov = a["override"]
+            old = self.events[ov["event"]]
+            if old.origin == "rule":
+                displaced = (old.id, agenda.kind_of(ov, old.kind, old.origin) or old.kind)
         if verdict == agenda.PREEMPT:
             self._end_step(a, "deliberate", False, "superseded")
-        return agenda.Grant(a["id"], kind, verdict, g)
+        return agenda.Grant(a["id"], kind, verdict, g, displaced)
 
     def _agenda_put(self, a: dict, grant: agenda.Grant, step: dict):
         if grant.agent != a["id"]:
@@ -1785,6 +1791,13 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         bad = agenda.check(grant.kind, step)
         if bad:
             raise ValueError(f"agenda {grant.kind}: {bad}")
+        if grant.displaced is not None:
+            old, kind = grant.displaced
+            self._emit("displaced", "rule", a["id"], {"kind": kind, "by": grant.kind}, [old, step["event"]])
+            if kind == "winter_stock":
+                stall = self.state["stall"]
+                stall["orders"].pop(str(a["id"]), None)
+                stall["stocked"].pop(str(a["id"]), None)
         a["override"] = step
 
     def _agenda_clear(self, a: dict, why: str):

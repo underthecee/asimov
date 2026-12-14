@@ -267,10 +267,9 @@ class Sickness:
         self._receipt(a, eid, pick, True, "stays home sick" if pick == "home" else "works sick", extra={"sick": 1})
         grant = self._agenda_take(a, "oneoff")
         if pick == "home":
-            if not self._step_held(a):
-                if "reserved" in (a["intent"] or {}):
-                    self._emit("intent_dropped", "rule", a["id"], {"i": a["intent"]["i"], "why": "replaced"},
-                               [a["intent"]["event"]])
+            if a["intent"] is not None and not self._step_held(a):
+                self._emit("intent_dropped", "rule", a["id"], {"i": a["intent"]["i"], "why": "sick"},
+                           [a["intent"]["event"]])
                 self._intent_clear(a)
             self._agenda_put(a, grant, {"do": "home", "target": None, "left": max(1, a["sleep_tick"] - self.state["tick"]),
                                         "event": eid})

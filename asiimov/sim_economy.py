@@ -871,15 +871,17 @@ class Economy:
             return
         st = self.state["stall"]
         woke = tick - (a["sleep_tick"] - (1440 - a["rhythm"]["sleep_need_min"]) // 10)
-        done = st.setdefault("stocked", {})
-        if done.get(str(a["id"])) == day or woke < 12 or a["inv"]["coin"] < self._price():
+        key = str(a["id"])
+        if st.get("stocked", {}).get(key) == day or woke < 12 or a["inv"]["coin"] < self._price():
             return
-        done[str(a["id"])] = day
+        grant = self._agenda_take(a, "winter_stock")
+        if grant is None:
+            return
         winter = next(k for k in range(1, n_days + 1) if not self._winter(day + k)) - 1
         n = 3 * winter * self._stock_share(a)
         eid = self._emit("stock", "rule", a["id"], {"order": n, "winter_days": winter}, [])
-        st["orders"][str(a["id"])] = {"n": n, "event": eid}  # filled only by this trip's buy, dropped at day's end
-        grant = self._agenda_take(a, "winter_stock")
+        st.setdefault("stocked", {})[key] = day
+        st["orders"][key] = {"n": n, "event": eid}  # filled only by this trip's buy, dropped at day's end
         self._agenda_put(a, grant, {"do": "shop", "target": None, "left": DEFAULT_STEP_TICKS, "event": eid, "stock": 1})
 
     def _stock_share(self, a: dict) -> int:

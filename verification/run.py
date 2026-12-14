@@ -211,7 +211,7 @@ def run_checks(a, out, checks, hashes, info):
 
     checks.append(stage(name, cmd, solver_target, solver))
     if "symbolic_agenda" in mods:
-        checks.append(stage("z3 agenda AG1-AG7 over live AST and four negative controls",
+        checks.append(stage("z3 agenda AG1-AG7 over live AST and five negative controls",
                             "symbolic_agenda.check_actual()", "asiimov/agenda.py", mods["symbolic_agenda"].check_actual))
     ctl_target = "mutants generated from the real asiimov/rng.py (in memory and in temp files)"
     if neg is None:
