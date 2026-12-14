@@ -41,7 +41,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from collections import defaultdict
 from dataclasses import asdict, replace
 
-from . import claims as claim_rules
+from . import calls, claims as claim_rules
 from .claims import ASKS_HEAR, COME_STATE, RELAY, asks_come, come_state, SHOWN_ANSWER, SHOWN_DAY, cut as cut_quote, line as claim_line, said as claim_said, words as claim_words
 from .contracts import (HAND_NOW, HELD_NO, HELD_NO_OWING, KEPT_LINES, OWE_CLAIMED, OWE_LINES, OWE_NOTHING,
                         Contracts, later_ok, paid_ahead)
@@ -484,6 +484,7 @@ IMPORTANT_WORDS = {"stole": 8, "robbed": 9, "caught": 8, "fire": 9, "refused": 5
 CORE_TIME = re.compile(r"(\d{1,2}):(\d\d)\b")  # core-day (70): a core line led by a bare time
 CORE_LEAD = re.compile(r"(today|yesterday|[Dd]ay (\d+)) (\d{1,2}):(\d\d)\b")  # remembered days: a lead a prompt showed
 
+RETRY_ATTEMPT = 1
 RETRY_PENALTY_MILLI = 1000  # frequency_penalty 1.0 on the T21 reflect retry (plan/t21-reflect-fix-spec.md)
 
 
@@ -1105,7 +1106,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                     # the request as one JSON string: its view holds bools and the state holds none (a plan or
                     # reflection never carries a debt reading, so contract-1c's `owe` is left out and the state's
                     # bytes stay as they were)
-                    fields = {k: v for k, v in asdict(req).items() if k not in ("owe", "hear", "buy") or v is not None}
+                    fields = calls.frozen(asdict(req), "inflight")
                     st.setdefault("inflight", {})[str(aid)] = {"req": canonical(fields), "kind": req.kind,
                                                                "parents": list(parents),
                                                                "prompt_tokens": prompt_tokens, "due": tick + 2}
@@ -1180,7 +1181,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             req = entry[0]
             if req.kind == "reflect" and reply.finish_reason == "length":
                 day = req.tick // TICKS_PER_DAY  # the day it was filed (pace-2 lands a reflection two ticks on)
-                retry[i] = replace(req, attempt=1, seed=self.rng.raw(f"reflect-retry:{aid}:{day}", 0) % 2 ** 32,
+                retry[i] = replace(req, attempt=RETRY_ATTEMPT, seed=self.rng.raw(f"reflect-retry:{aid}:{day}", 0) % 2 ** 32,
                                    frequency_penalty_milli=RETRY_PENALTY_MILLI)
         # A unified line's private decision depends on its ledger record. Read it once before dispatching
         # decisions, in the same tick. A standing question has its own yes/no reader and never reaches here.
@@ -1250,7 +1251,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             eid = self._emit_mind(req, reply, data, parents, prompt_tokens)
             if i in retried:
                 req, reply = retry[i], retried[i]
-                eid = self._emit_mind(req, reply, {"kind": req.kind, "attempt": 1,
+                eid = self._emit_mind(req, reply, {"kind": req.kind, "attempt": RETRY_ATTEMPT,
                                                    **({"filed": req.tick} if "filed" in data else {})}, [eid], prompt_tokens)
             apply(eid, _parse(reply))
         for aid in self._order(d_ids):

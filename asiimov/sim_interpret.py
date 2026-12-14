@@ -9,7 +9,7 @@ record. These rows are tuning data only, never blind rows (L62)."""
 import json
 from dataclasses import asdict
 
-from . import acts
+from . import acts, calls
 from .claims import day_name
 from .events import canonical
 from .facts import Between, asks_by
@@ -111,7 +111,7 @@ class Interpret:
         if wide:
             self._interp_now.append(req)  # same commit as hands, before the listener can answer
             return
-        fields = {k: v for k, v in asdict(req).items() if k not in ("told", "owe", "hear", "buy") or v is not None}
+        fields = calls.frozen(asdict(req), "interpreting")
         self.state.setdefault("interpreting", {})[str(eid)] = {"req": canonical(fields), "due": tick + LAND_TICKS}
 
     def _interp_line(self, a: dict, t: dict, sid: int, text: str, tapped=None):
