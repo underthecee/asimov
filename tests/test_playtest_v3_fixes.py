@@ -5,7 +5,7 @@ import pytest
 
 from asiimov import goods, inhabitant, live, persist
 from asiimov.interpret import INTERPRET_LINE, NO_PLACE
-from asiimov.invariants import Checker
+from asiimov.invariants import Checker, declared_violations
 from asiimov.llm import HEAR_LINE, hear_prompt
 from asiimov.mind_consolidation import ConsolidatedMemory
 from asiimov.mind_v3 import MindV3Memory
@@ -46,6 +46,9 @@ class _CaptureMind(StubMind):
                 return _reply(**got)
         if req.kind == "decide" and self.decide_answer is not None:
             return _reply(answer=self.decide_answer)
+        if req.kind == "answer" and "actions" in req.view.get("declare", {}):
+            return _reply(says="I will meet you there.", next="carry_on", action="come",
+                          day="today", hour="18", where="the market")
         if req.kind == "deliberate" and self.deliberate_action is not None:
             act = self.deliberate_action(req)
             if act is not None:
@@ -115,9 +118,11 @@ def test_bug1_timed_vow_preempts_discretionary_socialize(tmp_path, monkeypatch):
     assert check.step([{"kind": "act", "action": "say", "target": 1,
                        "text": "Can you meet me at the market at 6 pm?"}]) == []
     assert check.step([]) == []
-    assert check.step([{"kind": "act", "action": "say", "target": 1, "text": "Yes."}]) == []
-    assert check.step([]) == []
-    assert any(e.kind == "contract" for e in sim.events)
+    decs = [e for e in sim.events if e.kind == "declared" and e.actor == 1]
+    assert len(decs) == 1 and decs[0].data["act"] == "come"
+    contracts = [e for e in sim.events if e.kind == "contract" and e.data.get("declared") == decs[0].id]
+    assert len(contracts) == 1 and len(contracts[0].data["clauses"]) == 1
+    assert declared_violations(sim.events) == []
 
     # Move held player body a0 to market so both are separated before dusk, keep player at market.
     assert check.step([{"kind": "act", "action": "go_to", "place": "market"}]) == []

@@ -1005,7 +1005,7 @@ class Talk:
         return bool(self.state.get("stakes", {}).get("talk", {}).get("declare"))
 
     def _declare_ctx(self, a, sp, occ, sid, deal, f, apart, tell=False):
-        from .interpret import places
+        from .interpret import OFF_LIST, places
         by, to = a["id"], sp["id"]
         p = self._talk_params()
         kind, n, decided, where = None, 1, None, ()
@@ -1022,7 +1022,7 @@ class Talk:
                 n = int(self.events[occ["decision"]].data["act"]["count"])
             elif "come_asked" in occ and "decision" not in occ and not deal:
                 kind = "come"
-                where = tuple(places(sp["name"], a["name"], self.map["places"]))
+                where = tuple(p for p in places(sp["name"], a["name"], self.map["places"]) if p != OFF_LIST)
                 if any(e.kind == "mind_decide" and sid in e.parents for e in self.events[sid + 1:]):
                     decided = "no"
         return declare.Ctx(kind, n, a["inv"]["food"], p["min_food"], min(3, self._contract_params()["max_food"]),
