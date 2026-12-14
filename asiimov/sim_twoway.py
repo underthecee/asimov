@@ -150,6 +150,42 @@ def tw_span(a: dict, day: int, place: str | None, now: int, places: dict) -> tup
     return day * TICKS_PER_DAY + up, day * TICKS_PER_DAY + down
 
 
+def tw_waking_hours(o: dict, w: dict, place: str | None, day_num: int, now: int, places: dict,
+                    both: bool = False) -> list[int]:
+    """Clock hours (0..23) on `day_num` that pass tw_slots for `o` (and `w` when `both` or `place is None`),
+    with at least one tick left when the listener's answer lands."""
+    base = day_num * TICKS_PER_DAY
+    return [h for h in range(24)
+            if base + h * HOUR_TICKS + PLAN_WAIT > now + 1
+            and _awake(o, base + h * HOUR_TICKS, place, now, places)
+            and (not (both or place is None) or _awake(w, base + h * HOUR_TICKS, place, now, places))]
+
+
+def tw_sleep_clash(villager: dict, player: dict, read: dict, text: str, filed: int, now: int,
+                   places: dict, why: str, meeting: bool = False) -> dict | None:
+    """When a proposed visit/meeting hour clashes with sleep, return the asked hour/day and valid waking range,
+    or None when no clock hour was anchored or no waking hour remains on that day."""
+    hour_now = (filed % TICKS_PER_DAY) // HOUR_TICKS
+    held, _ = tw_anchor(read, text, player["name"], villager["name"], hour_now, day_number(filed, TICKS_PER_DAY))
+    if held["hour"] == NO_PLACE:
+        return None
+    where, place = held["where"], None
+    if where != NO_PLACE:
+        named = {PLACE_WORDS[k]: k for k in PLACE_WORDS if k in places}
+        named.update({home(villager["name"]): villager["home"], home(player["name"]): player["home"]})
+        place = named.get(where)
+        if place is None or place not in places:
+            return None
+    day = resolve_day(held["day"], held["hour"], hour_now)
+    if day not in TW_DAYS:
+        return None
+    hours = tw_waking_hours(villager, player, place, filed // TICKS_PER_DAY + TW_DAYS[day],
+                            now, places, both=meeting)
+    if not hours:
+        return None
+    return {"why": why, "day": day, "hour": int(held["hour"]), "earliest": hours[0], "latest": hours[-1]}
+
+
 def tw_clause(o, w, kind, side, slots, now, where, confirm=True):
     place, at, due, window = slots
     clause = {"by": o["id"], "to": w["id"], "kind": kind, "what": side, "due": due, "state": "open",
@@ -193,6 +229,8 @@ def tw_draft(speaker, listener, read, text, filed, now, places, cfg, confirm, go
         return "place" if "where" in bad_unsaid else "terms", r3
     slots = tw_slots(o, w, held, filed, now, places, cfg["max_days"], meeting)
     if isinstance(slots, str):
+        if proposal and slots in ("asleep", "away"):
+            slots = "away" if slots == "asleep" else "asleep"
         return slots, r3
     clause = tw_clause(o, w, kind, side, slots, now, held["where"], confirm)
     clauses = [clause]
@@ -247,9 +285,19 @@ class TwoWay:
             return self._tw_unheld(o, w, "request", line, rid)
         clauses, r3 = tw_draft(o, w, read, text, filed, now, self.map["places"],
                                self._contract_params(), confirm, self._counts(), unified)
-        if talk["declare"] and reciprocal_meeting(read):
-            return self._tw_unheld(o, w, "terms", line, rid, r3)
+        visit_proposal = ((read["act"] == "proposes" and read["by"] == "listener" and read["what"] == "visit")
+                          or reciprocal_meeting(read))
         if isinstance(clauses, str):
+            if talk["declare"] and visit_proposal and clauses in ("asleep", "away"):
+                clash = tw_sleep_clash(w, o, read, text, filed, now, self.map["places"],
+                                       clauses, reciprocal_meeting(read))
+                if clash is not None:
+                    occ = w["occasion"]
+                    if not occ or occ.get("event") != line:
+                        return self._tw_unheld(o, w, "busy", line, rid)
+                    occ.update(come_asked={k: read[k] for k in ("day", "hour", "where")},
+                               interpret=rid, sleep_clash=clash)
+                    return
             return self._tw_unheld(o, w, clauses, line, rid, r3)
         keys = ("by", "kind", "what", "place", "due", "tw")
         for rec in self._between(o["id"], w["id"]):

@@ -32,10 +32,10 @@ from .sim_deals import OFFER_ATTEMPTS
 from .sim_talk import LINE_ATTEMPTS, TALK_DEFAULTS, buy_words, quote_line
 from .acts import from_interpret, from_move, from_offer
 from .sim_voice import plea_back_says, plea_says
-from .interpret import DAY, HOUR, INTERPRET_LINE, INTERPRET_REPLY, NO_PLACE, parse, places
+from .interpret import DAY, HOUR, INTERPRET_LINE, INTERPRET_REPLY, NO_PLACE, parse, places, reciprocal_meeting
 from .memory import prompt_hash
 from .sim_typed import YESNO_ATTEMPT, sayback_prompt, typed_gift
-from .sim_twoway import HOUR_TICKS, TW_GOODS, TW_WHY, TW_WINDOWS, tw_anchor, tw_draft, tw_question, tw_slots
+from .sim_twoway import HOUR_TICKS, TW_GOODS, TW_WHY, TW_WINDOWS, tw_anchor, tw_draft, tw_question, tw_sleep_clash, tw_slots
 from .things import FIXTURES, GROWN, THINGS
 from .worldmap import REACH, SEE, near, on_map, own_tiles, place_at, slot, tile_at, travel_ticks
 
@@ -419,7 +419,7 @@ def _declared_contract(events, con):
             or "confirmed" in d or _tw_released(events, said, con.id)
             or any(x.kind in ("ask", "unheld", "contract") and sid in x.parents for x in events[sid + 1:con.id])):
         return False
-    terms = _tw_terms(events, said, reading, who, unified=True)
+    terms = _tw_terms(events, said, reading, who, unified=True, allow_sleep=True)
     if not terms:
         return False
     agents, rd, clauses, r3 = terms
@@ -427,6 +427,8 @@ def _declared_contract(events, con):
     if dec and ("refused" in dec.data or "proposed" in d):
         return False
     if rd["what"] in TW_GOODS:
+        if clauses is None:
+            return False
         yes = events[rest[0]]
         if (not _tw_decision(events, yes) or yes.parents != [sid, mid] or _field(yes, "answer") != "yes"
                 or yes.mind["finish_reason"] in ("error", "late", "length") or d.get("unsaid") != r3.get("unsaid")):
@@ -445,7 +447,8 @@ def _declared_contract(events, con):
             return False
         return d["clauses"] == clauses
     if (not dec or rest != [dec.id] or dec.data.get("act") != "come" or "unsaid" in d
-            or (rd["act"], rd["by"], rd["what"]) != ("proposes", "listener", "visit")
+            or not ((rd["act"], rd["by"], rd["what"]) == ("proposes", "listener", "visit")
+                    or reciprocal_meeting(rd))
             or any(x.kind == "mind_decide" and sid in x.parents for x in events[sid + 1:con.id])):
         return False
     ans = events[dec.parents[0]]
@@ -1050,7 +1053,7 @@ def _tw_speech_hold(events, speech, listener):
         return hold
 
 
-def _tw_terms(events, line, mind, listener, unified=False):
+def _tw_terms(events, line, mind, listener, unified=False, allow_sleep=False):
     """Rebuild the filing window from genesis and wake events, independent of the logged draft or decision."""
     pop, world = events[0].data["population"], events[0].data["map"]["places"]
     agents = {}
@@ -1077,7 +1080,14 @@ def _tw_terms(events, line, mind, listener, unified=False):
     cfg = {**CONTRACT_DEFAULTS, **pop["stakes"]["contracts"]}
     goods = (*COUNTS, *pop["stakes"].get("goods", {}).get("items", ()))
     clauses, r3 = tw_draft(o, w, rd, line.data["text"], line.tick, line.tick, world, cfg, True, goods, unified)
-    return None if isinstance(clauses, str) else (agents, rd, clauses, r3)
+    if isinstance(clauses, str):
+        if allow_sleep and clauses in ("asleep", "away") and (
+                (rd["act"], rd["by"], rd["what"]) == ("proposes", "listener", "visit") or reciprocal_meeting(rd)):
+            if tw_sleep_clash(w, o, rd, line.data["text"], line.tick, line.tick, world,
+                              clauses, reciprocal_meeting(rd)) is not None:
+                return agents, rd, None, r3
+        return None
+    return agents, rd, clauses, r3
 
 
 def _tw_decision(events, decision, con=None):

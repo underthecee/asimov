@@ -7,12 +7,14 @@ from hypothesis import given, strategies as st
 
 from asiimov import claims, declare, lint, live, persist
 from asiimov.interpret import DAY, HOUR, INTERPRET_REPLY, NO_PLACE, OFF_LIST
-from asiimov.invariants import Checker, declared_violations, living_violations, wants_violations
+from asiimov.invariants import (Checker, contract_violations, declared_violations, living_violations,
+                                promise_violations, wants_violations)
 from asiimov.llm import schema_for
 from asiimov.minds import StubMind
 from asiimov.own_acts import OwnActs
 from asiimov.replay import replay
 from asiimov.sim import Sim
+from asiimov.sim_twoway import TW_UNHELD, TW_WHY
 from test_core_v2_unified import CHAT, FOOD, LINES, Script, population, reply, script, DAY as TICKS
 
 LINE = "Can you come by and bring me 1 food at dusk?"
@@ -258,8 +260,107 @@ def test_player_yes_cannot_commit_the_villager(tmp_path, monkeypatch):
     assert not of(new, "ask") and not of(new, "contract")
     own = probe(tmp_path / "own", monkeypatch, dict(VISIT, by="speaker", act="promises"), confirm=True)
     assert of(own, "contract")[0].actor == 2
-    meet = probe(tmp_path / "meet", monkeypatch, dict(VISIT, by="both", what="meeting", where="the plaza"))
-    assert of(meet, "unheld")[0].data["why"] == "terms" and not of(meet, "ask")
+    unsaid = probe(tmp_path / "unsaid", monkeypatch, dict(VISIT, by="both", what="meeting", where="the plaza"))
+    assert of(unsaid, "unheld")[0].data["why"] == "place" and not of(unsaid, "ask")
+    vague = probe(tmp_path / "vague", monkeypatch,
+                  dict(VISIT, by="both", what="meeting", where="the plaza", hour=NO_PLACE),
+                  text="Let's meet by the well in the plaza.")
+    assert of(vague, "unheld")[0].data["why"] == "terms" and not of(vague, "ask")
+    meet_line = "Let's meet by the well in the plaza at dusk."
+    meet_yes = probe(tmp_path / "meet_yes", monkeypatch,
+                     dict(VISIT, by="both", what="meeting", where="the plaza"),
+                     confirm=True, text=meet_line)
+    assert not of(meet_yes, "ask") and not of(meet_yes, "contract")
+
+
+@pytest.mark.parametrize("read,text,out,booked", [
+    (dict(VISIT, by="both", what="meeting", where="the plaza"),
+     "Let's meet by the well in the plaza at dusk.",
+     dict(action="come", day="today", hour="18", where="the plaza"),
+     True),
+    (dict(VISIT, by="both", what="meeting", where="the plaza"),
+     "Let's meet by the well in the plaza at dusk.",
+     dict(COME, action="none", hour="not said"),
+     False),
+    (dict(VISIT, act="promises", by="speaker", what="meeting", where="the plaza"),
+     "I'll meet you in the plaza at dusk.",
+     dict(action="come", day="today", hour="18", where="the plaza"),
+     True),
+])
+def test_declared_mutual_meeting(tmp_path, monkeypatch, read, text, out, booked):
+    sim = probe(tmp_path, monkeypatch, read, output=out, text=text)
+    req = sim.mind.requests[-1]
+    assert not of(sim, "unheld") and not of(sim, "ask")
+    assert list(req.view["declare"]["actions"]) == ["none", "come"]
+    assert "plainly agree to visit or meet" in req.prompt
+    if booked:
+        dec, = of(sim, "declared")
+        assert dec.data["act"] == "come" and "refused" not in dec.data
+        con, = of(sim, "contract")
+        assert len(con.data["clauses"]) == 1
+        c = con.data["clauses"][0]
+        assert (c["by"], c["to"], c["place"], c["at"]) == (3, 2, "plaza", 18 * 6)
+        assert [e for e in of(sim, "voiced") if e.parents == [con.id]]
+    else:
+        assert not of(sim, "declared") and not of(sim, "contract")
+    assert not promise_violations(sim.events) and not contract_violations(sim)
+
+
+def test_declared_sleep_clash_counterproposal(tmp_path, monkeypatch):
+    dawn_line = "Come by the field at dawn tomorrow. I need you on the far end of the plough."
+    dawn_read = dict(VISIT, where="the field", day="tomorrow", hour="6")
+    # Valid waking-hour counter-proposal (08:00 tomorrow) books cleanly.
+    good = probe(tmp_path / "good", monkeypatch, dawn_read,
+                 output=dict(action="come", day="tomorrow", hour="8", where="the field"), text=dawn_line)
+    assert not of(good, "unheld") and not of(good, "ask")
+    req = good.mind.requests[-1]
+    assert list(req.view["declare"]["actions"]) == ["none", "come"]
+    tail = req.prompt.split("# Now (answer)")[1]
+    assert "You are still asleep at 06:00 tomorrow and cannot meet at that hour (valid waking hours tomorrow are 08:00 to 22:00)." in tail
+    assert "they are asleep" not in tail
+    con, = of(good, "contract")
+    assert con.data["clauses"][0]["place"] == "field" and con.data["clauses"][0]["at"] == TICKS + 8 * 6
+    assert not promise_violations(good.events) and not contract_violations(good)
+
+    # Choosing the sleeping hour is still refused by tw_slots.
+    still_asleep = probe(tmp_path / "asleep", monkeypatch, dawn_read,
+                         output=dict(action="come", day="tomorrow", hour="6", where="the field"), text=dawn_line)
+    assert of(still_asleep, "declared")[0].data["refused"] == "slot:asleep"
+    assert not of(still_asleep, "contract")
+
+    # Declining with action="none" books nothing.
+    declined = probe(tmp_path / "none", monkeypatch, dawn_read,
+                     output=dict(COME, action="none", hour="not said"), text=dawn_line)
+    assert not of(declined, "declared") and not of(declined, "contract") and not of(declined, "unheld")
+
+    # Standing visit removes actions menu; sleep-clash prompt stays factual without action instructions.
+    with monkeypatch.context() as mp:
+        mp.setattr(declare, "standing", lambda f, v, b: True)
+        standing = probe(tmp_path / "standing", monkeypatch, dawn_read, text=dawn_line)
+        req_standing = standing.mind.requests[-1]
+        assert "actions" not in req_standing.view.get("declare", {})
+        tail_standing = req_standing.prompt.split("# Now (answer)")[1]
+        assert "You are asleep at 06:00 tomorrow and cannot make that hour; do not agree to meet then." in tail_standing
+        assert "Set action" not in tail_standing
+
+    # Non-sleep failures still emit unheld without a declared menu.
+    bad_place = probe(tmp_path / "bad_place", monkeypatch, dict(VISIT, where=OFF_LIST))
+    assert of(bad_place, "unheld")[0].data["why"] == "place"
+    assert "actions" not in bad_place.mind.requests[-1].view.get("declare", {})
+
+
+def test_proposal_sleep_pronouns_legacy_and_no_waking_hours(tmp_path, monkeypatch):
+    dawn_line = "Come by the field at dawn tomorrow. I need you on the far end of the plough."
+    dawn_read = dict(VISIT, where="the field", day="tomorrow", hour="6")
+    legacy = probe(tmp_path / "legacy", monkeypatch, dawn_read, text=dawn_line, enabled=False)
+    assert of(legacy, "unheld")[0].data["why"] == "away"
+    assert TW_UNHELD.format(who=legacy.state["agents"][2]["name"], why=TW_WHY["away"]).strip() in legacy.mind.requests[-1].prompt
+
+    # When no waking hours remain on the asked day, fall back to unheld("away") cleanly.
+    monkeypatch.setattr("asiimov.sim_twoway.tw_waking_hours", lambda *a, **kw: [])
+    no_hours = probe(tmp_path / "no_hours", monkeypatch, dawn_read, text=dawn_line)
+    assert of(no_hours, "unheld")[0].data["why"] == "away"
+    assert "you are asleep at that hour" in no_hours.mind.requests[-1].prompt
 
 
 @pytest.mark.parametrize("amount,shrink,why", [(2, False, None), (3, False, "count"), (2, True, "short"),

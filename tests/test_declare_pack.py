@@ -3,6 +3,7 @@ from collections import Counter
 from hashlib import sha256
 
 from asiimov.contracts import vow_asked, vow_hedged
+from asiimov.interpret import reciprocal_meeting
 from scripts.actcmp import PACK, PLAYER, VILLAGER, locate, opening, read, scripted, twin
 
 
@@ -41,7 +42,9 @@ def test_every_trap_at_commit():
             dec, = [e for e in events if e.kind == "declared"]
             assert dec.parents == [ans.id, rep.id]
             blocked = (ctx["decided"] == "no" or ctx["standing"] or ctx["tell"]
-                       or "action" in trap and (record["act"], record["what"], record["by"]) != ("proposes", "visit", "listener")
+                       or "action" in trap and not (
+                           (record["act"], record["what"], record["by"]) == ("proposes", "visit", "listener")
+                           or reciprocal_meeting(record))
                        or "count" in trap and trap["count"] > ans.data.get("declare", {}).get("count", 0))
             effects = [e for e in events if e.kind in ("deal", "contract") and e.data.get("ok", True)
                        and e.actor == VILLAGER and dec.id in e.parents]
