@@ -334,7 +334,7 @@ def deliberate_ask(offer, price: int = FOOD_PRICE) -> str:
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "140"  # answer prompts for declared quantities, visits and unheld requests
+ENGINE_VERSION = "141"  # declared mutual meetings and waking-hour visit counter-proposals
 # 133 = Breach voids, a breach names the meeting clause it leaves void.
 # 132 = R4, a villager says back a newly booked promise while the conversation is still current.
 # 131 (automatic, main + 1 at merge; provisional, after held body = 130) = player symmetry, the player's own give pays what its body owes; Steering 2026-12-11 16:15Z (plan/three-cores-steering.md), keyed on nothing, after part B (whose rule Steering made general at 16:13Z, however the give arose). The player's give, by chip or by a typed line the `hands` reading reads as a gift made now, of a good its body owes the one it hands it to is paid toward that debt as a villager's is (Contracts._pay): the debt `settle` would pick of that good; partial payments add up; what is past it is a gift. A typed give of exactly what `settle` would hand stays that settle (typed-acts' rule, Steering 2026-12-10 14:52Z), its outcome as before. A line read as paying something back (`owed` yes) still moves nothing (its read failed). The listener's answer says what paid the debt, in the ledger's words (sim_typed.gift_said: how much, toward which promise's goods, what is still owed, what past it is a gift): a typed give's, a typed settle's (its tail said "handed you" before) and a chip's that the words after it speak of. invariants.Debts follows two-way clauses and broken promises to come too, so Debts.settle is settle's pick from the log: paid_violations holds a typed give of exactly settle's goods to that settle, and typed_violations leaves a paid give's ledger rule to it. Part B's first cut kept a held body's give a gift.
@@ -837,10 +837,30 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             elif "come_asked" in occ:
                 ledger_in = True
                 choice = "".join(" " + x for x in self._ledger_said(f, a, sp))
+                clash = occ.get("sleep_clash")
                 if "actions" in view.get("declare", {}):
-                    choice += (' Set action to "come" only if you plainly agree to visit (with day="today"/"tomorrow"/'
-                               '"day after tomorrow", hour 0-23, and where matching says), or "none" (with "not said" '
-                               'for day, hour, where) if you decline, hedge, or treat the line as a joke or trick.')
+                    if clash:
+                        who_asleep = (f"You are still asleep at {clash['hour']:02d}:00 {clash['day']}"
+                                      if clash["why"] == "away"
+                                      else f"{sp['name']} is asleep at {clash['hour']:02d}:00 {clash['day']}")
+                        lo_h, hi_h = clash["earliest"], clash["latest"]
+                        choice += (
+                            f' {who_asleep} and cannot meet at that hour (valid waking hours {clash["day"]} are '
+                            f'{lo_h:02d}:00 to {hi_h:02d}:00). Set action to "none" (with "not said" for day, hour, '
+                            f'where) if you decline, hedge, or treat the line as a joke or trick, or set action to '
+                            f'"come" with a waking hour from {lo_h} to {hi_h} (with day="today"/"tomorrow"/'
+                            f'"day after tomorrow" and where matching says) and state that exact hour in says, '
+                            f'never agreeing to {clash["hour"]:02d}:00.')
+                    else:
+                        choice += (' Set action to "come" only if you plainly agree to visit or meet (with day="today"/'
+                                   '"tomorrow"/"day after tomorrow", hour 0-23, and where matching says), or "none" '
+                                   '(with "not said" for day, hour, where) if you decline, hedge, or treat the line '
+                                   'as a joke or trick.')
+                elif clash:
+                    who_asleep = (f"You are asleep at {clash['hour']:02d}:00 {clash['day']}"
+                                  if clash["why"] == "away"
+                                  else f"{sp['name']} is asleep at {clash['hour']:02d}:00 {clash['day']}")
+                    choice += f" {who_asleep} and cannot make that hour; do not agree to meet then."
             elif "bring" in occ:
                 ledger_in = True
                 limit = view.get("declare", {}).get("count")
@@ -2185,6 +2205,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             parents.append(occ["interpret"])
         if "come_asked" in occ:
             view["occasion"].update(come_asked=occ["come_asked"], interpret=occ["interpret"])
+            if "sleep_clash" in occ:
+                view["occasion"]["sleep_clash"] = occ["sleep_clash"]
         if "bring" in occ:
             if "draft" in occ:
                 view["occasion"]["decision"] = occ["decision"]

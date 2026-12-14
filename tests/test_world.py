@@ -330,6 +330,7 @@ GOLDEN = {"1": "fa6d1e9898c97fe570590e1ad322d952375b2941c4828001b5ea933c6e4d369b
           "114": "1bef2dcd092201d2c678f3cca686b186a7afb6e19170ea0b2e85a7ebddc1d814",  # interpret step 1, the shadow reading (after core-outcome 113): one reading of each player line and each reply to the player, landed two ticks on as a mind event that moves nothing (talk key `interpret`, off): this world has no such key, so only the name differs from 113 (checked: with the name set back to 113 it hashes 113's)
           "139": "e24b6d34247899871baa326f2f538e23ccad3f91f74996ef154e5a913ec5d668",  # agenda (5A-2): winter stock defer/refile, sick intent_dropped, displaced rule events (3 supply->intent here)
           "140": "612ea337dbf1164d3e0c7348e235035d994eb64d42f2fad6f1119a3aa7861016",  # no player talk, name only
+          "141": "02deab2ed1eb0975c595e1fcb1e4381be2de990eb65671ebd07070344453cf82",  # declared mutual meetings and waking-hour visit counter-proposals (name only here)
           "138": "e64d58e27de9638c348f709f62987099e03db9fc26111e8140c4b9d50412dd0f",  # declare off: name only
           "137": "91cb82567c0cfd009bf26cefb1d3430ac3dba9606ff16335fe82a583bb5d4330",  # records off: name only
           "136": "7867bc9bf5c889401520f42a15992f28cdfd78fa32fcf1767bb60fa4a2cd9927",  # typed standing, relay preemption, observers after apply, movement during reflection
@@ -404,6 +405,14 @@ GOLDEN_CORE_V2 = {
                     "0f02bfa5e65d7d174c4922042610b6ab0e74ad0aad889ef2cbfb99c926670525",
                     "4ce5b6f09fde7f41e0a6aedce10d00fb344e0a15cd23ad1873286d1392e026fe"),
         "core-v2+records": ("55c61a77ed0a0183c52f4024bb06ea3f32603196468458461045e4cdeb92dee7",
+                            "7ac00ac79c7563ef01e8242f8d54533df4a746effcf55e95599b5c3496c93a7e",
+                            "f317fedaea26d440f99671186f498896748c87c25b24ef52f26b0eb5a2c6d4ec"),
+    },
+    "141": {
+        "core-v2": ("3435ddf3a149051d69ef410aeccc47d7b5de644e004ab0ff16f2987aabf88a0f",
+                    "0f02bfa5e65d7d174c4922042610b6ab0e74ad0aad889ef2cbfb99c926670525",
+                    "4ce5b6f09fde7f41e0a6aedce10d00fb344e0a15cd23ad1873286d1392e026fe"),
+        "core-v2+records": ("e4e3f42fee5dd504a16f7456a9332d22c4d6d856381f32c2992f3cbaf802aab8",
                             "7ac00ac79c7563ef01e8242f8d54533df4a746effcf55e95599b5c3496c93a7e",
                             "f317fedaea26d440f99671186f498896748c87c25b24ef52f26b0eb5a2c6d4ec"),
     },
