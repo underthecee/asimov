@@ -145,13 +145,28 @@ static func take(book: Dictionary, e: Dictionary, me_id: int) -> void:
 				return
 			var clauses := []
 			for c in d["clauses"]:
-				clauses.append({"by": int(c["by"]), "to": int(c["to"]), "what": c.get("what", {}), "due": c.get("due"),
+				var w = c.get("what", {})
+				clauses.append({"by": int(c["by"]), "to": int(c["to"]), "what": w.duplicate() if w is Dictionary else {},
+						"due": c.get("due"),
 						"state": str(c.get("state", "open")), "kind": str(c.get("kind", "hand")),
 						"said": str(d.get("said", ""))})  # come-2: a vow's words, as the villager said them
 				for k in ["at", "place", "time", "mine"]:  # plans-1, plan-hours; plans-2a: `mine`, the player's half
 					if c.get(k) != null:
 						clauses[-1][k] = c[k]
 			book[int(e["id"])] = clauses
+		"receipt", "deal":  # part B: a give paid toward a clause owes that much less (contracts._left)
+			var tw = d.get("toward")
+			if tw is Array and tw.size() == 2 and d.get("pays") != null and book.has(int(tw[0])) \
+					and int(tw[1]) >= 0 and int(tw[1]) < book[int(tw[0])].size():
+				var c: Dictionary = book[int(tw[0])][int(tw[1])]
+				var g := "food" if str(d.get("action", "")) == "give_food" else ("coin" if str(d.get("action", "")) == "give_coin" \
+						else ("food" if d.has("food") and not d.has("coin") else ("coin" if d.has("coin") and not d.has("food") else "")))
+				if g != "" and c["what"] is Dictionary:
+					var left := int(c["what"].get(g, 0)) - int(d["pays"])
+					if left > 0:
+						c["what"][g] = left
+					else:
+						c["what"].erase(g)
 		"kept", "breach", "missed", "mended":
 			var cid := int(d.get("contract", -1))
 			var i := int(d.get("clause", -1))

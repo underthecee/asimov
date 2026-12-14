@@ -321,10 +321,11 @@ func _process(_delta: float) -> void:
 static func beat_span(view_w: float, card_open: bool) -> Vector2:
 	## The arrival beat's band across the screen, [left, width]: the whole width, or, while the arrival card is up
 	## (map_view._draw_game_brief: min(440, 42%) wide, 16 from the right), what is left of it, so neither covers
-	## the other.
+	## the other (160 wide at least, where the screen leaves that much beside the card; never under it).
 	if not card_open:
 		return Vector2(0.0, view_w)
-	return Vector2(0.0, maxf(160.0, view_w - minf(440.0, view_w * 0.42) - 32.0))
+	var card := minf(440.0, view_w * 0.42) + 16.0
+	return Vector2(0.0, maxf(0.0, minf(maxf(160.0, view_w - card - 16.0), view_w - card)))
 
 
 func _draw() -> void:
@@ -336,7 +337,10 @@ func _draw() -> void:
 	var view := get_viewport_rect().size
 	var span := beat_span(view.x, ctl != null and bool(ctl.get("brief_open")))
 	var mid := span.x + span.y / 2.0
+	var room := span.y - 40.0
 	var big := Look.FS + 25
+	while big > Look.FS and Look.width(GAME_TITLE, big, Look.bold()) > room:  # a narrow band: a smaller title, never
+		big -= 2                                                                # one running under the card
 	var tw := Look.width(GAME_TITLE, big, Look.bold())
 	var top := 82.0 - 8.0 * (1.0 - a)
 	var sh := Color(0.03, 0.06, 0.09, 0.72 * a)
@@ -347,7 +351,6 @@ func _draw() -> void:
 	var rule_y := ty + 14.0
 	draw_line(Vector2(mid - 36.0, rule_y), Vector2(mid + 36.0, rule_y), Color(Look.DOCK_BRACKET, 0.85 * a), 1.5)
 	var y := rule_y + Look.FS + 12.0
-	var room := span.y - 40.0
 	var rows := []  # [text, font, size]
 	var fs := Look.FS if Look.width(PREMISE, Look.FS) <= room else Look.FS_SMALL
 	for row in wrap_words(PREMISE, room, func(t): return Look.width(t, fs)):
@@ -364,12 +367,25 @@ func _draw() -> void:
 
 
 static func wrap_words(text: String, room: float, width_of: Callable) -> Array:
-	## `text` in rows no wider than `room` by `width_of`, broken between words (a word wider than the room
-	## stands alone on its row).
+	## `text` in rows no wider than `room` by `width_of`, broken between words; a word wider than the room on its
+	## own (a long name with no space in it) is broken between letters, so no row runs past the band.
 	var rows := []
 	var row := ""
+	var words := []
 	for w in text.split(" ", false):
-		var next := w if row == "" else row + " " + w
+		if float(width_of.call(w)) <= room:
+			words.append(w)
+			continue
+		var piece := ""
+		for ch in w:
+			if piece != "" and float(width_of.call(piece + ch)) > room:
+				words.append(piece)
+				piece = ""
+			piece += ch
+		if piece != "":
+			words.append(piece)
+	for w in words:
+		var next: String = w if row == "" else row + " " + w
 		if row != "" and float(width_of.call(next)) > room:
 			rows.append(row)
 			row = w

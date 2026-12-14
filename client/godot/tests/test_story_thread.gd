@@ -6,6 +6,7 @@
 extends SceneTree
 
 const Story := preload("res://scripts/story_thread.gd")
+const Card := preload("res://scripts/onboard_card.gd")
 
 const DAY := 144
 const KEYS := ["id", "kind", "headline", "beat", "beat_text", "target_id", "target_place", "done", "since"]
@@ -20,8 +21,8 @@ func check(ok: bool, what: String) -> void:
 		bad.append(what)
 
 
-func thread(me: Dictionary, v: Dictionary, evs: Array, talked: Dictionary, prior: Dictionary = {}) -> Dictionary:
-	var t := Story.active_thread(me, v, evs, NAMES, DAY, talked, prior)
+func thread(me: Dictionary, v: Dictionary, evs: Array, talked: Dictionary, prior: Dictionary = {}, listener := -1) -> Dictionary:
+	var t := Story.active_thread(me, v, evs, NAMES, DAY, talked, prior, listener)
 	if not t.is_empty():
 		seen_threads.append(t)
 	return t
@@ -399,6 +400,49 @@ func _init() -> void:
 			check(not labels.has(x["label"]), "a starter twice: " + str(set))
 			labels[x["label"]] = true
 			check(drawable(x["label"]) and drawable(x["text"]), "a starter the font can't draw: " + str(x))
+
+	# 12. One rule for whom to greet (onboard_card.greet): whom Enter would talk to (ctl_inhabitant.listener) when
+	# awake beside you, as the arrival card's hello names them; else the first awake here. An entry without an id
+	# is never indexed.
+	var cal := {"id": 6, "name": "Cal Vota"}
+	var three := base.duplicate()
+	three["present"] = [bo_asleep, ari, cal]
+	t = thread(me, three, [], {}, {}, 6)
+	check(t["beat_text"] == "Say hello to Cal" and t["target_id"] == 6, "the thread greets someone Enter doesn't: " + str(t))
+	var card_hi := str(Card.lines(me, [], three, [], NAMES, DAY, 6)[1][0])
+	check(card_hi == "Cal Vota is right here. Say hello.", "the card greets someone else: " + str(card_hi))
+	check(thread(me, three, [], {}, {}, 5)["target_id"] == 4, "a sleeping listener greeted")
+	check(thread(me, three, [], {}, {}, -1)["target_id"] == 4, "no listener: the first awake here")
+	var malformed := base.duplicate()
+	malformed["present"] = [{"name": "No Id"}, {"asleep": false}, "not a dict", cal]
+	malformed["seen"] = [{"name": "Far Off", "reach": true}]
+	t = thread(me, malformed, [], {})
+	check(t["kind"] == "quiet_morning" and t["target_id"] == 6 and t["beat_text"] == "Say hello to Cal",
+			"a present entry without an id: " + str(t))
+	malformed["present"] = [{"name": "No Id"}]
+	t = thread(me, malformed, [], {})
+	check(t["target_id"] == -1 and t["beat_text"] == "Greet someone nearby", "only an id-less entry: " + str(t))
+
+	# 13. What the engine says of a debt and a meeting (test_player_pays, test_plans): a partial payment is
+	# counted off (receipt `toward`, `pays`); a meeting is at its place and hour, not its grace deadline; the half a
+	# breach voids is gone.
+	var paid := [contract(692, 20, 1, 4, {"coin": 5}, 108),
+		{"id": 706, "kind": "receipt", "tick": 25, "actor": 1, "data": {"action": "give_coin", "ok": true, "why": "paid",
+			"to": 4, "coin": 2, "toward": [692, 0], "pays": 2}}]
+	t = thread(me, three, paid, {})
+	check(t["kind"] == "debt_owe" and t["headline"].begins_with("You owe Ari 3 coin"), "paying 2 of 5: " + str(t))
+	var meet := [{"id": 723, "kind": "contract", "tick": 20, "actor": 4, "data": {"parties": [4, 1], "clauses": [
+		{"by": 4, "to": 1, "kind": "come", "what": {}, "due": 114, "state": "open", "at": 108, "place": "woods", "time": "dusk"},
+		{"by": 1, "to": 4, "kind": "come", "what": {}, "due": 114, "state": "open", "at": 108, "place": "woods", "time": "dusk",
+			"mine": 1}]}}]
+	t = thread(me, three, meet, {})
+	check(t["kind"] == "debt_owed" and t["headline"] == "Meet Ari in the woods at dusk today", "a meeting: " + str(t))
+	meet.append({"id": 1137, "kind": "breach", "tick": 115, "actor": 4, "data": {"contract": 723, "clause": 0, "to": 1,
+		"owed": {}, "voids": 1}})
+	var after := three.duplicate()
+	after["tick"] = 116
+	t = thread(me, after, meet, {})
+	check(t["kind"] == "broken_word" and t["id"] == "broken_by:4", "the voided half still owed: " + str(t))
 
 	# 11. Every thread has every key, a beat of 1 to 3, and words the font draws.
 	for th in seen_threads:

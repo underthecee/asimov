@@ -42,17 +42,29 @@ whoever would step in ("Kaluan Vota owes you 6 coin by noon today.", "You owe Ka
 Under the row, the chosen villager's whole reading: name and role, where you'd stand and with whom, then what is at
 stake. Every word is the gateway's `Observer.situation` (`hook` and `you` in `/api/status`), read off the engine's
 own events (promises open, words broken, fires, deals, talk) and the view, never a client's guess, a mind's words
-or a narrator's. **or anyone** opens the full list.
+or a narrator's. It says what is true now: what is owed after partial payments, a meeting at its place and hour,
+"alone" only with nobody else there (with only sleepers, "the only one awake"), and "talking with" only while the
+other is still beside them awake ("spoke with ... a moment ago" once they have parted). **or anyone** opens the full
+list.
 
 **The arrival card.** On entering a villager, the clean view's title rises for a few seconds (beside the card, never
-under it), and the card opens once the welcome's event backlog is in, so a promise made before you arrived is on it
-from the first look: who you are, then up to three things waiting on you (an ask first; with none, whoever Enter
-would talk to, to greet), then the hour and the place, who is awake here, your family, what you carry, and how to
-begin ("Walk up to anyone and press Enter to say anything"). It is on by default in the browser (`?brief=0` in the
-URL turns it off) and off on the desktop unless `--brief 1`. **H** or **?** shows or hides it at any time; walking,
-talking, **E**, **Esc**, or clicking the map puts it away, and the story thread's line under your name (the most
-pressing of those stakes and its next step, with an edge marker toward whom or where it points) stays. It never
-shows in a `--screenshot`, `--deal`, `--panels`, `--say`, or `--trade` launch.
+under it), and the card opens with the first chunk of the welcome's event backlog (or, if no chunk comes, a second
+after the welcome, or with the first tick). The protocol has no "backlog complete" marker, so the card does not wait
+for one: each later chunk, however late it comes (a paused world sends no tick to carry it), is taken in as it lands,
+and the card and the story thread are rebuilt from it then, in place if the card is open. A promise made before you
+arrived is on the card as soon as the chunk naming it is in. The card says who you are, then up to three things
+waiting on you (an ask first; with none, a hello to whoever Enter would talk to, or the first awake here to walk up
+to), then the hour and the place, who is awake here, your family, what you carry, and how to begin ("Walk up to
+anyone and press Enter to say anything"). What you owe or are owed is what is left after partial payments (a give's
+receipt names the promise it paid toward), a meeting is named by its place and hour ("in the woods at dusk today"),
+and your half of a meeting the other never came to is gone once their breach voids it. The card's hello, its Enter
+key and the story thread's "Say hello to" always name the same person: whoever just spoke to you, else the nearest
+who can hear you. It is on by default in the browser (`?brief=0` in the URL turns it off) and off on the desktop
+unless `--brief 1`. **H** or **?** shows or hides it at any time; once you put it away with **H**, no later backlog
+chunk opens it again (only **H** does). Walking, talking, **E**, **Esc**, or clicking the map puts it away, and the
+story thread's line under your name (the most pressing of those stakes and its next step, with an edge marker toward
+whom or where it points) stays. It never shows in a `--screenshot`, `--deal`, `--panels`, `--say`, or `--trade`
+launch.
 
 ## Attaching to a world that is already running
 
@@ -147,6 +159,8 @@ basename and hashes, never an absolute path.
 
     godot --headless --path client/godot --script res://tests/test_web_args.gd   # the client's URL arguments
     godot --headless --path client/godot --script res://tests/test_onboard_card.gd   # the arrival card
+    godot --headless --path client/godot --script res://tests/test_arrival_backlog.gd -- --url ws://127.0.0.1:9/ --inhabit 0 --brief 1
+                                                                 # ... as the backlog's chunks land, H, one listener
     python3 -m pytest -q tests/test_web_play.py tests/test_build_web.py          # gateway; build helper (offline)
     python3 -m pytest -q tests/test_playtest_digest.py                           # the digest (read-only, no asiimov import)
     node client/godot/tests/web_live_smoke.js build/web-live [shot.png]          # the build, live, through the gateway

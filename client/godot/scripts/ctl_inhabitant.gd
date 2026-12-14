@@ -119,7 +119,11 @@ var brief_at := -99.0        # ... when it last opened or closed, in seconds, fo
 var brief_lines := []        # ... its lines [text, colour, bold], from the last view
 var brief_cues := []         # ... and the keys under it
 var brief_ver := 0           # ... bumped whenever brief_lines rebuilds (for map_view paragraph cache)
-var brief_shown := false     # ... it has opened once, on the welcome
+var brief_shown := false     # ... it has opened once this session (on its own once the backlog is in, or by H)
+var brief_dismissed := false # ... the player put it away with H: nothing opens it again on its own this session
+var _fed := {}               # event id -> true: the events _feed has taken in this session (a backlog chunk or a
+                             # tick never feeds one twice)
+var _welcome_n := 0          # welcomes so far on this controller: a catch-up timer from an earlier one does nothing
 # Lane 4 slice C, the clean view only (none of these exist with --panels 1): the sounds, the conversation stage, the
 # journal, the village map, the pockets strip, the session's beginning and end, and click-to-walk
 var sfx = null
@@ -166,6 +170,7 @@ func setup(args: Dictionary) -> void:
 	client.ticked.connect(_on_inhabit_tick)
 	client.early.connect(_on_early)
 	client.welcomed.connect(_on_inhabit_welcome)
+	client.events_received.connect(_on_events)
 	client.heard.connect(_on_heard)
 	_build_inhabit_ui()
 	if game:
@@ -665,7 +670,7 @@ func _chat_show() -> void:
 	## someone in earshot, on the conversation stage with them (convo_stage.gd), which opens the line itself: whoever
 	## just spoke to you first, else the nearest.
 	if convo != null and not client.view.is_empty():
-		var t := enter_target(near_to, unprompted_by, Time.get_ticks_msec() / 1000.0 - unprompted_at, hearers())
+		var t := listener()
 		if t >= 0:
 			convo.open(t, true)
 			return
@@ -710,7 +715,17 @@ func _chat_draw() -> void:
 		ui["chat_to"].add_theme_color_override("font_color", Look.YOU if str(aim_now.get("how", "")) != "" or pending.has("say_to") else Look.BAD)
 
 
+func brief_toggle() -> void:
+	## H or ?: the arrival card again, or away. Put away by H, nothing brings it back on its own (a late backlog
+	## chunk, the catch-up, a tick): only H again.
+	if brief_open:
+		brief_dismissed = true
+	_brief_set(not brief_open)
+
+
 func _brief_set(open: bool) -> void:
+	if open:
+		brief_shown = true
 	if brief_open != open:
 		brief_open = open
 		brief_at = Time.get_ticks_msec() / 1000.0
@@ -754,18 +769,42 @@ func _update_thread() -> void:
 			talked_to = {}  # a new morning: whom you talked with yesterday doesn't skip today's greeting
 		_talked_day = day
 	thread_now = StoryThread.active_thread(client.me, client.view, client.seen_events, names,
-			client.ticks_per_day(), talked_to, thread_now)
+			client.ticks_per_day(), talked_to, thread_now, listener())
 
 
 func _brief_build() -> void:
 	## The arrival card's lines from the view now: shown or not, they follow the clock, so H brings back what is true.
+	## Its hello and its Enter cue name whom Enter would talk to now (listener), as the story thread's does.
 	if not brief_on or client == null or client.view.is_empty():
 		return
 	var family: Array = client.welcome.get("world", {}).get("family", [])
-	brief_lines = Card.lines(client.me, family, client.view, client.seen_events, names, client.ticks_per_day(),
-			str(names.get(near_to, "")))
-	brief_cues = Card.cues(client.view, str(names.get(near_to, "")), words_only, typed_answers() or typed_hands())
+	var who := listener()
+	brief_lines = Card.lines(client.me, family, client.view, client.seen_events, names, client.ticks_per_day(), who)
+	brief_cues = Card.cues(client.view, str(names.get(who, "")), words_only, typed_answers() or typed_hands())
 	brief_ver += 1
+
+
+func listener() -> int:
+	## Whom Enter talks to now: the one rule the Enter key, the arrival card's hello and the story thread's "Say hello
+	## to" share (enter_target: whoever just spoke to you unprompted while they can hear you, else the nearest who
+	## can), from the nearest worked out afresh, never last frame's. -1: nobody can hear you.
+	if client == null or client.view.is_empty():
+		return -1
+	_near_refresh()
+	return enter_target(near_to, unprompted_by, Time.get_ticks_msec() / 1000.0 - unprompted_at, hearers())
+
+
+func _near_refresh() -> void:
+	## near_to as it stands now: the nearest who can hear you, kept while a line is being written to them, and
+	## whom the stage is open on.
+	if client.view.is_empty() or not client.view.has("pos"):
+		return
+	var spots := _spots(hearers())
+	var text := str(ui["talk_line"].text) if ui.has("talk_line") else ""
+	if not (text.strip_edges() != "" and spots.has(near_to)):
+		near_to = Game.nearest(spots, me_tiles(), near_to)
+	if convo != null and convo.is_open() and spots.has(int(convo.target_id)):
+		near_to = int(convo.target_id)  # a line goes to whom the stage is open on, unless it names someone else
 
 
 func _spots(ids: Array) -> Dictionary:
@@ -782,14 +821,11 @@ func _aim() -> void:
 	## line is being written its default listener stays who it was (aipt3: a line keeps whom it was written to).
 	if client.view.is_empty():
 		return
+	_near_refresh()
 	var me := me_tiles()
 	var hear := hearers()
 	var spots := _spots(hear)
 	var text := str(ui["talk_line"].text)
-	if not (text.strip_edges() != "" and spots.has(near_to)):
-		near_to = Game.nearest(spots, me, near_to)
-	if convo != null and convo.is_open() and spots.has(int(convo.target_id)):
-		near_to = int(convo.target_id)  # a line goes to whom the stage is open on, unless it names someone else
 	var pass_by := hailable()
 	var by := _spots(pass_by)
 	near_passer = Game.nearest(by, me, near_passer)
@@ -944,6 +980,13 @@ func _learn_names(v: Dictionary) -> void:
 
 
 func _on_inhabit_welcome(m: Dictionary) -> void:
+	# a welcome starts the session over (a second one on this controller too): its backlog is fed anew, and the
+	# arrival card may open once again
+	_welcome_n += 1
+	_caught_up = false
+	brief_shown = false
+	brief_dismissed = false
+	_fed = {}
 	ui["status"].text = ""
 	goods_tbl = GoodsTable.from_welcome(m)
 	GoodsTable.use(goods_tbl)  # the table in play, for what draws without one to hand (the stall's crates)
@@ -957,7 +1000,8 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 	walk_place = m["view"].get("place")
 	_refresh_inhabit()
 	_update_thread()
-	get_tree().create_timer(1.0).timeout.connect(_catch_up)  # the backlog follows the welcome in chunks
+	# the backlog follows the welcome in chunks (_on_events catches up on the first); with none, this does
+	get_tree().create_timer(1.0).timeout.connect(_catch_up_for.bind(_welcome_n))
 	if game and ui.has("talk_line"):
 		ui["talk_line"].placeholder_text = talk_placeholder(typed_answers(), typed_hands())
 	if brief_on:
@@ -971,27 +1015,62 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 		arc.arrive(str(m["world"]["me"]["name"]))
 
 
+func _catch_up_for(n: int) -> void:
+	if n == _welcome_n:
+		_catch_up()
+
+
 func _catch_up() -> void:
 	## Today's earlier events from the welcome's backlog, once, so a paused or slow world isn't a blank feed.
 	if _caught_up or client.view.is_empty():
 		return
 	_caught_up = true
-	var v: Dictionary = client.view
-	var day0 := int(v["tick"]) - int(v["tick"]) % client.ticks_per_day()
-	_feed(client.seen_events.filter(func(e): return int(e["tick"]) >= day0))
+	_feed(_unfed(_today(client.seen_events)))
 	_update_thread()
 	_brief_first()
 
 
+func _on_events(_evs: Array) -> void:
+	## A chunk of the welcome's backlog (an "events" frame), however late it comes (a paused world sends no tick to
+	## carry it): the first catches up on today's; each later one feeds what of today's it brings that was not fed,
+	## and the story thread and the arrival card follow it then, open or not, not on the next tick.
+	if client.view.is_empty():
+		return
+	if not _caught_up:
+		_catch_up()
+		return
+	_feed(_unfed(_today(client.seen_events)))
+	_update_thread()
+	_brief_first()
+
+
+func _today(evs: Array) -> Array:
+	var tick := int(client.view.get("tick", 0))
+	var day0 := tick - tick % maxi(1, client.ticks_per_day())
+	return evs.filter(func(e): return int(e.get("tick", 0)) >= day0)
+
+
+func _unfed(evs: Array) -> Array:
+	## Those of `evs` _feed has not taken in this session, now marked as taken.
+	var out := []
+	for e in evs:
+		var id = e.get("id")
+		if id != null:
+			if _fed.has(int(id)):
+				continue
+			_fed[int(id)] = true
+		out.append(e)
+	return out
+
+
 func _brief_first() -> void:
-	## The arrival card, built from the view and every event the welcome's backlog carried (a promise made before
-	## the player arrived names this body, so it is there), and opened once a session. Before the backlog is in,
-	## the card would miss what waits on you until the next tick: half a minute in a slow world.
+	## The arrival card, built from the view and every event the welcome's backlog has carried so far (a promise
+	## made before the player arrived names this body, so it is there), and opened once a session unless the
+	## player put it away with H; open already, it is rebuilt in place as each chunk lands.
 	if not brief_on:
 		return
 	_brief_build()
-	if not brief_shown:
-		brief_shown = true
+	if not brief_shown and not brief_dismissed:
 		_brief_set(true)
 
 
@@ -1320,8 +1399,8 @@ func _on_inhabit_tick(m: Dictionary) -> void:
 	var evs: Array = m["events"]
 	if not _caught_up:  # the first tick before the catch-up timer: today's backlog, this tick's included
 		_caught_up = true
-		var day0 := int(v["tick"]) - int(v["tick"]) % client.ticks_per_day()
-		evs = client.seen_events.filter(func(e): return int(e["tick"]) >= day0)
+		evs = _today(client.seen_events)
+	evs = _unfed(evs)
 	if journal != null:
 		journal.take_view(v, int(client.me["id"]), names)
 		arc.take_view(v, int(client.me["id"]))
@@ -1366,7 +1445,7 @@ func _on_early(m: Dictionary) -> void:
 			_take_prices(m["view"])
 	if not _caught_up:
 		return  # the catch-up on the first tick reads seen_events, these included
-	_feed(m["events"])
+	_feed(_unfed(m["events"]))
 	_walk_lines(m["events"])
 	_take_receipts(m["events"])
 	_lost_lines(m["events"])
@@ -2091,7 +2170,7 @@ func _game_input(ev: InputEvent) -> void:
 		elif convo != null and convo.starter_key(ev, str(ui["talk_line"].text)):
 			pass  # Lane 9 slice C: 1 to 3 say a starter on the stage (an E list's picks come first)
 		elif brief_on and (ev.physical_keycode == KEY_H or ev.unicode == 63):  # H or ?: the arrival card again, or away
-			_brief_set(not brief_open)
+			brief_toggle()
 		elif not ask.is_empty() and ev.physical_keycode in [KEY_Y, KEY_N]:
 			_answer_ask(ev.physical_keycode == KEY_Y)
 		else:

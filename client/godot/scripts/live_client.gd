@@ -17,6 +17,7 @@ signal early(msg: Dictionary)  # E4: an act's own events, sent as it applies mid
 signal acked(msg: Dictionary)
 signal status_changed(msg: Dictionary)
 signal failed(reason: String)
+signal events_received(evs: Array)  # an "events" frame (the welcome's backlog, in chunks), once its events are in seen_events
 signal heard(msg: Dictionary)  # inhabitant: words spoken near it (readable-world E2), after the tick
 
 var model := WorldModel.new()
@@ -106,6 +107,7 @@ func _handle(text: String) -> void:
 		"events":
 			for e in m["events"]:
 				_add(e)
+			events_received.emit(m["events"])
 		"early":
 			for e in m["events"]:
 				_add(e)

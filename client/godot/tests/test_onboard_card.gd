@@ -76,7 +76,7 @@ func _init() -> void:
 	var v := {"tick": 75, "place": "market", "asleep": false, "present": present, "food": 3, "coin": 12, "food_price": 4}
 	# who you are, then what is alive for you (nothing waits: whoever is awake beside you), where, who is here,
 	# family, what you carry, and how to begin
-	var ls := Card.lines(me, fam, v, [], names, DAY)
+	var ls := Card.lines(me, fam, v, [], names, DAY, 4)
 	var t := ls.map(func(l): return l[0])
 	check(t[0] == "You are Mimi Sasa, a farmer." and ls[0][2], "who: " + str(t[0]))
 	check(t[1] == "Ari Kaor is right here. Say hello." and ls[1][1] == Look.WARM, "nothing waits, someone here: " + str(t[1]))
@@ -86,8 +86,13 @@ func _init() -> void:
 	check(t[5] == "You carry 3 food and 12 coin. Food sells for 4 coin.", "holdings: " + str(t[5]))
 	check(t[-1] == Card.BEGIN and ls[-1][1] == Look.MUTED and Card.BEGIN.contains("Enter"), "how to begin: " + str(t[-1]))
 	check(ls.size() == 7, "nothing waits, yet: " + str(t))
-	check(Card.lines(me, fam, v, [], names, DAY, "Cal Vota")[1][0] == "Cal Vota is right here. Say hello.",
+	check(Card.lines(me, fam, v, [], names, DAY, 6)[1][0] == "Cal Vota is right here. Say hello.",
 			"the hello isn't whom Enter talks to")
+	# nobody in earshot (Enter talks to nobody): the first awake here, to walk up to, never "right here"
+	check(Card.lines(me, fam, v, [], names, DAY)[1][0] == "Ari Kaor is here. Walk up and say hello.",
+			"a hello to someone Enter can't reach: " + str(Card.lines(me, fam, v, [], names, DAY)[1][0]))
+	# a listener asleep or gone from the view is never greeted as if beside you
+	check(Card.lines(me, fam, v, [], names, DAY, 5)[1][0] == "Ari Kaor is here. Walk up and say hello.", "a sleeper greeted")
 	var elder := me.duplicate()
 	elder["role"] = "elder"
 	check(Card.lines(elder, fam, v, [], names, DAY)[0][0] == "You are Mimi Sasa, an elder.", "an elder")
@@ -158,7 +163,66 @@ func _init() -> void:
 	warm = Card.lines(me, fam, late, fires, names, DAY).filter(func(l): return l[1] == Look.WARM).map(func(l): return l[0])
 	check(warm == ["Ari Kaor owes you a visit."], "yesterday's fire is today's: " + str(warm))
 	quiet["occasion"] = {"text": "x".repeat(121)}
-	check(Card.lines(me, fam, quiet, [], names, DAY)[1][0] == "Ari Kaor is right here. Say hello.", "a long occasion was shown")
+	check(Card.lines(me, fam, quiet, [], names, DAY, 4)[1][0] == "Ari Kaor is right here. Say hello.", "a long occasion was shown")
+
+	# 5. What the engine says of a debt and a meeting (real event shapes: test_player_pays, test_plans).
+	# A partial payment: the body (1) owes Ari (4) 5 coin by dusk and hands 2 toward it (receipt `toward`, `pays`):
+	# 3 coin is left, as contracts._left reduces it; a give of food toward the coin pays nothing of it.
+	var pay := [
+		{"id": 692, "kind": "contract", "tick": 73, "actor": 1, "data": {"parties": [1, 4], "with": 4, "clauses": [
+			{"by": 1, "to": 4, "kind": "hand", "what": {"coin": 5}, "due": 108, "state": "open", "event": null},
+			{"by": 4, "to": 1, "kind": "hand", "what": {"food": 1}, "due": null, "state": "done", "event": 691}]}},
+		{"id": 706, "kind": "receipt", "tick": 74, "actor": 1, "data": {"action": "give_coin", "ok": true, "why": "paid",
+			"to": 4, "coin": 2, "toward": [692, 0], "pays": 2}},
+		{"id": 707, "kind": "receipt", "tick": 74, "actor": 1, "data": {"action": "give_food", "ok": true, "why": "gift",
+			"to": 4, "food": 1}}]
+	st = Card.stakes(pay, 1, 2)
+	check(st["owe"].size() == 1 and st["owe"][0]["what"] == {"coin": 3}, "a partial payment isn't counted: " + str(st["owe"]))
+	check(pay[0]["data"]["clauses"][0]["what"] == {"coin": 5}, "the stakes changed the event they read")
+	warm = Card.lines(me, fam, v, pay, names, DAY, 4).filter(func(l): return l[1] == Look.WARM).map(func(l): return l[0])
+	check(warm == ["You owe Ari Kaor 3 coin by dusk today."], "the card after paying 2 of 5: " + str(warm))
+	check(Card.stakes(pay, 4, 9)["owed"][0]["what"] == {"coin": 3}, "the one owed sees 5")
+	pay.append({"id": 708, "kind": "receipt", "tick": 75, "actor": 1, "data": {"action": "give_coin", "ok": true,
+			"why": "paid", "to": 4, "coin": 4, "toward": [692, 0], "pays": 3}})
+	pay.append({"id": 709, "kind": "kept", "tick": 75, "actor": 1, "data": {"contract": 692, "clause": 0, "to": 4,
+			"gives": {"coin": 5}, "payments": [706, 708]}})
+	check(Card.stakes(pay, 1, 2)["owe"].is_empty(), "paid in full, still owed")
+	# A meeting (test_plans.planning(mine=1)): "Meet me in the woods at dusk", at 108, held to 114. Said at its
+	# place and hour, never its grace deadline ("by bedtime today").
+	var meet := [{"id": 723, "kind": "contract", "tick": 76, "actor": 4, "data": {"parties": [4, 1], "with": 1, "clauses": [
+		{"by": 4, "to": 1, "kind": "come", "what": {}, "due": 114, "state": "open", "event": null, "at": 108,
+			"place": "woods", "time": "dusk"},
+		{"by": 1, "to": 4, "kind": "come", "what": {}, "due": 114, "state": "open", "event": null, "at": 108,
+			"place": "woods", "time": "dusk", "mine": 1}], "proposed": 1}}]
+	warm = Card.lines(me, fam, v, meet, names, DAY, 4).filter(func(l): return l[1] == Look.WARM).map(func(l): return l[0])
+	check(warm == ["You promised to meet Ari Kaor in the woods at dusk today.",
+			"Ari Kaor promised to meet you in the woods at dusk today."], "a meeting's place and hour: " + str(warm))
+	check(not " ".join(warm).contains("bedtime"), "a meeting said by its grace deadline")
+	# a missed meeting falls on the same hour a day on, both halves
+	var moved := meet.duplicate(true)
+	moved.append({"id": 724, "kind": "missed", "tick": 115, "actor": 4, "data": {"contract": 723, "clause": 0, "to": 1,
+			"due": 114 + DAY}})
+	warm = Card.lines(me, fam, v, moved, names, DAY, 4).filter(func(l): return l[1] == Look.WARM).map(func(l): return l[0])
+	check(warm == ["You promised to meet Ari Kaor in the woods at dusk tomorrow.",
+			"Ari Kaor promised to meet you in the woods at dusk tomorrow."], "a missed meeting: " + str(warm))
+	# the villager never came: its breach names the player's half void (`voids`), and that promise is gone
+	meet.append({"id": 1137, "kind": "breach", "tick": 115, "actor": 4, "data": {"contract": 723, "clause": 0, "to": 1,
+			"owed": {}, "voids": 1}})
+	st = Card.stakes(meet, 1, 2)
+	check(st["owe"].is_empty() and st["owed"].is_empty() and st["broken_by"] == [4] and st["broke_to"].is_empty(),
+			"a voided half still stands: " + str(st))
+	warm = Card.lines(me, fam, v, meet, names, DAY, 4).filter(func(l): return l[1] == Look.WARM).map(func(l): return l[0])
+	check(warm == ["Ari Kaor broke their word to you."], "after the breach: " + str(warm))
+	# a breach that voids nothing (the body stood there; kept alone follows) leaves the half to its own event
+	meet[-1]["data"].erase("voids")
+	check(Card.stakes(meet, 1, 2)["owe"].size() == 1, "a half voided that the breach didn't name")
+	# whom to greet: the listener (Enter's), else the first awake here; never an entry without an id
+	check(Card.greet(v, names, 6, 1) == {"id": 6, "name": "Cal Vota", "hears": true}, "greet the listener")
+	check(Card.greet(v, names, -1, 1) == {"id": 4, "name": "Ari Kaor", "hears": false}, "greet without a listener")
+	var odd := v.duplicate()
+	odd["present"] = [{"name": "No Id"}, {"id": 6, "name": "Cal Vota"}]
+	check(Card.greet(odd, names, -1, 1)["id"] == 6, "an entry without an id greeted")
+	check(Card.greet(sl, names, 4, 1).is_empty(), "greeting while asleep")
 
 	# 4. Every line: words, short enough, and colours that read on the plate over the brightest map.
 	var long_me := me.duplicate()

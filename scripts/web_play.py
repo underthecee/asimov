@@ -1021,9 +1021,37 @@ def _when(due, now: int, tpd: int = TICKS_PER_DAY) -> str:
     return f"by {slot} on Day {d_due + 1}"
 
 
+PLAN_PLACES = {"market": "at the market", "plaza": "at the plaza", "woods": "in the woods", "field": "at the field",
+               "workshop": "at the workshop"}  # asiimov.contracts.PLAN_PLACES
+PLAN_SAID = {"morning": "in the morning", "noon": "at noon", "afternoon": "in the afternoon", "dusk": "at dusk",
+             "night": "at night"}  # asiimov.contracts.PLAN_SAID
+PAID_GOOD = {"give_food": "food", "give_coin": "coin"}  # asiimov.invariants.PAID_GOOD: the good a give hands over
+
+
+def _clause_when(c: dict, now: int, tpd: int = TICKS_PER_DAY) -> str:
+    """A clause's time in the engine's words (asiimov.contracts.plan_x, said): a meeting's place and hour, "in the
+    woods at dusk today", never its grace deadline; else its due time (_when)."""
+    at = c.get("at")
+    if not isinstance(at, int):
+        return _when(c.get("due"), now, tpd)
+    days = at // tpd - now // tpd
+    day = "today" if days == 0 else "tomorrow" if days == 1 else f"on Day {at // tpd + 1}"
+    time = PLAN_SAID.get(c.get("time"))
+    return " ".join(x for x in (PLAN_PLACES.get(c.get("place")), f"{time} {day}" if time else day) if x)
+
+
 def _goods(what: dict) -> str:
     parts = [f"{what[k]} {k}" for k in ("food", "coin") if what.get(k)]
     return " and ".join(parts) or "something"
+
+
+def _talk_state(tk, now: int, asleep: bool, near_ids) -> str | None:
+    """A villager's last talk (tick, with whom) as it stands at `now`: "now" while it is recent (TALKING_TICKS), they
+    are awake and the other is still awake beside them; "just" when it is recent but the two have parted (or the other
+    sleeps); None otherwise (asleep, the talk not recent)."""
+    if asleep or tk is None or not isinstance(tk[0], int) or now - tk[0] > TALKING_TICKS:
+        return None
+    return "now" if tk[1] in near_ids else "just"
 
 
 class Observer:
@@ -1170,6 +1198,8 @@ class Observer:
 
     def _take(self, e: dict):
         k, d = e.get("kind"), e.get("data") or {}
+        if "toward" in d and "pays" in d:
+            self._paid(d)
         if k == "possess":
             self.held, self.held_since = d.get("agent", e.get("actor")), e.get("tick")
         elif k == "release":
@@ -1177,7 +1207,9 @@ class Observer:
         elif k == "contract":
             self.contracts[e["id"]] = {"parties": list(d.get("parties", [])), "clauses": [
                 {"by": c.get("by"), "to": c.get("to"), "kind": c.get("kind"), "what": dict(c.get("what") or {}),
-                 "due": c.get("due"), "state": c.get("state", "open")} for c in d.get("clauses", [])]}
+                 "due": c.get("due"), "state": c.get("state", "open"),
+                 **{x: c[x] for x in ("at", "place", "time", "mine") if c.get(x) is not None}}  # plans-1, plans-2a
+                for c in d.get("clauses", [])]}
         elif k in ("kept", "breach", "missed"):
             rec = self.contracts.get(d.get("contract"))
             i = d.get("clause")
@@ -1185,11 +1217,22 @@ class Observer:
                 return
             c = rec["clauses"][i]
             if k == "missed":
-                c["due"] = d.get("due")
+                due = d.get("due")
+                if isinstance(c.get("at"), int) and isinstance(due, int) and isinstance(c.get("due"), int):
+                    c["at"] += due - c["due"]  # plans-1: the same hour, a day on
+                for x in rec["clauses"]:  # plans-2a: the player's half follows the villager's hour
+                    if x is not c and x.get("mine") and x["state"] == "open":
+                        if "at" in c:
+                            x["at"] = c["at"]
+                        x["due"] = due
+                c["due"] = due
                 return
             c["state"] = "done" if k == "kept" else "broken"
             if k == "breach":
                 self.breaches[e["id"]] = {"by": e.get("actor"), "to": d.get("to"), "mended": False}
+                j = d.get("voids")  # the player's half of the meeting this breach leaves void: owed no more
+                if type(j) is int and 0 <= j < len(rec["clauses"]):
+                    rec["clauses"][j]["state"] = "void"
             if not any(x["state"] == "open" for x in rec["clauses"]):
                 del self.contracts[d["contract"]]
         elif k == "mended":
@@ -1205,6 +1248,21 @@ class Observer:
             a, o = d.get("from"), d.get("to")
             if d.get("ok") and type(a) is int and type(o) is int:
                 self.last_deal[a], self.last_deal[o] = (e.get("tick"), o), (e.get("tick"), a)
+
+    def _paid(self, d: dict):
+        """part B: a give paid toward a clause (a receipt's `toward`, [contract, clause]) owes `pays` of its good less
+        (asiimov.contracts._left, invariants.Debts); a count paid in full is left out."""
+        tw = d["toward"]
+        rec = self.contracts.get(tw[0]) if isinstance(tw, list) and len(tw) == 2 else None
+        i = tw[1] if rec is not None else None
+        named = {"food", "coin"} & set(d)
+        g = PAID_GOOD.get(d.get("action")) or (next(iter(named)) if len(named) == 1 else None)
+        if rec is None or not isinstance(i, int) or not 0 <= i < len(rec["clauses"]) or g is None \
+                or type(d["pays"]) is not int:
+            return
+        what = dict(rec["clauses"][i]["what"])
+        what[g] = what.get(g, 0) - d["pays"]
+        rec["clauses"][i]["what"] = {x: n for x, n in what.items() if n > 0}
 
     def _place_words(self, aid: int, place) -> str:
         if isinstance(place, str) and place.startswith("home_"):
@@ -1231,6 +1289,8 @@ class Observer:
             where = f"Awake at {self._place_words(aid, place)}"
         near_ids = sorted(o for o, a in self.agents.items()
                           if o != aid and place is not None and a.get("place") == place and not a.get("asleep"))
+        sleepers = sum(1 for o, a in self.agents.items()
+                       if o != aid and place is not None and a.get("place") == place and a.get("asleep"))
         company = len(near_ids)
         facts, tags = [], []
         day = now // TICKS_PER_DAY
@@ -1240,15 +1300,15 @@ class Observer:
         open_ = [c for rec in self.contracts.values() for c in rec["clauses"] if c["state"] == "open"]
         for c in open_:
             if c["by"] == aid:
-                when = _when(c["due"], now)
-                facts.append(f"promised to visit {nm(c['to'])} {when}" if c["kind"] == "come"
+                when = _clause_when(c, now)
+                facts.append(f"promised to {'meet' if 'at' in c else 'visit'} {nm(c['to'])} {when}" if c["kind"] == "come"
                              else f"owes {nm(c['to'])} {_goods(c['what'])} {when}")
                 tags.append("owes")
         for c in open_:
             if c["to"] == aid and c["by"] != aid:
-                when = _when(c["due"], now)
-                facts.append(f"{nm(c['by'])} promised to visit them {when}" if c["kind"] == "come"
-                             else f"{nm(c['by'])} owes them {_goods(c['what'])} {when}")
+                when = _clause_when(c, now)
+                facts.append(f"{nm(c['by'])} promised to {'meet' if 'at' in c else 'visit'} them {when}"
+                             if c["kind"] == "come" else f"{nm(c['by'])} owes them {_goods(c['what'])} {when}")
                 tags.append("owed")
         for b in self.breaches.values():
             if b["mended"]:
@@ -1269,22 +1329,26 @@ class Observer:
             facts.append(f"made a deal with {nm(dl[1])} today")
             tags.append("dealt")
         tk = self.last_talk.get(aid)
-        if tk is not None and isinstance(tk[0], int) and now - tk[0] <= TALKING_TICKS:
+        talk = _talk_state(tk, now, asleep, near_ids)
+        if talk == "now":
             facts.append(f"talking with {nm(tk[1])}")
             tags.append("talking")
-        facts.append("Nobody else here" if company == 0 else
-                     ("1 person nearby" if company == 1 else f"{company} people nearby"))
+        elif talk == "just":
+            facts.append(f"spoke with {nm(tk[1])} just now")
+            tags.append("spoke")  # a talk this recent, the two since parted
+        facts.append(("Nobody else here" if not sleepers else "Nobody else awake here") if company == 0
+                     else ("1 person nearby" if company == 1 else f"{company} people nearby"))
         if company >= 1:
             tags.append("company")
         facts = facts[:4]
-        you = self._you(aid, now, place, asleep, me.get("route_to"), near_ids, open_, fid, burned, dl, tk, nm)
+        you = self._you(aid, now, place, asleep, me.get("route_to"), near_ids, open_, fid, burned, dl, tk, nm, sleepers)
         stakes = you[1:]
         return {"id": aid, "name": v.get("name"), "role": v.get("role"), "awake": bool(me) and not asleep,
                 "place": place, "where": where, "company": company, "near": [nm(o) for o in near_ids[:4]],
                 "tags": tags, "facts": facts, "line": " · ".join([where, *facts][:4]),
                 "hook": stakes[0] if stakes else you[0], "you": " ".join(you[:3])}
 
-    def _you(self, aid, now, place, asleep, route_to, near_ids, open_, fid, burned, dl, tk, nm) -> list[str]:
+    def _you(self, aid, now, place, asleep, route_to, near_ids, open_, fid, burned, dl, tk, nm, sleepers=0) -> list[str]:
         """The same public record, said to whoever would step into this villager: where you'd stand and with whom,
         then what is at stake for you, most pressing first. Whole sentences, full names (first names repeat)."""
         at = self._place_words(aid, place) if place is not None else None
@@ -1294,8 +1358,8 @@ class Observer:
             to = self._place_words(aid, route_to) if route_to else None
             first = "You're out walking." if to is None else "You're walking home." if to == "home" else \
                 f"You're walking to {to}."
-        elif not near_ids:
-            first = f"You're alone at {at}."
+        elif not near_ids:  # alone only with nobody else there at all: a sleeper is someone
+            first = f"You're alone at {at}." if not sleepers else f"You're the only one awake at {at}."
         else:
             ns = [nm(o) for o in near_ids]
             who = (ns[0] if len(ns) == 1 else f"{', '.join(ns[:-1])} and {ns[-1]}" if len(ns) <= 3
@@ -1304,14 +1368,14 @@ class Observer:
         out = [first]
         for c in open_:
             if c["by"] == aid:
-                when = _when(c["due"], now).replace("when they next meet", "when you next meet")
-                out.append(f"You promised to visit {nm(c['to'])} {when}." if c["kind"] == "come"
-                           else f"You owe {nm(c['to'])} {_goods(c['what'])} {when}.")
+                when = _clause_when(c, now).replace("when they next meet", "when you next meet")
+                out.append(f"You promised to {'meet' if 'at' in c else 'visit'} {nm(c['to'])} {when}."
+                           if c["kind"] == "come" else f"You owe {nm(c['to'])} {_goods(c['what'])} {when}.")
         for c in open_:
             if c["to"] == aid and c["by"] != aid:
-                when = _when(c["due"], now).replace("when they next meet", "when you next meet")
-                out.append(f"{nm(c['by'])} promised to visit you {when}." if c["kind"] == "come"
-                           else f"{nm(c['by'])} owes you {_goods(c['what'])} {when}.")
+                when = _clause_when(c, now).replace("when they next meet", "when you next meet")
+                out.append(f"{nm(c['by'])} promised to {'meet' if 'at' in c else 'visit'} you {when}."
+                           if c["kind"] == "come" else f"{nm(c['by'])} owes you {_goods(c['what'])} {when}.")
         for b in self.breaches.values():
             if not b["mended"] and b["by"] == aid:
                 out.append(f"You broke a promise to {nm(b['to'])}.")
@@ -1321,8 +1385,11 @@ class Observer:
             out.append("A fire burned your family's food " + ("today." if 0 in burned else "yesterday."))
         if dl is not None and isinstance(dl[0], int) and dl[0] // TICKS_PER_DAY == now // TICKS_PER_DAY:
             out.append(f"You made a deal with {nm(dl[1])} today.")
-        if tk is not None and isinstance(tk[0], int) and now - tk[0] <= TALKING_TICKS and not asleep:
+        talk = _talk_state(tk, now, asleep, near_ids)
+        if talk == "now":
             out.append(f"You're talking with {nm(tk[1])}.")
+        elif talk == "just":
+            out.append(f"You spoke with {nm(tk[1])} a moment ago.")
         return out
 
     def suggested(self, now: int, held: int | None, pinned: int | None,
@@ -1330,7 +1397,7 @@ class Observer:
         """Up to four awake villagers with the most at stake right now (none when the page pins one)."""
         if pinned is not None or not self.view_known:
             return []
-        w = {"owes": 4, "owed": 4, "broke": 3, "wronged": 3, "fire": 3, "dealt": 2, "talking": 1}
+        w = {"owes": 4, "owed": 4, "broke": 3, "wronged": 3, "fire": 3, "dealt": 2, "talking": 1, "spoke": 1}
         scored = []
         for v in self.villagers:
             aid = v["id"]

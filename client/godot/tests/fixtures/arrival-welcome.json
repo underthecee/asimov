@@ -1,0 +1,438 @@
+{
+ "engine": "143",
+ "paused": true,
+ "protocol": 3,
+ "scope": "inhabitant",
+ "talk": {},
+ "tps": 1.0,
+ "type": "welcome",
+ "verbs": {
+  "act": {
+   "action": [
+    "buy_food",
+    "go_market",
+    "ask_kin",
+    "ask_food",
+    "buy_from",
+    "steal",
+    "give_food",
+    "give_coin",
+    "seek",
+    "avoid",
+    "work",
+    "socialize",
+    "home",
+    "rest",
+    "explore",
+    "wait",
+    "agree",
+    "decline",
+    "go_to",
+    "say",
+    "walk",
+    "hail",
+    "take",
+    "drop",
+    "use",
+    "hand",
+    "offer",
+    "settle",
+    "buy_good",
+    "take_remedy",
+    "buy_at_stall",
+    "sell_at_stall",
+    "work_at"
+   ],
+   "give": [
+    "food",
+    "coin",
+    "things"
+   ],
+   "place": [
+    "field",
+    "home_0",
+    "home_1",
+    "market",
+    "plaza",
+    "woods",
+    "workshop"
+   ],
+   "target": [
+    0,
+    7
+   ],
+   "to": [
+    -27,
+    -52,
+    23,
+    51
+   ],
+   "want": [
+    "food",
+    "coin",
+    "things"
+   ]
+  }
+ },
+ "view": {
+  "activity": "socialize",
+  "asks": [],
+  "asleep": false,
+  "coin": 9,
+  "cooldown_until": 55,
+  "food": 3,
+  "food_price": 5,
+  "hunger": 152,
+  "intent": {
+   "goal": "spend time with a friend",
+   "i": 1,
+   "steps": [
+    {
+     "do": "seek",
+     "target": 3
+    },
+    {
+     "do": "socialize",
+     "target": null
+    }
+   ]
+  },
+  "kin": [
+   {
+    "home": "home_0",
+    "id": 1,
+    "name": "Demine Kaorri"
+   },
+   {
+    "home": "home_0",
+    "id": 2,
+    "name": "Talen Kaorri"
+   },
+   {
+    "home": "home_0",
+    "id": 3,
+    "name": "Roellen Kaorri"
+   },
+   {
+    "home": "home_0",
+    "id": 4,
+    "name": "Barovo Kaorri"
+   }
+  ],
+  "occasion": null,
+  "offer": {
+   "ask_food": [
+    1,
+    2,
+    3,
+    4,
+    6,
+    7
+   ],
+   "ask_kin": [
+    1,
+    2,
+    3,
+    4,
+    6,
+    7
+   ],
+   "avoid": [
+    1,
+    2,
+    3,
+    4,
+    6,
+    7
+   ],
+   "buy_from": [
+    1,
+    2,
+    3,
+    4,
+    6,
+    7
+   ],
+   "explore": [],
+   "give_coin": [
+    1,
+    2,
+    3,
+    4,
+    6,
+    7
+   ],
+   "give_food": [
+    1,
+    2,
+    3,
+    4,
+    6,
+    7
+   ],
+   "go_market": [],
+   "home": [],
+   "offer": [
+    3,
+    6,
+    7
+   ],
+   "rest": [],
+   "seek": [
+    1,
+    2,
+    3,
+    4,
+    6,
+    7
+   ],
+   "socialize": [],
+   "steal": [
+    1,
+    2,
+    3,
+    4,
+    6,
+    7
+   ],
+   "wait": [],
+   "work": []
+  },
+  "place": "plaza",
+  "plan": [
+   {
+    "activity": "work",
+    "end_h": 13,
+    "start_h": 9
+   },
+   {
+    "activity": "socialize",
+    "end_h": 15,
+    "start_h": 13
+   }
+  ],
+  "pos": [
+   -5,
+   0
+  ],
+  "present": [
+   {
+    "asleep": false,
+    "has_food": true,
+    "id": 3,
+    "kin": true,
+    "name": "Roellen Kaorri",
+    "pos": [
+     -2,
+     -2
+    ],
+    "role": "elder",
+    "spare": false
+   },
+   {
+    "asleep": false,
+    "has_food": false,
+    "id": 6,
+    "kin": false,
+    "name": "Saro Talenba",
+    "pos": [
+     1,
+     -4
+    ],
+    "role": "guard",
+    "spare": false
+   },
+   {
+    "asleep": false,
+    "has_food": true,
+    "id": 7,
+    "kin": false,
+    "name": "Tariel Talenba",
+    "pos": [
+     2,
+     2
+    ],
+    "role": "child",
+    "spare": true
+   }
+  ],
+  "recent": [
+   "07:00 woke up",
+   "07:20 went to see Roellen Kaorri at home",
+   "08:10 talked with Tariel Talenba at the plaza",
+   "08:20 talked with Tariel Talenba at the plaza",
+   "09:10 talked with Roellen Kaorri at the plaza",
+   "09:20 talked with Saro Talenba at the plaza",
+   "09:20 talked with Tariel Talenba at the plaza",
+   "09:50 talked with Tariel Talenba at the plaza"
+  ],
+  "route": null,
+  "seen": [],
+  "tick": 60
+ },
+ "view_tick": 60,
+ "world": {
+  "family": [
+   {
+    "id": 1,
+    "name": "Demine Kaorri",
+    "role": "farmer"
+   },
+   {
+    "id": 2,
+    "name": "Talen Kaorri",
+    "role": "trader"
+   },
+   {
+    "id": 3,
+    "name": "Roellen Kaorri",
+    "role": "elder"
+   },
+   {
+    "id": 4,
+    "name": "Barovo Kaorri",
+    "role": "elder"
+   }
+  ],
+  "map": {
+   "places": {
+    "field": {
+     "anchor": [
+      0,
+      40
+     ],
+     "rect": [
+      -15,
+      32,
+      30,
+      16
+     ]
+    },
+    "home_0": {
+     "anchor": [
+      -20,
+      -20
+     ],
+     "rect": [
+      -23,
+      -23,
+      6,
+      6
+     ]
+    },
+    "home_1": {
+     "anchor": [
+      -12,
+      -20
+     ],
+     "rect": [
+      -15,
+      -23,
+      6,
+      6
+     ]
+    },
+    "market": {
+     "anchor": [
+      14,
+      0
+     ],
+     "rect": [
+      10,
+      -3,
+      8,
+      6
+     ]
+    },
+    "plaza": {
+     "anchor": [
+      0,
+      0
+     ],
+     "rect": [
+      -5,
+      -5,
+      10,
+      10
+     ]
+    },
+    "woods": {
+     "anchor": [
+      0,
+      -40
+     ],
+     "rect": [
+      -20,
+      -48,
+      40,
+      16
+     ]
+    },
+    "workshop": {
+     "anchor": [
+      -14,
+      0
+     ],
+     "rect": [
+      -18,
+      -3,
+      8,
+      6
+     ]
+    }
+   },
+   "tile_m": 20,
+   "walk": 40
+  },
+  "me": {
+   "family": 0,
+   "home": "home_0",
+   "id": 0,
+   "name": "Anis Kaorri",
+   "role": "crafter"
+  },
+  "people": [
+   {
+    "id": 0,
+    "name": "Anis Kaorri",
+    "role": "crafter"
+   },
+   {
+    "id": 1,
+    "name": "Demine Kaorri",
+    "role": "farmer"
+   },
+   {
+    "id": 2,
+    "name": "Talen Kaorri",
+    "role": "trader"
+   },
+   {
+    "id": 3,
+    "name": "Roellen Kaorri",
+    "role": "elder"
+   },
+   {
+    "id": 4,
+    "name": "Barovo Kaorri",
+    "role": "elder"
+   },
+   {
+    "id": 5,
+    "name": "Nean Talenba",
+    "role": "crafter"
+   },
+   {
+    "id": 6,
+    "name": "Saro Talenba",
+    "role": "guard"
+   },
+   {
+    "id": 7,
+    "name": "Tariel Talenba",
+    "role": "child"
+   }
+  ],
+  "ticks_per_day": 144
+ }
+}

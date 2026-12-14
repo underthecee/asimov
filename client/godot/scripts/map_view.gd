@@ -23,6 +23,7 @@ const WorkUI := preload("res://scripts/work_ui.gd")
 const COLORS := {"sleep": Color(0.35, 0.35, 0.5), "home": Color(0.6, 0.6, 0.7), "work": Color(0.85, 0.6, 0.2),
 		"shop": Color(0.3, 0.7, 0.4), "socialize": Color(0.8, 0.4, 0.7), "rest": Color(0.5, 0.7, 0.9),
 		"explore": Color(0.9, 0.9, 0.5)}  # sim.py ACTIVITIES plus sleep; anything newer is drawn white
+const BRIEF_FOOT := 120.0   # the arrival card ends this far above the screen's foot at least (the chat line and its keys)
 const CROWD_MAX := 12        # polish: at most this many people drawn at your place; the rest are "+N more here"
 const BUBBLE_S := 6.0       # a bubble shows this long, then fades; the line stays in "Said near you"
 const FACING_ROW := {"down": 0, "left": 1, "right": 2, "up": 3}  # face_toward's way -> Art.facing_of's row
@@ -1272,6 +1273,8 @@ func _draw_game_brief(now: float, size: Vector2, _v: Dictionary) -> void:
 		for l in player.brief_lines:
 			var tp := TextParagraph.new()
 			tp.width = inner
+			# a word longer than the card (a name with no space) breaks between letters, never past the plate
+			tp.break_flags = TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
 			tp.add_string(str(l[0]), Look.bold() if l[2] else ThemeDB.fallback_font, Look.FS)
 			_brief_paras.append(tp)
 	var rows := [[]]  # the keys, in as many rows as the card's width needs
@@ -1279,15 +1282,20 @@ func _draw_game_brief(now: float, size: Vector2, _v: Dictionary) -> void:
 		if not rows[-1].is_empty() and Look.keys_width(rows[-1] + [c]) > inner:
 			rows.append([])
 		rows[-1].append(c)
-	var h := 14.0
-	for tp in _brief_paras:
-		h += tp.get_size().y + 4.0
-	h += 8.0 + rows.size() * 28.0 + 6.0
 	var top := _ask_bottom + 12.0 if _ask_bottom >= 0.0 else 16.0
+	var tall := []
+	for tp in _brief_paras:
+		tall.append(tp.get_size().y + 4.0)
+	# a short screen: the lines that fit above the chat's foot, the first (who you are, what waits) kept first
+	var n := brief_fit(tall, 14.0 + 8.0 + rows.size() * 28.0 + 6.0, size.y - top - BRIEF_FOOT)
+	var h := 14.0
+	for i in n:
+		h += float(tall[i])
+	h += 8.0 + rows.size() * 28.0 + 6.0
 	var box := Rect2(Vector2(size.x - w - 16.0, top - 10.0 * (1.0 - a)), Vector2(w, h))
 	Look.plate(self, box, Color(Look.YOU, 0.55), a)
 	var y := box.position.y + 14.0
-	for i in _brief_paras.size():
+	for i in n:
 		var tp: TextParagraph = _brief_paras[i]
 		var col: Color = player.brief_lines[i][1]
 		tp.draw(get_canvas_item(), Vector2(box.position.x + 14.0, y), Color(col, col.a * a))
@@ -1296,6 +1304,19 @@ func _draw_game_brief(now: float, size: Vector2, _v: Dictionary) -> void:
 	for r in rows:
 		Look.keys(self, Vector2(box.position.x + 14.0, y), r, a)
 		y += 28.0
+
+
+static func brief_fit(heights: Array, chrome: float, room: float) -> int:
+	## How many of the arrival card's lines (each `heights[i]` tall, top first: most pressing first) fit in `room`
+	## with the card's own `chrome` (its edges and its keys); at least one, the card's first line, always.
+	var used := chrome
+	var n := 0
+	for hh in heights:
+		if n > 0 and used + float(hh) > room:
+			break
+		used += float(hh)
+		n += 1
+	return n
 
 
 static func fog_alpha(night: float) -> float:
