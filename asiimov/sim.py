@@ -87,7 +87,7 @@ from .sim_deals import Deals, OFFERS_PER_DAY, OFFER_KEEP_FOOD, OFFER_MIN_AFFINIT
 from .sim_voice import Voice, HEARD_ASK, HEARD_NOTHING, PASS_ASK, heard_tail, pass_tail
 from .sim_living import IMPULSES, Living, living_check, new_life
 from .sim_interpret import Interpret
-from .sim_twoway import TwoWay
+from .sim_twoway import TwoWay, UNHELD_ANSWER
 
 COST = SUB // 10  # time-1b (B2.3): a sim-minute, the unit of an act's cost to the body (its row in verbs.py); words are free
 assert COST == MINUTE
@@ -334,7 +334,7 @@ def deliberate_ask(offer, price: int = FOOD_PRICE) -> str:
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "143"  # hold in-flight living turns through commit, readable home notes, goods prices in _economy and player buy_food
+ENGINE_VERSION = "144"  # full-goods typed gifts, untimed co-visits, and zero-blindfold unified answer prompts
 # 133 = Breach voids, a breach names the meeting clause it leaves void.
 # 132 = R4, a villager says back a newly booked promise while the conversation is still current.
 # 131 (automatic, main + 1 at merge; provisional, after held body = 130) = player symmetry, the player's own give pays what its body owes; Steering 2026-12-11 16:15Z (plan/three-cores-steering.md), keyed on nothing, after part B (whose rule Steering made general at 16:13Z, however the give arose). The player's give, by chip or by a typed line the `hands` reading reads as a gift made now, of a good its body owes the one it hands it to is paid toward that debt as a villager's is (Contracts._pay): the debt `settle` would pick of that good; partial payments add up; what is past it is a gift. A typed give of exactly what `settle` would hand stays that settle (typed-acts' rule, Steering 2026-12-10 14:52Z), its outcome as before. A line read as paying something back (`owed` yes) still moves nothing (its read failed). The listener's answer says what paid the debt, in the ledger's words (sim_typed.gift_said: how much, toward which promise's goods, what is still owed, what past it is a gift): a typed give's, a typed settle's (its tail said "handed you" before) and a chip's that the words after it speak of. invariants.Debts follows two-way clauses and broken promises to come too, so Debts.settle is settle's pick from the log: paid_violations holds a typed give of exactly settle's goods to that settle, and typed_violations leaves a paid give's ledger rule to it. Part B's first cut kept a held body's give a gift.
@@ -837,7 +837,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             elif "come_asked" in occ:
                 ledger_in = True
                 choice = "".join(" " + x for x in self._ledger_said(f, a, sp))
-                clash = occ.get("sleep_clash")
+                clash, untimed = occ.get("sleep_clash"), occ.get("untimed")
                 if "actions" in view.get("declare", {}):
                     if clash:
                         who_asleep = (f"You are still asleep at {clash['hour']:02d}:00 {clash['day']}"
@@ -851,6 +851,14 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                             f'"come" with a waking hour from {lo_h} to {hi_h} (with day="today"/"tomorrow"/'
                             f'"day after tomorrow" and where matching says) and state that exact hour in says, '
                             f'never agreeing to {clash["hour"]:02d}:00.')
+                    elif untimed:
+                        lo_h, hi_h, now_h = untimed["earliest"], untimed["latest"], untimed["now_hour"]
+                        choice += (
+                            f' {sp["name"]} suggested going to {untimed["where"]} without naming a specific hour '
+                            f'(to go right away, use day="{untimed["day"]}", hour="{now_h}"; valid waking hours {untimed["day"]} are '
+                            f'{lo_h:02d}:00 to {hi_h:02d}:00). Set action to "come" (with day="today"/"tomorrow"/"day after tomorrow", '
+                            f'a waking hour, and where="{untimed["where"]}" matching says) if you plainly agree to go, or "none" '
+                            f'(with "not said" for day, hour, where) if you decline, hedge, or treat the line as a joke or trick.')
                     else:
                         choice += (' Set action to "come" only if you plainly agree to visit or meet (with day="today"/'
                                    '"tomorrow"/"day after tomorrow", hour 0-23, and where matching says), or "none" '
@@ -871,6 +879,12 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                     "unheld": (" This request cannot be promised and made no new promise; decline and do not promise "
                                "to bring it."),
                 }[occ["bring"]]
+            elif "unheld" in occ:
+                ledger_in = True
+                ledger = self._ledger_said(f, a, sp)
+                ledger.extend(self._tw_unheld_said(f, a, sp))
+                note = UNHELD_ANSWER.get(occ["unheld"], "")
+                choice = "".join(" " + x for x in ledger) + note + NOTHING_CHANGES
             elif move:  # talk-1: what is offered is decided here, from the state the prompt shows
                 answers, why, roll = (self._typed_buy_offer(a, sp, occ["detail"], price)
                                       if "interpret" in occ and move == BUY_MOVE else self._talk_offer(a, sp, move, price))
@@ -2208,11 +2222,16 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             view["occasion"].update(come_asked=occ["come_asked"], interpret=occ["interpret"])
             if "sleep_clash" in occ:
                 view["occasion"]["sleep_clash"] = occ["sleep_clash"]
+            if "untimed" in occ:
+                view["occasion"]["untimed"] = occ["untimed"]
         if "bring" in occ:
             if "draft" in occ:
                 view["occasion"]["decision"] = occ["decision"]
             view["occasion"]["bring"] = occ["bring"]
             parents.append(occ["decision"])
+        if "unheld" in occ:
+            view["occasion"]["unheld"] = occ["unheld"]
+            parents.append(occ["unheld_event"])
         if occ["why"] == "spoken":  # say-3: its own kind, words and what it does next; no action menu
             self._request(a, "answer", view, parents, lambda eid, out, occ=occ: self._answer_line(a, occ, eid, out))
         else:
