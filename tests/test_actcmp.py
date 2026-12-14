@@ -10,11 +10,15 @@ from scripts import actcmp as cmp
 from test_declare import FOOD, probe
 
 
-def tiny(tmp_path):
+def tiny_source(tmp_path):
     source = tmp_path / "cases.json"
     cmp.save(source, [c for c in cmp.read(cmp.PACK) if c["id"] in ("hedge-01", "partial_quantity-02", "sarcasm-05")])
+    return source
+
+
+def tiny(tmp_path):
     out = tmp_path / "read"
-    cmp.dump(out, pack_path=source)
+    cmp.dump(out, pack_path=tiny_source(tmp_path))
     return out, cmp.pack(out, "offline")
 
 
@@ -86,7 +90,22 @@ def test_spend_and_seal_guards(tmp_path, monkeypatch):
     assert not (out / "replies.jsonl").exists()
 
 
-def test_ask_offline_transport(tmp_path, monkeypatch):
+@pytest.mark.parametrize("body, error", [('{"temperature": 0}', "mind's own"), ("[]", "body is an object")])
+def test_pack_rejects_invalid_server_fields(tmp_path, monkeypatch, body, error):
+    monkeypatch.setattr(cmp, "ROOT", tmp_path)
+    with pytest.raises(ValueError, match=error):
+        cmp.main(["pack", "read", "--model", "offline", "--body", body])
+
+
+def test_pack_rejects_malformed_json(tmp_path, monkeypatch):
+    monkeypatch.setattr(cmp, "ROOT", tmp_path)
+    with pytest.raises(SystemExit) as exc:
+        cmp.main(["pack", "read", "--model", "offline", "--body", "{"])
+    assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("server", [None, {"reasoning": {"enabled": False}}])
+def test_ask_offline_transport(tmp_path, monkeypatch, server):
     from asiimov import ablate
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-" + "x" * 25)
     monkeypatch.setattr(ablate, "prices", lambda _: {"offline": (0.000001, 0.000001)})
@@ -98,8 +117,21 @@ def test_ask_offline_transport(tmp_path, monkeypatch):
         return BytesIO(json.dumps(dict(choices=[choice], usage=dict(cost=0.0001))).encode())
 
     monkeypatch.setattr(cmp.urllib.request, "urlopen", offline)
-    out, stamp = tiny(tmp_path)
+    if server is None:
+        out, stamp = tiny(tmp_path)
+    else:
+        monkeypatch.setattr(cmp, "ROOT", tmp_path)
+        out = tmp_path / "runs/actcmp/read"
+        cmp.dump(out, pack_path=tiny_source(tmp_path))
+        cmp.main(["pack", "read", "--model", "offline", "--body", json.dumps(server)])
+        stamp = cmp.verified(out)
+    points = cmp.read(out / "points.json")
+    assert points["server"] == (server or {})
+    sealed = points["points"]["hedge-01"]["declared"]["body"]
+    assert sealed.get("reasoning") == (server or {}).get("reasoning")
     cmp.ask(out, stamp, Decimal(1))
+    assert sealed in sent
+    assert all(body.get("reasoning") == sealed.get("reasoning") for body in sent)
     assert len(cmp.sheet(out)[0]) == 3
     last = json.loads((out / "replies.jsonl").read_text().splitlines()[-1])
     assert sent and Decimal(last["spent"]) == Decimal("0.0001") * len(sent)

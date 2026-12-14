@@ -141,7 +141,24 @@ func _init() -> void:
 	check(cue([bare_deal]).is_empty(), "bare promise deal gave a duplicate cue")
 	var buy_deal := {"id": 30, "tick": 97, "kind": "deal", "actor": 4, "data": {"move": "wants_to_buy_food", "from": 4, "to": 1, "coin": 4, "ok": true}}
 	r = cue([buy_deal])
-	check(r.size() == 1 and "Bought 1 food from Ari" in r[0]["text"], "buy deal: " + str(r))
+	check(r.size() == 1 and r[0]["text"] == "Bought 1 food from Ari · 4 coin", "legacy buy deal: " + str(r))
+	buy_deal["data"]["food"] = 2
+	r = cue([buy_deal])
+	check(r.size() == 1 and r[0]["text"] == "Bought 2 food from Ari · 4 coin", "buy deal: " + str(r))
+	check("You bought 2 food from Ari Kaor for 4 coin." in ConvoStage.thread_line(buy_deal, {"id": 1}, NAMES), "buy in conversation")
+	var sale := {"kind": "deal", "actor": 1, "data": {"move": "wants_to_buy_food", "from": 1, "to": 4, "food": 2, "coin": 4, "ok": true}}
+	r = cue([sale])
+	check(r.size() == 1 and r[0]["text"] == "Sold 2 food to Ari · 4 coin", "sale: " + str(r))
+	check("You sold 2 food to Ari Kaor for 4 coin." in ConvoStage.thread_line(sale, {"id": 1}, NAMES), "sale in conversation")
+	var gift := {"kind": "deal", "actor": 4, "data": {"move": "asks_food", "from": 4, "to": 1, "ok": true}}
+	r = cue([gift])
+	check(r.size() == 1 and r[0]["text"] == "Ari gave you 1 food", "legacy gift: " + str(r))
+	gift["data"]["food"] = 2
+	r = cue([gift])
+	check(r.size() == 1 and r[0]["text"] == "Ari gave you 2 food", "incoming gift: " + str(r))
+	var given := {"kind": "deal", "actor": 1, "data": {"move": "asks_food", "from": 1, "to": 4, "food": 3, "ok": true}}
+	r = cue([given])
+	check(r.size() == 1 and r[0]["text"] == "Gave Ari 3 food", "outgoing gift: " + str(r))
 	var offer_gift := {"id": 31, "tick": 97, "kind": "deal", "actor": 4, "data": {"move": "offer", "from": 1, "to": 4, "gives": {"coin": 2}, "gets": {}, "ok": true}}
 	r = cue([offer_gift])
 	check(r.size() == 1 and r[0]["text"] == "Gave Ari 2 coin", "offer gift: " + str(r))

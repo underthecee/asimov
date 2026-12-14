@@ -19,6 +19,7 @@ from asiimov.minds import MindReply, NoisyMind, StubMind
 from asiimov.replay import replay
 from asiimov.scorecard import run_arm
 from asiimov.sim import TICKS_PER_DAY, Sim
+from test_pace2 import held_world, landed
 
 
 class PromptMind:
@@ -110,6 +111,46 @@ def test_a_null_twin_of_a_sampled_world_is_the_base_log_and_asks_nothing():
     assert live.asked == [] and mind.counts["miss"] == 0
     # Without the fork, the same sampled mind moves the whole village: that is what the fork removes.
     assert len(divergence(base.events, world(NoisyMind()).events)) > 20
+
+
+@pytest.fixture
+def held_base():
+    base = held_world(5, n=12, mind=PromptMind())
+    base.run(1, {0: [{"kind": "possess", "agent": 0}]})
+    base.finish()
+    assert any("filed" in e.data for e in base.events if e.origin == "mind")
+    return base
+
+
+def test_pace2_null_twin_serves_every_filed_request(held_base):
+    live = Recording(PromptMind())
+    twin, mind = run_twin(held_base.events, live)
+    assert logs(twin.events) == logs(held_base.events)
+    assert live.asked == [] and mind.counts["miss"] == 0
+    assert mind.counts["base"] == sum(e.origin == "mind" for e in twin.events) > 0
+    assert live_calls(held_base.events, twin.events) == []
+
+
+def test_pace2_live_calls_follow_filing_ticks_even_after_divergence(held_base):
+    base = held_base.events
+    plan = next(e for e in base if e.kind == "mind_plan" and "filed" in e.data)
+    # Start forcing as this plan lands. It was already filed, so only later requests are forced.
+    agent, start = plan.actor, plan.tick
+    live = Recording(PromptMind())
+    twin, mind = run_twin(base, live, live_agents=[agent], live_from=start, souls={7: "I am new here."})
+    calls = live_calls(base, twin.events, [agent], start)
+    expected = [(r.tick, r.agent_id, "forced" if r.seed is not None else "miss") for r in live.asked]
+    assert sorted(calls) == sorted(expected)
+    assert sum(reason == "forced" for _, _, reason in calls) == mind.counts["forced"] > 0
+    assert sum(reason == "miss" for _, _, reason in calls) == mind.counts["miss"] > 0
+    delayed = [(filed, who) for _, who, filed, tick in landed(twin.events) if filed < tick]
+    asked = {(r.tick, r.agent_id) for r in live.asked}
+    assert any(who == agent and filed >= start for filed, who in delayed)
+    assert (plan.data["filed"], agent) not in asked
+
+    # Another villager's unchanged plan or reflection still comes from the base after the soul swap takes effect.
+    changed = divergence(base, twin.events)
+    assert any(t > changed[7] and who not in changed and (t, who) not in asked for t, who in delayed)
 
 
 def test_a_forced_live_agent_is_the_only_source_of_difference():

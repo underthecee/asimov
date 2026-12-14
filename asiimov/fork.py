@@ -2,7 +2,7 @@
 
 A twin re-runs a base log's world with an intervention (a player action, edited souls) or with
 chosen agents forced live. ForkMind serves the base log's recorded output whenever a request
-matches it on (tick, agent, kind, prompt_hash), and asks the live mind only on a miss. An LLM sees
+matches it on (filing tick, agent, attempt, kind, prompt_hash), and asks the live mind only on a miss. An LLM sees
 nothing but its prompt, so a matching prompt is the same question: outside the intervention's
 causal cone the twin is the base world, with zero divergence by construction, and only calls
 inside the cone cost money. A miss is asked exactly as a fresh run would ask it. Forced-live
@@ -48,9 +48,10 @@ class ForkLeak(RuntimeError):
 def _index(mind_events) -> dict:
     record = {}
     for ev in mind_events:
-        key = mind_key(ev.tick, ev.actor, ev.data.get("attempt", 0))
+        filed = ev.data.get("filed", ev.tick)
+        key = mind_key(filed, ev.actor, ev.data.get("attempt", 0))
         if key in record:
-            raise ReplayDivergence(f"two mind events for agent {ev.actor} at tick {ev.tick}")
+            raise ReplayDivergence(f"two mind events for agent {ev.actor} at tick {filed}")
         record[key] = ev
     return record
 
@@ -145,7 +146,7 @@ def divergence(base, twin) -> dict[int, int]:
 
 
 def live_calls(base, twin, live_agents=(), live_from: int = 0) -> list[tuple[int, int, str]]:
-    """The twin's mind events that the live mind answered: (tick, agent, 'miss' | 'forced').
+    """The twin's mind events that the live mind answered: (filing tick, agent, 'miss' | 'forced').
     Derived from the two logs and the twin's config, so a resumed twin needs no extra record."""
     record = _index(e for e in base if e.origin == "mind")
     live_agents = frozenset(live_agents)
@@ -153,12 +154,13 @@ def live_calls(base, twin, live_agents=(), live_from: int = 0) -> list[tuple[int
     for e in twin:
         if e.origin != "mind":
             continue
-        if e.actor in live_agents and e.tick >= live_from:
-            out.append((e.tick, e.actor, "forced"))
+        filed = e.data.get("filed", e.tick)
+        if e.actor in live_agents and filed >= live_from:
+            out.append((filed, e.actor, "forced"))
             continue
-        b = record.get(mind_key(e.tick, e.actor, e.data.get("attempt", 0)))
+        b = record.get(mind_key(filed, e.actor, e.data.get("attempt", 0)))
         if b is None or (b.data["kind"], b.mind["prompt_hash"]) != (e.data["kind"], e.mind["prompt_hash"]):
-            out.append((e.tick, e.actor, "miss"))
+            out.append((filed, e.actor, "miss"))
     return out
 
 
