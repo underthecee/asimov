@@ -333,6 +333,7 @@ GOLDEN = {"1": "fa6d1e9898c97fe570590e1ad322d952375b2941c4828001b5ea933c6e4d369b
           "141": "02deab2ed1eb0975c595e1fcb1e4381be2de990eb65671ebd07070344453cf82",  # declared mutual meetings and waking-hour visit counter-proposals (name only here)
           "142": "12278ee8e678a1ab362433aaafe2a5c8eb759fa6f273280a6051df02ffbfa303",  # core-v2 default declare and drop OFF_LIST from declared where (name only here)
           "143": "70f13fadcca619ea9af04ba8d9ccaf7294c95d257cc442324410aaed6e4c1712",  # hold in-flight living turns, readable home notes, goods prices in _economy, player buy_food (name only here)
+          "144": "c438035e3aaa7f3ca23f2e90e058dc95e0bd896d88718a96795a5e93b9716930",  # full-goods typed gifts, untimed co-visits, and zero-blindfold unified answer prompts (name only here)
           "138": "e64d58e27de9638c348f709f62987099e03db9fc26111e8140c4b9d50412dd0f",  # declare off: name only
           "137": "91cb82567c0cfd009bf26cefb1d3430ac3dba9606ff16335fe82a583bb5d4330",  # records off: name only
           "136": "7867bc9bf5c889401520f42a15992f28cdfd78fa32fcf1767bb60fa4a2cd9927",  # typed standing, relay preemption, observers after apply, movement during reflection
@@ -438,6 +439,20 @@ GOLDEN_CORE_V2 = {
                                "0b5ab5a18cd3e6d6dab8cf2696c3e6d0c66d734680369f5d38751ca15d126ddb"),
         "core-v2+records:no-declare": ("fbc4fb030aa6f85f7de4ed6a42779bef55e5f8e68485de4e733cc2e529b7a71b",
                                        "a85a17f9a0b4090f0e8df5b46d86930473dd41f5a859903e658c3707e1bb1434",
+                                       "9381ad73ed59bef744bed282b8d083f1773c55028c5ae315fff837ca6566224d"),
+    },
+    "144": {
+        "core-v2": ("6ceeb9ed585354e92c756d7f6eec0f95d14dc2e802343753f8cce84e61398678",
+                    "d0c61a2e64efc0846dc80b8f59040415cef6fac931a778acd4710767dc62ab9b",
+                    "4c2cc5dcbf13085d87e02f6e027759333b7a00ead25fe5e6e77c1c2d7bff0c7b"),
+        "core-v2+records": ("b46d422ddf9c1de0384d28799b1eb40fbec4f85ae1e8d9340878a66a39a827d2",
+                            "022b8cd787a3101083f80b807f2b2850ca8875c8218fe0299a3637be9b88dc2a",
+                            "3202a5d11a6edb2adb280286e8079c9682bddea6326849f0ee9f06872ce6a607"),
+        "core-v2:no-declare": ("4fa062cdb9aa9fb163dcece04fb90397c05804f2d7ebf5ed6930f2e4ef0de0f6",
+                               "f0aa2a2312fc51e943a3b6a184dde49b2795e60292ece953dfab877b10152fb9",
+                               "0b5ab5a18cd3e6d6dab8cf2696c3e6d0c66d734680369f5d38751ca15d126ddb"),
+        "core-v2+records:no-declare": ("cec2729db79515bcc72ef3e2e6f2fbbafb5164257ce3420e4169e14c88f63de6",
+                                       "6da1635dd1fd8608547461d68a8ffc244ba356b79adb41d591e56507bd8bdfe6",
                                        "9381ad73ed59bef744bed282b8d083f1773c55028c5ae315fff837ca6566224d"),
     },
 }

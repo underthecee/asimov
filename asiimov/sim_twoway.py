@@ -55,6 +55,16 @@ TW_WHY = {"unsure": None, "terms": None, "shape": None, "request": None, "busy":
 # (no one holds the body to be told; the release fault, 109: nothing a hold's act starts goes on after its release)
 TW_UNHELD = (" That visit or promise with {who} holds nothing ({why}); do not agree or promise to meet "
              "or bring anything.")
+UNHELD_ANSWER = {
+    "request": " That request or trade cannot be settled from those words alone; nothing changes hands and no deal was made. Do not claim a trade or handover happened.",
+    "goods": " No promise for that item was recorded; nothing changes hands and do not promise to bring it.",
+    "terms": " No visit or meeting was scheduled from that line; do not claim a meeting is set.",
+    "unsure": " Nothing binding was recorded from that line; nothing changes hands and no new promise was made.",
+    "shape": " Nothing binding was recorded from that line; nothing changes hands and no new promise was made.",
+    "busy": " Nothing could be booked right now; nothing changes hands and no new promise was made.",
+    "repayment": " No new promise was recorded from that line; nothing changed hands.",
+    "duplicate": " That promise already stands between you; no new promise was added.",
+}
 HOUR_TICKS = TICKS_PER_DAY // 24
 REPAYMENT = re.compile(r"\b(?:repay(?:ing)?|pay(?:ing)?\s+(?:\w+\s+){0,3}back|i\s+(?:owe|borrowed)|settle\s+up)\b", re.I)
 REVERSE_ASK = re.compile(r"^\s*(?:(?:can|could|will|would)\s+(?:you|u)\s+)?(?:please\s+)?"
@@ -186,6 +196,31 @@ def tw_sleep_clash(villager: dict, player: dict, read: dict, text: str, filed: i
     return {"why": why, "day": day, "hour": int(held["hour"]), "earliest": hours[0], "latest": hours[-1]}
 
 
+def tw_untimed_meeting(villager: dict, player: dict, read: dict, text: str, filed: int, now: int,
+                       places: dict) -> dict | None:
+    """When a co-visit/meeting names a valid village place without day/hour, return its place words and valid waking hours."""
+    hour_now = (filed % TICKS_PER_DAY) // HOUR_TICKS
+    held, unsaid = tw_anchor(read, text, player["name"], villager["name"], hour_now, day_number(filed, TICKS_PER_DAY))
+    if unsaid or held["where"] in (NO_PLACE, OFF_LIST) or held["day"] != NO_PLACE or held["hour"] != NO_PLACE:
+        return None
+    named = {PLACE_WORDS[k]: k for k in PLACE_WORDS if k in places}
+    named.update({home(villager["name"]): villager["home"], home(player["name"]): player["home"]})
+    place = named.get(held["where"])
+    if place is None or place not in places:
+        return None
+    today_num = filed // TICKS_PER_DAY
+    hours = [h for h in tw_waking_hours(villager, player, place, today_num, now, places, both=False)
+             if (today_num * TICKS_PER_DAY + h * HOUR_TICKS + PLAN_WAIT) - now >= PLAN_WAIT + 1]
+    if hours:
+        day = "today"
+    else:
+        hours = tw_waking_hours(villager, player, place, today_num + 1, now, places, both=False)
+        if not hours:
+            return None
+        day = "tomorrow"
+    return {"where": held["where"], "day": day, "now_hour": hours[0], "earliest": hours[0], "latest": hours[-1]}
+
+
 def tw_clause(o, w, kind, side, slots, now, where, confirm=True):
     place, at, due, window = slots
     clause = {"by": o["id"], "to": w["id"], "kind": kind, "what": side, "due": due, "state": "open",
@@ -266,7 +301,8 @@ class TwoWay:
                     return self._interp_act(o, w, rid, line, sale)
             elif self._gift_line(w, line):
                 return
-            if read is not None and read["act"] not in ("promises", "proposes"):
+            if read is not None and read["act"] not in (
+                    ("promises", "proposes", "asks", "gives") if unified else ("promises", "proposes")):
                 return
             if self._asking(w, o["id"]) or self._apart(w, o) or w["asleep"] or o["asleep"]:
                 return self._tw_unheld(o, w, "busy", line, rid) if unified else None
@@ -297,6 +333,15 @@ class TwoWay:
                         return self._tw_unheld(o, w, "busy", line, rid)
                     occ.update(come_asked={k: read[k] for k in ("day", "hour", "where")},
                                interpret=rid, sleep_clash=clash)
+                    return
+            if talk["declare"] and reciprocal_meeting(read) and clauses == "terms":
+                untimed = tw_untimed_meeting(w, o, read, text, filed, now, self.map["places"])
+                if untimed is not None:
+                    occ = w["occasion"]
+                    if not occ or occ.get("event") != line:
+                        return self._tw_unheld(o, w, "busy", line, rid)
+                    occ.update(come_asked={k: read[k] for k in ("day", "hour", "where")},
+                               interpret=rid, untimed=untimed)
                     return
             return self._tw_unheld(o, w, clauses, line, rid, r3)
         keys = ("by", "kind", "what", "place", "due", "tw")
@@ -415,6 +460,8 @@ class TwoWay:
             if (w["occasion"] or {}).get("event") == line:
                 w["occasion"].update(bring="unheld", decision=eid)
             return
+        if "act" in reading and why != "released" and (w["occasion"] or {}).get("event") == line:
+            w["occasion"].update(unheld=why, unheld_event=eid)
         if TW_WHY[why]:
             held = self.state.setdefault("contracts", {"open": []}).setdefault("unheld", [])
             held.append({"by": o["id"], "to": w["id"], "why": why, "tick": self.state["tick"], "event": eid})

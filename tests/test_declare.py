@@ -263,10 +263,18 @@ def test_player_yes_cannot_commit_the_villager(tmp_path, monkeypatch):
     assert of(own, "contract")[0].actor == 2
     unsaid = probe(tmp_path / "unsaid", monkeypatch, dict(VISIT, by="both", what="meeting", where="the plaza"))
     assert of(unsaid, "unheld")[0].data["why"] == "place" and not of(unsaid, "ask")
-    vague = probe(tmp_path / "vague", monkeypatch,
-                  dict(VISIT, by="both", what="meeting", where="the plaza", hour=NO_PLACE),
-                  text="Let's meet by the well in the plaza.")
-    assert of(vague, "unheld")[0].data["why"] == "terms" and not of(vague, "ask")
+    vague_old = probe(tmp_path / "vague_old", monkeypatch,
+                      dict(VISIT, by="both", what="meeting", where="the plaza", hour=NO_PLACE),
+                      enabled=False, text="Let's meet by the well in the plaza.")
+    assert of(vague_old, "unheld")[0].data["why"] == "terms" and not of(vague_old, "ask")
+    vague_yes = probe(tmp_path / "vague_yes", monkeypatch,
+                      dict(VISIT, by="both", what="meeting", where="the plaza", hour=NO_PLACE),
+                      confirm=True, text="Let's meet by the well in the plaza.")
+    assert not of(vague_yes, "ask") and not of(vague_yes, "contract")
+    bad_time = probe(tmp_path / "bad_time", monkeypatch,
+                     dict(VISIT, by="both", what="meeting", where="the plaza", hour="18"),
+                     text="Let's meet by the well in the plaza.")
+    assert of(bad_time, "unheld")[0].data["why"] == "terms" and not of(bad_time, "ask")
     meet_line = "Let's meet by the well in the plaza at dusk."
     meet_yes = probe(tmp_path / "meet_yes", monkeypatch,
                      dict(VISIT, by="both", what="meeting", where="the plaza"),

@@ -39,7 +39,7 @@ results/raw/typed-acts/read-1.md and read-2.md). tests/test_typed_acts.py pins t
 import json
 
 from .claims import refused_x
-from .interpret import GOODS
+from .interpret import GOODS, INTERPRET_LINE
 from .memory import prompt_hash, tokens
 from .minds import MindRequest
 from .sim_base import ASK_WAIT_TICKS, _is_int, offer_side
@@ -262,11 +262,16 @@ class Typed:
         r = next((e for e in self.events[m.id + 1:] if e.kind == "receipt" and e.parents[:1] == [m.id]), None)
         ok = r is not None and r.data["ok"]
         if what not in GIVES and r is None and what not in m.data.get("tapped", ()):
-            return None  # craft goods only move for an exact settlement
-        n = r.data[what] if ok and _is_int(r.data.get(what)) else body["inv"][what] if count == "all" else int(count)
+            return None  # world lacks this good: _tw_unheld logged it instead of a receipt
+        if ok and r.data["action"] == "offer" and len(r.parents) >= 2 and self.events[r.parents[1]].kind == "deal":
+            n = self.events[r.parents[1]].data["gives"][what]
+        elif ok and _is_int(r.data.get(what)):
+            n = r.data[what]
+        else:
+            n = body["inv"].get(what, 0) if count == "all" else int(count)
         tapped = r is None and what in m.data.get("tapped", ())
         paid = self._paid_said(r if ok else self._tapped_paid(body["id"], a["id"], what, sid) if tapped else None)
-        return {"event": m.id, "hands": what, "count": count, "n": n, "have": body["inv"][what], "ok": ok,
+        return {"event": m.id, "hands": what, "count": count, "n": n, "have": body["inv"].get(what, 0), "ok": ok,
                 "tapped": tapped, "why": r.data["why"] if r is not None else None, **({"paid": paid} if paid else {})}
 
     def _tapped_paid(self, body: int, to: int, what: str, sid: int):
@@ -313,20 +318,22 @@ class Typed:
                 "extra": offer_side({GIVES_GOOD[d["action"]]: extra}) if extra > 0 else ""}
 
     def _plain_line(self, a: dict, sid: int | None) -> int | None:
-        """The `hands` reading of the player's line `sid` to `a`, where it read the line as plain talk (telling, or
-        other), as that reading's event; else None (another reading, a failed one, none, or a world without `hands`).
-        Only ever a veto: such a line gets no private decision, no hearing and no record of asks, so nothing of the
-        listener's moves for it. living-3's gate (Steering 2026-12-10 17:58Z, d) for every listener since the
-        unasked-food fix (Steering 2026-12-11 06:00Z, plan/neon-audit-steering.md), not only one whose feelings are
-        kept: the hidden hearing had heard food in 3 of 11 plain lines of joon's play 2 (results/raw/clunk-core/)."""
-        if sid is None or not self._talk_params().get("hands"):
+        """The reading of the player's line `sid` to `a` that found plain talk (`hands` telling/other, or unified
+        `mind_interpret` chat/tells/answers), as that reading's event; else None. Only ever a veto: such a line gets
+        no private decision, no hearing and no record of asks, so nothing of the listener's moves for it."""
+        talk = self._talk_params()
+        if sid is None or not talk.get("hands"):
             return None
         tick = self.events[sid].tick
+        unified = bool(talk["acts"] and talk["sayback"])
         for e in reversed(self.events):
             if e.tick < tick:
                 return None
             if e.kind == "mind_hands" and e.parents[:1] == [sid] and e.actor == a["id"]:
                 return e.id if (e.data.get("read") or {}).get("act") in PLAIN_ACTS else None
+            if unified and e.kind == "mind_interpret" and e.data.get("attempt") == INTERPRET_LINE \
+                    and e.parents[:1] == [sid] and e.actor == a["id"]:
+                return e.id if (e.data.get("read") or {}).get("act") in ("chat", "tells", "answers") else None
         return None
 
     def _typed_body(self, data: dict) -> dict | None:
@@ -362,7 +369,7 @@ class Typed:
         on, the receiver's note says what came of the words, with the receipt's reason (refused_note), and the `said`
         claim the line made, in every holder's hands, carries it at every hop (claims.refused_x), so the line is never
         told on as a gift that happened."""
-        self._receipt(a, eid, GIVES[what], False, why, extra={"to": t["id"]})
+        self._receipt(a, eid, GIVES[what] if what in GIVES else "offer", False, why, extra={"to": t["id"]})
         self._note(t["id"], refused_note(a["name"], why, what, count))
         x = refused_x(why, what, count)
         for o in self.state["agents"]:
@@ -383,6 +390,21 @@ class Typed:
         if gives is None or a is None or gives[0] in data.get("tapped", ()):  # the words of the chip's gift: no more moves
             return
         self._typed_give(a, t, eid, parents[0], *gives)
+
+    def _typed_give_good(self, a: dict, t: dict, eid: int, sid: int, what: str, count: str):
+        """Apply a typed gift of any non-food/coin village good (wood, tools, remedy, etc.)."""
+        have = a["inv"][what]
+        n = have if count == "all" else int(count)
+        if not self._near(a, t):
+            self._gift_refused(a, t, eid, sid, what, count, "target not here")
+        elif t["asleep"]:
+            self._gift_refused(a, t, eid, sid, what, count, "target asleep")
+        elif n < 1 or n > have:
+            self._gift_refused(a, t, eid, sid, what, count, f"no {what} to give")
+        elif self._settle_what(a, t["id"]) == {what: n}:
+            self._settle_act(a, eid, t["id"])
+        else:
+            self._offer_gift(a, t, eid, {what: n}, {what: n})
 
     def _typed_give(self, a: dict, t: dict, eid: int, sid: int, what: str, count: str):
         """Apply the reading once, using the same settlement, refusal and payment rules for both readers."""
