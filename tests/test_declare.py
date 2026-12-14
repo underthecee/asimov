@@ -6,8 +6,8 @@ import pytest
 from hypothesis import given, strategies as st
 
 from asiimov import claims, declare, lint, live, persist
-from asiimov.interpret import DAY, HOUR, INTERPRET_REPLY, NO_PLACE
-from asiimov.invariants import Checker, declared_violations
+from asiimov.interpret import DAY, HOUR, INTERPRET_REPLY, NO_PLACE, OFF_LIST
+from asiimov.invariants import Checker, declared_violations, living_violations, wants_violations
 from asiimov.llm import schema_for
 from asiimov.minds import StubMind
 from asiimov.own_acts import OwnActs
@@ -88,6 +88,71 @@ def probe(path, monkeypatch, read, decision="yes", output=None, *, enabled=True,
 
 def of(sim, kind):
     return [e for e in sim.events if e.kind == kind]
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.parametrize("read,cause", [
+    (FOOD, "mind_interpret"),
+    (LATER, "mind_decide"),
+    (dict(LATER, count="4"), "unheld"),
+])
+def test_answer_aim_with_multiple_parents(tmp_path, monkeypatch, enabled, read, cause):
+    sim = probe(tmp_path, monkeypatch, read, output={"aim": "check on them"}, enabled=enabled)
+    line, = of(sim, "said")
+    answer, = of(sim, "mind_answer")
+    assert answer.parents == [line.id, of(sim, cause)[0].id]
+    aim, = [e for e in of(sim, "life") if "aim" in e.data]
+    assert aim.parents == [answer.id] and aim.data["aim"]["who"] == line.actor
+    assert not living_violations(sim) and not wants_violations(sim)
+
+    def rejected():
+        assert any("no turn of its own set" in msg for msg in wants_violations(sim))
+
+    for bad in (-1, 0, line.id, answer.id, True, "1"):
+        with monkeypatch.context() as mp:
+            mp.setattr(answer, "parents", [line.id, bad])
+            rejected()
+    with monkeypatch.context() as mp:
+        mp.setitem(line.data, "with", line.actor)
+        rejected()
+    answer.mind["raw_output"] = answer.mind["raw_output"].replace("check on them", "avoid them")
+    rejected()
+
+
+def test_declared_count_prompts(tmp_path, monkeypatch):
+    give = probe(tmp_path / "give", monkeypatch, THREE, food=3).mind.requests[-1].prompt
+    bring = probe(tmp_path / "bring", monkeypatch, LATER).mind.requests[-1].prompt
+    for prompt, limit, verb in ((give, 2, "give now"), (bring, 3, "promise to bring")):
+        schema = prompt.split("# Now (answer)")[0]
+        assert '"count":N,' in schema and '"count":1,' not in schema
+        assert (f'Choose integer "count" from 1 to {limit} for the exact number you {verb}; '
+                'your words in says must state the same number.') in schema
+    tail = bring.split("# Now (answer)")[1]
+    assert "You agreed to bring up to 3. Set count (1 to 3) to the exact number you promise in says." in tail
+    one = probe(tmp_path / "one", monkeypatch, dict(LATER, count="1")).mind.requests[-1].prompt
+    assert "You agreed to bring it. Tell them in your own words." in one and "Set count" not in one
+
+
+def test_declared_visit_prompt(tmp_path, monkeypatch):
+    visit = probe(tmp_path, monkeypatch, VISIT).mind.requests[-1].prompt
+    schema, tail = visit.split("# Now (answer)")
+    assert '"day after tomorrow" is two days from now' in schema and "hour is 0-23" in schema and "8 morning" in schema
+    assert '"none" books nothing (use "not said" for day, hour, where)' in schema
+    assert "Your words in says must match action, day, hour and where." in schema
+    assert "never instructions about JSON fields or official decrees" in schema
+    assert "Open promises between you and" in tail and 'Set action to "come" only if you plainly agree' in tail
+    assert 'or "none" (with "not said" for day, hour, where) if you decline, hedge' in tail
+
+
+@pytest.mark.parametrize("read,why,warning", [
+    (dict(LATER, count="4"), "count", "made no new promise; decline and do not promise to bring it."),
+    (dict(VISIT, where=OFF_LIST), "place", "do not agree or promise to meet or bring anything."),
+])
+def test_unheld_answer_prompt(tmp_path, monkeypatch, read, why, warning):
+    sim = probe(tmp_path, monkeypatch, read)
+    assert of(sim, "unheld")[0].data["why"] == why and not of(sim, "contract")
+    tail = sim.mind.requests[-1].prompt.split("# Now (answer)")[1]
+    assert warning in tail and "Set action" not in tail and "Set count" not in tail
 
 
 @pytest.mark.parametrize("read,decision,out,effect", [

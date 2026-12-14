@@ -53,7 +53,8 @@ TW_WHY = {"unsure": None, "terms": None, "shape": None, "request": None, "busy":
           "goods": None,  # a good no promise holds yet: logged, never said (nothing in the world says why)
           "released": None}  # the hold the line was said under ended before its reading landed: logged, never said
 # (no one holds the body to be told; the release fault, 109: nothing a hold's act starts goes on after its release)
-TW_UNHELD = " What {who} just promised you holds nothing: {why}."
+TW_UNHELD = (" That visit or promise with {who} holds nothing ({why}); do not agree or promise to meet "
+             "or bring anything.")
 HOUR_TICKS = TICKS_PER_DAY // 24
 REPAYMENT = re.compile(r"\b(?:repay(?:ing)?|pay(?:ing)?\s+(?:\w+\s+){0,3}back|i\s+(?:owe|borrowed)|settle\s+up)\b", re.I)
 REVERSE_ASK = re.compile(r"^\s*(?:(?:can|could|will|would)\s+(?:you|u)\s+)?(?:please\s+)?"
