@@ -985,19 +985,27 @@ def test_observer_follows_promises_places_and_fires():
                             "made a deal with Bo today", "1 person nearby"]
     assert ann["line"] == "Awake at the plaza · owes Cy 5 coin by dusk today · Cy owes them 2 food by noon tomorrow" \
                           " · made a deal with Bo today"
+    # the same record, said to whoever would step in (the start page's cards and its line)
+    assert ann["you"] == "You're at the plaza with Bo. You owe Cy 5 coin by dusk today. Cy owes you 2 food by noon tomorrow."
+    assert ann["hook"] == "You owe Cy 5 coin by dusk today."
     cy = ob.situation(2, 48)
     assert cy["where"] == "Awake at the Reed home" and cy["company"] == 0
+    assert cy["you"].startswith("You're alone at the Reed home. You owe Ann 2 food by noon tomorrow.")
     assert cy["facts"] == ["owes Ann 2 food by noon tomorrow", "Ann owes them 5 coin by dusk today",
-                           "a fire burned their family's food today", "talking with Di"]  # four at most
+                           "a fire burned their family's food today", "spoke with Di just now"]  # four at most:
+    # Di has walked off from the Reed home since they spoke, so it is not "talking with" (Observer._you says the same)
+    assert cy["you"] == ("You're alone at the Reed home. You owe Ann 2 food by noon tomorrow."
+                         " Ann owes you 5 coin by dusk today.") and "talking" not in cy["tags"] and "spoke" in cy["tags"]
     assert ob.situation(3, 48)["company"] == 0  # walking: nobody shares no place
     di = ob.situation(3, 48)
-    assert di["where"] == "Walking to the market"
+    assert di["where"] == "Walking to the market" and di["you"].startswith("You're walking to the market.")
+    assert "You broke a promise to Bo." in di["you"] or di["hook"] == "Bo promised to visit you by bedtime on Day 4."
     assert "Bo promised to visit them by bedtime on Day 4" in di["facts"] and "broke a promise to Bo" in di["facts"]
     bo = ob.situation(1, 48)
     assert bo["facts"][:3] == ["promised to visit Di by bedtime on Day 4", "Di broke a promise to them",
                                "made a deal with Ann today"]
     # owes+owed 8, deal 2, company 1 -> 11; Bo owes 4 + wronged 3 + deal 2 + company 1 -> 10;
-    # Cy owed+owes 8 + fire 3 + talking 1 -> 12; Di owed 4 + broke 3 + fire 3 + talking 1 -> 11
+    # Cy owed+owes 8 + fire 3 + spoke 1 -> 12; Di owed 4 + broke 3 + fire 3 + spoke 1 -> 11
     assert [s["id"] for s in ob.suggested(48, None, None)] == [2, 0, 3, 1]
     assert [s["id"] for s in ob.suggested(48, 2, None)] == [0, 3, 1]
     assert ob.suggested(48, None, 0) == []
@@ -1027,6 +1035,7 @@ def test_observer_follows_promises_places_and_fires():
     ob.feed(_welcome(48))
     assert ob.view_known and ob.contracts == {} and ob.breaches == {} and ob.fires == []
     assert ob.situation(0, 48)["line"] == "Awake at the field · 3 people nearby"
+    assert ob.situation(0, 48)["you"] == ob.situation(0, 48)["hook"] == "You're at the field with Bo, Cy and Di."
     assert ob.situation(0, 48)["tags"] == ["company"] and ob.situation(0, 48)["near"] == ["Bo", "Cy", "Di"]
     ob.seed(_view(48, [("woods", False), ("home_1", False), ("home_1", True), ("market", True)]))
     ob.feed(_welcome(48))
@@ -1686,3 +1695,186 @@ def test_per_visitor_start_page_markup():
     assert 'id="fbnote"' in p and 'id="fbsend"' in p and 'id="fbskip"' in p and "Thanks — noted." in p
     assert 'fetch("/api/feedback", { method: "POST"' in p and "s.worlds && s.worlds.full" in p
     assert "All villages are busy right now — try again in a few minutes" in p
+
+
+def _engine_observer(sim, upto=None):
+    """An Observer fed a real engine run's events (all but the minds', as the gateway's god socket reads them) and
+    where everyone stands now."""
+    from dataclasses import asdict
+    ob = wp.Observer("ws://x/", None)
+    agents = [{"id": a["id"], "name": a["name"], "role": a.get("role", "villager"), "family": a.get("family")}
+              for a in sim.state["agents"]]
+    fams = [{"id": f["id"], "surname": f.get("surname", ""), "home": f.get("home", "")}
+            for f in sim.state.get("families", [])]
+    ob.feed(_m(type="welcome", view_tick=0, paused=True, tps=1.0, engine=1,
+               world={"ticks_per_day": 144, "population": {"families": fams, "agents": agents}}))
+    ob.feed(_m(type="events", events=[asdict(e) for e in sim.events[:upto]]))
+    now = sim.state["tick"]
+    ob.feed(_m(type="tick", tick=now - 1, events=[], view={"tick": now, "agents": [
+        {"id": a["id"], "place": a["place"], "asleep": bool(a.get("asleep")), "route": None}
+        for a in sim.state["agents"]]}))
+    return ob, now
+
+
+def test_observer_counts_a_partial_payment_off_what_is_owed():
+    """part B (test_player_pays): the body owes 5 coin and hands 2 of it over; the gateway's record (the receipt's
+    `toward` and `pays`, as contracts._left reduces it) says 3 coin is left, never the 5 the contract named."""
+    from test_player_pays import Reads, line, owes
+    sim, me, t, check, rec, i = owes(5, Reads())
+    line(check, t, "Here, take 2 coin")
+    assert rec["clauses"][i]["what"] == {"coin": 3}
+    ob, now = _engine_observer(sim)
+    mine_, theirs = ob.situation(me["id"], now), ob.situation(t["id"], now)
+    assert f"You owe {t['name']} 3 coin by dusk today." in mine_["you"] and "5 coin" not in mine_["you"]
+    assert f"owes {t['name']} 3 coin by dusk today" in mine_["facts"]
+    assert f"{me['name']} owes you 3 coin by dusk today." in theirs["you"]
+    line(check, t, "Here, take 4 coin")  # the last 3, and 1 past it: kept, and the record has nothing left
+    ob, now = _engine_observer(sim)
+    assert not ob.contracts and "owe" not in ob.situation(me["id"], now)["you"]
+
+
+def test_observer_deduplicates_replayed_payment_receipts():
+    from dataclasses import asdict
+    from test_player_pays import Reads, line, owes
+    sim, me, t, check, rec, i = owes(5, Reads())
+    evs = line(check, t, "Here, take 2 coin")
+    rcpt = next(e for e in evs if e.kind == "receipt" and "toward" in e.data)
+    ob, now = _engine_observer(sim)
+    ob.feed(_m(type="events", events=[asdict(rcpt)]))  # replay the exact same receipt again
+    mine_, theirs = ob.situation(me["id"], now), ob.situation(t["id"], now)
+    assert f"You owe {t['name']} 3 coin by dusk today." in mine_["you"]
+    assert f"{me['name']} owes you 3 coin by dusk today." in theirs["you"]
+    assert "1 coin" not in mine_["you"] + theirs["you"]
+
+
+def test_observer_words_real_twoway_contracts_and_missed_deliveries():
+    from asiimov import contracts
+    agents_list = [
+        {"id": 0, "name": "Anis Kaorri", "role": "crafter", "family": 0, "home": "home_0"},
+        {"id": 3, "name": "Ismi Anan", "role": "trader", "family": 1, "home": "home_3"},
+    ]
+    fams = [
+        {"id": 0, "surname": "Kaorri", "home": "home_0"},
+        {"id": 1, "surname": "Anan", "home": "home_3"},
+    ]
+
+    def check_case(evs, eid_tick=48):
+        ob = wp.Observer("ws://x/", None)
+        ob.feed(_m(type="welcome", view_tick=eid_tick, paused=True, tps=1.0, engine=1,
+                   world={"ticks_per_day": 144, "population": {"families": fams, "agents": agents_list}}))
+        ob.feed(_m(type="tick", tick=eid_tick - 1, events=[],
+                   view={"tick": eid_tick, "agents": [
+                       {"id": 0, "place": "plaza", "asleep": False, "route": None},
+                       {"id": 3, "place": "plaza", "asleep": False, "route": None}]}))
+        ob.feed(_m(type="events", events=evs))
+        return ob.situation(0, eid_tick)
+
+    cases = [
+        ({"by": 3, "to": 0, "kind": "come", "what": {}, "at": 90, "due": 96, "place": "woods", "tw": "hour", "state": "open"},
+         "Ismi Anan promised to meet you in the woods at 15:00 today."),
+        ({"by": 3, "to": 0, "kind": "come", "what": {}, "at": 144 + 60, "due": 144 + 66, "place": "home_3",
+          "tw": "hour", "state": "open"},
+         "Ismi Anan promised to meet you at Ismi Anan's home at 10:00 tomorrow."),
+        ({"by": 3, "to": 0, "kind": "come", "what": {}, "at": 144 + 60, "due": 144 + 66, "place": "home_3",
+          "owner": 0, "tw": "hour", "state": "open"},
+         "Ismi Anan promised to meet you at Anis Kaorri's home at 10:00 tomorrow."),
+        ({"by": 3, "to": 0, "kind": "come", "what": {}, "at": 48, "due": 144 + 132, "tw": "soon", "state": "open"},
+         "Ismi Anan promised to visit you by bedtime tomorrow."),
+        ({"by": 3, "to": 0, "kind": "hand", "what": {"wood": 1}, "at": 108, "due": 114, "tw": "hour", "state": "open"},
+         "Ismi Anan owes you 1 wood at 18:00 today."),
+        ({"by": 3, "to": 0, "kind": "hand", "what": {"remedy": 1}, "at": 108, "due": 114, "tw": "hour", "state": "open"},
+         "Ismi Anan owes you 1 remedy at 18:00 today."),
+        ({"by": 3, "to": 0, "kind": "hand", "what": {"tools": 1}, "at": 108, "due": 114, "tw": "hour", "state": "open"},
+         "Ismi Anan owes you 1 tools at 18:00 today."),
+    ]
+    for clause, want in cases:
+        s = check_case([{"id": 100, "tick": 48, "kind": "contract", "origin": "rule", "actor": 3,
+                         "data": {"parties": [3, 0], "with": 0, "clauses": [clause]}}])
+        assert want in s["you"] and "something" not in s["you"].lower()
+        assert contracts.plan_x(clause, 48, said=True, agents={0: agents_list[0], 3: agents_list[1]}) in want
+
+    # Missed delivery (`due=None`): never retains expired plaza appointment.
+    missed_sit = check_case([
+        {"id": 100, "tick": 48, "kind": "contract", "origin": "rule", "actor": 0,
+         "data": {"parties": [0, 3], "with": 3, "clauses": [
+             {"by": 0, "to": 3, "kind": "hand", "what": {"wood": 1}, "at": 108, "due": 114, "place": "plaza",
+              "tw": "hour", "state": "open"}]}},
+        {"id": 101, "tick": 115, "kind": "missed", "origin": "rule", "actor": 0,
+         "data": {"contract": 100, "clause": 0, "to": 3, "due": None, "why": "alone"}},
+    ])
+    assert "You owe Ismi Anan 1 wood when you next meet." in missed_sit["you"]
+    assert "owes Ismi Anan 1 wood when they next meet" in missed_sit["facts"]
+    assert "at the plaza" not in missed_sit["hook"] and "18:00" not in missed_sit["hook"]
+    assert "at the plaza" not in " ".join(missed_sit["facts"]) and "18:00" not in " ".join(missed_sit["facts"])
+
+
+def test_observer_says_a_meeting_at_its_place_and_hour_and_drops_the_half_a_breach_voids():
+    """plans-1/2a (test_plans): "Meet me in the woods at dusk" books both halves at tick 108 in the woods, held to
+    114. The gateway says the place and hour, never the grace deadline ("by bedtime today"); once the villager
+    never came, its breach names the player's half void (`voids`), and that promise is gone from the record."""
+    from test_plans import halves, planning, run_to
+    sim, me, t, mind = planning(mine=1)
+    v, c = halves(sim, me, t)
+    assert (v["at"], v["due"], v["place"], v["time"]) == (108, 114, "woods", "dusk")
+    ob, now = _engine_observer(sim)
+    mine_, theirs = ob.situation(me["id"], now), ob.situation(t["id"], now)
+    assert f"You promised to meet {t['name']} in the woods at dusk today." in mine_["you"]
+    assert f"{t['name']} promised to meet you in the woods at dusk today." in mine_["you"]
+    assert f"promised to meet {t['name']} in the woods at dusk today" in mine_["facts"]
+    assert f"You promised to meet {me['name']} in the woods at dusk today." in theirs["you"]
+    assert "bedtime" not in mine_["you"] + theirs["you"] + " ".join(mine_["facts"] + theirs["facts"])
+    t["traits"]["honesty"], t["traits"]["conscientiousness"] = -4000, -4000
+    evs = run_to(sim, v["due"] + 2)
+    (b,) = [e for e in evs if e.kind == "breach"]
+    assert b.data["voids"] == 1 and c["state"] == "void"
+    ob, now = _engine_observer(sim)
+    mine_ = ob.situation(me["id"], now)
+    assert not ob.contracts and "promised to meet" not in mine_["you"] + " ".join(mine_["facts"])
+    assert f"{t['name']} broke a promise to you." in mine_["you"]
+
+
+def test_observer_tells_sleepers_from_an_empty_place_and_a_talk_from_one_that_parted():
+    ob = wp.Observer("ws://x/", None)
+    ob.feed(_welcome())
+    ob.feed(_m(type="events", events=[{"id": 1, "tick": 46, "kind": "talk", "origin": "rule", "actor": 0,
+                                       "data": {"with": 1, "place": "plaza"}}]))
+    # Ann and Bo awake at the plaza, still together: talking now
+    ob.feed(_m(type="tick", tick=47, events=[],
+               view=_view(48, [("plaza", False), ("plaza", False), ("woods", True), ("woods", False)])))
+    ann = ob.situation(0, 48)
+    assert "You're talking with Bo." in ann["you"] and "talking with Bo" in ann["facts"] and "talking" in ann["tags"]
+    # Di is awake in the woods with only Cy asleep there: not alone, the only one awake
+    di = ob.situation(3, 48)
+    assert di["you"].startswith("You're the only one awake at the woods.") and "alone" not in di["you"]
+    assert di["company"] == 0 and "Nobody else awake here" in di["facts"] and "Nobody else here" not in di["facts"]
+    # Bo has walked off: the talk was a moment ago, not now
+    ob.feed(_m(type="tick", tick=48, events=[],
+               view=_view(49, [("plaza", False), ("market", False), ("woods", True), ("field", False)])))
+    ann = ob.situation(0, 49)
+    assert "You spoke with Bo a moment ago." in ann["you"] and "talking" not in ann["you"]
+    assert "spoke with Bo just now" in ann["facts"] and "talking" not in ann["tags"]
+    assert ann["you"].startswith("You're alone at the plaza.")  # nobody else there at all, awake or asleep
+    assert "Nobody else here" in ann["facts"]
+    # Bo asleep beside Ann: neither talking now nor alone
+    ob.feed(_m(type="tick", tick=49, events=[],
+               view=_view(50, [("plaza", False), ("plaza", True), ("woods", True), ("field", False)])))
+    ann = ob.situation(0, 50)
+    assert ann["you"].startswith("You're the only one awake at the plaza.") and "talking" not in ann["you"]
+    assert "You spoke with Bo a moment ago." in ann["you"]
+    # long after, nothing is said of it
+    assert "Bo" not in ob.situation(0, 48 + wp.TALKING_TICKS + 1)["you"]
+    assert wp._clause_when({"at": 108, "place": "woods", "time": "dusk", "due": 114}, 48) == "in the woods at dusk today"
+    assert wp._clause_when({"at": 144 + 72, "place": "plaza", "time": "noon", "due": 144 + 78}, 48) == \
+        "at the plaza at noon tomorrow"
+    assert wp._clause_when({"due": 114}, 48) == "by bedtime today"
+
+
+def test_place_and_hour_words_mirror_the_engine():
+    from asiimov import contracts
+    assert wp.PLAN_PLACES == contracts.PLAN_PLACES and wp.PLAN_SAID == contracts.PLAN_SAID
+    from asiimov.invariants import PAID_GOOD
+    assert wp.PAID_GOOD == PAID_GOOD
+    for c in ({"at": 108, "place": "woods", "time": "dusk", "due": 114},
+              {"at": 2 * 144 + 30, "place": "market", "time": "morning", "due": 2 * 144 + 36},
+              {"at": 144 + 72, "time": "noon", "due": 144 + 78}):
+        assert wp._clause_when(c, 48) == contracts.plan_x(c, 48, said=True)

@@ -313,7 +313,7 @@ func _init() -> void:
 	check(OnboardCard.enabled({"inhabit": "3"}, true, true) and not OnboardCard.enabled({"inhabit": "3"}, false, true)
 			and not OnboardCard.enabled({"inhabit": "3", "screenshot": "x.png"}, true, true), "the arrival card shows where it shouldn't")
 	var card := OnboardCard.lines({"id": 1, "name": "Mimi Sasa", "role": "farmer"}, [], {"tick": 0, "place": "market"}, [], names, 144)
-	check(card[0][0] == "You are Mimi Sasa (farmer)." and card[-1][1] == Look.MUTED, "the arrival card's lines: %s" % [card])
+	check(card[0][0] == "You are Mimi Sasa, a farmer." and card[-1][1] == Look.MUTED, "the arrival card's lines: %s" % [card])
 
 	# the art's frozen looks and the hour's light (art.gd, world_fx.gd; tests/test_art.gd has the rest)
 	var Art = load("res://scripts/art.gd")
