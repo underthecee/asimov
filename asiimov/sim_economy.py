@@ -49,6 +49,14 @@ class Economy:
         m = (seen["tick"] % TICKS_PER_DAY) * 10
         return f" When you were at the market at {m // 60:02d}:{m % 60:02d}, it had no food."
 
+    def _goods_prices_line(self) -> str:
+        """Village goods prices shown in `_economy` when `--goods` is enabled."""
+        g = self._goods()
+        if not g:
+            return ""
+        prices = ", ".join(f"{k} {self._good_price(k)} coin" for k in sorted(g["items"]))
+        return f" Village goods prices: {prices}."
+
     def _economy(self, a: dict) -> str:
         """What any villager knows about making a living: what this role's work pays, and where food is
         sold. Not in SCHEMA (L11). At engine 5, 4B planned no work on 39% of non-farm plan-days, hungry
@@ -69,7 +77,7 @@ class Economy:
             s = f"Working at the {where} pays {WORK_WAGE} coin about every {hours} hours."
         # "open at all hours": at engine 6, 4B answered "wait" to 0.195 of deliberations, some citing a
         # closed market, which never exists (T1j).
-        return s + f" Food costs {self._price()} coin and is sold only at the market, which is open at all hours."
+        return s + f" Food costs {self._price()} coin and is sold only at the market, which is open at all hours." + self._goods_prices_line()
 
     # ------------------------------------------------------------------ work and its yield
     def _harvest(self, a: dict) -> int:
@@ -936,11 +944,11 @@ class Economy:
             self._note(donor, f"{a['name']} ate from my food")
 
     # ------------------------------------------------------------------ buying and alms
-    def _buy(self, a: dict, eid: int, owes: int = 0) -> tuple[bool, str]:
+    def _buy(self, a: dict, eid: int, owes: int = 0, minimum: int = 0) -> tuple[bool, str]:
         """Buy at the market: the meals left today that the agent doesn't carry, and a working adult
         also what the family's children and elders still lack, which they then eat from the household
         (see _eat). Capped by coin and stock. `owes` (contract-1, Contracts._fetch): food it has promised and
-        doesn't hold, bought on top of those."""
+        doesn't hold, bought on top of those. `minimum`: explicit `buy_food` buys at least 1 even if held."""
         if a["place"] != "market":
             self._receipt(a, eid, "buy_food", False, "not at market")
             return False, "not at market"
@@ -951,8 +959,9 @@ class Economy:
             del orders[str(a["id"])]  # its own trip uses it up; a possessed body's never fills it
         if order is not None and (order["event"] != eid or self._possessed(a)):
             order = None  # any other buy (a plan's, a deliberation's, a player's) is an ordinary one
-        want = self._buy_want(a) + owes if order is None else 0
-        alms = self._alms(a, price, eid) if want > 0 else None  # only for a buy that would take food (review on #51)
+        need = self._buy_want(a) + owes if order is None else 0
+        alms = self._alms(a, price, eid) if need > 0 else None  # only for a buy that would take food (review on #51)
+        want = max(minimum, need) if order is None else 0
         if self.state["market_food"] <= 0 or a["inv"]["coin"] < price:
             why = "no stock" if self.state["market_food"] <= 0 else "no coin"  # both: the stock is what failed
             if why == "no stock":
@@ -1013,4 +1022,4 @@ class Economy:
     # verbs-1: the handlers the verb table names, each called as handler(body, act event, action, target). One
     # a mind may use returns the step it starts (an override, or an intent's first step), or None.
     def _do_buy(self, a: dict, eid: int, action: str, target):
-        self._buy(a, eid)
+        self._buy(a, eid, minimum=1)

@@ -94,6 +94,7 @@ import json
 import re
 
 from . import calls, claims as claim_rules
+from .goods import carried as goods_carried
 from .memory import _fit_lines, core_section, days_named, name_days, prompt_hash, recall_slot, render_files, shown_relationships, tokens
 from .facts import Between, broken, comes_owed
 from .minds import MindRequest
@@ -1052,6 +1053,14 @@ class Living:
         """turns-later: whether a life call of `a`'s is out (filed, not landed): it files no other turn till it lands."""
         return any(k.split(":")[0] == str(a["id"]) for k in self.state.get("living_out", {}))
 
+    def _turn_pending(self, a: dict) -> bool:
+        """turns-later: a living turn of `a`'s lands at this tick's commit; hold routine departures and bedtime
+        for this tick so `a` doesn't walk away or fall asleep before its own turn lands."""
+        if self._possessed(a):
+            return False
+        f = self.state.get("living_out", {}).get(f"{a['id']}:{ATTEMPT['turn']}")
+        return bool(f) and f.get("due") == self.state["tick"]
+
     def _life_fly(self) -> list:
         """turns-later (Steering 2026-12-11 04:52Z, plan/living-turns-off-path-design.md; PR B of the split): called only
         by Sim._commit. Sends this tick's turn and dawn calls at once and keeps each in state["living_out"] (its
@@ -1114,6 +1123,10 @@ class Living:
                                  extra={"kept": ctx["fired"]["event"]} if ctx["fired"] is not None else None)
         self._turn_apply(a, eid, out, ctx)
 
+    def _life_goods(self, a: dict) -> list:
+        """Goods words shown in `_life_head` when carried."""
+        return goods_carried(a["inv"])
+
     def _life_head(self, a: dict, view: dict) -> str:
         from .sim import carry_words
         agents, tick = self.state["agents"], self.state["tick"]
@@ -1123,7 +1136,7 @@ class Living:
         here = ", ".join(f"{agents[p['id']]['name']} ({p['role']}" + (", asleep" if agents[p["id"]]["asleep"] else "") + ")"
                          for p in view["present"][:12])
         return (f"{claim_rules.day_name(tick, TICKS_PER_DAY)}, {m // 60:02d}:{m % 60:02d}. {where} "
-                f"Hunger {a['needs']['hunger']}/1000. You carry {carry_words(a['inv']['food'], a['inv']['coin'])}.\n"
+                f"Hunger {a['needs']['hunger']}/1000. You carry {carry_words(a['inv']['food'], a['inv']['coin'], goods=self._life_goods(a))}.\n"
                 f"Here with you: {here or 'nobody'}.")
 
     # ------------------------------------------------------------------ dawn

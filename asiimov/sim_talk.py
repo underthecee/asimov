@@ -14,6 +14,7 @@ from .claims import COME_ASK, asks_come, day_name
 from .contracts import OWE_NOTHING
 from .facts import Between, asks_by, comes_owed
 from .goods import bare
+from .interpret import PLACE_WORDS, home
 from .memory import assemble_decide, prompt_hash
 from .minds import MindRequest
 from .sim_base import (
@@ -706,6 +707,19 @@ class Talk:
         self._buy_back(x, t, rid, q["gift"])
         return rid
 
+    def _note_place(self, place: str | None, viewer: dict, other: dict | None = None) -> str:
+        """Human-readable place phrase for event notes: never raw `home_N` keys."""
+        if not place:
+            return "out in the open"
+        if place in PLACE_WORDS:
+            return f"at {PLACE_WORDS[place]}"
+        if place == viewer["home"]:
+            return "at home"
+        if other is not None and place == other["home"]:
+            return f"at {home(other['name'])}"
+        owner = next((x for x in self.state["agents"] if x["home"] == place), None)
+        return f"at {home(owner['name'])}" if owner is not None else f"at the {place}"
+
     def _meet(self, a: dict, b: dict, eid: int):
         """A sought-out meeting: like a talk, but chosen, so it always happens once both are there."""
         mid = self._emit("meet", "rule", a["id"], {"with": b["id"], "place": a["place"]}, [eid])
@@ -713,8 +727,8 @@ class Talk:
             x["needs"]["loneliness"] = _clamp(x["needs"]["loneliness"] - 200)
             r = self._met(x, y["id"])
             r["affinity"] = min(1000, r["affinity"] + 20)
-        self._note(a["id"], f"went to see {b['name']} at the {a['place']}")
-        self._note(b["id"], f"{a['name']} came to see me at the {a['place']}")
+        self._note(a["id"], f"went to see {b['name']} {self._note_place(a['place'], a, b)}")
+        self._note(b["id"], f"{a['name']} came to see me {self._note_place(a['place'], b, a)}")
         self._close_contact(a, b, mid)
 
     def _give(self, a: dict, b: dict, do: str, eid: int, n: int | None = None, cites=(), pay: bool = False) -> int:
@@ -874,8 +888,8 @@ class Talk:
                     rr = self._rel(x, int(k.split(":")[1]))
                     rr["affinity"] = max(-1000, rr["affinity"] - 150)
                     rr["cause"] = tid
-                self._note(aid, f"talked with {b['name']} at the {place}")
-                self._note(b["id"], f"talked with {a['name']} at the {place}")
+                self._note(aid, f"talked with {b['name']} {self._note_place(place, a, b)}")
+                self._note(b["id"], f"talked with {a['name']} {self._note_place(place, b, a)}")
                 if self._betweening():  # contract-3: one short of food today may ask the other, by rule
                     self._between_talk(a, b, tid)
 

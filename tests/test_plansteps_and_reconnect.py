@@ -242,17 +242,53 @@ def verify_trial(tmp_path, seed, order, **flags):
 
 
 def test_reserved_pair_waits_only_for_the_filed_turn(tmp_path):
-    run = trial(tmp_path / "pair", 17, "id", plan_steps=True)
-    run.advance(202)
-    sim = run.sim
-    trigger = next(e for e in sim.events if e.kind == "trigger" and e.data["when"] == "step" and e.tick == 201)
+    pop = generate_population(1, 16)
+    for a in pop["agents"]:
+        a["start"].update(coin=40, food=40)
+        a["cognition"]["deliberation_threshold"] = 800
+        a["rhythm"].update(chronotype_min=0, jitter_max_min=0)
+    by_fam = {}
+    for a in pop["agents"]:
+        by_fam.setdefault(a["family"], a["id"])
+    a0, a1, a2 = [by_fam[f] for f in sorted(by_fam)[:3]]
+    cfg = living_stake(pop, 1, [a0, a1, a2], "wants", plan_steps=True)
+    pop["stakes"] = {**DEFAULT_STAKES, "living": dict(cfg, max_turns=20)}
+
+    class PairMind(StubMind):
+        def decide(self, req):
+            if req.kind == "plan":
+                if req.agent_id == a1:
+                    return reply(plan=[dict(activity="socialize", start_h=0, end_h=11),
+                                       dict(activity="home", start_h=11, end_h=24)])
+                return reply(plan=[dict(activity="socialize", start_h=0, end_h=24)])
+            if req.kind == "deliberate" and req.view["occasion"]["why"] == "fire":
+                if req.agent_id == a2:
+                    return reply(action="wait", goal="check in", then=[dict(do="seek", target=a0)])
+                if req.agent_id == a0:
+                    return reply(action="wait", goal="check in", then=[dict(do="seek", target=a1)])
+                return reply(action="wait")
+            if req.kind == "turn" and req.view["life"]["why"] == "step":
+                name = req.view["life"]["who_name"]
+                return reply(action="proceed", target=name, say_to=name, say="How are you?")
+            return super().decide(req)
+
+    sim = Sim(1, 16, PairMind(), genesis=pop)
+    check = Checker(sim)
+    # 63: a2 gets fire (seek a0 -> reserve/trigger at 64, lands 65). 64: a0 gets fire (seek a1 -> trigger at 65, lands 66).
+    acts = {
+        63: [dict(kind="fire", family=pop["agents"][a2]["family"])],
+        64: [dict(kind="fire", family=pop["agents"][a0]["family"])],
+    }
+    for tick in range(66):
+        assert check.step(acts.get(tick, [])) == []
+    trigger = next(e for e in sim.events if e.kind == "trigger" and e.data["when"] == "step" and e.tick == 65 and e.actor == a0)
     busy, = [e for e in sim.events if e.kind == "receipt" and e.parents[1:] == [trigger.id]]
     assert busy.data == dict(action="say", ok=False, why="busy", to=trigger.actor)
     it = sim.state["agents"][trigger.actor]["intent"]
     assert it.pop("step_turn") == trigger.id
     assert wants_violations(sim)
     it["step_turn"] = trigger.id
-    run.advance(203)
+    assert check.step([]) == []
     wait, = [e for e in sim.events if e.kind == "step_wait"]
     assert wait.parents == [trigger.id] and wait.tick == trigger.tick + 1 and wait.actor == trigger.data["who"]
     assert any(e.kind == "intent_step" and e.parents == trigger.parents for e in sim.events)
@@ -264,7 +300,7 @@ def test_reserved_pair_waits_only_for_the_filed_turn(tmp_path):
     sim.events.append(replace(wait, id=len(sim.events)))
     assert wants_violations(sim)
     sim.events.pop()
-    run.finish()
+    sim.finish()
     assert replay(sim.events).state_hash() == sim.state_hash()
 
 
@@ -309,10 +345,10 @@ def test_four_days(tmp_path, seed, order, steps, proactive):
     assert any(e.kind == "trigger" and e.data.get("when") == "step" for e in events) == steps
     if (seed, order, steps, proactive) == (17, "id", False, False):
         assert log_digest_as((tmp_path / "full/events.jsonl").read_bytes(), "135") == (
-            "d58ea433010c1922f9f6b54e63479c0476f5974cc62b776e1a0a628aba7a4902")
+            "6494886e6ebfcee09fd564f4f2fa279c81ccaea08b90f24b6fc49fad1a703b66")
 
 
-@pytest.mark.usefixtures("no_displaced")
+@pytest.mark.usefixtures("no_displaced", "no_engine_143")
 def test_engine_135_both_keys_off(tmp_path):
     # Engine 135: fetching promised food preempts a discretionary step at tick 354 with both keys off.
     verify_trial(tmp_path, 17, "id", plan_steps=False, proactive=False)

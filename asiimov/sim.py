@@ -334,7 +334,7 @@ def deliberate_ask(offer, price: int = FOOD_PRICE) -> str:
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "142"  # core-v2 enables declared villager acts by default; drop OFF_LIST from declared where menu
+ENGINE_VERSION = "143"  # hold in-flight living turns through commit, readable home notes, goods prices in _economy and player buy_food
 # 133 = Breach voids, a breach names the meeting clause it leaves void.
 # 132 = R4, a villager says back a newly booked promise while the conversation is still current.
 # 131 (automatic, main + 1 at merge; provisional, after held body = 130) = player symmetry, the player's own give pays what its body owes; Steering 2026-12-11 16:15Z (plan/three-cores-steering.md), keyed on nothing, after part B (whose rule Steering made general at 16:13Z, however the give arose). The player's give, by chip or by a typed line the `hands` reading reads as a gift made now, of a good its body owes the one it hands it to is paid toward that debt as a villager's is (Contracts._pay): the debt `settle` would pick of that good; partial payments add up; what is past it is a gift. A typed give of exactly what `settle` would hand stays that settle (typed-acts' rule, Steering 2026-12-10 14:52Z), its outcome as before. A line read as paying something back (`owed` yes) still moves nothing (its read failed). The listener's answer says what paid the debt, in the ledger's words (sim_typed.gift_said: how much, toward which promise's goods, what is still owed, what past it is a gift): a typed give's, a typed settle's (its tail said "handed you" before) and a chip's that the words after it speak of. invariants.Debts follows two-way clauses and broken promises to come too, so Debts.settle is settle's pick from the log: paid_violations holds a typed give of exactly settle's goods to that settle, and typed_violations leaves a paid give's ledger rule to it. Part B's first cut kept a held body's give a gift.
@@ -1544,7 +1544,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             # while another call of its is in flight
             # free-body: a body a player holds free has no bedtime
             if (tick >= a["sleep_tick"] or a["needs"]["fatigue"] >= 1000) and not self._owes_answer(a) \
-                    and flight is None and not self._free(a):
+                    and flight is None and not self._free(a) and not self._turn_pending(a):
                 if a["place"] == a["home"]:
                     self._sleep(a, occupancy)
                     self._branch[a["id"]] = "falling asleep"
@@ -1919,6 +1919,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         else:
             (activity, place), parent = self._step_activity(a, step), holder["event"]
         if place != self._dest(a) and (a["id"] in self._spoken or self._owes_answer(a)
+                                       or step is None and self._turn_pending(a)
                                        or step is None and activity != "work" and self._wait_for_step(a)):
             # hold-2: a line typed to it while it stood in reach lands at this tick's fixed point. It doesn't set off
             # first (the AI playtest lost 2 lines of 14 to a listener whose turn came before the speaker's); the line's
