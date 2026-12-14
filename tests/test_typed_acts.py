@@ -23,6 +23,7 @@ from asiimov.sim_typed import (GIVES, HANDS_ACTS, HANDS_ATTEMPT, HANDS_COUNT, HA
                                YESNO_ATTEMPT, YESNO_VALUES, hands_gives, hands_prompt, hands_read, yesno_prompt,
                                yesno_read)
 import test_contracts as C
+from test_intents import deliberate_now
 from test_relay import of
 from test_talk1 import hold
 
@@ -79,11 +80,10 @@ def asked(talk=BOTH, mind=None, action="ask_food"):
                 if not (sim._together(a, b) and not a["asleep"] and not b["asleep"]):
                     break
                 b["inv"]["food"], a["inv"]["coin"] = 5, 50
-                a["override"] = None
                 a["supplied"] = {n: sim.state["tick"] // TICKS_PER_DAY for n in sim._trade_needs(a)}  # no supply run
-                a["intent"] = {"goal": "get food", "steps": [{"do": action, "target": b["id"]}], "i": 0,
-                               "event": next(e.id for e in sim.events if e.kind == "possess"),
-                               "tick": sim.state["tick"], "left": 6}
+                steps = [{"do": action, "target": b["id"]}]
+                deliberate_now(sim, a, {"action": "wait", "goal": "get food", "then": steps})
+                assert a["intent"]["steps"] == steps
                 for x in (a, b):
                     x["sleep_tick"] = sim.state["tick"] + 400
                 assert check.step([]) == []  # A's step asks; the ask waits on the player

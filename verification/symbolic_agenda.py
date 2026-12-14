@@ -82,7 +82,7 @@ def _properties(source, inputs, kinds):
         "AG1": z3.And(z3.Implies(z3.Or(verdict == ag.DISPLACE, verdict == ag.PREEMPT), g <= reach),
                        z3.Implies(verdict == ag.REPLACE, z3.And(g == ag.HOLD, holds == 1))),
         "AG2": (verdict == ag.PREEMPT) == z3.And(g == ag.DISCRETIONARY, reach >= ag.DISCRETIONARY, preempts == 1),
-        "AG3": z3.Implies(g == ag.FREE, verdict == ag.TAKE),
+        "AG3": (verdict == ag.TAKE) == (g == ag.FREE),
         "AG4": z3.Implies(z3.And(admitted, reach < ag.ABSOLUTE), higher != ag.REFUSE),
         "AG5": z3.Implies(z3.And(admitted, holds == 0, g > ag.FREE), lower != ag.REFUSE),
         "AG6": z3.And(verdict >= 0, verdict <= 4),
@@ -113,6 +113,7 @@ def check_actual():
         check(name, prop, z3.unsat)
     for old, new, name in (("g <= reach", "g <= reach + 1", "AG1"),
                            ("g == DISCRETIONARY and preempts == 1", "g == DISCRETIONARY", "AG2"),
+                           ("return DISPLACE", "return TAKE", "AG3"),
                            ("g == HOLD and holds == 1", "g == HOLD", "AG1")):
         if source.count(old) != 1:
             raise ValueError(f"cannot plant control {old}")
@@ -120,4 +121,4 @@ def check_actual():
         check(f"{name} control: {new}", _properties(mutant, inputs, ag.KINDS)[name], z3.sat)
     kinds = tuple(replace(k, reach=ag.BINDING) if k.name == "tell" else k for k in ag.KINDS)
     check("AG7 control: tell.reach = BINDING", _properties(source, inputs, kinds)["AG7"], z3.sat)
-    return len(results) == 11 and all(r["result"] == "PASS" for r in results), results
+    return len(results) == 12 and all(r["result"] == "PASS" for r in results), results

@@ -43,6 +43,7 @@ class Grant:
     kind: str
     verdict: int
     was: int
+    displaced: tuple[int, str] | None = None  # rule holder and kind, captured before the end hook
 
 
 def guard_of(ov) -> int:
@@ -110,7 +111,7 @@ KINDS = (
     Kind("stall_buy", "rule", "routine", ("shop",), ("receipt",), "good",
          displaced="lost", writers=("sim_economy:_goods_due",)),
     Kind("winter_stock", "rule", "survival", ("shop",), ("stock",), "stock",
-         reach=ABSOLUTE, displaced="lost", writers=("sim_economy:_stock_for_winter",), legacy="F3/F4"),
+         reach=DISCRETIONARY, preempts=1, writers=("sim_economy:_stock_for_winter",)),
     Kind("neighbor", "rule", "choice", ("seek", "avoid") + GIFTS, ("sick_news",), None,
          reach=ABSOLUTE, displaced="lost", writers=("sim_sickness:_neighbor_resolve",), legacy="B5"),
 )

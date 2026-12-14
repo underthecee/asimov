@@ -358,18 +358,19 @@ class Hostile(StubMind):
 @pytest.mark.parametrize("seed", [1, 2, 3])
 @pytest.mark.parametrize("talk", [PRIVATE, {"consent": "private"}, {"typed": 1}], ids=["private", "chips", "nature"])
 def test_hostile_minds_and_lines_keep_every_invariant_and_replay_exactly(seed, talk):
-    """spec §4: hostile minds and a hostile player's lines over two days and a half. The ledgers, the deal invariant
+    """spec §4: hostile minds and a hostile player's lines over six days. The ledgers, the deal invariant
     (every deal cites the listener's own earlier yes to this speaker) and replay hold; with no typed gives, a line
     with no chip never moves food. A day and a half until pace-1 (engine 36) moved the day's calls and seed 3's one
     typed deal with them; the run is longer now so that seeds 2 and 3 each still end in one (Steering 21:40Z: the
     floor stays, the fuzz grows). hold-2 moved seed 3's again (a line typed to a listener about to set off now
     lands: "target not here" fell from 22 to 7 over the three seeds), so it grows to four days and a half, where
-    all three seeds end in one and seed 1 needs no exemption."""
+    all three seeds end in one and seed 1 needs no exemption. With 139's winter-stock deferral (B1), seed 3's first
+    typed deal lands on day six."""
     sim, me, to = world(Hostile(seed), dict(talk), seed=seed)
     r = random.Random(seed)
     check = Checker(sim)
     texts = INJECTIONS + ["Could you spare some food?", "#3 says hi", "x" * S.SAY_MAX]
-    for i in range(4 * TICKS_PER_DAY + TICKS_PER_DAY // 2):
+    for i in range(6 * TICKS_PER_DAY):
         ag = sim.state["agents"]
         here = [o["id"] for o in ag if o["id"] != me and o["place"] is not None and o["place"] == ag[me]["place"]
                 and not o["asleep"]]

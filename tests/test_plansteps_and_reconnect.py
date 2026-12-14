@@ -308,9 +308,16 @@ def test_four_days(tmp_path, seed, order, steps, proactive):
     assert any(e.kind == "intent_set" for e in events)
     assert any(e.kind == "trigger" and e.data.get("when") == "step" for e in events) == steps
     if (seed, order, steps, proactive) == (17, "id", False, False):
-        # Engine 135: fetching promised food preempts a discretionary step at tick 354 with both keys off.
         assert log_digest_as((tmp_path / "full/events.jsonl").read_bytes(), "135") == (
-            "35c2fb1f17b7f58ab867be4e4eaf4061b9d7eea3c7e4632685b1e821cf1dcc2d")
+            "d58ea433010c1922f9f6b54e63479c0476f5974cc62b776e1a0a628aba7a4902")
+
+
+@pytest.mark.usefixtures("no_displaced")
+def test_engine_135_both_keys_off(tmp_path):
+    # Engine 135: fetching promised food preempts a discretionary step at tick 354 with both keys off.
+    verify_trial(tmp_path, 17, "id", plan_steps=False, proactive=False)
+    assert log_digest_as((tmp_path / "full/events.jsonl").read_bytes(), "135") == (
+        "35c2fb1f17b7f58ab867be4e4eaf4061b9d7eea3c7e4632685b1e821cf1dcc2d")
 
 
 def test_decline_speaks_without_moving_goods(tmp_path):

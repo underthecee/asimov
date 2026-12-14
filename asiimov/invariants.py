@@ -7,7 +7,7 @@ violation strings instead of raising, so a long run can report every one it hits
 import json
 from collections import Counter
 
-from . import agenda, calls, declare, records
+from . import agenda, calls, declare, intents, records
 from .memory import contract_ancestors
 
 from .claims import COME_ASK, CUT, RANK, WORDS, day_number, refused_x, words
@@ -1719,6 +1719,21 @@ def agenda_violations(sim: Sim, supplied=None) -> list[str]:
         if "reserved" in ov or "step_turn" in ov:
             out.append(f"A4 agent {aid} intent fields on override {ov}")
     return out
+
+
+def intent_violations(sim: Sim, carry: dict | None = None) -> list[str]:
+    """A6. Every unclosed intent_set must still be held, including one replaced in its first tick."""
+    c = carry if carry is not None else {}
+    opened = c.setdefault("open", {})
+    for e in sim.events[c.get("n", 0):]:
+        if e.kind == "intent_set":
+            opened[e.id] = e.actor
+        elif e.kind in intents.ENDS and e.parents and opened.get(e.parents[0]) == e.actor:
+            opened.pop(e.parents[0], None)
+    c["n"] = len(sim.events)
+    agents = sim.state["agents"]
+    return [f"A6 agent {aid} lost intent_set {eid} without an end" for eid, aid in opened.items()
+            if (agents[aid]["intent"] or {}).get("event") != eid]
 
 
 def state_violations(sim: Sim) -> list[str]:
@@ -3870,6 +3885,7 @@ class Checker:
         self._cause: dict = {}  # Phase 4 step 1: the promises put to villagers and decided (cause_violations)
         self._declared: dict = {}
         self._supplied_intents: dict = {}
+        self._intents: dict = {}
         self._acts: dict = {}  # Phase 4 step 2: the decisions on acts (acts_violations)
         self._stride: dict = {}  # stride-1: what the held body has kept of its real-time walking (stride_violations)
         self.things = Things(sim)  # things-1: the ledger of things, followed from the log
@@ -3948,6 +3964,7 @@ class Checker:
                 for e in new if e.kind == "purse" and e.data["keep"] != self._price]         # in force this step
         out += state_violations(sim)
         out += agenda_violations(sim, self._supplied_intents)
+        out += intent_violations(sim, self._intents)
         out += slot_violations(sim)
         if sim.state.get("stakes", {}).get("memory", {}).get("records"):
             out += records_violations(sim, self._records)

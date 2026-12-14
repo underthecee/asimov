@@ -251,7 +251,10 @@ def test_winter_stock_trip_is_not_preempted_by_held_tell():
     today = sim.state["tick"] // TICKS_PER_DAY
     sim._winter = lambda d: d in (today + 1, today + 2)
     courier["inv"]["coin"] = max(courier["inv"]["coin"], 40)
-    sim.state["market_food"] = 200
+    sim.state["market_food"] = 3 * 2 * len(sim.state["agents"])  # two winter days for everyone, even the last buyer
+    hold = courier["override"]
+    assert hold["talk"] and courier["relays"]
+    free_at = sim.state["tick"] + hold["left"]
     n0 = len(sim.events)
     check = Checker(sim)
     while sim.state["tick"] < (today + 1) * TICKS_PER_DAY - 1 and not courier["asleep"]:
@@ -267,6 +270,10 @@ def test_winter_stock_trip_is_not_preempted_by_held_tell():
     tolds = [e for e in mine if e.kind == "told"]
     assert buys and dues and tolds
     assert buys[0].id < dues[0].id < tolds[0].id
+    assert len(stocks) == 1 and stocks[0].tick == free_at
+    assert buys[0].parents[0] == stocks[0].id and buys[0].tick // TICKS_PER_DAY == today
+    assert buys[0].data["stock"] == 1 and buys[0].data["food"] == stocks[0].data["order"]
+    assert not [e for e in mine if e.kind == "displaced" and e.parents[0] in (hold["event"], stocks[0].id)]
 
 
 def test_bug2_pending_ask_terms_and_mind_answer_awareness(tmp_path, monkeypatch):

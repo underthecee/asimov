@@ -328,6 +328,7 @@ GOLDEN = {"1": "fa6d1e9898c97fe570590e1ad322d952375b2941c4828001b5ea933c6e4d369b
           "109": "6be50828d529e2cb8aec43a14a1509714504b6dab0e9c4d957c066064daf0c47",  # the release fault (provisional, after quote-stands 108): a started step ends with its hold; this world releases no body mid-step, so only the name differs from 108
           "112": "03e4c8d9857190f22b00f9eb0228d8adb5a6cfdbec55858005a550cb4cb8e18b",  # the refused gift (after unasked food 111): a line read as a gift gets no food-ask decision; this world types no line, so only the name differs from 111
           "114": "1bef2dcd092201d2c678f3cca686b186a7afb6e19170ea0b2e85a7ebddc1d814",  # interpret step 1, the shadow reading (after core-outcome 113): one reading of each player line and each reply to the player, landed two ticks on as a mind event that moves nothing (talk key `interpret`, off): this world has no such key, so only the name differs from 113 (checked: with the name set back to 113 it hashes 113's)
+          "139": "e24b6d34247899871baa326f2f538e23ccad3f91f74996ef154e5a913ec5d668",  # agenda (5A-2): winter stock defer/refile, sick intent_dropped, displaced rule events (3 supply->intent here)
           "138": "e64d58e27de9638c348f709f62987099e03db9fc26111e8140c4b9d50412dd0f",  # declare off: name only
           "137": "91cb82567c0cfd009bf26cefb1d3430ac3dba9606ff16335fe82a583bb5d4330",  # records off: name only
           "136": "7867bc9bf5c889401520f42a15992f28cdfd78fa32fcf1767bb60fa4a2cd9927",  # typed standing, relay preemption, observers after apply, movement during reflection
@@ -386,6 +387,14 @@ GOLDEN_CORE_V2 = {
                     "7b6b76662d4bc95c482a4fe3fe4e503663542d938cf8df398c1e0f9565376ca2",
                     "4ce5b6f09fde7f41e0a6aedce10d00fb344e0a15cd23ad1873286d1392e026fe"),
         "core-v2+records": ("b66464ecb5d316df7368faf7fd3aee3b8a5e26a6e1c3aec3cff3d15f2cc0869d",
+                            "f690f8be5593ee83cb4429a088244070ad2d2b71d1eadaaa7979257f75cb21ab",
+                            "f317fedaea26d440f99671186f498896748c87c25b24ef52f26b0eb5a2c6d4ec"),
+    },
+    "139": {
+        "core-v2": ("bb1a6d51d23b7bb0c5df915e10aa01493593a8fed6b60940ec3348a1425b4655",
+                    "7b6b76662d4bc95c482a4fe3fe4e503663542d938cf8df398c1e0f9565376ca2",
+                    "4ce5b6f09fde7f41e0a6aedce10d00fb344e0a15cd23ad1873286d1392e026fe"),
+        "core-v2+records": ("877f58b9af7199243c28e51a0207ed5f74762f462df990981ed6c2923ab45b30",
                             "f690f8be5593ee83cb4429a088244070ad2d2b71d1eadaaa7979257f75cb21ab",
                             "f317fedaea26d440f99671186f498896748c87c25b24ef52f26b0eb5a2c6d4ec"),
     },

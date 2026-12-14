@@ -141,7 +141,7 @@ function involved(e) {
 const CAT = {
   mind: k => k.startsWith("mind_"),
   social: k => ["talk", "meet", "snub"].includes(k),
-  acts: k => ["receipt", "intent_set", "intent_done", "intent_failed", "intent_dropped", "plan_receipt"].includes(k),
+  acts: k => ["receipt", "displaced", "intent_set", "intent_done", "intent_failed", "intent_dropped", "plan_receipt"].includes(k),
   world: k => ["fire", "spoil", "genesis", "end", "checkpoint"].includes(k),
   routine: k => ["activity", "wake", "sleep", "eat", "produce", "sell", "intent_step", "day_rhythm"].includes(k),
 };
@@ -178,6 +178,7 @@ function describe(e) {
     case "intent_done": return `${a} finished their intention (${esc(d.steps)} step(s))`;
     case "intent_failed": return `${a}'s intention failed at ${esc(d.do)}: ${esc(d.why)}`;
     case "intent_dropped": return `${a} dropped their intention (${esc(d.why)})`;
+    case "displaced": return `${a} switched from ${esc(d.kind)} to ${esc(d.by)}`;
     case "mind_plan":
       if (!o || !Array.isArray(o.plan)) return `${a} planned the day` + rawFallback();
       return `${a} planned: ` + (o.plan.map(b => b && typeof b === "object" ? `${esc(b.activity)} ${esc(b.start_h)}–${esc(b.end_h)}h` : esc(JSON.stringify(b))).join(", ") || "nothing");

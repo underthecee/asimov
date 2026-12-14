@@ -253,7 +253,7 @@ def test_a_remedy_is_of_use_to_every_working_adult_and_they_keep_their_last():
     assert r.data["why"] == "gave" and kid["inv"]["remedy"] == 1
 
 
-def test_a_goods_world_with_no_player_is_engine_87s_but_the_name():
+def test_a_goods_world_with_no_player_is_engine_87s_but_the_name(before_139):
     """Steering 13:25Z, point 4. The same world (seed 3, 25 villagers, 3 days, goods.DEFAULTS, no player) run on main
     at engine 87 (93eef55) hashed to this with the genesis' engine name blanked: step 2a moves only worlds a player
     is in. (The world with no goods is test_world's golden pin.)"""
@@ -266,8 +266,11 @@ def test_a_goods_world_with_no_player_is_engine_87s_but_the_name():
         if d["kind"] == "genesis":
             d["data"]["engine"] = "X"
         rows.append(json.dumps(d, sort_keys=True))
-    assert hashlib.sha256("\n".join(rows).encode()).hexdigest() == \
-        "e6f284efeadf7bab3e30cf5d1e365b9a7a812d1a7ebc63c5a68cbbf290d52605"
+    digest = hashlib.sha256("\n".join(rows).encode()).hexdigest()
+    if before_139:
+        assert digest == "e6f284efeadf7bab3e30cf5d1e365b9a7a812d1a7ebc63c5a68cbbf290d52605"
+    else:
+        assert digest == "4a4dc3ece686289200449f1a01bcea05ba654e25e3604317436a5950df3422ab"
 
 
 # ------------------------------------------------------------------ a played world stays whole
