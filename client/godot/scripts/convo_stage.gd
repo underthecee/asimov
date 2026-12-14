@@ -685,6 +685,35 @@ func close() -> void:
 		ctl.sfx.play("talk_close")
 
 
+func reset() -> void:
+	## Wipe per-session conversation history and caches when a new welcome starts the session over.
+	heard.clear()
+	sent.clear()
+	_sent_ver += 1
+	_thread_key = ""
+	_chip_key = ""
+	_strip_key = ""
+	_face_key = ""
+	_sig = []
+	_sig_view = null
+	_sig_at = -1.0
+	_was_thinking = false
+	_their_n = -1
+	starters = []
+	_gone_at = -1.0
+	if _thread != null:
+		_thread.text = ""
+	if _strip != null:
+		_strip.text = ""
+	if _strip_box != null:
+		_strip_box.visible = false
+	if visible and ctl != null and ctl.client != null:
+		if target_id == int(ctl.client.me.get("id", -1)):
+			close()
+		elif not ctl.client.view.is_empty() and target_id >= 0:
+			_refresh()
+
+
 func _hold_chat() -> void:
 	## The chat line moves into the stage's foot as a clean bottom-hairline rail; the log stays in the thread.
 	var chat: Control = ctl.ui["chat"]
@@ -775,12 +804,19 @@ func _process(_delta: float) -> void:
 		_thinking.modulate.a = 0.6 + 0.4 * sin(now * 4.0)
 
 
+func _welcome_ver() -> int:
+	if ctl == null:
+		return 0
+	var n = ctl.get("_welcome_n")
+	return int(n) if n != null else 0
+
+
 func _signature() -> Array:
 	var v: Dictionary = ctl.client.view
 	return [target_id, int(v.get("tick", -1)), ctl.client.seen_events.size(), heard.size(), ctl.promises_at,
 			str(ctl.pending.get("id", "")), ctl.pending.is_empty(), ctl.offer_out.size(), _awaiting().has(target_id), ctl.e_items.size(), ctl.e_head,
 			ctl.e_sofar, str(ctl.armed.get("action", "")), int(ctl.armed.get("target", -2)), ctl.hearers().has(target_id),
-			str(ctl.doing.get(target_id, "")), _sent_ver, bool(ctl.get("words_only"))]
+			str(ctl.doing.get(target_id, "")), _sent_ver, bool(ctl.get("words_only")), _welcome_ver()]
 
 
 func _awaiting() -> Dictionary:
@@ -811,7 +847,8 @@ func _refresh() -> void:
 	var seen: Array = ctl.client.seen_events
 	var recent: Array = seen.slice(maxi(0, seen.size() - 200))
 	expr = expr_for(waiting, sub, v.get("asks", []), recent, them, me_id, now)
-	var key := "%d|%d|%d|%d|%d|%d" % [them, seen.size(), heard.size(), ctl.promises_at, _sent_ver, now]
+	var wel := _welcome_ver()
+	var key := "%d|%d|%d|%d|%d|%d|%d" % [wel, them, seen.size(), heard.size(), ctl.promises_at, _sent_ver, now]
 	if key != _thread_key:
 		_thread_key = key
 		_thread.text = "\n".join(_thread_lines(them))
@@ -819,7 +856,7 @@ func _refresh() -> void:
 		if _their_n >= 0 and n > _their_n:
 			print("convo: reply %d" % them)  # web_convo_smoke.js waits on it: an answer, not just your line gone
 		_their_n = n
-	var skey := JSON.stringify([them, now, ctl.promises_at])
+	var skey := JSON.stringify([wel, them, now, ctl.promises_at])
 	if skey != _strip_key:
 		_strip_key = skey
 		var plines := Promises.lines(sub, me_id, ctl.names, now)

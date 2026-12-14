@@ -1024,6 +1024,17 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 	asked = {}
 	awaiting_reply = {}
 	pending = {}
+	offer_out = {}
+	heard_recent = []
+	bubbles = []
+	last_said = {}
+	doing = {}
+	armed = {}
+	e_items = []
+	e_head = ""
+	e_sofar = ""
+	deal = {}
+	deal_tick = -1
 	chat_lines.clear()
 	chat_at = -99.0
 	if ui.has("chat_log"):
@@ -1048,6 +1059,8 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 	walk_place = m["view"].get("place")
 	_refresh_inhabit()
 	_update_thread(true)
+	if convo != null:
+		convo.reset()
 	# the backlog follows the welcome in chunks (_on_events catches up on the first); with none, this does
 	get_tree().create_timer(1.0).timeout.connect(_catch_up_for.bind(_welcome_n))
 	if game and ui.has("talk_line"):
@@ -1058,7 +1071,14 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 		orient_at = Time.get_ticks_msec() / 1000.0
 	if arc != null:
 		arc.take_view(m["view"], int(m["world"]["me"]["id"]))
-		journal.take_view(m["view"], int(m["world"]["me"]["id"]), names)
+		if journal != null:
+			journal.heard_log.clear()
+			journal._taken.clear()
+			journal._heard_keys.clear()
+			journal.people.clear()
+			journal._key = ""
+			journal._last_prices = {}
+			journal.take_view(m["view"], int(m["world"]["me"]["id"]), names)
 		_take_prices(m["view"])
 		arc.arrive(str(m["world"]["me"]["name"]))
 

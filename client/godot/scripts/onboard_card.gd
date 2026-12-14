@@ -156,7 +156,7 @@ static func lines(me: Dictionary, family: Array, v: Dictionary, events: Array, n
 			Look.TEXT, true])
 	var awake := []
 	for p in v.get("present", []):
-		if p is Dictionary and not p.get("asleep", false):
+		if p is Dictionary and p.get("id") != null and not p.get("asleep", false):
 			awake.append(str(p.get("name", "someone")))
 	var tick := int(v.get("tick", 0))
 	var waiting := _waiting(v, events, names, me_id, int(me.get("family", -1)), tick, per_day, me).slice(0, WARM_MAX)

@@ -171,6 +171,8 @@ func _run() -> void:
 	check(ctl.listener() == 3, "id-less present entry changed listener")
 	check(not ctl.journal.people.values().any(func(p): return str(p.get("name", "")) == "Ghost"),
 			"Ghost entered journal people: " + str(ctl.journal.people))
+	check(not _warm().any(func(l): return str(l).contains("Ghost")),
+			"Ghost appeared in arrival card: " + str(_warm()))
 
 	# 7. Chunk-boundary invariance, zero false debt reminders & clean second welcome:
 	# Repro at tick 60: player-owed 5-coin due 72 + kept at 55 + 9-coin due 108 in 3 chunks vs 1 chunk.
@@ -227,6 +229,44 @@ func _run() -> void:
 				"data": {"parties": [3, me], "with": me, "clauses": [clause]}}])
 		check(ctl.thread_now.get("headline", "") == "Meet Roellen at Roellen's home at 10:00 tomorrow",
 				"home appointment headline (%s): %s" % [appt["place"], str(ctl.thread_now)])
+
+	# 9. Open conversation reset across a second welcome (Astra exact repro at tick 60).
+	_frame(t60_welcome)
+	_chunk([c710, k711, c712])
+	ctl.convo.open(3, false)
+	_frame({"type": "heard", "tick": 60, "lines": [{"who": 3, "name": "Roellen Kaorri", "to": me, "text": "Previous session only."}]})
+	await process_frame
+	await process_frame
+	check(ctl.convo.visible and ctl.convo._thread.text.contains("Previous session only.")
+			and ctl.convo._strip.text.contains("9 coin"),
+			"pre-reset convo didn't show prior session or 9 coin: %s / %s" % [ctl.convo._thread.text, ctl.convo._strip.text])
+
+	var c720 := {"id": 720, "kind": "contract", "tick": 50, "origin": "rule", "actor": me, "data": {
+		"parties": [me, 3], "with": 3,
+		"clauses": [{"by": me, "to": 3, "kind": "hand", "what": {"coin": 5}, "due": 72, "state": "open"}]}}
+	var k721 := {"id": 721, "kind": "kept", "tick": 55, "origin": "rule", "actor": me, "data": {
+		"contract": 720, "clause": 0, "to": 3, "gives": {"coin": 5}}}
+	var c722 := {"id": 722, "kind": "contract", "tick": 56, "origin": "rule", "actor": me, "data": {
+		"parties": [me, 3], "with": 3,
+		"clauses": [{"by": me, "to": 3, "kind": "hand", "what": {"coin": 2}, "due": 108, "state": "open"}]}}
+	_frame(t60_welcome)
+	_chunk([c720, k721, c722])
+	await process_frame
+	await process_frame
+	await create_timer(1.2).timeout
+	check(ctl.convo.visible, "open convo closed on second welcome")
+	check(ctl.convo._strip.text.contains("2 coin") and not ctl.convo._strip.text.contains("9 coin"),
+			"open convo kept stale 9 coin strip: %s" % ctl.convo._strip.text)
+	check(not ctl.convo._thread.text.contains("Previous session only."),
+			"open convo kept stale dialogue: %s" % ctl.convo._thread.text)
+
+	_frame(t60_welcome)
+	ctl.convo.close()
+	ctl.convo.open(3, false)
+	await process_frame
+	check(not ctl.convo._thread.text.contains("Previous session only."),
+			"reopened convo after empty welcome kept stale dialogue: %s" % ctl.convo._thread.text)
+	check(ctl.convo._strip.text == "", "reopened convo after empty welcome kept strip: %s" % ctl.convo._strip.text)
 
 	if bad.is_empty():
 		print("arrival backlog: ok (late chunks feed the card and thread, H keeps it away, a second welcome starts over, one listener)")
