@@ -230,9 +230,11 @@ func _run() -> void:
 		check(ctl.thread_now.get("headline", "") == "Meet Roellen at Roellen's home at 10:00 tomorrow",
 				"home appointment headline (%s): %s" % [appt["place"], str(ctl.thread_now)])
 
-	# 9. Open conversation reset across a second welcome (Astra exact repro at tick 60).
+	# 9. Open conversation, HUD ledger_cue, journal_unread and recap reset across a second welcome (Astra tick-59/60 repro).
+	var c712_fresh := c712.duplicate(true)
+	c712_fresh["tick"] = 59
 	_frame(t60_welcome)
-	_chunk([c710, k711, c712])
+	_chunk([c710, k711, c712_fresh])
 	ctl.convo.open(3, false)
 	_frame({"type": "heard", "tick": 60, "lines": [{"who": 3, "name": "Roellen Kaorri", "to": me, "text": "Previous session only."}]})
 	await process_frame
@@ -240,6 +242,8 @@ func _run() -> void:
 	check(ctl.convo.visible and ctl.convo._thread.text.contains("Previous session only.")
 			and ctl.convo._strip.text.contains("9 coin"),
 			"pre-reset convo didn't show prior session or 9 coin: %s / %s" % [ctl.convo._thread.text, ctl.convo._strip.text])
+	check(str(ctl.ledger_cue.get("text", "")).contains("9 coin") and ctl.journal_unread,
+			"fresh tick-59 contract didn't populate ledger_cue and journal_unread: %s / %s" % [ctl.ledger_cue, ctl.journal_unread])
 
 	var c720 := {"id": 720, "kind": "contract", "tick": 50, "origin": "rule", "actor": me, "data": {
 		"parties": [me, 3], "with": 3,
@@ -254,11 +258,22 @@ func _run() -> void:
 	await process_frame
 	await process_frame
 	await create_timer(1.2).timeout
+	if ctl.brief_open:
+		ctl.brief_toggle()
 	check(ctl.convo.visible, "open convo closed on second welcome")
 	check(ctl.convo._strip.text.contains("2 coin") and not ctl.convo._strip.text.contains("9 coin"),
 			"open convo kept stale 9 coin strip: %s" % ctl.convo._strip.text)
 	check(not ctl.convo._thread.text.contains("Previous session only."),
 			"open convo kept stale dialogue: %s" % ctl.convo._thread.text)
+	check(ctl.ledger_cue.is_empty() and not ctl.journal_unread,
+			"second welcome leaked ledger_cue or journal_unread: %s / %s" % [ctl.ledger_cue, ctl.journal_unread])
+
+	var c730 := {"id": 730, "kind": "contract", "tick": 60, "origin": "rule", "actor": me, "data": {
+		"parties": [me, 3], "with": 3,
+		"clauses": [{"by": me, "to": 3, "kind": "hand", "what": {"coin": 4}, "due": 108, "state": "open"}]}}
+	_chunk([c730])
+	check(int(ctl.arc.stats.get("promises_made", 0)) == 1,
+			"tick-60 contract didn't increment promises_made: %s" % ctl.arc.stats)
 
 	_frame(t60_welcome)
 	ctl.convo.close()
@@ -267,6 +282,10 @@ func _run() -> void:
 	check(not ctl.convo._thread.text.contains("Previous session only."),
 			"reopened convo after empty welcome kept stale dialogue: %s" % ctl.convo._thread.text)
 	check(ctl.convo._strip.text == "", "reopened convo after empty welcome kept strip: %s" % ctl.convo._strip.text)
+	check(int(ctl.arc.stats.get("promises_made", -1)) == 0 and ctl.ledger_cue.is_empty()
+			and not ctl.journal_unread and ctl.floaters.is_empty(),
+			"empty second welcome leaked recap/cue/unread/floaters: %s / %s / %s / %s" % [
+				ctl.arc.stats, ctl.ledger_cue, ctl.journal_unread, ctl.floaters])
 
 	if bad.is_empty():
 		print("arrival backlog: ok (late chunks feed the card and thread, H keeps it away, a second welcome starts over, one listener)")

@@ -72,6 +72,7 @@ static func empty_stats() -> Dictionary:
 func reset(tick: int) -> void:
 	start_tick = tick
 	stats = empty_stats()
+	_shown_recap = false
 	_taken = {}
 	_met = {}
 	_spoke = {}

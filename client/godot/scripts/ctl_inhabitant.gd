@@ -1035,12 +1035,28 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 	e_sofar = ""
 	deal = {}
 	deal_tick = -1
+	ledger_cue = {}
+	journal_unread = false
+	floaters = []
+	goods_at = {}
+	goods_pin = []
+	goods_seen = {}
+	goods_told = 0
+	emotes = {}
+	_emote_until = {}
+	npc_pairs = {}
+	orient_at = -99.0
 	chat_lines.clear()
 	chat_at = -99.0
 	if ui.has("chat_log"):
 		ui["chat_log"].text = ""
 	if ui.has("feed"):
 		ui["feed"].clear()
+	if ui.has("said"):
+		ui["said"].clear()
+	if ui.has("goods_pin"):
+		ui["goods_pin"].text = ""
+		ui["goods_pin"].visible = false
 	if ui.has("promises"):
 		ui["promises"].text = ""
 		ui["promises"].visible = false
@@ -1070,6 +1086,7 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 	elif orient_at < 0.0:
 		orient_at = Time.get_ticks_msec() / 1000.0
 	if arc != null:
+		arc.reset(int(m["view"].get("tick", 0)))
 		arc.take_view(m["view"], int(m["world"]["me"]["id"]))
 		if journal != null:
 			journal.heard_log.clear()
@@ -1079,6 +1096,14 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 			journal._key = ""
 			journal._last_prices = {}
 			journal.take_view(m["view"], int(m["world"]["me"]["id"]), names)
+		if stall != null:
+			stall._last_prices = {}
+			stall._key = ""
+		if vmap != null:
+			vmap.pinned_place = ""
+			vmap.pinned_label = ""
+		if pockets != null:
+			pockets._key = ""
 		_take_prices(m["view"])
 		arc.arrive(str(m["world"]["me"]["name"]))
 
