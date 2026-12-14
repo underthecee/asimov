@@ -201,9 +201,7 @@ def tw_untimed_meeting(villager: dict, player: dict, read: dict, text: str, file
     """When a co-visit/meeting names a valid village place without day/hour, return its place words and valid waking hours."""
     hour_now = (filed % TICKS_PER_DAY) // HOUR_TICKS
     held, unsaid = tw_anchor(read, text, player["name"], villager["name"], hour_now, day_number(filed, TICKS_PER_DAY))
-    bad_unsaid = [k for k in unsaid if not (
-        k == "day" and held["hour"] != NO_PLACE and resolve_day(NO_PLACE, held["hour"], hour_now) == read["day"])]
-    if bad_unsaid or held["where"] in (NO_PLACE, OFF_LIST) or held["day"] != NO_PLACE or held["hour"] != NO_PLACE:
+    if unsaid or held["where"] in (NO_PLACE, OFF_LIST) or held["day"] != NO_PLACE or held["hour"] != NO_PLACE:
         return None
     named = {PLACE_WORDS[k]: k for k in PLACE_WORDS if k in places}
     named.update({home(villager["name"]): villager["home"], home(player["name"]): player["home"]})
@@ -212,7 +210,7 @@ def tw_untimed_meeting(villager: dict, player: dict, read: dict, text: str, file
         return None
     today_num = filed // TICKS_PER_DAY
     hours = [h for h in tw_waking_hours(villager, player, place, today_num, now, places, both=False)
-             if (today_num * TICKS_PER_DAY + (h + 1) * HOUR_TICKS) - now >= PLAN_WAIT + 1]
+             if (today_num * TICKS_PER_DAY + h * HOUR_TICKS + PLAN_WAIT) - now >= PLAN_WAIT + 1]
     if hours:
         day = "today"
     else:
@@ -303,7 +301,8 @@ class TwoWay:
                     return self._interp_act(o, w, rid, line, sale)
             elif self._gift_line(w, line):
                 return
-            if read is not None and read["act"] not in ("promises", "proposes"):
+            if read is not None and read["act"] not in (
+                    ("promises", "proposes", "asks", "gives") if unified else ("promises", "proposes")):
                 return
             if self._asking(w, o["id"]) or self._apart(w, o) or w["asleep"] or o["asleep"]:
                 return self._tw_unheld(o, w, "busy", line, rid) if unified else None

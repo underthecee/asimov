@@ -300,6 +300,8 @@ def test_unheld_and_plain_lines_never_blindfold_villager_mind(tmp_path, monkeypa
     req_line = "Give me two coins per wood, deal?"
     goods_line = "I'll bring you a lantern tomorrow."
     unsure_line = "Maybe I'll bring you a coin later."
+    unsure_give_line = "Maybe take two wood, if you want."
+    unsure_ask_line = "Could you maybe spare two coins?"
     chat_line = "Nice weather in the plaza today."
 
     mind = _ScriptMind(
@@ -310,12 +312,22 @@ def test_unheld_and_plain_lines_never_blindfold_villager_mind(tmp_path, monkeypa
                          "quote": goods_line},
             unsure_line: {**CHAT, "act": "promises", "by": "speaker", "what": "coin", "sure": "unsure",
                           "quote": unsure_line},
+            unsure_give_line: {**CHAT, "act": "gives", "by": "speaker", "what": "wood", "count": "2",
+                               "sure": "unsure", "quote": unsure_give_line},
+            unsure_ask_line: {**CHAT, "act": "asks", "by": "listener", "what": "coin", "count": "2",
+                              "sure": "unsure", "quote": unsure_ask_line},
             chat_line: {**CHAT, "act": "chat", "quote": chat_line},
         },
     )
     sim, check = _setup_plaza_pair(tmp_path, monkeypatch, "no_blindfold", mind)
 
-    for text, why in ((req_line, "request"), (goods_line, "goods"), (unsure_line, "unsure")):
+    for text, why in (
+        (req_line, "request"),
+        (goods_line, "goods"),
+        (unsure_line, "unsure"),
+        (unsure_give_line, "unsure"),
+        (unsure_ask_line, "unsure"),
+    ):
         evs = _say(check, text)
         uh = next(e for e in evs if e.kind == "unheld")
         assert uh.data["why"] == why
@@ -325,6 +337,7 @@ def test_unheld_and_plain_lines_never_blindfold_villager_mind(tmp_path, monkeypa
         assert UNHELD_ANSWER[why].strip() in req.prompt
         assert NOTHING_CHANGES.strip() in req.prompt
         assert "You can't give food now." not in req.prompt
+        assert "withheld" not in req.view.get("typed", {})
 
     evs_chat = _say(check, chat_line)
     assert not any(e.kind == "unheld" for e in evs_chat)
