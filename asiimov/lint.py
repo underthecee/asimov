@@ -1,4 +1,4 @@
-"""Static checks for the AGENTS.md rules (stdlib ast, no imports of the checked code).
+"""Static checks for the AGENTS.md rules (stdlib ast and the pure agenda registry).
 
 Each rule here is one a reviewer has had to repeat; a lint makes it a check that runs with the tests
 (tests/test_lints.py). A rule is only checked where it can be checked precisely: what this module can't
@@ -17,6 +17,7 @@ Rules:
   order   mind replies are fetched and applied only in Sim._commit, inside a loop over `self._order(...)` (or a
           list built from it in _commit), and only Sim._order reads the order setting (sim.py and its parts,
           SIM_PARTS: the files Sim's own bases live in)
+  agenda  step and intent writes, registered writers and per-agent rule order (sim core and Sim subclasses)
   prose   branch on typed facts, never search or replace rendered sentences (sim core)
   pure    modules in PURE: restricted imports, frozen rows, no writes through parameters or globals
   words   a decision prompt's builders (DECIDE_BUILDERS) read no player words: no `quote`, `text`, `says`, `line`
@@ -51,6 +52,8 @@ import sys
 import tokenize
 from dataclasses import dataclass
 
+from . import agenda
+
 PKG = os.path.dirname(os.path.abspath(__file__))
 
 # The sim core: what runs or rebuilds a world (asiimov.sim's imports within the package, plus replay and
@@ -59,7 +62,7 @@ PKG = os.path.dirname(os.path.abspath(__file__))
 SIM_CORE = ("__init__.py", "sim.py", "rng.py", "params.py", "worldmap.py", "memory.py", "events.py", "replay.py", "persist.py", "verbs.py", "things.py", "goods.py", "claims.py", "contracts.py", "facts.py", "declare.py",
             "sim_base.py", "sim_movement.py", "sim_economy.py", "sim_sickness.py", "sim_talk.py", "sim_claims.py", "sim_player.py",
             "sim_things.py", "sim_deals.py", "sim_voice.py", "own_acts.py", "sim_choose.py", "sim_work.py", "sim_living.py", "sim_typed.py",
-            "interpret.py", "sim_interpret.py", "sim_twoway.py", "lexicon.py", "acts.py", "records.py", "calls.py")
+            "interpret.py", "sim_interpret.py", "sim_twoway.py", "lexicon.py", "acts.py", "records.py", "calls.py", "agenda.py")
 # The parts of Sim: the files its own base classes live in (the split of 2026-12-03, a pure move out of sim.py). A
 # method of Sim is a method of Sim wherever it is written, so the order rule runs on these files whole, as it does
 # on sim.py. A base of Sim defined anywhere else is a finding (sim_bases).
@@ -222,8 +225,8 @@ SET_OPS = (ast.BitOr, ast.BitAnd, ast.Sub, ast.BitXor)
 SET_METHODS = ("union", "intersection", "difference", "symmetric_difference", "copy")
 ORDERED_CONSUMERS = ("list", "tuple", "enumerate", "iter", "next", "zip")
 
-RULES = ("int", "rng", "keyed", "order", "words")
-PURE = ("facts.py", "declare.py", "records.py", "calls.py")
+RULES = ("int", "rng", "keyed", "order", "words", "agenda")
+PURE = ("facts.py", "declare.py", "records.py", "calls.py", "agenda.py")
 ALL_RULES = RULES + ("prose", "pure", "speech")
 SUPPRESS = re.compile(r"#\s*lint:\s*allow\s+(\S+)(?:\s+--\s*(.*))?$")
 
@@ -902,7 +905,97 @@ def check_pure(cx) -> list[Finding]:
     return out
 
 
-CHECKS = {"int": check_int, "rng": check_rng, "keyed": check_keyed, "order": check_order, "words": check_words,
+# ---- agenda (the running step and intent) -------------------------------------------------------------
+
+def _literal(node):
+    return node.value if isinstance(node, ast.Constant) else None
+
+
+def _override_ref(cx, node, seen=frozenset()):
+    """Follow local aliases, including a.get("override") or {}. Parameters are opaque."""
+    if isinstance(node, ast.Subscript):
+        return _literal(node.slice) == "override"
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get":
+        return bool(node.args) and _literal(node.args[0]) == "override"
+    if isinstance(node, ast.BoolOp):
+        return any(_override_ref(cx, v, seen) for v in node.values)
+    if isinstance(node, ast.IfExp):
+        return any(_override_ref(cx, v, seen) for v in (node.body, node.orelse))
+    if isinstance(node, ast.Name) and node.id not in seen:
+        for kind, value in cx.assignments(_scope(node)).get(node.id, ()):
+            if kind == "set" and _override_ref(cx, value, seen | {node.id}):
+                return True
+            if kind == "unpack" and isinstance(value, (ast.Tuple, ast.List)):
+                for target in getattr(value._lint_parent, "targets", ()):
+                    if isinstance(target, (ast.Tuple, ast.List)) and any(
+                            _dotted(t) == node.id and _override_ref(cx, v, seen | {node.id})
+                            for t, v in zip(target.elts, value.elts)):
+                        return True
+    return False
+
+
+def _agenda_keys(call):
+    """Literal keys in a mutating call, including update(override=...) and update({"override": ...})."""
+    if call.func.attr != "update":
+        return [_literal(call.args[0])] if call.args else []
+    keys = [kw.arg for kw in call.keywords]
+    for arg in [*call.args, *(kw.value for kw in call.keywords if kw.arg is None)]:
+        if isinstance(arg, ast.Dict):
+            keys.extend(_literal(key) for key in arg.keys)
+        elif isinstance(arg, ast.Call) and _dotted(arg.func) == "dict":
+            keys.extend(kw.arg for kw in arg.keywords)
+        elif isinstance(arg, (ast.Tuple, ast.List)):
+            keys.extend(_literal(pair.elts[0]) for pair in arg.elts if isinstance(pair, (ast.Tuple, ast.List)) and pair.elts)
+    return keys
+
+
+def check_agenda(cx) -> list[Finding]:
+    out = []
+    module = cx.base.removesuffix(".py")
+
+    def flag(node, message):
+        out.append(Finding(cx.path, node.lineno, "agenda", message))
+
+    for n in cx.nodes():
+        fn = cx.func(n)
+        if isinstance(n, ast.Subscript) and isinstance(n.ctx, (ast.Store, ast.Del)):
+            key = _literal(n.slice)
+            if key in ("override", "intent"):
+                allowed = ("_agenda_put", "_agenda_clear") if key == "override" else ("_intent_set", "_intent_clear")
+                if cx.base != "sim.py" or fn not in allowed:
+                    flag(n, f"write {key} only through {allowed}")
+            elif _override_ref(cx, n.value):
+                runtime = fn == "_progress" and key in agenda.RUNTIME
+                refresh = fn == "_agenda_refresh" and key == "left"
+                if cx.base != "sim.py" or not (runtime or refresh):
+                    flag(n, f"illegal override field write in {fn}: {key!r}")
+        elif isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name) and _override_ref(cx, n.target):
+            flag(n, "in-place mutation of an override alias")
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute):
+            method = n.func.attr
+            if method in ("pop", "setdefault", "update", "__setitem__", "__delitem__", "clear", "popitem"):
+                if _override_ref(cx, n.func.value) or any(key in ("override", "intent") for key in _agenda_keys(n)):
+                    flag(n, f"agenda mutation through .{method}()")
+            elif method == "_agenda_take":
+                kind = _literal(n.args[1]) if len(n.args) == 2 else None
+                writer = f"{module}:{fn}"
+                if kind not in agenda.KIND or writer not in agenda.KIND[kind].writers:
+                    flag(n, f"unregistered agenda kind or writer {kind!r} in {writer}")
+                else:
+                    cx.agenda_sites.add((kind, writer))
+        elif isinstance(n, ast.FunctionDef) and n.name == "step" and cx.base == "sim.py":
+            # Only the per-agent rules. The world-wide deadlines run before this loop.
+            calls = sorted((c for c in _walk_scope(n) if isinstance(c, ast.Call)
+                            and isinstance(c.func, ast.Attribute) and _dotted(c.func.value) == "self"),
+                           key=lambda c: (c.lineno, c.col_offset))
+            order = tuple(c.func.attr for c in calls if c.func.attr in ("_stock_for_winter", "_sick_ask")
+                          or c.func.attr.endswith("_due") and c.args and _dotted(c.args[0]) == "a")
+            if order != agenda.RULE_ORDER:
+                flag(n, f"per-agent rule order differs from agenda.RULE_ORDER: {order}")
+    return out
+
+
+CHECKS = {"agenda": check_agenda, "int": check_int, "rng": check_rng, "keyed": check_keyed, "order": check_order, "words": check_words,
           "pure": check_pure, "prose": check_prose, "speech": check_speech}
 
 
@@ -936,12 +1029,13 @@ def _suppressions(src, path):
     return sup, bad
 
 
-def lint_source(src: str, path: str, rules=ALL_RULES, classes=None, sentences=frozenset()) -> list[Finding]:
+def lint_source(src: str, path: str, rules=ALL_RULES, classes=None, sentences=frozenset(), agenda_sites=None) -> list[Finding]:
     """Lint one module; with `classes` (names), only those class bodies."""
     tree = ast.parse(src, filename=path)
     roots = [tree] if classes is None else [n for n in ast.walk(tree) if isinstance(n, ast.ClassDef) and n.name in classes]
     cx = Ctx(tree, path, roots)
     cx.sentences = sentences
+    cx.agenda_sites = set() if agenda_sites is None else agenda_sites
     found = set()
     for r in rules:
         found.update(CHECKS[r](cx))
@@ -1217,13 +1311,14 @@ def lint_package(pkg: str = PKG) -> list[Finding]:
         with open(p) as fh:
             return fh.read(), os.path.relpath(p, rel)
 
+    agenda_sites = set()
     sentences = set().union(*(_sentences(_parse(os.path.join(pkg, name))) for name in core))
     for name in core:
         src, path = read(name)
-        rules = ("int", "rng", "keyed", "words", "prose", "speech") + (("order",) if name == "sim.py" or name in SIM_PARTS else ())
+        rules = ("int", "rng", "keyed", "words", "prose", "speech", "agenda") + (("order",) if name == "sim.py" or name in SIM_PARTS else ())
         if name in PURE:
             rules += ("pure",)
-        out.update(lint_source(src, path, rules, sentences=sentences))
+        out.update(lint_source(src, path, rules, sentences=sentences, agenda_sites=agenda_sites))
     for name in sorted({f for f, _ in DECIDE_BUILDERS.keys() | LEDGER_BUILDERS} - set(core)):
         if os.path.isfile(os.path.join(pkg, name)):  # before the engine imports it (acts.py, until a decision reads it)
             src, path = read(name)
@@ -1232,7 +1327,9 @@ def lint_package(pkg: str = PKG) -> list[Finding]:
         if name == "sim.py" or name in SIM_PARTS:
             continue  # all four rules already run on the whole of sim.py and of each of its parts
         src, path = read(name)
-        out.update(lint_source(src, path, ("order",) if name in core else RULES, classes=set(classes)))
+        out.update(lint_source(src, path, ("order",) if name in core else RULES, classes=set(classes), agenda_sites=agenda_sites))
+    for problem in agenda.problems(agenda_sites):
+        out.add(Finding("asiimov/agenda.py", 1, "agenda", f"invalid agenda registry: {problem}"))
     return sorted(out, key=lambda x: (x.path, x.line, x.rule, x.message))
 
 

@@ -17,7 +17,7 @@ of this. The methods are a mixin of Sim so the hooks in sim.py stay a few lines 
 """
 import re
 
-from . import calls
+from . import agenda, calls
 from .claims import day_name, day_number
 from .facts import Between, Breach, OwnWord, between, comes_owed, freeze, goods_owed, owed, owed_all, own_word, wronged
 from .lexicon import day_carried, hours_carried, unclip
@@ -89,9 +89,6 @@ DROP_REASON = {
     "grudge": "I held a grudge against them",
 }
 GRUDGE = -600
-# Binding step keys on `a["override"]`: only discretionary activity overrides (`work`, `socialize`, etc.
-# without one of these keys) yield when a scheduled promise delivery or departure falls due.
-_BINDING_OVERRIDE_KEYS = ("contract", "vow", "mend", "relay", "owes", "asked", "talk", "good", "come", "stock")
 KEPT_WARMS = 50        # a kept word warms the one it was kept to, as a yes to an offer does
 BREACH_BASE = 100      # a broken word costs this much affinity, plus as much again per meal's price the wronged
 BREACH_MAX = 400       # side had already handed over, up to a theft's 400
@@ -1318,18 +1315,6 @@ class Contracts:
         rec = self._contract(holder["contract"])
         return rec is not None and self._rule_waits(a, rec, rec["clauses"][holder["clause"]])
 
-    @staticmethod
-    def _discretionary_override(a: dict) -> bool:
-        """True if `a["override"]` is a non-binding activity step (e.g. a turn's `work` or `socialize`)."""
-        from .sim import ACTIVITIES
-        ov = a["override"]
-        return (ov is not None and ov.get("do") in ACTIVITIES
-                and not any(k in ov for k in _BINDING_OVERRIDE_KEYS))
-
-    def _preempt_discretionary(self, a: dict):
-        if self._discretionary_override(a):
-            self._end_step(a, "deliberate", False, "superseded")
-
     def _deliver_due(self, a: dict):
         """The rule that keeps a villager's word: from `window` ticks before a clause falls due, a villager with
         no binding one-off step running, not sick and holding what it owes sets out to the one it owes, to hand it over
@@ -1340,7 +1325,7 @@ class Contracts:
         keep with `settle`; a body a player holds comes here only once it has been idle for an hour (Sim.step), and
         then sets out for what it owed before the player took it (_rule_waits)."""
         cfg = self._contract_params()
-        if cfg is None or (a["override"] and not self._discretionary_override(a)) or not self._contracts() \
+        if cfg is None or self._guard(a) > agenda.DISCRETIONARY or not self._contracts() \
                 or str(a["id"]) in self.state.get("sick", {}).get("ill", {}):
             return
         agents, tick = self.state["agents"], self.state["tick"]
@@ -1366,11 +1351,12 @@ class Contracts:
                 return
             if b["asleep"] or not self._has(a, c["what"]):
                 continue
-            self._preempt_discretionary(a)
+            if (grant := self._agenda_take(a, "deliver")) is None:
+                return
             eid = self._emit("deliver_due", "rule", a["id"], {"to": b["id"], "contract": rec["id"], "clause": i},
                              [rec["id"], c["weighed"]])
-            a["override"] = {"do": "deliver", "target": b["id"], "left": c["due"] - tick, "event": eid,
-                             "contract": rec["id"], "clause": i}
+            self._agenda_put(a, grant, {"do": "deliver", "target": b["id"], "left": c["due"] - tick, "event": eid,
+                                        "contract": rec["id"], "clause": i})
             return
 
     def _fetch(self, a: dict, rec: dict, i: int) -> bool:
@@ -1387,12 +1373,13 @@ class Contracts:
         if short <= 0 or c.get("fetched") or self.state["market_food"] < short \
                 or a["inv"]["coin"] - short * self._price() < c["what"].get("coin", 0):
             return False
-        self._preempt_discretionary(a)
+        if (grant := self._agenda_take(a, "fetch")) is None:
+            return False
         eid = self._emit("fetch_due", "rule", a["id"], {"to": c["to"], "contract": rec["id"], "clause": i, "food": short},
                          [rec["id"], c["weighed"]])
         left = DEFAULT_STEP_TICKS if c.get("owed") else min(DEFAULT_STEP_TICKS, c["due"] - tick)
-        a["override"] = {"do": "shop", "target": None, "left": left, "event": eid, "owes": short,
-                         "contract": rec["id"], "clause": i}
+        self._agenda_put(a, grant, {"do": "shop", "target": None, "left": left, "event": eid, "owes": short,
+                                    "contract": rec["id"], "clause": i})
         return True
 
     def _fetch_reached(self, holder: dict):
@@ -1431,9 +1418,9 @@ class Contracts:
         nowhere to go, and ends here, as a tell's does when a talk pair delivered it (Claims._pass)."""
         ov = o["override"]
         if ov and ov.get("do") == "deliver" and (ov["contract"], ov["clause"]) == (rec["id"], i):
-            o["override"] = None
+            self._agenda_clear(o, "errand over")
         if ov and ov.get("do") == "go" and ov.get("vow") == [rec["id"], i]:  # plans-1: nor has its wait at the place
-            o["override"] = None
+            self._agenda_clear(o, "errand over")
 
     def _deliver_ended(self, a: dict, ov: dict, ok: bool, why: str):
         """A delivery that ran out of time found nobody to hand over to: no fault of the one who owes. The clause
@@ -1772,9 +1759,9 @@ class Contracts:
                             c["empty"] = 1  # bring: broken once the hour is over, unless it has it by then
                             continue
                         kid = self._perform(rec, i, [c["weighed"]] if "weighed" in c else [])
-                        if self._possessed(w) and o["override"] is None:  # beside the body, as `came` stays
-                            o["override"] = {"do": "stay", "target": None, "place": self._dest(o), "event": kid,
-                                             "left": LISTEN_TICKS, "talk": True}
+                        if self._possessed(w) and (grant := self._agenda_take(o, "beside")) is not None:
+                            self._agenda_put(o, grant, {"do": "stay", "target": None, "place": self._dest(o), "event": kid,
+                                                        "left": LISTEN_TICKS, "talk": True})
                         continue
                     if c["kind"] == "hand" and "place" in c and not w["asleep"] and self._near(o, w) \
                             and self._has(o, c["what"]) and not c.get("met"):
@@ -2346,7 +2333,7 @@ class Contracts:
         from .sim import TICKS_PER_DAY
         cfg = self._contract_params()
         if cfg is None or (not cfg["vows"] and not self._talk_params()["sayback"]) \
-                or (a["override"] and not self._discretionary_override(a)) \
+                or self._guard(a) > agenda.DISCRETIONARY \
                 or str(a["id"]) in self.state.get("sick", {}).get("ill", {}):
             return
         agents, tick, day = self.state["agents"], self.state["tick"], self.state["tick"] // TICKS_PER_DAY
@@ -2369,7 +2356,7 @@ class Contracts:
                     return  # plans-2b: short of the food it is to bring, it buys it first (71's leg); bring-fix
                     # (check 1 v4-4): never in the hour's last tick, which leaves the errand no tick to go
                 self._plan_go(a, b, rec, i)
-                if a["override"] and not self._discretionary_override(a):
+                if self._guard(a) > agenda.DISCRETIONARY:
                     return
                 continue
             if c["will"] and not c.get("parted"):  # it goes to them only once the two have parted: a promise to
@@ -2380,13 +2367,14 @@ class Contracts:
                     or (not free and tick < c["due"] - LAST_HOUR) \
                     or self._bed_near(b):
                 continue
-            self._preempt_discretionary(a)
+            if (grant := self._agenda_take(a, "vow_walk")) is None:
+                return
             eid = self._emit("deliver_due", "rule", a["id"], {"to": b["id"], "contract": rec["id"], "clause": i},
                              [rec["id"], c["weighed"]])
-            a["override"] = {"do": "seek", "target": b["id"], "left": min(rl["step_ticks"], max(1, c["due"] - tick)),
-                             "event": eid, "vow": [rec["id"], i]}
+            self._agenda_put(a, grant, {"do": "seek", "target": b["id"], "left": min(rl["step_ticks"], max(1, c["due"] - tick)),
+                                        "event": eid, "vow": [rec["id"], i]})
             return
-        if not cfg["vows"] or a["override"]:
+        if not cfg["vows"] or (grant := self._agenda_take(a, "mend_walk")) is None:
             return  # relay's mend walks need a relay stake and do not preempt a running override
         for m in self.state.get("contracts", {}).get("mending", []):
             b = self.events[m["breach"]]
@@ -2396,7 +2384,7 @@ class Contracts:
             if not free or w["asleep"] or self._bed_near(w):
                 continue
             eid = self._emit("mend_due", "rule", a["id"], {"to": w["id"], "breach": b.id}, [b.id])
-            a["override"] = {"do": "seek", "target": w["id"], "left": rl["step_ticks"], "event": eid, "mend": b.id}
+            self._agenda_put(a, grant, {"do": "seek", "target": w["id"], "left": rl["step_ticks"], "event": eid, "mend": b.id})
             return
 
     def _plan_go(self, a: dict, b: dict, rec: dict, i: int):
@@ -2411,14 +2399,17 @@ class Contracts:
             return
         if "place" not in c and (b["asleep"] or to is None):
             return
-        self._preempt_discretionary(a)
+        grant = self._agenda_take(a, "vow_go") if "place" in c else self._agenda_take(a, "vow_walk")
+        if grant is None:
+            return
         eid = self._emit("deliver_due", "rule", a["id"], {"to": b["id"], "contract": rec["id"], "clause": i,
                                                          **({"place": c["place"]} if "place" in c else {})},
                          [rec["id"], c["weighed"]])
         left = max(1, c["due"] - tick + 2)
-        a["override"] = {"do": "go", "target": None, "place": c["place"], "arrived": 1, "event": eid, "left": left,
-                         "vow": [rec["id"], i]} if "place" in c else \
-            {"do": "seek", "target": b["id"], "left": left, "event": eid, "vow": [rec["id"], i]}
+        step = ({"do": "go", "target": None, "place": c["place"], "arrived": 1, "event": eid, "left": left,
+                 "vow": [rec["id"], i]} if "place" in c else
+                {"do": "seek", "target": b["id"], "left": left, "event": eid, "vow": [rec["id"], i]})
+        self._agenda_put(a, grant, step)
 
     def _plan_met(self, a: dict, holder: dict) -> bool:
         """plans-1: `a` stands at its clause's place on its `go` step. With the one it promised there too and awake,
@@ -2426,13 +2417,13 @@ class Contracts:
         rec = self._contract(holder["vow"][0])
         c = rec["clauses"][holder["vow"][1]] if rec is not None else None
         if c is None or c["state"] != "open":
-            a["override"] = None
+            self._agenda_clear(a, "plan met")
             return True
         b = self.state["agents"][c["to"]]
         if a["place"] != c["place"] or b["asleep"] or not self._near(a, b):
             return False
         self._meet(a, b, holder["event"])
-        a["override"] = None
+        self._agenda_clear(a, "plan met")
         self._vow_reached(a, b, holder)
         return True
 
@@ -2460,9 +2451,9 @@ class Contracts:
                 held.remove(m)
                 if holder["mend"] in self._unmended(a["id"], b["id"]):
                     eid = self._mend(a, b, holder["mend"], holder["event"])
-        if eid is not None and self._possessed(b) and a["override"] is None:  # beside the body, as `came` stays
-            a["override"] = {"do": "stay", "target": None, "place": self._dest(a), "event": eid, "left": LISTEN_TICKS,
-                             "talk": True}
+        if eid is not None and self._possessed(b) and (grant := self._agenda_take(a, "beside")) is not None:
+            self._agenda_put(a, grant, {"do": "stay", "target": None, "place": self._dest(a), "event": eid, "left": LISTEN_TICKS,
+                                        "talk": True})
 
     def _vow_walk_failed(self, a: dict, holder: dict):
         """G2: a walk that ran out without reaching the body: a come's is tried again tomorrow; a mend's is spent."""

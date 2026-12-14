@@ -180,7 +180,7 @@ class Movement:
             a["place"], a["route"] = (place, None) if arrive == tick else \
                 (None, {"from": frm, "to": place, "depart": tick, "arrive": arrive, "event": None})
             if a.pop("at", None) is not None and (a["override"] or {}).get("do") == "roam":
-                a["override"] = None  # walk-1: it leaves the tile the player put it on, and that stand is over
+                self._agenda_clear(a, "roam")  # walk-1: it leaves the tile the player put it on, and that stand is over
         a["activity"] = activity
         data = {"activity": activity, "place": place, "arrive": a["route"]["arrive"] if a["route"] else tick}
         new_route = a["route"] is not None and a["route"]["depart"] == tick
@@ -224,8 +224,9 @@ class Movement:
         start = tick + 1 if self._late else tick
         frm = self._pos(a) if r is None else position(r, self.map["places"][r["to"]]["anchor"], start)
         arrive = tick if here else start + travel_ticks(frm, self.map["places"][place]["anchor"])
-        a["override"] = {"do": "go", "target": None, "place": place, "arrived": int(here), "event": eid,
-                         "left": DEFAULT_STEP_TICKS}
+        grant = self._agenda_take(a, "go_to")
+        self._agenda_put(a, grant, {"do": "go", "target": None, "place": place, "arrived": int(here), "event": eid,
+                                    "left": DEFAULT_STEP_TICKS})
         return self._receipt(a, eid, "go_to", True, "already here" if here else "heading there",
                              extra={"place": place, "arrive": arrive})
 
@@ -277,8 +278,9 @@ class Movement:
         a["place"], a["route"], a["at"], a["activity"] = place, None, pos, "visit"
         # hold-2: in a holding world the hold is what keeps the body where it was walked, for the one hour every act
         # buys. walk-1's own three-hour stand would outlast it and hand nothing back (the AI playtest, tick 82 to 94)
-        a["override"] = {"do": "roam", "target": None, "event": eid,
-                         "left": IDLE_TICKS if self._hold() else DEFAULT_STEP_TICKS}
+        grant = self._agenda_take(a, "roam")
+        self._agenda_put(a, grant, {"do": "roam", "target": None, "event": eid,
+                                    "left": IDLE_TICKS if self._hold() else DEFAULT_STEP_TICKS})
         mid = self._emit("moved", "rule", a["id"], {"from": frm, "pos": pos, "place": place}, [eid])
         if place != was:
             if late:  # this tick's perception cache (L2): it is seen where it now stands

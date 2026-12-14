@@ -389,4 +389,4 @@ class Deals:
         self._halt(b, LISTEN_TICKS, [eid])
         ov = b["override"]
         if ov is not None and ov.get("talk") and ov["do"] == "stay":
-            ov["left"] = max(ov["left"], LISTEN_TICKS)
+            self._agenda_refresh(b, max(ov["left"], LISTEN_TICKS))

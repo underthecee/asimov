@@ -213,10 +213,11 @@ class Sickness:
             return
         if y["intent"] and not self._step_held(y):  # as a deliberation that replaces an intent records it (review on #62)
             self._emit("intent_dropped", "rule", y["id"], {"i": y["intent"]["i"], "why": "replaced"}, [y["intent"]["event"]])
-            y["intent"] = None
+            self._intent_clear(y)
         do = {"visit": "seek", "keep_away": "avoid"}.get(pick) or ("give_" + self._neighbor_gift(y))
         left = max(1, y["sleep_tick"] - self.state["tick"]) if pick == "keep_away" else STEP_TICKS.get(do, DEFAULT_STEP_TICKS)
-        y["override"] = {"do": do, "target": x, "left": left, "event": eid}
+        grant = self._agenda_take(y, "neighbor")
+        self._agenda_put(y, grant, {"do": do, "target": x, "left": left, "event": eid})
 
     def _close_contact(self, a: dict, b: dict, eid: int):
         """A visit or a gift between two people: if one is sick the other may catch it (catch_visit_pm), and a
@@ -264,13 +265,14 @@ class Sickness:
         if pick is None:  # as an unknown action anywhere else
             return self._receipt(a, eid, str(out.get("action")), False, "unparseable or unknown action", extra={"sick": 1})
         self._receipt(a, eid, pick, True, "stays home sick" if pick == "home" else "works sick", extra={"sick": 1})
+        grant = self._agenda_take(a, "oneoff")
         if pick == "home":
             if not self._step_held(a):
                 if "reserved" in (a["intent"] or {}):
                     self._emit("intent_dropped", "rule", a["id"], {"i": a["intent"]["i"], "why": "replaced"},
                                [a["intent"]["event"]])
-                a["intent"] = None
-            a["override"] = {"do": "home", "target": None, "left": max(1, a["sleep_tick"] - self.state["tick"]),
-                             "event": eid}
+                self._intent_clear(a)
+            self._agenda_put(a, grant, {"do": "home", "target": None, "left": max(1, a["sleep_tick"] - self.state["tick"]),
+                                        "event": eid})
         elif pick == "work":
-            a["override"] = {"do": "work", "target": None, "left": DEFAULT_STEP_TICKS, "event": eid}
+            self._agenda_put(a, grant, {"do": "work", "target": None, "left": DEFAULT_STEP_TICKS, "event": eid})

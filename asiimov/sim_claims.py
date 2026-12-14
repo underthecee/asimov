@@ -1,7 +1,7 @@
 """relay-1 (plan/relay-1-spec.md): Sim makes, passes and delivers claims, and holds a tell.
 
 A part of Sim (asiimov/sim.py). The claims' words, and what a claim record is, are asiimov/claims.py. The seams a
-later bet builds on are here: _new_claim, _pass, _errand_free. The methods were moved here whole from sim.py on
+later bet builds on are here: _new_claim and _pass. The methods were moved here whole from sim.py on
 2026-12-03; the log and every prompt are byte for byte what they were.
 """
 import re
@@ -474,12 +474,6 @@ class Claims:
             return self._receipt(a, eid, "tell", False, why)
         return self._tell(a, whom, c, [eid])
 
-    def _errand_free(self, a: dict) -> bool:
-        """All errands may interrupt discretionary activity outside work. A binding step keeps its place."""
-        return not ((a["override"] and not self._discretionary_override(a))
-                    or self._possessed(a) or self._in_work_block(a)
-                    or str(a["id"]) in self.state.get("sick", {}).get("ill", {}))
-
     def _tell_due(self, a: dict):
         """relay-1 (R5): the errand of a tell `a` holds, as a rule's one-off like a supply run: in its own free time
         only (_errand_free), once a day for each, once its target is up, it goes to where the target is, within
@@ -492,10 +486,11 @@ class Claims:
             b = self.state["agents"][r["to"]]
             if r["day"] > day or r.get("tried") == day or b["asleep"] or self._possessed(b):
                 continue  # body-claims-1: no errand sets off to a body a player holds; it waits, on the tell's clock
-            self._preempt_discretionary(a)
+            if (grant := self._agenda_take(a, "tell")) is None:
+                return
             eid = self._emit("tell_due", "rule", a["id"], {"to": b["id"], "for": r["for"]}, [r["event"]])
             # as a supply run: a running intent is paused, not dropped, and resumes when the errand ends
-            a["override"] = {"do": "tell", "target": b["id"], "left": rl["step_ticks"], "event": eid, "relay": r["event"]}
+            self._agenda_put(a, grant, {"do": "tell", "target": b["id"], "left": rl["step_ticks"], "event": eid, "relay": r["event"]})
             return
 
     def _told(self, y: dict, x: dict, eid: int, relay: int) -> int | None:
@@ -511,7 +506,7 @@ class Claims:
             del y["relays"]
         self._end_tell(y, r, "told")
         if (y["override"] or {}).get("relay") == relay and y["override"]["event"] != eid:
-            y["override"] = None  # a talk pair delivered it: its errand has nowhere to go
+            self._agenda_clear(y, "told")  # a talk pair delivered it: its errand has nowhere to go
         tid = self._emit("told", "rule", y["id"], {"to": x["id"], "claim": c["id"], "for": r["for"]}, [eid, relay])
         self._pass(y, x, c, tid, relay=True)
         self._note(y["id"], f"told {x['name']} what {self.state['agents'][r['for']]['name']} asked me to pass on")
@@ -603,9 +598,10 @@ class Claims:
                 continue
             if self._bed_near(b):
                 continue  # relay-3b (E): in the asker's last waking hour the errand waits for the morning
-            self._preempt_discretionary(a)
+            if (grant := self._agenda_take(a, "come")) is None:
+                return
             eid = self._emit("come_due", "rule", a["id"], {"to": b["id"], "near": int(self._near(a, b))}, [c["event"]])
-            a["override"] = {"do": "seek", "target": b["id"], "left": rl["step_ticks"], "event": eid, "come": c["event"]}
+            self._agenda_put(a, grant, {"do": "seek", "target": b["id"], "left": rl["step_ticks"], "event": eid, "come": c["event"]})
             return
 
     def _come_waits(self, a: dict, holder: dict) -> bool:
@@ -630,9 +626,9 @@ class Claims:
         a["drawn"] = [d for d in a.get("drawn", []) if d["to"] != b["id"]]  # relay-3b: the yes is kept
         if not a["drawn"]:
             del a["drawn"]
-        if self._possessed(b) and a["override"] is None:
-            a["override"] = {"do": "stay", "target": None, "place": self._dest(a), "event": eid, "left": LISTEN_TICKS,
-                             "talk": True}
+        if self._possessed(b) and (grant := self._agenda_take(a, "beside")) is not None:
+            self._agenda_put(a, grant, {"do": "stay", "target": None, "place": self._dest(a), "event": eid, "left": LISTEN_TICKS,
+                                        "talk": True})
 
     def _come_end(self, a: dict, c: dict, end: str):
         """How request `c` ended stays on `a` while it holds the line's claim, so the same line told again draws
@@ -653,7 +649,7 @@ class Claims:
         for c in [c for c in a.get("comes", []) if "end" not in c and tick - c["tick"] >= TICKS_PER_DAY]:
             self._come_end(a, c, "lapsed")
             if (a["override"] or {}).get("come") == c["event"]:
-                a["override"] = None
+                self._agenda_clear(a, "come lapse")
             self._emit("come_lapsed", "rule", a["id"], {"to": c["to"]}, [c["event"]])
             self._note(a["id"], f"never went to find {agents[c['to']]['name']}, who asked for me")
 
@@ -667,7 +663,7 @@ class Claims:
             a["relays"].remove(r)
             self._end_tell(a, r, "lapsed")
             if (a["override"] or {}).get("relay") == r["event"]:
-                a["override"] = None  # its errand set off just before this bedtime: it has nowhere to go (as a come's)
+                self._agenda_clear(a, "lapse")  # its errand set off just before this bedtime: it has nowhere to go (as a come's)
             self._emit("lapsed", "rule", a["id"], {"to": r["to"], "for": r["for"]}, [r["event"]])
             self._note(a["id"], f"never got to tell {agents[r['to']]['name']} what {agents[r['for']]['name']} asked "
                                 "me to pass on")

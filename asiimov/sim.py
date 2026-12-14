@@ -41,7 +41,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from collections import defaultdict
 from dataclasses import asdict, replace
 
-from . import calls, claims as claim_rules
+from . import agenda, calls, claims as claim_rules
 from .claims import ASKS_HEAR, COME_STATE, RELAY, asks_come, come_state, SHOWN_ANSWER, SHOWN_DAY, cut as cut_quote, line as claim_line, said as claim_said, words as claim_words
 from .contracts import (HAND_NOW, HELD_NO, HELD_NO_OWING, KEPT_LINES, OWE_CLAIMED, OWE_LINES, OWE_NOTHING,
                         Contracts, later_ok, paid_ahead)
@@ -569,9 +569,9 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         if "year" in self.state.get("stakes", {}):  # the stall's price and what last moved its stock (B5 year-1)
             self.state["stall"] = {"price": None, "step": None, "buys": [], "sells": [], "orders": {}}
         for p in pop["agents"]:
-            a = json.loads(json.dumps(p))
             fam = pop["families"][p["family"]]
-            a.update({
+            a = {
+                **json.loads(json.dumps(p)),
                 "needs": {"hunger": 200, "fatigue": 600, "loneliness": 300},
                 "asleep": True, "slept_at": -TICKS_PER_DAY, "wake_tick": None, "sleep_tick": None,
                 "rhythm_event": None,
@@ -582,7 +582,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 "relationships": {}, "beliefs": {}, "cooldown_until": 0,
                 "last_food_loss_event": None, "belief_causes": {}, "habit": None,
                 "intent": None, "occasion": None, "market_seen": None, "noticed": {"day": -1, "ids": []}, "calls": {"day": -1, "n": 0},
-            })
+            }
             if living is not None:
                 a["life"] = new_life(living)
             self.state["agents"].append(a)
@@ -1745,7 +1745,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         a["slept_at"] = tick
         if not free:
             a["asleep"] = True
-            a["activity"], a["place"], a["override"] = "sleep", a["home"], None
+            a["activity"], a["place"] = "sleep", a["home"]
+            self._agenda_clear(a, "sleep")
         a.pop("drawn", None)  # come-timing: a draw made while the reflection was in flight (65) ends with the day too
         sid = self._emit("sleep", "rule", a["id"], {"promoted": len(promoted), "rejected": rejected,
                                                        "unknown_person": unknown,
@@ -1754,6 +1755,49 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         self._schedule_wake(a, tick)
         if free:
             self._rouse(a, sid)
+
+    @staticmethod
+    def _discretionary_override(a: dict) -> bool:
+        return agenda.guard_of(a["override"]) == agenda.DISCRETIONARY
+
+    def _guard(self, a: dict) -> int:
+        g = agenda.guard_of(a["override"])
+        return agenda.BINDING if g == agenda.DISCRETIONARY and not self._discretionary_override(a) else g
+
+    def _errand_free(self, a: dict) -> bool:
+        return not (self._guard(a) > agenda.DISCRETIONARY or self._possessed(a) or self._in_work_block(a)
+                    or str(a["id"]) in self.state.get("sick", {}).get("ill", {}))
+
+    def _agenda_take(self, a: dict, kind: str) -> agenda.Grant | None:
+        """Run the end hook before the writer emits its due event, as on a normal step ending."""
+        k = agenda.KIND[kind]
+        g = self._guard(a)
+        verdict = agenda.admit(g, k.reach, k.preempts, k.holds)
+        if verdict == agenda.REFUSE:
+            return None
+        if verdict == agenda.PREEMPT:
+            self._end_step(a, "deliberate", False, "superseded")
+        return agenda.Grant(a["id"], kind, verdict, g)
+
+    def _agenda_put(self, a: dict, grant: agenda.Grant, step: dict):
+        if grant.agent != a["id"]:
+            raise ValueError(f"agenda {grant.kind}: grant for another agent")
+        bad = agenda.check(grant.kind, step)
+        if bad:
+            raise ValueError(f"agenda {grant.kind}: {bad}")
+        a["override"] = step
+
+    def _agenda_clear(self, a: dict, why: str):
+        a["override"] = None
+
+    def _agenda_refresh(self, a: dict, left: int):
+        a["override"]["left"] = left
+
+    def _intent_set(self, a: dict, it: dict):
+        a["intent"] = it
+
+    def _intent_clear(self, a: dict):
+        a["intent"] = None
 
     def _running(self, a: dict):
         """The step authoring this tick, if any: (author, step, holder). Precedence, after the world's forced
@@ -1972,7 +2016,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             if a["override"].get("do") == "deliver":  # contract-1: a delivery that found nobody falls due again
                 self._deliver_ended(a, a["override"], ok, why)
             self._seek_ended(a, a["override"], ok)  # living-1: a seek its own turn set out on has found them
-            a["override"] = None
+            self._agenda_clear(a, why)
             return
         it = a["intent"]
         parents = [it["event"]]
@@ -1989,14 +2033,14 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         if not ok:
             self._emit("intent_failed", "rule", a["id"], {"i": it["i"], "do": it["steps"][it["i"]]["do"], "why": why},
                        parents)
-            a["intent"] = None
+            self._intent_clear(a)
             reason = f" ({BUY_FAIL_TEXT[why]})" if why in BUY_FAIL_TEXT else ""  # a shop step that couldn't buy
             return self._occasion(a, "blocked", 450 + c // 4, detail=it["goal"] + reason)
         self._emit("intent_step", "rule", a["id"], {"i": it["i"], "do": it["steps"][it["i"]]["do"]}, parents)
         it["i"] += 1
         if it["i"] == len(it["steps"]):
             self._emit("intent_done", "rule", a["id"], {"steps": it["i"]}, [it["event"]])
-            a["intent"] = None
+            self._intent_clear(a)
             return self._occasion(a, "intent_done", 350 + c // 4, detail=it["goal"])
         # The next step starts on its own. A finished step is not an occasion: at 4B, waking the mind
         # there replaced 101 of 117 replaced intents with a new goal (t15-accept-4b-2; steering ruling).
@@ -2065,7 +2109,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         """Ask the mind when there is an occasion: hunger with no food (always), or an appraised one."""
         tick = self.state["tick"]
         today = a["calls"]["day"] == tick // TICKS_PER_DAY
-        calls = a["calls"]["n"] if today else 0
+        calls_today = a["calls"]["n"] if today else 0
         pending = a["occasion"] if a["occasion"] and tick - a["occasion"]["tick"] < OCCASION_TICKS else None
         if pending is not None and pending.get("offer") is not None and pending["offer"]["decided"] is None:
             return  # acts: its mind decides the offer in this tick's commit (Deals._offer_act); it answers the tick after
@@ -2080,7 +2124,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         if not spoken and str(a["id"]) in self.state.get("inflight", {}):
             return  # deliberate-fly: one call in flight at a time; its occasion waits as any other does
         # Room is kept for this day's reflection and, after a late bedtime, a plan the same calendar day.
-        if not spoken and (tick < a["cooldown_until"] or calls >= DAILY_MIND_CALLS - 2):
+        if not spoken and (tick < a["cooldown_until"] or calls_today >= DAILY_MIND_CALLS - 2):
             return
         trigger = 550 + a["cognition"]["deliberation_threshold"] // 3
         refused = pending is not None and pending["why"] == "refused"
@@ -2192,13 +2236,14 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                            [a["intent"]["event"]])
             steps = steps[:MAX_STEPS]
             iid = self._emit("intent_set", "rule", a["id"], {"goal": goal, "steps": steps, "dropped": dropped}, [eid])
-            a["override"] = None
-            a["intent"] = {"goal": goal, "steps": steps, "i": 0, "event": iid, "tick": self.state["tick"],
-                           "left": STEP_TICKS.get(steps[0]["do"], DEFAULT_STEP_TICKS)}
+            self._agenda_clear(a, "new intent")
+            self._intent_set(a, {"goal": goal, "steps": steps, "i": 0, "event": iid, "tick": self.state["tick"],
+                                 "left": STEP_TICKS.get(steps[0]["do"], DEFAULT_STEP_TICKS)})
         elif first:
             if "count" in out and self.events[eid].kind == "mind_turn":
                 first["count"] = out["count"]
-            a["override"] = {**first, "event": eid, "left": STEP_TICKS.get(first["do"], DEFAULT_STEP_TICKS)}
+            grant = self._agenda_take(a, "act") if self.events[eid].origin == "player" else self._agenda_take(a, "oneoff")
+            self._agenda_put(a, grant, {**first, "event": eid, "left": STEP_TICKS.get(first["do"], DEFAULT_STEP_TICKS)})
 
     def _do_wait(self, a: dict, eid: int, action: str, target):
         self._receipt(a, eid, action, True, "waited")

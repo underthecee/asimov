@@ -3,6 +3,7 @@
 A part of Sim (asiimov/sim.py). The stakes it reads are genesis's (population["stakes"]: economy, year, trade). The
 methods were moved here whole from sim.py on 2026-12-03; the log and every prompt are byte for byte what they were.
 """
+from . import agenda
 from .goods import EFFORT, bare, count_words, stall_cap, stall_pays, stall_price
 from .sim_base import DEFAULT_STEP_TICKS, TICKS_PER_DAY, TRADE_FAILS, TRADE_INPUT, WORKPLACE, _clamp
 from .sim_choose import KIN_ACTS
@@ -553,7 +554,7 @@ class Economy:
         (supply-1). Short of a remedy is its household's (_sick_needs), at any time, sick or well. One finished try
         per good a day; no mind is asked."""
         tr, g = self.state["stakes"]["trade"], self._goods()
-        if a["override"] or self._possessed(a) or a["role"] in ("child", "elder"):
+        if self._guard(a) != agenda.FREE or self._possessed(a) or a["role"] in ("child", "elder"):
             return
         wants = []
         if str(a["id"]) not in self.state.get("sick", {}).get("ill", {}):
@@ -570,9 +571,10 @@ class Economy:
             go = a.get("stall_go", {}).get(need)
             if go is not None and go[0] == day:  # step 3a: its maker had none to sell today, so it goes on to the
                 del a["stall_go"][need]            # market, once, if the stall holds any
-                if self.state["goods_stall"][self._good_of(need)]["stock"] > 0:
-                    a["override"] = {"do": "shop", "target": None, "left": DEFAULT_STEP_TICKS, "event": go[1],
-                                     "good": self._good_of(need)}
+                if self.state["goods_stall"][self._good_of(need)]["stock"] > 0 and \
+                        (grant := self._agenda_take(a, "stall_buy")) is not None:
+                    self._agenda_put(a, grant, {"do": "shop", "target": None, "left": DEFAULT_STEP_TICKS, "event": go[1],
+                                                "good": self._good_of(need)})
                     return
             if tried.get(need) == day:
                 continue
@@ -585,9 +587,11 @@ class Economy:
             b = self._supplier(a, need)
             if b is None or b["asleep"]:
                 continue
+            if (grant := self._agenda_take(a, "supply")) is None:
+                return
             eid = self._emit("trade_due", "rule", a["id"], {"to": b["id"], "need": need},
                              [a["plan_event"]] if a.get("plan_event") is not None else [])
-            a["override"] = {"do": "trade", "target": b["id"], "left": tr["step_ticks"], "event": eid, "need": need}
+            self._agenda_put(a, grant, {"do": "trade", "target": b["id"], "left": tr["step_ticks"], "event": eid, "need": need})
             return
 
     def _do_buy_good(self, a: dict, eid: int, action: str, target):
@@ -736,7 +740,8 @@ class Economy:
         tr = self.state.get("stakes", {}).get("trade")
         if tr and self._goods():
             return self._goods_due(a)
-        if (not tr or a["override"] or self._possessed(a) or str(a["id"]) in self.state.get("sick", {}).get("ill", {})
+        if (not tr or (grant := self._agenda_take(a, "supply")) is None or self._possessed(a)
+                or str(a["id"]) in self.state.get("sick", {}).get("ill", {})
                 or (self._supplied(a) and self._in_work_block(a))):
             return
         day = self.state["tick"] // TICKS_PER_DAY
@@ -751,7 +756,7 @@ class Economy:
                              [a["plan_event"]] if a.get("plan_event") is not None else [])
             # a running intent is paused, not dropped: the override takes precedence (_running) and the intent
             # resumes when the run ends (steering on #66, for minds' coherence)
-            a["override"] = {"do": "trade", "target": b["id"], "left": tr["step_ticks"], "event": eid, "need": need}
+            self._agenda_put(a, grant, {"do": "trade", "target": b["id"], "left": tr["step_ticks"], "event": eid, "need": need})
             return
 
     def _trade_ended(self, a: dict, need: str, ok: bool, why: str):
@@ -874,7 +879,8 @@ class Economy:
         n = 3 * winter * self._stock_share(a)
         eid = self._emit("stock", "rule", a["id"], {"order": n, "winter_days": winter}, [])
         st["orders"][str(a["id"])] = {"n": n, "event": eid}  # filled only by this trip's buy, dropped at day's end
-        a["override"] = {"do": "shop", "target": None, "left": DEFAULT_STEP_TICKS, "event": eid, "stock": 1}
+        grant = self._agenda_take(a, "winter_stock")
+        self._agenda_put(a, grant, {"do": "shop", "target": None, "left": DEFAULT_STEP_TICKS, "event": eid, "stock": 1})
 
     def _stock_share(self, a: dict) -> int:
         """The people a worker stocks for: itself and its share of the family's children and elders, split among

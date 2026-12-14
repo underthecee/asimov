@@ -202,12 +202,14 @@ class Choose:
             if self.state["goods_stall"][good]["stock"] <= 0:
                 a.setdefault("trade_try", {})[need] = day
                 return "skip"
+            if (grant := self._agenda_take(a, "choose_shop")) is None:
+                return "wait"
             eid = self._emit("trade_due", "rule", a["id"], {"to": None, "need": need, "act": "stall"}, [p["event"]])
             a.setdefault("trade_try", {})[need] = day
-            a["override"] = {"do": "shop", "target": None, "left": DEFAULT_STEP_TICKS, "event": eid, "good": good}
+            self._agenda_put(a, grant, {"do": "shop", "target": None, "left": DEFAULT_STEP_TICKS, "event": eid, "good": good})
             return "go"
         b = self.state["agents"][p["who"]]
-        if b["asleep"]:
+        if b["asleep"] or (grant := self._agenda_take(a, "choose_trade")) is None:
             return "wait"
         if p["act"] in ("buy", "stock_up", "haggle", "barter") and b["role"] == self._maker_of(need):
             sup, load = a.setdefault("suppliers", {}), self.state["trade_load"]
@@ -218,8 +220,8 @@ class Choose:
             sup[need] = b["id"]
             a.setdefault("supply_failed", {})[need] = 0
         eid = self._emit("trade_due", "rule", a["id"], {"to": b["id"], "need": need, "act": p["act"]}, [p["event"]])
-        a["override"] = {"do": "trade", "target": b["id"], "left": self.state["stakes"]["trade"]["step_ticks"],
-                         "event": eid, "need": need, "how": p["act"], **({"says": p["says"]} if p.get("says") else {})}
+        self._agenda_put(a, grant, {"do": "trade", "target": b["id"], "left": self.state["stakes"]["trade"]["step_ticks"],
+                                    "event": eid, "need": need, "how": p["act"], **({"says": p["says"]} if p.get("says") else {})})
         return "go"
 
     def _choose_settle(self, a: dict, b: dict, eid: int, parents, how: str, need: str, says: str | None) -> int:
