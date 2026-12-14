@@ -44,10 +44,10 @@ from .contracts import SLOTS, later_ok
 from .llm import SCHEMAS, role_stats, server_key, validate_server_body
 from .minds import NoisyMind, ScriptMind, StubMind
 from .verbs import BUY_ACTS, STALL_ACTS, WORK_ACTS
-from .sim import (STRIDE, CONSENTS, ENGINE_VERSION, ORDERS, GO_ACTS, HAIL_ACTS, HAND_ACTS, OFFER_ACTS, THING_ACTS, PLAYER_ACTIONS, SAY_ACTS, SAY_MAX, SUB, TALK_DEFAULTS, TALK_MOVES, WALK_ACTS,
+from .sim import (ENGINE_VERSION, ORDERS, GO_ACTS, HAIL_ACTS, HAND_ACTS, OFFER_ACTS, THING_ACTS, PLAYER_ACTIONS, SAY_ACTS, SAY_MAX, SUB, TALK_MOVES, WALK_ACTS,
                   TICKS_PER_DAY, act_cost, offer_empty, offer_side_ok)
-from .goods import stake as goods_stake
-from .things import DEFAULTS as THING_DEFAULTS
+from .world import (CORE_V2, SANDBOX, STRIDE, THING_DEFAULTS, WorldSpec, add_flags, apply_sandbox,
+                    core_v2_stakes, preset_name, talk_params, world_options)
 from .worldmap import bounds, on_map
 
 PROTOCOL = 3               # 2 adds the inhabitant scope (plan/player-body-spec.md); 3 is time-1a: a walk is applied and
@@ -84,25 +84,18 @@ class LiveRunner:
 
     def __init__(self, out: str, mind, seed: int = 1, agents: int = 25, order: str = "id",
                  snapshot_every: int = TICKS_PER_DAY, mind_kind: str | None = None, workers: int = 1,
-                 talk: dict | None = None, things: dict | None = None, hold: bool = False, relay: bool = False,
-                 voice: bool = False, contracts: bool = False, come: bool = False, propose: bool = False,
-                 vows: bool = False, meet: bool = False, hearsay: bool = False, between: bool = False,
-                 plans: bool = False, plans_mine: bool = False, plans_bring: bool = False, goods: dict | None = None,
-                 free: bool = False, stride: int = 0, living: dict | None = None, cause: bool = False,
-                 memory_days: bool = False, memory_today: bool = False, memory_records: bool = False):
+                 **stakes):
         self.out = out
         self.mind = mind
         if os.path.exists(os.path.join(out, "events.jsonl")):
+            # A reopen skips start(), but must still reject misspelled stake names.
+            if unknown := stakes.keys() - WorldSpec().start_kwargs().keys():
+                raise TypeError(f"unexpected world option {min(unknown)!r}")
             self.run = persist.resume(out, mind, workers, snapshot_every=snapshot_every)
             self.reopened = True
         else:
             self.run = persist.start(out, seed, agents, mind, order, {}, workers, snapshot_every=snapshot_every,
-                                     mind_kind=mind_kind, talk=talk, things=things, hold=hold, relay=relay,
-                                     voice=voice, contracts=contracts, come=come, propose=propose, vows=vows,
-                                     meet=meet, hearsay=hearsay, between=between, plans=plans,
-                                     plans_mine=plans_mine, plans_bring=plans_bring, goods=goods, free=free,
-                                     stride=stride, living=living, cause=cause, memory_days=memory_days,
-                                     memory_today=memory_today, memory_records=memory_records)
+                                     mind_kind=mind_kind, **stakes)
             self.reopened = False
         self.sim = self.run.sim
         self.intents: dict[str, dict] = {}  # intent id -> {status, tick, slot, act, event | reason}
@@ -1318,24 +1311,6 @@ def model_window(c, timeout: float = 5.0) -> dict | None:
         return None
 
 
-def talk_params(consent: str | None, typed: bool, think: int = 0, answers: bool = False,
-                hands: bool = False, buy: bool = False, interpret: bool = False, twoway: bool = False,
-                acts: bool = False, sayback: bool = False, declare: bool = False) -> dict | None:
-    """A new world's talk parameters as genesis records them: only what was asked for, so a world started with
-    neither flag has none and is a default world (its log is engine 35's but for the engine field). A held world
-    (consent private, or typed) also states where "They look hungry" starts (text-1, ruling (b))."""
-    talk = {**({"consent": consent} if consent and consent != "nature" else {}), **({"typed": 1} if typed else {})}
-    if typed or consent == "private":
-        talk["hungry_at"] = TALK_DEFAULTS["hungry_at"]
-    if think:  # think-1: only when asked for, as the others
-        talk["think"] = think
-    for key, on in (("answers", answers), ("hands", hands), ("buy", buy), ("interpret", interpret),
-                    ("twoway", twoway), ("acts", acts), ("sayback", sayback), ("declare", declare)):
-        if on:
-            talk[key] = 1
-    return talk or None
-
-
 def narrator_from_args(args, kind: str):
     """The same model narrates both sessions of a blind pair (Steering 2026-11-14): --narrate-url for a
     scripted world, or the llm mind's own server. A template only when no model is given."""
@@ -1359,71 +1334,6 @@ def narrator_from_args(args, kind: str):
     return out
 
 
-# The play surface as one preset. Build 1's (Steering 2026-12-02): things, hold, typed, private consent. relay and its
-# voice joined on 2026-12-04, when joon's play kept the relay bet. On 2026-12-08 (Steering 17:04Z, plan/realness-checks.md
-# "Steering on the engine 81 after-measure"), the stakes the engine 81 real-minds worlds ran with and passed line 7 on
-# joined as that exact set: relay's come and hearsay, contracts with propose, vows and between, and meet's work. How the
-# minds are served (--answer-first, --plan-lane) is not a world flag and stays out of it.
-SANDBOX = {"things": True, "hold": True, "typed": True, "consent": "private", "relay": True, "relay_voice": True,
-           "relay_come": True, "relay_hearsay": True, "contracts": True, "contracts_propose": True,
-           "contracts_vows": True, "contracts_between": True, "meet_work": True,
-           "contracts_plans": True,  # plans-1c (engine 85): plans joins with its guard, on words read 4 (Steering 2026-12-09 05:13Z)
-           "contracts_plans_mine": True,  # plans-2a (engine 86): the player's half joins on joon's card, 2026-12-09 07:23Z
-           # economy-1 (engines 87 to 94): goods, the goods stall and the household's purse join on joon's go of
-           # 2026-12-10 06:17Z, after the real-minds speed run (results/raw/economy-1/real-minds/)
-           "goods": True, "goods_stall": True, "goods_purse": True,
-           # free-body (engine 97): the held body has no hour and no bedtime, on joon's word of 2026-12-10 13:48Z
-           # ("the action planning and forcing is something that should be removed")
-           "hold_free": True,
-           # stride-1: the held body walks by the real clock, so the engine follows the screen on a long walk
-           # (joon 2026-12-10 16:23Z, "rubber banding still existed in day two"; Steering 16:28Z)
-           "hold_stride": STRIDE,
-           # typed-acts (engine 100): a typed yes or no answers a standing ask, and a typed gift hands food or coin
-           # over, on joon's card of 2026-12-11 00:48Z after the hosted speed measure (results/raw/typed-acts/speed/:
-           # line-to-reply p95 12.15 s without, 12.05 s with)
-           "typed_answers": True, "typed_hands": True,
-           # the two-step buy (--typed-buy): a typed line read as a buy gets the seller's quote and sells only on the
-           # player's yes, on joon's card (Steering 2026-12-11 01:09Z: read 3 missed one bar, a sell offer quoted 8 of
-           # 60, the cheap error; results/raw/buy-words/read.md, speed/read.md: line-to-reply p95 11.15 s off, 10.60 on)
-           "typed_buy": True}
-
-
-# Joon, 2026-12-13: core-v2 explicitly enables talk_acts, contracts_cause, memory_today,
-# living_plan_steps, sayback, living_persistence and living_proactive together.
-CORE_V2 = {**SANDBOX, "living": True, "living_triggers": "wants", "living_aim_on": True,
-           "living_persistence": True, "living_plan_steps": True, "living_proactive": True,
-           "contracts_cause": True, "memory_today": True, "talk_acts": True,
-           "interpret": True, "twoway": True, "sayback": True}
-
-
-def world_options(flags: dict) -> dict:
-    """Translate live flags to the inputs shared by LiveRunner and persist.start."""
-    get = flags.get
-    living = None
-    if get("living"):
-        living = {"who": get("living_who", 0), "triggers": get("living_triggers", "wants")}
-        living.update({k: True for k in ("aim_on", "persistence", "plan_steps", "proactive") if get("living_" + k)})
-    return dict(talk=talk_params(get("consent"), get("typed"), get("think", 0), get("typed_answers"),
-                                 get("typed_hands"), get("typed_buy"), get("interpret"), get("twoway"),
-                                 acts=get("talk_acts"), sayback=get("sayback"), declare=get("talk_declare")),
-                things=json.loads(json.dumps(THING_DEFAULTS)) if get("things") else None, hold=get("hold"),
-                relay=get("relay"), voice=get("relay_voice"), contracts=get("contracts"), come=get("relay_come"),
-                propose=get("contracts_propose"), vows=get("contracts_vows"), meet=get("meet_work"),
-                hearsay=get("relay_hearsay"), between=get("contracts_between"), plans=get("contracts_plans"),
-                plans_mine=get("contracts_plans_mine"), plans_bring=get("contracts_plans_bring", False),
-                goods=goods_stake(get("goods_stall"), get("goods_purse"), get("goods_choose", False),
-                                  get("goods_work", False), get("goods_wear", False), get("goods_split", False),
-                                  get("goods_side", False)) if get("goods") else None,
-                free=get("hold_free"), stride=get("hold_stride", 0), living=living,
-                cause=get("contracts_cause"), memory_days=get("memory_days", False), memory_today=get("memory_today"),
-                memory_records=get("memory_records", False))
-
-
-def core_v2_stakes(living_who: int = 0, **flags) -> dict:
-    """New-world options. persist.start selects the living villagers from the seeded population."""
-    return world_options({**flags, **CORE_V2, "living_who": living_who})
-
-
 TOKEN_ENV = "ASIIMOV_LIVE_TOKEN"
 
 
@@ -1444,29 +1354,13 @@ def token_from(flag: str | None, path: str | None, env=None) -> str | None:
     return (os.environ if env is None else env).get(TOKEN_ENV) or None
 
 
-def apply_sandbox(args) -> None:
-    """--sandbox: the play session's world flags as one preset, so none can be left off (things, hold and its free body and real-time stride, typed, private
-    consent, relay with its voice, come and hearsay, contracts with propose, vows, between, plans and the player's half of a meeting, meet's work, and goods with the goods stall and the household's purse). On a
-    reopen, the usual checks refuse a world that was started without any of
-    them: such a world reopens without --sandbox, as the world it is."""
-    if not (args.sandbox or args.core_v2):
-        return
-    name, flags = ("--core-v2", CORE_V2) if args.core_v2 else ("--sandbox", SANDBOX)
-    if args.consent not in (None, flags["consent"]):
-        raise SystemExit(f"{name} sets --consent {flags['consent']}; drop --consent {args.consent}")
-    if args.core_v2 and args.living_triggers != "wants":
-        raise SystemExit("--core-v2 requires --living-triggers wants")
-    for k, v in flags.items():
-        setattr(args, k, v)
-
-
-def main(argv=None):
+def parser():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", default="runs/live", help="run directory; reopened if it holds a world")
     ap.add_argument("--agents", type=int, default=25)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--order", choices=ORDERS, default="id", help="who acts first in a new world")
-    from .run import add_memory_args, check_memory_args, llm_from_args
+    from .run import add_memory_args
     add_memory_args(ap)
     ap.add_argument("--mind", choices=["stub", "noisy", "script", "llm"], default=None,
                     help="default stub; script: the stub saying fixed sentences (test 16's blind pair); on reopen, the run's")
@@ -1490,189 +1384,7 @@ def main(argv=None):
     ap.add_argument("--plan-lane", type=int, default=8,
                     help="llm mind: at most this many plan and reflect calls at the model server at once; answers, "
                          "decisions and hearings skip the lane (Steering 2026-11-25, aipt4's dawn). 0: no lane")
-    ap.add_argument("--consent", choices=list(CONSENTS), default=None,
-                    help="talk-1, a new world only: who answers a line said with a chip. nature (the default): "
-                         "today's roll; mind: the villager's mind (a 32B session); private (text-1): the villager's "
-                         "mind, asked before any call reads the player's words, once a day per speaker")
-    ap.add_argument("--things", action="store_true",
-                    help="things-1, a new world only: things lie in the world from the first possess (berries and "
-                         "flowers in the woods, the stall, a bench at each workplace, a bed in each home), and a player "
-                         "can pick them up, put them down, use them and hand them over. Part of --sandbox")
-    ap.add_argument("--hold", action="store_true",
-                    help="hold-1, a new world only: the body you hold is yours for an hour after each thing you "
-                         "do. Its own plan, habit and intent start nothing in that hour; after an hour with no act "
-                         "it goes on with its day, and the log says so. Part of --sandbox")
-    ap.add_argument("--hold-free", action="store_true",
-                    help="free-body, a new world only, with --hold: the body you hold is yours until you leave it. "
-                         "The world never walks it home, puts it to sleep or hands it back to its own mind, plan "
-                         "or habit; a sleeping body gets up when you take it. Part of --sandbox")
-    ap.add_argument("--hold-stride", type=int, default=0, metavar="N",
-                    help="stride-1, a new world only, with --hold: your body walks at most N tiles a real second, "
-                         "whatever the world's pace and while a tick computes, so it is never drawn back after a "
-                         f"long walk. Without it a walk is bounded by the tick's time. --sandbox sets {STRIDE}")
-    ap.add_argument("--relay", action="store_true",
-                    help="relay-1, a new world only: what you say and do becomes claims that villagers hold and pass "
-                         "on when they talk, and a villager who says it will tell someone is held to it: it goes and "
-                         "tells them in its free time, or the log says it never did. Part of --sandbox")
-    ap.add_argument("--relay-voice", action="store_true",
-                    help="relay-2b, a new world only, with --relay: when one villager tells another something it "
-                         "holds, it says it aloud in its own words (at most 3 times a day each), and the listener "
-                         "answers in a line. You hear what is said within your reach. Part of --sandbox")
-    ap.add_argument("--relay-come", action="store_true",
-                    help="relay-3, a new world only, with --relay: a message you ask a villager to pass on may ask "
-                         "the one it is for to come to you. The world draws on their nature whether they do; one "
-                         "who will comes to find you in their free time, and the feed says so. Part of "
-                         "--sandbox")
-    ap.add_argument("--contracts", action="store_true",
-                    help="contract-1, a new world only: an offer may carry a promise (`later`: what each side hands "
-                         "over by noon or dusk of a day). The world holds it: a villager comes to hand over what it "
-                         "owes or breaks its word, you hand over yours with `settle`, and a broken word is "
-                         "remembered and heard of. Part of --sandbox")
-    ap.add_argument("--contracts-propose", action="store_true",
-                    help="contract-2, a new world only, with --contracts and --typed: a villager you ask for food that "
-                         "has none to spare, but would give and has food coming, may promise you 1 food by the next "
-                         "noon or dusk; a villager that breaks its word makes good when it can. Part of --sandbox")
-    ap.add_argument("--contracts-vows", action="store_true",
-                    help="G2, a new world only, with --contracts-propose and --relay-come: a villager that tells you "
-                         "face to face it will come by later is held to it: it comes to you by its bedtime tomorrow, or "
-                         "has broken its word, and may make good by coming the day after. Part of --sandbox")
-    ap.add_argument("--contracts-plans", action="store_true",
-                    help="plans-1, a new world only, with --contracts-vows: a villager's promise to come keeps the place "
-                         "and the time the words name (\"meet me in the woods at dusk\"): it is there then and waits an "
-                         "hour. Part of --sandbox")
-    ap.add_argument("--contracts-plans-bring", action="store_true",
-                    help="plans-2b, a new world only, with --contracts-plans: a villager's reply that promises to bring "
-                         "you food or coin later is held, with the place and the time the words name. Not part of "
-                         "--sandbox until its words read passes")
-    ap.add_argument("--contracts-cause", action="store_true",
-                    help="Phase 4 step 1, a new world only, with --contracts: whether a villager keeps a promise comes "
-                         "from a cause, never a roll: a living villager under --living-triggers wants decides on its "
-                         "own turn, any other by its rule. Not part of --sandbox")
-    ap.add_argument("--memory-days", action="store_true",
-                    help="remembered days, a new world only: every prompt names the day of what a villager remembers "
-                         "as its clock does (today, yesterday, Day N), and lists what it remembers from earlier in "
-                         "time order. Not part of --sandbox")
-    ap.add_argument("--memory-today", action="store_true",
-                    help="3a, a new world only: a villager's answer shows each of its own acts once, under its own "
-                         "day: what it did yesterday leads what it remembers from earlier, and what it did today is "
-                         "among today's notes at its time, the nos it said too. Not part of --sandbox")
-    ap.add_argument("--contracts-plans-mine", action="store_true",
-                    help="plans-2a, a new world only, with --contracts-plans: a meeting at a place your own line names "
-                         "is your word too: a villager that waits its hour alone holds your broken word, which you "
-                         "make good by meeting them before the end of the next day. Part of --sandbox")
-    ap.add_argument("--relay-hearsay", action="store_true",
-                    help="relay-4, a new world only, with --relay: news passes on past its second hop as what "
-                         "\"people say\", with no teller named, up to 7 hops. Part of --sandbox")
-    ap.add_argument("--meet-work", action="store_true",
-                    help="meet-1, a new world only: a villager at work, away from home, may stop to talk with whoever "
-                         "is there, so what it hears travels on. Part of --sandbox")
-    ap.add_argument("--contracts-between", action="store_true",
-                    help="contract-3, a new world only, with --contracts-propose: a villager short of food today asks "
-                         "the one it talks with, by rule, to lend it 1 food or to bring it 1 food later, and that "
-                         "one's nature answers; the promise is kept, broken and made good as any. Part of --sandbox")
-    ap.add_argument("--goods", action="store_true",
-                    help="economy-1, a new world only: a trade's input is a good (wood, tools) that is made at work, "
-                         "held, sold from the maker's stock and used up a working day at a time, and healers make "
-                         "remedies that cut a sickness short. Part of --sandbox")
-    ap.add_argument("--goods-stall", action="store_true",
-                    help="economy-1 step 3a, a new world only, with --goods: a goods stall at the market that makers "
-                         "fill from spare work and buyers fall back on, each good's price following its stock, and "
-                         "a dear good pulling its makers to work. Part of --sandbox")
-    ap.add_argument("--goods-purse", action="store_true",
-                    help="economy-1 step 3b, a new world only, with --goods: a villager short of the price of a good "
-                         "is handed the shortfall by the family member carrying the most coin, who keeps a meal's "
-                         "price. Part of --sandbox")
-    ap.add_argument("--goods-choose", action="store_true",
-                    help="choose-1, a new world only, with --goods: where the goods rule would send a villager to buy, "
-                         "its mind chooses the act (buy, stock up, haggle, barter, ask family, the stall, go without) "
-                         "and the engine checks and settles it. Not part of --sandbox")
-    ap.add_argument("--living", action="store_true",
-                    help="living-1, a new world only: villagers get turns of their own (a line to someone here, one "
-                         "action), at the moments --living-triggers names; no rule talk for a villager in an exchange "
-                         "(sim_living.py)")
-    ap.add_argument("--living-who", type=int, default=0,
-                    help="with --living: how many villagers have turns of their own (working adults, one a household, "
-                         "picked by the seed); 0 is everyone")
-    ap.add_argument("--living-triggers", choices=["self", "clock", "both", "wants"], default="wants",
-                    help="with --living: a turn at moments the villager sets (self), those and the ledger's own tensions "
-                         "(both: a word broken to it, a word of its own falling due), every 3 hours (clock), or only "
-                         "from what it holds (wants: the ledger's tensions, what was done to it, its needs, and the "
-                         "intentions it sets and keeps until done or dropped; no dawn and no clock moments). "
-                         "Default wants")
-    ap.add_argument("--living-proactive", action="store_true",
-                    help="with living wants, consider reconnecting after a full day without a direct exchange")
-    ap.add_argument("--living-plan-steps", action="store_true",
-                    help="with living wants, decide whether to carry out a planned encounter on a turn")
-    ap.add_argument("--living-persistence", action="store_true",
-                    help="with --living --living-triggers wants: answers can update intentions about the speaker, "
-                         "and answers and turns recall lifetime exchanges and four recent causes")
-    ap.add_argument("--living-aim-on", action="store_true",
-                    help="with --living-triggers wants, a new world only: an intention may name the side of the ledger "
-                         "it is about (what I owe them, what they owe me), and ends once nothing is owed on that side; "
-                         "or a promise to come between the two (mine to them, theirs to me), and ends once it is over, "
-                         "kept or broken (the row aim_comes, on the same flag). Not part of --sandbox")
-    ap.add_argument("--goods-work", action="store_true",
-                    help="make-work-real step 2, a new world only, with --goods: work is a timed act on a thing in the "
-                         "world. Woodcutters (a new trade) cut wood from trees that regrow, farmers work field plots, "
-                         "and a player's body can work any of them (work_at). Not part of --sandbox")
-    ap.add_argument("--goods-wear", action="store_true",
-                    help="make-work-real step 3a, a new world only, with --goods --goods-work: tools wear out with the "
-                         "work done with them and break, a toolmaker makes each one of wood, and work without one "
-                         "goes at the bare-hand pace. Not part of --sandbox")
-    ap.add_argument("--goods-split", action="store_true",
-                    help="make-work-real step 3b, a new world only, with --goods --goods-work --goods-wear: each trade "
-                         "has its own tool. A farmer works with a hoe and a woodcutter with an axe, both made of wood "
-                         "at the toolmaker's bench, in place of the one tools good. Not part of --sandbox")
-    ap.add_argument("--goods-side", action="store_true",
-                    help="make-work-real step 5a, a new world only, with --goods --goods-stall --goods-work: a villager "
-                         "may work another trade's source, paid by what it makes there. A maker with nothing to do, or "
-                         "short of an input it can't pay for, goes to work what the village is short of. Not part of --sandbox")
-    ap.add_argument("--typed", action="store_true",
-                    help="text-1, a new world only: a line typed with no chip may be given 1 food, on the decision "
-                         "already held (consent private or nature). A script mind needs --hear-url to hear an ask. Part of --sandbox")
-    ap.add_argument("--typed-answers", action="store_true",
-                    help="typed-acts, a new world only, with --typed: a typed yes or no to a villager's ask of your "
-                         "body is your agree or decline, read from the line by its own call. Not part of --sandbox")
-    ap.add_argument("--typed-hands", action="store_true",
-                    help="typed-acts, a new world only, with --typed: a typed gift of your food or coin (\"here, take "
-                         "two coin\") is handed over as it is said, read from the line by its own call, one more call "
-                         "a line. Not part of --sandbox")
-    ap.add_argument("--typed-buy", action="store_true",
-                    help="buy-words, a new world only, with --typed: a typed line that asks to buy food (\"can I buy "
-                         "food?\"), read from the line by its own call, gets the villager's quote at the stall's price "
-                         "where it would sell, and the body's yes to the quote buys 1 food; a line that names buying and "
-                         "isn't read as a buy is only talk. Part of --sandbox")
-    ap.add_argument("--interpret", action="store_true",
-                    help="interpret, step 1, a new world only, with --typed: every line between your body and a villager "
-                         "is also read, in the shadow, by the one reading that sees the conversation "
-                         "(plan/interpret-design.md). It moves nothing and no reply waits on it: one more call a line, "
-                         "logged as mind_interpret. Not part of --sandbox")
-    ap.add_argument("--twoway", action="store_true",
-                    help="two-way, step 1, a new world only, with --interpret and --contracts: the reading of your "
-                         "body's line books your own promise to come, or to bring food or coin, at a clock hour, on a "
-                         "day or by bedtime tomorrow, at a place, a home or with them; one the world can't hold books "
-                         "nothing and the villager is told why. Not part of --sandbox")
-    ap.add_argument("--talk-acts", action="store_true",
-                    help="Phase 4 step 2 (the mind's half), a new world only, with --consent private: each decision on "
-                         "your ask for food, a buy (by chip or typed) or a keyed offer is made by the villager's mind from "
-                         "the engine's record of the act, never from your words; an offer is answered the tick after. Not "
-                         "part of --sandbox")
-    ap.add_argument("--talk-declare", action="store_true",
-                    help="with --talk-acts and --sayback, villagers declare visits and gift quantities")
-    ap.add_argument("--sayback", action="store_true",
-                    help="with --twoway and --typed-answers, read player lines on the reply path and require "
-                         "a typed yes before booking a promise, meeting or visit. Off by default")
-    ap.add_argument("--core-v2", action="store_true",
-                    help="sandbox plus living wants, persistent aims, plan steps, reconnects, promise causes, "
-                         "today's memory, ledger decisions and typed confirmation of promises")
-    ap.add_argument("--sandbox", action="store_true",
-                    help="the sandbox's play preset: --things --hold --hold-free --hold-stride 12 --typed --consent private --relay "
-                         "--relay-voice --relay-come --relay-hearsay --contracts --contracts-propose --contracts-vows "
-                         "--contracts-between --contracts-plans --contracts-plans-mine --meet-work --goods --goods-stall "
-                         "--goods-purse, together")
-    ap.add_argument("--think", type=int, choices=[1, 2], default=0,
-                    help="think-1, a new world with --consent private: the private decision thinks first, in one "
-                         "short sentence (1) or two or three (2); the thought is logged and never shown")
+    add_flags(ap)
     ap.add_argument("--hear-url", help="script mind with --typed: the model server that hears whether a line asks "
                     "for food (the minds arm's model), with --hear-model and --hear-key")
     ap.add_argument("--hear-model")
@@ -1709,9 +1421,15 @@ def main(argv=None):
                     "turn) in a research world; refused with --sandbox (play worlds take one only on joon's word)")
     ap.add_argument("--profile", help="a model gate profile (python -m asiimov.gate read): what this --mind llm model "
                                       "earned; refused for any other model. None: as before the gate")
-    args = ap.parse_args(argv)
-    apply_sandbox(args)
+    return ap
+
+
+def main(argv=None):
+    from .run import check_memory_args, llm_from_args
+
+    args = parser().parse_args(argv)
     check_memory_args(args, os.path.exists(os.path.join(args.out, "run.json")))
+    spec = WorldSpec.from_args(args)
     args.token = token_from(args.token, args.token_file)
     if args.start_tick is not None and args.start_tick < 0:
         raise SystemExit("--start-tick is a tick from 0 on")
@@ -1724,6 +1442,15 @@ def main(argv=None):
         kind = (persist.config(args.out).get("mind") if os.path.exists(os.path.join(args.out, "run.json")) else None) or "stub"
     if kind not in ("stub", "noisy", "script", "llm"):
         raise SystemExit(f"{args.out} was run with mind {kind!r}")
+    if args.routes:
+        if kind != "llm":
+            raise SystemExit("--routes is for --mind llm")
+        if args.routes_unchecked and (args.sandbox or args.core_v2):
+            raise SystemExit("--routes-unchecked is for research worlds, not --sandbox play worlds")
+    if (args.hear_url or args.hear_model) and (kind != "script" or not (args.hear_url and args.hear_model)):
+        raise SystemExit("--hear-url and --hear-model go together, for --mind script in a --typed world")
+    if problems := spec.problems(mind_memory=args.mind_memory):
+        raise SystemExit(problems[0])
     if kind == "llm":
         mind = llm_from_args(args)[0]
     else:
@@ -1744,158 +1471,16 @@ def main(argv=None):
     routes = None
     if args.routes:  # roles: client only, like --profile; every mind event records the model that answered
         from . import roles
-        if kind != "llm":
-            raise SystemExit("--routes is for --mind llm")
-        if args.routes_unchecked and (args.sandbox or args.core_v2):
-            raise SystemExit("--routes-unchecked is for research worlds, not --sandbox play worlds")
         routes = roles.apply(mind, args.routes, unchecked_ok=args.routes_unchecked)
         print("routes: " + ", ".join(f"{k} -> {v['model']}" for k, v in routes["roles"].items()), file=sys.stderr,
               flush=True)
-    if args.typed and args.consent == "mind":
-        raise SystemExit("--typed goes with consent private or nature: with mind, the call that reads the words would choose")
-    if (args.typed_answers or args.typed_hands) and not args.typed:
-        raise SystemExit("--typed-answers and --typed-hands go with --typed: they read typed lines")
-    if args.think and args.consent != "private":
-        raise SystemExit("--think goes with --consent private: only the private decision thinks")
-    if args.typed_buy and not args.typed:
-        raise SystemExit("--typed-buy goes with --typed: it reads typed lines")
-    if args.interpret and not args.typed:
-        raise SystemExit("--interpret goes with --typed: it reads typed lines")
-    if args.sayback and not (args.twoway and args.typed_answers):
-        raise SystemExit("--sayback needs --twoway and --typed-answers")
-    if args.twoway and not (args.interpret and args.contracts):
-        raise SystemExit("--twoway goes with --interpret and --contracts: it books what the reading reads")
-    if args.talk_declare and not (args.talk_acts and args.sayback):
-        raise SystemExit("--talk-declare needs --talk-acts and --sayback")
-    if args.talk_acts and args.consent != "private":
-        raise SystemExit("--talk-acts goes with --consent private: only the private decision decides from an act")
-    if (args.hear_url or args.hear_model) and (kind != "script" or not (args.hear_url and args.hear_model)):
-        raise SystemExit("--hear-url and --hear-model go together, for --mind script in a --typed world")
-    if args.hold_free and not args.hold:
-        raise SystemExit("--hold-free goes with --hold: it is a part of that stake")
-    if args.hold_stride and not args.hold:
-        raise SystemExit("--hold-stride goes with --hold: it is a part of that stake")
-    if args.hold_stride < 0:
-        raise SystemExit("--hold-stride is a number of tiles a real second, 1 or more")
-    if args.relay_voice and not args.relay:
-        raise SystemExit("--relay-voice goes with --relay: it is a part of that stake")
-    if args.relay_come and not args.relay:
-        raise SystemExit("--relay-come goes with --relay: it is a part of that stake")
-    if args.relay_hearsay and not args.relay:
-        raise SystemExit("--relay-hearsay goes with --relay: it is a part of that stake")
-    if args.contracts_propose and not args.contracts:
-        raise SystemExit("--contracts-propose goes with --contracts: it is a part of that stake")
-    if args.contracts_vows and not (args.contracts_propose and args.relay_come):
-        raise SystemExit("--contracts-vows goes with --contracts-propose and --relay-come")
-    if args.contracts_between and not args.contracts_propose:
-        raise SystemExit("--contracts-between goes with --contracts-propose")
-    if args.contracts_plans and not args.contracts_vows:
-        raise SystemExit("--contracts-plans goes with --contracts-vows")
-    if args.contracts_plans_mine and not args.contracts_plans:
-        raise SystemExit("--contracts-plans-mine goes with --contracts-plans")
-    if args.contracts_plans_bring and not args.contracts_plans:
-        raise SystemExit("--contracts-plans-bring goes with --contracts-plans")
-    if args.contracts_cause and not args.contracts:
-        raise SystemExit("--contracts-cause goes with --contracts: it is a part of that stake")
-    for part in ("stall", "purse", "choose", "work", "wear", "split", "side"):  # before a world is made: a refusal leaves no folder behind
-        if getattr(args, f"goods_{part}") and not args.goods:
-            raise SystemExit(f"--goods-{part} goes with --goods: it is a part of that stake")
-    if args.goods_wear and not args.goods_work:
-        raise SystemExit("--goods-wear goes with --goods-work: tools are made of what the sources give")
-    if args.goods_split and not args.goods_wear:
-        raise SystemExit("--goods-split goes with --goods-wear: each trade's tool is one that wears")
-    if args.goods_side and not (args.goods_work and args.goods_stall):
-        raise SystemExit("--goods-side goes with --goods-work and --goods-stall: side work is at sources, for what the stall is short of")
-    experiments = [key for key in ("persistence", "plan_steps", "proactive") if getattr(args, "living_" + key)]
-    if experiments and (not args.living or args.living_triggers != "wants"):
-        raise SystemExit(f"--living-{experiments[0].replace('_', '-')} requires --living --living-triggers wants")
-    runner = LiveRunner(args.out, mind, args.seed, args.agents, order=args.order, mind_kind=kind,
-                        workers=args.workers or (64 if kind == "llm" else 1), **world_options(vars(args)))
-    name = "--core-v2" if args.core_v2 else "--sandbox"
-    preset = f"; {name} sets it, so reopen this world without {name}" if args.sandbox or args.core_v2 else ""
-    if args.contracts and "contracts" not in runner.sim.state.get("stakes", {}):
-        raise SystemExit(f"{args.out} was started without --contracts; it applies to a new world{preset}")
-    if args.goods and "goods" not in runner.sim.state.get("stakes", {}):
-        raise SystemExit(f"{args.out} was started without --goods; it applies to a new world{preset}")
-    if args.goods_stall and "goods_stall" not in runner.sim.state:
-        raise SystemExit(f"{args.out} was started without --goods --goods-stall; they apply to a new world{preset}")
-    if args.goods_purse and "purse" not in runner.sim.state.get("stakes", {}).get("goods", {}):
-        raise SystemExit(f"{args.out} was started without --goods --goods-purse; they apply to a new world{preset}")
-    if args.goods_choose and "choose" not in runner.sim.state.get("stakes", {}).get("goods", {}):
-        raise SystemExit(f"{args.out} was started without --goods --goods-choose; they apply to a new world{preset}")
-    if args.goods_work and "work" not in runner.sim.state.get("stakes", {}).get("goods", {}):
-        raise SystemExit(f"{args.out} was started without --goods --goods-work; they apply to a new world{preset}")
-    if args.goods_wear and "wear" not in runner.sim.state.get("stakes", {}).get("goods", {}):
-        raise SystemExit(f"{args.out} was started without --goods --goods-wear; they apply to a new world{preset}")
-    if args.goods_split and "split" not in runner.sim.state.get("stakes", {}).get("goods", {}):
-        raise SystemExit(f"{args.out} was started without --goods --goods-split; they apply to a new world{preset}")
-    if args.goods_side and "side" not in runner.sim.state.get("stakes", {}).get("goods", {}):
-        raise SystemExit(f"{args.out} was started without --goods --goods-side; they apply to a new world{preset}")
-    if args.things and "things" not in runner.sim.state.get("stakes", {}):
-        raise SystemExit(f"{args.out} was started without --things; it applies to a new world{preset}")
-    if args.hold and "hold" not in runner.sim.state.get("stakes", {}):
-        raise SystemExit(f"{args.out} was started without --hold; it applies to a new world{preset}")
-    if args.living and "living" not in runner.sim.state.get("stakes", {}):
-        raise SystemExit(f"{args.out} was started without --living; it applies to a new world{preset}")
-    for key in experiments:
-        if not runner.sim._life().get(key):
-            raise SystemExit(f"{args.out} was started without --living-{key.replace('_', '-')}")
-    if args.living_aim_on and not (runner.sim.state.get("stakes", {}).get("living") or {}).get("aim_on"):
-        raise SystemExit(f"{args.out} was started without --living --living-triggers wants --living-aim-on; it "
-                         f"applies to a new world{preset}")
-    if args.hold_free and not runner.sim.state.get("stakes", {}).get("hold", {}).get("free"):
-        raise SystemExit(f"{args.out} was started without --hold-free; it applies to a new world{preset}")
-    if args.hold_stride and runner.sim._stride() != args.hold_stride:
-        raise SystemExit(f"{args.out} was started without --hold-stride {args.hold_stride}; it applies to a new world{preset}")
-    if args.relay and "relay" not in runner.sim.state.get("stakes", {}):
-        raise SystemExit(f"{args.out} was started without --relay; it applies to a new world{preset}")
-    if args.relay_voice and "voice" not in runner.sim.state.get("stakes", {}).get("relay", {}):
-        raise SystemExit(f"{args.out} was started without --relay-voice; it applies to a new world{preset}")
-    if args.relay_come and "come" not in runner.sim.state.get("stakes", {}).get("relay", {}):
-        raise SystemExit(f"{args.out} was started without --relay-come; it applies to a new world{preset}")
-    if args.contracts_propose and not runner.sim.state.get("stakes", {}).get("contracts", {}).get("propose"):
-        raise SystemExit(f"{args.out} was started without --contracts-propose; it applies to a new world{preset}")
-    if args.relay_hearsay and "hearsay" not in runner.sim.state.get("stakes", {}).get("relay", {}):
-        raise SystemExit(f"{args.out} was started without --relay-hearsay; it applies to a new world{preset}")
-    if args.meet_work and not runner.sim.state.get("stakes", {}).get("meet", {}).get("work"):
-        raise SystemExit(f"{args.out} was started without --meet-work; it applies to a new world{preset}")
-    if args.contracts_vows and not runner.sim.state.get("stakes", {}).get("contracts", {}).get("vows"):
-        raise SystemExit(f"{args.out} was started without --contracts-vows; it applies to a new world{preset}")
-    if args.contracts_plans and not runner.sim.state.get("stakes", {}).get("contracts", {}).get("plans"):
-        raise SystemExit(f"{args.out} was started without --contracts-plans; it applies to a new world{preset}")
-    if args.contracts_plans_mine and not runner.sim.state.get("stakes", {}).get("contracts", {}).get("plans_mine"):
-        raise SystemExit(f"{args.out} was started without --contracts-plans-mine; it applies to a new world{preset}")
-    if args.contracts_plans_bring and not runner.sim.state.get("stakes", {}).get("contracts", {}).get("plans_bring"):
-        raise SystemExit(f"{args.out} was started without --contracts-plans-bring; it applies to a new world")
-    if args.contracts_cause and not runner.sim.state.get("stakes", {}).get("contracts", {}).get("cause"):
-        raise SystemExit(f"{args.out} was started without --contracts-cause; it applies to a new world")
-    if args.memory_days and not runner.sim.state.get("stakes", {}).get("memory", {}).get("days"):
-        raise SystemExit(f"{args.out} was started without --memory-days; it applies to a new world")
-    if args.memory_today and not runner.sim.state.get("stakes", {}).get("memory", {}).get("today"):
-        raise SystemExit(f"{args.out} was started without --memory-today; it applies to a new world")
-    if args.contracts_between and not runner.sim.state.get("stakes", {}).get("contracts", {}).get("between"):
-        raise SystemExit(f"{args.out} was started without --contracts-between; it applies to a new world{preset}")
+    runner = LiveRunner(args.out, mind, spec.seed, spec.agents, order=spec.order, mind_kind=kind,
+                        workers=args.workers or (64 if kind == "llm" else 1), **spec.start_kwargs())
+    if problems := spec.reopen_problems(runner.sim, args.out, preset_name(args)):
+        runner.close()
+        raise SystemExit(problems[0])
     params = runner.sim._talk_params()
     consent = params["consent"]
-    if args.consent and args.consent != consent:
-        raise SystemExit(f"{args.out} was started with consent {consent!r}; --consent applies to a new world")
-    if args.typed and not params["typed"]:
-        raise SystemExit(f"{args.out} was started without --typed; it applies to a new world{preset}")
-    for flag, key in ((args.typed_answers, "answers"), (args.typed_hands, "hands")):
-        if flag and not params[key]:
-            raise SystemExit(f"{args.out} was started without --typed-{key}; it applies to a new world{preset}")
-    if args.typed_buy and not params["buy"]:
-        raise SystemExit(f"{args.out} was started without --typed-buy; it applies to a new world{preset}")
-    if args.interpret and not params["interpret"]:
-        raise SystemExit(f"{args.out} was started without --interpret; it applies to a new world")
-    if args.sayback and not params["sayback"]:
-        raise SystemExit(f"{args.out} was started without --sayback; it applies to a new world")
-    if args.twoway and not params["twoway"]:
-        raise SystemExit(f"{args.out} was started without --twoway; it applies to a new world")
-    if args.talk_declare and not params["declare"]:
-        raise SystemExit(f"{args.out} was started without --talk-declare; it applies to a new world")
-    if args.talk_acts and not params["acts"]:
-        raise SystemExit(f"{args.out} was started without --talk-acts; it applies to a new world")
     if kind == "llm" and params["typed"]:  # the minds arm hears as the script arm does: its own call, on its own model
         from .llm import Hearer
         mind.hear = Hearer(mind)
