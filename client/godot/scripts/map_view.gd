@@ -1017,7 +1017,9 @@ func _draw_unprompted_cue(now: float, size: Vector2, feet: Dictionary) -> void:
 func _draw_ledger_cue(now: float, size: Vector2, feet: Dictionary) -> void:
 	## P2: quiet plate-less confirmation when words or acts create, update or settle a promise or gift on the ledger.
 	var cue = player.get("ledger_cue")
-	if not (cue is Dictionary) or str(cue.get("text", "")) == "" or player.brief_open:
+	var arc = player.get("arc")
+	if not (cue is Dictionary) or str(cue.get("text", "")) == "" or player.brief_open \
+			or (arc != null and arc.has_method("intro_open") and arc.intro_open()):
 		return
 	var a := LedgerCue.alpha_at(now - float(cue.get("born", -99.0)))
 	if a <= 0.01:
@@ -1061,14 +1063,15 @@ func _draw_story_thread(now: float, size: Vector2, feet: Dictionary) -> void:
 	## stands), and, when whom or where it points at is off the screen, a small chevron on the screen's edge toward
 	## it with its name. A thread that is done reads in a muted gold green.
 	var th = player.get("thread_now")
-	if not th is Dictionary or str(th.get("headline", "")) == "" or player.brief_open:
+	var arc = player.get("arc")
+	if not th is Dictionary or str(th.get("headline", "")) == "" or player.brief_open \
+			or (arc != null and arc.has_method("intro_open") and arc.intro_open()):
 		return
 	var head := str(th["headline"])
 	var beat := str(th.get("beat_text", ""))
 	var line := "%s  \u00b7  %s" % [head, beat] if beat != "" else head
 	var done := bool(th.get("done", false))
 	var col := Color(0.82, 0.86, 0.6, 0.9) if done else Color(1, 1, 1, 0.95)
-	var arc = player.get("arc")
 	if not (arc != null and arc.has_method("beat_alpha") and arc.beat_alpha(now) > 0.05):  # no line under an arrival's title
 		_shadowed(Vector2(16.0, _hud_bottom + 10.0 + Look.FS_SMALL), _fit(line, Look.FS_SMALL + 1, minf(560.0, size.x - 32.0)), Look.FS_SMALL + 1, col)
 	if done:
