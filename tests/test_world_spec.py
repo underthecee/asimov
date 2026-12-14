@@ -1,8 +1,10 @@
 """Engine 138 launcher contract, captured before moving the world flags out of live.py."""
 import argparse
 import hashlib
+import importlib.util
 import json
 from dataclasses import FrozenInstanceError, fields
+from pathlib import Path
 
 import pytest
 from hypothesis import given, strategies as st
@@ -265,3 +267,31 @@ def test_batch_goods_overrides_are_local_to_the_run(tmp_path):
     goods = persist.config(str(tmp_path))["goods"]
     assert goods["coin_pct"] == 50 and goods["items"]["wood"]["price"] == 3 and goods["items"]["tools"]["price"] == 7
     assert PRESETS["sandbox"].start_kwargs()["goods"] == goods_stake(True, True)
+
+
+def test_check1_v5_has_flag_strips_ansi_and_fails_loud(monkeypatch):
+    play_dir = Path(__file__).resolve().parent.parent / "docs/handoff/check1-kit/research/economy1/play"
+    scripts = sorted(play_dir.glob("check-sandbox-*-v5.py"))
+    assert len(scripts) == 9
+    for path in scripts:
+        spec = importlib.util.spec_from_file_location(path.stem.replace("-", "_"), path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        def colored_help(_argv):
+            print("  \x1b[1;32m--out\x1b[0m OUT\n  \x1b[1;32m--goods-split\x1b[0m\n  \x1b[1;32m--contracts-plans-bring\x1b[0m\n")
+            raise SystemExit(0)
+
+        monkeypatch.setattr(live, "main", colored_help)
+        mod.has_flag.cache_clear()
+        assert mod.has_flag("--goods-split") and mod.has_flag("--contracts-plans-bring")
+        assert not mod.has_flag("--not-a-flag")
+
+        def empty_help(_argv):
+            print("")
+            raise SystemExit(0)
+
+        monkeypatch.setattr(live, "main", empty_help)
+        mod.has_flag.cache_clear()
+        with pytest.raises(SystemExit, match="has_flag: could not read asiimov.live --help"):
+            mod.has_flag("--goods-split")

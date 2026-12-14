@@ -481,7 +481,11 @@ def has_flag(flag):
         except SystemExit as exc:
             if exc.code != 0:
                 raise
-    return flag in re.findall(r"^  (--[\w-]+)", output.getvalue(), re.MULTILINE)
+    text = re.sub(r"\x1b\[[0-9;]*m", "", output.getvalue())
+    found = set(re.findall(r"^  (--[\w-]+)", text, re.MULTILINE))
+    if "--out" not in found:
+        raise SystemExit("has_flag: could not read asiimov.live --help")
+    return flag in found
 
 
 def has_split():
