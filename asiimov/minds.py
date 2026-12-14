@@ -200,6 +200,8 @@ class StubMind:
         elif req.kind == "interpret":  # interpret, step 1 (Review of #242, F1): nor any line; it reads each as chat
             out = {"quote": "", "act": "chat", "by": "speaker", "what": "nothing", "count": "1", "where": "not said",
                    "day": "not said", "hour": "not said", "answer": "none", "sure": "clear"}
+            if v["interpret"].get("deals"):
+                out.update(price="not said", back_what="not said", back_count="not said")
         elif req.kind == "heard":  # and a listener answers in a line (behind the turn's state field, where it has one)
             state = v["voice"].get("state")
             out = {**({state[0]: state[1]} if state else {}), "says": "I hadn't heard that."}

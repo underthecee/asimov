@@ -29,8 +29,8 @@ from .sim import (
 from .sim_base import SAY_MAX, _quotable
 from .sim_economy import FARMER_SELL_PRICE, FOOD_PRICE, MARKET_KEEP_DAYS, OPENING_FOOD, food_price, market_cap
 from .sim_deals import OFFER_ATTEMPTS
-from .sim_talk import LINE_ATTEMPTS, TALK_DEFAULTS, buy_words, quote_line
-from .acts import from_interpret, from_move, from_offer
+from .sim_talk import DEAL_MOVE, DEAL_QUOTE, LINE_ATTEMPTS, TALK_DEFAULTS, buy_words, deal_quote_line, quote_line
+from .acts import deal_sides, from_interpret, from_move, from_offer
 from .sim_voice import plea_back_says, plea_says
 from .interpret import DAY, HOUR, INTERPRET_LINE, INTERPRET_REPLY, NO_PLACE, parse, places, reciprocal_meeting
 from .memory import prompt_hash
@@ -645,7 +645,8 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
     so nothing was said) is no yes: the quote ends "not together" with no sale, and nothing else ends one so."""
     from .sim_typed import PLAIN_ACTS
     out = []
-    filed = {e.parents[0] for e in events[start:] if e.kind == "ask" and e.data.get("action") == "sell_to" and e.parents}
+    filed = {e.parents[0] for e in events[start:] if e.kind == "ask"
+             and e.data.get("action") in ("sell_to", DEAL_QUOTE) and e.parents}
     for e in events[start:]:  # Steering 2026-12-11 04:03Z: a quote is spoken only where it is filed
         mind = events[e.parents[0]] if e.kind == "reply" and e.parents else None
         if mind is not None and mind.kind == "mind_answer":
@@ -653,6 +654,25 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
             if quote and e.data.get("says") == quote and mind.id not in filed:
                 out.append(f"event {e.id}: a quote spoken that no sell_to ask holds")
     for e in events[start:]:  # two-step buy: a quote is the seller's yes to a line read as a buy, in its own words
+        if e.kind == "ask" and e.data.get("action") == DEAL_QUOTE:
+            mind = events[e.parents[0]] if e.parents else None
+            sale = ((mind.data.get("typed") or {}).get("buy") or {}) if mind is not None and mind.kind == "mind_answer" else {}
+            said = events[mind.parents[0]] if mind is not None and mind.parents else None
+            reading = events[mind.parents[1]] if mind is not None and len(mind.parents) == 2 and mind.parents[1] < mind.id else None
+            quoted = (sale.get("move") == DEAL_MOVE
+                      and sale.get("quote") == deal_quote_line(sale.get("gives", {}), sale.get("gets", {}))
+                      and said is not None and said.kind == "said" and "move" not in said.data
+                      and reading is not None and reading.kind == "mind_interpret"
+                      and reading.parents == [said.id] and reading.actor == e.actor
+                      and reading.id == sale.get("interpret")
+                      and deal_sides(reading.data.get("act")) == (sale.get("gives"), sale.get("gets"))
+                      and any(x.kind == "reply" and x.parents == [mind.id] and x.actor == e.actor
+                              and x.data.get("says") == sale["quote"] for x in events[mind.id + 1:e.id]))
+            if mind is None or mind.kind != "mind_answer" or mind.actor != e.actor or not quoted \
+                    or sale.get("answers") != ["yes"] or mind.data.get("offered") != ["yes"] \
+                    or any(e.data.get(k) != sale.get(k) for k in ("gives", "gets")) or not sale.get("quote"):
+                out.append(f"event {e.id}: a deal quote that isn't the listener's yes to an interpreted deal")
+            continue
         if e.kind != "ask" or e.data.get("action") != "sell_to":
             continue
         mind = events[e.parents[0]] if e.parents else None
@@ -674,7 +694,7 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
                                     for x in events[line:e.id]):  # Steering 2026-12-11 01:56Z
             out.append(f"event {e.id}: a quote to a line the `hands` reading read as plain talk")
     for e in events[start:]:  # a quote's end with no sale (Talk._quote_settle): never after a said yes; "not together"
-        if e.kind != "receipt" or e.data.get("action") != "sell_to":  # only after a yes filed apart (mind thread
+        if e.kind != "receipt" or e.data.get("action") not in ("sell_to", DEAL_QUOTE):  # only after a yes filed apart (mind thread
             continue  # 2026-12-11 20:23Z: such a yes settled as a failed sale, a deal citing a yes that went nowhere)
         yes = next((events[p] for p in e.parents[1:] if isinstance(p, int) and 0 <= p < e.id
                     and events[p].kind == "receipt" and events[p].data.get("action") == "agree"), None)
@@ -688,6 +708,9 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
         d = e.data
         if d["move"] == "offer":
             out += _offer_deal_violations(events, e)
+            continue
+        if d["move"] == DEAL_MOVE:
+            out += _dialogue_deal_violations(events, e, possessed)
             continue
         typed = "typed" in d
         bought = typed and d["move"] == "wants_to_buy_food"  # buy-words: a typed line read as a buy
@@ -849,6 +872,41 @@ def _offer_deal_violations(events: list[Event], e: Event) -> list[str]:
     if d["ok"] and (mind.data.get("offered") != ["yes"] or "withheld" in basis):
         out.append(f"event {e.id}: deal moved goods on an answer that wasn't the offered yes")
     if not d["ok"] and not d.get("why"):
+        out.append(f"event {e.id}: a deal that moved nothing says no reason")
+    return out
+
+
+def _dialogue_deal_violations(events: list[Event], e: Event, possessed=None) -> list[str]:
+    """Universal dialogue deal: settled only from a `deal_quote` ask after an `agree` receipt by the player."""
+    d, out = e.data, []
+    cited = [events[p] for p in e.parents]
+    goods = tuple((events[0].data["population"].get("stakes", {}).get("goods") or {}).get("items", ()))
+    sides_ok = (offer_side_ok(d.get("gives"), goods) and offer_side_ok(d.get("gets"), goods)
+                and not offer_empty(d["gives"]) and not offer_empty(d["gets"]))
+    if not sides_ok or e.actor != d.get("from") or d.get("to") == possessed or d.get("from") == d.get("to"):
+        return [f"event {e.id}: deal {d}"]
+    said = next((c for c in cited if c.kind == "said"), None)
+    ask = next((c for c in cited if c.kind == "ask" and c.data.get("action") == DEAL_QUOTE), None)
+    yes = next((c for c in cited if c.kind == "receipt" and c.actor == d["from"]
+                and c.data.get("action") == "agree" and c.data.get("ok") and c.data.get("to") == d["to"]), None)
+    if said is None or "move" in said.data or said.actor != d["from"] or said.data.get("with") != d["to"] \
+            or ask is None or yes is None or yes.id < ask.id or ask.actor != d["to"] or ask.data.get("to") != d["from"] \
+            or ask.data.get("gives") != d["gives"] or ask.data.get("gets") != d["gets"]:
+        out.append(f"event {e.id}: dialogue deal without the buyer's yes to the villager's deal_quote")
+    mind = events[ask.parents[0]] if ask is not None and ask.parents else None
+    mind = mind if mind is not None and mind.kind == "mind_answer" else None
+    basis = (mind.data.get("deal") or {}) if mind is not None else {}
+    if mind is None or mind.actor != d["to"] or mind.data.get("offered") != ["yes"] or "withheld" in basis \
+            or basis.get("move") != DEAL_MOVE or basis.get("gives") != d["gives"] or basis.get("gets") != d["gets"] \
+            or (said is not None and said.id not in mind.parents):
+        out.append(f"event {e.id}: dialogue deal without the listener's offered yes")
+    dec = next((c for c in cited if c.kind == "mind_decide"), None)
+    if dec is None or dec.id != basis.get("decided") or dec.actor != d["to"] or dec.data.get("with") != d["from"] \
+            or dec.data.get("move") != DEAL_MOVE or dec.data.get("gives") != d["gives"] \
+            or dec.data.get("gets") != d["gets"] or (mind is not None and dec.id >= mind.id) \
+            or _field(dec, "answer") != "yes":
+        out.append(f"event {e.id}: dialogue deal without the listener's earlier yes decision")
+    if not d.get("ok") and not d.get("why"):
         out.append(f"event {e.id}: a deal that moved nothing says no reason")
     return out
 
@@ -2776,6 +2834,14 @@ def acts_violations(events: list[Event], start: int = 0, carry: dict | None = No
                         or src.data.get("with") != e.actor or "later" in src.data \
                         or from_offer(src.data.get("gives"), src.data.get("gets")) != d["act"]:
                     bad = "an offer's decision that isn't its terms' record, from the offer"
+            elif d.get("move") == DEAL_MOVE:
+                src2 = events[e.parents[1]] if len(e.parents) == 2 and type(e.parents[1]) is int and 0 <= e.parents[1] < e.id else None
+                if (d.get("attempt") not in LINE_ATTEMPTS or len(e.parents) != 2 or src is None or src.kind != "said"
+                        or "move" in src.data or src.actor != d.get("with") or src.data.get("with") != e.actor
+                        or src2 is None or src2.kind != "mind_interpret" or src2.parents != [src.id]
+                        or src2.actor != e.actor or src2.tick != src.tick or src2.data.get("act") != d["act"]
+                        or deal_sides(d["act"]) != (d.get("gives"), d.get("gets"))):
+                    bad = "a dialogue deal decision without its interpreted act"
             elif d.get("attempt") not in LINE_ATTEMPTS or not (
                     d["act"] == from_move(d.get("move"), d.get("price"))
                     or src is not None and "move" not in src.data and _declared_move(
@@ -2786,7 +2852,7 @@ def acts_violations(events: list[Event], start: int = 0, carry: dict | None = No
             elif c["unified"] and "move" not in src.data and not _interpreted_move(events, e, d):
                 bad = "a decision without its interpreted act"
         elif c["on"] and e.kind == "mind_decide" and (
-                d.get("move") == "asks_later" or from_move(d.get("move"), d.get("price")) is not None):
+                d.get("move") in ("asks_later", DEAL_MOVE) or from_move(d.get("move"), d.get("price")) is not None):
             bad = "a decision on a line's act without its record"
         elif c["on"] and e.kind == "decided" and d.get("move") in ("asks_food", BUY_MOVE) and "t1" not in d \
                 and from_move(d["move"], d.get("price")) is not None:
@@ -3370,10 +3436,16 @@ class Taps:
     def __init__(self):
         self.held, self.acts, self.yes, self.lines, self.skipped, self.n = {}, {}, {}, {}, 0, 0
         self.price = None
+        self.good_prices = {}
         self.refused = {}  # refused-gift memory: a typed line's `said` event -> what its refused gift came to
 
     def see(self, e: Event, events: list):
         d, self.n = e.data, e.id + 1
+        if e.kind == "genesis":
+            self.good_prices = {g: row["price"] for g, row in
+                                ((d.get("population", {}).get("stakes", {}).get("goods") or {}).get("items") or {}).items()}
+        elif e.kind == "good_price":
+            self.good_prices[d["good"]] = d["price"]
         if e.kind == "price":
             self.price = d["price"]
         m = events[e.parents[0]] if e.kind == "receipt" and e.parents and not d["ok"] else None
@@ -3402,8 +3474,13 @@ class Taps:
                 self.yes[e.id] = d["to"]
             elif d["action"] in ("ask_food", "ask_kin", "buy_from") and any(p in self.yes for p in e.parents[1:]):
                 self.held[e.actor] = ["food"], e.tick
-        elif e.kind == "deal" and d.get("ok") and d.get("move") == BUY_MOVE and any(p in self.yes for p in e.parents):
-            self.held[e.actor] = ["coin"], e.tick  # two-step buy: the yes to the seller's quote paid it the price
+        elif e.kind == "deal" and d.get("ok") and d.get("move") in (BUY_MOVE, DEAL_MOVE) and any(p in self.yes for p in e.parents):
+            if d["move"] == BUY_MOVE:
+                self.held[e.actor] = ["coin"], e.tick  # two-step buy: the yes to the seller's quote paid it the price
+            else:
+                goods = [k for k in TW_GOODS if d.get("gives", {}).get(k, 0)]
+                if goods:
+                    self.held[d["to"]] = goods, e.tick
 
 
 def typed_violations(sim: Sim, start: int = 0, taps: Taps | None = None) -> list[str]:
@@ -3452,14 +3529,22 @@ def typed_violations(sim: Sim, start: int = 0, taps: Taps | None = None) -> list
                 continue
             a, t = (sim.state["agents"][i]["name"] for i in (said.actor, e.actor))
             world = sim.map["places"]
+            deals = bool(talk["acts"] and talk["sayback"] and talk["buy"])
             failed = e.mind["finish_reason"] in ("error", "late", "length")
-            read = None if failed else parse(e.mind["raw_output"], places(a, t, world))
+            read = None if failed else parse(e.mind["raw_output"], places(a, t, world), deals=deals)
             price = None
             if talk["buy"] and read and read["act"] == "asks" and buy_words(said.data["text"]):
                 price = taps.price
                 if price is None:
                     price = food_price(sim._year()["prices"], OPENING_FOOD, sim._day_need()) if sim._year() else FOOD_PRICE
-            if d.get("read") != (read or {}) or d.get("act") != (from_interpret(read, a, t, world, price=price) or {}):
+            prices = None
+            if deals:
+                fp = taps.price if taps.price is not None else (
+                    food_price(sim._year()["prices"], OPENING_FOOD, sim._day_need()) if sim._year() else FOOD_PRICE)
+                gp = taps.good_prices or {g: sim._good_price(g) for g in (sim._goods() or {}).get("items", {})}
+                prices = {"food": fp, **gp}
+            if d.get("read") != (read or {}) or d.get("act") != (from_interpret(
+                    read, a, t, world, price=price, prices=prices) or {}):
                 out.append(f"event {e.id}: unified act differs from the reading or the price")
             continue
         if e.kind in READ_EVENTS:

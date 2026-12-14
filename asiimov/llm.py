@@ -158,7 +158,7 @@ def schema_for(req: MindRequest) -> dict:
     if req.kind == "interpret":  # interpret, step 1: every field a listed value, the place among this line's own
         from .interpret import interpret_schema
         v = req.view["interpret"]
-        return interpret_schema(v["where"], legacy=not v.get("sayback"))
+        return interpret_schema(v["where"], legacy=not v.get("sayback"), deals=bool(v.get("deals")))
     if req.kind in ("asks", "vow"):  # relay-3: the reading of a player's line apart from any villager (asks_prompt);
         # G2: and of a villager's reply (vow_prompt), in the same form
         plan = req.view.get("vow", {}) if req.kind == "vow" else {}  # plans-1: and the promise's place and time
@@ -294,7 +294,7 @@ def route_key(req: MindRequest) -> str:
     its own prompt, so a route earns it on its own bench (Steering 2026-12-11 03:35Z)."""
     if req.kind == "vow" and "where" in (req.view.get("vow") or {}):
         return "vow_plan"
-    if req.kind == "yesno" and (req.view.get("read") or {}).get("ask") == "sell_to":
+    if req.kind == "yesno" and (req.view.get("read") or {}).get("ask") in ("sell_to", "deal_quote"):
         return "yesno_quote"
     return req.kind
 

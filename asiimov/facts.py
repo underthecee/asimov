@@ -66,6 +66,8 @@ class Ask:
     what: str | None
     price: int | None
     paid: int
+    gives: Mapping[str, int] | None = None
+    gets: Mapping[str, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -107,7 +109,9 @@ def _clause(contract, index, c):
 
 
 def _ask(q):
-    return Ask(q.get("event"), q["asker"], q["action"], q.get("until"), q.get("what"), q.get("price"), q.get("paid", 0))
+    return Ask(q.get("event"), q["asker"], q["action"], q.get("until"), q.get("what"), q.get("price"), q.get("paid", 0),
+               freeze(q["gives"]) if q.get("gives") is not None else None,
+               freeze(q["gets"]) if q.get("gets") is not None else None)
 
 
 def between(state: Mapping, breaches: tuple[Breach, ...], a: int, b: int) -> Between:

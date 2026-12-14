@@ -77,8 +77,8 @@ from .sim_economy import (
 )
 from .sim_sickness import Sickness
 from .sim_talk import (
-    Talk, BUY_KEY, BUY_MOVE, BUY_VALUES, DECIDE_ATTEMPT, ID_REF, NEXT, REPLY_MIN_SENTENCE, TALK_DEFAULTS, TALK_WHY, THINK_ASK, TYPED_MOVE,
-    clip_reply, decide_ask, quote_line, talk_record_line,
+    Talk, BUY_KEY, BUY_MOVE, BUY_VALUES, DEAL_MOVE, DECIDE_ATTEMPT, ID_REF, NEXT, REPLY_MIN_SENTENCE, TALK_DEFAULTS,
+    TALK_WHY, THINK_ASK, TYPED_MOVE, clip_reply, deal_quote_line, decide_ask, quote_line, talk_record_line,
 )
 from .sim_claims import Claims, TELL_ENDED, listed
 from .sim_player import Player, act_cost
@@ -255,7 +255,13 @@ OFFER_WHY = {"nothing to spare": TALK_WHY["food"], "bad terms": TALK_WHY["terms"
              "not yours to offer": "they no longer have what they offered",
              "not theirs to give": "you no longer have what they want",
              "target hands full": "your hands are full", "hands full": "their hands are full",
-             "no use for it": "you have no use for what they offer"}  # economy-1: a good its trade doesn't use
+             "no use for it": "you have no use for what they offer"}
+DIALOGUE_DEAL_WHY = {
+    **OFFER_WHY,
+    "too many offers": "you have already had enough offers from them today",
+    "already traded": "you have already made that trade with them today",
+    "target not here": "they have walked away",
+}  # economy-1: a good its trade doesn't use
 
 
 def carry_words(food: int, coin: int, things=(), goods=()) -> str:
@@ -334,7 +340,7 @@ def deliberate_ask(offer, price: int = FOOD_PRICE) -> str:
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "144"  # full-goods typed gifts, untimed co-visits, and zero-blindfold unified answer prompts
+ENGINE_VERSION = "145"  # universal dialogue deals (buy/sell/trade any good) & deal_quote confirmation asks
 # 133 = Breach voids, a breach names the meeting clause it leaves void.
 # 132 = R4, a villager says back a newly booked promise while the conversation is still current.
 # 131 (automatic, main + 1 at merge; provisional, after held body = 130) = player symmetry, the player's own give pays what its body owes; Steering 2026-12-11 16:15Z (plan/three-cores-steering.md), keyed on nothing, after part B (whose rule Steering made general at 16:13Z, however the give arose). The player's give, by chip or by a typed line the `hands` reading reads as a gift made now, of a good its body owes the one it hands it to is paid toward that debt as a villager's is (Contracts._pay): the debt `settle` would pick of that good; partial payments add up; what is past it is a gift. A typed give of exactly what `settle` would hand stays that settle (typed-acts' rule, Steering 2026-12-10 14:52Z), its outcome as before. A line read as paying something back (`owed` yes) still moves nothing (its read failed). The listener's answer says what paid the debt, in the ledger's words (sim_typed.gift_said: how much, toward which promise's goods, what is still owed, what past it is a gift): a typed give's, a typed settle's (its tail said "handed you" before) and a chip's that the words after it speak of. invariants.Debts follows two-way clauses and broken promises to come too, so Debts.settle is settle's pick from the log: paid_violations holds a typed give of exactly settle's goods to that settle, and typed_violations leaves a paid give's ledger rule to it. Part B's first cut kept a held body's give a gift.
@@ -810,7 +816,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 asks = tell_ask(sp["name"], len(telling) if spent else 0)
             known += self._pending_ask_fact(f, a, sp)
             free = len(known) + len(asks)
-            if self._declaring() and "move" not in occ and parents:
+            if self._declaring() and "move" not in occ and "dialogue_deal" not in occ and parents:
                 view["declare"] = self._declare_view(a, sp, occ, parents[0], {}, f)
             if off:  # deal-1: a keyed offer. Its answer is made already (the roll when it landed); what can still
                 # stop it is checked here, live, from the state the prompt shows, and the mind only words it
@@ -885,6 +891,24 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 ledger.extend(self._tw_unheld_said(f, a, sp))
                 note = UNHELD_ANSWER.get(occ["unheld"], "")
                 choice = "".join(" " + x for x in ledger) + note + NOTHING_CHANGES
+            elif (dd := occ.get("dialogue_deal")):
+                why = dd.get("withheld") or self._offer_limit(sp, a, dd["gives"], dd["gets"], dialogue=True)
+                ans = "yes" if why is None and dd["answer"] == "yes" else "no"
+                view["trade"] = {"move": DEAL_MOVE, "gives": dd["gives"], "gets": dd["gets"], "answer": ans,
+                                 "interpret": dd["interpret"],
+                                 **({"decided": dd["decided"]} if dd.get("decided") is not None else {}),
+                                 **({"withheld": why} if why is not None else {})}
+                if ans == "yes":
+                    view["typed"] = {"buy": {"move": DEAL_MOVE, "gives": dd["gives"], "gets": dd["gets"],
+                                             "interpret": dd["interpret"], "decided": dd["decided"],
+                                             "answers": ["yes"], "quote": deal_quote_line(dd["gives"], dd["gets"])}}
+                rec = self._talk_record(a, sp["id"])
+                why_words = "you have none to spare" if why == "nothing to spare" and "food" not in dd["gets"] \
+                    else DIALOGUE_DEAL_WHY.get(why)
+                slot = True
+                ask = f"is offering {offer_side(dd['gives'])} for {offer_side(dd['gets'], yours=True)}"
+                choice = offer_choice(None if why is not None else dd["answer"], why_words, sp["name"],
+                                      dd["gives"], dd["gets"], rec["yes"], rec["no"], standing=st)
             elif move:  # talk-1: what is offered is decided here, from the state the prompt shows
                 answers, why, roll = (self._typed_buy_offer(a, sp, occ["detail"], price)
                                       if "interpret" in occ and move == BUY_MOVE else self._talk_offer(a, sp, move, price))
@@ -2174,7 +2198,9 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         today = a["calls"]["day"] == tick // TICKS_PER_DAY
         calls_today = a["calls"]["n"] if today else 0
         pending = a["occasion"] if a["occasion"] and tick - a["occasion"]["tick"] < OCCASION_TICKS else None
-        if pending is not None and pending.get("offer") is not None and pending["offer"]["decided"] is None:
+        if pending is not None and ((pending.get("offer") is not None and pending["offer"]["decided"] is None)
+                                    or (pending.get("dialogue_deal") is not None
+                                        and pending["dialogue_deal"]["answer"] is None)):
             return  # acts: its mind decides the offer in this tick's commit (Deals._offer_act); it answers the tick after
         # say-1: a line said to it is answered now, cooldown or not, from its own SPOKEN_CALLS a day. Past
         # those, it waits like any other occasion.
@@ -2209,6 +2235,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             view["occasion"].update({k: occ[k] for k in ("move", "price", "interpret") if k in occ})
         if occ.get("offer"):  # deal-1: the keyed offer, for the answer's tail
             view["occasion"]["offer"] = occ["offer"]
+        if occ.get("dialogue_deal"):
+            view["occasion"]["dialogue_deal"] = occ["dialogue_deal"]
         if "buy" in occ:  # buy-words: the price a sale by this typed line would be at, for the same; and (buy x
             # hands) the coin the line itself has already handed over as a gift, with that gift's receipt; and (two-step
             # buy) the `hands` reading that read it as plain talk, which leaves the sale out

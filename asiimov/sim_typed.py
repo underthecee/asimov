@@ -185,7 +185,8 @@ def typed_gift(event) -> tuple[str, str] | None:
         return hands_gives(event.data.get("read") or None)
     if event.kind == "mind_interpret":
         act = event.data.get("act") or {}
-        if act.get("act") == "gives" and act.get("when") == "now" and act.get("what") in GOODS:
+        if act.get("act") == "gives" and act.get("when") == "now" and act.get("by") == "speaker" \
+                and act.get("sure") == "clear" and act.get("what") in GOODS:
             return act["what"], act["count"]
     return None
 
@@ -224,7 +225,7 @@ class Typed:
             if q["action"] == "sayback":
                 question = self.events[q["event"]].data["question"]
                 prompt = sayback_prompt(a["name"], t["name"], question, text)
-            elif q["action"] == "sell_to":  # two-step buy: the line answers the seller's quote, in its own wording
+            elif q["action"] in ("sell_to", "deal_quote"):  # two-step buy/deal: answers the seller's quote in its words
                 prompt = quote_prompt(a["name"], t["name"], q["quote"], text)
             else:
                 prompt = yesno_prompt(a["name"], t["name"], YESNO_ASKS[q["action"]].format(who=a["name"], price=self._price()), text)
@@ -355,12 +356,14 @@ class Typed:
         if q is None or q["event"] != data["ask"]:
             self._receipt(a, eid, action, False, "no ask")
             return
-        if action == "agree" and q["action"] == "sell_to":  # two-step buy: a yes that names less coin than is due
-            from .sim_talk import coin_named  # takes nothing: the engine never takes more coin than the words offered
-            named, due = coin_named(req.view["read"]["line"]), q["price"] - q["paid"]
-            if named and max(named) < due:
-                self._receipt(a, eid, action, False, "price", extra={"to": t["id"]})
-                return
+        if action == "agree" and q["action"] in ("sell_to", "deal_quote"):  # two-step buy/deal: a yes naming less coin
+            due = q["price"] - q["paid"] if q["action"] == "sell_to" else q["gives"].get("coin", 0)
+            if due > 0:
+                from .sim_talk import coin_named  # takes nothing: the engine never takes more coin than words offered
+                named = coin_named(req.view["read"]["line"])
+                if named and max(named) < due:
+                    self._receipt(a, eid, action, False, "price", extra={"to": t["id"]})
+                    return
         self._answer(a, eid, action, t["id"])
 
     def _gift_refused(self, a: dict, t: dict, eid: int, sid: int, what: str, count: str, why: str):

@@ -30,6 +30,7 @@ import json
 from . import claims as claim_rules
 from .contracts import PLAN_WAIT, T1_FOOD, due_words, plan_words, plan_x
 from .sim_base import TALK_MOVES, TICKS_PER_DAY, offer_empty, offer_side
+from .sim_talk import DEAL_MOVE
 
 OWN_ACTS = True  # False: 81's answers, with no own acts (a test that pins an earlier engine's bytes asks for that)
 # The most own acts an answer's Earlier shows, newest first; past it, "And N more." Sized on the 81-shaped worlds: the
@@ -184,6 +185,12 @@ class OwnActs:
                     x = f"asked me for {offer_side(ww)}" if offer_empty(gw) else \
                         f"offered me {offer_side(gw)} for {offer_side(ww)}"
                 self._add(e.actor, e, f"{who} {x}, and I said no", True)
+            elif deal.get("move") == DEAL_MOVE:
+                dec = evs[deal["decided"]] if deal.get("decided") is not None else None
+                if not d.get("apart") and deal.get("withheld") is None and dec is not None and decision(dec) == "no":
+                    self._add(e.actor, e,
+                              f"{who} offered me {offer_side(deal['gives'])} for {offer_side(deal['gets'])}, and I said no",
+                              True)
             elif deal.get("move") in TALK_MOVES and deal.get("withheld") not in TALK_UNCOUNTED:
                 self._add(e.actor, e, f"{who} asked me for food, and I said no" if deal["move"] == "asks_food"
                           else f"{who} asked to buy food from me, and I said no", True)

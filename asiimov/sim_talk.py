@@ -12,15 +12,17 @@ from collections import defaultdict
 from . import acts as act_rec, declare
 from .claims import COME_ASK, asks_come, day_name
 from .contracts import OWE_NOTHING
+from .events import canonical
 from .facts import Between, asks_by, comes_owed
-from .goods import bare
-from .interpret import PLACE_WORDS, home
+from .goods import bare, count_words
+from .interpret import DEAL_ACTS, GOODS as TW_GOODS, PLACE_WORDS, home
 from .memory import assemble_decide, prompt_hash
 from .minds import MindRequest
 from .sim_base import (
     ASK_WAIT_TICKS, LISTEN_TICKS, OCCASION_TICKS, SAY_MAX, SHARE_BASE, SHARE_KIN, SHARE_MAX, SUB, TALK_MOVES,
-    TICKS_PER_DAY, TRADE_INPUT, _clamp, _is_int, _quotable,
+    TICKS_PER_DAY, TRADE_INPUT, _clamp, _is_int, _quotable, offer_side,
 )
+from .sim_deals import OFFER_WARMS
 from .verbs import PLAYER_STEPS, WALK_ACTS
 
 # say-3c: a clipped reply backs up to a sentence end only if this much is kept. 93 until engine 54 (Steering
@@ -135,6 +137,17 @@ def coin_named(line: str) -> list[int]:
 # that names buying (BUY_WORDS) and is not read as a buy, or that is said to a villager whose quote stands, is heard as
 # talk: the text-1 hearing is not asked, so no held yes hands it food for nothing.
 SELL_TO = "sell_to"
+DEAL_MOVE = "dialogue_deal"
+DEAL_QUOTE = "deal_quote"
+
+
+def deal_quote_line(give: dict, want: dict) -> str:
+    """The villager's quote on an interpreted deal, with `give` on the player's side."""
+    if list(give) == ["coin"]:
+        return f"I can sell you {offer_side(want)} for {give['coin']} coin. Do you want it?"
+    if list(want) == ["coin"]:
+        return f"I can buy {offer_side(give)} from you for {want['coin']} coin. Do you want to deal?"
+    return f"I can trade {offer_side(want)} for {offer_side(give)}. Do you want to deal?"
 QUOTE = "I can sell you 1 food for {price} coin. Do you want it?"
 QUOTE_PAID = ("I can sell you 1 food for {price} coin. You've handed me {paid} of it already, so that's {due} more."
               " Do you want it?")
@@ -500,9 +513,21 @@ class Talk:
         standing, _ = self._standing(self._facts(t["id"], sp["id"]), t, sp)
         food = act is not None and "food" in (act["what"], act["back_what"])
         craft = act["what"] if act and act["when"] == "later" and act["what"] not in ("food", "coin") else None
+        deals = self._counts() if act and act["act"] in DEAL_ACTS else ()
+        deal_goods = []
+        if deals:
+            for g in (act["what"], act["back_what"]):
+                if g in deals and g not in ("food", "coin") and g not in deal_goods:
+                    deal_goods.append(g)
+        goods_items = (self._goods() or {}).get("items", {}) if deal_goods else {}
+        deal_info = "".join(
+            f"You carry {t['inv'][g]} {g}. "
+            + (f"{count_words(g, 1)} costs {self._good_price(g)} coin at the stall. " if g in goods_items else "")
+            for g in deal_goods)
         situation = (f"{day_name(tick, TICKS_PER_DAY)}, {m // 60:02d}:{m % 60:02d}. You are at {t['place']}. "
                      f"Hunger {t['needs']['hunger']}/1000. You carry {t['inv']['food']} food and {t['inv']['coin']} coin. "
                      + (f"You carry {t['inv'][craft]} {craft}. " if craft else "")
+                     + deal_info
                      + (f"1 food costs {self._price()} coin at the stall. " if food else "")
                      + f"{sp['name']} ({sp['role']}{', your family' if kin else ''}) is here with you. "
                      f"They carry {'food' if facts[0] else 'no food'}." + (" They look hungry." if facts[1] else "")
@@ -664,7 +689,8 @@ class Talk:
         p = self.state.get("player")
         if p is None or p["agent"] != a["id"]:
             return None
-        return next((q for q in p.get("asks", []) if q["asker"] == t["id"] and q["action"] == SELL_TO), None)
+        return next((q for q in p.get("asks", []) if q["asker"] == t["id"] and q["action"] in (SELL_TO, DEAL_QUOTE)),
+                    None)
 
     def _quote_stands(self, t: dict, occ: dict) -> bool:
         """two-step buy (Steering 2026-12-11 04:03Z): whether `t`'s quote to the line `occ` can stand now: the body
@@ -706,6 +732,48 @@ class Talk:
                             extra={"to": t["id"]}, parents=cite)
         self._buy_back(x, t, rid, q["gift"])
         return rid
+
+    def _deal_quote(self, t: dict, occ: dict, eid: int, deal: dict):
+        """Universal dialogue deal: the villager's yes opens a standing `deal_quote` ask until ASK_WAIT_TICKS;
+        nothing moves until the player confirms."""
+        sp = self.state["agents"][occ["who"]]
+        p = self.state.get("player")
+        if not self._quote_stands(t, occ):
+            return
+        data = {"action": DEAL_QUOTE, "to": sp["id"], "gives": deal["gives"], "gets": deal["gets"]}
+        qid = self._emit("ask", "rule", t["id"], data, [eid])
+        p.setdefault("asks", []).append({"asker": t["id"], "action": DEAL_QUOTE, "event": qid, "src": eid,
+                                         "until": self.state["tick"] + ASK_WAIT_TICKS, "line": occ["event"],
+                                         "gives": deal["gives"], "gets": deal["gets"], "decided": deal.get("decided"),
+                                         "quote": deal_quote_line(deal["gives"], deal["gets"])})
+
+    def _deal_quote_settle(self, x: dict, t: dict, q: dict, yes: int | None, cite: list) -> int:
+        """Settle a player's answer to `x`'s `deal_quote`: yes executes the two-sided transfer in one `deal`,
+        checked live; no, lapse or parting emits a declined/not taken/not together receipt."""
+        give, want = q["gives"], q["gets"]
+        apart = yes == 1 and not self._near(x, t)
+        if yes != 1 or apart:
+            return self._receipt(x, q["src"], DEAL_QUOTE, False,
+                                 "not together" if apart else "declined" if len(cite) > 1 else "not taken",
+                                 extra={"to": t["id"]}, parents=cite)
+        why = self._offer_limit(t, x, give, want, dialogue=True)
+        data = {"move": DEAL_MOVE, "from": t["id"], "to": x["id"], "gives": give, "gets": want}
+        parents = [q["line"], q["event"], q["decided"]] + list(cite[1:])
+        if why is not None:
+            return self._emit("deal", "rule", t["id"], {**data, "ok": False, "why": why}, parents)
+        self._move(t, x, give)
+        self._move(x, t, want)
+        held = self._offer_book(x, t["id"]).get(canonical({"g": give, "w": want}))
+        if held is not None and held["event"] == q["decided"]:
+            held["done"] = 1
+        r = self._met(t, x["id"])
+        self._met(x, t["id"])
+        r["affinity"] = min(1000, r["affinity"] + OFFER_WARMS)
+        self._note(t["id"], f"traded with {x['name']}: gave {offer_side(give)}, got {offer_side(want)}")
+        self._note(x["id"], f"traded with {t['name']}: gave {offer_side(want)}, got {offer_side(give)}")
+        did = self._emit("deal", "rule", t["id"], {**data, "ok": True}, parents)
+        self._offer_claim(x, t, {"gives": give, "gets": want, "words": [give, want]}, "yes", did)
+        return did
 
     def _note_place(self, place: str | None, viewer: dict, other: dict | None = None) -> str:
         """Human-readable place phrase for event notes: never raw `home_N` keys."""
@@ -1147,6 +1215,15 @@ class Talk:
             deal = self.events[eid].data["deal"]
             if deal["move"] == "offer":  # deal-1: a keyed offer settles by its own rule
                 self._settle_offer(a, occ, eid, deal.get("withheld"))
+            elif deal["move"] == DEAL_MOVE:
+                if answer == "yes":
+                    self._deal_quote(a, occ, eid, deal)
+                elif not self._apart(a, self.state["agents"][occ["who"]]) and deal.get("withheld") is None:
+                    sp = self.state["agents"][occ["who"]]
+                    self._note(sp["id"],
+                               f"{a['name']} turned down my offer of {offer_side(deal['gives'])} for {offer_side(deal['gets'])}")
+                    self._offer_claim(a, sp, {"gives": deal["gives"], "gets": deal["gets"],
+                                              "words": [deal["gives"], deal["gets"]]}, "no", eid)
             elif typed is not None and answer == "yes":  # two-step buy: the seller's yes is its quote, and only
                 self._quote(a, occ, eid, deal)  # the player's yes to that moves coin and food (_quote_settle)
             elif typed is not None:  # buy-words: a typed line read as a buy (Sim._commit put its sale on the answer)
@@ -1253,6 +1330,9 @@ class Talk:
         if act == SELL_TO:
             return (f" You just offered to sell {sp['name']} 1 food for {q.price if q.price is not None else self._price()} coin,"
                     " and have not yet heard their answer.")
+        if act == DEAL_QUOTE and q.gives and q.gets:
+            return (f" You just offered to trade {offer_side(dict(q.gets))} for {sp['name']}'s"
+                    f" {offer_side(dict(q.gives))}, and have not yet heard their answer.")
         return ""
 
     def _hold_ask(self, a: dict, t: dict, action: str, eid: int) -> int:
@@ -1281,6 +1361,8 @@ class Talk:
             return self._tw_finish(q, cite)
         if action == SELL_TO:  # two-step buy: the seller's quote, answered
             return self._quote_settle(x, t, q, yes, cite)
+        if action == DEAL_QUOTE:
+            return self._deal_quote_settle(x, t, q, yes, cite)
         if not self._near(x, t):
             rid = self._receipt(x, q["src"], action, False, "target not here", extra=to, parents=cite)
         elif t["asleep"]:
@@ -1324,7 +1406,12 @@ class Talk:
                                 extra={"to": target})
         out = self._settle_ask(q, 1 if action == "agree" else 0, [rid])
         if action == "agree" and q["action"] != "trade" and self.events[out].data["ok"]:
-            self._tap(a, target, ["coin" if q["action"] == SELL_TO else "food"])  # typed-acts: the yes, tapped or typed, handed the asker food (Typed._tap)
+            if q["action"] == DEAL_QUOTE:
+                tapped = [k for k in TW_GOODS if q["gives"].get(k, 0)]
+                if tapped:
+                    self._tap(a, target, tapped)
+            else:
+                self._tap(a, target, ["coin" if q["action"] == SELL_TO else "food"])  # typed-acts: the yes, tapped or typed, handed the asker food (Typed._tap)
         return rid
 
     def _release(self) -> int:
