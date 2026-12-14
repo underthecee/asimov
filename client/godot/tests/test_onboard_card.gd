@@ -8,6 +8,8 @@ extends SceneTree
 
 const Card := preload("res://scripts/onboard_card.gd")
 const Look := preload("res://scripts/game_look.gd")
+const Promises := preload("res://scripts/promise_list.gd")
+const MapView := preload("res://scripts/map_view.gd")
 
 const DAY := 144
 
@@ -238,6 +240,72 @@ func _init() -> void:
 			check(l[2] is bool, "bold isn't a bool")
 	check(Look.contrast(Look.TEXT, under) >= 7.0, "the card's text under 7:1")
 	check(Card.lines({}, [], {}, [], {}, DAY)[0][0] == "You are Villager, a villager.", "an empty welcome")
+
+	# 6. Re-review blockers: idempotent replayed receipts, overpayment kept line, real two-way contract shapes
+	# (woods at 15:00, villager home at 10:00 tomorrow, tw="soon", non-food/coin goods, missed due=null), and
+	# narrow/short cue fitting.
+	var pay_dup := pay.slice(0, 3) + [pay[1]]
+	check(Card.stakes(pay_dup, 1, 2)["owe"][0]["what"] == {"coin": 3}, "replayed receipt subtracted twice in stakes")
+	var over_book := {}
+	for e in pay:
+		Promises.take(over_book, e, 1)
+	Promises.take(over_book, pay[1], 1)  # replayed receipt in Promises.take too
+	var kept_lines := Promises.lines(over_book, 1, names, 75, me)
+	check(kept_lines.has("[color=#80d080]You handed Ari Kaor 5 coin at 12:30, as promised.[/color]"),
+			"overpayment kept line reads %s" % [kept_lines])
+
+	var me_home := {"id": 1, "name": "Mimi Sasa", "role": "farmer", "family": 2, "home": "home_1"}
+	var tw_evs := [{"id": 900, "kind": "contract", "tick": 48, "actor": 4, "data": {"parties": [4, 1], "with": 1, "clauses": [
+		{"by": 4, "to": 1, "kind": "come", "what": {}, "at": 90, "due": 96, "place": "woods", "tw": "hour", "state": "open"},
+		{"by": 4, "to": 1, "kind": "come", "what": {}, "at": DAY + 60, "due": DAY + 66, "place": "home_4", "tw": "hour", "state": "open"},
+		{"by": 4, "to": 1, "kind": "come", "what": {}, "at": 48, "due": DAY + 132, "tw": "soon", "state": "open"},
+		{"by": 4, "to": 1, "kind": "hand", "what": {"wood": 1}, "at": 108, "due": 114, "tw": "hour", "state": "open"},
+		{"by": 4, "to": 1, "kind": "hand", "what": {"remedy": 1}, "at": 108, "due": 114, "tw": "hour", "state": "open"},
+		{"by": 4, "to": 1, "kind": "hand", "what": {"tools": 1}, "at": 108, "due": 114, "tw": "hour", "state": "open"},
+		{"by": 1, "to": 4, "kind": "hand", "what": {"wood": 1}, "at": 108, "due": 114, "place": "plaza", "tw": "hour", "state": "open"},
+	]}}, {"id": 901, "kind": "missed", "tick": 115, "actor": 1, "data": {"contract": 900, "clause": 6, "to": 4, "due": null, "why": "alone"}}]
+	var v48 := v.duplicate()
+	v48["tick"] = 48
+	var tw_st := Card.stakes(tw_evs, 1, 2)
+	var all_tw_owe := ["You owe Ari Kaor 1 wood when you next meet."]
+	var tw_book := {}
+	for e in tw_evs:
+		Promises.take(tw_book, e, 1)
+	var tw_plines := Promises.lines(tw_book, 1, names, 48, me_home)
+	check(tw_plines.has("You owe Ari Kaor 1 wood when you next meet."), "missed wood delivery in Promises: " + str(tw_plines))
+	check(tw_plines.has("Ari Kaor owes you a visit in the woods at 15:00 today."), "woods 15:00 in Promises: " + str(tw_plines))
+	check(tw_plines.has("Ari Kaor owes you a visit at Ari Kaor's home at 10:00 tomorrow."), "home 10:00 in Promises: " + str(tw_plines))
+	check(tw_plines.has("Ari Kaor owes you a visit by bedtime tomorrow."), "tw soon in Promises: " + str(tw_plines))
+	check(tw_plines.has("Ari Kaor owes you 1 wood at 18:00 today."), "wood 18:00 in Promises: " + str(tw_plines))
+	check(Card.when(tw_st["owe"][0], 48, names, me_home) == all_tw_owe[0].trim_prefix("You owe Ari Kaor 1 wood ").trim_suffix("."),
+			"missed Card.when: " + Card.when(tw_st["owe"][0], 48, names, me_home))
+	check(Card.when(tw_st["owed"][0], 48, names, me_home) == "in the woods at 15:00 today", "woods 15:00 Card.when")
+	check(Card.when(tw_st["owed"][1], 48, names, me_home) == "at Ari Kaor's home at 10:00 tomorrow", "home 10:00 Card.when")
+	check(Card.when(tw_st["owed"][2], 48, names, me_home) == "by bedtime tomorrow", "tw soon Card.when")
+	var rem_card := Card.lines(me_home, fam, v48, [{"id": 902, "kind": "contract", "tick": 48, "data": {"parties": [4, 1], "clauses": [
+		tw_evs[0]["data"]["clauses"][4], tw_evs[0]["data"]["clauses"][5], tw_evs[0]["data"]["clauses"][1]
+	]}}], names, DAY, 4).filter(func(l): return l[1] == Look.WARM).map(func(l): return l[0])
+	check(rem_card == [
+		"Ari Kaor owes you 1 remedy at 18:00 today.",
+		"Ari Kaor owes you 1 tools at 18:00 today.",
+		"Ari Kaor promised to meet you at Ari Kaor's home at 10:00 tomorrow.",
+	], "card lines for two-way goods & home: " + str(rem_card))
+	var soon_card := Card.lines(me_home, fam, v48, [{"id": 903, "kind": "contract", "tick": 48, "data": {"parties": [4, 1], "clauses": [
+		tw_evs[0]["data"]["clauses"][2], tw_evs[0]["data"]["clauses"][6],
+	]}, "actor": 4}], names, DAY, 4)
+	var missed_card := Card.lines(me_home, fam, v48, tw_evs.slice(0, 1).map(func(e):
+		return {"id": 904, "kind": "contract", "tick": 48, "data": {"parties": [4, 1], "clauses": [tw_evs[0]["data"]["clauses"][6]]}}) + [
+		{"id": 905, "kind": "missed", "tick": 115, "actor": 1, "data": {"contract": 904, "clause": 0, "to": 4, "due": null}}
+	], names, DAY, 4).filter(func(l): return l[1] == Look.WARM).map(func(l): return l[0])
+	check(missed_card == ["You owe Ari Kaor 1 wood when you next meet."], "card missed delivery: " + str(missed_card))
+	var soon_warm := soon_card.filter(func(l): return l[1] == Look.WARM).map(func(l): return l[0])
+	check(soon_warm.has("Ari Kaor promised to visit you by bedtime tomorrow."), "card tw soon: " + str(soon_warm))
+
+	var fitted := MapView.fit_cue(["Enter", "talk to Roellen Kaorri"], 135.8)
+	check(Look.keys_width([fitted]) <= 135.8, "fitted cue exceeds 135.8px: %s (%f)" % [fitted, Look.keys_width([fitted])])
+	var rows320 := MapView.brief_rows(Card.cues(v48, "Roellen Kaorri"), 135.8, 36.0, 184.0)
+	var cue_h := (8.0 + rows320.size() * 28.0) if not rows320.is_empty() else 0.0
+	check(14.0 + 36.0 + cue_h + 6.0 <= 184.0, "320x320 brief card overflows room: rows=%d" % rows320.size())
 
 	if bad.is_empty():
 		print("onboard card: ok (when it shows, promises and words broken, fires, the lines, their colours)")

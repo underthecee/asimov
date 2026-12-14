@@ -124,6 +124,7 @@ var brief_dismissed := false # ... the player put it away with H: nothing opens 
 var _fed := {}               # event id -> true: the events _feed has taken in this session (a backlog chunk or a
                              # tick never feeds one twice)
 var _welcome_n := 0          # welcomes so far on this controller: a catch-up timer from an earlier one does nothing
+var _shown_listener := -1    # the listener last drawn into the arrival card / story thread
 # Lane 4 slice C, the clean view only (none of these exist with --panels 1): the sounds, the conversation stage, the
 # journal, the village map, the pockets strip, the session's beginning and end, and click-to-walk
 var sfx = null
@@ -291,6 +292,7 @@ func process(delta: float) -> void:
 			if unprompted_by >= 0 and Time.get_ticks_msec() / 1000.0 - unprompted_at >= UNPROMPTED_S:
 				unprompted_by = -1  # they spoke to you a while ago: Enter is the nearest's again
 			_aim()
+			_sync_listener_ui()
 			_chat_draw()
 			_emotes_age()
 		return
@@ -758,7 +760,7 @@ func _starters_for(them: int, them_name: String, sub: Dictionary, asks: Array, o
 			words_only, typed_answers(), typed_hands())
 
 
-func _update_thread() -> void:
+func _update_thread(fresh: bool = false) -> void:
 	## Lane 9: the player's one live morning thread from authoritative engine views and events.
 	if not game or client == null or client.me.is_empty() or client.view.is_empty():
 		thread_now = {}
@@ -768,8 +770,10 @@ func _update_thread() -> void:
 		if _talked_day >= 0:
 			talked_to = {}  # a new morning: whom you talked with yesterday doesn't skip today's greeting
 		_talked_day = day
+	var who := listener()
+	_shown_listener = who
 	thread_now = StoryThread.active_thread(client.me, client.view, client.seen_events, names,
-			client.ticks_per_day(), talked_to, thread_now, listener())
+			client.ticks_per_day(), talked_to, {} if fresh else thread_now, who)
 
 
 func _brief_build() -> void:
@@ -779,9 +783,22 @@ func _brief_build() -> void:
 		return
 	var family: Array = client.welcome.get("world", {}).get("family", [])
 	var who := listener()
+	_shown_listener = who
 	brief_lines = Card.lines(client.me, family, client.view, client.seen_events, names, client.ticks_per_day(), who)
 	brief_cues = Card.cues(client.view, str(names.get(who, "")), words_only, typed_answers() or typed_hands())
 	brief_ver += 1
+
+
+func _sync_listener_ui() -> void:
+	## Keep the arrival card, Enter cue and story thread on the same listener as Enter itself.
+	if not game or client == null or client.view.is_empty():
+		return
+	var cur := listener()
+	if cur == _shown_listener:
+		return
+	_update_thread()
+	if brief_on:
+		_brief_build()
 
 
 func listener() -> int:
@@ -811,7 +828,7 @@ func _spots(ids: Array) -> Dictionary:
 	## id -> the tile each of `ids` stands on, from the view (those at your place, and those in sight).
 	var out := {}
 	for p in client.view.get("present", []) + client.view.get("seen", []):
-		if ids.has(int(p["id"])) and p.get("pos") != null:
+		if p is Dictionary and p.get("id") != null and ids.has(int(p["id"])) and p.get("pos") != null:
 			out[int(p["id"])] = Vector2(p["pos"][0], p["pos"][1])
 	return out
 
@@ -974,9 +991,10 @@ static func talk_placeholder(answers: bool, hands: bool) -> String:
 func _learn_names(v: Dictionary) -> void:
 	Offer.learn(kinds, v)
 	for p in v.get("present", []) + v.get("kin", []):
-		names[int(p["id"])] = p["name"]
-		if p.has("role"):
-			roles[int(p["id"])] = p["role"]
+		if p is Dictionary and p.get("id") != null:
+			names[int(p["id"])] = p["name"]
+			if p.has("role"):
+				roles[int(p["id"])] = p["role"]
 
 
 func _on_inhabit_welcome(m: Dictionary) -> void:
@@ -984,9 +1002,28 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 	# arrival card may open once again
 	_welcome_n += 1
 	_caught_up = false
+	brief_open = false
+	brief_at = -99.0
+	brief_lines = []
+	brief_cues = []
 	brief_shown = false
 	brief_dismissed = false
 	_fed = {}
+	promises = {}
+	promises_at = 0
+	promises_soon = {}
+	thread_now = {}
+	talked_to = {}
+	_talked_day = -1
+	unprompted_by = -1
+	unprompted_at = -99.0
+	_shown_listener = -1
+	near_to = -1
+	halts = {}
+	leaving = {}
+	asked = {}
+	awaiting_reply = {}
+	pending = {}
 	ui["status"].text = ""
 	goods_tbl = GoodsTable.from_welcome(m)
 	GoodsTable.use(goods_tbl)  # the table in play, for what draws without one to hand (the stall's crates)
@@ -999,7 +1036,7 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 	_learn_names(m["view"])
 	walk_place = m["view"].get("place")
 	_refresh_inhabit()
-	_update_thread()
+	_update_thread(true)
 	# the backlog follows the welcome in chunks (_on_events catches up on the first); with none, this does
 	get_tree().create_timer(1.0).timeout.connect(_catch_up_for.bind(_welcome_n))
 	if game and ui.has("talk_line"):
@@ -1026,7 +1063,9 @@ func _catch_up() -> void:
 		return
 	_caught_up = true
 	_feed(_unfed(_today(client.seen_events)))
-	_update_thread()
+	if game:
+		_refresh_promises()
+	_update_thread(true)
 	_brief_first()
 
 
@@ -1040,7 +1079,9 @@ func _on_events(_evs: Array) -> void:
 		_catch_up()
 		return
 	_feed(_unfed(_today(client.seen_events)))
-	_update_thread()
+	if game:
+		_refresh_promises()
+	_update_thread(true)
 	_brief_first()
 
 
@@ -1372,6 +1413,7 @@ func _spoken_to(who: int) -> void:
 	if not on_them and not awaited:
 		unprompted_by = who
 		unprompted_at = Time.get_ticks_msec() / 1000.0
+		_sync_listener_ui()
 
 
 func _bubble(who: int, text: String, to_me: bool, delay: float) -> void:
@@ -1392,12 +1434,14 @@ func _on_inhabit_tick(m: Dictionary) -> void:
 	_learn_names(v)
 	var here := {}
 	for p in v["present"]:
-		here[int(p["id"])] = true
+		if p is Dictionary and p.get("id") != null:
+			here[int(p["id"])] = true
 	for id in doing.keys():
 		if not here.has(id):
 			doing.erase(id)
 	var evs: Array = m["events"]
-	if not _caught_up:  # the first tick before the catch-up timer: today's backlog, this tick's included
+	var first_tick := not _caught_up
+	if first_tick:  # the first tick before the catch-up timer: today's backlog, this tick's included
 		_caught_up = true
 		evs = _today(client.seen_events)
 	evs = _unfed(evs)
@@ -1433,7 +1477,7 @@ func _on_inhabit_tick(m: Dictionary) -> void:
 		pending = {}  # its receipt is in this tick's lines
 	_plan_run()
 	_refresh_inhabit()
-	_update_thread()
+	_update_thread(first_tick)
 	_brief_first()  # the first tick may beat the catch-up timer: it has the backlog too
 
 
@@ -1571,7 +1615,7 @@ func hearers() -> Array:
 		for p in v.get("present", []) + Words.in_reach(v):  # reach-1: or within a tile of you, in the open
 			# Someone who answered you and walked away is still listed for the tick they leave on: a line to them
 			# would arrive after they'd gone (pt11, Steering 2026-11-18 23:52Z).
-			if not p.get("asleep", false) and int(v["tick"]) - int(leaving.get(int(p["id"]), -99)) > 2:
+			if p is Dictionary and p.get("id") != null and not p.get("asleep", false) and int(v["tick"]) - int(leaving.get(int(p["id"]), -99)) > 2:
 				ids.append(int(p["id"]))
 	return ids
 
@@ -2453,7 +2497,7 @@ func _refresh_promises() -> void:
 		_append(ui["feed"], "[color=#8a93a6]%s[/color]  %s\n" % [Words.clock(now, client.ticks_per_day()).split(", ")[1], line])
 		if game:
 			_chat_add(line)
-	var said := Promises.lines(promises, int(client.me["id"]), names, now)
+	var said := Promises.lines(promises, int(client.me["id"]), names, now, client.me)
 	ui["promises"].visible = not said.is_empty()  # shown while a promise stands, a broken word is unmended, or one was kept today
 	ui["promises_head"].visible = not said.is_empty()
 	ui["promises"].text = "\n".join(said)

@@ -1028,21 +1028,39 @@ PLAN_SAID = {"morning": "in the morning", "noon": "at noon", "afternoon": "in th
 PAID_GOOD = {"give_food": "food", "give_coin": "coin"}  # asiimov.invariants.PAID_GOOD: the good a give hands over
 
 
-def _clause_when(c: dict, now: int, tpd: int = TICKS_PER_DAY) -> str:
-    """A clause's time in the engine's words (asiimov.contracts.plan_x, said): a meeting's place and hour, "in the
-    woods at dusk today", never its grace deadline; else its due time (_when)."""
+def _clause_when(c: dict, now: int, tpd: int = TICKS_PER_DAY, place_str: str | None = None) -> str:
+    """A clause's time in the engine's words (asiimov.contracts.plan_x, sim_twoway.tw_x): a meeting's place and
+    hour, never its grace deadline; tw="soon" by bedtime tomorrow; missed delivery with due=None when they next meet."""
+    if c.get("due") is None and c.get("kind") != "come":
+        return _when(None, now, tpd)
+    p = place_str if place_str is not None else PLAN_PLACES.get(c.get("place"), "")
+    tw = c.get("tw")
+    if tw == "soon":
+        w = _when(c.get("due"), now, tpd)
+        return " ".join(x for x in (p, w) if x)
     at = c.get("at")
-    if not isinstance(at, int):
-        return _when(c.get("due"), now, tpd)
-    days = at // tpd - now // tpd
-    day = "today" if days == 0 else "tomorrow" if days == 1 else f"on Day {at // tpd + 1}"
-    time = PLAN_SAID.get(c.get("time"))
-    return " ".join(x for x in (PLAN_PLACES.get(c.get("place")), f"{time} {day}" if time else day) if x)
+    if tw in ("hour", "day") and isinstance(at, int):
+        days = at // tpd - now // tpd
+        day = "today" if days == 0 else "tomorrow" if days == 1 else f"on Day {at // tpd + 1}"
+        hour_ticks = max(1, tpd // 24)
+        w = f"at {(at % tpd) // hour_ticks:02d}:00 {day}" if tw == "hour" else day
+        return " ".join(x for x in (p, w) if x)
+    if isinstance(at, int):
+        days = at // tpd - now // tpd
+        day = "today" if days == 0 else "tomorrow" if days == 1 else f"on Day {at // tpd + 1}"
+        time = PLAN_SAID.get(c.get("time"))
+        return " ".join(x for x in (p, f"{time} {day}" if time else day) if x)
+    return _when(c.get("due"), now, tpd)
 
 
 def _goods(what: dict) -> str:
-    parts = [f"{what[k]} {k}" for k in ("food", "coin") if what.get(k)]
-    return " and ".join(parts) or "something"
+    keys = ["food", "coin"] + sorted(k for k in what if k not in ("food", "coin", "things"))
+    parts = [f"{what[k]} {k.replace('_', ' ')}" for k in keys if isinstance(what.get(k), int) and what[k] > 0]
+    if not parts:
+        return "something"
+    if len(parts) == 1:
+        return parts[0]
+    return f"{', '.join(parts[:-1])} and {parts[-1]}"
 
 
 def _talk_state(tk, now: int, asleep: bool, near_ids) -> str | None:
@@ -1082,6 +1100,7 @@ class Observer:
         self.fires: list[tuple[int, int]] = []
         self.last_talk: dict[int, tuple[int, int]] = {}
         self.last_deal: dict[int, tuple[int, int]] = {}
+        self._seen_events: set[int] = set()
         self._seed: tuple[int, dict] | None = None
 
     def start(self):
@@ -1162,6 +1181,7 @@ class Observer:
             self.member_of = {a["id"]: a["family"] for a in agents if "id" in a and "family" in a}
             self.contracts, self.breaches, self.fires = {}, {}, []
             self.last_talk, self.last_deal = {}, {}
+            self._seen_events = set()
             if self._seed is not None and self._seed[0] == self.view_tick:
                 self.agents, self.view_known = dict(self._seed[1]), True
         elif t == "status":
@@ -1197,6 +1217,11 @@ class Observer:
         self._seed = (int(view["tick"]), self._places(view))
 
     def _take(self, e: dict):
+        eid = e.get("id")
+        if type(eid) is int:
+            if eid in self._seen_events:
+                return
+            self._seen_events.add(eid)
         k, d = e.get("kind"), e.get("data") or {}
         if "toward" in d and "pays" in d:
             self._paid(d)
@@ -1208,7 +1233,7 @@ class Observer:
             self.contracts[e["id"]] = {"parties": list(d.get("parties", [])), "clauses": [
                 {"by": c.get("by"), "to": c.get("to"), "kind": c.get("kind"), "what": dict(c.get("what") or {}),
                  "due": c.get("due"), "state": c.get("state", "open"),
-                 **{x: c[x] for x in ("at", "place", "time", "mine") if c.get(x) is not None}}  # plans-1, plans-2a
+                 **{x: c[x] for x in ("at", "place", "time", "mine", "tw", "owner") if c.get(x) is not None}}
                 for c in d.get("clauses", [])]}
         elif k in ("kept", "breach", "missed"):
             rec = self.contracts.get(d.get("contract"))
@@ -1255,14 +1280,45 @@ class Observer:
         tw = d["toward"]
         rec = self.contracts.get(tw[0]) if isinstance(tw, list) and len(tw) == 2 else None
         i = tw[1] if rec is not None else None
-        named = {"food", "coin"} & set(d)
-        g = PAID_GOOD.get(d.get("action")) or (next(iter(named)) if len(named) == 1 else None)
-        if rec is None or not isinstance(i, int) or not 0 <= i < len(rec["clauses"]) or g is None \
-                or type(d["pays"]) is not int:
+        if rec is None or not isinstance(i, int) or not 0 <= i < len(rec["clauses"]) or type(d["pays"]) is not int:
             return
         what = dict(rec["clauses"][i]["what"])
+        g = PAID_GOOD.get(d.get("action"))
+        if g is None and isinstance(d.get("gives"), dict):
+            hits = [k for k, v in d["gives"].items() if k != "things" and isinstance(v, int) and v > 0 and k in what]
+            if len(hits) == 1:
+                g = hits[0]
+        if g is None:
+            hits = [k for k in what if k in d]
+            if len(hits) == 1:
+                g = hits[0]
+        if g is None:
+            named = {"food", "coin"} & set(d)
+            g = next(iter(named)) if len(named) == 1 else None
+        if g is None:
+            return
         what[g] = what.get(g, 0) - d["pays"]
         rec["clauses"][i]["what"] = {x: n for x, n in what.items() if n > 0}
+
+    def _clause_place(self, c: dict) -> str:
+        """Where a clause's meeting or delivery sits in words (sim_twoway.tw_x): map place or owner's home."""
+        pl = c.get("place")
+        if pl is None:
+            return ""
+        if pl in PLAN_PLACES:
+            return PLAN_PLACES[pl]
+        if isinstance(pl, str) and pl.startswith("home_"):
+            owner = c.get("owner") if isinstance(c.get("owner"), int) else next(
+                (i for i in (c.get("to"), c.get("by"))
+                 if isinstance(i, int) and self.fam.get(self.member_of.get(i), {}).get("home") == pl),
+                None)
+            if isinstance(owner, int) and owner in self.by_id and self.by_id[owner].get("name"):
+                return f"at {self.by_id[owner]['name']}'s home"
+            for f in self.fam.values():
+                if f.get("home") == pl and f.get("surname"):
+                    return f"at the {f['surname']} home"
+            return "at their home"
+        return f"at the {pl}"
 
     def _place_words(self, aid: int, place) -> str:
         if isinstance(place, str) and place.startswith("home_"):
@@ -1300,14 +1356,16 @@ class Observer:
         open_ = [c for rec in self.contracts.values() for c in rec["clauses"] if c["state"] == "open"]
         for c in open_:
             if c["by"] == aid:
-                when = _clause_when(c, now)
-                facts.append(f"promised to {'meet' if 'at' in c else 'visit'} {nm(c['to'])} {when}" if c["kind"] == "come"
+                when = _clause_when(c, now, place_str=self._clause_place(c))
+                verb = "meet" if "at" in c and c.get("tw") != "soon" else "visit"
+                facts.append(f"promised to {verb} {nm(c['to'])} {when}" if c["kind"] == "come"
                              else f"owes {nm(c['to'])} {_goods(c['what'])} {when}")
                 tags.append("owes")
         for c in open_:
             if c["to"] == aid and c["by"] != aid:
-                when = _clause_when(c, now)
-                facts.append(f"{nm(c['by'])} promised to {'meet' if 'at' in c else 'visit'} them {when}"
+                when = _clause_when(c, now, place_str=self._clause_place(c))
+                verb = "meet" if "at" in c and c.get("tw") != "soon" else "visit"
+                facts.append(f"{nm(c['by'])} promised to {verb} them {when}"
                              if c["kind"] == "come" else f"{nm(c['by'])} owes them {_goods(c['what'])} {when}")
                 tags.append("owed")
         for b in self.breaches.values():
@@ -1368,13 +1426,15 @@ class Observer:
         out = [first]
         for c in open_:
             if c["by"] == aid:
-                when = _clause_when(c, now).replace("when they next meet", "when you next meet")
-                out.append(f"You promised to {'meet' if 'at' in c else 'visit'} {nm(c['to'])} {when}."
+                when = _clause_when(c, now, place_str=self._clause_place(c)).replace("when they next meet", "when you next meet")
+                verb = "meet" if "at" in c and c.get("tw") != "soon" else "visit"
+                out.append(f"You promised to {verb} {nm(c['to'])} {when}."
                            if c["kind"] == "come" else f"You owe {nm(c['to'])} {_goods(c['what'])} {when}.")
         for c in open_:
             if c["to"] == aid and c["by"] != aid:
-                when = _clause_when(c, now).replace("when they next meet", "when you next meet")
-                out.append(f"{nm(c['by'])} promised to {'meet' if 'at' in c else 'visit'} you {when}."
+                when = _clause_when(c, now, place_str=self._clause_place(c)).replace("when they next meet", "when you next meet")
+                verb = "meet" if "at" in c and c.get("tw") != "soon" else "visit"
+                out.append(f"{nm(c['by'])} promised to {verb} you {when}."
                            if c["kind"] == "come" else f"{nm(c['by'])} owes you {_goods(c['what'])} {when}.")
         for b in self.breaches.values():
             if not b["mended"] and b["by"] == aid:

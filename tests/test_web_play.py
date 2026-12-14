@@ -1704,8 +1704,10 @@ def _engine_observer(sim, upto=None):
     ob = wp.Observer("ws://x/", None)
     agents = [{"id": a["id"], "name": a["name"], "role": a.get("role", "villager"), "family": a.get("family")}
               for a in sim.state["agents"]]
+    fams = [{"id": f["id"], "surname": f.get("surname", ""), "home": f.get("home", "")}
+            for f in sim.state.get("families", [])]
     ob.feed(_m(type="welcome", view_tick=0, paused=True, tps=1.0, engine=1,
-               world={"ticks_per_day": 144, "population": {"families": [], "agents": agents}}))
+               world={"ticks_per_day": 144, "population": {"families": fams, "agents": agents}}))
     ob.feed(_m(type="events", events=[asdict(e) for e in sim.events[:upto]]))
     now = sim.state["tick"]
     ob.feed(_m(type="tick", tick=now - 1, events=[], view={"tick": now, "agents": [
@@ -1729,6 +1731,81 @@ def test_observer_counts_a_partial_payment_off_what_is_owed():
     line(check, t, "Here, take 4 coin")  # the last 3, and 1 past it: kept, and the record has nothing left
     ob, now = _engine_observer(sim)
     assert not ob.contracts and "owe" not in ob.situation(me["id"], now)["you"]
+
+
+def test_observer_deduplicates_replayed_payment_receipts():
+    from dataclasses import asdict
+    from test_player_pays import Reads, line, owes
+    sim, me, t, check, rec, i = owes(5, Reads())
+    evs = line(check, t, "Here, take 2 coin")
+    rcpt = next(e for e in evs if e.kind == "receipt" and "toward" in e.data)
+    ob, now = _engine_observer(sim)
+    ob.feed(_m(type="events", events=[asdict(rcpt)]))  # replay the exact same receipt again
+    mine_, theirs = ob.situation(me["id"], now), ob.situation(t["id"], now)
+    assert f"You owe {t['name']} 3 coin by dusk today." in mine_["you"]
+    assert f"{me['name']} owes you 3 coin by dusk today." in theirs["you"]
+    assert "1 coin" not in mine_["you"] + theirs["you"]
+
+
+def test_observer_words_real_twoway_contracts_and_missed_deliveries():
+    from asiimov import contracts
+    agents_list = [
+        {"id": 0, "name": "Anis Kaorri", "role": "crafter", "family": 0, "home": "home_0"},
+        {"id": 3, "name": "Ismi Anan", "role": "trader", "family": 1, "home": "home_3"},
+    ]
+    fams = [
+        {"id": 0, "surname": "Kaorri", "home": "home_0"},
+        {"id": 1, "surname": "Anan", "home": "home_3"},
+    ]
+
+    def check_case(evs, eid_tick=48):
+        ob = wp.Observer("ws://x/", None)
+        ob.feed(_m(type="welcome", view_tick=eid_tick, paused=True, tps=1.0, engine=1,
+                   world={"ticks_per_day": 144, "population": {"families": fams, "agents": agents_list}}))
+        ob.feed(_m(type="tick", tick=eid_tick - 1, events=[],
+                   view={"tick": eid_tick, "agents": [
+                       {"id": 0, "place": "plaza", "asleep": False, "route": None},
+                       {"id": 3, "place": "plaza", "asleep": False, "route": None}]}))
+        ob.feed(_m(type="events", events=evs))
+        return ob.situation(0, eid_tick)
+
+    cases = [
+        ({"by": 3, "to": 0, "kind": "come", "what": {}, "at": 90, "due": 96, "place": "woods", "tw": "hour", "state": "open"},
+         "Ismi Anan promised to meet you in the woods at 15:00 today."),
+        ({"by": 3, "to": 0, "kind": "come", "what": {}, "at": 144 + 60, "due": 144 + 66, "place": "home_3",
+          "tw": "hour", "state": "open"},
+         "Ismi Anan promised to meet you at Ismi Anan's home at 10:00 tomorrow."),
+        ({"by": 3, "to": 0, "kind": "come", "what": {}, "at": 144 + 60, "due": 144 + 66, "place": "home_3",
+          "owner": 0, "tw": "hour", "state": "open"},
+         "Ismi Anan promised to meet you at Anis Kaorri's home at 10:00 tomorrow."),
+        ({"by": 3, "to": 0, "kind": "come", "what": {}, "at": 48, "due": 144 + 132, "tw": "soon", "state": "open"},
+         "Ismi Anan promised to visit you by bedtime tomorrow."),
+        ({"by": 3, "to": 0, "kind": "hand", "what": {"wood": 1}, "at": 108, "due": 114, "tw": "hour", "state": "open"},
+         "Ismi Anan owes you 1 wood at 18:00 today."),
+        ({"by": 3, "to": 0, "kind": "hand", "what": {"remedy": 1}, "at": 108, "due": 114, "tw": "hour", "state": "open"},
+         "Ismi Anan owes you 1 remedy at 18:00 today."),
+        ({"by": 3, "to": 0, "kind": "hand", "what": {"tools": 1}, "at": 108, "due": 114, "tw": "hour", "state": "open"},
+         "Ismi Anan owes you 1 tools at 18:00 today."),
+    ]
+    for clause, want in cases:
+        s = check_case([{"id": 100, "tick": 48, "kind": "contract", "origin": "rule", "actor": 3,
+                         "data": {"parties": [3, 0], "with": 0, "clauses": [clause]}}])
+        assert want in s["you"] and "something" not in s["you"].lower()
+        assert contracts.plan_x(clause, 48, said=True, agents={0: agents_list[0], 3: agents_list[1]}) in want
+
+    # Missed delivery (`due=None`): never retains expired plaza appointment.
+    missed_sit = check_case([
+        {"id": 100, "tick": 48, "kind": "contract", "origin": "rule", "actor": 0,
+         "data": {"parties": [0, 3], "with": 3, "clauses": [
+             {"by": 0, "to": 3, "kind": "hand", "what": {"wood": 1}, "at": 108, "due": 114, "place": "plaza",
+              "tw": "hour", "state": "open"}]}},
+        {"id": 101, "tick": 115, "kind": "missed", "origin": "rule", "actor": 0,
+         "data": {"contract": 100, "clause": 0, "to": 3, "due": None, "why": "alone"}},
+    ])
+    assert "You owe Ismi Anan 1 wood when you next meet." in missed_sit["you"]
+    assert "owes Ismi Anan 1 wood when they next meet" in missed_sit["facts"]
+    assert "at the plaza" not in missed_sit["hook"] and "18:00" not in missed_sit["hook"]
+    assert "at the plaza" not in " ".join(missed_sit["facts"]) and "18:00" not in " ".join(missed_sit["facts"])
 
 
 def test_observer_says_a_meeting_at_its_place_and_hour_and_drops_the_half_a_breach_voids():

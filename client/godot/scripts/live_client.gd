@@ -43,6 +43,7 @@ var _hello_sent := false
 var _closed := false
 var _reload := false   # the server refused our since (the world reopened shorter after a crash)
 var _seq := 0
+var _seen_ids := {}       # inhabitant scope: event ids already appended to seen_events
 
 
 func connect_to(u: String) -> int:
@@ -100,6 +101,7 @@ func _handle(text: String) -> void:
 				me = m["world"]["me"]
 				places = m["world"]["map"]["places"]
 				seen_events.clear()
+				_seen_ids.clear()
 				view = m["view"]
 			elif model.events.is_empty():
 				model.load_world(m["world"])
@@ -140,6 +142,11 @@ func _handle(text: String) -> void:
 
 func _add(e: Dictionary) -> void:
 	if scope == "inhabitant":
+		var id = e.get("id")
+		if id != null:
+			if _seen_ids.has(int(id)):
+				return
+			_seen_ids[int(id)] = true
 		seen_events.append(e)
 	else:
 		model.add_event(e)

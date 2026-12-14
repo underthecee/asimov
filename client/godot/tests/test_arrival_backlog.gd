@@ -87,6 +87,13 @@ func _run() -> void:
 	check(str(ctl.thread_now.get("headline", "")).begins_with("Roellen owes you 3 coin"), "late thread: " + str(ctl.thread_now))
 	check(ctl._fed.has(500) and ctl._fed.has(501), "a chunk's events weren't fed")
 
+	# 3b. Replaying receipt 501 never subtracts 2 coin twice across card, thread or promises.
+	_chunk([{"id": 501, "kind": "receipt", "tick": tick - 5, "origin": "rule", "actor": 3, "data": {"action": "give_coin",
+		"ok": true, "why": "paid", "to": me, "coin": 2, "toward": [500, 0], "pays": 2}}])
+	check(_warm().has("Roellen Kaorri owes you 3 coin by dusk today."), "duplicate receipt on card: " + str(_warm()))
+	check(str(ctl.thread_now.get("headline", "")).begins_with("Roellen owes you 3 coin"), "duplicate receipt on thread: " + str(ctl.thread_now))
+	check(ctl.promises.get(500, [{}])[0].get("what", {}) == {"coin": 3}, "duplicate receipt in promises: " + str(ctl.promises))
+
 	# 4. H puts it away: no later chunk, catch-up or tick opens it again; the lines still follow.
 	ctl.brief_toggle()
 	check(not ctl.brief_open and ctl.brief_dismissed, "H didn't put the card away")
@@ -131,7 +138,61 @@ func _run() -> void:
 	ctl.unprompted_by = -1
 	ctl.near_to = 6
 	ctl._brief_build()
+	ctl._update_thread()
 	check(_warm().has("Roellen Kaorri is right here. Say hello.") and ctl.near_to == 3, "a stale near_to named: " + str(_warm()))
+
+	# 6b. Live `heard` frame from villager 7 while paused immediately syncs card, cue and thread without manual calls;
+	# expiring unprompted_at and calling process() immediately reverts all three back to Roellen (3).
+	_frame({"type": "heard", "tick": tick, "lines": [{"who": 7, "name": "Tariel Talenba", "to": me, "text": "Hey there."}]})
+	check(ctl.listener() == 7, "heard frame didn't switch Enter to 7")
+	check(_warm().has("Tariel Talenba is right here. Say hello."), "heard frame left card stale: " + str(_warm()))
+	check(int(ctl.thread_now.get("target_id", -1)) == 7 and ctl.thread_now.get("beat_text") == "Say hello to Tariel",
+			"heard frame left thread stale: " + str(ctl.thread_now))
+	check(ctl.brief_cues.has(["Enter", "talk to Tariel Talenba"]), "heard frame left Enter cue stale: " + str(ctl.brief_cues))
+	ctl.unprompted_at = Time.get_ticks_msec() / 1000.0 - ctl.UNPROMPTED_S - 1.0
+	ctl.process(0.016)
+	check(ctl.listener() == 3, "expiry didn't revert Enter to 3")
+	check(_warm().has("Roellen Kaorri is right here. Say hello."), "expiry left card stale: " + str(_warm()))
+	check(int(ctl.thread_now.get("target_id", -1)) == 3 and ctl.thread_now.get("beat_text") == "Say hello to Roellen",
+			"expiry left thread stale: " + str(ctl.thread_now))
+	check(ctl.brief_cues.has(["Enter", "talk to Roellen Kaorri"]), "expiry left Enter cue stale: " + str(ctl.brief_cues))
+
+	# 6c. Id-less present entry causes zero script errors in listener / card / thread.
+	ctl.client.view["present"].append({"name": "Ghost"})
+	check(ctl.listener() == 3, "id-less present entry changed listener")
+	ctl._brief_build()
+	ctl._update_thread()
+	ctl.client.view["present"].pop_back()
+
+	# 7. Chunk-boundary invariance & clean second welcome:
+	# [contract A, kept A, contract B (9 coin)] split across 3 chunks ends on contract B (never "Settled"),
+	# and a second welcome after an open card & settled/active thread starts completely clean.
+	if not ctl.brief_open:
+		ctl.brief_toggle()
+	check(ctl.brief_open, "card wasn't open before second welcome")
+	_frame(welcome)
+	check(not ctl.brief_open, "second welcome left previous card open")
+	check(not ctl.thread_now.get("done", false) and ctl.promises.is_empty(),
+			"second welcome kept old thread or promises: %s / %s" % [ctl.thread_now, ctl.promises])
+	var c700 := {"id": 700, "kind": "contract", "tick": tick - 10, "origin": "rule", "actor": 3, "data": {
+		"parties": [3, me], "with": me,
+		"clauses": [{"by": 3, "to": me, "kind": "hand", "what": {"coin": 5}, "due": 108, "state": "open"}]}}
+	var k701 := {"id": 701, "kind": "kept", "tick": tick - 5, "origin": "rule", "actor": 3, "data": {
+		"contract": 700, "clause": 0, "to": me, "gives": {"coin": 5}}}
+	var c702 := {"id": 702, "kind": "contract", "tick": tick - 2, "origin": "rule", "actor": 3, "data": {
+		"parties": [3, me], "with": me,
+		"clauses": [{"by": 3, "to": me, "kind": "hand", "what": {"coin": 9}, "due": 108, "state": "open"}]}}
+	_chunk([c700])
+	_chunk([k701])
+	_chunk([c702])
+	var three_chunk_thread: Dictionary = ctl.thread_now.duplicate(true)
+	check(str(three_chunk_thread.get("headline", "")).begins_with("Roellen owes you 9 coin")
+			and not three_chunk_thread.get("done", false),
+			"3-chunk backlog got stuck on settled or wrong debt: " + str(three_chunk_thread))
+	_frame(welcome)
+	_chunk([c700, k701, c702])
+	check(ctl.thread_now == three_chunk_thread,
+			"1-chunk vs 3-chunk mismatch: %s vs %s" % [ctl.thread_now, three_chunk_thread])
 
 	if bad.is_empty():
 		print("arrival backlog: ok (late chunks feed the card and thread, H keeps it away, a second welcome starts over, one listener)")

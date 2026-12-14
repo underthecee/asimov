@@ -295,9 +295,9 @@ static func _debt(cx: Dictionary, side: String, c: Dictionary) -> Dictionary:
 	var what := "a visit" if str(c.get("kind", "")) == "come" else _goods(c.get("what", {}))
 	var head := ("%s owes you %s" % [who, what]) if owed else ("You owe %s %s" % [who, what])
 	var by := _by(c.get("due"), int(cx["tick"]), int(cx["per_day"]))
-	if c.get("at") != null:  # plans-1: a meeting at its place and hour, never its grace deadline
-		by = Card.when(c, int(cx["tick"]))
-		if str(c.get("kind", "")) == "come":
+	if c.get("at") != null or c.get("tw") != null:  # plans-1 / two-way: a meeting at its place and hour, never its grace deadline
+		by = Card.when(c, int(cx["tick"]), cx["names"], cx["me"])
+		if str(c.get("kind", "")) == "come" and str(c.get("tw", "")) != "soon":
 			head = "Meet %s" % who
 	if by != "" and (head + " " + by).length() <= HEADLINE_MAX:
 		head += " " + by

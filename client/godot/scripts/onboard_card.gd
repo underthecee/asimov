@@ -40,13 +40,19 @@ static func stakes(events: Array, me_id: int, my_family: int = -1) -> Dictionary
 	## its place and hour, `at`, `place`, `time`), the words broken each way and not made good (whom), and the ticks
 	## of fires (all, and this family's). A breach that leaves the player's half of a meeting void names it (`voids`):
 	## that half is owed no more.
-	var clauses := {}   # contract event id -> {clause index -> {by, to, kind, what, due, state[, at, place, time, mine]}}
+	var clauses := {}   # contract event id -> {clause index -> {by, to, kind, what, due, state[, at, place, time, mine, tw, owner]}}
 	var breaches := {}  # breach event id -> {by, to, mended}
 	var fire_mine := []
 	var fire_any := []
+	var seen_ids := {}
 	for e in events:
 		if not e is Dictionary:
 			continue
+		var eid = e.get("id")
+		if eid != null:
+			if seen_ids.has(int(eid)):
+				continue
+			seen_ids[int(eid)] = true
 		var d: Dictionary = e.get("data", {}) if e.get("data") is Dictionary else {}
 		match str(e.get("kind", "")):
 			"contract":
@@ -64,7 +70,7 @@ static func stakes(events: Array, me_id: int, my_family: int = -1) -> Dictionary
 						var x := {"by": int(c.get("by", -1)), "to": int(c.get("to", -1)),
 								"kind": str(c.get("kind", "hand")), "what": w.duplicate() if w is Dictionary else {},
 								"due": c.get("due"), "state": str(c.get("state", "open"))}
-						for k in ["at", "place", "time", "mine"]:  # plans-1, plan-hours; plans-2a: the player's half
+						for k in ["at", "place", "time", "mine", "tw", "owner"]:  # plans-1, two-way; plans-2a: player's half
 							if c.get(k) != null:
 								x[k] = c[k]
 						clauses[int(e.get("id", -1))][i] = x
@@ -73,13 +79,14 @@ static func stakes(events: Array, me_id: int, my_family: int = -1) -> Dictionary
 				var tw = d.get("toward")
 				if tw is Array and tw.size() == 2 and d.get("pays") != null:
 					var c = clauses.get(int(tw[0]), {}).get(int(tw[1]))
-					var g := paid_good(d)
-					if c != null and g != "":
-						var left := int(c["what"].get(g, 0)) - int(d["pays"])
-						if left > 0:
-							c["what"][g] = left
-						else:
-							c["what"].erase(g)
+					if c != null:
+						var g := paid_good(d, c.get("what", {}))
+						if g != "":
+							var left := int(c["what"].get(g, 0)) - int(d["pays"])
+							if left > 0:
+								c["what"][g] = left
+							else:
+								c["what"].erase(g)
 			"kept", "breach", "missed":
 				var cid := int(d.get("contract", -1))
 				var c = clauses.get(cid, {}).get(int(d.get("clause", -1)))
@@ -152,7 +159,7 @@ static func lines(me: Dictionary, family: Array, v: Dictionary, events: Array, n
 		if p is Dictionary and not p.get("asleep", false):
 			awake.append(str(p.get("name", "someone")))
 	var tick := int(v.get("tick", 0))
-	var waiting := _waiting(v, events, names, me_id, int(me.get("family", -1)), tick, per_day).slice(0, WARM_MAX)
+	var waiting := _waiting(v, events, names, me_id, int(me.get("family", -1)), tick, per_day, me).slice(0, WARM_MAX)
 	for w in waiting:
 		out.append([_fit(w), Look.WARM, false])
 	var hi := greet(v, names, listener, me_id)
@@ -224,7 +231,8 @@ static func cues(v: Dictionary, near_name: String, words_only := false, typed_ac
 	return [["WASD", "walk"], ["Enter", enter], ["E", e_act], ["H", "hide · bring back"]]
 
 
-static func _waiting(v: Dictionary, events: Array, names: Dictionary, me_id: int, my_family: int, tick: int, per_day: int) -> Array:
+static func _waiting(v: Dictionary, events: Array, names: Dictionary, me_id: int, my_family: int, tick: int, per_day: int,
+		me: Dictionary = {}) -> Array:
 	## What waits on you, most pressing first: an ask, words broken, promises open, a fire today, what is on your mind.
 	var out := []
 	var ap := Game.ask_prompt(v)
@@ -237,14 +245,16 @@ static func _waiting(v: Dictionary, events: Array, names: Dictionary, me_id: int
 		out.append("%s broke their word to you." % _name(names, bid))
 	for c in st["owe"]:
 		if c["kind"] == "come":
-			out.append("You promised to %s %s %s." % ["meet" if c.has("at") else "visit", _name(names, c["to"]), when(c, tick)])
+			var verb := "meet" if (c.has("at") and str(c.get("tw", "")) != "soon") else "visit"
+			out.append("You promised to %s %s %s." % [verb, _name(names, c["to"]), when(c, tick, names, me)])
 		else:
-			out.append("You owe %s %s %s." % [_name(names, c["to"]), _goods(c["what"]), when(c, tick)])
+			out.append("You owe %s %s %s." % [_name(names, c["to"]), _goods(c["what"]), when(c, tick, names, me)])
 	for c in st["owed"]:
 		if c["kind"] == "come":
-			out.append("%s promised to %s you %s." % [_name(names, c["by"]), "meet" if c.has("at") else "visit", when(c, tick)])
+			var verb := "meet" if (c.has("at") and str(c.get("tw", "")) != "soon") else "visit"
+			out.append("%s promised to %s you %s." % [_name(names, c["by"]), verb, when(c, tick, names, me)])
 		else:
-			out.append("%s owes you %s %s." % [_name(names, c["by"]), _goods(c["what"]), when(c, tick)])
+			out.append("%s owes you %s %s." % [_name(names, c["by"]), _goods(c["what"]), when(c, tick, names, me)])
 	var today := tick / per_day
 	if st["fire_mine"].any(func(t): return int(t) / per_day == today):
 		out.append("A fire burned your family's food today.")
@@ -258,23 +268,38 @@ static func _waiting(v: Dictionary, events: Array, names: Dictionary, me_id: int
 	return out
 
 
-static func paid_good(d: Dictionary) -> String:
+static func paid_good(d: Dictionary, owed = {}) -> String:
 	## The good a give paid toward a debt hands over (invariants.PAID_GOOD): its action's, else the one count it names.
 	match str(d.get("action", "")):
 		"give_food":
 			return "food"
 		"give_coin":
 			return "coin"
+	var gives = d.get("gives")
+	if gives is Dictionary:
+		var ks := []
+		for k in gives:
+			if str(k) != "things" and int(gives[k]) > 0 and (not (owed is Dictionary) or owed.is_empty() or owed.has(k)):
+				ks.append(str(k))
+		if ks.size() == 1:
+			return ks[0]
+	if owed is Dictionary and not owed.is_empty():
+		var hits := []
+		for k in owed:
+			if str(k) != "things" and d.has(k):
+				hits.append(str(k))
+		if hits.size() == 1:
+			return hits[0]
 	if d.has("food") != d.has("coin"):
 		return "food" if d.has("food") else "coin"
 	return ""
 
 
-static func when(c: Dictionary, tick: int) -> String:
+static func when(c: Dictionary, tick: int, names: Dictionary = {}, me: Dictionary = {}) -> String:
 	## A clause's time in words: a meeting's place and hour ("in the woods at dusk today", promise_list.by), else
 	## its due time ("by noon tomorrow").
-	if c.get("at") != null:
-		return Promises.by(c, tick)
+	if c.get("at") != null or c.get("tw") != null:
+		return Promises.by(c, tick, names, me)
 	return Promises.when(c.get("due"), tick)
 
 
@@ -283,13 +308,19 @@ static func _name(names: Dictionary, id) -> String:
 
 
 static func _goods(what) -> String:
-	## A clause's counts in words: "5 coin", "2 food", "1 food and 3 coin".
+	## A clause's counts in words: "5 coin", "2 food", "1 food and 3 coin", "1 wood".
 	var parts := []
 	if what is Dictionary:
-		for k in ["food", "coin"]:
+		var keys: Array = what.keys().filter(func(k): return not str(k) in ["food", "coin", "things"])
+		keys.sort()
+		for k in ["food", "coin"] + keys:
 			if int(what.get(k, 0)) > 0:
-				parts.append("%d %s" % [int(what[k]), k])
-	return " and ".join(parts) if not parts.is_empty() else "something"
+				parts.append("%d %s" % [int(what[k]), str(k).replace("_", " ")])
+	if parts.is_empty():
+		return "something"
+	if parts.size() == 1:
+		return parts[0]
+	return "%s and %s" % [", ".join(parts.slice(0, parts.size() - 1)), parts[-1]]
 
 
 static func _no_ids(text: String) -> String:

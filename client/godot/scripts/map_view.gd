@@ -1277,21 +1277,19 @@ func _draw_game_brief(now: float, size: Vector2, _v: Dictionary) -> void:
 			tp.break_flags = TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
 			tp.add_string(str(l[0]), Look.bold() if l[2] else ThemeDB.fallback_font, Look.FS)
 			_brief_paras.append(tp)
-	var rows := [[]]  # the keys, in as many rows as the card's width needs
-	for c in player.brief_cues:
-		if not rows[-1].is_empty() and Look.keys_width(rows[-1] + [c]) > inner:
-			rows.append([])
-		rows[-1].append(c)
 	var top := _ask_bottom + 12.0 if _ask_bottom >= 0.0 else 16.0
 	var tall := []
 	for tp in _brief_paras:
 		tall.append(tp.get_size().y + 4.0)
+	var room := size.y - top - BRIEF_FOOT
+	var rows := brief_rows(player.brief_cues, inner, float(tall[0]) if not tall.is_empty() else 0.0, room)
+	var cue_h := (8.0 + rows.size() * 28.0) if not rows.is_empty() else 0.0
 	# a short screen: the lines that fit above the chat's foot, the first (who you are, what waits) kept first
-	var n := brief_fit(tall, 14.0 + 8.0 + rows.size() * 28.0 + 6.0, size.y - top - BRIEF_FOOT)
+	var n := brief_fit(tall, 14.0 + cue_h + 6.0, room)
 	var h := 14.0
 	for i in n:
 		h += float(tall[i])
-	h += 8.0 + rows.size() * 28.0 + 6.0
+	h += cue_h + 6.0
 	var box := Rect2(Vector2(size.x - w - 16.0, top - 10.0 * (1.0 - a)), Vector2(w, h))
 	Look.plate(self, box, Color(Look.YOU, 0.55), a)
 	var y := box.position.y + 14.0
@@ -1300,10 +1298,46 @@ func _draw_game_brief(now: float, size: Vector2, _v: Dictionary) -> void:
 		var col: Color = player.brief_lines[i][1]
 		tp.draw(get_canvas_item(), Vector2(box.position.x + 14.0, y), Color(col, col.a * a))
 		y += tp.get_size().y + 4.0
-	y += 8.0
-	for r in rows:
-		Look.keys(self, Vector2(box.position.x + 14.0, y), r, a)
-		y += 28.0
+	if not rows.is_empty():
+		y += 8.0
+		for r in rows:
+			Look.keys(self, Vector2(box.position.x + 14.0, y), r, a)
+			y += 28.0
+
+
+static func fit_cue(c: Array, inner: float) -> Array:
+	## Keep one [key, label] cue inside `inner` px on narrow screens: try first name before clipping with an ellipsis.
+	if c.size() < 2 or Look.keys_width([c]) <= inner:
+		return c
+	var key := str(c[0])
+	var lbl := str(c[1])
+	if lbl.begins_with("talk to "):
+		var first := lbl.trim_prefix("talk to ").strip_edges().split(" ")[0]
+		if first != "":
+			var short := "talk to " + first
+			if Look.keys_width([[key, short]]) <= inner:
+				return [key, short]
+			lbl = short
+	var cut := lbl
+	while cut.length() > 0:
+		var cand := cut + ("…" if cut.length() < lbl.length() else "")
+		if Look.keys_width([[key, cand]]) <= inner:
+			return [key, cand]
+		cut = cut.substr(0, cut.length() - 1).strip_edges()
+	return [key, ""]
+
+
+static func brief_rows(cues: Array, inner: float, first_h: float, room: float) -> Array:
+	## Wrap cues inside `inner` px, and drop trailing cue rows if a short viewport cannot fit them beneath line 1.
+	var rows := []
+	for raw in cues:
+		var c := fit_cue(raw, inner)
+		if rows.is_empty() or (not rows[-1].is_empty() and Look.keys_width(rows[-1] + [c]) > inner):
+			rows.append([])
+		rows[-1].append(c)
+	while not rows.is_empty() and 14.0 + first_h + 8.0 + rows.size() * 28.0 + 6.0 > room:
+		rows.pop_back()
+	return rows
 
 
 static func brief_fit(heights: Array, chrome: float, room: float) -> int:
