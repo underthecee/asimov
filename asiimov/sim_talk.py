@@ -895,9 +895,9 @@ class Talk:
         if self._halted(b):
             return self._receipt(a, eid, "hail", True, "already stopped", extra=to)
         hid = self._halt(b, LISTEN_TICKS, [eid])
-        if b["override"] is None:  # as a line's listening hold: its day doesn't walk it elsewhere meanwhile
-            b["override"] = {"do": "stay", "target": None, "place": self._dest(b), "event": hid, "left": LISTEN_TICKS,
-                             "talk": True}
+        if (grant := self._agenda_take(b, "hail")) is not None:
+            self._agenda_put(b, grant, {"do": "stay", "target": None, "place": self._dest(b), "event": hid, "left": LISTEN_TICKS,
+                                        "talk": True})
         return self._receipt(a, eid, "hail", True, "hailed", extra=to, parents=[hid])
 
     def _say(self, a: dict, eid: int, target):
@@ -973,11 +973,11 @@ class Talk:
     def _listen(self, t: dict, sid: int):
         """The listening hold (say-3, reach-1): `t` stands where it is for LISTEN_TICKS after line (or offer) `sid`."""
         ov = t["override"]
-        if ov is None:
-            t["override"] = {"do": "stay", "target": None, "place": self._dest(t), "event": sid, "left": LISTEN_TICKS,
-                             "talk": True}
+        if (grant := self._agenda_take(t, "listen")) is not None:
+            self._agenda_put(t, grant, {"do": "stay", "target": None, "place": self._dest(t), "event": sid, "left": LISTEN_TICKS,
+                                        "talk": True})
         elif ov.get("talk") and ov["do"] == "stay":
-            ov["left"] = max(ov["left"], LISTEN_TICKS)
+            self._agenda_refresh(t, max(ov["left"], LISTEN_TICKS))
         self._halt(t, LISTEN_TICKS, [sid])  # reach-1: a walker spoken to on its way stops to listen, as long
 
     def _owes_answer(self, a: dict) -> bool:
@@ -1147,15 +1147,15 @@ class Talk:
         elif gives == "food":
             self._settle_talk(a, occ, eid, "yes", decided=typed["decided"], typed=True)
         nxt = (out or {}).get("next")
-        if a["override"] is not None and not a["override"].get("talk"):  # review of #78: a running override (a sick
-            return  # day home, a trade, a rule's step) holds it; words never undo it. Talk's own holds they replace.
+        if (grant := self._agenda_take(a, "answer")) is None:
+            return  # An answer may replace a talk hold only.
         if nxt == "stay":
-            a["override"] = {"do": "stay", "target": None, "place": self._dest(a), "event": eid, "left": OCCASION_TICKS,
-                             "talk": True}
+            self._agenda_put(a, grant, {"do": "stay", "target": None, "place": self._dest(a), "event": eid, "left": OCCASION_TICKS,
+                                        "talk": True})
             if self._halted(a):  # reach-1: a walker that was stopped and stays keeps standing where it stopped;
                 self._halt(a, OCCASION_TICKS, [eid])  # one already on its way again walks on, as it always did
         elif nxt == "leave" and isinstance(occ.get("who"), int):
-            a["override"] = {"do": "avoid", "target": occ["who"], "event": eid, "left": OCCASION_TICKS, "talk": True}
+            self._agenda_put(a, grant, {"do": "avoid", "target": occ["who"], "event": eid, "left": OCCASION_TICKS, "talk": True})
             self._walk_on(a, [eid])  # reach-1: a walker that leaves sets off again at once
 
     def _reply(self, a: dict, occ: dict, eid: int, out: dict | None, answer: str | None = None,
@@ -1331,8 +1331,8 @@ class Talk:
         act = self.events[ov["event"]] if _is_int(ov.get("event")) else None
         if act is not None and act.kind == "act" and act.origin == "player" and act.data["action"] not in WALK_ACTS:
             self._receipt(a, act.id, act.data["action"], False, "dropped at release")
-            a["override"] = None
+            self._agenda_clear(a, "release")
         a["occasion"] = None  # the player handled whatever it was; the mind isn't asked about it later
         if (a["override"] or {}).get("do") in PLAYER_STEPS:  # a player-only step never outlives the player
-            a["override"] = None
+            self._agenda_clear(a, "release")
         return self._emit("release", "player", a["id"], {"agent": a["id"]}, [p["event"]])

@@ -1,4 +1,19 @@
-# Verification: `Rng.draw` and `Rng.at`
+# RNG and agenda verification
+
+## Agenda admission
+
+`symbolic_agenda.py` checks the loaded `agenda.admit` against its compiled definition and translates
+its branches to Z3. AG1–AG6 cover the 120 combinations of guard, reach, preemption and talk handover.
+They check authority to displace or replace, exact preemption, taking a free slot, monotonicity in reach
+and in guard without handover, and the verdict range. AG7 checks every non-legacy rule writer against
+routine, talk and binding guards. Engine 138 retains the winter stock and neighbor exceptions.
+
+The receipt must contain counterexamples for excess reach, bypassing the preemption or handover flag,
+and granting binding reach to `tell`. These checks always use the checkout, including in RNG
+`--source` demos. The proof assumes the translated integer and comparison semantics and covers
+admission only. Lint checks writer registration and ordering. World tests check the resulting log.
+
+## RNG methods
 
 Scope: `asiimov/rng.py`, only the methods `Rng.draw` and `Rng.at`.
 

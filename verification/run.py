@@ -1,4 +1,4 @@
-"""One command for the Rng.draw / Rng.at verification: python verification/run.py --out DIR
+"""One command for RNG and agenda verification: python verification/run.py --out DIR
 
 Deletes DIR/receipt.json first, runs every check, and writes a fresh receipt atomically at the end
 (status "pass" or "fail"). A check that crashes (import error, syntax error in rng.py, ...) is recorded as a
@@ -24,8 +24,10 @@ SCOPE = ("Rng.draw and Rng.at in asiimov/rng.py. P1: for all ints lo <= hi and a
          "lo <= value <= hi (both methods). P2: draw returns the prior counters.get(stream, 0) as index, sets "
          "counters[stream] to index + 1 and leaves every other key unchanged. P3: at leaves counters unchanged. "
          "P4: hi < lo raises ValueError before any counter mutation (exact guard-shape check + concrete tests; "
-         "not proved by Z3).")
+         "not proved by Z3). Agenda AG1-AG7: reach, preemption, free slots, monotonicity, verdict range "
+         "and non-legacy rule admission over the 120 integer inputs to agenda.admit.")
 TRUSTED = ["CPython semantics of int +, -, % (floor mod), dict.get and dict item assignment",
+           "verification/symbolic_agenda.py translates the live admission function and reads its integer constants",
            "Z3 (Int/String/Array theories) answers sat/unsat correctly",
            "verification/symbolic_rng.py interprets each whitelisted AST node as CPython would "
            "(Python % encoded explicitly; z3 Ints unbounded like Python ints)",
@@ -46,7 +48,7 @@ LIMITS = ["raw() is abstracted to an arbitrary value in [0, 2**64); SHA-256 corr
           "With --source, the solver and live-identity checks target that file, but the pytest checks still run "
           "against the real asiimov/rng.py; P4 is not tested concretely on the --source file",
           "Hypothesis tests are sampled, not exhaustive",
-          "Only the two methods are checked; callers (normal_milli, sim) are not"]
+          "The proofs cover RNG methods and agenda admission, not their callers or the event log"]
 
 SCHEMA = {
     "type": "object",
@@ -80,9 +82,9 @@ SCHEMA = {
                             "target": {"properties": {"solver": {"properties": {"kind": {"const": "actual"}}}}}}},
 }
 
-HASHED = {"rng_py": "asiimov/rng.py", "tests_test_keyed_draws_py": "tests/test_keyed_draws.py",
+HASHED = {"rng_py": "asiimov/rng.py", "agenda_py": "asiimov/agenda.py", "tests_test_keyed_draws_py": "tests/test_keyed_draws.py",
           **{"verification_" + n.replace(".", "_"): "verification/" + n
-             for n in ("run.py", "symbolic_rng.py", "negative_controls.py", "test_rng_methods.py", "README.md")}}
+             for n in ("run.py", "symbolic_rng.py", "symbolic_agenda.py", "negative_controls.py", "test_rng_methods.py", "README.md")}}
 PYTEST_TARGET = "asiimov/rng.py (the real module, imported by the tests; never the --source file)"
 
 
@@ -172,7 +174,7 @@ def write_atomic(out, receipt_path, receipt):
 def run_checks(a, out, checks, hashes, info):
     """Append every check to `checks`. Never raises for a check failure or crash."""
     mods = {}
-    for mod in ("jsonschema", "z3", "symbolic_rng", "negative_controls"):
+    for mod in ("jsonschema", "z3", "symbolic_rng", "negative_controls", "symbolic_agenda"):
         try:
             mods[mod] = __import__(mod)
         except Exception:  # noqa: BLE001
@@ -208,6 +210,9 @@ def run_checks(a, out, checks, hashes, info):
         return all(r["result"] == "PASS" for r in results) and len(results) >= 5, results
 
     checks.append(stage(name, cmd, solver_target, solver))
+    if "symbolic_agenda" in mods:
+        checks.append(stage("z3 agenda AG1-AG7 over live AST and four negative controls",
+                            "symbolic_agenda.check_actual()", "asiimov/agenda.py", mods["symbolic_agenda"].check_actual))
     ctl_target = "mutants generated from the real asiimov/rng.py (in memory and in temp files)"
     if neg is None:
         checks.append({"name": "negative controls", "command": "import negative_controls", "target": ctl_target,

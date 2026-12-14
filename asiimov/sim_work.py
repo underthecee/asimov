@@ -302,7 +302,9 @@ class Work:
                "all you can carry" if "good" in row and not self._can_make(a, row["good"]) else None)
         if why:
             return self._receipt(a, eid, action, False, why, extra=ex)
-        a["override"] = {"do": "work_at", "target": None, "source": sid, "event": eid, "left": STEP_TICKS.get("work", DEFAULT_STEP_TICKS)}
+        grant = self._agenda_take(a, "work_at")
+        self._agenda_put(a, grant, {"do": "work_at", "target": None, "source": sid, "event": eid,
+                                    "left": STEP_TICKS.get("work", DEFAULT_STEP_TICKS)})
         a["activity"] = "work"
         return self._receipt(a, eid, action, True, "started", extra={**ex, "effort": row["effort"]})
 

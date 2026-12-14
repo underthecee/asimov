@@ -440,6 +440,12 @@ def test_a_registered_builder_that_is_not_there_is_a_finding(monkeypatch):
 # ---- the same violations planted in the real engine -------------------------------------------------
 
 PLANTED = [
+    ("agenda", 'self._agenda_clear(a, "sleep")', 'a["override"] = None'),
+    ("agenda", 'self._agenda_clear(a, "sleep")', 'a.pop("override")'),
+    ("agenda", 'self._agenda_clear(a, "sleep")', 'ov = a["override"]\n            ov["do"] = "home"'),
+    ("agenda", 'self._agenda_clear(a, "sleep")', 'a["intent"] = None'),
+    ("agenda", 'self._agenda_take(a, "tell")', 'self._agenda_take(a, "unknown")'),
+    ("agenda", 'self._trade_due(a)\n                self._tell_due(a)', 'self._tell_due(a)\n                self._trade_due(a)'),
     ("int", "a[\"wake_tick\"] = wake_tick", "a[\"wake_tick\"] = wake_tick / 1"),
     ("rng", "        ids = sorted(ids)\n", "        ids = list(set(ids))\n"),
     ("keyed", "roll = self.rng.at(stream, tick, 0, 999)", "_, roll = self.rng.draw(stream, 0, 999)"),

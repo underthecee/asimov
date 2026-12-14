@@ -7,7 +7,7 @@ violation strings instead of raising, so a long run can report every one it hits
 import json
 from collections import Counter
 
-from . import calls, declare, records
+from . import agenda, calls, declare, records
 from .memory import contract_ancestors
 
 from .claims import COME_ASK, CUT, RANK, WORDS, day_number, refused_x, words
@@ -1651,6 +1651,73 @@ def slot_violations(sim_or_state: Sim | dict) -> list[str]:
                 continue
             if first != where:
                 out.append(f"duplicate mind slot {key} in {first} and {where}")
+    return out
+
+
+# A1 and A2 are an independent oracle. A missing registry mark must not also change the test.
+ACTIVITIES = ("work", "socialize", "home", "rest", "explore", "shop")
+MARKS = ("contract", "vow", "mend", "relay", "owes", "asked", "talk", "good", "come", "stock")
+RULE_HOLDERS = {
+    "stock": {"shop": "stock"},
+    "tell_due": {"tell": "relay"},
+    "come_due": {"seek": "come"},
+    "deliver_due": {"deliver": "contract", "seek": "vow", "go": "vow"},
+    "fetch_due": {"shop": "owes"},
+    "mend_due": {"seek": "mend"},
+    "trade_due": {"trade": None, "shop": "good"},
+    "receipt": {"shop": "good"},
+    "sick_news": {"seek": None, "avoid": None, "give_food": None, "give_coin": None},
+    **{name: {"stay": "talk"} for name in ("halt", "activity", "said", "spoke", "offered", "came", "kept", "mended")},
+}
+
+
+def agenda_violations(sim: Sim, supplied=None) -> list[str]:
+    def event(eid):
+        return sim.events[eid] if type(eid) is int and 0 <= eid < len(sim.events) else None
+
+    out = []
+    for a in sim.state["agents"]:
+        aid, ov, it = a["id"], a["override"], a["intent"]
+        if it is not None:
+            held = event(it.get("event"))
+            # Some scenes supply an ask against the player's possess event between ticks.
+            # Only that exact input object and holder can survive a tick without an intent_set.
+            if held is None or held.kind != "intent_set" or held.actor != aid:
+                original, holder = (supplied or {}).get(aid, (None, None))
+                if it is not original or held is None or held is not holder:
+                    out.append(f"A5 agent {aid} invalid intent holder {it.get('event')}")
+        if ov is None:
+            continue
+        do, e = ov.get("do"), event(ov.get("event"))
+        if e is None:
+            out.append(f"A3 agent {aid} missing override holder {ov.get('event')}")
+        elif e.origin == "rule":
+            if do in ACTIVITIES and not any(key in ov for key in MARKS):
+                out.append(f"A1 agent {aid} discretionary rule step {e.kind} {ov}")
+            shapes = RULE_HOLDERS.get(e.kind)
+            if shapes is not None:
+                if do not in shapes or (shapes[do] is not None and shapes[do] not in ov):
+                    out.append(f"A2 agent {aid} invalid {e.kind} step {ov}")
+                # A3 checks registry agreement, so it deliberately depends on agenda.
+                kind = agenda.kind_of(ov, e.kind, e.origin)
+                if kind is None:
+                    out.append(f"A3 agent {aid} unregistered {e.kind} step {ov}")
+                else:
+                    k = agenda.KIND[kind]
+                    expected = agenda.HOLD if k.mark == "talk" else (
+                        agenda.ROUTINE if do == "trade" or k.mark == "good" else agenda.BINDING)
+                    if do not in k.dos or (k.mark and k.mark not in ov) or agenda.guard_of(ov) != expected:
+                        out.append(f"A3 agent {aid} guard disagrees with {kind} {ov}")
+        if "arrived" in ov and (type(ov["arrived"]) is not int or ov["arrived"] not in (0, 1)):
+            out.append(f"A4 agent {aid} invalid arrived {ov}")
+        if "asked" in ov:
+            ask = event(ov["asked"])
+            if ask is None or ask.kind != "ask" or ask.actor != aid:
+                out.append(f"A4 agent {aid} invalid ask {ov}")
+        if "count" in ov and (do not in agenda.GIFTS or type(ov["count"]) is not int or ov["count"] < 1):
+            out.append(f"A4 agent {aid} invalid count {ov}")
+        if "reserved" in ov or "step_turn" in ov:
+            out.append(f"A4 agent {aid} intent fields on override {ov}")
     return out
 
 
@@ -3802,6 +3869,7 @@ class Checker:
         self._wants: dict = {}  # mind-wants: the intentions the log gives each villager (wants_violations)
         self._cause: dict = {}  # Phase 4 step 1: the promises put to villagers and decided (cause_violations)
         self._declared: dict = {}
+        self._supplied_intents: dict = {}
         self._acts: dict = {}  # Phase 4 step 2: the decisions on acts (acts_violations)
         self._stride: dict = {}  # stride-1: what the held body has kept of its real-time walking (stride_violations)
         self.things = Things(sim)  # things-1: the ledger of things, followed from the log
@@ -3817,6 +3885,13 @@ class Checker:
         """Call right before sim.step(acts)."""
         sim = self.sim
         self._tick, self._n0, self._totals = sim.state["tick"], len(sim.events), totals(sim)
+        # An intent already present before its creation tick cannot have been set by Sim.step.
+        for a in sim.state["agents"]:
+            it = a["intent"]
+            if it is not None and it.get("tick") == self._tick:
+                eid = it.get("event")
+                if type(eid) is int and 0 <= eid < self._n0 and sim.events[eid].kind == "possess":
+                    self._supplied_intents[a["id"]] = (it, sim.events[eid])
         self._goods = goods_totals(sim)
         self._good_prices = {g: sim._good_price(g) for g in (sim._goods() or {}).get("items", {})}  # in force this step
         self._good_stocks = {g: st["stock"] for g, st in sim.state.get("goods_stall", {}).items()}  # held as it starts
@@ -3872,6 +3947,7 @@ class Checker:
         out += [f"event {e.id}: purse keeps {e.data['keep']}, a meal costs {self._price}"  # step 3b: the meal's price
                 for e in new if e.kind == "purse" and e.data["keep"] != self._price]         # in force this step
         out += state_violations(sim)
+        out += agenda_violations(sim, self._supplied_intents)
         out += slot_violations(sim)
         if sim.state.get("stakes", {}).get("memory", {}).get("records"):
             out += records_violations(sim, self._records)
