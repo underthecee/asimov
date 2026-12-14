@@ -53,6 +53,14 @@ func _warm() -> Array:
 	return out
 
 
+func _press_h() -> void:
+	var ev := InputEventKey.new()
+	ev.keycode = KEY_H
+	ev.physical_keycode = KEY_H
+	ev.pressed = true
+	ctl._game_input(ev)
+
+
 func _run() -> void:
 	await process_frame
 	await process_frame
@@ -258,8 +266,9 @@ func _run() -> void:
 	await process_frame
 	await process_frame
 	await create_timer(1.2).timeout
-	if ctl.brief_open:
-		ctl.brief_toggle()
+	check(ctl.brief_open, "card wasn't open before H dismiss")
+	_press_h()
+	check(not ctl.brief_open, "real H press did not dismiss arrival card")
 	check(ctl.convo.visible, "open convo closed on second welcome")
 	check(ctl.convo._strip.text.contains("2 coin") and not ctl.convo._strip.text.contains("9 coin"),
 			"open convo kept stale 9 coin strip: %s" % ctl.convo._strip.text)
@@ -274,11 +283,22 @@ func _run() -> void:
 	_chunk([c730])
 	check(int(ctl.arc.stats.get("promises_made", 0)) == 1,
 			"tick-60 contract didn't increment promises_made: %s" % ctl.arc.stats)
+	ctl.arc.show_recap(false)
+	check(ctl.arc._recap.visible and ctl.arc._recap_text.text.contains("Promises made: 1"),
+			"recap didn't show Promises made: 1: %s / %s" % [ctl.arc._recap.visible, ctl.arc._recap_text.text])
 
 	_frame(t60_welcome)
 	ctl.convo.close()
 	ctl.convo.open(3, false)
 	await process_frame
+	await process_frame
+	await create_timer(1.2).timeout
+	check(not ctl.arc._recap.visible and not ctl.arc._menu.visible and ctl.arc._recap_text.text == "",
+			"empty second welcome left recap or menu visible: %s / %s / %s" % [
+				ctl.arc._recap.visible, ctl.arc._menu.visible, ctl.arc._recap_text.text])
+	check(ctl.brief_open, "empty second welcome didn't reopen arrival card after 1.2s")
+	_press_h()
+	check(not ctl.brief_open, "stale modal intercepted H after second welcome")
 	check(not ctl.convo._thread.text.contains("Previous session only."),
 			"reopened convo after empty welcome kept stale dialogue: %s" % ctl.convo._thread.text)
 	check(ctl.convo._strip.text == "", "reopened convo after empty welcome kept strip: %s" % ctl.convo._strip.text)

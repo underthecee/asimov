@@ -77,6 +77,12 @@ func reset(tick: int) -> void:
 	_met = {}
 	_spoke = {}
 	_spoke_of = {}
+	if _menu != null:
+		_menu.visible = false
+	if _recap != null:
+		_recap.visible = false
+	if _recap_text != null:
+		_recap_text.text = ""
 
 
 func take_view(v: Dictionary, me_id: int) -> void:
