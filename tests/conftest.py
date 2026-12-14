@@ -3,7 +3,7 @@ import pytest
 
 @pytest.fixture
 def days_from_0(monkeypatch, days_at_landing, tail_clip, met_by_record, no_record_lines, no_lately,
-                no_playtest_v3, no_displaced):
+                no_playtest_v3, no_displaced, no_engine_143):
     """Until contract-1b the engine's words named the world's first day "Day 0"; from it on, "Day 1"
     (claims.FIRST_DAY). That moved every prompt and so every log. A test that pins an earlier engine's bytes asks
     for the old count, and so shows that nothing else has moved since. Every such engine also filed notes under the
@@ -12,6 +12,19 @@ def days_from_0(monkeypatch, days_at_landing, tail_clip, met_by_record, no_recor
     (no_record_lines), and kept memory as before memory-and-repeats (no_lately)."""
     from asiimov import claims
     monkeypatch.setattr(claims, "FIRST_DAY", 0)
+
+
+@pytest.fixture
+def no_engine_143(monkeypatch):
+    """Before 143: in-flight living turns didn't hold departures/bedtime, meet/talk notes wrote raw place keys,
+    `_economy` omitted goods prices, `_life_head` omitted carried goods, and `_do_buy` used `_buy_want` alone."""
+    from asiimov.sim import Sim
+
+    monkeypatch.setattr(Sim, "_turn_pending", lambda self, a: False)
+    monkeypatch.setattr(Sim, "_note_place", lambda self, place, viewer, other=None: f"at the {place}")
+    monkeypatch.setattr(Sim, "_goods_prices_line", lambda self: "")
+    monkeypatch.setattr(Sim, "_life_goods", lambda self, a: ())
+    monkeypatch.setattr(Sim, "_do_buy", lambda self, a, eid, action, target: (self._buy(a, eid), None)[1])
 
 
 @pytest.fixture
@@ -27,6 +40,7 @@ def before_139(request):
     """Check the current log and keep the original byte control for the same inputs."""
     if request.param:
         request.getfixturevalue("no_displaced")
+        request.getfixturevalue("no_engine_143")
     return request.param
 
 

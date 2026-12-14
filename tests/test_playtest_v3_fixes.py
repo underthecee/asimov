@@ -27,12 +27,14 @@ def _reply(**fields) -> MindReply:
 class _CaptureMind(StubMind):
     """Stub mind that captures every MindRequest and supports scripted deliberate/interpret/decide/plan hooks."""
 
-    def __init__(self, *, deliberate_action=None, interpret_fn=None, decide_answer: str | None = None, plan_fn=None):
+    def __init__(self, *, deliberate_action=None, interpret_fn=None, decide_answer: str | None = None, plan_fn=None,
+                 turn_fn=None):
         self.reqs: list[MindRequest] = []
         self.deliberate_action = deliberate_action
         self.interpret_fn = interpret_fn
         self.decide_answer = decide_answer
         self.plan_fn = plan_fn
+        self.turn_fn = turn_fn
 
     def decide(self, req: MindRequest) -> MindReply:
         self.reqs.append(req)
@@ -53,6 +55,11 @@ class _CaptureMind(StubMind):
             act = self.deliberate_action(req)
             if act is not None:
                 return _reply(**act)
+        if req.kind == "turn" and self.turn_fn is not None:
+            got = self.turn_fn(req)
+            if got is not None:
+                base = {"thought": "", "say_to": "nobody", "say": "", "action": "wait", "target": "nobody"}
+                return _reply(**{**base, **got})
         return super().decide(req)
 
 
@@ -104,7 +111,12 @@ def test_bug1_timed_vow_preempts_discretionary_socialize(tmp_path, monkeypatch):
     def custom(pop):
         pop["agents"][1]["cognition"]["deliberation_threshold"] = 1
 
-    mind = _CaptureMind(deliberate_action=delib, interpret_fn=interp, decide_answer="yes")
+    def turn(req: MindRequest):
+        if req.agent_id == 1 and req.view["life"].get("kind") == "promise":
+            return {"action": "wait", "keep": "yes"}
+        return None
+
+    mind = _CaptureMind(deliberate_action=delib, interpret_fn=interp, decide_answer="yes", turn_fn=turn)
     sim = _start_core_v2(tmp_path, monkeypatch, "bug1_vow", seed=3, agents=10, mind=mind, customize=custom)
     check = Checker(sim)
     while sim.state["tick"] < 84:
@@ -161,6 +173,7 @@ def test_bug1_deliver_due_preempts_discretionary_and_spares_binding(tmp_path, mo
         mind=_CaptureMind(
             deliberate_action=lambda req: {"action": "socialize"} if req.agent_id == 1 else None,
             plan_fn=lambda req: [{"activity": "work", "start_h": 0, "end_h": 17}] if req.agent_id == 1 else None,
+            turn_fn=lambda req: {"action": "wait"} if req.agent_id == 1 else None,
         ),
         customize=custom,
     )

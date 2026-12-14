@@ -332,6 +332,7 @@ GOLDEN = {"1": "fa6d1e9898c97fe570590e1ad322d952375b2941c4828001b5ea933c6e4d369b
           "140": "612ea337dbf1164d3e0c7348e235035d994eb64d42f2fad6f1119a3aa7861016",  # no player talk, name only
           "141": "02deab2ed1eb0975c595e1fcb1e4381be2de990eb65671ebd07070344453cf82",  # declared mutual meetings and waking-hour visit counter-proposals (name only here)
           "142": "12278ee8e678a1ab362433aaafe2a5c8eb759fa6f273280a6051df02ffbfa303",  # core-v2 default declare and drop OFF_LIST from declared where (name only here)
+          "143": "70f13fadcca619ea9af04ba8d9ccaf7294c95d257cc442324410aaed6e4c1712",  # hold in-flight living turns, readable home notes, goods prices in _economy, player buy_food (name only here)
           "138": "e64d58e27de9638c348f709f62987099e03db9fc26111e8140c4b9d50412dd0f",  # declare off: name only
           "137": "91cb82567c0cfd009bf26cefb1d3430ac3dba9606ff16335fe82a583bb5d4330",  # records off: name only
           "136": "7867bc9bf5c889401520f42a15992f28cdfd78fa32fcf1767bb60fa4a2cd9927",  # typed standing, relay preemption, observers after apply, movement during reflection
@@ -425,6 +426,20 @@ GOLDEN_CORE_V2 = {
                             "5ba201fcb168d779a50fd7e63be3052b3e0eb2a49f98bf511e63953354d20e34",
                             "a9de7acecbb5e4bbb5e96b3dc7d40782ef443ad878c7bb50efa08cdc9164488d"),
     },
+    "143": {
+        "core-v2": ("ae3f0c9b5abdc8af7b7a6642933010f620742b3890b59c587a97b6c76e062566",
+                    "7fb4a2604c01408a00441d3b93b10c1e9cfe1f93d47d4583c4258eef6186d143",
+                    "4c2cc5dcbf13085d87e02f6e027759333b7a00ead25fe5e6e77c1c2d7bff0c7b"),
+        "core-v2+records": ("6e848cf324039b0fbc628d956c1dd5c9ca5b083b16f2d3d2841ca080dff07bb4",
+                            "01eca7c6807a369bd6382853c1f4de6951b433aed99a0c14c80e62c8bfa1dbee",
+                            "3202a5d11a6edb2adb280286e8079c9682bddea6326849f0ee9f06872ce6a607"),
+        "core-v2:no-declare": ("a7772fa4ffc2b714d9677e020e6d5753439d66d8ad9cc46ff81db8e42dfbe4bd",
+                               "2c08d2339b3db117caba21aea18a0957f8f571ba51f8fee65290fdca56f226e4",
+                               "0b5ab5a18cd3e6d6dab8cf2696c3e6d0c66d734680369f5d38751ca15d126ddb"),
+        "core-v2+records:no-declare": ("fbc4fb030aa6f85f7de4ed6a42779bef55e5f8e68485de4e733cc2e529b7a71b",
+                                       "a85a17f9a0b4090f0e8df5b46d86930473dd41f5a859903e658c3707e1bb1434",
+                                       "9381ad73ed59bef744bed282b8d083f1773c55028c5ae315fff837ca6566224d"),
+    },
 }
 FLOORS = dict(contract=4, kept=3, breach=2, mended=1, ask=3, unheld=1, said=9, reply=10, deal=1, fire=1)
 
@@ -439,22 +454,20 @@ def scripted_core(path, monkeypatch, records=False, crash=False, workers=1, decl
 
 
 @pytest.mark.parametrize("name", ["core-v2", "core-v2+records"])
-@pytest.mark.parametrize("version", [ENGINE_VERSION, "139"])
-def test_core_v2_log_changes_bump_the_engine_version(tmp_path, monkeypatch, name, version):
-    if version == "139":  # The off-map meeting and default declared acts changed answer prompts in 140 and 142.
-        from asiimov import sim_twoway
+@pytest.mark.parametrize("declare", [True, False])
+def test_core_v2_log_changes_bump_the_engine_version(tmp_path, monkeypatch, name, declare):
+    if not declare:
         from test_core_v2_unified import DAY, LINES
-        monkeypatch.setattr(sim_twoway, "TW_UNHELD", " What {who} just promised you holds nothing: {why}.")
         monkeypatch.setitem(LINES, DAY + 93, (9, "Yes.", None))
-    world = scripted_core(tmp_path, monkeypatch, records=name == "core-v2+records", declare=version != "139")
+    world = scripted_core(tmp_path, monkeypatch, records=name == "core-v2+records", declare=declare)
     world.advance(3 * TICKS_PER_DAY)
     world.finish()
     events = world.sim.events
     log = (tmp_path / "events.jsonl").read_bytes()
     chain = "\n".join(e.mind["prompt_hash"] for e in events if e.mind).encode()
-    got = log_digest_as(log, version), hashlib.sha256(chain).hexdigest(), world.sim.state_hash()
-    assert GOLDEN_CORE_V2.get(version, {}).get(name) == got, f"{name} on {version} is now {got}"
+    key = name if declare else f"{name}:no-declare"
+    got = log_digest_as(log, ENGINE_VERSION), hashlib.sha256(chain).hexdigest(), world.sim.state_hash()
+    assert events[0].data["engine"] == ENGINE_VERSION
+    assert GOLDEN_CORE_V2.get(ENGINE_VERSION, {}).get(key) == got, f"{key} on {ENGINE_VERSION} is now {got}"
     counts = Counter(e.kind for e in events)
     assert all(counts[k] >= n for k, n in FLOORS.items()), counts
-    if version == "139" and name == "core-v2":
-        assert (log_digest_as(log, "136"), *got[1:]) == GOLDEN_CORE_V2["136"][name]

@@ -869,7 +869,7 @@ def test_a_word_of_its_own_falling_due_wakes_a_villager_that_does_not_hold_what_
 
 
 def test_a_village_with_tensions_and_settle_runs_clean_and_replays_from_its_saved_log(tmp_path):
-    sim = ledger_village(seed=7)  # living-3 moved seed 3's made-good settle past day 3; engine 139 displaced ids moved seed 6's
+    sim = ledger_village(seed=2)  # living-3 moved seed 3, engine 139 seed 6, engine 143 seed 7's owed wakes to 4
     check = Checker(sim)
     while sim.state["tick"] < 3 * TICKS_PER_DAY:
         bad = check.step([])
