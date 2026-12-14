@@ -775,19 +775,22 @@ static func asks(v: Dictionary, names: Dictionary, secs_per_tick: float) -> Stri
 static func in_reach(v: Dictionary) -> Array:
 	## reach-1: those the body can speak to and act on though they share no place with it: within a tile of it,
 	## across open ground. The server marks them (`reach`) in `seen`.
-	return v.get("seen", []).filter(func(p): return p.get("reach", false))
+	return v.get("seen", []).filter(func(p): return p is Dictionary and p.get("reach", false))
 
 
 static func near(v: Dictionary) -> Dictionary:
 	## id -> kin, for everyone at the body's place or in reach of it: whom an act that needs its target here may name.
 	var kin := {}
 	for m in v.get("kin", []):
-		kin[int(m["id"])] = true
+		if m is Dictionary and m.get("id") != null:
+			kin[int(m["id"])] = true
 	var out := {}
 	for p in v.get("present", []):
-		out[int(p["id"])] = bool(p.get("kin", false))
+		if p is Dictionary and p.get("id") != null:
+			out[int(p["id"])] = bool(p.get("kin", false))
 	for p in in_reach(v):
-		out[int(p["id"])] = kin.has(int(p["id"]))
+		if p.get("id") != null:
+			out[int(p["id"])] = kin.has(int(p["id"]))
 	return out
 
 
@@ -796,7 +799,7 @@ static func waiting(v: Dictionary, halts: Dictionary) -> Array:
 	## `halt` events). Each is in sight, not at your place and not within a tile of you. Ids, in the view's order.
 	var out := []
 	for p in v.get("seen", []):
-		if halts.has(int(p["id"])) and int(v["tick"]) < int(halts[int(p["id"])]) and not p.get("reach", false):
+		if p is Dictionary and p.get("id") != null and halts.has(int(p["id"])) and int(v["tick"]) < int(halts[int(p["id"])]) and not p.get("reach", false):
 			out.append(int(p["id"]))
 	return out
 
@@ -825,7 +828,8 @@ static func here(v: Dictionary, doing: Dictionary, halts: Dictionary = {}, names
 	var me = at if at != null else v.get("pos")
 	var pos := {}
 	for p in v.get("seen", []):
-		pos[int(p["id"])] = p.get("pos")
+		if p is Dictionary and p.get("id") != null:
+			pos[int(p["id"])] = p.get("pos")
 	for id in waiting(v, halts):  # the one you called to: named, and where to go, above everyone else
 		# relay playtest (fault B): "Walk up to them" didn't say which way. The tester stood three tiles south of
 		# the one who waited, four times over, and gave up. The line now counts the steps and names the keys.
@@ -845,6 +849,8 @@ static func here(v: Dictionary, doing: Dictionary, halts: Dictionary = {}, names
 		return "You're on the road." if v.get("route") != null else "Nobody: you're out in the open. Walk into a place to meet people."
 	var kin := near(v)
 	for p in v["present"] + close:
+		if not (p is Dictionary) or p.get("id") == null:
+			continue
 		var tags := []
 		if kin.get(int(p["id"]), false):
 			tags.append("family")
@@ -854,7 +860,7 @@ static func here(v: Dictionary, doing: Dictionary, halts: Dictionary = {}, names
 			tags.append("beside you")
 		if halts.has(int(p["id"])) and int(v["tick"]) < int(halts[int(p["id"])]):
 			tags.append("waiting for you")
-		var line := "%s, %s" % [p["name"], p["role"]]
+		var line := "%s, %s" % [str(p.get("name", "someone")), str(p.get("role", ""))]
 		if not tags.is_empty():
 			line += " (" + ", ".join(tags) + ")"
 		if doing.has(int(p["id"])):

@@ -1024,6 +1024,17 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 	asked = {}
 	awaiting_reply = {}
 	pending = {}
+	chat_lines.clear()
+	chat_at = -99.0
+	if ui.has("chat_log"):
+		ui["chat_log"].text = ""
+	if ui.has("feed"):
+		ui["feed"].clear()
+	if ui.has("promises"):
+		ui["promises"].text = ""
+		ui["promises"].visible = false
+	if ui.has("promises_head"):
+		ui["promises_head"].visible = false
 	ui["status"].text = ""
 	goods_tbl = GoodsTable.from_welcome(m)
 	GoodsTable.use(goods_tbl)  # the table in play, for what draws without one to hand (the stall's crates)
@@ -1064,7 +1075,7 @@ func _catch_up() -> void:
 	_caught_up = true
 	_feed(_unfed(_today(client.seen_events)))
 	if game:
-		_refresh_promises()
+		_refresh_promises(false)
 	_update_thread(true)
 	_brief_first()
 
@@ -1080,7 +1091,7 @@ func _on_events(_evs: Array) -> void:
 		return
 	_feed(_unfed(_today(client.seen_events)))
 	if game:
-		_refresh_promises()
+		_refresh_promises(false)
 	_update_thread(true)
 	_brief_first()
 
@@ -1469,7 +1480,7 @@ func _on_inhabit_tick(m: Dictionary) -> void:
 	_answers(evs)
 	if say_once != "" and not v["asleep"]:
 		for p in v["present"]:
-			if not p.get("asleep", false):
+			if p is Dictionary and p.get("id") != null and not p.get("asleep", false):
 				client.act("say", int(p["id"]), "", say_once)
 				say_once = ""
 				break
@@ -2484,7 +2495,7 @@ func _refresh_inhabit() -> void:
 	_refresh_trade()
 
 
-func _refresh_promises() -> void:
+func _refresh_promises(announce := true) -> void:
 	## contract-1: the list follows every event the server has sent this body, each taken in once.
 	if client.seen_events.size() < promises_at:  # a new welcome: the events start over
 		promises = {}
@@ -2493,10 +2504,11 @@ func _refresh_promises() -> void:
 		Promises.take(promises, e, int(client.me["id"]))
 	promises_at = client.seen_events.size()
 	var now := int(client.view["tick"])
-	for line in Promises.due_soon(promises, int(client.me["id"]), names, now, promises_soon):
-		_append(ui["feed"], "[color=#8a93a6]%s[/color]  %s\n" % [Words.clock(now, client.ticks_per_day()).split(", ")[1], line])
-		if game:
-			_chat_add(line)
+	if announce:
+		for line in Promises.due_soon(promises, int(client.me["id"]), names, now, promises_soon):
+			_append(ui["feed"], "[color=#8a93a6]%s[/color]  %s\n" % [Words.clock(now, client.ticks_per_day()).split(", ")[1], line])
+			if game:
+				_chat_add(line)
 	var said := Promises.lines(promises, int(client.me["id"]), names, now, client.me)
 	ui["promises"].visible = not said.is_empty()  # shown while a promise stands, a broken word is unmended, or one was kept today
 	ui["promises_head"].visible = not said.is_empty()

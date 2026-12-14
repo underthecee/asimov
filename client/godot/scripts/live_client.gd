@@ -229,7 +229,8 @@ static func menu(v: Dictionary) -> Array:
 	## the server's offer; the client adds nothing and drops nothing.
 	var names := {}
 	for p in v.get("present", []) + v.get("kin", []) + v.get("seen", []):  # seen: in reach, or walking by (reach-1)
-		names[int(p["id"])] = p["name"]
+		if p is Dictionary and p.get("id") != null:
+			names[int(p["id"])] = str(p.get("name", ""))
 	var out := []
 	var offer: Dictionary = v.get("offer", {})
 	for action in offer:

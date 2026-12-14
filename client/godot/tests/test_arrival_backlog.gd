@@ -157,42 +157,76 @@ func _run() -> void:
 			"expiry left thread stale: " + str(ctl.thread_now))
 	check(ctl.brief_cues.has(["Enter", "talk to Roellen Kaorri"]), "expiry left Enter cue stale: " + str(ctl.brief_cues))
 
-	# 6c. Id-less present entry causes zero script errors in listener / card / thread.
-	ctl.client.view["present"].append({"name": "Ghost"})
+	# 6c. Id-less present entry causes zero script errors across view/tick/2 rendered frames + say_once.
+	var ghost_view: Dictionary = welcome["view"].duplicate(true)
+	ghost_view["tick"] = tick + 1
+	ghost_view["present"].insert(0, {"name": "Ghost"})
+	ctl.say_once = "Hello."
+	_frame({"type": "tick", "tick": tick + 1, "events": [], "view": ghost_view})
+	check(ctl.say_once == "", "say_once didn't skip Ghost and pick a valid villager")
+	if main.get("map") != null:
+		main.map.queue_redraw()
+	await process_frame
+	await process_frame
 	check(ctl.listener() == 3, "id-less present entry changed listener")
-	ctl._brief_build()
-	ctl._update_thread()
-	ctl.client.view["present"].pop_back()
+	check(not ctl.journal.people.values().any(func(p): return str(p.get("name", "")) == "Ghost"),
+			"Ghost entered journal people: " + str(ctl.journal.people))
 
-	# 7. Chunk-boundary invariance & clean second welcome:
-	# [contract A, kept A, contract B (9 coin)] split across 3 chunks ends on contract B (never "Settled"),
-	# and a second welcome after an open card & settled/active thread starts completely clean.
-	if not ctl.brief_open:
-		ctl.brief_toggle()
-	check(ctl.brief_open, "card wasn't open before second welcome")
-	_frame(welcome)
-	check(not ctl.brief_open, "second welcome left previous card open")
-	check(not ctl.thread_now.get("done", false) and ctl.promises.is_empty(),
-			"second welcome kept old thread or promises: %s / %s" % [ctl.thread_now, ctl.promises])
-	var c700 := {"id": 700, "kind": "contract", "tick": tick - 10, "origin": "rule", "actor": 3, "data": {
-		"parties": [3, me], "with": me,
-		"clauses": [{"by": 3, "to": me, "kind": "hand", "what": {"coin": 5}, "due": 108, "state": "open"}]}}
-	var k701 := {"id": 701, "kind": "kept", "tick": tick - 5, "origin": "rule", "actor": 3, "data": {
-		"contract": 700, "clause": 0, "to": me, "gives": {"coin": 5}}}
-	var c702 := {"id": 702, "kind": "contract", "tick": tick - 2, "origin": "rule", "actor": 3, "data": {
-		"parties": [3, me], "with": me,
-		"clauses": [{"by": 3, "to": me, "kind": "hand", "what": {"coin": 9}, "due": 108, "state": "open"}]}}
-	_chunk([c700])
-	_chunk([k701])
-	_chunk([c702])
+	# 7. Chunk-boundary invariance, zero false debt reminders & clean second welcome:
+	# Repro at tick 60: player-owed 5-coin due 72 + kept at 55 + 9-coin due 108 in 3 chunks vs 1 chunk.
+	var t60_welcome: Dictionary = welcome.duplicate(true)
+	t60_welcome["view_tick"] = 60
+	t60_welcome["view"]["tick"] = 60
+	_frame(t60_welcome)
+	var c710 := {"id": 710, "kind": "contract", "tick": 50, "origin": "rule", "actor": me, "data": {
+		"parties": [me, 3], "with": 3,
+		"clauses": [{"by": me, "to": 3, "kind": "hand", "what": {"coin": 5}, "due": 72, "state": "open"}]}}
+	var k711 := {"id": 711, "kind": "kept", "tick": 55, "origin": "rule", "actor": me, "data": {
+		"contract": 710, "clause": 0, "to": 3, "gives": {"coin": 5}}}
+	var c712 := {"id": 712, "kind": "contract", "tick": 56, "origin": "rule", "actor": me, "data": {
+		"parties": [me, 3], "with": 3,
+		"clauses": [{"by": me, "to": 3, "kind": "hand", "what": {"coin": 9}, "due": 108, "state": "open"}]}}
+	_chunk([c710])
+	_chunk([k711])
+	_chunk([c712])
+	_frame({"type": "tick", "tick": 60, "events": [], "view": t60_welcome["view"]})
 	var three_chunk_thread: Dictionary = ctl.thread_now.duplicate(true)
-	check(str(three_chunk_thread.get("headline", "")).begins_with("Roellen owes you 9 coin")
+	check(str(three_chunk_thread.get("headline", "")).begins_with("You owe Roellen 9 coin")
 			and not three_chunk_thread.get("done", false),
 			"3-chunk backlog got stuck on settled or wrong debt: " + str(three_chunk_thread))
-	_frame(welcome)
-	_chunk([c700, k701, c702])
+	check(not ctl.chat_lines.any(func(l): return str(l).contains("Due soon:")),
+			"3-chunk backlog emitted false Due soon chat reminder: " + str(ctl.chat_lines))
+	check(not ctl.ui["feed"].get_parsed_text().contains("Due soon:"),
+			"3-chunk backlog emitted false Due soon feed reminder")
+
+	# Second welcome wipes previous card, promises, feed, and chat clean; 1-chunk matches 3-chunk.
+	ctl._chat_add("Due soon: stale test line.")
+	ctl._chat_draw()
+	check(ctl.brief_open, "card wasn't open before second welcome")
+	_frame(t60_welcome)
+	check(not ctl.brief_open, "second welcome left previous card open")
+	check(ctl.chat_lines.is_empty() and ctl.ui["chat_log"].text == "" and ctl.ui["feed"].get_parsed_text() == "",
+			"second welcome kept chat or feed: %s / %s / %s" % [ctl.chat_lines, ctl.ui["chat_log"].text, ctl.ui["feed"].get_parsed_text()])
+	check(not ctl.thread_now.get("done", false) and ctl.promises.is_empty(),
+			"second welcome kept old thread or promises: %s / %s" % [ctl.thread_now, ctl.promises])
+	_chunk([c710, k711, c712])
+	_frame({"type": "tick", "tick": 60, "events": [], "view": t60_welcome["view"]})
 	check(ctl.thread_now == three_chunk_thread,
 			"1-chunk vs 3-chunk mismatch: %s vs %s" % [ctl.thread_now, three_chunk_thread])
+	check(not ctl.chat_lines.any(func(l): return str(l).contains("Due soon:")),
+			"1-chunk backlog emitted false Due soon chat reminder: " + str(ctl.chat_lines))
+
+	# 8. Home appointment headline preserves place and 10:00 tomorrow (both home_3 and shared home_0 with owner=3).
+	for appt in [{"id": 800, "place": "home_3", "extras": {}}, {"id": 801, "place": "home_0", "extras": {"owner": 3}}]:
+		_frame(t60_welcome)
+		var clause := {"by": 3, "to": me, "kind": "come", "what": {}, "due": 210, "state": "open",
+				"at": 204, "tw": "hour", "place": appt["place"]}
+		for ek in appt["extras"]:
+			clause[ek] = appt["extras"][ek]
+		_chunk([{"id": int(appt["id"]), "kind": "contract", "tick": 58, "origin": "rule", "actor": 3,
+				"data": {"parties": [3, me], "with": me, "clauses": [clause]}}])
+		check(ctl.thread_now.get("headline", "") == "Meet Roellen at Roellen's home at 10:00 tomorrow",
+				"home appointment headline (%s): %s" % [appt["place"], str(ctl.thread_now)])
 
 	if bad.is_empty():
 		print("arrival backlog: ok (late chunks feed the card and thread, H keeps it away, a second welcome starts over, one listener)")

@@ -40,6 +40,8 @@ func take_view(v: Dictionary, me_id: int, names: Dictionary = {}) -> void:
 		return
 	var tick := int(v.get("tick", 0))
 	for p in v.get("present", []) + Words.in_reach(v):
+		if not (p is Dictionary) or p.get("id") == null:
+			continue
 		var id := int(p["id"])
 		if id == me_id:
 			continue

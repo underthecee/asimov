@@ -9,6 +9,7 @@ extends RefCounted
 
 const Words := preload("res://scripts/inhabit_ui.gd")
 const Card := preload("res://scripts/onboard_card.gd")
+const Promises := preload("res://scripts/promise_list.gd")
 
 const HEADLINE_MAX := 52   # a thread's headline is read at a glance
 const LABEL_MAX := 28
@@ -295,12 +296,25 @@ static func _debt(cx: Dictionary, side: String, c: Dictionary) -> Dictionary:
 	var what := "a visit" if str(c.get("kind", "")) == "come" else _goods(c.get("what", {}))
 	var head := ("%s owes you %s" % [who, what]) if owed else ("You owe %s %s" % [who, what])
 	var by := _by(c.get("due"), int(cx["tick"]), int(cx["per_day"]))
-	if c.get("at") != null or c.get("tw") != null:  # plans-1 / two-way: a meeting at its place and hour, never its grace deadline
-		by = Card.when(c, int(cx["tick"]), cx["names"], cx["me"])
+	var scheduled := c.get("at") != null or c.get("tw") != null
+	var short_names := {}
+	if scheduled:  # plans-1 / two-way: a meeting at its place and hour, never its grace deadline
+		for k in cx["names"]:
+			short_names[int(k)] = _first(cx, int(k))
+		by = Card.when(c, int(cx["tick"]), short_names, cx["me"])
 		if str(c.get("kind", "")) == "come" and str(c.get("tw", "")) != "soon":
 			head = "Meet %s" % who
 	if by != "" and (head + " " + by).length() <= HEADLINE_MAX:
 		head += " " + by
+	elif by != "" and scheduled:
+		var compact := by.replace("at %s's home" % who, "at their home")
+		if (head + " " + compact).length() <= HEADLINE_MAX:
+			head += " " + compact
+		else:
+			var place_txt := Promises.place_words(c, short_names, cx["me"])
+			var time_only := by.substr(place_txt.length()).strip_edges() if place_txt != "" and by.begins_with(place_txt) else ""
+			if time_only != "" and (head + " " + time_only).length() <= HEADLINE_MAX:
+				head += " " + time_only
 	var id := ("owed:%d" if owed else "owe:%d") % them
 	var kind := "debt_owed" if owed else "debt_owe"
 	if cx["talked"].has(them):

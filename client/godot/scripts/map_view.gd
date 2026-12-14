@@ -214,11 +214,12 @@ func _draw_inhabitant() -> void:
 	for b in player.bubbles:
 		if now - b["born"] < BUBBLE_S:
 			speaking[int(b["who"])] = true
-	var crowd: Array = v["present"].duplicate()
-	crowd.sort_custom(func(x, y): return [int(x["id"]) != talking, not speaking.has(int(x["id"])), not x["kin"], int(x["id"])] \
-			< [int(y["id"]) != talking, not speaking.has(int(y["id"])), not y["kin"], int(y["id"])])
-	var extra := maxi(0, crowd.size() - CROWD_MAX)
 	var tiles: bool = v.has("seen")  # space-1: the engine says which tile each one stands on
+	var crowd: Array = v["present"].filter(func(p):
+		return p is Dictionary and p.get("id") != null and (not tiles or (p.get("pos") is Array and p["pos"].size() >= 2)))
+	crowd.sort_custom(func(x, y): return [int(x["id"]) != talking, not speaking.has(int(x["id"])), not x.get("kin", false), int(x["id"])] \
+			< [int(y["id"]) != talking, not speaking.has(int(y["id"])), not y.get("kin", false), int(y["id"])])
+	var extra := maxi(0, crowd.size() - CROWD_MAX)
 	var shared := {}  # tile -> how many are drawn on it: two on one tile fan out, for drawing only
 	for p in crowd.slice(0, CROWD_MAX):
 		var spot := Art.spot_in(here, int(p["id"]), px * 0.85)
@@ -236,6 +237,8 @@ func _draw_inhabitant() -> void:
 	var hail := player.hailable()
 	var stopped := Words.waiting(v, player.halts)  # those who stopped for you and stand out of reach: named on the map
 	for p in v.get("seen", []):
+		if not (p is Dictionary) or p.get("id") == null or not (p.get("pos") is Array) or p["pos"].size() < 2:
+			continue
 		var tile = Vector2(p["pos"][0], p["pos"][1])
 		if p.has("track"):
 			tile = Keys.track_tile(p, f)
@@ -370,6 +373,8 @@ func _draw_game() -> void:
 	var shared := {}  # tile -> how many are drawn on it: two on one tile fan out, for drawing only
 	var glides := {}
 	for p in v["present"]:
+		if not (p is Dictionary) or p.get("id") == null or not (p.get("pos") is Array) or p["pos"].size() < 2:
+			continue
 		var id := int(p["id"])
 		var tile := Vector2(p["pos"][0], p["pos"][1])
 		var g: Vector2 = _glide.get(id, tile)
@@ -392,6 +397,8 @@ func _draw_game() -> void:
 	var stopped := Words.waiting(v, player.halts)
 	var moving := {}
 	for p in v.get("seen", []):
+		if not (p is Dictionary) or p.get("id") == null or not (p.get("pos") is Array) or p["pos"].size() < 2:
+			continue
 		var id := int(p["id"])
 		var tile = Vector2(p["pos"][0], p["pos"][1])
 		if p.has("track"):
@@ -612,6 +619,8 @@ func _draw_emotes(now: float, v: Dictionary, px: float, me_id: int) -> Dictionar
 	## all, someone the view says is sick (economy-1 step 2: `sick` on present or seen) looks it.
 	var marks := {}
 	for p in v.get("present", []) + v.get("seen", []):
+		if not (p is Dictionary) or p.get("id") == null:
+			continue
 		if bool(p.get("sick", false)) and drawn_at.has(int(p["id"])):
 			marks[int(p["id"])] = "sick"
 	if typeof(v.get("sick", 0)) in [TYPE_INT, TYPE_FLOAT] and int(v.get("sick", 0)) > 0 and not bool(v.get("asleep", false)):
@@ -666,6 +675,8 @@ func _draw_mood_cues(now: float, v: Dictionary, px: float, me_id: int, marks: Di
 	for id in waiting_on(player.pending, player.offer_out, _awaiting()):
 		busy[id] = true
 	for p in v.get("present", []) + v.get("seen", []):
+		if not (p is Dictionary) or p.get("id") == null:
+			continue
 		var id := int(p["id"])
 		if id == me_id or not drawn_at.has(id) or marks.has(id) or busy.has(id) or bool(p.get("asleep", false)):
 			continue
@@ -713,7 +724,7 @@ static func idle_bob(now: float, id: int, px: float, asleep: bool, moving: bool)
 
 func _is_asleep(v: Dictionary, id: int) -> bool:
 	for p in v.get("present", []) + v.get("seen", []):
-		if int(p["id"]) == id:
+		if p is Dictionary and p.get("id") != null and int(p["id"]) == id:
 			return bool(p.get("asleep", false))
 	return false
 

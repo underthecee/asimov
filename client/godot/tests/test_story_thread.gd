@@ -437,6 +437,17 @@ func _init() -> void:
 			"mine": 1}]}}]
 	t = thread(me, three, meet, {})
 	check(t["kind"] == "debt_owed" and t["headline"] == "Meet Ari in the woods at dusk today", "a meeting: " + str(t))
+	# Home appointments preserve place and time within 52 chars (both home_3 and shared home_0 with owner=3).
+	var ro_names := {0: "Tariel Kaorri", 3: "Roellen Kaorri"}
+	var ro_me := {"id": 0, "name": "Tariel Kaorri", "role": "farmer", "family": 0, "home": "home_0"}
+	var ro_v := {"tick": 60, "place": "plaza", "asleep": false, "present": []}
+	for hclause in [
+		{"by": 3, "to": 0, "kind": "come", "what": {}, "due": 210, "state": "open", "at": 204, "tw": "hour", "place": "home_3"},
+		{"by": 3, "to": 0, "kind": "come", "what": {}, "due": 210, "state": "open", "at": 204, "tw": "hour", "place": "home_0", "owner": 3},
+	]:
+		var rt := Story.active_thread(ro_me, ro_v, [{"id": 724, "kind": "contract", "tick": 58, "data": {"parties": [3, 0], "clauses": [hclause]}}], ro_names, DAY, {})
+		check(rt["headline"] == "Meet Roellen at Roellen's home at 10:00 tomorrow", "home meeting: " + str(rt))
+		seen_threads.append(rt)
 	meet.append({"id": 1137, "kind": "breach", "tick": 115, "actor": 4, "data": {"contract": 723, "clause": 0, "to": 1,
 		"owed": {}, "voids": 1}})
 	var after := three.duplicate()

@@ -87,6 +87,8 @@ func take_view(v: Dictionary, me_id: int) -> void:
 	if int(v.get("tick", 0)) < start_tick:
 		return
 	for p in v.get("present", []) + Words.in_reach(v):
+		if not (p is Dictionary) or p.get("id") == null:
+			continue
 		if int(p["id"]) != me_id and not p.get("asleep", false):
 			_met[int(p["id"])] = true
 	stats["people_met"] = _met.size()
