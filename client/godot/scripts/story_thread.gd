@@ -9,6 +9,7 @@ extends RefCounted
 
 const Words := preload("res://scripts/inhabit_ui.gd")
 const Card := preload("res://scripts/onboard_card.gd")
+const Promises := preload("res://scripts/promise_list.gd")
 
 const HEADLINE_MAX := 52   # a thread's headline is read at a glance
 const LABEL_MAX := 28
@@ -19,12 +20,15 @@ const HELP_ACTS := ["give_food", "give_coin", "hand"]  # receipts of yours that 
 
 
 static func active_thread(me: Dictionary, v: Dictionary, events: Array, names: Dictionary, per_day: int,
-		talked_to: Dictionary, prior: Dictionary = {}) -> Dictionary:
+		talked_to: Dictionary, prior: Dictionary = {}, listener := -1) -> Dictionary:
 	## The thread to show: {id, kind, headline, beat (1-3), beat_text, target_id (-1: nobody), target_place
 	## ("" : nowhere), done, since (the tick it was settled, -1 while open)}. {} without a body, or asleep.
+	## `listener` is whom Enter would talk to now (ctl_inhabitant.listener): a quiet day's hello names them, as the
+	## arrival card's does (onboard_card.greet).
 	if me.is_empty() or v.is_empty() or v.get("asleep", false):
 		return {}
 	var cx := _context(me, v, events, names, per_day, talked_to)
+	cx["listener"] = listener
 	if not prior.is_empty() and prior.has("id"):
 		if prior.get("done", false):
 			# settled, it holds for the hour, unless someone asked you something since: the ask comes first
@@ -119,12 +123,12 @@ static func _context(me: Dictionary, v: Dictionary, events: Array, names: Dictio
 	var near := []      # awake and within reach: at your place, or a walker beside you
 	var people := {}    # id -> its entry in present or seen
 	for p in v.get("present", []):
-		if p is Dictionary:
+		if p is Dictionary and p.get("id") != null:  # (an entry without an id names nobody)
 			people[int(p.get("id", -1))] = p
 			if not p.get("asleep", false):
 				near.append(int(p.get("id", -1)))
 	for p in v.get("seen", []):
-		if p is Dictionary:
+		if p is Dictionary and p.get("id") != null:
 			if not people.has(int(p.get("id", -1))):
 				people[int(p.get("id", -1))] = p
 			if p.get("reach", false) and not p.get("asleep", false) and not near.has(int(p.get("id", -1))):
@@ -292,8 +296,25 @@ static func _debt(cx: Dictionary, side: String, c: Dictionary) -> Dictionary:
 	var what := "a visit" if str(c.get("kind", "")) == "come" else _goods(c.get("what", {}))
 	var head := ("%s owes you %s" % [who, what]) if owed else ("You owe %s %s" % [who, what])
 	var by := _by(c.get("due"), int(cx["tick"]), int(cx["per_day"]))
+	var scheduled := c.get("at") != null or c.get("tw") != null
+	var short_names := {}
+	if scheduled:  # plans-1 / two-way: a meeting at its place and hour, never its grace deadline
+		for k in cx["names"]:
+			short_names[int(k)] = _first(cx, int(k))
+		by = Card.when(c, int(cx["tick"]), short_names, cx["me"])
+		if str(c.get("kind", "")) == "come" and str(c.get("tw", "")) != "soon":
+			head = "Meet %s" % who
 	if by != "" and (head + " " + by).length() <= HEADLINE_MAX:
 		head += " " + by
+	elif by != "" and scheduled:
+		var compact := by.replace("at %s's home" % who, "at their home")
+		if (head + " " + compact).length() <= HEADLINE_MAX:
+			head += " " + compact
+		else:
+			var place_txt := Promises.place_words(c, short_names, cx["me"])
+			var time_only := by.substr(place_txt.length()).strip_edges() if place_txt != "" and by.begins_with(place_txt) else ""
+			if time_only != "" and (head + " " + time_only).length() <= HEADLINE_MAX:
+				head += " " + time_only
 	var id := ("owed:%d" if owed else "owe:%d") % them
 	var kind := "debt_owed" if owed else "debt_owe"
 	if cx["talked"].has(them):
@@ -378,14 +399,16 @@ static func _shortage_good(cx: Dictionary, good: String) -> Dictionary:
 
 
 static func _quiet(cx: Dictionary) -> Dictionary:
-	## Nothing pressing: say hello to someone, then go where the day's trade is. Named for the hour, not the dawn.
+	## Nothing pressing: say hello to whoever is awake beside you (by name), then go where the day's trade is.
+	## Named for the hour, not the dawn.
 	var mins := (int(cx["tick"]) % int(cx["per_day"])) * 1440 / int(cx["per_day"])
 	var head := "Morning in Aorangi" if mins < 720 else ("Afternoon in Aorangi" if mins < 1080 else "Evening in Aorangi")
 	if not cx["talked"].is_empty():
 		return _thread("morning", "quiet_morning", head, 2, "Visit the market or strike a deal", -1, "market")
-	for p in cx["v"].get("present", []):
-		if p is Dictionary and not p.get("asleep", false) and int(p.get("id", -1)) != int(cx["me_id"]):
-			return _thread("morning", "quiet_morning", head, 1, "Greet someone nearby", int(p["id"]), "")
+	var hi := Card.greet(cx["v"], cx["names"], int(cx.get("listener", -1)), int(cx["me_id"]))
+	if not hi.is_empty():
+		return _thread("morning", "quiet_morning", head, 1, "Say hello to %s" % _first(cx, int(hi["id"]), str(hi["name"])),
+				int(hi["id"]), "")
 	return _thread("morning", "quiet_morning", head, 1, "Greet someone nearby", -1, "plaza")
 
 

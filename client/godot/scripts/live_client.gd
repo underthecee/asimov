@@ -17,6 +17,7 @@ signal early(msg: Dictionary)  # E4: an act's own events, sent as it applies mid
 signal acked(msg: Dictionary)
 signal status_changed(msg: Dictionary)
 signal failed(reason: String)
+signal events_received(evs: Array)  # an "events" frame (the welcome's backlog, in chunks), once its events are in seen_events
 signal heard(msg: Dictionary)  # inhabitant: words spoken near it (readable-world E2), after the tick
 
 var model := WorldModel.new()
@@ -42,6 +43,7 @@ var _hello_sent := false
 var _closed := false
 var _reload := false   # the server refused our since (the world reopened shorter after a crash)
 var _seq := 0
+var _seen_ids := {}       # inhabitant scope: event ids already appended to seen_events
 
 
 func connect_to(u: String) -> int:
@@ -99,6 +101,7 @@ func _handle(text: String) -> void:
 				me = m["world"]["me"]
 				places = m["world"]["map"]["places"]
 				seen_events.clear()
+				_seen_ids.clear()
 				view = m["view"]
 			elif model.events.is_empty():
 				model.load_world(m["world"])
@@ -106,6 +109,7 @@ func _handle(text: String) -> void:
 		"events":
 			for e in m["events"]:
 				_add(e)
+			events_received.emit(m["events"])
 		"early":
 			for e in m["events"]:
 				_add(e)
@@ -138,6 +142,11 @@ func _handle(text: String) -> void:
 
 func _add(e: Dictionary) -> void:
 	if scope == "inhabitant":
+		var id = e.get("id")
+		if id != null:
+			if _seen_ids.has(int(id)):
+				return
+			_seen_ids[int(id)] = true
 		seen_events.append(e)
 	else:
 		model.add_event(e)
@@ -220,7 +229,8 @@ static func menu(v: Dictionary) -> Array:
 	## the server's offer; the client adds nothing and drops nothing.
 	var names := {}
 	for p in v.get("present", []) + v.get("kin", []) + v.get("seen", []):  # seen: in reach, or walking by (reach-1)
-		names[int(p["id"])] = p["name"]
+		if p is Dictionary and p.get("id") != null:
+			names[int(p["id"])] = str(p.get("name", ""))
 	var out := []
 	var offer: Dictionary = v.get("offer", {})
 	for action in offer:

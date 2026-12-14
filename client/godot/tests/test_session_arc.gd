@@ -7,6 +7,7 @@ extends SceneTree
 const Arc := preload("res://scripts/session_arc.gd")
 const Card := preload("res://scripts/onboard_card.gd")
 const Sfx := preload("res://scripts/sfx.gd")
+const MapView := preload("res://scripts/map_view.gd")
 
 var bad := []
 
@@ -23,6 +24,26 @@ func _init() -> void:
 	check(not Arc.beat_enabled({"inhabit": "3", "brief": "0"}, true), "the beat with --brief 0")
 	for k in Card.OFF:
 		check(not Arc.beat_enabled({"inhabit": "3", k: "1"}, true), "the beat with --%s" % k)
+	# the beat keeps off the arrival card (map_view: min(440, 42%) wide, 16 in from the right)
+	check(Arc.beat_span(1600.0, false) == Vector2(0.0, 1600.0), "the beat's band without the card")
+	var band := Arc.beat_span(1600.0, true)
+	check(band.x == 0.0 and band.y + minf(440.0, 1600.0 * 0.42) + 16.0 <= 1600.0, "the beat under the card: %s" % band)
+	check(Arc.beat_span(320.0, true).y >= 160.0, "a narrow screen leaves the beat no room")
+	for vw in [200.0, 280.0, 320.0, 390.0, 800.0]:  # however narrow, the band ends before the card begins
+		check(Arc.beat_span(vw, true).y <= vw - minf(440.0, vw * 0.42) - 16.0, "the beat under the card at %d" % vw)
+	var w := func(t): return float(t.length())
+	check(Arc.wrap_words("Everyone here keeps their own day", 15.0, w) == ["Everyone here", "keeps their own", "day"],
+			"the beat's rows: %s" % [Arc.wrap_words("Everyone here keeps their own day", 15.0, w)])
+	check(Arc.wrap_words("", 9.0, w) == [], "no words")
+	# a word wider than the band (a long name with no space) breaks between letters: no row runs past the band
+	check(Arc.wrap_words("Aorangi.", 3.0, w) == ["Aor", "ang", "i."], "a long word: %s" % [Arc.wrap_words("Aorangi.", 3.0, w)])
+	var named := Arc.wrap_words("You are Ariadnemarysolveigkatherinekaor.", 12.0, w)
+	check(named.all(func(r): return str(r).length() <= 12) and "".join(named).replace(" ", "") == "YouareAriadnemarysolveigkatherinekaor.",
+			"a long name's rows: %s" % [named])
+	# the arrival card on a short screen: the lines that fit, the first always (map_view.brief_fit)
+	check(MapView.brief_fit([20.0, 20.0, 20.0, 20.0], 60.0, 1000.0) == 4, "a tall screen drops a line")
+	check(MapView.brief_fit([20.0, 20.0, 20.0, 20.0], 60.0, 105.0) == 2, "a short screen: %d" % MapView.brief_fit([20.0, 20.0, 20.0, 20.0], 60.0, 105.0))
+	check(MapView.brief_fit([20.0, 20.0], 60.0, 10.0) == 1, "no room keeps the first line")
 
 	# whom a line names: spoken to, or named whole in it
 	var names := {1: "Mimi Sasa", 4: "Ari Kaor", 5: "Bo Lumi", 6: "Cal Vota", 7: "Ari Deka"}

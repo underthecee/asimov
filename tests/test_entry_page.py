@@ -124,6 +124,16 @@ def test_the_cards_say_who_you_would_play_and_never_the_enter_button():
     assert '"multiply"' in js and '"destination-in"' in js and "imageSmoothingEnabled = false" in js
 
 
+def test_the_cards_say_what_is_alive_for_them_from_the_record():
+    # each card carries the gateway's hook (Observer.situation: the engine's own events, said to you), as text; the
+    # line under the row says the chosen villager's whole reading, and the list stays one label away
+    js = re.search(r"<script[^>]*>(.*?)</script>", wp.START_PAGE, re.S).group(1)
+    assert 'h.className = "hook";' in js and "h.textContent = x.hook;" in js
+    assert "x.hook]" in js  # a changed hook redraws the row
+    assert "w.you" in js and "s.stakes.who" in js
+    assert '<label for="who" id="anyone" class="hidden">or anyone</label>' in wp.START_PAGE
+
+
 def test_the_vista_class_follows_the_file(tmp_path, monkeypatch):
     _, p = page()
     assert '<body class="vista">' in p and 'url("/art/hill_vista.jpg")' in p
