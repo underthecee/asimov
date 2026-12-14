@@ -22,16 +22,17 @@ FIX_PLACES = ("here", "their home", "my home", "plaza", "market", "the woods", N
 
 
 def _deal_read(act="offers_sale", *, by="speaker", what="wood", count="1", price=NO_PLACE,
-               back_what=NO_PLACE, back_count=NO_PLACE, day=NO_PLACE, sure="clear", quote="deal"):
+               back_what=NO_PLACE, back_count=NO_PLACE, where=NO_PLACE, day=NO_PLACE,
+               hour=NO_PLACE, sure="clear", quote="deal"):
     return {
         "quote": quote,
         "act": act,
         "by": by,
         "what": what,
         "count": count,
-        "where": NO_PLACE,
+        "where": where,
         "day": day,
-        "hour": NO_PLACE,
+        "hour": hour,
         "answer": "none",
         "sure": sure,
         "price": price,
@@ -43,12 +44,15 @@ def _deal_read(act="offers_sale", *, by="speaker", what="wood", count="1", price
 class DealMind(StubMind):
     """Stub mind whose interpret/decide/yesno replies are driven by exact substrings in test inputs."""
 
-    def __init__(self, interprets=None, yesnos=None, decide_answer="yes", crash=False):
+    def __init__(self, interprets=None, yesnos=None, decide_answer="yes", crash=False,
+                 asks_later_answer=None, declare_reply=None):
         super().__init__()
         self.interprets = dict(interprets or {})
         self.yesnos = dict(yesnos or {})
         self.decide_answer = decide_answer
         self.crash = crash
+        self.asks_later_answer = asks_later_answer
+        self.declare_reply = dict(declare_reply) if declare_reply is not None else None
         self.decides = []
         self.requests = []
 
@@ -65,6 +69,16 @@ class DealMind(StubMind):
                 raise RuntimeError("simulated decide crash")
             return MindReply(json.dumps({"answer": self.decide_answer}, sort_keys=True), self.model,
                              {"temperature": 0}, "stop")
+        elif req.kind == "decide" and self.asks_later_answer is not None \
+                and req.view.get("decide", {}).get("move") == "asks_later":
+            self.decides.append(req)
+            return MindReply(json.dumps({"answer": self.asks_later_answer}, sort_keys=True), self.model,
+                             {"temperature": 0}, "stop")
+        elif req.kind == "answer" and self.declare_reply is not None and req.view.get("declare"):
+            rep = super().decide(req)
+            out = json.loads(rep.raw_output)
+            out.update(self.declare_reply)
+            return MindReply(json.dumps(out, sort_keys=True), rep.model, rep.sampling, rep.finish_reason)
         elif req.kind == "yesno":
             line = (req.view.get("read") or {}).get("line", "")
             for needle, ans in self.yesnos.items():
@@ -459,6 +473,123 @@ def test_dialogue_deal_persist_resume_byte_identical(tmp_path, monkeypatch):
     run2.sim.mind = CrashOnYes(interprets={line: read_out}, yesnos={yes: "yes"})
     with pytest.raises(RuntimeError, match="interrupted deal confirmation"):
         run2.advance(yes_tick + 1)
+    run2.log.close()
+
+    resumed = persist.resume(str(tmp_path / "split"), DealMind(interprets={line: read_out}, yesnos={yes: "yes"}))
+    resumed.advance(end_tick)
+    resumed.finish()
+
+    assert (tmp_path / "full" / "events.jsonl").read_bytes() == (tmp_path / "split" / "events.jsonl").read_bytes()
+    assert resumed.sim.state_hash() == sim1.state_hash()
+
+
+@pytest.mark.parametrize("talk_declare", [False, True])
+def test_thirteen_field_sayback_promise_passes_invariants(tmp_path, monkeypatch, talk_declare):
+    line = "I will come and see you today at 14."
+    yes = "Yes, that is right."
+    read_out = _deal_read("promises", by="speaker", what="visit", count="1", day="today", hour="14", quote=line)
+    mind = DealMind(interprets={line: read_out}, yesnos={yes: "yes"})
+    run, sim, check, me, targets = _start_world(tmp_path, monkeypatch, mind, talk_declare=talk_declare)
+    crafter = targets["crafter"]
+    _meet(sim, check, me, crafter)
+    n0 = len(sim.events)
+    _say(check, crafter, line)
+    asks = [e for e in sim.events[n0:] if e.kind == "ask" and e.data.get("action") == "sayback"]
+    assert len(asks) == 1
+    _say(check, crafter, yes)
+    cons = [e for e in sim.events[n0:] if e.kind == "contract"]
+    assert len(cons) == 1
+    assert cons[0].data["clauses"][0]["kind"] == "come"
+    run.finish()
+    assert replay(sim.events).state_hash() == sim.state_hash()
+
+
+def test_thirteen_field_declared_proposes_passes_invariants(tmp_path, monkeypatch):
+    # Case A: `_tw_decision` + `_declared_contract` on 13-field `proposes` wood.
+    wood_line = "Can you bring me 2 wood today at 14?"
+    wood_read = _deal_read("proposes", by="listener", what="wood", count="2", day="today", hour="14", quote=wood_line)
+    mind_a = DealMind(
+        interprets={wood_line: wood_read},
+        asks_later_answer="yes",
+        declare_reply={"says": "I'll bring you 1 wood today at 14.", "next": "stay", "count": 1},
+    )
+    run_a, sim_a, check_a, me_a, targets_a = _start_world(tmp_path / "wood", monkeypatch, mind_a, talk_declare=True)
+    crafter = targets_a["crafter"]
+    _meet(sim_a, check_a, me_a, crafter)
+    n0 = len(sim_a.events)
+    _say(check_a, crafter, wood_line)
+    assert check_a.step() == []
+    wood_cons = [e for e in sim_a.events[n0:] if e.kind == "contract"]
+    assert len(wood_cons) == 1
+    assert wood_cons[0].data["clauses"][0]["what"] == {"wood": 1}
+    run_a.finish()
+    assert replay(sim_a.events).state_hash() == sim_a.state_hash()
+
+    # Case B: `_declared_contract` on 13-field `proposes` visit.
+    visit_line = "Can you come and see me today at 14?"
+    visit_read = _deal_read("proposes", by="listener", what="visit", count="1", day="today", hour="14", quote=visit_line)
+    mind_b = DealMind(
+        interprets={visit_line: visit_read},
+        declare_reply={"says": "I will come see you today at 14.", "next": "stay",
+                       "action": "come", "where": NO_PLACE, "day": "today", "hour": "14"},
+    )
+    run_b, sim_b, check_b, me_b, targets_b = _start_world(tmp_path / "visit", monkeypatch, mind_b, talk_declare=True)
+    farmer = targets_b["farmer"]
+    _meet(sim_b, check_b, me_b, farmer)
+    n1 = len(sim_b.events)
+    _say(check_b, farmer, visit_line)
+    assert check_b.step() == []
+    visit_cons = [e for e in sim_b.events[n1:] if e.kind == "contract"]
+    assert len(visit_cons) == 1
+    assert visit_cons[0].data["clauses"][0]["kind"] == "come"
+    run_b.finish()
+    assert replay(sim_b.events).state_hash() == sim_b.state_hash()
+
+
+def test_dialogue_deal_decide_crash_resume_byte_identical(tmp_path):
+    line = "I will sell you 2 wood for 4 coin."
+    yes = "Yes, take it."
+    read_out = _deal_read("offers_sale", by="speaker", what="wood", count="2", price="4", quote=line)
+
+    full_mind = DealMind(interprets={line: read_out}, yesnos={yes: "yes"})
+    run1 = persist.start(str(tmp_path / "full"), 1, 25, full_mind, "id", days=3,
+                         **core_v2_stakes(living_who=3, talk_declare=False))
+    run1.advance(48)
+    sim1 = run1.sim
+    agents1 = sim1.state["agents"]
+    me1 = next(a for a in agents1 if a["role"] == "farmer" and not a["asleep"]
+               and a["inv"]["wood"] >= 2 and a["inv"]["coin"] >= 15)
+    crafter1 = next(a for a in agents1 if a["role"] == "crafter" and a["family"] != me1["family"]
+                    and not a["asleep"] and a["place"] == "workshop" and a["inv"]["coin"] >= 20)
+
+    def adv(acts_list):
+        t = sim1.state["tick"]
+        run1.player[t] = acts_list
+        run1.advance(t + 1)
+
+    adv([{"kind": "possess", "agent": me1["id"]}])
+    while not sim1._near(me1, crafter1):
+        if crafter1["place"] is not None and (me1["route"] is None or me1["route"]["to"] != crafter1["place"]):
+            adv([{"kind": "act", "action": "go_to", "place": crafter1["place"]}])
+        else:
+            adv([])
+    decide_tick = sim1.state["tick"]
+    adv([{"kind": "act", "action": "say", "target": crafter1["id"], "text": line}])
+    adv([])
+    adv([{"kind": "act", "action": "say", "target": crafter1["id"], "text": yes}])
+    adv([])
+    end_tick = sim1.state["tick"]
+    sched = {k: list(v) for k, v in run1.player.items()}
+    run1.finish()
+
+    crash_mind = DealMind(interprets={line: read_out}, yesnos={yes: "yes"})
+    run2 = persist.start(str(tmp_path / "split"), 1, 25, crash_mind, "id", player=sched, days=3,
+                         **core_v2_stakes(living_who=3, talk_declare=False))
+    run2.advance(decide_tick)
+    run2._snapshot()
+    run2.sim.mind = DealMind(interprets={line: read_out}, yesnos={yes: "yes"}, crash=True)
+    with pytest.raises(RuntimeError, match="simulated decide crash"):
+        run2.advance(decide_tick + 1)
     run2.log.close()
 
     resumed = persist.resume(str(tmp_path / "split"), DealMind(interprets={line: read_out}, yesnos={yes: "yes"}))

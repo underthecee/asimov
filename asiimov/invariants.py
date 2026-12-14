@@ -1142,7 +1142,9 @@ def _tw_terms(events, line, mind, listener, unified=False, allow_sleep=False):
         agents[i] = {**a, "home": pop["families"][a["family"]]["home"], "asleep": False,
                      "sleep_tick": up + Sim._awake_ticks(a)}
     o, w = agents[line.actor], agents[listener]
-    rd = parse(mind.mind["raw_output"], places(o["name"], w["name"], world))
+    talk = {**TALK_DEFAULTS, **pop.get("stakes", {}).get("talk", {})}
+    deals = bool(mind.data.get("attempt") == INTERPRET_LINE and talk["acts"] and talk["sayback"] and talk["buy"])
+    rd = parse(mind.mind["raw_output"], places(o["name"], w["name"], world), deals=deals)
     if not rd or rd != mind.data.get("read") or rd["sure"] != "clear" or rd["act"] not in ("promises", "proposes"):
         return None
     cfg = {**CONTRACT_DEFAULTS, **pop["stakes"]["contracts"]}
