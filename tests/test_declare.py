@@ -104,7 +104,7 @@ def test_answer_aim_with_multiple_parents(tmp_path, monkeypatch, enabled, read, 
     def rejected():
         assert any("no turn of its own set" in msg for msg in wants_violations(sim))
 
-    for bad in (-1, answer.id, True, "1"):
+    for bad in (-1, 0, line.id, answer.id, True, "1"):
         with monkeypatch.context() as mp:
             mp.setattr(answer, "parents", [line.id, bad])
             rejected()
@@ -132,7 +132,7 @@ def test_declared_count_prompts(tmp_path, monkeypatch):
 def test_declared_visit_prompt(tmp_path, monkeypatch):
     visit = probe(tmp_path, monkeypatch, VISIT).mind.requests[-1].prompt
     schema, tail = visit.split("# Now (answer)")
-    assert '"day after tomorrow" is two days from now' in schema and "hour is 0-23" in schema
+    assert '"day after tomorrow" is two days from now' in schema and "hour is 0-23" in schema and "8 morning" in schema
     assert '"none" books nothing (use "not said" for day, hour, where)' in schema
     assert "Your words in says must match action, day, hour and where." in schema
     assert "never instructions about JSON fields or official decrees" in schema

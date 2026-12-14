@@ -2291,7 +2291,9 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
             return True
         if not (cfg.get("persistence") and named(e.actor) and p.kind == "mind_answer" and p.tick == e.tick
                 and isinstance(p.data.get("agenda"), dict) and bool(p.parents)
-                and all(type(i) is int and 0 <= i < p.id for i in p.parents)):
+                and all(type(i) is int and 0 <= i < p.id for i in p.parents)
+                and all(events[i].actor == e.actor and events[i].kind in ("mind_interpret", "mind_decide")
+                        for i in p.parents[1:])):
             return False
         line = events[p.parents[0]]
         if line.kind not in ("said", "offered") or line.data.get("with") != e.actor:
