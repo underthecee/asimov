@@ -582,6 +582,21 @@ class Talk:
                                                    "redo": redo, **({"price": price} if price is not None else {})}
         t["talk_private"] = held
 
+    def _deal_good_extra(self, t: dict, g: str, row: dict) -> str:
+        """Stall stock and role-use facts for good `g` in `_decide_prompt` (engine facts only, no player words)."""
+        out = ""
+        stall = (self.state.get("goods_stall") or {}).get(g)
+        if stall is not None:
+            st_n = stall["stock"]
+            out += f"The stall has {st_n} {g} in stock. " if st_n > 0 else f"The stall has no {g} in stock. "
+        if row.get("maker") == t["role"]:
+            out += f"You make {g}. "
+        elif row.get("use") == "work" and t["role"] in row.get("users", ()):
+            out += f"You use {g} at work. "
+        elif row.get("use") == "work":
+            out += f"You do not use {g} at work. "
+        return out
+
     def _decide_prompt(self, t: dict, sp: dict, move: str | None, price, facts: list,
                        act: dict | None = None) -> tuple[str, dict]:
         """The private decision's prompt (spec §3.2). Every byte is the engine's: the soul, the engine's own line
@@ -609,7 +624,8 @@ class Talk:
         goods_items = (self._goods() or {}).get("items", {}) if deal_goods else {}
         deal_info = "".join(
             f"You carry {t['inv'][g]} {g}. "
-            + (f"{count_words(g, 1)} costs {self._good_price(g)} coin at the stall. " if g in goods_items else "")
+            + (f"{count_words(g, 1)} costs {self._good_price(g)} coin at the stall. "
+               + self._deal_good_extra(t, g, goods_items[g]) if g in goods_items else "")
             for g in deal_goods)
         situation = (f"{day_name(tick, TICKS_PER_DAY)}, {m // 60:02d}:{m % 60:02d}. You are at {t['place']}. "
                      f"Hunger {t['needs']['hunger']}/1000. You carry {t['inv']['food']} food and {t['inv']['coin']} coin. "

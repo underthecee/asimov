@@ -223,7 +223,12 @@ def trust_words(t: int | None) -> str:
             else "You trust them.")
 
 
-def known_words(n: int) -> str:
+def known_words(n: int, kin: bool = False) -> str:
+    """Familiarity words, grounding household kinship so family never reads as a stranger."""
+    if kin:
+        return ("They are your family and you share a home." if not n
+                else "They are your family and you share a home; you have talked on one day." if n == 1
+                else f"They are your family and you share a home; you have talked on {n} days.")
     return ("You have hardly talked with them." if not n else "You have talked with them on one day." if n == 1
             else f"You have talked with them on {n} days.")
 
@@ -703,13 +708,14 @@ class Living:
         if not self._feels(a):
             return ""
         lf, lines = a["life"], ["# How I feel"]
+        fam = self.state["families"][a["family"]]["members"]
         for w in (who if isinstance(who, list) else [who]):
             if w is None or w == a["id"]:
                 continue
             o, k = self.state["agents"][w], str(w)
             rel = a["relationships"].get(k, {})
             lines.append(f"About {o['name']}: {warmth_words(rel.get('affinity', 0))} "
-                         f"{trust_words(lf['trust'].get(k))} {known_words(lf['known'].get(k, 0))}")
+                         f"{trust_words(lf['trust'].get(k))} {known_words(lf['known'].get(k, 0), w in fam)}")
             if self._persistent():
                 lines.extend(self._act_index().history(a["id"], w, o["name"]))
             from .sim import OCCASIONS
@@ -731,8 +737,9 @@ class Living:
         lf, k = a.get("life") or {}, str(sp["id"])
         if self._feels(a):
             rel = a["relationships"].get(k, {})
+            kin = sp["id"] in self.state["families"][a["family"]]["members"]
             out.append(f"About {sp['name']}: {warmth_words(rel.get('affinity', 0))} {trust_words(lf['trust'].get(k))} "
-                       f"{known_words(lf['known'].get(k, 0))} {mood_words(lf['mood'])}")
+                       f"{known_words(lf['known'].get(k, 0), kin)} {mood_words(lf['mood'])}")
         t, w, n = a["traits"], a["need_weights"], a["needs"]
         if n["fatigue"] >= 800 - w["rest"]:
             out.append("You are tired.")
@@ -1128,17 +1135,28 @@ class Living:
         """Goods words shown in `_life_head` when carried."""
         return goods_carried(a["inv"])
 
+    def _life_kin_tag(self, p: dict) -> str:
+        """Family tag appended to present villagers in `_life_head`."""
+        return ", your family" if p.get("kin") else ""
+
+    def _life_kin_line(self, view: dict) -> str:
+        """Household family line shown in `_life_head`."""
+        agents = self.state["agents"]
+        kin = ", ".join(agents[k["id"]]["name"] for k in view.get("kin", ()))
+        return f"\nYour family: {kin or 'none'}."
+
     def _life_head(self, a: dict, view: dict) -> str:
         from .sim import carry_words
         agents, tick = self.state["agents"], self.state["tick"]
         m = (tick % TICKS_PER_DAY) * 10
         where = f"You are at {a['place']}." if a["place"] else \
             f"You are on your way to the {a['route']['to']}." if a["route"] else "You are out in the open, between places."
-        here = ", ".join(f"{agents[p['id']]['name']} ({p['role']}" + (", asleep" if agents[p["id"]]["asleep"] else "") + ")"
+        here = ", ".join(f"{agents[p['id']]['name']} ({p['role']}{self._life_kin_tag(p)}"
+                         + (", asleep" if agents[p["id"]]["asleep"] else "") + ")"
                          for p in view["present"][:12])
         return (f"{claim_rules.day_name(tick, TICKS_PER_DAY)}, {m // 60:02d}:{m % 60:02d}. {where} "
                 f"Hunger {a['needs']['hunger']}/1000. You carry {carry_words(a['inv']['food'], a['inv']['coin'], goods=self._life_goods(a))}.\n"
-                f"Here with you: {here or 'nobody'}.")
+                f"Here with you: {here or 'nobody'}." + self._life_kin_line(view))
 
     # ------------------------------------------------------------------ dawn
     def _dawn_request(self, a: dict, occupancy: dict):

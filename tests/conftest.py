@@ -3,8 +3,8 @@ import pytest
 
 @pytest.fixture
 def days_from_0(monkeypatch, days_at_landing, tail_clip, met_by_record, no_record_lines, no_lately,
-                no_playtest_v3, no_displaced, no_engine_143, no_engine_150, no_engine_149, no_engine_148,
-                no_engine_147, no_engine_146):
+                no_playtest_v3, no_displaced, no_engine_143, no_engine_151, no_engine_150, no_engine_149,
+                no_engine_148, no_engine_147, no_engine_146):
     """Until contract-1b the engine's words named the world's first day "Day 0"; from it on, "Day 1"
     (claims.FIRST_DAY). That moved every prompt and so every log. A test that pins an earlier engine's bytes asks
     for the old count, and so shows that nothing else has moved since. Every such engine also filed notes under the
@@ -29,7 +29,29 @@ def no_engine_143(monkeypatch):
 
 
 @pytest.fixture
-def no_engine_150(monkeypatch):
+def no_engine_151(monkeypatch):
+    """Before 151: `_pass` left no note with the teller, `known_words` and `_life_head` omitted household kin
+    grounding, direct chip gifts got default gift salience, `_market_stall_line` omitted goods stock, and
+    `_decide_prompt` omitted stall stock and role usage."""
+    from asiimov import sim as S, sim_living as SL, sim_talk as ST
+
+    old_known = SL.known_words
+    monkeypatch.setattr(S.Sim, "_note_pass_teller", lambda self, y, x, c: None)
+    monkeypatch.setattr(SL, "known_words", lambda n, kin=False: old_known(n))
+    monkeypatch.setattr(SL.Living, "_life_kin_tag", lambda self, p: "")
+    monkeypatch.setattr(SL.Living, "_life_kin_line", lambda self, view: "")
+    monkeypatch.setattr(S.Sim, "_direct_player_gift", lambda self, why, who, event: False)
+    monkeypatch.setattr(
+        S.Sim,
+        "_market_stall_line",
+        lambda self, view: f" The market has {view['market_food']} food at {self._price()} coin."
+        if "market_food" in view else "",
+    )
+    monkeypatch.setattr(ST.Talk, "_deal_good_extra", lambda self, t, g, row: "")
+
+
+@pytest.fixture
+def no_engine_150(monkeypatch, no_engine_151):
     """Before 150: interpret_prompt omitted gives-vs-purchase bundle rules, no is_trade_payment guard,
     UNHELD_ANSWER['request'] omitted one-item-at-a-time instruction, GIFT_ONE_WAY was empty, and PASS_ASK
     omitted anti-verbatim ellipsis paraphrase instruction."""
@@ -208,6 +230,7 @@ def before_139(request):
     if request.param:
         request.getfixturevalue("no_displaced")
         request.getfixturevalue("no_engine_143")
+        request.getfixturevalue("no_engine_151")
         request.getfixturevalue("no_engine_150")
         request.getfixturevalue("no_engine_149")
         request.getfixturevalue("no_engine_148")

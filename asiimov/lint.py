@@ -135,6 +135,7 @@ ORDER_READERS = ("_setup", "snapshot", "_order", "__init__")
 # state and acts.act_words only. A syntactic check: what a helper it calls reads is that helper's to register.
 DECIDE_BUILDERS = {
     ("sim_talk.py", "_decide_prompt"): "text-1's private decision: every byte the engine's",
+    ("sim_talk.py", "_deal_good_extra"): "stall stock and role usage for a good in _decide_prompt",
     ("sim_talk.py", "decide_ask"): "the private decision's question",
     ("sim_talk.py", "talk_record_line"): "today's yes and no counts, in the decision's prompt",
     ("memory.py", "assemble_decide"): "the private decision's sections",
