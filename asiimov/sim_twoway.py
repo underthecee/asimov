@@ -315,12 +315,13 @@ class TwoWay:
                     return
                 if read and read["sure"] == "clear" and read["act"] == "gives":
                     what = read.get("what", "")
-                    owes_what = bool(what and (
-                        any(r["clauses"][i]["what"].get(what) for r, i in self._owed(o["id"], w["id"]))
-                        or any(self._still_owed(b).get(what) for b in self._unmended(o["id"], w["id"]))
-                    ))
-                    if is_trade_payment(read, self.events[line].data["text"], owes_what=owes_what):
-                        return self._tw_unheld(o, w, "request", line, rid)
+                    if what not in self.events[rid].data.get("tapped", ()):
+                        owes_what = bool(what and (
+                            any(r["clauses"][i]["what"].get(what) for r, i in self._owed(o["id"], w["id"]))
+                            or any(self._still_owed(b).get(what) for b in self._unmended(o["id"], w["id"]))
+                        ))
+                        if is_trade_payment(read, self.events[line].data["text"], owes_what=owes_what):
+                            return self._tw_unheld(o, w, "request", line, rid)
                 if read and read["sure"] == "clear" and read["act"] in ("asks", "gives", *DEAL_ACTS):
                     return self._interp_act(o, w, rid, line, sale)
             elif self._gift_line(w, line):

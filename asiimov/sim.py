@@ -972,7 +972,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 rec = self._talk_record(a, sp["id"])  # read by a buy beside the gift (buy x hands), below
                 ledger_in = True
                 ledger = self._ledger_said(f, a, sp)
-                one_way = GIFT_ONE_WAY.format(who=sp["name"]) if (gift["ok"] or gift["tapped"]) and GIFT_ONE_WAY else ""
+                one_way = GIFT_ONE_WAY.format(who=sp["name"]) if gift["ok"] and GIFT_ONE_WAY else ""
                 choice = "".join(" " + x for x in ledger) + gift_said(sp["name"], gift) + one_way
             elif self._talk_params()["typed"] and (plain := self._plain_line(a, parents[0] if parents else None)):
                 # living-3's gate, for every listener since the unasked-food fix (Typed._plain_line): a line the `hands`

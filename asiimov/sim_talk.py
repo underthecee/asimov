@@ -199,24 +199,37 @@ _TRADE_ITEM_CATS = (
     ("wood", re.compile(r"^(?:wood|logs?|timber)$")),
     ("tools", re.compile(r"^tools?$")),
     ("remedy", re.compile(r"^(?:remed(?:y|ies)|medicine)$")),
+    ("hoe", re.compile(r"^hoes?$")),
+    ("axe", re.compile(r"^axes?$")),
+)
+_TRADE_ITEM_NOUNS = (
+    r"coins?|copper|silver|gold|food|bread|stew|eggs?|cheese|apples?|meals?|"
+    r"wood|logs?|timber|tools?|remed(?:y|ies)|medicine|hoes?|axes?"
 )
 _TRADE_FOR_RE = re.compile(
     r"\b(?:for|in exchange for|to buy|to get)\s+"
     r"(?:(?:a|an|one|two|three|four|five|six|seven|eight|nine|\d+|some|the|that|your|my|this|each)\s+)?"
     r"(?:(?:pieces?|bundles?|loaves|loaf|bits?|baskets?|bottles?|vials?|doses?)\s+of\s+)?"
-    r"(?P<item>coins?|copper|silver|gold|food|bread|stew|eggs?|cheese|apples?|meals?|wood|logs?|timber|tools?|remed(?:y|ies)|medicine)\b",
+    rf"(?P<item>{_TRADE_ITEM_NOUNS})\b",
+    re.IGNORECASE,
+)
+_TRADE_DEMAND_RE = re.compile(
+    r"\b(?:hand\s+over|give\s+me|send\s+me|bring\s+me|pass\s+me)\s+"
+    r"(?:(?:a|an|one|two|three|four|five|six|seven|eight|nine|\d+|some|the|that|your|my|this)\s+)?"
+    r"(?:(?:pieces?|bundles?|loaves|loaf|bits?|baskets?|bottles?|vials?|doses?)\s+of\s+)?"
+    rf"(?P<item>{_TRADE_ITEM_NOUNS})\b",
     re.IGNORECASE,
 )
 _TRADE_GIVE_EXEMPT_RE = re.compile(
-    r"\b(?:repay(?:ing)?|pay(?:ing)?\s+(?:\w+\s+){0,3}back|i\s+(?:owe|borrowed)|settle\s+up|"
-    r"thanks?|thank\s+you|grateful|appreciated|for\s+free|yours\s+for\s+free|no\s+strings|"
-    r"for\s+helping|for\s+your\s+help|for\s+your\s+trouble|already\s+gave|you\s+gave|you\s+lent|you\s+brought|earlier)\b",
+    r"\b(?:repay(?:ing)?|pay(?:ing)?\s+(?:\w+\s+){0,3}back|i\s+(?:owed?|borrowed)|settle\s+up|"
+    r"for\s+free|yours\s+for\s+free|no\s+strings|"
+    r"for\s+helping|for\s+your\s+help|for\s+your\s+trouble|already\s+gave|you\s+gave|you\s+lent|you\s+brought)\b",
     re.IGNORECASE,
 )
 
 
 def _trade_item_cat(word: str) -> str | None:
-    """Map an item noun in a 'for X' phrase to its canonical good category."""
+    """Map an item noun in a trade phrase to its canonical good category."""
     low = word.lower()
     for cat, pat in _TRADE_ITEM_CATS:
         if pat.match(low):
@@ -229,15 +242,16 @@ def is_trade_payment(read: dict | None, text: str, owes_what: bool = False) -> b
     if owes_what or not isinstance(read, dict) or read.get("act") != "gives" or read.get("sure") != "clear":
         return False
     what = read.get("what", "")
-    if what not in ("coin", "food", "wood", "tools", "remedy"):
+    if what not in ("coin", "food", "wood", "tools", "remedy", "hoe", "axe"):
         return False
     clean = (text or "").replace("\u2019", "'")
     if _TRADE_GIVE_EXEMPT_RE.search(clean):
         return False
-    for m in _TRADE_FOR_RE.finditer(clean):
-        cat = _trade_item_cat(m.group("item"))
-        if cat and cat != what:
-            return True
+    for rx in (_TRADE_FOR_RE, _TRADE_DEMAND_RE):
+        for m in rx.finditer(clean):
+            cat = _trade_item_cat(m.group("item"))
+            if cat and cat != what:
+                return True
     return False
 DECIDE_ATTEMPT = 2  # a decide call's key beside the listener's own request that tick (0) and a reflect retry (1)
 # acts: the keys of the decisions one line puts to its listener in a tick (minds.mind_key), in the order filed: its ask

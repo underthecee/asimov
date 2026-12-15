@@ -68,6 +68,12 @@ def test_interpret_prompt_warns_against_gives_for_purchases_and_bundles():
     ("Here is 2 wood for 4 coin.", "wood"),
     ("Here is 2 wood for 1 tool.", "wood"),
     ("Here is 2 coin for a bundle of wood.", "coin"),
+    ("Thanks, deal! Here is 6 coin for 1 food and 1 wood.", "coin"),
+    ("Like I said earlier, 6 coin for 1 food.", "coin"),
+    ("Thank you, here is 4 coin for 1 food.", "coin"),
+    ("Here is 6 coin, hand over the food and wood.", "coin"),
+    ("Here is 4 coin for the axe.", "coin"),
+    ("Here is 1 hoe for 3 coin.", "hoe"),
 ])
 def test_is_trade_payment_blocks_purchases_and_bundles(text, what):
     rd = {"act": "gives", "what": what, "sure": "clear"}
@@ -85,6 +91,8 @@ def test_is_trade_payment_allows_free_gifts_gratitude_and_debts():
                             "Here is 6 coin for breakfast.", owes_what=True) is False
     assert is_trade_payment({"act": "gives", "what": "coin", "sure": "clear"},
                             "Here is 6 coin for the food you lent me earlier.") is False
+    assert is_trade_payment({"act": "gives", "what": "coin", "sure": "clear"},
+                            "Here is the 4 coin for the food I owed you.") is False
     assert is_trade_payment({"act": "gives", "what": "coin", "sure": "clear"},
                             "Here is 6 coin to pay back the food I borrowed.") is False
     assert is_trade_payment({"act": "gives", "what": "food", "sure": "clear"},
@@ -202,12 +210,81 @@ def test_sim_one_way_gift_prompt_includes_gift_one_way_grounding(tmp_path):
 
 def test_pass_prompt_forbids_copying_cut_quotes_verbatim(request):
     assert "Never copy raw quotation marks" in PASS_ASK
-    assert "paraphrase the gist naturally." in PASS_ASK
+    assert "without guessing any cut-off part." in PASS_ASK
     tail = pass_tail("Bram", "Isne asked what guards do")
     assert "Never copy raw quotation marks" in tail
+    assert "without guessing any cut-off part." in tail
     request.getfixturevalue("no_engine_150")
     from asiimov import sim_voice as SV
     assert "Never copy raw quotation marks" not in SV.PASS_ASK
+
+
+def test_tapped_chip_coin_gift_followed_by_trade_wording_is_not_vetoed(tmp_path):
+    line = "That coin is for 1 food, please."
+
+    class TappedGivesMind(ScriptedMind):
+        def decide(self, req):
+            if req.kind == "interpret" and line in req.prompt:
+                rd = _deal_read("gives", by="speaker", what="coin", count="5", quote=line)
+                return MindReply(json.dumps(rd), "script", {}, "stop")
+            return super().decide(req)
+
+    mind = TappedGivesMind(answers_by_line={
+        line: {"says": "Got your coin, thank you.", "next": "carry_on"},
+    })
+    _, sim, check = _v2_world(tmp_path, mind, seed=17, agents=25, possess=0)
+    me, trader = _walk_to_partner(check, sim, place="market", min_coin=10)
+    gift_coin = sim._gift_coin()
+    assert check.step([{"kind": "act", "action": "give_coin", "target": trader["id"]}]) == []
+    coin_after_chip = me["inv"]["coin"]
+    n0 = len(sim.events)
+    mind.seen_answers.clear()
+
+    assert check.step([{"kind": "act", "action": "say", "target": trader["id"], "text": line}]) == []
+    for _ in range(5):
+        assert check.step([]) == []
+
+    assert me["inv"]["coin"] == coin_after_chip
+    assert not any(e.kind == "unheld" for e in sim.events[n0:])
+    assert mind.seen_answers
+    prompt = mind.seen_answers[-1].prompt
+    assert f"{me['name']} has just handed you coin." in prompt
+    assert UNHELD_ANSWER["request"].strip() not in prompt
+    assert GIFT_ONE_WAY.format(who=me["name"]) not in prompt
+
+
+def test_sim_vetoes_polite_bundle_purchase_without_moving_coin(tmp_path):
+    line = "Thanks, deal! Here is 6 coin for 1 food and 1 wood."
+
+    class PoliteBadGivesMind(ScriptedMind):
+        def decide(self, req):
+            if req.kind == "interpret" and line in req.prompt:
+                rd = _deal_read("gives", by="speaker", what="coin", count="6", quote="Here is 6 coin.")
+                return MindReply(json.dumps(rd), "script", {}, "stop")
+            return super().decide(req)
+
+    mind = PoliteBadGivesMind(answers_by_line={
+        line: {"says": "Let's settle one item at a time — nothing changed hands.", "next": "carry_on"},
+    })
+    _, sim, check = _v2_world(tmp_path, mind, seed=17, agents=25, possess=0)
+    me, trader = _walk_to_partner(check, sim, place="market", min_coin=10)
+    coin_before, trader_before = me["inv"]["coin"], trader["inv"]["coin"]
+    n0 = len(sim.events)
+
+    assert check.step([{"kind": "act", "action": "say", "target": trader["id"], "text": line}]) == []
+    assert me["inv"]["coin"] == coin_before
+    assert trader["inv"]["coin"] == trader_before
+    for _ in range(5):
+        assert check.step([]) == []
+    assert any(e.kind == "unheld" and e.actor == me["id"] and e.data.get("why") == "request"
+               for e in sim.events[n0:])
+
+
+def test_no_engine_150_interpret_prompt_allows_all_keyword_args(no_engine_150):
+    places = ["none", "plaza", "market", "Bane's home", "Mika's home"]
+    p = I.interpret_prompt(speaker="Bane", listener="Mika", line="Hi", before=[], standing=[],
+                           now="Day 1, 09:00", where=places, hour_now=9, deals=True)
+    assert "Use gives ONLY for a free gift" not in p
 
 
 def test_engine_150_replay_and_persist_resume_byte_identical(tmp_path):

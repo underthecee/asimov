@@ -44,7 +44,7 @@ def no_engine_150(monkeypatch):
                     " that is not written here.")
 
     def legacy_interp_prompt(*args, **kwargs):
-        s = kwargs.get("speaker", args[0])
+        s = kwargs["speaker"] if "speaker" in kwargs else args[0]
         p = old_interp(*args, **kwargs)
         p = p.replace(
             f' Use gives ONLY for a free gift with nothing expected in return, or for paying back an existing debt'
