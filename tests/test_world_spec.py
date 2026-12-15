@@ -21,7 +21,8 @@ SANDBOX = {"things": True, "hold": True, "typed": True, "consent": "private", "r
            "contracts_vows": True, "contracts_between": True, "meet_work": True, "contracts_plans": True,
            "contracts_plans_mine": True, "goods": True, "goods_stall": True, "goods_purse": True,
            "hold_free": True, "hold_stride": 12, "typed_answers": True, "typed_hands": True, "typed_buy": True}
-CORE_V2 = {**SANDBOX, "living": True, "living_triggers": "wants", "living_aim_on": True,
+CORE_V2 = {**SANDBOX, "goods_work": True, "goods_wear": True, "goods_split": True, "goods_side": True,
+           "living": True, "living_triggers": "wants", "living_aim_on": True,
            "living_persistence": True, "living_plan_steps": True, "living_proactive": True,
            "contracts_cause": True, "memory_today": True, "talk_acts": True,
            "interpret": True, "twoway": True, "sayback": True, "talk_declare": True}
@@ -218,10 +219,10 @@ def test_reopen_messages(tmp_path):
 @pytest.mark.parametrize("launcher,flags,digest", [
     (live, "", "e67465d47840f6cf31d54a685fa5ba1d1d65f249d247baed2a3e8faae303f6a5"),
     (live, "--sandbox", "d2b4c5d203aea962b9eb430999bec9c9e2ce12cfce29412ff95b76dc80677696"),
-    (live, "--core-v2", "60ee3805bdf6974185550cf9a4daeebc6df88c5b8ffbeff04f7f248bc6bb64dc"),
+    (live, "--core-v2", "568438a5594221af05f7c5418338abbdf9b6ae25332fb11defd3f0fb58275325"),
     (live, "--sandbox --goods-choose --goods-work --goods-wear --goods-split --goods-side --interpret --twoway",
      "30a3b3e0a7ebec9a1120c08a1372c9e45c9493749343e5f00e30a2b73cd6b7bc"),
-    (run, "--core-v2 --living-who 3", "f224ac057faf045077b03bca5db4f02cfc508165fdac37464b4a14dde34e3f24"),
+    (run, "--core-v2 --living-who 3", "db22c2110508742b5d0307c78896aadb676582869ea8e6762fe62b29952f5af9"),
     (run, "--living", "0c6fa3b2b3c1e9e4658e1fbfa2f5762b868527a1d627790d758393b0d75e6bb9"),
     (run, "--goods --goods-stall", "96005e6c3a45a9d8a69cc5a29a616c103c5ba3ffcec75d8773e5436098c182e4"),
 ])

@@ -50,7 +50,9 @@ GIVES_ANSWER_LINE = 'For kind=answer: {"gives":"food|nothing","says":"...","next
 # Concise, grounded reply guidance appended only to answer SCHEMA blocks (must omit "tell", "gives", and '"action"').
 ANSWER_NOTE = ("\nKeep says brief (under 140 chars, main point first). Unless a move is noted below,"
                " stay and carry_on keep you here; do not ask to follow you elsewhere."
-               " Never invent recipes or paid chores; use they/them if unsure.")
+               " Never invent recipes or paid chores; use they/them if unsure."
+               " When asked for news or making small talk, share a real concern, shortage, rumor, or opinion"
+               " from your notes rather than saying all is steady.")
 DECIDE_LINE = 'For kind=decide: {"answer":"yes|no"}'
 # think-1: the private decision thinks first; the engine reads only `answer`.
 THINK_DECIDE_LINE = 'For kind=decide: {"thought":"...","answer":"yes|no"}'

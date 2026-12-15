@@ -97,9 +97,10 @@ class ScriptedMind(StubMind):
         return super().decide(req)
 
 
-def _core_v2_world(tmp_path: pathlib.Path, mind, seed=1, agents=15, possess=None):
+def _core_v2_world(tmp_path: pathlib.Path, mind, seed=1, agents=15, possess=None, legacy_goods=False):
+    stakes = {"goods_work": False, "goods_wear": False, "goods_split": False, "goods_side": False} if legacy_goods else {}
     world = persist.start(str(tmp_path), seed, agents, mind, "id", {}, days=4,
-                          **core_v2_stakes(talk_declare=True))
+                          **core_v2_stakes(talk_declare=True, **stakes))
     sim = world.sim
     check = Checker(sim)
     while sim.state["tick"] < 48:
@@ -122,11 +123,12 @@ def _meet(sim: Sim, check: Checker, me: dict, other: dict):
     raise AssertionError(f"never met {other['name']}")
 
 
-def _clock_v2_world(tmp_path: pathlib.Path, mind, seed=5, agents=25):
+def _clock_v2_world(tmp_path: pathlib.Path, mind, seed=5, agents=25, legacy_goods=False):
     """Core v2 world with fast clock living triggers (like tests/test_living.played) for turn handover checks."""
+    stakes = {"goods_work": False, "goods_wear": False, "goods_split": False, "goods_side": False} if legacy_goods else {}
     world = persist.start(
         str(tmp_path), seed, agents, mind, "id", {}, days=4,
-        **world_options({**CORE_V2, "living_triggers": "clock", "living_feel": False}),
+        **world_options({**CORE_V2, **stakes, "living_triggers": "clock", "living_feel": False}),
     )
     sim = world.sim
     sim.state["stakes"]["living"].update({"beat": 1, "turn_gap": 0, "max_turns": 999})
@@ -261,7 +263,7 @@ def test_living_turn_suppresses_spoke_when_settle_fails_at_landing(tmp_path):
     mind = ScriptedMind(
         interprets={debt_line: _deal_read("proposes", by="listener", what="coin", count="2", day="tomorrow", quote=debt_line)},
     )
-    world, sim, check, me = _clock_v2_world(tmp_path, mind, seed=5, agents=25)
+    world, sim, check, me = _clock_v2_world(tmp_path, mind, seed=5, agents=25, legacy_goods=True)
     me_id, me_name = me["id"], me["name"]
     debtor = next(a for a in sim.state["agents"] if a["id"] != me_id and not a["asleep"]
                   and a["inv"]["coin"] >= 5 and a["sleep_tick"] > sim.state["tick"] + 40)
@@ -425,7 +427,7 @@ def test_price_inquiry_routes_as_plain_talk_while_real_buys_execute(tmp_path):
         },
         yesnos={"No thanks.": "no"},
     )
-    world, sim, check, me = _core_v2_world(tmp_path, mind, seed=1, agents=15)
+    world, sim, check, me = _core_v2_world(tmp_path, mind, seed=1, agents=15, legacy_goods=True)
     explicit_price = 4 if sim._price() != 4 else 6
     explicit_line = f"How much for food? I'll offer {explicit_price} coin for 1 food."
     mind.interprets[explicit_line] = _deal_read(

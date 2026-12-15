@@ -94,7 +94,7 @@ import json
 import re
 
 from . import calls, claims as claim_rules
-from .goods import carried as goods_carried
+from .goods import bare as goods_bare, carried as goods_carried
 from .memory import _fit_lines, core_section, days_named, name_days, prompt_hash, recall_slot, render_files, shown_relationships, tokens
 from .facts import Between, broken, comes_owed
 from .minds import MindRequest
@@ -185,6 +185,10 @@ KIN_MEAL, KIN_LINE, KIN_SPARE = 500, 700, 2  # feeds by rule): from the meal lin
 AIM_ENDS = ("done", "dropped", "changed", "lapsed", "crowded", "settled")  # settled: aim_on, its side clear
 PROMISE, PROMISE_PRESSURE = "promise", 1000  # Phase 4 step 1 (contracts key `cause`): a promise of its own the rule
 # asks it about (Contracts._keep_decide) wakes it first, and its turn's `keep` decides whether it keeps its word
+SICK_KIN = "sick_kin"
+LACK_GOOD = "lack_good"
+TURN_HOOK_NOTE = ("- If someone here can help with a real concern (sickness, missing tools or wood,"
+                  " a trade, or gossip you heard), bring it up directly in say.")
 
 
 def kin_line(weights: dict) -> int:
@@ -366,6 +370,8 @@ def how(kind: str, wait: bool, aims: bool = False, keep: bool = False, on=(), co
                   "The world tells you what came of it.",
                   "- Words move nothing: food and coin change hands only through an action. Speak only of things that "
                   "happened; how you feel about them is yours to say."]
+        if TURN_HOOK_NOTE:
+            lines.append(TURN_HOOK_NOTE)
         if wait:
             lines.append("- wait_for: a moment you want a turn at, to act on this: see (when wait_who is where you "
                          "are), noon, dusk, hungry, free (when your work is done), or nothing. wait_do: what you mean "
@@ -988,11 +994,57 @@ class Living:
                         "when": "want", "kind": KIN, "who": m, "key": key, "cites": None, "pressure": p,
                         "need": o["needs"]["hunger"],
                         "text": f"{o['name']} of your family is hungry and has no food" + self._where(a, o, occupancy)}))
+        cands.extend(self._want_hooks(a, occupancy, pressed, idle))
         if cands:
             return min(cands, key=lambda c: c[:3])[3]
         if cfg.get("proactive") and idle and not self._due_soon(a):
             return self._reconnect(a)
         return None
+
+    def _want_hooks(self, a: dict, occupancy: dict, pressed, idle: bool) -> list:
+        """Proactive Day-1 social hooks: a sick relative with no remedy, or company while short on work goods."""
+        hooks = []
+        if not self._goods() or a["role"] in ("child", "elder"):
+            return hooks
+        agents = self.state["agents"]
+        if "sick" in self.state:
+            sk = self.state["sick"]
+            fam = self.state["families"][a["family"]]["members"]
+            rem_goods = [g for g, r in self._goods()["items"].items() if r["use"] == "sick"]
+            has_rem = any(agents[x]["inv"].get(g, 0) > 0 for x in fam for g in rem_goods)
+            if rem_goods and not has_rem:
+                for m in fam:
+                    if m != a["id"] and str(m) in sk["ill"] and str(m) not in sk.get("dosed", {}):
+                        o, key = agents[m], f"{SICK_KIN}:{m}"
+                        here = self._here(a, o, occupancy)
+                        if (here or idle) and pressed(key):
+                            p = 550 + a["need_weights"]["kin_care"]
+                            hooks.append((int(not here), -p, key, {
+                                "when": "want", "kind": SICK_KIN, "who": m, "key": key,
+                                "cites": sk["src"][str(m)], "pressure": p,
+                                "text": f"{o['name']} of your family is sick and your household has no remedy"
+                                        + self._where(a, o, occupancy),
+                            }))
+        held = self.state.get("player", {}).get("agent")
+        has_company = (any(o != a["id"] and not agents[o]["asleep"] for o in occupancy.get(a["place"], ()))
+                       or (held is not None and held != a["id"] and not agents[held]["asleep"]
+                           and self._near(a, agents[held])))
+        if has_company:
+            seen_g = set()
+            for need in self._trade_needs(a):
+                good = self._good_of(need)
+                if good not in seen_g and self._lacks(a, need):
+                    seen_g.add(good)
+                    key = f"{LACK_GOOD}:{good}"
+                    if pressed(key):
+                        p = 450 + a["need_weights"]["wealth"]
+                        hooks.append((0, -p, key, {
+                            "when": "want", "kind": LACK_GOOD, "who": None, "key": key,
+                            "cites": None, "pressure": p,
+                            "text": f"you lack {goods_bare(good)} for work and are working at half pace;"
+                                    " people here may help or trade",
+                        }))
+        return hooks
 
     def _due_soon(self, a):
         """Leave both sides of an imminent handover or meeting free to keep it."""
@@ -1419,7 +1471,8 @@ class Living:
         about = dict.fromkeys(i for i in (who, held if held in say_ids else None, *sorted(owing), *owes) if i is not None)
         ledger = "".join("\n" + " ".join(self._ledger_said(self._facts(a["id"], i), a, agents[i])) for i in about
                          if self._contract_params() is not None)
-        situation = (self._life_head(a, view) + f"\nRight now: {doing}. " + self._economy(a).strip() + ledger
+        situation = (self._life_head(a, view) + f"\nRight now: {doing}. " + self._economy(a).strip()
+                     + self._current_concerns(a) + ledger
                      + f"\nWhy it is your turn: {reason}.\nYour action happens now. "
                      + ". ".join(clauses[x] for x in offer) + ".")
         sides = self._aim_sides(a, people) if self._aim_on() and self._wanting(a) else {}

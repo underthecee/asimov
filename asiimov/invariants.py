@@ -20,7 +20,7 @@ from .sim_living import SAY_CHARS as LIFE_SAY_CHARS, WAITS as LIFE_WAITS, new_li
 from .sim_living import CAUSES, HISTORY_CAUSES, FEEL_MAX, FEEL_TALK, MOOD_BY, TRUST_BY, TRUST_BY_WHY, mood_step, trust_step
 from .sim_living import AIM_CHARS, AIM_END, AIM_ENDS, IMPULSES, KIN, MINE, NEEDS as WANT_NEEDS, TENSE, THEIRS, WANTS, kin_line
 from .sim_living import COME_MINE, COME_SIDES
-from .sim_living import PROMISE, PROMISE_PRESSURE
+from .sim_living import LACK_GOOD, PROMISE, PROMISE_PRESSURE, SICK_KIN
 from .sim import (
     DEFAULT_STEP_TICKS, INSTANT_STEPS, REACH_STEPS,
     ASK_WAIT_TICKS, BUY_MOVE, DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SAY_ACTS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
@@ -2365,7 +2365,7 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
     if not c:
         c.update(n=0, aims={}, raised={}, taken=set(), decided=set(), ended=set(), debts={}, closer={}, comes={},
                  come_closer={}, steps=_PlanSteps() if cfg.get("plan_steps") else None,
-                 contact={}, used=set(), day={}, idle=None)
+                 contact={}, used=set(), day={}, idle=None, ill_src={})
     on = cfg.get("aim_on") == 1
     comes_on = on and cfg.get("aim_comes") == 1  # aim_comes: its row rides aim_on's
     debts, closer = c["debts"], c["closer"]  # aim_on: (by, to) -> the debt of goods the log holds; its last closer
@@ -2434,6 +2434,10 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
             out.append(f"cannot recover idle turns: {exc}")
     for e in new:
         d, rep, a = e.data, e.id >= start, e.actor
+        if e.kind == "sick":
+            c["ill_src"][a] = e.id
+        elif e.kind == "recover":
+            c["ill_src"].pop(a, None)
         if proactive and e.kind in FEEL_TALK and (e.kind != "reply" or d.get("says") and not d.get("apart")):
             other = d.get("to", d.get("with"))
             if type(other) is int and 0 <= other < len(agents) and a != other:
@@ -2534,6 +2538,26 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
                     and d["pressure"] == PROMISE_PRESSURE and cid not in c["decided"] and e.tick < ask.data["until"] \
                     and (ask.data["contract"], ask.data["clause"]) not in c["ended"] \
                     and e.tick - c["raised"].get((a, key), -cfg["press"]) >= cfg["press"]
+            elif w == "want" and d.get("kind") == SICK_KIN:
+                wt, fam = agents[a]["need_weights"], sim.state["families"][agents[a]["family"]]
+                ok = isinstance(who, int) and who != a and who in fam["members"] \
+                    and agents[a]["role"] not in ("child", "elder") and key == f"{SICK_KIN}:{who}" \
+                    and cid is not None and cid == c["ill_src"].get(who) and e.parents == [cid] \
+                    and d["pressure"] == 550 + wt["kin_care"] \
+                    and e.tick - c["raised"].get((a, key), -cfg["press"]) >= cfg["press"]
+            elif w == "want" and d.get("kind") == LACK_GOOD:
+                wt = agents[a]["need_weights"]
+                good = (key or "").partition(":")[2]
+                items = (sim.state.get("stakes", {}).get("goods") or {}).get("items", {})
+                role = agents[a]["role"]
+                wear = (sim.state.get("stakes", {}).get("goods") or {}).get("wear") or {}
+                takes_good = any(wear[m]["takes"].get(good, 0) > 0 for m in wear if items.get(m, {}).get("maker") == role)
+                uses_good = good in items and ((items[good]["use"] == "work" and role in items[good]["users"]
+                                                and items[good]["maker"] != role) or takes_good)
+                ok = who is None and key == f"{LACK_GOOD}:{good}" and uses_good \
+                    and role not in ("child", "elder") and e.parents == [] and cid is None \
+                    and d["pressure"] == 450 + wt["wealth"] \
+                    and e.tick - c["raised"].get((a, key), -cfg["press"]) >= cfg["press"]
             elif w == "tension":
                 kind = (key or "").partition(":")[0]
                 ok = d.get("pressure") == 600 + ((1000 - t["agreeableness"]) if kind == "owed" else t["conscientiousness"]) // 4
@@ -2541,7 +2565,7 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
                 ok = False  # a moment it set itself, or the clock's
             if not ok:
                 bad = f"a {w} trigger {d} the log doesn't give"
-            if w in ("aim", "tension") or w == "want" and d.get("kind") in WANT_NEEDS + (KIN, PROMISE):
+            if w in ("aim", "tension") or w == "want" and d.get("kind") in WANT_NEEDS + (KIN, PROMISE, SICK_KIN, LACK_GOOD):
                 c["raised"][(a, key)] = e.tick
         elif e.kind == "life" and "aim" in d:
             x, p = d["aim"], events[e.parents[0]] if len(e.parents) == 1 and 0 <= e.parents[0] < e.id else None

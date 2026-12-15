@@ -235,7 +235,7 @@ def test_core_v2_fortnight(tmp_path):
         spoken = [e for e in events if e.kind == "spoke" and e.data["text"] == FLUTE]
         assert spoken and all(e.tick < DAY for e in spoken)
         heard = {e.data["to"] for e in spoken}
-        retained = {i for i in heard if any(h["text"] == FLUTE and h["tick"] < DAY
+        retained = {i for i in heard if any(h["text"].removeprefix("I said: ") == FLUTE and h["tick"] < DAY
                                            for h in mind.memory.recall(i, 14 * DAY, "cedar flute"))}
         print(f"{workers=} calls={len(stats)} events={len(events)} peak={max(s['bytes'] for s in stats)} "
               f"Day 1 flute recipients recalled={len(retained)}/{len(heard)}")

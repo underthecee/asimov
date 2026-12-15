@@ -3,8 +3,8 @@ import pytest
 
 @pytest.fixture
 def days_from_0(monkeypatch, days_at_landing, tail_clip, met_by_record, no_record_lines, no_lately,
-                no_playtest_v3, no_displaced, no_engine_143, no_engine_151, no_engine_150, no_engine_149,
-                no_engine_148, no_engine_147, no_engine_146):
+                no_playtest_v3, no_displaced, no_engine_143, no_engine_152, no_engine_151, no_engine_150,
+                no_engine_149, no_engine_148, no_engine_147, no_engine_146):
     """Until contract-1b the engine's words named the world's first day "Day 0"; from it on, "Day 1"
     (claims.FIRST_DAY). That moved every prompt and so every log. A test that pins an earlier engine's bytes asks
     for the old count, and so shows that nothing else has moved since. Every such engine also filed notes under the
@@ -29,7 +29,43 @@ def no_engine_143(monkeypatch):
 
 
 @pytest.fixture
-def no_engine_151(monkeypatch):
+def no_engine_152(monkeypatch):
+    """Before 152: CORE_V2 left goods_work/wear/split/side off, interpret_prompt omitted compound
+    offers_sale/offers_trade rules, spent tools/inputs wrote no memory note, situations omitted
+    `_current_concerns`, ANSWER_NOTE omitted small-talk guidance, and living turns omitted `TURN_HOOK_NOTE`
+    and `_want_hooks`."""
+    from asiimov import interpret as I, live as L, memory as M, sim as S, sim_economy as SE, sim_interpret as SI, sim_living as SL, world as W
+
+    old_core_v2 = {k: v for k, v in W.CORE_V2.items()
+                   if k not in ("goods_work", "goods_wear", "goods_split", "goods_side")}
+    old_presets = {**W.PRESETS, "core-v2": W.WorldSpec.from_flags(old_core_v2)}
+    old_interp = I.interpret_prompt
+    old_note = ("\nKeep says brief (under 140 chars, main point first). Unless a move is noted below,"
+                " stay and carry_on keep you here; do not ask to follow you elsewhere."
+                " Never invent recipes or paid chores; use they/them if unsure.")
+
+    def legacy_interp_prompt(*args, **kwargs):
+        s = kwargs["speaker"] if "speaker" in kwargs else args[0]
+        return old_interp(*args, **kwargs).replace(
+            f'; if {s} offers or asks for a mix of coin plus a good or two different goods in one deal'
+            f' ("my 3 wood for 1 tool plus 3 coin"), use offers_sale or offers_trade with what="something else".',
+            ".",
+        )
+
+    monkeypatch.setattr(W, "CORE_V2", old_core_v2)
+    monkeypatch.setattr(L, "CORE_V2", old_core_v2)
+    monkeypatch.setattr(W, "PRESETS", old_presets)
+    monkeypatch.setattr(I, "interpret_prompt", legacy_interp_prompt)
+    monkeypatch.setattr(SI, "interpret_prompt", legacy_interp_prompt)
+    monkeypatch.setattr(SE.Economy, "_note_tool_spent", lambda self, a, good: None)
+    monkeypatch.setattr(S.Sim, "_current_concerns", lambda self, a: "")
+    monkeypatch.setattr(M, "ANSWER_NOTE", old_note)
+    monkeypatch.setattr(SL, "TURN_HOOK_NOTE", "")
+    monkeypatch.setattr(SL.Living, "_want_hooks", lambda self, a, occupancy, pressed, idle: [])
+
+
+@pytest.fixture
+def no_engine_151(monkeypatch, no_engine_152):
     """Before 151: `_pass` left no note with the teller, `known_words` and `_life_head` omitted household kin
     grounding, direct chip gifts got default gift salience, `_market_stall_line` omitted goods stock, and
     `_decide_prompt` omitted stall stock and role usage."""
@@ -230,6 +266,7 @@ def before_139(request):
     if request.param:
         request.getfixturevalue("no_displaced")
         request.getfixturevalue("no_engine_143")
+        request.getfixturevalue("no_engine_152")
         request.getfixturevalue("no_engine_151")
         request.getfixturevalue("no_engine_150")
         request.getfixturevalue("no_engine_149")

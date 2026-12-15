@@ -63,7 +63,7 @@ class _CaptureMind(StubMind):
         return super().decide(req)
 
 
-def _start_core_v2(tmp_path, monkeypatch, name: str, seed: int, agents: int, mind, *, customize=None):
+def _start_core_v2(tmp_path, monkeypatch, name: str, seed: int, agents: int, mind, *, customize=None, **stakes):
     orig_gen = persist.generate_population
 
     def gen(s: int, n: int):
@@ -77,7 +77,7 @@ def _start_core_v2(tmp_path, monkeypatch, name: str, seed: int, agents: int, min
         return pop
 
     monkeypatch.setattr(persist, "generate_population", gen)
-    run = persist.start(str(tmp_path / name), seed, agents, mind, **live.core_v2_stakes(living_who=0))
+    run = persist.start(str(tmp_path / name), seed, agents, mind, **live.core_v2_stakes(living_who=0, **stakes))
     return run.sim
 
 
@@ -309,7 +309,10 @@ def test_bug2_pending_ask_terms_and_mind_answer_awareness(tmp_path, monkeypatch)
             a["cognition"]["deliberation_threshold"] = 1
 
     mind = _CaptureMind(deliberate_action=delib)
-    sim = _start_core_v2(tmp_path, monkeypatch, "bug2", seed=2, agents=25, mind=mind, customize=custom)
+    sim = _start_core_v2(
+        tmp_path, monkeypatch, "bug2", seed=2, agents=25, mind=mind, customize=custom,
+        goods_work=False, goods_wear=False, goods_split=False, goods_side=False,
+    )
     check = Checker(sim)
     # In seed=2 core_v2, buyer 6 starts trade_due toward maker 2 ("crafter" -> tools) at tick 34 and arrives at 37.
     while sim.state["tick"] < 35:

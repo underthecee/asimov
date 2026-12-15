@@ -1098,6 +1098,8 @@ class Observer:
         self.contracts: dict[int, dict] = {}
         self.breaches: dict[int, dict] = {}
         self.fires: list[tuple[int, int]] = []
+        self.sick: set[int] = set()
+        self.dosed: set[int] = set()
         self.last_talk: dict[int, tuple[int, int]] = {}
         self.last_deal: dict[int, tuple[int, int]] = {}
         self._seen_events: set[int] = set()
@@ -1179,7 +1181,7 @@ class Observer:
             self.fam = {f["id"]: {"surname": f.get("surname", ""), "home": f.get("home", "")}
                         for f in pop.get("families") or () if isinstance(f, dict) and "id" in f}
             self.member_of = {a["id"]: a["family"] for a in agents if "id" in a and "family" in a}
-            self.contracts, self.breaches, self.fires = {}, {}, []
+            self.contracts, self.breaches, self.fires, self.sick, self.dosed = {}, {}, [], set(), set()
             self.last_talk, self.last_deal = {}, {}
             self._seen_events = set()
             if self._seed is not None and self._seed[0] == self.view_tick:
@@ -1265,6 +1267,13 @@ class Observer:
                 self.breaches[d["breach"]]["mended"] = True
         elif k == "fire":
             self.fires.append((int(e["tick"]), d.get("family")))
+        elif k == "sick" and type(e.get("actor")) is int:
+            self.sick.add(e["actor"])
+        elif k == "spent" and d.get("on") == "sick" and type(e.get("actor")) is int:
+            self.dosed.add(e["actor"])
+        elif k == "recover" and type(e.get("actor")) is int:
+            self.sick.discard(e["actor"])
+            self.dosed.discard(e["actor"])
         elif k in TALK_KINDS:
             a, o = e.get("actor"), d.get("with", d.get("to"))
             if type(a) is int and type(o) is int:
@@ -1382,6 +1391,14 @@ class Observer:
         if any(x in (0, 1) for x in burned):
             facts.append("a fire burned their family's food " + ("today" if 0 in burned else "yesterday"))
             tags.append("fire")
+        ill_self = aid in self.sick
+        ill_kin = sorted((m for m, f in self.member_of.items() if f == fid and m != aid and m in self.sick), key=lambda m: (m in self.dosed, m)) if fid is not None else []
+        if ill_self:
+            facts.append("sick today")
+            tags.append("sick")
+        elif ill_kin:
+            facts.append(f"{nm(ill_kin[0])} in their family is sick")
+            tags.append("kin_sick")
         dl = self.last_deal.get(aid)
         if dl is not None and isinstance(dl[0], int) and dl[0] // TICKS_PER_DAY == day:
             facts.append(f"made a deal with {nm(dl[1])} today")
@@ -1399,14 +1416,16 @@ class Observer:
         if company >= 1:
             tags.append("company")
         facts = facts[:4]
-        you = self._you(aid, now, place, asleep, me.get("route_to"), near_ids, open_, fid, burned, dl, tk, nm, sleepers)
+        you = self._you(aid, now, place, asleep, me.get("route_to"), near_ids, open_, fid, burned, dl, tk, nm, sleepers,
+                        ill_self, ill_kin)
         stakes = you[1:]
         return {"id": aid, "name": v.get("name"), "role": v.get("role"), "awake": bool(me) and not asleep,
                 "place": place, "where": where, "company": company, "near": [nm(o) for o in near_ids[:4]],
                 "tags": tags, "facts": facts, "line": " · ".join([where, *facts][:4]),
                 "hook": stakes[0] if stakes else you[0], "you": " ".join(you[:3])}
 
-    def _you(self, aid, now, place, asleep, route_to, near_ids, open_, fid, burned, dl, tk, nm, sleepers=0) -> list[str]:
+    def _you(self, aid, now, place, asleep, route_to, near_ids, open_, fid, burned, dl, tk, nm, sleepers=0,
+             ill_self: bool = False, ill_kin: list[int] | None = None) -> list[str]:
         """The same public record, said to whoever would step into this villager: where you'd stand and with whom,
         then what is at stake for you, most pressing first. Whole sentences, full names (first names repeat)."""
         at = self._place_words(aid, place) if place is not None else None
@@ -1443,6 +1462,12 @@ class Observer:
                 out.append(f"{nm(b['by'])} broke a promise to you.")
         if any(x in (0, 1) for x in burned):
             out.append("A fire burned your family's food " + ("today." if 0 in burned else "yesterday."))
+        if ill_self:
+            out.append("You're sick and still recovering." if aid in self.dosed
+                       else "You're sick — a remedy helps you recover sooner.")
+        elif ill_kin:
+            out.append(f"{nm(ill_kin[0])} in your family is sick and still recovering." if ill_kin[0] in self.dosed
+                       else f"{nm(ill_kin[0])} in your family is sick — a remedy helps them recover sooner.")
         if dl is not None and isinstance(dl[0], int) and dl[0] // TICKS_PER_DAY == now // TICKS_PER_DAY:
             out.append(f"You made a deal with {nm(dl[1])} today.")
         talk = _talk_state(tk, now, asleep, near_ids)
@@ -1457,7 +1482,8 @@ class Observer:
         """Up to four awake villagers with the most at stake right now (none when the page pins one)."""
         if pinned is not None or not self.view_known:
             return []
-        w = {"owes": 4, "owed": 4, "broke": 3, "wronged": 3, "fire": 3, "dealt": 2, "talking": 1, "spoke": 1}
+        w = {"owes": 4, "owed": 4, "broke": 3, "wronged": 3, "fire": 3, "sick": 3, "kin_sick": 3,
+             "dealt": 2, "talking": 1, "spoke": 1}
         scored = []
         for v in self.villagers:
             aid = v["id"]
@@ -2073,7 +2099,7 @@ let state = null;
 const BUSY = "All villages are busy right now — try again in a few minutes";
 if (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) show($("mobile"), true);
 // A villager's looks, as the client draws them (art.gd): one integer hash of the id, frozen.
-const ROLE_TINT = { farmer: "#8cc759", guard: "#668ce6", trader: "#b880d9", crafter: "#f29e4d", child: "#fad966", elder: "#bfbfcc", healer: "#73d9cc" };
+const ROLE_TINT = { farmer: "#8cc759", woodcutter: "#59a66b", guard: "#668ce6", trader: "#b880d9", crafter: "#f29e4d", child: "#fad966", elder: "#bfbfcc", healer: "#73d9cc" };
 const SKIN = ["#f7cda8", "#e8b892", "#c6926c", "#96684c"];
 const HAIR = ["#4a322a", "#28222c", "#965430", "#e2ba60", "#704a34"];
 const HAIR_OLD = "#c8c8d0";

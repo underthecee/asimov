@@ -34,7 +34,7 @@ class _ScriptedTurnMind(StubMind):
         return super().decide(req)
 
 
-def _core_v2_sim(tmp_path, monkeypatch, name: str, mind: StubMind, *, customize=None):
+def _core_v2_sim(tmp_path, monkeypatch, name: str, mind: StubMind, *, customize=None, **stakes):
     orig_gen = persist.generate_population
 
     def gen(s: int, n: int):
@@ -48,7 +48,7 @@ def _core_v2_sim(tmp_path, monkeypatch, name: str, mind: StubMind, *, customize=
         return pop
 
     monkeypatch.setattr(persist, "generate_population", gen)
-    run = persist.start(str(tmp_path / name), 17, 25, mind, **live.core_v2_stakes())
+    run = persist.start(str(tmp_path / name), 17, 25, mind, **live.core_v2_stakes(**stakes))
     return run.sim
 
 
@@ -89,7 +89,10 @@ def test_inflight_turn_holds_body_until_commit(tmp_path, monkeypatch):
         return None
 
     mind = _ScriptedTurnMind(plan_fn=plan_fn, turn_fn=turn_fn)
-    sim = _core_v2_sim(tmp_path, monkeypatch, "hold_turn", mind, customize=customize)
+    sim = _core_v2_sim(
+        tmp_path, monkeypatch, "hold_turn", mind, customize=customize,
+        goods_work=False, goods_wear=False, goods_split=False, goods_side=False,
+    )
     check = Checker(sim)
     agents = sim.state["agents"]
     a = agents[a_id]

@@ -6,7 +6,7 @@ extends RefCounted
 
 const WorldFX := preload("res://scripts/world_fx.gd")
 
-const ROLE_TINT := {"farmer": Color(0.55, 0.78, 0.35), "guard": Color(0.4, 0.55, 0.9), "trader": Color(0.72, 0.5, 0.85),
+const ROLE_TINT := {"farmer": Color(0.55, 0.78, 0.35), "woodcutter": Color(0.35, 0.65, 0.42), "guard": Color(0.4, 0.55, 0.9), "trader": Color(0.72, 0.5, 0.85),
 		"crafter": Color(0.95, 0.62, 0.3), "child": Color(0.98, 0.85, 0.4), "elder": Color(0.75, 0.75, 0.8),
 		"healer": Color(0.45, 0.85, 0.8)}
 const LABEL := Color(1, 1, 1)

@@ -17,8 +17,9 @@ from test_coherent_presence_146 import _deal_read
 from test_engine_148 import ScriptedMind
 
 
-def _v2_world(tmp_path: pathlib.Path, mind, seed=17, agents=25, possess=0):
-    world = persist.start(str(tmp_path), seed, agents, mind, "id", {}, days=3, **core_v2_stakes(talk_declare=True))
+def _v2_world(tmp_path: pathlib.Path, mind, seed=17, agents=25, possess=0, **stakes):
+    world = persist.start(str(tmp_path), seed, agents, mind, "id", {}, days=3,
+                          **core_v2_stakes(talk_declare=True, **stakes))
     sim = world.sim
     check = Checker(sim)
     while sim.state["tick"] < 48:
@@ -168,7 +169,10 @@ def test_economy_goods_users_pack_truth_and_budgets(tmp_path):
     plain = Sim(1, 10, StubMind())
     assert plain._goods_prices_line(plain.state["agents"][0]) == ""
 
-    _, sim, _ = _v2_world(tmp_path, ScriptedMind(), seed=17, agents=25, possess=None)
+    _, sim, _ = _v2_world(
+        tmp_path, ScriptedMind(), seed=17, agents=25, possess=None,
+        goods_work=False, goods_wear=False, goods_split=False, goods_side=False,
+    )
     by_role = {}
     for a in sim.state["agents"]:
         by_role.setdefault(a["role"], a)
@@ -211,8 +215,8 @@ def test_economy_goods_users_pack_truth_and_budgets(tmp_path):
     wc = next(a for a in split_sim.state["agents"] if a["role"] == "woodcutter")
     cr = next(a for a in split_sim.state["agents"] if a["role"] == "crafter")
     assert "wood 3 coin (by woodcutters; used by crafters/guards)" in split_sim._economy(wc)
-    assert "As a woodcutter, you make wood, not other trades' goods; you keep axe in your pack (used automatically at work)." in split_sim._economy(wc)
-    assert "As a crafter, you make axe/hoe, not other trades' goods; you keep wood in your pack (used automatically at work)." in split_sim._economy(cr)
+    assert "As a woodcutter, you make wood, not other trades' goods; you keep axe in your pack (wears out with work, lasts several days)." in split_sim._economy(wc)
+    assert "As a crafter, you make axe/hoe from wood, not other trades' goods." in split_sim._economy(cr)
 
 
 # ---------------------------------------------------------------------------
