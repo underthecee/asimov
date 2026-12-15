@@ -137,7 +137,7 @@ def test_key_off_matches_core_queue_bytes(tmp_path, monkeypatch, before_139):
     if before_139:
         assert digest == "0bc77ffed8e38b816e398d2de1adddcc12407d6f5ed69c2a67770bd509e8437c"
     else:
-        assert digest == "164d606c456ad81b66ce3e1252f07bccbdce21ed0548d54dc35dd8ea6401bc1c"
+        assert digest == "82ab0413d835411b487bb4a89b948247e43ef1db77c8cb153b53ff48c5378fb0"
 
 
 def test_persistence_needs_wants_but_not_ledger_sides():

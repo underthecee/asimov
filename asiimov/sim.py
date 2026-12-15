@@ -349,9 +349,13 @@ BRING_UNHELD = (" This request cannot be fulfilled or promised and made no new p
                 "promise to bring it. Refuse clearly: nothing changes hands, no deal was made, and you are NOT "
                 "handing over food or lending anything.")
 
+# One-way gift grounding: make explicit that receiving a gift moves nothing back.
+GIFT_ONE_WAY = " Nothing moved from you to {who}; do not claim you handed them anything."
+
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "149"  # recent villager sightings, complete goods-user/pack grounding & unheld anti-waiting tail
+ENGINE_VERSION = "150"  # trade-payment safety, one-way gift grounding & natural gossip pass
+# 149 = recent villager sightings, complete goods-user/pack grounding & unheld anti-waiting tail
 # 148 = departing living turns, role-grounded village goods, stay-here movement truth & concise replies
 # 146 = coherent presence & deal counter-offers, stay preemption, declared settle & honest prompts
 # 145 = universal dialogue deals (buy/sell/trade any good) & deal_quote confirmation asks
@@ -968,7 +972,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 rec = self._talk_record(a, sp["id"])  # read by a buy beside the gift (buy x hands), below
                 ledger_in = True
                 ledger = self._ledger_said(f, a, sp)
-                choice = "".join(" " + x for x in ledger) + gift_said(sp["name"], gift)
+                one_way = GIFT_ONE_WAY.format(who=sp["name"]) if gift["ok"] and GIFT_ONE_WAY else ""
+                choice = "".join(" " + x for x in ledger) + gift_said(sp["name"], gift) + one_way
             elif self._talk_params()["typed"] and (plain := self._plain_line(a, parents[0] if parents else None)):
                 # living-3's gate, for every listener since the unasked-food fix (Typed._plain_line): a line the `hands`
                 # reading read as plain talk. The tail holds what the ledger says between the two and that nothing
