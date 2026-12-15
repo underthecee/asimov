@@ -188,7 +188,10 @@ def interpret_prompt(speaker: str, listener: str, line: str, before: list, stand
                  f"{NO_PLACE} for every other act.\n"
                  f"back_what: for offers_trade only, the good {s} wants back from {li}; {NO_PLACE} for every other act.\n"
                  f"back_count: for offers_trade only, how many units of back_what {s} wants back (1 to 9); "
-                 f"{NO_PLACE} for every other act.") if deal_mode else ""
+                 f"{NO_PLACE} for every other act.\n"
+                 f'In trade talk: use "answers" ONLY when "What stands between them now" lists an unanswered ask or quote; '
+                 f"if nothing stands and {s} agrees to or proposes concrete buy, sale, or barter terms, use offers_buy, offers_sale, or offers_trade. "
+                 f'Referring to something already handed over in the past ("I gave you 9 coin", "you already got 3") is tells or chat, never gives.') if deal_mode else ""
     return (f"{head}\n\nIt is {now}, in a small farming village. {s} and {li} are talking face to face.\n"
             f"Earlier between them:\n{earlier}\nWhat stands between them now:\n{stands}\n\n"
             f'{s} says to {li}: "{line}"\n\n'

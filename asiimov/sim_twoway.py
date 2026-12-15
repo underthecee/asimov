@@ -57,10 +57,10 @@ TW_WHY = {"unsure": None, "terms": None, "shape": None, "request": None, "busy":
 TW_UNHELD = (" That visit or promise with {who} holds nothing ({why}); do not agree or promise to meet "
              "or bring anything.")
 UNHELD_ANSWER = {
-    "request": " That request or trade cannot be settled from those words alone; nothing changes hands and no deal was made. Do not claim a trade or handover happened.",
+    "request": " That request or trade cannot be settled from those words alone; nothing changes hands and no deal was made. Do not claim a trade or handover happened, or say you are handing anything over, lending, or agreeing to a deal.",
     "goods": " No promise for that item was recorded; nothing changes hands and do not promise to bring it.",
     "terms": " No visit or meeting was scheduled from that line; do not claim a meeting is set.",
-    "unsure": " Nothing binding was recorded from that line; nothing changes hands and no new promise was made.",
+    "unsure": " Nothing binding was recorded from that line; nothing changes hands and no new promise was made. Do not say you are handing anything over, lending, or agreeing to a deal.",
     "shape": " Nothing binding was recorded from that line; nothing changes hands and no new promise was made.",
     "busy": " Nothing could be booked right now; nothing changes hands and no new promise was made.",
     "repayment": " No new promise was recorded from that line; nothing changed hands.",
@@ -397,6 +397,8 @@ class TwoWay:
                                                    **terms, "until": until, **r3}, [line, rid, reply])
         self.state["player"].setdefault("asks", []).append(
             {"asker": w["id"], "action": "sayback", "event": ask, "until": until})
+        if self._halted(w):
+            self._halt(w, ASK_WAIT_TICKS, [ask])
 
     def _tw_reply(self, w: dict, o: dict, line: int, cause: int, question: str) -> int:
         """The engine supplies this reply, including both memories, instead of a second answer next tick."""

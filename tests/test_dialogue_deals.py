@@ -385,16 +385,16 @@ def test_dialogue_deal_apart(tmp_path, monkeypatch):
     )
     run, sim, check, me, roles = _start_world(tmp_path, monkeypatch, mind)
     crafter = roles["crafter"]
-    _meet(sim, check, me, crafter)
-    while sim.state["tick"] < 59:
+    while sim.state["tick"] < 60:
         assert check.step() == []
+    # Step into open ground beside the crafter on the road so the quote pauses them off-place, then walk out of reach.
+    assert check.step([{"kind": "act", "action": "walk", "to": [19, 10]}]) == []
+    assert check.step([{"kind": "act", "action": "walk", "to": [19, -6]}]) == []
+    assert sim._near(me, crafter) and me["place"] is None and crafter["place"] is None
     n0 = len(sim.events)
     _say(check, crafter, buy_line)
     assert check.step() == []  # quote stands on player body
-    for _ in range(ASK_WAIT_TICKS - 1):
-        if not sim._near(me, crafter):
-            break
-        assert check.step() == []
+    assert check.step([{"kind": "act", "action": "walk", "to": [10, -6]}]) == []
     assert not sim._near(me, crafter)
     assert check.step([{"kind": "act", "action": "agree", "target": crafter["id"]}]) == []
     a_rec, = [e for e in sim.events[n0:] if e.kind == "receipt" and e.data.get("action") == "agree"]

@@ -556,10 +556,13 @@ def declared_violations(events, start=0, carry=None):
             k = d.get("count")
             if (d["to"] != state["body"] or d["by"] == state["body"] or _tw_released(events, events[sid], e.id)
                     or not (d.get("act") == "come" and "come" in offer.get("actions", ()) and not rep.data.get("apart")
+                            or d.get("act") == "settle" and "settle" in offer and _field(ans, "settle") == "yes"
+                            and not rep.data.get("apart")
                             or d.get("act") in ("give", "promise") and type(k) is int and type(_field(ans, "count")) is int
                             and k == _field(ans, "count") and 1 <= k <= offer.get("count", 0))):
                 out.append(f"event {e.id}: D7 declaration outside the offer")
-            pending[e.id] = "deal" if d.get("act") == "give" else "contract"
+            pending[e.id] = ("settle" if d.get("act") == "settle"
+                             else "deal" if d.get("act") == "give" else "contract")
         elif e.kind in ("contract", "deal"):
             dec = _declaration(events, e)
             refs = [i for i in e.parents if type(i) is int and 0 <= i < e.id and events[i].kind == "declared"]
@@ -586,6 +589,13 @@ def declared_violations(events, start=0, carry=None):
                               and _tw_decision(events, events[e.parents[2]], e))
                     if not (single or _declared_contract(events, e)):
                         out.append(f"event {e.id}: D6 delivery differs from its decision")
+        elif e.kind == "receipt" and d["action"] == "settle" and e.parents:
+            dec = events[e.parents[0]] if type(e.parents[0]) is int and 0 <= e.parents[0] < e.id else None
+            if dec is not None and dec.kind == "declared":
+                if (not d["ok"] or pending.pop(dec.id, None) != "settle" or e.actor != dec.actor
+                        or d.get("to") != dec.data.get("to") or len(e.parents) < 2
+                        or events[e.parents[1]].kind not in ("kept", "mended")):
+                    out.append(f"event {e.id}: D7 invalid declared settle receipt")
         elif e.kind == "receipt" and d["action"] in ("give_food", "give_coin") and e.parents:
             turn = events[e.parents[0]]
             if turn.kind == "mind_turn" and "count" in turn.data and _field(turn, "count") is not None:
@@ -3501,7 +3511,7 @@ def typed_violations(sim: Sim, start: int = 0, taps: Taps | None = None) -> list
     read): a `hands` reading says under `tapped` the goods a chip of the player's handed its listener just before
     the line, exactly where the log holds one, and a gift of that good read from that line sends nothing."""
     import json
-    from .sim_typed import GIVES, READ_EVENTS, hands_read, yesno_read
+    from .sim_typed import GIVES, READ_EVENTS, YESNO_VALUES, hands_read, yesno_read
     events, out = sim.events, []
     talk = sim._talk_params()
     unified = talk["acts"] and talk["sayback"]
@@ -3513,9 +3523,9 @@ def typed_violations(sim: Sim, start: int = 0, taps: Taps | None = None) -> list
         d = e.data
         direct = e.kind == "mind_interpret" and d.get("attempt") == INTERPRET_LINE and unified
         if unified and e.kind == "said" and "move" not in d:
-            lines[e.id] = 0
+            lines[e.id] = []
         if e.parents and (direct or e.kind in READ_EVENTS) and e.parents[0] in lines:
-            lines[e.parents[0]] += 1
+            lines[e.parents[0]].append(e)
         if taps is not None:
             taps.see(e, events)
             if (e.kind == "mind_hands" or direct) and e.parents:
@@ -3607,7 +3617,15 @@ def typed_violations(sim: Sim, start: int = 0, taps: Taps | None = None) -> list
                     and (later or sim._settle_what(sim.state["agents"][body], to) != {what: d[what]})
         if not ok:
             out.append(f"event {e.id}: {d['action']} sent by reading {m.id}, which read {read}")
-    out.extend(f"event {line}: expected one reading, got {n}" for line, n in lines.items() if n != 1)
+    deals_on = bool(talk["acts"] and talk["sayback"] and talk["buy"])
+    for line, rs in lines.items():
+        pair_ok = (deals_on and len(rs) == 2 and rs[0].kind == "mind_yesno"
+                   and rs[0].data.get("read") == YESNO_VALUES[2] and len(rs[0].parents) > 1
+                   and type(rs[0].parents[1]) is int and 0 <= rs[0].parents[1] < rs[0].id
+                   and events[rs[0].parents[1]].data.get("action") in ("trade", "sell_to", DEAL_QUOTE)
+                   and rs[1].kind == "mind_interpret" and rs[1].data.get("attempt") == INTERPRET_LINE)
+        if len(rs) != 1 and not pair_ok:
+            out.append(f"event {line}: expected one reading, got {len(rs)}")
     if taps is not None:  # refused-gift memory (Steering 2026-12-12 00:23Z): a `said` claim says what its line's
         for a in sim.state["agents"]:  # refused gift came to, in every holder's hands, and no other says anything
             for c in a.get("claims", ()):

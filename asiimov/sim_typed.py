@@ -71,7 +71,7 @@ def yesno_prompt(who: str, to: str, ask: str, line: str) -> str:
 
 HANDS_ACTS = ("gives now", "asks for", "offers", "promises later", "trades", "tells", "other")
 PLAIN_ACTS = ("tells", "other")  # a reading of plain talk: it may veto an act, never cause one
-NOTHING_CHANGES = " Nothing changes hands in this talk."  # the tail of a line read as plain talk (Typed._plain_line)
+NOTHING_CHANGES = " Nothing changes hands in this talk. Do not claim you handed over coin, food, or goods, or that a deal is settled."  # the tail of a line read as plain talk (Typed._plain_line)
 HANDS_OWED = ("no", "yes")
 HANDS_VALUES = ("food", "coin", "unnamed", "nothing")
 HANDS_COUNT = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "all")
@@ -229,7 +229,9 @@ class Typed:
                 prompt = quote_prompt(a["name"], t["name"], q["quote"], text)
             else:
                 prompt = yesno_prompt(a["name"], t["name"], YESNO_ASKS[q["action"]].format(who=a["name"], price=self._price()), text)
-            view = {"read": {"who": a["name"], "to": t["name"], "ask": q["action"], "line": text}}
+            talk = self._talk_params()
+            view = {"read": {"who": a["name"], "to": t["name"], "ask": q["action"], "line": text},
+                    **({"tapped": tapped} if tapped and talk["acts"] and talk["sayback"] and talk["buy"] else {})}
             req = MindRequest("yesno", t["id"], self.state["tick"], prompt, prompt_hash(prompt), view,
                               attempt=YESNO_ATTEMPT)
             data = {"kind": "yesno", "attempt": YESNO_ATTEMPT, "with": a["id"], "ask": q["event"]}
@@ -335,6 +337,8 @@ class Typed:
             if unified and e.kind == "mind_interpret" and e.data.get("attempt") == INTERPRET_LINE \
                     and e.parents[:1] == [sid] and e.actor == a["id"]:
                 return e.id if (e.data.get("read") or {}).get("act") in ("chat", "tells", "answers") else None
+            if unified and e.kind == "mind_yesno" and e.parents[:1] == [sid] and e.actor == a["id"]:
+                return e.id if e.data.get("read") == YESNO_VALUES[2] else None
         return None
 
     def _typed_body(self, data: dict) -> dict | None:
@@ -349,7 +353,16 @@ class Typed:
         read = yesno_read(out)
         eid = self._emit_mind(req, reply, {**data, "read": read}, parents, prompt_tokens)
         a, t = self._typed_body(data), self.state["agents"][req.agent_id]
-        if read == YESNO_VALUES[2] or a is None:
+        if a is None:
+            return
+        if read == YESNO_VALUES[2]:
+            talk = self._talk_params()
+            if talk["acts"] and talk["sayback"] and talk["buy"]:
+                q = next((x for x in self.state["player"].get("asks", [])
+                          if x["asker"] == t["id"] and x["event"] == data["ask"]), None)
+                if q is not None and q["action"] in ("trade", "sell_to", "deal_quote"):
+                    self._interp_file(a, t, parents[0], req.view["read"]["line"], INTERPRET_LINE, t["id"],
+                                      tapped=req.view.get("tapped"), record_said=False)
             return
         action = "agree" if read == YESNO_VALUES[0] else "decline"
         q = next((q for q in self.state["player"].get("asks", []) if q["asker"] == t["id"]), None)

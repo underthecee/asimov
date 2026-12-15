@@ -3,7 +3,7 @@ import pytest
 
 @pytest.fixture
 def days_from_0(monkeypatch, days_at_landing, tail_clip, met_by_record, no_record_lines, no_lately,
-                no_playtest_v3, no_displaced, no_engine_143):
+                no_playtest_v3, no_displaced, no_engine_143, no_engine_146):
     """Until contract-1b the engine's words named the world's first day "Day 0"; from it on, "Day 1"
     (claims.FIRST_DAY). That moved every prompt and so every log. A test that pins an earlier engine's bytes asks
     for the old count, and so shows that nothing else has moved since. Every such engine also filed notes under the
@@ -28,6 +28,31 @@ def no_engine_143(monkeypatch):
 
 
 @pytest.fixture
+def no_engine_146(monkeypatch):
+    """Before 146: standing asks did not hold departures/bedtime/living turns, `answer` prompts omitted movement
+    context, `turn` showed raw activity during `stay(talk=True)`, and `NOTHING_CHANGES`/`UNHELD_ANSWER` had shorter
+    tails."""
+    from asiimov import sim as S, sim_living as SL, sim_twoway as SW, sim_typed as ST
+
+    old_nothing = " Nothing changes hands in this talk."
+    old_unheld = {
+        **SW.UNHELD_ANSWER,
+        "request": " That request or trade cannot be settled from those words alone; nothing changes hands and no deal was made. Do not claim a trade or handover happened.",
+        "unsure": " Nothing binding was recorded from that line; nothing changes hands and no new promise was made.",
+    }
+    monkeypatch.setattr(S.Sim, "_movement_context", lambda self, a, sp: "")
+    monkeypatch.setattr(S.Sim, "_awaits_reply", lambda self, a: False)
+    monkeypatch.setattr(
+        S.Sim, "_turn_doing",
+        lambda self, a, held, say_ids: SL.VERBS.get(a["activity"], {}).get("words", {}).get("now", a["activity"].capitalize()),
+    )
+    monkeypatch.setattr(ST, "NOTHING_CHANGES", old_nothing)
+    monkeypatch.setattr(S, "NOTHING_CHANGES", old_nothing)
+    monkeypatch.setattr(SW, "UNHELD_ANSWER", old_unheld)
+    monkeypatch.setattr(S, "UNHELD_ANSWER", old_unheld)
+
+
+@pytest.fixture
 def no_displaced(monkeypatch):
     """Before 139 a rule step lost its slot without a displaced event. Preserve the old event ids for byte pins."""
     from asiimov.sim import Sim
@@ -41,6 +66,7 @@ def before_139(request):
     if request.param:
         request.getfixturevalue("no_displaced")
         request.getfixturevalue("no_engine_143")
+        request.getfixturevalue("no_engine_146")
     return request.param
 
 

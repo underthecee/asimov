@@ -21,6 +21,7 @@ class Ctx:
     tell: bool
     apart: bool
     where: tuple[str, ...]
+    settle: str | None = None
 
 
 def standing(f: Between, villager: int, body: int) -> bool:
@@ -37,6 +38,8 @@ def menu(ctx: Ctx) -> dict:
         return {"count": k} if k >= 2 else {}
     if ctx.kind == "come" and ctx.decided is None and not ctx.standing and not ctx.owed_come:
         return {"actions": ACTIONS, "where": list(ctx.where)}
+    if ctx.kind is None and ctx.settle and ctx.decided is None:
+        return {"settle": ctx.settle}
     return {}
 
 
@@ -44,6 +47,16 @@ def validate(out: dict | None, menu: dict, live: Ctx) -> tuple[str, object]:
     """Check the filed offer first, then current facts. A visit still needs world slot resolution."""
     out = out or {}
     visit = "action" in out or any(k in out for k in SLOTS)
+    if "settle" in out:
+        if visit or "count" in out or "settle" not in menu or out["settle"] not in ("no", "yes"):
+            return "refuse", "off_menu"
+        if out["settle"] == "no":
+            return "default", None
+        if live.apart:
+            return "refuse", "apart"
+        if not live.settle:
+            return "refuse", "short"
+        return "book", "settle"
     if "count" in out:
         if visit or "count" not in menu or live.kind not in ("give_now", "give_later") or live.decided != "yes":
             return "refuse", "off_menu"

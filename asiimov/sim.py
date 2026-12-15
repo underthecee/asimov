@@ -284,7 +284,7 @@ def offer_tail(who: str, give: dict, want: dict, family: str = "", choice: str =
 
 
 def offer_choice(held: str | None, why: str | None, name: str, give: dict, want: dict, given: int, refused: int,
-                 standing: str = OWE_NOTHING) -> str:
+                 standing: str = OWE_NOTHING, quote: bool = False) -> str:
     """What the listener's words go with: the answer its nature already gave this offer (`held`), or why nothing can
     change hands (`why`, in TALK_WHY's manner). The words choose nothing."""
     ask = offer_empty(give)
@@ -292,9 +292,14 @@ def offer_choice(held: str | None, why: str | None, name: str, give: dict, want:
         text = (f" You can't give {name} that, as {why}." if ask else f" You can't make this trade, as {why}.") \
             + " Tell them no."
     elif held == "yes":
-        text = (f" You have already made up your mind: you hand them {offer_side(want)} now." if ask else
-                " You have already made up your mind: you take it. The trade happens now: you hand them"
-                f" {offer_side(want)} and they hand you {offer_side(give)}.")
+        if ask:
+            text = f" You have already made up your mind: you hand them {offer_side(want)} now."
+        elif quote:
+            text = (f" You have already made up your mind: you accept these terms and offer them to {name} to"
+                    f" confirm. Nothing changes hands until {name} says yes.")
+        else:
+            text = (" You have already made up your mind: you take it. The trade happens now: you hand them"
+                    f" {offer_side(want)} and they hand you {offer_side(give)}.")
     elif held == "no":
         text = (" You have already made up your mind: you won't. Tell them no." if ask else
                 " You have already made up your mind: you turn it down. Tell them no.")
@@ -340,7 +345,8 @@ def deliberate_ask(offer, price: int = FOOD_PRICE) -> str:
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "145"  # universal dialogue deals (buy/sell/trade any good) & deal_quote confirmation asks
+ENGINE_VERSION = "146"  # coherent presence & deal counter-offers, stay preemption, declared settle & honest prompts
+# 145 = universal dialogue deals (buy/sell/trade any good) & deal_quote confirmation asks
 # 133 = Breach voids, a breach names the meeting clause it leaves void.
 # 132 = R4, a villager says back a newly booked promise while the conversation is still current.
 # 131 (automatic, main + 1 at merge; provisional, after held body = 130) = player symmetry, the player's own give pays what its body owes; Steering 2026-12-11 16:15Z (plan/three-cores-steering.md), keyed on nothing, after part B (whose rule Steering made general at 16:13Z, however the give arose). The player's give, by chip or by a typed line the `hands` reading reads as a gift made now, of a good its body owes the one it hands it to is paid toward that debt as a villager's is (Contracts._pay): the debt `settle` would pick of that good; partial payments add up; what is past it is a gift. A typed give of exactly what `settle` would hand stays that settle (typed-acts' rule, Steering 2026-12-10 14:52Z), its outcome as before. A line read as paying something back (`owed` yes) still moves nothing (its read failed). The listener's answer says what paid the debt, in the ledger's words (sim_typed.gift_said: how much, toward which promise's goods, what is still owed, what past it is a gift): a typed give's, a typed settle's (its tail said "handed you" before) and a chip's that the words after it speak of. invariants.Debts follows two-way clauses and broken promises to come too, so Debts.settle is settle's pick from the log: paid_violations holds a typed give of exactly settle's goods to that settle, and typed_violations leaves a paid give's ledger rule to it. Part B's first cut kept a held body's give a gift.
@@ -815,8 +821,9 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 known += self._open_tells(a, sp) + self._ended_tells(a, sp) + self._come_facts(f, a, sp)
                 asks = tell_ask(sp["name"], len(telling) if spent else 0)
             known += self._pending_ask_fact(f, a, sp)
+            known += self._movement_context(a, sp)
             free = len(known) + len(asks)
-            if self._declaring() and "move" not in occ and "dialogue_deal" not in occ and parents:
+            if self._declaring() and "move" not in occ and "dialogue_deal" not in occ and not off and parents:
                 view["declare"] = self._declare_view(a, sp, occ, parents[0], {}, f)
             if off:  # deal-1: a keyed offer. Its answer is made already (the roll when it landed); what can still
                 # stop it is checked here, live, from the state the prompt shows, and the mind only words it
@@ -891,6 +898,10 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 ledger.extend(self._tw_unheld_said(f, a, sp))
                 note = UNHELD_ANSWER.get(occ["unheld"], "")
                 choice = "".join(" " + x for x in ledger) + note + NOTHING_CHANGES
+            elif "settle_ask" in occ:
+                ledger_in = True
+                ledger = self._ledger_said(f, a, sp)
+                choice = "".join(" " + x for x in ledger) + ("" if "settle" in view.get("declare", {}) else NOTHING_CHANGES)
             elif (dd := occ.get("dialogue_deal")):
                 why = dd.get("withheld") or self._offer_limit(sp, a, dd["gives"], dd["gets"], dialogue=True)
                 ans = "yes" if why is None and dd["answer"] == "yes" else "no"
@@ -908,7 +919,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 slot = True
                 ask = f"is offering {offer_side(dd['gives'])} for {offer_side(dd['gets'], yours=True)}"
                 choice = offer_choice(None if why is not None else dd["answer"], why_words, sp["name"],
-                                      dd["gives"], dd["gets"], rec["yes"], rec["no"], standing=st)
+                                      dd["gives"], dd["gets"], rec["yes"], rec["no"], standing=st, quote=True)
             elif move:  # talk-1: what is offered is decided here, from the state the prompt shows
                 answers, why, roll = (self._typed_buy_offer(a, sp, occ["detail"], price)
                                       if "interpret" in occ and move == BUY_MOVE else self._talk_offer(a, sp, move, price))
@@ -950,7 +961,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 ledger = self._ledger_said(f, a, sp)
                 if self._talk_params()["sayback"]:
                     ledger.extend(self._tw_unheld_said(f, a, sp))
-                choice = "".join(" " + x for x in ledger) + NOTHING_CHANGES
+                choice = "".join(" " + x for x in ledger) + ("" if "settle" in view.get("declare", {}) else NOTHING_CHANGES)
             elif self._talk_params()["typed"]:  # text-1: a typed line; only a held yes leaves `gives` to the reply
                 typed = True
                 why = self._talk_limit(a, sp, TALK_MOVES[TYPED_MOVE], None)
@@ -1328,6 +1339,28 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         for aid in self._order(t_ids):  # typed-acts: what the line was read as, and the act it sends, after the
             req, parents, prompt_tokens, data, land = reads[aid]  # tick's private decisions, in _order
             land(req, read[aid], _parse(read[aid]), data, parents, prompt_tokens)
+        if self._interp_now and self._talk_params()["acts"]:
+            now = {req.agent_id: (req, reply) for req, reply in
+                   zip(self._interp_now, dispatch(self.mind, self._interp_now, self.workers))}
+            assert len(now) == len(self._interp_now), "one line lands on a listener per tick"
+            self._interp_now.clear()
+            for aid in self._order(now):
+                req, reply = now[aid]
+                self._interp_land(req, reply, _parse(reply))
+            if self.decides or self.acts_decides:
+                d2_ids, a2_ids = sorted(self.decides), sorted(self.acts_decides)
+                a2_reqs = [x[0] for i in a2_ids for x in self.acts_decides[i]]
+                extra = iter(dispatch(self.mind, [self.decides[i][0] for i in d2_ids] + a2_reqs, self.workers))
+                decided2 = dict(zip(d2_ids, extra))
+                acted2 = {i: [(x, next(extra)) for x in self.acts_decides[i]] for i in a2_ids}
+                decides2, self.decides = self.decides, {}
+                self.acts_decides = {}
+                for aid in self._order(d2_ids):
+                    req, parents, prompt_tokens, data, apply = decides2[aid]
+                    apply(self._emit_mind(req, decided2[aid], data, parents, prompt_tokens), _parse(decided2[aid]))
+                acted2_rows = [x for aid in self._order(a2_ids) for x in acted2[aid]]
+                for (req, parents, prompt_tokens, data, apply), reply in acted2_rows:
+                    apply(self._emit_mind(req, reply, data, parents, prompt_tokens), _parse(reply))
         for aid in self._order(c_ids):  # choose-1: a villager's economic act, after the tick's decisions, in _order
             req, prompt_tokens, data, apply = chooses[aid]
             apply(req, chosen[aid], data, prompt_tokens)
@@ -1582,7 +1615,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             # while another call of its is in flight
             # free-body: a body a player holds free has no bedtime
             if (tick >= a["sleep_tick"] or a["needs"]["fatigue"] >= 1000) and not self._owes_answer(a) \
-                    and flight is None and not self._free(a) and not self._turn_pending(a):
+                    and not self._awaits_reply(a) and flight is None and not self._free(a) and not self._turn_pending(a):
                 if a["place"] == a["home"]:
                     self._sleep(a, occupancy)
                     self._branch[a["id"]] = "falling asleep"
@@ -1895,6 +1928,55 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             return "intent", a["intent"]["steps"][a["intent"]["i"]], a["intent"]
         return None, None, None
 
+    def _movement_context(self, a: dict, sp: dict) -> str:
+        """Pure truth of what will happen to `a`'s body right after replying (bedtime, unpreemptable errand, road halt,
+        or next scheduled destination) so `stay` / `carry_on` is never chosen blind."""
+        if not self._possessed(sp) or a["asleep"]:
+            return ""
+        tick, cur_dest, ov = self.state["tick"], self._dest(a), a["override"]
+
+        def to_place(place):
+            phrase = self._note_place(place, a, sp)
+            return "home" if phrase == "at home" else "to " + phrase[3:] if phrase.startswith("at ") else phrase
+
+        if (tick + 1 >= a["sleep_tick"] or a["needs"]["fatigue"] >= 1000) and not self._free(a):
+            if a["place"] == a["home"]:
+                return (" It is your bedtime; once you finish replying and no offer is waiting on them, you will"
+                        " go to sleep here (even if you pick stay).")
+            return (" It is your bedtime; once you finish replying and no offer is waiting on them, you will head"
+                    " home to sleep (even if you pick stay).")
+        g = agenda.guard_of(ov)
+        if g in (agenda.DISCRETIONARY, agenda.ROUTINE, agenda.BINDING):
+            dest = a["route"]["to"] if a["route"] is not None else self._step_activity(a, ov)[1]
+            if dest != cur_dest or a["route"] is not None:
+                return (f" You are on a task that will take you {to_place(dest)} right after you reply"
+                        " (picking stay cannot pause it).")
+            return ""
+        if a["route"] is not None:
+            return (f" You were on your way {to_place(a['route']['to'])}: picking carry_on resumes your walk there,"
+                    " while picking stay keeps you here to talk.")
+        it = a["intent"]
+        if g == agenda.HOLD and ov.get("do") != "stay":
+            dest, label = self._step_activity(a, ov)[1], "Your current step calls for going"
+        elif it is not None and 0 <= it["i"] < len(it["steps"]):
+            dest, label = self._step_activity(a, it["steps"][it["i"]])[1], "Your plan calls for going"
+        else:
+            hour = ((tick + 1) % TICKS_PER_DAY) * 10 // 60
+            activity = self._habit(a) if (tick + 1) % 6 == 0 or a["habit"] is None else a["habit"]
+            for b in a["plan"]:
+                if b["start_h"] <= hour < b["end_h"]:
+                    activity = b["activity"]
+            dest = self._place(a, activity)
+            if self._side() and "sources" in self.state:
+                side = self._side_pick(a, activity, dest, a.get("side"))
+                if side:
+                    dest = self._work()["sources"][side]["place"]
+            label = "Your schedule calls for going"
+        if dest != cur_dest:
+            return (f" {label} {to_place(dest)} next: picking carry_on lets you head there,"
+                    " while picking stay keeps you here to talk.")
+        return ""
+
     def _step_activity(self, a: dict, step: dict) -> tuple[str, str]:
         """What a step has the agent do, and where. Reads where its target is now (L2); no side effects."""
         do, t = step["do"], step["target"]
@@ -1957,6 +2039,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         else:
             (activity, place), parent = self._step_activity(a, step), holder["event"]
         if place != self._dest(a) and (a["id"] in self._spoken or self._owes_answer(a)
+                                       or self._awaits_reply(a)
                                        or step is None and self._turn_pending(a)
                                        or step is None and activity != "work" and self._wait_for_step(a)):
             # hold-2: a line typed to it while it stood in reach lands at this tick's fixed point. It doesn't set off
@@ -2260,6 +2343,9 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         if "unheld" in occ:
             view["occasion"]["unheld"] = occ["unheld"]
             parents.append(occ["unheld_event"])
+        if "settle_ask" in occ:
+            view["occasion"]["settle_ask"] = occ["settle_ask"]
+            parents.append(occ["settle_ask"])
         if occ["why"] == "spoken":  # say-3: its own kind, words and what it does next; no action menu
             self._request(a, "answer", view, parents, lambda eid, out, occ=occ: self._answer_line(a, occ, eid, out))
         else:
