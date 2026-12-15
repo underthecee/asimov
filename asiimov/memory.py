@@ -47,6 +47,10 @@ MOVE_ANSWER_LINE = 'For kind=answer: {"answer":"yes|no","says":"...","next":"sta
 # text-1 (plan/text-1-build-spec.md): a line typed with no chip may be given 1 food, where the villager already decided
 # it would (its private yes); `gives` only says whether the words ask for food. And the private decision's own kind.
 GIVES_ANSWER_LINE = 'For kind=answer: {"gives":"food|nothing","says":"...","next":"stay|carry_on|leave"}'
+# Concise, grounded reply guidance appended only to answer SCHEMA blocks (must omit "tell", "gives", and '"action"').
+ANSWER_NOTE = ("\nKeep says brief (under 140 chars, main point first). Unless a move is noted below,"
+               " stay and carry_on keep you here; do not ask to follow you elsewhere."
+               " Never invent recipes or paid chores; use they/them if unsure.")
 DECIDE_LINE = 'For kind=decide: {"answer":"yes|no"}'
 # think-1: the private decision thinks first; the engine reads only `answer`.
 THINK_DECIDE_LINE = 'For kind=decide: {"thought":"...","answer":"yes|no"}'
@@ -124,7 +128,7 @@ def schema_text(actions=None, answer: bool = False, move: bool = False, gives: b
             if agenda:
                 line += " Use aim_on only for a listed obligation. The aim ends when that side clears."
         first = "".join(f'"{k}":"{v}",' for k, v in states)
-        return SCHEMA.replace(DELIBERATE_LINE, line.replace("{", "{" + first, 1) + meaning, 1)
+        return SCHEMA.replace(DELIBERATE_LINE, line.replace("{", "{" + first, 1) + meaning, 1) + ANSWER_NOTE
     if actions is None:
         return SCHEMA
     return SCHEMA.replace(f'"action":"{E9_ACTIONS}"', '"action":"' + "|".join(actions) + '"', 1)

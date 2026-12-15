@@ -267,7 +267,7 @@ def test_engine_130_controls(tmp_path, monkeypatch, before_139):
     if before_139:
         assert digest(sandbox) == "58986e81045b88ab575f6bfc01a5d7a73dc836023834f659b327f573e0232334"
     else:
-        assert digest(sandbox) == "2cf0217bd689968c705fb41326cf9f57cba9f496cb0964999c3c7b48bd952813"
+        assert digest(sandbox) == "39f1f384f9694dab476ded5887cc8d5cf78336f3ca554a24bfa0520f2e1bc31c"
 
 
 def test_batch_and_live_start_the_same_world(tmp_path, monkeypatch):

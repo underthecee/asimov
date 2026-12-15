@@ -351,7 +351,7 @@ BRING_UNHELD = (" This request cannot be fulfilled or promised and made no new p
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "147"  # ground living/answer words, relative Day N anchoring & price inquiries
+ENGINE_VERSION = "148"  # departing living turns, role-grounded village goods, stay-here movement truth & concise replies
 # 146 = coherent presence & deal counter-offers, stay preemption, declared settle & honest prompts
 # 145 = universal dialogue deals (buy/sell/trade any good) & deal_quote confirmation asks
 # 133 = Breach voids, a breach names the meeting clause it leaves void.

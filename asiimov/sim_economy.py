@@ -49,13 +49,39 @@ class Economy:
         m = (seen["tick"] % TICKS_PER_DAY) * 10
         return f" When you were at the market at {m // 60:02d}:{m % 60:02d}, it had no food."
 
-    def _goods_prices_line(self) -> str:
-        """Village goods prices shown in `_economy` when `--goods` is enabled."""
+    def _goods_item_label(self, good: str, row: dict) -> str:
+        """One village good's price and maker role label in `_goods_prices_line`."""
+        return f"{good} {self._good_price(good)} coin ({row['maker']}s)"
+
+    def _goods_role_line(self, a: dict | None = None) -> str:
+        """Trade-grounded summary of allowed village goods and this villager's own role."""
         g = self._goods()
         if not g:
             return ""
-        prices = ", ".join(f"{k} {self._good_price(k)} coin" for k in sorted(g["items"]))
-        return f" Village goods prices: {prices}."
+        items = g["items"]
+        line = "; no other goods or ingredients exist."
+        if a is not None:
+            role = a["role"]
+            made = [k for k in sorted(items) if items[k]["maker"] == role]
+            used = [k for k in sorted(items) if items[k]["use"] == "work" and role in items[k]["users"]
+                    and items[k]["maker"] != role]
+            if made and used:
+                line += f" As a {role}, you make {'/'.join(made)} (using {'/'.join(used)}), not other trades' goods."
+            elif made:
+                line += f" As a {role}, you make {'/'.join(made)}, not other trades' goods."
+            elif used:
+                line += f" As a {role}, you use {'/'.join(used)} and make no goods."
+            elif role not in ("child", "elder"):
+                line += f" As a {role}, you make no goods."
+        return line
+
+    def _goods_prices_line(self, a: dict | None = None) -> str:
+        """Village goods prices, makers, and role truth shown in `_economy` when `--goods` is enabled."""
+        g = self._goods()
+        if not g:
+            return ""
+        prices = ", ".join(self._goods_item_label(k, g["items"][k]) for k in sorted(g["items"]))
+        return f" Village goods prices: {prices}{self._goods_role_line(a)}"
 
     def _economy(self, a: dict) -> str:
         """What any villager knows about making a living: what this role's work pays, and where food is
@@ -77,7 +103,7 @@ class Economy:
             s = f"Working at the {where} pays {WORK_WAGE} coin about every {hours} hours."
         # "open at all hours": at engine 6, 4B answered "wait" to 0.195 of deliberations, some citing a
         # closed market, which never exists (T1j).
-        return s + f" Food costs {self._price()} coin and is sold only at the market, which is open at all hours." + self._goods_prices_line()
+        return s + f" Food costs {self._price()} coin and is sold only at the market, which is open at all hours." + self._goods_prices_line(a)
 
     # ------------------------------------------------------------------ work and its yield
     def _harvest(self, a: dict) -> int:

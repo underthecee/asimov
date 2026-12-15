@@ -3,7 +3,7 @@ import pytest
 
 @pytest.fixture
 def days_from_0(monkeypatch, days_at_landing, tail_clip, met_by_record, no_record_lines, no_lately,
-                no_playtest_v3, no_displaced, no_engine_143, no_engine_147, no_engine_146):
+                no_playtest_v3, no_displaced, no_engine_143, no_engine_148, no_engine_147, no_engine_146):
     """Until contract-1b the engine's words named the world's first day "Day 0"; from it on, "Day 1"
     (claims.FIRST_DAY). That moved every prompt and so every log. A test that pins an earlier engine's bytes asks
     for the old count, and so shows that nothing else has moved since. Every such engine also filed notes under the
@@ -22,13 +22,25 @@ def no_engine_143(monkeypatch):
 
     monkeypatch.setattr(Sim, "_turn_pending", lambda self, a: False)
     monkeypatch.setattr(Sim, "_note_place", lambda self, place, viewer, other=None: f"at the {place}")
-    monkeypatch.setattr(Sim, "_goods_prices_line", lambda self: "")
+    monkeypatch.setattr(Sim, "_goods_prices_line", lambda self, a=None: "")
     monkeypatch.setattr(Sim, "_life_goods", lambda self, a: ())
     monkeypatch.setattr(Sim, "_do_buy", lambda self, a, eid, action, target: (self._buy(a, eid), None)[1])
 
 
 @pytest.fixture
-def no_engine_147(monkeypatch):
+def no_engine_148(monkeypatch):
+    """Before 148: departing living turns (`home`/`avoid` or `depth >= max_depth`) still held/waited to listen,
+    `_goods_prices_line` omitted makers and role truth, and `answer` schemas omitted `ANSWER_NOTE`."""
+    from asiimov import memory as M, sim as S, sim_living as SL
+
+    monkeypatch.setattr(SL.Living, "_turn_departs", lambda self, a, action, target, ctx, to: False)
+    monkeypatch.setattr(S.Sim, "_goods_item_label", lambda self, good, row: f"{good} {self._good_price(good)} coin")
+    monkeypatch.setattr(S.Sim, "_goods_role_line", lambda self, a=None: ".")
+    monkeypatch.setattr(M, "ANSWER_NOTE", "")
+
+
+@pytest.fixture
+def no_engine_147(monkeypatch, no_engine_148):
     """Before 147: living gifts/settles still spoke when gated, `another day` did not resolve relative `Day N`,
     price inquiries ran as stall-price offers, and `NOTHING_CHANGES`/`UNHELD_ANSWER`/`bring=unheld` had shorter tails."""
     from asiimov import interpret as I, sim as S, sim_interpret as SI, sim_living as SL, sim_twoway as SW, sim_typed as ST
@@ -114,6 +126,7 @@ def before_139(request):
     if request.param:
         request.getfixturevalue("no_displaced")
         request.getfixturevalue("no_engine_143")
+        request.getfixturevalue("no_engine_148")
         request.getfixturevalue("no_engine_147")
         request.getfixturevalue("no_engine_146")
     return request.param
