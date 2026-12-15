@@ -138,6 +138,8 @@ def schema_for(req: MindRequest) -> dict:
             from .interpret import DAY, HOUR
             for k, values in (("action", menu["actions"]), ("day", DAY), ("hour", HOUR), ("where", menu["where"])):
                 props[k] = {"type": "string", "enum": list(values)}
+        if "settle" in menu:
+            props["settle"] = {"type": "string", "enum": ["no", "yes"]}
         rest = list(base["required"])  # says, next
         if tell:  # relay-3: `asks` isn't the villager's to write; the mind puts it into the reply (LLMMind._asked)
             rest.insert(0 if menu or claim_rules.TELL_BEFORE_SAYS else rest.index("says") + 1, "tell")

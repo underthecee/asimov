@@ -213,6 +213,8 @@ class StubMind:
         if "actions" in menu:
             from .interpret import DAY, HOUR
             out.update(action="none", day=DAY[0], hour=HOUR[0], where=menu["where"][0])
+        if "settle" in menu:
+            out["settle"] = "no"
         if menu and "agenda" in v:
             out["aim"] = ""
             if v["agenda"]:

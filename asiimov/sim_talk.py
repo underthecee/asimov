@@ -715,6 +715,8 @@ class Talk:
                                          "until": self.state["tick"] + ASK_WAIT_TICKS, "line": occ["event"],
                                          "price": deal["price"], "paid": paid, "gift": gift,
                                          "decided": deal.get("decided"), "quote": quote_line(deal["price"], paid)})
+        if self._halted(t):
+            self._halt(t, ASK_WAIT_TICKS, [qid])
 
     def _quote_settle(self, x: dict, t: dict, q: dict, yes: int | None, cite: list) -> int:
         """two-step buy: the player's answer to `x`'s quote. A yes is the sale, checked again now (both together,
@@ -746,6 +748,8 @@ class Talk:
                                          "until": self.state["tick"] + ASK_WAIT_TICKS, "line": occ["event"],
                                          "gives": deal["gives"], "gets": deal["gets"], "decided": deal.get("decided"),
                                          "quote": deal_quote_line(deal["gives"], deal["gets"])})
+        if self._halted(t):
+            self._halt(t, ASK_WAIT_TICKS, [qid])
 
     def _deal_quote_settle(self, x: dict, t: dict, q: dict, yes: int | None, cite: list) -> int:
         """Settle a player's answer to `x`'s `deal_quote`: yes executes the two-sided transfer in one `deal`,
@@ -1078,6 +1082,16 @@ class Talk:
         return bool(occ) and occ["why"] == "spoken" and self.state["tick"] - occ["tick"] <= LISTEN_TICKS \
             and self._spoken_left(a) and not self._possessed(a)
 
+    def _awaits_reply(self, a: dict) -> bool:
+        """True while a holds a standing ask waiting on a player still near it and awake."""
+        p = self.state.get("player")
+        if p is None or a["id"] == p["agent"] or a["asleep"]:
+            return False
+        b = self.state["agents"][p["agent"]]
+        tick = self.state["tick"]
+        return (not b["asleep"] and self._near(a, b)
+                and any(q["asker"] == a["id"] and q["until"] > tick for q in p.get("asks", [])))
+
     def _talk_guard(self, a: dict) -> frozenset:
         """The speakers `a` may not give to now: those whose line to it is within its talk window (say-1)."""
         tick = self.state["tick"]
@@ -1090,7 +1104,7 @@ class Talk:
         from .interpret import OFF_LIST, places
         by, to = a["id"], sp["id"]
         p = self._talk_params()
-        kind, n, decided, where = None, 1, None, ()
+        kind, n, decided, where, settle = None, 1, None, (), None
         if (self.events[sid].kind == "said" and f.body == to and by != to and "withheld" not in deal
                 and self.state["player"]["event"] == self._tw_hold(sid)):
             if occ.get("move") == TYPED_MOVE and "interpret" in occ and "decided" in deal:
@@ -1107,8 +1121,15 @@ class Talk:
                 where = tuple(p for p in places(sp["name"], a["name"], self.map["places"]) if p != OFF_LIST)
                 if any(e.kind == "mind_decide" and sid in e.parents for e in self.events[sid + 1:]):
                     decided = "no"
+            elif (not deal and "unheld" not in occ and "bring" not in occ and "come_asked" not in occ
+                  and ("settle_ask" in occ or self._plain_line(a, sid) or self._gift_line(a, sid))
+                  and self._contract_params() is not None and not sp["asleep"] and self._owes(a, to)):
+                what = self._settle_what(a, to)
+                if what is not None and self._has(a, what):
+                    settle = offer_side(what)
         return declare.Ctx(kind, n, a["inv"]["food"], p["min_food"], min(3, self._contract_params()["max_food"]),
-                           decided, declare.standing(f, by, to), bool(comes_owed(f, by, to)), tell, apart, where)
+                           decided, declare.standing(f, by, to), bool(comes_owed(f, by, to)), tell, apart, where,
+                           settle=settle)
 
     def _declare_view(self, a, sp, occ, sid, deal, f):
         return declare.menu(self._declare_ctx(a, sp, occ, sid, deal, f, self._apart(a, sp)))
@@ -1132,7 +1153,8 @@ class Talk:
                 self._tw_book([draft["clause"]], [*self.events[occ["decision"]].parents, occ["decision"]],
                               draft["r3"], proposed=1)
             return
-        act = "promise" if draft else "give" if "count" in out and "action" not in out else "come"
+        act = ("settle" if "settle" in out else "promise" if draft
+               else "give" if "count" in out and "action" not in out else "come")
         data = {"by": by, "to": to, "line": sid, "act": act}
         if act == "come":
             data["read"] = {k: out.get(k) for k in declare.SLOTS}
@@ -1147,7 +1169,10 @@ class Talk:
         if result == "refuse":
             data["refused"] = value
         did = self._emit("declared", "rule", by, data, [eid, rid])
-        if live.kind == "give_now" and live.decided == "yes":
+        if act == "settle":
+            if result == "book":
+                self._settle_act(a, did, to)
+        elif live.kind == "give_now" and live.decided == "yes":
             occ["declared"] = did
             if result == "book":
                 occ["count"] = value
@@ -1238,6 +1263,8 @@ class Talk:
         elif gives == "food":
             self._settle_talk(a, occ, eid, "yes", decided=typed["decided"], typed=True)
         nxt = (out or {}).get("next")
+        if nxt != "stay" and not (nxt == "leave" and isinstance(occ.get("who"), int)):
+            return
         if (grant := self._agenda_take(a, "answer")) is None:
             return  # An answer may replace a talk hold only.
         if nxt == "stay":
@@ -1346,6 +1373,8 @@ class Talk:
         qid = self._emit("ask", "rule", a["id"], {"action": action, "to": t["id"], **terms}, [eid])
         asks.append({"asker": a["id"], "action": action, "event": qid, "src": eid,
                      "until": self.state["tick"] + ASK_WAIT_TICKS, **terms})
+        if self._halted(a):
+            self._halt(a, ASK_WAIT_TICKS, [qid])
         return qid
 
     def _settle_ask(self, q: dict, yes: int | None, parents=()) -> int:

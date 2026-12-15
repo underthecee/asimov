@@ -19,7 +19,7 @@ from .memory import prompt_hash, tokens
 from .minds import MindReply, MindRequest, due_reply
 from .sim_base import TICKS_PER_DAY, offer_side
 from .sim_deals import OFFERS_PER_DAY
-from .sim_talk import BUY_MOVE, DEAL_MOVE, DEAL_QUOTE, LINE_ATTEMPTS, TYPED_MOVE, buy_words
+from .sim_talk import BUY_MOVE, DEAL_MOVE, DEAL_QUOTE, LINE_ATTEMPTS, SELL_TO, TYPED_MOVE, buy_words
 from .sim_typed import GIVES, YESNO_ASKS, typed_gift
 
 LAND_TICKS = 2  # a shadow reading lands this many ticks after its line: time enough to come back off the path
@@ -98,12 +98,15 @@ class Interpret:
     def _deal_prices(self) -> dict[str, int]:
         return {"food": self._price(), **{g: self._good_price(g) for g in (self._goods() or {}).get("items", {})}}
 
-    def _interp_file(self, speaker: dict, listener: dict, eid: int, line: str, attempt: int, agent: int, tapped=None):
+    def _interp_file(self, speaker: dict, listener: dict, eid: int, line: str, attempt: int, agent: int, tapped=None,
+                     record_said: bool = True):
         """Build the prompt at the time of the line and file it for this commit or for _interp_fly."""
         tick = self.state["tick"]
         names = {a["id"]: a["name"] for a in (speaker, listener)}
-        before = [(names[who], words) for who, words in
-                  self.state.get("interp_lines", {}).get(self._interp_pair(speaker, listener), [])]
+        history = self.state.get("interp_lines", {}).get(self._interp_pair(speaker, listener), [])
+        if not record_said and history and history[-1] == [speaker["id"], line]:
+            history = history[:-1]
+        before = [(names[who], words) for who, words in history]
         where = places(speaker["name"], listener["name"], {k for k in PLACE_WORDS if k in self.map["places"]})
         m = (tick % TICKS_PER_DAY) * 10
         now = f"{day_name(tick, TICKS_PER_DAY)}, {m // 60:02d}:{m % 60:02d}"
@@ -121,7 +124,8 @@ class Interpret:
             if tapped and self._talk_params()["acts"]:
                 view["interpret"]["tapped"] = tapped
         req = MindRequest("interpret", agent, tick, prompt, prompt_hash(prompt), view, attempt=attempt)
-        self._interp_said(speaker, listener, line)
+        if record_said:
+            self._interp_said(speaker, listener, line)
         if wide:
             self._interp_now.append(req)  # same commit as hands, before the listener can answer
             return
@@ -209,6 +213,12 @@ class Interpret:
                 return self._tw_unheld(a, t, "request", sid, rid)
             if not occ or occ.get("event") != sid:
                 return self._tw_unheld(a, t, "busy", sid, rid)
+            if self._asking(t, a["id"]):
+                q = next((x for x in self.state["player"].get("asks", []) if x["asker"] == t["id"]), None)
+                if q is not None and q["action"] in ("trade", SELL_TO, DEAL_QUOTE):
+                    self._settle_ask(q, 0, [rid])
+                else:
+                    return self._tw_unheld(a, t, "busy", sid, rid)
             give, want = sides
             key = canonical({"g": give, "w": want})
             why = self._offer_limit(a, t, give, want, dialogue=True)
@@ -251,9 +261,23 @@ class Interpret:
             if n.isdigit() and 1 <= int(n) <= min(3, self._contract_params()["max_food"]):
                 expected = {**expected, "count": n}
         if act != expected:
+            if (self._declaring() and act.get("act") == "asks" and act.get("by") == "listener"
+                    and act.get("when") == "now" and not a["asleep"] and self._owes(t, a["id"])):
+                owed = self._settle_what(t, a["id"])
+                if owed and act.get("what") in owed and self._has(t, owed):
+                    if not occ or occ.get("event") != sid or self._asking(t, a["id"]):
+                        return self._tw_unheld(a, t, "busy", sid, rid)
+                    occ["settle_ask"] = rid
+                    return
             return self._tw_unheld(a, t, "request", sid, rid)
         if not occ or occ.get("event") != sid:
             return self._tw_unheld(a, t, "busy", sid, rid)
+        if self._asking(t, a["id"]):
+            q = next((x for x in self.state["player"].get("asks", []) if x["asker"] == t["id"]), None)
+            if buy and q is not None and q["action"] in ("trade", SELL_TO, DEAL_QUOTE):
+                self._settle_ask(q, 0, [rid])
+            else:
+                return self._tw_unheld(a, t, "busy", sid, rid)
         occ.update(move=move, interpret=rid)
         if buy:
             occ["price"] = price

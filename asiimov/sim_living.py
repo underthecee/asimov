@@ -1286,7 +1286,8 @@ class Living:
         alive = self._alive(a)
         # one responder a line: its own turn waits while a line said to it or by it is fresh, or its answer is owed
         if cause is None and alive and cfg["triggers"] != "none" and lf["turns"] < cfg["max_turns"] \
-                and tick >= lf["next_turn"] and not self._in_exchange(a, "once") and (a["occasion"] or {}).get("why") != "spoken":
+                and tick >= lf["next_turn"] and not self._in_exchange(a, "once") \
+                and (a["occasion"] or {}).get("why") != "spoken" and not self._awaits_reply(a):
             if lf["arrived"] is not None:
                 arr, lf["arrived"] = lf["arrived"], None
                 held = self.state.get("player", {}).get("agent")  # living-3: "you are with them now" holds as said:
@@ -1381,7 +1382,7 @@ class Living:
                   if fired is not None else "",
                   "step": detail, "tension": detail or "", "want": detail or "", "aim": detail or "",
                   "beat": "time has passed, and it is your turn to decide what to do next"}[cause]
-        doing = VERBS.get(a["activity"], {}).get("words", {}).get("now", a["activity"].capitalize())
+        doing = self._turn_doing(a, held, say_ids)
         clauses = {**action_clauses(self._price()), **TURN_CLAUSES}
         if self._declaring():
             limits = {k: self._give_cap(a, k) for k in GIVES if k in offer}
@@ -1410,6 +1411,12 @@ class Living:
                "re": parents[0] if cause == "spoken" else None, "do": detail if cause == "trigger" else "",
                **({"reserved": res.id} if cause == "step" else {}), "fired": fired}
         self.lives.append((a["id"], *self._life_file(a, "turn", view, situation, parents, {"ctx": ctx})))
+
+    def _turn_doing(self, a: dict, held: int | None, say_ids: list) -> str:
+        """Current activity label for `turn` prompts; during talk stay-holds toward the player, say Talking with <name>."""
+        if (a["override"] or {}).get("talk") and a["override"].get("do") == "stay" and held is not None and held in say_ids:
+            return f"Talking with {self.state['agents'][held]['name']}"
+        return VERBS.get(a["activity"], {}).get("words", {}).get("now", a["activity"].capitalize())
 
     def _turn_apply(self, a: dict, eid: int, out: dict | None, ctx: dict):
         out = out or {}
