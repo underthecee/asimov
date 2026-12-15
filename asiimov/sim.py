@@ -47,7 +47,7 @@ from .contracts import (HAND_NOW, HELD_NO, HELD_NO_OWING, KEPT_LINES, OWE_CLAIME
                         PLAN_PLACES, Contracts, later_ok, paid_ahead)
 from .facts import goods_owed
 from .events import Event, canonical
-from .goods import DEFAULTS as GOODS_DEFAULTS, assign_jobs, carried as goods_carried, check as goods_check, ordered as goods_ordered
+from .goods import DEFAULTS as GOODS_DEFAULTS, assign_jobs, carried as goods_carried, check as goods_check, count_words as goods_count_words, ordered as goods_ordered
 from .sim_work import Work
 from .sim_typed import NOTHING_CHANGES, Typed, gift_said
 from .memory import (NAMED_KINDS, REFLECT_ASK, _fit_count, assemble_decide, assemble_prompt, days_named, is_bare_value, known_people, named_people, own_today, prompt_hash,
@@ -1459,7 +1459,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         items = (self._goods() or {}).get("items", {})
         for g in sorted(items):
             if g in stall:
-                parts.append(f"{stall[g]['stock']} {g} at {self._good_price(g)} coin")
+                parts.append(f"{goods_count_words(g, stall[g]['stock'])} at {self._good_price(g)} coin")
         return f" The market has {', '.join(parts)}."
 
     def _situation(self, a: dict, view: dict, kind: str, tail: str = "", free: int = 0) -> str:
@@ -1479,8 +1479,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             base_mkt = f" The market has {view['market_food']} food at {self._price()} coin."
             mkt = self._market_stall_line(view)
             rest += mkt
-            if kind == "answer":
-                stall_extra = max(0, len(mkt) - len(base_mkt))
+            stall_extra = max(0, len(mkt) - len(base_mkt))
         if kind == "deliberate":
             if a["inv"]["coin"] < self._price():
                 rest += NO_COIN_LINE

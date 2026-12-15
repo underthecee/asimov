@@ -14,7 +14,7 @@ from test_engine_148 import ScriptedMind
 from test_engine_149 import _hold_at, _v2_world
 
 
-def _possess_pair(check: Checker, sim: Sim, min_food: int = 0, min_coin: int = 0):
+def _possess_pair(check: Checker, sim: Sim, min_food: int = 0, min_coin: int = 0, min_peers: int = 1):
     """Find an awake adult pair standing together cleanly and possess the first without raw override edits."""
     t = sim.state["tick"]
     ag = sim.state["agents"]
@@ -23,14 +23,13 @@ def _possess_pair(check: Checker, sim: Sim, min_food: int = 0, min_coin: int = 0
             continue
         if a["inv"]["food"] < min_food or a["inv"]["coin"] < min_coin:
             continue
-        b = next(
-            (o for o in ag if o["id"] != a["id"] and o["role"] != "child" and not o["asleep"]
-             and o["place"] == a["place"] and o["route"] is None and o["sleep_tick"] > t + 12),
-            None,
-        )
-        if b is not None:
+        peers = [
+            o for o in ag if o["id"] != a["id"] and o["role"] != "child" and not o["asleep"]
+            and o["place"] == a["place"] and o["route"] is None and o["sleep_tick"] > t + 12
+        ]
+        if len(peers) >= min_peers:
             assert check.step([{"kind": "possess", "agent": a["id"]}]) == []
-            return a, b
+            return a, peers[0]
     pytest.fail("no awake co-located pair found")
 
 
@@ -193,19 +192,25 @@ def test_direct_player_chip_gift_wakes_high_threshold_recipient(tmp_path, action
 
 def test_direct_player_gift_preserves_low_threshold_and_ignores_non_chip_cases(tmp_path):
     _, sim, check = _v2_world(tmp_path, ScriptedMind(), seed=17, agents=25, possess=None)
-    me, recipient = _possess_pair(check, sim, min_food=3, min_coin=10)
+    me, recipient = _possess_pair(check, sim, min_food=3, min_coin=10, min_peers=5)
     recipient["cognition"]["deliberation_threshold"] = 0
     recipient["occasion"] = None
     recipient["noticed"] = {"day": sim.state["tick"] // TICKS_PER_DAY, "ids": [o["id"] for o in sim.state["agents"]]}
     expected_sal = 400 + recipient["traits"]["agreeableness"] // 4
+    assert expected_sal < 750
     n0 = len(sim.events)
     assert check.step([{"kind": "act", "action": "give_food", "target": recipient["id"]}]) == []
-    if recipient["occasion"] is not None:
-        assert recipient["occasion"]["why"] == "gift" and recipient["occasion"]["salience"] == expected_sal
-    else:
-        trig = next(e for e in sim.events[n0:]
-                    if e.kind == "trigger" and e.actor == recipient["id"] and e.data.get("kind") == "gift")
+    trig = next(
+        (e for e in sim.events[n0:]
+         if e.kind == "trigger" and e.actor == recipient["id"] and e.data.get("kind") == "gift"),
+        None,
+    )
+    if trig is not None:
         assert trig.data["pressure"] == expected_sal
+        assert recipient["occasion"] is None
+    else:
+        assert recipient["occasion"] is not None
+        assert recipient["occasion"]["why"] == "gift" and recipient["occasion"]["salience"] == expected_sal
 
     # Typed speech gift (`mind_interpret`) must NOT trigger _direct_player_gift boost.
     t = sim.state["tick"]
@@ -245,12 +250,24 @@ def test_direct_player_gift_preserves_low_threshold_and_ignores_non_chip_cases(t
          and not o["asleep"] and o["place"] == me["place"] and o["route"] is None and o["sleep_tick"] > t + 8),
         None,
     )
-    if spoken_rec is not None:
-        spoken_rec["cognition"]["deliberation_threshold"] = 950
-        spoken_rec["occasion"] = {"why": "spoken", "salience": 500, "who": me["id"], "event": 0,
-                                  "detail": "hi", "tick": sim.state["tick"]}
-        assert check.step([{"kind": "act", "action": "give_food", "target": spoken_rec["id"]}]) == []
-        assert spoken_rec["occasion"]["why"] == "spoken"
+    assert spoken_rec is not None
+    spoken_rec["cognition"]["deliberation_threshold"] = 950
+    spoken_rec["occasion"] = {"why": "spoken", "salience": 500, "who": me["id"], "event": 0,
+                              "detail": "hi", "tick": sim.state["tick"]}
+    n2 = len(sim.events)
+    assert check.step([{"kind": "act", "action": "give_food", "target": spoken_rec["id"]}]) == []
+    assert any(
+        e.kind == "mind_answer" and e.actor == spoken_rec["id"]
+        for e in sim.events[n2:]
+    )
+    assert any(
+        e.kind == "reply" and e.actor == spoken_rec["id"] and e.data.get("with") == me["id"]
+        for e in sim.events[n2:]
+    )
+    assert not any(
+        e.kind == "trigger" and e.actor == spoken_rec["id"] and e.data.get("kind") == "gift"
+        for e in sim.events[n2:]
+    )
 
     # NPC-to-NPC gift & non-living world leave salience unboosted.
     other_giver = recipient
@@ -262,6 +279,8 @@ def test_direct_player_gift_preserves_low_threshold_and_ignores_non_chip_cases(t
 
     plain = Sim(1, 10, StubMind())
     p_me, p_other = plain.state["agents"][0], plain.state["agents"][1]
+    plain.step([{"kind": "possess", "agent": p_me["id"]}])
+    assert plain.state["player"]["agent"] == p_me["id"] and plain._life() is None
     assert sim._direct_player_gift("gift", 0, None) is False
     act_e = plain._emit("act", "player", p_me["id"], {"action": "give_food", "target": p_other["id"]})
     rec_e = plain._receipt(p_me, act_e, "give_food", True, "gave", extra={"to": p_other["id"], "food": 1})
@@ -272,44 +291,58 @@ def test_direct_player_gift_preserves_low_threshold_and_ignores_non_chip_cases(t
 # Pillar 4: Market stall goods stock & role usage in prompts
 # ---------------------------------------------------------------------------
 
-def test_market_stall_line_and_answer_here_budget(tmp_path):
+def test_market_stall_line_and_here_budget_all_kinds(tmp_path):
     _, sim, _ = _v2_world(tmp_path, ScriptedMind(), seed=17, agents=25, possess=None)
     ag = sim.state["agents"]
     kaluan = ag[5]
     _hold_at(sim, kaluan["id"], "market")
-    for idx in range(6, 20):
-        _hold_at(sim, ag[idx]["id"], "market")
-    sim.state["goods_stall"]["tools"]["stock"] = 13
+    for o in ag:
+        if o["id"] != kaluan["id"]:
+            _hold_at(sim, o["id"], "market")
+    sim.state["goods_stall"]["tools"]["stock"] = 1
+    sim.state["goods_stall"]["remedy"]["stock"] = 13
+    sim.state["goods_stall"]["wood"]["stock"] = 22
     occ = {"market": sorted(a["id"] for a in ag if a["place"] == "market")}
     view = sim._view(kaluan, occ)
     line = sim._market_stall_line(view)
-    assert "food at" in line and "13 tools at" in line and "wood at" in line and "remedy at" in line
+    assert "food at" in line
+    assert "1 tool at" in line and "1 tools at" not in line
+    assert "13 remedies at" in line and "22 wood at" in line
     assert sim._market_stall_line({**view}) == line
     no_mkt = dict(view)
     no_mkt.pop("market_food", None)
     assert sim._market_stall_line(no_mkt) == ""
 
-    with_stall = sim._situation(kaluan, json.loads(json.dumps(view)), "answer", " Hello.", free=sim._answer_goods_free(kaluan))
-    assert "13 tools at" in with_stall
-    saved_stall = sim.state.pop("goods_stall")
-    food_only = sim._situation(kaluan, json.loads(json.dumps(view)), "answer", " Hello.", free=sim._answer_goods_free(kaluan))
-    sim.state["goods_stall"] = saved_stall
-    assert sim._market_stall_line(view) == line
-    assert "tools at" not in food_only
-    shown_with = with_stall.split("Here: ")[1].split(".")[0]
-    shown_without = food_only.split("Here: ")[1].split(".")[0]
-    assert shown_with.count(",") >= shown_without.count(",")
+    cases = [
+        ("answer", " Hello.", sim._answer_goods_free(kaluan), view),
+        ("plan", "", 0, view),
+        ("reflect", "", 0, view),
+        ("deliberate", "", 0, {**view, "offer": sim._offer(kaluan, view)}),
+    ]
+    for kind, tail, free, v in cases:
+        with_stall = sim._situation(kaluan, json.loads(json.dumps(v)), kind, tail, free=free)
+        assert "1 tool at" in with_stall and "13 remedies at" in with_stall
+        saved_stall = sim.state.pop("goods_stall")
+        food_only = sim._situation(kaluan, json.loads(json.dumps(v)), kind, tail, free=free)
+        sim.state["goods_stall"] = saved_stall
+        assert "remedies at" not in food_only
+        shown_with = with_stall.split("Here: ")[1].split(".")[0]
+        shown_without = food_only.split("Here: ")[1].split(".")[0]
+        assert shown_with == shown_without
+        if kind in ("plan", "reflect"):
+            assert " others" in shown_without  # confirms budget was actively constraining Here:
 
 
-def test_decide_prompt_shows_stall_stock_and_role_usage_within_lint_contract(tmp_path):
+def test_decide_prompt_shows_stall_stock_only_at_market_and_role_usage_within_lint_contract(tmp_path):
     _, sim, _ = _v2_world(tmp_path, ScriptedMind(), seed=17, agents=25, possess=0)
     ag = sim.state["agents"]
     me = ag[0]
     trader = next(a for a in ag if a["id"] != me["id"] and a["role"] == "trader")
     crafter = next(a for a in ag if a["id"] != me["id"] and a["role"] == "crafter")
     guard = next(a for a in ag if a["id"] != me["id"] and a["role"] == "guard")
+    healer = {**trader, "role": "healer", "place": "plaza"}
 
-    sim.state["goods_stall"]["tools"]["stock"] = 13
+    sim.state["goods_stall"]["tools"]["stock"] = 1
     sim.state["goods_stall"]["remedy"]["stock"] = 0
     rec_tools = {
         "act": "offers_sale", "by": "speaker", "what": "tools", "count": "1",
@@ -318,23 +351,43 @@ def test_decide_prompt_shows_stall_stock_and_role_usage_within_lint_contract(tmp
     }
     rec_rem = {**rec_tools, "what": "remedy"}
 
-    p_trader, _ = sim._decide_prompt(trader, me, None, None, [True, False], rec_tools)
-    assert f"1 tool costs {sim._good_price('tools')} coin at the stall." in p_trader
-    assert "The stall has 13 tools in stock." in p_trader
-    assert "You use tools at work." in p_trader
-    assert not acts.prompt_faults(p_trader, rec_tools, me["name"], trader["name"], "Buy my tool for 2 coin?")
+    trader["place"] = "market"
+    p_trader_mkt, _ = sim._decide_prompt(trader, me, None, None, [True, False], rec_tools)
+    assert f"1 tool costs {sim._good_price('tools')} coin at the stall." in p_trader_mkt
+    assert "The stall has 1 tool in stock." in p_trader_mkt
+    assert "The stall has 1 tools" not in p_trader_mkt
+    assert "You use tools at work." in p_trader_mkt
+    assert not acts.prompt_faults(p_trader_mkt, rec_tools, me["name"], trader["name"], "Buy my tool for 2 coin?")
 
+    sim.state["goods_stall"]["tools"]["stock"] = 13
+    p_trader_mkt13, _ = sim._decide_prompt(trader, me, None, None, [True, False], rec_tools)
+    assert "The stall has 13 tools in stock." in p_trader_mkt13
+
+    trader["place"] = "plaza"
+    p_trader_plaza, _ = sim._decide_prompt(trader, me, None, None, [True, False], rec_tools)
+    assert f"1 tool costs {sim._good_price('tools')} coin at the stall." in p_trader_plaza
+    assert "The stall has" not in p_trader_plaza
+    assert "You use tools at work." in p_trader_plaza
+
+    crafter["place"] = "market"
     p_crafter, _ = sim._decide_prompt(crafter, me, None, None, [True, False], rec_tools)
     assert "The stall has 13 tools in stock." in p_crafter
     assert "You make tools." in p_crafter
 
+    guard["place"] = "market"
     p_guard_tools, _ = sim._decide_prompt(guard, me, None, None, [True, False], rec_tools)
     assert "The stall has 13 tools in stock." in p_guard_tools
     assert "You do not use tools at work." in p_guard_tools
 
-    p_guard, _ = sim._decide_prompt(guard, me, None, None, [True, False], rec_rem)
-    assert "The stall has no remedy in stock." in p_guard
-    assert "You make remedy." not in p_guard
+    guard["place"] = "market"
+    p_guard_rem, _ = sim._decide_prompt(guard, me, None, None, [True, False], rec_rem)
+    assert "The stall has no remedies in stock." in p_guard_rem
+    assert "You make" not in p_guard_rem
+
+    healer["place"] = "plaza"
+    p_healer_plaza, _ = sim._decide_prompt(healer, me, None, None, [True, False], rec_rem)
+    assert "The stall has" not in p_healer_plaza
+    assert "You make remedies." in p_healer_plaza
 
 
 # ---------------------------------------------------------------------------

@@ -583,18 +583,21 @@ class Talk:
         t["talk_private"] = held
 
     def _deal_good_extra(self, t: dict, g: str, row: dict) -> str:
-        """Stall stock and role-use facts for good `g` in `_decide_prompt` (engine facts only, no player words)."""
+        """Stall stock (when at the market) and role-use facts for good `g` in `_decide_prompt` (engine facts only, no player words)."""
         out = ""
-        stall = (self.state.get("goods_stall") or {}).get(g)
-        if stall is not None:
-            st_n = stall["stock"]
-            out += f"The stall has {st_n} {g} in stock. " if st_n > 0 else f"The stall has no {g} in stock. "
+        label = bare(g)
+        if t["place"] == "market":
+            stall = (self.state.get("goods_stall") or {}).get(g)
+            if stall is not None:
+                st_n = stall["stock"]
+                out += (f"The stall has {count_words(g, st_n)} in stock. " if st_n > 0
+                        else f"The stall has no {label} in stock. ")
         if row.get("maker") == t["role"]:
-            out += f"You make {g}. "
+            out += f"You make {label}. "
         elif row.get("use") == "work" and t["role"] in row.get("users", ()):
-            out += f"You use {g} at work. "
+            out += f"You use {label} at work. "
         elif row.get("use") == "work":
-            out += f"You do not use {g} at work. "
+            out += f"You do not use {label} at work. "
         return out
 
     def _decide_prompt(self, t: dict, sp: dict, move: str | None, price, facts: list,
