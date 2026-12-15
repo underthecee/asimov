@@ -44,7 +44,7 @@ from dataclasses import asdict, replace
 from . import agenda, calls, claims as claim_rules
 from .claims import ASKS_HEAR, COME_STATE, RELAY, asks_come, come_state, SHOWN_ANSWER, SHOWN_DAY, cut as cut_quote, line as claim_line, said as claim_said, words as claim_words
 from .contracts import (HAND_NOW, HELD_NO, HELD_NO_OWING, KEPT_LINES, OWE_CLAIMED, OWE_LINES, OWE_NOTHING,
-                        Contracts, later_ok, paid_ahead)
+                        PLAN_PLACES, Contracts, later_ok, paid_ahead)
 from .facts import goods_owed
 from .events import Event, canonical
 from .goods import DEFAULTS as GOODS_DEFAULTS, assign_jobs, carried as goods_carried, check as goods_check, ordered as goods_ordered
@@ -85,7 +85,7 @@ from .sim_player import Player, act_cost
 from .sim_things import Things
 from .sim_deals import Deals, OFFERS_PER_DAY, OFFER_KEEP_FOOD, OFFER_MIN_AFFINITY, OFFER_WARMS, offer_said
 from .sim_voice import Voice, HEARD_ASK, HEARD_NOTHING, PASS_ASK, heard_tail, pass_tail
-from .interpret import NO_PLACE
+from .interpret import NO_PLACE, home
 from .sim_living import IMPULSES, Living, living_check, new_life
 from .sim_interpret import Interpret
 from .sim_twoway import TwoWay, UNHELD_ANSWER
@@ -351,7 +351,8 @@ BRING_UNHELD = (" This request cannot be fulfilled or promised and made no new p
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "148"  # departing living turns, role-grounded village goods, stay-here movement truth & concise replies
+ENGINE_VERSION = "149"  # recent villager sightings, complete goods-user/pack grounding & unheld anti-waiting tail
+# 148 = departing living turns, role-grounded village goods, stay-here movement truth & concise replies
 # 146 = coherent presence & deal counter-offers, stay preemption, declared settle & honest prompts
 # 145 = universal dialogue deals (buy/sell/trade any good) & deal_quote confirmation asks
 # 133 = Breach voids, a breach names the meeting clause it leaves void.
@@ -829,7 +830,9 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 asks = tell_ask(sp["name"], len(telling) if spent else 0)
             known += self._pending_ask_fact(f, a, sp)
             known += self._movement_context(a, sp)
-            free = len(known) + len(asks)
+            seen_note = "" if off else self._seen_facts(a, sp, occ["detail"], view)
+            known += seen_note
+            free = len(known) + len(asks) + self._answer_goods_free(a)
             if self._declaring() and "move" not in occ and "dialogue_deal" not in occ and not off and parents:
                 view["declare"] = self._declare_view(a, sp, occ, parents[0], {}, f)
             if off:  # deal-1: a keyed offer. Its answer is made already (the roll when it landed); what can still
@@ -1680,12 +1683,14 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         for a in agents:  # what everyone awake at the market saw of its stock as the tick ended (walkers: None)
             if a["place"] == "market" and not a["asleep"]:
                 a["market_seen"] = {"tick": tick, "food": st["market_food"]}
+        self._record_sightings(tick)
         for a in agents:
             if not a["asleep"]:
                 self.metrics["activity"][(tick // TICKS_PER_DAY, self._hour())][a["activity"]] += 1
         if tick % TICKS_PER_DAY == TICKS_PER_DAY - 1:
             self._spoil()
             self._spend_chest()
+            self._prune_sightings(tick)
             if "stall" in self.state:
                 self.state["stall"]["orders"] = {}  # an order its trip didn't fill lapses with its day
         if "stall" in self.state:
@@ -1946,6 +1951,91 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
     def _bring_unheld_line(self) -> str:
         """Unheld future bring prompt line for answer tails."""
         return BRING_UNHELD + NOTHING_CHANGES
+
+    def _answer_goods_free(self, a: dict) -> int:
+        """Extra answer `Here:` budget room reserved for `--goods` role/price grounding."""
+        return len(self._goods_prices_line(a)) if self._goods() else 0
+
+    def _record_sightings(self, tick: int):
+        """Record awake villagers sharing a named place in living worlds so answers can recall sightings."""
+        if self._life() is None:
+            return
+        by_place = {}
+        for a in self.state["agents"]:
+            if not a["asleep"] and a["place"] is not None:
+                by_place.setdefault(a["place"], []).append(a)
+        for place in sorted(by_place):
+            group = by_place[place]
+            if len(group) < 2:
+                continue
+            for a in group:
+                seen = a.setdefault("seen_people", {})
+                for b in group:
+                    if b["id"] != a["id"]:
+                        seen[str(b["id"])] = {"place": place, "tick": tick}
+
+    def _prune_sightings(self, tick: int):
+        """Drop sightings older than yesterday at midnight in living worlds."""
+        if self._life() is None:
+            return
+        min_day = tick // TICKS_PER_DAY
+        for a in self.state["agents"]:
+            seen = a.get("seen_people")
+            if not seen:
+                continue
+            kept = {k: v for k, v in seen.items() if v["tick"] // TICKS_PER_DAY >= min_day}
+            if kept:
+                a["seen_people"] = kept
+            else:
+                a.pop("seen_people", None)
+
+    def _seen_place(self, place: str, viewer: dict, target: dict) -> str:
+        """Human-readable place phrase for a sighting without leaking raw home IDs."""
+        if place in PLAN_PLACES:
+            return PLAN_PLACES[place]
+        if place == viewer["home"]:
+            return "at your home"
+        if place == target["home"]:
+            return f"at {home(target['name'])}"
+        owner = next((x for x in self.state["agents"] if x["home"] == place), None)
+        return f"at {home(owner['name'])}" if owner is not None else f"at the {place}"
+
+    def _seen_facts(self, a: dict, sp: dict, text: str, view: dict) -> str:
+        """Ground where listener `a` last saw absent villagers named in `text` (today or yesterday)."""
+        if self._life() is None or not text:
+            return ""
+        seen = a.get("seen_people")
+        if not seen:
+            return ""
+        agents = self.state["agents"]
+        here = {p["id"] for p in view["present"]}
+        today = self.state["tick"] // TICKS_PER_DAY
+        added, out = set(), []
+        for group in named_people(text, agents, sp["id"]):
+            for i in sorted(group - {a["id"], sp["id"]}):
+                if i in here or i in added:
+                    continue
+                rec = seen.get(str(i))
+                if rec is None:
+                    continue
+                days_ago = today - rec["tick"] // TICKS_PER_DAY
+                if days_ago < 0 or days_ago > 1:
+                    continue
+                target = agents[i]
+                place_words = self._seen_place(rec["place"], a, target)
+                m = (rec["tick"] % TICKS_PER_DAY) * 10
+                when = f"around {m // 60:02d}:{m % 60:02d} {'today' if days_ago == 0 else 'yesterday'}"
+                status = ""
+                if a["place"] is not None and rec["place"] == a["place"]:
+                    if target["place"] == a["place"] and target["asleep"]:
+                        status = " (asleep here now)"
+                    elif target["place"] != a["place"]:
+                        status = " (they have since left)"
+                out.append(f" You last saw {target['name']} {place_words} {when}{status}.")
+                added.add(i)
+                if len(out) >= 2:
+                    return "".join(out)
+        return "".join(out)
 
     def _movement_context(self, a: dict, sp: dict) -> str:
         """Pure truth of what will happen to `a`'s body right after replying (bedtime, unpreemptable errand, road halt,

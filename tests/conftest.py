@@ -3,7 +3,7 @@ import pytest
 
 @pytest.fixture
 def days_from_0(monkeypatch, days_at_landing, tail_clip, met_by_record, no_record_lines, no_lately,
-                no_playtest_v3, no_displaced, no_engine_143, no_engine_148, no_engine_147, no_engine_146):
+                no_playtest_v3, no_displaced, no_engine_143, no_engine_149, no_engine_148, no_engine_147, no_engine_146):
     """Until contract-1b the engine's words named the world's first day "Day 0"; from it on, "Day 1"
     (claims.FIRST_DAY). That moved every prompt and so every log. A test that pins an earlier engine's bytes asks
     for the old count, and so shows that nothing else has moved since. Every such engine also filed notes under the
@@ -28,7 +28,51 @@ def no_engine_143(monkeypatch):
 
 
 @pytest.fixture
-def no_engine_148(monkeypatch):
+def no_engine_149(monkeypatch):
+    """Before 149: no sighting tracking/recall, `_goods_prices_line` omitted good users/pack usage notes
+    and wasn't counted in answer `free` room, and `UNHELD_ANSWER` omitted anti-waiting wording."""
+    from asiimov import sim as S, sim_twoway as SW
+
+    old_unheld = {
+        **SW.UNHELD_ANSWER,
+        "unsure": " Nothing binding was recorded from that line; nothing changes hands and no deal or new promise was made. You did NOT hand over any food, coin, or goods: do not accept a promise, or say you are handing anything over, lending, or agreeing to a deal.",
+        "shape": " Nothing binding was recorded from that line; nothing changes hands and no deal or new promise was made. Do not agree to a trade, accept a promise, or say you are handing anything over.",
+        "busy": " Nothing could be booked or agreed right now; nothing changes hands and no deal or new promise was made. Do not agree to a trade, accept a future promise, or say you are handing anything over.",
+    }
+
+    def old_role_line(self, a=None):
+        g = self._goods()
+        if not g:
+            return ""
+        items = g["items"]
+        line = "; no other goods or ingredients exist."
+        if a is not None:
+            role = a["role"]
+            made = [k for k in sorted(items) if items[k]["maker"] == role]
+            used = [k for k in sorted(items) if items[k]["use"] == "work" and role in items[k]["users"]
+                    and items[k]["maker"] != role]
+            if made and used:
+                line += f" As a {role}, you make {'/'.join(made)} (using {'/'.join(used)}), not other trades' goods."
+            elif made:
+                line += f" As a {role}, you make {'/'.join(made)}, not other trades' goods."
+            elif used:
+                line += f" As a {role}, you use {'/'.join(used)} and make no goods."
+            elif role not in ("child", "elder"):
+                line += f" As a {role}, you make no goods."
+        return line
+
+    monkeypatch.setattr(S.Sim, "_record_sightings", lambda self, tick: None)
+    monkeypatch.setattr(S.Sim, "_prune_sightings", lambda self, tick: None)
+    monkeypatch.setattr(S.Sim, "_seen_facts", lambda self, a, sp, text, view: "")
+    monkeypatch.setattr(S.Sim, "_answer_goods_free", lambda self, a: 0)
+    monkeypatch.setattr(S.Sim, "_goods_item_label", lambda self, good, row: f"{good} {self._good_price(good)} coin ({row['maker']}s)")
+    monkeypatch.setattr(S.Sim, "_goods_role_line", old_role_line)
+    monkeypatch.setattr(SW, "UNHELD_ANSWER", old_unheld)
+    monkeypatch.setattr(S, "UNHELD_ANSWER", old_unheld)
+
+
+@pytest.fixture
+def no_engine_148(monkeypatch, no_engine_149):
     """Before 148: departing living turns (`home`/`avoid` or `depth >= max_depth`) still held/waited to listen,
     `_goods_prices_line` omitted makers and role truth, and `answer` schemas omitted `ANSWER_NOTE`."""
     from asiimov import memory as M, sim as S, sim_living as SL
@@ -126,6 +170,7 @@ def before_139(request):
     if request.param:
         request.getfixturevalue("no_displaced")
         request.getfixturevalue("no_engine_143")
+        request.getfixturevalue("no_engine_149")
         request.getfixturevalue("no_engine_148")
         request.getfixturevalue("no_engine_147")
         request.getfixturevalue("no_engine_146")

@@ -270,7 +270,7 @@ def test_a_goods_world_with_no_player_is_engine_87s_but_the_name(before_139):
     if before_139:
         assert digest == "e6f284efeadf7bab3e30cf5d1e365b9a7a812d1a7ebc63c5a68cbbf290d52605"
     else:
-        assert digest == "4f287d2a9a519bbee7029474d6b946ed84ad61605b72ea73fe0086d65768bba0"
+        assert digest == "ec6ee1697e8e99a0766cb57aa95a1713576481b4ac6707657d74b469189f4b0f"
 
 
 # ------------------------------------------------------------------ a played world stays whole
