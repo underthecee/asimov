@@ -206,6 +206,11 @@ class Claims:
                 del a["comes"]
         return any(o is c for o in cs)
 
+    def _note_pass_teller(self, y: dict, x: dict, c: dict):
+        """Record in the teller's own notes that they passed claim `c` to `x`, matching sim_voice's contract
+        that a pass leaves a note with both sides so a villager remembers gossip they just spread."""
+        self._note(y["id"], f"told {x['name']} ({x['role']}): {claim_said(c)}")
+
     def _pass(self, y: dict, x: dict, c: dict, eid: int, relay: bool = False) -> bool:
         """`y` tells `x` its claim `c`, in event `eid` (a talk, or a tell's `told`): `x` holds it one hop on, its
         quote cut for that hop and, two hops out, the one it was first said to no longer named (R3). A claim
@@ -225,6 +230,8 @@ class Claims:
         about = "" if c["by"] in self._met_in_person(x) else f" about {agents[c['by']]['name']}, whom I've never met"
         self._note(x["id"], f"heard people say{about}: {claim_said(new)}" if hearsay
                    else f"{y['name']} told me{about}{asked}: {claim_said(new)}")
+        if not hearsay and not relay:
+            self._note_pass_teller(y, x, c)
         took = self._hold_claim(x, new)
         if took and c["k"] in ("broke", "late", "broke_come", "late_come"):  # contract-1 (R4 left this to (e)): a
             self._heard_word(x, new, eid)  # broken word heard of counts with the hearer, and so does hearing it was

@@ -47,7 +47,7 @@ from .contracts import (HAND_NOW, HELD_NO, HELD_NO_OWING, KEPT_LINES, OWE_CLAIME
                         PLAN_PLACES, Contracts, later_ok, paid_ahead)
 from .facts import goods_owed
 from .events import Event, canonical
-from .goods import DEFAULTS as GOODS_DEFAULTS, assign_jobs, carried as goods_carried, check as goods_check, ordered as goods_ordered
+from .goods import DEFAULTS as GOODS_DEFAULTS, assign_jobs, carried as goods_carried, check as goods_check, count_words as goods_count_words, ordered as goods_ordered
 from .sim_work import Work
 from .sim_typed import NOTHING_CHANGES, Typed, gift_said
 from .memory import (NAMED_KINDS, REFLECT_ASK, _fit_count, assemble_decide, assemble_prompt, days_named, is_bare_value, known_people, named_people, own_today, prompt_hash,
@@ -354,7 +354,8 @@ GIFT_ONE_WAY = " Nothing moved from you to {who}; do not claim you handed them a
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "150"  # trade-payment safety, one-way gift grounding & natural gossip pass
+ENGINE_VERSION = "151"  # gossip teller memory, family kin grounding, direct chip gift salience & market goods stock
+# 150 = trade-payment safety, one-way gift grounding & natural gossip pass
 # 149 = recent villager sightings, complete goods-user/pack grounding & unheld anti-waiting tail
 # 148 = departing living turns, role-grounded village goods, stay-here movement truth & concise replies
 # 146 = coherent presence & deal counter-offers, stay preemption, declared settle & honest prompts
@@ -1449,6 +1450,18 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             view["market_food"] = self.state["market_food"]
         return view
 
+    def _market_stall_line(self, view: dict) -> str:
+        """Market inventory summary for `_situation` when at_market: food plus live goods stall stocks and prices."""
+        if "market_food" not in view:
+            return ""
+        parts = [f"{view['market_food']} food at {self._price()} coin"]
+        stall = self.state.get("goods_stall") or {}
+        items = (self._goods() or {}).get("items", {})
+        for g in sorted(items):
+            if g in stall:
+                parts.append(f"{goods_count_words(g, stall[g]['stock'])} at {self._good_price(g)} coin")
+        return f" The market has {', '.join(parts)}."
+
     def _situation(self, a: dict, view: dict, kind: str, tail: str = "", free: int = 0) -> str:
         """The "# Now" section. Everything but the list of people here comes first; that list then gets
         whatever room the section budget leaves, and the view (so the reply schema) is cut to match.
@@ -1461,8 +1474,12 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         rest = f" Your family: {kin or 'none'}. " + self._economy(a)
         if kind == "deliberate":
             rest += self._market_belief(a)
+        stall_extra = 0
         if "market_food" in view:
-            rest += f" The market has {view['market_food']} food at {self._price()} coin."
+            base_mkt = f" The market has {view['market_food']} food at {self._price()} coin."
+            mkt = self._market_stall_line(view)
+            rest += mkt
+            stall_extra = max(0, len(mkt) - len(base_mkt))
         if kind == "deliberate":
             if a["inv"]["coin"] < self._price():
                 rest += NO_COIN_LINE
@@ -1493,7 +1510,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 f"Here: ")
         # relay-1: `free` characters of the tail (the tell field's sentence and the line's people) are over and above
         # the budget, so the people listed here are the ones an answer without them lists
-        room = situation_budget(kind) * 4 - len(f"# Now ({kind})\n") - len(head) - len(rest) - len(tail) - 2 + free
+        room = situation_budget(kind) * 4 - len(f"# Now ({kind})\n") - len(head) - len(rest) - len(tail) - 2 + free + stall_extra
         # The speaker (an answer's), then kin, then the strongest feelings, then id: the people one would notice in a
         # crowd.
         rel = a["relationships"]
@@ -2331,6 +2348,19 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         it["left"] = STEP_TICKS.get(it["steps"][it["i"]]["do"], DEFAULT_STEP_TICKS)
 
     # ------------------------------------------------------------------ appraisal
+    def _direct_player_gift(self, why: str, who: int | None, event: int | None) -> bool:
+        """Whether `event` is a direct chip gift from the player's body in a living world (not a typed-speech gift,
+        which already gets an answer, and never an NPC-to-NPC gift)."""
+        if why != "gift" or self._life() is None or who is None or event is None:
+            return False
+        if who != self.state.get("player", {}).get("agent"):
+            return False
+        e = self.events[event]
+        if e.kind != "receipt" or not e.parents:
+            return False
+        p = self.events[e.parents[0]]
+        return p.kind == "act" and p.origin == "player"
+
     def _occasion(self, a: dict, why: str, salience: int, who: int | None = None, event: int | None = None,
                   detail: str = ""):
         """Something happened to `a` that may be worth thinking about. Code appraises it: it can wake the
@@ -2345,6 +2375,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         tick, cur = self.state["tick"], a["occasion"]
         if why == "refused":
             salience, tick = max(salience, a["cognition"]["deliberation_threshold"]), max(tick, a["cooldown_until"])
+        if self._direct_player_gift(why, who, event):
+            salience = max(salience, a["cognition"]["deliberation_threshold"])
         if salience < a["cognition"]["deliberation_threshold"]:
             return
         if cur and self.state["tick"] - cur["tick"] < OCCASION_TICKS and (cur["salience"] >= salience

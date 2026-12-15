@@ -348,7 +348,7 @@ def test_engine_150_replay_and_persist_resume_byte_identical(tmp_path):
         w1.advance(t + 1)
         assert check.after() == []
     w1.finish()
-    assert w1.sim.events[0].data["engine"] == ENGINE_VERSION == "150"
+    assert w1.sim.events[0].data["engine"] == ENGINE_VERSION
     assert not state_violations(w1.sim) and not living_violations(w1.sim)
     r = replay(w1.sim.events)
     assert r.state_hash() == w1.sim.state_hash()
