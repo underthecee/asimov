@@ -155,6 +155,7 @@ TALK, REMIND, SETTLE = "talk", "remind", "settle"
 # a turn's actions that are done on the spot: one who speaks stays to hear the answer, so any other is not taken
 STAYS = ("wait", TALK, REMIND, SETTLE, "buy_food", "ask_kin", "ask_food", "buy_from", "steal")
 GIVES = ("give_food", "give_coin")  # handed to the one it speaks to, a gift goes with its words
+LEAVES = ("home", "avoid")  # a turn that says goodbye and heads off does not stay to listen
 TURN_TOKENS = {"turn": 260, "dawn": 220}  # the room a life call's reply needs (llm.LLMMind.body)
 LIFE_KINDS = tuple(TURN_TOKENS)
 TURN_CLAUSES = {"wait": "wait carries on with what you are doing",
@@ -1453,6 +1454,15 @@ class Living:
             return a["inv"]["food" if action == "give_food" else "coin"] >= need
         return True
 
+    def _turn_departs(self, a: dict, action, target, ctx: dict, to: int) -> bool:
+        """Whether a spoken turn ends the exchange rather than staying to listen: explicit departure
+        (`home`, or `avoid` with a valid target) or an NPC-to-NPC final reply (`depth >= max_depth`)."""
+        if action not in ctx["offer"]:
+            return False
+        if action in LEAVES and (action != "avoid" or self._target_error(a, target) is None):
+            return True
+        return ctx["depth"] >= self._life()["max_depth"] and not self._possessed(self.state["agents"][to])
+
     def _turn_apply(self, a: dict, eid: int, out: dict | None, ctx: dict):
         out = out or {}
         if self._possessed(a):  # a player took the body as the call was out: the turn is logged and nothing is done
@@ -1495,9 +1505,10 @@ class Living:
             # that was dropped). A gift to the one it speaks to walks nowhere, so it is made — unless its gate refuses it.
             coupled = action in ctx["offer"] and target == to and action in (*GIVES, SETTLE)
             if not coupled or self._turn_hand_ok(a, eid, action, target, out):
-                held = action if action in ctx["offer"] and action not in STAYS \
+                departing = self._turn_departs(a, action, target, ctx, to)
+                held = action if not departing and action in ctx["offer"] and action not in STAYS \
                     and not (action in GIVES and target == to) else None
-                sid = self._spoke(a, eid, to, says, ctx["depth"], ctx["re"], held)
+                sid = self._spoke(a, eid, to, says, ctx["depth"], ctx["re"], held, departing=departing)
                 if sid is not None and held is not None:  # the line was said: the act that would walk it off is not taken
                     return
         if action not in ctx["offer"]:
@@ -1522,7 +1533,7 @@ class Living:
                 a["life"]["seeking"] = {"who": target, "event": eid, "do": ctx["do"]}
 
     def _spoke(self, a: dict, eid: int, target: int, text: str, depth: int, re_: int | None, held: str | None = None,
-               owed: list | None = None):
+               owed: list | None = None, departing: bool = False):
         """One villager's line to someone here and awake: the listener hears those words, keeps them in its day, and
         (but for a player's body, whose answer is the player's) gets a turn to answer while the exchange is short."""
         agents, cfg = self.state["agents"], self._life()
@@ -1551,7 +1562,9 @@ class Living:
         self._note(a["id"], f'I said to {t["name"]}: "{quoted}"')
         self._said_to(a["id"], target, quoted)
         self._exchange(a, t)
-        if self._possessed(t):
+        if departing:
+            pass
+        elif self._possessed(t):
             self._listen(a, sid)  # it spoke to a player: it stands there a while, so the player can answer it
         elif depth < cfg["max_depth"]:
             t["life"]["heard"] = {"who": a["id"], "text": quoted, "event": sid, "depth": depth,
