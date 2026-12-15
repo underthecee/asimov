@@ -51,7 +51,8 @@ def no_engine_147(monkeypatch):
         p = old_interp(*args, **kwargs)
         p = p.replace(
             ' Asking for a price or what someone sells without naming a coin price or asking to buy right now'
-            ' ("What\'s your price?", "How much for food?", "What do you charge?") is chat, not offers_buy.',
+            ' ("What\'s your price?", "How much for food?", "What do you charge?", "How much would you pay?")'
+            ' is chat, not offers_buy or offers_sale.',
             "",
         )
         p = p.replace(

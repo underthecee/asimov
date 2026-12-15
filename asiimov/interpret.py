@@ -145,7 +145,8 @@ def interpret_prompt(speaker: str, listener: str, line: str, before: list, stand
                f'("Trade 2 wood for 1 tool?", "I\'ll swap 1 apple for 1 remedy"). '
                f"Use asks only when {s} asks for something for nothing (no coin or trade good offered in return)."
                f' Asking for a price or what someone sells without naming a coin price or asking to buy right now'
-               f' ("What\'s your price?", "How much for food?", "What do you charge?") is chat, not offers_buy.')
+               f' ("What\'s your price?", "How much for food?", "What do you charge?", "How much would you pay?")'
+               f' is chat, not offers_buy or offers_sale.')
     else:
         buy = " A request to buy food now asks the listener for food; count the food, not its price."
     payment = f", or paying back what {speaker} owes" if legacy else ", including repayment now"

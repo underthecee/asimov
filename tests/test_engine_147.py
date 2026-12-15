@@ -337,6 +337,7 @@ def test_living_turn_suppresses_spoke_when_settle_fails_at_landing(tmp_path):
     ("on Day 2 or Day 3", 1, None),
     ("tomorrow or Day 3", 1, None),
     ("next week on Day 2", 1, None),
+    ("Day 3, the day after tomorrow", 1, "day after tomorrow"),
 ])
 def test_named_day_rel_matrix(text, day_now, want):
     assert named_day_rel(text, day_now) == want
@@ -398,9 +399,15 @@ def test_day_n_relative_anchoring_end_to_end_and_far_day_unheld(tmp_path):
     ("How much do you charge for a tool?", True),
     ("How much?", True),
     ("Name your price for food.", True),
+    ("whats your price", True),
+    ("How much would you pay for 2 wood?", True),
+    ("What would you give me for my wood?", True),
+    ("How much will you pay?", True),
+    ("How much would you offer for my tools?", True),
     ("Can I buy some food?", False),
     ("Can I buy one tool?", False),
     ("I'll give you 5 coin for 1 food.", False),
+    ("I'll sell you 2 wood.", False),
 ])
 def test_price_inquiry_regex_matrix(line, want):
     assert price_inquiry(line) is want

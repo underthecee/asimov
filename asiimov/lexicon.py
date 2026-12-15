@@ -205,12 +205,13 @@ def named_day_rel(text, day_now: int | None) -> str | None:
     if rel is None:
         return None
     stripped = DAY_NAMED.sub(" ", t)
+    no_after = AFTER_TOMORROW.sub(" ", stripped)
     conflict = {
-        "today": (TOMORROW, AFTER_TOMORROW, LATER_DAY),
-        "tomorrow": (TODAY, AFTER_TOMORROW, LATER_DAY),
-        "day after tomorrow": (TODAY, TOMORROW, LATER_DAY),
+        "today": ((TOMORROW, no_after), (AFTER_TOMORROW, stripped), (LATER_DAY, stripped)),
+        "tomorrow": ((TODAY, no_after), (AFTER_TOMORROW, stripped), (LATER_DAY, stripped)),
+        "day after tomorrow": ((TODAY, no_after), (TOMORROW, no_after), (LATER_DAY, stripped)),
     }[rel]
-    return None if any(rx.search(stripped) for rx in conflict) else rel
+    return None if any(rx.search(s) for rx, s in conflict) else rel
 
 
 # ---- places and homes

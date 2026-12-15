@@ -169,11 +169,12 @@ def buy_words(line: str) -> bool:
 
 
 PRICE_INQUIRY = re.compile(
-    r"\b(?:what(?:'s|\s+is|\s+are)\s+(?:your|the)\s+prices?|"
-    r"how\s+much\s+(?:for|is|are|do\s+you\s+(?:want|charge|ask)|"
-    r"would\s+you\s+(?:want|charge|take|ask)|will\s+you\s+(?:take|charge)|coin|per|each)|"
-    r"what\s+(?:do|would)\s+you\s+(?:charge|want|ask)\s+(?:for|per)|"
-    r"what\s+will\s+you\s+take\s+for|"
+    r"\b(?:what(?:'?s|\s+is|\s+are)\s+(?:your|the)\s+prices?|"
+    r"how\s+much\s+(?:for|is|are|do\s+you\s+(?:want|charge|ask|pay|offer)|"
+    r"would\s+you\s+(?:want|charge|take|ask|pay|give|offer)|"
+    r"will\s+you\s+(?:take|charge|pay|give|offer)|coin|per|each)|"
+    r"what\s+(?:do|would)\s+you\s+(?:charge|want|ask|pay|give|offer)\s+(?:for|per|me\s+for)|"
+    r"what\s+will\s+you\s+(?:take|pay|give|offer)\s+(?:for|me\s+for)|"
     r"name\s+your\s+price)\b|\bhow\s+much\s*(?=\?|$)",
     re.IGNORECASE,
 )

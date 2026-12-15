@@ -1433,15 +1433,15 @@ class Living:
             if not owed and bid is None:
                 return False
             what = owed[0][0]["clauses"][owed[0][1]]["what"] if owed else self._still_owed(bid)
-            return bool(what) and self._has(a, what)
+            return self._has(a, what)
         if action in GIVES:
             from .sim import TALK_BARRED
-            if (action in TALK_BARRED and target in self._talk_guard(a)) or self._target_error(a, target) is not None:
+            if self._target_error(a, target) is not None:
                 return False
             t = agents[target]
             if t["asleep"] or (not self._near(a, t) and not self._inside(a, t)):
                 return True  # _spoke itself emits the say refusal receipt and speaks nothing
-            if not self._near(a, t):
+            if (action in TALK_BARRED and target in self._talk_guard(a)) or not self._near(a, t):
                 return False
             if "count" in out and self._declaring():
                 n = out["count"]
