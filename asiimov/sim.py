@@ -85,6 +85,7 @@ from .sim_player import Player, act_cost
 from .sim_things import Things
 from .sim_deals import Deals, OFFERS_PER_DAY, OFFER_KEEP_FOOD, OFFER_MIN_AFFINITY, OFFER_WARMS, offer_said
 from .sim_voice import Voice, HEARD_ASK, HEARD_NOTHING, PASS_ASK, heard_tail, pass_tail
+from .interpret import NO_PLACE
 from .sim_living import IMPULSES, Living, living_check, new_life
 from .sim_interpret import Interpret
 from .sim_twoway import TwoWay, UNHELD_ANSWER
@@ -343,9 +344,15 @@ def deliberate_ask(offer, price: int = FOOD_PRICE) -> str:
             " A new goal replaces the intention you have now; to keep it, leave goal empty.")
 
 
+# Unheld future bring prompt wording (sim.py's answer tail for bring=="unheld").
+BRING_UNHELD = (" This request cannot be fulfilled or promised and made no new promise; decline and do not "
+                "promise to bring it. Refuse clearly: nothing changes hands, no deal was made, and you are NOT "
+                "handing over food or lending anything.")
+
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "146"  # coherent presence & deal counter-offers, stay preemption, declared settle & honest prompts
+ENGINE_VERSION = "147"  # ground living/answer words, relative Day N anchoring & price inquiries
+# 146 = coherent presence & deal counter-offers, stay preemption, declared settle & honest prompts
 # 145 = universal dialogue deals (buy/sell/trade any good) & deal_quote confirmation asks
 # 133 = Breach voids, a breach names the meeting clause it leaves void.
 # 132 = R4, a villager says back a newly booked promise while the conversation is still current.
@@ -889,8 +896,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                     "yes": (f" You agreed to bring up to {limit}. Set count (1 to {limit}) to the exact number you "
                             "promise in says." if limit is not None else " You agreed to bring it. Tell them in your own words."),
                     "no": " You decided against promising this. Decline in your own words.",
-                    "unheld": (" This request cannot be promised and made no new promise; decline and do not promise "
-                               "to bring it."),
+                    "unheld": self._bring_unheld_line(),
                 }[occ["bring"]]
             elif "unheld" in occ:
                 ledger_in = True
@@ -917,7 +923,11 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 why_words = "you have none to spare" if why == "nothing to spare" and "food" not in dd["gets"] \
                     else DIALOGUE_DEAL_WHY.get(why)
                 slot = True
-                ask = f"is offering {offer_side(dd['gives'])} for {offer_side(dd['gets'], yours=True)}"
+                interp_rd = self.events[dd["interpret"]].data.get("read", {}) if dd.get("interpret") is not None else {}
+                if interp_rd.get("act") == "offers_buy" and interp_rd.get("price") == NO_PLACE:
+                    ask = f"is asking to buy {offer_side(dd['gets'], yours=True)} (at the stall's price of {offer_side(dd['gives'])})"
+                else:
+                    ask = f"is offering {offer_side(dd['gives'])} for {offer_side(dd['gets'], yours=True)}"
                 choice = offer_choice(None if why is not None else dd["answer"], why_words, sp["name"],
                                       dd["gives"], dd["gets"], rec["yes"], rec["no"], standing=st, quote=True)
             elif move:  # talk-1: what is offered is decided here, from the state the prompt shows
@@ -936,8 +946,13 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 if self._declaring() and move == TYPED_MOVE and "interpret" in occ:
                     n = int(self.events[occ["interpret"]].data["act"]["count"])
                     view["declare"] = self._declare_view(a, sp, occ, parents[0], view["deal"], f)
-                ask = (f"is asking you for {n} food" if move == "asks_food"
-                       else f"is offering {price} coin for 1 of your food")
+                interp_rd = self.events[occ["interpret"]].data.get("read", {}) if "interpret" in occ else {}
+                if move == "asks_food":
+                    ask = f"is asking you for {n} food"
+                elif interp_rd.get("act") == "offers_buy" and interp_rd.get("price") == NO_PLACE:
+                    ask = f"is asking to buy 1 of your food (at the stall's price of {price} coin)"
+                else:
+                    ask = f"is offering {price} coin for 1 of your food"
                 slot = True
                 choice = talk_choice(answers, why, move, price, sp["name"], rec["yes"], rec["no"], standing=st,
                                      count=view.get("declare", {}).get("count"))
@@ -1927,6 +1942,10 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         if a["intent"]:
             return "intent", a["intent"]["steps"][a["intent"]["i"]], a["intent"]
         return None, None, None
+
+    def _bring_unheld_line(self) -> str:
+        """Unheld future bring prompt line for answer tails."""
+        return BRING_UNHELD + NOTHING_CHANGES
 
     def _movement_context(self, a: dict, sp: dict) -> str:
         """Pure truth of what will happen to `a`'s body right after replying (bedtime, unpreemptable errand, road halt,

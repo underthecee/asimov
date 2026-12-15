@@ -43,6 +43,7 @@ from .interpret import GOODS, INTERPRET_LINE
 from .memory import prompt_hash, tokens
 from .minds import MindRequest
 from .sim_base import ASK_WAIT_TICKS, _is_int, offer_side
+from .sim_talk import is_price_inquiry
 
 YESNO_ATTEMPT, HANDS_ATTEMPT = 10, 11  # the readings' mind events, found by the listener, the tick and these
 YESNO_VALUES = ("yes", "no", "neither")
@@ -71,7 +72,7 @@ def yesno_prompt(who: str, to: str, ask: str, line: str) -> str:
 
 HANDS_ACTS = ("gives now", "asks for", "offers", "promises later", "trades", "tells", "other")
 PLAIN_ACTS = ("tells", "other")  # a reading of plain talk: it may veto an act, never cause one
-NOTHING_CHANGES = " Nothing changes hands in this talk. Do not claim you handed over coin, food, or goods, or that a deal is settled."  # the tail of a line read as plain talk (Typed._plain_line)
+NOTHING_CHANGES = " Nothing changes hands in this talk. Do not claim you handed over coin, food, or goods, or that a deal is settled. If they ask whether you handed something over, say plainly that nothing changed hands."  # the tail of a line read as plain talk (Typed._plain_line)
 HANDS_OWED = ("no", "yes")
 HANDS_VALUES = ("food", "coin", "unnamed", "nothing")
 HANDS_COUNT = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "all")
@@ -336,7 +337,9 @@ class Typed:
                 return e.id if (e.data.get("read") or {}).get("act") in PLAIN_ACTS else None
             if unified and e.kind == "mind_interpret" and e.data.get("attempt") == INTERPRET_LINE \
                     and e.parents[:1] == [sid] and e.actor == a["id"]:
-                return e.id if (e.data.get("read") or {}).get("act") in ("chat", "tells", "answers") else None
+                rd = e.data.get("read") or {}
+                return e.id if rd.get("act") in ("chat", "tells", "answers") \
+                    or is_price_inquiry(rd, self.events[sid].data.get("text", "")) else None
             if unified and e.kind == "mind_yesno" and e.parents[:1] == [sid] and e.actor == a["id"]:
                 return e.id if e.data.get("read") == YESNO_VALUES[2] else None
         return None

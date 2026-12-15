@@ -193,7 +193,7 @@ def view(sim, aid: int) -> dict:
            "intent": None,
            "asks": [{"from": q["asker"], "name": agents[q["asker"]]["name"], "action": q["action"], "until": q["until"],
                      "says": says(sim.events, _ev(sim.events[q["event"]]), aid),
-                     **{k: q[k] for k in ("what", "price") if k in q}}
+                     **{k: q[k] for k in ("what", "price", "gives", "gets", "paid") if k in q}}
                     for q in st.get("player", {}).get("asks", [])
                     if st["player"]["agent"] == aid and q["until"] > tick and q["action"] != "sayback"]}  # one at `until` times out first
     it = a["intent"]

@@ -35,10 +35,10 @@ from .contracts import COUNTS, Contracts, PLAN_PLACES, PLAN_WAIT, due_said, due_
 from .facts import Between, comes_owed, unheld_within
 from .interpret import (DEAL_ACTS, GOODS as TW_GOODS, NO_PLACE, OFF_LIST, PLACE_WORDS, home, reciprocal_meeting,
                         resolve_day)
-from .lexicon import day_carried, home_carried, hours_carried, place_carried
+from .lexicon import day_carried, home_carried, hours_carried, named_day_rel, place_carried
 from .claims import day_number
 from .sim_base import ASK_WAIT_TICKS, TICKS_PER_DAY
-from .sim_talk import LINE_ATTEMPTS
+from .sim_talk import LINE_ATTEMPTS, is_price_inquiry
 
 TW_WINDOWS = ("hour", "day", "soon")  # a clause's window: a clock hour, a day's waking hours, or G2's
 TW_DAYS = {"today": 0, "tomorrow": 1, "day after tomorrow": 2}
@@ -56,15 +56,24 @@ TW_WHY = {"unsure": None, "terms": None, "shape": None, "request": None, "busy":
 # (no one holds the body to be told; the release fault, 109: nothing a hold's act starts goes on after its release)
 TW_UNHELD = (" That visit or promise with {who} holds nothing ({why}); do not agree or promise to meet "
              "or bring anything.")
+_UNHELD_SLOT = (" No promise or meeting holds from that line; tell them plainly you cannot hold them to it, "
+                "and do not accept it or say you expect or will wait for it.")
 UNHELD_ANSWER = {
-    "request": " That request or trade cannot be settled from those words alone; nothing changes hands and no deal was made. Do not claim a trade or handover happened, or say you are handing anything over, lending, or agreeing to a deal.",
+    "request": " That request or trade cannot be settled from those words alone; nothing changes hands and no deal or promise was made. You did NOT hand over any food, coin, or goods (regardless of anything said earlier): say plainly that nothing changed hands, and do not claim a trade or handover happened, or say you are handing anything over, lending, or agreeing to a deal.",
     "goods": " No promise for that item was recorded; nothing changes hands and do not promise to bring it.",
-    "terms": " No visit or meeting was scheduled from that line; do not claim a meeting is set.",
-    "unsure": " Nothing binding was recorded from that line; nothing changes hands and no new promise was made. Do not say you are handing anything over, lending, or agreeing to a deal.",
-    "shape": " Nothing binding was recorded from that line; nothing changes hands and no new promise was made.",
-    "busy": " Nothing could be booked right now; nothing changes hands and no new promise was made.",
-    "repayment": " No new promise was recorded from that line; nothing changed hands.",
+    "terms": " No visit or meeting was scheduled from that line; do not agree to meet, promise to come, or claim a meeting is set.",
+    "unsure": " Nothing binding was recorded from that line; nothing changes hands and no deal or new promise was made. You did NOT hand over any food, coin, or goods: do not accept a promise, or say you are handing anything over, lending, or agreeing to a deal.",
+    "shape": " Nothing binding was recorded from that line; nothing changes hands and no deal or new promise was made. Do not agree to a trade, accept a promise, or say you are handing anything over.",
+    "busy": " Nothing could be booked or agreed right now; nothing changes hands and no deal or new promise was made. Do not agree to a trade, accept a future promise, or say you are handing anything over.",
+    "repayment": " No new promise was recorded from that line; nothing changed hands. Do not claim a debt was paid, or agree to a new deal or promise.",
     "duplicate": " That promise already stands between you; no new promise was added.",
+    "place": _UNHELD_SLOT,
+    "day": _UNHELD_SLOT,
+    "past": _UNHELD_SLOT,
+    "late": _UNHELD_SLOT,
+    "asleep": _UNHELD_SLOT,
+    "away": _UNHELD_SLOT,
+    "count": _UNHELD_SLOT,
 }
 HOUR_TICKS = TICKS_PER_DAY // 24
 REPAYMENT = re.compile(r"\b(?:repay(?:ing)?|pay(?:ing)?\s+(?:\w+\s+){0,3}back|i\s+(?:owe|borrowed)|settle\s+up)\b", re.I)
@@ -87,7 +96,11 @@ def tw_anchor(read: dict, text: str, speaker: str, listener: str, hour_now: int,
             or (where == home(listener) and where != home(speaker) and not home_carried("listener", text, listener)):
         held["where"] = NO_PLACE
         unsaid.append("where")
-    if read["day"] != NO_PLACE and not day_carried(read["day"], text, day_now):
+    if read["day"] == "another day":
+        rel = named_day_rel(text, day_now)
+        if rel is not None:
+            held["day"] = rel
+    if held["day"] != NO_PLACE and not day_carried(held["day"], text, day_now):
         held["day"] = NO_PLACE
         unsaid.append("day")
     if read["hour"] != NO_PLACE and int(read["hour"]) not in hours_carried(text, hour_now):
@@ -298,6 +311,8 @@ class TwoWay:
             if unified:
                 if self.state.get("player", {}).get("event") != self._tw_hold(line):
                     return self._tw_unheld(o, w, "released", line, rid)
+                if is_price_inquiry(read, self.events[line].data["text"]):
+                    return
                 if read and read["sure"] == "clear" and read["act"] in ("asks", "gives", *DEAL_ACTS):
                     return self._interp_act(o, w, rid, line, sale)
             elif self._gift_line(w, line):

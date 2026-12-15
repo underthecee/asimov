@@ -1418,6 +1418,41 @@ class Living:
             return f"Talking with {self.state['agents'][held]['name']}"
         return VERBS.get(a["activity"], {}).get("words", {}).get("now", a["activity"].capitalize())
 
+    def _turn_hand_ok(self, a: dict, eid: int, action: str, target, out: dict) -> bool:
+        """Whether a spoken gift or settle aimed at the listener can land cleanly now."""
+        agents = self.state["agents"]
+        if action == SETTLE:
+            if not _is_int(target) or not 0 <= target < len(agents) or target == a["id"]:
+                return False
+            t = agents[target]
+            if t["asleep"] or (not self._near(a, t) and not self._inside(a, t)):
+                return True  # _spoke itself emits the say refusal receipt and speaks nothing
+            if not self._near(a, t):
+                return False
+            owed, bid = self._settle_pick(a, target)
+            if not owed and bid is None:
+                return False
+            what = owed[0][0]["clauses"][owed[0][1]]["what"] if owed else self._still_owed(bid)
+            return self._has(a, what)
+        if action in GIVES:
+            from .sim import TALK_BARRED
+            if self._target_error(a, target) is not None:
+                return False
+            t = agents[target]
+            if t["asleep"] or (not self._near(a, t) and not self._inside(a, t)):
+                return True  # _spoke itself emits the say refusal receipt and speaks nothing
+            if (action in TALK_BARRED and target in self._talk_guard(a)) or not self._near(a, t):
+                return False
+            if "count" in out and self._declaring():
+                n = out["count"]
+                if not _is_int(n) or not 1 <= n <= min(self.events[eid].data.get("count", 0), self._give_cap(a, action)):
+                    return False
+                need = n
+            else:
+                need = 1 if action == "give_food" else self._gift_coin()
+            return a["inv"]["food" if action == "give_food" else "coin"] >= need
+        return True
+
     def _turn_apply(self, a: dict, eid: int, out: dict | None, ctx: dict):
         out = out or {}
         if self._possessed(a):  # a player took the body as the call was out: the turn is logged and nothing is done
@@ -1457,12 +1492,14 @@ class Living:
             # one who speaks stays to hear the answer: an action that would walk it off is not taken (the first paid
             # world lost its answers to "target not here"); what it gives, asks or buys where it stands still is
             # (the latent-state read, 2026-12-10: 90 lines like "Here's the 3 coin I promised you" came with a gift
-            # that was dropped). A gift to the one it speaks to walks nowhere, so it is made
-            held = action if action in ctx["offer"] and action not in STAYS \
-                and not (action in GIVES and target == to) else None
-            sid = self._spoke(a, eid, to, says, ctx["depth"], ctx["re"], held)
-            if sid is not None and held is not None:  # the line was said: the act that would walk it off is not taken
-                return
+            # that was dropped). A gift to the one it speaks to walks nowhere, so it is made — unless its gate refuses it.
+            coupled = action in ctx["offer"] and target == to and action in (*GIVES, SETTLE)
+            if not coupled or self._turn_hand_ok(a, eid, action, target, out):
+                held = action if action in ctx["offer"] and action not in STAYS \
+                    and not (action in GIVES and target == to) else None
+                sid = self._spoke(a, eid, to, says, ctx["depth"], ctx["re"], held)
+                if sid is not None and held is not None:  # the line was said: the act that would walk it off is not taken
+                    return
         if action not in ctx["offer"]:
             self._receipt(a, eid, str(action), False, "unparseable or unknown action")
         elif action == TALK:

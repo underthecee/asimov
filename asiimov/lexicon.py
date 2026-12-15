@@ -192,6 +192,28 @@ def day_carried(day: str, text, day_now: int | None = None) -> bool:
     return True
 
 
+def named_day_rel(text, day_now: int | None) -> str | None:
+    """If `text` names a single village day by number ("on Day 2") within 0..2 days of `day_now` with no
+    conflicting day phrase, return its relative day ("today", "tomorrow", "day after tomorrow")."""
+    if day_now is None:
+        return None
+    t = _norm(text)
+    deltas = {_n(m.group(1)) - day_now for m in DAY_NAMED.finditer(t)}
+    if len(deltas) != 1:
+        return None
+    rel = {0: "today", 1: "tomorrow", 2: "day after tomorrow"}.get(min(deltas))
+    if rel is None:
+        return None
+    stripped = DAY_NAMED.sub(" ", t)
+    no_after = AFTER_TOMORROW.sub(" ", stripped)
+    conflict = {
+        "today": ((TOMORROW, no_after), (AFTER_TOMORROW, stripped), (LATER_DAY, stripped)),
+        "tomorrow": ((TODAY, no_after), (AFTER_TOMORROW, stripped), (LATER_DAY, stripped)),
+        "day after tomorrow": ((TODAY, no_after), (TOMORROW, no_after), (LATER_DAY, stripped)),
+    }[rel]
+    return None if any(rx.search(s) for rx, s in conflict) else rel
+
+
 # ---- places and homes
 MAP_WORDS = {"market": (r"markets?", r"market-?place", r"stalls?", r"bazaars?"),
              "plaza": (r"plazas?", r"(?:town\s+|village\s+)?square"),

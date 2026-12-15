@@ -73,6 +73,24 @@ func _init() -> void:
 	check(thing == "Hand the basket to Ari? Press it again to do it.", thing)
 	check(Words.GIVES.all(func(a): return Words.SHORT.has(a) or a == "hand"), "a give has no button words")
 
+	# Engine 147: dialogue_deal deals and deal_quote / sell_to standing asks format cleanly without corrupting "your".
+	var dd_ok := {"from": 3, "to": 4, "move": "dialogue_deal", "gives": {"coin": 4}, "gets": {"wood": 2}, "ok": true}
+	var dd_line := Words.deal_line(dd_ok, 3, {3: "You", 4: "Roel"})
+	check("Roel" in dd_line and "4 coin" in dd_line and "2 wood" in dd_line, "dialogue_deal ok line: " + dd_line)
+	var dd_bad := {"from": 3, "to": 4, "move": "dialogue_deal", "gives": {"coin": 4}, "gets": {"wood": 2}, "ok": false, "why": "nothing to spare"}
+	var dd_bad_line := Words.deal_line(dd_bad, 3, {3: "You", 4: "Roel"})
+	check("You said yes, but nothing changed hands" in dd_bad_line and "they have nothing to spare" in dd_bad_line, "dialogue_deal failed line: " + dd_bad_line)
+	var dq_buy := {"action": "deal_quote", "gives": {"coin": 4}, "gets": {"tools": 1}}
+	check(Words.ask_phrase(dq_buy) == "offered to sell you 1 tools for 4 coin" and Words.ask_verb(dq_buy) == "Buy", "deal_quote buy: " + Words.ask_phrase(dq_buy))
+	var dq_sell := {"action": "deal_quote", "gives": {"wood": 2}, "gets": {"coin": 4}}
+	check(Words.ask_phrase(dq_sell) == "offered to buy 2 wood from you for 4 coin" and Words.ask_verb(dq_sell) == "Sell", "deal_quote sell: " + Words.ask_phrase(dq_sell))
+	var dq_swap := {"action": "deal_quote", "gives": {"wood": 2}, "gets": {"tools": 1}}
+	var dq_swap_phrase := Words.ask_phrase(dq_swap)
+	check(dq_swap_phrase == "offered to trade 1 tools with you for 2 wood" and Words.ask_verb(dq_swap) == "Trade", "deal_quote swap: " + dq_swap_phrase)
+	check(not dq_swap_phrase.contains("your"), "deal_quote swap contains 'your': " + dq_swap_phrase)
+	var st_ask := {"action": "sell_to", "price": 5, "paid": 2}
+	check(Words.ask_phrase(st_ask) == "offered to sell you 1 food for 3 coin" and Words.ask_verb(st_ask) == "Buy", "sell_to paid: " + Words.ask_phrase(st_ask))
+
 	if bad.is_empty():
 		print("hold menu: ok")
 		quit(0)

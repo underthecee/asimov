@@ -507,7 +507,8 @@ static func _offer_deal(d: Dictionary, me_id: int, names: Dictionary, kinds: Dic
 				"your" if mine else _who(d.get("from"), me_id, names) + "'s", WHY.get("gone", "gone") if mine else "they had gone"]
 	if not d.get("ok", false):
 		var why: String = WHY.get(str(d.get("why", "")), str(d.get("why", "")))
-		return "[color=#e07070]%s said yes, but nothing changed hands: %s.[/color]" % [_who(d.get("to"), me_id, names, true), why]
+		var who_yes := _who(d.get("from"), me_id, names, true) if str(d.get("move", "")) == "dialogue_deal" else _who(d.get("to"), me_id, names, true)
+		return "[color=#e07070]%s said yes, but nothing changed hands: %s.[/color]" % [who_yes, why]
 	if Offer.empty(g) and Offer.empty(w):
 		return ""  # contract-1: a yes to a bare promise moves nothing now; the promise has its own line
 	var line := "%s and %s make a trade." % [a, b]
@@ -581,7 +582,7 @@ static func promise_line(e: Dictionary, me_id: int, names: Dictionary) -> String
 
 static func deal_line(d: Dictionary, me_id: int, names: Dictionary, kinds := {}) -> String:
 	## talk-1: "Vone gave you 1 food", "You bought 1 food from Vone for 6 coin", or why a yes didn't settle.
-	if str(d.get("move", "")) == "offer":
+	if str(d.get("move", "")) in ["offer", "dialogue_deal"]:
 		return _offer_deal(d, me_id, names, kinds)
 	var giver := _who(d.get("from"), me_id, names, true)
 	var to := _who(d.get("to"), me_id, names)
@@ -750,14 +751,39 @@ static func plan(v: Dictionary, per_day: int, names := {}, free_body := false) -
 
 static func ask_phrase(d: Dictionary) -> String:
 	## Exact phrasing for a pending or logged ask aimed at you (shared by _line, asks, and Game.ask_prompt).
-	if str(d.get("action", "")) == "trade" and d.has("what") and d.has("price"):
+	var action := str(d.get("action", ""))
+	if action == "trade" and d.has("what") and d.has("price"):
 		return "wants to buy 1 %s from you for %d coin" % [str(d["what"]), int(d["price"])]
-	return ASKED.get(str(d.get("action", "")), "asked you something")
+	if action == "deal_quote" and d.get("gives") is Dictionary and d.get("gets") is Dictionary:
+		var g: Dictionary = d["gives"]
+		var w: Dictionary = d["gets"]
+		if g.size() == 1 and g.has("coin"):
+			return "offered to sell you %s for %d coin" % [Offer.words(w, {}), int(g["coin"])]
+		if w.size() == 1 and w.has("coin"):
+			return "offered to buy %s from you for %d coin" % [Offer.words(g, {}), int(w["coin"])]
+		return "offered to trade %s with you for %s" % [Offer.words(w, {}), Offer.words(g, {})]
+	if action == "sell_to" and d.has("price"):
+		var due := maxi(0, int(d["price"]) - int(d.get("paid", 0)))
+		return "offered to sell you 1 food for %d coin" % due
+	return ASKED.get(action, "asked you something")
 
 
 static func ask_verb(d: Dictionary) -> String:
-	## Action verb for answering a pending ask (`Sell` for trade buys, `Give` for food asks/offers).
-	return "Sell" if str(d.get("action", "")) == "trade" else "Give"
+	## Action verb for answering a pending ask (`Sell`/`Buy`/`Trade` for deals, `Give` for food asks).
+	var action := str(d.get("action", ""))
+	if action == "trade":
+		return "Sell"
+	if action == "sell_to":
+		return "Buy"
+	if action == "deal_quote":
+		var g = d.get("gives", {})
+		var w = d.get("gets", {})
+		if g is Dictionary and g.size() == 1 and g.has("coin"):
+			return "Buy"
+		if w is Dictionary and w.size() == 1 and w.has("coin"):
+			return "Sell"
+		return "Trade"
+	return "Give"
 
 
 static func asks(v: Dictionary, names: Dictionary, secs_per_tick: float) -> String:
