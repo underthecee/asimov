@@ -146,7 +146,12 @@ def interpret_prompt(speaker: str, listener: str, line: str, before: list, stand
                f"Use asks only when {s} asks for something for nothing (no coin or trade good offered in return)."
                f' Asking for a price or what someone sells without naming a coin price or asking to buy right now'
                f' ("What\'s your price?", "How much for food?", "What do you charge?", "How much would you pay?")'
-               f' is chat, not offers_buy or offers_sale.')
+               f' is chat, not offers_buy or offers_sale.'
+               f' Use gives ONLY for a free gift with nothing expected in return, or for paying back an existing debt'
+               f' already owed. Never use gives when {s} expects food, a good, or something else in return right now'
+               f' (even if {s} says "Here is 6 coin" or "Take 4 coin for 1 food"): if {s} offers coin for one item now,'
+               f' use offers_buy; if {s} names two or more different items in one purchase'
+               f' ("4 coin for 1 food and 2 coin for 1 wood"), use offers_buy with what="something else".')
     else:
         buy = " A request to buy food now asks the listener for food; count the food, not its price."
     payment = f", or paying back what {speaker} owes" if legacy else ", including repayment now"

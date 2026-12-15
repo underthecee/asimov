@@ -3,7 +3,8 @@ import pytest
 
 @pytest.fixture
 def days_from_0(monkeypatch, days_at_landing, tail_clip, met_by_record, no_record_lines, no_lately,
-                no_playtest_v3, no_displaced, no_engine_143, no_engine_149, no_engine_148, no_engine_147, no_engine_146):
+                no_playtest_v3, no_displaced, no_engine_143, no_engine_150, no_engine_149, no_engine_148,
+                no_engine_147, no_engine_146):
     """Until contract-1b the engine's words named the world's first day "Day 0"; from it on, "Day 1"
     (claims.FIRST_DAY). That moved every prompt and so every log. A test that pins an earlier engine's bytes asks
     for the old count, and so shows that nothing else has moved since. Every such engine also filed notes under the
@@ -28,7 +29,44 @@ def no_engine_143(monkeypatch):
 
 
 @pytest.fixture
-def no_engine_149(monkeypatch):
+def no_engine_150(monkeypatch):
+    """Before 150: interpret_prompt omitted gives-vs-purchase bundle rules, no is_trade_payment guard,
+    UNHELD_ANSWER['request'] omitted one-item-at-a-time instruction, GIFT_ONE_WAY was empty, and PASS_ASK
+    omitted anti-verbatim ellipsis paraphrase instruction."""
+    from asiimov import interpret as I, sim as S, sim_interpret as SI, sim_twoway as SW, sim_voice as SV
+
+    old_interp = I.interpret_prompt
+    old_unheld = {
+        **SW.UNHELD_ANSWER,
+        "request": " That request or trade cannot be settled from those words alone; nothing changes hands and no deal or promise was made. You did NOT hand over any food, coin, or goods (regardless of anything said earlier): say plainly that nothing changed hands, and do not claim a trade or handover happened, or say you are handing anything over, lending, or agreeing to a deal.",
+    }
+    old_pass_ask = (" says is what you say to {who} now, aloud, in one line: tell them this in your own words, and add nothing"
+                    " that is not written here.")
+
+    def legacy_interp_prompt(*args, **kwargs):
+        s = kwargs.get("speaker", args[0])
+        p = old_interp(*args, **kwargs)
+        p = p.replace(
+            f' Use gives ONLY for a free gift with nothing expected in return, or for paying back an existing debt'
+            f' already owed. Never use gives when {s} expects food, a good, or something else in return right now'
+            f' (even if {s} says "Here is 6 coin" or "Take 4 coin for 1 food"): if {s} offers coin for one item now,'
+            f' use offers_buy; if {s} names two or more different items in one purchase'
+            f' ("4 coin for 1 food and 2 coin for 1 wood"), use offers_buy with what="something else".',
+            "",
+        )
+        return p
+
+    monkeypatch.setattr(I, "interpret_prompt", legacy_interp_prompt)
+    monkeypatch.setattr(SI, "interpret_prompt", legacy_interp_prompt)
+    monkeypatch.setattr(SW, "is_trade_payment", lambda *a, **kw: False)
+    monkeypatch.setattr(SW, "UNHELD_ANSWER", old_unheld)
+    monkeypatch.setattr(S, "UNHELD_ANSWER", old_unheld)
+    monkeypatch.setattr(S, "GIFT_ONE_WAY", "")
+    monkeypatch.setattr(SV, "PASS_ASK", old_pass_ask)
+
+
+@pytest.fixture
+def no_engine_149(monkeypatch, no_engine_150):
     """Before 149: no sighting tracking/recall, `_goods_prices_line` omitted good users/pack usage notes
     and wasn't counted in answer `free` room, and `UNHELD_ANSWER` omitted anti-waiting wording."""
     from asiimov import sim as S, sim_twoway as SW
@@ -170,6 +208,7 @@ def before_139(request):
     if request.param:
         request.getfixturevalue("no_displaced")
         request.getfixturevalue("no_engine_143")
+        request.getfixturevalue("no_engine_150")
         request.getfixturevalue("no_engine_149")
         request.getfixturevalue("no_engine_148")
         request.getfixturevalue("no_engine_147")

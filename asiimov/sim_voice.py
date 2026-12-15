@@ -38,7 +38,8 @@ from .sim_talk import ID_REF, clip_reply
 
 # The teller's ask. The wording is the words read's to pass (plan/relay-2b-notes.md, the bars).
 PASS_ASK = (" says is what you say to {who} now, aloud, in one line: tell them this in your own words, and add nothing"
-            " that is not written here.")
+            " that is not written here. Never copy raw quotation marks or cut-off text ending in '…' verbatim;"
+            " paraphrase the gist naturally.")
 # The listener's ask: words back, and nothing else (Steering 2026-12-03 11:26Z).
 HEARD_ASK = " You answer them now. says is what you say back to {who}, aloud, in one line."
 # claims.HEARD_STATES_NOTHING: the turn's true state, stated with the facts before the ask; the reply's first field says it again

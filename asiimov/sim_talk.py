@@ -191,6 +191,54 @@ def is_price_inquiry(read: dict | None, text: str) -> bool:
             and read.get("act") in ("offers_buy", "offers_sale")
             and read.get("price") == NO_PLACE
             and price_inquiry(text))
+
+
+_TRADE_ITEM_CATS = (
+    ("coin", re.compile(r"^(?:coins?|copper|silver|gold)$")),
+    ("food", re.compile(r"^(?:food|bread|stew|eggs?|cheese|apples?|meals?)$")),
+    ("wood", re.compile(r"^(?:wood|logs?|timber)$")),
+    ("tools", re.compile(r"^tools?$")),
+    ("remedy", re.compile(r"^(?:remed(?:y|ies)|medicine)$")),
+)
+_TRADE_FOR_RE = re.compile(
+    r"\b(?:for|in exchange for|to buy|to get)\s+"
+    r"(?:(?:a|an|one|two|three|four|five|six|seven|eight|nine|\d+|some|the|that|your|my|this|each)\s+)?"
+    r"(?:(?:pieces?|bundles?|loaves|loaf|bits?|baskets?|bottles?|vials?|doses?)\s+of\s+)?"
+    r"(?P<item>coins?|copper|silver|gold|food|bread|stew|eggs?|cheese|apples?|meals?|wood|logs?|timber|tools?|remed(?:y|ies)|medicine)\b",
+    re.IGNORECASE,
+)
+_TRADE_GIVE_EXEMPT_RE = re.compile(
+    r"\b(?:repay(?:ing)?|pay(?:ing)?\s+(?:\w+\s+){0,3}back|i\s+(?:owe|borrowed)|settle\s+up|"
+    r"thanks?|thank\s+you|grateful|appreciated|for\s+free|yours\s+for\s+free|no\s+strings|"
+    r"for\s+helping|for\s+your\s+help|for\s+your\s+trouble|already\s+gave|you\s+gave|you\s+lent|you\s+brought|earlier)\b",
+    re.IGNORECASE,
+)
+
+
+def _trade_item_cat(word: str) -> str | None:
+    """Map an item noun in a 'for X' phrase to its canonical good category."""
+    low = word.lower()
+    for cat, pat in _TRADE_ITEM_CATS:
+        if pat.match(low):
+            return cat
+    return None
+
+
+def is_trade_payment(read: dict | None, text: str, owes_what: bool = False) -> bool:
+    """True when an interpreted `gives` is paying or handing over an item in exchange for a different good or coin."""
+    if owes_what or not isinstance(read, dict) or read.get("act") != "gives" or read.get("sure") != "clear":
+        return False
+    what = read.get("what", "")
+    if what not in ("coin", "food", "wood", "tools", "remedy"):
+        return False
+    clean = (text or "").replace("\u2019", "'")
+    if _TRADE_GIVE_EXEMPT_RE.search(clean):
+        return False
+    for m in _TRADE_FOR_RE.finditer(clean):
+        cat = _trade_item_cat(m.group("item"))
+        if cat and cat != what:
+            return True
+    return False
 DECIDE_ATTEMPT = 2  # a decide call's key beside the listener's own request that tick (0) and a reflect retry (1)
 # acts: the keys of the decisions one line puts to its listener in a tick (minds.mind_key), in the order filed: its ask
 # (text-1's own key), then a typed line's sale beside it (buy-words). One line lands on a listener a tick, so two at

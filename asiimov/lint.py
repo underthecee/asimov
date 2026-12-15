@@ -198,6 +198,8 @@ SPEECH_READERS = {
     ("sim_talk.py", "buy_words"): "sale vocabulary",
     ("sim_talk.py", "coin_named"): "offered price",
     ("sim_talk.py", "price_inquiry"): "price inquiry",
+    ("sim_talk.py", "_trade_item_cat"): "trade payment item category",  # Engine 150: veto misread gives on purchases
+    ("sim_talk.py", "is_trade_payment"): "trade payment guard",  # Engine 150: veto misread gives on purchases
     ("sim_twoway.py", "_tw_land"): "repayment and reversed ask",
     ("sim_living.py", "_aim_reply"): "end an aim",
     ("sim_claims.py", "_in_line_order"): "order names by their first mention",

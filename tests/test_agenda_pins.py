@@ -13,14 +13,14 @@ from test_core_v2_unified import Script, population, script
 
 # Module-level pins let pr_guard escalate any future change.
 GOLDEN_AGENDA = {
-    "absolute": ("149", "f57637094c73f8552b3a18a15ec1428726338d9b344305918f129bd002d60cd6",
+    "absolute": ("150", "680e3ca8b158e70f8d52c9b8dfbb7861843f0fe5fe41b0687b00a876cbc8f53f",
                  "af84fb60bc82a39a49893ca9571e1e30012f996e0c1a16f8ff671cafb1eb5390",
                  "4f984f88475948ad5df8ca8845b7ca019c0475ebe60d81b6004d4266a49e2c7e"),
-    "default": ("149", "4fea9e970709c1d650bec76f37f1e71b997400092ae1ea3d8e30453aef0a95dc",
+    "default": ("150", "b98f9639ee0c9fd5cdaa24771050ce627ce7b670d46764a86173bfb59c2cdacc",
                 "56ba20639afa1a2d018966e693911adbdee12a427c5d0d90911c154b98a3f983",
                 "6c370bd2ec150c15b887a22055d8e9b6af9965a91dfaff39bfb15c7325e1c100"),
-    "core-v2": ("149", "1bc0f835762662e6718344b32e63e7f477f4472a2cb341cf5ba0548d4b3c0313",
-                "fc3e5412ea0ca06910e97c424ce63dedf3c4a08fbc531bf58001f00333a87acb",
+    "core-v2": ("150", "0f033247d2cc0f7ae16805170a38c076165b71bec34b65bf1c8887a80f3819c8",
+                "14c9fbdd8506b858d6f0b8ca5012d0763ceae9b7b7b5d3d104db71e7ab8584ad",
                 "a02e35b412963d8e4dbe88c2c4ae121ea7426ffdedaecd6fb114eeac664d6b21"),
 }
 

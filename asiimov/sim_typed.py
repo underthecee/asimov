@@ -265,8 +265,9 @@ class Typed:
         body = self.state["agents"][self.events[sid].actor]
         r = next((e for e in self.events[m.id + 1:] if e.kind == "receipt" and e.parents[:1] == [m.id]), None)
         ok = r is not None and r.data["ok"]
-        if what not in GIVES and r is None and what not in m.data.get("tapped", ()):
-            return None  # world lacks this good: _tw_unheld logged it instead of a receipt
+        if r is None and ((what not in GIVES and what not in m.data.get("tapped", ()))
+                          or any(e.kind == "unheld" and m.id in e.parents for e in self.events[m.id + 1:])):
+            return None  # world lacks this good or vetoed trade-payment: _tw_unheld logged it instead of a receipt
         if ok and r.data["action"] == "offer" and len(r.parents) >= 2 and self.events[r.parents[1]].kind == "deal":
             n = self.events[r.parents[1]].data["gives"][what]
         elif ok and _is_int(r.data.get(what)):

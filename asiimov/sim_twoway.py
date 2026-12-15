@@ -38,7 +38,7 @@ from .interpret import (DEAL_ACTS, GOODS as TW_GOODS, NO_PLACE, OFF_LIST, PLACE_
 from .lexicon import day_carried, home_carried, hours_carried, named_day_rel, place_carried
 from .claims import day_number
 from .sim_base import ASK_WAIT_TICKS, TICKS_PER_DAY
-from .sim_talk import LINE_ATTEMPTS, is_price_inquiry
+from .sim_talk import LINE_ATTEMPTS, is_price_inquiry, is_trade_payment
 
 TW_WINDOWS = ("hour", "day", "soon")  # a clause's window: a clock hour, a day's waking hours, or G2's
 TW_DAYS = {"today": 0, "tomorrow": 1, "day after tomorrow": 2}
@@ -59,7 +59,7 @@ TW_UNHELD = (" That visit or promise with {who} holds nothing ({why}); do not ag
 _UNHELD_SLOT = (" No promise or meeting holds from that line; tell them plainly you cannot hold them to it, "
                 "and do not accept it or say you expect or will wait for it.")
 UNHELD_ANSWER = {
-    "request": " That request or trade cannot be settled from those words alone; nothing changes hands and no deal or promise was made. You did NOT hand over any food, coin, or goods (regardless of anything said earlier): say plainly that nothing changed hands, and do not claim a trade or handover happened, or say you are handing anything over, lending, or agreeing to a deal.",
+    "request": " That request or trade cannot be settled from those words alone; nothing changes hands and no deal or promise was made. You did NOT hand over any food, coin, or goods (regardless of anything said earlier): say plainly that nothing changed hands, and do not claim a trade or handover happened, or say you are handing anything over, lending, or agreeing to a deal. If they asked to buy, sell, or trade more than one kind of item at once, tell them to settle one item at a time.",
     "goods": " No promise for that item was recorded; nothing changes hands and do not promise to bring it.",
     "terms": " No visit or meeting was scheduled from that line; do not agree to meet, promise to come, or claim a meeting is set.",
     "unsure": " Nothing binding was recorded from that line; nothing changes hands and no deal or new promise was made. You did NOT hand over any food, coin, or goods: tell them nothing is set yet, and do not accept a promise, say you will wait for it, or say you are handing anything over, lending, or agreeing to a deal.",
@@ -313,6 +313,14 @@ class TwoWay:
                     return self._tw_unheld(o, w, "released", line, rid)
                 if is_price_inquiry(read, self.events[line].data["text"]):
                     return
+                if read and read["sure"] == "clear" and read["act"] == "gives":
+                    what = read.get("what", "")
+                    owes_what = bool(what and (
+                        any(r["clauses"][i]["what"].get(what) for r, i in self._owed(o["id"], w["id"]))
+                        or any(self._still_owed(b).get(what) for b in self._unmended(o["id"], w["id"]))
+                    ))
+                    if is_trade_payment(read, self.events[line].data["text"], owes_what=owes_what):
+                        return self._tw_unheld(o, w, "request", line, rid)
                 if read and read["sure"] == "clear" and read["act"] in ("asks", "gives", *DEAL_ACTS):
                     return self._interp_act(o, w, rid, line, sale)
             elif self._gift_line(w, line):
