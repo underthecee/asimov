@@ -143,7 +143,9 @@ def interpret_prompt(speaker: str, listener: str, line: str, before: list, stand
                f'("Sell you 2 wood for 4 coin", "I\'ll sell you 1 remedy for 3 coin"); '
                f"offers_trade where {s} offers to trade one good of {s}'s own for a different good of {li}'s now, with no coin "
                f'("Trade 2 wood for 1 tool?", "I\'ll swap 1 apple for 1 remedy"). '
-               f"Use asks only when {s} asks for something for nothing (no coin or trade good offered in return).")
+               f"Use asks only when {s} asks for something for nothing (no coin or trade good offered in return)."
+               f' Asking for a price or what someone sells without naming a coin price or asking to buy right now'
+               f' ("What\'s your price?", "How much for food?", "What do you charge?") is chat, not offers_buy.')
     else:
         buy = " A request to buy food now asks the listener for food; count the food, not its price."
     payment = f", or paying back what {speaker} owes" if legacy else ", including repayment now"
@@ -172,6 +174,9 @@ def interpret_prompt(speaker: str, listener: str, line: str, before: list, stand
     ambig_hour = "" if legacy else (
         ' For an unqualified 12-hour number without am/pm (such as "at 6" or "around 5"),'
         ' pick the next upcoming waking hour after the current clock hour.')
+    day_num = "" if legacy else (
+        ' A numbered day counts from the current day in "It is Day D"'
+        ' (Day D is today, Day D+1 is tomorrow, Day D+2 is day after tomorrow, any later Day is another day).')
     deal_head = (f',"price":"{"|".join(DEAL_PRICE)}","back_what":"{"|".join(DEAL_BACK_WHAT)}",'
                  f'"back_count":"{"|".join(DEAL_BACK_COUNT)}"') if deal_mode else ""
     head = ('Reply with JSON only: {"quote":"<the words of the line that carry what it does>",'
@@ -220,7 +225,7 @@ def interpret_prompt(speaker: str, listener: str, line: str, before: list, stand
             f"day: the day word the line says, as it says it: today (today, tonight, this morning, this evening),"
             f" tomorrow, day after tomorrow, another day for a later day the line names (next week, in three days),"
             f" {DAY[3]} where the line says no day word: a clock time alone (\"at 3pm\"), later, sometime, soon,"
-            f" one day, or nothing. Never work the day out from the clock.\n"
+            f" one day, or nothing. Never work the day out from the clock.{day_num}\n"
             f"hour: the clock hour, 0 to 23: 6pm is 18, 6 in the morning is 6, noon is 12, midnight is 0; minutes"
             f" drop. dawn or sunrise 6; morning or breakfast 8; noon, midday or lunch 12; afternoon 15; evening, dusk,"
             f" sundown, sunset, supper or dinner time 18; night, tonight or after dark 20; now, right away or at once is"

@@ -15,7 +15,7 @@ from .contracts import OWE_NOTHING
 from .events import canonical
 from .facts import Between, asks_by, comes_owed
 from .goods import bare, count_words
-from .interpret import DEAL_ACTS, GOODS as TW_GOODS, PLACE_WORDS, home
+from .interpret import DEAL_ACTS, GOODS as TW_GOODS, NO_PLACE, PLACE_WORDS, home
 from .memory import assemble_decide, prompt_hash
 from .minds import MindRequest
 from .sim_base import (
@@ -166,6 +166,30 @@ def quote_line(price: int, paid: int = 0) -> str:
 def buy_words(line: str) -> bool:
     """Whether a typed line names buying, selling, paying, coin or a price (the two-step buy's "heard as talk")."""
     return bool(BUY_WORDS.search(line))
+
+
+PRICE_INQUIRY = re.compile(
+    r"\b(?:what(?:'s|\s+is|\s+are)\s+(?:your|the)\s+prices?|"
+    r"how\s+much\s+(?:for|is|are|do\s+you\s+(?:want|charge|ask)|"
+    r"would\s+you\s+(?:want|charge|take|ask)|will\s+you\s+(?:take|charge)|coin|per|each)|"
+    r"what\s+(?:do|would)\s+you\s+(?:charge|want|ask)\s+(?:for|per)|"
+    r"what\s+will\s+you\s+take\s+for|"
+    r"name\s+your\s+price)\b|\bhow\s+much\s*(?=\?|$)",
+    re.IGNORECASE,
+)
+
+
+def price_inquiry(line: str) -> bool:
+    """Whether a typed line asks the other person to name a price, rather than offering a stall-price buy."""
+    return bool(PRICE_INQUIRY.search((line or "").replace("\u2019", "'")))
+
+
+def is_price_inquiry(read: dict | None, text: str) -> bool:
+    """True when an interpreted buy/sale names no coin price and the line asks the other person to name one."""
+    return (isinstance(read, dict)
+            and read.get("act") in ("offers_buy", "offers_sale")
+            and read.get("price") == NO_PLACE
+            and price_inquiry(text))
 DECIDE_ATTEMPT = 2  # a decide call's key beside the listener's own request that tick (0) and a reflect retry (1)
 # acts: the keys of the decisions one line puts to its listener in a tick (minds.mind_key), in the order filed: its ask
 # (text-1's own key), then a typed line's sale beside it (buy-words). One line lands on a listener a tick, so two at

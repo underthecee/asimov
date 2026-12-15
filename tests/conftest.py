@@ -3,7 +3,7 @@ import pytest
 
 @pytest.fixture
 def days_from_0(monkeypatch, days_at_landing, tail_clip, met_by_record, no_record_lines, no_lately,
-                no_playtest_v3, no_displaced, no_engine_143, no_engine_146):
+                no_playtest_v3, no_displaced, no_engine_143, no_engine_147, no_engine_146):
     """Until contract-1b the engine's words named the world's first day "Day 0"; from it on, "Day 1"
     (claims.FIRST_DAY). That moved every prompt and so every log. A test that pins an earlier engine's bytes asks
     for the old count, and so shows that nothing else has moved since. Every such engine also filed notes under the
@@ -28,7 +28,54 @@ def no_engine_143(monkeypatch):
 
 
 @pytest.fixture
-def no_engine_146(monkeypatch):
+def no_engine_147(monkeypatch):
+    """Before 147: living gifts/settles still spoke when gated, `another day` did not resolve relative `Day N`,
+    price inquiries ran as stall-price offers, and `NOTHING_CHANGES`/`UNHELD_ANSWER`/`bring=unheld` had shorter tails."""
+    from asiimov import interpret as I, sim as S, sim_interpret as SI, sim_living as SL, sim_twoway as SW, sim_typed as ST
+
+    old_nothing = " Nothing changes hands in this talk. Do not claim you handed over coin, food, or goods, or that a deal is settled."
+    old_bring_unheld = " This request cannot be promised and made no new promise; decline and do not promise to bring it."
+    old_unheld = {
+        "request": " That request or trade cannot be settled from those words alone; nothing changes hands and no deal was made. Do not claim a trade or handover happened, or say you are handing anything over, lending, or agreeing to a deal.",
+        "goods": " No promise for that item was recorded; nothing changes hands and do not promise to bring it.",
+        "terms": " No visit or meeting was scheduled from that line; do not claim a meeting is set.",
+        "unsure": " Nothing binding was recorded from that line; nothing changes hands and no new promise was made. Do not say you are handing anything over, lending, or agreeing to a deal.",
+        "shape": " Nothing binding was recorded from that line; nothing changes hands and no new promise was made.",
+        "busy": " Nothing could be booked right now; nothing changes hands and no new promise was made.",
+        "repayment": " No new promise was recorded from that line; nothing changed hands.",
+        "duplicate": " That promise already stands between you; no new promise was added.",
+    }
+    old_interp = I.interpret_prompt
+
+    def legacy_interp_prompt(*args, **kwargs):
+        p = old_interp(*args, **kwargs)
+        p = p.replace(
+            ' Asking for a price or what someone sells without naming a coin price or asking to buy right now'
+            ' ("What\'s your price?", "How much for food?", "What do you charge?") is chat, not offers_buy.',
+            "",
+        )
+        p = p.replace(
+            ' A numbered day counts from the current day in "It is Day D"'
+            ' (Day D is today, Day D+1 is tomorrow, Day D+2 is day after tomorrow, any later Day is another day).',
+            "",
+        )
+        return p
+
+    monkeypatch.setattr(SL.Living, "_turn_hand_ok", lambda self, a, eid, action, target, out: True)
+    monkeypatch.setattr(SW, "named_day_rel", lambda *a: None)
+    monkeypatch.setattr(SW, "is_price_inquiry", lambda *a: False)
+    monkeypatch.setattr(ST, "is_price_inquiry", lambda *a: False)
+    monkeypatch.setattr(S.Sim, "_bring_unheld_line", lambda self: old_bring_unheld)
+    monkeypatch.setattr(ST, "NOTHING_CHANGES", old_nothing)
+    monkeypatch.setattr(S, "NOTHING_CHANGES", old_nothing)
+    monkeypatch.setattr(SW, "UNHELD_ANSWER", old_unheld)
+    monkeypatch.setattr(S, "UNHELD_ANSWER", old_unheld)
+    monkeypatch.setattr(I, "interpret_prompt", legacy_interp_prompt)
+    monkeypatch.setattr(SI, "interpret_prompt", legacy_interp_prompt)
+
+
+@pytest.fixture
+def no_engine_146(monkeypatch, no_engine_147):
     """Before 146: standing asks did not hold departures/bedtime/living turns, `answer` prompts omitted movement
     context, `turn` showed raw activity during `stay(talk=True)`, and `NOTHING_CHANGES`/`UNHELD_ANSWER` had shorter
     tails."""
@@ -66,6 +113,7 @@ def before_139(request):
     if request.param:
         request.getfixturevalue("no_displaced")
         request.getfixturevalue("no_engine_143")
+        request.getfixturevalue("no_engine_147")
         request.getfixturevalue("no_engine_146")
     return request.param
 
