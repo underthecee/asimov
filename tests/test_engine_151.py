@@ -167,7 +167,10 @@ def test_life_head_tags_kin_and_lists_family_even_with_many_present(tmp_path):
 
 @pytest.mark.parametrize("action", ["give_food", "give_coin", "offer"])
 def test_direct_player_chip_gift_wakes_high_threshold_recipient(tmp_path, action):
-    _, sim, check = _v2_world(tmp_path, ScriptedMind(), seed=17, agents=25, possess=None)
+    _, sim, check = _v2_world(
+        tmp_path, ScriptedMind(), seed=17, agents=25, possess=None,
+        goods_work=False, goods_wear=False, goods_split=False, goods_side=False,
+    )
     me, recipient = _possess_pair(check, sim, min_food=1, min_coin=20)
     recipient["cognition"]["deliberation_threshold"] = 950
     recipient["occasion"] = None
@@ -191,7 +194,10 @@ def test_direct_player_chip_gift_wakes_high_threshold_recipient(tmp_path, action
 
 
 def test_direct_player_gift_preserves_low_threshold_and_ignores_non_chip_cases(tmp_path):
-    _, sim, check = _v2_world(tmp_path, ScriptedMind(), seed=17, agents=25, possess=None)
+    _, sim, check = _v2_world(
+        tmp_path, ScriptedMind(), seed=17, agents=25, possess=None,
+        goods_work=False, goods_wear=False, goods_split=False, goods_side=False,
+    )
     me, recipient = _possess_pair(check, sim, min_food=3, min_coin=10, min_peers=5)
     recipient["cognition"]["deliberation_threshold"] = 0
     recipient["occasion"] = None
@@ -292,7 +298,10 @@ def test_direct_player_gift_preserves_low_threshold_and_ignores_non_chip_cases(t
 # ---------------------------------------------------------------------------
 
 def test_market_stall_line_and_here_budget_all_kinds(tmp_path):
-    _, sim, _ = _v2_world(tmp_path, ScriptedMind(), seed=17, agents=25, possess=None)
+    _, sim, _ = _v2_world(
+        tmp_path, ScriptedMind(), seed=17, agents=25, possess=None,
+        goods_work=False, goods_wear=False, goods_split=False, goods_side=False,
+    )
     ag = sim.state["agents"]
     kaluan = ag[5]
     _hold_at(sim, kaluan["id"], "market")
@@ -334,7 +343,10 @@ def test_market_stall_line_and_here_budget_all_kinds(tmp_path):
 
 
 def test_decide_prompt_shows_stall_stock_only_at_market_and_role_usage_within_lint_contract(tmp_path):
-    _, sim, _ = _v2_world(tmp_path, ScriptedMind(), seed=17, agents=25, possess=0)
+    _, sim, _ = _v2_world(
+        tmp_path, ScriptedMind(), seed=17, agents=25, possess=0,
+        goods_work=False, goods_wear=False, goods_split=False, goods_side=False,
+    )
     ag = sim.state["agents"]
     me = ag[0]
     trader = next(a for a in ag if a["id"] != me["id"] and a["role"] == "trader")

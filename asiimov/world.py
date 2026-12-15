@@ -56,7 +56,8 @@ SANDBOX = {"things": True, "hold": True, "typed": True, "consent": "private", "r
 
 # Joon, 2026-12-13: core-v2 explicitly enables talk_acts, contracts_cause, memory_today,
 # living_plan_steps, sayback, living_persistence and living_proactive together.
-CORE_V2 = {**SANDBOX, "living": True, "living_triggers": "wants", "living_aim_on": True,
+CORE_V2 = {**SANDBOX, "goods_work": True, "goods_wear": True, "goods_split": True, "goods_side": True,
+           "living": True, "living_triggers": "wants", "living_aim_on": True,
            "living_persistence": True, "living_plan_steps": True, "living_proactive": True,
            "contracts_cause": True, "memory_today": True, "talk_acts": True,
            "interpret": True, "twoway": True, "sayback": True, "talk_declare": True}

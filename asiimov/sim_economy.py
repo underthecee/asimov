@@ -4,7 +4,7 @@ A part of Sim (asiimov/sim.py). The stakes it reads are genesis's (population["s
 methods were moved here whole from sim.py on 2026-12-03; the log and every prompt are byte for byte what they were.
 """
 from . import agenda
-from .goods import EFFORT, bare, count_words, stall_cap, stall_pays, stall_price
+from .goods import EFFORT, GOODS, bare, count_words, stall_cap, stall_pays, stall_price
 from .sim_base import DEFAULT_STEP_TICKS, TICKS_PER_DAY, TRADE_FAILS, TRADE_INPUT, WORKPLACE, _clamp
 from .sim_choose import KIN_ACTS
 
@@ -67,19 +67,26 @@ class Economy:
             return ""
         items = g["items"]
         line = "; no other goods or ingredients exist."
+        wear = self._wear()
         if a is not None:
             role = a["role"]
             made = [k for k in sorted(items) if items[k]["maker"] == role]
+            takes = [k for k in sorted(items) if self._takes(a, k) > 0] if wear else []
             used = [k for k in sorted(items) if items[k]["use"] == "work" and role in items[k]["users"]
-                    and items[k]["maker"] != role]
+                    and items[k]["maker"] != role and k not in takes]
+            made_str = f"{'/'.join(made)} from {'/'.join(takes)}" if takes else "/".join(made)
+            wear_used = bool(wear and used and all(k in wear for k in used))
             if made and used:
-                line += (f" As a {role}, you make {'/'.join(made)}, not other trades' goods;"
-                         f" you keep {'/'.join(used)} in your pack (used automatically at work).")
+                note = "wears out with work, lasts several days" if wear_used else "used automatically at work"
+                line += (f" As a {role}, you make {made_str}, not other trades' goods;"
+                         f" you keep {'/'.join(used)} in your pack ({note}).")
             elif made:
-                line += f" As a {role}, you make {'/'.join(made)}, not other trades' goods."
+                line += f" As a {role}, you make {made_str}, not other trades' goods."
             elif used:
+                note = ("wears out with work, never handed to makers" if wear_used
+                        else "used automatically at work, never handed to makers")
                 line += (f" As a {role}, you make no goods;"
-                         f" you keep {'/'.join(used)} in your pack (used automatically at work, never handed to makers).")
+                         f" you keep {'/'.join(used)} in your pack ({note}).")
             elif role not in ("child", "elder"):
                 line += f" As a {role}, you make no goods."
         return line
@@ -504,7 +511,12 @@ class Economy:
                     a["inv"][good] -= 1
                     self._emit("spent", "rule", a["id"], {"goods": {good: 1}, "on": "worn",
                                                           **({} if src is None else {"source": src["id"]})}, [])
+                    self._note_tool_spent(a, good)
                 a["wear"][good] = worn
+
+    def _note_tool_spent(self, a: dict, good: str):
+        """Record a concise memory note when a durable tool wears out at work."""
+        self._note(a["id"], f"my {GOODS[good]['words']['one'][2:]} wore out while working")
 
     def _sellable(self, b: dict, good: str) -> int:
         """The units of its own good a maker sells: what it holds, less one held back where its trade uses it too."""

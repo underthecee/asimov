@@ -151,7 +151,9 @@ def interpret_prompt(speaker: str, listener: str, line: str, before: list, stand
                f' already owed. Never use gives when {s} expects food, a good, or something else in return right now'
                f' (even if {s} says "Here is 6 coin" or "Take 4 coin for 1 food"): if {s} offers coin for one item now,'
                f' use offers_buy; if {s} names two or more different items in one purchase'
-               f' ("4 coin for 1 food and 2 coin for 1 wood"), use offers_buy with what="something else".')
+               f' ("4 coin for 1 food and 2 coin for 1 wood"), use offers_buy with what="something else";'
+               f' if {s} offers or asks for a mix of coin plus a good or two different goods in one deal'
+               f' ("my 3 wood for 1 tool plus 3 coin"), use offers_sale or offers_trade with what="something else".')
     else:
         buy = " A request to buy food now asks the listener for food; count the food, not its price."
     payment = f", or paying back what {speaker} owes" if legacy else ", including repayment now"

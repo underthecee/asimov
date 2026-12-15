@@ -91,9 +91,12 @@ class ScriptedMind(StubMind):
         return super().decide(req)
 
 
+LEGACY_GOODS = {"goods_work": False, "goods_wear": False, "goods_split": False, "goods_side": False}
+
+
 def _core_v2_sim(tmp_path: pathlib.Path, mind, seed=1, agents=15, possess=None):
     world = persist.start(str(tmp_path), seed, agents, mind, "id", {}, days=4,
-                          **live.core_v2_stakes(talk_declare=True))
+                          **live.core_v2_stakes(talk_declare=True, **LEGACY_GOODS))
     sim = world.sim
     check = Checker(sim)
     while sim.state["tick"] < 48:
@@ -382,7 +385,7 @@ def test_counter_offer_on_sell_to_and_deal_quote_and_persist_crash_resume(tmp_pa
     schedule = defaultdict(list)
 
     world = persist.start(str(tmp_path / "run"), 1, 15, mind, "id", {}, days=4,
-                          **live.core_v2_stakes(talk_declare=True))
+                          **live.core_v2_stakes(talk_declare=True, **LEGACY_GOODS))
     sim = world.sim
     check = Checker(sim)
 
@@ -446,12 +449,12 @@ def test_counter_offer_on_sell_to_and_deal_quote_and_persist_crash_resume(tmp_pa
 
     # 4. Persist crash/resume byte-identity across the counter-offer tick.
     w_full = persist.start(str(dir_full), 1, 15, make_mind(), "id", dict(schedule), days=4,
-                           **live.core_v2_stakes(talk_declare=True))
+                           **live.core_v2_stakes(talk_declare=True, **LEGACY_GOODS))
     w_full.advance(end_tick)
     w_full.finish()
 
     w_crash = persist.start(str(dir_crash), 1, 15, make_mind(), "id", dict(schedule), days=4,
-                            **live.core_v2_stakes(talk_declare=True))
+                            **live.core_v2_stakes(talk_declare=True, **LEGACY_GOODS))
     w_crash.advance(counter_tick + 1)
     w_crash.log.close()
     resumed = persist.resume(str(dir_crash), make_mind(), days=4)

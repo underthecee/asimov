@@ -91,10 +91,13 @@ class DealMind(StubMind):
         return super().decide(req)
 
 
+LEGACY_GOODS = {"goods_work": False, "goods_wear": False, "goods_split": False, "goods_side": False}
+
+
 def _start_world(tmp_path: Path, monkeypatch, mind, *, talk_declare=False):
     """Core v2 + goods world at 08:00 with a farmer player and non-kin farmer/crafter/trader targets."""
     run = persist.start(str(tmp_path), 1, 25, mind, "id", days=3,
-                        **core_v2_stakes(living_who=3, talk_declare=talk_declare))
+                        **core_v2_stakes(living_who=3, talk_declare=talk_declare, **LEGACY_GOODS))
     sim = run.sim
     check = Checker(sim)
     for _ in range(48):  # 08:00 morning: villagers are awake and settled at work/market/plaza
@@ -428,7 +431,7 @@ def test_dialogue_deal_persist_resume_byte_identical(tmp_path, monkeypatch):
     # First drive a full Run while mutating run1.player directly (persist.start copies `player` into run1.player).
     full_mind = DealMind(interprets={line: read_out}, yesnos={yes: "yes"})
     run1 = persist.start(str(tmp_path / "full"), 1, 25, full_mind, "id", days=3,
-                         **core_v2_stakes(living_who=3, talk_declare=False))
+                         **core_v2_stakes(living_who=3, talk_declare=False, **LEGACY_GOODS))
     run1.advance(48)
     sim1 = run1.sim
     agents1 = sim1.state["agents"]
@@ -460,7 +463,7 @@ def test_dialogue_deal_persist_resume_byte_identical(tmp_path, monkeypatch):
     # Now replay the exact same schedule, crashing on yesno during yes_tick and resuming via persist.resume.
     crash_mind = DealMind(interprets={line: read_out}, yesnos={yes: "yes"})
     run2 = persist.start(str(tmp_path / "split"), 1, 25, crash_mind, "id", player=sched, days=3,
-                         **core_v2_stakes(living_who=3, talk_declare=False))
+                         **core_v2_stakes(living_who=3, talk_declare=False, **LEGACY_GOODS))
     run2.advance(yes_tick)
     run2._snapshot()
 
@@ -553,7 +556,7 @@ def test_dialogue_deal_decide_crash_resume_byte_identical(tmp_path):
 
     full_mind = DealMind(interprets={line: read_out}, yesnos={yes: "yes"})
     run1 = persist.start(str(tmp_path / "full"), 1, 25, full_mind, "id", days=3,
-                         **core_v2_stakes(living_who=3, talk_declare=False))
+                         **core_v2_stakes(living_who=3, talk_declare=False, **LEGACY_GOODS))
     run1.advance(48)
     sim1 = run1.sim
     agents1 = sim1.state["agents"]
@@ -584,7 +587,7 @@ def test_dialogue_deal_decide_crash_resume_byte_identical(tmp_path):
 
     crash_mind = DealMind(interprets={line: read_out}, yesnos={yes: "yes"})
     run2 = persist.start(str(tmp_path / "split"), 1, 25, crash_mind, "id", player=sched, days=3,
-                         **core_v2_stakes(living_who=3, talk_declare=False))
+                         **core_v2_stakes(living_who=3, talk_declare=False, **LEGACY_GOODS))
     run2.advance(decide_tick)
     run2._snapshot()
     run2.sim.mind = DealMind(interprets={line: read_out}, yesnos={yes: "yes"}, crash=True)

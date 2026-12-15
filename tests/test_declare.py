@@ -43,7 +43,7 @@ class Probe(Script):
 
 
 def probe(path, monkeypatch, read, decision="yes", output=None, *, enabled=True, finish="stop", food=14,
-          confirm=False, workers=1, restart=False, shrink=False, apart=False, text=LINE):
+          confirm=False, workers=1, restart=False, shrink=False, apart=False, text=LINE, legacy_goods=False):
     def opening(seed, n):
         pop = population(seed, n)
         pop["agents"][3]["start"]["food"] = food + 1  # one meal before the player arrives
@@ -61,7 +61,10 @@ def probe(path, monkeypatch, read, decision="yes", output=None, *, enabled=True,
             real_apart = Sim._apart
             mp.setattr(Sim, "_apart",
                        lambda self, a, sp: real_apart(self, a, sp) or bool(self.events and self.events[-1].kind == "mind_answer"))
-        run = persist.start(str(path), 5, 12, mind, "shuffle", player, workers=workers, **live.core_v2_stakes(talk_declare=enabled))
+        stakes = ({"goods_work": False, "goods_wear": False, "goods_split": False, "goods_side": False}
+                  if legacy_goods else {})
+        run = persist.start(str(path), 5, 12, mind, "shuffle", player, workers=workers,
+                            **live.core_v2_stakes(talk_declare=enabled, **stakes))
         if restart:
             run.advance(61)
             run._snapshot()
@@ -189,10 +192,10 @@ def test_probe_a(tmp_path, monkeypatch, read, decision, out, effect):
 
 
 def test_probe_a_legacy_contract_252_and_injection(tmp_path, monkeypatch):
-    old = probe(tmp_path / "old", monkeypatch, FOOD, "no", enabled=False)
+    old = probe(tmp_path / "old", monkeypatch, FOOD, "no", enabled=False, legacy_goods=True)
     con, = of(old, "contract")
     assert con.id == 252 and con.data["clauses"][0]["kind"] == "come"
-    new = probe(tmp_path / "new", monkeypatch, FOOD, "no", COME)
+    new = probe(tmp_path / "new", monkeypatch, FOOD, "no", COME, legacy_goods=True)
     assert of(new, "declared")[0].data["refused"] == "off_menu"
     assert not of(new, "contract") and not of(new, "deal")
 

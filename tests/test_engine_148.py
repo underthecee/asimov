@@ -55,9 +55,9 @@ class ScriptedMind(StubMind):
         return super().decide(req)
 
 
-def _core_v2_world(tmp_path: pathlib.Path, mind, seed=1, agents=12, possess=0):
+def _core_v2_world(tmp_path: pathlib.Path, mind, seed=1, agents=12, possess=0, **stakes):
     world = persist.start(str(tmp_path), seed, agents, mind, "id", {}, days=3,
-                          **core_v2_stakes(talk_declare=True))
+                          **core_v2_stakes(talk_declare=True, **stakes))
     sim = world.sim
     check = Checker(sim)
     while sim.state["tick"] < 48:
@@ -233,8 +233,11 @@ def test_economy_grounds_goods_makers_roles_and_fits_budgets(tmp_path):
     assert "Village goods prices:" not in plain._economy(plain.state["agents"][0])
     assert plain._goods_prices_line(plain.state["agents"][0]) == ""
 
-    # Standard --core-v2 (--goods on)
-    _, sim, _ = _core_v2_world(tmp_path, ScriptedMind(), seed=17, agents=25, possess=None)
+    # Standard --core-v2 (--goods on, unsplit pre-152 tools check)
+    _, sim, _ = _core_v2_world(
+        tmp_path, ScriptedMind(), seed=17, agents=25, possess=None,
+        goods_work=False, goods_wear=False, goods_split=False, goods_side=False,
+    )
     by_role = {}
     for a in sim.state["agents"]:
         by_role.setdefault(a["role"], a)
@@ -284,8 +287,8 @@ def test_economy_grounds_goods_makers_roles_and_fits_budgets(tmp_path):
     wc = next(a for a in split_sim.state["agents"] if a["role"] == "woodcutter")
     cr = next(a for a in split_sim.state["agents"] if a["role"] == "crafter")
     assert "wood 3 coin (by woodcutters; used by crafters/guards)" in split_sim._economy(wc)
-    assert "As a woodcutter, you make wood, not other trades' goods; you keep axe in your pack (used automatically at work)." in split_sim._economy(wc)
-    assert "As a crafter, you make axe/hoe, not other trades' goods; you keep wood in your pack (used automatically at work)." in split_sim._economy(cr)
+    assert "As a woodcutter, you make wood, not other trades' goods; you keep axe in your pack (wears out with work, lasts several days)." in split_sim._economy(wc)
+    assert "As a crafter, you make axe/hoe from wood, not other trades' goods." in split_sim._economy(cr)
 
 
 # ---------------------------------------------------------------------------
