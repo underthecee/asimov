@@ -345,7 +345,7 @@ def test_four_days(tmp_path, seed, order, steps, proactive):
     assert any(e.kind == "trigger" and e.data.get("when") == "step" for e in events) == steps
     if (seed, order, steps, proactive) == (17, "id", False, False):
         assert log_digest_as((tmp_path / "full/events.jsonl").read_bytes(), "135") == (
-            "c9d6e40b5e33801936d22424f1d5b30d3c4062c50b4758b2b63c27dcbac90122")
+            "a1b4ce054e63fd9bb23e081b6477bb41fc3ba97ea51787e0d7bb70ec24120dd3")
 
 
 @pytest.mark.usefixtures("no_displaced", "no_engine_143", "no_engine_147")

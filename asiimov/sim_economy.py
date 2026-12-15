@@ -50,8 +50,15 @@ class Economy:
         return f" When you were at the market at {m // 60:02d}:{m % 60:02d}, it had no food."
 
     def _goods_item_label(self, good: str, row: dict) -> str:
-        """One village good's price and maker role label in `_goods_prices_line`."""
-        return f"{good} {self._good_price(good)} coin ({row['maker']}s)"
+        """One village good's price, maker role, and user roles label in `_goods_prices_line`."""
+        price = self._good_price(good)
+        maker = f"by {row['maker']}s"
+        if row.get("use") == "work" and row.get("users"):
+            users = "/".join(f"{u}s" for u in sorted(row["users"]))
+            return f"{good} {price} coin ({maker}; used by {users})"
+        if row.get("use") == "sick":
+            return f"{good} {price} coin ({maker}; cures fever)"
+        return f"{good} {price} coin ({maker})"
 
     def _goods_role_line(self, a: dict | None = None) -> str:
         """Trade-grounded summary of allowed village goods and this villager's own role."""
@@ -66,11 +73,13 @@ class Economy:
             used = [k for k in sorted(items) if items[k]["use"] == "work" and role in items[k]["users"]
                     and items[k]["maker"] != role]
             if made and used:
-                line += f" As a {role}, you make {'/'.join(made)} (using {'/'.join(used)}), not other trades' goods."
+                line += (f" As a {role}, you make {'/'.join(made)}, not other trades' goods;"
+                         f" you keep {'/'.join(used)} in your pack (used automatically at work).")
             elif made:
                 line += f" As a {role}, you make {'/'.join(made)}, not other trades' goods."
             elif used:
-                line += f" As a {role}, you use {'/'.join(used)} and make no goods."
+                line += (f" As a {role}, you make no goods;"
+                         f" you keep {'/'.join(used)} in your pack (used automatically at work, never handed to makers).")
             elif role not in ("child", "elder"):
                 line += f" As a {role}, you make no goods."
         return line

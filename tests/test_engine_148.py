@@ -240,21 +240,25 @@ def test_economy_grounds_goods_makers_roles_and_fits_budgets(tmp_path):
         by_role.setdefault(a["role"], a)
 
     for role, expected in {
-        "farmer": "As a farmer, you make wood (using tools), not other trades' goods.",
-        "crafter": "As a crafter, you make tools (using wood), not other trades' goods.",
-        "trader": "As a trader, you use tools and make no goods.",
-        "guard": "As a guard, you use wood and make no goods.",
+        "farmer": "As a farmer, you make wood, not other trades' goods; you keep tools in your pack (used automatically at work).",
+        "crafter": "As a crafter, you make tools, not other trades' goods; you keep wood in your pack (used automatically at work).",
+        "trader": "As a trader, you make no goods; you keep tools in your pack (used automatically at work, never handed to makers).",
+        "guard": "As a guard, you make no goods; you keep wood in your pack (used automatically at work, never handed to makers).",
     }.items():
         econ = sim._economy(by_role[role])
         assert "Village goods prices:" in econ
-        for good, maker in (("remedy", "healers"), ("tools", "crafters"), ("wood", "farmers")):
-            assert f"{good} {sim._good_price(good)} coin ({maker})" in econ
+        for good, detail in (
+            ("remedy", "by healers; cures fever"),
+            ("tools", "by crafters; used by farmers/healers/traders"),
+            ("wood", "by farmers; used by crafters/guards"),
+        ):
+            assert f"{good} {sim._good_price(good)} coin ({detail})" in econ
         assert "; no other goods or ingredients exist." in econ
         assert expected in econ
 
     # Synthetic healer / child / elder role checks
     healer = {**by_role["trader"], "role": "healer"}
-    assert "As a healer, you make remedy (using tools), not other trades' goods." in sim._economy(healer)
+    assert "As a healer, you make remedy, not other trades' goods; you keep tools in your pack (used automatically at work)." in sim._economy(healer)
     for dep in ("child", "elder"):
         dep_econ = sim._economy({**by_role["trader"], "role": dep})
         assert "; no other goods or ingredients exist." in dep_econ
@@ -279,9 +283,9 @@ def test_economy_grounds_goods_makers_roles_and_fits_budgets(tmp_path):
     split_sim = Sim(1, 20, StubMind(), genesis=G.assign_jobs(pop, lambda s, i, lo, hi: 0))
     wc = next(a for a in split_sim.state["agents"] if a["role"] == "woodcutter")
     cr = next(a for a in split_sim.state["agents"] if a["role"] == "crafter")
-    assert "wood 3 coin (woodcutters)" in split_sim._economy(wc)
-    assert "As a woodcutter, you make wood (using axe), not other trades' goods." in split_sim._economy(wc)
-    assert "As a crafter, you make axe/hoe (using wood), not other trades' goods." in split_sim._economy(cr)
+    assert "wood 3 coin (by woodcutters; used by crafters/guards)" in split_sim._economy(wc)
+    assert "As a woodcutter, you make wood, not other trades' goods; you keep axe in your pack (used automatically at work)." in split_sim._economy(wc)
+    assert "As a crafter, you make axe/hoe, not other trades' goods; you keep wood in your pack (used automatically at work)." in split_sim._economy(cr)
 
 
 # ---------------------------------------------------------------------------
@@ -379,7 +383,7 @@ def test_real_answer_prompt_carries_answer_note_within_budget(tmp_path):
     schema_sec = req.prompt.split("\n\n", 1)[0]
     now_sec = req.prompt[req.prompt.index("# Now (answer)"):]
     assert ANSWER_NOTE in schema_sec
-    assert len(now_sec) <= situation_budget("answer") * 4 + 250  # free relay/movement room above 1200
+    assert len(now_sec) <= situation_budget("answer") * 4 + len(sim._goods_prices_line(other)) + 250  # free goods/relay/movement room
 
 
 # ---------------------------------------------------------------------------
@@ -434,7 +438,7 @@ def test_engine_148_replay_and_persist_resume_byte_identical(tmp_path):
     w1 = persist.start(str(p_full), 1, 15, make_mind(), "id", schedule, days=2, **core_v2_stakes(talk_declare=True))
     w1.advance(t0 + 10)
     w1.finish()
-    assert w1.sim.events[0].data["engine"] == ENGINE_VERSION == "148"
+    assert w1.sim.events[0].data["engine"] == ENGINE_VERSION
     assert not state_violations(w1.sim)
     r = replay(w1.sim.events)
     assert r.state_hash() == w1.sim.state_hash()

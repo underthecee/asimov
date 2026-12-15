@@ -337,6 +337,7 @@ GOLDEN = {"1": "fa6d1e9898c97fe570590e1ad322d952375b2941c4828001b5ea933c6e4d369b
           "146": "c49606b0e6ca90d2d03ed504e34175eed0e42410251c38bfcaaed6ea62166cef",  # coherent presence & deal counter-offers, declared settle & honest prompts (name only here)
           "147": "fd0772794e825adf869deb8ee91087ab84c12c177fdd3f9cbf44c50de171e1e9",  # grounded living handovers, Day N anchoring, price inquiries & honest prompts (name only here)
           "148": "4e5b0ef6f9dde591bee2f9e6beabcb5c2c97d59aafaac8fbaa86ad0b039e0d26",  # departing living turns, role-grounded village goods, stay-here movement truth & concise replies (name only here)
+          "149": "1998b88c0c70d5315d6d154c4233e062bf924a4a53e89609f7f9cb7e491b077c",  # recent villager sightings, complete goods-user/pack grounding & unheld anti-waiting tail (name only here)
           "144": "c438035e3aaa7f3ca23f2e90e058dc95e0bd896d88718a96795a5e93b9716930",  # full-goods typed gifts, untimed co-visits, and zero-blindfold unified answer prompts (name only here)
           "138": "e64d58e27de9638c348f709f62987099e03db9fc26111e8140c4b9d50412dd0f",  # declare off: name only
           "137": "91cb82567c0cfd009bf26cefb1d3430ac3dba9606ff16335fe82a583bb5d4330",  # records off: name only
@@ -514,6 +515,20 @@ GOLDEN_CORE_V2 = {
         "core-v2+records:no-declare": ("cbddae76c0bd2cb34e3c03569a6c186e7df4ce5b025c11df9cd46198a0ae0030",
                                        "ffcfbb8082a28c1c33c8036718dfd38e35c3600e85000510c33d954804be7e7a",
                                        "2c399bd2161f13f90211b9e52f9cba5c8b3f586e3c65e00e6f89f5e69c3a6e9d"),
+    },
+    "149": {
+        "core-v2": ("970c5e31cf2ab64f1a04721d6ae22234503cc44e7fa0c190be5cde54631ac39a",
+                    "9722f947cbfec24e735f8b302a75f3fed9ce12acecb88316c15beace168570bc",
+                    "852bcb7825af2fe08c6e9ed620f0faf98df9bb3e2b65dcb946597e5346336ded"),
+        "core-v2+records": ("131733206ec208653cd542b61a76ae2977bd4fd50c2d6ee42027b7c064d12baa",
+                            "66de79025250abf11db64fe921990d18ac8c5ba10fc0ea0a5f33dd5dca679a8e",
+                            "21731d26e1b956c2e11c090b8dc550236e3d6078f2e6597516a23d6bdecc12a8"),
+        "core-v2:no-declare": ("4193a14efd08d52e6ce57735c1cc2a2d4f1bc831bb2f01a0cde011320767a3fd",
+                               "3cadc38895240ea521f6a8fd050c4fd6d6b22b1f90257cb76cacb7cc5d93f52c",
+                               "c5190cf0543e4473145c66fdee3d429b86cc512247a04e9d0b1583f08cbe4755"),
+        "core-v2+records:no-declare": ("f430edbba933d94df713565e837dbffcc7eadb919bdc18487cd3b99b7a37c58b",
+                                       "e3081b8546c5ee8eee79070c40bb3eba1b64f2e951a716d81279ed3a77fab413",
+                                       "ff1c478f0f0303c48ecee474d04ad7a9f69e39778af85406a906e1dc14e3a466"),
     },
 }
 FLOORS = dict(contract=4, kept=3, breach=2, mended=1, ask=3, unheld=1, said=9, reply=10, deal=1, fire=1)
