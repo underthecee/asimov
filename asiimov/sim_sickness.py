@@ -99,6 +99,53 @@ class Sickness:
                 if tick - sk["immune"][aid] >= goods["immune_days"] * TICKS_PER_DAY:
                     del sk["immune"][aid]
 
+    def _sick_days_left(self, aid: int) -> int:
+        sk = self.state.get("sick")
+        if not sk or str(aid) not in sk.get("ill", {}):
+            return 0
+        rem = sk["ill"][str(aid)] - self.state["tick"]
+        return max(1, -(-rem // TICKS_PER_DAY)) if rem > 0 else 0
+
+    def _holds_remedy(self, a: dict) -> bool:
+        goods = self._goods()
+        if not goods:
+            return False
+        return any(a["inv"].get(g, 0) > 0 for g, row in goods["items"].items() if row["use"] == "sick")
+
+    def _sick_status(self, aid: int) -> str:
+        sk = self.state.get("sick")
+        if not sk or str(aid) not in sk.get("ill", {}):
+            return ""
+        if str(aid) in sk.get("dosed", {}):
+            left = self._sick_days_left(aid)
+            if left <= 0:
+                return "already took a remedy, almost well"
+            unit = "day" if left == 1 else "days"
+            return f"already took a remedy, {left} {unit} left"
+        if self._holds_remedy(self.state["agents"][aid]):
+            return "already holds a remedy"
+        return "still needs a remedy"
+
+    def _dose_giver_note(self, a: dict) -> str:
+        status = self._sick_status(a["id"])
+        base = f"gave {a['name']} my remedy for the sickness"
+        return f"{base} ({status})" if status else base
+
+    def _note_dose_care(self, a: dict, m: dict, good: str):
+        status = self._sick_status(a["id"])
+        if not status:
+            return
+        self._note(a["id"], f"recovering from sickness ({status})")
+        fam = self.state["families"][a["family"]]["members"]
+        source = "a remedy" if m is a else f"{m['name']}'s remedy"
+        for o in self.state["agents"]:
+            if o["id"] in (a["id"], m["id"]):
+                continue
+            if o["id"] in fam:
+                self._note(o["id"], f"{a['name']} took {source} ({status})")
+            elif not o["asleep"] and self._near(a, o):
+                self._note(o["id"], f"saw {a['name']} take {source} ({status})")
+
     def _take_dose(self, a: dict, m: dict, good: str, parents=()) -> int:
         """Sick `a` takes one `good` that `m` (itself, or one of its household) holds: the `spent`, the day sooner,
         and both remember it."""
@@ -112,7 +159,8 @@ class Sickness:
         self._note(a["id"], "took a remedy for the sickness" if m is a
                    else f"took a remedy {m['name']} had for the sickness")
         if m is not a:
-            self._note(m["id"], f"gave {a['name']} my remedy for the sickness")
+            self._note(m["id"], self._dose_giver_note(a))
+        self._note_dose_care(a, m, good)
         return sid
 
     def _do_take_remedy(self, a: dict, eid: int, action: str, target):
@@ -154,6 +202,17 @@ class Sickness:
         return r is not None and (r["affinity"] >= cfg["min_affinity"]
                                   or self.state["tick"] - r.get("last", -10 ** 9) <= cfg["recent_days"] * TICKS_PER_DAY)
 
+    def _learn_sick_note(self, y: dict, x: dict, data: dict) -> str:
+        if data["how"] == "seen":
+            return f"saw that {x['name']} is sick"
+        teller = self.state["agents"][data["by"]]
+        base = f"heard from {teller['name']} that {x['name']} is sick"
+        if self._goods() and teller["family"] == x["family"]:
+            status = self._sick_status(x["id"])
+            if status:
+                return f"{base} ({status})"
+        return base
+
     def _learn_sick(self, y: dict, x: dict, data: dict, parents: list):
         """y learns that x is sick (once per y and x): an event that cites how, a note, and the rule's answer."""
         news = self.state["sick"]["news"].setdefault(str(y["id"]), {})
@@ -161,8 +220,7 @@ class Sickness:
             return
         eid = self._emit("sick_news", "rule", y["id"], {"about": x["id"], **data}, parents)
         news[str(x["id"])] = eid
-        self._note(y["id"], f"saw that {x['name']} is sick" if data["how"] == "seen"
-                   else f"heard from {self.state['agents'][data['by']]['name']} that {x['name']} is sick")
+        self._note(y["id"], self._learn_sick_note(y, x, data))
         self._neighbor_resolve(y, eid, x["id"])
 
     def _seen_sick(self, here: list, sick: list):
@@ -219,11 +277,90 @@ class Sickness:
         grant = self._agenda_take(y, "neighbor")
         self._agenda_put(y, grant, {"do": do, "target": x, "left": left, "event": eid})
 
+    def _note_remedy_bystanders(self, giver: dict, receiver: dict, trade: bool = False):
+        sk = self.state.get("sick")
+        if not sk or str(receiver["id"]) not in sk.get("ill", {}):
+            return
+        dosed = str(receiver["id"]) in sk.get("dosed", {})
+        fam = self.state["families"][receiver["family"]]["members"]
+        dosed_status = self._sick_status(receiver["id"]) if dosed else ""
+        action = (f"saw {receiver['name']} get a remedy from {giver['name']}" if trade
+                  else f"saw {giver['name']} give {receiver['name']} a remedy")
+        for o in self.state["agents"]:
+            if o["id"] in (giver["id"], receiver["id"]) or o["asleep"] or not self._near(receiver, o):
+                continue
+            # Only the household knows about an earlier dose at home.
+            detail = (f"{receiver['name']} {dosed_status}" if dosed and o["id"] in fam
+                      else f"{receiver['name']} now holds a remedy")
+            self._note(o["id"], f"{action} ({detail})")
+
+    def _note_remedy_handover(self, a: dict, b: dict, eid: int):
+        goods, sk = self._goods(), self.state.get("sick")
+        if not goods or not sk or not (0 <= eid < len(self.events)):
+            return
+        sick_goods = [g for g, row in goods["items"].items() if row["use"] == "sick"]
+        if not sick_goods:
+            return
+        ev, agents = self.events[eid], self.state["agents"]
+        giver = receiver = None
+        trade = False
+        if ev.kind == "receipt" and ev.data.get("ok"):
+            if ev.data.get("action") == "offer" and ev.data.get("why") == "gave":
+                deal = next((self.events[p] for p in ev.parents if 0 <= p < len(self.events)
+                             and self.events[p].kind == "deal" and self.events[p].data.get("ok")), None)
+                if deal is not None and any((deal.data.get("gives") or {}).get(g, 0) > 0 for g in sick_goods):
+                    giver, receiver = agents[deal.data["from"]], agents[deal.data["to"]]
+            elif ev.data.get("action") in ("trade", "buy_good"):
+                if any((ev.data.get("goods") or {}).get(g, 0) > 0 for g in sick_goods):
+                    receiver, giver, trade = agents[ev.actor], agents[ev.data["to"]], True
+        elif ev.kind in ("kept", "mended") and not ev.data.get("alone"):
+            if any((ev.data.get("gives") or {}).get(g, 0) > 0 for g in sick_goods):
+                giver, receiver = agents[ev.actor], agents[ev.data["to"]]
+        if giver is not None and receiver is not None:
+            self._note_remedy_bystanders(giver, receiver, trade=trade)
+
+    def _note_remedy_deal(self, e):
+        goods, sk = self._goods(), self.state.get("sick")
+        if not goods or not sk or e.kind != "deal" or not e.data.get("ok"):
+            return
+        d = e.data
+        if d.get("move") == "offer" and not d.get("gets") and len(e.parents) == 1:
+            return  # one-way gifts already went through _offer_gift -> _close_contact
+        sick_goods = [g for g, row in goods["items"].items() if row["use"] == "sick"]
+        if not sick_goods:
+            return
+        agents = self.state["agents"]
+        frm, to = d.get("from"), d.get("to")
+        if frm is None or to is None:
+            return
+        gives, gets = d.get("gives") or {}, d.get("gets") or {}
+        if any(gives.get(g, 0) > 0 for g in sick_goods):
+            self._note_remedy_bystanders(agents[frm], agents[to], trade=bool(gets))
+        if any(gets.get(g, 0) > 0 for g in sick_goods):
+            self._note_remedy_bystanders(agents[to], agents[frm], trade=bool(gives))
+
+    def _scan_remedy_deals(self):
+        """Scan this tick's new deals for remedy handovers to sick villagers, even when living/feel is off."""
+        if not self._goods() or "sick" not in self.state:
+            return
+        tick = self.state["tick"]
+        start = min(self.__dict__.get("_remedy_seen", 0), len(self.events))
+        i = len(self.events)
+        while i > start and self.events[i - 1].tick == tick:
+            i -= 1
+        self.__dict__["_remedy_seen"] = len(self.events)
+        for e in self.events[i:]:
+            if e.kind == "deal":
+                self._note_remedy_deal(e)
+
     def _close_contact(self, a: dict, b: dict, eid: int):
         """A visit or a gift between two people: if one is sick the other may catch it (catch_visit_pm), and a
         visitor from outside the family now carries word of the sickness (neighbor-1)."""
         sk = self.state.get("sick")
-        if not sk or "news" not in sk:
+        if not sk:
+            return
+        self._note_remedy_handover(a, b, eid)
+        if "news" not in sk:
             return
         p = self.state["stakes"]["neighbor"]["catch_visit_pm"]
         for x, y in ((a, b), (b, a)):
@@ -236,11 +373,18 @@ class Sickness:
                 self._make_sick(y, [eid, sk["src"][str(x["id"])]], x["place"], x["id"])
 
     # ------------------------------------------------------------------ the sick ask
+    def _sick_detail_status(self, a: dict) -> str:
+        if not self._goods():
+            return ""
+        st = self._sick_status(a["id"])
+        return f" ({st})" if st else ""
+
     def _sick_detail(self, a: dict) -> str:
         """The piloted ask (B5, pack sha 163da069...c5b5): facts only, no cue words (L25)."""
-        left = -(-(self.state["sick"]["ill"][str(a["id"])] - self.state["tick"]) // TICKS_PER_DAY)
+        left = self._sick_days_left(a["id"])
         pay = "about half the food" if a["role"] == "farmer" else "about half the coin"
-        return (f"you are sick; it passes in about {left} days. At work today you would make {pay} you make when"
+        return (f"you are sick{self._sick_detail_status(a)}; it passes in about {left} days."
+                f" At work today you would make {pay} you make when"
                 f" well, and people near you can catch it. Answering work sends you to the {WORKPLACE[a['role']]} at"
                 f" half pace; answering home keeps you at home all day, earning nothing, and nobody catches it from you")
 

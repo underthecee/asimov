@@ -53,7 +53,8 @@ ANSWER_NOTE = ("\nKeep says brief (under 140 chars, main point first). Unless a 
                " Never invent recipes or paid chores; use they/them if unsure."
                " When asked for news or making small talk, share a real concern, shortage, rumor, or opinion"
                " from your notes rather than saying all is steady."
-               " Only thank or credit them for gifts or deeds recorded in your notes, not mere talk.")
+               " Only thank or credit them for gifts or deeds recorded in your notes, not mere talk."
+               " Check Here before speaking: anyone listed in Here is right here now; never say you haven't seen them.")
 DECIDE_LINE = 'For kind=decide: {"answer":"yes|no"}'
 # think-1: the private decision thinks first; the engine reads only `answer`.
 THINK_DECIDE_LINE = 'For kind=decide: {"thought":"...","answer":"yes|no"}'
@@ -73,6 +74,11 @@ assert all(line.count(SAYS_FIELD) == 1 for line in (ANSWER_LINE, MOVE_ANSWER_LIN
 # line's place, as the answer's.
 PASS_LINE = 'For kind=pass: {"says":"..."}'
 PLEA_LINE = 'For kind=plea: {"says":"..."}'  # contract-3: a plea said aloud, one line
+PASS_NOTE = ("\nShare only the main point naturally in one short conversational sentence."
+             " Skip greetings, self-introductions, and mechanical clause-by-clause forwarding;"
+             " never echo cut-off fragments or invent missing words.")
+HEARD_NOTE = ("\nAnswer naturally in one short conversational line."
+              " Stay grounded in the facts above and who is listed in Here.")
 NAMED_KINDS = ("answer", "pass", "heard", "plea", "plea_back")  # say-3b: words said aloud never see an id, so these prompts show none
 
 
@@ -90,7 +96,7 @@ def heard_line(state=None) -> str:
 
 
 def schema_text(actions=None, answer: bool = False, move: bool = False, gives: bool = False, tell: bool = False,
-                states=(), line: str | None = None, agenda=None, declare=None) -> str:
+                states=(), line: str | None = None, agenda=None, declare=None, kind: str | None = None) -> str:
     """The SCHEMA section, with the deliberate line cut to `actions` when given, or swapped for the answer line
     (talk-1: the move answer's line for a line said with a chip; text-1: the gives line for a typed one; relay-1:
     any of them with the `tell` field, where the world offers one; relay-1b, F-a: `states`, [name, value] of the
@@ -98,7 +104,13 @@ def schema_text(actions=None, answer: bool = False, move: bool = False, gives: b
     on for the speaker, or, contract-1, what it hands over now where it is paid ahead; relay-2b: `line`, a
     pass's or a listener's own line)."""
     if line is not None:
-        return SCHEMA.replace(DELIBERATE_LINE, line, 1)
+        note = ""
+        if ANSWER_NOTE:  # pre-148 bare schemas clear all guidance
+            if kind == "pass" or line == PASS_LINE:
+                note = PASS_NOTE
+            elif kind == "heard":
+                note = HEARD_NOTE
+        return SCHEMA.replace(DELIBERATE_LINE, line, 1) + note
     if answer:
         line = MOVE_ANSWER_LINE if move else GIVES_ANSWER_LINE if gives else ANSWER_LINE
         fields, meaning = SAYS_FIELD, ""
@@ -768,7 +780,7 @@ def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=No
     today_text, own, not_again = placed if placed else (None, own, own)
     sections = {
         "schema": schema_text(actions, answer=kind == "answer", move=move, gives=gives, tell=tell, states=states,
-                              line=line, agenda=agenda, declare=declare),
+                              line=line, agenda=agenda, declare=declare, kind=kind),
         "soul": files["soul.md"],
         "core": core_section(agent, state, SECTION_BUDGETS["core"], now),  # core-outcome: clipped as before, outcomes never cut
         "goals": files["goals.md"],

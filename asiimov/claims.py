@@ -101,6 +101,14 @@ PLEA_ATTEMPT, PLEA_BACK_ATTEMPT = 6, 7
 HEARD_STATES_NOTHING = True
 HEARD_STATE = ("you do now", "nothing")
 CUT = "…"  # how a cut quote ends, so a mind reads it as partial (Steering 2026-12-03 03:58Z)
+CLEAN_CUT = True
+_DANGLING_WORDS = frozenset((
+    "a", "an", "the", "and", "or", "but", "if", "so", "to", "of", "in", "on", "at", "by", "for", "with",
+    "from", "into", "about", "as", "that", "which", "who", "whom", "whose", "when", "where", "why", "how",
+    "is", "are", "was", "were", "be", "been", "being", "am", "do", "does", "did", "has", "have", "had",
+    "can", "could", "will", "would", "shall", "should", "may", "might", "must", "my", "your", "our", "their",
+    "his", "her", "its", "this", "these", "those", "any", "some", "than", "until",
+))
 HEADING = "# What I've been told"
 SHOWN_ANSWER, SHOWN_DAY = 3, 2  # R7: the most claims an answer's prompt shows, and a plan's or a reflection's
 ANSWER_ABOUT = True  # answer-about (76): an answer shows claims about the people its line names first; False is 73's rule
@@ -174,14 +182,35 @@ def tell_key(asker: str, who: str) -> str:
 
 
 def cut(quote: str, n: int) -> str:
-    """The quote kept to `n` characters, cut at a word and ending with CUT if anything went. One already cut that
-    fits stays as it is."""
+    """Prefer a complete sentence within budget. Mark a partial sentence with CUT only once."""
     body = quote[:-len(CUT)] if quote.endswith(CUT) else quote
     if len(body) <= n:
         return quote
+    if CLEAN_CUT:
+        min_keep = (n * 2) // 5
+        # A space after the stop excludes decimals and internal dots of an ellipsis.
+        for end in range(n, max(1, min_keep) - 1, -1):
+            if body[end - 1] not in ".!?" or body[end] != " ":
+                continue
+            if body[end - 2:end] == "..":
+                continue
+            if body[:end].rstrip(" ,;:.!?-"):
+                return body[:end]
     head = body[:n + 1]
     at = head.rfind(" ")
-    return (head[:at] if at > 0 else body[:n]).rstrip(" ,;:.!?-") + CUT
+    if at <= 0:
+        return body[:n].rstrip(" ,;:.!?-") + CUT
+    chunk = head[:at].rstrip(" ,;:.!?-")
+    if CLEAN_CUT:
+        while " " in chunk:
+            lead, last = chunk.rsplit(" ", 1)
+            if last.lower().strip("\"'(") not in _DANGLING_WORDS:
+                break
+            trimmed = lead.rstrip(" ,;:.!?-")
+            if len(trimmed) < min_keep:
+                break
+            chunk = trimmed
+    return chunk + CUT
 
 
 def refused_x(why: str, g: str, count: str) -> str:
