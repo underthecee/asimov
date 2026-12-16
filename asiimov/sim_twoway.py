@@ -54,19 +54,37 @@ TW_WHY = {"unsure": None, "terms": None, "shape": None, "request": None, "busy":
           "goods": None,  # a good no promise holds yet: logged, never said (nothing in the world says why)
           "released": None}  # the hold the line was said under ended before its reading landed: logged, never said
 # (no one holds the body to be told; the release fault, 109: nothing a hold's act starts goes on after its release)
+# Engine 154: "mixed" (TW_MIXED_WHY, tw_mixed) is an `unheld` reason too, logged and never in a tail, kept out of TW_WHY:
+# TW_WHY is also the declarations' slot vocabulary (invariants' D7 `slot:` refusals), and no slot ever solves to mixed.
+TW_MIXED_WHY = "mixed"
 TW_UNHELD = (" That visit or promise with {who} holds nothing ({why}); do not agree or promise to meet "
              "or bring anything.")
 _UNHELD_SLOT = (" No promise or meeting holds from that line; tell them plainly you cannot hold them to it, "
-                "and do not accept it or say you expect or will wait for it.")
+                "and do not accept it or say you expect or will wait for it. Nothing was booked or recorded from it.")
+# Engine 154 (playtest p3 t92, t106): unheld turns answered "I'll think about the wood and food deal." and "I'll expect
+# that remedy by bedtime tomorrow, then." Notes that hold nothing now say so outright and forbid expecting it or putting
+# it off; every phrase earlier engines assert on stays.
+_NOT_BOOKED = (" Nothing was booked or recorded: never say you will expect it, look forward to it, or count on it,"
+               " and do not say you will think it over or decide later; if they want a promise or deal, they must"
+               " say it plainly again.")
 UNHELD_ANSWER = {
     "request": " That request or trade cannot be settled from those words alone; nothing changes hands and no deal or promise was made. You did NOT hand over any food, coin, or goods (regardless of anything said earlier): say plainly that nothing changed hands, and do not claim a trade or handover happened, or say you are handing anything over, lending, or agreeing to a deal. If they asked to buy, sell, or trade more than one kind of item at once, tell them to settle one item at a time.",
     "goods": " No promise for that item was recorded; nothing changes hands and do not promise to bring it.",
     "terms": " No visit or meeting was scheduled from that line; do not agree to meet, promise to come, or claim a meeting is set.",
-    "unsure": " Nothing binding was recorded from that line; nothing changes hands and no deal or new promise was made. You did NOT hand over any food, coin, or goods: tell them nothing is set yet, and do not accept a promise, say you will wait for it, or say you are handing anything over, lending, or agreeing to a deal.",
+    "unsure": " Nothing binding was recorded from that line; nothing changes hands and no deal or new promise was made. You did NOT hand over any food, coin, or goods: tell them nothing is set yet, and do not accept a promise, say you will wait for it, or say you are handing anything over, lending, or agreeing to a deal." + _NOT_BOOKED,
     "shape": (
         " Nothing binding was recorded from that line; nothing changes hands and no deal or promise was made."
         " Tell them plainly nothing is set yet: do not agree to a trade, accept a promise, say you will wait for it,"
         " or hand anything over; settle priced trades now in person, or state a simple delivery or meeting with a clear time and place."
+    ) + _NOT_BOOKED,
+    # Engine 154 (playtest p1 t94): "Want to meet at the plaza tomorrow morning at 9? I will bring you 2 food" read only
+    # the meeting, so the goods half was silently dropped and the answer thanked them for it. Neither half is held.
+    "mixed": (
+        " That line asked for, offered or promised two different things in one breath; nothing was booked or recorded"
+        " from it, neither of them, and nothing changed hands for it: you did NOT hand over, sell, buy or trade"
+        " anything, and no deal was made. Tell them plainly nothing is set yet and nothing has changed hands: do not"
+        " agree to either, quote a price, thank them for anything, or say you will expect it; ask them to say one"
+        " thing at a time."
     ),
     "busy": " Nothing could be booked or agreed right now; nothing changes hands and no deal or new promise was made. Do not agree to a trade, accept a future promise, say you will wait for it, or say you are handing anything over.",
     "repayment": " No new promise was recorded from that line; nothing changed hands. Do not claim a debt was paid, or agree to a new deal or promise.",
@@ -80,9 +98,141 @@ UNHELD_ANSWER = {
     "count": _UNHELD_SLOT,
 }
 HOUR_TICKS = TICKS_PER_DAY // 24
+# Engine 154 (playtest p3 t99-105): a say-back ask stood only ASK_WAIT_TICKS (one game hour), and the player's typed
+# "Yes. I promise to bring you 1 remedy by bedtime tomorrow." landed on the tick it expired. It now stands two game
+# hours, still capped by the clause's own due tick, and still closes at once when the two part or either sleeps
+# (_tw_due). The villager stands waiting for it only the first ASK_WAIT_TICKS (Talk._awaits_reply, _halt): after that
+# it goes on with its day, and a yes still counts while the two remain together. A seam: patch it back to
+# ASK_WAIT_TICKS for 153's window (invariants read it through sayback_until).
+SAYBACK_WAIT_TICKS = 2 * HOUR_TICKS
+# Engine 154 (review of round 12): a line that held nothing is never relayed, on any later turn either
+# (TwoWay._tw_relays_unheld). A reply whose `tell` names someone for such a line takes nothing on and says why in its
+# `tell_no`, as any tell the engine refuses (Claims._tell_no's reasons): no tell, relay, claim delivery or note follows.
+TW_RELAY_NO = "unheld"
+# Engine 154 (playtest p1 t94; reviews of rounds 2 and 3): "Want to meet at the plaza tomorrow morning at 9? I will
+# bring you 2 food for your family." was read as the meeting alone, and the goods half was silently dropped. A line
+# that promises, proposes, offers or asks for a second, different thing besides the one its reading describes holds
+# neither (unheld "mixed"), whichever half was read. That is the reading's own typed field (interpret.ALSO: `also`
+# "more"), never a reading of the words by the engine: no list of words caught every such line, nor spared every other
+# one. Say-back worlds only (talk.sayback, the product's): a legacy reading (sayback 0) has no `also`, so a world
+# without say-back keeps 153's rule for such a line by design (its own promise is booked as read). The engine
+# (TwoWay._tw_land, before any draft, so no route books either half: a sayback ask or its confirmation, a declared
+# come, a delivery decision) and invariants (_tw_mixed) read only tw_mixed. The seam is interpret.ALSO (None for 153).
+#
+# Review of round 5: a two-part line that sells, trades, asks or hands over now ("I'll sell you 2 wood for 4 coin now.
+# I'll bring you 1 food tomorrow at noon.") still executed its first half: a quote, and 2 wood moved for 4 coin on the
+# yes. Every sure act that can move goods or book anything (TW_MIXED_ACTS) holds neither half when its line says more:
+# in a world with acts (unified), TwoWay._tw_land makes it unheld "mixed" before any immediate dispatch (Interpret.
+# _interp_act's gift, ask, sale, buy and trade paths, a price inquiry, a trade payment), so nothing changes hands and
+# nothing is booked. Without acts a reading dispatches nothing but a draft (its gifts are the `hands` reader's), so only
+# a promise or a proposal reaches the check there. Chat, tells and answers are never mixed.
+TW_DRAFTS = ("promises", "proposes")  # the acts a two-way line drafts from (tw_draft); a mixed line drafts neither half
+TW_MIXED_ACTS = (*TW_DRAFTS, "asks", "gives", *DEAL_ACTS)  # every act a reading books or moves goods by
+
+
+def tw_mixed(read: dict | None) -> bool:
+    """Engine 154: whether a reading `read` (a `mind_interpret` event's `read`) is of a line that holds neither of its
+    two things: sure, an act that books or moves anything (TW_MIXED_ACTS), whose line also asks, offers, promises or
+    hands over something more (its `also`, interpret.ALSO read at call time: always False with the seam off, whatever a
+    log's reading carries)."""
+    from . import interpret
+    return bool(interpret.ALSO is not None and isinstance(read, dict) and read.get(interpret.ALSO_FIELD) == "more"
+                and read.get("sure") == "clear" and read.get("act") in TW_MIXED_ACTS)
+
+
 REPAYMENT = re.compile(r"\b(?:repay(?:ing)?|pay(?:ing)?\s+(?:\w+\s+){0,3}back|i\s+(?:owe|borrowed)|settle\s+up)\b", re.I)
 REVERSE_ASK = re.compile(r"^\s*(?:(?:can|could|will|would)\s+(?:you|u)\s+)?(?:please\s+)?"
                          r"(?:bring|give|lend|send|pass|drop|spare)\s+(?:me|us)\b", re.I)
+# Engine 154 (playtest p3 t92, t106, t118; p1 t94; review of round 2): a note cannot make a reply true, and no list of
+# affirming words catches every one ("Tomorrow at nine works for me. It's booked."). On every turn that answers a line
+# that held nothing (TwoWay._tw_unheld_turn) the reply's words are the engine's, by the reason the villager was told
+# (UNHELD_ANSWER's note, or BRING_UNHELD's for a delivery request), and its reply event carries `held: "unheld"`; the
+# mind's own words stay verbatim only in its mind event. Every reason that reaches an occasion is said: each of TW_WHY
+# but "released" (no hold is left to be told; _tw_unheld attaches none), "goods" included (its note is said, though no
+# tail names why), and TW_MIXED_WHY. "bring" is the request for a delivery that held nothing (tw_unheld_bring),
+# whatever its reason, as its note is one. Each line says only what is true (nothing was booked, nothing changed
+# hands) and what to say instead.
+#
+# Review of round 3: each line is true for every cause of its reason, whoever would have been held and whichever of
+# the two would be the doer. "duplicate": the same clause already stands between the two, either one's (an open clause
+# of _between). "place": none named for a meeting, one off the list, one not on this map, or one the words don't carry.
+# "terms": a day or hour the words don't carry, or a meeting with neither. "asleep" / "away": by the hour, the doer or
+# the other can't be up and there; by the day, too short a waking span the two share. "goods": a thing no promise holds
+# (something else, nothing), the player's own or the villager's to bring. "bring": any reason, on a delivery request.
+#
+# Review of round 4: the engine's reckoning of a waking span is an estimate (tw_span: the latest wake, the earliest
+# bed), so "asleep" / "away" never claim anyone will be asleep (both stayed up past a refused 23:00): they say only that
+# nothing can be set for that time, true by the hour (tw_slots' _awake, either party, a proposal's swap) and by the day
+# (a shared span too short). "day": a day past the contract window or "another day" (later, or none the clock can
+# name), so never "too far off". "count": "all" (no plain number) or more than a clause may hold (max_<good>), the
+# player's or the villager's. "past": an hour named for today whose window is over. "late": a day named today, no hour,
+# whose waking span left is too short. Every line is tabled against each of its causes in the tests.
+#
+# Review of round 5: "mixed" is said for a sale, buy, trade, ask or gift too, so it says nothing changed hands for that
+# line (none of its halves is dispatched; a chip's earlier gift is no part of it) and claims no meeting either way.
+UNHELD_SAY = {
+    "": "Nothing's set between us from that. If you mean something, say it plainly, one thing at a time.",
+    "unsure": "I'm not sure what you mean, so nothing's set between us. Say it plainly, one thing at a time.",
+    "terms": "Nothing's set between us from that. Name the day, the hour and the place plainly.",
+    "shape": "Nothing's set between us from that. Tell me plainly what you'll bring or where we'll meet, and when.",
+    "mixed": ("Nothing's set between us from that, and nothing has changed hands for it; I can't take two things"
+              " from one line. Ask me one thing at a time."),
+    "request": "Nothing has changed hands and no deal is made. Ask me for one thing at a time, plainly.",
+    "busy": "I can't settle anything new just now, so nothing's set from that.",
+    "duplicate": "That's already promised between us; nothing new is set.",
+    "repayment": "No new promise is set from that, and nothing has changed hands.",
+    "goods": "Nothing's set between us from that; it isn't something anyone can be held to.",
+    "place": "Nothing's set between us from that; it needs a place in the village we both know.",
+    "day": "Nothing's set between us from that; it can't be set for that day.",
+    "past": "Nothing's set between us from that; that hour has already passed.",
+    "late": "Nothing's set between us from that; it's too late in the day for it.",
+    "asleep": "Nothing's set between us from that; it can't be set for that time.",
+    "away": "Nothing's set between us from that; it can't be set for that time.",
+    "count": "Nothing's set between us from that; it needs a plain number, no more than can be promised.",
+    "bring": "I'm not promising anything from that, and nothing has changed hands. Ask me plainly, one thing at a time.",
+}
+
+
+def sayback_until(due: int, now: int) -> int:
+    """The tick a say-back ask asked at `now` for a clause due at `due` stands until (SAYBACK_WAIT_TICKS)."""
+    return min(due, now + SAYBACK_WAIT_TICKS)
+
+
+def tw_answer_shape(read: dict) -> bool:
+    """Whether a reading's `answer` alone makes its line no promise ("shape"). Engine 154 (playtest p3 t105): a sure,
+    complete promise of the speaker's own (to come, or to bring a good) that opens with a yes ("Yes. I promise to bring
+    you 1 remedy by bedtime tomorrow.") is still that promise. A yes to a standing say-back ask never reaches here: a
+    line said to a villager whose ask stands is read only as that ask's answer (Interpret._interp_line), and one that
+    lands while an ask stands is "busy" (_tw_land), so this yes answers nothing the engine holds. A seam: patch it to
+    `lambda read: read["answer"] != "none"` for 153's rule. Only a "yes" is exempt: an own promise read with answer
+    "no" or "neither" also refuses or hedges something, and stays shape."""
+    return read["answer"] != "none" and not (
+        read["answer"] == "yes" and read["act"] == "promises" and read["by"] == "speaker"
+        and read["what"] != "meeting" and read["sure"] == "clear")
+
+
+def tw_unheld_say(why: str) -> str:
+    """The engine's words for an answer to a line that held nothing (UNHELD_SAY), by what the villager was told: "bring"
+    for a request for a delivery that held nothing (tw_unheld_bring), else the `unheld` event's reason."""
+    return UNHELD_SAY.get(why, UNHELD_SAY[""])
+
+
+def tw_unheld_bring(reading: dict) -> bool:
+    """Whether a line whose reading's mind event data is `reading` holds nothing as a request for a delivery
+    (TwoWay._tw_unheld marks its occasion `bring` "unheld", and its answer is told BRING_UNHELD): a unified reading of
+    a proposal that the listener bring a good."""
+    rd = reading.get("read") or {}
+    return "act" in reading and rd.get("act") == "proposes" and rd.get("by") == "listener" and rd.get("what") in TW_GOODS
+
+
+def tw_attaches(talk: dict, reading: dict) -> bool:
+    """Whether a line that held nothing (any reason but "released") marks the listener's occasion for it, so the answer
+    cites the `unheld` event, is told why, opens no fresh aim and is said in the engine's words. Engine 154 (review of
+    round 2): in every say-back world, the reading's unified `act` or not (talk sayback 1, acts 0 said a mind's "Yes,
+    I'll be there." to a line that held nothing). There the reading lands in the line's own commit, before the listener
+    can answer (Interpret._interp_file), so the answer to that line always cites it (invariants re-derive this). A seam:
+    `lambda talk, reading: "act" in reading` for 153 (only a unified reading did)."""
+    return "act" in reading or bool(talk.get("sayback"))
 
 
 def tw_anchor(read: dict, text: str, speaker: str, listener: str, hour_now: int, day_now: int | None = None) -> tuple:
@@ -270,7 +420,7 @@ def tw_draft(speaker, listener, read, text, filed, now, places, cfg, confirm, go
     meeting = confirm and reciprocal_meeting(read)
     proposal = meeting or (read["act"] == "proposes" and read["by"] == "listener"
                            and (what == "visit" or (unified and what in TW_GOODS)))
-    if confirm and (read["answer"] != "none" or
+    if confirm and (tw_answer_shape(read) or
                     (not proposal and (read["act"] != "promises" or read["by"] != "speaker" or what == "meeting")) or
                     (what in ("visit", "meeting") and read["count"] != "1")):
         return "shape", {}
@@ -329,6 +479,8 @@ class TwoWay:
             if unified:
                 if self.state.get("player", {}).get("event") != self._tw_hold(line):
                     return self._tw_unheld(o, w, "released", line, rid)
+                if tw_mixed(read):  # Engine 154 (review of round 5): before any immediate act, so nothing moves
+                    return self._tw_unheld(o, w, TW_MIXED_WHY, line, rid)
                 if is_price_inquiry(read, self.events[line].data["text"]):
                     return
                 if read and read["sure"] == "clear" and read["act"] == "gives":
@@ -362,6 +514,9 @@ class TwoWay:
             return self._tw_unheld(o, w, "repayment", line, rid)
         if own and REVERSE_ASK.match(text):
             return self._tw_unheld(o, w, "request", line, rid)
+        if confirm and tw_mixed(read):  # Engine 154: never half of a two-part line, either half; say-back worlds only
+            # (with acts, any such reading was made unheld above, before its dispatch; here a promise or proposal)
+            return self._tw_unheld(o, w, TW_MIXED_WHY, line, rid)
         free_id = o["id"] if self._free(o) else None
         clauses, r3 = tw_draft(o, w, read, text, filed, now, self.map["places"],
                                self._contract_params(), confirm, self._counts(), unified, free_id=free_id)
@@ -434,7 +589,7 @@ class TwoWay:
             return
         question = tw_question(clause, now, agents, read["act"] == "proposes", len(clauses) == 2)
         reply = self._tw_reply(w, o, line, rid, question)
-        until = min(clause["due"], now + ASK_WAIT_TICKS)
+        until = sayback_until(clause["due"], now)
         terms = {"clauses": clauses} if len(clauses) == 2 else {"clause": clause}
         ask = self._emit("ask", "rule", w["id"], {"action": "sayback", "to": o["id"], "question": question,
                                                    **terms, "until": until, **r3}, [line, rid, reply])
@@ -496,19 +651,69 @@ class TwoWay:
         """The possess the player's line `line` was said under: its `said` cites the act, and the act its hold."""
         return self.events[self.events[line].parents[0]].parents[0]
 
+    def _tw_unheld_turn(self, view: dict) -> bool:
+        """Engine 154 (playtest p3 t106; reviews of rounds 1 and 2): whether an answer answers a line that held nothing.
+        Such a turn offers no fresh intention (Sim._answer_agenda) and sets, changes or replaces none (only ends one held:
+        _tw_unheld_aim); its words are the engine's (_tw_unheld_says); and nothing its reply says files a vow or a bring
+        reading (Talk._reply). A line holds nothing in either of the occasion's two forms _tw_unheld writes: its `unheld`
+        (a reason), or `bring` "unheld" (a request for a delivery that held nothing). Either cites the `unheld` event
+        among the answer's parents (Sim's answer request); invariants resolve it from the line itself and require that. A
+        seam: patch it to `lambda self, view: False` for 153 (every rule above, and invariants' checks of them, go quiet)."""
+        occ = view.get("occasion") or {}
+        return bool(occ.get("unheld")) or occ.get("bring") == "unheld"
+
+    def _tw_relays_unheld(self, claim: dict | None) -> bool:
+        """Engine 154 (review of round 12): whether a relay of `claim` is refused because the line it holds held nothing
+        (an `unheld` event names that line, for any reason, mixed included). Such a line holds nothing, so nothing of it
+        is passed on as a message either: not on its own turn (_tw_unheld_turn) and not on any later one, whoever asks
+        and whoever would be told. Talk._answer_line records the refusal as an engine-refused tell (TW_RELAY_NO). The
+        `unheld` events are read off the log, kept as an index built forward from the last event read, as
+        Contracts._unmended's is; not world state, so resume and replay read the same. A seam: patch it to
+        `lambda self, claim: False` for 153 (a later turn's reply may relay such a line again; invariants' rule goes
+        quiet with it)."""
+        if claim is None:
+            return False
+        ix = self.__dict__.get("_tw_unheld_ix")
+        if ix is None or ix[0] is not self.events or ix[1] > len(self.events):
+            ix = self.__dict__["_tw_unheld_ix"] = [self.events, 0, set()]
+        for e in self.events[ix[1]:]:
+            if e.kind == "unheld":
+                ix[2].add(e.data.get("line"))
+        ix[1] = len(self.events)
+        return claim["origin"] in ix[2]
+
+    def _tw_unheld_says(self, occ: dict, eid: int, says: str) -> tuple[str, dict]:
+        """Engine 154 (review of round 2): the words a spoken answer is said in, and the reply data that marks the
+        engine's own (`held`). On a turn that answers a line that held nothing, always the engine's line for what the
+        villager was told (tw_unheld_say: "bring" for a delivery request, else the reason), whatever the mind's words
+        were, empty or failed ones too; they stay verbatim in its mind event. Every other reply passes as it is."""
+        if self.events[eid].kind != "mind_answer" or not self._tw_unheld_turn({"occasion": occ}):
+            return says, {}
+        return tw_unheld_say("bring" if occ.get("bring") == "unheld" else occ["unheld"]), {"held": "unheld"}
+
+    def _tw_unheld_aim(self, occ: dict, text):
+        """Engine 154 (review of round 2): the aim an answer may write. On a turn that answers a line that held nothing,
+        only the end of one held ("done" / "drop", sim_living.AIM_END): never a new one, and never one changed or replaced
+        (an established aim ended "changed" for "meet them tomorrow at the plaza" after a refused meeting). Any other turn
+        writes what it says. None writes nothing (Living._aim_reply)."""
+        from .sim_living import AIM_END
+        if not self._tw_unheld_turn({"occasion": occ}):
+            return text
+        return text if isinstance(text, str) and AIM_END.match(" ".join(text.split())) else None  # lint: allow speech -- an aim's own end words
+
     def _tw_unheld(self, o: dict, w: dict, why: str, line: int, rid: int, r3: dict | None = None):
         """The promise holds nothing, and the log says why. One the villager can be told of is said in its answers
-        to the body for the hour after (_tw_unheld_said). `r3`: what R3 dropped from the reading, as on a contract."""
+        to the body for the hour after (_tw_unheld_said). `r3`: what R3 dropped from the reading, as on a contract.
+        The listener's occasion for the line is marked (tw_unheld_bring, tw_attaches), and its answer cites `eid`."""
         eid = self._emit("unheld", "rule", o["id"], {"to": w["id"], "why": why, "line": line, **(r3 or {})}, [line, rid])
         reading = self.events[rid].data
-        rd = reading["read"]
-        if "act" in reading and rd.get("act") == "proposes" and rd["by"] == "listener" and rd["what"] in TW_GOODS:
+        if tw_unheld_bring(reading):
             if (w["occasion"] or {}).get("event") == line:
                 w["occasion"].update(bring="unheld", decision=eid)
             return
-        if "act" in reading and why != "released" and (w["occasion"] or {}).get("event") == line:
+        if why != "released" and tw_attaches(self._talk_params(), reading) and (w["occasion"] or {}).get("event") == line:
             w["occasion"].update(unheld=why, unheld_event=eid)
-        if TW_WHY[why]:
+        if TW_WHY.get(why):  # (TW_MIXED_WHY is no key of TW_WHY: never said in a tail)
             held = self.state.setdefault("contracts", {"open": []}).setdefault("unheld", [])
             held.append({"by": o["id"], "to": w["id"], "why": why, "tick": self.state["tick"], "event": eid})
 

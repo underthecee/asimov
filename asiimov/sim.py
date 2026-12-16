@@ -2152,9 +2152,12 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         return ""
 
     def _answer_agenda(self, a: dict, view: dict, sp: dict) -> bool:
-        """Do not offer a fresh unlinked intention on a live trade quote; keep agenda if an aim already exists for sp."""
+        """Do not offer a fresh unlinked intention on a live trade quote or on an answer to a line that held nothing
+        (TwoWay._tw_unheld_turn); keep agenda if an aim already exists for sp."""
         buy = (view.get("typed") or {}).get("buy")
         if buy and buy.get("move") in (DEAL_MOVE, BUY_MOVE) and buy.get("answers") == ["yes"] and "quote" in buy:
+            return any(x["who"] == sp["id"] for x in a["life"]["aims"])
+        if self._tw_unheld_turn(view):  # Engine 154: a line that held nothing opens no fresh aim either
             return any(x["who"] == sp["id"] for x in a["life"]["aims"])
         return True
 

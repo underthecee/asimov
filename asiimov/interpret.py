@@ -37,6 +37,27 @@ HOUR = tuple(str(h) for h in range(24)) + ("not said",)
 ANSWER = ("yes", "no", "neither", "none")
 SURE = ("clear", "unsure")
 FIELDS = ("quote", "act", "by", "what", "count", "where", "day", "hour", "answer", "sure")
+# Engine 154 (playtest p1 t94; review of round 3): a say-back reading (never a legacy one) also says whether its line
+# ALSO promises, proposes, offers or asks for a second, different thing besides the one it describes ("Want to meet at
+# the plaza tomorrow at 9? I will bring you 2 food." is more). Its last field. A reading without it (an older log, a
+# legacy reader, a stub) reads as "nothing": interpret_read leaves it out of the reading. sim_twoway.tw_mixed reads it.
+# A seam: ALSO None for 153 (prompt, schema and parse exactly as before; a reading with the field is out of form).
+ALSO_FIELD = "also"
+ALSO = ("nothing", "more")
+# Review of round 5: whatever act this reading is, a sale, buy, trade, ask or gift with a second thing is more too.
+ALSO_RULE = (f"\n{ALSO_FIELD}: more where the line ALSO promises, proposes, offers, asks for or hands over a second,"
+             " different thing (another delivery, meeting, visit, sale, trade, ask or gift) besides the one this"
+             " reading describes, whatever its act; nothing otherwise (the two sides of one trade are one thing)."
+             ' "Want to meet at the plaza tomorrow at 9? I will bring you 2 food." and "I\'ll sell you 2 wood for 4 coin'
+             ' now. I\'ll bring you 1 food tomorrow." are more; "I\'ll bring you 2 food at the plaza tomorrow at 9 after'
+             ' my meeting with Bob." and "I\'ll trade you 1 wood for 1 tool." are nothing.')
+
+
+def _also(legacy: bool) -> tuple:
+    """The reading's `also` field where this reading has one (ALSO, read at call time): none for 153 or a legacy one."""
+    return () if legacy or ALSO is None else (ALSO_FIELD,)
+
+
 # the map's named places a line may name, in the words the prompt lists them by (contracts.PLAN_PLACES' keys)
 PLACE_WORDS = {"market": "the market", "plaza": "the plaza", "woods": "the woods", "field": "the field",
                "workshop": "the workshop"}
@@ -187,12 +208,14 @@ def interpret_prompt(speaker: str, listener: str, line: str, before: list, stand
     day_num = "" if legacy else (
         ' A numbered day counts from the current day in "It is Day D"'
         ' (Day D is today, Day D+1 is tomorrow, Day D+2 is day after tomorrow, any later Day is another day).')
+    also_head = "".join(f',"{k}":"{"|".join(ALSO)}"' for k in _also(legacy))  # Engine 154: the last field
+    also_tail = ALSO_RULE if _also(legacy) else ""
     deal_head = (f',"price":"{"|".join(DEAL_PRICE)}","back_what":"{"|".join(DEAL_BACK_WHAT)}",'
                  f'"back_count":"{"|".join(DEAL_BACK_COUNT)}"') if deal_mode else ""
     head = ('Reply with JSON only: {"quote":"<the words of the line that carry what it does>",'
             f'"act":"{"|".join(acts)}","by":"{"|".join(BY)}","what":"{"|".join(WHAT)}","count":"{"|".join(counts)}",'
             f'"where":"{"|".join(where)}","day":"{"|".join(DAY)}","hour":"0|1|...|23|not said",'
-            f'"answer":"{"|".join(ANSWER)}","sure":"{"|".join(SURE)}"{deal_head}}}')
+            f'"answer":"{"|".join(ANSWER)}","sure":"{"|".join(SURE)}"{deal_head}{also_head}}}')
     earlier = "\n".join(f'{who}: "{says}"' for who, says in before[-EARLIER:]) or "(nothing yet)"
     stands = "\n".join(f"- {s}" for s in standing) or "- Nothing."
     deal_by = (f" For offers_buy, {li} (the seller); for offers_sale and offers_trade, {s} (who hands over `what`)."
@@ -245,7 +268,7 @@ def interpret_prompt(speaker: str, listener: str, line: str, before: list, stand
             f" where it holds back: a promise or ask it might or might not make (\"I might come by\"; might, maybe,"
             f" I'll try), or that hangs on a condition (if..., unless..., as long as...), sarcasm, a joke, a line that"
             f" breaks off.{vague} The engine holds no one to an unsure line. An answer that puts it off or hedges (maybe,"
-            f" perhaps, possibly, I'll think it over) is a clear neither.{deal_tail}")
+            f" perhaps, possibly, I'll think it over) is a clear neither.{deal_tail}{also_tail}")
 
 
 def _enums(where, legacy, deals=False):
@@ -254,13 +277,14 @@ def _enums(where, legacy, deals=False):
             "answer": ANSWER, "sure": SURE}
     if deals and not legacy:
         base.update(price=DEAL_PRICE, back_what=DEAL_BACK_WHAT, back_count=DEAL_BACK_COUNT)
+    base.update({k: ALSO for k in _also(legacy)})
     return base
 
 
 def interpret_schema(where: list[str], *, legacy=False, deals=False) -> dict:
     """The strict schema the reading is asked under: every field, in FIELDS' order, each a listed value."""
     enum = _enums(where, legacy, deals=deals)
-    fields = (*FIELDS, *DEAL_FIELDS) if deals and not legacy else FIELDS
+    fields = (*((*FIELDS, *DEAL_FIELDS) if deals and not legacy else FIELDS), *_also(legacy))
     props = {k: ({"type": "string"} if k == "quote" else {"type": "string", "enum": list(enum[k])}) for k in fields}
     return {"type": "object", "properties": props, "required": list(fields), "additionalProperties": False}
 
@@ -274,9 +298,10 @@ def interpret_read(out, where: list[str], *, legacy=False, deals=False) -> dict 
         deals = False
     enum = _enums(where, legacy, deals=deals)
     fields = (*FIELDS, *DEAL_FIELDS) if deals and not legacy else FIELDS
+    fields = (*fields, *(k for k in _also(legacy) if k in out))  # Engine 154: a missing `also` reads as "nothing"
     if set(out) != set(fields):
         return None
-    if any(not isinstance(out.get(k), str) for k in fields) or any(out[k] not in v for k, v in enum.items()):
+    if any(not isinstance(out.get(k), str) for k in fields) or any(out[k] not in v for k, v in enum.items() if k in out):
         return None
     return {k: out[k] for k in fields}
 

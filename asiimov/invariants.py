@@ -29,13 +29,15 @@ from .sim import (
 from .sim_base import SAY_MAX, _quotable
 from .sim_economy import FARMER_SELL_PRICE, FOOD_PRICE, MARKET_KEEP_DAYS, OPENING_FOOD, food_price, market_cap
 from .sim_deals import OFFER_ATTEMPTS
-from .sim_talk import DEAL_MOVE, DEAL_QUOTE, LINE_ATTEMPTS, TALK_DEFAULTS, buy_words, deal_quote_line, quote_line
+from .sim_talk import DEAL_MOVE, DEAL_QUOTE, DECIDE_ATTEMPT, LINE_ATTEMPTS, NEXT, TALK_DEFAULTS, buy_words, deal_quote_line, quote_line
 from .acts import deal_sides, from_interpret, from_move, from_offer
 from .sim_voice import plea_back_says, plea_says
 from .interpret import DAY, HOUR, INTERPRET_LINE, INTERPRET_REPLY, NO_PLACE, parse, places, reciprocal_meeting
 from .memory import prompt_hash
-from .sim_typed import YESNO_ATTEMPT, sayback_prompt, typed_gift
+from .sim_typed import HANDS_ATTEMPT, YESNO_ATTEMPT, sayback_prompt, typed_gift
 from .sim_twoway import HOUR_TICKS, TW_GOODS, TW_WHY, TW_WINDOWS, tw_anchor, tw_draft, tw_question, tw_sleep_clash, tw_slots, tw_untimed_meeting
+from . import sim_twoway as _SW  # Engine 154's seams (SAYBACK_WAIT_TICKS, tw_mixed (interpret.ALSO), tw_attaches,
+# TwoWay._tw_unheld_turn, TwoWay._tw_relays_unheld), read through the module where they are patched
 from .things import FIXTURES, GROWN, THINGS
 from .worldmap import REACH, SEE, near, on_map, own_tiles, place_at, slot, tile_at, travel_ticks
 
@@ -422,7 +424,7 @@ def _declared_contract(events, con):
     terms = _tw_terms(events, said, reading, who, unified=True, allow_sleep=True)
     if not terms:
         return False
-    agents, rd, clauses, r3 = terms
+    agents, rd, clauses, r3 = terms  # (_tw_terms: a mixed reading, Engine 154, drafts neither half)
     dec = _declaration(events, con)
     if dec and ("refused" in dec.data or "proposed" in d):
         return False
@@ -1115,6 +1117,18 @@ def _plan_fields(mind, rep) -> tuple[dict, bool]:
 
 
 TW_SLOT_WHY = ("terms", "place", "day", "past", "late", "asleep", "away")  # two-way's unheld reasons once its slots are read
+# Engine 154 (review of round 5): the reasons a mixed reading (_tw_mixed) can be unheld for. With acts (unified) it is
+# unheld "mixed" right after the hold's own check, before any dispatch or draft; without, a line's repayment and
+# reversed ask come first (TwoWay._tw_land). Any other reason for such a reading is a violation.
+TW_MIXED_REASONS = {True: ("released", _SW.TW_MIXED_WHY),
+                    False: ("released", "repayment", "request", _SW.TW_MIXED_WHY)}
+# What an answer to a line that held nothing can carry (Sim._request's "bring" unheld and "unheld" branches, then
+# Sim._commit): never `offered`, `deal`, `typed` or `declare` (its menu is empty: declare.menu on an unheld occasion)
+UNHELD_ANSWER_DATA = ("kind", "filed", "agenda", "tell", "asks", "asks_of")
+# What no mixed reading may lead to, however far down: a quote's decision, an ask, a sale, a trade, a gift or any other
+# transfer, a contract, a relay (review of round 5)
+MIXED_NEVER = ("mind_decide", "mind_bring", "ask", "deal", "offered", "receipt", "handed", "took", "sell", "sell_good",
+               "contract", "tell")
 
 
 def _tw_speech_hold(events, speech, listener):
@@ -1157,6 +1171,8 @@ def _tw_terms(events, line, mind, listener, unified=False, allow_sleep=False):
     deals = bool(mind.data.get("attempt") == INTERPRET_LINE and talk["acts"] and talk["sayback"] and talk["buy"])
     rd = parse(mind.mind["raw_output"], places(o["name"], w["name"], world), deals=deals)
     if not rd or rd != mind.data.get("read") or rd["sure"] != "clear" or rd["act"] not in ("promises", "proposes"):
+        return None
+    if _tw_mixed(events, mind, rd):  # Engine 154: a line that also asks or promises something more drafts neither half
         return None
     cfg = {**CONTRACT_DEFAULTS, **pop["stakes"]["contracts"]}
     goods = (*COUNTS, *pop["stakes"].get("goods", {}).get("items", ()))
@@ -1253,23 +1269,51 @@ def _tw_confirmed(events: list[Event], con: Event) -> bool:
            (x.kind == "contract" and (ask.id in x.parents or yes.id in x.parents or x.data.get("confirmed") == yes.id))
            for x in events[ask.id + 1:con.id]):
         return False
-    draft = _tw_terms(events, line, mind, ask.actor)
-    if not draft:
+    built = _tw_sayback_ask(events, line, mind, ask.actor, ask.tick)
+    if not built:
         return False
-    agents, rd, clauses, r3 = draft
+    (agents, rd, clauses, r3), want = built
     if clauses != d["clauses"] or "proposed" in d:
         return False
     o, w = agents[line.actor], agents[ask.actor]
     c = clauses[0]
-    terms = {"clauses": clauses} if len(clauses) == 2 else {"clause": c}
-    question = tw_question(c, ask.tick, agents, rd["act"] == "proposes", len(clauses) == 2)
-    prompt = sayback_prompt(o["name"], w["name"], question, said.data["text"])
+    prompt = sayback_prompt(o["name"], w["name"], want["question"], said.data["text"])
     return (con.actor == c["by"] and d.get("with") == c["to"] and d.get("parties") == [c["by"], c["to"]]
             and d.get("said") == line.data["text"] and d.get("unsaid") == r3.get("unsaid")
-            and reply.data.get("says") == question and yes.mind.get("prompt_hash") == prompt_hash(prompt)
-            and con.tick < min(c["due"], ask.tick + ASK_WAIT_TICKS)
-            and ask.data == {"action": "sayback", "to": line.actor, "question": question, **terms, **r3,
-                             "until": min(c["due"], ask.tick + ASK_WAIT_TICKS)})
+            and reply.data.get("says") == want["question"] and yes.mind.get("prompt_hash") == prompt_hash(prompt)
+            and con.tick < want["until"] and ask.data == want)
+
+
+def _tw_sayback_ask(events: list[Event], line: Event, mind: Event, listener: int, tick: int):
+    """The say-back ask TwoWay._tw_land asks at `tick` for the player's line `line` to `listener`, from its reading
+    `mind` (_tw_terms: the raw output reparsed, the draft tw_draft makes): (the draft, the ask's exact data: its question
+    (tw_question), its terms (one `clause`, or `clauses` for two, never both), what R3 left `unsaid`, and `until`
+    (sayback_until, read through the module)). None where that reading drafts nothing. Engine 154 (review of round 5):
+    the one reconstruction both an ask (_tw_asked) and its confirmation (_tw_confirmed) are held to."""
+    draft = _tw_terms(events, line, mind, listener)
+    if not draft:
+        return None
+    agents, rd, clauses, r3 = draft
+    c = clauses[0]
+    terms = {"clauses": clauses} if len(clauses) == 2 else {"clause": c}
+    question = tw_question(c, tick, agents, rd["act"] == "proposes", len(clauses) == 2)
+    return draft, {"action": "sayback", "to": line.actor, "question": question, **terms, **r3,
+                   "until": _SW.sayback_until(c["due"], tick)}
+
+
+def _tw_unified(events: list[Event]) -> bool:
+    """Whether the world reads a player's line into acts as well as promises (talk sayback and acts: TwoWay._tw_land)."""
+    talk = {**TALK_DEFAULTS, **events[0].data["population"].get("stakes", {}).get("talk", {})}
+    return bool(talk.get("sayback") and talk.get("acts"))
+
+
+def _tw_mixed(events: list[Event], mind: Event, rd: dict) -> bool:
+    """Engine 154: whether the reading `rd` of a player's line (its `mind_interpret` event `mind`) holds neither of its
+    two things (sim_twoway.tw_mixed, read through the module: the reading's own `also`, never the line's words): in a
+    say-back world only (a legacy reading has no `also`; a world without say-back keeps 153's rule by design). Such a
+    line is unheld "mixed" before any draft, so no contract, say-back ask or declared come is ever booked from it."""
+    talk = {**TALK_DEFAULTS, **events[0].data["population"].get("stakes", {}).get("talk", {})}
+    return bool(talk.get("sayback") and mind.data.get("attempt") == INTERPRET_LINE and _SW.tw_mixed(rd))
 
 
 def _tw_r3(e: Event, line: Event, read: dict, events: list[Event]) -> bool:
@@ -1481,12 +1525,15 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
             rd = (mind.data.get("read") or {}) if mind is not None else {}
             if line is None or line.kind != "said" or line.actor != e.actor or d.get("line") != line.id \
                     or mind.kind != "mind_interpret" or mind.data.get("line") != line.id \
-                    or mind.data.get("listener") != d.get("to") or d.get("why") not in TW_WHY \
+                    or mind.data.get("listener") != d.get("to") \
+                    or (d.get("why") not in TW_WHY and not (d.get("why") == _SW.TW_MIXED_WHY
+                                                            and _tw_mixed(events, mind, rd))) \
                     or (d["why"] == "released") != _tw_released(events, line, e.id) \
                     or (d["why"] == "repayment" and (rd.get("sure"), rd.get("act"), rd.get("by"))
                         != ("clear", "promises", "speaker")) \
                     or (d["why"] in TW_SLOT_WHY and not _tw_r3(e, line, rd, events)) \
-                    or (d["why"] not in TW_SLOT_WHY and "unsaid" in d):
+                    or (d["why"] not in TW_SLOT_WHY and "unsaid" in d) \
+                    or (_tw_mixed(events, mind, rd) and d["why"] not in TW_MIXED_REASONS[_tw_unified(events)]):
                 out.append(f"event {e.id}: unheld {d}")
         elif e.kind == "contract" and d.get("bring") is not None:
             if not _bring_made(e, events):
@@ -1579,6 +1626,1081 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
                         or (walk is not None and (walk.actor != e.actor or walk.data.get("breach") != b.id
                                                   or walk.id >= e.id)):
                     out.append(f"event {e.id}: mended by rule {d}")
+    return out + _engine_154_violations(events, start)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Engine 154 / 2A: the Checker's claimed scope (review of round 8: exactly what Engine 154 changes, nothing more)
+#
+# Chains. In a say-back world every line the player's body says to a villager under a hold (_tw_speech_hold) opens a
+# chain: the line L, its reading R (the `mind_interpret` the engine files for it) and the events that cite them, each
+# named by its kind and, per parent, that parent's role on the chain or "_" + its kind: "unheld(L,R)",
+# "mind_answer(L,U)", "receipt(_act,L)" (_e154_chains). Roles: U the `unheld`, A the listener's answer, P its reply, PR
+# a reading of that reply, H the `hands` reader's reading of the line; Q a say-back question's reply, K the say-back
+# ask, Y a typed answer to it, T its one terminal.
+#
+# Guarantees. Every log the engine writes passes them (each table below is read off the engine's emit sites, and every
+# genuine log of the say-back suites and the scripted traffic sweeps in tests/test_engine_154_promises.py passes them,
+# Checker-clean every tick), and each is reported at the later of the events that conflict, whatever their order:
+#  (A) A line that held nothing (an `unheld` cites it or its reading; a mixed reading included) is a closed world:
+#      every event citing its line, its one reading, its one `unheld`, its one answer, that answer's one reply and that
+#      reply's reading, in any parent position, is one the engine emits for such a line (E154_UNHELD), with that
+#      event's exact actor, tick, parents and data where it is the line's own bookkeeping: its speech receipt, the
+#      listener's halt, the `hands` reading and the private decision every heard line gets, a non-say-back ask's
+#      "neither" (re-read as a line), the villagers' talk and voice passing it on, a feeling, an occasion displaced
+#      (review of round 9: that bookkeeping at most once per line, a decision once per move, each in its exact data: a
+#      roll is its keyed draw, a sale's price the stall's as said, from genesis before its first step; a later line,
+#      whose `said` cites only its act and the price step, cites no node). Review of round 12: such a line is never
+#      relayed once its `unheld` is known (TwoWay._tw_relays_unheld; Talk._answer_line refuses it, `tell_no`
+#      "unheld"): in the log's order, every `tell` whose claim began at it, or that cites it, after that `unheld` is a
+#      violation, and (review of round 13) every `tell` is the shape Claims._tell emits, every `told` delivers the line
+#      its opening `tell` relayed, and every open relay holds its `tell`'s line (_e154_relay_violations,
+#      _e154_relay_state_violations); review of round 14: a claim's chain is exact ints at every hop or fails closed
+#      (_e154_origin), every claim a villager holds began where the events that handed it on say, a pass said aloud
+#      names that line (_e154_voiced_line), and a `told` cites first its errand or the talk it was delivered in;
+#      review of round 15: a claim marked `relay` is held by the id of a `told` to its holder from its teller (and each
+#      such claim is so marked), a talk's claim is from the other of its two, a talk hands each way a tell or a claim,
+#      never both, nor two tells, and its `claims` are Talk's shape (_e154_talk_claims); every rule builds what it
+#      remembers from the whole prefix and reports from `start` on (a Checker's tick sees what the full scan sees), and
+#      a malformed field fails closed, never raises (_e154_event); a relay opened before the line's reading landed, and
+#      its delivery, are legitimate. No claim selection (_tell_claim's conversation, its named people, `asks_of`) is
+#      modeled. Review of round 10: every `said` opens a chain, and an `unheld` names the player's own typed line
+#      (_e154_line_ok) or is a violation of its own, its chain checked all the same (fail closed). Nothing citing them is
+#      a transfer (a
+#      moving receipt, a deal, a hand-over, a sale), an obligation (a contract, a tell, a vow, a bring, a decision, an
+#      accepted declaration, an ask, an aim or intent set) or a second answer or reply; a `hands` reading that read no
+#      gift authorizes nothing at all. A turn that answers such a line is the engine's (_engine_154_violations: an
+#      answer of the `unheld` branch's kind, one reply in the engine's words with `held`, `next` off the answer).
+#  (B) A say-back ask (_tw_asked: asked where the player's line was, from its reading, its question and its draft) is a
+#      closed world over its line's reading, its question, the ask and its typed answers (E154_ASK): any number of
+#      "neither" readings, then at most one decisive yes or no, then exactly one terminal, the confirmed contract
+#      (main's _tw_confirmed) or a `sayback_closed`, whose data, actor, parents and receipt are TwoWay._tw_finish's:
+#      "declined" only on a live "no", "expired" exactly from `until` on, "dropped" before it, never two, never after
+#      a decisive answer it doesn't cite; the receipt agree/decline with the ok flag the terminal implies. (Review of
+#      round 9:) every typed answer is the player's own line under the ask's hold, read on the say-back prompt
+#      (_tw_confirmed's typed-line checks), filed while the ask stood, and one landing after it carries exactly one
+#      "no ask" while the body is held; the hold's release settles the ask before it; an act settles one only where
+#      the player moved on with it (never an answer chip, a line or a hail); no ask stands past `until`.
+#  (C) One outcome per line, as far as Engine 154's outcomes go: a line that held nothing has no say-back ask, decision,
+#      booking or deal (A's closed world); a line asked back has no `unheld`, no second ask and no booking but its
+#      ask's terminal contract.
+#  (D) A mixed reading (its `also` "more") is unheld at once with acts (`released` or "mixed"), and nothing that
+#      descends from it decides, asks, deals, moves or books anything (MIXED_NEVER); A covers its line.
+#
+# Not claimed (no 154 rule models them; the pre-existing checkers do, as on main: contract_violations, deal and trade
+# checks, relay_violations, Taps, wants_violations, declared_violations): the outcomes of lines that neither held
+# nothing nor were asked back (deals, quotes and their acceptance, gifts and act dispatch, the legacy decide, hands and
+# vow paths, delivery decisions, declared comes); what an ordinary turn's reply goes on to cause; the citers of a booked
+# contract; a re-derivation of each unheld reason from world state (a "busy", a "duplicate" or an owed-good "repayment"
+# is checked for what it entails, not re-decided); nearness and sleep at a say-back terminal (taken as the terminal and
+# its receipt record them); and a mind's verbatim words, which are recorded, never judged. A line released before its
+# reading landed holds nothing too, but its turn is an ordinary one (_tw_unheld attaches nothing to it): its answer is
+# allowed and not closed. All of it is quiet with the seam off (_e154), so a log read under the no_engine_154 rollback
+# gets exactly main's verdicts.
+# ---------------------------------------------------------------------------------------------------------------------
+
+# Engine 154 (review of round 8): what may cite each node of a line that held nothing (A), by label (_e154_unheld_ok
+# holds each to its exact shape). L: its speech receipt, the listener's halt and private reading or decision on hearing
+# it, its one reading and one `unheld`, the one answer (citing the `unheld` where the turn is told of it, the line
+# alone where the line was released first), a "neither" to a non-say-back ask re-read as this line, a `tell` (review
+# of round 12: none passes, _e154_relay_violations reports each), talk, voice, a feeling, an occasion displaced, a
+# reconnect want's trigger (the line the last direct exchange) and the listener's walk while its listening hold runs.
+# R: the `unheld`. U: the answer. A: its one reply, a refused declaration, an aim ended (done or dropped), a feeling,
+# the listener's halt or walk. P: a refused declaration, its reading, a reconnect want's trigger, a day of talking
+# counted (review of round 11: the reply on a new day, Living._feel_scan). PR: nothing. H (a `hands` reading of no
+# gift): nothing.
+E154_UNHELD = {
+    "L": ("receipt(_act,L)", "halt(L)", "mind_hands(L)", "decided(L)", "mind_decide(L)", "mind_interpret(L)",
+          "mind_yesno(L,_ask)", "unheld(L,R)", "mind_answer(L,U)", "mind_answer(L)", "tell(_reply,L)", "talk",
+          "voiced", "life(L)", "displaced(L,_)", "trigger(_genesis,L)", "activity(L)"),
+    "R": ("unheld(L,R)",),
+    "U": ("mind_answer(L,U)",),
+    "A": ("reply(A)", "declared(A,P)", "life(A)", "halt(A)", "activity(A)"),
+    "P": ("declared(A,P)", "mind_interpret(P)", "trigger(_genesis,P)", "life(P)"),
+    "PR": (),
+    "H": (),
+}
+# What may cite each node of a say-back ask (B): the reading its question, the ask and its confirmed booking; the
+# question the ask and a reconnect want's trigger (_e154_reconnect); the ask its typed answers, a halt and its one
+# terminal; a typed answer the terminal that cites it and that terminal's receipt (the decisive one), its "no ask"
+# receipt (one read once the ask was settled), or nothing (a "neither"); a closure its answer's receipt. A booked
+# contract is cited by its own life (kept, missed, breach...): no 154 rule closes it.
+E154_ASK_TERMINALS = ("contract(L,R,K,Y)", "sayback_closed(K)", "sayback_closed(K,Y)", "sayback_closed(K,_act)")
+E154_ASK = {
+    "R": ("reply(R)", "ask(L,R,Q)", "contract(L,R,K,Y)"),
+    "Q": ("ask(L,R,Q)", "trigger(_genesis,Q)"),  # (review of round 11: a reconnect want, the question their last words)
+    "K": ("mind_yesno(_said,K)", "halt(K)", *E154_ASK_TERMINALS),
+    "Y": ("contract(L,R,K,Y)", "sayback_closed(K,Y)", "receipt(Y,T)", "receipt(Y)"),
+    "T": ("receipt(Y,T)",),  # (a `sayback_closed`; a booked contract has a life of its own)
+}
+# The private decision every heard line may get before any reading (Talk._talk_decide: a food ask, or a buy where its
+# words name one), and the moves it may decide
+E154_HEARD_MOVES = ("asks_food", "wants_to_buy_food")
+
+def _e154() -> bool:
+    """Whether Engine 154's checks below run: TwoWay._tw_unheld_turn, read through the module. With that seam patched
+    off (153) every rule here is quiet, so an old or forged log gets exactly 153's verdicts."""
+    return bool(_SW.TwoWay._tw_unheld_turn(None, {"occasion": {"unheld": "on"}}))
+
+
+def _e154_relays() -> bool:
+    """Engine 154 (review of round 12): whether a line that held nothing is never relayed (TwoWay._tw_relays_unheld,
+    read through the module on a one-event log whose `unheld` names line 0). With that seam patched off (153), or every
+    154 check (_e154), the rule below is quiet."""
+    from types import SimpleNamespace
+    probe = SimpleNamespace(events=[SimpleNamespace(kind="unheld", data={"line": 0})])
+    return _e154() and bool(_SW.TwoWay._tw_relays_unheld(probe, {"origin": 0}))
+
+
+def _e154_origin(events: list[Event], cid, holder) -> int | None:
+    """The event a claim `holder` holds by id `cid` began at (its `origin`), as Claims._pass hands one on: a `told` gave
+    its `to` the teller's claim (its `claim`), a `talk` gave each receiver its `claims` entry's; any other event is the
+    claim's own first event (a player's `said` line, for a line). Review of round 14: every hop is held to the engine's
+    shape, or the chain is malformed and this is None (fail closed, never skipped): each id and each holder an exact
+    int (never a bool or a float), each hop's claim an earlier event, a `told` read by its own `to`, a `talk` by one of
+    its two, its `claims` a list of [receiver, claim] pairs of exact ints with one entry for the receiver."""
+    exact = lambda v: type(v) is int  # noqa: E731
+    for _ in range(len(events) + 1):
+        if not (exact(cid) and 0 <= cid < len(events) and exact(holder)):
+            return None
+        e = events[cid]
+        if e.kind == "told":
+            if e.data.get("to") != holder or not exact(e.data.get("to")) or not exact(e.data.get("claim")) \
+                    or not e.data["claim"] < e.id:
+                return None
+            holder, cid = e.actor, e.data["claim"]
+        elif e.kind == "talk":
+            cs, pair = e.data.get("claims"), (e.actor, e.data.get("with"))
+            if holder not in pair or not all(exact(i) for i in pair) or not isinstance(cs, list) or not all(
+                    isinstance(c, list) and len(c) == 2 and exact(c[0]) and exact(c[1]) for c in cs):
+                return None
+            got = [c[1] for c in cs if c[0] == holder]
+            if len(got) != 1 or not got[0] < e.id:
+                return None
+            holder, cid = (pair[1] if holder == pair[0] else pair[0]), got[0]
+        else:
+            return cid
+    return None
+
+
+def _e154_relay_violations(events: list[Event], start: int = 0) -> list[str]:
+    """Engine 154 (reviews of rounds 12 and 13): a line that held nothing (an `unheld` names it, for any reason, mixed
+    included) is never relayed once that is known. The engine can refuse only what is known: Talk._answer_line refuses a
+    relay (`tell_no` TW_RELAY_NO) of a line an `unheld` already names (TwoWay._tw_relays_unheld), and the unheld turn
+    itself takes on no `tell` at all (the closed world A). So, in the log's order:
+      - a relay's opening (`tell`) is one the engine opens (Claims._tell: its claim an exact int, its parents exactly
+        [its source, its claim], one tell a source) and is a violation where an `unheld` naming the line its claim began
+        at (_e154_origin), or any line it cites in any parent position, came before it;
+      - a delivery (`told`) fulfils the opening it cites (Claims._told: parents [the errand or talk, the `tell`], that
+        tell its actor's to the same person for the same player), holds a claim (an exact int) that began at the line
+        that opening's claim began at, and so is a violation where that opening is. Review of round 14: its first parent
+        is what it was delivered in, the `tell_due` errand of that tell (its actor's, to the same person for the same
+        player) or a `talk` of the two that tick; and a tell is delivered at most once;
+      - a claim whose origin can't be resolved (_e154_origin: a malformed id or hop anywhere in its chain) fails closed;
+      - (review of round 14) a pass said aloud (a `voiced` of turn "pass") names, as its `claim` and its last parent, the
+        line its source (the `talk` or `told` that passed it, parents[1]) handed its listener; an answer to it (turn
+        "heard") the line of the pass it answers;
+      - (review of round 15) a talk's `claims` are the shape Talk's pair writes (_e154_talk_claims), and a talk hands each
+        way (to each listener) a tell held for it or else one claim, never both, and never two tells; what was delivered,
+        and in which talk, is built from the whole prefix (a second delivery is seen from any `start`).
+    A relay opened before the line's `unheld` existed (its reading landed later) is legitimate, and so is its later
+    delivery. Each is reported at the `tell` or `told`. Quiet with the seam off (_e154_relays)."""
+    if not _e154_relays():
+        return []
+    unheld = {}
+    for e in events:
+        if e.kind == "unheld":
+            for line in (e.data.get("line"), e.parents[0] if e.parents else None):
+                if type(line) is int:
+                    unheld.setdefault(line, e)
+
+    def before(line, x: Event):
+        u = unheld.get(line) if type(line) is int else None
+        return u if u is not None and u.id < x.id else None
+
+    out, sources, delivered, dirs = [], {}, {}, {}
+    exact = lambda v: type(v) is int  # noqa: E731
+    for x in events:
+        if x.kind == "voiced" and x.id >= start and x.data.get("turn") in ("pass", "heard"):
+            out += _e154_voiced_line(events, x)
+        if x.kind == "talk" and x.id >= start and "claims" in x.data:
+            out += _e154_talk_claims(x)
+        if x.kind not in ("tell", "told"):
+            continue
+        d, ps = x.data, x.parents
+        cid = d.get("claim")
+        shaped = type(cid) is int and len(ps) == 2 and all(type(p) is int and 0 <= p < x.id for p in ps) \
+            and 0 <= cid < x.id
+        if x.kind == "tell":
+            first = sources.setdefault(ps[0], x.id) if ps and type(ps[0]) is int else None
+            if x.id < start:
+                continue
+            if not (shaped and ps[1] == cid and first == x.id):
+                out.append(f"event {x.id}: `tell` (event {x.id}) {d} on {ps} is not a relay the engine opens: its claim"
+                           " an exact id, its parents [its source, its claim], one tell a source")
+            line = _e154_origin(events, cid, x.actor)
+            if line is None:
+                out.append(f"event {x.id}: `tell` (event {x.id}) holds claim {cid!r}, whose origin can't be resolved (a"
+                           " malformed id or hop in its chain): it relays no line the engine holds")
+            if (u := before(line, x)) is not None:
+                out.append(f"event {x.id}: `tell` (event {x.id}) relays line {line}, a line that held nothing"
+                           f" (event {u.id}): such a line is never relayed")
+            hit = next(((p, u) for p in ps if not (type(line) is int and p == line) and (u := before(p, x)) is not None),
+                       None)
+            if hit is not None:  # (whatever its claim says: one citing such a line in any position)
+                out.append(f"event {x.id}: `tell` (event {x.id}) cites line {hit[0]}, a line that held nothing (event"
+                           f" {hit[1].id}): such a line is never relayed")
+            src = events[ps[0]] if shaped else None
+            if src is not None and src.kind == "reply":  # (review of round 10: an answer's relay holds the line it
+                ans = events[src.parents[0]] if src.parents and type(src.parents[0]) is int \
+                    and 0 <= src.parents[0] < src.id else None  # answers or an earlier one, Claims._tell_claim,
+                said = ans.parents[0] if ans is not None and ans.parents else None  # never a line said after it)
+                if not (type(said) is int and type(line) is int and line <= said):
+                    out.append(f"event {x.id}: `tell` (event {x.id}) relays line {line}, not the line its reply"
+                               f" answers (event {said}) or an earlier one")
+            continue
+        t = events[ps[1]] if shaped else None
+        if not (t is not None and t.kind == "tell" and t.actor == x.actor and t.data.get("to") == d.get("to")
+                and t.data.get("for") == d.get("for") and type(t.data.get("claim")) is int):
+            if x.id < start:
+                continue
+            out.append(f"event {x.id}: `told` (event {x.id}) {d} on {ps} delivers no relay the engine opened")
+            line = _e154_origin(events, cid, x.actor)
+            if (u := before(line, x)) is not None:
+                out.append(f"event {x.id}: `told` (event {x.id}) relays line {line}, a line that held nothing"
+                           f" (event {u.id}): such a line is never relayed")
+            continue
+        # (review of round 15: what was delivered, and in which talk, is built from the whole prefix, then reported
+        # only from `start` on, so a Checker's tick sees a second delivery of a relay delivered ticks before)
+        first_told = delivered.setdefault(t.id, x.id)
+        via = events[ps[0]]  # (review of round 14: Sim's errand end, `tell_due`, or Talk's talk pair, Claims._told)
+        pair = (via.actor, via.data.get("with")) if via.kind == "talk" else ()
+        in_talk = via.kind == "talk" and via.tick == x.tick and exact(d.get("to")) and exact(x.actor) \
+            and all(exact(i) for i in pair) and sorted(pair) == sorted((x.actor, d["to"]))
+        twice = dirs.setdefault((via.id, x.actor, d["to"]), x.id) if in_talk else None
+        if x.id < start:
+            continue
+        if not ((via.kind == "tell_due" and via.actor == x.actor and via.parents == [t.id] and via.tick <= x.tick
+                 and via.data.get("to") == d.get("to") and via.data.get("for") == d.get("for") and exact(d.get("to")))
+                or in_talk):
+            out.append(f"event {x.id}: `told` (event {x.id}) on {ps} cites {via.kind} (event {via.id}) first, not the"
+                       f" errand of its relay (event {t.id}) or a talk of the two it was delivered in")
+        if in_talk:  # (review of round 15: Talk's pair, sim_talk, hands each way one tell held for the other or else
+            # one claim, never both, and never a second tell that way in the one talk)
+            cs = via.data.get("claims")
+            if isinstance(cs, list) and any(isinstance(c, list) and c[:1] == [d["to"]] and exact(c[0]) for c in cs):
+                out.append(f"event {x.id}: `told` (event {x.id}) delivers a relay to {d['to']} in talk (event"
+                           f" {via.id}), which also passes it a claim: a talk hands each way a tell or a claim, never"
+                           " both")
+            if twice != x.id:
+                out.append(f"event {x.id}: `told` (event {x.id}) is a second delivery to {d['to']} in talk (event"
+                           f" {via.id}) after event {twice}: a talk hands each way at most one tell")
+        if first_told != x.id:
+            out.append(f"event {x.id}: `told` (event {x.id}) delivers the relay (event {t.id}) event"
+                       f" {first_told} delivered already")
+        line, opened = _e154_origin(events, cid, x.actor), _e154_origin(events, t.data["claim"], t.actor)
+        if line is None or opened is None:
+            out.append(f"event {x.id}: `told` (event {x.id}) holds claim {cid!r} for its relay (event {t.id}), whose"
+                       " origin can't be resolved (a malformed id or hop in its chain): it delivers no line the engine"
+                       " holds")
+        elif line != opened:
+            out.append(f"event {x.id}: `told` (event {x.id}) delivers line {line}, not line {opened} its relay (event"
+                       f" {t.id}) opened")
+        for at in {line, opened}:
+            if (u := before(at, t)) is not None:
+                out.append(f"event {x.id}: `told` (event {x.id}) relays line {at}, a line that held nothing (event"
+                           f" {u.id}, before its relay opened, event {t.id}): such a line is never relayed")
+    return out
+
+
+def _e154_talk_claims(x: Event) -> list[str]:
+    """Engine 154 (review of round 15): a talk's `claims` as Talk's pair (sim_talk) writes it, present only where a
+    claim passed: a non-empty list of [receiver, claim] pairs of exact ints, each receiver one of the two (never twice),
+    each claim earlier than the talk and among its parents (the sources it cites). Fails closed on anything else."""
+    cs, pair = x.data.get("claims"), (x.actor, x.data.get("with"))
+    exact = lambda v: type(v) is int  # noqa: E731
+    ok = isinstance(cs, list) and 0 < len(cs) <= 2 and all(exact(i) for i in pair) and pair[0] != pair[1] \
+        and all(isinstance(c, list) and len(c) == 2 and exact(c[0]) and exact(c[1]) and c[0] in pair
+                and 0 <= c[1] < x.id and c[1] in x.parents for c in cs) \
+        and len({c[0] for c in cs}) == len(cs)
+    return [] if ok else [f"event {x.id}: `talk` (event {x.id}) passes claims {cs!r} between {pair!r} on {x.parents}:"
+                          " not the claims a talk passes (one [receiver, claim] of exact ints each way, cited)"]
+
+
+def _e154_voiced_line(events: list[Event], x: Event) -> list[str]:
+    """Engine 154 (review of round 14): the line a claim's words said aloud name (Voice._said_pass, _said_back: data
+    `claim` the claim's origin, parents [the call, the source, that origin]). A pass's is the line its source handed its
+    listener (_e154_origin from the `told` or `talk` by `to`, the one Claims._pass gave it to); an answer's, the line of
+    the pass it answers. Exact ints throughout; anything else fails closed."""
+    d, ps = x.data, x.parents
+    cid = d.get("claim")
+    src = events[ps[1]] if len(ps) == 3 and all(type(p) is int and 0 <= p < x.id for p in ps) else None
+    if src is None:
+        want = None
+    elif d["turn"] == "pass":
+        want = _e154_origin(events, src.id, d.get("to")) if src.kind in ("told", "talk") else None
+    else:
+        want = src.data.get("claim") if src.kind == "voiced" and src.data.get("turn") == "pass" else None
+    if type(want) is int and type(cid) is int and cid == want == ps[2]:
+        return []
+    return [f"event {x.id}: `voiced` (event {x.id}) {d.get('turn')} names line {cid!r} on {ps}, not line {want} its"
+            f" source handed on (a pass said aloud names the line it passed)"]
+
+
+def _e154_relay_state_violations(sim: Sim) -> list[str]:
+    """Engine 154 (review of round 13): each open relay a villager holds (Claims._tell) holds the line its `tell` event's
+    claim began at (_e154_origin): the relay's recorded `origin` is the logged claim's. Review of round 15: a claim marked
+    `relay` (Claims._pass from Claims._told) is held by the id of a `told` to its holder from its teller, and only such a
+    claim (a claim a talk passed can never carry it, or its prompt says the player asked for it to be passed on); a claim
+    a talk passed is from the other of its two. Quiet with the seam off."""
+    if not _e154_relays():
+        return []
+    out, es = [], sim.events
+    for a in sim.state["agents"]:
+        for r in a.get("relays", []):
+            ev = es[r["event"]] if type(r.get("event")) is int and 0 <= r["event"] < len(es) else None
+            cid = ev.data.get("claim") if ev is not None and ev.kind == "tell" else None
+            got = _e154_origin(es, cid, a["id"]) if type(cid) is int else None
+            if not (type(got) is int and type(r.get("origin")) is int and got == r["origin"]):
+                out.append(f"agent {a['id']} open tell {r}: its `tell` holds claim {cid!r}, not line {r.get('origin')}")
+        for c in a.get("claims", []):  # (review of round 14: every claim held, a delivered one included, began where
+            got = _e154_origin(es, c.get("id"), a["id"])  # the events that handed it on say: id -> told/talk -> origin)
+            if not (type(got) is int and type(c.get("origin")) is int and got == c["origin"]):
+                out.append(f"agent {a['id']} claim {c.get('id')!r} (origin {c.get('origin')!r}): the events that handed"
+                           f" it on began at {got}")
+            # (review of round 15) a claim delivered for a tell (Claims._told's pass, `relay` 1) is held by the id of
+            # that `told`, to its holder, from its teller; and a claim held by the id of a `told` to it is that one
+            ev = es[c["id"]] if type(c.get("id")) is int and 0 <= c["id"] < len(es) else None
+            told = ev is not None and ev.kind == "told" and type(ev.data.get("to")) is int and ev.data["to"] == a["id"]
+            if "relay" in c or told:
+                if not (told and type(c.get("relay")) is int and c["relay"] == 1 and type(c.get("from")) is int
+                        and c["from"] == ev.actor):
+                    out.append(f"agent {a['id']} claim {c.get('id')!r} (origin {c.get('origin')!r}, relay"
+                               f" {c.get('relay')!r}, from {c.get('from')!r}): a claim delivered for a tell is held by"
+                               " its `told` to its holder, from its teller, and only such a claim")
+            elif ev is not None and ev.kind == "talk" and not (
+                    type(c.get("from")) is int and type(ev.data.get("with")) is int and c["from"] != a["id"]
+                    and sorted((ev.actor, ev.data["with"])) == sorted((a["id"], c["from"]))):
+                out.append(f"agent {a['id']} claim {c.get('id')!r} (from {c.get('from')!r}): a claim passed in a talk"
+                           f" (event {ev.id}) is from the other of its two")
+    for q in list(sim.state.get("voice", [])) + [f.get("q", {}) for f in sim.state.get("voicing", {}).values()]:
+        if q.get("k") not in ("pass", "heard"):  # (a pass waiting to be said aloud, or its answer: the same line)
+            continue
+        ev = es[q["event"]] if type(q.get("event")) is int and 0 <= q["event"] < len(es) else None
+        got = None if ev is None else _e154_origin(es, ev.id, q.get("to")) if q["k"] == "pass" else \
+            ev.data.get("claim") if ev.kind == "voiced" else None
+        if not (type(got) is int and type(q.get("origin")) is int and got == q["origin"]):
+            out.append(f"voice entry {q}: its source (event {q.get('event')}) handed on line {got}")
+    return out
+
+
+def _tw_reread(events: list[Event], mind: Event):
+    """Engine 154 (review of round 4): the reading the engine records for a player's line in a say-back world, from its
+    `mind_interpret` event's raw output alone, as Interpret._interp_land reads it (interpret.parse: the same
+    interpret_read, enums and seams, interpret.ALSO among them; {} where the call failed or the output is out of form,
+    an `also` off its list included). None where the event can't be a say-back line reading at all."""
+    pop, world = events[0].data["population"], events[0].data["map"]["places"]
+    talk = {**TALK_DEFAULTS, **pop.get("stakes", {}).get("talk", {})}
+    d, m = mind.data, mind.mind
+    who = [d.get("speaker"), d.get("listener")]
+    if not talk.get("sayback") or d.get("attempt") != INTERPRET_LINE or not isinstance(m, dict) \
+            or not isinstance(m.get("raw_output"), str) \
+            or not all(type(i) is int and 0 <= i < len(pop["agents"]) for i in who):
+        return None
+    if m.get("finish_reason") in ("error", "late", "length"):
+        return {}
+    deals = bool(talk["acts"] and talk["sayback"] and talk["buy"])
+    a, t = (pop["agents"][i]["name"] for i in who)
+    return parse(m["raw_output"], places(a, t, world), deals=deals) or {}
+
+
+def _tw_asked(events: list[Event], ask: Event) -> bool:
+    """Engine 154 (review of round 4): a say-back ask is the one TwoWay._tw_land asks: its parents exactly [the player's
+    line, its reading, the engine's question], each as emitted in that line's own commit, its reading what the raw
+    output reads as (_tw_reread, whatever acts is), a line that holds both halves (not _tw_mixed), and its terms the
+    draft that reading makes (_tw_terms, as _tw_confirmed reads a confirmed one)."""
+    if len(ask.parents) != 3 or not all(type(i) is int and 0 <= i < ask.id for i in ask.parents):
+        return False
+    line, mind, reply = (events[i] for i in ask.parents)
+    d = ask.data
+    # review of round 6: the provenance a confirmation is held to, here where it is asked, confirmed or not: the line is
+    # the one the player's act typed under its hold (_tw_speech_hold: the act's text, target, tick and possess), not
+    # released before the ask, and every event on the chain has the origin the engine gives it
+    if not (line.origin == reply.origin == ask.origin == "rule" and mind.origin == "mind"
+            and line.kind == "said" and _tw_speech_hold(events, line, ask.actor) is not None
+            and events[_tw_speech_hold(events, line, ask.actor)].origin == "player"  # (round 8: the player's possess)
+            and not _e154_released(events, line, ask.id)):
+        return False
+    if not (line.kind == "said" and mind.kind == "mind_interpret" and reply.kind == "reply"
+            and line.id < mind.id < reply.id < ask.id and line.tick == mind.tick == reply.tick == ask.tick
+            and mind.parents == [line.id] and mind.data.get("line") == line.id and mind.data.get("filed") == line.tick
+            and mind.data.get("speaker") == line.actor == d.get("to")
+            and mind.data.get("listener") == mind.actor == ask.actor == reply.actor == line.data.get("with")
+            and reply.parents == [mind.id] and reply.data.get("with") == line.actor
+            and reply.data.get("says") == d.get("question") and "held" not in reply.data):
+        return False
+    rd = _tw_reread(events, mind)
+    if not rd or rd != mind.data.get("read") or _tw_mixed(events, mind, rd):
+        return False
+    # (review of round 6: an own promise whose words repay or reverse an ask is unheld before any draft, TwoWay._tw_land)
+    if (rd.get("act"), rd.get("by")) == ("promises", "speaker") \
+            and (_SW.REPAYMENT.search(line.data["text"]) or _SW.REVERSE_ASK.match(line.data["text"])):
+        return False
+    # review of round 5: the ask's data is exactly the one reconstruction (_tw_sayback_ask: its question, one clause or
+    # two, `unsaid` and `until`, no other key), and its question reply exactly the engine's (Talk._reply of the question)
+    built = _tw_sayback_ask(events, line, mind, ask.actor, ask.tick)
+    if not built or d != built[1] or reply.data != {"with": line.actor, "says": built[1]["question"], "next": "carry_on"}:
+        return False
+    c = built[0][2][0]  # and one TwoWay._tw_land asks: a delivery by the villager is its decision, a declared come its own
+    talk = {**TALK_DEFAULTS, **events[0].data["population"].get("stakes", {}).get("talk", {})}
+    return not (c["by"] == ask.actor and (c["kind"] == "hand" or (talk.get("declare") and c["kind"] == "come")))
+
+
+def _e154_chains(events: list[Event]) -> dict:
+    """Engine 154 (review of round 7): every player line's chain in one pass, events in log order (every parent stands
+    before its child): {line id: {"line", "role" (event id -> role), "cit" (node id -> [(citer, label, pattern)]),
+    "nodes" (role -> [events])}}. An event that cites a node is named relative to that node's chain and becomes a node
+    itself when its name is the one the engine gives that role (_e154_role); it may cite several chains (a typed yes
+    cites its own line and another line's ask) and is named on each. A new line is named on the chains its own parents
+    cite before it opens its own (review of round 9: the engine's `said` cites its act and the stall's price step only,
+    never a chain's node, so a line hung off an earlier turn is a citer like any other). Review of round 10: every
+    `said` opens one, and so does whatever an `unheld` or a say-back ask names as its line, whether or not its
+    provenance validates (_e154_line_ok): a line that isn't the player's typed one is a violation of its own
+    (_engine_154_violations), never a way out of its chain's checks."""
+    chains, owner = {}, {}
+    named = {x.parents[0] for x in events if (x.kind == "unheld" or (x.kind == "ask" and x.data.get("action") == "sayback"))
+             and x.parents and type(x.parents[0]) is int and 0 <= x.parents[0] < x.id}
+    for x in events:
+        opens = x.kind == "said" or x.id in named
+        hit = []
+        for p in x.parents:
+            if type(p) is int and 0 <= p < x.id and p in owner and owner[p] not in hit:
+                hit.append(owner[p])
+        for sid in hit:
+            ch = chains[sid]
+            pat = [ch["role"][p] if type(p) is int and p in ch["role"] else
+                   "_" + (events[p].kind if type(p) is int and 0 <= p < len(events) else "?") for p in x.parents]
+            label = f"{x.kind}({','.join(pat)})"
+            for p in dict.fromkeys(x.parents):
+                if type(p) is int and p in ch["role"]:
+                    ch["cit"].setdefault(p, []).append((x, label, pat))
+            role = None if opens else _e154_role(x, label, pat, ch["line"])
+            if role is not None and x.id not in owner:
+                ch["role"][x.id] = role
+                owner[x.id] = sid
+                ch["nodes"].setdefault(role, []).append(x)
+        if opens:
+            chains[x.id] = {"line": x, "role": {x.id: "L"}, "cit": {}, "nodes": {"L": [x]}}
+            owner[x.id] = x.id
+    return chains
+
+
+def _e154_line_ok(events: list[Event], line: Event) -> bool:
+    """Engine 154 (review of round 10): whether `line` is a player's line as the engine files one (Talk._say): a rule
+    `said` to a villager, the exact words, target and tick of the say act the player typed under a possess of that body
+    (_tw_speech_hold), the possess the player's."""
+    to = line.data.get("with")
+    if line.kind != "said" or line.origin != "rule" or type(to) is not int:
+        return False
+    hold = _tw_speech_hold(events, line, to)
+    return hold is not None and events[hold].origin == "player"
+
+
+def _e154_role(x: Event, label: str, pat: list, line: Event) -> str | None:
+    """The role an event citing a player line's chain takes on it, by the name the engine's emit sites give it (the
+    scope block above); None for an event that is no node of the chain."""
+    d = x.data
+    if label == "mind_interpret(L)" and d.get("attempt") == INTERPRET_LINE and d.get("line") == line.id:
+        return "R"
+    if x.kind == "mind_answer" and pat[:1] == ["L"]:
+        return "A"
+    if x.kind in ("contract", "sayback_closed") and "K" in pat:
+        return "T"
+    return {"unheld(L,R)": "U", "reply(R)": "Q", "reply(A)": "P", "mind_yesno(_said,K)": "Y",
+            "mind_hands(L)": "H"}.get(label) or (
+        "K" if label == "ask(L,R,Q)" and d.get("action") == "sayback" else
+        "PR" if label == "mind_interpret(P)" and d.get("attempt") == INTERPRET_REPLY else None)
+
+
+def _e154_out(m: Event):
+    """A mind event's recorded reply as the engine read it when it landed (sim._parse): a JSON object, or None."""
+    try:
+        out = json.loads(m.mind["raw_output"])
+    except (ValueError, TypeError, KeyError, RecursionError):
+        return None
+    return out if isinstance(out, dict) else None
+
+
+def _e154_typed_read(x: Event, fixed: dict, optional=()) -> bool:
+    """Engine 154 (review of round 9): a typed reading (Typed._typed_file, landed by _yesno_land or _hands_land) carries
+    exactly the data the engine files for it, `fixed` plus any of `optional`, and the `read` its recorded reply reads as."""
+    from .sim_typed import hands_read, yesno_read
+    d = x.data
+    if not isinstance(x.mind, dict) or not set(fixed) | {"read"} <= set(d) <= set(fixed) | {"read", *optional} \
+            or any(d[k] != v for k, v in fixed.items()):
+        return False
+    out = _e154_out(x)
+    return d["read"] == (yesno_read(out) if fixed["kind"] == "yesno" else hands_read(out) or {})
+
+
+def _e154_heard_decision(events: list[Event], x: Event, by: int, to: int) -> bool:
+    """Engine 154 (review of round 9): the private decision Talk._talk_decide files for a typed line `by` said to `to`,
+    exactly as emitted: a food ask (TYPED_MOVE, no price) or the sale a line may be read as (BUY_MOVE, its price,
+    `typed`); a `decided` is the keyed roll (its stream, the tick as index, the draw itself, the answer it gives under its
+    limit), a `mind_decide` the call's record (`kind`, `attempt`, the act's record on the acts route), nothing more."""
+    from .rng import Rng
+    d = x.data
+    move, facts = d.get("move"), d.get("facts")
+    if not ({"with", "move", "facts"} <= set(d) and d["with"] == by and move in E154_HEARD_MOVES
+            and isinstance(facts, list) and len(facts) == 2 and all(f in (0, 1) and type(f) is int for f in facts)
+            and ("price" in d) == ("typed" in d) == (move == BUY_MOVE) and d.get("typed", 1) == 1
+            and d.get("redo", 1) == 1 and d.get("t1", 1) == 1 and ("t1" not in d or move != BUY_MOVE)):
+        return False
+    if "price" in d and d["price"] != food_price_at(events, x.parents[0]):
+        return False  # (the sale's price is the stall's in force as the line was said: Economy._price; review of
+        # round 10: from genesis before the first step, never a default)
+    if x.kind == "decided":
+        if x.origin != "chance" or (set(d) - {"price", "typed", "redo", "t1"}) != {
+                "with", "move", "facts", "answer", "stream", "index", "roll", "limit"}:
+            return False
+        key = f"{'t1' if 't1' in d else 'buy' if 'typed' in d else 'talk'}:{to}:{by}"
+        n = d["stream"][len(key) + 1:] if isinstance(d["stream"], str) and d["stream"].startswith(key + ":") else None
+        return (d["stream"] == key or (n is not None and n.isdigit() and n[0] != "0")) and d["index"] == x.tick \
+            and type(d["limit"]) is int and d["roll"] == Rng(events[0].data["seed"]).at(d["stream"], x.tick, 0, 999) \
+            and d["answer"] == ("yes" if d["roll"] < d["limit"] else "no")
+    acts = "act" in d
+    return x.origin == "mind" and "t1" not in d and d.get("kind") == "decide" \
+        and (d.get("attempt") in LINE_ATTEMPTS if acts else d.get("attempt") == DECIDE_ATTEMPT) \
+        and set(d) - {"price", "typed", "redo", "think", "act"} == {"kind", "attempt", "with", "move", "facts"}
+
+
+def _e154_reconnect(x: Event, node: Event, by: int, to: int) -> bool:
+    """Engine 154 (review of round 11): a reconnect want's trigger (Living._want, _reconnect) citing `node`, a direct
+    exchange between `by` and `to` (the line, or a reply with words that didn't part them, as _feel_scan keeps it in
+    `reconnectable`): either of the two, of the other, a day or more on, its drive fixed by genesis. The rest of what it
+    holds (pressure, the keyed pick, once a day, once per exchange) is wants_violations' (_reconnect_ok)."""
+    d = x.data
+    return x.kind == "trigger" and x.origin == "rule" and x.parents == [0, node.id] and d.get("kind") == "reconnect" \
+        and d.get("when") == "want" and d.get("cites") == node.id and x.actor in (by, to) and by != to \
+        and d.get("who") == (to if x.actor == by else by) and x.tick - node.tick >= TICKS_PER_DAY \
+        and (node.kind == "said" or (node.kind == "reply" and bool(node.data.get("says"))
+                                     and not node.data.get("apart")))
+
+
+def _e154_walk(x: Event, node: Event, to: int) -> bool:
+    """Engine 154 (review of round 11): the listener's walk under a hold whose event is `node` (the listening stay a
+    line sets, Talk._listen, or the stay or leave its answer sets, Talk._answer_line): an `activity` of the listener's,
+    at the node's tick or any later one while the hold runs (a later line to it refreshes the stay, keeping its event),
+    as Sim._act (_set_activity) or _walk_on emits it. A walk moves nothing and books nothing."""
+    return x.kind == "activity" and x.actor == to and x.parents == [node.id] and x.tick >= node.tick \
+        and x.origin == "rule" and {"activity", "place", "arrive"} <= set(x.data) \
+        <= {"activity", "place", "arrive", "from", "idle"}
+
+
+def _e154_known(x: Event, node: Event, by: int, to: int) -> bool:
+    """Engine 154 (review of round 11): a day of talking Living._feel_scan counts at `node`'s tick's end, for each of
+    the two who spoke (`by` and `to`), about the other: familiarity up one, why the node's kind."""
+    return x.kind == "life" and x.origin == "rule" and x.parents == [node.id] and x.tick == node.tick \
+        and node.kind in FEEL_TALK and x.actor in (by, to) and by != to \
+        and x.data == {"feel": "known", "who": to if x.actor == by else by, "by": 1, "why": node.kind}
+
+
+def _e154_event(events: list[Event], i, before: int) -> Event | None:
+    """Engine 154 (review of round 15): the event a parent or a field names, read as the engine writes one (an exact
+    int, an earlier event), else None, so a rule reading a malformed log fails closed rather than raising."""
+    return events[i] if type(i) is int and 0 <= i < before else None
+
+
+def _e154_bring(rd) -> bool:
+    """sim_twoway.tw_unheld_bring (read through the module) on a reading's data, False where it isn't a reading's shape
+    (a dict whose `read` is a dict): Engine 154 (review of round 15) reads a malformed reading as no request, and the
+    reading itself fails (_tw_reread)."""
+    return isinstance(rd, dict) and isinstance(rd.get("read") or {}, dict) and bool(_SW.tw_unheld_bring(rd))
+
+
+def _e154_why(d: dict):
+    """An `unheld` event's reason where it is one the engine can give a reason as (a str), else None: Engine 154 (review
+    of round 15) words the reply for an unknown reason, and the `unheld` itself fails (TW_WHY)."""
+    why = d.get("why")
+    return why if isinstance(why, str) else None
+
+
+def _e154_released(events: list[Event], line: Event, upto: int) -> bool:
+    """main's _tw_released, for a line whose first parent is the act it was said under (an exact int, earlier); a line
+    citing anything else reads as released (Engine 154, review of round 15: the hold can't be shown to stand, so
+    nothing it would make live is)."""
+    if line.parents and _e154_event(events, line.parents[0], line.id) is None:
+        return True
+    return _tw_released(events, line, upto)
+
+
+def _e154_held(events: list[Event], body, upto: int) -> bool:
+    """Whether a player held `body` just before event `upto`: its last possess or release before it is a possess."""
+    for x in reversed(events[:upto]):
+        if x.actor == body and x.kind in ("possess", "release"):
+            return x.kind == "possess"
+    return False
+
+
+def _e154_unheld_ok(events: list[Event], ch: dict, role: str, x: Event, label: str, pat: list, attached: bool) -> bool:
+    """Engine 154 (review of round 8): whether `x`, citing the node of role `role` on the chain `ch` of a line that held
+    nothing (A), is one of the events the engine emits there (E154_UNHELD), with that event's exact actor, tick,
+    parents and data where the engine fixes them. `attached`: the listener was told (its answer cites the `unheld`)."""
+    line, d = ch["line"], x.data
+    sid, by, to = line.id, line.actor, line.data.get("with")
+    nodes = ch["nodes"]
+    heard = x.actor == to and x.parents == [sid] and x.tick == line.tick and d.get("with") == by
+    if role == "L":
+        if label == "receipt(_act,L)":  # Talk._say's speech receipt
+            return x.actor == by and x.parents == [*line.parents[:1], sid] and x.tick == line.tick \
+                and x.origin == "rule" and d == {"action": "say", "ok": True, "why": "said", "to": to}
+        if label == "halt(L)":  # the listener, walking, stops for the line
+            return x.actor == to and x.parents == [sid] and x.tick == line.tick
+        if label == "mind_hands(L)":  # Typed._typed_file's `hands` reading of the line (one, counted by the caller)
+            return heard and x.origin == "mind" and _e154_typed_read(x, {"kind": "hands", "attempt": HANDS_ATTEMPT,
+                                                                          "with": by}, ("tapped",))
+        if label in ("decided(L)", "mind_decide(L)"):  # Talk._talk_decide: the private decision on hearing it
+            return heard and _e154_heard_decision(events, x, by, to)
+        if label == "mind_interpret(L)":  # its one reading (counted by the caller), filed as the line landed
+            acts = bool({**TALK_DEFAULTS, **events[0].data["population"].get("stakes", {}).get("talk", {})}["acts"])
+            return x.id in ch["role"] and ch["role"][x.id] == "R" and x.actor == to and d.get("speaker") == by \
+                and x.origin == "mind" and x.parents == [sid] and d.get("filed") == line.tick == x.tick \
+                and d.get("listener") == to and d.get("kind") == "interpret" and ("act" in d) == acts \
+                and set(d) - {"act", "tapped"} == {"kind", "attempt", "line", "speaker", "listener", "filed", "read"}
+        if label == "mind_yesno(L,_ask)":  # a "neither" to a standing non-say-back ask, re-read as a line
+            ask = events[x.parents[1]]
+            return x.actor == to == ask.actor and d.get("read") == "neither" and x.parents == [sid, ask.id] \
+                and ask.kind == "ask" and ask.data.get("action") != "sayback" and x.tick == line.tick \
+                and x.origin == "mind" and _e154_typed_read(x, {"kind": "yesno", "attempt": YESNO_ATTEMPT, "with": by,
+                                                                "ask": ask.id})
+        if label == "unheld(L,R)":  # TwoWay._tw_unheld (one, counted by the caller)
+            r = events[x.parents[1]]
+            return ch["role"].get(r.id) == "R" and x.actor == by and d.get("to") == to and d.get("line") == sid \
+                and x.tick == r.tick and x.origin == "rule" and d.get("why") in (*TW_WHY, _SW.TW_MIXED_WHY) \
+                and set(d) - {"to", "why", "line"} <= {"unsaid"}
+        if label == "mind_answer(L,U)":
+            return attached and x.actor == to
+        if label == "mind_answer(L)":
+            return not attached and x.actor == to
+        if x.kind == "tell":  # reviews of rounds 12, 13: _e154_relay_violations holds every `tell` to the shape the
+            if _e154_relays():  # engine opens and fails one citing the line (any position) or relaying it once its
+                return True  # `unheld` is known; one opened before that is legitimate. With that seam off (153),
+            # another turn's reply's relay of the line as an earlier claim
+            rep = events[x.parents[0]] if len(x.parents) == 2 and pat[1] == "L" and pat[0] == "_reply" else None
+            return rep is not None and x.actor == rep.actor and d.get("claim") == sid and x.origin == "rule"
+        if x.kind == "talk":  # two villagers' talk passing what they hold on (sources, any position)
+            return x.origin == "chance" and "R" not in pat
+        if x.kind == "voiced":  # a villager voicing a claim the line made
+            return x.origin == "rule" and sid in (d.get("claim"), d.get("plea")) and "R" not in pat
+        if label == "life(L)":  # a feeling the line stirred (Living._feel)
+            return set(d) == {"feel", "who", "by", "why"} and x.actor in (by, to)
+        if x.kind == "displaced":  # the occasion it opened, displaced by the next one
+            return pat[:1] == ["L"] and len(pat) == 2 and pat[1].startswith("_") and x.actor == to
+        if label == "trigger(_genesis,L)":  # a reconnect want, the line their last direct exchange
+            return _e154_reconnect(x, line, by, to)
+        if label == "activity(L)":  # the listening hold's (Talk._listen: the line its event, each later line to the
+            return _e154_walk(x, line, to)  # listener refreshing it) walk of the body while it runs (Sim._act)
+        return False
+    if role == "R":
+        return label == "unheld(L,R)" and _e154_unheld_ok(events, ch, "L", x, label, pat, attached)
+    if role == "U":
+        return label == "mind_answer(L,U)" and attached and x.actor == to
+    a = (nodes.get("A") or [None])[0]
+    if role == "A":
+        if label == "reply(A)":  # its one reply (counted, and held to the engine's words, by the caller)
+            return x.actor == to
+        if label == "halt(A)":  # Talk._answer_line's stay: a walker stands where it stopped
+            return x.actor == to and x.parents == [a.id] and x.tick == a.tick
+        if label == "activity(A)":  # its stay or leave (the answer the hold's event), walking the body while it runs:
+            p = (nodes.get("P") or [None])[0]  # at once (_walk_on) or later (Sim._act; review of round 11)
+            return _e154_walk(x, a, to) and p is not None and p.data.get("next") in ("stay", "leave")
+        if label == "life(A)":  # an aim held ended (TwoWay._tw_unheld_aim), or a feeling; never one set
+            return x.actor == to and (set(d) == {"feel", "who", "by", "why"} or (
+                set(d) == {"aim_end"} and isinstance(d["aim_end"], dict)
+                and d["aim_end"].get("why") in ("done", "dropped")))
+    if role in ("A", "P") and label == "declared(A,P)":  # Talk._declare_land: refused, its menu being empty
+        p = events[x.parents[1]]
+        return x.actor == to and x.parents == [a.id, p.id] and "refused" in d and d.get("by") == to \
+            and d.get("to") == by and d.get("line") == sid and ch["role"].get(p.id) == "P"
+    if role == "P":
+        p = _e154_event(events, x.parents[-1] if x.parents else None, x.id)  # (review of round 15: fails closed)
+        if p is None:
+            return False
+        if label == "mind_interpret(P)":  # the reply read as a reply (Interpret._interp_reply): a record
+            return d.get("attempt") == INTERPRET_REPLY and x.parents == [p.id]
+        if label == "trigger(_genesis,P)":  # a reconnect want (Living), which books nothing
+            return _e154_reconnect(x, p, by, to)
+        if label == "life(P)":  # the reply on a new day: a day of talking for each of the two (Living._feel_scan)
+            return _e154_known(x, p, by, to)
+    return False
+
+
+def _e154_closed(events: list[Event], start: int, talk: dict, chains: dict, turns: dict) -> list[str]:
+    """Engine 154 (review of round 8): the closed worlds (A) and (B) and the one outcome (C) of the scope block above,
+    over each player line's chain. Each violation is reported at the later of its event and the outcome it conflicts
+    with (the line's `unheld`, or its ask), whatever order they stand in. `turns` gets each unheld turn's {"U", "A",
+    "P", "PR"} by its line, for the checks of what those events carry (_engine_154_violations)."""
+    out = {}
+
+    def bad(x: Event, why: str, beside: Event | None = None):  # at the event, and at the later of the two
+        for at in dict.fromkeys((x.id, max(x.id, beside.id) if beside is not None else x.id)):
+            if at >= start:
+                out.setdefault(at, []).append(f"event {at}: {why}")
+
+    def over(items: list, what: str, beside: Event | None = None):  # every one past the first
+        for x in items[1:]:
+            bad(x, f"a second {what} (event {items[0].id} came first)", beside)
+
+    for sid, ch in chains.items():
+        line, nodes, cit = ch["line"], ch["nodes"], ch["cit"]
+        reads = nodes.get("R", [])
+        near = [(x, lb, p) for n in (line, *reads) for x, lb, p in cit.get(n.id, ())]
+        held = sorted({x.id: x for x, _, _ in near if x.kind == "unheld"}.values(), key=lambda x: x.id)
+        asks = nodes.get("K", [])
+        if held:  # (A) a line that held nothing: its closed world
+            u = held[0]
+            rd = reads[0].data if reads else {}
+            attached = _e154_bring(rd) or (u.data.get("why") != "released" and _SW.tw_attaches(talk, rd))
+            over(reads, f"reading of line {sid}, a line that held nothing", u)
+            over(held, f"`unheld` for line {sid}")
+            answers = [x for x in nodes.get("A", [])]
+            over(answers, f"answer to line {sid}, a line that held nothing", u)
+            turn = {"U": held[:1], "A": answers if attached else [], "P": [], "PR": []}
+            for a in turn["A"]:
+                turn["P"] += [x for x, lb, _ in cit.get(a.id, ()) if lb == "reply(A)"]
+            for p in turn["P"]:
+                turn["PR"] += [x for x, lb, _ in cit.get(p.id, ()) if lb == "mind_interpret(P)"]
+            hands = [h for h in nodes.get("H", []) if _hands_gift(h) is None]  # (a gift's settlement: Taps, 153)
+            check = [("L", [line]), ("R", reads), ("U", held[:1]), ("A", turn["A"]), ("P", turn["P"]),
+                     ("PR", turn["PR"]), ("H", hands)]
+            flagged = set()  # one report per citer, naming the deepest node it may not cite (a reply before its line)
+            for role, ns in reversed(check):
+                for n in ns:
+                    for x, lb, pat in cit.get(n.id, ()):
+                        if x.id not in flagged and not _e154_unheld_ok(events, ch, role, x, lb, pat, attached):
+                            flagged.add(x.id)
+                            bad(x, f"`{lb}` (event {x.id}) cites a turn that held nothing (line {sid}, its {n.kind}"
+                                   f" event {n.id}): no shape the engine emits there", u)
+            # review of round 9: the line's own bookkeeping, at most what the engine emits for one line: one speech
+            # receipt, one halt, one typed reading (`hands`, or a "neither" re-read as a line), one private decision
+            # per move it may decide (Talk._say: the food ask, and the sale its words may be read as)
+            books = {}
+            for x, lb, _ in cit.get(sid, ()):
+                key = {"receipt(_act,L)": "speech receipt", "halt(L)": "halt", "mind_hands(L)": "typed reading",
+                       "mind_yesno(L,_ask)": "typed reading"}.get(lb)
+                if lb in ("decided(L)", "mind_decide(L)"):
+                    key = f"private decision on {x.data.get('move')}"
+                if key is not None:
+                    books.setdefault(key, []).append(x)
+            for key, xs in books.items():
+                over(xs, f"{key} for line {sid}, a line that held nothing", u)
+            for a in turn["A"]:
+                rs = [x for x, lb, _ in cit.get(a.id, ()) if lb == "reply(A)"]
+                if not rs:
+                    bad(a, f"an answer to line {sid}, a line that held nothing, without its reply")
+                over(rs, f"reply to the answer {a.id}", u)
+            for p in turn["P"]:
+                over([x for x, lb, _ in cit.get(p.id, ()) if lb == "mind_interpret(P)"],
+                     f"reading of the reply to line {sid}", u)
+            if attached:
+                turns[sid] = turn
+            if asks:  # (C) never asked back as well
+                for k in asks:
+                    bad(k, f"line {sid} both held nothing (event {u.id}) and has a say-back ask (event {k.id}):"
+                           f" a second outcome", u)
+            continue
+        if not asks:
+            for r in reads:  # a say-back question (TwoWay._tw_reply cites the reading) only ever asks
+                for x, lb, _ in cit.get(r.id, ()):
+                    if lb == "reply(R)":
+                        bad(x, f"a say-back question (event {x.id}) for line {sid} with no say-back ask")
+            continue
+        # (B) a line asked back: its closed world, and (C) one ask and its terminal only
+        k = asks[0]
+        over(asks, f"say-back ask for line {sid}")
+        over(reads, f"reading of line {sid}, a line asked back", k)
+        ids = [q.id for q in asks]
+        for x, lb, _ in cit.get(sid, ()):  # (review of round 9: a later line cites its act, never the line asked back)
+            if x.kind == "said":
+                bad(x, f"`{lb}` (event {x.id}) hangs a line off the line asked back {sid}: no shape the engine emits",
+                    k)
+        for x, lb, _ in near:  # (an answer to the ask cites the ask, never the line it asks about)
+            if (x.kind == "ask" and x.id != k.id) or (x.kind == "contract" and lb != "contract(L,R,K,Y)") \
+                    or x.kind == "sayback_closed" or (x.kind == "mind_yesno" and x.data.get("ask") in ids):
+                bad(x, f"`{lb}` (event {x.id}) beside the say-back ask for line {sid} (event {k.id}): a second"
+                       f" outcome", k)
+        for role in ("R", "Q", "K", "Y", "T"):
+            for n in nodes.get(role, []) if role != "T" else [x for x in nodes.get("T", []) if x.kind != "contract"]:
+                for x, lb, _ in cit.get(n.id, ()):
+                    if (lb not in E154_ASK[role] and not (role == "K" and x.kind == "sayback_closed")) or (
+                            lb == "trigger(_genesis,Q)"
+                            and not _e154_reconnect(x, n, line.actor, line.data.get("with"))):
+                        what = dict(R="reading", Q="question", K="ask", Y="answer", T="closure")[role]
+                        bad(x, f"`{lb}` (event {x.id}) cites the say-back ask's {what} for line {sid} (event {n.id}):"
+                               f" no shape the engine emits there", k)
+        for q in nodes.get("Q", []):
+            over([x for x, lb, _ in cit.get(q.id, ()) if lb == "ask(L,R,Q)"], f"ask for the say-back question {q.id}")
+        over([x for r in reads for x, lb, _ in cit.get(r.id, ()) if lb == "reply(R)"],
+             f"say-back question for line {sid}", k)
+        for ask in asks:
+            for v in _e154_ask_settled(events, ask, cit, nodes):
+                bad(*v)
+    return [m for i in sorted(out) for m in dict.fromkeys(out[i])]
+
+
+def _hands_gift(h: Event):
+    """The gift a `hands` reading read (sim_typed.hands_gives on its recorded reading), else None."""
+    from .sim_typed import hands_gives
+    rd = h.data.get("read")  # (review of round 15: a reading of the shape sim_typed.hands_read returns, else no gift)
+    ok = isinstance(rd, dict) and all(isinstance(rd.get(k), str) for k in ("act", "owed", "hands", "count"))
+    return hands_gives(rd) if ok else None
+
+
+def _e154_ask_settled(events: list[Event], k: Event, cit: dict, nodes: dict) -> list[tuple]:
+    """Engine 154 (review of round 8): a say-back ask `k`'s typed answers and its terminal, as Typed._yesno_land,
+    Talk._settle_ask and TwoWay._tw_finish settle them (B): any number of "neither" readings (none settles anything),
+    at most one decisive yes or no while it stands, which the one terminal then cites; a terminal citing no answer is
+    "expired" from `until` on and "dropped" before it, never "declined"; one citing a decisive answer is the confirmed
+    contract on a live yes, "declined" on a live no, else "expired" or "dropped", with the one receipt that verdict
+    implies; an answer read after the terminal is refused "no ask" (exactly one, while the player holds the body). Live:
+    read in time, a clean call, the hold the line was said under not released (nearness and sleep as the terminal
+    records them). Review of round 9: every typed answer is held to _tw_confirmed's typed-line checks; the hold's
+    release settles a standing ask before its `release` (Talk._release); a closure citing an act cites one the player
+    moved on with under that hold (Player._weigh). Returns (event, why, beside)."""
+    out, d = [], k.data
+    until, to = d.get("until"), d.get("to")
+    ys = sorted((x for x, lb, _ in cit.get(k.id, ()) if lb == "mind_yesno(_said,K)"), key=lambda x: x.id)
+    ts = sorted({x.id: x for x, lb, p in cit.get(k.id, ()) if x.kind in ("contract", "sayback_closed")}.values(),
+                key=lambda x: x.id)
+    for t in ts[1:]:
+        out.append((t, f"a second outcome for the say-back ask {k.id} (event {ts[0].id} came first)", None))
+    t = ts[0] if ts else None
+    line = events[k.parents[0]]
+    hold = _tw_speech_hold(events, line, k.actor)
+    pop = events[0].data["population"]["agents"]
+    names = [pop[i]["name"] if type(i) is int and 0 <= i < len(pop) else None for i in (to, k.actor)]
+    for y in ys:
+        said = events[y.parents[0]]
+        # review of round 9: every typed answer, decisive or not, is held to what _tw_confirmed holds a confirming yes
+        # to: the player's own typed line under the hold the asked line was said under, read by the listener's mind on
+        # the say-back prompt (Typed._typed_file: its exact data and parents), as its recorded reply reads
+        if not (y.actor == k.actor and y.data.get("with") == to and said.kind == "said" and said.origin == "rule"
+                and said.actor == to and said.data.get("with") == k.actor and y.tick == said.tick > k.tick
+                and y.parents == [said.id, k.id] and y.origin == "mind"
+                and _e154_typed_read(y, {"kind": "yesno", "attempt": YESNO_ATTEMPT, "with": to, "ask": k.id})
+                and hold is not None and _tw_speech_hold(events, said, k.actor) == hold
+                and y.mind.get("prompt_hash") == prompt_hash(sayback_prompt(
+                    names[0], names[1], d.get("question"), said.data["text"]))):
+            out.append((y, f"a typed answer to the say-back ask {k.id} that isn't its player's line read", None))
+        if t is not None and said.id > t.id:  # (Typed._typed_file files a line against the asks standing)
+            out.append((y, f"a typed answer filed against the say-back ask {k.id} after it was settled (event {t.id})",
+                        None))
+    # review of round 9: the hold's release settles every ask standing (Talk._release, before its `release`), so none
+    # stands past it, and Sim.step settles one at `until` at the latest
+    rel = next((x for x in events[k.id + 1:] if x.kind == "release" and hold is not None
+                and x.parents[:1] == [hold]), None)
+    if rel is not None and (t is None or t.id > rel.id):
+        out.append((rel if t is None else t, f"the say-back ask {k.id} still standing at its hold's release"
+                                             f" (event {rel.id})", None))
+    if t is not None and type(until) is int and t.tick > until:
+        out.append((t, f"an outcome for the say-back ask {k.id} past its window (until {until})", None))
+    before = [y for y in ys if t is None or y.id < t.id]
+    decisive = [y for y in before if y.data.get("read") in ("yes", "no")]
+    for y in decisive[:-1] + [y for y in decisive[-1:] if y is not before[-1]]:
+        out.append((y, f"a decisive answer to the say-back ask {k.id} that settled nothing", t))
+    if t is None:
+        for y in decisive[-1:]:
+            out.append((y, f"a decisive answer to the say-back ask {k.id} with no outcome", None))
+        late = next((x for x in events[k.id + 1:] if type(until) is int and x.tick > until), None)
+        if late is not None:  # Sim.step settles every ask from `until` on, so none stands past it
+            out.append((late, f"the say-back ask {k.id} still standing after its window (until {until})", None))
+    else:
+        yt = _e154_event(events, t.parents[1], t.id) if len(t.parents) == 2 else None
+        yt = yt if yt is not None and yt.kind == "mind_yesno" else None
+        if t.kind == "contract" and len(t.parents) == 4:  # (review of round 15: an id the engine writes, or none)
+            yt = _e154_event(events, t.parents[3], t.id)
+        want = decisive[-1] if decisive and decisive[-1] is before[-1] else None
+        if (yt.id if yt is not None else None) != (want.id if want is not None else None):
+            out.append((t, f"an outcome for the say-back ask {k.id} that doesn't cite its decisive answer"
+                           f" ({want.id if want is not None else 'none'})", None))
+        live = yt is not None and bool(yt.mind) and yt.mind.get("finish_reason") not in ("error", "late", "length") \
+            and type(until) is int and t.tick < until and not _e154_released(events, line, t.id)
+        timed = "expired" if type(until) is int and t.tick >= until else "dropped"
+        if t.kind == "contract":
+            ok = yt is not None and yt.data.get("read") == "yes" and live and t.parents == [*k.parents[:2], k.id, yt.id]
+            if not ok:
+                out.append((t, f"a booking for the say-back ask {k.id} without a live typed yes", None))
+            verdict = "booked"
+        else:
+            verdict = t.data.get("why")
+            src = _e154_event(events, t.parents[1], t.id) if len(t.parents) == 2 else None
+            fine = t.actor == k.actor and t.origin == "rule" and t.tick >= k.tick and set(t.data) == {"why"} \
+                and t.parents[:1] == [k.id] and len(t.parents) <= 2 and type(until) is int \
+                and (len(t.parents) < 2 or src is not None)  # (review of round 15: a second parent the engine wrote)
+            if src is not None and src is not yt:  # review of round 9: an act the player moved on with (Player._weigh),
+                # under the ask's hold, while it stood: never an answer chip (refused "answer in words"), a line or a hail
+                from .verbs import ANSWER_ACTS, HAIL_ACTS
+                fine = fine and src.kind == "act" and src.origin == "player" and src.actor == to and src.tick == t.tick \
+                    and k.id < src.id and hold is not None and src.parents[:1] == [hold] \
+                    and src.data.get("action") not in (*ANSWER_ACTS, *SAY_ACTS, *HAIL_ACTS)
+            # "declined" only on a live no; else by the clock (a live answer the two were apart or asleep for too)
+            fine = fine and (verdict == timed or (verdict == "declined" and yt is not None
+                                                  and yt.data.get("read") == "no" and live))
+            if not fine:
+                out.append((t, f"a `sayback_closed` {t.data} for the say-back ask {k.id} that isn't how it was settled",
+                            None))
+        if yt is not None:
+            yes, ok = yt.data.get("read") == "yes", verdict in ("booked", "declined")
+            want_r = {"action": "agree" if yes else "decline", "ok": ok,
+                      "why": ("said yes" if yes else "said no") if ok else "no ask", "to": k.actor}
+            rs = [x for x, lb, _ in cit.get(yt.id, ()) if x.kind == "receipt"]
+            if [(x.actor, x.parents, x.data) for x in rs] != [(to, [yt.id, t.id], want_r)]:
+                out.append((rs[-1] if rs else t, f"the say-back answer {yt.id}'s receipt isn't the one its outcome"
+                                                 f" implies: {want_r}", t))
+        for y in ys:
+            if y.id < t.id and y is not yt and cit.get(y.id):  # a "neither" (or a superseded answer) settles nothing
+                x = cit[y.id][-1][0]
+                out.append((x, f"`{cit[y.id][-1][1]}` cites the say-back answer {y.id}, which settled nothing", t))
+            if y.id > t.id:  # read once the ask was settled: refused "no ask" if decisive, else nothing
+                rs = [x for x, lb, _ in cit.get(y.id, ())]
+                dec = y.data.get("read") in ("yes", "no")
+                want_r = {"action": "agree" if y.data.get("read") == "yes" else "decline", "ok": False,
+                          "why": "no ask"}
+                # (review of round 9: exactly one while the player still holds the body, Typed._yesno_land; none once
+                # it doesn't, as nobody is left to answer for)
+                n = 1 if dec and _e154_held(events, to, y.id) else 0
+                if any(x.kind != "receipt" or x.parents != [y.id] or x.data != want_r or x.actor != to
+                       or x.tick != y.tick for x in rs) or len(rs) != n:
+                    out.append((rs[-1] if rs else y, f"what cites the say-back answer {y.id}, read after its ask was"
+                                                     f" settled, isn't its one \"no ask\"", None))
+    return out
+
+
+def _engine_154_violations(events: list[Event], start: int = 0) -> list[str]:
+    """Engine 154 (reviews of rounds 1 to 8). The closed worlds (A) and (B) and the one outcome (C) over every player
+    line's chain (_e154_closed, the scope block above), then what their guarded events carry: an unheld turn's answer is
+    its listener's, of the kind the `unheld` branch makes (UNHELD_ANSWER_DATA: never an offer, deal, typed gift or
+    declaration), and its one reply is exactly the engine's line for what the villager was told
+    (sim_twoway.tw_unheld_say: "bring" for a delivery request, else the reason) with `held` "unheld" and the `next` the
+    engine reads off the answer, taking nothing on (no `tell`, `tell_no`, `answer` or `gives`); `held` on any other
+    reply is a violation. Nothing descends from a mixed reading that decides, asks, deals, moves or books anything
+    (MIXED_NEVER), and with acts each is unheld at once. A "duplicate" follows a contract between the same two. In a
+    say-back world every line reading is what its raw output reads as (_tw_reread), acts or not; a say-back ask is
+    exactly the one asked (_tw_asked), stands exactly sayback_until(its clause's due, its tick), and none is asked from
+    a mixed reading. All quiet with the seam off (_e154)."""
+    if not _e154() or not events:
+        return []
+    talk = {**TALK_DEFAULTS, **events[0].data["population"].get("stakes", {}).get("talk", {})}
+    out = []
+
+    def engine_reply(m, u):
+        """The reply data the engine writes for the answer `m` to the line that held nothing `u`, but `apart`: never an
+        `answer` or `gives` (the branch that answers such a turn offers neither), never a relay."""
+        try:
+            o = json.loads(m.mind["raw_output"])
+        except (ValueError, TypeError, KeyError, RecursionError):
+            o = None
+        o = o if isinstance(o, dict) else {}
+        r = _e154_event(events, u.parents[1], u.id) if len(u.parents) == 2 else None
+        rd = r.data if r is not None else {}
+        return {"with": u.actor,
+                "says": _SW.tw_unheld_say("bring" if _e154_bring(rd) else _e154_why(u.data)),
+                "next": o["next"] if o.get("next") in NEXT else "carry_on", "held": "unheld"}
+
+    turns = {}
+    out += _e154_relay_violations(events, start)  # (review of round 12: in every world, say-back or not)
+    if talk.get("sayback"):
+        out += _e154_closed(events, start, talk, _e154_chains(events), turns)
+        # review of round 10: an `unheld` (and a say-back ask, _tw_asked) names the player's own typed line: one whose
+        # provenance doesn't validate is a violation of its own, and its chain is checked all the same (_e154_chains)
+        for e in events[start:]:
+            if e.kind == "unheld":
+                p = e.parents[0] if e.parents and type(e.parents[0]) is int and 0 <= e.parents[0] < e.id else None
+                if p is None or not _e154_line_ok(events, events[p]) or events[p].actor != e.actor \
+                        or events[p].data.get("with") != e.data.get("to") or e.data.get("line") != p:
+                    out.append(f"event {e.id}: an `unheld` for a line (event {p}) that isn't the one the player typed"
+                               f" to its listener under its hold")
+    held = set()
+    for sid, turn in turns.items():
+        u = turn["U"][0]
+        for m in turn["A"]:
+            d = m.data
+            if m.id >= start and (d.get("kind") != "answer" or set(d) - set(UNHELD_ANSWER_DATA)
+                                  or m.actor != u.data.get("to")):
+                out.append(f"event {m.id}: an answer to a line that held nothing (event {u.id}) that carries what no"
+                           f" such answer is offered: {sorted(set(d) - set(UNHELD_ANSWER_DATA))}")
+            for r in turn["P"]:
+                if r.parents != [m.id]:
+                    continue
+                held.add(r.id)
+                if r.id >= start and ({k: v for k, v in r.data.items() if k != "apart"} != engine_reply(m, u)
+                                      or r.data.get("apart", True) is not True or r.actor != m.actor):
+                    want = engine_reply(m, u)["says"]
+                    out.append(f"event {r.id}: a reply to a line that held nothing (event {u.id}) not said in the"
+                               f" engine's words {want!r} with `held`, to its speaker, taking nothing on:"
+                               f" {r.data.get('says')!r}")
+    for e in events[start:]:
+        if e.kind == "reply" and "held" in e.data and e.id not in held:
+            out.append(f"event {e.id}: a reply said in the engine's words that answers no line that held nothing")
+
+    # review of round 5: the readings that also say more (a mixed line, _tw_mixed) and everything that descends from
+    # them. With acts, each is unheld at once ("released" or "mixed", the one `unheld` citing [its line, it]); nothing
+    # descending from it, however far, is a decision, ask, sale, trade, gift, transfer, contract or relay (MIXED_NEVER)
+    mixed, taint = [], {}
+    if talk.get("sayback"):
+        mixed = [x.id for x in events if x.kind == "mind_interpret" and x.data.get("attempt") == INTERPRET_LINE
+                 and _SW.tw_mixed(x.data.get("read"))]
+        taint = {i: i for i in mixed}
+        for x in events[mixed[0] + 1:] if mixed else ():
+            src = next((taint[p] for p in x.parents if type(p) is int and p in taint), None)
+            ex = events[x.parents[1]] if src is not None and x.kind == "trigger" and len(x.parents) == 2 \
+                and type(x.parents[1]) is int and 0 <= x.parents[1] < x.id else None
+            if ex is not None and ex.kind in ("said", "reply") \
+                    and _e154_reconnect(x, ex, ex.actor, ex.data.get("with")):
+                continue  # (review of round 11: a reconnect want's drive is genesis's; the exchange it cites is only
+                # when the two last spoke, and the turn it wakes is the villager's own)
+            if src is not None:
+                taint[x.id] = src
+                if x.kind in MIXED_NEVER and x.id >= start:
+                    out.append(f"event {x.id}: `{x.kind}` from a line whose reading (event {src}) also said something"
+                               f" more")
+    if _tw_unified(events) and talk.get("twoway") \
+            and events[0].data["population"].get("stakes", {}).get("contracts") is not None:
+        for i in mixed:
+            if i < start:
+                continue
+            m, j = events[i], i + 1
+            held_for = []
+            while j < len(events) and events[j].tick == m.tick:
+                x, j = events[j], j + 1
+                if x.kind == "unheld" and x.parents == [m.data.get("line"), i]:
+                    held_for.append(x.data.get("why"))
+            if held_for not in (["released"], [_SW.TW_MIXED_WHY]):
+                out.append(f"event {i}: a reading that also said something more, not unheld at once: {held_for}")
+
+    for e in events[start:]:
+        d = e.data
+        if e.kind == "unheld" and d.get("why") == "duplicate":
+            # the same clause already stood between the two, so a contract between them came before (necessary only:
+            # a reason the engine can't have given is refused, where re-drafting the clause can't be done exactly)
+            two = (e.actor, d.get("to"))
+            if not any(x.kind == "contract" and x.data.get("parties") in ([*two], [*two[::-1]]) for x in events[:e.id]):
+                out.append(f"event {e.id}: a duplicate with nothing booked between the two before it")
+        elif e.kind == "mind_interpret" and d.get("attempt") == INTERPRET_LINE and talk.get("sayback"):
+            if d.get("read") != _tw_reread(events, e):
+                out.append(f"event {e.id}: a line reading that isn't what its raw output reads as")
+        elif e.kind == "ask" and d.get("action") == "sayback":
+            c = d.get("clause") or (d.get("clauses") or [{}])[0]
+            window = isinstance(c, dict) and type(c.get("due")) is int \
+                and d.get("until") == _SW.sayback_until(c["due"], e.tick)
+            if not window:
+                out.append(f"event {e.id}: a say-back ask that doesn't stand exactly its window")
+            mind = events[e.parents[1]] if len(e.parents) > 1 and type(e.parents[1]) is int \
+                and 0 <= e.parents[1] < e.id else None
+            if mind is not None and mind.kind == "mind_interpret" and _tw_mixed(events, mind, mind.data.get("read") or {}):
+                out.append(f"event {e.id}: a say-back ask from a line that also asked or promised something more")
+            elif window and not _tw_asked(events, e):  # (a wrong window is its one fault: `until` is in the data)
+                out.append(f"event {e.id}: a say-back ask that isn't the one its line, reading and question ask")
     return out
 
 
@@ -1893,6 +3015,7 @@ def state_violations(sim: Sim) -> list[str]:
         if not (a["asleep"] or not a["override"] or a["override"]["left"] > 0):
             out.append(f"agent {aid} override {a['override']}")
         out += claim_violations(sim, a)
+    out += _e154_relay_state_violations(sim)  # (Engine 154, review of round 13)
     return out
 
 
@@ -2632,6 +3755,22 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
     return out
 
 
+def opening_food_price(pop: dict) -> int:
+    """The food price in force before the stall's first `price` step, as Sim.__init__ sets it from genesis alone: the
+    year's price for the opening stock (OPENING_FOOD) against a day of the village's meals (Economy._price_now), or
+    FOOD_PRICE in a world with no year (Economy._price). Only a `price` event moves it after that (Economy._reprice)."""
+    stakes = pop.get("stakes") or {}
+    return food_price(stakes["year"]["prices"], OPENING_FOOD, market_cap(pop["agents"]) // MARKET_KEEP_DAYS) \
+        if "year" in stakes else FOOD_PRICE
+
+
+def food_price_at(events: list[Event], upto: int) -> int:
+    """The food price in force for event `upto` (Economy._price): the last `price` step before it, else the opening
+    price (opening_food_price). A step is emitted at a tick's end, so it is in force for every later event."""
+    step = next((p for p in reversed(events[:upto]) if p.kind == "price"), None)  # (review of round 11: a step to 0
+    return opening_food_price(events[0].data["population"]) if step is None else step.data.get("price")  # is in force)
+
+
 class MealLedger:
     """Follow the price, stock and each purse up to the decision, including earlier acts in the same tick."""
 
@@ -2642,8 +3781,7 @@ class MealLedger:
         self.coin = [a["start"]["coin"] * pct // 100 for a in agents]
         self.stock = OPENING_FOOD
         self.year = "year" in stakes
-        self.price = food_price(stakes["year"]["prices"], self.stock, market_cap(agents) // MARKET_KEEP_DAYS) \
-            if self.year else FOOD_PRICE
+        self.price = opening_food_price(pop)
 
     def see(self, e: Event, events: list[Event]):
         k, a, d = e.kind, e.actor, e.data
