@@ -317,6 +317,9 @@ class Claims:
             return "not met"
         if len(self._tells_for(a, c["by"])) >= self._relay()["open"]:
             return "too many tells"
+        if self._tw_relays_unheld(c):  # Engine 154: a line that held nothing is never relayed, by answer or verb
+            from .sim_twoway import TW_RELAY_NO
+            return TW_RELAY_NO
         return None
 
     def _tell_claim(self, a: dict, line: dict | None, whom) -> dict | None:

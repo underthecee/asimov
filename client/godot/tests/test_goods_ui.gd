@@ -175,6 +175,11 @@ func _economy(names: Dictionary) -> void:
 		else:
 			check(str(c["good"]) == "remedy" and int(sp["coin"]) >= int(c["pays"]) and int(sp["coin"]) == int(c["price"]) - 1, "an upper bound: %s %s" % [sp, c])
 	check(exact >= 40, "exact cases: %d of %d" % [exact, f["stall_pays"].size()])
+	var quoted := {"prices": {"wood": 1, "remedy": 6}, "sell_prices": {"remedy": 3.0}}
+	check(GoodsTable.stall_pays(quoted, "remedy", people, t) == {"coin": 3, "exact": true},
+			"the server's sell price must replace the remedy estimate")
+	check(GoodsTable.stall_pays(quoted, "wood", people, t) == {"coin": 1, "exact": true},
+			"a missing sell price must still use the old calculation")
 
 	# the table in play: a caller with none reads it; an empty one is none
 	GoodsTable.use(t)

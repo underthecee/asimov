@@ -125,18 +125,29 @@ class Work:
         return at if place_at(self.map, at) == a["place"] else list(r["at"])
 
     def _open(self, r: dict, a: dict) -> bool:
-        """Whether source `r` can take body `a` this tick: stock left (a kind that holds one), and a's own place
-        there or room for one more."""
-        by = self._at_source(r)
+        """The simulation prunes expired places as it checks room. A view supplies the live ids without pruning."""
+        return self._source_available(r, a, [i for i, _ in self._at_source(r)])
+
+    def _source_available(self, r: dict, a: dict, by: list) -> bool:
+        """Own-trade workers, including the player's body, may displace an unheld side worker."""
         row = self._work()["sources"][r["kind"]]
         if r.get("stock", 1) <= 0:
             return False
-        if any(i == a["id"] for i, _ in by):
+        if a["id"] in by or len(by) < row["room"]:
             return True
-        if self._side() and a["role"] == row["job"] and not self._possessed(a):  # step 5a: its own trade first; a
-            ag = self.state["agents"]  # side worker gives up its spot (_work_source), a held body never does
-            by = [x for x in by if ag[x[0]]["role"] == row["job"] or self._possessed(ag[x[0]])]
-        return len(by) < row["room"]
+        return self._side() and a["role"] == row["job"] and any(self._yields(i, a, r) for i in by)
+
+    def _yields(self, i: int, a: dict, r: dict) -> bool:
+        """A player may take over a rule's side job, never an unrelated worker's reservation."""
+        worker = self.state["agents"][i]
+        if self._possessed(worker) or worker["role"] == a["role"]:
+            return False
+        return not self._possessed(a) or (worker.get("side") == r["kind"] and worker.get("src") == r["id"])
+
+    def _pack_full_for(self, a: dict, kind: str) -> bool:
+        """A full pack must not reserve a work spot at the expense of someone who can use it."""
+        good = self._work()["sources"][kind].get("good")
+        return good is not None and not self._can_make(a, good)
 
     def _beside_source(self, a: dict, r: dict) -> bool:
         return near(self.tile(a), r["at"], REACH)
@@ -226,8 +237,8 @@ class Work:
         kind = self._source_kind(a["role"]) if at_work else None
         if kind is None:
             return False, None
-        if self._possessed(a) and not self._player_source_work(a, step):
-            return True, None  # at its trade's place, an idle held body does not work passively
+        if self._possessed(a) and (not self._player_source_work(a, step) or self._pack_full_for(a, kind)):
+            return True, None
         last = self.source(a.get("src"))
         if last is not None and last["kind"] == kind and self._open(last, a):
             return True, last
@@ -242,8 +253,7 @@ class Work:
         if mine is None:
             by.append([a["id"], self.state["tick"]])
             if self._side() and len(by) > row["room"]:  # step 5a: its own trade's worker takes the spot of the side worker who came last
-                ag = self.state["agents"]
-                del by[max(n for n, (i, _) in enumerate(by) if ag[i]["role"] != row["job"] and not self._possessed(ag[i]))]
+                del by[max(n for n, (i, _) in enumerate(by) if self._yields(i, a, r))]
         else:
             mine[1] = self.state["tick"]
         if a.get("src") != r["id"]:  # progress is work done at this source: none comes along from another, or from
@@ -314,15 +324,32 @@ class Work:
         a["activity"] = "work"
         return self._receipt(a, eid, action, True, "started", extra={**ex, "effort": row["effort"]})
 
-    def _work_view(self, a: dict) -> dict | None:
-        """What the player's body is working at: {source, kind, progress, of}; None when it isn't."""
+    def _work_view(self, a: dict) -> dict | str | None:
+        """Active source progress, a waiting reason at the workplace, or neither."""
         step = a["override"]
-        r = self.source(step["source"]) if step and step["do"] == "work_at" else None
-        if r is None and self._player_source_work(a, step) and a["activity"] == "work":
-            cand = self.source(a.get("src"))
-            if cand is not None and a["place"] == WORKPLACE.get(a["role"]) and a["id"] in self.working_at(cand):
-                r = cand
-        if r is None:
+        if a["activity"] != "work" or a["route"] or a["asleep"]:
             return None
-        return {"source": r["id"], "kind": r["kind"], "progress": a["work_progress"],
+        if step and step["do"] == "work_at":
+            r = self.source(step["source"])
+            if r is None:
+                return None
+            if self._pack_full_for(a, r["kind"]):
+                return "full"
+            if not r.get("stock", 1):
+                return "empty"
+        elif self._player_source_work(a, step) and a["place"] == WORKPLACE.get(a["role"]) and self._own_hours(a):
+            kind = self._source_kind(a["role"])
+            if kind is None:
+                return None
+            if self._pack_full_for(a, kind):
+                return "full"
+            r = self.source(a.get("src"))
+            if r is None or r["kind"] != kind or a["id"] not in self.working_at(r) or not r.get("stock", 1):
+                stocked = [s for s in self.state["sources"]["list"] if s["kind"] == kind and s.get("stock", 1)]
+                if any(self._source_available(s, a, self.working_at(s)) for s in stocked):
+                    return None  # a spot opened after this body's turn
+                return "busy" if stocked else "empty"
+        else:
+            return None
+        return {"source": r["id"], "kind": r["kind"], "progress": a["work_progress"] if a.get("src") == r["id"] else 0,
                 "of": self._work()["sources"][r["kind"]]["effort"]}

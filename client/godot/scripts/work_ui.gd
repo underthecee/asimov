@@ -120,16 +120,34 @@ static func offer_items(v: Dictionary, table: Dictionary) -> Array:
 	return out
 
 
+static func _at_work(v: Dictionary) -> bool:
+	## A walk can leave progress on the old source. A manual step changes activity without setting a route.
+	return not v.get("asleep", false) and v.get("route") == null and v.get("activity", "work") == "work"
+
+
+static func waiting_note(v: Dictionary) -> String:
+	if not _at_work(v):
+		return ""
+	match v.get("work_waiting"):
+		"busy":
+			return "Work paused · all sources occupied"
+		"empty":
+			return "Work paused · sources depleted"
+		"full":
+			return "Work paused · carry limit reached"
+	return ""
+
+
 static func work_progress(v: Dictionary, table: Dictionary) -> Dictionary:
-	## Active timed work on the player's body from `view.work`: {source, kind, progress, of, ratio, label}, or {}.
+	## Active timed work only. Waiting has a status note instead of a bar or source highlight.
 	var w = v.get("work")
-	if not (w is Dictionary) or w.is_empty():
+	if not _at_work(v) or v.has("work_waiting") or not w is Dictionary or not w.has_all(["source", "progress", "of"]):
 		return {}
-	var of := maxi(1, int(w.get("of", 1)))
-	var prog := clampi(int(w.get("progress", 0)), 0, of)
+	var of := maxi(1, int(w["of"]))
+	var prog := clampi(int(w["progress"]), 0, of)
 	var kind := str(w.get("kind", ""))
 	return {
-		"source": int(w.get("source", -1)),
+		"source": int(w["source"]),
 		"kind": kind,
 		"progress": prog,
 		"of": of,

@@ -882,6 +882,7 @@ class Talk:
         self._note(t["id"], f"traded with {x['name']}: gave {offer_side(give)}, got {offer_side(want)}")
         self._note(x["id"], f"traded with {t['name']}: gave {offer_side(want)}, got {offer_side(give)}")
         did = self._emit("deal", "rule", t["id"], {**data, "ok": True}, parents)
+        self._note_remedy_deal(self.events[did])
         self._offer_claim(x, t, {"gives": give, "gets": want, "words": [give, want]}, "yes", did)
         return did
 
@@ -1196,7 +1197,16 @@ class Talk:
         b = self.state["agents"][p["agent"]]
         tick = self.state["tick"]
         return (not b["asleep"] and self._near(a, b)
-                and any(q["asker"] == a["id"] and q["until"] > tick for q in p.get("asks", [])))
+                and any(q["asker"] == a["id"] and self._ask_stands_still(q) > tick for q in p.get("asks", [])))
+
+    def _ask_stands_still(self, q: dict) -> int:
+        """The tick until which an asker stands waiting on its ask. Engine 154: a say-back ask stands up to
+        sim_twoway.SAYBACK_WAIT_TICKS, but its asker waits in place only the hour any ask waits (ASK_WAIT_TICKS) and
+        then goes on with its day; a yes still counts while the two remain together. With the say-back window at
+        ASK_WAIT_TICKS (153) this is `until` itself."""
+        if q["action"] != "sayback":
+            return q["until"]
+        return min(q["until"], self.events[q["event"]].tick + ASK_WAIT_TICKS)
 
     def _talk_guard(self, a: dict) -> frozenset:
         """The speakers `a` may not give to now: those whose line to it is within its talk window (say-1)."""
@@ -1316,8 +1326,11 @@ class Talk:
         # named them (_tell_claim). relay-1b (F-b): someone the speaker's message already passes between it and
         # them is not offered (_passing); a reply that names one all the same takes nothing on: an open tell is
         # that promise said again ("already telling"), any other has it already ("already passed")
+        # Engine 154 (review of round 4): an answer to a line that held nothing (TwoWay._tw_unheld_turn) takes on no
+        # obligation of any kind, a relay neither: whom it named is left out of its reply (no `tell`, no `tell_no`), so
+        # no tell, relay, claim or note of having promised it follows. Its mind's `tell` stays verbatim in its event
         whom = why = claim = None
-        if self.events[eid].data.get("tell") is not None:
+        if self.events[eid].data.get("tell") is not None and not self._tw_unheld_turn({"occasion": occ}):
             name = (out or {}).get("tell")
             if isinstance(name, str) and name != "nobody":
                 may = [*self.events[eid].data["tell"], *self._passing(a, self.state["agents"][occ["who"]])]
@@ -1332,8 +1345,8 @@ class Talk:
         rid = self._reply(a, occ, eid, out, answer, gives, None if whom is None else {"tell": whom} if why is None
                           else {"tell_no": why})
         agenda = self.events[eid].data.get("agenda")
-        if agenda is not None and out and self._wanting(a):
-            self._aim_reply(a, eid, occ["who"], out.get("aim"), out.get("aim_on"), agenda)
+        if agenda is not None and out and self._wanting(a):  # Engine 154: a line that held nothing only ends an aim
+            self._aim_reply(a, eid, occ["who"], self._tw_unheld_aim(occ, out.get("aim")), out.get("aim_on"), agenda)
         if whom is not None and why is None:
             # relay-3 (R1): the request the message carries, as the answer's own field names it; held on the tell
             come = asks_come(self.state["agents"][occ["who"]]["name"])  # the value that names a visit to the speaker
@@ -1393,6 +1406,9 @@ class Talk:
         says = ID_REF.sub(lambda m: agents[int(m.group(1))]["name"] if int(m.group(1)) < len(agents) else "someone",
                           says)
         says = clip_reply(" ".join(says.split()))
+        # Engine 154: an answer to a line that held nothing is said in the engine's words, always, and the reply says so
+        # (`held`). Every note, memory and reading below hears these words; the mind's stay in its event
+        says, held = self._tw_unheld_says(occ, eid, says)
         nxt = (out or {}).get("next")
         nxt = nxt if nxt in NEXT else "carry_on"
         # hold-2 (B1.4, words only within reach): spoken to a player's body that has walked out of reach by now. The
@@ -1401,7 +1417,7 @@ class Talk:
         rid = self._emit("reply", "rule", a["id"], {"with": occ["who"], "says": says, "next": nxt,
                                                     **({"answer": answer} if answer is not None else {}),
                                                     **({"gives": gives} if gives is not None else {}),
-                                                    **({"apart": True} if apart else {}), **(tell or {})}, [eid])
+                                                    **({"apart": True} if apart else {}), **(tell or {}), **held}, [eid])
         if says:
             self._exchange(a)  # living-1: its answer is a line of the exchange too
             quoted = _quotable(says, 200)
@@ -1417,8 +1433,10 @@ class Talk:
             self._declare_land(a, agents[occ["who"]], occ, eid, rid, out, apart)
             return rid
         if says:
-            # A delivery request already went through the ledger. The spoken reply cannot override its decision.
-            if self._contract_params() is not None and "bring" not in occ:
+            # A delivery request already went through the ledger. The spoken reply cannot override its decision. Engine
+            # 154: nor can the engine's own words on a turn that held nothing file a vow or a bring reading (one refusal
+            # was read as a come and booked a visit with the refusal as its `said`)
+            if self._contract_params() is not None and "bring" not in occ and not self._tw_unheld_turn({"occasion": occ}):
                 said = occ.get("event") is not None and self.events[occ["event"]].kind == "said"
                 self._vow_file(a, agents[occ["who"]], rid, says, apart, occ.get("detail", ""), said)
             self._interp_reply(a, agents[occ["who"]], rid, says, apart)  # interpret, step 1: the shadow reading

@@ -129,7 +129,8 @@ It gets:
   `{"wood": n, "tools": n, "remedy": n}`, beside `food` and `coin`. A world without goods has no such field.
   Step 2, also only in a world that has goods: `need` lists the goods the body's trade uses and it has none of for
   today (`["tools"]`); `half_pace` is whether its work would go at half pace now (an input missing, or sick); `sick`
-  is the days its sickness has left (0: well). Someone in `present` or `seen` who is ill carries `sick: true`; what
+  is the days its sickness has left (0: well). `dosed` is whether a dose of remedy has been taken during this
+  sickness. Someone in `present` or `seen` who is ill carries `sick: true`; what
   anyone else holds of the goods is never sent. `offer` gains `buy_good` (the makers in reach: `{"action":
   "buy_good", "target": id}` buys one unit of their own good at its posted price, with no answer to wait for) and
   `take_remedy` (present, with `[]`, when the body is sick, has taken none this sickness and holds one). An `offer`
@@ -138,6 +139,7 @@ It gets:
   Step 3a, only in a world whose goods have a stall (`--goods --goods-stall`): `prices` is what a unit of each good
   costs today, from its maker or at the stall, `{"wood": 1, "tools": 3, "remedy": 3}` (it moves with the stall's
   stock, up to 3 above the posted `price` in `welcome.world.goods`; `buy_good` and a good's worth in an offer use it);
+  `sell_prices` is what the stall pays now for one unit of each good;
   `stall` is the goods stall's stock, `{"wood": n, "tools": n, "remedy": n}`, sent only while the body stands at the
   market. Events: `good_price` `{good, price, was, stock}` when a good's price steps (the food stall's stays
   `price`), `sell_good` `{goods, coin}` when a maker's unit goes to the stall, and a `receipt` with action
@@ -159,7 +161,8 @@ It gets:
   `{source, kind, effort}` (why "started", or "nothing there", "not in reach", "nothing left", "no room", "all
   you can carry"). While it works the view carries `work` `{source, kind, progress, of}`; a unit is done when `progress`
   reaches `of`, and the wood (a `made` event with `source`) or food (a `produce` event with `source`) lands in the
-  body's hands. Progress is made only while the body stands beside the source, and the work ends with a second
+  body's hands. When work at the workplace or via `work_at` is blocked or waiting rather than running, the view omits
+  `work` and sets `work_waiting` (`"busy"`, `"empty"`, or `"full"`). Progress is made only while the body stands beside the source, and the work ends with a second
   `work_at` receipt when the source runs out or the body's place there is lost. Like any order to a held body it
   lasts until the body's own mind takes the next hour; send it again to keep working. `source` goes on this act
   only; `verbs.act.source` gives the id range. A `regrew` event `{sources: {id: stock}}` is the dawn's regrowth.

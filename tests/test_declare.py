@@ -107,6 +107,10 @@ def test_answer_aim_with_multiple_parents(tmp_path, monkeypatch, enabled, read, 
     line, = of(sim, "said")
     answer, = of(sim, "mind_answer")
     assert answer.parents == [line.id, of(sim, cause)[0].id]
+    if cause == "unheld":
+        assert not [e for e in of(sim, "life") if "aim" in e.data]
+        assert not living_violations(sim) and not wants_violations(sim)
+        return
     aim, = [e for e in of(sim, "life") if "aim" in e.data]
     assert aim.parents == [answer.id] and aim.data["aim"]["who"] == line.actor
     assert not living_violations(sim) and not wants_violations(sim)

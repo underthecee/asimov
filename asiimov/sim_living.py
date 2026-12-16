@@ -190,7 +190,9 @@ LACK_GOOD = "lack_good"
 TURN_HOOK_NOTE = ("- If someone here can help with a real concern (sickness, missing tools or wood,"
                   " a trade, or gossip you heard), bring it up directly in say."
                   " Only credit or thank someone for gifts or help shown in your notes, never for mere offers;"
-                  " if an intention was already settled in your notes, end it as done.")
+                  " if an intention was already settled in your notes, end it as done."
+                  " Check Here with you before speaking: anyone listed there is right here now, so never say you haven't seen them."
+                  " Share gossip naturally in plain words without robotic forwarding.")
 
 
 def kin_line(weights: dict) -> int:
@@ -1337,6 +1339,22 @@ class Living:
     def _give_cap(a, action):
         return min(3, a["inv"]["food"]) if action == "give_food" else min(30, a["inv"]["coin"])
 
+    def _life_sick_status(self, a: dict) -> str:
+        if not self._goods() or "sick" not in self.state:
+            return ""
+        sk, agents, bits = self.state["sick"], self.state["agents"], []
+        ill = sk.get("ill", {})
+        if str(a["id"]) in ill:
+            st = self._sick_status(a["id"])
+            if st:
+                bits.append(f"Your recovery: {st}.")
+        for m in self.state["families"][a["family"]]["members"]:
+            if m != a["id"] and str(m) in ill:
+                st = self._sick_status(m)
+                if st:
+                    bits.append(f"{agents[m]['name']} (your family): {st}.")
+        return (" " + " ".join(bits)) if bits else ""
+
     def _maybe_turn(self, a: dict, occupancy: dict):
         """After the engine's own occasions had their chance at this villager's one request of the tick."""
         cfg = self._life()
@@ -1474,7 +1492,7 @@ class Living:
         ledger = "".join("\n" + " ".join(self._ledger_said(self._facts(a["id"], i), a, agents[i])) for i in about
                          if self._contract_params() is not None)
         situation = (self._life_head(a, view) + f"\nRight now: {doing}. " + self._economy(a).strip()
-                     + self._current_concerns(a) + ledger
+                     + self._current_concerns(a) + self._life_sick_status(a) + ledger
                      + f"\nWhy it is your turn: {reason}.\nYour action happens now. "
                      + ". ".join(clauses[x] for x in offer) + ".")
         sides = self._aim_sides(a, people) if self._aim_on() and self._wanting(a) else {}

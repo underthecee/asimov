@@ -354,7 +354,7 @@ GIFT_ONE_WAY = " Nothing moved from you to {who}; do not claim you handed them a
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "153"  # Day-2 free-body promise slots, player source work & stay-here socialize, trade-quote aim guard & truthful gift/deed grounding
+ENGINE_VERSION = "154"  # Playtest-grounded sayback/promise integrity, stall sell_prices & player work priority, sickness care & gossip naturalness
 # 152 = make-work-real in CORE_V2, Day-1 sickness/shortage hooks, compound offer guard & tool-spent memory
 # 150 = trade-payment safety, one-way gift grounding & natural gossip pass
 # 149 = recent villager sightings, complete goods-user/pack grounding & unheld anti-waiting tail
@@ -901,18 +901,24 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             elif "bring" in occ:
                 ledger_in = True
                 limit = view.get("declare", {}).get("count")
-                choice = "".join(" " + x for x in self._ledger_said(f, a, sp)) + {
-                    "yes": (f" You agreed to bring up to {limit}. Set count (1 to {limit}) to the exact number you "
-                            "promise in says." if limit is not None else " You agreed to bring it. Tell them in your own words."),
-                    "no": " You decided against promising this. Decline in your own words.",
-                    "unheld": self._bring_unheld_line(),
-                }[occ["bring"]]
+                if occ["bring"] == "unheld":
+                    extra = self._bring_unheld_line()
+                    choice = "".join(" " + x for x in self._ledger_said(f, a, sp)) + extra
+                    free += self._answer_unheld_free(extra)
+                else:
+                    choice = "".join(" " + x for x in self._ledger_said(f, a, sp)) + {
+                        "yes": (f" You agreed to bring up to {limit}. Set count (1 to {limit}) to the exact number you "
+                                "promise in says." if limit is not None else " You agreed to bring it. Tell them in your own words."),
+                        "no": " You decided against promising this. Decline in your own words.",
+                    }[occ["bring"]]
             elif "unheld" in occ:
                 ledger_in = True
                 ledger = self._ledger_said(f, a, sp)
                 ledger.extend(self._tw_unheld_said(f, a, sp))
                 note = UNHELD_ANSWER.get(occ["unheld"], "")
-                choice = "".join(" " + x for x in ledger) + note + NOTHING_CHANGES
+                extra = note + NOTHING_CHANGES
+                choice = "".join(" " + x for x in ledger) + extra
+                free += self._answer_unheld_free(extra)
             elif "settle_ask" in occ:
                 ledger_in = True
                 ledger = self._ledger_said(f, a, sp)
@@ -2021,6 +2027,10 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         """Extra answer `Here:` budget room reserved for `--goods` role/price grounding."""
         return len(self._goods_prices_line(a)) if self._goods() else 0
 
+    def _answer_unheld_free(self, extra: str) -> int:
+        """Extra answer `Here:` budget room reserved for engine unheld/no-change tail guidance."""
+        return len(extra)
+
     def _record_sightings(self, tick: int):
         """Record awake villagers sharing a named place in living worlds so answers can recall sightings."""
         if self._life() is None:
@@ -2152,9 +2162,12 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         return ""
 
     def _answer_agenda(self, a: dict, view: dict, sp: dict) -> bool:
-        """Do not offer a fresh unlinked intention on a live trade quote; keep agenda if an aim already exists for sp."""
+        """Do not offer a fresh unlinked intention on a live trade quote or on an answer to a line that held nothing
+        (TwoWay._tw_unheld_turn); keep agenda if an aim already exists for sp."""
         buy = (view.get("typed") or {}).get("buy")
         if buy and buy.get("move") in (DEAL_MOVE, BUY_MOVE) and buy.get("answers") == ["yes"] and "quote" in buy:
+            return any(x["who"] == sp["id"] for x in a["life"]["aims"])
+        if self._tw_unheld_turn(view):  # Engine 154: a line that held nothing opens no fresh aim either
             return any(x["who"] == sp["id"] for x in a["life"]["aims"])
         return True
 
