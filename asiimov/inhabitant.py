@@ -16,8 +16,8 @@ from .sim_living import shown as living_shown
 # The per-tick view's keys, as the spec lists them. A new field needs a spec line, and bar 5 checks this.
 VIEW_KEYS = ("tick", "place", "route", "pos", "activity", "asleep", "hunger", "food", "coin", "plan", "recent",
              "present", "kin", "market_food", "occasion", "offer", "cooldown_until", "food_price", "intent", "asks",
-             "seen", "things", "carried", "goods", "need", "half_pace", "sick", "prices", "stall", "sources", "work",
-             "wear")
+             "seen", "things", "carried", "goods", "need", "half_pace", "sick", "prices", "sell_prices", "stall",
+             "sources", "work", "work_waiting", "wear")
 PUBLIC = frozenset({"fire"})            # events the whole village sees
 NAMES = ("with", "to", "target", "household")  # data fields that name the villager an event is about
 # Another villager's events it can see, and the fields of each: what it does in plain sight. Nothing that
@@ -255,8 +255,9 @@ def view(sim, aid: int) -> dict:
                 if (a["role"] in items[g]["users"] or g in a.get("wear", {})) and a["inv"][g] > 0}
         if worn:
             out["wear"] = worn
-        if "goods_stall" in st:  # step 3a: what each good costs today, anywhere; the stall's stock, seen at the market
+        if "goods_stall" in st:  # Current one-unit quotes anywhere, stock and trade offers only at the market.
             out["prices"] = {g: sim._good_price(g) for g in items}
+            out["sell_prices"] = {g: sim._stall_pays(g) for g in items}
             if a["place"] == "market":
                 out["stall"] = {g: st["goods_stall"][g]["stock"] for g in items}
         if not a["asleep"]:
@@ -284,11 +285,13 @@ def view(sim, aid: int) -> dict:
                            "working": len(sim.working_at(r)),
                            **({"stock": r["stock"]} if "stock" in r else {})} for r in seen]
         doing = sim._work_view(a)
-        if doing is not None:
+        if isinstance(doing, str):
+            out["work_waiting"] = doing
+        elif doing is not None:
             out["work"] = doing
         if not a["asleep"]:
-            can = [r["id"] for r in seen if near(tile, r["at"], REACH) and r.get("stock", 1) > 0
-                   and (aid in sim.working_at(r) or len(sim.working_at(r)) < rows[r["kind"]]["room"])]
+            can = [r["id"] for r in seen if near(tile, r["at"], REACH) and not sim._pack_full_for(a, r["kind"])
+                   and sim._source_available(r, a, sim.working_at(r))]
             if can:
                 out["offer"]["work_at"] = can
     if not a["asleep"]:  # deal-1: whom it can put an offer to: anyone awake in reach (the engine's limits say the rest)

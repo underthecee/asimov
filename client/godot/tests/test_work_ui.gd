@@ -75,6 +75,24 @@ func _init() -> void:
 	check(int(prog["source"]) == 7 and is_equal_approx(float(prog["ratio"]), 0.5)
 			and prog["label"] == "Cutting wood", "work_progress: " + str(prog))
 	check(WorkUI.work_progress({}, tbl).is_empty(), "empty view had work_progress")
+	var stalled := v.duplicate()
+	stalled.erase("work")
+	var reasons := {"busy": "all sources occupied", "empty": "sources depleted", "full": "carry limit reached"}
+	for reason in reasons:
+		stalled["work_waiting"] = reason
+		check(WorkUI.work_progress(stalled, tbl).is_empty(), "waiting showed a work bar: " + reason)
+		check(reasons[reason] in Game.status_parts(stalled, {}, 144)["note"], "missing wait reason: " + reason)
+	stalled["work"] = v["work"]
+	check(WorkUI.work_progress(stalled, tbl).is_empty(), "old progress overrode the waiting state")
+	var walking := v.duplicate()
+	walking["route"] = {"to": "market"}
+	check(WorkUI.work_progress(walking, tbl).is_empty(), "work bar during a walk")
+	walking["route"] = null
+	walking["activity"] = "visit"
+	check(WorkUI.work_progress(walking, tbl).is_empty(), "work bar after stepping away")
+	walking["work_waiting"] = "busy"
+	check(Game.status_parts(walking, {}, 144)["note"] == "", "waiting note after stepping away")
+	check(Game.status_parts(v, {}, 144)["note"] == "", "waiting note during active work")
 
 	# 5. Tool wear (`view.wear`), colour thresholds, and pockets_bar show_goods with wear.
 	var wear := WorkUI.wear_items(v, gt)

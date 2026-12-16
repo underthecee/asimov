@@ -91,13 +91,25 @@ class Economy:
                 line += f" As a {role}, you make no goods."
         return line
 
+    def _stall_quotes(self, prices: str, a: dict | None) -> str:
+        """Traders compare every good. Makers need the payout on their own wares."""
+        goods = self._goods()
+        if "stall" not in goods:
+            return prices
+        sells = goods["items"] if a is None or a["role"] == "trader" else self._goods_made(a["role"])
+        if not sells:
+            return prices
+        stall = self.state.get("goods_stall", {})
+        pays = ", ".join(f"{k} {self._stall_pays(k) if k in stall else '?'}" for k in sorted(sells))
+        return f"buy or sell directly at {prices}. Stall pays (coin each): {pays}"
+
     def _goods_prices_line(self, a: dict | None = None) -> str:
         """Village goods prices, makers, and role truth shown in `_economy` when `--goods` is enabled."""
         g = self._goods()
         if not g:
             return ""
         prices = ", ".join(self._goods_item_label(k, g["items"][k]) for k in sorted(g["items"]))
-        return f" Village goods prices: {prices}{self._goods_role_line(a)}"
+        return f" Village goods prices: {self._stall_quotes(prices, a)}{self._goods_role_line(a)}"
 
     def _economy(self, a: dict) -> str:
         """What any villager knows about making a living: what this role's work pays, and where food is

@@ -5,7 +5,7 @@
 # its view and its events; nobody else's stock.
 # Step 2 and 3 (engine 91-94): what a good is for (`use`: "work" or "sick") and who uses it, the body's note when its
 # work goes at half pace, the goods stall's rows (its stock is the view's only at the market), what the stall pays
-# (asiimov/goods.py stall_pays, exactly where the protocol holds all it reads), and the words, floats and sounds for
+# (the view's sell_prices, estimated on older frames), and the words, floats and sounds for
 # each goods event. A screen that has no table to hand reads `current`, the table ctl_inhabitant.gd last `use`d.
 extends RefCounted
 
@@ -170,11 +170,11 @@ static func _ladder(p0: int, stock: int, day: int) -> int:
 
 
 static func stall_pays(v: Dictionary, id: String, people: Array, tbl = null) -> Dictionary:
-	## What the stall pays for one more unit of `id` (goods.stall_pays): {coin, exact}. One coin less than the
-	## ladder's price at one unit more, never more than today's price less one, never under one. The ladder's day
-	## is a work good's users among `people` (the welcome's, every villager); a remedy's rests on the stake's
-	## sick_per, which the protocol doesn't carry, so off its posted price it is today's price less one, at most
-	## (`exact` false: "up to N coin").
+	## What the stall pays for one unit: {coin, exact}. Older frames omit the quote, so reconstruct the price
+	## ladder from the good's users. For remedies the view lacks sick_per, leaving only an upper bound.
+	var quotes = v.get("sell_prices")
+	if quotes is Dictionary and typeof(quotes.get(id)) in [TYPE_INT, TYPE_FLOAT]:
+		return {"coin": int(quotes[id]), "exact": true}
 	var t = _t(tbl)
 	var p := price(v, id, t)
 	var p0: int = t.posted(id) if t != null else p

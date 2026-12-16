@@ -170,6 +170,16 @@ func _slice_b() -> void:
 	# a view's prices: shifts after the first; a view without the stall closes an open page at once
 	page.open()
 	check(page.take_view(at_market).is_empty(), "shifts from the first prices")
+	var quoted := at_market.duplicate(true)
+	quoted["sell_prices"] = {"tools": 3, "remedy": 2}
+	check(page.take_view(quoted).is_empty(), "a new sell price changed the buy price")
+	chips = page.find_children("*", "BaseButton", true, false)
+	check(chips.any(func(b): return b.text == "3 Buy · 4 coin" and not b.disabled)
+			and chips.any(func(b): return b.text == "Sell · 2 coin" and b.disabled),
+			"both prices should be visible with no remedy to sell")
+	check(chips.any(func(b): return b.text == "2 Buy · 4 coin" and b.disabled)
+			and chips.any(func(b): return b.text == "Sell · 3 coin" and not b.disabled),
+			"both prices should be visible when the stall has no tools")
 	var dearer := at_market.duplicate(true)
 	dearer["prices"]["wood"] = 3
 	check(page.take_view(dearer) == [{"id": "wood", "was": 2, "now": 3}] and page.is_open(), "a price shift: %s" % [page.take_view(dearer)])

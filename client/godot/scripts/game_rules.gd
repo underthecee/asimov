@@ -451,6 +451,8 @@ static func status_parts(v: Dictionary, me: Dictionary, per_day: int) -> Diction
 		note = "Asleep."
 	elif v.get("route") != null:
 		note = "Walking to %s." % Words.place(v["route"]["to"], me)
+	else:
+		note = WorkUI.waiting_note(v)
 	return {"name": str(me.get("name", "")), "clock": Words.clock(int(v["tick"]), per_day),
 			"hour": (int(v["tick"]) % per_day) * 24.0 / per_day, "food": int(v.get("food", 0)), "coin": int(v.get("coin", 0)),
 			"held": "holding " + ", ".join(held) if not held.is_empty() else "",
