@@ -1384,3 +1384,50 @@ def test_fuzz_every_explicitly_invalid_payment_field_drops_the_whole_event_and_r
             runs += 1
             assert _snap(ob) == before and 117 not in ob._seen_events, (path, v)
     assert runs > 30
+
+
+def test_contradictory_and_non_receipt_payments_drop_whole_and_allow_retry():
+    omitted = _pay8(gives={"food": 2})
+    omitted["data"].pop("food")
+    bad_events = [
+        _pay8(gives={"food": 0}),
+        _pay8(food=None, gives={"food": 2}),
+        omitted,
+        {**_pay8(), "kind": "recover"},
+    ]
+    for bad in bad_events:
+        ob = _with_contract()
+        before = _snap(ob)
+        ob.feed(_ev_frame(bad))
+        assert _snap(ob) == before and 117 not in ob._seen_events and _owed(ob) == {"food": 2}, bad
+        ob.feed(_ev_frame(_pay8(food=1, pays=1)))
+        assert _owed(ob) == {"food": 1} and 117 in ob._seen_events
+
+
+def test_missed_reschedule_before_due_or_negative_hour_drops_whole_and_allows_retry():
+    ob = _with_contract()
+    ob.feed(_ev_frame({
+        "kind": "contract", "id": 11, "tick": 48, "actor": 0,
+        "data": {"parties": [0, 1], "clauses": [{"by": 0, "to": 1, "kind": "come", "due": 108, "at": 102}]},
+    }))
+    before = _snap(ob)
+    ob.feed(_ev_frame({"kind": "missed", "id": 12, "tick": 109, "actor": 0,
+                       "data": {"contract": 11, "clause": 0, "due": 1}}))
+    assert _snap(ob) == before and 12 not in ob._seen_events
+    assert ob.contracts[11]["clauses"][0] == {"by": 0, "to": 1, "kind": "come", "what": {}, "due": 108, "state": "open", "at": 102}
+    ob.feed(_ev_frame({"kind": "missed", "id": 12, "tick": 109, "actor": 0,
+                       "data": {"contract": 11, "clause": 0, "due": 252}}))
+    assert 12 in ob._seen_events and ob.contracts[11]["clauses"][0]["due"] == 252
+    assert ob.contracts[11]["clauses"][0]["at"] == 246
+
+
+def test_duplicate_type_spoofed_frames_are_dropped_whole():
+    ob = _with_contract()
+    before = _snap(ob)
+    for raw in (
+        b'{"type":"tick","tick":200,"type":"status","events":[{"id":500,"kind":"recover","actor":1}]}',
+        b'{"type":"welcome","view_tick":200,"type":"tick","world":{"ticks_per_day":144,"population":{"families":[],"agents":[]}}}',
+        b'{"type":"events","events":[{"id":500,"kind":"recover","actor":1}],"type":"status"}',
+    ):
+        ob.feed(raw)
+        assert _snap(ob) == before and ob.view_tick == 48 and 1 in ob.sick

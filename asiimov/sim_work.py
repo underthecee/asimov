@@ -331,6 +331,12 @@ class Work:
             return None
         if step and step["do"] == "work_at":
             r = self.source(step["source"])
+            if r is None:
+                return None
+            if self._pack_full_for(a, r["kind"]):
+                return "full"
+            if not r.get("stock", 1):
+                return "empty"
         elif self._player_source_work(a, step) and a["place"] == WORKPLACE.get(a["role"]) and self._own_hours(a):
             kind = self._source_kind(a["role"])
             if kind is None:

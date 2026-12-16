@@ -912,7 +912,9 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 ledger = self._ledger_said(f, a, sp)
                 ledger.extend(self._tw_unheld_said(f, a, sp))
                 note = UNHELD_ANSWER.get(occ["unheld"], "")
-                choice = "".join(" " + x for x in ledger) + note + NOTHING_CHANGES
+                extra = note + NOTHING_CHANGES
+                choice = "".join(" " + x for x in ledger) + extra
+                free += self._answer_unheld_free(extra)
             elif "settle_ask" in occ:
                 ledger_in = True
                 ledger = self._ledger_said(f, a, sp)
@@ -2020,6 +2022,10 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
     def _answer_goods_free(self, a: dict) -> int:
         """Extra answer `Here:` budget room reserved for `--goods` role/price grounding."""
         return len(self._goods_prices_line(a)) if self._goods() else 0
+
+    def _answer_unheld_free(self, extra: str) -> int:
+        """Extra answer `Here:` budget room reserved for engine unheld/no-change tail guidance."""
+        return len(extra)
 
     def _record_sightings(self, tick: int):
         """Record awake villagers sharing a named place in living worlds so answers can recall sightings."""

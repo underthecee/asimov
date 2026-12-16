@@ -19,8 +19,8 @@ GOLDEN_AGENDA = {
     "default": ("154", "d9bd8753dac1652b5932c665c645c036aadbcc433c77a43fb2b331fafc19a345",
                 "28f21e978cc680689be1e5bdb9a81273217682275981fed7b9dfeef6052e72d9",
                 "6c370bd2ec150c15b887a22055d8e9b6af9965a91dfaff39bfb15c7325e1c100"),
-    "core-v2": ("154", "7e8fe8bbf8c0a58721ea7bdd5b84424787174245a7f353dafb5c82a3d5200467",
-                "0c95fc7fed13bbd8ca7ace34ed014ddb6f39f86325f07a4a30ff4894f3aed15a",
+    "core-v2": ("154", "083da151626f17d04261c31f977c19682c072d2ea10410be5af9b89f692d19e6",
+                "d2bb6aae2b6844ca1e592000ddc995768d5713d78e686bea4b786ceebdb11ddb",
                 "a25a3f2cf25947e4d99297b3a094166dd4e62f01ae5492926bd913ff13477853"),
 }
 

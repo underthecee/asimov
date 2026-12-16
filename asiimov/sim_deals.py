@@ -380,6 +380,7 @@ class Deals:
         r["affinity"] = min(1000, r["affinity"] + OFFER_WARMS)
         if off.get("later"):  # contract-1: the now sides have moved; what is promised becomes a record the world holds
             did = self._emit("deal", "rule", sp["id"], {**data, "ok": True}, parents)
+            self._note_remedy_deal(self.events[did])
             self._contract_open(sp, t, off, parents, did)
             return self._offer_claim(t, sp, off, "yes", did)
         if ask:
@@ -389,6 +390,7 @@ class Deals:
             self._note(sp["id"], f"traded with {t['name']}: gave {offer_side(gw)}, got {offer_side(ww)}")
             self._note(t["id"], f"traded with {sp['name']}: gave {offer_side(ww)}, got {offer_side(gw)}")
         did = self._emit("deal", "rule", sp["id"], {**data, "ok": True}, parents)
+        self._note_remedy_deal(self.events[did])
         self._offer_claim(t, sp, off, "yes", did)
 
     def _keep(self, a: dict, b: dict, eid: int):

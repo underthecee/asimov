@@ -882,6 +882,7 @@ class Talk:
         self._note(t["id"], f"traded with {x['name']}: gave {offer_side(give)}, got {offer_side(want)}")
         self._note(x["id"], f"traded with {t['name']}: gave {offer_side(want)}, got {offer_side(give)}")
         did = self._emit("deal", "rule", t["id"], {**data, "ok": True}, parents)
+        self._note_remedy_deal(self.events[did])
         self._offer_claim(x, t, {"gives": give, "gets": want, "words": [give, want]}, "yes", did)
         return did
 
@@ -1336,9 +1337,6 @@ class Talk:
                 whom = next((i for i in may if self.state["agents"][i]["name"] == name), -1)
                 claim = self._tell_claim(a, next((c for c in a.get("claims", []) if c["origin"] == occ["event"]), None), whom)
                 why = self._tell_no(a, whom, claim, self.events[eid].data["tell"])
-                if why is None and self._tw_relays_unheld(claim):  # Engine 154 (review of round 12): nor is a line
-                    from .sim_twoway import TW_RELAY_NO  # that held nothing relayed on any later turn: refused as any
-                    why = TW_RELAY_NO  # tell the engine refuses is (`tell_no`), so no tell, relay, delivery or note
         quote = answer == "yes" and typed is not None and self.events[eid].data["deal"]["move"] != "offer"
         if quote and "interpret" in occ:
             out = {**(out or {}), "says": typed["buy"]["quote"]}

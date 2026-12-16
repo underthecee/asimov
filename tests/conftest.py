@@ -68,6 +68,7 @@ def no_engine_154(monkeypatch):
     monkeypatch.setattr(SW, "tw_attaches", lambda talk, reading: "act" in reading)
     monkeypatch.setattr(SW.TwoWay, "_tw_unheld_turn", lambda self, view: False)
     monkeypatch.setattr(SW.TwoWay, "_tw_relays_unheld", lambda self, claim: False)
+    monkeypatch.setattr(S.Sim, "_answer_unheld_free", lambda self, extra: 0)
     monkeypatch.setattr(SW, "UNHELD_ANSWER", old_unheld)
     monkeypatch.setattr(S, "UNHELD_ANSWER", old_unheld)
 
@@ -86,7 +87,7 @@ def no_engine_154(monkeypatch):
     monkeypatch.setattr(SL, "TURN_HOOK_NOTE", SL.TURN_HOOK_NOTE.partition(" Check Here")[0])
     monkeypatch.setattr(M, "PASS_NOTE", "")
     monkeypatch.setattr(M, "HEARD_NOTE", "")
-    for name in ("_note_dose_care", "_note_remedy_handover", "_note_remedy_deal", "_scan_remedy_deals"):
+    for name in ("_note_dose_care", "_note_remedy_handover", "_note_remedy_deal"):
         monkeypatch.setattr(S.Sim, name, lambda *args: None)
     monkeypatch.setattr(S.Sim, "_dose_giver_note", lambda self, a: f"gave {a['name']} my remedy for the sickness")
     monkeypatch.setattr(S.Sim, "_life_sick_status", lambda self, a: "")

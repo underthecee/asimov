@@ -125,6 +125,7 @@ def _restore_153(monkeypatch):
     monkeypatch.setattr(SW, "tw_attaches", lambda talk, reading: "act" in reading)
     monkeypatch.setattr(SW.TwoWay, "_tw_unheld_turn", lambda self, view: False)
     monkeypatch.setattr(SW.TwoWay, "_tw_relays_unheld", lambda self, claim: False)
+    monkeypatch.setattr(S.Sim, "_answer_unheld_free", lambda self, extra: 0)
     monkeypatch.setattr(SW, "UNHELD_ANSWER", old_unheld)
     monkeypatch.setattr(S, "UNHELD_ANSWER", old_unheld)
 
@@ -4336,8 +4337,11 @@ def _r15_follow(tmp_path, monkeypatch, acts, how, name):
         result = answer(actor, occ, eid, out)
         if actor is a and how != "clean":
             claim = next(z for z in a["claims"] if z["origin"] == said.id)
-            assert sim._tell_no(actor, 2, claim, named=True) is None
-            sim._do_tell(actor, eid, "tell", {"to": 2, "claim": claim["id"]})
+            assert sim._tell_no(actor, 2, claim, named=True) == SW.TW_RELAY_NO
+            with monkeypatch.context() as mp:
+                mp.setattr(sim, "_tw_relays_unheld", lambda c: False)
+                assert sim._tell_no(actor, 2, claim, named=True) is None
+                sim._do_tell(actor, eid, "tell", {"to": 2, "claim": claim["id"]})
         return result
     monkeypatch.setattr(sim, "_answer_line", opened)
     for i in range(55, 141):
@@ -4888,3 +4892,53 @@ def test_round15_mutations_of_relay_flags_and_talk_passes_fail_the_checker(tmp_p
                       "actor", repr(val))
     assert not missed, missed
     assert all(counts.get(k, 0) >= n for k, n in (("p", 400), ("q", 500), ("r", 600))), counts
+
+
+@pytest.mark.parametrize("why", ["shape", "mixed", "unsure", "place"])
+def test_unheld_answers_preserve_here_list_in_crowded_place(tmp_path, why):
+    mind = Mind154()
+    sim, check, me, other = _living_pair(tmp_path, mind, name=why)
+    if why == "mixed":
+        _, line, read = _relay_line(sim, me, other, "meet")
+    elif why == "place":
+        line = "Let's meet at the river tomorrow at noon."
+        read = {**_deal_read("proposes", by="both", what="meeting", quote=line),
+                "day": "tomorrow", "hour": "12", "where": SW.OFF_LIST}
+    else:
+        line = SHAPE_LINE
+        read = _shape_read()
+        if why == "unsure":
+            read.update(sure="unsure")
+    mind.interprets[line] = read
+    req, _ = _say(sim, check, me, other, line, mind)
+    assert req.view["occasion"].get("unheld") == why
+    now_sec = req.prompt.split("# Now (answer)\n", 1)[1]
+    here = now_sec.split("Here: ", 1)[1].split(". Your family", 1)[0]
+    assert req.view["present"]
+    assert me["name"] in here and " people" not in here
+    _end_clean(sim)
+
+
+def test_tell_verb_refuses_unheld_claim(tmp_path):
+    from asiimov.verbs import VERBS
+
+    mind = Mind154()
+    sim, check, me, other = _living_pair(tmp_path, mind, name="verb")
+    name, line, rd = _relay_line(sim, me, other, "meet")
+    mind.interprets[line] = rd
+    target = next(a["id"] for a in sim.state["agents"] if a["name"] == name)
+    _, events = _say(sim, check, me, other, line, mind)
+    unheld, = of(events, "unheld")
+    _, events2 = _say(sim, check, me, other, PLAIN, mind)
+    _, answer = _answer_reply(sim, events2, me, other, PLAIN)
+    claim = next(c for c in other["claims"] if c["origin"] == unheld.data["line"])
+    assert sim._tw_relays_unheld(claim) is True
+    assert sim._tell_no(other, target, claim, named=True) == "unheld"
+    eid = getattr(sim, VERBS["tell"]["handler"])(other, answer.id, "tell", {"to": target, "claim": claim["id"]})
+    rcpt = sim.events[eid]
+    assert rcpt.kind == "receipt" and rcpt.data["action"] == "tell"
+    assert rcpt.data["ok"] is False and rcpt.data["why"] == "unheld"
+    assert not other.get("relays")
+    for fn in (living_violations, wants_violations, state_violations):
+        assert fn(sim) == []
+    assert not promise_violations(sim.events) and not declared_violations(sim.events)

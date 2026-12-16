@@ -1257,7 +1257,7 @@ class Observer:
             self._welcome(p)
         elif t == "status":
             m = self._loads(p)
-            if m is None:
+            if m is None or m.get("type") != t:
                 return
             pz, tps, vt = m.get("paused"), m.get("tps"), m.get("view_tick")
             # all of it or none: a field that is present but not what it should be (a paused that is not a bool,
@@ -1271,7 +1271,7 @@ class Observer:
                 self.view_tick = vt
         elif t in ("tick", "events"):
             m = self._loads(p)
-            if m is None:
+            if m is None or m.get("type") != t:
                 return
             events, view = m.get("events"), m.get("view")
             raw = view.get("agents") if isinstance(view, dict) else None
@@ -1312,7 +1312,7 @@ class Observer:
         """A welcome replaces the whole roster, so it is read to the end first; one that cannot be read (no roster
         container, a non-empty roster none of whose entries has a usable id, a view_tick that is not a tick) changes nothing."""
         m = self._loads(p)
-        if m is None:
+        if m is None or m.get("type") != "welcome":
             return
         w, pop = m.get("world"), None
         if isinstance(w, dict):
@@ -1455,8 +1455,10 @@ class Observer:
             return
         pay = None
         if d.get("toward") is not None or d.get("pays") is not None:
-            # a give paid toward a clause says both where and how much (Contracts._pay writes them together): one
-            # without the other, or either one malformed, drops the whole event (no effect, id not remembered)
+            # a give paid toward a clause is always a receipt and says both where and how much (Contracts._pay): any
+            # non-receipt, one without the other, or either one malformed drops the whole event (id not remembered)
+            if k != "receipt":
+                return
             pay = self._pay_plan(e, d)
             if pay is None:
                 return
@@ -1514,7 +1516,13 @@ class Observer:
                 due = d.get("due")
                 if due is not None and not safe_tick(due):
                     return None
-                return lambda: self._missed(rec, rec["clauses"][i], due)
+                c = rec["clauses"][i]
+                if isinstance(c.get("due"), int) and isinstance(due, int):
+                    if due < c["due"]:
+                        return None
+                    if isinstance(c.get("at"), int) and not safe_tick(c["at"] + due - c["due"]):
+                        return None
+                return lambda: self._missed(rec, c, due)
             if k == "breach" and (not safe_id(eid) or not (actor is None or safe_id(actor))
                                   or not (d.get("to") is None or safe_id(d.get("to")))
                                   or not (d.get("voids") is None or safe_id(d.get("voids")))):
@@ -1735,11 +1743,13 @@ class Observer:
                     return None  # paid to, or by, someone the clause is not between
         if g is not None and g != "things":
             gives = d.get("gives")
-            moved = d.get(g)
-            if moved is None and isinstance(gives, dict):
-                moved = gives.get(g)
-            if moved is None and d.get("action") in PAID_GOOD:
-                return None  # a give_food or give_coin always says how much it moved
+            direct = d.get(g)
+            from_gives = gives.get(g) if isinstance(gives, dict) else None
+            if direct is not None and from_gives is not None and direct != from_gives:
+                return None  # contradictory moved counts between top-level key and gives
+            if direct is None and d.get("action") in PAID_GOOD:
+                return None  # a give_food or give_coin always says how much it moved at top level
+            moved = direct if direct is not None else from_gives
             owes = what.get(g, 0) if reach and type(what.get(g, 0)) is int else None
             if moved is not None and pays > moved:
                 return None  # more counted than the receipt shows handed over

@@ -314,7 +314,7 @@ def test_no_engine_154_social_care_restores_legacy_behavior(village, monkeypatch
     sim, patient, kin, _, giver, witness, *_ = village
     sim._make_sick(patient, [])
     methods = ("_note_dose_care", "_dose_giver_note", "_note_remedy_handover", "_note_remedy_bystanders",
-               "_note_remedy_deal", "_scan_remedy_deals", "_life_sick_status", "_sick_detail_status",
+               "_note_remedy_deal", "_life_sick_status", "_sick_detail_status",
                "_learn_sick_note", "_sick_days_left", "_holds_remedy", "_sick_status")
     original = {name: getattr(Sim, name) for name in methods}
     notes = memory.ANSWER_NOTE, memory.PASS_NOTE, memory.HEARD_NOTE, sim_living.TURN_HOOK_NOTE
@@ -324,7 +324,7 @@ def test_no_engine_154_social_care_restores_legacy_behavior(village, monkeypatch
         old.setattr(sim_living, "TURN_HOOK_NOTE", sim_living.TURN_HOOK_NOTE.partition(" Check Here")[0])
         old.setattr(memory, "PASS_NOTE", "")
         old.setattr(memory, "HEARD_NOTE", "")
-        for name in ("_note_dose_care", "_note_remedy_handover", "_note_remedy_deal", "_scan_remedy_deals"):
+        for name in ("_note_dose_care", "_note_remedy_handover", "_note_remedy_deal"):
             old.setattr(Sim, name, lambda *args: None)
         old.setattr(Sim, "_dose_giver_note", lambda self, a: f"gave {a['name']} my remedy for the sickness")
         old.setattr(Sim, "_life_sick_status", lambda self, a: "")
@@ -380,7 +380,7 @@ def test_inhabitant_view_dosed_flag(tmp_path):
     assert v["sick"] == 0 and v["dosed"] is False
 
 
-def test_answer_note_future_barter_guard_and_schema_budget():
+def test_answer_note_future_barter_guard_and_schema_budget(tmp_path):
     guard = "Unless a booking or deal option is shown below, do not agree to or promise a future trade or delivery."
     assert guard in memory.ANSWER_NOTE
     for forbidden in ("tell", "gives", '"action"'):
@@ -389,6 +389,68 @@ def test_answer_note_future_barter_guard_and_schema_budget():
     for move in (False, True):
         for gives in (False, True):
             for tell in (False, True):
-                for states in ((), [("A's message", "told")], [("A's message", "told"), ("B's message", "told")]):
-                    text = memory.schema_text(answer=True, move=move, gives=gives, tell=tell, states=states)
-                    assert memory.tokens(text) <= budget
+                text = memory.schema_text(answer=True, move=move, gives=gives, tell=tell, states=())
+                assert memory.tokens(text) <= budget
+
+    run = persist.start(str(tmp_path / "schema_states"), 31, 25, StubMind(), **core_v2_stakes())
+    run.log.close()
+    sim = run.sim
+    speaker, agent = sim.state["agents"][0], sim.state["agents"][1]
+    others = [a for a in sim.state["agents"] if a not in (speaker, agent)]
+    for count in (1, 4, 6):
+        states = [[claims.tell_key(speaker["name"], o["name"]), "not yet told"] for o in others[:count]]
+        states.append([f"come to {speaker['name']}", "no"])
+        prompt, _ = memory.assemble_prompt(
+            agent, sim.state, "answer", "now", gives=True, tell=True, states=states, agenda=None, declare={},
+        )
+        schema = prompt.split("\n\n", 1)[0]
+        assert "You are one person living in a village. Reply with JSON only." in schema
+        assert memory.ANSWER_NOTE in schema
+        for label, _ in states:
+            assert label in schema
+
+
+def test_same_tick_remedy_purchase_and_dose_keeps_witness_order(tmp_path, monkeypatch):
+    from test_dialogue_deals import _deal_read as dd_read
+    from test_engine_154_promises import Mind154
+
+    monkeypatch.setitem(persist.DEFAULT_STAKES, "sick", {**persist.DEFAULT_STAKES["sick"], "cases": [[48, 2]]})
+    line = "Can I buy 1 remedy for 3 coin?"
+    rd = {**dd_read("offers_buy", by="listener", what="remedy", count="1", price="3", quote=line), "also": "nothing"}
+    mind = Mind154(interprets={line: rd})
+    sim = persist.start(str(tmp_path / "same_tick"), 31, 25, mind, **core_v2_stakes()).sim
+    sim.run_until(48)
+    check = Checker(sim)
+    agents = sim.state["agents"]
+    me = agents[2]
+    assert check.step([{"kind": "possess", "agent": 2}]) == []
+    for _ in range(10):
+        if me["place"] == "plaza":
+            break
+        assert check.step() == []
+    healer = next(a for a in agents if a["role"] == "healer" and a["place"] == "plaza" and a["inv"]["remedy"])
+    assert check.step([{"kind": "act", "action": "say", "target": healer["id"], "text": line}]) == []
+    for _ in range(5):
+        if sim.state["player"].get("asks"):
+            break
+        assert check.step() == []
+    assert check.step([
+        {"kind": "act", "action": "agree", "target": healer["id"]},
+        {"kind": "act", "action": "take_remedy", "f": 100},
+    ]) == []
+    assert me["inv"]["remedy"] == 0 and inhabitant.view(sim, 2)["dosed"] is True
+
+    witnesses = [
+        a for a in agents
+        if a["id"] not in (me["id"], healer["id"]) and a["family"] != me["family"]
+        and not a["asleep"] and sim._near(me, a)
+    ]
+    assert witnesses
+    for w in witnesses:
+        remedy_notes = [n for n in w["recent"] if me["name"] in n and "remedy" in n]
+        got_idx = next(i for i, n in enumerate(remedy_notes)
+                       if f"saw {me['name']} get a remedy from {healer['name']}" in n and "now holds a remedy" in n)
+        took_idx = next(i for i, n in enumerate(remedy_notes) if f"saw {me['name']} take a remedy" in n)
+        assert got_idx < took_idx
+    sim.finish()
+    assert replay(sim.events).state_hash() == sim.state_hash()

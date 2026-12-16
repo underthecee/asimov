@@ -339,20 +339,6 @@ class Sickness:
         if any(gets.get(g, 0) > 0 for g in sick_goods):
             self._note_remedy_bystanders(agents[to], agents[frm], trade=bool(gives))
 
-    def _scan_remedy_deals(self):
-        """Scan this tick's new deals for remedy handovers to sick villagers, even when living/feel is off."""
-        if not self._goods() or "sick" not in self.state:
-            return
-        tick = self.state["tick"]
-        start = min(self.__dict__.get("_remedy_seen", 0), len(self.events))
-        i = len(self.events)
-        while i > start and self.events[i - 1].tick == tick:
-            i -= 1
-        self.__dict__["_remedy_seen"] = len(self.events)
-        for e in self.events[i:]:
-            if e.kind == "deal":
-                self._note_remedy_deal(e)
-
     def _close_contact(self, a: dict, b: dict, eid: int):
         """A visit or a gift between two people: if one is sick the other may catch it (catch_visit_pm), and a
         visitor from outside the family now carries word of the sickness (neighbor-1)."""

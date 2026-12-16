@@ -691,7 +691,6 @@ class Living:
     def _feel_scan(self):
         """At the tick's end: each pair that spoke this tick (a rule talk, a line said or answered, an own turn's
         line) counts a day of talking, once a pair-day, for each of the two whose feelings are kept."""
-        self._scan_remedy_deals()
         if self._life() is None or not self._life().get("feel"):
             return
         st, agents, day = self.state, self.state["agents"], self.state["tick"] // TICKS_PER_DAY

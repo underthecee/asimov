@@ -104,3 +104,31 @@ def test_work_at_offer_and_execution_agree_without_view_mutating_occupancy():
     assert sim.state_hash() == before
     sim.step([{"kind": "act", "action": "work_at", "source": tree["id"]}])
     assert me["id"] in sim.working_at(tree) and not source_violations(sim)
+
+
+@pytest.mark.parametrize("seed, expected", [(5, "empty"), (1, "full")])
+def test_work_at_clears_progress_and_reports_waiting_on_empty_or_full(seed, expected):
+    sim = world(seed)
+    me = one(sim, "woodcutter")
+    check = Checker(sim)
+    for _ in range(48):
+        assert check.step() == []
+    assert check.step([{"kind": "possess", "agent": me["id"]}]) == []
+    tree = trees(sim)[0]
+    for _ in range(32):
+        if tree["id"] in view(sim, me["id"])["offer"].get("work_at", []):
+            break
+        assert check.step([{"kind": "act", "action": "walk", "to": tree["at"]}]) == []
+    saw_waiting = False
+    for step_idx in range(40):
+        assert check.step([{"kind": "act", "action": "work_at", "source": tree["id"]}] if step_idx == 0 else []) == []
+        v = view(sim, me["id"])
+        blocked = (expected == "empty" and not tree["stock"]) or (expected == "full" and sim._pack_full_for(me, "tree"))
+        if blocked:
+            assert "work" not in v and v.get("work_waiting") == expected
+            saw_waiting = True
+            break
+    assert saw_waiting
+    assert not source_violations(sim) and not source_log_violations(sim.events)
+    sim.finish()
+    assert replay(sim.events).state_hash() == sim.state_hash()
