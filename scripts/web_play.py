@@ -14,11 +14,13 @@ Standard library only, and nothing from asiimov: it runs beside the engine, not 
 import argparse
 import asyncio
 import base64
+import copy
 import gzip
 import hashlib
 import hmac
 import importlib.util
 import json
+import math
 import os
 import re
 import secrets
@@ -78,6 +80,65 @@ SLOTS = {72: "noon", 108: "dusk"}  # asiimov.contracts.SLOTS: the ticks of a day
 TICKS_PER_DAY = 144                 # asiimov.sim_base.TICKS_PER_DAY
 TALK_KINDS = ("talk", "said", "reply", "voiced")
 TALKING_TICKS = 6                   # a talk this recent still reads as "talking with"
+WORK_BUSY_TICKS = 18                # a "no room" at a work source this recent still reads as "busy" (three game hours)
+STALL_BUY_ACTIONS = ("stall_buy", "buy_at_stall")   # the goods stall's receipts: one unit's price is coin // goods
+STALL_COIN_MAX, STALL_UNITS_MAX, STALL_GOODS_MAX = 10_000, 1_000, 32   # keep what a receipt can put in /api/status sane
+KIND_RE = re.compile(r"[a-z_ ]{1,24}")   # a work source's kind / a stall good's key, as the engine names them (fullmatch: "$" lets "\n" through)
+GOOD_RE = re.compile(r"[a-z_]{1,24}")
+WHAT_THINGS_MAX = 64                # a clause's list of item ids can hold no more than this many
+TILE_MAX = 10**6                    # a map tile's x or y is a whole number within this
+PLACE_MAX = 64                      # a place name ("market", "home_12") is a short string
+SAFE_INT_MAX = 2**53 - 1            # the largest whole number a browser reads back exactly
+TICK_MAX = 10**9                    # far past any run's last tick; a bigger "tick" is not one
+TPS_MAX = 10**6                     # a faster world than this is not a speed
+
+
+def safe_id(x) -> bool:
+    """A whole, non-negative number a browser can hold exactly (a bool is not one)."""
+    return type(x) is int and 0 <= x <= SAFE_INT_MAX
+
+
+def safe_tick(x) -> bool:
+    """A tick the clock may show: a whole number from 0 to TICK_MAX. Where the clock is set to a frame's tick + 1
+    (a tick frame names the step just taken), tick + 1 must pass too, so the last tick a frame may name is
+    TICK_MAX - 1 (see clock_after); a tick that passes here but whose successor does not would stall the clock."""
+    return type(x) is int and 0 <= x <= TICK_MAX
+
+
+def clock_after(tick) -> int | None:
+    """The clock reading after a step of `tick` (tick + 1), or None when either number is not a safe tick."""
+    return tick + 1 if safe_tick(tick) and safe_tick(tick + 1) else None
+
+
+def safe_tps(x) -> bool:
+    """A speed a status page may show: a finite number (a bool is not one) from 0 to TPS_MAX."""
+    return type(x) in (int, float) and math.isfinite(x) and 0 <= x <= TPS_MAX
+
+
+def clean_str(x, n: int = 200):
+    """A short string or None (never another type: it goes straight into /api/status)."""
+    return x if isinstance(x, str) and len(x) <= n else None
+
+
+def json_safe(x):
+    """`x` with every non-finite float replaced by None (a browser's JSON.parse refuses Infinity and NaN)."""
+    if isinstance(x, float):
+        return x if math.isfinite(x) else None
+    if isinstance(x, dict):
+        return {k: json_safe(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [json_safe(v) for v in x]
+    return x
+
+
+def dumps_status(x) -> bytes:
+    """/api/status as strict JSON: the plain dump when it already is, else with non-finite numbers made null (never a 500)."""
+    try:
+        return json.dumps(x, allow_nan=False).encode()
+    except ValueError:
+        return json.dumps(json_safe(x), allow_nan=False).encode()
+
+
 STATUS = {101: "Switching Protocols", 200: "OK", 301: "Moved Permanently", 302: "Found", 303: "See Other",
           304: "Not Modified", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
           409: "Conflict", 411: "Length Required", 413: "Payload Too Large", 415: "Unsupported Media Type",
@@ -1100,6 +1161,12 @@ class Observer:
         self.fires: list[tuple[int, int]] = []
         self.sick: set[int] = set()
         self.dosed: set[int] = set()
+        # engine 154: what the goods stall last charged / paid (from receipts, never a guess) and who was last
+        # turned away from a full work source
+        self.market_buy: dict[str, int] = {}
+        self.market_sell: dict[str, int] = {}
+        self.market_tick: int | None = None
+        self.work_busy: dict[int, dict] = {}
         self.last_talk: dict[int, tuple[int, int]] = {}
         self.last_deal: dict[int, tuple[int, int]] = {}
         self._seen_events: set[int] = set()
@@ -1163,138 +1230,442 @@ class Observer:
             writer.close()
             self.writer = None
 
+    @staticmethod
+    def _loads(p: bytes):
+        """The frame as a dict, or None when it isn't one (json refuses an integer of more than 4300 digits)."""
+        try:
+            m = json.loads(p)
+        except (ValueError, RecursionError):
+            return None
+        return m if isinstance(m, dict) else None
+
     def feed(self, p: bytes):
+        """Take one frame from the world. Never raises, whatever JSON arrives. A frame is a transaction: its whole
+        structure is checked before anything changes, and one that is not what it claims to be (a container of the
+        wrong type, a tick that is not one) leaves the state exactly as it was. Each event inside a good frame is
+        its own transaction too: its fields are checked first, it is applied only if all are good, and only then
+        is its id remembered, so a malformed event neither half-applies nor makes a later valid one look like a repeat."""
+        try:
+            self._feed(p)
+        except Exception:  # noqa: BLE001 -- a hostile frame (1e999, NaN, wrong container types...) must not drop the link
+            pass
+
+    def _feed(self, p: bytes):
         g = TYPE_RE.match(p[:64])
         t = g.group(1).decode() if g else None
         if t == "welcome":
-            m = json.loads(p)
-            w = m.get("world") or {}
-            pop = w.get("population") or {}
-            agents = pop.get("agents") or []
-            self.villagers = [{"id": a.get("id"), "name": a.get("name"), "role": a.get("role")} for a in agents]
-            self.by_id = {v["id"]: v for v in self.villagers}
-            self.ticks_per_day = w.get("ticks_per_day")
-            self.engine, self.paused, self.tps = m.get("engine"), m.get("paused"), m.get("tps")
-            self.view_tick = m.get("view_tick")
-            self.up, self.error = True, None
-            self.agents, self.view_known = {}, False
-            self.fam = {f["id"]: {"surname": f.get("surname", ""), "home": f.get("home", "")}
-                        for f in pop.get("families") or () if isinstance(f, dict) and "id" in f}
-            self.member_of = {a["id"]: a["family"] for a in agents if "id" in a and "family" in a}
-            self.contracts, self.breaches, self.fires, self.sick, self.dosed = {}, {}, [], set(), set()
-            self.last_talk, self.last_deal = {}, {}
-            self._seen_events = set()
-            if self._seed is not None and self._seed[0] == self.view_tick:
-                self.agents, self.view_known = dict(self._seed[1]), True
+            self._welcome(p)
         elif t == "status":
-            m = json.loads(p)
-            self.paused, self.tps, self.view_tick = m.get("paused"), m.get("tps"), m.get("view_tick", self.view_tick)
+            m = self._loads(p)
+            if m is None:
+                return
+            pz, tps, vt = m.get("paused"), m.get("tps"), m.get("view_tick")
+            # all of it or none: a field that is present but not what it should be (a paused that is not a bool,
+            # a tps that is not a finite speed, a view_tick that is not a tick) drops the frame. view_tick null or
+            # absent leaves the clock; paused or tps absent reads as not told (None), as ever
+            if (pz is not None and type(pz) is not bool) or (tps is not None and not safe_tps(tps)) \
+                    or (vt is not None and not safe_tick(vt)):
+                return
+            self.paused, self.tps = pz, tps
+            if vt is not None:
+                self.view_tick = vt
         elif t in ("tick", "events"):
-            if t == "tick":
-                k = TICK_RE.search(p[:256])
-                if k:
-                    self.view_tick = int(k.group(1)) + 1  # the tick just stepped: the view is now past it
-            m = json.loads(p)
-            for e in m.get("events") or ():
+            m = self._loads(p)
+            if m is None:
+                return
+            events, view = m.get("events"), m.get("view")
+            raw = view.get("agents") if isinstance(view, dict) else None
+            # the whole frame or none of it: containers of the wrong type, and (a tick frame) a tick that is not a
+            # tick or whose successor is not, drop it before anything changes. A tick frame with no "tick" key at all
+            # applies its events and view without moving the clock. `events` / `view` absent or null read as not sent
+            # (as ever; the server never sends either null); a view that has an `agents` key must have a list there
+            # (an `agents: null` is not "nobody is anywhere": only `[]` clears the positions), while a view with no
+            # `agents` key at all reads as an empty one, as ever
+            if (events is not None and not isinstance(events, list)) \
+                    or (view is not None and not isinstance(view, dict)) \
+                    or (isinstance(view, dict) and "agents" in view and not isinstance(raw, list)):
+                return
+            clock = None
+            if t == "tick" and "tick" in m:
+                clock = clock_after(m["tick"])
+                if clock is None:
+                    return
+            places = None
+            if t == "tick" and view is not None:
+                places = self._places(view)
+                if not places and raw:
+                    places = None  # a non-empty list of agents none of whom is usable places nobody: keep where everyone stood
+            # everything checked: now apply
+            if clock is not None:
+                self.view_tick = clock  # the tick just stepped: the view is now past it
+            for e in events or ():
                 if isinstance(e, dict) and e.get("origin") != "mind":
                     try:
                         self._take(e)
-                    except (KeyError, TypeError, ValueError, AttributeError):
+                    except Exception:  # noqa: BLE001 -- one odd event never costs the rest of the frame
                         pass
-            if t == "tick" and isinstance(m.get("view"), dict):
-                self.agents = self._places(m["view"])
+            if places is not None:
+                self.agents = places
                 self.view_known = True
+
+    def _welcome(self, p: bytes):
+        """A welcome replaces the whole roster, so it is read to the end first; one that cannot be read (no roster
+        container, a non-empty roster none of whose entries has a usable id, a view_tick that is not a tick) changes nothing."""
+        m = self._loads(p)
+        if m is None:
+            return
+        w, pop = m.get("world"), None
+        if isinstance(w, dict):
+            pop = w.get("population")
+        raw, fams = (pop.get("agents"), pop.get("families", [])) if isinstance(pop, dict) else (None, None)
+        if not isinstance(raw, list) or not isinstance(fams, list):
+            return  # not a world we can read: keep what we had
+        agents = [a for a in raw if isinstance(a, dict) and safe_id(a.get("id"))]
+        if raw and not agents:
+            return
+        vt = m.get("view_tick")
+        if vt is not None and not safe_tick(vt):
+            return
+        villagers = [{"id": a["id"], "name": clean_str(a.get("name")), "role": clean_str(a.get("role"))} for a in agents]
+        by_id = {v["id"]: v for v in villagers}
+        fam = {f["id"]: {"surname": clean_str(f.get("surname")) or "", "home": clean_str(f.get("home")) or ""}
+               for f in fams if isinstance(f, dict) and safe_id(f.get("id"))}
+        member_of = {a["id"]: a["family"] for a in agents if safe_id(a.get("family"))}
+        tpd, eng = w.get("ticks_per_day"), m.get("engine")
+        ticks_per_day = tpd if safe_id(tpd) and 0 < tpd <= TICK_MAX else None
+        engine = eng if safe_id(eng) or clean_str(eng, 64) is not None else None
+        paused, tps = m.get("paused"), m.get("tps")
+        paused = paused if type(paused) is bool else None
+        tps = tps if safe_tps(tps) else None
+        # everything parsed: now apply
+        self.villagers, self.by_id = villagers, by_id
+        self.ticks_per_day = ticks_per_day
+        self.engine, self.paused, self.tps = engine, paused, tps
+        self.view_tick = vt
+        self.up, self.error = True, None
+        self.agents, self.view_known = {}, False
+        self.fam, self.member_of = fam, member_of
+        self.contracts, self.breaches, self.fires, self.sick, self.dosed = {}, {}, [], set(), set()
+        self.market_buy, self.market_sell, self.market_tick, self.work_busy = {}, {}, None, {}
+        self.last_talk, self.last_deal = {}, {}
+        self._seen_events = set()
+        if self._seed is not None and self._seed[0] == self.view_tick:
+            self.agents, self.view_known = dict(self._seed[1]), True
+
+    @staticmethod
+    def _spot(x) -> bool:
+        """A place as the engine names one ("market", "home_3"): a short string; None is "on the road"."""
+        return x is None or (isinstance(x, str) and len(x) <= PLACE_MAX)
+
+    @staticmethod
+    def _tile(v) -> bool:
+        """One coordinate of a map tile: a plain whole number, negative allowed (the workshop anchor is at [-14, 0])."""
+        return type(v) is int and abs(v) <= TILE_MAX
 
     @staticmethod
     def _places(view: dict) -> dict:
+        """Where each villager stands, from a view's `agents`; one with an unusable id (a bool, float, NaN, huge or
+        negative number, or no id), a `place` that is not a short string or null, or a route whose `to` is not a short
+        string, null or a tile [x, y], an `asleep` that is not a bool or null, or a `route` that is not null or an object is
+        skipped, not the whole view. Only a place name is kept as where the walk goes."""
         out = {}
-        for a in view.get("agents") or ():
-            r = a.get("route")
-            out[int(a["id"])] = {"place": a.get("place"), "asleep": bool(a.get("asleep", False)),
-                                 "route_to": r.get("to") if isinstance(r, dict) else None}
+        raw = view.get("agents")
+        for a in raw if isinstance(raw, list) else ():
+            if not isinstance(a, dict) or not safe_id(a.get("id")):
+                continue
+            r, asleep = a.get("route"), a.get("asleep")
+            if not (r is None or isinstance(r, dict)) or not (asleep is None or type(asleep) is bool):
+                continue  # the engine's view sends a route that is null or a dict, and asleep as a bool
+            to = r.get("to") if isinstance(r, dict) else None
+            if not Observer._spot(a.get("place")) or not (
+                    Observer._spot(to) or (isinstance(to, list) and len(to) == 2 and all(Observer._tile(v) for v in to))):
+                continue
+            out[a["id"]] = {"place": a.get("place"), "asleep": bool(asleep), "route_to": to if isinstance(to, str) else None}
         return out
 
     def seed(self, view: dict) -> None:
         """Where everyone stood when --launch's warm-up left the world paused: a paused world sends no tick."""
         self._seed = (int(view["tick"]), self._places(view))
 
+    @staticmethod
+    def _what(w) -> dict | None:
+        """A clause's goods as the engine writes them: counts of goods (plain whole numbers) and, under `things`, the
+        list of item ids handed over; anything else is not a clause's goods. Returned as a copy."""
+        if not isinstance(w, dict):
+            return None
+        out = {}
+        for g, n in w.items():
+            if clean_str(g, 40) is None:
+                return None
+            if g == "things":
+                if not isinstance(n, list) or len(n) > WHAT_THINGS_MAX or not all(safe_id(i) for i in n):
+                    return None
+                out[g] = list(n)
+            elif safe_id(n):
+                out[g] = n
+            else:
+                return None
+        return out
+
+    @staticmethod
+    def _clause(c) -> dict | None:
+        """One contract clause as the status page may hold it, or None when any field is not what the engine writes."""
+        if not isinstance(c, dict):
+            return None
+        raw = c.get("what")  # absent or null reads as no goods (as ever); anything else must be the goods dict itself
+        what = Observer._what({} if raw is None else raw)
+        if what is None:
+            return None
+        out = {"by": c.get("by"), "to": c.get("to"), "kind": c.get("kind"), "what": what,
+               "due": c.get("due"), "state": c.get("state", "open")}
+        if any(out[x] is not None and not safe_id(out[x]) for x in ("by", "to")) \
+                or (out["kind"] is not None and clean_str(out["kind"], 40) is None) \
+                or (out["due"] is not None and not safe_tick(out["due"])) or clean_str(out["state"], 40) is None:
+            return None
+        for x, ok in (("at", safe_tick), ("place", lambda v: clean_str(v, 40) is not None),
+                      ("time", lambda v: clean_str(v, 40) is not None), ("mine", lambda v: type(v) is bool or safe_id(v)),
+                      ("tw", lambda v: clean_str(v, 40) is not None), ("owner", safe_id)):
+            if c.get(x) is not None:
+                if not ok(c[x]):
+                    return None
+                out[x] = c[x]
+        return out
+
+    # what an event may change, by name: copied before it applies so a failure part-way leaves nothing behind
+    # (defense in depth: every callable _prepare returns is built not to raise)
+    _SNAP = ("held", "held_since", "market_tick", "fires", "sick", "dosed", "market_buy", "market_sell", "work_busy",
+             "last_talk", "last_deal")
+
     def _take(self, e: dict):
+        """One event, validated whole and then applied (see _prepare); its id is remembered only once it applied."""
         eid = e.get("id")
-        if type(eid) is int:
-            if eid in self._seen_events:
+        if eid is not None and not safe_id(eid):
+            return  # an event id is a plain whole number or absent
+        if eid is not None and eid in self._seen_events:
+            return
+        d, k = e.get("data"), e.get("kind")
+        if d is None:
+            d = {}  # absent or null: no data. Any other container that is not a dict is not an event's data
+        elif not isinstance(d, dict):
+            return
+        if k is not None and not isinstance(k, str):
+            return
+        op = self._prepare(e, eid, k, d)
+        if op is None:
+            return
+        pay = None
+        if d.get("toward") is not None or d.get("pays") is not None:
+            # a give paid toward a clause says both where and how much (Contracts._pay writes them together): one
+            # without the other, or either one malformed, drops the whole event (no effect, id not remembered)
+            pay = self._pay_plan(e, d)
+            if pay is None:
                 return
+        self._apply(k, pay, op, eid)
+
+    def _apply(self, k, pay, op, eid):
+        """The payment, the event's own effect and its id go in together, or (an exception no check foresaw) not at all."""
+        deep = pay is not None or k in ("contract", "kept", "breach", "missed", "mended")
+        snap = {n: copy.copy(getattr(self, n)) for n in self._SNAP}
+        if deep:
+            snap["contracts"], snap["breaches"] = copy.deepcopy(self.contracts), copy.deepcopy(self.breaches)
+        try:
+            if pay is not None:
+                pay()
+            op()
+        except Exception:  # noqa: BLE001
+            for n, v in snap.items():
+                setattr(self, n, v)
+            return
+        if eid is not None:
             self._seen_events.add(eid)
-        k, d = e.get("kind"), e.get("data") or {}
-        if "toward" in d and "pays" in d:
-            self._paid(d)
+
+    def _prepare(self, e: dict, eid, k, d: dict):
+        """Check everything event `e` will use, without changing anything: a callable that applies it (and cannot
+        raise: every key and number it will touch is checked here), or None to drop it (a field that is not what the
+        engine writes). An event of no use here (a kind or action nobody reads) is a valid no-op that is remembered."""
+        tick = e.get("tick")
+        if tick is not None and not safe_tick(tick):
+            return None  # a tick is a tick or absent, whatever the kind
+        actor = e.get("actor")
         if k == "possess":
-            self.held, self.held_since = d.get("agent", e.get("actor")), e.get("tick")
-        elif k == "release":
-            self.held, self.held_since = None, e.get("tick")
-        elif k == "contract":
-            self.contracts[e["id"]] = {"parties": list(d.get("parties", [])), "clauses": [
-                {"by": c.get("by"), "to": c.get("to"), "kind": c.get("kind"), "what": dict(c.get("what") or {}),
-                 "due": c.get("due"), "state": c.get("state", "open"),
-                 **{x: c[x] for x in ("at", "place", "time", "mine", "tw", "owner") if c.get(x) is not None}}
-                for c in d.get("clauses", [])]}
-        elif k in ("kept", "breach", "missed"):
-            rec = self.contracts.get(d.get("contract"))
-            i = d.get("clause")
-            if rec is None or not isinstance(i, int) or not 0 <= i < len(rec["clauses"]):
-                return
-            c = rec["clauses"][i]
+            held = d.get("agent", actor)
+            if not safe_id(held):
+                return None
+            return lambda: self._hold(held, tick)
+        if k == "release":
+            return lambda: self._hold(None, tick)
+        if k == "contract":
+            parties, clauses = d.get("parties", []), d.get("clauses", [])
+            if not safe_id(eid) or not isinstance(parties, list) or not all(safe_id(x) for x in parties) \
+                    or not isinstance(clauses, list):
+                return None
+            cl = [self._clause(c) for c in clauses]
+            if any(c is None for c in cl):
+                return None
+            return lambda: self.contracts.__setitem__(eid, {"parties": list(parties), "clauses": cl})
+        if k in ("kept", "breach", "missed"):
+            cid, i = d.get("contract"), d.get("clause")
+            if not safe_id(cid) or not safe_id(i):
+                return None
+            rec = self.contracts.get(cid)
+            if rec is None or i >= len(rec["clauses"]):
+                return lambda: None  # a contract or clause this observer never saw (it joined late): valid, nothing to change
             if k == "missed":
                 due = d.get("due")
-                if isinstance(c.get("at"), int) and isinstance(due, int) and isinstance(c.get("due"), int):
-                    c["at"] += due - c["due"]  # plans-1: the same hour, a day on
-                for x in rec["clauses"]:  # plans-2a: the player's half follows the villager's hour
-                    if x is not c and x.get("mine") and x["state"] == "open":
-                        if "at" in c:
-                            x["at"] = c["at"]
-                        x["due"] = due
-                c["due"] = due
-                return
-            c["state"] = "done" if k == "kept" else "broken"
-            if k == "breach":
-                self.breaches[e["id"]] = {"by": e.get("actor"), "to": d.get("to"), "mended": False}
-                j = d.get("voids")  # the player's half of the meeting this breach leaves void: owed no more
-                if type(j) is int and 0 <= j < len(rec["clauses"]):
-                    rec["clauses"][j]["state"] = "void"
-            if not any(x["state"] == "open" for x in rec["clauses"]):
-                del self.contracts[d["contract"]]
-        elif k == "mended":
-            if d.get("breach") in self.breaches:
-                self.breaches[d["breach"]]["mended"] = True
-        elif k == "fire":
-            self.fires.append((int(e["tick"]), d.get("family")))
-        elif k == "sick" and type(e.get("actor")) is int:
-            self.sick.add(e["actor"])
-        elif k == "spent" and d.get("on") == "sick" and type(e.get("actor")) is int:
-            self.dosed.add(e["actor"])
-        elif k == "recover" and type(e.get("actor")) is int:
-            self.sick.discard(e["actor"])
-            self.dosed.discard(e["actor"])
-        elif k in TALK_KINDS:
-            a, o = e.get("actor"), d.get("with", d.get("to"))
-            if type(a) is int and type(o) is int:
-                self.last_talk[a], self.last_talk[o] = (e.get("tick"), o), (e.get("tick"), a)
-        elif k == "deal":
-            a, o = d.get("from"), d.get("to")
-            if d.get("ok") and type(a) is int and type(o) is int:
-                self.last_deal[a], self.last_deal[o] = (e.get("tick"), o), (e.get("tick"), a)
+                if due is not None and not safe_tick(due):
+                    return None
+                return lambda: self._missed(rec, rec["clauses"][i], due)
+            if k == "breach" and (not safe_id(eid) or not (actor is None or safe_id(actor))
+                                  or not (d.get("to") is None or safe_id(d.get("to")))
+                                  or not (d.get("voids") is None or safe_id(d.get("voids")))):
+                return None
+            return lambda: self._ended(rec, cid, i, k, eid, actor, d)
+        if k == "mended":
+            b = d.get("breach")
+            if not safe_id(b):
+                return None
+            return lambda: self.breaches[b].__setitem__("mended", True) if b in self.breaches else None
+        if k == "fire":
+            fam = d.get("family")
+            if tick is None or not (fam is None or safe_id(fam)):
+                return None
+            return lambda: self.fires.append((tick, fam))
+        if k == "spent" and not (d.get("on") is None or isinstance(d.get("on"), str)):
+            return None  # what a spend was on is named in a string (or not at all), never a list, number or bool
+        if k in ("sick", "recover") or (k == "spent" and d.get("on") == "sick"):
+            if not safe_id(actor):
+                return None
+            if k == "sick":
+                return lambda: self.sick.add(actor)
+            if k == "spent":
+                return lambda: self.dosed.add(actor)
+            return lambda: (self.sick.discard(actor), self.dosed.discard(actor))
+        if k == "receipt":
+            return self._receipt_plan(e, d)
+        if k == "sell_good":
+            p = self._stall_parse(d, "sell")
+            return None if p is None else (lambda: self._stall_set(tick, "sell", p))
+        if k in TALK_KINDS:
+            o = d.get("with", d.get("to"))
+            if not (safe_id(actor) and safe_id(o)):
+                return None
+            return lambda: (self.last_talk.__setitem__(actor, (tick, o)), self.last_talk.__setitem__(o, (tick, actor)))
+        if k == "deal":
+            a, o, ok = d.get("from"), d.get("to"), d.get("ok")
+            if not (safe_id(a) and safe_id(o)) or not (ok is None or type(ok) is bool):
+                return None
+            if ok is not True:
+                return lambda: None  # a refused deal (or one that says nothing of it) is a valid event that moves no one's last deal
+            return lambda: (self.last_deal.__setitem__(a, (tick, o)), self.last_deal.__setitem__(o, (tick, a)))
+        return lambda: None  # a kind nobody here reads (its toward/pays, if any, still count)
 
-    def _paid(self, d: dict):
-        """part B: a give paid toward a clause (a receipt's `toward`, [contract, clause]) owes `pays` of its good less
-        (asiimov.contracts._left, invariants.Debts); a count paid in full is left out."""
-        tw = d["toward"]
-        rec = self.contracts.get(tw[0]) if isinstance(tw, list) and len(tw) == 2 else None
-        i = tw[1] if rec is not None else None
-        if rec is None or not isinstance(i, int) or not 0 <= i < len(rec["clauses"]) or type(d["pays"]) is not int:
+    def _hold(self, held, since):
+        self.held, self.held_since = held, since
+
+    @staticmethod
+    def _missed(rec: dict, c: dict, due):
+        if isinstance(c.get("at"), int) and isinstance(due, int) and isinstance(c.get("due"), int):
+            c["at"] += due - c["due"]  # plans-1: the same hour, a day on
+        for x in rec["clauses"]:  # plans-2a: the player's half follows the villager's hour
+            if x is not c and x.get("mine") and x["state"] == "open":
+                if "at" in c:
+                    x["at"] = c["at"]
+                x["due"] = due
+        c["due"] = due
+
+    def _ended(self, rec: dict, cid: int, i: int, k: str, eid, actor, d: dict):
+        c = rec["clauses"][i]
+        c["state"] = "done" if k == "kept" else "broken"
+        if k == "breach":
+            self.breaches[eid] = {"by": actor, "to": d.get("to"), "mended": False}
+            j = d.get("voids")  # the player's half of the meeting this breach leaves void: owed no more
+            if type(j) is int and 0 <= j < len(rec["clauses"]):
+                rec["clauses"][j]["state"] = "void"
+        if not any(x["state"] == "open" for x in rec["clauses"]):
+            del self.contracts[cid]
+
+    @staticmethod
+    def _stall_parse(d: dict, side: str, multi: bool = False):
+        """A unit's price at the goods stall, as the engine's own receipt states it: what a buyer paid per unit,
+        or what the stall paid for the one unit sold to it, as (good, unit price); None when the receipt is not what
+        the stall writes (anything not in plain whole numbers, a bool is not one, a buy that doesn't split into whole
+        coins per unit, a sale of other than one unit, or an odd good)."""
+        goods, coin = d.get("goods"), d.get("coin")
+        if not isinstance(goods, dict) or len(goods) != 1 or type(coin) is not int or not 1 <= coin <= STALL_COIN_MAX:
+            return None
+        (g, n), = goods.items()
+        if not isinstance(g, str) or not GOOD_RE.fullmatch(g) or type(n) is not int or not 1 <= n <= STALL_UNITS_MAX:
+            return None
+        if side == "buy":
+            # the player's `buy_at_stall` is exactly one unit (invariants); only a villager's `stall_buy` receipt may
+            # carry several, and then the coin is n whole prices
+            if (not multi and n != 1) or coin % n:
+                return None
+            return g, coin // n
+        return (g, coin) if n == 1 else None
+
+    def _stall_set(self, tick, side: str, parsed):
+        g, unit = parsed
+        book = self.market_buy if side == "buy" else self.market_sell
+        if g not in book and len(book) >= STALL_GOODS_MAX:
             return
-        what = dict(rec["clauses"][i]["what"])
-        g = PAID_GOOD.get(d.get("action"))
+        book[g] = unit
+        if tick is not None:
+            self.market_tick = tick
+
+    def _receipt_plan(self, e: dict, d: dict):
+        """A receipt may tell a stall price (a stall buy or sell that went through) or that a work source had no room.
+        One that says so but is not what the engine writes is dropped whole (None: nothing applies, its id is not
+        remembered, so a corrected one with the same id still lands); any other receipt is of no use here and applies
+        as nothing (a work receipt that is neither a refusal for no room nor a success included)."""
+        act, a, ok, tick = d.get("action"), e.get("actor"), d.get("ok"), e.get("tick")
+        if not (act is None or isinstance(act, str)) or not (ok is None or type(ok) is bool):
+            return None  # a receipt names its action in a string and says whether it went through with a bool
+        if ok is True and act in STALL_BUY_ACTIONS:
+            p = self._stall_parse(d, "buy", multi=act == "stall_buy")
+            return None if p is None else (lambda: self._stall_set(tick, "buy", p))
+        if ok is True and act == "sell_at_stall":
+            p = self._stall_parse(d, "sell")
+            return None if p is None else (lambda: self._stall_set(tick, "sell", p))
+        if act == "work_at":
+            why = d.get("why")
+            if ok is False and not (why is None or isinstance(why, str)):
+                return None
+            refused = ok is False and why == "no room"
+            if not (refused or ok is True):
+                return lambda: None  # too far, not enough, a wrong source...: nothing to show
+            if not safe_id(a) or (refused and tick is None):
+                return None
+            known = not self.by_id or a in self.by_id  # resolved now: an actor off the roster changes nothing
+            src, kind = d.get("source"), d.get("kind")
+            if refused and not ((src is None or safe_id(src)) and (kind is None or (
+                    isinstance(kind, str) and KIND_RE.fullmatch(kind)))):
+                return None  # a source or a kind that is not what the engine names: the refusal is not shown half-told
+            busy = {"kind": kind, "source": src, "tick": tick}
+            if not known:
+                return lambda: None
+            if ok is True:
+                return lambda: self.work_busy.pop(a, None)
+            return lambda: self.work_busy.__setitem__(a, busy)
+        return lambda: None
+
+    def market(self) -> dict | None:
+        """The goods stall's last seen buy price and sell payout per good, or None before any receipt told one."""
+        if not (self.market_buy or self.market_sell):
+            return None
+        out = {"buy": dict(sorted(self.market_buy.items())), "sell": dict(sorted(self.market_sell.items()))}
+        if self.market_tick is not None:
+            out["as_of"] = self.market_tick
+        out["note"] = "last prices seen at the stall: buy = what you pay, sell = what the stall pays you"
+        return out
+
+    @staticmethod
+    def _paid_good(d: dict, what: dict):
+        """The good a payment receipt hands over: the give's own (PAID_GOOD), else the one good of the clause that the
+        receipt's `gives` or its own keys name, else the only one of food and coin it names; None when it names none."""
+        g = PAID_GOOD.get(d["action"]) if isinstance(d.get("action"), str) else None
         if g is None and isinstance(d.get("gives"), dict):
-            hits = [k for k, v in d["gives"].items() if k != "things" and isinstance(v, int) and v > 0 and k in what]
+            hits = [k for k, v in d["gives"].items() if k != "things" and type(v) is int and v > 0 and k in what]
             if len(hits) == 1:
                 g = hits[0]
         if g is None:
@@ -1304,10 +1675,83 @@ class Observer:
         if g is None:
             named = {"food", "coin"} & set(d)
             g = next(iter(named)) if len(named) == 1 else None
-        if g is None:
-            return
-        what[g] = what.get(g, 0) - d["pays"]
-        rec["clauses"][i]["what"] = {x: n for x, n in what.items() if n > 0}
+        return g
+
+    @staticmethod
+    def _counts_ok(d: dict, g) -> bool:
+        """The goods counts a payment receipt shows, wherever they sit, are what the engine writes: its own `food`,
+        `coin` and the paid good's key (when present and not null) a plain whole number (a bool, a string, an infinity
+        or a negative is not one), and `gives` (when present) a dict of counts, with `things` a list of item ids."""
+        for k in ("food", "coin", g):
+            if k is not None and d.get(k) is not None and not safe_id(d[k]):
+                return False
+        gives = d.get("gives")
+        if gives is None:
+            return True
+        if not isinstance(gives, dict):
+            return False
+        for k, n in gives.items():
+            if clean_str(k, 40) is None:
+                return False
+            if k == "things":
+                if not isinstance(n, list) or len(n) > WHAT_THINGS_MAX or not all(safe_id(i) for i in n):
+                    return False
+            elif not safe_id(n):
+                return False
+        return True
+
+    def _pay_plan(self, e: dict, d: dict):
+        """part B: a give paid toward a clause (a receipt's `toward`, [contract, clause]) owes `pays` of its good less
+        (asiimov.contracts._left, invariants.Debts); a count paid in full is left out. The engine writes `toward`
+        and `pays` together on a give that went through (Contracts._pay: ok True, `to` the one it paid, its count of the
+        good n, pays = min(n, what the clause still owes of the good), the clause one its giver owes that one, picked
+        only while it owes some of that good, so 1 <= pays <= n and pays <= what is owed). So all of it must be what
+        the engine writes: `ok` True; `toward` and `pays` plain whole numbers (a bool is not one); every count the
+        receipt shows (the give's own, or under `gives`) a plain whole number, the paid good's present when the give
+        is a give_food or give_coin; `to` (when named) the clause's creditor and the actor (when named) its debtor,
+        where the clause is known here; and `pays` exactly min(moved, owed) where both are known (else no more than
+        either that is). None when any of that fails, which drops the whole event (no effect, id not remembered, so a
+        corrected one with the same id lands); else a callable that applies the payment, a no-op when it reaches no
+        clause here (an unknown contract, a clause or good it can't name)."""
+        tw, pays = d.get("toward"), d.get("pays")
+        if not (isinstance(tw, list) and len(tw) == 2 and all(safe_id(x) for x in tw) and safe_id(pays)) or pays < 1:
+            return None
+        if d.get("ok") is not True:
+            return None  # a payment is a give that went through (a refused one carries no toward)
+        for who in (d.get("to"), e.get("actor")):
+            if who is not None and not safe_id(who):
+                return None
+        rec = self.contracts.get(tw[0])
+        i = tw[1]
+        reach = rec is not None and 0 <= i < len(rec["clauses"])
+        clause = rec["clauses"][i] if reach else None
+        what = dict(clause["what"]) if reach else {}
+        g = self._paid_good(d, what)
+        if not self._counts_ok(d, g):
+            return None
+        if reach:
+            for who, owner in ((d.get("to"), clause.get("to")), (e.get("actor"), clause.get("by"))):
+                if who is not None and owner is not None and who != owner:
+                    return None  # paid to, or by, someone the clause is not between
+        if g is not None and g != "things":
+            gives = d.get("gives")
+            moved = d.get(g)
+            if moved is None and isinstance(gives, dict):
+                moved = gives.get(g)
+            if moved is None and d.get("action") in PAID_GOOD:
+                return None  # a give_food or give_coin always says how much it moved
+            owes = what.get(g, 0) if reach and type(what.get(g, 0)) is int else None
+            if moved is not None and pays > moved:
+                return None  # more counted than the receipt shows handed over
+            if owes is not None and pays > owes:
+                return None  # more counted than the clause owes of it
+            if moved is not None and owes is not None and pays != min(moved, owes):
+                return None  # the engine counts all it can: a give of 2 against 2 owed pays 2
+        if not reach or g is None or g == "things" or type(what.get(g, 0)) is not int:
+            return lambda: None
+        what[g] = what.get(g, 0) - pays
+        left = {x: n for x, n in what.items() if x == "things" or n > 0}
+        return lambda: clause.__setitem__("what", left)
 
     def _clause_place(self, c: dict) -> str:
         """Where a clause's meeting or delivery sits in words (sim_twoway.tw_x): map place or owner's home."""
@@ -1394,10 +1838,11 @@ class Observer:
         ill_self = aid in self.sick
         ill_kin = sorted((m for m, f in self.member_of.items() if f == fid and m != aid and m in self.sick), key=lambda m: (m in self.dosed, m)) if fid is not None else []
         if ill_self:
-            facts.append("sick today")
+            facts.append("sick today — took a remedy, recovering" if aid in self.dosed else "sick today")
             tags.append("sick")
         elif ill_kin:
-            facts.append(f"{nm(ill_kin[0])} in their family is sick")
+            facts.append(f"{nm(ill_kin[0])} in their family is sick"
+                         + (" — took a remedy, recovering" if ill_kin[0] in self.dosed else ""))
             tags.append("kin_sick")
         dl = self.last_deal.get(aid)
         if dl is not None and isinstance(dl[0], int) and dl[0] // TICKS_PER_DAY == day:
@@ -1419,10 +1864,17 @@ class Observer:
         you = self._you(aid, now, place, asleep, me.get("route_to"), near_ids, open_, fid, burned, dl, tk, nm, sleepers,
                         ill_self, ill_kin)
         stakes = you[1:]
-        return {"id": aid, "name": v.get("name"), "role": v.get("role"), "awake": bool(me) and not asleep,
-                "place": place, "where": where, "company": company, "near": [nm(o) for o in near_ids[:4]],
-                "tags": tags, "facts": facts, "line": " · ".join([where, *facts][:4]),
-                "hook": stakes[0] if stakes else you[0], "you": " ".join(you[:3])}
+        out = {"id": aid, "name": v.get("name"), "role": v.get("role"), "awake": bool(me) and not asleep,
+               "place": place, "where": where, "company": company, "near": [nm(o) for o in near_ids[:4]],
+               "tags": tags, "facts": facts, "line": " · ".join([where, *facts][:4]),
+               "hook": stakes[0] if stakes else you[0], "you": " ".join(you[:3])}
+        wb = self.work_busy.get(aid)
+        if wb is not None and isinstance(wb.get("tick"), int) and 0 <= now - wb["tick"] <= WORK_BUSY_TICKS:
+            kind = wb.get("kind")
+            out["work_busy"] = {"kind": kind, "source": wb.get("source"), "tick": wb["tick"],
+                                "text": f"No room at that {kind if isinstance(kind, str) else 'source'} when they last tried"
+                                        " — try another or wait for a spot."}
+        return out
 
     def _you(self, aid, now, place, asleep, route_to, near_ids, open_, fid, burned, dl, tk, nm, sleepers=0,
              ill_self: bool = False, ill_kin: list[int] | None = None) -> list[str]:
@@ -1607,6 +2059,9 @@ class Gateway:
                 "who": who,
             },
         }
+        mk = ob.market() if ob is not None and hasattr(ob, "market") else None
+        if mk is not None:
+            out["market"] = mk
         if vis is not None:
             n = len(vis.worlds)
             out["worlds"] = {"active": n, "max": vis.max_worlds, "full": n >= vis.max_worlds}
@@ -1685,7 +2140,7 @@ class Gateway:
         elif path == "/ws" and req.method == "GET":
             await self._ws(reader, writer, req)
         elif path == "/api/status":
-            body = json.dumps(self.status(req.headers)).encode()
+            body = dumps_status(self.status(req.headers))
             await self._respond(writer, 200, {"Content-Type": "application/json", "Cache-Control": "no-store"},
                                 body, head_only)
         elif path.startswith("/art/"):
@@ -2017,6 +2472,8 @@ button.spot.active .who{border-bottom-color:#ffffff}
 #anyone{font-size:13px;color:var(--dim);cursor:pointer;margin-left:6px}
 #anyone:hover{color:#ffffff}
 #situation:empty{display:none}
+#market{max-width:680px;font-size:13px;line-height:1.4;color:rgba(255,255,255,.75)}
+#market:empty{display:none}
 #who{width:20px;height:20px;padding:0;color:transparent;opacity:.62;cursor:pointer;
 background:linear-gradient(45deg,transparent 50%,rgba(255,255,255,.85) 50%) 4px 8px/5px 5px no-repeat,
  linear-gradient(315deg,transparent 50%,rgba(255,255,255,.85) 50%) 9px 8px/5px 5px no-repeat;
@@ -2083,6 +2540,7 @@ button.spot canvas{width:56px;height:56px}}
 <div class="roster">
 <div class="spotbox hidden" id="spotbox"><div id="spots"></div></div>
 <div class="meta" id="pick"><span id="situation"></span><label for="who" id="anyone" class="hidden">or anyone</label><select id="who" class="hidden" aria-label="choose villager"></select><input id="whonum" class="hidden" type="number" min="0" step="1" aria-label="villager number"><span id="pinned" class="hidden"></span></div>
+<div class="meta" id="market"></div>
 <p class="hidden" id="mobile">Best played with a keyboard.</p>
 </div>
 <div class="act"><span id="why"></span><button id="enter" disabled>Enter Village</button></div>
@@ -2207,6 +2665,7 @@ function render(s) {
     show($("whonum"), true); show($("who"), false); show($("pinned"), false);
   }
   spotlight(s, g);
+  marketNote(s);
   for (const b of $("spots").children) b.disabled = full;
   let why = "";
   if (!live) why = "Offline";
@@ -2231,6 +2690,19 @@ function situate(s, id) {
   const w = who[String(id)];
   const said = w && typeof w.you === "string" ? w.you : "";
   if (said) box.appendChild(document.createTextNode(" — " + said));
+  // a refusal from a full work source, from the engine's own receipt (absent unless they were just turned away)
+  const busy = w && w.work_busy && typeof w.work_busy.text === "string" ? w.work_busy.text : "";
+  if (busy) box.appendChild(document.createTextNode((said ? " " : " — ") + busy));
+}
+function marketNote(s) {
+  // the goods stall's last seen prices, from receipts (absent until one went through): what you pay / what it pays you
+  const m = s && s.market, box = $("market");
+  box.textContent = "";
+  if (!m || typeof m !== "object") return;
+  const buy = m.buy && typeof m.buy === "object" ? m.buy : {}, sell = m.sell && typeof m.sell === "object" ? m.sell : {};
+  const c = (n) => (Number.isInteger(n) ? n + "c" : "–");
+  const parts = Array.from(new Set([...Object.keys(buy), ...Object.keys(sell)])).sort().map((g) => g + " " + c(buy[g]) + " / " + c(sell[g]));
+  if (parts.length) box.textContent = "Stall prices, buy / it pays you: " + parts.join(", ");
 }
 let spotKey = null;
 function mark(id) {
