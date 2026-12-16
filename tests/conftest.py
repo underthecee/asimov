@@ -59,7 +59,7 @@ def no_engine_153(monkeypatch):
 
     monkeypatch.setattr(SW, "_bed_for", lambda a, now, free_id=None: a["sleep_tick"])
     monkeypatch.setattr(S.Sim, "_answer_agenda", lambda self, a, view, sp: True)
-    monkeypatch.setattr(S.Sim, "_player_source_work", lambda self, step: False)
+    monkeypatch.setattr(S.Sim, "_player_source_work", lambda self, a, step: False)
     monkeypatch.setattr(S.Sim, "_use_source_spot", lambda self, a: True)
     monkeypatch.setattr(S.Sim, "_socialize_here", lambda self, a, step: False)
     monkeypatch.setattr(ST, "NOTHING_CHANGES", old_nothing)

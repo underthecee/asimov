@@ -402,8 +402,10 @@ def test_player_work_action_works_own_source_while_passive_presence_stays_idle(t
     while farmer["place"] != "field":
         assert check.step() == []
 
-    # Standing passively at field produces nothing (`_possessed` without `step["do"] == "work"`).
+    # Standing passively at field produces nothing (`_possessed` without a player `override` work step).
     food0, coin0, prog0 = farmer["inv"]["food"], farmer["inv"]["coin"], farmer["work_progress"]
+    assert sim._player_source_work(farmer, {"do": "work", "target": None}) is False
+    assert sim._source_now(farmer, {"do": "work", "target": None}, True) == (True, None)
     ev0 = len(sim.events)
     for _ in range(10):
         assert check.step() == []
@@ -473,6 +475,42 @@ def test_player_work_action_works_own_source_while_passive_presence_stays_idle(t
     assert state_violations(wsim) == []
     wsim.finish()
     assert replay(wsim.events).state_hash() == wsim.state_hash()
+
+    # Non-free legacy hold (`hold_free=False`): an idle held body's own `mind` work step is NOT player source work.
+    class DeliberateWorkMind(Play153Mind):
+        def decide(self, req):
+            if req.kind == "deliberate":
+                return MindReply(
+                    json.dumps({"action": "work", "target": None, "reason": "tend crops", "goal": "", "then": []}),
+                    "script", {}, "stop",
+                )
+            return super().decide(req)
+
+    lsim = persist.start(
+        str(tmp_path / "legacy_hold"), 31, 25,
+        DeliberateWorkMind(), "id", {}, days=2, **core_v2_stakes(hold_free=False, living=False),
+    ).sim
+    lck = Checker(lsim)
+    while lsim.state["tick"] < 48:
+        assert lck.step() == []
+    lf = next(a for a in lsim.state["agents"] if a["role"] == "farmer" and not a["asleep"])
+    assert lck.step([{"kind": "possess", "agent": lf["id"]}]) == []
+    assert lck.step([{"kind": "act", "action": "go_to", "place": "field"}]) == []
+    while lf["place"] != "field":
+        assert lck.step() == []
+    assert lck.step([{"kind": "fire", "family": lf["family"]}]) == []
+    mind_step = None
+    for _ in range(8):
+        assert lck.step() == []
+        step = lf["override"]
+        if step is not None and step["do"] == "work" and lsim.events[step["event"]].origin == "mind":
+            mind_step = step
+            break
+    assert mind_step is not None
+    assert lsim._player_source_work(lf, mind_step) is False
+    assert lsim._source_now(lf, mind_step, True) == (True, None)
+    lsim.finish()
+    assert replay(lsim.events).state_hash() == lsim.state_hash()
 
 
 def test_player_work_when_all_sources_full_waits_without_evicting(tmp_path):
@@ -604,6 +642,62 @@ def test_consolidated_memory_parses_sections_after_empty_heading():
 # Pillar 4: Grounding wording, schema budget, crash-resume & no_engine_153
 # ---------------------------------------------------------------------------
 
+def test_declare_answer_schema_is_never_clipped_without_agenda(tmp_path):
+    line = "Will you meet me at the plaza at 15:00 today?"
+    rd = _deal_read("proposes", by="both", what="meeting", quote=line)
+    rd.update(where="the plaza", day="today", hour="15")
+    mind = Play153Mind(interprets={line: rd})
+    sim = persist.start(str(tmp_path / "b1"), 17, 25, mind, "id", {}, days=2, **core_v2_stakes(living_who=1)).sim
+    check = Checker(sim)
+    while sim.state["tick"] < 48:
+        assert check.step() == []
+
+    # Unit check: heavy declare schema stays completely unclipped when agenda=None.
+    who_cfg = sim._life()["who"]
+    living_ids = set(range(len(sim.state["agents"]))) if who_cfg == "all" else set(who_cfg)
+    non_living = next(o for o in sim.state["agents"] if o["id"] != 0 and o["id"] not in living_ids)
+    heavy = M.schema_text(
+        answer=True, gives=True, tell=True,
+        states=[["A's message", "told"]], agenda=None, declare={"actions": True},
+    )
+    prompt, _ = M.assemble_prompt(
+        non_living, sim.state, "answer", "now",
+        gives=True, tell=True, states=[["A's message", "told"]],
+        agenda=None, declare={"actions": True},
+    )
+    assert prompt.split("\n\n", 1)[0] == heavy
+    assert prompt.startswith("# How you act\n")
+    assert "For kind=answer: " in prompt and '"action":"none|come"' in prompt
+    assert M.ANSWER_NOTE in prompt
+
+    # Live repro (`core_v2_stakes(living_who=1)`, answering villager is non-living -> no agenda in view).
+    assert check.step([{"kind": "possess", "agent": 0}]) == []
+    assert check.step([{"kind": "act", "action": "go_to", "place": "plaza"}]) == []
+    while sim.state["agents"][0]["place"] != "plaza":
+        assert check.step() == []
+    while not any(
+        o["id"] != 0 and o["id"] not in living_ids and o["role"] != "child" and not o["asleep"]
+        and o["place"] == "plaza" and o["sleep_tick"] >= 16 * 6
+        for o in sim.state["agents"]
+    ):
+        assert check.step() == []
+    target = next(
+        o for o in sim.state["agents"]
+        if o["id"] != 0 and o["id"] not in living_ids and o["role"] != "child" and not o["asleep"]
+        and o["place"] == "plaza" and o["sleep_tick"] >= 16 * 6
+    )
+    n0 = len(mind.seen_answers)
+    assert check.step([{"kind": "act", "action": "say", "target": target["id"], "text": line}]) == []
+    for _ in range(4):
+        assert check.step() == []
+    ans = next(r for r in mind.seen_answers[n0:] if r.agent_id == target["id"] and f'said to you: "{line}"' in r.prompt)
+    assert "actions" in (ans.view.get("declare") or {})
+    assert "agenda" not in ans.view
+    assert ans.prompt.startswith("# How you act\n")
+    assert 'For kind=answer: {"action":"none|come"' in ans.prompt
+    assert M.ANSWER_NOTE in ans.prompt
+
+
 def test_pillar4_wording_budgets_crash_resume_and_no_engine_153(tmp_path, request):
     assert ENGINE_VERSION == "153"
 
@@ -622,14 +716,16 @@ def test_pillar4_wording_budgets_crash_resume_and_no_engine_153(tmp_path, reques
 
     # interpret_prompt non-legacy classifies errand offers as chat, while legacy omits it.
     ip_live = I.interpret_prompt(
-        "Rode", "Rodelu", "I could go see to the field for you.", [], [], "Day 1, 08:00", ["plaza", "field"], 8, deals=True
+        "Rode", "Rodelu", "I'll go check on the crops for you.", [], [], "Day 1, 08:00", ["plaza", "field"], 8, deals=True
     )
     ip_legacy = I.interpret_prompt(
-        "Rode", "Rodelu", "I could go see to the field for you.", [], [], "Day 1, 08:00", ["plaza", "field"], 8,
+        "Rode", "Rodelu", "I'll go check on the crops for you.", [], [], "Day 1, 08:00", ["plaza", "field"], 8,
         deals=False, legacy=True,
     )
-    assert "I could go see to the field for you" in ip_live and "is chat, not promises of a visit." in ip_live
-    assert "is chat, not promises of a visit." not in ip_legacy
+    errand_head = "Offering to go work, tend a field or woods, or run an errand on someone's behalf"
+    errand_rule = '("I could go see to the field for you", "I\'ll check the woods") is chat, not promises of a visit.'
+    assert errand_head in ip_live and errand_rule in ip_live
+    assert errand_head not in ip_legacy and errand_rule not in ip_legacy
 
     # ANSWER_NOTE keeps schema budget <= SECTION_BUDGETS["schema"] and omits forbidden keys.
     for forbidden in ("tell", "gives", '"action"'):
@@ -699,5 +795,5 @@ def test_pillar4_wording_budgets_crash_resume_and_no_engine_153(tmp_path, reques
         "Rode", "Rodelu", "hi", [], [], "Day 1, 08:00", ["plaza"], 8, deals=True
     )
     assert SW._bed_for({"sleep_tick": 100, "id": 0}, 200, free_id=0) == 100
-    assert w1.sim._player_source_work({"do": "work"}) is False
+    assert w1.sim._player_source_work(w1.sim.state["agents"][0], {"do": "work"}) is False
     assert w1.sim._socialize_here(w1.sim.state["agents"][0], {"do": "socialize", "target": None}) is False
