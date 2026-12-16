@@ -54,7 +54,8 @@ ANSWER_NOTE = ("\nKeep says brief (under 140 chars, main point first). Unless a 
                " When asked for news or making small talk, share a real concern, shortage, rumor, or opinion"
                " from your notes rather than saying all is steady."
                " Only thank or credit them for gifts or deeds recorded in your notes, not mere talk."
-               " Check Here before speaking: anyone listed in Here is right here now; never say you haven't seen them.")
+               " Check Here before speaking: anyone listed in Here is right here now; never say you haven't seen them."
+               " Unless a booking or deal option is shown below, do not agree to or promise a future trade or delivery.")
 DECIDE_LINE = 'For kind=decide: {"answer":"yes|no"}'
 # think-1: the private decision thinks first; the engine reads only `answer`.
 THINK_DECIDE_LINE = 'For kind=decide: {"thought":"...","answer":"yes|no"}'

@@ -16,7 +16,7 @@ from .sim_living import shown as living_shown
 # The per-tick view's keys, as the spec lists them. A new field needs a spec line, and bar 5 checks this.
 VIEW_KEYS = ("tick", "place", "route", "pos", "activity", "asleep", "hunger", "food", "coin", "plan", "recent",
              "present", "kin", "market_food", "occasion", "offer", "cooldown_until", "food_price", "intent", "asks",
-             "seen", "things", "carried", "goods", "need", "half_pace", "sick", "prices", "sell_prices", "stall",
+             "seen", "things", "carried", "goods", "need", "half_pace", "sick", "dosed", "prices", "sell_prices", "stall",
              "sources", "work", "work_waiting", "wear")
 PUBLIC = frozenset({"fire"})            # events the whole village sees
 NAMES = ("with", "to", "target", "household")  # data fields that name the villager an event is about
@@ -249,6 +249,7 @@ def view(sim, aid: int) -> dict:
         ill = st.get("sick", {}).get("ill", {}).get(str(aid))
         out["need"] = [sim._good_of(n) for n in sim._trade_needs(a) if sim._lacks(a, n)]
         out["sick"] = 0 if ill is None else max(1, -(-(ill - tick) // TICKS_PER_DAY))
+        out["dosed"] = ill is not None and str(aid) in st.get("sick", {}).get("dosed", {})
         out["half_pace"] = bool(out["need"]) or ill is not None
         worn = {g: 100 - a.get("wear", {}).get(g, 0) * 100 // (row["lasts"] * EFFORT)  # step 3a: the life left in the
                 for g, row in sorted(sim._wear().items())                              # one in hand, in a hundred

@@ -6,7 +6,7 @@ import json
 import random
 from concurrent.futures import Future
 
-from asiimov.interpret import (FIELDS, INTERPRET_LINE, INTERPRET_REPLY, NO_PLACE, OFF_LIST, interpret_prompt,
+from asiimov.interpret import (ALSO_FIELD, FIELDS, INTERPRET_LINE, INTERPRET_REPLY, NO_PLACE, OFF_LIST, interpret_prompt,
                                interpret_read, interpret_schema, places, resolve_day, standing_words)
 from asiimov.llm import READING_KINDS, FIRST_KINDS, LANE_KINDS, schema_for
 from asiimov.minds import MindReply
@@ -42,8 +42,10 @@ def test_the_prompt_lists_both_homes_and_the_schema_takes_only_listed_values():
     where = places("Mira Dunne", "Tod Harrow")
     assert where[-4:] == ["Mira Dunne's home", "Tod Harrow's home", NO_PLACE, OFF_LIST]
     schema = interpret_schema(where)
-    assert list(schema["properties"]) == list(FIELDS) and schema["required"] == list(FIELDS)
+    assert list(schema["properties"]) == [*FIELDS, ALSO_FIELD] and schema["required"] == [*FIELDS, ALSO_FIELD]
     assert schema["properties"]["where"]["enum"] == where
+    legacy_schema = interpret_schema(where, legacy=True)
+    assert list(legacy_schema["properties"]) == list(FIELDS)
     p = interpret_prompt("Mira Dunne", "Tod Harrow", "meet me at 6pm in the woods?", [("Tod Harrow", "Hello.")],
                          [], "Day 2, 14:20", where, 14)
     assert 'Mira Dunne says to Tod Harrow: "meet me at 6pm in the woods?"' in p and "now, right away or at once is 14" in p

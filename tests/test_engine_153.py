@@ -699,7 +699,7 @@ def test_declare_answer_schema_is_never_clipped_without_agenda(tmp_path):
 
 
 def test_pillar4_wording_budgets_crash_resume_and_no_engine_153(tmp_path, request):
-    assert ENGINE_VERSION == "153"
+    assert int(ENGINE_VERSION) >= 153
 
     # NOTHING_CHANGES preserves coherent-presence guard AND adds anti-thank-unreceived-gift wording.
     assert "Do not claim you handed over coin, food, or goods, or that a deal is settled." in NOTHING_CHANGES

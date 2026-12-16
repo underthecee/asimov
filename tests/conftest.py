@@ -3,7 +3,7 @@ import pytest
 
 @pytest.fixture
 def days_from_0(monkeypatch, days_at_landing, tail_clip, met_by_record, no_record_lines, no_lately,
-                no_playtest_v3, no_displaced, no_engine_143, no_engine_153, no_engine_152, no_engine_151,
+                no_playtest_v3, no_displaced, no_engine_143, no_engine_154, no_engine_153, no_engine_152, no_engine_151,
                 no_engine_150, no_engine_149, no_engine_148, no_engine_147, no_engine_146):
     """Until contract-1b the engine's words named the world's first day "Day 0"; from it on, "Day 1"
     (claims.FIRST_DAY). That moved every prompt and so every log. A test that pins an earlier engine's bytes asks
@@ -29,7 +29,79 @@ def no_engine_143(monkeypatch):
 
 
 @pytest.fixture
-def no_engine_153(monkeypatch):
+def no_engine_154(monkeypatch):
+    """Before 154: say-back asks stood ASK_WAIT_TICKS, 'Yes. I promise ...' was shape, readings had no `also`,
+    unheld turns kept raw words/aims/relays, side workers stayed on full sources without work_waiting/sell_prices,
+    ANSWER_NOTE omitted future-barter warnings, and 2C care/presence/cut naturalness rules were off."""
+    from asiimov import (
+        claims as C,
+        interpret as I,
+        memory as M,
+        sim as S,
+        sim_living as SL,
+        sim_twoway as SW,
+    )
+    from asiimov.sim_base import ASK_WAIT_TICKS
+
+    # 2A restorations (must apply before no_engine_153 copies UNHELD_ANSWER)
+    main_shape = (
+        " Nothing binding was recorded from that line; nothing changes hands and no deal or promise was made."
+        " Tell them plainly nothing is set yet: do not agree to a trade, accept a promise, say you will wait"
+        " for it, or hand anything over; settle priced trades now in person, or state a simple delivery or"
+        " meeting with a clear time and place."
+    )
+    main_unsure = (
+        " Nothing binding was recorded from that line; nothing changes hands and no deal or new promise was made."
+        " You did NOT hand over any food, coin, or goods: tell them nothing is set yet, and do not accept a promise,"
+        " say you will wait for it, or say you are handing anything over, lending, or agreeing to a deal."
+    )
+    main_slot = (
+        " No promise or meeting holds from that line; tell them plainly you cannot hold them to it, "
+        "and do not accept it or say you expect or will wait for it."
+    )
+    old_unheld = {k: v for k, v in SW.UNHELD_ANSWER.items() if k != "mixed"}
+    old_unheld.update(shape=main_shape, unsure=main_unsure,
+                      **{k: main_slot for k in ("place", "day", "past", "late", "asleep", "away", "count")})
+    monkeypatch.setattr(SW, "SAYBACK_WAIT_TICKS", ASK_WAIT_TICKS)
+    monkeypatch.setattr(SW, "tw_answer_shape", lambda read: read["answer"] != "none")
+    monkeypatch.setattr(I, "ALSO", None)
+    monkeypatch.setattr(SW, "tw_attaches", lambda talk, reading: "act" in reading)
+    monkeypatch.setattr(SW.TwoWay, "_tw_unheld_turn", lambda self, view: False)
+    monkeypatch.setattr(SW.TwoWay, "_tw_relays_unheld", lambda self, claim: False)
+    monkeypatch.setattr(SW, "UNHELD_ANSWER", old_unheld)
+    monkeypatch.setattr(S, "UNHELD_ANSWER", old_unheld)
+
+    # 2B restorations
+    yields = S.Sim._yields
+    monkeypatch.setattr(
+        S.Sim, "_yields",
+        lambda self, i, a, r: not self._possessed(a) and yields(self, i, a, r),
+    )
+    monkeypatch.setattr(S.Sim, "_pack_full_for", lambda self, a, kind: False)
+    monkeypatch.setattr(S.Sim, "_stall_quotes", lambda self, prices, a: prices)
+
+    # 2C restorations
+    monkeypatch.setattr(C, "CLEAN_CUT", False)
+    monkeypatch.setattr(M, "ANSWER_NOTE", M.ANSWER_NOTE.partition(" Check Here")[0])
+    monkeypatch.setattr(SL, "TURN_HOOK_NOTE", SL.TURN_HOOK_NOTE.partition(" Check Here")[0])
+    monkeypatch.setattr(M, "PASS_NOTE", "")
+    monkeypatch.setattr(M, "HEARD_NOTE", "")
+    for name in ("_note_dose_care", "_note_remedy_handover", "_note_remedy_deal", "_scan_remedy_deals"):
+        monkeypatch.setattr(S.Sim, name, lambda *args: None)
+    monkeypatch.setattr(S.Sim, "_dose_giver_note", lambda self, a: f"gave {a['name']} my remedy for the sickness")
+    monkeypatch.setattr(S.Sim, "_life_sick_status", lambda self, a: "")
+    monkeypatch.setattr(S.Sim, "_sick_detail_status", lambda self, a: "")
+    monkeypatch.setattr(
+        S.Sim,
+        "_learn_sick_note",
+        lambda self, y, x, data: f"saw that {x['name']} is sick"
+        if data["how"] == "seen"
+        else f"heard from {self.state['agents'][data['by']]['name']} that {x['name']} is sick",
+    )
+
+
+@pytest.fixture
+def no_engine_153(monkeypatch, no_engine_154):
     """Before 153: `_bed_for` returned raw `sleep_tick`, `dialogue_deal` yes quotes offered `agenda`, player
     `work` stayed idle in `make-work-real`, `_use_source_spot` wasn't separated from `Movement.pos`, player
     `socialize` always walked to `plaza`, and prompts omitted errand-offer chat / unreceived-gift grounding."""
@@ -310,6 +382,7 @@ def before_139(request):
     if request.param:
         request.getfixturevalue("no_displaced")
         request.getfixturevalue("no_engine_143")
+        request.getfixturevalue("no_engine_154")
         request.getfixturevalue("no_engine_153")
         request.getfixturevalue("no_engine_152")
         request.getfixturevalue("no_engine_151")

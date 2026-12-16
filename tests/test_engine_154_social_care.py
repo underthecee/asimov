@@ -1,7 +1,7 @@
 """Engine 154. What a household knows, what others witness, and what a speaker can pass on."""
 import pytest
 
-from asiimov import claims, memory, persist, sim_living
+from asiimov import claims, inhabitant, memory, persist, sim_living
 from asiimov.invariants import Checker, claim_violations, relay_violations, state_violations, voice_violations
 from asiimov.minds import StubMind
 from asiimov.replay import replay
@@ -349,3 +349,46 @@ def test_no_engine_154_social_care_restores_legacy_behavior(village, monkeypatch
     assert notes == (memory.ANSWER_NOTE, memory.PASS_NOTE, memory.HEARD_NOTE, sim_living.TURN_HOOK_NOTE)
     assert all(getattr(Sim, name) is method for name, method in original.items())
     assert sim._life_sick_status(patient) == " Your recovery: already took a remedy, 2 days left."
+
+
+def test_inhabitant_view_dosed_flag(tmp_path):
+    plain = Sim(1, 10, StubMind())
+    assert "dosed" not in inhabitant.view(plain, 0)
+
+    run = persist.start(str(tmp_path / "v2"), 31, 25, StubMind(), **core_v2_stakes())
+    run.log.close()
+    sim = run.sim
+    sim.run_until(48)
+    aid = next(
+        a["id"] for a in sim.state["agents"]
+        if a["role"] != "child" and str(a["id"]) not in sim.state["sick"]["ill"]
+        and str(a["id"]) not in sim.state["sick"]["immune"]
+    )
+    a = sim.state["agents"][aid]
+    assert inhabitant.view(sim, aid)["dosed"] is False
+    sim._make_sick(a, [])
+    v = inhabitant.view(sim, aid)
+    assert v["sick"] >= 1 and v["dosed"] is False
+    a["inv"]["remedy"] = 1
+    sim._take_dose(a, a, "remedy")
+    v = inhabitant.view(sim, aid)
+    assert v["sick"] >= 1 and v["dosed"] is True
+    recover_at = sim.state["sick"]["ill"][str(aid)]
+    sim.run_until(recover_at + 1)
+    assert str(aid) not in sim.state["sick"]["ill"]
+    v = inhabitant.view(sim, aid)
+    assert v["sick"] == 0 and v["dosed"] is False
+
+
+def test_answer_note_future_barter_guard_and_schema_budget():
+    guard = "Unless a booking or deal option is shown below, do not agree to or promise a future trade or delivery."
+    assert guard in memory.ANSWER_NOTE
+    for forbidden in ("tell", "gives", '"action"'):
+        assert forbidden not in memory.ANSWER_NOTE
+    budget = memory.SECTION_BUDGETS["schema"]
+    for move in (False, True):
+        for gives in (False, True):
+            for tell in (False, True):
+                for states in ((), [("A's message", "told")], [("A's message", "told"), ("B's message", "told")]):
+                    text = memory.schema_text(answer=True, move=move, gives=gives, tell=tell, states=states)
+                    assert memory.tokens(text) <= budget
