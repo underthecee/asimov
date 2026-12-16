@@ -126,7 +126,7 @@ def _witnessed(at, line):
 
 
 def _observations(prompt, tick, view):
-    for section in prompt.split("\n\n"):
+    for section in re.split(r"\n\n+", prompt.lstrip("\n")):
         head, _, body = section.partition("\n")
         if head in ("# Now (answer)", "# Now (turn)"):
             speech = _SPEECH.search(body)
@@ -293,7 +293,7 @@ class ConsolidatedMemory:
 
     def recall(self, agent_id, tick, prompt, k=6):
         now = prompt.rsplit("\n\n# Now (", 1)[-1]
-        visible = "\n".join(s for s in prompt.split("\n\n") if s.startswith(("# Today\n", "# Now (")))
+        visible = "\n".join(s for s in re.split(r"\n\n+", prompt.lstrip("\n")) if s.startswith(("# Today\n", "# Now (")))
         speech = _SPEECH.search(now)
         cue = _terms(speech[2] if speech else now)
         with self._lock:

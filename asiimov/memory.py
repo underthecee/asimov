@@ -52,7 +52,8 @@ ANSWER_NOTE = ("\nKeep says brief (under 140 chars, main point first). Unless a 
                " stay and carry_on keep you here; do not ask to follow you elsewhere."
                " Never invent recipes or paid chores; use they/them if unsure."
                " When asked for news or making small talk, share a real concern, shortage, rumor, or opinion"
-               " from your notes rather than saying all is steady.")
+               " from your notes rather than saying all is steady."
+               " Only thank or credit them for gifts or deeds recorded in your notes, not mere talk.")
 DECIDE_LINE = 'For kind=decide: {"answer":"yes|no"}'
 # think-1: the private decision thinks first; the engine reads only `answer`.
 THINK_DECIDE_LINE = 'For kind=decide: {"thought":"...","answer":"yes|no"}'

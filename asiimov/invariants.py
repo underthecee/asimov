@@ -458,7 +458,8 @@ def _declared_contract(events, con):
             or read["where"] not in ans.data.get("declare", {}).get("where", ())):
         return False
     slots = tw_slots(agents[who], agents[to], read, ans.data.get("filed", ans.tick), con.tick,
-                     events[0].data["map"]["places"], stakes["contracts"].get("max_days", CONTRACT_DEFAULTS["max_days"]))
+                     events[0].data["map"]["places"], stakes["contracts"].get("max_days", CONTRACT_DEFAULTS["max_days"]),
+                     free_id=to if stakes.get("hold", {}).get("free") else None)
     c = d["clauses"][0]
     return (not isinstance(slots, str) and (c.get("place"), c.get("at"), c.get("due"), c.get("tw")) == slots
             and (c.get("by"), c.get("to"), c.get("kind"), c.get("what"), c.get("state")) == (who, to, "come", {}, "open"))
@@ -1159,15 +1160,17 @@ def _tw_terms(events, line, mind, listener, unified=False, allow_sleep=False):
         return None
     cfg = {**CONTRACT_DEFAULTS, **pop["stakes"]["contracts"]}
     goods = (*COUNTS, *pop["stakes"].get("goods", {}).get("items", ()))
-    clauses, r3 = tw_draft(o, w, rd, line.data["text"], line.tick, line.tick, world, cfg, True, goods, unified)
+    free_id = line.actor if pop.get("stakes", {}).get("hold", {}).get("free") else None
+    clauses, r3 = tw_draft(o, w, rd, line.data["text"], line.tick, line.tick, world, cfg, True, goods, unified,
+                           free_id=free_id)
     if isinstance(clauses, str):
         if allow_sleep and clauses in ("asleep", "away") and (
                 (rd["act"], rd["by"], rd["what"]) == ("proposes", "listener", "visit") or reciprocal_meeting(rd)):
             if tw_sleep_clash(w, o, rd, line.data["text"], line.tick, line.tick, world,
-                              clauses, reciprocal_meeting(rd)) is not None:
+                              clauses, reciprocal_meeting(rd), free_id=free_id) is not None:
                 return agents, rd, None, r3
         if allow_sleep and clauses == "terms" and reciprocal_meeting(rd):
-            if tw_untimed_meeting(w, o, rd, line.data["text"], line.tick, line.tick, world) is not None:
+            if tw_untimed_meeting(w, o, rd, line.data["text"], line.tick, line.tick, world, free_id=free_id) is not None:
                 return agents, rd, None, r3
         return None
     return agents, rd, clauses, r3

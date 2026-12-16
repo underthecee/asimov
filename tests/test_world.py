@@ -341,6 +341,7 @@ GOLDEN = {"1": "fa6d1e9898c97fe570590e1ad322d952375b2941c4828001b5ea933c6e4d369b
           "150": "2d4f531785506763ca524e8a3464a94bd36b3c337441d4c82b296c73948fdb76",  # trade-payment safety, one-way gift grounding & natural gossip pass (name only here)
           "151": "a5e8b09faceafa5648fb522520a95fa9406c2c4043a0a1a64500c092032839b2",  # gossip teller memory, family kin grounding, direct chip gift salience & market goods stock (name only here)
           "152": "986ea42cb210f9d9951804c9dd500c6237c0a341da9b0a97c9e6474da31d3b29",  # make-work-real in CORE_V2, Day-1 sickness/shortage hooks, compound offer guard & worn-tool memory (name only here)
+          "153": "22e291aac34d7a7a2caa8b6432415a4b04dbd60994bb7e4ebb64ae9afa882512",  # Day-2 free-body promise slots, player source work & stay-here socialize, trade-quote aim guard & truthful gift/deed grounding (name only here)
           "144": "c438035e3aaa7f3ca23f2e90e058dc95e0bd896d88718a96795a5e93b9716930",  # full-goods typed gifts, untimed co-visits, and zero-blindfold unified answer prompts (name only here)
           "138": "e64d58e27de9638c348f709f62987099e03db9fc26111e8140c4b9d50412dd0f",  # declare off: name only
           "137": "91cb82567c0cfd009bf26cefb1d3430ac3dba9606ff16335fe82a583bb5d4330",  # records off: name only
@@ -573,6 +574,20 @@ GOLDEN_CORE_V2 = {
                                "f3a3ea35034da25cb4547959c69e5a4611104b338cfef608c9ebbbb6edc99612"),
         "core-v2+records:no-declare": ("09cdbec7055a56c1dc4bd7ceb55a7987780d9df15f3baa8d1947291b81c15590",
                                        "9587ce18a1a3c3be1cd823bbafb27e4ba4c99ec9e66ac6bfddf3ad062784267b",
+                                       "85e0e04d74a713a19484e8113bf6a33c4b688a6d6fde1d5eae752c7c483f0f78"),
+    },
+    "153": {
+        "core-v2": ("1d1ef7f33940346b321911fc573973d604da9942be53c3cec23e4bd96eb71840",
+                    "de92df5eee7783814b638e9ce71a04e15a45c90dad06beb3553d469137bcd8b0",
+                    "777a113dc9dffa9ad82b1dea0d7d8ec815dd24aef736039fadb41291ee3a26bd"),
+        "core-v2+records": ("e60193ac75185dd1176c2a921e5509806a326414172254b95f3ed404cc96b622",
+                            "591cbe7de62f31a920fe5705e3f592f648b0238a642d13d7bef1704b01f85549",
+                            "8571768a2835bcb1efdf918988865b1594568f0752a5bb13ff649622fbc05257"),
+        "core-v2:no-declare": ("69374caff527c08a73eb9c01cb30169228028e424480fe614ce8832fa142abfa",
+                               "cf0d64d983fae04302459634354e24c48cb5ee1f81d9834a0a04a6397f753b46",
+                               "f3a3ea35034da25cb4547959c69e5a4611104b338cfef608c9ebbbb6edc99612"),
+        "core-v2+records:no-declare": ("6b701c0ba588b8103a7e21a505c07c92279e226ac6a19e45a6badf977883db71",
+                                       "283244ef50b399aac811eb5074a2e871d257fbc62c8639ec93863dd96b7465a4",
                                        "85e0e04d74a713a19484e8113bf6a33c4b688a6d6fde1d5eae752c7c483f0f78"),
     },
 }

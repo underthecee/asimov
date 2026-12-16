@@ -188,7 +188,9 @@ PROMISE, PROMISE_PRESSURE = "promise", 1000  # Phase 4 step 1 (contracts key `ca
 SICK_KIN = "sick_kin"
 LACK_GOOD = "lack_good"
 TURN_HOOK_NOTE = ("- If someone here can help with a real concern (sickness, missing tools or wood,"
-                  " a trade, or gossip you heard), bring it up directly in say.")
+                  " a trade, or gossip you heard), bring it up directly in say."
+                  " Only credit or thank someone for gifts or help shown in your notes, never for mere offers;"
+                  " if an intention was already settled in your notes, end it as done.")
 
 
 def kin_line(weights: dict) -> int:

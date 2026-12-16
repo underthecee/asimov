@@ -278,7 +278,7 @@ def test_sayback_off_log(before_139):
         step(sim, msg)
     # Engine 135 records trade terms and names the addressee in both answers even with sayback off.
     want = ("e2e4a198917e03af25c7a75a7bc6baedad9eaff1b0cf2ae227a285bfc5edb765" if before_139
-            else "9c7dcaab1b21e0c92c9c812926403924369f5336ff234ff452e7c4548ecbffe9")
+            else "54bd0e97d814d0c2929df120cffdeb3db1d21f52282fdd15241e9c2608b56329")
     assert log_digest_as(complete(sim), "135") == want
 
 

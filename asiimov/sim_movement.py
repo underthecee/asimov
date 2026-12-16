@@ -16,6 +16,10 @@ ACTIVITY_PLACE = {"socialize": "plaza", "shop": "market", "explore": "woods"}  #
 
 class Movement:
     # ------------------------------------------------------------------ where a body is: the map, reach and sight
+    def _use_source_spot(self, a: dict) -> bool:
+        """Whether a body at work on a source derives its tile beside the source (villagers only; held bodies match Bodies.tile)."""
+        return not self._possessed(a)
+
     def _dest(self, a: dict) -> str:
         """Where the agent is, or where it is walking to."""
         return a["route"]["to"] if a["route"] else a["place"]
@@ -43,7 +47,7 @@ class Movement:
                             (self.state["tick"] if t is None else t) - 1)
         if "at" in a:
             return list(a["at"])
-        if a.get("src") is not None and a["activity"] == "work":  # make-work-real: at work on a source, it stands
+        if self._use_source_spot(a) and a.get("src") is not None and a["activity"] == "work":  # make-work-real: at work on a source, it stands
             spot = self._source_spot(a)                             # at it (derived, as its slot is)
             if spot is not None:
                 return spot
