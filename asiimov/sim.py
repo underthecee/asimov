@@ -354,7 +354,8 @@ GIFT_ONE_WAY = " Nothing moved from you to {who}; do not claim you handed them a
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "152"  # make-work-real in CORE_V2, Day-1 sickness/shortage hooks, compound offer guard & tool-spent memory
+ENGINE_VERSION = "153"  # Day-2 free-body promise slots, player source work & stay-here socialize, trade-quote aim guard & truthful gift/deed grounding
+# 152 = make-work-real in CORE_V2, Day-1 sickness/shortage hooks, compound offer guard & tool-spent memory
 # 150 = trade-payment safety, one-way gift grounding & natural gossip pass
 # 149 = recent villager sightings, complete goods-user/pack grounding & unheld anti-waiting tail
 # 148 = departing living turns, role-grounded village goods, stay-here movement truth & concise replies
@@ -1112,7 +1113,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         # mind-wants (the shared agenda): a wanting villager answers knowing what it means to do, as its turns do
         aims = self._aims_block(a) if kind == "answer" and self._wanting(a) else ""
         agenda = None  # an empty offer still allows a private intention without a ledger side
-        if kind == "answer" and self._wanting(a) and self._persistent():
+        if kind == "answer" and self._wanting(a) and self._persistent() and self._answer_agenda(a, view, sp):
             agenda = view["agenda"] = self._aim_sides(a, {sp["name"]: sp["id"]}) if self._aim_on() else {}
         recall = recall_slot(a, self.state, self.events, kind, view)
         prompt, counts = assemble_prompt(a, self.state, kind, situation, actions=actions, recall=recall,
@@ -2150,6 +2151,21 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                     " while picking stay keeps you here to talk.")
         return ""
 
+    def _answer_agenda(self, a: dict, view: dict, sp: dict) -> bool:
+        """Do not offer a fresh unlinked intention on a live trade quote; keep agenda if an aim already exists for sp."""
+        buy = (view.get("typed") or {}).get("buy")
+        if buy and buy.get("move") in (DEAL_MOVE, BUY_MOVE) and buy.get("answers") == ["yes"] and "quote" in buy:
+            return any(x["who"] == sp["id"] for x in a["life"]["aims"])
+        return True
+
+    def _socialize_here(self, a: dict, step: dict) -> bool:
+        """A player-ordered `socialize` on a free-held body stays where it is when another awake villager is here."""
+        ev = step.get("event")
+        return (self._free(a) and step is a["override"] and ev is not None and self.events[ev].origin == "player"
+                and a["place"] is not None
+                and any(o["id"] != a["id"] and not o["asleep"] and o["place"] == a["place"]
+                        for o in self.state["agents"]))
+
     def _step_activity(self, a: dict, step: dict) -> tuple[str, str]:
         """What a step has the agent do, and where. Reads where its target is now (L2); no side effects."""
         do, t = step["do"], step["target"]
@@ -2173,6 +2189,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         if do == "avoid":
             return ("explore", ACTIVITY_PLACE["explore"]) if self._dest(self.state["agents"][t]) == a["home"] \
                 else ("home", a["home"])
+        if do == "socialize" and self._socialize_here(a, step):
+            return "socialize", a["place"]
         return do, self._place(a, do)
 
     def _act(self, a: dict):

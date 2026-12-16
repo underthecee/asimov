@@ -52,7 +52,8 @@ ANSWER_NOTE = ("\nKeep says brief (under 140 chars, main point first). Unless a 
                " stay and carry_on keep you here; do not ask to follow you elsewhere."
                " Never invent recipes or paid chores; use they/them if unsure."
                " When asked for news or making small talk, share a real concern, shortage, rumor, or opinion"
-               " from your notes rather than saying all is steady.")
+               " from your notes rather than saying all is steady."
+               " Only thank or credit them for gifts or deeds recorded in your notes, not mere talk.")
 DECIDE_LINE = 'For kind=decide: {"answer":"yes|no"}'
 # think-1: the private decision thinks first; the engine reads only `answer`.
 THINK_DECIDE_LINE = 'For kind=decide: {"thought":"...","answer":"yes|no"}'
@@ -792,7 +793,7 @@ def assemble_prompt(agent: dict, state: dict, kind: str, situation: str, edit=No
     # a cut there took "# Now", the time, the place and the holdings off busy places (Steering 2026-11-19 01:39Z).
     # core-outcome: core memories come clipped with their outcomes (core_section), and only an edit's own core is clipped
     # here (Review of #237: an edit that left core as it was cut its outcomes)
-    parts = [text if (name == "schema" and agenda is not None) or name in ("situation", "feel", "lately", "aims", "recall")
+    parts = [text if (name == "schema" and (agenda is not None or declare)) or name in ("situation", "feel", "lately", "aims", "recall")
              or (name == "core" and text == core)
              or (name == "recent" and text == today_text) else  # 3a: Today comes clipped, its own acts never cut
              _clip_head(text, budgets[name]) if name == "episodes" else _clip(text, budgets[name])

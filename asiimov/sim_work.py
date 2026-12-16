@@ -204,6 +204,12 @@ class Work:
                 best = (key, kind)
         return None if best is None else best[1]
 
+    def _player_source_work(self, a: dict, step: dict | None) -> bool:
+        """Whether a player's explicit `work` step may take up an open source of their own trade."""
+        ev = step.get("event") if step is not None else None
+        return (step is not None and step["do"] == "work"
+                and step is a["override"] and ev is not None and self.events[ev].origin == "player")
+
     def _source_now(self, a: dict, step: dict | None, at_work: bool) -> tuple[bool, dict | None]:
         """(whether a's work this tick is work at a source, the source that takes it or None). The player's body on
         its work_at step: the source it named, while it stands beside it. A villager at work whose trade has a kind:
@@ -220,8 +226,8 @@ class Work:
         kind = self._source_kind(a["role"]) if at_work else None
         if kind is None:
             return False, None
-        if self._possessed(a):
-            return True, None  # at its trade's place, the player's body works only the source it is told to
+        if self._possessed(a) and not self._player_source_work(a, step):
+            return True, None  # at its trade's place, an idle held body does not work passively
         last = self.source(a.get("src"))
         if last is not None and last["kind"] == kind and self._open(last, a):
             return True, last
@@ -312,6 +318,10 @@ class Work:
         """What the player's body is working at: {source, kind, progress, of}; None when it isn't."""
         step = a["override"]
         r = self.source(step["source"]) if step and step["do"] == "work_at" else None
+        if r is None and self._player_source_work(a, step) and a["activity"] == "work":
+            cand = self.source(a.get("src"))
+            if cand is not None and a["place"] == WORKPLACE.get(a["role"]) and a["id"] in self.working_at(cand):
+                r = cand
         if r is None:
             return None
         return {"source": r["id"], "kind": r["kind"], "progress": a["work_progress"],

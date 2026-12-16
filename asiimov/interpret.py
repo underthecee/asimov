@@ -171,7 +171,9 @@ def interpret_prompt(speaker: str, listener: str, line: str, before: list, stand
         ' "I\'ll square up at dusk"). Otherwise, committing to get coin, money, or food to the listener later'
         ' ("I\'ll get 6 silver to you tomorrow", "you\'ll have 8 coin from me by evening") is promises.'
         ' Casual non-committal sign-offs about generally being nearby or seeing how things go without committing to visit'
-        ' a person or place are chat, not promises.')
+        ' a person or place are chat, not promises.'
+        ' Offering to go work, tend a field or woods, or run an errand on someone\'s behalf without agreeing to meet them there'
+        ' ("I could go see to the field for you", "I\'ll check the woods") is chat, not promises of a visit.')
     vague = "" if legacy else (
         ' A request or imperative joined by "and" to a follow-up offer ("Hold the gate open and I\'ll stop by tonight",'
         ' "bring the lantern and I\'ll fetch timber") is conditional and unsure even without "if".'

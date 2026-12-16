@@ -72,7 +72,11 @@ def yesno_prompt(who: str, to: str, ask: str, line: str) -> str:
 
 HANDS_ACTS = ("gives now", "asks for", "offers", "promises later", "trades", "tells", "other")
 PLAIN_ACTS = ("tells", "other")  # a reading of plain talk: it may veto an act, never cause one
-NOTHING_CHANGES = " Nothing changes hands in this talk. Do not claim you handed over coin, food, or goods, or that a deal is settled. If they ask whether you handed something over, say plainly that nothing changed hands."  # the tail of a line read as plain talk (Typed._plain_line)
+NOTHING_CHANGES = (
+    " Nothing changes hands in this talk. Do not claim you handed over coin, food, or goods, or that a deal is settled."
+    " Do not thank them for or claim you received a gift or item that did not arrive."
+    " If they ask whether you handed something over or claim something moved, say plainly that nothing changed hands."
+)  # the tail of a line read as plain talk (Typed._plain_line)
 HANDS_OWED = ("no", "yes")
 HANDS_VALUES = ("food", "coin", "unnamed", "nothing")
 HANDS_COUNT = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "all")

@@ -1265,9 +1265,10 @@ class Talk:
         if act == "come":
             data["read"] = {k: out.get(k) for k in declare.SLOTS}
             if result == "book":
+                free_id = sp["id"] if self._free(sp) else None
                 slots = "shape" if value["day"] not in DAY or value["hour"] not in HOUR else tw_slots(
                     a, sp, value, answer.data.get("filed", answer.tick), self.state["tick"], self.map["places"],
-                    self._contract_params()["max_days"])
+                    self._contract_params()["max_days"], free_id=free_id)
                 if isinstance(slots, str):
                     result, value = "refuse", "slot:" + slots
         elif _is_int(out.get("count")):

@@ -63,7 +63,11 @@ UNHELD_ANSWER = {
     "goods": " No promise for that item was recorded; nothing changes hands and do not promise to bring it.",
     "terms": " No visit or meeting was scheduled from that line; do not agree to meet, promise to come, or claim a meeting is set.",
     "unsure": " Nothing binding was recorded from that line; nothing changes hands and no deal or new promise was made. You did NOT hand over any food, coin, or goods: tell them nothing is set yet, and do not accept a promise, say you will wait for it, or say you are handing anything over, lending, or agreeing to a deal.",
-    "shape": " Nothing binding was recorded from that line; nothing changes hands and no deal or promise was made. Tell them plainly nothing is set yet: do not agree to a trade, accept a promise, say you will wait for it, or hand anything over; ask for a clear time and amount.",
+    "shape": (
+        " Nothing binding was recorded from that line; nothing changes hands and no deal or promise was made."
+        " Tell them plainly nothing is set yet: do not agree to a trade, accept a promise, say you will wait for it,"
+        " or hand anything over; settle priced trades now in person, or state a simple delivery or meeting with a clear time and place."
+    ),
     "busy": " Nothing could be booked or agreed right now; nothing changes hands and no deal or new promise was made. Do not agree to a trade, accept a future promise, say you will wait for it, or say you are handing anything over.",
     "repayment": " No new promise was recorded from that line; nothing changed hands. Do not claim a debt was paid, or agree to a new deal or promise.",
     "duplicate": " That promise already stands between you; no new promise was added.",
@@ -109,7 +113,16 @@ def tw_anchor(read: dict, text: str, speaker: str, listener: str, hour_now: int,
     return held, unsaid
 
 
-def tw_slots(o: dict, w: dict, read: dict, filed: int, now: int, places: dict, max_days: int, meeting=False):
+def _bed_for(a: dict, now: int, free_id: int | None = None) -> int | None:
+    """`a`'s bedtime for `now`, advancing a free-held body's past bedtime by whole days (as Sim._bed_tick)."""
+    bed = a["sleep_tick"]
+    if bed is not None and free_id is not None and a.get("id") == free_id and bed <= now:
+        bed += ((now - bed) // TICKS_PER_DAY + 1) * TICKS_PER_DAY
+    return bed
+
+
+def tw_slots(o: dict, w: dict, read: dict, filed: int, now: int, places: dict, max_days: int, meeting=False,
+             free_id: int | None = None):
     """The promise's place, window start, due tick and window kind as the world holds them, or why it can't
     (a key of TW_WHY). `filed`: the tick the line was said, whose day and hour the line's words count from."""
     where, place = read["where"], None
@@ -129,15 +142,15 @@ def tw_slots(o: dict, w: dict, read: dict, filed: int, now: int, places: dict, m
         at = (today + TW_DAYS[day]) * TICKS_PER_DAY + int(read["hour"]) * HOUR_TICKS
         if at + PLAN_WAIT <= now:
             return "past"
-        if not _awake(o, at, place, now, places):
+        if not _awake(o, at, place, now, places, free_id=free_id):
             return "asleep"
-        if (meeting or place is None) and not _awake(w, at, place, now, places):
+        if (meeting or place is None) and not _awake(w, at, place, now, places, free_id=free_id):
             return "away"
         return place, at, at + PLAN_WAIT, "hour"
     if day != NO_PLACE:  # a day with no hour: its waking hours, there (Steering 2026-12-11 06:22Z, rule 3)
-        lo, hi = tw_span(o, today + TW_DAYS[day], place, now, places)
+        lo, hi = tw_span(o, today + TW_DAYS[day], place, now, places, free_id=free_id)
         if meeting or place is None:
-            wl, wh = tw_span(w, today + TW_DAYS[day], place, now, places)
+            wl, wh = tw_span(w, today + TW_DAYS[day], place, now, places, free_id=free_id)
             lo, hi = max(lo, wl), min(hi, wh)
         if hi - lo < PLAN_WAIT:
             return "late" if TW_DAYS[day] == 0 else "asleep"
@@ -145,27 +158,30 @@ def tw_slots(o: dict, w: dict, read: dict, filed: int, now: int, places: dict, m
     if meeting:
         return "terms"
     # no day and no hour: G2's window, by the doer's bedtime tomorrow (contracts._vow_made)
-    due = (o["sleep_tick"] if o["sleep_tick"] is not None else now) + TICKS_PER_DAY
+    bed = _bed_for(o, now, free_id)
+    due = (bed if bed is not None else now) + TICKS_PER_DAY
     while due - filed < TICKS_PER_DAY:
         due += TICKS_PER_DAY
     return place, now, due, "soon"
 
 
-def _awake(a, at, place, now, places):
+def _awake(a, at, place, now, places, free_id: int | None = None):
     if at // TICKS_PER_DAY == now // TICKS_PER_DAY:
-        return a["sleep_tick"] is None or at + PLAN_WAIT <= a["sleep_tick"]
-    lo, hi = tw_span(a, at // TICKS_PER_DAY, place, now, places)
+        bed = _bed_for(a, now, free_id)
+        return bed is None or at + PLAN_WAIT <= bed
+    lo, hi = tw_span(a, at // TICKS_PER_DAY, place, now, places, free_id=free_id)
     return lo <= at and at + PLAN_WAIT <= hi
 
 
-def tw_span(a: dict, day: int, place: str | None, now: int, places: dict) -> tuple[int, int]:
+def tw_span(a: dict, day: int, place: str | None, now: int, places: dict, free_id: int | None = None) -> tuple[int, int]:
     """The ticks of `day` that `a` is surely up for and can be at `place` in: today, from now to its bedtime; a
     later day, as plans-1 reckons one (Contracts._plan_awake): after the latest it wakes and the walk from
     home, before the earliest it goes to bed."""
     from .sim import VILLAGE_WAKE_MIN
     from .worldmap import travel_ticks
     if day == now // TICKS_PER_DAY:
-        return now, (a["sleep_tick"] if not a["asleep"] and a["sleep_tick"] is not None else now)
+        bed = _bed_for(a, now, free_id)
+        return now, (bed if not a["asleep"] and bed is not None else now)
     r = a["rhythm"]
     wake = VILLAGE_WAKE_MIN + r["chronotype_min"]
     walk = travel_ticks(places[a["home"]]["anchor"], places[place]["anchor"]) if place else 0
@@ -175,18 +191,18 @@ def tw_span(a: dict, day: int, place: str | None, now: int, places: dict) -> tup
 
 
 def tw_waking_hours(o: dict, w: dict, place: str | None, day_num: int, now: int, places: dict,
-                    both: bool = False) -> list[int]:
+                    both: bool = False, free_id: int | None = None) -> list[int]:
     """Clock hours (0..23) on `day_num` that pass tw_slots for `o` (and `w` when `both` or `place is None`),
     with at least one tick left when the listener's answer lands."""
     base = day_num * TICKS_PER_DAY
     return [h for h in range(24)
             if base + h * HOUR_TICKS + PLAN_WAIT > now + 1
-            and _awake(o, base + h * HOUR_TICKS, place, now, places)
-            and (not (both or place is None) or _awake(w, base + h * HOUR_TICKS, place, now, places))]
+            and _awake(o, base + h * HOUR_TICKS, place, now, places, free_id=free_id)
+            and (not (both or place is None) or _awake(w, base + h * HOUR_TICKS, place, now, places, free_id=free_id))]
 
 
 def tw_sleep_clash(villager: dict, player: dict, read: dict, text: str, filed: int, now: int,
-                   places: dict, why: str, meeting: bool = False) -> dict | None:
+                   places: dict, why: str, meeting: bool = False, free_id: int | None = None) -> dict | None:
     """When a proposed visit/meeting hour clashes with sleep, return the asked hour/day and valid waking range,
     or None when no clock hour was anchored or no waking hour remains on that day."""
     hour_now = (filed % TICKS_PER_DAY) // HOUR_TICKS
@@ -204,14 +220,14 @@ def tw_sleep_clash(villager: dict, player: dict, read: dict, text: str, filed: i
     if day not in TW_DAYS:
         return None
     hours = tw_waking_hours(villager, player, place, filed // TICKS_PER_DAY + TW_DAYS[day],
-                            now, places, both=meeting)
+                            now, places, both=meeting, free_id=free_id)
     if not hours:
         return None
     return {"why": why, "day": day, "hour": int(held["hour"]), "earliest": hours[0], "latest": hours[-1]}
 
 
 def tw_untimed_meeting(villager: dict, player: dict, read: dict, text: str, filed: int, now: int,
-                       places: dict) -> dict | None:
+                       places: dict, free_id: int | None = None) -> dict | None:
     """When a co-visit/meeting names a valid village place without day/hour, return its place words and valid waking hours."""
     hour_now = (filed % TICKS_PER_DAY) // HOUR_TICKS
     held, unsaid = tw_anchor(read, text, player["name"], villager["name"], hour_now, day_number(filed, TICKS_PER_DAY))
@@ -223,12 +239,12 @@ def tw_untimed_meeting(villager: dict, player: dict, read: dict, text: str, file
     if place is None or place not in places:
         return None
     today_num = filed // TICKS_PER_DAY
-    hours = [h for h in tw_waking_hours(villager, player, place, today_num, now, places, both=False)
+    hours = [h for h in tw_waking_hours(villager, player, place, today_num, now, places, both=False, free_id=free_id)
              if (today_num * TICKS_PER_DAY + h * HOUR_TICKS + PLAN_WAIT) - now >= PLAN_WAIT + 1]
     if hours:
         day = "today"
     else:
-        hours = tw_waking_hours(villager, player, place, today_num + 1, now, places, both=False)
+        hours = tw_waking_hours(villager, player, place, today_num + 1, now, places, both=False, free_id=free_id)
         if not hours:
             return None
         day = "tomorrow"
@@ -246,7 +262,8 @@ def tw_clause(o, w, kind, side, slots, now, where, confirm=True):
     return clause
 
 
-def tw_draft(speaker, listener, read, text, filed, now, places, cfg, confirm, goods=COUNTS, unified=False):
+def tw_draft(speaker, listener, read, text, filed, now, places, cfg, confirm, goods=COUNTS, unified=False,
+             free_id: int | None = None):
     """Derive the exact clause(s) or an unheld reason from the reading and world at filing.
     A meeting uses plans-2a's order: the villager goes first and the player's half follows it."""
     what = read["what"]
@@ -276,7 +293,7 @@ def tw_draft(speaker, listener, read, text, filed, now, places, cfg, confirm, go
         k == "day" and held["hour"] != NO_PLACE and resolve_day(NO_PLACE, held["hour"], hour_now) == read["day"])]
     if proposal and bad_unsaid:
         return "place" if "where" in bad_unsaid else "terms", r3
-    slots = tw_slots(o, w, held, filed, now, places, cfg["max_days"], meeting)
+    slots = tw_slots(o, w, held, filed, now, places, cfg["max_days"], meeting, free_id=free_id)
     if isinstance(slots, str):
         if proposal and slots in ("asleep", "away"):
             slots = "away" if slots == "asleep" else "asleep"
@@ -300,7 +317,8 @@ class TwoWay:
         return bool(self._talk_params().get("twoway")) and self._contract_params() is not None
 
     def _tw_span(self, a: dict, day: int, place: str | None) -> tuple[int, int]:
-        return tw_span(a, day, place, self.state["tick"], self.map["places"])
+        return tw_span(a, day, place, self.state["tick"], self.map["places"],
+                       free_id=a["id"] if self._free(a) else None)
 
     def _tw_land(self, v: dict, read: dict | None, rid: int, filed: int, sale: bool = False):
         talk = self._talk_params()
@@ -344,14 +362,15 @@ class TwoWay:
             return self._tw_unheld(o, w, "repayment", line, rid)
         if own and REVERSE_ASK.match(text):
             return self._tw_unheld(o, w, "request", line, rid)
+        free_id = o["id"] if self._free(o) else None
         clauses, r3 = tw_draft(o, w, read, text, filed, now, self.map["places"],
-                               self._contract_params(), confirm, self._counts(), unified)
+                               self._contract_params(), confirm, self._counts(), unified, free_id=free_id)
         visit_proposal = ((read["act"] == "proposes" and read["by"] == "listener" and read["what"] == "visit")
                           or reciprocal_meeting(read))
         if isinstance(clauses, str):
             if talk["declare"] and visit_proposal and clauses in ("asleep", "away"):
                 clash = tw_sleep_clash(w, o, read, text, filed, now, self.map["places"],
-                                       clauses, reciprocal_meeting(read))
+                                       clauses, reciprocal_meeting(read), free_id=free_id)
                 if clash is not None:
                     occ = w["occasion"]
                     if not occ or occ.get("event") != line:
@@ -360,7 +379,7 @@ class TwoWay:
                                interpret=rid, sleep_clash=clash)
                     return
             if talk["declare"] and reciprocal_meeting(read) and clauses == "terms":
-                untimed = tw_untimed_meeting(w, o, read, text, filed, now, self.map["places"])
+                untimed = tw_untimed_meeting(w, o, read, text, filed, now, self.map["places"], free_id=free_id)
                 if untimed is not None:
                     occ = w["occasion"]
                     if not occ or occ.get("event") != line:

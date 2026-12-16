@@ -3,8 +3,8 @@ import pytest
 
 @pytest.fixture
 def days_from_0(monkeypatch, days_at_landing, tail_clip, met_by_record, no_record_lines, no_lately,
-                no_playtest_v3, no_displaced, no_engine_143, no_engine_152, no_engine_151, no_engine_150,
-                no_engine_149, no_engine_148, no_engine_147, no_engine_146):
+                no_playtest_v3, no_displaced, no_engine_143, no_engine_153, no_engine_152, no_engine_151,
+                no_engine_150, no_engine_149, no_engine_148, no_engine_147, no_engine_146):
     """Until contract-1b the engine's words named the world's first day "Day 0"; from it on, "Day 1"
     (claims.FIRST_DAY). That moved every prompt and so every log. A test that pins an earlier engine's bytes asks
     for the old count, and so shows that nothing else has moved since. Every such engine also filed notes under the
@@ -29,7 +29,51 @@ def no_engine_143(monkeypatch):
 
 
 @pytest.fixture
-def no_engine_152(monkeypatch):
+def no_engine_153(monkeypatch):
+    """Before 153: `_bed_for` returned raw `sleep_tick`, `dialogue_deal` yes quotes offered `agenda`, player
+    `work` stayed idle in `make-work-real`, `_use_source_spot` wasn't separated from `Movement.pos`, player
+    `socialize` always walked to `plaza`, and prompts omitted errand-offer chat / unreceived-gift grounding."""
+    from asiimov import interpret as I, memory as M, sim as S, sim_interpret as SI, sim_living as SL, sim_twoway as SW, sim_typed as ST
+
+    old_nothing = (" Nothing changes hands in this talk. Do not claim you handed over coin, food, or goods, or that a"
+                   " deal is settled. If they ask whether you handed something over, say plainly that nothing changed hands.")
+    old_shape = (" Nothing binding was recorded from that line; nothing changes hands and no deal or promise was made."
+                 " Tell them plainly nothing is set yet: do not agree to a trade, accept a promise, say you will wait"
+                 " for it, or hand anything over; ask for a clear time and amount.")
+    old_unheld = {**SW.UNHELD_ANSWER, "shape": old_shape}
+    old_note = ("\nKeep says brief (under 140 chars, main point first). Unless a move is noted below,"
+                " stay and carry_on keep you here; do not ask to follow you elsewhere."
+                " Never invent recipes or paid chores; use they/them if unsure."
+                " When asked for news or making small talk, share a real concern, shortage, rumor, or opinion"
+                " from your notes rather than saying all is steady.")
+    old_hook = ("- If someone here can help with a real concern (sickness, missing tools or wood,"
+                " a trade, or gossip you heard), bring it up directly in say.")
+    old_interp = I.interpret_prompt
+
+    def legacy_interp_prompt(*args, **kwargs):
+        return old_interp(*args, **kwargs).replace(
+            ' Offering to go work, tend a field or woods, or run an errand on someone\'s behalf without agreeing to meet them there'
+            ' ("I could go see to the field for you", "I\'ll check the woods") is chat, not promises of a visit.',
+            "",
+        )
+
+    monkeypatch.setattr(SW, "_bed_for", lambda a, now, free_id=None: a["sleep_tick"])
+    monkeypatch.setattr(S.Sim, "_answer_agenda", lambda self, a, view, sp: True)
+    monkeypatch.setattr(S.Sim, "_player_source_work", lambda self, a, step: False)
+    monkeypatch.setattr(S.Sim, "_use_source_spot", lambda self, a: True)
+    monkeypatch.setattr(S.Sim, "_socialize_here", lambda self, a, step: False)
+    monkeypatch.setattr(ST, "NOTHING_CHANGES", old_nothing)
+    monkeypatch.setattr(S, "NOTHING_CHANGES", old_nothing)
+    monkeypatch.setattr(SW, "UNHELD_ANSWER", old_unheld)
+    monkeypatch.setattr(S, "UNHELD_ANSWER", old_unheld)
+    monkeypatch.setattr(I, "interpret_prompt", legacy_interp_prompt)
+    monkeypatch.setattr(SI, "interpret_prompt", legacy_interp_prompt)
+    monkeypatch.setattr(M, "ANSWER_NOTE", old_note)
+    monkeypatch.setattr(SL, "TURN_HOOK_NOTE", old_hook)
+
+
+@pytest.fixture
+def no_engine_152(monkeypatch, no_engine_153):
     """Before 152: CORE_V2 left goods_work/wear/split/side off, interpret_prompt omitted compound
     offers_sale/offers_trade rules, spent tools/inputs wrote no memory note, situations omitted
     `_current_concerns`, ANSWER_NOTE omitted small-talk guidance, and living turns omitted `TURN_HOOK_NOTE`
@@ -266,6 +310,7 @@ def before_139(request):
     if request.param:
         request.getfixturevalue("no_displaced")
         request.getfixturevalue("no_engine_143")
+        request.getfixturevalue("no_engine_153")
         request.getfixturevalue("no_engine_152")
         request.getfixturevalue("no_engine_151")
         request.getfixturevalue("no_engine_150")

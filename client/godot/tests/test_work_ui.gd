@@ -62,6 +62,13 @@ func _init() -> void:
 	var e_wo := Game.items(v, -1, {}, -1, {}, gt, false, tbl)
 	check(e_wo.any(func(x): return str(x["action"]) == "work_at" and int(x.get("source", -1)) == 7),
 			"words-only E list dropped work_at: " + str(e_wo))
+	check(not e_wo.any(func(x): return str(x["action"]) == "work"),
+			"E list duplicated generic work alongside work_at: " + str(e_wo))
+	var v_no_src := {"tick": 60, "place": "woods", "asleep": false, "present": [], "food": 2, "coin": 5,
+			"offer": {"work": []}}
+	var e_no_src := Game.items(v_no_src, -1, {}, -1, {}, gt, false, tbl)
+	check(e_no_src.any(func(x): return str(x["action"]) == "work"),
+			"E list dropped generic work when no work_at was offered: " + str(e_no_src))
 
 	# 4. Timed work progress bar data (`view.work`).
 	var prog := WorkUI.work_progress(v, tbl)

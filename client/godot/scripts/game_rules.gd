@@ -203,7 +203,8 @@ static func items(v: Dictionary, target: int, names: Dictionary, deal_to := -1, 
 		out.append({"label": "Take a remedy (%d %s left)" % [days, "day" if days == 1 else "days"], "action": "take_remedy", "target": -1})
 	if t != null and not t.is_empty() and v.get("stall") is Dictionary:
 		out.append({"label": "Goods stall: buy or sell", "action": "stall", "target": -1})
-	for wit in WorkUI.offer_items(v, source_tbl):
+	var work_items := WorkUI.offer_items(v, source_tbl)
+	for wit in work_items:
 		out.append(wit)
 	for it in Words.thing_items(v, names):
 		if not person_buttons and str(it.get("action", "")) == "hand":
@@ -212,6 +213,8 @@ static func items(v: Dictionary, target: int, names: Dictionary, deal_to := -1, 
 			out.append(it)
 	for it in menu:
 		if int(it["target"]) < 0 and it["action"] in E_HERE:
+			if str(it["action"]) == "work" and not work_items.is_empty():
+				continue
 			out.append({"label": Words.action_label(it["action"], ""), "action": it["action"], "target": -1})
 	return out.slice(0, 9)
 
