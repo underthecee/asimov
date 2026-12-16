@@ -1232,9 +1232,16 @@ class Observer:
 
     @staticmethod
     def _loads(p: bytes):
-        """The frame as a dict, or None when it isn't one (json refuses an integer of more than 4300 digits)."""
+        """The frame as a dict, or None when it isn't one or repeats a key (json refuses >4300-digit ints)."""
+        def _unique(pairs):
+            out = {}
+            for k, v in pairs:
+                if k in out:
+                    raise ValueError("duplicate key")
+                out[k] = v
+            return out
         try:
-            m = json.loads(p)
+            m = json.loads(p, object_pairs_hook=_unique)
         except (ValueError, RecursionError):
             return None
         return m if isinstance(m, dict) else None

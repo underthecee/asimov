@@ -901,12 +901,16 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             elif "bring" in occ:
                 ledger_in = True
                 limit = view.get("declare", {}).get("count")
-                choice = "".join(" " + x for x in self._ledger_said(f, a, sp)) + {
-                    "yes": (f" You agreed to bring up to {limit}. Set count (1 to {limit}) to the exact number you "
-                            "promise in says." if limit is not None else " You agreed to bring it. Tell them in your own words."),
-                    "no": " You decided against promising this. Decline in your own words.",
-                    "unheld": self._bring_unheld_line(),
-                }[occ["bring"]]
+                if occ["bring"] == "unheld":
+                    extra = self._bring_unheld_line()
+                    choice = "".join(" " + x for x in self._ledger_said(f, a, sp)) + extra
+                    free += self._answer_unheld_free(extra)
+                else:
+                    choice = "".join(" " + x for x in self._ledger_said(f, a, sp)) + {
+                        "yes": (f" You agreed to bring up to {limit}. Set count (1 to {limit}) to the exact number you "
+                                "promise in says." if limit is not None else " You agreed to bring it. Tell them in your own words."),
+                        "no": " You decided against promising this. Decline in your own words.",
+                    }[occ["bring"]]
             elif "unheld" in occ:
                 ledger_in = True
                 ledger = self._ledger_said(f, a, sp)

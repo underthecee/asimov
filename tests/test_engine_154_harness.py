@@ -1428,6 +1428,11 @@ def test_duplicate_type_spoofed_frames_are_dropped_whole():
         b'{"type":"tick","tick":200,"type":"status","events":[{"id":500,"kind":"recover","actor":1}]}',
         b'{"type":"welcome","view_tick":200,"type":"tick","world":{"ticks_per_day":144,"population":{"families":[],"agents":[]}}}',
         b'{"type":"events","events":[{"id":500,"kind":"recover","actor":1}],"type":"status"}',
+        b'{"type":"tick","type":"status","type":"tick","tick":200,"events":[{"id":500,"kind":"recover","actor":1}]}',
+        b'{"type":"tick","type":"tick","tick":200,"events":[{"id":500,"kind":"recover","actor":1}]}',
+        b'{"type":"events","events":[{"id":500,"kind":"recover","actor":1,"actor":1}]}',
     ):
         ob.feed(raw)
-        assert _snap(ob) == before and ob.view_tick == 48 and 1 in ob.sick
+        assert _snap(ob) == before and ob.view_tick == 48 and 1 in ob.sick and 500 not in ob._seen_events
+    ob.feed(_ev_frame({**_pay8(food=1, pays=1), "id": 500}))
+    assert _owed(ob) == {"food": 1} and 500 in ob._seen_events

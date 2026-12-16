@@ -83,6 +83,7 @@ from asiimov.sim_twoway import (
     tw_mixed,
     tw_unheld_say,
 )
+from asiimov.sim_typed import NOTHING_CHANGES
 from asiimov.world import core_v2_stakes
 from test_coherent_presence_146 import _deal_read
 from test_declare import CHAT as DECLARE_CHAT, VISIT as VISIT_READ, probe
@@ -4894,7 +4895,7 @@ def test_round15_mutations_of_relay_flags_and_talk_passes_fail_the_checker(tmp_p
     assert all(counts.get(k, 0) >= n for k, n in (("p", 400), ("q", 500), ("r", 600))), counts
 
 
-@pytest.mark.parametrize("why", ["shape", "mixed", "unsure", "place"])
+@pytest.mark.parametrize("why", ["shape", "mixed", "unsure", "place", "bring"])
 def test_unheld_answers_preserve_here_list_in_crowded_place(tmp_path, why):
     mind = Mind154()
     sim, check, me, other = _living_pair(tmp_path, mind, name=why)
@@ -4904,6 +4905,10 @@ def test_unheld_answers_preserve_here_list_in_crowded_place(tmp_path, why):
         line = "Let's meet at the river tomorrow at noon."
         read = {**_deal_read("proposes", by="both", what="meeting", quote=line),
                 "day": "tomorrow", "hour": "12", "where": SW.OFF_LIST}
+    elif why == "bring":
+        line = "Can you bring me 20 food tomorrow?"
+        read = _deal_read("proposes", by="listener", what="food", count="20", quote=line)
+        read.update(day="tomorrow")
     else:
         line = SHAPE_LINE
         read = _shape_read()
@@ -4911,7 +4916,11 @@ def test_unheld_answers_preserve_here_list_in_crowded_place(tmp_path, why):
             read.update(sure="unsure")
     mind.interprets[line] = read
     req, _ = _say(sim, check, me, other, line, mind)
-    assert req.view["occasion"].get("unheld") == why
+    if why == "bring":
+        assert req.view["occasion"].get("bring") == "unheld"
+        assert NOTHING_CHANGES in req.prompt
+    else:
+        assert req.view["occasion"].get("unheld") == why
     now_sec = req.prompt.split("# Now (answer)\n", 1)[1]
     here = now_sec.split("Here: ", 1)[1].split(". Your family", 1)[0]
     assert req.view["present"]
