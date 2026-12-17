@@ -1455,7 +1455,8 @@ class Contracts:
     def _settle_act(self, a: dict, eid: int, target, *, give: dict | None = None):
         """The player's `settle`: its body hands a villager in reach what it owes them, the clause due soonest.
         With nothing open between them, it makes good a word it broke to them: what the breach left owed, late.
-        For a checked handover, settle one debt it covers and gift only the surplus, or return None for a pure gift."""
+        For a checked handover, settle every debt it covers in settle's order and gift only the surplus, or return
+        None for a pure gift."""
         agents = self.state["agents"]
         if not (type(target) is int and 0 <= target < len(agents)) or target == a["id"]:
             return self._receipt(a, eid, "settle", False, "unknown target")
@@ -1472,22 +1473,31 @@ class Contracts:
         what = owed[0][0]["clauses"][owed[0][1]]["what"] if owed else self._still_owed(bid)  # part B: what is left
         if not self._has(a, what):
             return self._receipt(a, eid, "settle", False, "nothing to give", extra=to)
-        kid = self._perform(owed[0][0], owed[0][1], [eid]) if owed else self._mend(a, t, bid, eid)
-        if owed:
-            self._errand_over(a, owed[0][0], owed[0][1])
-        surplus = {k: n - what.get(k, 0) for k, n in (give or {}).items() if n > what.get(k, 0)}
-        parents = [kid]
+        why = "settled" if owed else "made good"
+        words, handed, rest = [], {}, give
+        while True:  # a handover settles every debt it fully covers, in settle's order, and gifts only what is left
+            words.append(self._perform(owed[0][0], owed[0][1], [eid]) if owed else self._mend(a, t, bid, eid))
+            if owed:
+                self._errand_over(a, owed[0][0], owed[0][1])
+            handed = {k: handed.get(k, 0) + what.get(k, 0) for k in self._counts() if handed.get(k, 0) + what.get(k, 0)}
+            rest = rest and {k: n - what.get(k, 0) for k, n in rest.items() if n > what.get(k, 0)}
+            owed, bid = self._settle_pick(a, target, give=rest) if rest else ([], None)
+            if not owed and bid is None:
+                break
+            what = owed[0][0]["clauses"][owed[0][1]]["what"] if owed else self._still_owed(bid)
+        surplus = rest or {}
+        parents = list(words)
         if surplus:
-            did = self._gift_deal(a, t, surplus, [eid, kid])
+            did = self._gift_deal(a, t, surplus, [eid, *words])
             parents += [did] + self._price_cause()
             # The word already counted the contact. Witnesses may first see a remedy in the gift.
-            if not self._holds_remedy({"inv": what}):
+            if not self._holds_remedy({"inv": handed}):
                 self._note_remedy_deal(self.events[did])
-        rid = self._receipt(a, eid, "settle", True, "settled" if owed else "made good", extra=to, parents=parents)
+        rid = self._receipt(a, eid, "settle", True, why, extra=to, parents=parents)
         if surplus:
             self._gift_received(a, t, surplus, rid)
         if self.events[eid].kind == "act":  # typed-acts: the player's own chip handed these over (Typed._tap)
-            self._tap(a, target, [k for k in self._counts() if (give or what).get(k, 0)])
+            self._tap(a, target, [k for k in self._counts() if (give or handed).get(k, 0)])
         self._keep(a, t, eid)
         return rid
 

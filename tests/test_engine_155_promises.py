@@ -55,22 +55,16 @@ class Play:
         events = self.step(action="offer", give=goods, want={})
         for g, (held, received) in before.items():
             assert (self.a["inv"][g], self.t["inv"][g]) == (held - goods[g], received + goods[g])
-        for kept in of(events, "kept"):
-            self.old_checker(kept, "kept by rule where the clause was the player's to settle")
         return events
 
-    def old_checker(self, event, reason):
-        # Only this isolated branch still runs the 154 checker. Integration must pass every check unconditionally.
-        if ENGINE_VERSION == "154":
-            self.expected.append((event.tick, f"event {event.id}: {reason}"))
-
     def verify(self):
-        assert sorted(self.faults) == sorted(f"tick {tick}: {fault}" for tick, fault in self.expected)
+        assert self.faults == []
         sim = self.sim
         assert not contract_violations(sim) and not paid_violations(sim)
         # typed_violations reconstructs Taps from the whole log, independently of the incremental Checker.
-        faults = deal_violations(sim.events) + promise_violations(sim.events) + typed_violations(sim)
-        assert sorted(faults) == sorted(fault for _, fault in self.expected)
+        assert not deal_violations(sim.events)
+        assert not promise_violations(sim.events)
+        assert not typed_violations(sim)
         sim.finish()
         copy = replay(sim.events)
         assert copy.state_hash() == sim.state_hash()
@@ -142,7 +136,6 @@ def test_late_surplus_skips_a_newer_unrelated_breach(delivery):
     assert delivery.sim._unmended(11, 0) == [second]
     gift, = of(events, "deal")
     assert gift.data["gives"] == {"wood": 1}
-    delivery.old_checker(gift, "a gift's deal without the act that gave it")
 
 
 def test_gifts_do_not_pay_for_visits(delivery):
@@ -165,13 +158,10 @@ def test_surplus_is_a_gift_and_repeating_the_handover_moves_nothing(delivery, su
     gift, = of(events, "deal")
     assert gift.data["gives"] == surplus and gift.parents == [word.parents[-1], word.id]
     assert gift.id in of(events, "receipt")[0].parents
-    p.old_checker(gift, "a gift's deal without the act that gave it")
     good, = surplus
     echo = p.say(f"Here, take 1 {good}", _deal_read("gives", what=good))
     reading, = of(echo, "mind_interpret")
     assert good in reading.data["tapped"] and not of(echo, "deal")
-    if good == "coin":
-        p.old_checker(reading, "a reading whose `tapped` isn't what a chip last handed 0")
 
 
 def test_typed_surplus_is_one_receipt_for_one_reading(delivery):
@@ -180,10 +170,28 @@ def test_typed_surplus_is_one_receipt_for_one_reading(delivery):
     settled(events, con)
     gift, = of(events, "deal")
     assert gift.data["gives"] == {"wood": 1}
-    reading, = of(events, "mind_interpret")
-    receipt = of(events, "receipt")[-1]
-    delivery.old_checker(gift, "a gift's deal without the act that gave it")
-    delivery.old_checker(receipt, f"settle sent by reading {reading.id}, which read {reading.data['read']}")
+
+
+@pytest.mark.parametrize("extra,breach_first", [(0, False), (1, False), (0, True)])
+def test_handover_settles_multiple_covered_debts_and_gifts_remainder(delivery, extra, breach_first):
+    food = delivery.promise("food", 1, hour=11)
+    if breach_first:
+        delivery.past_due(food)
+    wood = delivery.promise("wood", 2, hour=12)
+    delivery.a["inv"]["food"] = max(delivery.a["inv"]["food"], 2)
+    delivery.a["inv"]["wood"] = max(delivery.a["inv"]["wood"], 4)
+    events = delivery.give(food=1, wood=2 + extra)
+    if breach_first:
+        m, = of(events, "mended")
+        k, = of(events, "kept")
+        assert m.data["contract"] == food.id and k.data["contract"] == wood.id
+    else:
+        k1, k2 = of(events, "kept")
+        assert (k1.data["contract"], k2.data["contract"]) == (food.id, wood.id)
+    assert [d.data["gives"] for d in of(events, "deal")] == ([{"wood": extra}] if extra else [])
+    delivery.past_due(wood)
+    if not breach_first:
+        assert not of(delivery.sim.events, "breach")
 
 
 @pytest.mark.parametrize("goods", [{"coin": 1}, {"wood": 1}])
@@ -217,10 +225,20 @@ def test_unpriced_aid_cannot_become_a_quote_even_if_the_model_invents_sale_words
     reading, = of(healer.say(line, raw), "mind_interpret")
     assert json.loads(reading.mind["raw_output"]) == raw
     assert reading.data["read"] == dict(raw, act="chat", what="nothing") and reading.data["act"] == {}
-    healer.old_checker(reading, "a line reading that isn't what its raw output reads as")
-    healer.old_checker(reading, "unified act differs from the reading or the price")
     healer.step()
     assert not healer.sim.mind.decides and not of(healer.sim.events, "ask")
+
+
+@pytest.mark.parametrize("line,extra,why", [
+    ("I have a remedy. Do you want it? Also bring 2 food tomorrow", {"also": "more"}, "mixed"),
+    ("Maybe you want my remedy?", {"sure": "unsure"}, "unsure"),
+])
+def test_unpriced_aid_guard_keeps_mixed_and_unsure_readings_unheld(healer, line, extra, why):
+    raw = {**_deal_read(what="remedy", quote=line), **extra}
+    events = healer.say(line, raw)
+    reading, = of(events, "mind_interpret")
+    assert reading.data["read"] == raw
+    assert of(events, "unheld")[0].data["why"] == why
 
 
 @pytest.mark.parametrize("line,price", [("Want to buy my remedy?", NO_PLACE), ("I'll sell you 1 remedy", NO_PLACE),
@@ -236,7 +254,8 @@ def test_sales_still_reach_the_buyer(healer, line, price):
 
 def test_guard_off_preserves_the_154_prompt_and_quote(healer, monkeypatch):
     args = ("A", "B", "Want my spare hoe?", [], [], "Day 1, 08:00", interpret.places("A", "B"), 8)
-    assert "never offers_sale" in interpret.interpret_prompt(*args, deals=True)
+    prompt_155 = interpret.interpret_prompt(*args, deals=True)
+    assert "never offers_sale" in prompt_155 and "Want my spare hoe?" not in prompt_155.split('A says to B: "Want my spare hoe?"')[1]
     legacy = interpret.interpret_prompt(*args, legacy=True, deals=True)
     monkeypatch.setattr(interpret, "INTERPRET_GIFT_GUARD", False)
     assert interpret.interpret_prompt(*args, legacy=True, deals=True) == legacy

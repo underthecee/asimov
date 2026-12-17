@@ -170,7 +170,7 @@ def test_a_listener_whose_answer_is_never_asked_for_is_free_after_the_listening_
     assert not answer_violations(sim.events)
 
 
-def test_a_listener_with_no_spoken_call_left_today_is_not_held(monkeypatch):
+def test_a_listener_with_no_spoken_call_left_today_is_not_held(monkeypatch, no_engine_155):
     """Steering 15:45Z: a line is answered at once only from the listener's SPOKEN_CALLS a day. Past them its answer
     waits its turn like any other occasion, so nothing holds it: it goes on its run in the next tick. The hold reads
     the cap the answer reads. With one call left it stays and answers, as ever."""
@@ -183,9 +183,9 @@ def test_a_listener_with_no_spoken_call_left_today_is_not_held(monkeypatch):
     assert set_off(sim, n, t["id"]) and t["route"] is not None and reply.data["apart"] is True
     # the log invariant counts the day's answers and has nothing to say; with the cap out of its sight it would
     assert not answer_violations(sim.events)
-    monkeypatch.setattr(invariants, "SPOKEN_CALLS", S.SPOKEN_CALLS + 1)
-    assert len(answer_violations(sim.events)) == 1
-    monkeypatch.undo()
+    with monkeypatch.context() as mp:
+        mp.setattr(invariants, "SPOKEN_CALLS", S.SPOKEN_CALLS + 1)
+        assert len(answer_violations(sim.events)) == 1
     sim, me, t, n = on_a_supply_run(spent=S.SPOKEN_CALLS - 1)
     assert sim._spoken_left(t) and sim._owes_answer(t)
     place = t["place"]
@@ -213,7 +213,7 @@ def chatty_day_and_a_half(seed):
     return sim
 
 
-def test_a_listener_out_of_calls_as_the_day_turns_was_free_to_go(monkeypatch):
+def test_a_listener_out_of_calls_as_the_day_turns_was_free_to_go(monkeypatch, no_engine_155):
     """Found by the contract-1 thread on this rule's diff, 2026-12-03 22:09Z. A listener with no spoken call left is
     spoken to in the day's last ticks. Nothing holds it (the test above), so it walks off. Then the day turns, its
     calls are new, and its answer is asked for at once and said from where it now is, inside LISTEN_TICKS of the
@@ -237,9 +237,9 @@ def test_a_listener_out_of_calls_as_the_day_turns_was_free_to_go(monkeypatch):
             assert not any(e.kind == "mind_answer" and e.actor == r.actor and e.tick // TICKS_PER_DAY == day + 1
                            for e in ev[:asked.id])  # and this answer is the new day's first
             assert not answer_violations(ev)
-            monkeypatch.setattr(invariants, "SPOKEN_CALLS", 10 ** 6)  # with the cap out of its sight it would speak up
-            assert any(f"event {r.id}:" in v for v in answer_violations(ev))
-            monkeypatch.undo()
+            with monkeypatch.context() as mp:
+                mp.setattr(invariants, "SPOKEN_CALLS", 10 ** 6)  # with the cap out of its sight it would speak up
+                assert any(f"event {r.id}:" in v for v in answer_violations(ev))
     assert found, "no answer across a day's turn on seeds 1 to 8"
 
 

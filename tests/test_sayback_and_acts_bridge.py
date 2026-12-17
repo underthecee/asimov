@@ -160,7 +160,7 @@ def test_unified_gift_with_clock_and_place(day, amount):
 
 
 @pytest.mark.parametrize("release", [True, False])
-def test_neither_and_chip_cannot_confirm_and_hold_ends_cleanly(release):
+def test_neither_and_chip_cannot_confirm_and_hold_ends_cleanly(release, no_engine_155):
     sim = world()
     ask, = of(step(sim, LINE), "ask")
     step(sim, "perhaps")

@@ -122,7 +122,7 @@ def test_place_carried(key, text, held):
     ("listener", "I'll come over", False), ("listener", "I'll bring some food over", False),
     ("listener", "I'll come to Rine's place", True), ("speaker", "come to my place", True),
 ])
-def test_home_carried(whose, text, held):
+def test_home_carried(whose, text, held, no_engine_155):
     assert home_carried(whose, text, "Rine Oakes" if whose == "listener" else "Player") is held
 
 

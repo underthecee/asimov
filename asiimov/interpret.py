@@ -178,7 +178,7 @@ def interpret_prompt(speaker: str, listener: str, line: str, before: list, stand
                f' ("my 3 wood for 1 tool plus 3 coin"), use offers_sale or offers_trade with what="something else".')
         if INTERPRET_GIFT_GUARD:
             buy += (' Offering food or a good with nothing expected in return ("I have a remedy with me. Do you want it?",'
-                    ' "Want my spare hoe?") is chat, or gives if handing it over now ("Here, have some bread"),'
+                    ' "Need some food?") is chat, or gives if handing it over now ("Here, have some bread"),'
                     ' never offers_sale. Use offers_sale only when asking for coin, naming a price or clearly offering'
                     ' to sell ("Want to buy my wood?", "I\'ll sell you a remedy").')
     else:
@@ -322,8 +322,11 @@ def interpret_read(out, where: list[str], *, legacy=False, deals=False, line: st
     if any(not isinstance(out.get(k), str) for k in fields) or any(out[k] not in v for k, v in enum.items() if k in out):
         return None
     read = {k: out[k] for k in fields}
-    if INTERPRET_GIFT_GUARD and deals and not legacy and line is not None \
-            and read["act"] == "offers_sale" and read["price"] == NO_PLACE and not _sale_cue(line):
+    # Only a clear reading of one thing reaches an act (TwoWay._tw_land): an unsure or a mixed one (its `also`) is unheld
+    # as Engine 154 holds it, and is never rewritten, so its villager is still told nothing was set.
+    if INTERPRET_GIFT_GUARD and deals and not legacy and line is not None and read["act"] == "offers_sale" \
+            and read["price"] == NO_PLACE and read["sure"] == "clear" and read.get(ALSO_FIELD) != "more" \
+            and not _sale_cue(line):
         read.update(act="chat", what="nothing")
     return read
 

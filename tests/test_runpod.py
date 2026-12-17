@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import os
+import signal
 from types import SimpleNamespace
 
 import pytest
@@ -78,10 +79,15 @@ def test_ttl_cmd_is_a_background_prefix_carrying_the_terminate_script():
 
 def _run_stall(cmd, timeout=6):
     import subprocess
+    proc = subprocess.Popen(["bash", "-c", cmd], start_new_session=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
-        return subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, timeout=timeout).stdout
-    except subprocess.TimeoutExpired as e:
-        return (e.stdout or b"").decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
+        out, _ = proc.communicate(timeout=timeout)
+        return out
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        out, _ = proc.communicate()
+        return out or ""
 
 
 @pytest.mark.parametrize("incomplete,restarted,trips", [(True, True, True), (False, True, False), (False, False, False)])

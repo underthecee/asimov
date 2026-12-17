@@ -110,14 +110,27 @@ def test_player_partial_give_settles_nothing_and_the_whole_is_still_owed():
     ends(sim)
 
 
-def test_player_whole_gift_to_the_one_owed_before_due_settles_nothing():
-    # Review of #147: exactly what is owed, to the one owed, early, as a gift and not with settle
+def test_player_whole_gift_to_the_one_owed_before_due_settles_nothing(no_engine_155):
+    # Review of #147: exactly what is owed, to the one owed, early, as a gift and not with settle (before 155)
     sim, me, t = owing()
     rec, i, c = clause(sim, me, t)
     evs = put(sim, gift(t, coin=5))
     assert of(evs, "deal") and not of(evs, "kept") and c["state"] == "open" and rec in sim.state["contracts"]["open"]
     (b,) = of(run(sim, DUSK + 2), "breach")
     assert b.data["owed"] == {"coin": 5}
+    ends(sim)
+
+
+@pytest.mark.parametrize("coin,more", [(5, None), (7, {"coin": 2})])
+def test_player_whole_handover_to_the_one_owed_before_due_settles_it(coin, more):
+    # Engine 155 (sim_deals.OFFER_GIFT_SETTLES): a handover that covers what is owed keeps it; only the rest is a gift
+    sim, me, t = owing()
+    rec, i, c = clause(sim, me, t)
+    evs = put(sim, gift(t, coin=coin))
+    (k,) = of(evs, "kept")
+    assert k.data["gives"] == {"coin": 5} and c["state"] == "done"
+    assert [d.data["gives"] for d in of(evs, "deal")] == ([more] if more else [])
+    assert not of(run(sim, DUSK + 2), "breach", "missed")
     ends(sim)
 
 
