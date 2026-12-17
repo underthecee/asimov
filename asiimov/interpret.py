@@ -296,17 +296,38 @@ def interpret_schema(where: list[str], *, legacy=False, deals=False) -> dict:
     return {"type": "object", "properties": props, "required": list(fields), "additionalProperties": False}
 
 
+_NUM_WORDS = (
+    r"zero|one|two|three|four|five|six|seven|eight|nine|ten|"
+    r"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty"
+)
+_COUNTER_LOOKAHEAD = (
+    r"(?![^.!?;\n]{0,40}[,;—–-]\s*(?:only|just|merely|make\s+it|how\s+about|i'?ll\s+take|give\s+me|pay\s+me)\s+"
+    r"(?:a\b|" + _NUM_WORDS + r"|\d+))"
+)
 _MONEY_OBJ = (
     r"(?:\s+(?:me|us|him|her|them|you))?"
-    r"(?:\s+(?:a|an|any|the|few|some|much|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+))?"
-    r"(?:\s+(?:single|extra|more|gold|silver|copper|brass)){0,2}"
+    r"(?:\s+even)?"
+    r"(?:\s+(?:a\s+few|a\s+couple(?:\s+of)?|a\s+single|a|an|any|the|few|some|much|"
+    + _NUM_WORDS + r"|\d+(?:\s*coins?)?))?"
+    r"(?:\s+(?:single|extra|more(?!\s+than)|gold|silver|copper|brass)){0,2}"
     r"(?:\s+(?:coins?|coppers?|silver|gold|money|brass|cents?|penny|pence|dime|price|fees?|charges?|cost|thing|anything|nothing))?"
 )
+_NEG_MODAL = (
+    r"(?:don'?t|do\s+not|doesn'?t|does\s+not|didn'?t|did\s+not|"
+    r"need\s+not|needn'?t|never|won'?t|will\s+not|wouldn'?t|would\s+not|"
+    r"shouldn'?t|should\s+not|couldn'?t|could\s+not|shan'?t|can'?t|cannot)"
+)
+_GOING_NEG = r"(?:(?:is|are|'s|'re)\s+not|(?:isn'?t|aren'?t))\s+(?:going\s+to|gonna)"
 _FREE_NEGATE_RE = re.compile(
-    r"\b(?:(?:no\s+need\s+to|(?:don'?t|do\s+not|need\s+not|never|won'?t|will\s+not)(?:\s+(?:need|have)\s+to)?)\s+pay" + _MONEY_OBJ + r"|"
-    r"(?:won'?t|will\s+not|doesn'?t|does\s+not|don'?t|do\s+not|not|never)\s+charg(?:e|ing)" + _MONEY_OBJ + r"|"
-    r"(?:won'?t|will\s+not|doesn'?t|does\s+not|don'?t|do\s+not|never)\s+cost" + _MONEY_OBJ + r"|"
-    r"costs?\s+nothing|nothing\s+to\s+pay|without\s+paying" + _MONEY_OBJ + r"|"
+    r"\b(?:(?:no\s+need\s+to|" + _NEG_MODAL + r"(?:\s+(?:need|have)\s+to)?|" + _GOING_NEG + r")\s+pay"
+    + _COUNTER_LOOKAHEAD + _MONEY_OBJ + r"|"
+    r"(?:" + _NEG_MODAL + r"|not|" + _GOING_NEG + r")\s+charg(?:e|ing)"
+    + _COUNTER_LOOKAHEAD + _MONEY_OBJ + r"|"
+    r"(?:" + _NEG_MODAL + r"|" + _GOING_NEG + r")\s+cost"
+    + _COUNTER_LOOKAHEAD + _MONEY_OBJ + r"|"
+    r"(?:" + _NEG_MODAL + r"|" + _GOING_NEG + r")\s+owe"
+    + _COUNTER_LOOKAHEAD + _MONEY_OBJ + r"|"
+    r"costs?\s+(?:nothing|zero(?:\s+coins?)?)|not\s+for\s+sale|nothing\s+to\s+pay|without\s+paying" + _MONEY_OBJ + r"|"
     r"(?:at\s+)?no\s+(?:payment|charge|coins?|price|fees?|cost)(?:\s+(?:needed|required))?|"
     r"(?<!not\s)(?:for\s+free|free\s+of\s+charge|no\s+charge|on\s+the\s+house))\b",
     re.IGNORECASE,

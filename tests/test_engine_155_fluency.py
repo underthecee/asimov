@@ -186,6 +186,8 @@ def test_a_villager_answers_past_eight_lines_a_day(tmp_path, monkeypatch, cap):
     ("speaker", "I'm about to come over", False), ("speaker", "I'll be sure to come over", False),
     ("speaker", "I'd be glad to come over", False), ("speaker", "I'll try and come over", False),
     ("speaker", "Let's come over", False), ("speaker", "I want you to come over", True),
+    ("speaker", "I'm happy to come over", False), ("speaker", "I can't come over", False),
+    ("speaker", "I won't come over", False), ("speaker", "Would you like me to come over?", False),
     ("listener", "haha do you wanna come over later", False), ("listener", "I'll come over", False),
     ("listener", "I'll drop by", False), ("listener", "I'll come to your house", True),
 ])
@@ -723,6 +725,19 @@ def test_relay_come_false_still_rejects_wrong_context_target(tmp_path):
     es[tell.id].data["to"] = other_person["id"]
     other["relays"][0]["to"] = other_person["id"]
     assert promise_violations(es) and promise_violations(es, start=tell.id)
+
+    # Astra relay.py: citing mind_answer directly (with or without reply.tell / tampered mind_answer.tell) fails both paths
+    for mode in ("source", "source-norep", "forgelist"):
+        es_m = copy.deepcopy(sim.events)
+        ans_id = es_m[rep.id].parents[0]
+        es_m[tell.id].parents[0] = ans_id
+        es_m[tell.id].data["to"] = other_person["id"]
+        es_m[rep.id].data["tell"] = other_person["id"]
+        if mode == "source-norep":
+            es_m[rep.id].data.pop("tell", None)
+        if mode == "forgelist":
+            es_m[ans_id].data["tell"] = [other_person["id"]]
+        assert INV.relay_violations(es_m) and INV._e154_relay_violations(es_m) and promise_violations(es_m)
 
 
 def test_halted_walker_chip_forged_as_dropped_fails_invariants():

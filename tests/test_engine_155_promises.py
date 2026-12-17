@@ -723,7 +723,7 @@ def test_unified_unsupported_asks_missing_unheld_and_free_aid_quotes(tmp_path):
     finally:
         SW.TwoWay._tw_unheld = real
 
-    # Astra 7: explicitly free remedy sentences must not emit deal_quote
+    # Astra 7 + Opus B2 + Astra words.py: explicitly free remedy sentences must not emit deal_quote
     ph = Play(tmp_path / "free_remedy_4", 4, 9)
     for free_line in (
         "Don't pay me three coins. Take my remedy for free.",
@@ -731,13 +731,99 @@ def test_unified_unsupported_asks_missing_unheld_and_free_aid_quotes(tmp_path):
         "It doesn't cost a thing. Take my remedy for free.",
         "No need to pay me a gold coin for this remedy.",
         "Don't pay me a single gold coin. Take my remedy.",
+        "Don't pay me a few coins. Take my remedy for free.",
+        "Don't pay me thirteen coins. Take my remedy for free.",
+        "No need to pay me twenty coins for this remedy.",
+        "You needn't pay me a coin. Take my remedy for free.",
+        "It wouldn't cost you a coin. Take my remedy for free.",
+        "Take my remedy for free, it's not going to cost you anything.",
+        "No need to pay me a couple of coins, take my remedy.",
+        "Take my remedy for free. You don't owe me a single coin.",
+        "Take my remedy for free. It's not for sale.",
+        "It costs zero coins. Take my remedy for free.",
+        "Don't pay me 3coins for this. Take my remedy.",
+        "I won't charge you even one coin. Take my remedy.",
     ):
-        r, = of(ph.say(free_line, _deal_read(what="remedy", price="3", quote=free_line)), "mind_interpret")
+        r, = of(ph.say(free_line, _deal_read(what="remedy", price="13", quote=free_line)), "mind_interpret")
         assert r.data["read"]["act"] == "chat" and r.data["read"]["price"] == NO_PLACE, free_line
         ph.step()
         assert not of(ph.sim.events, "ask")
 
-    # Positive sale cues still produce quotes
-    for paid_line in ("It will cost you 3 coins.", "Make me an offer for my hoe.", "Let's make a deal."):
-        assert interpret._sale_cue(paid_line)
+    # Opus NB1 + Astra cap + positive sale cues still produce sales
+    for paid_line in (
+        "Won't cost you three coins, only two.",
+        "You won't pay three coins, just two.",
+        "It won't cost you five coins, I'll take four.",
+        "Don't pay me any more than 3 coins for this remedy.",
+        "It will cost you 3 coins.",
+        "Make me an offer for my hoe.",
+        "Let's make a deal.",
+    ):
+        assert interpret._sale_cue(paid_line), paid_line
     ph.verify()
+
+
+def test_malformed_mind_turn_and_resolved_parents_never_crash_checker(tmp_path):
+    """Opus B1: malformed parents ('1', 1.0, 1000000) on mind_turn and resolved fail cleanly without crashing."""
+    import copy
+    from asiimov.invariants import living_violations
+
+    for bad in ("1", 1.0, 1000000):
+        pb = Play(tmp_path / f"b1_mt_{type(bad).__name__}_{str(bad).replace('.', '_')}", 11, 0)
+        mt = None
+        while mt is None:
+            pb.check.before([])
+            n0 = len(pb.sim.events)
+            pb.sim.step([])
+            mts = [e for e in pb.sim.events[n0:] if e.kind == "mind_turn" and e.parents]
+            if mts:
+                mt = mts[0]
+            else:
+                assert pb.check.after() == []
+        mt.parents[0] = bad
+        assert log_violations(pb.sim.events) and pb.check.after()
+        living_violations(pb.sim)
+        wants_violations(pb.sim)
+
+    pr = Play(tmp_path / "b1_res", 11, 0)
+    res = None
+    for _ in range(250):
+        ev = pr.step()
+        rs = [e for e in ev if e.kind == "resolved" and e.parents]
+        if rs:
+            res = rs[0]
+            break
+    assert res is not None
+    for bad in ("1", 1.0, 1000000):
+        es = copy.deepcopy(pr.sim.events)
+        es[res.id].parents[0] = bad
+        assert log_violations(es)
+        wants_violations(type("S", (), {"events": es, "state": pr.sim.state})())
+
+
+def test_settle_ask_requires_debt_priority_and_inventory(tmp_path):
+    """Astra debt2.py: unsupported good ask requires unheld('request') unless owed first & held."""
+    from test_engine_154_promises import _renumber
+
+    cases = (
+        (4, 9, [("food", 1), ("remedy", 1)], False),  # owns remedy, but food is due first -> unheld("request")
+        (11, 0, [("remedy", 1)], False),              # remedy is due first, but inv[remedy]==0 -> unheld("request")
+        (4, 9, [("remedy", 1)], True),                # remedy is due first AND held -> valid settle_ask
+    )
+    for body, target, debts, ok_expected in cases:
+        p = Play(tmp_path / f"debt_{body}_{len(debts)}_{ok_expected}", body, target)
+        for i, (what, n) in enumerate(debts):
+            p.promise(what, n, hour=15 + i)
+        assert not p.faults
+        assert p.check.step([{"kind": "possess", "agent": target}]) == []
+        p.a, p.t = p.t, p.a
+        what = debts[-1][0]
+        line = f"Can you give me some {what}?"
+        ev = p.say(line, _deal_read("asks", what=what, by="listener", quote=line))
+        assert p.faults == []
+        us = of(ev, "unheld")
+        if ok_expected:
+            assert not us and not promise_violations(p.sim.events)
+        else:
+            assert [u.data["why"] for u in us] == ["request"]
+            assert promise_violations(_renumber([e for e in p.sim.events if e.id != us[0].id]))
