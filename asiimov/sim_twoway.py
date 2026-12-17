@@ -531,7 +531,7 @@ class TwoWay:
         if confirm and tw_mixed(read):  # Engine 154: never half of a two-part line, either half; say-back worlds only
             # (with acts, any such reading was made unheld above, before its dispatch; here a promise or proposal)
             return self._tw_unheld(o, w, TW_MIXED_WHY, line, rid)
-        if confirm and self._tw_relay_request(o, w, read, text):  # Engine 155: a message for someone else, not a
+        if confirm and self._tw_relay_request(o, w, read, text, line):  # Engine 155: a message for someone else, not a
             return  # promise: the answer's `tell` takes it on (Claims._line_people), and nothing is unheld
         free_id = o["id"] if self._free(o) else None
         clauses, r3 = tw_draft(o, w, read, text, filed, now, self.map["places"],
@@ -614,7 +614,7 @@ class TwoWay:
         if self._halted(w):
             self._halt(w, ASK_WAIT_TICKS, [ask])
 
-    def _tw_relay_request(self, o: dict, w: dict, read: dict, text: str) -> bool:
+    def _tw_relay_request(self, o: dict, w: dict, read: dict, text: str, line: int | None = None) -> bool:
         """Engine 155 (CONTEXT_RELAY; playtest: "can you tell her to come see me tomorrow?" read as a proposal that
         someone else visit, and refused unheld "shape"): whether the line `text` the player's body `o` said to `w` is a
         message for someone else to come, which `w` may pass on: its reading proposes a visit or meeting by "someone
@@ -625,7 +625,7 @@ class TwoWay:
             return False
         agents = self.state["agents"]
         view = {"present": [p for p in agents if p["id"] != w["id"] and self._near(w, p)]}
-        return bool(self._line_people(w, o, text, view)[0])
+        return bool(self._line_people(w, o, text, view, before_id=line)[0])
 
     def _tw_reply(self, w: dict, o: dict, line: int, cause: int, question: str) -> int:
         """The engine supplies this reply, including both memories, instead of a second answer next tick."""

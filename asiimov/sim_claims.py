@@ -73,7 +73,7 @@ class Claims:
         return set(self.state["families"][a["family"]]["members"]) \
             | {int(k) for k, r in a["relationships"].items() if "last" in r}
 
-    def _line_people(self, a: dict, sp: dict, text: str, view: dict) -> tuple[list, str, bool]:
+    def _line_people(self, a: dict, sp: dict, text: str, view: dict, before_id: int | None = None) -> tuple[list, str, bool]:
         """relay-1 (R5, R7): the villagers a line names, as its listener `a` may be asked to tell them: the ids it
         knows of or sees here, with one fact each for the answer's tail ("You know X." of one it has met face to
         face, met-truth: "X is here." of one here it never met, none of one it only heard of), and (relay-1b, F-d)
@@ -86,7 +86,7 @@ class Claims:
         ids, facts, any_named = [], [], False
         groups = named_people(text, agents, sp["id"])
         if not any(group - {a["id"], sp["id"]} for group in groups):
-            groups = self._context_people(a, sp, text) or groups
+            groups = self._context_people(a, sp, text, before_id=before_id) or groups
         for group in groups:
             cands = sorted(group - {a["id"], sp["id"]})
             any_named = any_named or bool(cands)
@@ -102,16 +102,22 @@ class Claims:
                 ids.append(cands[0])
         return ids[:3], "".join(facts[:3]), any_named
 
-    def _context_people(self, a: dict, sp: dict, text: str) -> list:
+    def _context_people(self, a: dict, sp: dict, text: str, before_id: int | None = None) -> list:
         """Engine 155 (sim_twoway.CONTEXT_RELAY; playtest: Rika said "Elka Oran is a very dear friend of mine.", and
         "can you tell her to come see me tomorrow?" named nobody): for a line that names no one else but refers to
-        someone by "him", "her" or "them", the people `a`'s own last reply to `sp` named, said within OCCASION_TICKS
-        (named_people's groups, as a line's are read); [] where there is no such reply or it named no one else."""
+        someone by "him", "her" or "them", the people `a`'s own last reply to `sp` named before `before_id`, said
+        within OCCASION_TICKS (named_people's groups, as a line's are read); [] where there is no such reply or it
+        named no one else."""
         from . import sim_twoway
         if not sim_twoway.CONTEXT_RELAY or not third_person(text):
             return []
-        tick = self.state["tick"]
-        for e in reversed(self.events):
+        if type(before_id) is int and 0 <= before_id < len(self.events):
+            tick = self.events[before_id].tick
+            pool = self.events[:before_id]
+        else:
+            tick = self.state["tick"]
+            pool = self.events
+        for e in reversed(pool):
             if tick - e.tick > OCCASION_TICKS:
                 break
             if e.kind == "reply" and e.actor == a["id"] and e.data.get("with") == sp["id"] \
@@ -186,7 +192,7 @@ class Claims:
             known = self._has_met(w)
             groups = named_people(text, self.state["agents"], by["id"])
             if not any(group - {w["id"], by["id"]} for group in groups):
-                groups = self._context_people(w, by, text) or groups
+                groups = self._context_people(w, by, text, before_id=eid) or groups
             for group in groups:
                 for i in sorted(group - {w["id"], by["id"]}):  # a shared first name: those of them the hearer knows
                     if i not in about and (len(group) == 1 or i in known) and len(about) < 5:

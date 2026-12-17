@@ -233,9 +233,17 @@ _MINE = _rx(r"my\s+(?:own\s+)?" + HOME_NOUNS, r"mine", r"home", r"my\s+family's\
 # listener's (R3 found "come over" misread as the listener's home). A seam: False for 154's lists.
 HOME_INVITE_MINE = True
 _MINE_INVITE = _rx(r"come\s+over", r"stop\s+by", r"drop\s+by", r"swing\s+by", r"come\s+round", r"come\s+by")
+_INVITE_VERBS = r"(?:come\s+over|stop\s+by|drop\s+by|swing\s+by|come\s+round|come\s+by)"
 _SELF_GOING = re.compile(
-    r"\b(?:i(?:'ll|'m\s+going\s+to|\s+will|\s+can|\s+might|\s+should|\s+wanna|\s+want\s+to)?|"
-    r"(?:can|may|could|shall)\s+i)\s+(?:come\s+over|stop\s+by|drop\s+by|swing\s+by|come\s+round|come\s+by)\b",
+    r"\b(?:"
+    r"(?:i|we)(?:'ll|'d|'m|'ve|\s+(?:will|would|can|could|may|might|shall|should|am|are))?"
+    r"(?:\s+(?:gladly|happily|just|maybe|probably|surely|really|still|also|even|"
+    r"going\s+to|gonna|wanna|want\s+to|like\s+to|love\s+to|try\s+to|need\s+to|have\s+to|plan\s+to|hoping\s+to|able\s+to))*"
+    r"|"
+    r"(?:can|could|may|might|shall|should)\s+(?:i|we)(?:\s+(?:just|still|also|gladly))?"
+    r"|"
+    r"(?:let|want|allow|need|have)\s+(?:me|us)(?:\s+to)?"
+    r")\s+" + _INVITE_VERBS + r"\b",
     re.I,
 )
 # Engine 155 (sim_twoway.CONTEXT_RELAY): the third-person words a line may refer to someone by (Claims._line_people)

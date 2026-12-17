@@ -8,7 +8,7 @@ from asiimov import interpret, persist, sim_deals
 from asiimov.events import Event
 from asiimov.interpret import NO_PLACE
 from asiimov.invariants import (Checker, contract_violations, deal_violations, log_violations, paid_violations,
-                                promise_violations, typed_violations)
+                                promise_violations, release_violations, typed_violations, voice_violations)
 from asiimov.replay import replay
 from asiimov.sim import ENGINE_VERSION
 from asiimov.world import core_v2_stakes
@@ -384,14 +384,214 @@ def test_free_aid_with_invented_price_or_negated_payment_books_no_sale(healer):
 
 def test_covered_handover_logged_as_pure_gift_fails_paid_violations(tmp_path):
     """N4: a pure gift deal that covered an open or broken good debt must fail paid_violations / Checker."""
-    p = Play(tmp_path / "n4", 11, 0)
-    p.promise("wood", 2)
+    for ok_val in (True, 1):
+        p = Play(tmp_path / f"n4_{type(ok_val).__name__}", 11, 0)
+        p.promise("wood", 2)
+        acts = [{"kind": "act", "action": "offer", "target": 0, "give": {"wood": 2}, "want": {}}]
+        p.check.before(acts)
+        n0 = len(p.sim.events)
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(sim_deals, "OFFER_GIFT_SETTLES", False)
+            p.sim.step(acts)
+        assert of(p.sim.events[n0:], "deal") and not of(p.sim.events[n0:], "kept")
+        if ok_val is not True:
+            of(p.sim.events[n0:], "deal")[0].data["ok"] = ok_val
+            assert deal_violations(p.sim.events)
+        assert any("covered an open or broken debt" in v for v in paid_violations(p.sim))
+        assert any("covered an open or broken debt" in v for v in p.check.after())
+
+    # Broken debt case with ok=1 as well
+    p_b = Play(tmp_path / "n4_broken_int", 11, 0)
+    con = p_b.promise("wood", 2)
+    p_b.past_due(con)
     acts = [{"kind": "act", "action": "offer", "target": 0, "give": {"wood": 2}, "want": {}}]
-    p.check.before(acts)
-    n0 = len(p.sim.events)
+    p_b.check.before(acts)
+    n0 = len(p_b.sim.events)
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(sim_deals, "OFFER_GIFT_SETTLES", False)
+        p_b.sim.step(acts)
+    of(p_b.sim.events[n0:], "deal")[0].data["ok"] = 1
+    assert deal_violations(p_b.sim.events) and any("covered an open or broken debt" in v for v in paid_violations(p_b.sim))
+    assert p_b.check.after()
+
+
+def test_unsure_price_inquiry_does_not_fail_checker(tmp_path):
+    """Opus A: an unsure offers_buy/offers_sale reading on a price question skips unheld cleanly in unified worlds."""
+    p = Play(tmp_path / "opus_a_buy", 4, 9)
+    q1 = "How much do you want for your remedy?"
+    p.say(q1, _deal_read("offers_buy", what="remedy", price=NO_PLACE, sure="unsure", quote=q1))
+    assert p.faults == []
+
+    p2 = Play(tmp_path / "opus_a_sale", 11, 0)
+    q2 = "What would you pay for my wood?"
+    p2.say(q2, _deal_read("offers_sale", what="wood", price=NO_PLACE, sure="unsure", quote=q2))
+    assert p2.faults == []
+
+
+def test_free_aid_extended_negations_and_gift_offer_phrases_book_no_sale(healer):
+    """Astra 6 + Opus Note 4: negated payment nouns and gift uses of offer/deal must not trigger sales."""
+    for line in (
+        "Don't pay a coin. Take my remedy.",
+        "No need to pay me any coin. Have a remedy for free.",
+        "I offer you a remedy for free.",
+        "Let me offer you my remedy, you look unwell.",
+        "It is no big deal, take my remedy.",
+    ):
+        raw = _deal_read(what="remedy", price="3", quote=line)
+        reading, = of(healer.say(line, raw), "mind_interpret")
+        assert reading.data["read"]["act"] == "chat" and reading.data["read"]["price"] == NO_PLACE, line
+        assert reading.data["act"] == {}
+        healer.step()
+        assert not of(healer.sim.events, "ask")
+
+
+def test_reparented_kept_or_mended_and_whole_log_count_all_forgeries_fail(tmp_path):
+    """Astra 1a/1c + Opus Note 1/2: reparented kept/mended to possess/activity and whole-log all-item inflation."""
+    # Reparent mended to possess and pair offer as pure gift -> double payment must fail Checker & whole-log
+    for kind in ("mended", "kept"):
+        p = Play(tmp_path / f"reparent_{kind}", 11, 0)
+        con = p.promise("wood", 1)
+        if kind == "mended":
+            p.past_due(con)
+        poss_id = max(e.id for e in p.sim.events if e.kind == "possess")
+        acts = [{"kind": "act", "action": "offer", "target": 0, "give": {"wood": 1}, "want": {}}]
+        p.check.before(acts)
+        n0 = len(p.sim.events)
         p.sim.step(acts)
-    assert of(p.sim.events[n0:], "deal") and not of(p.sim.events[n0:], "kept")
-    assert any("covered an open or broken debt" in v for v in paid_violations(p.sim))
-    assert any("covered an open or broken debt" in v for v in p.check.after())
+        word, = of(p.sim.events[n0:], kind)
+        off_act, = of(p.sim.events[n0:], "act")
+        word.parents = [word.parents[0], poss_id]
+        deal_ev = Event(len(p.sim.events), off_act.tick, "deal", "rule", off_act.actor,
+                        {"move": "offer", "ok": True, "from": off_act.actor, "to": 0, "gives": {"wood": 1},
+                         "gets": {}, "why": ""}, [off_act.id])
+        p.sim.events.append(deal_ev)
+        rec, = of(p.sim.events[n0:], "receipt")
+        rec.data = {"action": "offer", "ok": True, "why": "gave", "to": 0}
+        rec.parents = [off_act.id, deal_ev.id]
+        assert p.check.after() and promise_violations(p.sim.events)
+
+    # Extra activity parent on mended [breach, offer, activity]
+    p_act = Play(tmp_path / "mended_3p", 11, 0)
+    con = p_act.promise("wood", 1)
+    p_act.past_due(con)
+    actv_id = max(e.id for e in p_act.sim.events if e.kind == "activity")
+    acts = [{"kind": "act", "action": "offer", "target": 0, "give": {"wood": 1}, "want": {}}]
+    p_act.check.before(acts)
+    n0 = len(p_act.sim.events)
+    p_act.sim.step(acts)
+    mended_ev, = of(p_act.sim.events[n0:], "mended")
+    mended_ev.parents.append(actv_id)
+    assert promise_violations(p_act.sim.events) and p_act.check.after()
+
+    # Whole-log count="all" inflation for wood, food, and coin (no silent in-memory inv edits)
+    p_w = Play(tmp_path / "all_wood", 11, 0)
+    p_w.promise("wood", 1)
+    assert p_w.a["inv"]["wood"] >= 2
+    lw = "Take every bit of wood I have."
+    p_w.sim.mind.interprets[lw] = _deal_read("gives", what="wood", count="all")
+    acts = [{"kind": "act", "action": "say", "target": 0, "text": lw}]
+    p_w.check.before(acts)
+    n0 = len(p_w.sim.events)
+    p_w.sim.step(acts)
+    of(p_w.sim.events[n0:], "deal")[0].data["gives"]["wood"] += 10
+    assert p_w.check.after() and typed_violations(p_w.sim)
+
+    for good in ("food", "coin"):
+        pg = Play(tmp_path / f"all_{good}", 11, 0)
+        line = f"Take all the {good} I have."
+        pg.sim.mind.interprets[line] = _deal_read("gives", what=good, count="all")
+        acts = [{"kind": "act", "action": "say", "target": 0, "text": line}]
+        pg.check.before(acts)
+        n0 = len(pg.sim.events)
+        pg.sim.step(acts)
+        rec, = [r for r in of(pg.sim.events[n0:], "receipt") if r.data.get("action") == f"give_{good}"]
+        rec.data[good] += 10
+        assert pg.check.after() and typed_violations(pg.sim)
+
+
+def test_missing_request_duplicate_unheld_and_late_second_offer_receipt_fail(tmp_path):
+    """Astra 4b/4c/4d: missing request/duplicate unheld and late second offer receipt on settled handover fail."""
+    from asiimov import sim_twoway as SW
+    from test_engine_154_promises import _renumber
+
+    # 4b: unified "Take 2 coins for a remedy." (clear gives) -> unheld="request", deleting fails both paths
+    p_req = Play(tmp_path / "req_unheld", 4, 9)
+    line = "Take 2 coins for a remedy."
+    rd = _deal_read("gives", what="coin", count="2")
+    events = p_req.say(line, rd)
+    u, = of(events, "unheld")
+    assert u.data["why"] == "request"
+    assert p_req.faults == []
+    es_del = _renumber([e for e in p_req.sim.events if e.id != u.id])
+    assert promise_violations(es_del)
+
+    real = SW.TwoWay._tw_unheld
+    SW.TwoWay._tw_unheld = lambda self, o, w, why, ln, rid, r3=None: None if why == "request" else real(
+        self, o, w, why, ln, rid, r3)
+    try:
+        p_req2 = Play(tmp_path / "req_skip", 4, 9)
+        p_req2.say(line, rd)
+        assert p_req2.faults and promise_violations(p_req2.sim.events)
+    finally:
+        SW.TwoWay._tw_unheld = real
+
+    # 4c: unified duplicate promise -> unheld="duplicate", deleting fails both paths
+    p_dup = Play(tmp_path / "dup_unheld", 11, 0)
+    p_dup.promise("wood", 1, hour=11)
+    line_d = "I'll bring you 1 wood today at 11"
+    ev_d = p_dup.say(line_d, _deal_read("promises", what="wood", count="1", day="today", hour="11", quote=line_d))
+    u_d, = of(ev_d, "unheld")
+    assert u_d.data["why"] == "duplicate"
+    assert promise_violations(_renumber([e for e in p_dup.sim.events if e.id != u_d.id]))
+
+    SW.TwoWay._tw_unheld = lambda self, o, w, why, ln, rid, r3=None: None if why == "duplicate" else real(
+        self, o, w, why, ln, rid, r3)
+    try:
+        p_dup2 = Play(tmp_path / "dup_skip", 11, 0)
+        p_dup2.promise("wood", 1, hour=11)
+        p_dup2.say(line_d, _deal_read("promises", what="wood", count="1", day="today", hour="11", quote=line_d))
+        assert p_dup2.faults and promise_violations(p_dup2.sim.events)
+    finally:
+        SW.TwoWay._tw_unheld = real
+
+    # 4d: late second receipt citing a settled handover on a prior tick fails incremental & offline checks
+    p_late = Play(tmp_path / "late_rec", 11, 0)
+    p_late.promise("wood", 2)
+    events = p_late.step(action="offer", give={"wood": 3}, want={})
+    off_act, = of(events, "act")
+    later_tick = p_late.step()
+    n_start = p_late.sim.events.index(later_tick[0]) if later_tick else len(p_late.sim.events)
+    extra = Event(len(p_late.sim.events), p_late.sim.state["tick"], "receipt", "rule", off_act.actor,
+                  {"action": "offer", "ok": True, "why": "gave", "to": 0}, [off_act.id])
+    es_late = list(p_late.sim.events) + [extra]
+    assert promise_violations(es_late, start=n_start) and promise_violations(es_late)
+
+
+def test_malformed_unheld_line_and_parents_never_crash_invariants(tmp_path):
+    """Astra 2 + Opus Note 5: malformed line/parents on unheld, settle receipts, and reads fail cleanly."""
+    p = Play(tmp_path / "malformed", 4, 9)
+    line = "Take 2 coins for a remedy."
+    events = p.say(line, _deal_read("gives", what="coin", count="2"))
+    u, = of(events, "unheld")
+    mi, = of(events, "mind_interpret")
+
+    # float line on unheld must fail
+    import copy
+    es = copy.deepcopy(p.sim.events)
+    es[u.id].data["line"] = float(u.data["line"])
+    assert promise_violations(es) and promise_violations(es, start=u.id)
+
+    # str / float / OOB parent on unheld must not crash promise_violations, release_violations, or voice_violations
+    for bad in ("1", 1.0, 1000000):
+        es = copy.deepcopy(p.sim.events)
+        es[u.id].parents[0] = bad
+        assert log_violations(es)
+        promise_violations(es)
+        release_violations(es, 0, {})
+        voice_violations(type("S", (), {"events": es, "state": p.sim.state})())
+
+    # Opus Note 5: non-int line + deleted read on mind_interpret fails _tw_reread check
+    es = copy.deepcopy(p.sim.events)
+    es[mi.id].data["line"] = float(mi.data["line"])
+    es[mi.id].data.pop("read", None)
+    assert promise_violations(es)

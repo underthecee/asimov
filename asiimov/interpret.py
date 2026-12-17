@@ -296,13 +296,21 @@ def interpret_schema(where: list[str], *, legacy=False, deals=False) -> dict:
     return {"type": "object", "properties": props, "required": list(fields), "additionalProperties": False}
 
 
+_MONEY_OBJ = (
+    r"(?:\s+(?:me|us|him|her|them|you))?"
+    r"(?:\s+(?:a|an|any|one|single|the|\d+))?"
+    r"(?:\s+(?:single|extra))?"
+    r"(?:\s+(?:coins?|coppers?|silver|gold|money|brass|cents?|penny|pence|price|fees?|charges?|cost))?"
+)
 _FREE_NEGATE_RE = re.compile(
-    r"\b(?:no\s+need\s+to\s+pay|(?:don'?t|do\s+not|need\s+not|never)\s+(?:(?:need|have)\s+to\s+)?pay|"
-    r"nothing\s+to\s+pay|without\s+paying|no\s+payment|"
-    r"(?:won'?t|will\s+not|don'?t|do\s+not|not)\s+charg(?:e|ing)|"
+    r"\b(?:(?:no\s+need\s+to|(?:don'?t|do\s+not|need\s+not|never)(?:\s+(?:need|have)\s+to)?)\s+pay" + _MONEY_OBJ + r"|"
+    r"(?:won'?t|will\s+not|don'?t|do\s+not|not)\s+charg(?:e|ing)" + _MONEY_OBJ + r"|"
+    r"nothing\s+to\s+pay|without\s+paying" + _MONEY_OBJ + r"|"
+    r"(?:at\s+)?no\s+(?:payment|charge|coins?|price|fees?|cost)(?:\s+(?:needed|required))?|"
     r"(?<!not\s)(?:for\s+free|free\s+of\s+charge|no\s+charge|on\s+the\s+house))\b",
     re.IGNORECASE,
 )
+_BARGAIN_PHRASE_RE = re.compile(r"\bmake\s+(?:(?:me|us)\s+)?(?:an\s+offer|a\s+deal)\b", re.IGNORECASE)
 
 
 def _sale_cue(line: str) -> bool:
@@ -311,11 +319,11 @@ def _sale_cue(line: str) -> bool:
     from .sim_talk import buy_words, coin_named
 
     clean = _FREE_NEGATE_RE.sub(" ", line.replace("\u2019", "'"))
-    if buy_words(clean) or coin_named(clean):
+    if buy_words(clean) or coin_named(clean) or _BARGAIN_PHRASE_RE.search(clean):
         return True
     words = _words(clean)
     return (not {"sale", "worth", "charge", "copper", "coppers", "silver", "gold", "brass", "swap", "barter",
-                 "offer", "deal", "cheap"}.isdisjoint(words)
+                 "cheap", "price", "cost"}.isdisjoint(words)
             or any(w == "for" and n.isdecimal() for w, n in zip(words, words[1:])))
 
 

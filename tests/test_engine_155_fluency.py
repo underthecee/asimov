@@ -176,6 +176,11 @@ def test_a_villager_answers_past_eight_lines_a_day(tmp_path, monkeypatch, cap):
     ("speaker", "I'll come over tomorrow at 10", False), ("speaker", "Can I come over later?", False),
     ("speaker", "I'll swing by tonight", False), ("speaker", "come by the market at noon", False),
     ("speaker", "stop by the plaza tomorrow", False),
+    ("speaker", "I could come over tomorrow", False), ("speaker", "I'll gladly come over tomorrow", False),
+    ("speaker", "I'd like to come over later", False), ("speaker", "I'd love to come over", False),
+    ("speaker", "I would come over", False), ("speaker", "Let me come over", False),
+    ("speaker", "Want me to come over?", False), ("speaker", "We'll swing by later", False),
+    ("speaker", "I'm gonna stop by later", False),
     ("listener", "haha do you wanna come over later", False), ("listener", "I'll come over", False),
     ("listener", "I'll drop by", False), ("listener", "I'll come to your house", True),
 ])
@@ -609,3 +614,84 @@ def test_apart_reply_does_not_bind_context_relay(tmp_path):
     last_reply.data["apart"] = True
     assert sim._context_people(other, me, ASK_HER) == []
     assert sim._line_people(other, me, ASK_HER, {"present": []}) == ([], "", False)
+
+
+def test_context_relay_same_tick_race_and_wrong_target_rejected(tmp_path):
+    """Opus B + Astra 3: same-tick reply races stay Checker-clean, and wrong context targets fail both paths."""
+    L2 = "Please tell her I said hello."
+    for acts, line, rd, says, gap in (
+        (True, L2, _deal_read("chat", what="nothing", quote=L2), "I'll tell her.", 0),
+        (True, L2, _deal_read("chat", what="nothing", quote=L2), "I'll tell her.", 1),
+        (False, ASK_HER, {k: v for k, v in _relay_read(ASK_HER).items() if k not in ("price", "back_what", "back_count")},
+         "I'll pass it on.", 0),
+    ):
+        mind = Play153Mind(interprets={line: rd})
+        sim, check, me, other = _living_pair(tmp_path / f"race_{acts}_{gap}", mind, "r", **_flags(acts))
+        friend = _friend(sim, me, other)
+        mind.answers_by_line["Who is dear to you?"] = {"says": f"{friend['name']} is a very dear friend of mine."}
+        mind.answers_by_line[line] = {"says": says, "next": "stay", "tell": friend["name"]}
+        assert check.step([{"kind": "act", "action": "say", "target": other["id"], "text": "Who is dear to you?"}]) == []
+        for _ in range(gap):
+            assert check.step() == []
+        assert check.step([{"kind": "act", "action": "say", "target": other["id"], "text": line}]) == []
+        for _ in range(5):
+            assert check.step() == []
+        assert promise_violations(sim.events) == []
+        _end_clean(sim)
+
+    # Astra 3: ask about A (ID 2), reply names friend (ID 4), ASK_HER resolves uniquely to 4 -> forging 2 fails
+    mind = Play153Mind(interprets={ASK_HER: _relay_read(ASK_HER)})
+    sim, check, me, other = _living_pair(tmp_path / "astra3", mind, "a3")
+    friend = _friend(sim, me, other)
+    other_person = next(a for a in sim.state["agents"] if a["id"] not in (me["id"], other["id"], friend["id"]))
+    q1 = f"How is {other_person['name']}?"
+    mind.answers_by_line[q1] = {"says": f"{friend['name']} is a dear friend of mine."}
+    mind.answers_by_line[ASK_HER] = {"says": "I'll tell her.", "tell": friend["name"], "asks": asks_come(me["name"])}
+    _say(sim, check, me, other, q1, mind)
+    _, events = _say(sim, check, me, other, ASK_HER, mind)
+    rep, = [e for e in events if e.kind == "reply" and "tell" in e.data]
+    tell, = [e for e in events if e.kind == "tell"]
+    es = copy.deepcopy(sim.events)
+    es[rep.id].data["tell"] = other_person["id"]
+    es[tell.id].data["to"] = other_person["id"]
+    assert promise_violations(es) and promise_violations(es, start=tell.id)
+
+
+def test_non_unified_missing_unheld_is_caught_per_tick_by_checker(tmp_path):
+    """Opus C + Astra 4a: forgetting unheld in non-unified worlds must fail per-tick Checker on the reply tick."""
+    real = SW.TwoWay._tw_unheld
+    for variant in ("shape", "mixed"):
+        mind = Play153Mind()
+        sim, check, me, other = _living_pair(tmp_path / f"nu_{variant}", mind, variant, **_flags(False))
+        name, line, rd = _relay_line(sim, me, other, "meet")
+        if variant == "shape":
+            line, rd = SHAPE_LINE, _shape_read()
+        rd = {k: v for k, v in rd.items() if k not in ("price", "back_what", "back_count")}
+        mind.interprets[line] = rd
+        mind.answers_by_line[line] = {"says": "No, I won't book that.", "tell": name}
+        skipped = []
+        SW.TwoWay._tw_unheld = lambda self, o, w, why, ln, rid, r3=None: skipped.append(ln) and None \
+            if not skipped else real(self, o, w, why, ln, rid, r3)
+        try:
+            faults = check.step([{"kind": "act", "action": "say", "target": other["id"], "text": line}])
+            for _ in range(5):
+                faults += check.step()
+        finally:
+            SW.TwoWay._tw_unheld = real
+        assert skipped and faults and promise_violations(sim.events)
+
+
+def test_valid_decline_chip_forged_as_dropped_agree_fails_invariants():
+    """Astra 5: forging a live decline chip into agree + sayback_closed('dropped') fails incremental & whole-log."""
+    for unified in (True, False):
+        sim = world(unified=unified)
+        of(step(sim, LINE), "ask")
+        ev = _chip(sim, "decline")
+        act, = of(ev, "act")
+        closed, = of(ev, "sayback_closed")
+        rec, = [r for r in of(ev, "receipt") if r.parents[0] == act.id]
+        es = copy.deepcopy(sim.events)
+        es[act.id].data["action"] = "agree"
+        es[closed.id].data["why"] = "dropped"
+        es[rec.id].data = {"action": "agree", "ok": False, "why": "no ask", "to": 1}
+        assert promise_violations(es) and promise_violations(es, start=act.id)
