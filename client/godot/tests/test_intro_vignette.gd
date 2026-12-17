@@ -115,7 +115,7 @@ func _test_content() -> void:
 	check(c["hook"] == {"kind": "trade", "label": "YOUR TRADE", "text": "Work at the workshop bench. You carry 3 food and 9 coin.",
 			"target": {"place": "workshop"}}, "the fixture's hook: %s" % c["hook"])
 	check(c["memory"] == "Last you remember: talked with Tariel Talenba at the plaza, 09:50.", "the last thing remembered: %s" % c["memory"])
-	check(c["beats"] == Intro.BEATS and c["cta"] == "Step into Aorangi →", "the beats and the button")
+	check(c["beats"] == Intro.BEATS and c["cta"] == "Step into Aorangi", "the beats and the button")
 	check(Intro.BEATS.map(func(b): return b[0]) == ["Move & Click", "Speak Freely", "Keep Your Word"], "the three beats")
 	# every trade said its own way, at its own place; anyone else still somebody
 	var tags := {}
@@ -233,7 +233,7 @@ func _test_card() -> void:
 	for i in 3:
 		check(label(iv, "Beat%d" % i).text == Intro.BEATS[i][0], "beat %d" % i)
 	var btn := iv.find_child("StepInBtn", true, false) as Button
-	check(btn != null and btn.text == "Step into Aorangi →" and btn.focus_mode == Control.FOCUS_NONE, "the button")
+	check(btn != null and btn.text == "Step into Aorangi" and btn.focus_mode == Control.FOCUS_NONE, "the button")
 	var tex := iv.find_child("RoleTexture", true, false) as TextureRect
 	check(tex.visible and tex.texture == face and tex.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST, "the portrait texture")
 	check((iv.find_child("Portrait", true, false) as Control).texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST, "the portrait's frame")

@@ -129,9 +129,9 @@ func _init() -> void:
 
 func _test_quiet_start() -> void:
 	fresh()
-	check(d.tasks_snapshot().is_empty() and header() == "OBJECTIVES · 0/3 ▾" and not d.is_collapsed(),
+	check(d.tasks_snapshot().is_empty() and header() == "OBJECTIVES · 0/3 v" and not d.is_collapsed(),
 			"before any snapshot: %s %s" % [d.tasks_snapshot(), header()])
-	check(Deck.header_text(1, false) == "OBJECTIVES · 1/3 ▾" and Deck.header_text(2, true) == "OBJECTIVES · 2/3 ▸",
+	check(Deck.header_text(1, false) == "OBJECTIVES · 1/3 v" and Deck.header_text(2, true) == "OBJECTIVES · 2/3 >",
 			"the header's words")
 	d.update_from_snap(snap("farmer"), 0)
 	var ts: Array = d.tasks_snapshot()
@@ -155,12 +155,12 @@ func _test_quiet_start() -> void:
 	st = task("stake")
 	check(st["title"] == "Eat or buy food" and st["detail"] == "Hungry · you carry 3 food" and st["target"].is_empty() and not st["done"],
 			"hungry: %s" % st)
-	check(completed.is_empty() and header() == "OBJECTIVES · 0/3 ▾", "the quiet task counted as done: %s" % [completed])
+	check(completed.is_empty() and header() == "OBJECTIVES · 0/3 v", "the quiet task counted as done: %s" % [completed])
 	# fed: done, the check and the line, counted; held, then the next
 	d.update_from_snap(snap("farmer", {"tick": 62, "hunger": 200}), 0)
 	st = task("stake")
 	check(st["done"] and completed == [["stake:hunger", "Eat or buy food"]], "eating didn't complete it: %s %s" % [st, completed])
-	check(foot() == "Completed: Eat or buy food" and header() == "OBJECTIVES · 1/3 ▾" and d.met_today() == 1,
+	check(foot() == "Completed: Eat or buy food" and header() == "OBJECTIVES · 1/3 v" and d.met_today() == 1,
 			"after eating: %s / %s" % [foot(), header()])
 	later(1.0)
 	check(task("stake")["done"], "a done task moved on before the hold")
@@ -171,7 +171,7 @@ func _test_quiet_start() -> void:
 	check(foot() == Deck.HINT, "the toast outstayed its time: %s" % foot())
 	# a new village day: nothing met yet
 	d.update_from_snap(snap("farmer", {"tick": PER_DAY + 10, "hunger": 200}), 0)
-	check(header() == "OBJECTIVES · 0/3 ▾" and d.met_today() == 0, "a new day kept the count: %s" % header())
+	check(header() == "OBJECTIVES · 0/3 v" and d.met_today() == 0, "a new day kept the count: %s" % header())
 	# another body: everything forgotten
 	d.update_from_snap(snap("crafter", {"tick": PER_DAY + 11}), 1)
 	check(task("work")["title"] == "Work at the workshop bench" and d.met_today() == 0, "another body: %s" % task("work"))
@@ -209,7 +209,7 @@ func _test_stakes() -> void:
 	st = task("stake")
 	check(st["done"] and st["progress"] == 1.0 and completed == [["stake:owed:5", "Collect 4 coin from Nebane"]],
 			"kept: %s %s" % [st, completed])
-	check(foot() == "Completed: Collect 4 coin from Nebane" and header() == "OBJECTIVES · 1/3 ▾", "kept: %s / %s" % [foot(), header()])
+	check(foot() == "Completed: Collect 4 coin from Nebane" and header() == "OBJECTIVES · 1/3 v", "kept: %s / %s" % [foot(), header()])
 	d.update_from_snap(snap("farmer", {"tick": 71}, [owed, owe, part, kept]), 0, [kept])
 	check(completed.size() == 1, "the same event counted twice: %s" % [completed])
 	later()
@@ -218,7 +218,7 @@ func _test_stakes() -> void:
 	d.update_from_snap(snap("farmer", {"tick": 75}, [owed, owe, part, kept]), 0,
 			[ev(503, 75, "kept", 0, {"contract": 510, "clause": 0, "to": 8, "gives": {"coin": 3}})])
 	check(completed.size() == 2 and completed[1] == ["stake:owe:8", "Repay 3 coin to Mianro"], "repaid: %s" % [completed])
-	check(header() == "OBJECTIVES · 1/3 ▾", "a slot met twice counted twice: %s" % header())
+	check(header() == "OBJECTIVES · 1/3 v", "a slot met twice counted twice: %s" % header())
 	# a word broken, made good
 	fresh()
 	var c2 := contract(520, 40, 0, 8, {"food": 1})
@@ -398,15 +398,15 @@ func _test_header_and_clicks() -> void:
 	# collapse from the header button (and O, through toggle_collapsed): only the header, the count with it
 	var head := d.find_child("ObjectivesHeader", true, false) as Button
 	head.pressed.emit()
-	check(d.is_collapsed() and collapsed == [true] and header() == "OBJECTIVES · 1/3 ▸", "collapsed: %s %s" % [collapsed, header()])
+	check(d.is_collapsed() and collapsed == [true] and header() == "OBJECTIVES · 1/3 >", "collapsed: %s %s" % [collapsed, header()])
 	check(not (d.find_child("Tasks", true, false) as Control).visible and not (d.find_child("Toast", true, false) as Control).visible,
 			"the tasks showed while collapsed")
 	# the tasks follow the world underneath
 	d.update_from_snap(snap("farmer", {"tick": 72, "place": "field", "activity": "work", "work": {"source": 3, "progress": 1, "of": 4}}), 0,
 			[ev(504, 72, "produce", 0, {"food": 2, "source": 3})])
-	check(completed.size() == 2 and header() == "OBJECTIVES · 2/3 ▸", "collapsed, a completion: %s %s" % [completed, header()])
+	check(completed.size() == 2 and header() == "OBJECTIVES · 2/3 >", "collapsed, a completion: %s %s" % [completed, header()])
 	d.toggle_collapsed()
-	check(not d.is_collapsed() and collapsed == [true, false] and header() == "OBJECTIVES · 2/3 ▾", "opened: %s" % header())
+	check(not d.is_collapsed() and collapsed == [true, false] and header() == "OBJECTIVES · 2/3 v", "opened: %s" % header())
 	d.set_collapsed(false)
 	check(collapsed.size() == 2, "set_collapsed to the same state emitted")
 

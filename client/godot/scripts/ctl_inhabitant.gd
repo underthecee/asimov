@@ -229,6 +229,7 @@ func _build_slice_c(args: Dictionary) -> void:
 	stall.build()
 	layer.add_child(stall)
 	layer.move_child(stall, convo.get_index())  # with the stage, under the chat line
+	stall.visibility_changed.connect(_sync_deck_visibility)
 	sfx.ground_at = _ground_here
 	sfx.hour_at = func() -> float:
 		return -1.0 if client.view.is_empty() else fmod(client.display_tick(), float(client.ticks_per_day())) * 24.0 / client.ticks_per_day()
@@ -253,7 +254,10 @@ func _build_slice_c(args: Dictionary) -> void:
 	layer.add_child(intro)
 	client.failed.connect(func(_r):
 		awaiting_reply.clear()
-		arc.show_recap(true))
+		if intro != null:
+			intro.close_now()
+		arc.show_recap(true)
+		_sync_deck_visibility())
 	var map = get_parent().get("map") if get_parent() != null else null
 	if map != null:  # a meeting near in time, somewhere else: a chevron at the screen's edge toward it
 		map.overlays.append(func(ci):
@@ -1325,7 +1329,8 @@ func _slice_c_feed(evs: Array) -> void:
 				if str(e["kind"]) == "made" and mine:
 					if wmap != null and wmap.has_method("spawn_work_burst"):
 						wmap.spawn_work_burst(-1, str(d.get("good", d.get("what", ""))))
-					sfx.play("work_hit")
+					if snd == "":
+						sfx.play("work_hit")
 				elif str(e["kind"]) == "receipt" and bool(d.get("ok", false)) \
 						and str(d.get("action", "")) in ["give", "give_food", "give_coin", "hand", "buy_food", "buy_from", "buy_good"]:
 					var actor_r := int(e["actor"]) if e.get("actor") != null else -1
@@ -1335,7 +1340,8 @@ func _slice_c_feed(evs: Array) -> void:
 							var tkind := "coin" if str(d.get("action", "")) == "give_coin" or d.has("coin") \
 									else ("food" if str(d.get("action", "")) in ["give", "give_food", "buy_food"] else "goods")
 							wmap.spawn_transfer(actor_r, to_r, tkind, "")
-						sfx.play("sparkle")
+						if snd == "" and LedgerCue.sound_for([e], me_id) == "":
+							sfx.play("sparkle")
 			"deal":
 				if bool(d.get("ok", false)) and e.get("actor") != null and typeof(d.get("to")) in [TYPE_INT, TYPE_FLOAT]:
 					var actor_d := int(e["actor"])
@@ -2413,12 +2419,15 @@ func _sync_deck_and_intro(recent_evs: Array = []) -> void:
 func _sync_deck_visibility() -> void:
 	if deck == null:
 		return
-	deck.visible = game and client != null and not client.view.is_empty() \
-			and not brief_open and not _overlay_open() and (intro == null or not intro.is_open())
+	deck.visible = game and _caught_up and client != null and not client.view.is_empty() \
+			and not brief_open and not _overlay_open() \
+			and not (stall != null and stall.is_open()) \
+			and (intro == null or not intro.is_open())
 
 
 func _on_intro_dismissed() -> void:
 	if sfx != null:
+		sfx.unlock()
 		sfx.play("intro_begin")
 	if orient_at < 0.0:
 		orient_at = Time.get_ticks_msec() / 1000.0

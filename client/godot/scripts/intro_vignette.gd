@@ -29,7 +29,7 @@ const Game := preload("res://scripts/game_rules.gd")
 const Art := preload("res://scripts/art.gd")
 
 const TITLE := "AORANGI"   # scripts/web_play.py GAME_TITLE, session_arc.GAME_TITLE
-const CTA := "Step into Aorangi →"
+const CTA := "Step into Aorangi"
 const CTA_HINT := "Enter or Space to begin"
 const BEATS := [["Move & Click", "WASD, or click to walk"],   # each hint one line in its third of the card
 		["Speak Freely", "Walk up, press Enter, talk"],
@@ -510,7 +510,7 @@ func build() -> void:
 	_cta.add_theme_stylebox_override("pressed", cta_box(CTA_PRESSED))
 	_cta.add_theme_stylebox_override("disabled", cta_box(Look.DOCK_BRACKET))
 	_cta.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	_cta.custom_minimum_size = Vector2(Look.width(CTA.trim_suffix(" →"), Look.FS + 1, Look.bold()) + 92.0, 44.0)
+	_cta.custom_minimum_size = Vector2(Look.width(CTA, Look.FS + 1, Look.bold()) + 92.0, 44.0)
 	_cta.pressed.connect(dismiss)
 	_cta.draw.connect(_draw_cta)
 	cta_row.add_child(_cta)
@@ -597,6 +597,12 @@ func dismiss() -> void:
 	_cta.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	dismissed.emit()
 	if not is_inside_tree():
+		_closed()
+
+
+func close_now() -> void:
+	## Closes immediately without emitting `dismissed` (e.g., on disconnect when showing the recap).
+	if _state != "closed":
 		_closed()
 
 
@@ -712,7 +718,7 @@ func _draw_portrait() -> void:
 func _draw_cta() -> void:
 	## "Step into Aorangi" in dark ink on the brass, and the arrow after it drawn as a shape.
 	var fs := Look.FS + 1
-	var label := CTA.trim_suffix(" →")
+	var label := CTA
 	var tw := Look.width(label, fs, Look.bold())
 	var aw := 16.0
 	var x := (_cta.size.x - (tw + 10.0 + aw)) / 2.0

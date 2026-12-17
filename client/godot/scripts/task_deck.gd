@@ -267,7 +267,7 @@ func reset() -> void:
 
 
 static func header_text(met: int, collapsed: bool) -> String:
-	return "%s · %d/%d %s" % [HEAD, met, SLOTS.size(), "▸" if collapsed else "▾"]
+	return "%s · %d/%d %s" % [HEAD, met, SLOTS.size(), ">" if collapsed else "v"]
 
 
 static func make_snap(me: Dictionary, view: Dictionary, events: Array = [], names: Dictionary = {}, per_day := DAY,

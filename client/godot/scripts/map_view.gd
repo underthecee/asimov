@@ -508,13 +508,10 @@ func _draw_game() -> void:
 	var hover := int(player.get("hover_id")) if player.get("hover_id") != null else -1
 	if feet.has(hover) or (hover == me_id):  # whoever the pointer is over: a warm ring at their feet
 		Look.ring(self, at if hover == me_id else feet[hover], px * 0.44, Color(1.0, 0.86, 0.55, 0.8), 1.5, 0.1)
-	match str(over.get("kind", "")):  # slice B: a thing, work source or the goods stall under the pointer has its ring too
+	match str(over.get("kind", "")):  # slice B: a thing or the goods stall under the pointer has its ring too
 		"thing":
 			if thing_at.has(int(over.get("id", -1))):
 				Look.ring(self, thing_at[int(over["id"])] + Vector2(0, px * 0.3), px * 0.5, Color(1.0, 0.86, 0.55, 0.8), 1.5, 0.1)
-		"source":
-			if source_at.has(int(over.get("id", -1))):
-				Look.ring(self, source_at[int(over["id"])], px * 0.48, Color(1.0, 0.86, 0.55, 0.85), 1.8, 0.1)
 		"goods_stall":
 			if stall_rect.size.x > 0.0:
 				Look.ring(self, Vector2(stall_rect.get_center().x, stall_rect.position.y + stall_rect.size.y * Art.STALL_FOOT),
