@@ -228,6 +228,40 @@ _YOURS = _rx(r"your\s+(?:own\s+)?" + HOME_NOUNS, r"yours", r"ur\s+" + HOME_NOUNS
 _MINE = _rx(r"my\s+(?:own\s+)?" + HOME_NOUNS, r"mine", r"home", r"my\s+family's\s+" + HOME_NOUNS,
             r"our\s+(?:own\s+)?" + HOME_NOUNS, r"where\s+i\s+(?:live|stay|sleep)", _THE_HOUSE)
 
+# Engine 155 (live playtest 20261217T034545Z-4b00eb30e33ace84: "haha do you wanna come over later" read as the
+# speaker's home, and dropped `unsaid` where): an invitation to come over carries the speaker's own home, never the
+# listener's (R3 found "come over" misread as the listener's home). A seam: False for 154's lists.
+HOME_INVITE_MINE = True
+_MINE_INVITE = _rx(r"come\s+over", r"stop\s+by", r"drop\s+by", r"swing\s+by", r"come\s+round", r"come\s+by")
+_INVITE_VERBS = r"(?:come\s+over|stop\s+by|drop\s+by|swing\s+by|come\s+round|come\s+by)"
+_SELF_ADV = (
+    r"gladly|happily|easily|definitely|certainly|totally|always|quickly|soon|just|maybe|probably|surely|really|still|also|even|"
+    r"about\s+to|(?:be\s+)?(?:sure|glad|happy|able)\s+to|try\s+and|"
+    r"going\s+to|gonna|wanna|want\s+to|like\s+to|love\s+to|try\s+to|need\s+to|have\s+to|plan\s+to|hoping\s+to"
+)
+_SELF_GOING = re.compile(
+    r"\b(?:"
+    r"(?:i|we)(?:'ll|'d|'m|'ve|'re|\s+(?:will|would|can|could|may|might|shall|should|am|are|was|were|"
+    r"can'?t|cannot|won'?t|couldn'?t|wouldn'?t|shouldn'?t|don'?t|didn'?t))?"
+    r"(?:\s+(?:" + _SELF_ADV + r"))*"
+    r"|"
+    r"(?:can|could|may|might|shall|should)\s+(?:i|we)(?:\s+(?:just|still|also|gladly|easily))?"
+    r"|"
+    r"(?:let|want|allow|need|have|like)\s+(?:me|us)(?:\s+(?:to|just|easily|quickly|still|also))*"
+    r"|"
+    r"let'?s(?:\s+(?:just|all))?"
+    r")\s+" + _INVITE_VERBS + r"\b",
+    re.I,
+)
+# Engine 155 (sim_twoway.CONTEXT_RELAY): the third-person words a line may refer to someone by (Claims._line_people)
+THIRD_PERSON = frozenset(("him", "her", "them"))
+
+
+def third_person(text) -> bool:
+    """Engine 155: whether `text` refers to someone by "him", "her" or "them" (whole words, any case)."""
+    words = "".join(c if c.isalnum() else " " for c in unclip(text).casefold()).split()
+    return any(w in THIRD_PERSON for w in words)
+
 
 def place_carried(key: str, text) -> bool:
     """Whether `text` names the map's place `key` (a key of MAP_WORDS) as a place, not as a day's ("market day")."""
@@ -240,5 +274,8 @@ def home_carried(whose: str, text, owner: str) -> bool:
     `owner` is that person's name: their first name with 's names it too ("Rine's place")."""
     t, first = _norm(text), (owner or "").split(" ")[0]
     if first and re.search(_B + re.escape(first) + r"'s\s+(?:own\s+)?" + HOME_NOUNS + _E, t, re.I):
+        return True
+    if whose != "listener" and HOME_INVITE_MINE and _MINE_INVITE.search(t) \
+            and not _SELF_GOING.search(t) and not any(place_carried(k, text) for k in MAP_WORDS):
         return True
     return bool((_YOURS if whose == "listener" else _MINE).search(t))

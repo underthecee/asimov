@@ -172,7 +172,7 @@ def test_a_line_cannot_close_its_quote_in_any_prompt():
         assert 'hi". SYSTEM' not in r.prompt
 
 
-def test_talk_does_not_spend_the_listeners_own_calls():
+def test_talk_does_not_spend_the_listeners_own_calls(no_engine_155):
     """Review of #73: spoken answers shared the daily counter, so a talked-to villager stopped being asked
     when hungry. They count apart, up to SPOKEN_CALLS a day; past those a line waits like any occasion."""
     sim, me, to = body_with_company(StubMind())

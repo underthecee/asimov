@@ -3,7 +3,7 @@ import pytest
 
 @pytest.fixture
 def days_from_0(monkeypatch, days_at_landing, tail_clip, met_by_record, no_record_lines, no_lately,
-                no_playtest_v3, no_displaced, no_engine_143, no_engine_154, no_engine_153, no_engine_152, no_engine_151,
+                no_playtest_v3, no_displaced, no_engine_143, no_engine_155, no_engine_154, no_engine_153, no_engine_152, no_engine_151,
                 no_engine_150, no_engine_149, no_engine_148, no_engine_147, no_engine_146):
     """Until contract-1b the engine's words named the world's first day "Day 0"; from it on, "Day 1"
     (claims.FIRST_DAY). That moved every prompt and so every log. A test that pins an earlier engine's bytes asks
@@ -29,7 +29,28 @@ def no_engine_143(monkeypatch):
 
 
 @pytest.fixture
-def no_engine_154(monkeypatch):
+def no_engine_155(monkeypatch):
+    """Before 155: unheld answers always spoke static UNHELD_SAY with `held`, SPOKEN_CALLS was 8, 'come over' didn't
+    carry speaker's home, pronoun context relays and sayback agree/decline chips were off, one-way handovers didn't
+    settle matching debts, and unpriced aid could become offers_sale."""
+    from asiimov import (
+        interpret as I,
+        lexicon as L,
+        sim as S,
+        sim_deals as SD,
+        sim_twoway as SW,
+    )
+    monkeypatch.setattr(SW, "UNHELD_USE_MIND_SAYS", False)
+    monkeypatch.setattr(S, "SPOKEN_CALLS", 8)
+    monkeypatch.setattr(L, "HOME_INVITE_MINE", False)
+    monkeypatch.setattr(SW, "CONTEXT_RELAY", False)
+    monkeypatch.setattr(SW, "SAYBACK_CHIP_OK", False)
+    monkeypatch.setattr(SD, "OFFER_GIFT_SETTLES", False)
+    monkeypatch.setattr(I, "INTERPRET_GIFT_GUARD", False)
+
+
+@pytest.fixture
+def no_engine_154(monkeypatch, no_engine_155):
     """Before 154: say-back asks stood ASK_WAIT_TICKS, 'Yes. I promise ...' was shape, readings had no `also`,
     unheld turns kept raw words/aims/relays, side workers stayed on full sources without work_waiting/sell_prices,
     ANSWER_NOTE omitted future-barter warnings, and 2C care/presence/cut naturalness rules were off."""
@@ -383,6 +404,7 @@ def before_139(request):
     if request.param:
         request.getfixturevalue("no_displaced")
         request.getfixturevalue("no_engine_143")
+        request.getfixturevalue("no_engine_155")
         request.getfixturevalue("no_engine_154")
         request.getfixturevalue("no_engine_153")
         request.getfixturevalue("no_engine_152")

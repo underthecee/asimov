@@ -128,6 +128,20 @@ TW_RELAY_NO = "unheld"
 # a promise or a proposal reaches the check there. Chat, tells and answers are never mixed.
 TW_DRAFTS = ("promises", "proposes")  # the acts a two-way line drafts from (tw_draft); a mixed line drafts neither half
 TW_MIXED_ACTS = (*TW_DRAFTS, "asks", "gives", *DEAL_ACTS)  # every act a reading books or moves goods by
+# Engine 155 (Track A, live playtest 20261217T034545Z-4b00eb30e33ace84): seams, each patchable back to 154 (conftest's
+# `no_engine_155`; invariants read each through this module, so one patch moves the engine and its checks together).
+# UNHELD_USE_MIND_SAYS: an answer to a line that held nothing speaks the villager's own words (Talk._reply's cleaned
+# `says`); only an empty or failed one falls back to the engine's line (UNHELD_SAY, `held` "unheld"). Every ledger guard
+# stays: the turn's note (UNHELD_ANSWER), no fresh or changed aim, no agenda, no vow, bring reading or relay.
+UNHELD_USE_MIND_SAYS = True
+# CONTEXT_RELAY: a line that asks the listener to pass something on to someone it names, or refers to by "him", "her"
+# or "them" right after the listener's own reply named them (Claims._line_people), is a relay request, never a promise
+# held to the two-way ledger: TwoWay._tw_land sends it to the answer's `tell` instead of unheld "shape".
+CONTEXT_RELAY = True
+# SAYBACK_CHIP_OK: a standing say-back ask may be answered with the `agree` / `decline` chip as well as in words
+# (Talk._answer, TwoWay._tw_finish); with it off, a chip is refused "answer in words" (154).
+SAYBACK_CHIP_OK = True
+TW_RELAY_WHAT = ("visit", "meeting")  # what a relay request to come reads as (CONTEXT_RELAY)
 
 
 def tw_mixed(read: dict | None) -> bool:
@@ -517,6 +531,8 @@ class TwoWay:
         if confirm and tw_mixed(read):  # Engine 154: never half of a two-part line, either half; say-back worlds only
             # (with acts, any such reading was made unheld above, before its dispatch; here a promise or proposal)
             return self._tw_unheld(o, w, TW_MIXED_WHY, line, rid)
+        if confirm and self._tw_relay_request(o, w, read, text, line):  # Engine 155: a message for someone else, not a
+            return  # promise: the answer's `tell` takes it on (Claims._line_people), and nothing is unheld
         free_id = o["id"] if self._free(o) else None
         clauses, r3 = tw_draft(o, w, read, text, filed, now, self.map["places"],
                                self._contract_params(), confirm, self._counts(), unified, free_id=free_id)
@@ -598,6 +614,19 @@ class TwoWay:
         if self._halted(w):
             self._halt(w, ASK_WAIT_TICKS, [ask])
 
+    def _tw_relay_request(self, o: dict, w: dict, read: dict, text: str, line: int | None = None) -> bool:
+        """Engine 155 (CONTEXT_RELAY; playtest: "can you tell her to come see me tomorrow?" read as a proposal that
+        someone else visit, and refused unheld "shape"): whether the line `text` the player's body `o` said to `w` is a
+        message for someone else to come, which `w` may pass on: its reading proposes a visit or meeting by "someone
+        else", relay is on, and the line names (or, right after `w`'s own reply named them, refers to) someone `w` may
+        be asked to tell (Claims._line_people, as the answer's prompt reads it)."""
+        if not (CONTEXT_RELAY and read and read["act"] == "proposes" and read["by"] == "someone else"
+                and read["what"] in TW_RELAY_WHAT and self._relay() is not None):
+            return False
+        agents = self.state["agents"]
+        view = {"present": [p for p in agents if p["id"] != w["id"] and self._near(w, p)]}
+        return bool(self._line_people(w, o, text, view, before_id=line)[0])
+
     def _tw_reply(self, w: dict, o: dict, line: int, cause: int, question: str) -> int:
         """The engine supplies this reply, including both memories, instead of a second answer next tick."""
         reply = self._reply(w, {"who": o["id"], "event": line}, cause, {"says": question})
@@ -606,16 +635,20 @@ class TwoWay:
         return reply
 
     def _tw_finish(self, q: dict, cite: list) -> int:
-        """A standing question ends here. No chip, timeout, release or nature roll can confirm it."""
+        """A standing question ends here. No timeout, release or nature roll can confirm it; only a typed yes, or
+        (Engine 155, SAYBACK_CHIP_OK) the player's own `agree` chip to it, while the two are together and awake."""
         ask = self.events[q["event"]]
         line, rid, _ = ask.parents
         o, w = (self.state["agents"][i] for i in (ask.data["to"], ask.actor))
         answer = self.events[cite[1]] if len(cite) > 1 else None
         typed = answer is not None and answer.kind == "mind_yesno" and answer.data["ask"] == ask.id
-        ok = (typed and answer.mind["finish_reason"] not in ("error", "late", "length")
+        chip = (SAYBACK_CHIP_OK and answer is not None and answer.kind == "act" and answer.actor == o["id"]
+                and answer.data.get("action") in ("agree", "decline"))
+        ok = ((chip or (typed and answer.mind["finish_reason"] not in ("error", "late", "length")))
               and self.state["player"]["event"] == self._tw_hold(line) and self._near(o, w)
               and not o["asleep"] and not w["asleep"] and self.state["tick"] < ask.data["until"])
-        yes = typed and answer.data["read"] == "yes"
+        yes = (typed and answer.data["read"] == "yes") or (chip and answer.data["action"] == "agree")
+        typed = typed or chip
         if ok and yes:
             r3 = {"unsaid": ask.data["unsaid"]} if "unsaid" in ask.data else {}
             draft = ask.data["clauses"] if "clauses" in ask.data else [ask.data["clause"]]
@@ -686,9 +719,15 @@ class TwoWay:
         """Engine 154 (review of round 2): the words a spoken answer is said in, and the reply data that marks the
         engine's own (`held`). On a turn that answers a line that held nothing, always the engine's line for what the
         villager was told (tw_unheld_say: "bring" for a delivery request, else the reason), whatever the mind's words
-        were, empty or failed ones too; they stay verbatim in its mind event. Every other reply passes as it is."""
-        if self.events[eid].kind != "mind_answer" or not self._tw_unheld_turn({"occasion": occ}):
+        were, empty or failed ones too; they stay verbatim in its mind event. Every other reply passes as it is.
+        Engine 155 (UNHELD_USE_MIND_SAYS; playtest: 7 of 7 sharp, true refusals thrown away): the mind's own words, as
+        Talk._reply cleaned them, are said where there are any, and the engine's line only where there are none."""
+        ev = self.events[eid]
+        if ev.kind != "mind_answer" or not self._tw_unheld_turn({"occasion": occ}):
             return says, {}
+        failed = (ev.mind or {}).get("finish_reason") in ("error", "late", "length")
+        if UNHELD_USE_MIND_SAYS and says and not failed:  # Engine 155: the villager's own words, cleaned (Talk._reply);
+            return says, {}  # the turn's guards (no aim, agenda, vow, bring reading or relay) hold all the same
         return tw_unheld_say("bring" if occ.get("bring") == "unheld" else occ["unheld"]), {"held": "unheld"}
 
     def _tw_unheld_aim(self, occ: dict, text):

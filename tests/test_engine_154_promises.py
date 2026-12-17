@@ -442,7 +442,7 @@ def _shape_read():
 
 
 @pytest.mark.parametrize("old", [False, True])
-def test_unheld_turn_end_to_end_no_aim_and_nothing_booked_note(tmp_path, monkeypatch, old):
+def test_unheld_turn_end_to_end_no_aim_and_nothing_booked_note(tmp_path, monkeypatch, old, no_engine_155):
     """Round 1's test fed an affirming reply and passed while it reached the log; it now asserts what is said."""
     if old:
         _restore_153(monkeypatch)
@@ -553,7 +553,7 @@ def test_unheld_say_covers_every_said_reason_in_short_truthful_lines():
                                   "", "Hmm, the harvest was poor this year.",  # empty and unrelated
                                   "I can't hold you to that, say it again plainly."])
 @pytest.mark.parametrize("old", [False, True])
-def test_every_answer_to_an_unheld_turn_is_said_in_the_engine_words(tmp_path, monkeypatch, old, says):
+def test_every_answer_to_an_unheld_turn_is_said_in_the_engine_words(tmp_path, monkeypatch, old, says, no_engine_155):
     if old:
         _restore_153(monkeypatch)
     mind = Play153Mind(interprets={SHAPE_LINE: _shape_read()}, answers_by_line={SHAPE_LINE: {"says": says}})
@@ -575,7 +575,7 @@ def _p1_mind(says="That is very kind of you. I will meet you at the plaza tomorr
 
 
 @pytest.mark.parametrize("old", [False, True])
-def test_p1_exact_line_reply_is_the_engine_words(tmp_path, monkeypatch, old):
+def test_p1_exact_line_reply_is_the_engine_words(tmp_path, monkeypatch, old, no_engine_155):
     """Review of round 2: with the exact p1 line, "Tomorrow at nine works for me. It's booked." reached the player."""
     if old:
         _restore_153(monkeypatch)
@@ -592,7 +592,7 @@ DELIVERY = "Can you bring me 20 food tomorrow?"
 
 
 @pytest.mark.parametrize("old", [False, True])
-def test_delivery_request_that_held_nothing_offers_no_aim_and_is_said_truthfully(tmp_path, monkeypatch, old):
+def test_delivery_request_that_held_nothing_offers_no_aim_and_is_said_truthfully(tmp_path, monkeypatch, old, no_engine_155):
     """Review of round 1: a delivery request that held nothing marks its occasion `bring` "unheld", not `unheld`; it
     is an unheld turn all the same (no agenda, no fresh aim, the engine's words)."""
     if old:
@@ -632,7 +632,7 @@ class _Yes(Reader):
 
 
 @pytest.mark.parametrize("old", [False, True])
-def test_sayback_without_acts_attaches_the_unheld_turn(monkeypatch, old):
+def test_sayback_without_acts_attaches_the_unheld_turn(monkeypatch, old, no_engine_155):
     """Review of round 2 (finding 4): with talk sayback 1, acts 0, a `shape` unheld was logged but the answer cited only
     the line, so "Yes, I'll be there." reached the inhabitant. Now the occasion is marked in every say-back world."""
     if old:
@@ -669,7 +669,7 @@ REMEDY_MEET = "Will you meet me tomorrow and give me a remedy?"
 
 
 @pytest.mark.parametrize("old", [False, True])
-def test_a_refusal_on_an_unheld_turn_books_no_vow(tmp_path, monkeypatch, old):
+def test_a_refusal_on_an_unheld_turn_books_no_vow(tmp_path, monkeypatch, old, no_engine_155):
     """Declarations off: the request held nothing ("request"); 153 read the reply for a vow (the probe says come=yes)
     and booked a visit whose `said` was the refusal."""
     if old:
@@ -715,7 +715,7 @@ def _unheld_run(tmp_path, name, says="I'll expect that remedy by bedtime tomorro
     return sim, unheld, m, reply, plain
 
 
-def test_forged_logs_fail_the_checker_and_go_quiet_under_153(tmp_path, monkeypatch):
+def test_forged_logs_fail_the_checker_and_go_quiet_under_153(tmp_path, monkeypatch, no_engine_155):
     sim, unheld, m, reply, plain = _unheld_run(tmp_path, "forge")
 
     def caught(forge, needle, at):
@@ -747,7 +747,7 @@ def test_forged_logs_fail_the_checker_and_go_quiet_under_153(tmp_path, monkeypat
            "answers no line that held nothing", plain)
 
 
-def test_p3_like_answers_with_stripped_parents_are_still_resolved(tmp_path, monkeypatch):
+def test_p3_like_answers_with_stripped_parents_are_still_resolved(tmp_path, monkeypatch, no_engine_155):
     """The review's p3 forgery, on a log 154 wrote: strip the unheld parent and the mind's words in place of the engine's
     together; the line's own `unheld` still finds the turn."""
     sim, unheld, m, reply, _ = _unheld_run(tmp_path, "p3forge")
@@ -818,7 +818,7 @@ def test_tw_mixed_reads_only_the_reading(read, mixed, monkeypatch):
 
 
 @pytest.mark.parametrize("old", [False, True])
-def test_p1_meeting_half_holds_neither_half(tmp_path, monkeypatch, old):
+def test_p1_meeting_half_holds_neither_half(tmp_path, monkeypatch, old, no_engine_155):
     if old:
         _restore_153(monkeypatch)
     says = "That is very kind of you. I will meet you at the plaza tomorrow at 9."
@@ -905,7 +905,7 @@ def _goods9(quote, by="speaker", act="promises", where="the plaza"):
     # review of round 3, #3: a delivery request read from a line that also proposes a meeting
     (MEET_FRIEND, _goods9("can you come and bring 2 food?", by="listener", act="proposes"), "bring"),
 ])
-def test_a_line_read_as_asking_something_more_holds_nothing_on_every_route(tmp_path, line, read, words):
+def test_a_line_read_as_asking_something_more_holds_nothing_on_every_route(tmp_path, line, read, words, no_engine_155):
     mind = Mind154(interprets={line: more(read)}, answers_by_line={line: {"says": "See you there, and thanks!"}})
     sim, check, me, other = _living_pair(tmp_path, mind, "more")
     ans, events = _say(sim, check, me, other, line, mind)
@@ -1096,7 +1096,7 @@ SURE = "Sure, I'll be there."
 
 @pytest.mark.parametrize("forge", ["swap parents", "reparent answer", "duplicate parent", "reparent reply",
                                    "reply cites the unheld", "answer by another"])
-def test_forged_affirmative_replies_fail_the_checker_and_go_quiet_under_153(tmp_path, monkeypatch, forge):
+def test_forged_affirmative_replies_fail_the_checker_and_go_quiet_under_153(tmp_path, monkeypatch, forge, no_engine_155):
     """Review of round 3, #4: each reshaped chain with "Sure, I'll be there." restored (and `held` removed) passed
     Checker.after(), promise_violations() and log_violations(). A malformed chain is never an ordinary turn."""
     mind = Mind154(interprets={SHAPE_LINE: _shape_read()}, answers_by_line={SHAPE_LINE: {"says": SURE}})
@@ -1166,7 +1166,7 @@ def _bridge_said(sim, line, rounds=6):
 COME_SEE = "Come and see me at the market tomorrow at noon."
 
 
-def test_duplicate_words_are_true_when_the_villager_is_the_sole_debtor():
+def test_duplicate_words_are_true_when_the_villager_is_the_sole_debtor(no_engine_155):
     """Review of round 3, #5: "You already gave me your word on that" was said where the villager itself owed it."""
     visit = {**promise("visit", where="the market", day="tomorrow", hour="12"), "act": "proposes", "by": "listener",
              "quote": COME_SEE}
@@ -1184,7 +1184,7 @@ def test_duplicate_words_are_true_when_the_villager_is_the_sole_debtor():
 
 @pytest.mark.parametrize("line,where", [("Let's meet tomorrow at noon.", NO_PLACE),  # review of round 3, #5
                                         ("Let's meet at the river tomorrow at noon.", SW.OFF_LIST)])
-def test_place_words_are_true_with_no_place_or_one_off_the_list(line, where):
+def test_place_words_are_true_with_no_place_or_one_off_the_list(line, where, no_engine_155):
     read = {**_bridge_meeting(line), "where": where}
     sim = world(read, unified=True)
     sim.mind = AskedReader([read, *([CHAT_READ] * 40)])
@@ -1256,7 +1256,7 @@ def _relay_line(sim, me, other, kind):
 
 @pytest.mark.parametrize("kind", ["meet", "bring"])
 @pytest.mark.parametrize("old", [False, True])
-def test_an_unheld_turn_takes_on_no_relay(tmp_path, monkeypatch, old, kind):
+def test_an_unheld_turn_takes_on_no_relay(tmp_path, monkeypatch, old, kind, no_engine_155):
     """Review of round 4, #1: the refused mixed request said "I'm not promising anything" and still emitted `tell`,
     opened a relay and noted "said I would pass ... on". Under 154 the answer's named `tell` (schema-valid, verbatim in
     its event) takes nothing on; 153 took it."""
@@ -1312,7 +1312,7 @@ ROUND4_FORGES = ["reply-extra", "reply-reading", "reply-foreign", "reply-without
 
 
 @pytest.mark.parametrize("case", ROUND4_FORGES)
-def test_answer_and_reply_are_checked_both_ways(tmp_path, monkeypatch, case):
+def test_answer_and_reply_are_checked_both_ways(tmp_path, monkeypatch, case, no_engine_155):
     """Review of round 4, #2 (its forges.py, step for step): on a genuine unheld answer, each reshaped reply (parents
     [reading, answer], [reading], [another event, answer], [], the answer reparented to the reading, a second reply or
     answer, the answer and reply by a third villager, a reply by someone else citing the line, an `answer`, `tell` or
@@ -1453,7 +1453,7 @@ def test_every_refusal_line_is_true_for_each_cause_of_its_reason(why, read, text
         assert bad not in words.lower(), (why, bad)
 
 
-def test_the_reviewers_count_and_bedtime_lines_end_to_end(tmp_path, monkeypatch):
+def test_the_reviewers_count_and_bedtime_lines_end_to_end(tmp_path, monkeypatch, no_engine_155):
     """Seed 1 with two wood: "all my wood" is refused "count" in words true of it, while "2 wood" opens an ask; seed 31,
     food at the villager's bedtime hour is refused in words that claim no one's sleep."""
     from test_dialogue_deals import DealMind, _meet, _say as _deal_say, _start_world
@@ -1559,7 +1559,7 @@ def _moved(sim, events, me):
 
 
 @pytest.mark.parametrize("act", list(MIXED_HALVES))
-def test_a_mixed_sale_buy_trade_ask_or_gift_executes_neither_half(tmp_path, act):
+def test_a_mixed_sale_buy_trade_ask_or_gift_executes_neither_half(tmp_path, act, no_engine_155):
     """Review of round 5, #1: in the product's world a sure, actionable reading with also "more" is unheld "mixed"
     before any immediate dispatch: no quote, ask, deal, gift or contract; nothing changes hands; the engine's words
     (UNHELD_SAY["mixed"]), which say nothing changed hands, and the note says so too. Checker-clean, replays."""
@@ -1715,7 +1715,7 @@ ANSWER_FORGES = {
 
 
 @pytest.mark.parametrize("case", list(ANSWER_FORGES))
-def test_an_unheld_answer_and_reply_carry_no_offer_deal_or_gift(tmp_path, monkeypatch, case):
+def test_an_unheld_answer_and_reply_carry_no_offer_deal_or_gift(tmp_path, monkeypatch, case, no_engine_155):
     """Review of round 5, #3 (its checker.py): `offered=["yes"]` on a genuine unheld answer with `answer="yes"` on its
     reply, and a forged typed offer with `gives="food"`, passed. The answer to a line that held nothing carries only
     what that branch makes (kind, filed, agenda, tell, asks, asks_of), and its reply never an `answer` or `gives`."""
@@ -1746,7 +1746,7 @@ def test_an_unheld_answer_and_reply_carry_no_offer_deal_or_gift(tmp_path, monkey
 
 
 @pytest.mark.parametrize("case", ["second-reply", "aim-by-reply", "aim-by-line"])
-def test_a_second_reply_or_an_aim_cited_through_another_parent_fails(tmp_path, monkeypatch, case):
+def test_a_second_reply_or_an_aim_cited_through_another_parent_fails(tmp_path, monkeypatch, case, no_engine_155):
     """The review's attack.py: a second reply citing the engine's reply ("Yes, I promise."), and an aim set by a life
     event citing the reply, or the line and the answer, passed promise_violations(). Each fails it now."""
     mind = Play153Mind(interprets={SHAPE_LINE: _shape_read()}, answers_by_line={SHAPE_LINE: {"says": SURE}})
@@ -1815,7 +1815,7 @@ R6_KINDS = {
 @pytest.mark.parametrize("src", list(R6_SOURCES))
 @pytest.mark.parametrize("variant", ["shape", "unsure", "mixed"])
 @pytest.mark.parametrize("acts", [True, False])
-def test_an_unheld_turn_directly_authorizes_no_relay(tmp_path, monkeypatch, acts, variant, src):
+def test_an_unheld_turn_directly_authorizes_no_relay(tmp_path, monkeypatch, acts, variant, src, no_engine_155):
     """Review of round 6, #1 (its proof.py): after a shape/unsure refusal a `tell` with parents [the unheld turn's
     mind_answer, the line] opened a relay and every check returned []. A `tell` citing the turn's answer, its engine
     reply or the `unheld` itself is a violation, in Checker.after() and promise_violations(), acts on and off; the
@@ -1838,7 +1838,7 @@ def test_an_unheld_turn_directly_authorizes_no_relay(tmp_path, monkeypatch, acts
 
 @pytest.mark.parametrize("kind", list(R6_KINDS))
 @pytest.mark.parametrize("src", list(R6_SOURCES))
-def test_an_unheld_turn_authorizes_no_obligation_or_transfer(tmp_path, monkeypatch, src, kind):
+def test_an_unheld_turn_authorizes_no_obligation_or_transfer(tmp_path, monkeypatch, src, kind, no_engine_155):
     """Each obligation-creating event (a contract, relay, vow or bring reading, a delivery decision, a declaration, an
     intention) citing an unheld turn's answer, its reply or its `unheld` fails; a declaration the engine logs refused on
     that turn (the answer's declare menu is empty there) takes nothing on and stays clean."""
@@ -1953,7 +1953,7 @@ def test_an_unheld_beside_a_sayback_ask_is_a_second_outcome(monkeypatch, unified
 
 
 @pytest.mark.parametrize("forge", ["ask", "decision", "booking", "answer"])
-def test_a_line_that_held_nothing_gets_no_ask_decision_booking_or_answer_after_it(tmp_path, monkeypatch, forge):
+def test_a_line_that_held_nothing_gets_no_ask_decision_booking_or_answer_after_it(tmp_path, monkeypatch, forge, no_engine_155):
     """The other order: a genuine `unheld` (a shape line), then a say-back ask, a delivery decision, a direct booking or
     a reading-driven answer appended citing the same line and reading. Each is a second outcome for the line."""
     sim, check, me, other, sid, m, reply, unheld = _relay_turn(tmp_path, "shape")
@@ -2049,7 +2049,7 @@ def test_an_unconfirmed_ask_is_held_to_the_players_words(monkeypatch, unified, c
 
 
 @pytest.mark.parametrize("unified", [True, False])
-def test_a_genuine_ask_and_unheld_line_stay_clean_under_round_7(tmp_path, unified):
+def test_a_genuine_ask_and_unheld_line_stay_clean_under_round_7(tmp_path, unified, no_engine_155):
     """The legitimate counterparts: a genuine say-back ask confirmed, one left to expire, and a genuine unheld turn
     (its refused declaration included) are Checker-clean every tick and replay."""
     for answer in ("yes", None):
@@ -2077,7 +2077,7 @@ def _flags(acts):
 @pytest.mark.parametrize("src", list(R6_SOURCES))
 @pytest.mark.parametrize("variant", ["shape", "unsure", "mixed"])
 @pytest.mark.parametrize("acts", [True, False])
-def test_nothing_changes_hands_from_a_turn_that_held_nothing(tmp_path, monkeypatch, acts, variant, src):
+def test_nothing_changes_hands_from_a_turn_that_held_nothing(tmp_path, monkeypatch, acts, variant, src, no_engine_155):
     """Review of round 7, #1 (its proof7.py give/giver/giveu): food really handed over (`Sim._give`, inventories
     moved) with the unheld turn's answer, its reply or the `unheld` as the receipt's parent, all checks clean. A
     receipt is no node of that chain: the Checker fails it where it lands, acts on and off; main's verdict has no such
@@ -2122,7 +2122,7 @@ def _follow_up(tmp_path, variant, acts, says="Yes, I will pass it on."):
 @pytest.mark.parametrize("target", ["answer", "reply"])
 @pytest.mark.parametrize("variant", ["shape", "unsure", "mixed"])
 @pytest.mark.parametrize("acts", [True, False])
-def test_a_later_answer_cannot_hang_off_a_turn_that_held_nothing(tmp_path, monkeypatch, acts, variant, target):
+def test_a_later_answer_cannot_hang_off_a_turn_that_held_nothing(tmp_path, monkeypatch, acts, variant, target, no_engine_155):
     """Review of round 7, #2 (its proof7.py answer/reply/plain): the follow-up line's answer reparented to the unheld
     turn's answer or reply (its relay or "Yes. I promise." then hanging off a turn that took nothing on) was clean. An
     unheld turn's answer and reply are cited only by that reply and its reply reading; anything else fails."""
@@ -2140,7 +2140,7 @@ def test_a_later_answer_cannot_hang_off_a_turn_that_held_nothing(tmp_path, monke
 
 @pytest.mark.parametrize("variant", ["shape", "mixed"])
 @pytest.mark.parametrize("acts", [True, False])
-def test_a_follow_up_answer_on_its_own_is_clean(tmp_path, acts, variant):
+def test_a_follow_up_answer_on_its_own_is_clean(tmp_path, acts, variant, no_engine_155):
     """The legitimate counterpart of #2: the same two lines, untouched, are Checker-clean every tick and replay."""
     sim, check, m, r, m2, r2 = _follow_up(tmp_path, variant, acts)
     assert check.after() == []
@@ -2286,7 +2286,7 @@ def _renumber(order):
     return out
 
 
-def test_mutations_of_every_guarded_chain_fail_the_checker(tmp_path):
+def test_mutations_of_every_guarded_chain_fail_the_checker(tmp_path, no_engine_155):
     """Review of round 8: the mutation fuzzer, restricted to Engine 154's two closed worlds (A: a line that held nothing;
     B: a say-back ask) and their one outcome (C). For each genuine chain, every mutation that changes what it
     authorizes is flagged:
@@ -2952,7 +2952,7 @@ def _r9_unheld(sim, n):
 
 @pytest.mark.parametrize("target", [None, "line", "unheld", "reply"])
 @pytest.mark.parametrize("acts", [True, False])
-def test_a_new_line_cannot_hang_off_a_turn_that_held_nothing(tmp_path, monkeypatch, acts, target):
+def test_a_new_line_cannot_hang_off_a_turn_that_held_nothing(tmp_path, monkeypatch, acts, target, no_engine_155):
     """Review of round 9, #1 (its a.py later/line/ask): a genuine follow-up `said` given an extra parent, the earlier
     line that held nothing, its `unheld` or its engine reply, passed (a new line skipped the closed worlds). The
     engine's `said` cites its act and the stall's price step only: one citing a node of such a chain fails, acts on and
@@ -3103,7 +3103,7 @@ R9_SETTLES = ["release-forgot", "release-expired", "decline-chip"]
 
 @pytest.mark.parametrize("how", [*R9_SETTLES, "release", "away", "chip"])
 @pytest.mark.parametrize("unified", [True, False])
-def test_a_sayback_ask_settles_at_its_release_and_never_on_a_refused_chip(monkeypatch, unified, how):
+def test_a_sayback_ask_settles_at_its_release_and_never_on_a_refused_chip(monkeypatch, unified, how, no_engine_155):
     """Review of round 9, #4 (its terminals.py): the hold released at t74 with no terminal, a fabricated expiry at t85
     after that release, and a decline chip (refused "answer in words") cited as the cause of a dropped closure, all
     passed. A release settles every standing ask before its `release` event (Talk._release); an act settles one only
@@ -3400,7 +3400,7 @@ R10_PROVENANCE = ["text", "act", "give", "mixed"]
 
 @pytest.mark.parametrize("mode", R10_PROVENANCE)
 @pytest.mark.parametrize("acts", [True, False])
-def test_a_line_whose_provenance_fails_is_still_guarded(tmp_path, monkeypatch, acts, mode):
+def test_a_line_whose_provenance_fails_is_still_guarded(tmp_path, monkeypatch, acts, mode, no_engine_155):
     """Review of round 10, #2 (its bypass.py): one character added to the line's `said` text (or its act's) made its
     provenance fail, which silently dropped the whole chain from checking: a forged affirmative reply and a food
     transfer on the unheld turn then passed. Every `unheld` names the player's typed line or is a violation of its own,
@@ -3420,18 +3420,18 @@ def test_a_line_whose_provenance_fails_is_still_guarded(tmp_path, monkeypatch, a
     found = check.after()
     assert any("an `unheld` for a line" in v for v in _at(found, u)), found
     gave = []
-    if mode == "give":
-        answer_line = sim._answer_line
+    with monkeypatch.context() as step_mp:
+        if mode == "give":
+            answer_line = sim._answer_line
 
-        def forged(a, occ, eid, out):
-            answer_line(a, occ, eid, out)
-            if occ["event"] == said.id:
-                gave.append(sim._give(other, me, "give_food", eid))
+            def forged(a, occ, eid, out):
+                answer_line(a, occ, eid, out)
+                if occ["event"] == said.id:
+                    gave.append(sim._give(other, me, "give_food", eid))
 
-        monkeypatch.setattr(sim, "_answer_line", forged)
-    monkeypatch.setattr(sim, "_tw_unheld_says", lambda occ, eid, says: (says, {}), raising=False)
-    found += check.step()
-    monkeypatch.undo()
+            step_mp.setattr(sim, "_answer_line", forged)
+        step_mp.setattr(sim, "_tw_unheld_says", lambda occ, eid, says: (says, {}), raising=False)
+        found += check.step()
     for _ in range(4):
         found += check.step()
     a, = [e for e in es[n:] if e.kind == "mind_answer" and e.parents[:1] == [said.id]]
@@ -3643,7 +3643,7 @@ def _r11_world(tmp_path, name, seed=1, days=2, ladder=None, **flags):
 
 @pytest.mark.parametrize("forge", [None, "who", "by", "why"])
 @pytest.mark.parametrize("acts", [True, False])
-def test_a_reply_on_a_new_day_counts_a_day_of_talking(tmp_path, monkeypatch, acts, forge):
+def test_a_reply_on_a_new_day_counts_a_day_of_talking(tmp_path, monkeypatch, acts, forge, no_engine_155):
     """Review of round 11, #1 (its midnight.py, seed 1): a mixed line said at t143 is refused at t144, a new day, and
     Living._feel_scan counts the reply as a day of talking for each of the two (a `known` life citing the reply); both
     were rejected. Exactly that is clean every tick and replays; one with another `who`, step or `why` fails, quiet
@@ -3930,7 +3930,7 @@ R11_SLICE = {
 
 
 @pytest.mark.parametrize("case", list(R11_SLICE))
-def test_the_multi_day_corpus_worlds_are_clean_every_tick(tmp_path, case):
+def test_the_multi_day_corpus_worlds_are_clean_every_tick(tmp_path, case, no_engine_155):
     """Review of round 11's proof in small: corpus worlds over several midnights, each Checker-clean every tick and
     replayed, showing what the full corpus found rejected: a reply on a new day counted as a day of talking, reconnect
     wants off a line that held nothing and off its engine reply (the taint of a mixed reading ending at a reconnect,

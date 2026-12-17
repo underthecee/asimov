@@ -18,9 +18,11 @@ joon's card of 2026-12-11 09:06Z) reads the same prompt for the player's own pro
 one to an unsure line.
 """
 import json
+import re
 
 ACTS = ("chat", "tells", "asks", "gives", "promises", "proposes", "answers")
 DEAL_ACTS = ("offers_buy", "offers_sale", "offers_trade")
+INTERPRET_GIFT_GUARD = True
 BY = ("speaker", "listener", "both", "someone else")
 GOODS = ("food", "coin", "wood", "tools", "hoe", "axe", "remedy")
 WHAT = (*GOODS, "something else", "visit", "meeting", "nothing")
@@ -175,6 +177,11 @@ def interpret_prompt(speaker: str, listener: str, line: str, before: list, stand
                f' ("4 coin for 1 food and 2 coin for 1 wood"), use offers_buy with what="something else";'
                f' if {s} offers or asks for a mix of coin plus a good or two different goods in one deal'
                f' ("my 3 wood for 1 tool plus 3 coin"), use offers_sale or offers_trade with what="something else".')
+        if INTERPRET_GIFT_GUARD:
+            buy += (' Offering food or a good with nothing expected in return ("I have a remedy with me. Do you want it?",'
+                    ' "Need some food?") is chat, or gives if handing it over now ("Here, have some bread"),'
+                    ' never offers_sale. Use offers_sale only when asking for coin, naming a price or clearly offering'
+                    ' to sell ("Want to buy my wood?", "I\'ll sell you a remedy").')
     else:
         buy = " A request to buy food now asks the listener for food; count the food, not its price."
     payment = f", or paying back what {speaker} owes" if legacy else ", including repayment now"
@@ -289,7 +296,72 @@ def interpret_schema(where: list[str], *, legacy=False, deals=False) -> dict:
     return {"type": "object", "properties": props, "required": list(fields), "additionalProperties": False}
 
 
-def interpret_read(out, where: list[str], *, legacy=False, deals=False) -> dict | None:
+_NUM_WORDS = (
+    r"zero|one|two|three|four|five|six|seven|eight|nine|ten|"
+    r"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty"
+)
+_MONEY_NOUN = r"(?:coins?|coppers?|silver|gold|money|brass|cents?|penny|pence|dime)"
+_COUNTER_LOOKAHEAD = (
+    r"(?![^.!?;\n]{0,40}[,;—–-]\s*(?:(?:(?:only|just|merely)\s+)?(?:make\s+it|how\s+about|i'?ll\s+take|give\s+me|pay\s+me)"
+    r"|only|just|merely)\s+"
+    r"(?:a\s+(?:(?:single|gold|silver|copper|brass)\s+)*" + _MONEY_NOUN + r"|(?:(?:" + _NUM_WORDS + r")|\d+))\b)"
+)
+_MONEY_OBJ = (
+    r"(?:\s+(?:me|us|him|her|them|you))?"
+    r"(?:\s+even)?"
+    r"(?:\s+(?:a\s+few|a\s+couple(?:\s+of)?|a\s+single|a|an|any|the|few|some|much|"
+    + _NUM_WORDS + r"|\d+(?:\s*coins?)?))?"
+    r"(?:\s+(?:single|extra|more(?!\s+than)|gold|silver|copper|brass)){0,2}"
+    r"(?:\s+(?:coins?|coppers?|silver|gold|money|brass|cents?|penny|pence|dime|price|fees?|charges?|cost|thing|anything|nothing))?"
+)
+_ASK_OBJ_LOOKAHEAD = (
+    r"(?=\s+(?:even|any|a|an|some|the|gold|silver|copper|brass|"
+    r"coins?|coppers?|money|payment|charge|price|fees?|cost|thing|anything|" + _NUM_WORDS + r"|\d+)\b)"
+)
+_NEG_MODAL = (
+    r"(?:don'?t|do\s+not|doesn'?t|does\s+not|didn'?t|did\s+not|"
+    r"need\s+not|needn'?t|never|won'?t|will\s+not|wouldn'?t|would\s+not|"
+    r"shouldn'?t|should\s+not|couldn'?t|could\s+not|shan'?t|can'?t|cannot)"
+)
+_GOING_NEG = r"(?:(?:am|is|are|'m|'s|'re)\s+not|(?:isn'?t|aren'?t))\s+(?:going\s+to|gonna)"
+_FREE_NEGATE_RE = re.compile(
+    r"\b(?:(?:no\s+need(?:\s+for\s+(?:you|anyone|them|him|her))?\s+to|" + _NEG_MODAL + r"(?:\s+(?:need|have)\s+to)?|"
+    + _GOING_NEG + r")\s+(?:be\s+)?pay(?:ing)?"
+    + _COUNTER_LOOKAHEAD + _MONEY_OBJ + r"|"
+    r"(?:" + _NEG_MODAL + r"(?:\s+(?:need|have)\s+to)?|not|" + _GOING_NEG + r")\s+(?:be\s+)?charg(?:e|ing)"
+    + _COUNTER_LOOKAHEAD + _MONEY_OBJ + r"|"
+    r"(?:(?:" + _NEG_MODAL + r"(?:\s+(?:need|have)\s+to)?|" + _GOING_NEG + r")\s+(?:be\s+)?cost(?:s|ing)?|not\s+costing)"
+    + _COUNTER_LOOKAHEAD + _MONEY_OBJ + r"|"
+    r"(?:" + _NEG_MODAL + r"|" + _GOING_NEG + r")\s+owe"
+    + _COUNTER_LOOKAHEAD + _MONEY_OBJ + r"|"
+    r"keep\s+your" + _COUNTER_LOOKAHEAD + r"(?=\s+(?:any|gold|silver|copper|brass|"
+    r"coins?|coppers?|money|cents?|penny|pence|dime|" + _NUM_WORDS + r"|\d+)\b)" + _MONEY_OBJ + r"|"
+    r"(?:" + _NEG_MODAL + r"|not|" + _GOING_NEG + r")\s+(?:be\s+)?ask(?:ing)?(?:\s+(?:you|him|her|them))?\s+for"
+    + _COUNTER_LOOKAHEAD + _ASK_OBJ_LOOKAHEAD + _MONEY_OBJ + r"|"
+    r"no\s+need\s+for" + _COUNTER_LOOKAHEAD + _ASK_OBJ_LOOKAHEAD + _MONEY_OBJ + r"|"
+    r"costs?\s+(?:nothing|zero(?:\s+coins?)?)|not\s+for\s+sale|nothing\s+to\s+pay|without\s+paying" + _MONEY_OBJ + r"|"
+    r"(?:at\s+)?no\s+(?:payment|charge|coins?|price|fees?|cost)(?:\s+(?:needed|required))?|"
+    r"(?<!not\s)(?:for\s+free|free\s+of\s+charge|no\s+charge|on\s+the\s+house))\b",
+    re.IGNORECASE,
+)
+_BARGAIN_PHRASE_RE = re.compile(r"\bmake\s+(?:(?:me|us)\s+)?(?:an\s+offer|a\s+deal)\b", re.IGNORECASE)
+
+
+def _sale_cue(line: str) -> bool:
+    """A stall-price sale needs evidence in the actual line, independent of the reader's quote."""
+    from .acts import _words
+    from .sim_talk import buy_words, coin_named
+
+    clean = _FREE_NEGATE_RE.sub(" ", line.replace("\u2019", "'"))
+    if buy_words(clean) or coin_named(clean) or _BARGAIN_PHRASE_RE.search(clean):
+        return True
+    words = _words(clean)
+    return (not {"sale", "worth", "charge", "copper", "coppers", "silver", "gold", "brass", "swap", "barter",
+                 "cheap", "price", "cost"}.isdisjoint(words)
+            or any(w == "for" and n.isdecimal() for w, n in zip(words, words[1:])))
+
+
+def interpret_read(out, where: list[str], *, legacy=False, deals=False, line: str | None = None) -> dict | None:
     """A parsed reply as the reading it is, or None where it is out of form (a field missing or not a listed value):
     a reading out of form books nothing."""
     if not isinstance(out, dict):
@@ -303,11 +375,18 @@ def interpret_read(out, where: list[str], *, legacy=False, deals=False) -> dict 
         return None
     if any(not isinstance(out.get(k), str) for k in fields) or any(out[k] not in v for k, v in enum.items() if k in out):
         return None
-    return {k: out[k] for k in fields}
+    read = {k: out[k] for k in fields}
+    # Only a clear reading of one thing reaches an act (TwoWay._tw_land): an unsure or a mixed one (its `also`) is unheld
+    # as Engine 154 holds it, and is never rewritten, so its villager is still told nothing was set.
+    if INTERPRET_GIFT_GUARD and deals and not legacy and line is not None and read["act"] == "offers_sale" \
+            and read["sure"] == "clear" and read.get(ALSO_FIELD) != "more" \
+            and not _sale_cue(line):
+        read.update(act="chat", what="nothing", price=NO_PLACE)
+    return read
 
 
-def parse(raw: str, where: list[str], *, deals=False) -> dict | None:
+def parse(raw: str, where: list[str], *, deals=False, line: str | None = None) -> dict | None:
     try:
-        return interpret_read(json.loads(raw), where, deals=deals)
+        return interpret_read(json.loads(raw), where, deals=deals, line=line)
     except (ValueError, RecursionError):
         return None

@@ -127,7 +127,10 @@ OCCASIONS = {  # why a deliberation was asked, as its situation says it
     "no_show": "{who} never came, though they promised you",
 }
 
-SPOKEN_CALLS = 8
+# Engine 155 (live playtest 20261217T034545Z-4b00eb30e33ace84: a villager went silent after its 8th answer of the day,
+# swallowing the player's lines on 2-hour cooldowns): a talk is answered for 40 lines a day. A seam: patch it back to 8
+# for 154 (invariants.answer_violations reads it through this module).
+SPOKEN_CALLS = 40
 
 ANSWERS = ("yes", "no")
 
@@ -354,7 +357,8 @@ GIFT_ONE_WAY = " Nothing moved from you to {who}; do not claim you handed them a
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "154"  # Playtest-grounded sayback/promise integrity, stall sell_prices & player work priority, sickness care & gossip naturalness
+ENGINE_VERSION = "155"  # Unmuzzle unheld dialogue, context relays & come-over, spoken cap 40, sayback agree chips, goods handover settles & free-aid interpret guard
+# 154 = Playtest-grounded sayback/promise integrity, stall sell_prices & player work priority, sickness care & gossip naturalness
 # 152 = make-work-real in CORE_V2, Day-1 sickness/shortage hooks, compound offer guard & tool-spent memory
 # 150 = trade-payment safety, one-way gift grounding & natural gossip pass
 # 149 = recent villager sightings, complete goods-user/pack grounding & unheld anti-waiting tail
@@ -831,7 +835,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 # to pass on; R12: how the tells it took for this speaker ended
                 telling = [r["to"] for r in self._tells_for(a, sp["id"])]
                 spent, passing = len(telling) >= self._relay()["open"], self._passing(a, sp)
-                named, known, names_any = self._line_people(a, sp, occ["detail"], view)
+                named, known, names_any = self._line_people(a, sp, occ["detail"], view,
+                                                            before_id=parents[0] if parents else None)
                 known += self._open_tells(a, sp) + self._ended_tells(a, sp) + self._come_facts(f, a, sp)
                 asks = tell_ask(sp["name"], len(telling) if spent else 0)
             known += self._pending_ask_fact(f, a, sp)
