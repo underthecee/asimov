@@ -23,6 +23,7 @@ OFFER_ATTEMPTS = tuple(range(17, 17 + OFFERS_PER_DAY))
 OFFER_KEEP_FOOD = 1    # food the receiver keeps after any trade that takes food from it
 OFFER_MIN_AFFINITY = -300  # a grudge below this takes no offer
 OFFER_WARMS = 50       # a yes warms the one who offered to the one who took it, as a yes to an ask does
+OFFER_GIFT_SETTLES = True
 
 
 def offer_said(give: dict, want: dict) -> str:
@@ -297,14 +298,33 @@ class Deals:
             dd["answer"], dd["decided"] = answer, did
 
     def _offer_gift(self, a: dict, t: dict, eid: int, give: dict, gw: dict):
-        """An offer that wants nothing (B5.3): it moves at once with a `deal`, and by give_food's rule the receiver
+        """An offer that wants nothing first settles a matching debt. Any gift moves at once with a `deal`, and the receiver
         warms to the giver and may stop to think. The warmth is give_food's 100 for a gift worth a meal's price or
         more, and in proportion under it (Steering 2026-11-25 04:35Z), so a coin doesn't buy what a meal buys; the
         receipt cites the price step in force, as give_coin's does."""
-        did = self._emit("deal", "rule", a["id"], {"move": "offer", "from": a["id"], "to": t["id"], "gives": give,
-                                                   "gets": {}, "ok": True}, [eid])
-        self._move(a, t, give)
+        if OFFER_GIFT_SETTLES and give and not give.get("things"):
+            first = self._settle_what(a, t["id"])
+            if first == give:
+                return self._settle_act(a, eid, t["id"])
+            if first is not None:
+                rid = self._settle_act(a, eid, t["id"], give=give)
+                if rid is not None:
+                    return rid
+        did = self._gift_deal(a, t, give, [eid])
         rid = self._receipt(a, eid, "offer", True, "gave", extra={"to": t["id"]}, parents=[did] + self._price_cause())
+        self._gift_received(a, t, gw, rid)
+        self._close_contact(a, t, rid)
+        self._keep(a, t, eid)
+        return rid
+
+    def _gift_deal(self, a: dict, t: dict, give: dict, parents: list) -> int:
+        """Only the gift portion moves here. A surplus cites the word the rest of the handover settled."""
+        did = self._emit("deal", "rule", a["id"], {"move": "offer", "from": a["id"], "to": t["id"], "gives": give,
+                                                   "gets": {}, "ok": True}, parents)
+        self._move(a, t, give)
+        return did
+
+    def _gift_received(self, a: dict, t: dict, gw: dict, rid: int):
         words = offer_side(gw)
         rel = self._met(t, a["id"])
         rel["affinity"] = min(1000, rel["affinity"] + self._gift_warmth(self._worth(gw)))
@@ -314,9 +334,6 @@ class Deals:
         self._note(t["id"], f"{a['name']} gave me {words}")
         self._claim(t, a, "gave", rid, words)
         self._occasion(t, "gift", 400 + t["traits"]["agreeableness"] // 4, a["id"], rid, words)
-        self._close_contact(a, t, rid)
-        self._keep(a, t, eid)
-        return rid
 
     def _offer_gone(self, t: dict, occ: dict):
         """deal-1 (Steering 2026-11-25 04:50Z): the one who made the offer is out of reach when `t` would answer it.

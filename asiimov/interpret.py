@@ -21,6 +21,7 @@ import json
 
 ACTS = ("chat", "tells", "asks", "gives", "promises", "proposes", "answers")
 DEAL_ACTS = ("offers_buy", "offers_sale", "offers_trade")
+INTERPRET_GIFT_GUARD = True
 BY = ("speaker", "listener", "both", "someone else")
 GOODS = ("food", "coin", "wood", "tools", "hoe", "axe", "remedy")
 WHAT = (*GOODS, "something else", "visit", "meeting", "nothing")
@@ -175,6 +176,11 @@ def interpret_prompt(speaker: str, listener: str, line: str, before: list, stand
                f' ("4 coin for 1 food and 2 coin for 1 wood"), use offers_buy with what="something else";'
                f' if {s} offers or asks for a mix of coin plus a good or two different goods in one deal'
                f' ("my 3 wood for 1 tool plus 3 coin"), use offers_sale or offers_trade with what="something else".')
+        if INTERPRET_GIFT_GUARD:
+            buy += (' Offering food or a good with nothing expected in return ("I have a remedy with me. Do you want it?",'
+                    ' "Want my spare hoe?") is chat, or gives if handing it over now ("Here, have some bread"),'
+                    ' never offers_sale. Use offers_sale only when asking for coin, naming a price or clearly offering'
+                    ' to sell ("Want to buy my wood?", "I\'ll sell you a remedy").')
     else:
         buy = " A request to buy food now asks the listener for food; count the food, not its price."
     payment = f", or paying back what {speaker} owes" if legacy else ", including repayment now"
@@ -289,7 +295,19 @@ def interpret_schema(where: list[str], *, legacy=False, deals=False) -> dict:
     return {"type": "object", "properties": props, "required": list(fields), "additionalProperties": False}
 
 
-def interpret_read(out, where: list[str], *, legacy=False, deals=False) -> dict | None:
+def _sale_cue(line: str) -> bool:
+    """A stall-price sale needs evidence in the actual line, independent of the reader's quote."""
+    from .acts import _words
+    from .sim_talk import buy_words, coin_named
+
+    if buy_words(line) or coin_named(line):
+        return True
+    words = _words(line)
+    return (not {"sale", "worth", "charge", "copper", "silver", "gold", "brass", "swap", "barter"}.isdisjoint(words)
+            or any(w == "for" and n.isdecimal() for w, n in zip(words, words[1:])))
+
+
+def interpret_read(out, where: list[str], *, legacy=False, deals=False, line: str | None = None) -> dict | None:
     """A parsed reply as the reading it is, or None where it is out of form (a field missing or not a listed value):
     a reading out of form books nothing."""
     if not isinstance(out, dict):
@@ -303,11 +321,15 @@ def interpret_read(out, where: list[str], *, legacy=False, deals=False) -> dict 
         return None
     if any(not isinstance(out.get(k), str) for k in fields) or any(out[k] not in v for k, v in enum.items() if k in out):
         return None
-    return {k: out[k] for k in fields}
+    read = {k: out[k] for k in fields}
+    if INTERPRET_GIFT_GUARD and deals and not legacy and line is not None \
+            and read["act"] == "offers_sale" and read["price"] == NO_PLACE and not _sale_cue(line):
+        read.update(act="chat", what="nothing")
+    return read
 
 
-def parse(raw: str, where: list[str], *, deals=False) -> dict | None:
+def parse(raw: str, where: list[str], *, deals=False, line: str | None = None) -> dict | None:
     try:
-        return interpret_read(json.loads(raw), where, deals=deals)
+        return interpret_read(json.loads(raw), where, deals=deals, line=line)
     except (ValueError, RecursionError):
         return None

@@ -175,14 +175,15 @@ class Interpret:
         v = req.view["interpret"]
         deals = bool(v.get("deals"))
         failed = reply.finish_reason in ("error", "late") or (v.get("sayback") and reply.finish_reason == "length")
-        read = None if failed else interpret_read(out, v["where"], legacy=not v.get("sayback"), deals=deals)
+        line = self.events[v["line"]].data["text"] if v.get("sayback") else None
+        read = None if failed else interpret_read(out, v["where"], legacy=not v.get("sayback"), deals=deals, line=line)
         data = {"kind": "interpret", "attempt": req.attempt, "line": v["line"], "speaker": v["speaker"],
                 "listener": v["listener"], "filed": req.tick, "read": read or {}}
         p = self._talk_params()
         price = None
         if v.get("sayback") and p["acts"]:
             a, t = (self.state["agents"][v[k]] for k in ("speaker", "listener"))
-            price = self._price() if p["buy"] and buy_words(self.events[v["line"]].data["text"]) else None
+            price = self._price() if p["buy"] and buy_words(line) else None
             prices = self._deal_prices() if deals else None
             data["act"] = acts.from_interpret(read, a["name"], t["name"], self.map["places"], price=price,
                                               prices=prices) or {}
