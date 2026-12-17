@@ -1550,9 +1550,13 @@ class Talk:
         if q is None:
             return self._receipt(a, eid, action, False, "no ask")
         if q["action"] == "sayback":
-            if self.events[eid].kind != "mind_yesno":
+            # Engine 155 (sim_twoway.SAYBACK_CHIP_OK; blind playtest 154 p2, p3: the client offers `agree`, and the
+            # chip was refused): the agree / decline chip answers it as a typed yes or no would (TwoWay._tw_finish)
+            from . import sim_twoway
+            chip = sim_twoway.SAYBACK_CHIP_OK and self.events[eid].kind == "act"
+            if self.events[eid].kind != "mind_yesno" and not chip:
                 return self._receipt(a, eid, action, False, "answer in words")
-            return self._settle_ask(q, None, [eid])
+            return self._settle_ask(q, (1 if action == "agree" else 0) if chip else None, [eid])
         if not self._near(a, self.state["agents"][target]):  # aipt1 t66/t120 (Steering 11:49Z): one of them has
             rid = self._receipt(a, eid, action, False, "not together", extra={"to": target})  # gone; nothing was said
         else:

@@ -127,7 +127,10 @@ OCCASIONS = {  # why a deliberation was asked, as its situation says it
     "no_show": "{who} never came, though they promised you",
 }
 
-SPOKEN_CALLS = 8
+# Engine 155 (live playtest 20261217T034545Z-4b00eb30e33ace84: a villager went silent after its 8th answer of the day,
+# swallowing the player's lines on 2-hour cooldowns): a talk is answered for 40 lines a day. A seam: patch it back to 8
+# for 154 (invariants.answer_violations reads it through this module).
+SPOKEN_CALLS = 40
 
 ANSWERS = ("yes", "no")
 

@@ -23,7 +23,7 @@ from .sim_living import COME_MINE, COME_SIDES
 from .sim_living import LACK_GOOD, PROMISE, PROMISE_PRESSURE, SICK_KIN
 from .sim import (
     DEFAULT_STEP_TICKS, INSTANT_STEPS, REACH_STEPS,
-    ASK_WAIT_TICKS, BUY_MOVE, DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SAY_ACTS, SPOKEN_CALLS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
+    ASK_WAIT_TICKS, BUY_MOVE, DAWN, IDLE_TICKS, LISTEN_TICKS, PERSON_STEPS, RULE_STEPS, SAY_ACTS, STEP_DOS, SUB, TICKS_PER_DAY, Sim,
     offer_empty, offer_side_ok,
 )
 from .sim_base import SAY_MAX, _quotable
@@ -38,6 +38,11 @@ from .sim_typed import HANDS_ATTEMPT, YESNO_ATTEMPT, sayback_prompt, typed_gift
 from .sim_twoway import HOUR_TICKS, TW_GOODS, TW_WHY, TW_WINDOWS, tw_anchor, tw_draft, tw_question, tw_sleep_clash, tw_slots, tw_untimed_meeting
 from . import sim_twoway as _SW  # Engine 154's seams (SAYBACK_WAIT_TICKS, tw_mixed (interpret.ALSO), tw_attaches,
 # TwoWay._tw_unheld_turn, TwoWay._tw_relays_unheld), read through the module where they are patched
+from . import sim as _S  # Engine 155: SPOKEN_CALLS, read through the module where it is patched
+# The checker's own spoken cap: None reads sim.SPOKEN_CALLS at call time (one patch of the engine's seam moves both);
+# a number set here (tests/test_answer_stays.py) overrides it for the checker alone.
+SPOKEN_CALLS = None
+from .sim_talk import ID_REF, clip_reply  # Engine 155: an unheld turn's own words, cleaned as Talk._reply cleans them
 from .things import FIXTURES, GROWN, THINGS
 from .worldmap import REACH, SEE, near, on_map, own_tiles, place_at, slot, tile_at, travel_ticks
 
@@ -1237,6 +1242,8 @@ def _tw_confirmed(events: list[Event], con: Event) -> bool:
     if len(con.parents) != 4 or not all(type(i) is int and 0 <= i < con.id for i in con.parents):
         return False
     line, mind, ask, yes = (events[i] for i in con.parents)
+    if _SW.SAYBACK_CHIP_OK and yes.kind == "act":  # Engine 155: the agree chip, not a typed yes
+        return _tw_chip_confirmed(events, con)
     if ask.kind != "ask" or ask.data.get("action") != "sayback" or len(ask.parents) != 3 \
             or yes.kind != "mind_yesno" or len(yes.parents) != 2:
         return False
@@ -1282,6 +1289,49 @@ def _tw_confirmed(events: list[Event], con: Event) -> bool:
             and d.get("said") == line.data["text"] and d.get("unsaid") == r3.get("unsaid")
             and reply.data.get("says") == want["question"] and yes.mind.get("prompt_hash") == prompt_hash(prompt)
             and con.tick < want["until"] and ask.data == want)
+
+
+def _tw_chip_confirmed(events: list[Event], con: Event) -> bool:
+    """Engine 155 (sim_twoway.SAYBACK_CHIP_OK): a say-back booking confirmed by the player's `agree` chip (TwoWay.
+    _tw_finish), held as _tw_confirmed holds a typed one: [line, reading, ask, chip], the chip the body's own `agree` to
+    the asker under the hold the line was said under, in the booking's tick, while the ask stood and its line held; the
+    ask exactly the one its line and reading ask, never settled before; the contract exactly that draft."""
+    line, mind, ask, chip = (events[i] for i in con.parents)
+    d = con.data
+    if not (ask.kind == "ask" and ask.data.get("action") == "sayback" and len(ask.parents) == 3
+            and all(type(i) is int and 0 <= i < ask.id for i in ask.parents) and ask.parents[:2] == [line.id, mind.id]):
+        return False
+    reply = events[ask.parents[2]]
+    hold = _tw_speech_hold(events, line, ask.actor)
+    if not (line.kind == "said" and line.actor == ask.data.get("to") == chip.actor
+            and line.data.get("with") == ask.actor == mind.actor == reply.actor
+            and line.id < mind.id < reply.id < ask.id < chip.id and line.tick == mind.tick == reply.tick == ask.tick
+            and ask.tick < chip.tick == con.tick and ask.origin == reply.origin == con.origin == line.origin == "rule"
+            and mind.kind == "mind_interpret" and mind.origin == "mind" and mind.parents == [line.id]
+            and mind.id == d.get("twoway") and mind.data.get("attempt") == INTERPRET_LINE
+            and mind.data.get("line") == line.id and mind.data.get("filed") == line.tick
+            and mind.data.get("speaker") == line.actor and mind.data.get("listener") == ask.actor
+            and reply.kind == "reply" and reply.parents == [mind.id] and not reply.data.get("apart")
+            and reply.data.get("with") == line.actor and chip.kind == "act" and chip.origin == "player"
+            and chip.data.get("action") == "agree" and chip.data.get("target") == ask.actor and chip.id == d.get("confirmed")
+            and mind.mind and isinstance(mind.mind.get("raw_output"), str)
+            and mind.mind.get("finish_reason") not in ("error", "late", "length")
+            and hold is not None and chip.parents[:1] == [hold] and not _tw_released(events, line, con.id)):
+        return False
+    if any((x.kind == "sayback_closed" and ask.id in x.parents) or
+           (x.kind == "contract" and (ask.id in x.parents or chip.id in x.parents or x.data.get("confirmed") == chip.id))
+           for x in events[ask.id + 1:con.id]):
+        return False
+    built = _tw_sayback_ask(events, line, mind, ask.actor, ask.tick)
+    if not built:
+        return False
+    (agents, rd, clauses, r3), want = built
+    if clauses != d["clauses"] or "proposed" in d:
+        return False
+    c = clauses[0]
+    return (con.actor == c["by"] and d.get("with") == c["to"] and d.get("parties") == [c["by"], c["to"]]
+            and d.get("said") == line.data["text"] and d.get("unsaid") == r3.get("unsaid")
+            and reply.data.get("says") == want["question"] and con.tick < want["until"] and ask.data == want)
 
 
 def _tw_sayback_ask(events: list[Event], line: Event, mind: Event, listener: int, tick: int):
@@ -1733,6 +1783,17 @@ E154_ASK = {
     "Y": ("contract(L,R,K,Y)", "sayback_closed(K,Y)", "receipt(Y,T)", "receipt(Y)"),
     "T": ("receipt(Y,T)",),  # (a `sayback_closed`; a booked contract has a life of its own)
 }
+# Engine 155 (sim_twoway.SAYBACK_CHIP_OK): what an `agree` / `decline` chip settling a standing say-back ask adds,
+# read through the module (_e154_ask_labels): its booking cites the reading and the ask with the chip last, and the
+# chip's receipt cites the chip and the terminal (a `sayback_closed(K,_act)` is a terminal already: Player._weigh's).
+E155_CHIP = {"R": ("contract(L,R,K,_act)",), "K": ("contract(L,R,K,_act)",), "T": ("receipt(_act,T)",)}
+
+
+def _e154_ask_labels(role: str) -> tuple:
+    """What may cite a say-back ask's node of `role` (E154_ASK), with E155_CHIP's labels where the chip seam is on."""
+    return E154_ASK[role] + (E155_CHIP.get(role, ()) if _SW.SAYBACK_CHIP_OK else ())
+
+
 # The private decision every heard line may get before any reading (Talk._talk_decide: a food ask, or a buy where its
 # words name one), and the moves it may decide
 E154_HEARD_MOVES = ("asks_food", "wants_to_buy_food")
@@ -2425,14 +2486,15 @@ def _e154_closed(events: list[Event], start: int, talk: dict, chains: dict, turn
                 bad(x, f"`{lb}` (event {x.id}) hangs a line off the line asked back {sid}: no shape the engine emits",
                     k)
         for x, lb, _ in near:  # (an answer to the ask cites the ask, never the line it asks about)
-            if (x.kind == "ask" and x.id != k.id) or (x.kind == "contract" and lb != "contract(L,R,K,Y)") \
+            if (x.kind == "ask" and x.id != k.id) or (x.kind == "contract" and lb != "contract(L,R,K,Y)"
+                                                      and lb not in _e154_ask_labels("R")) \
                     or x.kind == "sayback_closed" or (x.kind == "mind_yesno" and x.data.get("ask") in ids):
                 bad(x, f"`{lb}` (event {x.id}) beside the say-back ask for line {sid} (event {k.id}): a second"
                        f" outcome", k)
         for role in ("R", "Q", "K", "Y", "T"):
             for n in nodes.get(role, []) if role != "T" else [x for x in nodes.get("T", []) if x.kind != "contract"]:
                 for x, lb, _ in cit.get(n.id, ()):
-                    if (lb not in E154_ASK[role] and not (role == "K" and x.kind == "sayback_closed")) or (
+                    if (lb not in _e154_ask_labels(role) and not (role == "K" and x.kind == "sayback_closed")) or (
                             lb == "trigger(_genesis,Q)"
                             and not _e154_reconnect(x, n, line.actor, line.data.get("with"))):
                         what = dict(R="reading", Q="question", K="ask", Y="answer", T="closure")[role]
@@ -2506,7 +2568,13 @@ def _e154_ask_settled(events: list[Event], k: Event, cit: dict, nodes: dict) -> 
         out.append((t, f"an outcome for the say-back ask {k.id} past its window (until {until})", None))
     before = [y for y in ys if t is None or y.id < t.id]
     decisive = [y for y in before if y.data.get("read") in ("yes", "no")]
-    for y in decisive[:-1] + [y for y in decisive[-1:] if y is not before[-1]]:
+    chip = _e155_chip(events, t)  # Engine 155: the agree / decline chip the terminal cites, settling it
+    if chip is not None and not (chip.origin == "player" and chip.actor == to and chip.tick == t.tick
+                                 and k.id < chip.id and hold is not None and chip.parents[:1] == [hold]
+                                 and chip.data.get("target") == k.actor):
+        out.append((t, f"an outcome for the say-back ask {k.id} citing a chip (event {chip.id}) that isn't its"
+                       f" player's answer to it under its hold", None))
+    for y in decisive if chip is not None else decisive[:-1] + [y for y in decisive[-1:] if y is not before[-1]]:
         out.append((y, f"a decisive answer to the say-back ask {k.id} that settled nothing", t))
     if t is None:
         for y in decisive[-1:]:
@@ -2520,14 +2588,19 @@ def _e154_ask_settled(events: list[Event], k: Event, cit: dict, nodes: dict) -> 
         if t.kind == "contract" and len(t.parents) == 4:  # (review of round 15: an id the engine writes, or none)
             yt = _e154_event(events, t.parents[3], t.id)
         want = decisive[-1] if decisive and decisive[-1] is before[-1] else None
+        if chip is not None:
+            yt = want = chip
         if (yt.id if yt is not None else None) != (want.id if want is not None else None):
             out.append((t, f"an outcome for the say-back ask {k.id} that doesn't cite its decisive answer"
                            f" ({want.id if want is not None else 'none'})", None))
-        live = yt is not None and bool(yt.mind) and yt.mind.get("finish_reason") not in ("error", "late", "length") \
-            and type(until) is int and t.tick < until and not _e154_released(events, line, t.id)
+        said_yes = yt is not None and (yt.data.get("action") == "agree" if yt is chip else yt.data.get("read") == "yes")
+        said_no = yt is not None and (yt.data.get("action") == "decline" if yt is chip else yt.data.get("read") == "no")
+        live = yt is not None and (yt is chip or (bool(yt.mind) and yt.mind.get("finish_reason") not in (
+            "error", "late", "length"))) and type(until) is int and t.tick < until \
+            and not _e154_released(events, line, t.id)
         timed = "expired" if type(until) is int and t.tick >= until else "dropped"
         if t.kind == "contract":
-            ok = yt is not None and yt.data.get("read") == "yes" and live and t.parents == [*k.parents[:2], k.id, yt.id]
+            ok = yt is not None and said_yes and live and t.parents == [*k.parents[:2], k.id, yt.id]
             if not ok:
                 out.append((t, f"a booking for the say-back ask {k.id} without a live typed yes", None))
             verdict = "booked"
@@ -2544,16 +2617,16 @@ def _e154_ask_settled(events: list[Event], k: Event, cit: dict, nodes: dict) -> 
                     and k.id < src.id and hold is not None and src.parents[:1] == [hold] \
                     and src.data.get("action") not in (*ANSWER_ACTS, *SAY_ACTS, *HAIL_ACTS)
             # "declined" only on a live no; else by the clock (a live answer the two were apart or asleep for too)
-            fine = fine and (verdict == timed or (verdict == "declined" and yt is not None
-                                                  and yt.data.get("read") == "no" and live))
+            fine = fine and (verdict == timed or (verdict == "declined" and yt is not None and said_no and live))
             if not fine:
                 out.append((t, f"a `sayback_closed` {t.data} for the say-back ask {k.id} that isn't how it was settled",
                             None))
         if yt is not None:
-            yes, ok = yt.data.get("read") == "yes", verdict in ("booked", "declined")
+            yes, ok = said_yes, verdict in ("booked", "declined")
             want_r = {"action": "agree" if yes else "decline", "ok": ok,
                       "why": ("said yes" if yes else "said no") if ok else "no ask", "to": k.actor}
-            rs = [x for x, lb, _ in cit.get(yt.id, ()) if x.kind == "receipt"]
+            rs = [x for x, lb, _ in cit.get(yt.id if yt is not chip else t.id, ()) if x.kind == "receipt"
+                  and (yt is not chip or x.parents[:1] == [chip.id])]  # (a chip is no node: its receipt cites T)
             if [(x.actor, x.parents, x.data) for x in rs] != [(to, [yt.id, t.id], want_r)]:
                 out.append((rs[-1] if rs else t, f"the say-back answer {yt.id}'s receipt isn't the one its outcome"
                                                  f" implies: {want_r}", t))
@@ -2576,6 +2649,29 @@ def _e154_ask_settled(events: list[Event], k: Event, cit: dict, nodes: dict) -> 
     return out
 
 
+def _e155_chip(events: list[Event], t: Event | None) -> Event | None:
+    """Engine 155 (sim_twoway.SAYBACK_CHIP_OK, read through the module): the `agree` / `decline` act a say-back ask's
+    terminal `t` cites as its answer (TwoWay._tw_finish: a booking's last parent, a closure's second), else None. With
+    the seam off, None: such a closure is Player._weigh's (an act moved on with), held to never being an answer chip."""
+    if t is None or not _SW.SAYBACK_CHIP_OK:
+        return None
+    i = t.parents[3] if t.kind == "contract" and len(t.parents) == 4 else \
+        t.parents[1] if t.kind == "sayback_closed" and len(t.parents) == 2 else None
+    x = _e154_event(events, i, t.id)
+    return x if x is not None and x.kind == "act" and x.data.get("action") in ("agree", "decline") else None
+
+
+def _e155_says(said, names: list) -> str:
+    """Engine 155 (sim_twoway.UNHELD_USE_MIND_SAYS): a mind's `says` as Talk._reply cleans it before it is said: its
+    whitespace collapsed, an engine id said aloud ("#3") made the name (`names`, the population's: agents are all made
+    at genesis), clipped to SAY_MAX at a sentence or word end. "" for none (no words, or not a string)."""
+    if not isinstance(said, str):
+        return ""
+    said = ID_REF.sub(lambda m: names[int(m.group(1))] if int(m.group(1)) < len(names) else "someone",
+                      " ".join(said.split()))
+    return clip_reply(" ".join(said.split()))
+
+
 def _engine_154_violations(events: list[Event], start: int = 0) -> list[str]:
     """Engine 154 (reviews of rounds 1 to 8). The closed worlds (A) and (B) and the one outcome (C) over every player
     line's chain (_e154_closed, the scope block above), then what their guarded events carry: an unheld turn's answer is
@@ -2591,6 +2687,7 @@ def _engine_154_violations(events: list[Event], start: int = 0) -> list[str]:
     if not _e154() or not events:
         return []
     talk = {**TALK_DEFAULTS, **events[0].data["population"].get("stakes", {}).get("talk", {})}
+    names = [x["name"] for x in events[0].data["population"]["agents"]]
     out = []
 
     def engine_reply(m, u):
@@ -2603,9 +2700,13 @@ def _engine_154_violations(events: list[Event], start: int = 0) -> list[str]:
         o = o if isinstance(o, dict) else {}
         r = _e154_event(events, u.parents[1], u.id) if len(u.parents) == 2 else None
         rd = r.data if r is not None else {}
+        nxt = o["next"] if o.get("next") in NEXT else "carry_on"
+        own = _e155_says(o.get("says"), names) if _SW.UNHELD_USE_MIND_SAYS else ""
+        if own:  # Engine 155: the villager's own words where it said any, with no `held`
+            return {"with": u.actor, "says": own, "next": nxt}
         return {"with": u.actor,
                 "says": _SW.tw_unheld_say("bring" if _e154_bring(rd) else _e154_why(u.data)),
-                "next": o["next"] if o.get("next") in NEXT else "carry_on", "held": "unheld"}
+                "next": nxt, "held": "unheld"}
 
     turns = {}
     out += _e154_relay_violations(events, start)  # (review of round 12: in every world, say-back or not)
@@ -2632,13 +2733,15 @@ def _engine_154_violations(events: list[Event], start: int = 0) -> list[str]:
             for r in turn["P"]:
                 if r.parents != [m.id]:
                     continue
-                held.add(r.id)
-                if r.id >= start and ({k: v for k, v in r.data.items() if k != "apart"} != engine_reply(m, u)
+                want = engine_reply(m, u)
+                if "held" in want:  # (Engine 155: a reply in the villager's own words carries no `held`)
+                    held.add(r.id)
+                if r.id >= start and ({k: v for k, v in r.data.items() if k != "apart"} != want
                                       or r.data.get("apart", True) is not True or r.actor != m.actor):
-                    want = engine_reply(m, u)["says"]
-                    out.append(f"event {r.id}: a reply to a line that held nothing (event {u.id}) not said in the"
-                               f" engine's words {want!r} with `held`, to its speaker, taking nothing on:"
-                               f" {r.data.get('says')!r}")
+                    words = "the engine's words" if "held" in want else "its own words"
+                    out.append(f"event {r.id}: a reply to a line that held nothing (event {u.id}) not said in"
+                               f" {words} {want['says']!r}{' with `held`' if 'held' in want else ''}, to its speaker,"
+                               f" taking nothing on: {r.data.get('says')!r}")
     for e in events[start:]:
         if e.kind == "reply" and "held" in e.data and e.id not in held:
             out.append(f"event {e.id}: a reply said in the engine's words that answers no line that held nothing")
@@ -4596,7 +4699,7 @@ def answer_violations(events: list[Event], start: int = 0) -> list[str]:
                 continue
             day = e.tick // TICKS_PER_DAY
             if sum(1 for x in events[:e.id] if x.kind == "mind_answer" and x.actor == r.actor
-                   and x.tick // TICKS_PER_DAY == day) >= SPOKEN_CALLS:
+                   and x.tick // TICKS_PER_DAY == day) >= (_S.SPOKEN_CALLS if SPOKEN_CALLS is None else SPOKEN_CALLS):
                 continue
             out.append(f"event {r.id}: an answer said out of reach, and the one who gave it had set off "
                        f"(event {e.id}) before answering event {line.id}")

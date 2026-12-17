@@ -11,6 +11,7 @@ from .claims import (
     ANSWER_NAMED, BROKEN, RANK, SHOWN_ANSWER, SHOWN_DAY, TELL_STATES, line as claim_line, said as claim_said, tell_key, words as claim_words,
     cut as cut_quote,
 )
+from .lexicon import third_person
 from .memory import named_people
 from .facts import Between, drawn_for
 from .sim_base import (
@@ -83,7 +84,10 @@ class Claims:
         here = {p["id"] for p in view["present"]}
         known, met = self._has_met(a) | here, self._met_in_person(a)
         ids, facts, any_named = [], [], False
-        for group in named_people(text, agents, sp["id"]):
+        groups = named_people(text, agents, sp["id"])
+        if not any(group - {a["id"], sp["id"]} for group in groups):
+            groups = self._context_people(a, sp, text) or groups
+        for group in groups:
             cands = sorted(group - {a["id"], sp["id"]})
             any_named = any_named or bool(cands)
             mine = [i for i in cands if i in known]
@@ -97,6 +101,24 @@ class Claims:
             if not mine and len(cands) == 1 and cands[0] not in ids:
                 ids.append(cands[0])
         return ids[:3], "".join(facts[:3]), any_named
+
+    def _context_people(self, a: dict, sp: dict, text: str) -> list:
+        """Engine 155 (sim_twoway.CONTEXT_RELAY; playtest: Rika said "Elka Oran is a very dear friend of mine.", and
+        "can you tell her to come see me tomorrow?" named nobody): for a line that names no one else but refers to
+        someone by "him", "her" or "them", the people `a`'s own last reply to `sp` named, said within OCCASION_TICKS
+        (named_people's groups, as a line's are read); [] where there is no such reply or it named no one else."""
+        from . import sim_twoway
+        if not sim_twoway.CONTEXT_RELAY or not third_person(text):
+            return []
+        tick = self.state["tick"]
+        for e in reversed(self.events):
+            if tick - e.tick > OCCASION_TICKS:
+                break
+            if e.kind == "reply" and e.actor == a["id"] and e.data.get("with") == sp["id"]:
+                said = e.data.get("says", "")
+                return [g for g in named_people(said, self.state["agents"], a["id"])
+                        if g - {a["id"], sp["id"]}] if said else []
+        return []
 
     def _in_line_order(self, text: str, ids) -> list[int]:
         """answer-about: the people `ids` (as _line_people gives them: #ids, then full names longest first, then
