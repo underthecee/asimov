@@ -787,91 +787,338 @@ def grass_tile(seed, blades=26, clover=2, flowers=()):
     return img
 
 
-def soft_grass(seed, tufts=0, flowers=()):
-    """The close-up's calmer grass: values close together, so people and words read over it."""
-    rng = random.Random(seed)
-    img = Img(32, 32, (106, 176, 74, 255))
-    tile_noise(img, rng, [(96, 164, 68), (116, 184, 80)], 140)
-    for _ in range(tufts):
-        x, y = rng.randrange(3, 29), rng.randrange(4, 30)
-        for dx, dy, c in ((0, 0, (86, 152, 62)), (0, -1, (124, 192, 86)), (2, 0, (86, 152, 62)), (2, -1, (124, 192, 86)),
-                          (1, -1, (96, 164, 68)), (1, -2, (138, 202, 94)), (-1, -2, (124, 192, 86)), (3, -2, (124, 192, 86))):
+# Client Track 1 (tactile pixel art): the close-up's ground, hand-pixeled. Every tone of the meadow keeps green well
+# ahead of red and blue (g > r + 50, g > b + 80), so check_frame.py's grass count reads it as grass at any hour.
+MEADOW_BASE = (106, 176, 74)
+MEADOW_WARM = (128, 184, 68)    # sun-warmed moss
+MEADOW_COOL = (88, 162, 80)     # a damp hollow
+MD1, MD2, MD3 = (96, 164, 68), (86, 152, 62), (74, 138, 56)       # blades' shade, roots, the shadow under a tuft
+ML1, ML2, ML3 = (116, 184, 80), (128, 196, 88), (142, 206, 98)    # blades' light, their tips, a sunlit tip
+SPECKS = ((248, 246, 232), (250, 214, 96), (240, 152, 192), (184, 164, 240))  # tiny wildflowers: daisy, buttercup, clover, violet
+
+
+def clamp8(c):
+    return tuple(max(0, min(255, int(round(v)))) for v in c)
+
+
+def shade(c, d):
+    """`c` lighter (d > 0) or darker by `d` levels on every channel."""
+    return clamp8(v + d for v in c)
+
+
+def lattice_noise(seed, shared=None, period=32, step=8):
+    """Smooth value noise over a `period` px tile that wraps, from a lattice `step` px apart: a value in -1..1 for
+    each pixel, as rows. With `shared`, the lattice points on the tile's edge row and column come from `shared`
+    instead of `seed`, so any two tiles made with the same `shared` meet along any edge without a seam, in any order
+    (the close-up lays its grass variants by a hash: art.gd grass_kind)."""
+    n = period // step
+    own = random.Random("noise~" + seed)
+    edge = random.Random("noise~" + (shared if shared is not None else seed))
+    lat = [[0.0] * n for _ in range(n)]
+    for j in range(n):
+        for i in range(n):
+            ve, vo = edge.uniform(-1.0, 1.0), own.uniform(-1.0, 1.0)  # both drawn every time: the streams stay aligned
+            lat[j][i] = ve if shared is not None and (i == 0 or j == 0) else vo
+
+    def s(t):
+        return t * t * (3.0 - 2.0 * t)
+    rows = []
+    for y in range(period):
+        fy = (y + 0.5) / step
+        j0 = int(math.floor(fy))
+        ty = s(fy - j0)
+        j0, j1 = j0 % n, (j0 + 1) % n
+        row = []
+        for x in range(period):
+            fx = (x + 0.5) / step
+            i0 = int(math.floor(fx))
+            tx = s(fx - i0)
+            i0, i1 = i0 % n, (i0 + 1) % n
+            a = lat[j0][i0] + (lat[j0][i1] - lat[j0][i0]) * tx
+            b = lat[j1][i0] + (lat[j1][i1] - lat[j1][i0]) * tx
+            row.append(a + (b - a) * ty)
+        rows.append(row)
+    return rows
+
+
+def meadow_turf(seed, shared="meadow"):
+    """The meadow under everything that grows on it: a tone that wanders between sun-warmed moss and damp cool
+    hollows over a few tiles' worth of blotches (two octaves of lattice_noise, their edges shared by every
+    variant), and a fine grain of lighter and darker blades."""
+    rng = random.Random("turf~" + seed)
+    big = lattice_noise(seed + "~8", shared + "~8", 32, 8)
+    small = lattice_noise(seed + "~4", shared + "~4", 32, 4)
+    img = Img(32, 32)
+    for y in range(32):
+        for x in range(32):
+            m = (big[y][x] * 0.8 + small[y][x] * 0.35) * 1.25
+            c = mix(MEADOW_BASE, MEADOW_WARM, min(1.0, m)) if m > 0 else mix(MEADOW_BASE, MEADOW_COOL, min(1.0, -m))
+            n = rng.random()
+            if n < 0.11:
+                c = mix(c, MD1, 0.85)
+            elif n < 0.21:
+                c = mix(c, ML1, 0.75)
+            elif n < 0.235:
+                c = mix(c, MD2, 0.7)
+            img.set(x, y, c)
+    return img
+
+
+# A tuft: (dx, dy, tone) from its root; three blades fanning out over the little shadow they cast.
+TUFT_BIG = ((-1, 0, MD3), (0, 0, MD2), (1, 0, MD3), (2, 0, MD3),
+            (-1, -1, MD1), (-2, -2, ML1), (-2, -3, ML2), (-3, -4, ML3),
+            (0, -1, MEADOW_BASE), (0, -2, ML1), (0, -3, ML2), (1, -4, ML3), (1, -5, ML2),
+            (1, -1, MD1), (2, -2, ML1), (3, -3, ML2), (3, -4, ML3))
+TUFT_SMALL = ((0, 0, MD2), (1, 0, MD3), (0, -1, MD1), (-1, -2, ML1), (-1, -3, ML3), (1, -1, MD1), (1, -2, ML2), (2, -3, ML3))
+CLOVER = ((0, 0, (90, 164, 76)), (1, 0, (108, 184, 86)), (0, 1, (108, 184, 86)), (2, 1, (90, 164, 76)), (1, 2, (90, 164, 76)),
+          (0, 2, (108, 184, 86)), (1, 1, MD3), (2, 2, (120, 194, 94)))
+
+
+def stamp(img, x, y, cells, wrap=False):
+    for dx, dy, c in cells:
+        if wrap:
+            img.set((x + dx) % img.w, (y + dy) % img.h, c)
+        else:
             img.set(x + dx, y + dy, c)
-    for col, n in flowers:
+
+
+def blade(img, rng, x, y, tall=None):
+    """One blade of grass from its root at (x, y): a dark root, a lit middle and a tip that leans."""
+    tall = tall or rng.choice((2, 3, 3, 4))
+    lean = rng.choice((-1, 0, 0, 1))
+    tip = ML3 if rng.random() < 0.3 else ML2
+    img.set(x, y, MD2)
+    for i in range(1, tall + 1):
+        img.set(x + (lean if i == tall and tall > 1 else 0), y - i, tip if i == tall else (ML1 if i == tall - 1 else MD1))
+
+
+def wild_speck(img, x, y, col):
+    """A wildflower too small to pick: one bloom pixel, a lighter petal over it and its stem's shade under it."""
+    img.set(x, y + 1, MD2)
+    img.set(x, y, col)
+    img.set(x, y - 1, mix(col, (255, 255, 255), 0.35))
+    if col != SPECKS[1]:
+        img.set(x + 1, y, mix(col, MEADOW_BASE, 0.45))
+
+
+def soft_grass(seed, tufts=0, flowers=(), blades=16, specks=1, clover=0):
+    """The close-up's meadow (64 px a tile on screen at most, so 32 px of art): meadow_turf, blades and tufts that
+    stand up off it, a clover or two and wildflower specks. Values stay close together, so people and words read
+    over it; nothing crosses the tile's edge, so the variants lie side by side in any order."""
+    rng = random.Random("soft~" + seed)
+    img = meadow_turf(seed)
+    for _ in range(blades):
+        blade(img, rng, rng.randrange(1, 31), rng.randrange(5, 32))
+    for _ in range(clover):
+        stamp(img, rng.randrange(1, 28), rng.randrange(1, 28), CLOVER)
+    for i in range(tufts):
+        x, y = rng.randrange(4, 28), rng.randrange(6, 31)
+        stamp(img, x, y, TUFT_BIG if i % 2 == 0 else TUFT_SMALL)
+    for _ in range(specks):
+        wild_speck(img, rng.randrange(2, 30), rng.randrange(2, 30), SPECKS[rng.randrange(len(SPECKS))])
+    for col, n in flowers:  # a bloom of four petals round its eye, on a little stem
         for _ in range(n):
-            x, y = rng.randrange(3, 29), rng.randrange(3, 29)
-            img.set(x, y + 1, (80, 146, 60))
-            for dx, dy in ((0, 0), (-1, 0), (1, 0), (0, -1)):
+            x, y = rng.randrange(3, 29), rng.randrange(3, 28)
+            img.set(x, y + 2, MD2)
+            img.set(x, y + 1, MD1)
+            for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
                 img.set(x + dx, y + dy, col)
-            img.set(x, y, mix(col, (250, 210, 90), 0.6))
+            img.set(x - 1, y - 1, mix(col, MEADOW_BASE, 0.55))
+            img.set(x, y - 1, mix(col, (255, 255, 255), 0.4))
+            img.set(x, y, (250, 214, 96) if col != (250, 214, 96) else (236, 150, 64))
+    return img
+
+
+def pebble(img, rng, x, y, ground_shade, warm=None):
+    """A pebble on bare ground: a body two or three pixels across, lit on its top left, its own shadow below right."""
+    warm = rng.random() < 0.5 if warm is None else warm
+    body = (160, 146, 128) if warm else (150, 146, 140)
+    body = shade(body, rng.randrange(-10, 11))
+    w = rng.choice((2, 2, 3))
+    for dx in range(w):
+        img.set(x + dx, y, body)
+    img.set(x, y, shade(body, 34))
+    if w == 3:
+        img.set(x + 1, y - 1, shade(body, 22))
+        img.set(x + 2, y, shade(body, -18))
+    else:
+        img.set(x + 1, y, shade(body, -16))
+    for dx in range(1, w + 1):
+        c = img.get(x + dx, y + 1)
+        if c is not None:
+            img.set(x + dx, y + 1, mix(c[:3], ground_shade, 0.4))
+
+
+def earth_tile(seed, base, dark, light, deep, pebbles=6, straw=3, cracks=1, grain=0.16, wander=10):
+    """Packed earth for a yard or a lane: its tone wanders a little (lattice_noise), a fine grain of crumbs, small
+    pebbles each with its own shadow, a few wisps of dry straw and a hairline crack. The tile repeats with itself,
+    so the noise wraps on its own lattice and every mark wraps too."""
+    rng = random.Random("earth~" + seed)
+    big = lattice_noise(seed, None, 32, 8)
+    small = lattice_noise(seed + "~4", None, 32, 4)
+    img = Img(32, 32)
+    for y in range(32):
+        for x in range(32):
+            c = shade(base, (big[y][x] * 0.6 + small[y][x] * 0.5) * wander)
+            n = rng.random()
+            if n < grain * 0.55:
+                c = mix(c, dark, 0.8)
+            elif n < grain:
+                c = mix(c, light, 0.75)
+            img.set(x, y, c)
+    for _ in range(cracks):  # a hairline crack, wandering
+        x, y = rng.randrange(32), rng.randrange(32)
+        for _ in range(rng.randrange(3, 6)):
+            img.set(x % 32, y % 32, mix(img.get(x % 32, y % 32)[:3], deep, 0.6))
+            x += 1
+            y += rng.choice((-1, 0, 0, 1))
+    for _ in range(straw):  # a wisp of dry straw
+        x, y = rng.randrange(32), rng.randrange(32)
+        d = rng.choice((-1, 1))
+        img.set(x % 32, y % 32, (214, 188, 118))
+        img.set((x + 1) % 32, (y + d) % 32, (196, 168, 100))
+        img.set((x + 2) % 32, (y + d) % 32, (226, 204, 138))
+    for _ in range(pebbles):
+        x, y = rng.randrange(1, 29), rng.randrange(1, 30)
+        pebble(img, rng, x, y, deep)
     return img
 
 
 def dirt_tile(seed, base, dark, light, pebbles, n=150):
-    rng = random.Random(seed)
-    img = Img(32, 32, base + (255,))
-    tile_noise(img, rng, [dark, light], n)
-    for _ in range(pebbles):
-        x, y = rng.randrange(32), rng.randrange(32)
-        img.set(x, y, (156, 142, 128))
-        img.set((x + 1) % 32, y, (128, 114, 102))
-        img.set(x, (y - 1) % 32, (194, 182, 166))
-    return img
+    """The yards' and lanes' bare ground (earth_tile), `n` the grain: the far view's busier, the close-up's calm."""
+    deep = mix(base, (70, 46, 30), 0.55)
+    far = n >= 150
+    return earth_tile(seed, base, dark, light, deep, pebbles=pebbles, straw=2 if far else 1,
+                      cracks=1 if far else 0, grain=n / 1024.0 * 1.15, wander=7 if far else 4)
 
 
-def cobble_tile(seed, stone, joint, lit, shade, var=10):
-    """Hand-laid plaza stones: rows of uneven stones, each lit on its top left and shaded on its bottom right."""
-    rng = random.Random(seed)
-    img = Img(32, 32, joint + (255,))
+def cobble_tile(seed, stone, joint, lit, shade_c, var=10, moss=2):
+    """Hand-laid plaza flagstones: four courses of uneven stones that wrap along x, each its own warm or cool tone,
+    rounded at its corners, lit on its top and left, shaded on its bottom and right, a pit or two in its face;
+    the mortar between is a little uneven itself, a fleck of moss in a joint here and there."""
+    rng = random.Random("cobble~" + seed)
+    img = Img(32, 32)
+    hues = ((8, 4, -6), (-4, -2, 4), (10, 6, -10), (0, 0, 0), (4, 0, -2))  # sandstone, slate, ochre, plain, rose
+    joints = set()
+    for y in range(32):
+        for x in range(32):
+            img.set(x, y, shade(joint, rng.randrange(-6, 7)))
+            joints.add((x, y))
     y = 0
     for rh in (8, 8, 8, 8):
         x0 = rng.randrange(0, 6)
         x = x0
         while x < x0 + 32:
-            w = rng.choice((7, 8, 9, 10))
-            if x + w > x0 + 32:
+            w = rng.choice((6, 7, 8, 9, 10))
+            if x0 + 32 - (x + w) < 5:
                 w = x0 + 32 - x
             tone = rng.randrange(-var, var + 1)
-            base = tuple(max(0, min(255, c + tone)) for c in stone)
-            for yy in range(y, y + rh - 1):
-                for xx in range(x, x + w - 1):
-                    corner = (xx in (x, x + w - 2)) and (yy in (y, y + rh - 2))
-                    if corner:
-                        continue
-                    c = base
+            hue = hues[rng.randrange(len(hues))]
+            base = clamp8(stone[i] + tone + hue[i] * (var / 10.0) for i in range(3))
+            x1, y1 = x + w - 2, y + rh - 2
+            for yy in range(y, y1 + 1):
+                for xx in range(x, x1 + 1):
+                    if (xx in (x, x1)) and (yy in (y, y1)):
+                        continue  # the stone's rounded corners
+                    k = (yy - y) / max(1, y1 - y)  # a soft fall of light down the stone's face
+                    c = shade(base, int(round((0.5 - k) * var * 0.6)))
                     if yy == y or xx == x:
-                        c = tuple(max(0, min(255, a + b - s)) for a, b, s in zip(base, lit, stone))
-                    elif yy == y + rh - 2 or xx == x + w - 2:
-                        c = tuple(max(0, min(255, a + b - s)) for a, b, s in zip(base, shade, stone))
+                        c = clamp8(a + b - s for a, b, s in zip(base, lit, stone))
+                    elif yy == y1 or xx == x1:
+                        c = clamp8(a + b - s for a, b, s in zip(base, shade_c, stone))
                     img.set(xx % 32, yy, c)
+                    joints.discard((xx % 32, yy))
+            for _ in range(rng.randrange(0, 3)):  # a pit in the stone's face, lit on its lower edge
+                px, py = rng.randrange(x + 1, max(x + 2, x1)), rng.randrange(y + 1, max(y + 2, y1))
+                img.set(px % 32, py, shade(base, -int(var * 1.4) - 6))
+                img.set(px % 32, py + 1, shade(base, int(var * 0.8) + 4))
             x += w
         y += rh
+    spots = sorted(joints)
+    for _ in range(moss):  # moss in a joint
+        x, y = spots[rng.randrange(len(spots))]
+        img.set(x, y, (104, 142, 72))
+        if ((x + 1) % 32, y) in joints:
+            img.set((x + 1) % 32, y, (88, 124, 62))
     return img
 
 
+CROP_LEAF, CROP_LEAF_D, CROP_LEAF_L, CROP_TIP = (104, 184, 72), (70, 136, 52), (136, 204, 88), (166, 220, 110)
+CROP_STEM = (92, 160, 62)
+WHEAT, WHEAT_D, WHEAT_L = (232, 194, 92), (204, 158, 62), (252, 228, 146)
+
+
+def crop_plant(img, x, y, kind, rng):
+    """One plant standing on a ridge with its foot at (x, y), wrapping round the tile: a leafy sprout, a stalk of
+    wheat gold at its ear, or a flowering stalk."""
+    def put_(dx, dy, c):
+        img.set((x + dx) % 32, (y + dy) % 32, c)
+    put_(0, 1, (112, 76, 48))  # the soil heaped at its foot
+    put_(-1, 1, (128, 88, 56))
+    if kind == "sprout":  # a lush leafy rosette
+        for dx, dy, c in ((0, 0, CROP_LEAF_D), (-1, 0, CROP_LEAF_D), (1, 0, CROP_LEAF_D), (0, -1, CROP_STEM),
+                          (-1, -1, CROP_LEAF), (1, -1, CROP_LEAF), (-2, -1, CROP_LEAF_D), (2, -1, CROP_LEAF_D),
+                          (-2, -2, CROP_LEAF), (2, -2, CROP_LEAF), (-3, -2, CROP_LEAF_L), (3, -3, CROP_LEAF_L),
+                          (0, -2, CROP_LEAF_D), (-1, -3, CROP_LEAF), (1, -3, CROP_LEAF), (-1, -4, CROP_LEAF_L),
+                          (1, -4, CROP_TIP), (0, -3, CROP_LEAF_L)):
+            put_(dx, dy, c)
+    elif kind == "wheat":  # two stalks, a blade of leaf off one, gold at the ears
+        for sx, top in ((0, -5), (2, -4)):
+            for dy in range(top + 2, 1):
+                put_(sx, dy, CROP_STEM if dy > top + 3 else (150, 182, 74))
+            put_(sx, top + 1, WHEAT_D)
+            put_(sx, top, WHEAT)
+            put_(sx, top - 1, WHEAT_L)
+            put_(sx - 1, top + 1, WHEAT)
+            put_(sx + 1, top, WHEAT_D)
+        put_(-1, -1, CROP_LEAF)
+        put_(-2, -2, CROP_LEAF_L)
+        put_(1, 0, CROP_LEAF_D)
+    else:  # a flowering stalk: leaves up a stem, a pale flower with a golden eye
+        for dy in range(-3, 1):
+            put_(0, dy, CROP_STEM)
+        for dx, dy, c in ((-1, -1, CROP_LEAF), (1, -2, CROP_LEAF), (-2, -2, CROP_LEAF_L), (2, -3, CROP_LEAF_L),
+                          (-1, 0, CROP_LEAF_D), (1, 0, CROP_LEAF_D)):
+            put_(dx, dy, c)
+        petal = (236, 230, 240) if rng.random() < 0.6 else (206, 190, 236)
+        for dx, dy in ((-1, -4), (1, -4), (0, -5)):
+            put_(dx, dy, petal)
+        put_(0, -4, (240, 204, 96))
+
+
 def crops_tile():
-    rng = random.Random("crops")
-    img = Img(32, 32, (150, 104, 66, 255))
+    """The field (art.gd _fill, crop_tint ripens it): rows of tilled soil eight pixels apart, a dark damp furrow, a
+    lit ridge with crumbs and clods, and on each ridge a mix of leafy sprouts, golden-eared wheat and flowering
+    stalks. Its greenest leaf keeps green far ahead under every tint (test_art.gd: by more than 30)."""
+    rng = random.Random("crops~2")
+    img = Img(32, 32)
+    soil = {0: (110, 72, 44), 1: (124, 84, 52), 2: (176, 128, 84), 3: (164, 116, 74), 4: (152, 106, 68),
+            5: (150, 104, 66), 6: (146, 100, 64), 7: (136, 92, 58)}
     for y in range(32):
-        r = y % 8
         for x in range(32):
-            if r in (0, 1):
-                c = (120, 80, 50)       # a furrow
-            elif r in (2, 3):
-                c = (168, 120, 78)      # the ridge's lit side
-            else:
-                c = (150, 104, 66)
-            img.set(x, y, c)
-    tile_noise(img, rng, [(134, 92, 58), (176, 130, 86)], 60)
+            img.set(x, y, soil[y % 8])
+    for _ in range(90):  # crumbs on the ridges, damp dark in the furrows
+        x, y = rng.randrange(32), rng.randrange(32)
+        r = y % 8
+        c = img.get(x, y)[:3]
+        if r in (0, 1):
+            img.set(x, y, shade(c, rng.choice((-10, 8))))
+        else:
+            img.set(x, y, shade(c, rng.choice((-14, 14, 20))))
+    for _ in range(10):  # a clod, lit on top
+        x, y = rng.randrange(32), rng.choice((3, 4, 5, 11, 12, 13, 19, 20, 21, 27, 28, 29))
+        img.set(x, y, (186, 140, 96))
+        img.set((x + 1) % 32, y, (160, 112, 72))
+        img.set(x, y + 1, (126, 86, 54))
+    kinds = (("sprout", "wheat", "sprout", "sprout"), ("sprout", "sprout", "flower", "sprout"),
+             ("wheat", "sprout", "sprout", "wheat"), ("sprout", "sprout", "wheat", "sprout"))
     for row in range(4):
         for i in range(4):
             x, y = i * 8 + 3 + (row % 2) * 4, row * 8 + 5
-            leaf, dark = ((110, 186, 76), (70, 136, 52)) if (row + i) % 3 else ((136, 200, 84), (86, 150, 56))
-            for dx, dy, c in ((0, 0, dark), (0, -1, leaf), (-1, -1, leaf), (1, -1, leaf), (-2, -2, leaf), (2, -2, leaf),
-                              (0, -2, dark), (-1, -3, leaf), (1, -3, leaf), (0, -4, (160, 214, 104))):
-                img.set((x + dx) % 32, (y + dy) % 32, c)
-            if (row + i) % 4 == 1:
-                img.set(x % 32, (y + 1) % 32, (236, 140, 60))  # a carrot's shoulder
+            crop_plant(img, x, y, kinds[row][i], rng)
+    img.set(11, 30, (236, 140, 60))  # a carrot's shoulder or two, peeping out of the soil
+    img.set(12, 30, (214, 116, 50))
+    img.set(27, 14, (236, 140, 60))
     return img
 
 
@@ -973,6 +1220,57 @@ def flowers_row(img, rng, x0, x1, y, cols):
         x += rng.choice((3, 3, 4))
 
 
+def grain(img, x0, y0, x1, y1, woods, seed, along="x", amount=9, knots=1):
+    """Wood grain over every pixel of `woods` in the box x0..x1, y0..y1: streaks running `along` the timber, each a
+    few levels lighter or darker and wavering a little, and a knot or two. Shapes and edges stay as drawn."""
+    rng = random.Random("grain~" + seed)
+    woods = {tuple(c) for c in woods}
+    streak = [rng.choice((-1, -1, 0, 0, 0, 1)) for _ in range(97)]
+    spots = []
+    for y in range(y0, y1 + 1):
+        for x in range(x0, x1 + 1):
+            c = img.get(x, y)
+            if c is None or c[:3] not in woods:
+                continue
+            u, v = (x, y) if along == "x" else (y, x)  # u along the grain, v across it
+            wav = int(round(math.sin(u * 0.31 + v * 1.3) * 0.9))
+            d = streak[(v + wav) % 97] * amount
+            if d:
+                img.set(x, y, shade(c[:3], d))
+            spots.append((x, y))
+    for _ in range(knots if spots else 0):
+        x, y = spots[rng.randrange(len(spots))]
+        c = img.get(x, y)[:3]
+        img.set(x, y, shade(c, -amount * 3))
+        if (x, y - 1) in spots or (x - 1, y) in spots:
+            img.set(x - 1 if along == "x" else x, y - 1 if along == "x" else y, shade(c, amount))
+
+
+def plaster(img, x0, y0, x1, y1, tones, seed, amount=7):
+    """Lime plaster's soft unevenness over the pixels of `tones` in the box: a slow wander of light, a few flecks."""
+    tones = {tuple(c) for c in tones}
+    m = lattice_noise("plaster~" + seed, None, 32, 8)
+    for y in range(y0, y1 + 1):
+        for x in range(x0, x1 + 1):
+            c = img.get(x, y)
+            if c is not None and c[:3] in tones:
+                img.set(x, y, shade(c[:3], m[y % 32][x % 32] * amount - (y - y0) * 0.12))
+
+
+def leaf_clumps(img, rng, box, n, lit, mid, dark, keep=None):
+    """Leafy texture over foliage already drawn in `box`: little clumps, a lit leaf over a darker one, so a crown or
+    a bush reads as leaves instead of a flat blob. `keep`: a test a pixel's colour must pass to be painted."""
+    x0, y0, x1, y1 = box
+    for _ in range(n):
+        x, y = rng.randrange(x0, x1 + 1), rng.randrange(y0, y1 + 1)
+        c = img.get(x, y)
+        if c is None or c[3] < 255 or (keep and not keep(c[:3])) or img.get(x + 1, y + 1) is None:
+            continue
+        img.set(x, y, lit)
+        img.set(x - 1, y + 1, mid)
+        img.set(x + 1, y + 1, dark)
+
+
 def cottage():
     """96 px: a cottage at the back of its yard (its threshold at row 93, art.gd COTTAGE_FOOT). The base has the
     stone chimney, plaster and timber walls, a mullioned window with shutters and a flower box, an arched oak door
@@ -1027,7 +1325,8 @@ def cottage():
             if y >= 70:
                 pane = (94, 126, 150)
             base.set(x, y, pane)
-            glow.set(x, y, (255, 210, 124) if (x + y) % 7 else (255, 232, 164))
+            near = max(0.0, 1.0 - math.hypot((x - 30) / 12.0, (y - 66) / 9.0))
+            glow.set(x, y, mix((255, 204, 116), (255, 240, 182), near) if (x + y) % 7 else (255, 236, 172))
     for i in range(5):  # curtains gathered at the top corners
         for j in range(5 - i):
             for x in (19 + j, 41 - j):
@@ -1087,6 +1386,18 @@ def cottage():
             glow.set(x, y, (255, 210, 124))
     base.rect(76, 66, 76, 71, beam)
     glow.rect(76, 66, 76, 71, None)
+    # the day's warm hint inside the glass: a lamp left lit low in the room, a sheen across the panes
+    for y in range(64, 70):
+        for x in range(19, 42):
+            c = base.get(x, y)
+            if c and c[:3] in ((118, 156, 178), (158, 190, 206)):
+                base.set(x, y, mix(c[:3], (246, 206, 140), 0.14 + 0.03 * (y - 64)))
+    for i in range(3):
+        base.set(33 + i, 56 + i, (214, 232, 240))
+    # trailing leaves over the flower box's front
+    for x in range(17, 44, 3):
+        for d in range(1 + (x * 7) % 3):
+            base.set(x + (d % 2), 74 + d, (78, 146, 62) if d % 2 else (98, 166, 72))
     # ivy up the left corner
     leaves(base, rng, 12, 54, 17, 79, 34)
     leaves(base, rng, 12, 48, 14, 56, 6)
@@ -1102,6 +1413,17 @@ def cottage():
     for x in range(10, 86, 9):
         base.set(x, 89, (118, 140, 84))  # a tuft at the foundation's foot
         base.set(x + 1, 88, (138, 168, 96))
+    for x in range(11, 85, 5):  # moss on the foundation's top course
+        if base.get(x, 80) and not 50 <= x <= 70:
+            base.set(x, 80, (112, 146, 80))
+            base.set(x + 1, 80, (96, 130, 70))
+    grain(base, 12, 50, 83, 51, (beam, beam_d), "cottage beam", "x", 10, 2)
+    grain(base, 12, 76, 83, 79, (beam, beam_l, beam_d), "cottage sill", "x", 9, 2)
+    for x0 in (12, 47, 82):
+        grain(base, x0, 52, x0 + 1, 75, (beam, beam_d), "cottage post %d" % x0, "y", 8, 1)
+    grain(base, 53, 54, 67, 79, ((150, 98, 60), (116, 74, 46), (164, 110, 68)), "cottage door", "y", 8, 2)
+    grain(base, 16, 73, 44, 76, ((154, 100, 62), (186, 132, 84)), "cottage box", "x", 8, 1)
+    plaster(base, 12, 52, 83, 79, (CREAM, (230, 216, 188), (234, 220, 192), (250, 242, 220)), "cottage")
     base.outline()
     # the roof: a ridge, shingles in courses, deep eaves, its right end in shade
     def extent(y):
@@ -1122,6 +1444,15 @@ def cottage():
             c = roof.get(x, y)
             if c:
                 roof.set(x, y, grey(max(0, c[0] - 44)))
+    wrng = random.Random("roof96~weather")
+    for y in range(13, 45):
+        for x in range(96):
+            c = roof.get(x, y)
+            if c is not None and c[0] > 130:
+                d = int(round((28 - y) * 0.35))
+                if wrng.random() < 0.035:
+                    d -= 14  # a weathered shingle's darker fleck
+                roof.set(x, y, grey(max(0, min(255, c[0] + d))))
     for y in range(11, 36):  # the chimney stands over the back slope
         for x in range(64, 76):
             roof.set(x, y, None)
@@ -1173,6 +1504,11 @@ def stall():
                 c = (214, 80, 74)
             img.set(x, y, c)
     img.rect(4, 58, 59, 60, wood_d)
+    for x in range(4, 60):  # the cloth's embroidered band
+        if x % 3 == 0:
+            img.set(x, 45, (214, 80, 74))
+        elif x % 3 == 1:
+            img.set(x, 45, (96, 140, 196))
     # baskets with apples, cabbages, bread and pumpkins
     goods = (((222, 64, 66), (170, 40, 48)), ((126, 196, 84), (80, 146, 58)), ((228, 176, 104), (184, 128, 66)), ((240, 146, 56), (196, 104, 40)))
     for i, (fill, fill_d) in enumerate(goods):
@@ -1188,11 +1524,25 @@ def stall():
             img.ellipse(cx_, cy_, 2.0, 2.0, fill)
             img.set(int(cx_) - 1, int(cy_) - 1, mix(fill, (255, 255, 255), 0.45))
             img.set(int(cx_) + 1, int(cy_) + 1, fill_d)
+            if i == 0 and j % 2 == 0:  # an apple's stalk
+                img.set(int(cx_), int(cy_) - 2, (110, 72, 46))
+            elif i == 1:  # a cabbage's veins
+                img.set(int(cx_), int(cy_), (92, 160, 66))
+                img.set(int(cx_) - 1, int(cy_) + 1, (160, 216, 112))
+            elif i == 2 and j % 2 == 1:  # a loaf's scored crust
+                img.set(int(cx_), int(cy_) - 1, (172, 112, 56))
+                img.set(int(cx_) - 1, int(cy_), (246, 214, 150))
+            elif i == 3:  # a pumpkin's ribs and stalk
+                img.set(int(cx_), int(cy_), (206, 112, 42))
+                img.set(int(cx_), int(cy_) - 2, (96, 140, 60))
     # the awning: stripes, lit at the top, shaded underneath, a scalloped edge, a rail
     for y in range(5, 20):
         for x in range(1, 63):
             stripe = ((x - 1) // 6) % 2
             c = (222, 74, 70) if stripe == 0 else (250, 240, 220)
+            k = (x - 1) % 6
+            if 8 <= y < 16:  # each stripe's soft fold: lit in its middle, a crease at its edge
+                c = shade(c, (-16, -4, 6, 6, 0, -8)[k])
             if y < 8:
                 c = mix(c, (255, 255, 255), 0.2)
             if y >= 16:
@@ -1214,6 +1564,10 @@ def stall():
     img.rect(24, 28, 39, 28, (196, 168, 120))
     for x in (27, 29, 31, 33, 35):
         img.set(x, 26, (150, 70, 60))
+    for x0 in (7, 54):
+        grain(img, x0, 16, x0 + 2, 60, (wood, wood_l, wood_d), "stall post %d" % x0, "y", 9, 1)
+    grain(img, 4, 49, 59, 57, (wood, wood_d, mix(wood, wood_l, 0.5)), "stall front", "y", 8, 3)
+    grain(img, 3, 38, 60, 40, (wood, wood_l), "stall counter", "x", 8, 1)
     _ = rng
     img.outline()
     return img
@@ -1247,25 +1601,50 @@ def well():
     img.rect(lo, 1, hi, 1, (226, 150, 112))
     lo, hi = extent(11)
     img.rect(lo, 12, hi, 12, (110, 60, 46))
-    # the stone ring, the water within
+    # the stone ring: dressed blocks in courses, each its own tone, lit along its top, mortar between, moss low down
+    srng = random.Random("well48~stones")
+    tones = {}
     for y in range(27, 46):
         for x in range(3, 45):
             if not in_ell(x, y, 24, 36, 20.5, 9.5):
                 continue
             course = (y - 27) // 4
+            r = (y - 27) % 4
             k = (x + course * 3) // 6
-            stone = (180, 172, 162) if (k + course) % 2 else (158, 150, 142)
-            if (x + course * 3) % 6 == 0 or (y - 27) % 4 == 0:
-                stone = (116, 108, 102)
+            if (course, k) not in tones:
+                tones[(course, k)] = srng.choice(((184, 176, 164), (166, 158, 150), (176, 166, 150), (156, 152, 148)))
+            stone = shade(tones[(course, k)], srng.choice((0, 0, 0, -6, 5)))
+            if r == 1:
+                stone = shade(stone, 18)  # lit along its top
+            elif r == 3:
+                stone = shade(stone, -16)
+            if (x + course * 3) % 6 == 0 or r == 0:
+                stone = (112, 104, 98)  # mortar
             elif y >= 41:
                 stone = mix(stone, (90, 84, 80), 0.3)
+            if y >= 40 and r == 1 and srng.random() < 0.3:
+                stone = (108, 144, 76)  # moss on the low courses
             img.set(x, y, stone)
-    for y in range(28, 35):
+    for y in range(27, 37):  # the rim's capstones round the water
+        for x in range(6, 43):
+            if in_ell(x, y, 24, 31.5, 17.0, 5.6) and not in_ell(x, y, 24, 31.5, 14.6, 3.7):
+                img.set(x, y, (206, 198, 186) if y < 31 else ((188, 180, 170) if y < 34 else (150, 142, 134)))
+                if (x + y) % 7 == 0:
+                    img.set(x, y, (120, 112, 106))
+    for y in range(28, 35):  # the water: deep and dark under the far rim, lighter toward you
         for x in range(8, 41):
             if in_ell(x, y, 24, 31.5, 14.5, 3.6):
-                img.set(x, y, (62, 120, 180) if (x * 3 + y) % 7 else (130, 190, 236))
-    img.rect(18, 30, 20, 30, (226, 244, 255))
-    img.rect(29, 32, 30, 32, (196, 226, 250))
+                t = (y - 28) / 6.0
+                c = mix((36, 78, 132), (78, 140, 196), t)
+                if (x * 3 + y) % 9 == 0:
+                    c = mix(c, (150, 204, 240), 0.6)
+                img.set(x, y, c)
+    img.rect(17, 30, 20, 30, (226, 244, 255))
+    img.rect(29, 32, 31, 32, (196, 226, 250))
+    for x0 in (8, 37):
+        grain(img, x0, 10, x0 + 2, 26, (wood, wood_l, wood_d), "well post %d" % x0, "y", 9, 1)
+    img.set(21, 26, (222, 196, 140))  # the bucket's hoops catch the light
+    img.set(21, 28, (150, 152, 166))
     for x in range(5, 44, 7):
         img.set(x, 45, (118, 140, 84))
     img.outline()
@@ -1323,7 +1702,9 @@ def workshop():
     img.rect(70, 52, 86, 64, wood_d)
     for y in range(53, 64):
         for x in range(71, 86):
-            img.set(x, y, (196, 170, 110) if (x + y) % 5 else (236, 200, 130))
+            near = max(0.0, 1.0 - math.hypot((x - 74) / 9.0, (y - 61) / 7.0))  # the hearth's light inside, warm low left
+            c = mix((190, 162, 104), (252, 214, 136), near)
+            img.set(x, y, c if (x + y) % 5 else shade(c, 22))
     img.rect(78, 53, 78, 63, wood_d)
     img.rect(71, 58, 85, 58, wood_d)
     img.rect(70, 66, 86, 68, wood_l)
@@ -1361,6 +1742,44 @@ def workshop():
     for x in range(26, 33, 3):
         img.line(x, 79, x, 88, (124, 80, 50))
     leaves(img, rng, 86, 80, 92, 88, 8)
+    # the barrel: lit down its left, deep down its right, its hoops catching the light
+    for y in range(77, 90):
+        for x in range(24, 35):
+            c = img.get(x, y)
+            if c and c[:3] == (150, 98, 60):
+                img.set(x, y, (176, 120, 74) if x < 27 else ((124, 80, 50) if x > 31 else c[:3]))
+    for y in (79, 86):
+        img.set(25, y, (160, 162, 176))
+        img.set(26, y, (130, 132, 146))
+    # nails in the crates' corners
+    for bx, by in ((70, 78), (79, 78), (74, 70)):
+        for nx, ny in ((bx + 1, by + 1), (bx + 7, by + 1), (bx + 1, by + 7), (bx + 7, by + 7)):
+            img.set(nx, ny, (96, 74, 52))
+    # a woodpile of split logs by the forge, their cut ends to you
+    for cx_, cy_ in ((3, 85), (7, 85), (5, 82), (1, 82), (3, 79)):
+        for y in range(cy_ - 1, cy_ + 2):
+            for x in range(cx_ - 1, cx_ + 2):
+                img.set(x, y, (226, 190, 130))
+        img.set(cx_, cy_, (184, 140, 90))
+        img.set(cx_ + 1, cy_ + 1, (150, 104, 66))
+        img.set(cx_ - 1, cy_ - 1, (240, 212, 160))
+        img.set(cx_ + 1, cy_ - 1, (122, 80, 52))
+    # nails where the planks meet the beams
+    for x in range(24, 90, 5):
+        for y in (41, 85):
+            if img.get(x, y):
+                img.set(x, y, (70, 62, 66))
+    grain(img, 22, 43, 90, 83, (wood, wood_d, wood_l, mix(wood, wood_l, 0.5)), "workshop walls", "y", 7, 4)
+    grain(img, 22, 40, 90, 42, (wood_d,), "workshop beam", "x", 8, 1)
+    grain(img, 36, 48, 65, 50, (wood_l,), "workshop lintel", "x", 8, 1)
+    mrng = random.Random("ws96~moss")
+    for _ in range(26):  # moss on the low courses of tiles
+        x, y = mrng.randrange(20, 95), mrng.randrange(30, 41)
+        c = img.get(x, y)
+        if c and c[0] > 120 and c[0] > c[1] + 40:
+            img.set(x, y, (132, 146, 84))
+            if img.get(x + 1, y) and img.get(x + 1, y)[0] > c[1]:
+                img.set(x + 1, y, (112, 128, 72))
     img.outline()
     return img
 
@@ -1407,6 +1826,17 @@ def tree_parts():
             trunk.set(rx - d * i, 77 - i // 2, bark_d if i % 2 else bark)
     trunk.rect(30, 56, 31, 59, bark_d)  # a knot
     trunk.set(30, 56, (66, 44, 30))
+    trunk.set(29, 55, bark_l)
+    for y in range(40, 78):  # the bark's ridges: lit streaks that wander down the trunk
+        for x in (28 + (y // 9) % 2, 33 - (y // 7) % 2):
+            if trunk.get(x, y) and trunk.get(x, y)[:3] == bark and (y * 5 + x) % 4:
+                trunk.set(x, y, mix(bark, bark_l, 0.6))
+    mrng = random.Random("trunk~moss")
+    for y in range(68, 78):  # moss creeping up its foot, on the shaded side
+        for x in range(22, 42):
+            c = trunk.get(x, y)
+            if c and x >= 31 + (77 - y) // 2 and mrng.random() < 0.45:
+                trunk.set(x, y, (86, 128, 62) if mrng.random() < 0.6 else (110, 150, 74))
     trunk.outline()
     rng = random.Random("crown80")
     leaf = [(46, 104, 58), (62, 128, 64), (86, 154, 74), (116, 182, 88), (152, 206, 106)]
@@ -1435,6 +1865,24 @@ def tree_parts():
         x, y = rng.randrange(8, 56), rng.randrange(30, 55)
         if crown.get(x, y) and crown.get(x, y - 1):
             crown.set(x, y, leaf[0])
+    # leaf clumps: sunlit ones up and left, shaded ones down and right, so the crown reads as leaves
+    leaf_clumps(crown, rng, (6, 4, 40, 34), 70, leaf[4], leaf[3], leaf[2], keep=lambda c: c in (leaf[2], leaf[3], leaf[4]))
+    leaf_clumps(crown, rng, (20, 28, 58, 54), 60, leaf[2], leaf[1], leaf[0], keep=lambda c: c in (leaf[0], leaf[1], leaf[2]))
+    for _ in range(18):  # deep pockets where the light doesn't reach
+        x, y = rng.randrange(10, 54), rng.randrange(22, 50)
+        if crown.get(x, y) and crown.get(x, y)[:3] in (leaf[0], leaf[1]) and crown.get(x + 1, y) and crown.get(x, y + 1):
+            crown.set(x, y, (36, 80, 48))
+            crown.set(x + 1, y, (40, 90, 52))
+    for y in range(1, 78):  # the underside of every lobe in its own shade
+        for x in range(64):
+            c = crown.get(x, y)
+            if c and (crown.get(x, y + 2) is None or crown.get(x, y + 1) is None) and y > 24:
+                crown.set(x, y, leaf[0] if c[:3] in (leaf[0], leaf[1], leaf[2]) else leaf[1])
+    for y in range(1, 79):  # a lit rim on the crown's upper left
+        for x in range(1, 63):
+            c = crown.get(x, y)
+            if c and crown.get(x - 1, y - 1) is None and crown.get(x, y - 1) is None and x < 40 and y < 40:
+                crown.set(x, y, leaf[4] if (x + y) % 3 else leaf[3])
     crown.outline((34, 66, 42))
     return trunk, crown
 
@@ -1899,6 +2347,8 @@ def prop_cell(kind):
                 if rng.random() < 0.12:
                     c = mix(c, (132, 198, 100), 0.5)
                 img.set(x, y, c)
+        leaf_clumps(img, rng, (4, 8, 26, 22), 34, (132, 198, 100), (100, 168, 80), (70, 138, 64))
+        leaf_clumps(img, rng, (8, 18, 28, 28), 26, (100, 168, 80), (70, 138, 64), (50, 110, 56))
         for _ in range(11):
             x, y = rng.randrange(6, 26), rng.randrange(9, 25)
             if img.get(x, y):
@@ -1922,6 +2372,20 @@ def prop_cell(kind):
         img.rect(29, 17, 29, 29, (152, 104, 60))
         img.rect(20, 14, 23, 16, (116, 186, 76))  # greens spilling from the crate
         img.set(21, 13, (146, 206, 96))
+        for y in range(12, 31):  # the barrel lit down its left, deep down its right
+            for x in range(2, 18):
+                c = img.get(x, y)
+                if c and c[:3] == (150, 98, 60):
+                    img.set(x, y, (178, 122, 76) if x < 6 else ((122, 78, 48) if x > 14 else c[:3]))
+        for y in (15, 26):  # its hoops catch the light, a rivet in each
+            img.set(4, y, (156, 158, 172))
+            img.set(5, y, (130, 132, 146))
+            img.set(12, y, (70, 72, 84))
+        img.set(8, 12, (124, 80, 50))  # the lid's grain
+        img.set(12, 13, (124, 80, 50))
+        for nx, ny in ((19, 18), (28, 18), (19, 28), (28, 28)):
+            img.set(nx, ny, (110, 76, 46))  # the crate's nails
+        img.rect(19, 20, 28, 20, (186, 140, 84))
     elif kind == "planter":  # a wooden planter of flowers
         for y in range(19, 30):
             for x in range(3, 29):
@@ -1940,6 +2404,12 @@ def prop_cell(kind):
             y = 12 + (i % 2) * 2
             img.rect(x, y, x + 1, y + 1, c)
             img.set(x, y, mix(c, (255, 255, 255), 0.4))
+        grain(img, 3, 20, 28, 28, ((156, 102, 62), (118, 76, 48)), "planter", "x", 8, 1)
+        for x in (5, 11, 18, 24):  # leaves trailing over its rim
+            img.set(x, 19, (88, 156, 68))
+            img.set(x, 20, (74, 140, 60))
+            if x % 2:
+                img.set(x + 1, 21, (88, 156, 68))
     img.outline()
     return img
 
@@ -1954,45 +2424,88 @@ def props_sheet():
 SOFT = ((106, 176, 74), (96, 164, 68), (116, 184, 80), (86, 152, 62), (126, 194, 88))  # soft_grass's tones
 
 
+def pebble_on(img, rng, x, y):
+    """A pebble on a transparent sheet (an edge drawn over the ground): its shadow a see-through shade."""
+    warm = rng.random() < 0.5
+    body = shade((160, 146, 128) if warm else (150, 146, 140), rng.randrange(-10, 11))
+    w = rng.choice((2, 2, 3))
+    for dx in range(w):
+        img.set(x + dx, y, body)
+    img.set(x, y, shade(body, 34))
+    img.set(x + w - 1, y, shade(body, -18))
+    if w == 3:
+        img.set(x + 1, y - 1, shade(body, 22))
+    for dx in range(1, w + 1):
+        img.set(x + dx, y + 1, (70, 46, 30, 92))
+
+
 def edge_dirt():
-    """64x32 (art.gd _edge): grass growing over the edge of bare ground. Left cell: a run along an edge, the
-    ground below its middle row, seamless left to right: a ragged lip of tufts and the earth's shade under it.
-    Right cell: a round tuft that rounds a corner."""
+    """64x32 (art.gd _edge): the meadow feathering over the edge of bare ground. Left cell: a run along an edge, the
+    ground below its middle row, seamless left to right: a ragged lip of turf in soft_grass's tones, blade tips
+    feathering past it, tufts standing along the rim, the earth's soft shade under it and pebbles scattered just
+    inside. Right cell: a round tuft that rounds a corner, its blades feathering out all round."""
     img = Img(64, 32)
-    rng = random.Random("edge_dirt")
-    lip = []
-    for x in range(32):  # how far the grass reaches over the edge, column by column, smooth and wrapping
-        lip.append(rng.choice((1, 2, 2, 3, 3, 4)))
-    lip = [max(1, round((lip[(x - 1) % 32] + lip[x] * 2 + lip[(x + 1) % 32]) / 4)) for x in range(32)]
+    rng = random.Random("edge_dirt~2")
+    raw = [rng.choice((1, 2, 2, 3, 3, 4, 5)) for _ in range(32)]
+    lip = [max(1, round((raw[(x - 2) % 32] + raw[(x - 1) % 32] * 2 + raw[x] * 3 + raw[(x + 1) % 32] * 2 + raw[(x + 2) % 32]) / 9))
+           for x in range(32)]
+    turf = meadow_turf("edge", "meadow")
     for x in range(32):
         bottom = 16 + lip[x]
-        for y in range(13, bottom):
-            c = SOFT[0] if (x + y) % 3 else SOFT[1]
+        for y in range(12, bottom):
+            c = turf.get(x, y)[:3]
             if y == bottom - 1:
-                c = SOFT[3]
-            elif y < 15 and rng.random() < 0.25:
-                c = SOFT[2]
-            a = 255 if y >= 15 else (150 if y == 14 else 80)  # the roots fade into the grass above
+                c = MD2  # the lip's shaded underside
+            elif y == bottom - 2 and rng.random() < 0.45:
+                c = MD1
+            a = 255 if y >= 15 else (190 if y == 14 else (110 if y == 13 else 46))  # the roots fade into the grass
             img.set(x, y, c + (a,))
-        img.set(x, bottom, (92, 64, 36, 90))  # the earth's shade under the lip
-        img.set(x, bottom + 1, (92, 64, 36, 40))
-    for _ in range(9):  # longer blades leaning out over the ground
+        img.set(x, bottom, (92, 64, 36, 100))  # the earth's shade under the lip
+        img.set(x, bottom + 1, (92, 64, 36, 46))
+        img.set(x, bottom + 2, (92, 64, 36, 16))
+    for _ in range(16):  # blade tips feathering out over the ground past the lip
         x = rng.randrange(32)
         y = 16 + lip[x]
-        lean = rng.choice((-1, 1))
-        img.set(x, y, SOFT[3])
-        img.set((x + lean) % 32, y + 1, SOFT[2])
-        img.set((x + lean) % 32, y + 2, (92, 64, 36, 60))
-    for y in range(32):  # a corner tuft, round, lit on its upper left
+        lean = rng.choice((-1, 0, 1))
+        img.set(x, y, MD1 + (255,))
+        img.set((x + lean) % 32, y + 1, ML1 + (236,))
+        if rng.random() < 0.5:
+            img.set((x + lean) % 32, y + 2, ML2 + (176,))
+            img.set((x + lean * 2) % 32, y + 3, (92, 64, 36, 56))
+        else:
+            img.set((x + lean) % 32, y + 2, (92, 64, 36, 64))
+    for i, x in enumerate((5, 16, 26)):  # tufts standing along the rim, outward
+        stamp(img, x, 15 + min(2, lip[x] // 2), TUFT_BIG if i != 1 else TUFT_SMALL, wrap=True)
+    img.set(11, 16, (90, 164, 76))  # a leaf of clover in the lip
+    img.set(12, 16, (108, 184, 86))
+    taken = set()
+    for _ in range(5):  # pebbles scattered just inside
+        x, y = rng.randrange(1, 29), rng.randrange(21, 28)
+        if y > 16 + max(lip[x], lip[(x + 1) % 32], lip[(x + 2) % 32]) + 2 and not taken & {(x + d, y + e) for d in range(-1, 4) for e in (-1, 0, 1)}:
+            pebble_on(img, rng, x, y)
+            taken |= {(x + d, y) for d in range(3)}
+    for y in range(32):  # a corner tuft, round, lit on its upper left, blades feathering out round its rim
         for x in range(32):
             d = math.hypot(x + 0.5 - 16, (y + 0.5 - 16) * 1.05)
             if d > 8.5:
                 continue
             t = ((x - 16) * 0.6 + (y - 16) * 0.8) / 8.5
-            c = SOFT[3] if t > 0.55 else (SOFT[0] if t > -0.3 else SOFT[4])
-            if rng.random() < 0.2:
-                c = SOFT[1]
-            img.set(32 + x, y, c + (255 if d < 7.5 else 160,))
+            c = MD2 if t > 0.6 else (MD1 if t > 0.25 else (MEADOW_BASE if t > -0.3 else (ML1 if t > -0.62 else ML2)))
+            r = rng.random()
+            if r < 0.14:
+                c = mix(c, MD1, 0.7)
+            elif r < 0.24:
+                c = mix(c, ML2, 0.6)
+            img.set(32 + x, y, c + (255 if d < 7.5 else 170,))
+    for i in range(14):
+        a = i * math.tau / 14 + rng.uniform(-0.15, 0.15)
+        for r_, col, al in ((8.6, MD1, 230), (9.6, ML1, 200), (10.5, ML2, 140)):
+            if r_ > 9.7 and i % 2:
+                continue
+            img.set(32 + int(16 + math.cos(a) * r_), int(16 + math.sin(a) * r_ / 1.05), col + (al,))
+    for x, y, col in ((13, 12, SPECKS[0]), (19, 14, SPECKS[2]), (15, 18, SPECKS[1])):
+        img.set(32 + x, y, col)
+        img.set(32 + x, y - 1, mix(col, (255, 255, 255), 0.35))
     for y in range(32):
         for x in range(32):
             if img.get(32 + x, y) is None and 8.5 <= math.hypot(x + 0.5 - 17, (y + 0.5 - 17.5) * 1.05) <= 10:
@@ -2002,49 +2515,75 @@ def edge_dirt():
 
 def curb_cobble():
     """64x32 (art.gd _edge): the plaza's curb. Left cell: a course of dressed stones along an edge, astride its
-    middle row, seamless left to right, lit on top with a shadow cast below; right cell: a corner stone."""
+    middle row, seamless left to right: each its own warm tone, chamfered, lit on top with a pit or two, a shadow
+    cast inward below, and grass growing up against its outer face. Right cell: a corner stone."""
     img = Img(64, 32)
-    rng = random.Random("curb")
+    rng = random.Random("curb~2")
+    hues = ((8, 4, -6), (-4, -2, 4), (10, 6, -10), (0, 0, 0), (4, 0, -2))
     x = 0
     while x < 32:
         w = rng.choice((7, 8, 8, 9)) if x + 9 < 32 else 32 - x
         tone = rng.randrange(-8, 9)
+        hue = hues[rng.randrange(len(hues))]
         for y in range(12, 21):
             for xx in range(x, x + w - 1):
+                if xx in (x, x + w - 2) and y in (12, 20):
+                    continue  # a chamfered corner: the joint shows
                 c = (184, 176, 166)
                 if y == 12:
-                    c = (220, 212, 200)
+                    c = (222, 214, 202)
                 elif y == 13:
-                    c = (200, 192, 182)
+                    c = (202, 194, 184)
                 elif y >= 19:
                     c = (140, 132, 124)
+                elif y >= 17:
+                    c = (172, 164, 154)
                 if xx == x and 13 <= y < 19:
                     c = (204, 196, 186)
-                img.set(xx, y, tuple(max(0, min(255, v + tone)) for v in c))
+                elif xx == x + w - 2 and 13 <= y < 19:
+                    c = (160, 152, 144)
+                img.set(xx, y, clamp8(c[i] + tone + hue[i] for i in range(3)))
+        for _ in range(rng.randrange(1, 3)):  # a pit in its face
+            px, py = rng.randrange(x + 1, x + w - 2), rng.randrange(14, 18)
+            img.set(px, py, clamp8(v + tone - 26 for v in (184, 176, 166)))
+            img.set(px, py + 1, clamp8(v + tone + 12 for v in (184, 176, 166)))
         for y in range(12, 21):
             img.set(x + w - 1, y, (112, 104, 98))
+        for y in (12, 20):
+            for xx in (x, x + w - 2):
+                img.set(xx, y, (112, 104, 98))
         x += w
     for xx in range(32):
         img.set(xx, 11, (96, 88, 84))
         img.set(xx, 21, (96, 88, 84))
-        img.set(xx, 22, (40, 36, 30, 90))
-        img.set(xx, 23, (40, 36, 30, 40))
+        img.set(xx, 22, (40, 36, 30, 96))
+        img.set(xx, 23, (40, 36, 30, 44))
+        img.set(xx, 24, (40, 36, 30, 14))
+    for x0 in (3, 13, 24):  # grass growing up against the curb's outer face
+        stamp(img, x0, 10, TUFT_SMALL if x0 != 13 else TUFT_BIG)
+    img.set(19, 10, MD2)
+    img.set(19, 9, ML1)
+    img.set(8, 10, (104, 142, 72))  # moss at its foot
+    img.set(9, 10, (88, 124, 62))
     for y in range(10, 23):  # the corner stone
         for xx in range(10, 23):
-            c = (192, 184, 174)
+            c = (194, 186, 174)
             if y == 10 or xx == 10:
                 c = (96, 88, 84)
             elif y == 22 or xx == 22:
                 c = (96, 88, 84)
             elif y == 11 or xx == 11:
-                c = (224, 216, 204)
+                c = (226, 218, 206)
             elif y >= 20 or xx >= 20:
-                c = (144, 136, 128)
+                c = (146, 138, 128)
             img.set(32 + xx, y, c)
-    img.rect(32 + 14, 14, 32 + 18, 18, (204, 196, 186))
-    img.rect(32 + 15, 15, 32 + 17, 17, (176, 168, 158))
+    img.rect(32 + 14, 14, 32 + 18, 18, (206, 198, 186))
+    img.rect(32 + 15, 15, 32 + 17, 17, (178, 170, 158))
+    img.set(32 + 15, 15, (196, 188, 176))
+    img.set(32 + 13, 19, (160, 152, 140))
     for xx in range(10, 24):
-        img.set(32 + xx, 23, (40, 36, 30, 80))
+        img.set(32 + xx, 23, (40, 36, 30, 84))
+        img.set(32 + xx, 24, (40, 36, 30, 30))
     return img
 
 
@@ -2086,6 +2625,347 @@ def path_tile():
         if img.get(x, y) and img.get(x, y)[0] > 190:
             img.set(x, y, (156, 142, 128))
             img.set(x, y - 1, (198, 186, 170))
+    return img
+
+
+# Client Track 1: what work is done at, on the map (art.gd SOURCES, Art.draw_source_sprite), each 32 px with its foot
+# at row 29 (art.gd SOURCE_FOOT), lit from the upper left and outlined in INK like the things you can use.
+SOURCES = ("field", "woods", "workshop", "market")
+WOOD, WOOD_D, WOOD_L = (150, 98, 60), (104, 66, 42), (186, 134, 84)
+BARK, BARK_D, BARK_L = (128, 86, 56), (92, 60, 40), (158, 112, 74)
+CUT, CUT_RING = (228, 194, 136), (196, 152, 98)
+IRON, IRON_D, IRON_L, IRON_LL = (104, 106, 120), (76, 78, 92), (150, 152, 166), (200, 202, 214)
+BRASS, BRASS_D, BRASS_L = (236, 196, 96), (178, 134, 60), (252, 232, 152)
+
+
+def soil_mound(img, cx, cy, rx, ry):
+    for y in range(int(cy - ry) - 1, int(cy + ry) + 2):
+        for x in range(int(cx - rx) - 1, int(cx + rx) + 2):
+            if in_ell(x, y, cx, cy, rx, ry):
+                t = (y + 0.5 - (cy - ry)) / (2 * ry)
+                img.set(x, y, (174, 126, 82) if t < 0.3 else ((150, 104, 66) if t < 0.75 else (122, 82, 52)))
+
+
+def source_cell(kind):
+    img = Img(32, 32)
+    rng = random.Random("source32" + kind)
+    after = []  # (x, y, colour): what stands proud of the outline (awns, sparks, a glint)
+    if kind == "field":  # a stand of ripe wheat, golden at the ears, green at the foot, on a heap of tilled soil
+        soil_mound(img, 16, 27.5, 13.5, 3.2)
+        back = {}
+        for x in range(4, 29):  # the stand behind: shaded stalks packed close, dull gold at their ears
+            h = 11 + int(round(4 * abs(math.sin(x * 0.83)) + 2 * abs(math.sin(x * 2.1))))
+            back[x] = 26 - h
+            for y in range(26 - h, 27):
+                k = (26 - y) / h
+                c = (66, 122, 50) if k < 0.3 else ((88, 136, 56) if k < 0.62 else (124, 140, 62))
+                if x % 2:
+                    c = shade(c, -12)
+                if k > 0.78:
+                    c = (182, 140, 58) if (x + y) % 2 else (160, 118, 48)
+                img.set(x, y, c)
+        stalks = ((5, 15, -1), (9, 19, 0), (13, 17, 1), (16, 21, 0), (20, 18, -1), (23, 20, 1), (26, 15, 0))
+        for bx, tall, lean in stalks:  # the stand's front stalks, lit, bright at the ear
+            top = 26 - tall
+            for y in range(top + 5, 27):
+                k = (26 - y) / tall
+                x = bx + (lean if k > 0.55 else 0)
+                img.set(x, y, (98, 166, 64) if k < 0.35 else ((136, 178, 72) if k < 0.7 else (182, 180, 84)))
+            ex = bx + lean
+            for jj in range(5):  # the ear: grains in two columns, lit on the left
+                y = top + jj
+                img.set(ex, y, WHEAT_L if jj < 2 else WHEAT)
+                img.set(ex + 1, y, WHEAT if jj % 2 == 0 else WHEAT_D)
+            img.set(ex, top + 5, WHEAT_D)
+            after += [(ex - 1, top - 1, (240, 222, 156)), (ex + 2, top - 1, (240, 222, 156)), (ex, top - 2, (250, 238, 186))]
+        for x0, y0, d in ((7, 25, -1), (12, 24, 1), (19, 25, -1), (24, 24, 1), (15, 23, 1)):  # long leaves from the foot
+            for ii in range(4):
+                img.set(x0 + d * ii, y0 - ii // 2 - (1 if ii == 3 else 0), (96, 168, 66) if ii < 2 else (136, 200, 88))
+        for x in (6, 11, 17, 22, 26):
+            img.set(x, 27, (190, 142, 96))  # clods on the heap, lit
+    elif kind == "woods":  # a felled log before its stump, an axe bitten into the stump's cut
+        for y in range(13, 26):  # the stump: bark in vertical streaks
+            for x in range(3, 15):
+                if x in (3, 14) and y < 15:
+                    continue
+                c = BARK
+                if x <= 4:
+                    c = BARK_L
+                elif x >= 12:
+                    c = BARK_D
+                elif (x + y // 3) % 3 == 0:
+                    c = mix(BARK, BARK_D, 0.6)
+                img.set(x, y, c)
+        for x, y in ((2, 25), (15, 25), (1, 26), (16, 26), (2, 26), (15, 26)):  # roots
+            img.set(x, y, BARK_D if x > 8 else BARK)
+        for y in range(10, 17):  # its cut face: rings round a heart
+            for x in range(2, 16):
+                if in_ell(x, y, 8.5, 13.0, 6.0, 2.6):
+                    d = math.hypot((x + 0.5 - 8.5) / 6.0, (y + 0.5 - 13.0) / 2.6)
+                    img.set(x, y, CUT_RING if 0.45 < d < 0.62 or d > 0.86 else (CUT if d > 0.2 else (184, 138, 88)))
+        for x, y, c in ((7, 9, IRON_L), (8, 9, IRON_LL), (9, 9, IRON_L), (10, 9, IRON), (6, 10, IRON_L), (7, 10, IRON),
+                        (8, 10, IRON), (9, 10, IRON), (10, 10, IRON_D), (11, 10, IRON_D), (6, 11, IRON_D), (7, 11, IRON),
+                        (8, 11, IRON_D), (9, 11, IRON_D), (10, 11, IRON_D)):  # the axe's head, bitten into the cut
+            img.set(x, y, c)
+        img.set(6, 9, (255, 255, 255))  # the glint on its edge
+        after += [(5, 8, (255, 250, 226))]
+        for i in range(9):  # the ash handle, up and to the right
+            x, y = 10 + i, 9 - i
+            img.set(x, y, (196, 144, 92))
+            img.set(x + 1, y, (138, 94, 56))
+        img.set(19, 0, (138, 94, 56))
+        for y in range(19, 27):  # the felled log, lying before it
+            for x in range(9, 28):
+                t = (y - 19) / 7
+                c = BARK_L if t < 0.2 else (BARK if t < 0.65 else BARK_D)
+                if y in (21, 24) and (x * 7 + y) % 5 < 3:
+                    c = mix(c, BARK_D, 0.55)  # the bark's long grain
+                img.set(x, y, c)
+        img.set(15, 22, BARK_D)  # a knot
+        img.set(16, 22, (70, 46, 32))
+        img.set(15, 21, BARK_L)
+        for y in range(18, 28):  # its cut end
+            for x in range(25, 32):
+                if in_ell(x, y, 28.0, 22.5, 2.8, 4.2):
+                    d = math.hypot((x + 0.5 - 28.0) / 2.8, (y + 0.5 - 22.5) / 4.2)
+                    img.set(x, y, CUT_RING if 0.5 < d < 0.68 or d > 0.88 else CUT)
+        for x, y in ((5, 28), (20, 28), (23, 29), (3, 29)):  # chips
+            img.set(x, y, (232, 206, 150))
+            img.set(x + 1, y, (206, 170, 112))
+    elif kind == "workshop":  # an anvil on its oak block, a hammer resting on it and a bar of iron still glowing
+        for y in range(20, 29):  # the block
+            for x in range(10, 23):
+                c = WOOD
+                if x <= 11:
+                    c = WOOD_L
+                elif x >= 21:
+                    c = WOOD_D
+                elif (x * 3 + y) % 7 == 0:
+                    c = mix(WOOD, WOOD_D, 0.6)
+                img.set(x, y, c)
+        img.rect(10, 20, 22, 20, (214, 172, 114))
+        img.rect(10, 25, 22, 25, IRON_D)  # an iron hoop round it
+        img.set(11, 25, IRON_L)
+        for x in range(12, 21):  # the anvil: feet, waist, body and face, a horn to the left and a heel
+            img.set(x, 19, IRON_D)
+            img.set(x, 18, IRON if x > 12 else IRON_L)
+        for y in (15, 16, 17):
+            for x in range(14, 19):
+                img.set(x, y, IRON_L if x == 14 else (IRON_D if x == 18 else IRON))
+        for y in (11, 12, 13, 14):
+            for x in range(9, 25):
+                c = (IRON_LL, IRON_L, IRON, IRON_D)[y - 11]
+                img.set(x, y, c)
+        for x, y, c in ((8, 12, IRON_L), (8, 13, IRON), (7, 12, IRON_L), (7, 13, IRON_D), (6, 12, IRON), (5, 12, IRON_D),
+                        (4, 12, IRON_D)):
+            img.set(x, y, c)
+        img.rect(24, 11, 25, 14, IRON)
+        img.set(24, 11, IRON_LL)
+        img.set(22, 12, (64, 66, 80))  # the hardy hole
+        for x, c in ((12, (255, 150, 60)), (13, (255, 196, 96)), (14, (255, 226, 140)), (15, (255, 176, 76)), (16, (232, 104, 50))):
+            img.set(x, 10, c)  # the glowing bar
+        img.set(13, 9, (255, 236, 170))
+        for i in range(7):  # the hammer: its handle up and right, its head on the face
+            img.set(19 + i, 9 - i, (196, 144, 92))
+            img.set(20 + i, 9 - i, (138, 94, 56))
+        img.rect(17, 8, 19, 10, IRON)
+        img.rect(17, 8, 19, 8, IRON_LL)
+        img.set(16, 9, IRON_L)
+        img.set(16, 10, IRON_D)
+        after += [(7, 7, (255, 214, 120)), (10, 5, (255, 236, 160)), (11, 7, (255, 196, 96)), (16, 6, (255, 224, 140))]
+    else:  # the market's ledger, open on a brass-cornered crate, a few coins beside it and a quill
+        for y in range(16, 29):  # the crate's face: slats between two posts
+            for x in range(4, 28):
+                c = (200, 154, 92) if (y - 16) % 4 != 3 else (150, 104, 60)
+                if (y - 16) % 4 == 0:
+                    c = (222, 180, 118)
+                if x in (4, 5) or x in (26, 27):
+                    c = (176, 128, 76) if x in (4, 26) else (150, 104, 60)
+                img.set(x, y, c)
+        img.rect(4, 13, 27, 15, (232, 194, 132))  # its top, seen from above
+        img.rect(4, 13, 27, 13, (244, 212, 154))
+        for bx, by in ((4, 16), (25, 16), (4, 26), (25, 26)):  # brass corners, a rivet in each
+            img.rect(bx, by, bx + 2, by + 2, BRASS)
+            img.set(bx, by, BRASS_L)
+            img.set(bx + 2, by + 2, BRASS_D)
+            img.set(bx + 1, by + 1, (150, 104, 50))
+        for y in range(6, 14):  # the ledger: a leather cover, cream pages ruled with ink, a ribbon over the edge
+            for x in range(5, 21):
+                img.set(x, y, (132, 60, 50) if y in (6, 13) or x in (5, 20) else (246, 236, 206))
+        for y in range(7, 13):
+            img.set(12, y, (204, 186, 150))  # the spine's fold
+            img.set(13, y, (222, 206, 172))
+            if y % 2 == 0:
+                for x in range(7, 11):
+                    img.set(x, y, (156, 126, 104) if (x + y) % 5 else (246, 236, 206))
+                for x in range(15, 19):
+                    img.set(x, y, (156, 126, 104) if (x + y) % 4 else (246, 236, 206))
+        for cx_, cy_ in ((5, 6), (20, 6), (5, 13), (20, 13)):
+            img.set(cx_, cy_, BRASS)
+        for y in range(13, 18):
+            img.set(13, y, (204, 54, 62) if y < 17 else (160, 36, 48))
+        for k, (cx_, cy_) in enumerate(((23, 13), (24, 11), (23, 9))):  # a little stack of coins, each lit at its rim
+            for dx in range(-2, 3):
+                img.set(cx_ + dx, cy_ + 1, BRASS_D)
+                img.set(cx_ + dx, cy_, BRASS if abs(dx) < 2 else BRASS_D)
+            img.set(cx_ - 1, cy_, BRASS_L)
+            if k == 2:
+                img.set(cx_, cy_, (255, 246, 200))
+        for i in range(6):  # the quill
+            img.set(16 + i, 7 - i, (240, 238, 232) if i > 1 else (190, 184, 176))
+            if i > 1:
+                img.set(17 + i, 7 - i, (206, 204, 198))
+    img.outline()
+    for x, y, c in after:
+        img.set(x, y, c)
+    return img
+
+
+def sources_sheet():
+    img = Img(32 * len(SOURCES), 32)
+    for i, k in enumerate(SOURCES):
+        img.blit(source_cell(k), i * 32, 0)
+    return img
+
+
+# Client Track 1: the meadow's own dressing between the places (art.gd MEADOW, Art.meadow_dressing): wildflowers,
+# mossy boulders, a weathered signpost, a bramble and a fern. Scenery only, nobody can use them, so they are low,
+# muted and outlined softly, never with the things' INK edge or their golden reach halo.
+MEADOW_PROPS = ("flowers", "boulders", "post", "bramble", "fern")
+LEAF_EDGE = (46, 84, 46)
+
+
+def meadow_cell(kind):
+    img = Img(32, 32)
+    rng = random.Random("meadow32" + kind)
+    edge = LEAF_EDGE
+    if kind == "flowers":  # a clump of wildflowers in a tuft of grass
+        for x0, tall, lean in ((9, 7, -1), (12, 9, 0), (15, 10, 1), (18, 8, 0), (21, 7, 1), (24, 5, 1), (7, 5, -1)):
+            for i in range(tall):
+                img.set(x0 + (lean if i > tall // 2 else 0), 29 - i, MD2 if i < 2 else (MD1 if i < tall - 2 else ML1))
+        for x, y, col in ((9, 19, SPECKS[2]), (14, 16, SPECKS[0]), (19, 18, SPECKS[1]), (23, 21, SPECKS[3]),
+                          (12, 23, SPECKS[1]), (17, 22, SPECKS[0])):
+            for i in range(y + 2, 30):
+                img.set(x, i, MD1 if i < 27 else MD2)
+            for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                img.set(x + dx, y + dy, col)
+            img.set(x - 1, y - 1, mix(col, MEADOW_BASE, 0.5))
+            img.set(x, y - 1, mix(col, (255, 255, 255), 0.4))
+            img.set(x, y, (250, 210, 90) if col != SPECKS[1] else (230, 140, 60))
+        img.rect(7, 29, 25, 29, MD3)
+    elif kind == "boulders":  # mossy boulders, one big and two small, half sunk in the turf
+        for cx, cy, rx, ry in ((14.5, 21.0, 9.5, 7.5), (25.0, 25.5, 5.0, 3.8), (5.5, 27.0, 3.2, 2.3)):
+            for y in range(32):
+                for x in range(32):
+                    if not in_ell(x, y, cx, cy, rx, ry):
+                        continue
+                    t = ((x + 0.5 - cx) * 0.55 + (y + 0.5 - cy) * 0.85) / max(rx, ry)
+                    c = (192, 186, 176) if t < -0.45 else ((164, 158, 150) if t < 0.1 else ((134, 128, 122) if t < 0.55 else (104, 98, 94)))
+                    if rng.random() < 0.08:
+                        c = shade(c, rng.choice((-14, 12)))
+                    if y + 0.5 < cy - ry * 0.25 + math.sin(x * 1.7) * 1.2 and rng.random() < 0.85:
+                        c = (110, 156, 70) if t < -0.2 else ((88, 132, 60) if t < 0.3 else (74, 114, 54))  # the moss cap
+                    img.set(x, y, c)
+        img.set(10, 16, (146, 190, 92))
+        img.set(11, 15, (146, 190, 92))
+        img.set(23, 23, (146, 190, 92))
+        for x in (4, 9, 19, 22, 28):  # turf round their feet
+            img.set(x, 29, MD1)
+            img.set(x, 28, ML1)
+        edge = (70, 62, 58)
+    elif kind == "post":  # a weathered signpost: an arrow board pointing on, grass at its foot
+        for y in range(6, 29):
+            for x in range(14, 18):
+                c = (140, 124, 104)
+                if x == 14:
+                    c = (172, 156, 132)
+                elif x == 17:
+                    c = (108, 94, 80)
+                if (y * 3 + x) % 7 == 0 and x in (15, 16):
+                    c = (118, 104, 88)  # weathered grain
+                img.set(x, y, c)
+        img.set(15, 5, (172, 156, 132))
+        img.set(16, 5, (140, 124, 104))
+        for y in range(9, 16):  # the arrow board
+            for x in range(4, 29):
+                tip = 24 + (3 - abs(y + 0.5 - 12.5))
+                if x > tip:
+                    continue
+                c = (166, 138, 102) if y > 9 else (196, 170, 130)
+                if y == 15:
+                    c = (124, 100, 74)
+                img.set(x, y, c)
+        for x in (7, 9, 10, 12, 19, 21, 22):  # its carved, worn letters
+            img.set(x, 12, (100, 78, 58))
+        img.set(8, 11, (100, 78, 58))
+        img.set(20, 13, (100, 78, 58))
+        img.set(6, 10, (214, 192, 152))
+        stamp(img, 13, 29, TUFT_BIG)
+        stamp(img, 20, 29, TUFT_SMALL)
+        img.set(10, 28, (150, 146, 140))
+        img.set(11, 28, (176, 172, 164))
+        edge = INK_SOFT
+    elif kind == "bramble":  # a low bramble: dark leaves, arching thorny canes and a few blackberries
+        for y in range(10, 31):
+            for x in range(2, 31):
+                if not (in_ell(x, y, 16, 22.5, 12.5, 7.0) or in_ell(x, y, 10, 18.5, 6.5, 5.0) or in_ell(x, y, 22, 18, 6.5, 5.0)):
+                    continue
+                t = ((x - 16) * 0.5 + (y - 20) * 0.9) / 11
+                c = (46, 94, 52) if t > 0.4 else ((64, 118, 60) if t > -0.25 else (90, 146, 72))
+                if rng.random() < 0.12:
+                    c = mix(c, (118, 170, 86), 0.5)
+                img.set(x, y, c)
+        for pts in (((5, 22), (7, 17), (11, 14), (15, 15)), ((27, 21), (25, 16), (21, 13), (17, 14))):  # the canes
+            for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+                img.line(ax, ay, bx, by, (132, 74, 70))
+        img.set(9, 15, (176, 120, 110))
+        img.set(23, 14, (176, 120, 110))
+        for x, y in ((8, 20), (13, 18), (20, 21), (24, 19), (16, 24), (11, 25)):
+            img.set(x, y, (70, 34, 70))
+            img.set(x + 1, y, (52, 24, 52))
+            img.set(x, y + 1, (52, 24, 52))
+            img.set(x + 1, y + 1, (70, 34, 70))
+            img.set(x, y, (150, 100, 150))
+        img.set(18, 16, (200, 60, 66))
+        img.set(26, 23, (200, 60, 66))
+        edge = (34, 64, 40)
+    else:  # a fern: fronds arching out of a clump, each a feather of leaflets that tapers to its tip
+        fronds = ((-90, 16, 0.0), (-62, 15, 0.035), (-118, 15, -0.035), (-32, 12, 0.07), (-148, 12, -0.07))
+        for ang, length, bend in fronds:
+            a = math.radians(ang)
+            x, y = 16.0, 28.0
+            for jj in range(length):
+                a += bend
+                x += math.cos(a)
+                y += math.sin(a)
+                rx_, ry_ = int(round(x)), int(round(y))
+                taper = 1 if jj > length - 4 else (2 if jj > length - 9 or jj < 2 else 3)
+                nx, ny = -math.sin(a), math.cos(a)
+                fx, fy = math.cos(a), math.sin(a)
+                for sgn in (1, -1):
+                    for kk in range(1, taper + 1):  # a leaflet: out from the stem and a little forward
+                        lx = int(round(x + nx * sgn * kk + fx * kk * 0.55))
+                        ly = int(round(y + ny * sgn * kk + fy * kk * 0.55))
+                        lit = (sgn == 1) == (math.cos(a) < 0)
+                        c = (124, 192, 86) if lit else (96, 166, 72)
+                        if kk == taper:
+                            c = (146, 206, 98) if lit else (110, 178, 78)
+                        if jj % 2 and kk == 1:
+                            c = shade(c, -14)
+                        img.set(lx, ly, c)
+                img.set(rx_, ry_, (66, 128, 56))
+        img.rect(14, 27, 18, 29, (56, 108, 50))
+        img.set(15, 26, (66, 128, 56))
+        img.set(17, 26, (66, 128, 56))
+        edge = (40, 76, 42)
+    img.outline(edge)
+    return img
+
+
+def meadow_sheet():
+    img = Img(32 * len(MEADOW_PROPS), 32)
+    for i, k in enumerate(MEADOW_PROPS):
+        img.blit(meadow_cell(k), i * 32, 0)
     return img
 
 
@@ -2201,6 +3081,8 @@ def build():
     out["things"] = things_sheet()
     out["things_hd"] = things_hd_sheet()
     out["props"] = props_sheet()
+    out["sources"] = sources_sheet()
+    out["meadow_props"] = meadow_sheet()
     out["goods"] = goods_sheet()
     out["map_icons"] = map_icons_sheet()
     out["cottage_base"], out["cottage_roof"], out["cottage_glow"] = cottage()
@@ -2219,15 +3101,15 @@ def build():
     out["curb_cobble"] = curb_cobble()
     out["path_tile"] = path_tile()
     out["grass"] = grass_tile("grass", flowers=[((248, 248, 236), 1), ((246, 150, 190), 1)])
-    out["soft_grass_0"] = soft_grass("g0")
-    out["soft_grass_1"] = soft_grass("g1", tufts=1)
-    out["soft_grass_2"] = soft_grass("g2", tufts=3)
-    out["soft_grass_3"] = soft_grass("g3", tufts=2, flowers=[((248, 248, 236), 2), ((250, 214, 80), 1)])
-    out["soft_grass_4"] = soft_grass("g4", tufts=2, flowers=[((150, 170, 246), 2), ((246, 170, 206), 1)])
+    out["soft_grass_0"] = soft_grass("g0", tufts=1, blades=14, specks=1)  # art.gd grass_kind: the commonest
+    out["soft_grass_1"] = soft_grass("g1", tufts=2, blades=16, specks=1)
+    out["soft_grass_2"] = soft_grass("g2", tufts=3, blades=18, specks=2, clover=1)
+    out["soft_grass_3"] = soft_grass("g3", tufts=2, flowers=[((248, 248, 236), 2), ((250, 214, 80), 1)], specks=2)
+    out["soft_grass_4"] = soft_grass("g4", tufts=2, flowers=[((150, 170, 246), 2), ((246, 170, 206), 1)], specks=2)
     out["dirt"] = dirt_tile("dirt", (194, 154, 104), (174, 134, 88), (210, 174, 124), 6)
     out["soft_dirt"] = dirt_tile("sdirt", (204, 170, 122), (194, 158, 110), (214, 182, 136), 3, 110)
-    out["cobble"] = cobble_tile("cobble", (170, 164, 158), (110, 102, 98), (206, 200, 192), (138, 130, 124), 14)
-    out["soft_cobble"] = cobble_tile("scobble", (184, 180, 176), (150, 144, 140), (202, 198, 194), (166, 160, 156), 6)
+    out["cobble"] = cobble_tile("cobble", (172, 164, 156), (110, 102, 98), (208, 200, 190), (138, 130, 122), 14, moss=3)
+    out["soft_cobble"] = cobble_tile("scobble", (186, 180, 174), (150, 144, 140), (204, 198, 192), (166, 160, 154), 6, moss=1)
     out["woodsfloor"] = woods_tile("woods", (72, 126, 64), (58, 106, 54), (92, 148, 74), 10)
     out["soft_woods"] = woods_tile("swoods", (86, 148, 76), (76, 136, 68), (98, 160, 84), 4, 110)
     out["crops"] = crops_tile()
@@ -2270,7 +3152,8 @@ def contact(pics, path):
     vill.blit(tinted(pics["villager_tint"], (115, 140, 230)), 0, 0)
     vill.blit(pics["villager_base"], 0, 0)
     show.append(vill)
-    for n in ("tree", "workshop", "stall", "well", "fence", "lantern", "things_hd", "props", "edge_dirt", "curb_cobble",
+    for n in ("tree", "workshop", "stall", "well", "fence", "lantern", "things_hd", "props", "sources", "meadow_props",
+              "edge_dirt", "curb_cobble",
               "path_tile", "emote", "things", "goods", "map_icons", "map_pin",
               "parchment", "icon_food", "icon_coin", "icon_sun", "icon_moon", "marker"):
         show.append(pics[n])

@@ -174,6 +174,133 @@ def test_look_matches_the_frozen_fixture(tmp_path):
     assert got["ROLE_TINT"] == want
 
 
+# ---------------------------------------------------------------------- the premise and the cards (Client Track 2)
+def _css(p):
+    return re.search(r"<style[^>]*>(.*?)</style>", p, re.S).group(1)
+
+
+def _js(p):
+    return re.search(r"<script[^>]*>(.*?)</script>", p, re.S).group(1)
+
+
+def _colour(s):
+    """(r, g, b, alpha) of a CSS "#rrggbb" or "rgba(r,g,b,a)"."""
+    s = s.strip()
+    if s.startswith("#"):
+        return tuple(int(s[i:i + 2], 16) for i in (1, 3, 5)) + (1.0,)
+    m = re.fullmatch(r"rgba\((\d+),(\d+),(\d+),([\d.]+)\)", s)
+    return int(m[1]), int(m[2]), int(m[3]), float(m[4])
+
+
+def _over(c, under=(255, 255, 255)):
+    """A see-through colour as it shows over `under` (white: the brightest sky behind it)."""
+    return tuple(c[3] * a + (1 - c[3]) * b for a, b in zip(c[:3], under))
+
+
+def _ratio(a, b):
+    """The WCAG contrast ratio of two opaque colours (game_look.gd contrast)."""
+    def lum(rgb):
+        ch = [(v / 255) / 12.92 if v / 255 <= 0.03928 else ((v / 255 + 0.055) / 1.055) ** 2.4 for v in rgb[:3]]
+        return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2]
+    la, lb = lum(a), lum(b)
+    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+
+
+def test_the_premise_sets_the_scene_in_two_sentences():
+    _, p = page()
+    head = p[p.index('<header class="lockup">'):p.index("</header>")]
+    found = re.findall(r'<p class="premise" id="premise">(.*?)</p>', p, re.S)
+    assert len(found) == 1 and p.count('class="premise"') == 1
+    text = found[0]
+    assert text in head and head.index("</h1>") < head.index('class="premise"')  # under the title, above the valley
+    assert "<" not in text and "{{" not in text and "  " not in text
+    sentences = re.split(r"(?<=\.)\s+", text.strip())
+    assert len(sentences) == 2 and all(s.endswith(".") for s in sentences), sentences
+    low = text.lower()
+    for words in ("highland village", "runs on its own", "their own ledger", "their own memory", "favours are remembered",
+                  "word travels mouth to mouth", "whatever you promise", "hold you to it"):
+        assert words in low, words
+    assert wp.GAME_TITLE.lower() not in low  # the name stays GAME_TITLE's alone, in the h1; the story says "the village"
+    assert p.index("</header>") < p.index('id="dock"')
+
+
+def test_the_premise_and_the_role_tags_read_over_any_sky():
+    css = _css(wp.START_PAGE)
+    assert "backdrop-filter" not in css
+    root = re.search(r"(?m)^:root\{(.*?)\}", css, re.S).group(1)
+    var = {n: _colour(re.search(r"--%s:([^;}]+)" % n, root).group(1)) for n in ("plate", "cream", "gold")}
+    plate = _over(var["plate"])  # the twilight plate at its most see-through: over a white sky
+    assert var["plate"][3] >= 0.8 and var["plate"][:3] == (18, 30, 44)  # game_look.gd PLATE, RGB 18 30 44
+    assert _ratio(var["cream"], plate) >= 7.0 and _ratio(var["gold"], plate) >= 4.5
+    premise = re.search(r"(?m)^\.premise\{(.*?)\}", css, re.S).group(1)
+    assert "color:var(--cream)" in premise and premise.rstrip().endswith("var(--plate)")
+    assert premise.count("linear-gradient(var(--gold),var(--gold))") == 8  # four pale-gold corner brackets, two arms each
+    role = re.search(r"(?m)^button\.spot \.role\{(.*?)\}", css, re.S).group(1)
+    assert "color:var(--gold)" in role and "background:var(--plate)" in role and "text-transform:uppercase" in role
+    calling = re.search(r"(?m)^button\.spot \.calling\{(.*?)\}", css, re.S).group(1)
+    assert "-webkit-line-clamp:2" in calling and "text-shadow" in calling
+
+
+def test_the_cards_name_each_trade_and_where_it_works():
+    from asiimov.sim_base import WORKPLACE
+    cards = json.loads(re.search(r"^const ROLE_CARD = (\{.*\});$", _js(wp.START_PAGE), re.M).group(1))
+    art = open(os.path.join(ROOT, "client", "godot", "scripts", "art.gd")).read()
+    tint = re.search(r"^const ROLE_TINT := \{(.*?)\}$", art, re.M | re.S).group(1)
+    assert set(cards) == set(re.findall(r'"(\w+)": Color', tint))  # every villager the client draws
+    deck = open(os.path.join(ROOT, "client", "godot", "scripts", "task_deck.gd")).read()
+    deck_place = json.loads(re.search(r"^const ROLE_PLACE := (\{.*?\})$", deck, re.M | re.S).group(1))
+    for role, (place, calling) in cards.items():
+        assert place == WORKPLACE[role] == deck_place[role], role
+        assert place in calling and calling[0].isupper() and calling.endswith(".") and len(calling) <= 48, calling
+        assert "<" not in calling and "{{" not in calling
+
+
+def test_a_card_carries_its_trade_and_what_is_alive_for_them(tmp_path):
+    if not shutil.which("node"):
+        pytest.skip("node not installed")
+    js = _js(wp.START_PAGE)
+    parts = [re.search(r"^const ROLE_CARD = .*;$", js, re.M).group(0)]
+    for fn in (r"function cap\(s\) \{", r"function first\(name\) \{", r"function spotCard\(x\) \{"):
+        parts.append(re.search(fn + r".*?\n\}\n", js, re.S).group(0))
+    f = tmp_path / "card.js"
+    f.write_text("""
+const mk = (tag) => ({ tag, kids: [], dataset: {}, attrs: {}, className: "", textContent: "",
+  setAttribute(k, v) { this.attrs[k] = v; }, appendChild(c) { this.kids.push(c); } });
+const document = { createElement: (tag) => mk(tag) };
+const drawn = [];
+const portrait = (c, id, role) => { drawn.push([id, role]); };
+""" + "\n".join(parts) + """
+const show = (b) => ({ tag: b.tag, cls: b.className, label: b.attrs["aria-label"], id: b.dataset.id,
+  kids: b.kids.map((k) => [k.tag, k.className, k.textContent]) });
+console.log(JSON.stringify({
+  farmer: show(spotCard({ id: 3, name: "Ann Reed", role: "farmer", hook: "Nebane owes her 6 coin by dusk today." })),
+  quiet: show(spotCard({ id: 4, name: "Tam Oru", role: "woodcutter" })),
+  smith: show(spotCard({ id: 5, name: "Kel Varo", role: "smith", hook: "<b>x</b>" })),
+  proto: show(spotCard({ id: 7, name: "Odd", role: "__proto__" })),
+  none: show(spotCard({ id: 6, name: "Ru" })),
+  drawn,
+}));
+""")
+    r = subprocess.run(["node", str(f)], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    got = json.loads(r.stdout)
+    calling = {k: v[1] for k, v in json.loads(re.search(r"^const ROLE_CARD = (\{.*\});$", js, re.M).group(1)).items()}
+    assert got["farmer"] == {"tag": "button", "cls": "spot", "id": "3",
+                             "label": "Play as Ann Reed, farmer. Nebane owes her 6 coin by dusk today.",
+                             "kids": [["canvas", "", ""], ["span", "who", "Ann"], ["span", "role", "Farmer"],
+                                      ["span", "calling", calling["farmer"]],
+                                      ["span", "hook", "Nebane owes her 6 coin by dusk today."]]}
+    # no stake alive for them: no hook, never an invented one
+    assert got["quiet"]["kids"] == [["canvas", "", ""], ["span", "who", "Tam"], ["span", "role", "Woodcutter"],
+                                    ["span", "calling", calling["woodcutter"]]]
+    assert got["quiet"]["label"] == "Play as Tam Oru, woodcutter"
+    # a trade the page doesn't know keeps its tag and says nothing it doesn't know; the hook stays text
+    assert got["smith"]["kids"][2:] == [["span", "role", "Smith"], ["span", "hook", "<b>x</b>"]]
+    assert got["proto"]["kids"][2:] == [["span", "role", "__proto__"]]
+    assert got["none"]["kids"][2:] == [["span", "role", "Villager"]] and got["none"]["label"] == "Play as Ru"
+    assert got["drawn"] == [[3, "farmer"], [4, "woodcutter"], [5, "smith"], [7, "__proto__"], [6, ""]]
+
+
 # ---------------------------------------------------------------------- the files
 def test_the_vista_is_a_jpeg():
     with open(VISTA, "rb") as f:

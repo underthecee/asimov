@@ -197,6 +197,22 @@ func _init() -> void:
 	var al_long := MapView.apart_line("Ari Kaor", "x".repeat(80))
 	check(al_long.ends_with("\u2026\u201d"), "long apart_line wasn't trimmed: " + al_long)
 
+	# 12. Track 3 WorldFX wiring: ambient_weight and spawn helpers on MapView.
+	check(is_equal_approx(MapView.ambient_weight(12.0), 0.0), "day ambient_weight should be 0: %s" % MapView.ambient_weight(12.0))
+	var dusk_w := MapView.ambient_weight(18.0)
+	var night_w := MapView.ambient_weight(22.0)
+	check(dusk_w > 0.25 and night_w >= 0.6 and night_w >= dusk_w, "dusk/night ambient_weight: %s %s" % [dusk_w, night_w])
+	var mv := MapView.new()
+	mv.frame = {"lo": Vector2.ZERO, "k": 32.0, "origin": Vector2.ZERO,
+			"feet": {1: Vector2(100, 100), 2: Vector2(200, 120)}, "sources": {5: Vector2(150, 90)}, "things": {}}
+	mv.spawn_work_burst(5, "field")
+	mv.spawn_transfer(1, 2, "coin", "3 coin")
+	mv.spawn_celebrate(1)
+	check(mv.fx.active_count() == 3, "spawn helpers didn't push 3 fx: %d" % mv.fx.active_count())
+	mv.reset_fx()
+	check(mv.fx.active_count() == 0, "reset_fx didn't clear fx")
+	mv.free()
+
 	if bad.is_empty():
 		print("test_living_world: OK")
 		quit(0)

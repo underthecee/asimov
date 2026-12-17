@@ -6,6 +6,9 @@
 # beds, a day's breeze and birds and a night's crickets, each an 8 s mono AudioStreamWAV built a chunk a frame
 # after unlock() (a Web export has no threads: a browser frame never waits on a whole bed). Their loudness follows
 # the world's hour through the hour_at hook; the ground under a step through ground_at (the controller sets both).
+# Client Track 2 (game feel): four more, each the controller's to play: stepping in from the opening vignette (a
+# warm lute chord climbing a fifth to a chime), an objective done (two bright notes a fifth apart), a stroke of
+# work landing (a soft low thud) and a thing passing hands (a faint high shimmer).
 extends Node
 
 const RATE := 22050
@@ -47,6 +50,15 @@ const SOUNDS := {
 	"remedy": [["soft", 392.0, 0.0, 0.45, 0.2], ["soft", 587.3, 0.0, 0.45, 0.14], ["soft", 523.3, 0.14, 0.55, 0.2],
 			["soft", 784.0, 0.14, 0.55, 0.14]],
 	"stall_bell": [["tick", 500.0, 0.0, 0.04, 0.22], ["bell", 1046.5, 0.03, 0.22, 0.26], ["bell", 1568.0, 0.12, 0.3, 0.22]],
+	# Client Track 2: the vignette's "Step into Aorangi" (D, A, D plucked and held under, then a high A), an objective
+	# done (G then the D above), a stroke of work (a low pluck under a muffled tap), a transfer (G, D, G high, fading)
+	"intro_begin": [["pluck", 293.7, 0.0, 0.55, 0.24], ["soft", 293.7, 0.0, 0.95, 0.12], ["pluck", 440.0, 0.1, 0.55, 0.22],
+			["soft", 440.0, 0.1, 0.85, 0.1], ["pluck", 587.3, 0.2, 0.65, 0.2], ["bell", 880.0, 0.32, 0.7, 0.14]],
+	"task_done": [["pluck", 784.0, 0.0, 0.14, 0.26], ["bell", 784.0, 0.0, 0.18, 0.16], ["pluck", 1174.7, 0.09, 0.2, 0.24],
+			["bell", 1174.7, 0.09, 0.34, 0.18]],
+	"work_hit": [["pluck", 130.8, 0.0, 0.12, 0.3], ["tick", 220.0, 0.0, 0.07, 0.3]],
+	"sparkle": [["bell", 1568.0, 0.0, 0.32, 0.13], ["bell", 2349.3, 0.06, 0.34, 0.11], ["bell", 3136.0, 0.13, 0.38, 0.08],
+			["bell", 2349.3, 0.22, 0.3, 0.05]],
 }
 
 var _streams := {}

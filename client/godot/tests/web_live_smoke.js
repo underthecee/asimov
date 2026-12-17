@@ -158,6 +158,8 @@ function foreignUpgrade(port) {
         return s.world && s.world.view_tick >= 45 && sessions(s).some(d => d.up && d.up.tick >= 3);
       }, 60000, 500);
     await p1.click('canvas');
+    await p1.keyboard.press('Enter');
+    await sleep(350);
     for (const key of ['KeyD', 'KeyS']) {
       await p1.keyboard.down(key);
       await sleep(800);

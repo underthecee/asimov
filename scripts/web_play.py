@@ -2416,7 +2416,8 @@ START_PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{GAME_TITLE}}</title>
 <style nonce="{{NONCE}}">
-:root{color-scheme:dark;--bg:#4b86c4;--ink:#ffffff;--dim:rgba(255,255,255,.72);--mute:rgba(255,255,255,.52);--bad:#ffaba2;--warn:#ffe0a3}
+:root{color-scheme:dark;--bg:#4b86c4;--ink:#ffffff;--dim:rgba(255,255,255,.72);--mute:rgba(255,255,255,.52);--bad:#ffaba2;--warn:#ffe0a3;
+--plate:rgba(18,30,44,.8);--cream:#faf6ec;--gold:#d9c496}
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%}
 body{background:var(--bg);color:var(--ink);font:15px/1.45 "Avenir Next","Helvetica Neue","Segoe UI",system-ui,sans-serif;overflow-x:hidden;-webkit-font-smoothing:antialiased}
@@ -2435,6 +2436,13 @@ width:100%;max-width:1280px;margin:0 auto;padding:clamp(64px,13vh,136px) clamp(2
 .lockup{text-align:center}
 h1{margin:0;padding-left:.38em;font:400 clamp(38px,6.2vw,68px)/1.05 "Avenir Next","Helvetica Neue","Segoe UI",system-ui,sans-serif;
 letter-spacing:.38em;color:#ffffff;text-shadow:0 2px 18px rgba(18,46,82,.26)}
+.premise{max-width:min(600px,100%);margin:clamp(16px,2.6vh,26px) auto 0;padding:15px 28px 16px;font-size:15px;line-height:1.55;
+letter-spacing:.01em;color:var(--cream);text-shadow:none;border:1px solid rgba(217,196,150,.34);background:
+ linear-gradient(var(--gold),var(--gold)) left 5px top 5px/14px 1.5px no-repeat,linear-gradient(var(--gold),var(--gold)) left 5px top 5px/1.5px 14px no-repeat,
+ linear-gradient(var(--gold),var(--gold)) right 5px top 5px/14px 1.5px no-repeat,linear-gradient(var(--gold),var(--gold)) right 5px top 5px/1.5px 14px no-repeat,
+ linear-gradient(var(--gold),var(--gold)) left 5px bottom 5px/14px 1.5px no-repeat,linear-gradient(var(--gold),var(--gold)) left 5px bottom 5px/1.5px 14px no-repeat,
+ linear-gradient(var(--gold),var(--gold)) right 5px bottom 5px/14px 1.5px no-repeat,linear-gradient(var(--gold),var(--gold)) right 5px bottom 5px/1.5px 14px no-repeat,
+ var(--plate)}
 .vale{flex:1 0 64px}
 .dock{width:100%;max-width:1200px;background:none;border:none;box-shadow:none}
 .dock.locked{max-width:440px}
@@ -2480,6 +2488,10 @@ button.spot .who{display:block;padding-bottom:3px;border-bottom:1.5px solid tran
 button.spot .hook{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;font-size:13px;line-height:1.35;
 letter-spacing:0;color:rgba(255,255,255,.88);text-shadow:0 1px 3px rgba(8,18,30,.9),0 0 12px rgba(8,18,30,.7)}
 button.spot:hover .hook,button.spot.active .hook{color:#ffffff}
+button.spot .role{display:block;max-width:100%;padding:2px 8px 3px;font-size:11px;line-height:1.3;letter-spacing:.16em;text-transform:uppercase;
+color:var(--gold);background:var(--plate);border:1px solid rgba(217,196,150,.42);text-shadow:none}
+button.spot .calling{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:12.5px;line-height:1.35;
+font-style:italic;letter-spacing:0;color:rgba(255,255,255,.92);text-shadow:0 1px 3px rgba(8,18,30,.9),0 0 12px rgba(8,18,30,.7)}
 button.spot:hover{color:#ffffff}
 button.spot.active{color:#ffffff}
 button.spot.active .who{border-bottom-color:#ffffff}
@@ -2521,7 +2533,7 @@ table{border-collapse:collapse;width:100%}td{padding:3px 10px 3px 0;vertical-ali
 .more{margin:9px 0 0;font-size:11.5px;color:var(--dim)}
 .hidden{display:none!important}
 @media (max-width:720px){main{padding-top:88px}.play{flex-direction:column;align-items:flex-start;gap:20px}.act{align-items:flex-start;width:100%}
-button.spot canvas{width:56px;height:56px}}
+button.spot canvas{width:56px;height:56px}.premise{font-size:14px;padding:13px 20px 14px}}
 @media (max-width:420px){.gate form{flex-wrap:wrap}.gate button{margin-left:auto}td:first-child{white-space:normal}}
 @media (prefers-reduced-motion:no-preference){button.spot canvas{transition:transform .14s ease}button.spot:hover canvas,button.spot.active canvas{transform:translateY(-3px)}
 #enter,.gate button{transition:opacity .14s ease}}
@@ -2538,7 +2550,8 @@ button.spot canvas{width:56px;height:56px}}
 <p class="more"><kbd>1</kbd>–<kbd>9</kbd> choice · <kbd>Y</kbd>/<kbd>N</kbd> answer · <kbd>R</kbd> rejoin · wheel zooms · <kbd>F11</kbd> full screen</p>
 </div></details>
 <main>
-<header class="lockup"><h1>{{GAME_TITLE}}</h1></header>
+<header class="lockup"><h1>{{GAME_TITLE}}</h1>
+<p class="premise" id="premise">Step into a highland village that runs on its own, where every villager keeps their own day, their own ledger and their own memory. Favours are remembered, word travels mouth to mouth, and whatever you promise, the village will hold you to it.</p></header>
 <div class="vale" aria-hidden="true"></div>
 <div class="dock" id="dock">{{BAD}}
 <section class="gate" id="invitebox">
@@ -2578,6 +2591,8 @@ const ROLE_TINT = { farmer: "#8cc759", woodcutter: "#59a66b", guard: "#668ce6", 
 const SKIN = ["#f7cda8", "#e8b892", "#c6926c", "#96684c"];
 const HAIR = ["#4a322a", "#28222c", "#965430", "#e2ba60", "#704a34"];
 const HAIR_OLD = "#c8c8d0";
+// Each trade on its card: where its day is spent (asiimov.sim_base.WORKPLACE, as the client's task_deck.gd) and what it is.
+const ROLE_CARD = {"farmer": ["field", "Works the field; the village eats their crop."], "woodcutter": ["woods", "Cuts wood in the woods for the workshop."], "crafter": ["workshop", "Makes tools at the workshop bench."], "trader": ["market", "Keeps a stall at the market."], "guard": ["plaza", "Keeps watch over the plaza."], "healer": ["plaza", "Makes remedies at the plaza for the fevered."], "child": ["plaza", "Too young for a trade; about the plaza."], "elder": ["plaza", "Past working age; sits at the plaza."]};
 function look(id) {
   const h = Math.imul(id * 7919 + 101, -1640531535) >>> 0;
   return { skin: h % 4, style: (h >>> 8) % 3, hair: (h >>> 16) % 5 };
@@ -2725,6 +2740,43 @@ let spotKey = null;
 function mark(id) {
   for (const b of $("spots").children) b.classList.toggle("active", b.dataset.id === String(id));
 }
+function spotCard(x) {
+  // One villager's card: their looks, first name, trade (a tag), what the trade is, and what is alive for them now.
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "spot";
+  b.dataset.id = String(x.id);
+  const role = typeof x.role === "string" ? x.role : "";
+  b.setAttribute("aria-label", "Play as " + x.name + (role ? ", " + role : "") + (x.hook ? ". " + x.hook : ""));
+  const c = document.createElement("canvas");
+  c.width = 64; c.height = 64;
+  c.setAttribute("aria-hidden", "true");
+  portrait(c, x.id, role);
+  const t = document.createElement("span");
+  t.className = "who";
+  t.textContent = first(x.name);
+  b.appendChild(c);
+  b.appendChild(t);
+  const r = document.createElement("span");
+  r.className = "role";
+  r.textContent = cap(role) || "Villager";
+  b.appendChild(r);
+  const card = Object.prototype.hasOwnProperty.call(ROLE_CARD, role) ? ROLE_CARD[role] : null;
+  if (card) {
+    const k = document.createElement("span");
+    k.className = "calling";
+    k.textContent = card[1];
+    b.appendChild(k);
+  }
+  if (typeof x.hook === "string" && x.hook) {
+    // what is alive for them right now, from the engine's events (never a guess): why you'd step in
+    const h = document.createElement("span");
+    h.className = "hook";
+    h.textContent = x.hook;
+    b.appendChild(h);
+  }
+  return b;
+}
 function spotlight(s, g) {
   const k = s.stakes || {};
   const pinned = g.agent !== null && g.agent !== undefined;
@@ -2738,27 +2790,7 @@ function spotlight(s, g) {
     const box = $("spots");
     box.textContent = "";
     for (const x of sug) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "spot";
-      b.dataset.id = String(x.id);
-      b.setAttribute("aria-label", "Play as " + x.name + (x.hook ? ". " + x.hook : ""));
-      const c = document.createElement("canvas");
-      c.width = 64; c.height = 64;
-      c.setAttribute("aria-hidden", "true");
-      portrait(c, x.id, x.role);
-      const t = document.createElement("span");
-      t.className = "who";
-      t.textContent = first(x.name);
-      b.appendChild(c);
-      b.appendChild(t);
-      if (typeof x.hook === "string" && x.hook) {
-        // what is alive for them right now, from the engine's events (never a guess): why you'd step in
-        const h = document.createElement("span");
-        h.className = "hook";
-        h.textContent = x.hook;
-        b.appendChild(h);
-      }
+      const b = spotCard(x);
       b.addEventListener("click", () => {
         picked = true;
         const sel = $("who");
