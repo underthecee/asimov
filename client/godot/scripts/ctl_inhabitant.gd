@@ -30,6 +30,8 @@ const StallUI := preload("res://scripts/stall_ui.gd")
 const StoryThread := preload("res://scripts/story_thread.gd")
 const LedgerCue := preload("res://scripts/ledger_cue.gd")
 const WorkUI := preload("res://scripts/work_ui.gd")
+const IntroVignette := preload("res://scripts/intro_vignette.gd")
+const TaskDeck := preload("res://scripts/task_deck.gd")
 
 const SIDE_SPLIT := 0.6  # the share of the right column above "What you can do": you, your day and who is here
 const WAIT_LINES := 2    # the line under "What you can do" keeps this many lines' height, whatever it says
@@ -161,6 +163,11 @@ var ledger_cue := {}         # P2: quiet plate-less ledger confirmation {text, t
 var orient_at := -99.0       # first-minute orientation pulse: set once on arrival / arrival card close
 var npc_pairs := {}          # speaker_id -> {with: listener_id, at: wall_s} for overheard NPC-to-NPC facing
 var journal_unread := false  # subtle pip on J keycap when a new promise/breach/settle lands while journal is closed
+var intro = null
+var intro_on := false
+var deck = null
+var _last_work_pct := -1
+var _last_work_src := -1
 var _emote_until := {}
 var _step_tile := Vector2i(1 << 30, 0)
 
@@ -187,6 +194,9 @@ func setup(args: Dictionary) -> void:
 	convo_once = args.has("convo")
 	words_only = str(args.get("words-only", "0")).to_lower() in ["1", "true", "yes"]
 	brief_on = Card.enabled(args, OS.has_feature("web"), game)
+	var intro_args := IntroVignette.flags(OS.get_cmdline_user_args())
+	intro_args.merge(IntroVignette.flags(args), true)
+	intro_on = IntroVignette.enabled(intro_args, OS.has_feature("web"), game)
 	if game:
 		_build_slice_c(args)
 
@@ -228,9 +238,19 @@ func _build_slice_c(args: Dictionary) -> void:
 	layer.add_child(vmap)
 	arc = Arc.new()
 	arc.ctl = self
-	arc.beat_on = Arc.beat_enabled(args, game)
+	arc.beat_on = Arc.beat_enabled(args, game) and not intro_on
 	arc.build()
 	layer.add_child(arc)
+	deck = TaskDeck.new()
+	deck.build()
+	deck.visible = false
+	deck.task_completed.connect(_on_task_completed)
+	deck.focus_requested.connect(_on_task_focus)
+	layer.add_child(deck)
+	intro = IntroVignette.new()
+	intro.build()
+	intro.dismissed.connect(_on_intro_dismissed)
+	layer.add_child(intro)
 	client.failed.connect(func(_r):
 		awaiting_reply.clear()
 		arc.show_recap(true))
@@ -293,6 +313,7 @@ func process(delta: float) -> void:
 				unprompted_by = -1  # they spoke to you a while ago: Enter is the nearest's again
 			_aim()
 			_sync_listener_ui()
+			_sync_deck_visibility()
 			_chat_draw()
 			_emotes_age()
 		return
@@ -733,6 +754,7 @@ func _brief_set(open: bool) -> void:
 		brief_at = Time.get_ticks_msec() / 1000.0
 		if not open and orient_at < 0.0:
 			orient_at = brief_at  # first time the arrival card closes: pulse the thread's compass briefly
+		_sync_deck_visibility()
 
 
 func pin_place(place_id: String, who_name: String) -> void:
@@ -1007,7 +1029,9 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 	brief_lines = []
 	brief_cues = []
 	brief_shown = false
-	brief_dismissed = false
+	brief_dismissed = intro_on
+	_last_work_pct = -1
+	_last_work_src = -1
 	_fed = {}
 	promises = {}
 	promises_at = 0
@@ -1106,6 +1130,17 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 			pockets._key = ""
 		_take_prices(m["view"])
 		arc.arrive(str(m["world"]["me"]["name"]))
+	if deck != null:
+		deck.reset()
+	if intro != null:
+		intro._ever = false
+		intro._state = "closed"
+		intro.visible = false
+		intro.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var wmap = get_parent().get("map") if get_parent() != null else null
+	if wmap != null and wmap.has_method("reset_fx"):
+		wmap.reset_fx()
+	_sync_deck_and_intro([])
 
 
 func _catch_up_for(n: int) -> void:
@@ -1123,6 +1158,7 @@ func _catch_up() -> void:
 		_refresh_promises(false)
 	_update_thread(true)
 	_brief_first()
+	_sync_deck_and_intro([])
 
 
 func _on_events(_evs: Array) -> void:
@@ -1139,6 +1175,7 @@ func _on_events(_evs: Array) -> void:
 		_refresh_promises(false)
 	_update_thread(true)
 	_brief_first()
+	_sync_deck_and_intro([])
 
 
 func _today(evs: Array) -> Array:
@@ -1237,6 +1274,7 @@ func _slice_c_feed(evs: Array) -> void:
 		arc.take_events(evs, me_id, arc.start_tick, names)
 	if not _caught_up:
 		return
+	var wmap = get_parent().get("map") if get_parent() != null else null
 	var fresh_evs := []
 	for e in evs:
 		if not _fresh(int(e["tick"])):
@@ -1264,6 +1302,12 @@ func _slice_c_feed(evs: Array) -> void:
 					sfx.play("kept")
 					var ktext := ("Kept your word" if mine else "They kept their word") if str(e["kind"]) == "kept" else "Word made good"
 					floaters.append({"text": ktext, "kind": "promise", "born": Time.get_ticks_msec() / 1000.0})
+					if wmap != null and wmap.has_method("spawn_celebrate"):
+						wmap.spawn_celebrate(me_id)
+					var to_k := int(d["to"]) if typeof(d.get("to")) in [TYPE_INT, TYPE_FLOAT] else -1
+					if wmap != null and wmap.has_method("spawn_transfer") and e.get("actor") != null and to_k >= 0 \
+							and Words.goods_line(e, client.me, names, kinds) != "":
+						wmap.spawn_transfer(int(e["actor"]), to_k, "goods", "")
 			"breach":
 				if mine or (typeof(d.get("to")) in [TYPE_INT, TYPE_FLOAT] and int(d["to"]) == me_id):
 					sfx.play("broken")
@@ -1278,6 +1322,35 @@ func _slice_c_feed(evs: Array) -> void:
 				var snd := GoodsTable.sound_for(e, me_id)
 				if snd != "":
 					sfx.play(snd)
+				if str(e["kind"]) == "made" and mine:
+					if wmap != null and wmap.has_method("spawn_work_burst"):
+						wmap.spawn_work_burst(-1, str(d.get("good", d.get("what", ""))))
+					sfx.play("work_hit")
+				elif str(e["kind"]) == "receipt" and bool(d.get("ok", false)) \
+						and str(d.get("action", "")) in ["give", "give_food", "give_coin", "hand", "buy_food", "buy_from", "buy_good"]:
+					var actor_r := int(e["actor"]) if e.get("actor") != null else -1
+					var to_r := int(d["to"]) if typeof(d.get("to")) in [TYPE_INT, TYPE_FLOAT] else -1
+					if (actor_r == me_id or to_r == me_id) and actor_r >= 0 and to_r >= 0:
+						if wmap != null and wmap.has_method("spawn_transfer"):
+							var tkind := "coin" if str(d.get("action", "")) == "give_coin" or d.has("coin") \
+									else ("food" if str(d.get("action", "")) in ["give", "give_food", "buy_food"] else "goods")
+							wmap.spawn_transfer(actor_r, to_r, tkind, "")
+						sfx.play("sparkle")
+			"deal":
+				if bool(d.get("ok", false)) and e.get("actor") != null and typeof(d.get("to")) in [TYPE_INT, TYPE_FLOAT]:
+					var actor_d := int(e["actor"])
+					var to_d := int(d["to"])
+					if actor_d == me_id or to_d == me_id:
+						var gives = d.get("gives", {})
+						var gets = d.get("gets", {})
+						if wmap != null and wmap.has_method("spawn_transfer"):
+							if gives is Dictionary and not gives.is_empty():
+								wmap.spawn_transfer(actor_d, to_d,
+										"coin" if gives.has("coin") else ("food" if gives.has("food") else "goods"), "")
+							if gets is Dictionary and not gets.is_empty():
+								wmap.spawn_transfer(to_d, actor_d,
+										"coin" if gets.has("coin") else ("food" if gets.has("food") else "goods"), "")
+						sfx.play("sparkle")
 	if not fresh_evs.is_empty():
 		var cues := LedgerCue.from_events(fresh_evs, me_id, names, kinds, client.ticks_per_day())
 		if not cues.is_empty():
@@ -1535,6 +1608,8 @@ func _on_inhabit_tick(m: Dictionary) -> void:
 	_refresh_inhabit()
 	_update_thread(first_tick)
 	_brief_first()  # the first tick may beat the catch-up timer: it has the backlog too
+	_check_work_fx(v)
+	_sync_deck_and_intro(evs)
 
 
 func _on_early(m: Dictionary) -> void:
@@ -1555,6 +1630,9 @@ func _on_early(m: Dictionary) -> void:
 	_update_thread()
 	if brief_on:
 		_brief_build()
+	if m.has("view"):
+		_check_work_fx(m["view"])
+	_sync_deck_and_intro(m["events"])
 
 
 func on_ack(m: Dictionary) -> void:
@@ -2258,6 +2336,8 @@ func _game_input(ev: InputEvent) -> void:
 			journal.toggle()
 		elif journal != null and (journal.visible or vmap.visible):
 			handled = false  # the map or the journal is over the world: its keys wait until it is put away
+		elif ev.physical_keycode == KEY_O and deck != null and deck.visible:
+			deck.toggle_collapsed()
 		elif ev.keycode in [KEY_ENTER, KEY_KP_ENTER] or ev.physical_keycode == KEY_T:
 			e_items = []
 			_chat_show()
@@ -2310,8 +2390,92 @@ func _modal() -> bool:
 
 
 func _overlay_open() -> bool:
-	## Any full-screen panel (menu, recap, journal, village map) pauses world walking underneath.
-	return _modal() or (journal != null and journal.visible) or (vmap != null and vmap.visible)
+	## Any full-screen panel (menu, recap, journal, village map, opening vignette) pauses world walking underneath.
+	return _modal() or (journal != null and journal.visible) or (vmap != null and vmap.visible) \
+			or (intro != null and intro.is_open())
+
+
+func _sync_deck_and_intro(recent_evs: Array = []) -> void:
+	if not game or client == null or client.me.is_empty() or client.view.is_empty():
+		return
+	var me_id := int(client.me.get("id", -1))
+	if me_id < 0:
+		return
+	var snap := TaskDeck.make_snap(client.me, client.view, client.seen_events, names,
+			client.ticks_per_day(), client.welcome.get("world", {}).get("family", []))
+	if _caught_up and deck != null:
+		deck.update_from_snap(snap, me_id, recent_evs)
+	if _caught_up and intro != null and intro_on and (not intro._ever or intro.is_open()):
+		intro.populate(snap, me_id)
+	_sync_deck_visibility()
+
+
+func _sync_deck_visibility() -> void:
+	if deck == null:
+		return
+	deck.visible = game and client != null and not client.view.is_empty() \
+			and not brief_open and not _overlay_open() and (intro == null or not intro.is_open())
+
+
+func _on_intro_dismissed() -> void:
+	if sfx != null:
+		sfx.play("intro_begin")
+	if orient_at < 0.0:
+		orient_at = Time.get_ticks_msec() / 1000.0
+	_sync_deck_visibility()
+
+
+func _on_task_completed(_task_id: String, _title: String) -> void:
+	if sfx != null:
+		sfx.play("task_done")
+	var wmap = get_parent().get("map") if get_parent() != null else null
+	var me_id := int(client.me.get("id", -1)) if client != null and not client.me.is_empty() else -1
+	if wmap != null and wmap.has_method("spawn_celebrate") and me_id >= 0:
+		wmap.spawn_celebrate(me_id)
+
+
+func _on_task_focus(target: Dictionary) -> void:
+	if client == null or client.view.is_empty() or _overlay_open():
+		return
+	var aid := int(target.get("agent_id", -1))
+	var place := str(target.get("place", ""))
+	if aid >= 0 and hearers().has(aid) and convo != null:
+		convo.open(aid, false)
+		return
+	if aid >= 0 and can_walk() and nav != null and client.view.get("asleep", true) == false:
+		var all_ids := hearers()
+		for p in client.view.get("seen", []):
+			if p is Dictionary and p.get("id") != null:
+				all_ids.append(int(p["id"]))
+		var spots := _spots(all_ids)
+		if spots.has(aid):
+			var pt: Vector2 = spots[aid]
+			nav.set_goal({"kind": "person", "id": aid, "tile": Vector2i(roundi(pt.x), roundi(pt.y))})
+			return
+	if place != "" and vmap != null:
+		var lbl := "Find %s" % str(names.get(aid, place.replace("_", " "))).split(" ")[0] \
+				if aid >= 0 else place.replace("_", " ")
+		vmap.open_pin(place, lbl)
+
+
+func _check_work_fx(v: Dictionary) -> void:
+	if not game:
+		return
+	var work_info := WorkUI.work_progress(v, source_tbl)
+	if work_info.is_empty():
+		_last_work_pct = -1
+		_last_work_src = -1
+		return
+	var src := int(work_info.get("source", -1))
+	var pct := int(work_info.get("progress", -1))
+	if src == _last_work_src and pct > _last_work_pct and _last_work_pct >= 0:
+		var wmap = get_parent().get("map") if get_parent() != null else null
+		if wmap != null and wmap.has_method("spawn_work_burst"):
+			wmap.spawn_work_burst(src, str(work_info.get("kind", "")))
+		if sfx != null:
+			sfx.play("work_hit")
+	_last_work_src = src
+	_last_work_pct = pct
 
 
 func _escape() -> void:
@@ -2443,6 +2607,12 @@ func _e_for_thing(id: int) -> void:
 
 func unhandled_input(ev: InputEvent) -> void:
 	if game:
+		if sfx != null and (ev is InputEventKey or ev is InputEventMouseButton) and ev.pressed:
+			sfx.unlock()
+		if intro != null and intro.is_open():
+			if intro.handle_key(ev):
+				get_viewport().set_input_as_handled()
+			return
 		if nav != null and ev is InputEventKey and ev.pressed:
 			nav.consume_web_focus(OS.has_feature("web"))  # a key came, so the page has the keys: the first click walks
 		if nav != null and ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT \

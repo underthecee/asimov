@@ -64,6 +64,9 @@ var _wait_since := {}        # Lane 9: id -> since when you wait on their answer
 var _hud_bottom := 0.0       # Lane 9: where the top left plate ends this frame (the story line sits under it)
 var _hints_rect := Rect2()   # Lane 9: the keys' plate at the bottom left (the call-out whisper sits beside it)
 var _hud_rect := Rect2()     # Lane 10A: the top left plate this frame (the edge compass keeps off it)
+var fx := WorldFX.new()      # Track 1+3: work bursts, flying transfers, celebrations
+var _meadow_key := ""        # cached meadow dressing key so static props don't regenerate every frame
+var _meadow_dressing: Array = []
 
 # The clean view's frame for what draws over the map (the village map, the journal): where the map was drawn this
 # frame (lo, pixels a tile k, origin), where each person's feet are and each thing lies, on screen, and (slice B)
@@ -78,6 +81,42 @@ var props: Array[Callable] = []
 
 func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST  # pixel art stays crisp when scaled (V-pass)
+
+
+static func ambient_weight(hour: float) -> float:
+	## Track 3: dusk/night weight (0 full day .. 1 night) driving pollen vs fireflies in WorldFX.draw_ambient.
+	var g := WorldFX.grade(hour)
+	return maxf(float(g["dark"]), float(g["glow"]) * 0.6)
+
+
+func spawn_work_burst(source_id: int, kind: String) -> void:
+	var srcs: Dictionary = frame.get("sources", {})
+	var feet: Dictionary = frame.get("feet", {})
+	var me_id := int(client.me.get("id", -1)) if client != null and not client.me.is_empty() else -1
+	var pos: Vector2 = srcs[source_id] if srcs.has(source_id) else (feet[me_id] if feet.has(me_id) else Vector2(-9999.0, -9999.0))
+	if pos.x > -9000.0:
+		fx.add_work_burst(pos, kind, float(frame.get("k", 32.0)) / 32.0)
+
+
+func spawn_transfer(from_id: int, to_id: int, kind: String, label: String = "") -> void:
+	var feet: Dictionary = frame.get("feet", {})
+	if not (feet.has(from_id) and feet.has(to_id)):
+		return
+	var k := float(frame.get("k", 32.0))
+	var lift := Vector2(0.0, -k * 0.45)
+	fx.add_transfer(feet[from_id] + lift, feet[to_id] + lift, kind, label, k / 32.0)
+
+
+func spawn_celebrate(agent_id: int, col: Color = Color(0.95, 0.78, 0.32)) -> void:
+	var feet: Dictionary = frame.get("feet", {})
+	if feet.has(agent_id):
+		fx.add_celebrate(feet[agent_id], col, float(frame.get("k", 32.0)) / 32.0)
+
+
+func reset_fx() -> void:
+	fx.clear()
+	_meadow_key = ""
+	_meadow_dressing = []
 
 
 func _draw() -> void:
@@ -299,6 +338,7 @@ func _draw_game() -> void:
 	var now := Time.get_ticks_msec() / 1000.0
 	var dt := clampf(now - _game_t, 0.0, 0.1)
 	_game_t = now
+	fx.update(dt)
 	var size := get_viewport_rect().size
 	var screen := Rect2(Vector2.ZERO, size)
 	var v: Dictionary = client.view
@@ -325,6 +365,11 @@ func _draw_game() -> void:
 	# things and people, back to front by where its foot is, so nobody stands on a roof and a body behind a house
 	# is behind it. 3: what is over everything: the hour's light, windows, smoke, then the words and the HUD.
 	var stand := []  # layer 2: {y, rect, draw: func(ci, alpha)[, occludes]} or {y, person: [...]}
+	var mkey := "%d|%s|%s" % [client.places.size(), str(lo), str(hi)]
+	if mkey != _meadow_key:
+		_meadow_key = mkey
+		_meadow_dressing = Art.meadow_dressing(client.places, Rect2(lo - Vector2(4, 4), hi - lo + Vector2(8, 8)), 1.0)
+	stand += Art.meadow_sprites(_meadow_dressing, to_screen, k, screen)
 	for name in client.places:
 		var r = client.places[name]["rect"]
 		var rect := Rect2(to_screen.call(Vector2(r[0], r[1])), Vector2(r[2], r[3]) * k)
@@ -358,11 +403,17 @@ func _draw_game() -> void:
 	var stall_rect := Rect2()  # slice B: the goods stall on screen, for a click and the pointer
 	if bool(player.get("has_goods_stall")):
 		stall_rect = StallUI.screen_rect(client.places, v.get("things", []), to_screen, k)
+	var over: Dictionary = player.get("hover") if player.get("hover") is Dictionary else {}
+	var hover_src := int(over.get("id", -1)) if str(over.get("kind", "")) == "source" else -1
 	var src_tbl: Dictionary = player.get("source_tbl") if player.get("source_tbl") is Dictionary else {}
 	var work_ids: Array = WorkUI.work_at_ids(v)
 	var work_info := WorkUI.work_progress(v, src_tbl)
-	var source_at := WorkUI.draw_sources(self, v.get("sources", []), src_tbl, work_ids,
-			int(work_info.get("source", -1)), to_screen, k, px, now)
+	var src_sprites := WorkUI.source_sprites(v.get("sources", []), src_tbl, work_ids,
+			int(work_info.get("source", -1)), to_screen, k, now, hover_src)
+	var source_at := {}
+	for sp in src_sprites:
+		source_at[int(sp["id"])] = sp["at"]
+	stand += src_sprites
 	# Who stands where. Someone at your place is on the engine's tile; when the engine moves them, the drawing
 	# walks there within a moment instead of jumping (as your own body does: ctl_inhabitant._glide).
 	drawn_at = {}
@@ -457,7 +508,6 @@ func _draw_game() -> void:
 	var hover := int(player.get("hover_id")) if player.get("hover_id") != null else -1
 	if feet.has(hover) or (hover == me_id):  # whoever the pointer is over: a warm ring at their feet
 		Look.ring(self, at if hover == me_id else feet[hover], px * 0.44, Color(1.0, 0.86, 0.55, 0.8), 1.5, 0.1)
-	var over: Dictionary = player.get("hover") if player.get("hover") is Dictionary else {}
 	match str(over.get("kind", "")):  # slice B: a thing, work source or the goods stall under the pointer has its ring too
 		"thing":
 			if thing_at.has(int(over.get("id", -1))):
@@ -509,6 +559,8 @@ func _draw_game() -> void:
 	for l in lit:  # lit windows, chimney smoke and lanterns, over the hour's tint: the hour and the home's name only
 		Art.place_night(self, l[0], l[1], k, hour, now, screen)
 	WorldFX.lantern_pool(self, at, k * 1.6, float(WorldFX.grade(hour)["glow"]) * 0.6)  # a little light to walk by
+	WorldFX.draw_ambient(self, screen, now, ambient_weight(hour))
+	fx.draw(self, Look.bold())
 	frame = {"lo": lo, "k": k, "origin": origin, "feet": feet.merged({me_id: at}), "things": thing_at, "sources": source_at}
 	if stall_rect.size.x > 0.0:
 		frame["goods_stall"] = stall_rect
