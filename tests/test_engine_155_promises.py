@@ -827,3 +827,117 @@ def test_settle_ask_requires_debt_priority_and_inventory(tmp_path):
         else:
             assert [u.data["why"] for u in us] == ["request"]
             assert promise_violations(_renumber([e for e in p.sim.events if e.id != us[0].id]))
+
+
+def test_b1_malformed_twoway_vow_clause_and_apart_never_crash_invariants(tmp_path, delivery):
+    """Opus final B1(a)/B1(b)/NB2: malformed parents/clauses on non-sayback twoway, mind_vow, apart, kept never crash."""
+    import copy
+    import asiimov.invariants as INV
+    import test_g2_vow as G2
+    import test_twoway as TW
+
+    # B1(a): non-sayback twoway contract with malformed parents[1]
+    sim, _, t = TW.pair(TW.Reader(TW.promise()))
+    evs, _ = TW.line(sim, t)
+    con, = [e for e in evs if e.kind == "contract" and "twoway" in e.data]
+    for bad_p in (-1, "1", 1.0, con.id, 99999):
+        es = copy.deepcopy(sim.events)
+        es[con.id].parents[1] = bad_p
+        assert INV.promise_violations(es)
+
+    # B1(b) & NB2: mind_vow reply/mind_answer malformed parents and answer_violations apart
+    sim_v, me_v, t_v, _ = G2.vowing()
+    evs_v, _ = G2.promised(sim_v, me_v, t_v)
+    vow, = [e for e in evs_v if e.kind == "mind_vow"]
+    rep = sim_v.events[vow.data["reply"]]
+    ans_id = rep.parents[0]
+    for bad_p in ("1", 1.0, -1, 99999):
+        for target_id in (rep.id, ans_id):
+            es = copy.deepcopy(sim_v.events)
+            es[target_id].parents[0] = bad_p
+            assert INV._vow_line(es, es[rep.id]) is None
+            INV.promise_violations(es)  # must not raise TypeError/IndexError
+            es_ap = copy.deepcopy(sim_v.events)
+            es_ap[rep.id].data["apart"] = True
+            es_ap[target_id].parents[0] = bad_p
+            assert INV.answer_violations(es_ap) == []
+
+    # NB2: kept/breach with malformed clause index must not raise TypeError/IndexError
+    p = delivery
+    p.promise(where=NO_PLACE)
+    evs_k = p.give(wood=2)
+    kept, = of(evs_k, "kept")
+    con_b = p.promise("food", 1)
+    p.past_due(con_b)
+    breach, = of(p.sim.events, "breach")
+    for target_id in (kept.id, breach.id):
+        for bad_c in ("1", 1.0, -1, 999):
+            es = copy.deepcopy(p.sim.events)
+            es[target_id].data["clause"] = bad_c
+            assert INV.promise_violations(es)
+
+
+def test_b2_nb3_free_aid_counter_lookahead_and_negations(healer):
+    """Opus final B2(a)/B2(b)/NB3: non-money 'a ...' after punctuation, I'm/am/costs/be-charging, keep-your/not-asking."""
+    free_lines = (
+        "It won't cost you a thing, only a smile",
+        "No need to pay me anything, just a thank you",
+        "Don't pay me a coin, only a promise to rest",
+        "It won't cost you anything - just a kind word",
+        "You don't need to pay me for help, just a hug",
+        "No charge, just a neighborly favor",
+        "Free of charge, merely a hand with harvest",
+        "It won't cost you a copper, only a hug",
+        "I'm not going to charge you 3 coins.",
+        "I am not going to charge you 3 coins.",
+        "I'm not gonna charge you a copper.",
+        "I won't be charging you any silver.",
+        "It never costs three coppers.",
+        "It never costs a single copper.",
+        "Keep your three silver, it's free.",
+        "Keep your gold, friend.",
+        "I'm not asking for three silver.",
+        "I'm not asking for 3 coins.",
+        "I'm not asking for 12 coins.",
+        "I'm not going to ask for 3 coins.",
+        "There's no need for you to pay me three silver.",
+        "There's no need for 3 coins.",
+        "No need for payment, keep your silver.",
+    )
+    paid_lines = (
+        "Won't cost you three coins, only two.",
+        "Won't cost you three coins, just a coin.",
+        "Won't cost you three coppers, just a copper.",
+        "Won't cost you three coins, just a single gold coin.",
+        "It won't cost you five coins, I'll take four.",
+        "Don't pay me any more than 3 coins, though 2 works.",
+        "I'm not going to charge you 5 coins, make it 3.",
+        "Keep your 5 silver, just give me 2.",
+        "I'm not asking for five silver, only two.",
+    )
+    for line in free_lines:
+        assert not interpret._sale_cue(line), line
+        parsed = interpret.parse(
+            json.dumps(_deal_read(what="remedy", price="3", quote=line)), [NO_PLACE], deals=True, line=line
+        )
+        assert parsed["act"] == "chat" and parsed["price"] == NO_PLACE, line
+    for line in paid_lines:
+        assert interpret._sale_cue(line), line
+        parsed = interpret.parse(
+            json.dumps(_deal_read(what="remedy", price="3", quote=line)), [NO_PLACE], deals=True, line=line
+        )
+        assert parsed["act"] == "offers_sale", line
+
+    for line in (
+        "It won't cost you a thing, only a smile",
+        "I'm not going to charge you 3 coins.",
+        "Keep your three coins, it's free.",
+        "I'm not asking for 3 coins.",
+        "There's no need for you to pay me three coins.",
+    ):
+        reading, = of(healer.say(line, _deal_read(what="remedy", price="3", quote=line)), "mind_interpret")
+        assert reading.data["read"]["act"] == "chat" and not healer.faults
+
+    counter = "Won't cost you three coins, just a coin."
+    reading_paid, = of(healer.say(counter, _deal_read(what="remedy", price="1", quote=counter)), "mind_interpret")
+    assert reading_paid.data["read"]["act"] == "offers_sale" and not healer.faults

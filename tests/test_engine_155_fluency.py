@@ -770,3 +770,17 @@ def test_halted_walker_chip_forged_as_dropped_fails_invariants():
         es[closed.id].data["why"] = "dropped"
         es[rec.id].data = {"action": "agree", "ok": False, "why": "no ask", "to": 8}
         assert promise_violations(es) and promise_violations(es, start=act.id)
+
+
+def test_sayback_tell_rejects_any_non_reply_mind_source(tmp_path):
+    """Opus final NB1: under sayback=1, a tell citing any non-reply mind event fails both relay validators."""
+    sim, check, me, other, friend, mind = _relay_world(tmp_path, "relay")
+    ans, events = _say(sim, check, me, other, ASK_HER, mind)
+    tell, = [e for e in events if e.kind == "tell"]
+    ans_ev, = [e for e in events if e.kind == "mind_answer" and e.actor == tell.actor]
+    for kind in ("mind_answer", "mind_interpret", "mind_plan", "mind_decide", "mind_hands"):
+        es = copy.deepcopy(sim.events)
+        es[ans_ev.id].kind = kind
+        es[tell.id].parents[0] = ans_ev.id
+        assert promise_violations(es), kind
+        assert INV.relay_violations(es), kind

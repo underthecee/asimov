@@ -300,9 +300,11 @@ _NUM_WORDS = (
     r"zero|one|two|three|four|five|six|seven|eight|nine|ten|"
     r"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty"
 )
+_MONEY_NOUN = r"(?:coins?|coppers?|silver|gold|money|brass|cents?|penny|pence|dime)"
 _COUNTER_LOOKAHEAD = (
-    r"(?![^.!?;\n]{0,40}[,;—–-]\s*(?:only|just|merely|make\s+it|how\s+about|i'?ll\s+take|give\s+me|pay\s+me)\s+"
-    r"(?:a\b|" + _NUM_WORDS + r"|\d+))"
+    r"(?![^.!?;\n]{0,40}[,;—–-]\s*(?:(?:(?:only|just|merely)\s+)?(?:make\s+it|how\s+about|i'?ll\s+take|give\s+me|pay\s+me)"
+    r"|only|just|merely)\s+"
+    r"(?:a\s+(?:(?:single|gold|silver|copper|brass)\s+)*" + _MONEY_NOUN + r"|(?:(?:" + _NUM_WORDS + r")|\d+))\b)"
 )
 _MONEY_OBJ = (
     r"(?:\s+(?:me|us|him|her|them|you))?"
@@ -312,21 +314,31 @@ _MONEY_OBJ = (
     r"(?:\s+(?:single|extra|more(?!\s+than)|gold|silver|copper|brass)){0,2}"
     r"(?:\s+(?:coins?|coppers?|silver|gold|money|brass|cents?|penny|pence|dime|price|fees?|charges?|cost|thing|anything|nothing))?"
 )
+_ASK_OBJ_LOOKAHEAD = (
+    r"(?=\s+(?:even|any|a|an|some|the|gold|silver|copper|brass|"
+    r"coins?|coppers?|money|payment|charge|price|fees?|cost|thing|anything|" + _NUM_WORDS + r"|\d+)\b)"
+)
 _NEG_MODAL = (
     r"(?:don'?t|do\s+not|doesn'?t|does\s+not|didn'?t|did\s+not|"
     r"need\s+not|needn'?t|never|won'?t|will\s+not|wouldn'?t|would\s+not|"
     r"shouldn'?t|should\s+not|couldn'?t|could\s+not|shan'?t|can'?t|cannot)"
 )
-_GOING_NEG = r"(?:(?:is|are|'s|'re)\s+not|(?:isn'?t|aren'?t))\s+(?:going\s+to|gonna)"
+_GOING_NEG = r"(?:(?:am|is|are|'m|'s|'re)\s+not|(?:isn'?t|aren'?t))\s+(?:going\s+to|gonna)"
 _FREE_NEGATE_RE = re.compile(
-    r"\b(?:(?:no\s+need\s+to|" + _NEG_MODAL + r"(?:\s+(?:need|have)\s+to)?|" + _GOING_NEG + r")\s+pay"
+    r"\b(?:(?:no\s+need(?:\s+for\s+(?:you|anyone|them|him|her))?\s+to|" + _NEG_MODAL + r"(?:\s+(?:need|have)\s+to)?|"
+    + _GOING_NEG + r")\s+(?:be\s+)?pay(?:ing)?"
     + _COUNTER_LOOKAHEAD + _MONEY_OBJ + r"|"
-    r"(?:" + _NEG_MODAL + r"|not|" + _GOING_NEG + r")\s+charg(?:e|ing)"
+    r"(?:" + _NEG_MODAL + r"(?:\s+(?:need|have)\s+to)?|not|" + _GOING_NEG + r")\s+(?:be\s+)?charg(?:e|ing)"
     + _COUNTER_LOOKAHEAD + _MONEY_OBJ + r"|"
-    r"(?:" + _NEG_MODAL + r"|" + _GOING_NEG + r")\s+cost"
+    r"(?:(?:" + _NEG_MODAL + r"(?:\s+(?:need|have)\s+to)?|" + _GOING_NEG + r")\s+(?:be\s+)?cost(?:s|ing)?|not\s+costing)"
     + _COUNTER_LOOKAHEAD + _MONEY_OBJ + r"|"
     r"(?:" + _NEG_MODAL + r"|" + _GOING_NEG + r")\s+owe"
     + _COUNTER_LOOKAHEAD + _MONEY_OBJ + r"|"
+    r"keep\s+your" + _COUNTER_LOOKAHEAD + r"(?=\s+(?:any|gold|silver|copper|brass|"
+    r"coins?|coppers?|money|cents?|penny|pence|dime|" + _NUM_WORDS + r"|\d+)\b)" + _MONEY_OBJ + r"|"
+    r"(?:" + _NEG_MODAL + r"|not|" + _GOING_NEG + r")\s+(?:be\s+)?ask(?:ing)?(?:\s+(?:you|him|her|them))?\s+for"
+    + _COUNTER_LOOKAHEAD + _ASK_OBJ_LOOKAHEAD + _MONEY_OBJ + r"|"
+    r"no\s+need\s+for" + _COUNTER_LOOKAHEAD + _ASK_OBJ_LOOKAHEAD + _MONEY_OBJ + r"|"
     r"costs?\s+(?:nothing|zero(?:\s+coins?)?)|not\s+for\s+sale|nothing\s+to\s+pay|without\s+paying" + _MONEY_OBJ + r"|"
     r"(?:at\s+)?no\s+(?:payment|charge|coins?|price|fees?|cost)(?:\s+(?:needed|required))?|"
     r"(?<!not\s)(?:for\s+free|free\s+of\s+charge|no\s+charge|on\s+the\s+house))\b",

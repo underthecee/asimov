@@ -1622,9 +1622,11 @@ def _vow_line(events: list[Event], rep) -> str | None:
     and clipped, as the occasion holds them), or None where the reply answers no line the player said (an offer's
     sentence is the engine's, not a line)."""
     for p in (rep.parents if rep is not None else ()):
-        ans = events[p] if 0 <= p < len(events) else None
+        rep_upto = rep.id if type(rep.id) is int and 0 <= rep.id <= len(events) else len(events)
+        ans = _e154_event(events, p, rep_upto)
         for q in (ans.parents if ans is not None else ()):
-            said = events[q] if 0 <= q < len(events) else None
+            ans_upto = ans.id if type(ans.id) is int and 0 <= ans.id <= len(events) else len(events)
+            said = _e154_event(events, q, ans_upto)
             if said is not None and said.kind == "said" and said.data.get("with") == rep.actor:
                 return _quotable(said.data.get("text", ""), SAY_MAX)
     return None
@@ -1698,7 +1700,7 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
             waits = own or (held and fresh)
             # plans-2a: the player's half of a meeting is judged by rule, by what the villager saw
             cl = con.data["clauses"][d["clause"]] if con.kind == "contract" \
-                and 0 <= d.get("clause", -1) < len(con.data["clauses"]) else {}
+                and type(d.get("clause")) is int and 0 <= d["clause"] < len(con.data["clauses"]) else {}
             ruled = e.kind in ("kept", "breach") and (cl.get("mine") == 1  # two-way: and a come on the player's own word
                                                       or (cl.get("tw") is not None and cl["kind"] == "come"))
             # held body (Steering 2026-12-12 00:58Z, 01:31Z; Review's repro reviews/repros/aimcomes-257/): a come with an
@@ -1795,7 +1797,7 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
             want = {} if rd.get("what") in ("visit", "meeting") else \
                 {rd.get("what"): int(rd["count"])} if rd.get("what") in goods and str(rd.get("count")).isdigit() else None
             if line is None or line.kind != "said" or line.actor != e.actor or line.data.get("with") != d["with"] \
-                    or mind.kind != "mind_interpret" or mind.id != d.get("twoway") or mind.data.get("line") != line.id \
+                    or mind is None or mind.kind != "mind_interpret" or mind.id != d.get("twoway") or mind.data.get("line") != line.id \
                     or mind.data.get("attempt") != INTERPRET_LINE or mind.data.get("speaker") != e.actor \
                     or (rd.get("sure"), rd.get("act"), rd.get("by")) != ("clear", "promises", "speaker") \
                     or d["parties"] != [e.actor, d["with"]] or want is None or c.get("what") != want \
@@ -1890,7 +1892,7 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
                 continue
             con = events[e.parents[0]]
             c = con.data["clauses"][d["clause"]] if con.kind == "contract" and d.get("contract") == con.id \
-                and 0 <= d["clause"] < len(con.data["clauses"]) else None
+                and type(d.get("clause")) is int and 0 <= d["clause"] < len(con.data["clauses"]) else None
             # a clause ends once: by its own kept or breach, or (plans-2a) void, named by the breach that voided it
             mine = [x for x in events[con.id + 1:e.id] if x.kind in ("kept", "breach", "missed")
                     and x.parents and x.parents[0] == con.id and d["clause"] in (x.data["clause"], x.data.get("voids"))]
@@ -2281,7 +2283,11 @@ def _e154_relay_violations(events: list[Event], start: int = 0) -> list[str]:
                 out.append(f"event {x.id}: `tell` (event {x.id}) cites line {hit[0]}, a line that held nothing (event"
                            f" {hit[1].id}): such a line is never relayed")
             src = events[ps[0]] if shaped else None
-            if src is not None and src.kind == "mind_answer":
+            sayback = bool((events[0].data.get("population", {}).get("stakes", {}).get("talk") or {}).get("sayback")) \
+                if events and events[0].kind == "genesis" else False
+            if src is not None and sayback and src.kind != "reply":
+                out.append(f"event {x.id}: `tell` (event {x.id}) cites {src.kind} {src.id} without its reply")
+            elif src is not None and src.kind == "mind_answer":
                 out.append(f"event {x.id}: `tell` (event {x.id}) cites mind_answer {src.id} directly without its reply")
             elif src is not None and src.kind == "reply":  # (review of round 10: an answer's relay holds the line it
                 ans = events[src.parents[0]] if src.parents and type(src.parents[0]) is int \
@@ -5227,7 +5233,7 @@ def relay_violations(events: list[Event], start: int = 0, possessed=None) -> lis
             src = _e154_event(events, e.parents[0], e.id) if e.parents else None
             ok = (src is not None and d["to"] not in (e.actor, d["for"]) and d["for"] != e.actor and e.parents[-1] == d["claim"]
                   and (src.data.get("tell") == d["to"] and src.data["with"] == d["for"] if src.kind == "reply"
-                       else src.origin == "mind" and (not sayback or src.kind != "mind_answer"))
+                       else not sayback and src.origin == "mind")
                   and src.actor == e.actor)
             if not ok:
                 out.append(f"event {e.id}: tell {d} on {src and src.kind} {src and src.data}")
@@ -5452,8 +5458,9 @@ def answer_violations(events: list[Event], start: int = 0) -> list[str]:
     for r in events[start:]:
         if r.kind != "reply" or not r.data.get("apart") or not r.parents:
             continue
-        asked = events[r.parents[0]]
-        line = events[asked.parents[0]] if asked.kind == "mind_answer" and asked.parents else None
+        asked = _e154_event(events, r.parents[0], r.id)
+        line = _e154_event(events, asked.parents[0], asked.id) \
+            if asked is not None and asked.kind == "mind_answer" and asked.parents else None
         if line is None or line.kind not in ("said", "offered") or r.tick - line.tick > LISTEN_TICKS:
             continue
         for e in events[line.id + 1:r.id]:
