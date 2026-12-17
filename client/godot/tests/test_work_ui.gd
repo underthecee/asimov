@@ -11,6 +11,7 @@ const ClickNav := preload("res://scripts/click_nav.gd")
 const Pockets := preload("res://scripts/pockets_bar.gd")
 const Look := preload("res://scripts/game_look.gd")
 const LiveClient := preload("res://scripts/live_client.gd")
+const Art := preload("res://scripts/art.gd")
 
 var bad := []
 
@@ -173,8 +174,65 @@ func _init() -> void:
 			"F2: split-world buy_goods items: " + str(buys))
 	check(se_acts.has("work_at"), "F2: Game.items dropped work_at in split world: " + str(se))
 
+	# 10. Client Track 1: sources drawn as their pictures (sources.png), by the words in their kind, name or place;
+	# stock as pixel pips; spent ones dim; a golden ring when they can be worked, lit under the pointer.
+	check(Art.source_frame("tree") == 1 and Art.source_frame("plot") == 0 and Art.source_frame("forge") == 2
+			and Art.source_frame("market") == 3 and Art.source_frame("quarry_rock") == 3, "Art.source_frame mapping")
+	check(WorkUI.source_art(tree, tbl) == "woods" and WorkUI.source_art(full_plot, tbl) == "field", "source_art for the engine's kinds")
+	var odd_tbl := {"quarry": {"kind": "quarry", "name": "stone pile", "place": "workshop"}, "mystery": {"kind": "mystery"},
+			"log_pile": {"kind": "log_pile", "name": "log pile", "place": "market"}}
+	check(WorkUI.source_art({"kind": "quarry"}, odd_tbl) == "workshop" and WorkUI.source_art({"kind": "mystery"}, odd_tbl) == "market"
+			and WorkUI.source_art({"kind": "mystery", "place": "field"}, odd_tbl) == "field"
+			and WorkUI.source_art({"kind": "log_pile"}, odd_tbl) == "woods", "source_art doesn't read the name, then the place")
+	var st_tree := WorkUI.source_state(tree, tbl, [7], -1)
+	check(st_tree["art"] == "woods" and is_equal_approx(float(st_tree["frac"]), 0.75) and st_tree["ready"] and st_tree["highlighted"]
+			and not st_tree["empty"] and not st_tree["hovered"] and not st_tree["lit"], "source_state ready: " + str(st_tree))
+	var st_hover := WorkUI.source_state(tree, tbl, [], -1, 7)
+	check(st_hover["hovered"] and st_hover["lit"] and not st_hover["ready"] and not st_hover["highlighted"], "source_state hovered: " + str(st_hover))
+	var st_empty := WorkUI.source_state(empty_tree, tbl, [8], -1, 8)
+	check(st_empty["empty"] and float(st_empty["frac"]) == 0.0 and not st_empty["ready"] and st_empty["hovered"], "source_state depleted: " + str(st_empty))
+	var st_plot := WorkUI.source_state(full_plot, tbl, [], 9)
+	check(st_plot["art"] == "field" and float(st_plot["frac"]) == 1.0 and not st_plot["stock"]["has"] and st_plot["active"] and st_plot["lit"]
+			and st_plot["highlighted"], "source_state active plot: " + str(st_plot))
+	var dim := Art.source_look(float(st_empty["frac"]), 2.0, false, true)
+	check(dim["spent"] and dim["breath"] == 0.0 and (dim["tint"] as Color).v < 0.8 and dim["ring"] == 1.0, "a hovered spent source: " + str(dim))
+	check(Art.source_look(0.75, 2.0, true)["ring"] >= 0.68 and Art.source_look(0.75, 2.0, false)["ring"] == 0.0, "the ready ring")
+	var pips := {[3, 4]: Vector2i(3, 4), [0, 4]: Vector2i(0, 4), [10, 20]: Vector2i(3, 6), [1, 20]: Vector2i(1, 6), [20, 20]: Vector2i(6, 6), [0, 20]: Vector2i(0, 6)}
+	for lc in pips:
+		var pf := WorkUI.pip_fill({"has": true, "left": lc[0], "cap": lc[1]})
+		check(pf == pips[lc], "pip_fill(%s) is %s, not %s" % [lc, pf, pips[lc]])
+	check(WorkUI.pip_fill(WorkUI.stock_of(full_plot, tbl)) == Vector2i.ZERO, "a plot without a stock has pips")
+	check(WorkUI.stock_of({"kind": "tree", "stock": 9}, tbl)["cap"] == 9, "stock_of's cap is under what's left")
+	var k := 40.0
+	var to_screen := func(p: Vector2) -> Vector2: return p * k
+	var srcs := [tree, empty_tree, full_plot, {"id": 11, "kind": "tree"}, "junk"]
+	var sprites := WorkUI.source_sprites(srcs, tbl, [7], 9, to_screen, k, 1.0, 8)
+	var sprites_ok := sprites.size() == 3
+	for e in sprites:
+		sprites_ok = sprites_ok and e.has_all(["id", "at", "y", "rect", "draw"]) and e["draw"] is Callable \
+				and is_equal_approx(float(e["y"]), (e["at"] as Vector2).y + k * 0.3)
+	check(sprites_ok, "source_sprites: " + str(sprites))
+	var drawn := {}
+	var canvas := Node2D.new()
+	canvas.draw.connect(func():
+		drawn["hover"] = WorkUI.draw_sources(canvas, srcs, tbl, [7], 9, to_screen, k, k * 0.9, 1.5, 8)
+		drawn["plain"] = WorkUI.draw_sources(canvas, jv["sources"], tbl, jw_ids, -1, to_screen, k, k * 0.9, 1.5)  # the old call, JSON floats
+		WorkUI.draw_stock(canvas, Vector2(50, 50), WorkUI.stock_of(tree, tbl), k)
+		WorkUI.draw_stock(canvas, Vector2(50, 90), {"has": false}, k))
+	root.add_child(canvas)
+	await process_frame
+	await process_frame
+	var want := {7: Vector2(12.5, 8.5) * k, 8: Vector2(14.5, 8.5) * k, 9: Vector2(5.5, 5.5) * k}
+	check(drawn.get("hover") == want, "draw_sources' screen spots: %s" % [drawn.get("hover")])
+	check(drawn.get("plain") == {7: Vector2(12.5, 8.5) * k, 9: Vector2(5.5, 5.5) * k}, "draw_sources with JSON floats: %s" % [drawn.get("plain")])
+	var hit := ClickNav.pick(want[7] + Vector2(0, -k * 0.3), {"lo": Vector2.ZERO, "k": k, "origin": Vector2.ZERO, "feet": {}, "things": {},
+			"sources": drawn.get("hover", {})}, 1, [], [], Rect2(), srcs.slice(0, 4))
+	check(hit["kind"] == "source" and int(hit["id"]) == 7, "a click on a drawn source's picture misses it: " + str(hit))
+	canvas.free()
+
 	if bad.is_empty():
-		print("work ui: ok (sources, hover, work_at E-list, work progress, tool wear, worn floater, click nav, JSON floats, split goods)")
+		print("work ui: ok (sources, hover, work_at E-list, work progress, tool wear, worn floater, click nav, JSON floats, split goods, "
+				+ "source pictures, stock pips, spent and hovered sources)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)

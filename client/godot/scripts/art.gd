@@ -172,6 +172,14 @@ const STALL_FOOT := 61.0 / 64.0
 const WELL_FOOT := 45.0 / 48.0
 const TREE_FOOT := 77.0 / 80.0
 const PROPS := {"bush": 0, "barrels": 1, "planter": 2}
+# Client Track 1: what work is done at (sources.png) and the meadow's dressing between the places (meadow_props.png),
+# 32 px frames each, their foot at these rows; and where the plaza well's water lies in well.png, as fractions of it.
+const SOURCES := {"field": 0, "woods": 1, "workshop": 2, "market": 3}
+const SOURCE_FOOT := 29.0 / 32.0
+const MEADOW_PROPS := {"flowers": 0, "boulders": 1, "post": 2, "bramble": 3, "fern": 4}
+const MEADOW_FOOT := 29.5 / 32.0
+const WELL_WATER := Vector2(24.0 / 48.0, 31.5 / 48.0)   # the water's middle
+const WELL_WATER_R := Vector2(14.5 / 48.0, 3.6 / 48.0)  # ... its half width and half height
 
 
 static func place(ci: CanvasItem, name: String, rect: Rect2, tile_px: float, clip := Rect2()) -> bool:
@@ -247,7 +255,8 @@ static func place_sprites(name: String, rect: Rect2, tile_px: float, clip := Rec
 		out.append({"y": wr.position.y + wpx * WELL_FOOT, "rect": wr, "occludes": true, "draw": func(ci: CanvasItem, a: float):
 			shadow(ci, Vector2(wr.get_center().x, wr.position.y + wpx * WELL_FOOT - wpx * 0.04), wpx * 0.46, wpx * 0.14)
 			if tex("well") != null:
-				ci.draw_texture_rect(tex("well"), wr, false, Color(1, 1, 1, a))})
+				ci.draw_texture_rect(tex("well"), wr, false, Color(1, 1, 1, a))
+				draw_well_shimmer(ci, well_water(wr), Time.get_ticks_msec() / 1000.0, wpx, a)})  # its water moves
 		if close:
 			out.append(_prop("planter", rect.position + Vector2(tile_px * 2.2, tile_px * 0.8), tile_px))
 			out.append(_prop("planter", Vector2(rect.end.x - tile_px * 2.2, rect.position.y + tile_px * 0.8), tile_px))
@@ -635,3 +644,304 @@ static func label(ci: CanvasItem, at: Vector2, text: String, size := 11, col := 
 	for d in [Vector2(-1, 0), Vector2(1, 0), Vector2(0, -1), Vector2(0, 1)]:
 		ci.draw_string(font, at + d, text, HORIZONTAL_ALIGNMENT_LEFT, width, size, SHADOW)
 	ci.draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, width, size, col)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Client Track 1 (tactile pixel art): work sources drawn as pictures, the plaza well's water moving, and the meadow
+# dressed between the places. Drawing only, each a function of what it is given (a kind, a stock's fraction, the
+# time, a map's places): nothing here reads or changes the world, and nothing draws from a random number generator.
+
+# A kind of source (or the place it is worked at) -> its frame of sources.png, by the words in its name, first match.
+const _SOURCE_WORDS := [["field", ["field", "farm", "crop", "plot", "wheat", "grain", "garden", "orchard", "harvest"]],
+		["woods", ["wood", "tree", "timber", "lumber", "log", "forest"]],
+		["workshop", ["workshop", "craft", "forge", "anvil", "smith", "bench", "tool"]],
+		["market", ["market", "plaza", "stall", "ledger", "trade"]]]
+
+
+static func source_frame(kind: String, place := "") -> int:
+	## sources.png's frame for a work source: the field's ripe wheat (field, farm, crops, plot), a felled log by its
+	## stump (woods, timber, lumber, tree), an anvil on its block (workshop, craft, forge) or the market's ledger on
+	## its crate (market, plaza, and anything else). A kind it can't place falls back on `place`, where it's worked.
+	var f := _frame_by_words(kind.to_lower())
+	if f < 0:
+		f = _frame_by_words(place.to_lower())
+	return f if f >= 0 else int(SOURCES["market"])
+
+
+static func _frame_by_words(key: String) -> int:
+	if key != "":
+		for row in _SOURCE_WORDS:
+			for w in row[1]:
+				if key.find(w) != -1:
+					return int(SOURCES[row[0]])
+	return -1
+
+
+static func source_look(frac: float, t: float, highlighted: bool, hovered := false, seed_val := 0) -> Dictionary:
+	## How a work source is drawn at time `t` (seconds), as numbers draw_source_sprite draws and tests read:
+	## breath: 0..1, how far its gentle rise at the foot has gone (always 0 once spent: `frac` <= 0);
+	## tint: full colour, or dimmed and cooled when spent; halo, ring: 0..1, the warm golden glow and ring at its
+	## foot when it can be worked from here (`highlighted`, softly pulsing) or the pointer is over it (`hovered`,
+	## steady and brightest), 0 otherwise; ring_col: their colour, golden, or a cool grey over a spent source.
+	var spent := frac <= 0.0
+	var phase := float(posmod(seed_val * 7919, 628)) / 100.0  # each source breathes on its own beat
+	var pulse := 0.5 + 0.5 * sin(t * 3.4 + phase)
+	var halo := 0.0
+	var ring := 0.0
+	if hovered:
+		halo = 0.9
+		ring = 1.0
+	elif highlighted:
+		halo = 0.42 + 0.26 * pulse
+		ring = 0.68 + 0.32 * pulse
+	var col := Color(1.0, 0.86, 0.55) if hovered else Color(1.0, 0.8, 0.38)
+	return {"breath": 0.0 if spent else 0.5 + 0.5 * sin(t * 2.1 + phase), "spent": spent,
+			"tint": Color(0.58, 0.58, 0.66, 0.88) if spent else Color.WHITE, "halo": halo, "ring": ring,
+			"ring_col": Color(0.8, 0.82, 0.88) if spent else col}
+
+
+static func draw_source_sprite(canvas: CanvasItem, kind: String, pos: Vector2, frac: float, t: float, highlighted: bool,
+		hovered := false, px := 32.0, seed_val := 0) -> bool:
+	## A work source at `pos` (its tile's middle, on screen), `px` a tile across: its sources.png picture
+	## (source_frame) standing on a soft contact shadow, rising and settling a little at its foot while it holds
+	## anything (`frac`, the share of its stock left, 0..1; a source without a stock passes 1), dimmed and cool once
+	## spent, a warm golden halo and ring on the ground when `highlighted` (it can be worked from here, with a glint
+	## coming and going over it) or `hovered`. `t`: the clock in seconds; `seed_val`: its own beat (its id). False
+	## when the sheet is missing: a plain mark is drawn instead.
+	var lk := source_look(frac, t, highlighted, hovered, seed_val)
+	var s := maxf(px, 8.0)
+	var foot := pos + Vector2(0.0, s * 0.3)
+	shadow(canvas, foot, s * 0.4, s * 0.12, 0.16 if lk["spent"] else 0.26)
+	var halo: float = lk["halo"]
+	var ring: float = lk["ring"]
+	if halo > 0.0 or ring > 0.0:
+		var col: Color = lk["ring_col"]
+		canvas.draw_set_transform(foot, 0.0, Vector2(1.0, 0.45))  # on the ground, seen from above and ahead
+		canvas.draw_circle(Vector2.ZERO, s * 0.62, Color(col, 0.12 * halo))
+		canvas.draw_circle(Vector2.ZERO, s * 0.48, Color(col, 0.14 * halo))
+		canvas.draw_arc(Vector2.ZERO, s * 0.58, 0.0, TAU, 36, Color(col, 0.92 * ring), maxf(2.0, s * 0.045), true)
+		canvas.draw_set_transform(Vector2.ZERO)
+	var sheet := tex("sources")
+	if sheet == null:
+		canvas.draw_circle(pos, s * 0.25, Color(0.56, 0.42, 0.22, 0.72) * (lk["tint"] as Color))
+		return false
+	var b: float = lk["breath"]
+	canvas.draw_set_transform(foot, 0.0, Vector2(1.0 - 0.02 * b, 1.0 + 0.04 * b))  # rises and settles at its foot
+	canvas.draw_texture_rect_region(sheet, Rect2(-s / 2.0, -s * SOURCE_FOOT, s, s), Rect2(source_frame(kind) * 32, 0, 32, 32), lk["tint"])
+	canvas.draw_set_transform(Vector2.ZERO)
+	if highlighted and not lk["spent"]:  # a glint that comes and goes: here is work to do
+		var tw := pow(maxf(0.0, sin(t * 2.6 + float(posmod(seed_val, 7)))), 6.0)
+		if tw > 0.03:
+			var at := (foot + Vector2(s * 0.27, -s * 0.8)).round()
+			var arm := maxf(1.0, roundf(s * 0.07 * (0.5 + 0.5 * tw)))
+			var u := maxf(1.0, roundf(s / 32.0))
+			canvas.draw_rect(Rect2(at - Vector2(arm, u * 0.5), Vector2(arm * 2.0, u)), Color(1.0, 0.97, 0.82, tw))
+			canvas.draw_rect(Rect2(at - Vector2(u * 0.5, arm), Vector2(u, arm * 2.0)), Color(1.0, 0.97, 0.82, tw))
+	return true
+
+
+const _WELL_GLINTS := [[Vector2(-0.48, -0.15), 1.7, 0.0], [Vector2(0.18, 0.3), 2.3, 2.1], [Vector2(0.56, -0.25), 1.3, 4.2]]
+
+
+static func well_water(wr: Rect2) -> Vector2:
+	## The middle of the plaza well's water when well.png is drawn in `wr`.
+	return wr.position + wr.size * WELL_WATER
+
+
+static func draw_well_shimmer(canvas: CanvasItem, pos: Vector2, t: float, px := 48.0, alpha := 1.0) -> void:
+	## The well's water moving at time `t` (seconds): two soft rings spreading across it in turn and three glints
+	## that come and go. `pos`: the water's middle on screen (well_water), `px`: the well's width there. The plaza's
+	## well in place_sprites already draws this; call it only for a well drawn some other way.
+	if px < 16.0 or alpha <= 0.01:
+		return
+	var r := WELL_WATER_R * px
+	canvas.draw_set_transform(pos, 0.0, Vector2(1.0, r.y / r.x))  # the water's ellipse: rings drawn round, then squashed
+	for i in 2:
+		var p := fposmod(t * 0.42 + float(i) * 0.5, 1.0)
+		canvas.draw_arc(Vector2.ZERO, r.x * (0.2 + 0.72 * p), 0.0, TAU, 28, Color(0.86, 0.95, 1.0, sin(PI * p) * 0.34 * alpha),
+				maxf(1.5, px / 26.0) * 1.1, true)  # squashed with it: thin at the back and front, as a ring on water
+	canvas.draw_set_transform(Vector2.ZERO)
+	var u := maxf(1.0, roundf(px / 48.0))
+	for g in _WELL_GLINTS:
+		var tw := pow(maxf(0.0, sin(t * float(g[1]) + float(g[2]))), 4.0) * alpha
+		if tw > 0.03:
+			var at: Vector2 = (pos + (g[0] as Vector2) * r).round()
+			canvas.draw_rect(Rect2(at - Vector2(u * 1.5, u * 0.5), Vector2(u * 3.0, u)), Color(1.0, 1.0, 1.0, 0.85 * tw))
+
+
+# The meadow's dressing (meadow_dressing): a candidate spot every MEADOW_CELL tiles, nothing within MEADOW_MARGIN of a
+# place (22 px at the art's 32 a tile) or of the paths from the plaza (their half width, MEADOW_ROAD, plus the
+# margin), a tree only MEADOW_TREE_CLEAR from every place.
+const MEADOW_CELL := 2.75
+const MEADOW_MARGIN := 22.0 / 32.0
+const MEADOW_ROAD := 0.9
+const MEADOW_TREE_CLEAR := 2.2
+
+
+static func _mix(a: int, b: int, salt: int) -> int:
+	## A steady 31-bit hash of three integers: plain integer arithmetic, the same on every machine and every run.
+	var h: int = (a * 73856093) ^ (b * 19349663) ^ (salt * 83492791)
+	h &= 0x7FFFFFFF
+	h = ((h ^ (h >> 15)) * 0x2C1B3C6D) & 0x7FFFFFFF
+	h = ((h ^ (h >> 12)) * 0x297A2D39) & 0x7FFFFFFF
+	return h ^ (h >> 15)
+
+
+static func _place_rect(p) -> Rect2:
+	## A place's rect: a Rect2, or the engine's {rect: [x, y, w, h], ...} (a Rect2 there too).
+	if p is Rect2:
+		return p
+	if p is Dictionary:
+		var r = p.get("rect")
+		if r is Rect2:
+			return r
+		if r is Array and r.size() >= 4:
+			return Rect2(float(r[0]), float(r[1]), float(r[2]), float(r[3]))
+	return Rect2()
+
+
+static func _place_anchor(p, rect: Rect2) -> Vector2:
+	## Where a place's path ends (map_view._draw_ground): its `anchor`, else its middle.
+	if p is Dictionary:
+		var a = p.get("anchor")
+		if a is Vector2:
+			return a
+		if a is Array and a.size() >= 2:
+			return Vector2(float(a[0]), float(a[1]))
+	return rect.get_center()
+
+
+static func _seg_dist(p: Vector2, a: Vector2, b: Vector2) -> float:
+	var d := b - a
+	var l2 := d.length_squared()
+	if l2 <= 0.0:
+		return p.distance_to(a)
+	return p.distance_to(a + d * clampf((p - a).dot(d) / l2, 0.0, 1.0))
+
+
+static func meadow_dressing(places: Dictionary, world_bounds: Rect2, tile := 32.0) -> Array:
+	## The meadow's dressing between the places, steady for a map: wildflowers, ferns, mossy boulders, brambles, a
+	## weathered signpost now and then (meadow_props.png) and, far out from every place, a tree. `places` as the
+	## engine sends them ({name: {rect: [x, y, w, h], anchor: [x, y]}}) or name -> Rect2, `world_bounds` the ground to
+	## dress, both in the same units, `tile` one map tile in those units (32.0, the art's pixels; 1.0, the engine's
+	## tiles: then meadow_sprites draws it with map_view's own to_screen). Nothing stands within MEADOW_MARGIN of a
+	## place (22 px at 32 a tile) or on the paths from the plaza to each place that isn't a home. Each entry:
+	## {tex: "meadow_props" or "tree", kind, frame, pos: its foot, scale: its size against its picture at 32 px a
+	## tile (a 32 px frame at 1 is a tile across), flip: drawn mirrored}. Integer hashes of the grid's cells decide
+	## everything: no random state, the same list on every machine, and the same spots at any `tile`.
+	var out := []
+	if tile <= 0.0 or world_bounds.size.x <= 0.0 or world_bounds.size.y <= 0.0:
+		return out
+	var rects := []
+	var ends := []
+	var hub := Vector2.INF
+	for name in places:
+		var r := _place_rect(places[name])
+		if r.size.x <= 0.0 or r.size.y <= 0.0:
+			continue
+		rects.append(r)
+		var at := _place_anchor(places[name], r)
+		if str(name) == "plaza":
+			hub = at
+		elif not str(name).begins_with("home"):
+			ends.append(at)
+	var roads := []
+	if hub != Vector2.INF:
+		for e in ends:
+			roads.append([hub, e])
+	var cell := MEADOW_CELL * tile
+	var margin := MEADOW_MARGIN * tile
+	var c0 := Vector2i(floori(world_bounds.position.x / cell), floori(world_bounds.position.y / cell))
+	var c1 := Vector2i(ceili(world_bounds.end.x / cell), ceili(world_bounds.end.y / cell))
+	for cy in range(c0.y, c1.y):
+		for cx in range(c0.x, c1.x):
+			var h := _mix(cx, cy, 0x5EED)
+			if h % 100 >= 64:
+				continue  # about two cells in three hold something
+			var pos := Vector2((float(cx) + 0.12 + 0.76 * float((h >> 7) % 1000) / 1000.0) * cell,
+					(float(cy) + 0.12 + 0.76 * float((h >> 17) % 1000) / 1000.0) * cell)
+			if not world_bounds.has_point(pos):
+				continue
+			var pick := _mix(cx, cy, 0xF10E) % 100
+			var kind := "flowers" if pick < 26 else ("fern" if pick < 52 else ("boulders" if pick < 68 else (
+					"bramble" if pick < 82 else ("post" if pick < 88 else "tree"))))
+			var grow := float(_mix(cx, cy, 0x512E) % 100) / 100.0
+			if kind == "tree":
+				for r in rects:
+					if (r as Rect2).grow(MEADOW_TREE_CLEAR * tile).has_point(pos):
+						kind = "fern"  # a tree only out where nothing is built
+						break
+			var tree := kind == "tree"
+			var sc := (0.72 + 0.14 * grow) if tree else (0.62 + 0.18 * grow)
+			var size := Vector2(2.0, 2.5) * tile * sc if tree else Vector2(tile, tile) * sc
+			var box := Rect2(pos - Vector2(size.x / 2.0, size.y * (TREE_FOOT if tree else MEADOW_FOOT)), size)
+			var clear := true
+			for r in rects:
+				if (r as Rect2).grow(margin).intersects(box):
+					clear = false
+					break
+			if clear:
+				var keep := MEADOW_ROAD * tile + margin + size.x * 0.5
+				var mid := pos - Vector2(0.0, size.y * 0.45)
+				for rd in roads:
+					if _seg_dist(pos, rd[0], rd[1]) < keep or _seg_dist(mid, rd[0], rd[1]) < keep:
+						clear = false
+						break
+			if not clear:
+				continue
+			out.append({"tex": "tree" if tree else "meadow_props", "kind": kind, "frame": 0 if tree else int(MEADOW_PROPS[kind]),
+					"pos": pos, "scale": Vector2(sc, sc), "flip": (h >> 3) & 1 == 1})
+	return out
+
+
+static func meadow_sprites(dressing: Array, to_screen: Callable, px: float, clip := Rect2()) -> Array:
+	## meadow_dressing's entries as what stands on the map ({y, rect, draw: func(ci, alpha)}, as place_sprites
+	## gives), for the caller to sort in with the people: `to_screen` takes an entry's pos (in meadow_dressing's
+	## units) to the screen, `px` is a tile there. Only those that touch `clip`, given one. A tree occludes, so
+	## whoever walks behind it is drawn through it (map_view._draw_game).
+	var out := []
+	var sheet := tex("meadow_props")
+	for e in dressing:
+		var foot: Vector2 = to_screen.call(e["pos"])
+		var sc: Vector2 = e.get("scale", Vector2.ONE)
+		var tree: bool = e.get("tex", "") == "tree"
+		var size := Vector2(2.0, 2.5) * px * sc if tree else Vector2(px, px) * sc
+		var r := Rect2(foot - Vector2(size.x / 2.0, size.y * (TREE_FOOT if tree else MEADOW_FOOT)), size)
+		if clip.size != Vector2.ZERO and not r.intersects(clip):
+			continue
+		var flip: bool = e.get("flip", false)
+		var frame := int(e.get("frame", 0))
+		if tree:
+			out.append({"y": foot.y, "rect": r, "occludes": true, "draw": func(ci: CanvasItem, a: float):
+				_dress_tree(ci, foot, size, flip, a)})
+		elif sheet != null:
+			out.append({"y": foot.y, "rect": r, "draw": func(ci: CanvasItem, a: float):
+				shadow(ci, foot, size.x * 0.34, size.x * 0.09, 0.16)
+				ci.draw_set_transform(foot, 0.0, Vector2(-1.0 if flip else 1.0, 1.0))
+				ci.draw_texture_rect_region(sheet, Rect2(-size.x / 2.0, -size.y * MEADOW_FOOT, size.x, size.y), Rect2(frame * 32, 0, 32, 32),
+						Color(1, 1, 1, a))
+				ci.draw_set_transform(Vector2.ZERO)})
+	return out
+
+
+static func draw_meadow(canvas: CanvasItem, dressing: Array, to_screen: Callable, px: float, clip := Rect2()) -> void:
+	## meadow_sprites drawn at once, back to front: for a view that doesn't sort them in with the people.
+	var sp := meadow_sprites(dressing, to_screen, px, clip)
+	sp.sort_custom(func(a, b): return a["y"] < b["y"])
+	for e in sp:
+		e["draw"].call(canvas, 1.0)
+
+
+static func _dress_tree(ci: CanvasItem, foot: Vector2, size: Vector2, flip: bool, alpha: float) -> void:
+	## A meadow tree `size` across and tall, its roots' foot at `foot`: a trunk, its crown over it, mirrored if `flip`.
+	shadow(ci, foot, size.x * 0.34, size.x * 0.1)
+	var r := Rect2(-size.x / 2.0, -size.y * TREE_FOOT, size.x, size.y)
+	ci.draw_set_transform(foot, 0.0, Vector2(-1.0 if flip else 1.0, 1.0))
+	var trunk := tex("tree_trunk")
+	var crown := tex("tree_crown")
+	if trunk != null and crown != null:
+		ci.draw_texture_rect(trunk, r, false, Color(1, 1, 1, alpha))
+		ci.draw_texture_rect(crown, r, false, Color(1, 1, 1, alpha))
+	elif tex("tree") != null:
+		ci.draw_texture_rect(tex("tree"), r, false, Color(1, 1, 1, alpha))
+	ci.draw_set_transform(Vector2.ZERO)

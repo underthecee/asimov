@@ -2,10 +2,13 @@
 # bar (`view.work`), `offer.work_at` E-menu items, and tool durability (`view.wear`, 0..100%). Reads only
 # `welcome.world.sources` / `wear` and per-tick `view.sources` / `work` / `wear` / `offer.work_at` — zero
 # hardcoded source kinds or tool names. Pure functions so tests/test_work_ui.gd runs headless.
+# Client Track 1: each source is drawn as its sources.png picture (Art.draw_source_sprite, picked by the words in
+# its kind, name or place), its stock as pixel pips at its foot.
 extends RefCounted
 
 const Look := preload("res://scripts/game_look.gd")
 const GoodsTable := preload("res://scripts/goods_table.gd")
+const Art := preload("res://scripts/art.gd")
 
 const LOW_WEAR := 25       # durability % at or below which a tool warns red
 const MID_WEAR := 50       # durability % at or below which a tool turns amber
@@ -185,10 +188,86 @@ static func wear_color(pct: int) -> Color:
 	return Look.GOOD
 
 
-static func draw_sources(ci: CanvasItem, sources: Array, table: Dictionary, can_ids: Array, active_source: int,
-		to_screen: Callable, k: float, px: float, now: float) -> Dictionary:
-	## Draw visible work sources on the map with stock pips and active-work glow; returns {source_id: screen_pos}.
-	var at_map := {}
+static func stock_of(s: Dictionary, table: Dictionary) -> Dictionary:
+	## A source's stock as drawn: {has: whether it holds a stock at all, left: what's left, cap: the most it holds (its
+	## table row's `stock`, never under what's left), frac: left / cap, 0..1 (1 for a source with no stock: a plot)}.
+	if not s.has("stock"):
+		return {"has": false, "left": 0, "cap": 0, "frac": 1.0}
+	var left := maxi(int(s.get("stock", 0)), 0)
+	var row = table.get(str(s.get("kind", "")), {})
+	var cap := maxi(maxi(int(row.get("stock", 0)) if row is Dictionary else 0, left), 1)
+	return {"has": true, "left": left, "cap": cap, "frac": clampf(float(left) / float(cap), 0.0, 1.0)}
+
+
+static func source_art(s: Dictionary, table: Dictionary) -> String:
+	## Which picture of sources.png a source is drawn with (a key of Art.SOURCES: field, woods, workshop or market),
+	## read off its kind and its table row's name, else the place its row says it's worked at: no kind is known here.
+	var kind := str(s.get("kind", ""))
+	var row = table.get(kind, {})
+	var nm := str(row.get("name", "")) if row is Dictionary else ""
+	var place := str(row.get("place", "")) if row is Dictionary else ""
+	if place == "":
+		place = str(s.get("place", ""))
+	return str(Art.SOURCES.find_key(Art.source_frame(kind + " " + nm, place)))
+
+
+static func source_state(s: Dictionary, table: Dictionary, can_ids: Array, active_source: int, hover_id := -1) -> Dictionary:
+	## How a source is drawn, as data (draw_sources draws it, tests read it): {id, art (source_art), stock (stock_of),
+	## frac, empty: its stock is spent, active: you are working it, ready: you can work it from here, hovered: the
+	## pointer is over it, highlighted: ready or active (its golden ring), lit: hovered or active (the ring steady)}.
+	var sid := int(s.get("id", -1))
+	var st := stock_of(s, table)
+	var empty: bool = st["has"] and int(st["left"]) <= 0
+	var active := sid == active_source
+	var ready := has_id(can_ids, sid) and not empty
+	var hovered := hover_id >= 0 and sid == hover_id
+	return {"id": sid, "art": source_art(s, table), "stock": st, "frac": 0.0 if empty else float(st["frac"]),
+			"empty": empty, "active": active, "ready": ready, "hovered": hovered,
+			"highlighted": ready or active, "lit": hovered or active}
+
+
+static func pip_fill(st: Dictionary) -> Vector2i:
+	## Stock pips: (filled, shown). One a unit up to 6; past that, 6 pips filled in proportion, rounded up, so a
+	## source with anything left never shows none.
+	if not st.get("has", false):
+		return Vector2i.ZERO
+	var cap := maxi(int(st["cap"]), 1)
+	var left := clampi(int(st["left"]), 0, cap)
+	if cap <= 6:
+		return Vector2i(left, cap)
+	return Vector2i(ceili(float(left * 6) / float(cap)), 6)
+
+
+static func draw_stock(ci: CanvasItem, at: Vector2, st: Dictionary, k: float) -> void:
+	## A source's stock as a row of crisp pixel pips centred under `at`: filled ones green and lit on top, spent
+	## ones dark hollows, each on a dark outline so it reads on grass, dirt or cobble. `k`: a tile on screen.
+	var f := pip_fill(st)
+	if f.y <= 0:
+		return
+	var u := maxf(1.0, roundf(k / 32.0))  # the art's pixel on screen
+	var side := u * 3.0
+	var gap := u * 2.0
+	var x0 := roundf(at.x - (float(f.y) * side + float(f.y - 1) * gap) * 0.5)
+	var y := roundf(at.y)
+	ci.draw_rect(Rect2(x0 - u, y - u, float(f.y) * side + float(f.y - 1) * gap + u * 2.0, side + u * 2.0), Color(0.1, 0.09, 0.1, 0.55))
+	for i in f.y:
+		var r := Rect2(x0 + float(i) * (side + gap), y, side, side)
+		if i < f.x:
+			ci.draw_rect(r, Color(Look.GOOD.darkened(0.25), 0.95))
+			ci.draw_rect(Rect2(r.position, Vector2(side, u)), Color(Look.GOOD.lightened(0.35), 0.95))
+		else:
+			ci.draw_rect(r, Color(0.2, 0.19, 0.22, 0.85))
+			ci.draw_rect(r.grow(-u * 0.5), Color(0.08, 0.07, 0.09, 0.9), false, 1.0)
+
+
+static func source_sprites(sources: Array, table: Dictionary, can_ids: Array, active_source: int, to_screen: Callable,
+		k: float, now: float, hover_id := -1) -> Array:
+	## The work sources as what stands on the map, for a caller that sorts them in with the people and buildings
+	## (as Art.place_sprites): [{id, at: its tile's middle on screen (where a click finds it), y: its foot,
+	## rect: what it covers, draw: func(ci, alpha)}], each its sources.png picture (Art.draw_source_sprite) a tile
+	## across, breathing while it holds anything, dimmed when spent, a golden ring when you can work it, steady when
+	## the pointer is over it or you are working it, and its stock as pips at its foot.
+	var out := []
 	for raw_s in sources:
 		if not (raw_s is Dictionary):
 			continue
@@ -196,36 +275,27 @@ static func draw_sources(ci: CanvasItem, sources: Array, table: Dictionary, can_
 		if not s.has("id") or not (s.get("pos") is Array) or s["pos"].size() < 2:
 			continue
 		var sid := int(s["id"])
-		var pos: Vector2 = to_screen.call(Vector2(float(s["pos"][0]), float(s["pos"][1])) + Vector2(0.5, 0.5))
-		at_map[sid] = pos
-		var has_stock := s.has("stock")
-		var stock := int(s.get("stock", 1))
-		var empty := has_stock and stock <= 0
-		var active := sid == active_source
-		var ready := has_id(can_ids, sid) and not empty
-		var kind := str(s.get("kind", ""))
-		var r := clampf(px * 0.34, 8.0, 22.0)
-		if active:
-			var pulse := 0.5 + 0.5 * sin(now * 4.2)
-			Look.ring(ci, pos, r + 4.0 + 3.0 * pulse, Color(Look.WARM, 0.55 + 0.35 * pulse), 2.5, 0.14 * pulse)
-		elif ready:
-			Look.ring(ci, pos, r + 2.5, Color(Look.GOOD, 0.5), 1.6, 0.08)
-		# quiet natural ground mark: green/bark for tree-like, tilled ochre for plot-like, warm slate for bench/other
-		var fill := Color(0.28, 0.48, 0.24, 0.72) if "tree" in kind or "wood" in kind else (
-				Color(0.56, 0.42, 0.22, 0.72) if "plot" in kind or "field" in kind else Color(0.42, 0.46, 0.56, 0.72))
-		if empty:
-			fill = Color(fill, 0.28)
-		ci.draw_circle(pos, r * 0.72, fill)
-		ci.draw_arc(pos, r * 0.72, 0.0, TAU, 20, Color(Look.DOCK_BRACKET if not empty else Look.MUTED, 0.65 if not empty else 0.35), 1.5, true)
-		if has_stock:
-			var cap := clampi(int(table.get(kind, {}).get("stock", maxi(stock, 1))), 1, 6)
-			var shown := mini(cap, 6)
-			var pip_w := 5.0
-			var x0 := pos.x - (shown - 1) * pip_w * 0.5
-			var py := pos.y + r * 0.85
-			for i in shown:
-				var col := Color(Look.GOOD, 0.9) if i < stock else Color(0.15, 0.14, 0.16, 0.55)
-				ci.draw_circle(Vector2(x0 + i * pip_w, py), 1.8, col)
+		var at: Vector2 = to_screen.call(Vector2(float(s["pos"][0]), float(s["pos"][1])) + Vector2(0.5, 0.5))
+		var st := source_state(s, table, can_ids, active_source, hover_id)
+		var foot := at + Vector2(0.0, k * 0.3)
+		out.append({"id": sid, "at": at, "y": foot.y, "rect": Rect2(at.x - k * 0.5, foot.y - k * Art.SOURCE_FOOT, k, k),
+				"draw": func(ci: CanvasItem, _a: float):
+					Art.draw_source_sprite(ci, st["art"], at, float(st["frac"]), now, bool(st["highlighted"]), bool(st["lit"]), k, sid)
+					draw_stock(ci, foot + Vector2(0.0, k * 0.14), st["stock"], k)})
+	return out
+
+
+static func draw_sources(ci: CanvasItem, sources: Array, table: Dictionary, can_ids: Array, active_source: int,
+		to_screen: Callable, k: float, _px: float, now: float, hover_id := -1) -> Dictionary:
+	## Draw visible work sources on the map (source_sprites, back to front), each its picture with its stock as pips,
+	## a golden ring when it can be worked from here and lit while it's worked or under the pointer (`hover_id`);
+	## returns {source_id: screen_pos}, its tile's middle, where ClickNav finds it. `_px`: kept for callers (unused).
+	var at_map := {}
+	var sp := source_sprites(sources, table, can_ids, active_source, to_screen, k, now, hover_id)
+	sp.sort_custom(func(a, b): return a["y"] < b["y"])
+	for e in sp:
+		at_map[int(e["id"])] = e["at"]
+		e["draw"].call(ci, 1.0)
 	return at_map
 
 
