@@ -6,7 +6,9 @@ extends SceneTree
 const Sfx := preload("res://scripts/sfx.gd")
 const NAMES := ["step", "talk_open", "talk_close", "say", "reply", "coin", "food", "promise", "kept", "broken", "click",
 		"page", "map_open", "pin", "chime_morning", "chime_dusk",
-		"step_grass", "step_stone", "remedy", "stall_bell"]
+		"step_grass", "step_stone", "remedy", "stall_bell",
+		"intro_begin", "task_done", "work_hit", "sparkle"]
+const TRACK2 := ["intro_begin", "task_done", "work_hit", "sparkle"]  # Client Track 2's game-feel sounds
 
 var bad := []
 
@@ -26,7 +28,29 @@ func _init() -> void:
 		check(a.buffer_size(n) > 0 and a.buffer_size(n) % 2 == 0, "%s has no 16-bit samples" % n)
 		check(a.buffer_size(n) == b.buffer_size(n), "%s isn't the same length twice" % n)
 	check(not a.has_sound("thunder") and a.buffer_size("thunder") == 0, "a sound nobody made")
-	check(NAMES.size() == 20 and Sfx.SOUNDS.size() == 20, "not 20 sounds")
+	check(NAMES.size() == 24 and Sfx.SOUNDS.size() == 24, "not 24 sounds")
+	var listed := {}
+	for n in NAMES:
+		listed[n] = true
+	for n in Sfx.SOUNDS:
+		check(listed.has(n), "a sound the test doesn't list: %s" % n)
+	# Client Track 2's sounds are heard, never clip, and are as long as their moment: a stroke of work is a tap, a
+	# task done a short chime, the step into the village the longest
+	for n in TRACK2:
+		var data: PackedByteArray = (a._streams[n] as AudioStreamWAV).data
+		var peak := 0
+		for i in range(0, data.size(), 2):
+			peak = maxi(peak, absi(data.decode_s16(i)))
+		check(peak > 1500 and peak < 32000, "%s's peak is %d" % [n, peak])
+		check(absi(data.decode_s16(0)) < 400, "%s starts with a click" % n)
+		check(absi(data.decode_s16(data.size() - 2)) < 50, "%s doesn't end in silence" % n)
+		for note in Sfx.SOUNDS[n]:
+			check(note[0] in ["bell", "pluck", "tick", "soft"] and float(note[4]) > 0.0 and float(note[4]) <= 0.35,
+					"%s has an odd note %s" % [n, note])
+	check(a.buffer_size("work_hit") < a.buffer_size("task_done") and a.buffer_size("task_done") < a.buffer_size("intro_begin"),
+			"work_hit, task_done and intro_begin aren't short to long")
+	check(a.buffer_size("intro_begin") < Sfx.RATE * 2 * 2, "intro_begin runs past 2 s")
+	check(a._streams["sparkle"].data != a._streams["task_done"].data, "sparkle and task_done are the same")
 	# a step's sound follows the ground under it
 	check(a.resolve_step_sound() == "step", "no ground_at: %s" % a.resolve_step_sound())
 	var ground := ["dirt"]
