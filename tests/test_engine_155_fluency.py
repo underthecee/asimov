@@ -181,6 +181,11 @@ def test_a_villager_answers_past_eight_lines_a_day(tmp_path, monkeypatch, cap):
     ("speaker", "I would come over", False), ("speaker", "Let me come over", False),
     ("speaker", "Want me to come over?", False), ("speaker", "We'll swing by later", False),
     ("speaker", "I'm gonna stop by later", False),
+    ("speaker", "We're going to come over", False), ("speaker", "Let me just come over", False),
+    ("speaker", "I can easily come over", False), ("speaker", "Want me to just come over?", False),
+    ("speaker", "I'm about to come over", False), ("speaker", "I'll be sure to come over", False),
+    ("speaker", "I'd be glad to come over", False), ("speaker", "I'll try and come over", False),
+    ("speaker", "Let's come over", False), ("speaker", "I want you to come over", True),
     ("listener", "haha do you wanna come over later", False), ("listener", "I'll come over", False),
     ("listener", "I'll drop by", False), ("listener", "I'll come to your house", True),
 ])
@@ -694,4 +699,59 @@ def test_valid_decline_chip_forged_as_dropped_agree_fails_invariants():
         es[act.id].data["action"] = "agree"
         es[closed.id].data["why"] = "dropped"
         es[rec.id].data = {"action": "agree", "ok": False, "why": "no ask", "to": 1}
+        assert promise_violations(es) and promise_violations(es, start=act.id)
+
+
+def test_relay_come_false_still_rejects_wrong_context_target(tmp_path):
+    """Astra 4: Seed-31 wrong relay target forgery fails even when relay_come and contracts_* are disabled."""
+    mind = Play153Mind(interprets={ASK_HER: _relay_read(ASK_HER)})
+    stakes = _flags(True)
+    stakes.update(relay_come=False, contracts_vows=False, contracts_plans=False,
+                  contracts_plans_mine=False, contracts_plans_bring=False)
+    sim, check, me, other = _living_pair(tmp_path, mind, "rc_false", **stakes)
+    friend = _friend(sim, me, other)
+    other_person = next(a for a in sim.state["agents"] if a["id"] not in (me["id"], other["id"], friend["id"]))
+    q1 = f"How is {other_person['name']}?"
+    mind.answers_by_line[q1] = {"says": f"{friend['name']} is a dear friend of mine."}
+    mind.answers_by_line[ASK_HER] = {"says": "I'll tell her.", "tell": friend["name"]}
+    _say(sim, check, me, other, q1, mind)
+    _, events = _say(sim, check, me, other, ASK_HER, mind)
+    rep, = [e for e in events if e.kind == "reply" and "tell" in e.data]
+    tell, = [e for e in events if e.kind == "tell"]
+    es = copy.deepcopy(sim.events)
+    es[rep.id].data["tell"] = other_person["id"]
+    es[tell.id].data["to"] = other_person["id"]
+    other["relays"][0]["to"] = other_person["id"]
+    assert promise_violations(es) and promise_violations(es, start=tell.id)
+
+
+def test_halted_walker_chip_forged_as_dropped_fails_invariants():
+    """Astra 6: forging a live decline chip against a halted walker into agree + 'dropped' fails both paths."""
+    from asiimov.params import generate_population
+    from test_sayback_and_acts_bridge import COIN
+    from test_twoway import Reader, stakes
+
+    for unified in (True, False):
+        pop = generate_population(5, 20)
+        pop["stakes"] = stakes()
+        pop["stakes"]["talk"].update(typed=1, answers=1, hands=1, buy=1, sayback=1, **({"acts": 1} if unified else {}))
+        sim = S.Sim(5, 20, Reader([COIN, {"answer": "neither"}]), genesis=pop, workers=1)
+        sim.run_until(44)
+        sim.step([{"kind": "possess", "agent": 15}])
+        n0 = len(sim.events)
+        sim.step([{"kind": "act", "action": "say", "target": 8, "text": LINE}])
+        of(sim.events[n0:], "ask")
+        n1 = len(sim.events)
+        acts = [{"kind": "act", "action": "decline", "target": 8}]
+        chk = Checker(sim)
+        chk.before(acts)
+        sim.step(acts)
+        assert chk.after() == []
+        act, = of(sim.events[n1:], "act")
+        closed, = of(sim.events[n1:], "sayback_closed")
+        rec, = [r for r in of(sim.events[n1:], "receipt") if r.parents[0] == act.id]
+        es = copy.deepcopy(sim.events)
+        es[act.id].data["action"] = "agree"
+        es[closed.id].data["why"] = "dropped"
+        es[rec.id].data = {"action": "agree", "ok": False, "why": "no ask", "to": 8}
         assert promise_violations(es) and promise_violations(es, start=act.id)

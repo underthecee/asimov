@@ -234,15 +234,21 @@ _MINE = _rx(r"my\s+(?:own\s+)?" + HOME_NOUNS, r"mine", r"home", r"my\s+family's\
 HOME_INVITE_MINE = True
 _MINE_INVITE = _rx(r"come\s+over", r"stop\s+by", r"drop\s+by", r"swing\s+by", r"come\s+round", r"come\s+by")
 _INVITE_VERBS = r"(?:come\s+over|stop\s+by|drop\s+by|swing\s+by|come\s+round|come\s+by)"
+_SELF_ADV = (
+    r"gladly|happily|easily|definitely|certainly|totally|always|quickly|soon|just|maybe|probably|surely|really|still|also|even|"
+    r"about\s+to|be\s+(?:sure|glad|happy|able)\s+to|try\s+and|"
+    r"going\s+to|gonna|wanna|want\s+to|like\s+to|love\s+to|try\s+to|need\s+to|have\s+to|plan\s+to|hoping\s+to|able\s+to"
+)
 _SELF_GOING = re.compile(
     r"\b(?:"
-    r"(?:i|we)(?:'ll|'d|'m|'ve|\s+(?:will|would|can|could|may|might|shall|should|am|are))?"
-    r"(?:\s+(?:gladly|happily|just|maybe|probably|surely|really|still|also|even|"
-    r"going\s+to|gonna|wanna|want\s+to|like\s+to|love\s+to|try\s+to|need\s+to|have\s+to|plan\s+to|hoping\s+to|able\s+to))*"
+    r"(?:i|we)(?:'ll|'d|'m|'ve|'re|\s+(?:will|would|can|could|may|might|shall|should|am|are|was|were))?"
+    r"(?:\s+(?:" + _SELF_ADV + r"))*"
     r"|"
-    r"(?:can|could|may|might|shall|should)\s+(?:i|we)(?:\s+(?:just|still|also|gladly))?"
+    r"(?:can|could|may|might|shall|should)\s+(?:i|we)(?:\s+(?:just|still|also|gladly|easily))?"
     r"|"
-    r"(?:let|want|allow|need|have)\s+(?:me|us)(?:\s+to)?"
+    r"(?:let|want|allow|need|have)\s+(?:me|us)(?:\s+(?:to|just|easily|quickly|still|also))*"
+    r"|"
+    r"let'?s(?:\s+(?:just|all))?"
     r")\s+" + _INVITE_VERBS + r"\b",
     re.I,
 )

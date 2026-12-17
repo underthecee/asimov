@@ -602,15 +602,16 @@ def declared_violations(events, start=0, carry=None):
                     if not (single or _declared_contract(events, e)):
                         out.append(f"event {e.id}: D6 delivery differs from its decision")
         elif e.kind == "receipt" and d["action"] == "settle" and e.parents:
-            dec = events[e.parents[0]] if type(e.parents[0]) is int and 0 <= e.parents[0] < e.id else None
+            dec = _e154_event(events, e.parents[0], e.id)
+            p1 = _e154_event(events, e.parents[1] if len(e.parents) >= 2 else None, e.id)
             if dec is not None and dec.kind == "declared":
                 if (not d["ok"] or pending.pop(dec.id, None) != "settle" or e.actor != dec.actor
-                        or d.get("to") != dec.data.get("to") or len(e.parents) < 2
-                        or events[e.parents[1]].kind not in ("kept", "mended")):
+                        or d.get("to") != dec.data.get("to") or p1 is None
+                        or p1.kind not in ("kept", "mended")):
                     out.append(f"event {e.id}: D7 invalid declared settle receipt")
         elif e.kind == "receipt" and d["action"] in ("give_food", "give_coin") and e.parents:
-            turn = events[e.parents[0]]
-            if turn.kind == "mind_turn" and "count" in turn.data and _field(turn, "count") is not None:
+            turn = _e154_event(events, e.parents[0], e.id)
+            if turn is not None and turn.kind == "mind_turn" and "count" in turn.data and _field(turn, "count") is not None:
                 k = _field(turn, "count")
                 if d["why"] == "started" or not d["ok"] and d["why"] in ("not in talk", "no target named", "no such person"):
                     continue
@@ -668,19 +669,19 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
     from .sim_typed import PLAIN_ACTS
     out = []
     filed = {e.parents[0] for e in events[start:] if e.kind == "ask"
-             and e.data.get("action") in ("sell_to", DEAL_QUOTE) and e.parents}
+             and e.data.get("action") in ("sell_to", DEAL_QUOTE) and e.parents and type(e.parents[0]) is int}
     for e in events[start:]:  # Steering 2026-12-11 04:03Z: a quote is spoken only where it is filed
-        mind = events[e.parents[0]] if e.kind == "reply" and e.parents else None
+        mind = _e154_event(events, e.parents[0], e.id) if e.kind == "reply" and e.parents else None
         if mind is not None and mind.kind == "mind_answer":
             quote = ((mind.data.get("typed") or {}).get("buy") or {}).get("quote")
             if quote and e.data.get("says") == quote and mind.id not in filed:
                 out.append(f"event {e.id}: a quote spoken that no sell_to ask holds")
     for e in events[start:]:  # two-step buy: a quote is the seller's yes to a line read as a buy, in its own words
         if e.kind == "ask" and e.data.get("action") == DEAL_QUOTE:
-            mind = events[e.parents[0]] if e.parents else None
+            mind = _e154_event(events, e.parents[0], e.id) if e.parents else None
             sale = ((mind.data.get("typed") or {}).get("buy") or {}) if mind is not None and mind.kind == "mind_answer" else {}
-            said = events[mind.parents[0]] if mind is not None and mind.parents else None
-            reading = events[mind.parents[1]] if mind is not None and len(mind.parents) == 2 and mind.parents[1] < mind.id else None
+            said = _e154_event(events, mind.parents[0], mind.id) if mind is not None and mind.parents else None
+            reading = _e154_event(events, mind.parents[1], mind.id) if mind is not None and len(mind.parents) == 2 else None
             quoted = (sale.get("move") == DEAL_MOVE
                       and sale.get("quote") == deal_quote_line(sale.get("gives", {}), sale.get("gets", {}))
                       and said is not None and said.kind == "said" and "move" not in said.data
@@ -697,7 +698,7 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
             continue
         if e.kind != "ask" or e.data.get("action") != "sell_to":
             continue
-        mind = events[e.parents[0]] if e.parents else None
+        mind = _e154_event(events, e.parents[0], e.id) if e.parents else None
         sale = ((mind.data.get("typed") or {}).get("buy") or {}) if mind is not None and mind.kind == "mind_answer" else {}
         if "interpret" in sale:
             quoted = (_interpreted_move(events, mind, sale) and sale.get("move") == BUY_MOVE
@@ -711,14 +712,15 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
                 or any(e.data.get(k) != sale.get(k) for k in ("price", "paid", "gift")) or not sale.get("quote"):
             out.append(f"event {e.id}: a quote that isn't the seller's yes to a line read as a buy")
         line = mind.parents[0] if mind is not None and mind.parents else None
-        if line is not None and any(x.kind == "mind_hands" and x.parents[:1] == [line] and x.actor == e.actor
-                                    and (x.data.get("read") or {}).get("act") in PLAIN_ACTS
-                                    for x in events[line:e.id]):  # Steering 2026-12-11 01:56Z
+        if type(line) is int and 0 <= line < e.id and any(
+                x.kind == "mind_hands" and x.parents[:1] == [line] and x.actor == e.actor
+                and (x.data.get("read") or {}).get("act") in PLAIN_ACTS
+                for x in events[line:e.id]):  # Steering 2026-12-11 01:56Z
             out.append(f"event {e.id}: a quote to a line the `hands` reading read as plain talk")
     for e in events[start:]:  # a quote's end with no sale (Talk._quote_settle): never after a said yes; "not together"
         if e.kind != "receipt" or e.data.get("action") not in ("sell_to", DEAL_QUOTE):  # only after a yes filed apart (mind thread
             continue  # 2026-12-11 20:23Z: such a yes settled as a failed sale, a deal citing a yes that went nowhere)
-        yes = next((events[p] for p in e.parents[1:] if isinstance(p, int) and 0 <= p < e.id
+        yes = next((events[p] for p in e.parents[1:] if type(p) is int and 0 <= p < e.id
                     and events[p].kind == "receipt" and events[p].data.get("action") == "agree"), None)
         if yes is not None and yes.data.get("ok"):
             out.append(f"event {e.id}: a quote its buyer said yes to ended with no sale")
@@ -734,6 +736,9 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
         if d["move"] == DEAL_MOVE:
             out += _dialogue_deal_violations(events, e, possessed)
             continue
+        if not all(type(p) is int and 0 <= p < e.id for p in e.parents):
+            out.append(f"event {e.id}: deal malformed parents {e.parents}")
+            continue
         typed = "typed" in d
         bought = typed and d["move"] == "wants_to_buy_food"  # buy-words: a typed line read as a buy
         said = next((events[p] for p in e.parents if events[p].kind == "said"), None)
@@ -746,7 +751,7 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
             if ask is None or yes is None or yes.id < ask.id or ask.actor != d["from"] or ask.data.get("to") != d["to"] \
                     or mind is not None:
                 out.append(f"event {e.id}: typed sale without the buyer's yes to the seller's quote")
-            mind = events[ask.parents[0]] if ask is not None and ask.parents else None
+            mind = _e154_event(events, ask.parents[0], ask.id) if ask is not None and ask.parents else None
             mind = mind if mind is not None and mind.kind == "mind_answer" else None
         if said is None or (("move" in said.data or d["move"] not in ("asks_food", "wants_to_buy_food")) if typed
                             else said.data.get("move") != d["move"]):
@@ -776,7 +781,8 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
             # toward the price, up to the price, and the sale moves the rest: re-derived here from the gift itself
             gift = next((g for g in events[said.id + 1:mind.id] if g.kind == "receipt" and g.actor == d["to"]
                          and g.data.get("action") == "give_coin" and g.data.get("ok") and g.data.get("to") == d["from"]
-                         and g.parents and events[g.parents[0]].kind == "mind_hands"
+                         and g.parents and type(g.parents[0]) is int and 0 <= g.parents[0] < g.id
+                         and events[g.parents[0]].kind == "mind_hands"
                          and events[g.parents[0]].parents[:1] == [said.id]), None) if said is not None else None
             paid = min(sale.get("price", 0), gift.data["coin"] - gift.data.get("pays", 0)) if gift is not None else 0
             # (player symmetry: coin of that line paid toward a debt the body owed the seller counts toward no price)
@@ -805,7 +811,11 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
         sale = e.data.get("deal") or {} if e.kind == "mind_answer" else {}
         if sale.get("move") != "wants_to_buy_food" or "gift" not in sale or "typed" not in e.data:
             continue
-        gift, after = events[sale["gift"]], []
+        gift = _e154_event(events, sale["gift"], e.id)
+        if gift is None:
+            out.append(f"event {e.id}: a line read as a buy bought nothing and cites invalid gift {sale['gift']!r}")
+            continue
+        after = []
         for x in events[e.id + 1:]:  # the answer's own commit: its reply, its deal, the hand-back
             if x.tick != e.tick:
                 break
@@ -1113,6 +1123,8 @@ def _offer_deal_violations(events: list[Event], e: Event) -> list[str]:
 def _dialogue_deal_violations(events: list[Event], e: Event, possessed=None) -> list[str]:
     """Universal dialogue deal: settled only from a `deal_quote` ask after an `agree` receipt by the player."""
     d, out = e.data, []
+    if not all(type(p) is int and 0 <= p < e.id for p in e.parents):
+        return [f"event {e.id}: deal malformed parents {e.parents}"]
     cited = [events[p] for p in e.parents]
     goods = tuple((events[0].data["population"].get("stakes", {}).get("goods") or {}).get("items", ()))
     sides_ok = (offer_side_ok(d.get("gives"), goods) and offer_side_ok(d.get("gets"), goods)
@@ -1127,7 +1139,7 @@ def _dialogue_deal_violations(events: list[Event], e: Event, possessed=None) -> 
             or ask is None or yes is None or yes.id < ask.id or ask.actor != d["to"] or ask.data.get("to") != d["from"] \
             or ask.data.get("gives") != d["gives"] or ask.data.get("gets") != d["gets"]:
         out.append(f"event {e.id}: dialogue deal without the buyer's yes to the villager's deal_quote")
-    mind = events[ask.parents[0]] if ask is not None and ask.parents else None
+    mind = _e154_event(events, ask.parents[0], ask.id) if ask is not None and ask.parents else None
     mind = mind if mind is not None and mind.kind == "mind_answer" else None
     basis = (mind.data.get("deal") or {}) if mind is not None else {}
     if mind is None or mind.actor != d["to"] or mind.data.get("offered") != ["yes"] or "withheld" in basis \
@@ -1655,13 +1667,13 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
     that hour never ends (_free_log)."""
     out = []
     whose, body, order = {}, None, 0  # by event id: whether a player held its actor, and for how long with no order
-    if any(e.kind in ("kept", "breach", "missed") for e in events[start:]):
+    if any(e.kind in ("kept", "breach", "missed", "mended") for e in events[start:]):
         for e in events:
             if e.kind in ("possess", "release"):
                 body, order = (e.data.get("agent"), e.tick) if e.kind == "possess" else (None, order)
             elif e.kind == "act" and e.origin == "player":
                 order = e.tick
-            elif e.id >= start and e.kind in ("kept", "breach", "missed"):
+            elif e.id >= start and e.kind in ("kept", "breach", "missed", "mended"):
                 whose[e.id] = (body == e.actor, e.tick - order < IDLE_TICKS or _free_log(events))
     for e in events[start:]:
         d = e.data
@@ -1891,6 +1903,11 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
                 out.append(f"event {e.id}: {e.kind} {d}")
             elif e.kind == "breach":
                 expected = _voids(events, e, con)
+                held_b, _ = whose[e.id]
+                own_b = held_b and con.actor == e.actor and not con.data.get("proposed") and "declared" not in con.data
+                met_b = c.get("mine") == 1 or (c.get("tw") is not None and c["kind"] == "come")
+                if own_b and not met_b and d.get("mend"):
+                    out.append(f"event {e.id}: breach sets mend on a player's own word")
                 if ("voids" in d and type(d["voids"]) is not int) or d.get("voids") != expected:
                     out.append(f"event {e.id}: a breach that voids {d.get('voids')!r}, where the player's open half is "
                                f"{expected}")
@@ -1949,7 +1966,15 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
                 cfg = events[0].data.get("population", {}).get("stakes", {}).get("contracts") if events else None
                 days = {**CONTRACT_DEFAULTS, **(cfg or {})}["mend_days"]
                 walk = events[e.parents[-1]] if len(e.parents) == 2 else None
-                if b.data.get("mend") != 1 or not b.tick < e.tick <= b.tick + days * TICKS_PER_DAY \
+                held_m, fresh_m = whose[e.id]
+                con_m = _e154_event(events, b.parents[0], b.id) if b.parents else None
+                cl_m = con_m.data["clauses"][b.data["clause"]] if con_m is not None and con_m.kind == "contract" \
+                    and type(b.data.get("clause")) is int and 0 <= b.data["clause"] < len(con_m.data.get("clauses", ())) \
+                    else {}
+                met_m = cl_m.get("mine") == 1 or (cl_m.get("tw") is not None and cl_m["kind"] == "come")
+                if held_m and fresh_m and not met_m:
+                    out.append(f"event {e.id}: mended by rule where the breach was the player's to settle")
+                elif b.data.get("mend") != 1 or not b.tick < e.tick <= b.tick + days * TICKS_PER_DAY \
                         or (walk is not None and (walk.actor != e.actor or walk.data.get("breach") != b.id
                                                   or walk.id >= e.id)):
                     out.append(f"event {e.id}: mended by rule {d}")
@@ -2268,7 +2293,7 @@ def _e154_relay_violations(events: list[Event], start: int = 0) -> list[str]:
                     rl_cfg = pop.get("stakes", {}).get("relay") or {}
                     pop_agents = pop.get("agents", [])
                     said_ev = events[said]
-                    if rl_cfg.get("come"):
+                    if pop.get("stakes", {}).get("relay") is not None:
                         conv_cands, direct_cands, direct_unique = set(), set(), set()
                         cur_tick = said_ev.tick
                         for s in reversed(events[:said_ev.id + 1]):
@@ -2289,10 +2314,10 @@ def _e154_relay_violations(events: list[Event], start: int = 0) -> list[str]:
                                     direct_cands = cands
                                     direct_unique = {next(iter(g - {x.actor, s.actor})) for g in grps
                                                      if len(g - {x.actor, s.actor}) == 1}
-                        allowed = direct_cands if direct_cands else conv_cands
+                        allowed = direct_cands if direct_cands else (conv_cands if rl_cfg.get("come") else None)
                         offered_tell = ans.data.get("tell")
-                        if d.get("to") not in allowed or (isinstance(offered_tell, list)
-                                                          and d.get("to") not in offered_tell):
+                        if (allowed is not None and d.get("to") not in allowed) or (
+                                isinstance(offered_tell, list) and d.get("to") not in offered_tell):
                             out.append(f"event {x.id}: `tell` (event {x.id}) names {d.get('to')}, whom"
                                        f" the line did not offer")
                         elif d.get("to") in direct_unique and len(direct_cands) <= 3 and line != said_ev.id:
@@ -2899,26 +2924,106 @@ def _hands_gift(h: Event):
 
 
 def _e155_awake_together(events: list[Event], upto: int, a_id: int, b_id: int) -> bool:
-    """Engine 155: whether both agents are awake at the same place just before event `upto`."""
+    """Engine 155: whether both agents are awake at the same place (or within REACH via Bodies) just before `upto`."""
     if not events or events[0].kind != "genesis":
         return False
     pop = events[0].data["population"]
+    wmap = events[0].data.get("map")
     homes = {i: pop["families"][pop["agents"][i]["family"]]["home"] for i in (a_id, b_id)}
     asleep, where = {a_id: True, b_id: True}, dict(homes)
+    held, cur_tick, f = None, 0, 0
+    routes, at, working, sources_list, src = {}, {}, set(), [], {}
     for e in events[1:upto]:
-        if e.actor not in homes:
+        if e.tick != cur_tick:
+            cur_tick, f = e.tick, 0
+        d, a = e.data, e.actor
+        if e.kind == "possess":
+            held = d.get("agent")
+        elif e.kind == "release":
+            held = None
+        elif e.kind == "act" and e.origin == "player":
+            f = d.get("f", 0)
+        elif e.kind == "sources":
+            sources_list = d.get("sources", [])
+        if a not in homes:
             continue
         if e.kind == "wake":
-            asleep[e.actor] = False
-            where[e.actor] = e.data.get("place", where[e.actor])
+            asleep[a] = False
+            where[a] = d.get("place", where[a])
+            routes.pop(a, None)
         elif e.kind == "sleep":
-            asleep[e.actor] = True
-            where[e.actor] = homes[e.actor]
+            asleep[a] = True
+            where[a] = homes[a]
+            routes.pop(a, None)
         elif e.kind == "activity":
-            where[e.actor] = e.data["place"] if e.data.get("arrive", e.tick) == e.tick else None
-        elif e.kind in ("arrive", "moved"):
-            where[e.actor] = e.data["place"]
-    return not asleep[a_id] and not asleep[b_id] and where[a_id] is not None and where[a_id] == where[b_id]
+            (working.add if d.get("activity") == "work" else working.discard)(a)
+            r = routes.get(a)
+            if d.get("place") != (r["to"] if r else where.get(a)):
+                at.pop(a, None)
+            if d.get("arrive", e.tick) == e.tick:
+                where[a] = d["place"]
+                routes.pop(a, None)
+            else:
+                where[a] = None
+                if "from" in d:
+                    routes[a] = {"from": d["from"], "to": d["place"], "depart": e.tick}
+        elif e.kind == "halt":
+            routes[a] = {"from": d["pos"], "to": d["place"], "depart": d["depart"]}
+        elif e.kind == "arrive":
+            where[a] = d["place"]
+            routes.pop(a, None)
+        elif e.kind == "moved":
+            where[a] = d["place"]
+            routes.pop(a, None)
+            at[a] = list(d["pos"])
+        elif e.kind == "took_up":
+            src[a] = d.get("source")
+        elif e.kind == "left":
+            src.pop(a, None)
+    if upto < len(events) and events[upto].tick != cur_tick:
+        cur_tick, f = events[upto].tick, 0
+    if asleep[a_id] or asleep[b_id]:
+        return False
+    if where[a_id] is not None and where[b_id] is not None:
+        return where[a_id] == where[b_id]
+    if not wmap or held not in (a_id, b_id):
+        return False
+    goods_cfg = pop.get("stakes", {}).get("goods") or {}
+    kinds = (goods_cfg.get("work") or {}).get("sources", {})
+    side = bool(goods_cfg.get("side") and goods_cfg.get("work"))
+
+    def _tile(aid: int):
+        if aid in routes:
+            r = routes[aid]
+            return tile_at(r, wmap["places"][r["to"]]["anchor"], (cur_tick - 1) * SUB + f, SUB)
+        if aid in at:
+            return at[aid]
+        if where[aid] is not None:
+            return slot(own_tiles(wmap, where[aid]), aid)
+        return None
+
+    def _stands(aid: int) -> list[list[int]]:
+        t0 = _tile(aid)
+        if t0 is None:
+            return []
+        tiles = [t0]
+        if aid != held and aid in working and aid not in routes and aid not in at and sources_list:
+            role = pop["agents"][aid]["role"]
+            kind_a = next((k for k, row in sorted(kinds.items()) if row["job"] == role), None)
+            for sr in sources_list:
+                place_s = place_at(wmap, sr["at"])
+                if place_s is None or place_s != where.get(aid):
+                    continue
+                if (sr["id"] == src.get(aid)) if side else (sr["kind"] == kind_a):
+                    for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                        beside = [sr["at"][0] + dx, sr["at"][1] + dy]
+                        spot = beside if place_at(wmap, beside) == place_s else list(sr["at"])
+                        if spot not in tiles:
+                            tiles.append(spot)
+        return tiles
+
+    sa, sb = _stands(a_id), _stands(b_id)
+    return bool(sa and sb and all(near(xa, xb, REACH) for xa in sa for xb in sb))
 
 
 def _e154_ask_settled(events: list[Event], k: Event, cit: dict, nodes: dict) -> list[tuple]:
@@ -3264,6 +3369,9 @@ def _engine_154_violations(events: list[Event], start: int = 0) -> list[str]:
                                 interps.append(m)
                                 seen_m.add(m.id)
         if interps:
+            pop = events[0].data["population"]
+            counts = set(COUNTS) | set((pop.get("stakes", {}).get("goods") or {}).get("items", ()))
+            c_cfg = {**CONTRACT_DEFAULTS, **(pop.get("stakes", {}).get("contracts") or {})}
             min_lo = min((m.data.get("line") if type(m.data.get("line")) is int and 0 <= m.data.get("line") < m.id else m.id)
                          for m in interps)
             unheld_by_pair = {(x.parents[0], x.parents[1]): x for x in events[min_lo:]
@@ -3290,12 +3398,51 @@ def _engine_154_violations(events: list[Event], start: int = 0) -> list[str]:
                         must = True
                     elif is_price_inquiry(rd, text):
                         must = False
-                    elif rd.get("sure") == "clear" and rd.get("act") == "gives":
-                        what = rd.get("what", "")
-                        if what not in m.data.get("tapped", ()) and is_trade_payment(rd, text, owes_what=False):
-                            if is_trade_payment(rd, text, owes_what=_e155_owes_good(
-                                    events, m.id, line.actor, m.actor, what)):
-                                must = True
+                    elif rd.get("sure") == "clear" and rd.get("act") in ("asks", "gives", *DEAL_ACTS):
+                        act = m.data.get("act") or {}
+                        if rd["act"] == "gives":
+                            what = rd.get("what", "")
+                            if what not in m.data.get("tapped", ()) and is_trade_payment(rd, text, owes_what=False):
+                                if is_trade_payment(rd, text, owes_what=_e155_owes_good(
+                                        events, m.id, line.actor, m.actor, what)):
+                                    must = True
+                            if not must:
+                                gift = typed_gift(m)
+                                if gift and talk.get("hands"):
+                                    if gift[0] not in m.data.get("tapped", ()) and gift[0] not in ("food", "coin") \
+                                            and gift[0] not in counts:
+                                        must = True
+                                else:
+                                    must = True
+                        elif rd["act"] in DEAL_ACTS:
+                            is_buy_food = (act.get("act") == "offers_buy" and act.get("by") == "listener"
+                                           and act.get("what") == "food" and act.get("count") == "1"
+                                           and act.get("back") == "coin" and act.get("when") == "now")
+                            if not is_buy_food:
+                                sides = deal_sides(act) if act.get("act") in DEAL_ACTS else None
+                                if sides is None or not (set(sides[0]) <= counts and set(sides[1]) <= counts):
+                                    must = True
+                        else:  # rd["act"] == "asks"
+                            sale = bool(talk.get("buy") and buy_words(text))
+                            if act.get("act") == "offers_buy":
+                                is_buy_food = (act.get("by") == "listener" and act.get("what") == "food"
+                                               and act.get("count") == "1" and act.get("back") == "coin"
+                                               and act.get("when") == "now")
+                                if not is_buy_food:
+                                    sides = deal_sides(act)
+                                    if sides is None or not (set(sides[0]) <= counts and set(sides[1]) <= counts):
+                                        must = True
+                            else:
+                                expected = from_move("asks_food")
+                                if talk.get("declare") and not sale:
+                                    n = act.get("count", "")
+                                    if isinstance(n, str) and n.isdigit() and 1 <= int(n) <= min(3, c_cfg["max_food"]):
+                                        expected = {**expected, "count": n}
+                                if act != expected:
+                                    if not (talk.get("declare") and act.get("act") == "asks"
+                                            and act.get("by") == "listener" and act.get("when") == "now"
+                                            and _e155_owes_good(events, m.id, m.actor, line.actor, act.get("what", ""))):
+                                        must = True
                     elif not rd or (rd.get("sure") == "unsure" and rd.get("act") in (
                             "promises", "proposes", "asks", "gives", *DEAL_ACTS)):
                         must = True
@@ -3738,8 +3885,9 @@ def free_violations(sim: Sim, start: int = 0) -> list[str]:
 def _tw_released(events, line: Event, upto: int) -> bool:
     """two-way: whether the hold the player's line was said under (its `said` cites the act, the act its possess) was
     released before event `upto`. A possess while a body is held releases it first, so every hold ends in a release."""
-    act = events[line.parents[0]] if line.parents else None
-    hold = act.parents[0] if act is not None and act.kind == "act" and act.origin == "player" and act.parents else None
+    act = _e154_event(events, line.parents[0], line.id) if line.parents else None
+    hold = (act.parents[0] if act is not None and act.kind == "act" and act.origin == "player"
+            and act.parents and type(act.parents[0]) is int and 0 <= act.parents[0] < act.id else None)
     return hold is None or any(x.kind == "release" and x.parents and x.parents[0] == hold
                                for x in events[line.id + 1:upto])
 
@@ -4100,7 +4248,7 @@ class _PlanSteps:
             if k != "receipt" or d["action"] != "turn" or d["ok"] or e.parents != [p, r["res"].id] or "file" in r:
                 return "mechanical act on a reserved step"
             r["result"] = e
-        elif k in ("receipt", "ask", "meet") and p is not None and 0 <= p < e.id and events[p].kind == "intent_set" \
+        elif k in ("receipt", "ask", "meet") and type(p) is int and 0 <= p < e.id and events[p].kind == "intent_set" \
                 and named(a) and self.player != a and (k != "receipt" or d.get("action") in PERSON_STEPS):
             return "person step bypassed its turn"
         self.debts.see(e)
@@ -4760,7 +4908,7 @@ def feel_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> list
         if e.kind != "life" or "feel" not in d:
             continue
         a, f, who, by, why = e.actor, d["feel"], d.get("who"), d.get("by"), d.get("why")
-        src = events[e.parents[0]] if e.parents and 0 <= e.parents[0] < e.id else None
+        src = _e154_event(events, e.parents[0], e.id) if e.parents else None
         t = agents[a]
         ok = named(a) and isinstance(by, int)
         if ok and f == "trust":
@@ -4988,26 +5136,28 @@ def come_violations(events: list[Event], start: int = 0) -> list[str]:
     for e in events[start:]:
         d = e.data
         if e.kind == "come":
-            told = events[e.parents[0]] if e.parents else None
-            tell = events[told.parents[-1]] if told is not None and told.kind == "told" and told.parents else None
+            told = _e154_event(events, e.parents[0], e.id) if e.parents else None
+            tell = _e154_event(events, told.parents[-1], told.id) if told is not None and told.kind == "told" and told.parents else None
             ok = (tell is not None and tell.kind == "tell" and tell.data.get("ask") == COME_ASK
                   and told.data["to"] == e.actor and tell.data["for"] == d["to"] != e.actor
                   and type(d["roll"]) is int and type(d["limit"]) is int and 0 <= d["roll"] < d["limit"] <= 1000)
             if not ok or any(x.kind == "come" and x.data["stream"] == d["stream"] for x in events[:e.id]):
                 out.append(f"event {e.id}: come {d}" + ("" if ok else f" on {told and told.kind}"))
         elif e.kind in ("come_due", "came", "come_lapsed"):
-            c = events[e.parents[-1 if e.kind == "came" else 0]] if e.parents else None
+            c = _e154_event(events, e.parents[-1 if e.kind == "came" else 0], e.id) if e.parents else None
             ok = c is not None and c.kind == "come" and c.actor == e.actor and c.data["to"] == d["to"]
             ended = ok and [x.id for x in events[c.id:e.id] if x.kind in ("came", "come_lapsed")
-                            and x.parents[-1 if x.kind == "came" else 0] == c.id]
+                            and x.parents and x.parents[-1 if x.kind == "came" else 0] == c.id]
             if not ok or ended:
                 out.append(f"event {e.id}: {e.kind} {d} on no open request" + (f", ended at {ended}" if ended else ""))
                 continue
             if (e.kind == "come_due" and bodies[e.id] == e.actor) or e.id in fresh:
                 out.append(f"event {e.id}: an errand walked by a player's body")
-            if e.kind == "came" and not (events[e.parents[0]].kind == "come_due" and events[e.parents[0]].parents[0] == c.id):
-                out.append(f"event {e.id}: came on {events[e.parents[0]].kind}")
-            if e.kind == "came" and set(d) != {"to", "via"} or e.kind == "came" and d["via"] != events[c.parents[0]].actor:
+            p0 = _e154_event(events, e.parents[0], e.id) if e.parents else None
+            if e.kind == "came" and (p0 is None or p0.kind != "come_due" or p0.parents[:1] != [c.id]):
+                out.append(f"event {e.id}: came on {p0 and p0.kind}")
+            c0 = _e154_event(events, c.parents[0], c.id) if c.parents else None
+            if e.kind == "came" and (set(d) != {"to", "via"} or c0 is None or d["via"] != c0.actor):
                 out.append(f"event {e.id}: came {d}, not through the one who told it")  # relay-3b (D)
             if e.kind == "come_lapsed" and e.tick - c.tick < TICKS_PER_DAY:
                 out.append(f"event {e.id}: a request lapsed {e.tick - c.tick} ticks after its yes")
@@ -5046,12 +5196,12 @@ def relay_violations(events: list[Event], start: int = 0, possessed=None) -> lis
     for e in events[start:]:
         d = e.data
         if e.kind == "tell":
-            src = events[e.parents[0]]
-            ok = (d["to"] not in (e.actor, d["for"]) and d["for"] != e.actor and e.parents[-1] == d["claim"]
+            src = _e154_event(events, e.parents[0], e.id) if e.parents else None
+            ok = (src is not None and d["to"] not in (e.actor, d["for"]) and d["for"] != e.actor and e.parents[-1] == d["claim"]
                   and (src.data.get("tell") == d["to"] and src.data["with"] == d["for"] if src.kind == "reply"
                        else src.origin == "mind") and src.actor == e.actor)
             if not ok:
-                out.append(f"event {e.id}: tell {d} on {src.kind} {src.data}")
+                out.append(f"event {e.id}: tell {d} on {src and src.kind} {src and src.data}")
             if cap is not None:
                 mine = [x for x in events[:e.id] if x.kind == "tell" and x.actor == e.actor and x.data["for"] == d["for"]]
                 on = [sum(x.data["day"] == day for x in mine) for day in range(e.tick // TICKS_PER_DAY, d["day"] + 1)]
@@ -5061,13 +5211,14 @@ def relay_violations(events: list[Event], start: int = 0, possessed=None) -> lis
                 if most is not None and sum(x.id not in ended for x in mine) >= most:
                     out.append(f"event {e.id}: tell {d} taken with {most} open already")
         elif e.kind in ("tell_due", "told", "lapsed"):
-            t = events[e.parents[-1]]
-            ok = t.kind == "tell" and t.actor == e.actor and t.data["to"] == d["to"] and t.data["for"] == d["for"]
-            ended = [x.id for x in events[t.id:e.id] if x.kind in ("told", "lapsed") and x.parents[-1] == t.id]
+            t = _e154_event(events, e.parents[-1], e.id) if e.parents else None
+            ok = t is not None and t.kind == "tell" and t.actor == e.actor and t.data["to"] == d["to"] and t.data["for"] == d["for"]
+            ended = [x.id for x in events[t.id:e.id] if x.kind in ("told", "lapsed")
+                     and x.parents and x.parents[-1] == t.id] if ok else []
             late = ok and e.tick - max(t.tick, t.data["day"] * TICKS_PER_DAY) < TICKS_PER_DAY
             if not ok or ended or (e.kind == "lapsed" and late) or (
                     ok and e.kind == "tell_due" and e.tick // TICKS_PER_DAY < t.data["day"]):
-                out.append(f"event {e.id}: {e.kind} {d} on {t.kind} {t.data}" + (f", ended at {ended}" if ended else ""))
+                out.append(f"event {e.id}: {e.kind} {d} on {t and t.kind} {t and t.data}" + (f", ended at {ended}" if ended else ""))
             if e.kind == "told" and bodies[e.id] is not None and bodies[e.id] in (e.actor, d["to"]):
                 out.append(f"event {e.id}: a claim told by a player's body, or to it")
         elif e.kind == "talk" and "claims" in d:
@@ -5525,7 +5676,7 @@ def typed_violations(sim: Sim, start: int = 0, taps: Taps | None = None, inv_bef
     events, out = sim.events, []
     talk = sim._talk_params()
     unified = talk["acts"] and talk["sayback"]
-    lines = {}
+    lines, gift_readings = {}, []
     taps = Taps() if taps is None and (start == 0 or unified) else taps
     for e in events[taps.n:start] if taps is not None else ():  # steps taken beside the Checker
         taps.see(e, events)
@@ -5542,6 +5693,43 @@ def typed_violations(sim: Sim, start: int = 0, taps: Taps | None = None, inv_bef
                 prior = taps.lines.get(e.parents[0]) if talk["hands"] else None
                 if d.get("tapped") != prior:
                     out.append(f"event {e.id}: a reading whose `tapped` isn't what a chip last handed {e.actor}")
+        if talk["hands"] and (e.kind == "mind_hands" or (direct and talk.get("twoway") and sim._contract_params() is not None)):
+            tg = typed_gift(e)
+            if tg is not None:
+                what_g, body_g = tg[0], d.get("with", d.get("speaker"))
+                if what_g not in d.get("tapped", ()) and (what_g in GIVES or what_g in sim._counts()) \
+                        and type(body_g) is int and _e154_held(events, body_g, e.id):
+                    gift_readings.append(e)
+        if e.kind == "deal" and d.get("move") == "offer" and d.get("ok") is True and d.get("gets") == {} and e.parents:
+            m_src = _e154_event(events, e.parents[0], e.id)
+            if m_src is not None and m_src.kind == "mind_interpret":
+                tg = typed_gift(m_src)
+                if tg is not None and tg[1] == "all" and m_src.id >= start:
+                    what_g, body_g = tg[0], m_src.data.get("with", m_src.data.get("speaker"))
+                    have_g = _inv_at(inv_before, events, start, m_src.id, body_g, what_g, price_before=price_before)
+                    handed_g = (d.get("gives") or {}).get(what_g)
+                    if have_g is not None:
+                        if len(e.parents) == 1:
+                            if type(handed_g) is not int or handed_g != have_g:
+                                out.append(f"event {e.id}: count='all' deal {handed_g!r} != {have_g} held before {m_src.id}")
+                        else:
+                            moved_g = sum((_e155_moved(events, w) or {}).get(what_g, 0)
+                                          for p in e.parents[1:]
+                                          if (w := _e154_event(events, p, e.id)) is not None)
+                            if type(handed_g) is not int or moved_g + handed_g != have_g:
+                                out.append(f"event {e.id}: count='all' surplus deal {moved_g}+{handed_g!r} != {have_g}")
+        if e.kind == "receipt" and d.get("action") in ("give_food", "give_coin", "offer"):
+            p0 = _e154_event(events, e.parents[0] if e.parents else None, e.id)
+            if p0 is not None and p0.kind == "act" and p0.data.get("action") != d["action"]:
+                out.append(f"event {e.id}: {d['action']} receipt cites mismatched act {p0.id} ({p0.data.get('action')})")
+                continue
+            if d["action"] == "offer" and (p0 is None or p0.kind not in ("act", "mind_interpret")):
+                out.append(f"event {e.id}: offer receipt cites invalid parent {e.parents[:1]}")
+                continue
+            if p0 is not None and p0.kind in ("said", "possess", "release", "wake", "sleep",
+                                              "activity", "arrive", "moved", "halt"):
+                out.append(f"event {e.id}: {d['action']} receipt cites non-source event {p0.id} ({p0.kind})")
+                continue
         if direct:
             said = _e154_event(events, e.parents[0] if len(e.parents) == 1 else None, e.id)
             if said is None or said.kind != "said" or type(d.get("line")) is not int or e.parents != [d["line"]] \
@@ -5648,6 +5836,14 @@ def typed_violations(sim: Sim, start: int = 0, taps: Taps | None = None, inv_bef
                     and (later or sim._settle_what(sim.state["agents"][body], to) != {what: d[what]})
         if not ok:
             out.append(f"event {e.id}: {d['action']} sent by reading {m.id}, which read {read}")
+    if gift_readings:
+        receipt_srcs = {x.parents[0] for x in events[start:] if x.kind == "receipt"
+                        and x.parents and type(x.parents[0]) is int}
+        unheld_srcs = {p for x in events[start:] if x.kind == "unheld"
+                       for p in x.parents if type(p) is int}
+        for gm in gift_readings:
+            if gm.id not in receipt_srcs and gm.id not in unheld_srcs:
+                out.append(f"event {gm.id}: typed gift reading has no receipt or unheld")
     deals_on = bool(talk["acts"] and talk["sayback"] and talk["buy"])
     for line, rs in lines.items():
         pair_ok = (deals_on and len(rs) == 2 and rs[0].kind == "mind_yesno"

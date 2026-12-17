@@ -298,14 +298,15 @@ def interpret_schema(where: list[str], *, legacy=False, deals=False) -> dict:
 
 _MONEY_OBJ = (
     r"(?:\s+(?:me|us|him|her|them|you))?"
-    r"(?:\s+(?:a|an|any|one|single|the|\d+))?"
-    r"(?:\s+(?:single|extra))?"
-    r"(?:\s+(?:coins?|coppers?|silver|gold|money|brass|cents?|penny|pence|price|fees?|charges?|cost))?"
+    r"(?:\s+(?:a|an|any|the|few|some|much|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+))?"
+    r"(?:\s+(?:single|extra|more|gold|silver|copper|brass)){0,2}"
+    r"(?:\s+(?:coins?|coppers?|silver|gold|money|brass|cents?|penny|pence|dime|price|fees?|charges?|cost|thing|anything|nothing))?"
 )
 _FREE_NEGATE_RE = re.compile(
-    r"\b(?:(?:no\s+need\s+to|(?:don'?t|do\s+not|need\s+not|never)(?:\s+(?:need|have)\s+to)?)\s+pay" + _MONEY_OBJ + r"|"
-    r"(?:won'?t|will\s+not|don'?t|do\s+not|not)\s+charg(?:e|ing)" + _MONEY_OBJ + r"|"
-    r"nothing\s+to\s+pay|without\s+paying" + _MONEY_OBJ + r"|"
+    r"\b(?:(?:no\s+need\s+to|(?:don'?t|do\s+not|need\s+not|never|won'?t|will\s+not)(?:\s+(?:need|have)\s+to)?)\s+pay" + _MONEY_OBJ + r"|"
+    r"(?:won'?t|will\s+not|doesn'?t|does\s+not|don'?t|do\s+not|not|never)\s+charg(?:e|ing)" + _MONEY_OBJ + r"|"
+    r"(?:won'?t|will\s+not|doesn'?t|does\s+not|don'?t|do\s+not|never)\s+cost" + _MONEY_OBJ + r"|"
+    r"costs?\s+nothing|nothing\s+to\s+pay|without\s+paying" + _MONEY_OBJ + r"|"
     r"(?:at\s+)?no\s+(?:payment|charge|coins?|price|fees?|cost)(?:\s+(?:needed|required))?|"
     r"(?<!not\s)(?:for\s+free|free\s+of\s+charge|no\s+charge|on\s+the\s+house))\b",
     re.IGNORECASE,

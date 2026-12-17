@@ -7,8 +7,9 @@ import pytest
 from asiimov import interpret, persist, sim_deals
 from asiimov.events import Event
 from asiimov.interpret import NO_PLACE
-from asiimov.invariants import (Checker, contract_violations, deal_violations, log_violations, paid_violations,
-                                promise_violations, release_violations, typed_violations, voice_violations)
+from asiimov.invariants import (Checker, come_violations, contract_violations, deal_violations, feel_violations,
+                                log_violations, paid_violations, promise_violations, relay_violations,
+                                release_violations, typed_violations, voice_violations, wants_violations)
 from asiimov.replay import replay
 from asiimov.sim import ENGINE_VERSION
 from asiimov.world import core_v2_stakes
@@ -595,3 +596,148 @@ def test_malformed_unheld_line_and_parents_never_crash_invariants(tmp_path):
     es[mi.id].data["line"] = float(mi.data["line"])
     es[mi.id].data.pop("read", None)
     assert promise_violations(es)
+
+
+def test_rule_mended_on_held_body_and_forged_breach_mend_fail(tmp_path):
+    """Astra 1 + Opus Note 1: rule-based mended on held own-word breach and forged breach.mend=1 fail checks."""
+    p = Play(tmp_path / "rule_mend", 11, 0)
+    con = p.promise("wood", 1)
+    p.past_due(con)
+    breach, = of(p.sim.events[con.id + 1:], "breach")
+    # Breach itself must not set mend on a player's own non-come clause
+    import copy
+    es_b = copy.deepcopy(p.sim.events)
+    es_b[breach.id].data["mend"] = 1
+    assert promise_violations(es_b) and promise_violations(es_b, start=breach.id)
+
+    # Full Astra 1 repro: mend=1, offer 2 wood, convert mended to rule [breach.id] and deal/receipt to 2-wood gift
+    acts = [{"kind": "act", "action": "offer", "target": 0, "give": {"wood": 2}, "want": {}}]
+    p.check.before(acts)
+    n0 = len(p.sim.events)
+    p.sim.step(acts)
+    breach.data["mend"] = 1
+    off_act, = of(p.sim.events[n0:], "act")
+    mended_ev, = of(p.sim.events[n0:], "mended")
+    deal_ev, = of(p.sim.events[n0:], "deal")
+    rec_ev, = of(p.sim.events[n0:], "receipt")
+    mended_ev.parents = [breach.id]
+    deal_ev.data["gives"] = {"wood": 2}
+    deal_ev.parents = [off_act.id]
+    rec_ev.data = {"action": "offer", "ok": True, "why": "gave", "to": 0}
+    rec_ev.parents = [off_act.id, deal_ev.id]
+    assert promise_violations(p.sim.events) and promise_violations(p.sim.events, start=mended_ev.id)
+    assert p.check.after()
+
+
+def test_count_all_reparented_receipt_and_malformed_settle_parents_fail(tmp_path):
+    """Astra 2 & 3 + Opus Note 4: reparented count='all' receipts fail; malformed parents never crash."""
+    import copy
+
+    # Astra 2: wood -> settle/offer deal inflated, food/coin -> receipt inflated, receipt reparented to say act
+    pw = Play(tmp_path / "r2_wood", 11, 0)
+    pw.promise("wood", 1)
+    lw = "Take all my wood."
+    pw.sim.mind.interprets[lw] = _deal_read("gives", what="wood", count="all")
+    acts = [{"kind": "act", "action": "say", "target": 0, "text": lw}]
+    pw.check.before(acts)
+    n0 = len(pw.sim.events)
+    pw.sim.step(acts)
+    say_act, = of(pw.sim.events[n0:], "act")
+    rec, = [r for r in of(pw.sim.events[n0:], "receipt") if r.data.get("action") in ("settle", "offer")]
+    of(pw.sim.events[n0:], "deal")[0].data["gives"]["wood"] += 10
+    rec.parents[0] = say_act.id
+    assert pw.check.after() and typed_violations(pw.sim)
+
+    pw_gift = Play(tmp_path / "r2_wood_gift", 11, 0)
+    pw_gift.sim.mind.interprets[lw] = _deal_read("gives", what="wood", count="all")
+    acts_g = [{"kind": "act", "action": "say", "target": 0, "text": lw}]
+    pw_gift.check.before(acts_g)
+    n0 = len(pw_gift.sim.events)
+    pw_gift.sim.step(acts_g)
+    say_act_g, = of(pw_gift.sim.events[n0:], "act")
+    rec_g, = [r for r in of(pw_gift.sim.events[n0:], "receipt") if r.data.get("action") == "offer"]
+    of(pw_gift.sim.events[n0:], "deal")[0].data["gives"]["wood"] += 10
+    rec_g.parents[0] = say_act_g.id
+    assert pw_gift.check.after() and typed_violations(pw_gift.sim)
+
+    for good in ("food", "coin"):
+        pg = Play(tmp_path / f"r2_{good}", 11, 0)
+        line = f"Take all my {good}."
+        pg.sim.mind.interprets[line] = _deal_read("gives", what=good, count="all")
+        acts = [{"kind": "act", "action": "say", "target": 0, "text": line}]
+        pg.check.before(acts)
+        n0 = len(pg.sim.events)
+        pg.sim.step(acts)
+        say_act, = of(pg.sim.events[n0:], "act")
+        rec, = [r for r in of(pg.sim.events[n0:], "receipt") if r.data.get("action") == f"give_{good}"]
+        rec.data[good] += 10
+        rec.parents[0] = say_act.id
+        assert pg.check.after() and typed_violations(pg.sim)
+
+    # Astra 3 + Opus Note 4: malformed parents on settle receipt, reply, feel, come, relay never crash
+    for bad in ("1", 1.0, 1000000):
+        ps = Play(tmp_path / f"bad_p_{type(bad).__name__}_{str(bad).replace('.', '_')}", 11, 0)
+        ps.promise("wood", 1)
+        acts = [{"kind": "act", "action": "offer", "target": 0, "give": {"wood": 2}, "want": {}}]
+        ps.check.before(acts)
+        n0 = len(ps.sim.events)
+        ps.sim.step(acts)
+        rec, = of(ps.sim.events[n0:], "receipt")
+        rec.parents[0] = bad
+        assert log_violations(ps.sim.events) and ps.check.after()
+        assert typed_violations(ps.sim) is not None and deal_violations(ps.sim.events) is not None
+        assert wants_violations(ps.sim) is not None and feel_violations(ps.sim) is not None
+        come_violations(ps.sim.events)
+        relay_violations(ps.sim.events)
+
+    # Malformed reply / sell_to ask parent (invariants.py:673)
+    p_rep = Play(tmp_path / "bad_reply_p", 11, 0)
+    p_rep.say("hello there", _deal_read("chat", what="nothing", quote="hello there"))
+    rep, = of(p_rep.step(), "reply")
+    es_r = copy.deepcopy(p_rep.sim.events)
+    es_r[rep.id].parents[0] = 1000000
+    assert deal_violations(es_r) is not None
+
+
+def test_unified_unsupported_asks_missing_unheld_and_free_aid_quotes(tmp_path):
+    """Astra 5 & 7: unified unsupported asks requires unheld('request'); extended free remedy lines book no sale."""
+    from asiimov import sim_twoway as SW
+    from test_engine_154_promises import _renumber
+
+    # Astra 5: unsupported asks ("wood") requires unheld("request") in both incremental & whole-log paths
+    p = Play(tmp_path / "asks_wood", 11, 0)
+    line = "Can you give me some wood?"
+    rd = _deal_read("asks", what="wood", by="listener", quote=line)
+    ev = p.say(line, rd)
+    u, = of(ev, "unheld")
+    assert u.data["why"] == "request" and p.faults == []
+    assert promise_violations(_renumber([e for e in p.sim.events if e.id != u.id]))
+
+    real = SW.TwoWay._tw_unheld
+    SW.TwoWay._tw_unheld = lambda self, o, w, why, ln, rid, r3=None: None if why == "request" else real(
+        self, o, w, why, ln, rid, r3)
+    try:
+        p2 = Play(tmp_path / "asks_wood_skip", 11, 0)
+        p2.say(line, rd)
+        assert p2.faults and promise_violations(p2.sim.events)
+    finally:
+        SW.TwoWay._tw_unheld = real
+
+    # Astra 7: explicitly free remedy sentences must not emit deal_quote
+    ph = Play(tmp_path / "free_remedy_4", 4, 9)
+    for free_line in (
+        "Don't pay me three coins. Take my remedy for free.",
+        "Take my remedy for free. It won't cost you anything.",
+        "It doesn't cost a thing. Take my remedy for free.",
+        "No need to pay me a gold coin for this remedy.",
+        "Don't pay me a single gold coin. Take my remedy.",
+    ):
+        r, = of(ph.say(free_line, _deal_read(what="remedy", price="3", quote=free_line)), "mind_interpret")
+        assert r.data["read"]["act"] == "chat" and r.data["read"]["price"] == NO_PLACE, free_line
+        ph.step()
+        assert not of(ph.sim.events, "ask")
+
+    # Positive sale cues still produce quotes
+    for paid_line in ("It will cost you 3 coins.", "Make me an offer for my hoe.", "Let's make a deal."):
+        assert interpret._sale_cue(paid_line)
+    ph.verify()
