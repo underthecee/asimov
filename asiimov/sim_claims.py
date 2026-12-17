@@ -114,7 +114,8 @@ class Claims:
         for e in reversed(self.events):
             if tick - e.tick > OCCASION_TICKS:
                 break
-            if e.kind == "reply" and e.actor == a["id"] and e.data.get("with") == sp["id"]:
+            if e.kind == "reply" and e.actor == a["id"] and e.data.get("with") == sp["id"] \
+                    and not e.data.get("apart"):
                 said = e.data.get("says", "")
                 return [g for g in named_people(said, self.state["agents"], a["id"])
                         if g - {a["id"], sp["id"]}] if said else []
@@ -183,7 +184,10 @@ class Claims:
         if text is not None:
             quote = cut_quote(_quotable(text, SAY_MAX), self._relay()["quote"][0])
             known = self._has_met(w)
-            for group in named_people(text, self.state["agents"], by["id"]):
+            groups = named_people(text, self.state["agents"], by["id"])
+            if not any(group - {w["id"], by["id"]} for group in groups):
+                groups = self._context_people(w, by, text) or groups
+            for group in groups:
                 for i in sorted(group - {w["id"], by["id"]}):  # a shared first name: those of them the hearer knows
                     if i not in about and (len(group) == 1 or i in known) and len(about) < 5:
                         about.append(i)

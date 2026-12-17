@@ -233,6 +233,11 @@ _MINE = _rx(r"my\s+(?:own\s+)?" + HOME_NOUNS, r"mine", r"home", r"my\s+family's\
 # listener's (R3 found "come over" misread as the listener's home). A seam: False for 154's lists.
 HOME_INVITE_MINE = True
 _MINE_INVITE = _rx(r"come\s+over", r"stop\s+by", r"drop\s+by", r"swing\s+by", r"come\s+round", r"come\s+by")
+_SELF_GOING = re.compile(
+    r"\b(?:i(?:'ll|'m\s+going\s+to|\s+will|\s+can|\s+might|\s+should|\s+wanna|\s+want\s+to)?|"
+    r"(?:can|may|could|shall)\s+i)\s+(?:come\s+over|stop\s+by|drop\s+by|swing\s+by|come\s+round|come\s+by)\b",
+    re.I,
+)
 # Engine 155 (sim_twoway.CONTEXT_RELAY): the third-person words a line may refer to someone by (Claims._line_people)
 THIRD_PERSON = frozenset(("him", "her", "them"))
 
@@ -255,6 +260,7 @@ def home_carried(whose: str, text, owner: str) -> bool:
     t, first = _norm(text), (owner or "").split(" ")[0]
     if first and re.search(_B + re.escape(first) + r"'s\s+(?:own\s+)?" + HOME_NOUNS + _E, t, re.I):
         return True
-    if whose != "listener" and HOME_INVITE_MINE and _MINE_INVITE.search(t):
+    if whose != "listener" and HOME_INVITE_MINE and _MINE_INVITE.search(t) \
+            and not _SELF_GOING.search(t) and not any(place_carried(k, text) for k in MAP_WORDS):
         return True
     return bool((_YOURS if whose == "listener" else _MINE).search(t))

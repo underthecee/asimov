@@ -205,6 +205,7 @@ SPEECH_READERS = {
     ("sim_living.py", "_aim_reply"): "end an aim",
     ("sim_claims.py", "_in_line_order"): "order names by their first mention",
     ("sim_claims.py", "at"): "name position",
+    ("interpret.py", "_sale_cue"): "free-aid negation and sale-cue guard",
     ("acts.py", "_words"): "decision prompt audit",
 }
 

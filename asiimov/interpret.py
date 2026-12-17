@@ -18,6 +18,7 @@ joon's card of 2026-12-11 09:06Z) reads the same prompt for the player's own pro
 one to an unsure line.
 """
 import json
+import re
 
 ACTS = ("chat", "tells", "asks", "gives", "promises", "proposes", "answers")
 DEAL_ACTS = ("offers_buy", "offers_sale", "offers_trade")
@@ -295,15 +296,26 @@ def interpret_schema(where: list[str], *, legacy=False, deals=False) -> dict:
     return {"type": "object", "properties": props, "required": list(fields), "additionalProperties": False}
 
 
+_FREE_NEGATE_RE = re.compile(
+    r"\b(?:no\s+need\s+to\s+pay|(?:don'?t|do\s+not|need\s+not|never)\s+(?:(?:need|have)\s+to\s+)?pay|"
+    r"nothing\s+to\s+pay|without\s+paying|no\s+payment|"
+    r"(?:won'?t|will\s+not|don'?t|do\s+not|not)\s+charg(?:e|ing)|"
+    r"(?<!not\s)(?:for\s+free|free\s+of\s+charge|no\s+charge|on\s+the\s+house))\b",
+    re.IGNORECASE,
+)
+
+
 def _sale_cue(line: str) -> bool:
     """A stall-price sale needs evidence in the actual line, independent of the reader's quote."""
     from .acts import _words
     from .sim_talk import buy_words, coin_named
 
-    if buy_words(line) or coin_named(line):
+    clean = _FREE_NEGATE_RE.sub(" ", line.replace("\u2019", "'"))
+    if buy_words(clean) or coin_named(clean):
         return True
-    words = _words(line)
-    return (not {"sale", "worth", "charge", "copper", "silver", "gold", "brass", "swap", "barter"}.isdisjoint(words)
+    words = _words(clean)
+    return (not {"sale", "worth", "charge", "copper", "coppers", "silver", "gold", "brass", "swap", "barter",
+                 "offer", "deal", "cheap"}.isdisjoint(words)
             or any(w == "for" and n.isdecimal() for w, n in zip(words, words[1:])))
 
 
@@ -325,9 +337,9 @@ def interpret_read(out, where: list[str], *, legacy=False, deals=False, line: st
     # Only a clear reading of one thing reaches an act (TwoWay._tw_land): an unsure or a mixed one (its `also`) is unheld
     # as Engine 154 holds it, and is never rewritten, so its villager is still told nothing was set.
     if INTERPRET_GIFT_GUARD and deals and not legacy and line is not None and read["act"] == "offers_sale" \
-            and read["price"] == NO_PLACE and read["sure"] == "clear" and read.get(ALSO_FIELD) != "more" \
+            and read["sure"] == "clear" and read.get(ALSO_FIELD) != "more" \
             and not _sale_cue(line):
-        read.update(act="chat", what="nothing")
+        read.update(act="chat", what="nothing", price=NO_PLACE)
     return read
 
 

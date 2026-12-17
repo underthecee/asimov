@@ -722,10 +722,12 @@ class TwoWay:
         were, empty or failed ones too; they stay verbatim in its mind event. Every other reply passes as it is.
         Engine 155 (UNHELD_USE_MIND_SAYS; playtest: 7 of 7 sharp, true refusals thrown away): the mind's own words, as
         Talk._reply cleaned them, are said where there are any, and the engine's line only where there are none."""
-        if self.events[eid].kind != "mind_answer" or not self._tw_unheld_turn({"occasion": occ}):
+        ev = self.events[eid]
+        if ev.kind != "mind_answer" or not self._tw_unheld_turn({"occasion": occ}):
             return says, {}
-        if UNHELD_USE_MIND_SAYS and says:  # Engine 155: the villager's own words, cleaned (Talk._reply); the turn's
-            return says, {}  # guards (no aim, agenda, vow, bring reading or relay) hold all the same
+        failed = (ev.mind or {}).get("finish_reason") in ("error", "late", "length")
+        if UNHELD_USE_MIND_SAYS and says and not failed:  # Engine 155: the villager's own words, cleaned (Talk._reply);
+            return says, {}  # the turn's guards (no aim, agenda, vow, bring reading or relay) hold all the same
         return tw_unheld_say("bring" if occ.get("bring") == "unheld" else occ["unheld"]), {"held": "unheld"}
 
     def _tw_unheld_aim(self, occ: dict, text):

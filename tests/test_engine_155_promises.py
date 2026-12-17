@@ -5,9 +5,10 @@ from hashlib import sha256
 import pytest
 
 from asiimov import interpret, persist, sim_deals
+from asiimov.events import Event
 from asiimov.interpret import NO_PLACE
-from asiimov.invariants import (Checker, contract_violations, deal_violations, paid_violations, promise_violations,
-                                typed_violations)
+from asiimov.invariants import (Checker, contract_violations, deal_violations, log_violations, paid_violations,
+                                promise_violations, typed_violations)
 from asiimov.replay import replay
 from asiimov.sim import ENGINE_VERSION
 from asiimov.world import core_v2_stakes
@@ -243,7 +244,9 @@ def test_unpriced_aid_guard_keeps_mixed_and_unsure_readings_unheld(healer, line,
 
 @pytest.mark.parametrize("line,price", [("Want to buy my remedy?", NO_PLACE), ("I'll sell you 1 remedy", NO_PLACE),
                                         ("1 remedy for 3 coin", "3"), ("Remedy for 3?", NO_PLACE),
-                                        ("My remedy, 3c?", NO_PLACE), ("It's worth some silver.", NO_PLACE)])
+                                        ("My remedy, 3c?", NO_PLACE), ("It's worth some silver.", NO_PLACE),
+                                        ("Go for a few coppers?", NO_PLACE), ("Make me an offer for my hoe.", NO_PLACE),
+                                        ("You can have my axe cheap.", NO_PLACE), ("Let's make a deal.", NO_PLACE)])
 def test_sales_still_reach_the_buyer(healer, line, price):
     raw = _deal_read(what="remedy", price=price, quote="remedy")
     reading, = of(healer.say(line, raw), "mind_interpret")
@@ -266,3 +269,129 @@ def test_guard_off_preserves_the_154_prompt_and_quote(healer, monkeypatch):
     assert reading.data["read"] == raw
     ask, = of(healer.step(), "ask")
     assert ask.data["action"] == "deal_quote" and ask.data["gets"] == {"coin": 3}
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Regression tests for E155 review findings 1, 2, 6
+# ---------------------------------------------------------------------------------------------------------------------
+
+def test_handover_forgeries_all_fail_checker_and_invariants(tmp_path):
+    """Finding 1: all five handover provenance and conservation forgeries must fail Checker.after() / invariants."""
+    # 1a. Offer 3 wood, settle 2, inflate surplus deal from 1 to 3
+    p = Play(tmp_path / "f1a", 11, 0)
+    p.promise("wood", 2)
+    acts = [{"kind": "act", "action": "offer", "target": 0, "give": {"wood": 3}, "want": {}}]
+    p.check.before(acts)
+    n0 = len(p.sim.events)
+    p.sim.step(acts)
+    of(p.sim.events[n0:], "deal")[0].data["gives"]["wood"] = 3
+    assert any("surplus" in v or "gift" in v for v in p.check.after())
+
+    # 1b. Remove surplus deal from receipt's parents
+    p = Play(tmp_path / "f1b", 11, 0)
+    p.promise("wood", 2)
+    acts = [{"kind": "act", "action": "offer", "target": 0, "give": {"wood": 3}, "want": {}}]
+    p.check.before(acts)
+    n0 = len(p.sim.events)
+    p.sim.step(acts)
+    rec, = of(p.sim.events[n0:], "receipt")
+    rec.parents = rec.parents[:2]
+    assert p.check.after() and promise_violations(p.sim.events)
+
+    # 1c. Late settlement (`mended`): mutate offer act `give` to 1 wood OR redirect `target`
+    for mutate_key, val in (("give", {"wood": 1}), ("target", 1)):
+        p = Play(tmp_path / f"f1c_{mutate_key}", 11, 0)
+        con = p.promise("wood", 2)
+        p.past_due(con)
+        acts = [{"kind": "act", "action": "offer", "target": 0, "give": {"wood": 2}, "want": {}}]
+        p.check.before(acts)
+        n0 = len(p.sim.events)
+        p.sim.step(acts)
+        of(p.sim.events[n0:], "act")[0].data[mutate_key] = val
+        assert p.check.after() and promise_violations(p.sim.events)
+
+    # 1d. Two covered debts: remove one `kept` from receipt's parents
+    p = Play(tmp_path / "f1d", 11, 0)
+    p.promise("food", 1, hour=11)
+    p.promise("wood", 2, hour=12)
+    p.a["inv"]["food"] = max(p.a["inv"]["food"], 2)
+    p.a["inv"]["wood"] = max(p.a["inv"]["wood"], 4)
+    acts = [{"kind": "act", "action": "offer", "target": 0, "give": {"food": 1, "wood": 2}, "want": {}}]
+    p.check.before(acts)
+    n0 = len(p.sim.events)
+    p.sim.step(acts)
+    rec, = of(p.sim.events[n0:], "receipt")
+    rec.parents = [rec.parents[0], rec.parents[1]]
+    assert p.check.after() and promise_violations(p.sim.events)
+
+    # 1e. Typed `count="all"` with 4 wood available: inflate surplus deal from 2 to 20
+    p = Play(tmp_path / "f1e", 11, 0)
+    p.promise("wood", 2)
+    p.a["inv"]["wood"] = 4
+    line = "Take all the wood I have."
+    p.sim.mind.interprets[line] = _deal_read("gives", what="wood", count="all")
+    acts = [{"kind": "act", "action": "say", "target": 0, "text": line}]
+    p.check.before(acts)
+    n0 = len(p.sim.events)
+    p.sim.step(acts)
+    of(p.sim.events[n0:], "deal")[0].data["gives"]["wood"] = 20
+    assert p.check.after()
+
+
+def test_float_line_id_bool_parent_and_malformed_kept_parents_fail_closed(tmp_path):
+    """Finding 2: float line ids must not disable the gift guard; float/str/bool parents must fail closed."""
+    p = Play(tmp_path / "f2a", 4, 9)
+    sale = "I'll sell you 1 remedy for 3 coin"
+    p.say(sale, _deal_read(what="remedy", price="3", quote="remedy"))
+    act_ev, = [e for e in p.sim.events if e.kind == "act" and e.data.get("text") == sale]
+    said_ev, = [e for e in p.sim.events if e.kind == "said" and e.data.get("text") == sale]
+    read_ev, = [e for e in p.sim.events if e.kind == "mind_interpret" and e.parents == [said_ev.id]]
+    act_ev.data["text"] = AID
+    said_ev.data["text"] = AID
+    read_ev.data["line"] = float(said_ev.id)
+    assert typed_violations(p.sim) and promise_violations(p.sim.events)
+
+    p2 = Play(tmp_path / "f2b", 11, 0)
+    con = p2.promise("wood", 2)
+    events = p2.give(wood=2)
+    kept, = of(events, "kept")
+    bad_parent = kept.parents[0]
+    kept.parents[0] = float(bad_parent)
+    assert promise_violations(p2.sim.events) and log_violations(p2.sim.events)
+    kept.parents[0] = "not-an-id"
+    assert promise_violations(p2.sim.events) and log_violations(p2.sim.events)
+    kept.parents = [bad_parent, True]
+    assert log_violations(p2.sim.events)
+
+
+def test_free_aid_with_invented_price_or_negated_payment_books_no_sale(healer):
+    """Finding 6: invented LLM prices on free aid and negated pay phrases stay plain chat."""
+    for line, price in ((AID, "3"), ("No need to pay. Have a remedy for free.", NO_PLACE),
+                        ("No need to pay. Have a remedy for free.", "3")):
+        raw = _deal_read(what="remedy", price=price, quote=line)
+        reading, = of(healer.say(line, raw), "mind_interpret")
+        assert reading.data["read"]["act"] == "chat" and reading.data["read"]["price"] == NO_PLACE
+        assert reading.data["act"] == {}
+        healer.step()
+        assert not of(healer.sim.events, "ask")
+
+    pos = "Not for free. Pay 3 coin for my remedy."
+    reading, = of(healer.say(pos, _deal_read(what="remedy", price="3", quote=pos)), "mind_interpret")
+    assert reading.data["read"]["act"] == "offers_sale"
+    ask, = of(healer.step(), "ask")
+    assert ask.data["action"] == "deal_quote" and ask.data["gets"] == {"coin": 3}
+
+
+def test_covered_handover_logged_as_pure_gift_fails_paid_violations(tmp_path):
+    """N4: a pure gift deal that covered an open or broken good debt must fail paid_violations / Checker."""
+    p = Play(tmp_path / "n4", 11, 0)
+    p.promise("wood", 2)
+    acts = [{"kind": "act", "action": "offer", "target": 0, "give": {"wood": 2}, "want": {}}]
+    p.check.before(acts)
+    n0 = len(p.sim.events)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(sim_deals, "OFFER_GIFT_SETTLES", False)
+        p.sim.step(acts)
+    assert of(p.sim.events[n0:], "deal") and not of(p.sim.events[n0:], "kept")
+    assert any("covered an open or broken debt" in v for v in paid_violations(p.sim))
+    assert any("covered an open or broken debt" in v for v in p.check.after())

@@ -20,13 +20,18 @@ import pytest
 
 from asiimov import invariants as INV, lexicon as L, sim as S, sim_twoway as SW
 from asiimov.claims import asks_come
+from asiimov.events import Event
 from asiimov.interpret import home
-from asiimov.invariants import _engine_154_violations, promise_violations
+from asiimov.invariants import Checker, _e154_chains, _engine_154_violations, log_violations, promise_violations
+from asiimov.minds import MindReply
 from asiimov.sim_base import SAY_MAX
 from asiimov.sim_twoway import UNHELD_ANSWER, UNHELD_SAY, tw_anchor
 from test_coherent_presence_146 import _deal_read
 from test_engine_153 import Play153Mind
-from test_engine_154_promises import _answer_reply, _end_clean, _living_pair, _say
+from test_engine_154_promises import (
+    FUZZ_CLOSED, SHAPE_LINE, _answer_reply, _end_clean, _flags, _fuzz_benign, _living_pair, _relay_line, _renumber,
+    _say, _say_act, _shape_read,
+)
 from test_sayback_and_acts_bridge import LINE, complete, drafts, step, world
 from test_twoway import CHAT, of
 
@@ -168,6 +173,9 @@ def test_a_villager_answers_past_eight_lines_a_day(tmp_path, monkeypatch, cap):
     ("speaker", "drop by sometime", True), ("speaker", "swing by after work", True),
     ("speaker", "come round later", True), ("speaker", "Come   by tomorrow!", True),
     ("speaker", "come to the market", False), ("speaker", "my place", True),
+    ("speaker", "I'll come over tomorrow at 10", False), ("speaker", "Can I come over later?", False),
+    ("speaker", "I'll swing by tonight", False), ("speaker", "come by the market at noon", False),
+    ("speaker", "stop by the plaza tomorrow", False),
     ("listener", "haha do you wanna come over later", False), ("listener", "I'll come over", False),
     ("listener", "I'll drop by", False), ("listener", "I'll come to your house", True),
 ])
@@ -400,3 +408,204 @@ def test_every_seam_patched_back_restores_engine_154(tmp_path, monkeypatch):
     of(step(sim, LINE), "ask")
     act, = of(_chip(sim, "agree"), "act")
     assert [r.data["why"] for r in of(sim.events, "receipt") if r.parents[0] == act.id] == ["answer in words"]
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Regression tests for E155 review findings 3, 4, 5, 7
+# ---------------------------------------------------------------------------------------------------------------------
+
+def test_context_relay_selects_the_relay_line_not_earlier_question_and_checks_provenance(tmp_path):
+    """Finding 3: Seed-31 pattern (ask about X -> listener names X -> 'can you tell her to come see me tomorrow?')
+    must attach X to the relay line's claim and fail checks if the prior reply's named person is removed."""
+    mind = Play153Mind(interprets={ASK_HER: _relay_read(ASK_HER)})
+    sim, check, me, other = _living_pair(tmp_path, mind, "seed31")
+    friend = _friend(sim, me, other)
+    q1 = f"How is {friend['name']}?"
+    mind.answers_by_line[q1] = {"says": f"{friend['name']} is a dear friend of mine."}
+    mind.answers_by_line[ASK_HER] = {"says": "I'll tell her.", "tell": friend["name"], "asks": asks_come(me["name"])}
+    _say(sim, check, me, other, q1, mind)
+    _, events = _say(sim, check, me, other, ASK_HER, mind)
+    said_ask, = [e for e in events if e.kind == "said" and e.data["text"] == ASK_HER]
+    tell, = [e for e in events if e.kind == "tell"]
+    assert tell.data["claim"] == said_ask.id and tell.parents[1] == said_ask.id
+    assert not promise_violations(sim.events)
+
+    forged = copy.deepcopy(sim.events)
+    prior_reply = next(e for e in forged if e.kind == "reply" and e.actor == other["id"]
+                       and friend["name"] in e.data.get("says", ""))
+    prior_reply.data["says"] = "She is a dear friend of mine."
+    assert promise_violations(forged)
+    _end_clean(sim)
+
+
+@pytest.mark.parametrize("reason", ["error", "late", "length"])
+def test_failed_unheld_replies_fall_back_to_engine_words(tmp_path, reason):
+    """Finding 7: failed mind replies with non-empty JSON `says` still fall back to engine words with `held='unheld'`."""
+    line = PLAYTEST[0][0]
+    raw = json.dumps({"says": "Yes! I will do that.", "next": "stay"})
+
+    class FailingReplyMind(Play153Mind):
+        def decide(self, req):
+            reply = super().decide(req)
+            if req.kind == "answer" and f'"{line}"' in req.prompt:
+                return MindReply(raw, reply.model, reply.sampling, reason)
+            return reply
+
+    mind = FailingReplyMind(interprets={line: _held_nothing(line)})
+    sim, check, me, other = _living_pair(tmp_path, mind, f"fail_{reason}")
+    _say(sim, check, me, other, line, mind)
+    reply, _ = _answer_reply(sim, sim.events, me, other, line)
+    assert reply.data["says"] == UNHELD_SAY["shape"] and reply.data["held"] == "unheld"
+    assert not promise_violations(sim.events)
+    _end_clean(sim)
+
+
+def test_chip_settlement_forgeries_and_refused_standing_chip_fail_checker(monkeypatch):
+    """Finding 5: chip target=True, extra hold parent, extra contradictory receipt, and refused 154 chip all fail."""
+    for action in ("agree", "decline"):
+        sim = world()
+        of(step(sim, LINE), "ask")
+        ev = _chip(sim, action)
+        act, = of(ev, "act")
+        term, = of(ev, "contract" if action == "agree" else "sayback_closed")
+        hold = act.parents[0]
+
+        es = copy.deepcopy(sim.events)
+        es[act.id].data["target"] = True
+        assert any(f"event {term.id}:" in v for v in promise_violations(es))
+
+        es = copy.deepcopy(sim.events)
+        es[act.id].parents = [hold, hold]
+        assert any(f"event {term.id}:" in v for v in promise_violations(es))
+
+        es = copy.deepcopy(sim.events)
+        es.append(Event(len(es), act.tick, "receipt", "rule", 0,
+                        {"action": action, "ok": False, "why": "no ask"}, [act.id]))
+        assert promise_violations(es)
+
+    for acts_on in (True, False):
+        with monkeypatch.context() as mp:
+            _off(mp, "chip")
+            sim = world(unified=acts_on)
+            of(step(sim, LINE), "ask")
+            _chip(sim, "agree")
+            while drafts(sim):
+                step(sim)
+        assert promise_violations(sim.events)
+
+
+def test_deleted_unheld_or_mind_answer_is_caught_under_engine_155(tmp_path):
+    """Finding 4: deleting `unheld` (with forged reply) or `mind_answer` must fail Engine 155 invariant checks."""
+    line, says = PLAYTEST[0]
+    sim, me, other, ans, events, unheld, reply, m = _unheld_turn(tmp_path, line, {"says": says}, "del")
+    es_u = _renumber([e for e in sim.events if e.id != unheld.id])
+    rep_u = next(e for e in es_u if e.kind == "reply" and e.actor == other["id"] and e.data.get("says") == says)
+    rep_u.data["says"] = "Sure, I booked it."
+    assert _engine_154_violations(es_u) and promise_violations(es_u)
+
+    es_a = _renumber([e for e in sim.events if e.id != m.id])
+    assert _engine_154_violations(es_a) and promise_violations(es_a)
+    _end_clean(sim)
+
+
+def test_engine_155_mutations_of_every_guarded_chain_fail_the_checker(tmp_path):
+    """Finding 4: full mutation fuzzer (insert, reparent, swap, delete) with Engine 155 ON across unheld, typed-ask,
+    and chip-settled chains must miss nothing."""
+    bases = {}
+    for variant, acts, empty in (("shape", True, False), ("mixed", True, False), ("mixed", False, False),
+                                 ("shape", True, True)):
+        mind = Play153Mind()
+        sim, check, me, other = _living_pair(tmp_path / f"m155_{variant}{acts}{empty}", mind, f"m{variant}{acts}{empty}",
+                                             **_flags(acts))
+        name, line, rd = _relay_line(sim, me, other, "meet")
+        if variant == "shape":
+            line, rd = SHAPE_LINE, _shape_read()
+        if not acts:
+            rd = {k: v for k, v in rd.items() if k not in ("price", "back_what", "back_count")}
+        mind.interprets[line] = rd
+        mind.answers_by_line[line] = {"says": "" if empty else "No, I won't book that.", "tell": name}
+        _, events = _say(sim, check, me, other, line, mind)
+        sid = max(e.id for e in events if e.kind == "said" and e.data["text"] == line)
+        for _ in range(3):
+            assert check.step() == []
+        bases[f"unheld-{variant}-{'acts' if acts else 'off'}{'-empty' if empty else ''}"] = (sim.events, sid)
+    for name, says, chip_act in (("ask-yes", ["yes"], None), ("ask-no", ["no"], None),
+                                 ("ask-expired", [], None), ("ask-neither", ["hmm", "yes"], None),
+                                 ("ask-chip-yes", [], "agree"), ("ask-chip-no", [], "decline")):
+        sim = world(unified=True)
+        check = Checker(sim)
+        assert check.step(_say_act(LINE, 1)) == []
+        sid = next(e.id for e in sim.events if e.kind == "said")
+        for words in says:
+            assert check.step(_say_act(words, 1)) == []
+        if chip_act is not None:
+            assert check.step([{"kind": "act", "action": chip_act, "target": 1}]) == []
+        while drafts(sim):
+            assert check.step() == []
+        for _ in range(2):
+            assert check.step() == []
+        bases[name] = (sim.events, sid)
+
+    missed, counts = [], {}
+    for name, (es0, sid) in bases.items():
+        assert not promise_violations(es0), (name, promise_violations(es0))
+        w = name.split("-")[0]
+        chain = _e154_chains(es0)[sid]
+        nodes = [("T*" if r == "T" and n.kind == "contract" else r, n) for r in ("L", *FUZZ_CLOSED[w])
+                 for n in chain["nodes"].get(r, [])]
+        kinds = {}
+        for e in es0:
+            kinds.setdefault(e.kind, e)
+        for role, n in nodes:
+            for kind, tmpl in kinds.items():
+                x = Event(len(es0), es0[-1].tick, kind, tmpl.origin, tmpl.actor, copy.deepcopy(tmpl.data), [n.id],
+                          copy.deepcopy(tmpl.mind))
+                counts["a"] = counts.get("a", 0) + 1
+                if not (_engine_154_violations(es0 + [x]) or _fuzz_benign(w, role, x)):
+                    missed.append(("a", name, role, kind))
+        closed = [(r, n) for r, n in nodes if r != "T*"]
+        for role, n in closed:
+            for x, label, _ in chain["cit"].get(n.id, ()):
+                for role2, m in closed:
+                    if m.id < x.id and m.id != n.id:
+                        es = list(es0)
+                        y = copy.copy(x)
+                        y.parents = [m.id if p == n.id else p for p in x.parents]
+                        es[x.id] = y
+                        counts["b"] = counts.get("b", 0) + 1
+                        if not (_engine_154_violations(es) or log_violations(es) or promise_violations(es)):
+                            missed.append(("b", name, label, role2))
+        members = sorted({n.id for _, n in closed} | {x.id for _, n in closed for x, _, _ in chain["cit"].get(n.id, ())})
+        for i in members:
+            if i + 1 in members:
+                a, b = es0[i], es0[i + 1]
+                order = list(es0)
+                order[i], order[i + 1] = b, a
+                es = _renumber(order)
+                found = _engine_154_violations(es)
+                dep = a.id in b.parents
+                counts["c"] = counts.get("c", 0) + 1
+                if not (bool(found or log_violations(es)) if dep else not found):
+                    missed.append(("c", name, a.kind, b.kind, dep))
+        for role, n in nodes:
+            if n.id != sid:
+                es = _renumber([e for e in es0 if e.id != n.id])
+                benign = role in ("PR", "H") or (role == "Y" and n.data.get("read") == "neither")
+                counts["d"] = counts.get("d", 0) + 1
+                if not (benign or _engine_154_violations(es) or log_violations(es) or promise_violations(es)):
+                    missed.append(("d", name, role, n.kind))
+    assert not missed, missed
+    assert counts["a"] > 2000 and counts["b"] > 40 and counts["c"] > 15 and counts["d"] > 40, counts
+
+
+def test_apart_reply_does_not_bind_context_relay(tmp_path):
+    """N6a: an `apart` reply the player never heard must not resolve a subsequent 'her' for CONTEXT_RELAY."""
+    mind = Play153Mind(interprets={ASK_HER: _relay_read(ASK_HER)})
+    sim, check, me, other = _living_pair(tmp_path, mind, "apart_ctx")
+    friend = _friend(sim, me, other)
+    _say(sim, check, me, other, "Who is dear to you?", mind)
+    last_reply = next(e for e in reversed(sim.events) if e.kind == "reply" and e.actor == other["id"])
+    last_reply.data["says"] = f"{friend['name']} is a very dear friend of mine."
+    last_reply.data["apart"] = True
+    assert sim._context_people(other, me, ASK_HER) == []
+    assert sim._line_people(other, me, ASK_HER, {"present": []}) == ([], "", False)
