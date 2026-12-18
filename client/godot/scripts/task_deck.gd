@@ -10,10 +10,14 @@
 #   3. "social": the village's word: an ask waiting on you, kin or a neighbour beside you to talk with, someone in
 #      reach to strike a deal with; else somewhere to find people.
 # A task that newly completes pops its check (a scale and a gold flash, POP_S), says "Completed: ..." on the card's
-# foot line and emits task_completed; its slot then moves on to the next task after HOLD_S. The header counts the
+# foot line and emits task_completed; its slot then moves on to the next task after HOLD_S. A task completed while
+# the deck is out of sight (under the stall page, the journal, a map, the menu or the vignette) is ticked and
+# task_completed goes at once, but its pop, its line and its hold wait until the deck is seen again (Client PR A,
+# P0-3); a village day that turns first drops it. The header counts the
 # slots met at least once this village day ("OBJECTIVES · 1/3"). A click on a row emits focus_requested with where
 # the task points ({"agent_id": id} and/or {"place": name}) for a waypoint. Collapsible from its header button or
-# toggle_collapsed() (ctl_inhabitant binds O, never Tab: Tab is the journal's).
+# toggle_collapsed() (ctl_inhabitant binds O, never Tab: Tab is the journal's). Where the ask banner at the top centre
+# would meet it (a narrow screen, a long ask), the card starts below the banner (dodge(); the banner wins).
 # Drawn with game_look.gd's Twilight Brackets kit: the plate, pale-gold corner brackets, cream words at 7:1 and
 # sky-slate at 4.5:1 on it, the arrows and checks drawn as shapes (the web export's font has no arrow or check
 # glyphs), and no Control that ever takes the keys. tests/test_task_deck.gd runs it all headless.
@@ -42,7 +46,8 @@ const POP_S := 0.45            # a newly ticked check pops and the row flashes g
 const FLASH_ALPHA := 0.1       # the flash at its height: a row's words keep 7:1 on the plate through it
 const HOVER_FILL := Color(1, 1, 1, 0.05)  # a row under the pointer
 const TOAST_S := 3.5           # the foot line says what was completed for this long
-const HOLD_S := 2.5            # a completed task stays ticked this long before its slot moves on
+const HOLD_S := 2.5            # a completed task stays ticked this long before its slot moves on (seen, that is)
+const ASK_GAP := 12.0          # the card's gap below the ask banner when it dodges it (as the arrival card's)
 const FRESH_SLACK := 2         # an event completes a task only if it is no more than this many ticks older than it
 const EVENTS_MAX := 4000       # events kept; past it the oldest go first, contracts and breaches last
 const HUNGRY := 550            # inhabit_ui.hunger_word: "hungry" from here
@@ -81,6 +86,7 @@ var _toast_at := -99.0
 var _hover := -1
 var _foot_toast := false       # the foot line shows a completion now, not the hint
 var _last_snap := {}
+var _unseen: Array = []        # slots whose task was completed while the deck was hidden, in the order completed
 
 var _col: VBoxContainer
 var _head: Button
@@ -187,6 +193,7 @@ func update_from_snap(snap: Dictionary, my_id: int, recent_events: Array = []) -
 		_day = day
 		_met = {}
 		_done_ids = {}
+		_drop_unseen()  # a completion still waiting to be seen went with its day: the new day's task is dealt
 	var now := _now()
 	for i in SLOTS.size():
 		_tasks[i] = _step(i, _tasks[i], cx, now)
@@ -261,9 +268,43 @@ func reset() -> void:
 	_pop_at = [-99.0, -99.0, -99.0]
 	_toast = ""
 	_toast_at = -99.0
+	_unseen = []
 	_me_id = -1
 	if _built:
 		_render()
+
+
+func unseen() -> Array:
+	## The slots whose task was completed while the deck was out of sight and is still waiting to be seen.
+	return _unseen.duplicate()
+
+
+static func top_for(screen_w: float, ask: Rect2) -> float:
+	## Where the card's top goes on a screen `screen_w` wide: MARGIN, or ASK_GAP below the ask banner (`ask`, as
+	## map_view draws it at the top centre, eased in; empty with none) wherever the two would meet across the screen:
+	## a long ask on a narrow screen (with the widest banner, 548 px, below about 1152 px). The banner wins the top:
+	## a yes or no waiting on you is time-critical, and the deck isn't.
+	if ask.size.x <= 0.0 or ask.size.y <= 0.0:
+		return MARGIN
+	if ask.end.x + ASK_GAP <= screen_w - MARGIN - WIDTH:
+		return MARGIN
+	return ask.end.y + ASK_GAP
+
+
+func dodge(ask: Rect2, screen_w := -1.0) -> void:
+	## The card's top for the ask banner now (top_for); the controller calls it each frame. `screen_w`: the width
+	## the card is anchored in (its parent's), else the viewport's.
+	build()
+	var w := screen_w
+	if w < 0.0:
+		if not is_inside_tree():
+			return
+		var up := get_parent()
+		w = (up as Control).size.x if up is Control else get_viewport_rect().size.x
+	var top := top_for(w, ask)
+	if not is_equal_approx(offset_top, top):
+		offset_top = top
+		offset_bottom = top
 
 
 static func header_text(met: int, collapsed: bool) -> String:
@@ -650,6 +691,8 @@ func _step(i: int, t: Dictionary, cx: Dictionary, now: float) -> Dictionary:
 		var stage := 1 if i == 1 and _shift_done_today(cx) else 0
 		return _deal(i, cx, stage)
 	if t.get("done", false):
+		if float(t.get("done_at", 0.0)) < 0.0:
+			return t  # ticked while the deck was hidden: it holds its slot until it has been seen (_reveal)
 		if now - float(t.get("done_at", now)) >= HOLD_S:
 			return _deal(i, cx, int(t.get("stage", 0)) + 1)
 		return t
@@ -843,16 +886,59 @@ static func _completes(kind: String, them: int, e: Dictionary, me: int, cx: Dict
 
 func _complete(i: int, t: Dictionary, now: float) -> Dictionary:
 	t["done"] = true
-	t["done_at"] = now
 	if float(t.get("progress", -1.0)) >= 0.0:
 		t["progress"] = 1.0
-	_pop_at[i] = now
-	_toast = DONE_LINE + str(t["title"])
-	_toast_at = now
 	_met[SLOTS[i]] = true
 	_done_ids[str(t["id"])] = true
-	task_completed.emit(str(t["id"]), str(t["title"]))
+	if _hidden():
+		# out of sight: ticked now, but its pop, its line and its hold wait until the deck is seen (_reveal);
+		# done_at < 0 is what keeps it in its slot meanwhile (_step, _process)
+		t["done_at"] = -1.0
+		if not _unseen.has(i):
+			_unseen.append(i)
+	else:
+		t["done_at"] = now
+		_pop_at[i] = now
+		_toast = DONE_LINE + str(t["title"])
+		_toast_at = now
+	task_completed.emit(str(t["id"]), str(t["title"]))  # the act itself is marked now (the controller's sound)
 	return t
+
+
+func _hidden() -> bool:
+	## Out of sight in a tree that draws it. A deck in no tree is only read (tests, tools), and completes as ever.
+	return is_inside_tree() and not is_visible_in_tree()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_VISIBILITY_CHANGED and not _unseen.is_empty() and is_visible_in_tree():
+		_reveal()
+
+
+func _reveal() -> void:
+	## The deck is seen again: each task ticked while it was hidden pops now, the foot line says the first of them
+	## (and how many more), and each one's hold runs from now.
+	var now := _now()
+	var titles := []
+	for i in _unseen:
+		var t: Dictionary = _tasks[i] if int(i) < _tasks.size() else {}
+		if t.get("done", false) and float(t.get("done_at", 0.0)) < 0.0:
+			t["done_at"] = now
+			_pop_at[i] = now
+			titles.append(str(t["title"]))
+	_unseen.clear()
+	if not titles.is_empty():
+		_toast = DONE_LINE + str(titles[0]) + (" · +%d more" % (titles.size() - 1) if titles.size() > 1 else "")
+		_toast_at = now
+	_render()
+
+
+func _drop_unseen() -> void:
+	## A new village day: a completion still unseen is let go with its day (the slot is dealt afresh).
+	for i in _unseen:
+		if int(i) < _tasks.size() and (_tasks[i] as Dictionary).get("done", false) and float(_tasks[i].get("done_at", 0.0)) < 0.0:
+			_tasks[i] = {}
+	_unseen.clear()
 
 
 func _shift_done_today(cx: Dictionary) -> bool:
@@ -914,7 +1000,9 @@ func _process(_delta: float) -> void:
 	var advance := false
 	for i in _tasks.size():
 		var t: Dictionary = _tasks[i]
-		if t.get("done", false) and now - float(t.get("done_at", now)) >= HOLD_S and not _last_snap.is_empty():
+		# done_at < 0: ticked while hidden and not seen yet (now - -1 would pass the hold at once): never moves on
+		if t.get("done", false) and float(t.get("done_at", 0.0)) >= 0.0 and now - float(t.get("done_at", now)) >= HOLD_S \
+				and not _last_snap.is_empty():
 			advance = true
 	if advance:  # a ticked task moves on even in a paused world, without waiting for the next snapshot
 		update_from_snap(_last_snap, _me_id)

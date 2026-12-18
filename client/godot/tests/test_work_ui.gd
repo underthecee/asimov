@@ -12,6 +12,7 @@ const Pockets := preload("res://scripts/pockets_bar.gd")
 const Look := preload("res://scripts/game_look.gd")
 const LiveClient := preload("res://scripts/live_client.gd")
 const Art := preload("res://scripts/art.gd")
+const Words := preload("res://scripts/inhabit_ui.gd")
 
 var bad := []
 
@@ -230,9 +231,68 @@ func _init() -> void:
 	check(hit["kind"] == "source" and int(hit["id"]) == 7, "a click on a drawn source's picture misses it: " + str(hit))
 	canvas.free()
 
+	# 10. §1.5 #2: a source that can't be worked says why, in the hover pill's words: the client's own check (what
+	# the view shows, in the engine's order) and the engine's refusal (a work_at receipt's reason), plainly
+	var at := {"tick": 60, "pos": [11, 8], "asleep": false}
+	check(WorkUI.cant_reason({}, at) == "nothing there", "a source gone: " + WorkUI.cant_reason({}, at))
+	check(WorkUI.cant_reason(tree, at.merged({"asleep": true}, true)) == "asleep", "asleep")
+	check(WorkUI.cant_reason(tree, at.merged({"pos": [9, 8]}, true)) == "not in reach", "three tiles off")
+	check(WorkUI.cant_reason(tree, at.merged({"pos": [11, 7]}, true)) == "all you can carry", "a diagonal is in reach (worldmap.REACH)")
+	check(WorkUI.cant_reason(empty_tree, at.merged({"pos": [13, 8]}, true)) == "nothing left", "empty")
+	check(WorkUI.cant_reason(full_plot, at.merged({"pos": [5, 6]}, true)) == "no room", "full")
+	check(WorkUI.refusal_line(empty_tree, tbl, "nothing left") == "Can't cut wood: it's empty, with nothing left to work.",
+			"empty, in words: " + WorkUI.refusal_line(empty_tree, tbl, "nothing left"))
+	check(WorkUI.refusal_line(full_plot, tbl, "no room") == "Can't work the plot: it's full, with no room for another worker.",
+			"full, in words: " + WorkUI.refusal_line(full_plot, tbl, "no room"))
+	check(WorkUI.refusal_line(tree, tbl, "not in reach") == "Can't cut wood: it's too far, so walk up beside it first.", "too far, in words")
+	check(WorkUI.refusal_line(tree, tbl, "all you can carry") == "Can't cut wood: you already carry all you can of what it gives.",
+			"a full pack, in words")
+	check(WorkUI.refusal_line({}, tbl, "nothing there") == "Can't work there: it isn't there any more.", "gone, in words")
+	check(WorkUI.refusal_line(tree, tbl, "not offered") == "Can't cut wood: it can't be worked right now.", "not offered, in words")
+	check(WorkUI.refusal_line(tree, tbl, "asleep") == "Can't cut wood: you're asleep.", "asleep, in words")
+	# the engine's refusal in the feed and the chat: the source's kind from the receipt, its words from the table in play
+	WorkUI.current = tbl
+	var me := {"id": 1, "name": "Anis Kaorri"}
+	var no := {"id": 900, "tick": 60, "kind": "receipt", "actor": 1, "origin": "player",
+			"data": {"action": "work_at", "ok": false, "why": "no room", "source": 9, "kind": "plot"}}
+	var said := Words.describe(no, me, {})
+	check(said.contains("Can't work the plot: it's full, with no room for another worker."), "the receipt's words: " + said)
+	no["data"] = {"action": "work_at", "ok": false, "why": "nothing there", "source": 99}
+	said = Words.describe(no, me, {})
+	check(said.contains("Can't work there: it isn't there any more."), "a gone source's receipt: " + said)
+	WorkUI.current = {}
+
+	# 11. §1.5 #3: the source a click on the deck's work row means, in sight: of the kind your trade works at the
+	# task's place (the table's job and place; none for the market's trade task), one you can start on now first,
+	# then one with stock and room, then the nearest, then the lower id
+	var jobs := WorkUI.from_welcome({"world": {"sources": [
+		{"kind": "tree", "name": "timber tree", "label": "cut wood", "job": "woodcutter", "place": "woods", "room": 2, "stock": 4},
+		{"kind": "plot", "name": "field plot", "label": "work the plot", "job": "farmer", "place": "field", "room": 2}]}})
+	var wood := {"place": "woods", "pos": [10, 10], "sources": [
+		{"id": 4.0, "kind": "tree", "pos": [10.0, 14.0], "stock": 3, "room": 2, "working": 0},  # open, 4 off
+		{"id": 5.0, "kind": "tree", "pos": [11.0, 10.0], "stock": 0, "room": 2, "working": 0},  # empty, beside you
+		{"id": 6.0, "kind": "tree", "pos": [10.0, 12.0], "stock": 2, "room": 1, "working": 1},  # full, 2 off
+		{"id": 7.0, "kind": "tree", "pos": [13.0, 10.0], "stock": 2, "room": 2, "working": 1},  # open, 3 off
+		{"id": 8.0, "kind": "plot", "pos": [10.0, 11.0], "room": 2, "working": 0}]}  # a farmer's, beside you
+	var here := Vector2(10, 10)
+	var pick := func(v: Dictionary, role: String, place: String) -> int:
+		return int(WorkUI.task_source(v, jobs, role, place, here).get("id", -1))
+	check(pick.call(wood, "woodcutter", "woods") == 7, "the nearest tree with stock and room: %d" % pick.call(wood, "woodcutter", "woods"))
+	check(pick.call(wood.merged({"offer": {"work_at": [4.0]}}, true), "woodcutter", "woods") == 4, "one you can start on now comes first")
+	check(pick.call(wood, "farmer", "field") == 8, "a farmer's plot")
+	check(pick.call(wood, "woodcutter", "field") == -1 and pick.call(wood, "crafter", "market") == -1,
+			"a source for a task elsewhere, or for the market's trade task")
+	check(WorkUI.task_source(wood, tbl, "woodcutter", "woods", here).is_empty(), "a table with no job or place picked a source")
+	var shut := wood.merged({"sources": [wood["sources"][2], wood["sources"][1]]}, true)
+	check(pick.call(shut, "woodcutter", "woods") == 5, "none open: the nearest, so the walk ends where it says why")
+	var tie := wood.merged({"sources": [{"id": 9, "kind": "tree", "pos": [12, 10], "stock": 1},
+			{"id": 3, "kind": "tree", "pos": [8, 10], "stock": 1}]}, true)
+	check(pick.call(tie, "woodcutter", "woods") == 3, "as near: the lower id")
+	check(pick.call({"place": "woods"}, "woodcutter", "woods") == -1, "nothing in sight")
+
 	if bad.is_empty():
 		print("work ui: ok (sources, hover, work_at E-list, work progress, tool wear, worn floater, click nav, JSON floats, split goods, "
-				+ "source pictures, stock pips, spent and hovered sources)")
+				+ "source pictures, stock pips, spent and hovered sources, why a source can't be worked, the work row's source)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)
