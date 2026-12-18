@@ -2541,7 +2541,7 @@ button.spot canvas{width:56px;height:56px}.premise{font-size:14px;padding:13px 2
 <details class="controls-drawer"><summary>Controls</summary><div class="keys"><h2>Controls</h2><table>
 <tr><td><kbd>Enter</kbd></td><td><strong>talk</strong></td></tr>
 <tr><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows / click</td><td>walk</td></tr>
-<tr><td><kbd>E</kbd></td><td>use or take</td></tr>
+<tr><td><kbd>E</kbd></td><td>use, take or work</td></tr>
 <tr><td><kbd>M</kbd></td><td>map</td></tr>
 <tr><td><kbd>J</kbd></td><td>journal</td></tr>
 <tr><td><kbd>H</kbd></td><td>arrival card</td></tr>

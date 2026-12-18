@@ -30,6 +30,7 @@ const ZOOM := [0.75, 1.6]  # the wheel's range: never out to the whole map
 # the keys'. Everything else the server offers stays off the screen for now.
 const E_PERSON := ["give_food", "give_coin", "settle"]
 const E_HERE := ["buy_food", "work"]
+const E_LABELS := ["use", "take", "work", "stall"]  # §1.5 #4: what the keys' plate says E does here (e_label)
 
 # "Offer a deal" on the E list (joon's card 2026-12-08 01:10Z, with typed deals off on 32B): the terms are picked
 # a key at a time and sent as the engine's `offer` act, the one the Trade panel sends (offer_box.gd, and
@@ -217,6 +218,20 @@ static func items(v: Dictionary, target: int, names: Dictionary, deal_to := -1, 
 				continue
 			out.append({"label": Words.action_label(it["action"], ""), "action": it["action"], "target": -1})
 	return out.slice(0, 9)
+
+
+static func e_label(v: Dictionary) -> String:
+	## §1.5 #4: the keys' plate's word for E, by what the server offers here: "work" with a source in reach to work
+	## (offer.work_at), "stall" at the goods stall (view.stall), "take" with a thing in reach to pick up
+	## (offer.take), else "use". One of E_LABELS.
+	var offer = v.get("offer", {})
+	if offer is Dictionary and offer.get("work_at") is Array and not (offer["work_at"] as Array).is_empty():
+		return "work"
+	if v.get("stall") is Dictionary:
+		return "stall"
+	if offer is Dictionary and offer.get("take") is Array and not (offer["take"] as Array).is_empty():
+		return "take"
+	return "use"
 
 
 static func _role_here(v: Dictionary, id: int) -> String:

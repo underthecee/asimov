@@ -189,3 +189,9 @@ func consume_web_focus(is_web: bool) -> bool:
 		return false
 	_web_focused = true
 	return true
+
+
+func mark_web_focused() -> void:
+	## The page already has the keys and a gesture (the opening vignette was put away, by a key or its button): no
+	## later press is swallowed. A no-op in effect on the desktop, where consume_web_focus(false) never swallows.
+	_web_focused = true

@@ -116,11 +116,14 @@ func _init() -> void:
 	_test_work()
 	_test_social()
 	_test_header_and_clicks()
+	_test_unseen()
+	await _test_ask_dodge()
 	await _test_layout()
 	await _test_parents()
 	if bad.is_empty():
 		print("task deck: ok (3 slots from the view and events, completion after dealing only, pop and toast, the hold, " +
-				"count and collapse, row focus, top right at 1280x800 and 1024x640, 7:1 and 4.5:1, no key-takers)")
+				"count and collapse, row focus, completions out of sight held until seen, below a long ask, " +
+				"top right at 1280x800 and 1024x640, 7:1 and 4.5:1, no key-takers)")
 	else:
 		for x in bad:
 			printerr("FAIL: ", x)
@@ -409,6 +412,92 @@ func _test_header_and_clicks() -> void:
 	check(not d.is_collapsed() and collapsed == [true, false] and header() == "OBJECTIVES · 2/3 v", "opened: %s" % header())
 	d.set_collapsed(false)
 	check(collapsed.size() == 2, "set_collapsed to the same state emitted")
+
+
+func _test_unseen() -> void:
+	# P0-3: a task completed while the deck is out of sight (under the stall's page; the Journal, the maps, the menu,
+	# the vignette) is ticked and said at once (task_completed: the chime and the map's celebrate), but its moment
+	# waits for the deck to be seen: however long it is away, the slot holds its ticked task and no toast runs
+	# unseen; seen again, "Completed: ..." and the hold runs from then. A new day drops what was never seen.
+	fresh()
+	var ask := {"from": 6, "name": "Saro Talenba", "action": "give_food", "until": 90, "says": "Could you spare a loaf?"}
+	var at := {"tick": 70, "place": "market", "asks": [ask], "present": [person(6)]}
+	d.update_from_snap(snap("crafter", at, [ev(610, 30, "produce", 0, {"coin": 2})]), 0)
+	check(task("work")["title"] == "Trade or use your craft" and task("social")["title"] == "Answer Saro",
+			"the tasks to complete: %s / %s" % [task("work"), task("social")])
+	d.visible = false
+	var sale := ev(620, 71, "receipt", 0, {"action": "sell_at_stall", "ok": true, "why": "sold good", "goods": {"axe": 1}, "coin": 3})
+	d.update_from_snap(snap("crafter", at.merged({"tick": 71}, true), [ev(610, 30, "produce", 0, {"coin": 2})]), 0, [sale])
+	var wk := task("work")
+	check(wk["done"] and completed == [["work:trade:crafter", "Trade or use your craft"]], "a sale out of sight: %s %s" % [wk, completed])
+	check(d.unseen().size() == 1 and foot() == Deck.HINT, "the sale's moment ran unseen: %s / %s" % [d.unseen(), foot()])
+	later(10.0)
+	check(task("work")["done"] and task("work")["title"] == "Trade or use your craft", "the slot moved on unseen: %s" % task("work"))
+	var yes := ev(621, 72, "receipt", 0, {"action": "agree", "ok": true, "to": 6})
+	d.update_from_snap(snap("crafter", at.merged({"tick": 72}, true), [ev(610, 30, "produce", 0, {"coin": 2})]), 0, [yes])
+	check(task("work")["done"] and task("work")["title"] == "Trade or use your craft" and task("social")["done"]
+			and d.unseen().size() == 2 and completed.size() == 2, "a view moved an unseen slot on: %s / %s" % [task("work"), d.unseen()])
+	later(30.0)
+	check(foot() == Deck.HINT and task("social")["done"], "an unseen toast or slot moved: %s / %s" % [foot(), task("social")])
+	d.visible = true
+	check(d.unseen().is_empty() and foot().begins_with("Completed: ") and foot().ends_with(" · +1 more"),
+			"seen again: %s / %s" % [d.unseen(), foot()])
+	check(foot() == "Completed: Trade or use your craft · +1 more", "the first seen: %s" % foot())
+	later(Deck.HOLD_S - 0.5)
+	check(task("work")["done"] and task("work")["title"] == "Trade or use your craft", "the hold ran from before it was seen: %s" % task("work"))
+	later(1.0)
+	check(not task("work")["done"] and task("work")["title"] != "Trade or use your craft" and not task("social")["done"],
+			"the seen tasks never moved on: %s / %s" % [task("work"), task("social")])
+	check(completed.size() == 2, "completed twice: %s" % [completed])
+	# out of sight past midnight: what was never seen goes with the day, and the new day's tasks are dealt
+	fresh()
+	d.update_from_snap(snap("crafter", at, [ev(610, 30, "produce", 0, {"coin": 2})]), 0)
+	d.visible = false
+	d.update_from_snap(snap("crafter", at.merged({"tick": 71}, true), [ev(610, 30, "produce", 0, {"coin": 2})]), 0, [sale])
+	check(d.unseen().size() == 1, "the sale wasn't held: %s" % [d.unseen()])
+	d.update_from_snap(snap("crafter", {"tick": PER_DAY + 50, "place": "market"}), 0)
+	check(d.unseen().is_empty() and not task("work")["done"], "a new day kept yesterday's unseen task: %s / %s" % [d.unseen(), task("work")])
+	d.visible = true
+	check(foot() == Deck.HINT, "a new day's deck said yesterday's completion: %s" % foot())
+	# a deck nobody parented (no tree) is never out of sight: its moment runs as it always did
+	var loose = Deck.new()
+	loose.now_fn = func(): return clock[0]
+	loose.visible = false
+	loose.update_from_snap(snap("crafter", at, [ev(610, 30, "produce", 0, {"coin": 2})]), 0)
+	loose.update_from_snap(snap("crafter", at.merged({"tick": 71}, true), [ev(610, 30, "produce", 0, {"coin": 2})]), 0, [sale])
+	check(loose.unseen().is_empty() and task("work", loose)["done"], "a loose deck held its completion: %s" % [loose.unseen()])
+	loose.free()
+	for x in details.duplicate():
+		if str(x).begins_with("Saro Talenba ") and str(x).ends_with(" · Y or N"):
+			details.erase(x)  # an ask's own words may run past the row; the tooltip holds them whole
+
+
+func _test_ask_dodge() -> void:
+	# §1.5 #7: the ask's banner (top centre, up to 548 px wide) and the deck (276 px at the right) meet below about
+	# 1152 px for a long ask (ASK_GAP kept between them): there the deck starts ASK_GAP below the banner, which keeps
+	# the top. A short ask, a wide screen or no ask leaves the deck at the top.
+	var long_at := func(w: float) -> Rect2: return Rect2(Vector2((w - 548.0) / 2.0, 14.0), Vector2(548.0, 92.0))
+	check(Deck.top_for(1024.0, long_at.call(1024.0)) == 14.0 + 92.0 + Deck.ASK_GAP, "a long ask at 1024: %s"
+			% Deck.top_for(1024.0, long_at.call(1024.0)))
+	check(Deck.top_for(1151.0, long_at.call(1151.0)) > Deck.MARGIN and Deck.top_for(1152.0, long_at.call(1152.0)) == Deck.MARGIN,
+			"the boundary: %s %s" % [Deck.top_for(1151.0, long_at.call(1151.0)), Deck.top_for(1152.0, long_at.call(1152.0))])
+	check(Deck.top_for(1600.0, long_at.call(1600.0)) == Deck.MARGIN, "a long ask at 1600 moved the deck")
+	check(Deck.top_for(1024.0, Rect2(Vector2(412, 14), Vector2(200, 66))) == Deck.MARGIN, "a short ask moved the deck")
+	check(Deck.top_for(1024.0, Rect2()) == Deck.MARGIN, "no ask moved the deck")
+	for size in [Vector2(1024, 640), Vector2(1600, 900)]:
+		ui.size = size
+		fresh()
+		d.update_from_snap(snap("farmer"), 0)
+		var banner: Rect2 = long_at.call(size.x)
+		d.dodge(banner)
+		await process_frame
+		var r: Rect2 = d.get_global_rect()
+		check(not r.intersects(banner), "%s: the deck %s under the ask %s" % [size, r, banner])
+		check(is_equal_approx(r.position.y, Deck.MARGIN) == (size.x >= 1152.0), "%s: the deck's top %s" % [size, r.position.y])
+		d.dodge(Rect2())
+		await process_frame
+		check(is_equal_approx(d.get_global_rect().position.y, Deck.MARGIN), "%s: the ask went and the deck stayed down" % size)
+	ui.size = Vector2(1280, 800)
 
 
 func _test_layout() -> void:

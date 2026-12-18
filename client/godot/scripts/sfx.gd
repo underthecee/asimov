@@ -60,6 +60,12 @@ const SOUNDS := {
 	"sparkle": [["bell", 1568.0, 0.0, 0.32, 0.13], ["bell", 2349.3, 0.06, 0.34, 0.11], ["bell", 3136.0, 0.13, 0.38, 0.08],
 			["bell", 2349.3, 0.22, 0.3, 0.05]],
 }
+# One sound a beat (Client PR A, P0-4b): a frame's batch of news (a tick's events, its view's counts, the deck's
+# completion) plays only the loudest of the sounds it asks for, by this rank, most important first. A promise's
+# outcome is the game's spine and outranks all; a task done chimes as progress over the goods sounds it came with.
+# A name not listed ranks after every listed one. The controller's _want_sound and _flush_sound use loudest().
+const RANK := ["broken", "kept", "promise", "task_done", "stall_bell", "remedy", "coin", "food", "work_hit", "sparkle", "click"]
+const HISTORY := 8   # play() keeps the names it was last asked for, for tests and the AI playtest harness
 
 var _streams := {}
 var _players: Array[AudioStreamPlayer] = []
@@ -76,6 +82,7 @@ var _amb_day_player: AudioStreamPlayer = null
 var _amb_night_player: AudioStreamPlayer = null
 var _bed_day: Bed = null
 var _bed_night: Bed = null
+var history: Array = []   # the last HISTORY names play() was asked for, oldest first (muted or locked too)
 
 ## Where a step falls: returns "grass", "stone" or "dirt" (or ""); the controller sets it, play("step") reads it.
 var ground_at: Callable = Callable()
@@ -198,7 +205,28 @@ func resolve_step_sound() -> String:
 	return "step"
 
 
+static func loudest(names: Array) -> String:
+	## Of the sounds a beat asks for, the one it plays: the first by RANK; a name RANK doesn't list ranks after all
+	## that it does (the first such one asked for wins among them). "" for none.
+	var best := ""
+	var best_rank := RANK.size() + 1
+	for n in names:
+		var s := str(n)
+		if s == "":
+			continue
+		var r := RANK.find(s)
+		if r < 0:
+			r = RANK.size()
+		if r < best_rank:
+			best = s
+			best_rank = r
+	return best
+
+
 func play(name: String) -> void:
+	history.append(name)  # what was asked for, before the mute and the browser's unlock decide whether it is heard
+	if history.size() > HISTORY:
+		history = history.slice(history.size() - HISTORY)
 	if name == "step":
 		name = resolve_step_sound()
 	if _muted or not _unlocked or not _streams.has(name) or _players.is_empty():

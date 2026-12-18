@@ -84,6 +84,8 @@ jobs:
         run: godot --headless --path client/godot --script res://tests/test_onboard_card.gd
       - name: The arrival card and story thread follow the welcome's backlog chunk by chunk, H keeps it away, one listener (no server)
         run: godot --headless --path client/godot --script res://tests/test_arrival_backlog.gd -- --url ws://127.0.0.1:9/ --inhabit 0 --brief 1
+      - name: The real client's first minutes by hand, intro, first click, deck under the stall, a drop before catch-up, the work row (no server)
+        run: godot --headless --path client/godot --script res://tests/test_main_probe.gd -- --url ws://127.0.0.1:9/ --inhabit 0 --intro 1
       - name: The clean view's screens and the goods' words, each on its own rules (lanes 4 and 5A; no server)
         run: |
           for t in art click_nav convo goods_ui intro_vignette journal pockets session_arc sfx task_deck village_map; do

@@ -3,7 +3,8 @@
 // Launches the gateway with its own sandbox world (--launch), then checks, in order: a websocket upgrade from
 // another origin gets 403; a raw browser hello for the god scope is refused (god_refused, close 4000); the
 // real client asking for god is refused the same way and never welcomed; the start page's Enter Village joins
-// villager 3, whose ticks arrive and whose walk keys reach the world as intents; a second tab on villager 4
+// villager 3, whose ticks arrive, whose first map click after the opening vignette walks (P0-1) and whose walk
+// keys reach the world as intents; a second tab on villager 4
 // gets body_taken while the first plays, and R rejoins once the first tab is gone; SIGINT stops the gateway
 // and the live runner behind it. No request may leave the gateway's origin, none may fail, and the page may
 // throw nothing. WEB_SMOKE_CHANNEL=chrome uses an installed Chrome; PYTHON picks the interpreter (python3).
@@ -160,14 +161,31 @@ function foreignUpgrade(port) {
     await p1.click('canvas');
     await p1.keyboard.press('Enter');
     await sleep(350);
+    // P0-1: the first map click after the vignette is put away walks (the vignette gave the page the keys): before
+    // any key, a click on the ground beside the body, right of the screen's centre, sends the walk's intents
+    const box = await p1.locator('canvas').boundingBox();
+    await p1.mouse.click(box.x + box.width / 2 + 120, box.y + box.height / 2);
+    await until('the first map click after the intro walks', async () => sessions(await status()).some(d =>
+      d.down && d.down.intent && d.down.intent.walk >= 1), 30000, 500);
+    // the click's walk ends (its count of walks holds still for a second) before the keys go, so that they must
+    // add walks of their own, and have them taken, beyond what the click's walk sent and was answered
+    let was = -1;
+    const settled = await until('the click walk settles', async () => {
+      const d = sessions(await status()).find(d => d.down && d.down.intent && d.up);
+      if (!d) return null;
+      const n = d.down.intent.walk || 0;
+      const still = n === was;
+      was = n;
+      return still ? {walk: n, applied: (d.up.ack && d.up.ack.applied) || 0, early: d.up.early || 0} : null;
+    }, 30000, 1000);
     for (const key of ['KeyD', 'KeyS']) {
       await p1.keyboard.down(key);
       await sleep(800);
       await p1.keyboard.up(key);
     }
     await until('a walk intent sent and taken', async () => sessions(await status()).some(d =>
-      d.down && d.down.intent && d.down.intent.walk >= 1 && d.up &&
-      ((d.up.ack && d.up.ack.applied >= 1) || d.up.early >= 1)), 30000, 500);
+      d.down && d.down.intent && d.down.intent.walk > settled.walk && d.up &&
+      (((d.up.ack && d.up.ack.applied) || 0) > settled.applied || (d.up.early || 0) > settled.early)), 30000, 500);
     await p1.keyboard.press('KeyE');
     await sleep(1000);
     if (shot) await p1.screenshot({path: shot});

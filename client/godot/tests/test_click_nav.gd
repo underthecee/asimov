@@ -112,10 +112,19 @@ func _init() -> void:
 	check(web.consume_web_focus(true) and not web.consume_web_focus(true) and not web.consume_web_focus(true), "the browser's presses")
 	var desk := ClickNav.new()
 	check(not desk.consume_web_focus(false) and desk.consume_web_focus(true), "a desktop press was swallowed")
+	# P0-1: the opening vignette put away (by a key or its button) already gave the page the keys: the first map
+	# click after it walks
+	var after_intro := ClickNav.new()
+	after_intro.mark_web_focused()
+	check(not after_intro.consume_web_focus(true) and not after_intro.consume_web_focus(true),
+			"the first press after the vignette was put away was swallowed")
+	var desk_intro := ClickNav.new()
+	desk_intro.mark_web_focused()
+	check(not desk_intro.consume_web_focus(false), "a desktop press after the vignette was swallowed")
 
 	if bad.is_empty():
 		print("click nav: ok (you, someone, a thing, the goods stall, the ground; x then y; arriving beside them or at the market;"
-				+ " the words by the pointer; the browser's first press)")
+				+ " the words by the pointer; the browser's first press, and none swallowed after the vignette)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)

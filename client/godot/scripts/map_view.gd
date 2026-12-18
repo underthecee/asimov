@@ -55,6 +55,8 @@ var _ask_at := 0.0
 var _ask_line := ""          # clean view: the ask's words as shaped in _ask_para
 var _ask_para: TextParagraph = null
 var _ask_bottom := -1.0  # clean view: where the ask's plate ends once eased in (the arrival card sits below)
+var _ask_rect := Rect2()  # §1.5 #7: the ask's plate once eased in, Rect2() with none (the task deck dodges it)
+var _e_rect := Rect2()    # §1.5 #7: the E list's plate once slid up, Rect2() with none (the task deck gives way)
 var _brief_key := ""         # clean view: the arrival card's lines and width as shaped in _brief_paras
 var _brief_paras := []
 var _facing := {}            # clean view: id -> the way someone last walked (Art.facing_of), for drawing only
@@ -1185,10 +1187,12 @@ func _draw_game_e_list(now: float, size: Vector2) -> void:
 	## slides up into place when E opens it.
 	if player.e_items.is_empty():
 		_e_at = -1.0
+		_e_rect = Rect2()
 		return
 	var convo = player.get("convo")
 	if convo != null and convo.visible:
 		_e_at = -1.0
+		_e_rect = Rect2()
 		return  # the conversation stage shows the list itself (convo_stage._build_chips): none peeks out under it
 	if _e_at < 0.0:
 		_e_at = now
@@ -1203,6 +1207,7 @@ func _draw_game_e_list(now: float, size: Vector2) -> void:
 		w = maxf(w, 30.0 + Look.width(str(it["label"]), Look.FS))
 	var box := Rect2(Vector2.ZERO, Vector2(w + 28.0, top + 34.0 + player.e_items.size() * 27.0 + 8.0))
 	box.position = size - box.size - Vector2(14, 50 - 12.0 * (1.0 - a))
+	_e_rect = Rect2(size - box.size - Vector2(14, 50), box.size)
 	Look.plate(self, box, Look.EDGE, a)
 	if sofar != "":
 		Look.text(self, box.position + Vector2(14, 22), sofar, Look.FS_SMALL, Color(Look.YOU, a))
@@ -1267,6 +1272,7 @@ func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
 	if ask.is_empty():
 		_ask_from = -1
 		_ask_bottom = -1.0
+		_ask_rect = Rect2()
 	else:
 		if int(ask["from"]) != _ask_from:
 			_ask_from = int(ask["from"])
@@ -1286,6 +1292,7 @@ func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
 		var pairs := ask_cues(bool(player.get("words_only")), player.has_method("typed_answers") and player.typed_answers())
 		var aw := maxf(ts.x, Look.keys_width(pairs)) + 28.0
 		var abox := Rect2(Vector2((size.x - aw) / 2.0, 14.0 - 14.0 * (1.0 - a)), Vector2(aw, ts.y + 52.0))
+		_ask_rect = Rect2(Vector2(abox.position.x, 14.0), abox.size)
 		Look.plate(self, abox, Color(Look.WARM, 0.6 + 0.4 * (0.5 + 0.5 * sin(now * 3.2))), a)
 		tp.draw(get_canvas_item(), abox.position + Vector2(14, 10), Color(Look.TEXT, a))
 		Look.keys(self, abox.position + Vector2(14, ts.y + 20.0), pairs, a)
@@ -1295,7 +1302,7 @@ func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
 		_hints_rect = Rect2()
 		return
 	var kept := str(ui["talk_line"].text).strip_edges() != ""
-	var hints := [["Enter", "talk"], ["WASD", "walk"], ["E", "use"], ["M", "map"], ["J", "journal"]]
+	var hints := [["Enter", "talk"], ["WASD", "walk"], ["E", Game.e_label(v)], ["M", "map"], ["J", "journal"]]  # §1.5 #4
 	if player.chat_open:
 		hints = [["Enter", "say it"], ["Esc", "back"]]
 	elif not player.e_items.is_empty():
