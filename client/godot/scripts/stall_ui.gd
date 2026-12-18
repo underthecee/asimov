@@ -6,6 +6,9 @@
 # only at the market: the page closes the moment a view comes without it, and never keeps a count of its own.
 # Over the map, crates of wares stand beside the goods stall (props): filled from the view's stock at the market,
 # covered everywhere else, so the map never shows stock the body can't see.
+# P0-3: a foot line under the rows says how the last buy or sale went, from the engine's receipt and never from the
+# press ("Sold 1 axe · +3 coin", "Bought 1 hoe · -4 coin", "The stall has no hoes left."); the next receipt
+# replaces it, and putting the page away clears it.
 extends PanelContainer
 
 const Art := preload("res://scripts/art.gd")
@@ -19,7 +22,7 @@ const RIGHT := 14.0      # its gap to the right edge
 const FOOT := 60.0       # its least gap to the bottom edge: clear of the pockets strip
 const ICON := 24.0
 const CRATE := 0.5       # a crate of wares, in tiles across
-const CHROME := 110.0    # the page's height besides its rows: the title, the keys' line, the paper's margins
+const CHROME := 138.0    # the page's height besides its rows: the title, the receipt's and the keys' lines, the margins
 
 var ctl = null           # ctl_inhabitant
 var rows: Array = []     # the rows shown now (goods_table.stall_rows)
@@ -28,6 +31,8 @@ var _list: VBoxContainer
 var _scroll: ScrollContainer
 var _key := ""
 var _view := Vector2.ZERO
+var _foot: Label         # P0-3: the last receipt's words, under the rows
+var _pressed := ""       # the good the last press that went out named (a refusal's receipt names none)
 
 
 # ---------------------------------------------------------------- where the goods stall is (pure, tests/test_pockets.gd)
@@ -167,6 +172,13 @@ func build() -> void:
 	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_list.add_theme_constant_override("separation", 8)
 	_scroll.add_child(_list)
+	_foot = Label.new()
+	_foot.add_theme_color_override("font_color", Look.PARCHMENT_MUTED)
+	_foot.add_theme_font_size_override("font_size", Look.FS_SMALL + 1)
+	_foot.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_foot.visible = false
+	_foot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(_foot)
 	var hint := Label.new()
 	hint.text = "1-9 buy · Shift+1-9 sell · E / Esc close"
 	hint.add_theme_color_override("font_color", Look.PARCHMENT_MUTED)
@@ -241,7 +253,61 @@ func close() -> void:
 	if not visible:
 		return
 	visible = false
+	_foot.text = ""
+	_foot.visible = false
 	print("stall: close")
+
+
+func foot_text() -> String:
+	## What the page's foot says now ("" with no receipt since it opened).
+	return _foot.text if _foot != null else ""
+
+
+func take_receipt(e: Dictionary) -> void:
+	## P0-3: a stall receipt of yours, as the engine sent it: its words go in the foot while the page is open,
+	## in place of the last ones.
+	if not visible or _foot == null:
+		return
+	_foot.text = receipt_words(e, _table(), _pressed)
+	_foot.visible = _foot.text != ""
+
+
+static func receipt_words(e: Dictionary, tbl, pressed := "") -> String:
+	## A stall receipt in the foot's words: what changed hands and the coin it moved, or why not in plain words.
+	## `pressed`: the good the last press named, for a refusal (its receipt names no good).
+	var d = e.get("data", {})
+	if not d is Dictionary:
+		return ""
+	var g := GoodsTable.goods_of(e)
+	var coin := GoodsTable._n(d.get("coin", 0))
+	if bool(d.get("ok", false)):
+		var what := GoodsTable.format_goods(g, tbl)
+		if what == "":
+			return ""
+		if str(d.get("why", "")) == "sold good":
+			return "Sold %s · +%d coin" % [what, coin]
+		return "Bought %s · -%d coin" % [what, coin]
+	var good := str(g.keys()[0]) if not g.is_empty() else pressed
+	var many := ""
+	if good != "":
+		many = tbl.label(good, 2) if tbl != null else good.replace("_", " ")
+	var one := ""
+	if good != "":
+		one = tbl.label(good, 1) if tbl != null else good.replace("_", " ")
+	match str(d.get("why", "")):
+		"none to sell":
+			return "The stall has no %s left." % many if many != "" else "The stall has none of that left."
+		"no coin":
+			return "You don't have enough coin for 1 %s." % one if one != "" else "You don't have enough coin for that."
+		"nothing to sell":
+			return "You have no %s to sell." % many if many != "" else "You have none of that to sell."
+		"stall full":
+			return "The stall holds all the %s it can." % many if many != "" else "The stall holds all of that it can."
+		"not at market":
+			return "You're no longer at the market."
+		"not offered":
+			return "The stall doesn't trade in %s now." % many if many != "" else "The stall doesn't trade in that now."
+	return "That didn't go through."
 
 
 func is_open() -> bool:
@@ -287,11 +353,19 @@ func key(ev: InputEventKey) -> bool:
 
 
 func _buy(row: Dictionary) -> void:
+	_press(row)
 	ctl._choose_good("buy_at_stall", str(row["id"]), "Buy 1 %s at the goods stall" % str(row["label"]))
 
 
 func _sell(row: Dictionary) -> void:
+	_press(row)
 	ctl._choose_good("sell_at_stall", str(row["id"]), "Sell 1 %s to the goods stall" % str(row["label"]))
+
+
+func _press(row: Dictionary) -> void:
+	## The good a press names, kept for its receipt's words: only a press that goes out (none while one is pending).
+	if ctl != null and ctl.pending.is_empty():
+		_pressed = str(row["id"])
 
 
 static func row_texts(row: Dictionary, i: int) -> Dictionary:
@@ -299,7 +373,7 @@ static func row_texts(row: Dictionary, i: int) -> Dictionary:
 	var label := str(row["label"])
 	return {"name": label.left(1).to_upper() + label.substr(1), "stock": "Stall: %d" % int(row["stock"]),
 			"held": "You: %d" % int(row["held"]), "buy": "%d Buy · %d coin" % [i + 1, int(row["price"])],
-			"sell": ("Sell · %d coin" if bool(row["pays_exact"]) else "Sell · up to %d coin") % int(row["pays"])}
+			"sell": ("Sell · %d coin" if bool(row["pays_exact"]) else "Sell · %d coin now") % int(row["pays"])}
 
 
 func _refresh(v: Dictionary) -> void:

@@ -168,6 +168,8 @@ var intro_on := false
 var deck = null
 var _last_work_pct := -1
 var _last_work_src := -1
+var _wanted_sounds: Array = []  # P0-4b: the sounds a batch asked for this frame; the loudest by Sfx.RANK plays
+var _sound_queued := false       # its one deferred _flush_sound is on its way
 var _emote_until := {}
 var _step_tile := Vector2i(1 << 30, 0)
 
@@ -254,6 +256,9 @@ func _build_slice_c(args: Dictionary) -> void:
 	layer.add_child(intro)
 	client.failed.connect(func(_r):
 		awaiting_reply.clear()
+		if _welcome_n > 0:
+			intro_on = false  # P0-2: a drop is no arrival, so no late welcome fills the vignette over the recap (a
+			# failure before any welcome, as a test harness's dead socket gives, leaves the arrival to come)
 		if intro != null:
 			intro.close_now()
 		arc.show_recap(true)
@@ -317,6 +322,7 @@ func process(delta: float) -> void:
 				unprompted_by = -1  # they spoke to you a while ago: Enter is the nearest's again
 			_aim()
 			_sync_listener_ui()
+			_deck_dodge()
 			_sync_deck_visibility()
 			_chat_draw()
 			_emotes_age()
@@ -1094,6 +1100,7 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 	goods_tbl = GoodsTable.from_welcome(m)
 	GoodsTable.use(goods_tbl)  # the table in play, for what draws without one to hand (the stall's crates)
 	source_tbl = WorkUI.from_welcome(m)
+	WorkUI.current = source_tbl
 	has_goods_stall = GoodsTable.has_stall(m) and not goods_tbl.is_empty()
 	names[int(m["world"]["me"]["id"])] = m["world"]["me"]["name"]
 	for f in m["world"]["family"] + m["world"].get("people", []):
@@ -1234,7 +1241,7 @@ func _feed(evs: Array) -> void:
 		var line := Words.describe(e, client.me, names, kinds)
 		var moved := Words.goods_line(e, client.me, names, kinds)
 		if moved != "":
-			_pin_goods(int(e["tick"]), moved)
+			_pin_goods(int(e["tick"]), moved, Words.goods_sign(e, client.me))
 		line += _offer_answer(e, evs)
 		if line != "":
 			var at := "[color=#8a93a6]%s[/color]  %s\n" % [Words.clock(int(e["tick"]), client.ticks_per_day()).split(", ")[1], line]
@@ -1289,21 +1296,21 @@ func _slice_c_feed(evs: Array) -> void:
 		match str(e["kind"]):
 			"said":
 				if mine:
-					sfx.play("say")
+					_want_sound("say")
 			"reply":
 				if typeof(d.get("with")) in [TYPE_INT, TYPE_FLOAT] and int(d["with"]) == me_id:
-					sfx.play("reply")
+					_want_sound("reply")
 			"contract":
 				var parties: Array = d.get("parties", [])
 				if parties.any(func(x): return int(x) == me_id):
-					sfx.play("promise")
+					_want_sound("promise")
 					floaters.append({"text": "Promised", "kind": "promise", "born": Time.get_ticks_msec() / 1000.0})
 					for x in parties:
 						if int(x) != me_id:
 							_emote(int(x), "promise", 3.0)
 			"kept", "mended":
 				if mine or (typeof(d.get("to")) in [TYPE_INT, TYPE_FLOAT] and int(d["to"]) == me_id):
-					sfx.play("kept")
+					_want_sound("kept")
 					var ktext := ("Kept your word" if mine else "They kept their word") if str(e["kind"]) == "kept" else "Word made good"
 					floaters.append({"text": ktext, "kind": "promise", "born": Time.get_ticks_msec() / 1000.0})
 					if wmap != null and wmap.has_method("spawn_celebrate"):
@@ -1314,7 +1321,7 @@ func _slice_c_feed(evs: Array) -> void:
 						wmap.spawn_transfer(int(e["actor"]), to_k, "goods", "")
 			"breach":
 				if mine or (typeof(d.get("to")) in [TYPE_INT, TYPE_FLOAT] and int(d["to"]) == me_id):
-					sfx.play("broken")
+					_want_sound("broken")
 					floaters.append({"text": "Promise broken", "kind": "broken", "born": Time.get_ticks_msec() / 1000.0})
 					if not mine and e.get("actor") != null:
 						_emote(int(e["actor"]), "broken", 3.0)
@@ -1324,13 +1331,14 @@ func _slice_c_feed(evs: Array) -> void:
 					fl["born"] = Time.get_ticks_msec() / 1000.0
 					floaters.append(fl)
 				var snd := GoodsTable.sound_for(e, me_id)
-				if snd != "":
-					sfx.play(snd)
+				_want_sound(snd)
+				if str(e["kind"]) == "receipt" and mine and stall != null and str(d.get("action", "")) in GoodsTable.STALL_ACTS:
+					stall.take_receipt(e)  # P0-3: the stall page's foot says how it went, from the engine's receipt
 				if str(e["kind"]) == "made" and mine:
 					if wmap != null and wmap.has_method("spawn_work_burst"):
 						wmap.spawn_work_burst(-1, str(d.get("good", d.get("what", ""))))
 					if snd == "":
-						sfx.play("work_hit")
+						_want_sound("work_hit")
 				elif str(e["kind"]) == "receipt" and bool(d.get("ok", false)) \
 						and str(d.get("action", "")) in ["give", "give_food", "give_coin", "hand", "buy_food", "buy_from", "buy_good"]:
 					var actor_r := int(e["actor"]) if e.get("actor") != null else -1
@@ -1341,7 +1349,7 @@ func _slice_c_feed(evs: Array) -> void:
 									else ("food" if str(d.get("action", "")) in ["give", "give_food", "buy_food"] else "goods")
 							wmap.spawn_transfer(actor_r, to_r, tkind, "")
 						if snd == "" and LedgerCue.sound_for([e], me_id) == "":
-							sfx.play("sparkle")
+							_want_sound("sparkle")
 			"deal":
 				if bool(d.get("ok", false)) and e.get("actor") != null and typeof(d.get("to")) in [TYPE_INT, TYPE_FLOAT]:
 					var actor_d := int(e["actor"])
@@ -1356,7 +1364,7 @@ func _slice_c_feed(evs: Array) -> void:
 							if gets is Dictionary and not gets.is_empty():
 								wmap.spawn_transfer(to_d, actor_d,
 										"coin" if gets.has("coin") else ("food" if gets.has("food") else "goods"), "")
-						sfx.play("sparkle")
+						_want_sound("sparkle")
 	if not fresh_evs.is_empty():
 		var cues := LedgerCue.from_events(fresh_evs, me_id, names, kinds, client.ticks_per_day())
 		if not cues.is_empty():
@@ -1367,9 +1375,7 @@ func _slice_c_feed(evs: Array) -> void:
 				if str(e.get("kind", "")) in ["contract", "kept", "breach", "mended", "missed"] and ConvoStage.involves(e, me_id):
 					journal_unread = true
 					break
-		var lsnd := LedgerCue.sound_for(fresh_evs, me_id)
-		if lsnd != "" and sfx != null:
-			sfx.play(lsnd)
+		_want_sound(LedgerCue.sound_for(fresh_evs, me_id))
 
 
 func _take_prices(v: Dictionary) -> void:
@@ -1429,15 +1435,24 @@ func _emotes_age() -> void:
 			emotes.erase(id)
 
 
-func _pin_goods(tick: int, line: String) -> void:
-	## hold-2: one green line for a change to what you carry, kept in its fixed spot (the last two).
+func _pin_goods(tick: int, line: String, sign := 1) -> void:
+	## hold-2: one line for a change to what you carry, kept in its fixed spot (the last two). §1.5 #1: green for
+	## what came to you (or a trade), plain words for what only went (`sign` < 0: the tithe, a meal, a gift).
 	goods_told += 1
-	goods_pin.append("[color=#8a93a6]%s[/color]  [color=#80d080]%s[/color]" % [
-			Words.clock(tick, client.ticks_per_day()).split(", ")[1], line])
+	goods_pin.append("[color=#8a93a6]%s[/color]  [color=#%s]%s[/color]" % [
+			Words.clock(tick, client.ticks_per_day()).split(", ")[1], pin_colour(sign, false), line])
 	goods_pin = goods_pin.slice(-2)
 	ui["goods"].text = "\n".join(goods_pin)
 	if game and _fresh(tick):
-		_chat_add("[color=#%s]%s[/color]" % [Look.GOOD.to_html(false), line])
+		_chat_add("[color=#%s]%s[/color]" % [pin_colour(sign, true), line])
+
+
+static func pin_colour(sign: int, clean: bool) -> String:
+	## A goods line's colour, as html: an outflow in the plate's plain words (Look.TEXT), else green (the clean
+	## view's Look.GOOD; the classic feed's own green).
+	if sign < 0:
+		return Look.TEXT.to_html(false)
+	return Look.GOOD.to_html(false) if clean else "80d080"
 
 
 func _within(id: int, tiles: float) -> bool:
@@ -1459,7 +1474,7 @@ func _check_goods(v: Dictionary) -> void:
 		now["goods"] = (v["goods"] as Dictionary).duplicate()
 	var diff := Words.goods_diff(goods_seen, now, goods_tbl)
 	if not goods_seen.is_empty() and diff != "" and goods_told == 0:
-		_pin_goods(int(v["tick"]), "What you carry changed: %s." % diff)
+		_pin_goods(int(v["tick"]), "What you carry changed: %s." % diff, Words.carry_sign(goods_seen, now))
 	if game and not goods_seen.is_empty():  # clean view: a count that changed rises off your body and marks its number
 		for k in ["food", "coin"]:
 			var d: int = int(now[k]) - int(goods_seen[k])
@@ -1469,8 +1484,7 @@ func _check_goods(v: Dictionary) -> void:
 				if not floaters.any(func(f): return str(f.get("text", "")) == text and t - float(f["born"]) < 1.0):
 					floaters.append({"text": text, "good": d > 0, "born": t})  # once: a sale at the stall floats its own
 				goods_at[k] = [t, signi(d)]
-				if sfx != null:
-					sfx.play(k)
+				_want_sound(k)
 	goods_seen = now
 	goods_told = 0
 
@@ -2411,8 +2425,8 @@ func _sync_deck_and_intro(recent_evs: Array = []) -> void:
 			client.ticks_per_day(), client.welcome.get("world", {}).get("family", []))
 	if _caught_up and deck != null:
 		deck.update_from_snap(snap, me_id, recent_evs)
-	if _caught_up and intro != null and intro_on and (not intro._ever or intro.is_open()):
-		intro.populate(snap, me_id)
+	if _caught_up and intro != null and intro_on and (not intro._ever or intro.is_open()) and not _modal():
+		intro.populate(snap, me_id)  # P0-2: never over the menu or the recap
 	_sync_deck_visibility()
 
 
@@ -2422,10 +2436,38 @@ func _sync_deck_visibility() -> void:
 	deck.visible = game and _caught_up and client != null and not client.view.is_empty() \
 			and not brief_open and not _overlay_open() \
 			and not (stall != null and stall.is_open()) \
-			and (intro == null or not intro.is_open())
+			and (intro == null or not intro.is_open()) \
+			and not _e_list_over_deck()
+
+
+func _map_rect(key: String) -> Rect2:
+	## A plate the map drew last frame (map_view's _ask_rect or _e_rect) on the screen, or Rect2() with none.
+	var map = get_parent().get("map") if get_parent() != null else null
+	var r = map.get(key) if map != null else null
+	if not (r is Rect2) or (r as Rect2).size.x <= 0.0:
+		return Rect2()
+	return (map as CanvasItem).get_global_transform() * (r as Rect2)
+
+
+func _deck_dodge() -> void:
+	## §1.5 #7: the deck starts below the ask's plate wherever the two would meet across the screen. The ask wins:
+	## a yes or no waiting on you can't wait, and the deck can.
+	if deck != null:
+		deck.dodge(_map_rect("_ask_rect"))
+
+
+func _e_list_over_deck() -> bool:
+	## §1.5 #7: the E list at the lower right, open where the deck reaches down (a long list on a short screen,
+	## the deck below an ask): the deck gives way while it is open, and what it completes meanwhile waits to be seen.
+	if deck == null or e_items.is_empty():
+		return false
+	var er := _map_rect("_e_rect")
+	return er.size.x > 0.0 and er.intersects(deck.get_global_rect())
 
 
 func _on_intro_dismissed() -> void:
+	if nav != null:
+		nav.mark_web_focused()  # P0-1: the key or click that put the vignette away gave the page the keys already
 	if sfx != null:
 		sfx.unlock()
 		sfx.play("intro_begin")
@@ -2435,12 +2477,32 @@ func _on_intro_dismissed() -> void:
 
 
 func _on_task_completed(_task_id: String, _title: String) -> void:
-	if sfx != null:
-		sfx.play("task_done")
+	_want_sound("task_done")  # P0-4b: with the tick's own sounds, of which it outranks the goods'
 	var wmap = get_parent().get("map") if get_parent() != null else null
 	var me_id := int(client.me.get("id", -1)) if client != null and not client.me.is_empty() else -1
 	if wmap != null and wmap.has_method("spawn_celebrate") and me_id >= 0:
 		wmap.spawn_celebrate(me_id)
+
+
+func _want_sound(name: String) -> void:
+	## P0-4b: a sound a batch asks for (a tick's events, its view's counts, the deck's completion, a stroke of
+	## work). One plays a beat: the loudest of a frame's by Sfx.RANK, once the handler that asked is done. A
+	## direct answer to the player's input (the press's click, a step, a page, the talk's open and close, the
+	## vignette's step into the village) plays at once instead.
+	if sfx == null or name == "":
+		return
+	_wanted_sounds.append(name)
+	if not _sound_queued:
+		_sound_queued = true
+		_flush_sound.call_deferred()
+
+
+func _flush_sound() -> void:
+	_sound_queued = false
+	var pick := Sfx.loudest(_wanted_sounds)
+	_wanted_sounds.clear()
+	if pick != "" and sfx != null:
+		sfx.play(pick)
 
 
 func _on_task_focus(target: Dictionary) -> void:
@@ -2461,6 +2523,22 @@ func _on_task_focus(target: Dictionary) -> void:
 			var pt: Vector2 = spots[aid]
 			nav.set_goal({"kind": "person", "id": aid, "tile": Vector2i(roundi(pt.x), roundi(pt.y))})
 			return
+	if aid < 0 and place != "" and client.view.get("place") != null and str(client.view["place"]) == place:
+		# §1.5 #3: your work is in sight, so the click walks you to it and starts it
+		var src := WorkUI.task_source(client.view, source_tbl, str(client.me.get("role", "")), place, me_tiles())
+		if not src.is_empty():
+			var sid := int(src["id"])
+			var at_it = client.view.get("work")
+			if at_it is Dictionary and at_it.get("source") != null and int(at_it["source"]) == sid:
+				return  # already working it: the bar on the deck is its progress
+			if WorkUI.work_at_ids(client.view).has(sid):
+				if nav != null:
+					nav.cancel()
+				_start_source(sid)
+				return
+			if can_walk() and nav != null and client.view.get("asleep", true) == false:
+				nav.set_goal({"kind": "source", "id": sid, "tile": Vector2i(int(src["pos"][0]), int(src["pos"][1]))})
+				return
 	if place != "" and vmap != null:
 		var lbl := "Find %s" % str(names.get(aid, place.replace("_", " "))).split(" ")[0] \
 				if aid >= 0 else place.replace("_", " ")
@@ -2481,8 +2559,7 @@ func _check_work_fx(v: Dictionary) -> void:
 		var wmap = get_parent().get("map") if get_parent() != null else null
 		if wmap != null and wmap.has_method("spawn_work_burst"):
 			wmap.spawn_work_burst(src, str(work_info.get("kind", "")))
-		if sfx != null:
-			sfx.play("work_hit")
+		_want_sound("work_hit")
 	_last_work_src = src
 	_last_work_pct = pct
 
@@ -2579,16 +2656,15 @@ func _nav_arrived(got: Dictionary) -> void:
 
 
 func _start_source(sid: int) -> void:
-	var work_ids: Array = WorkUI.work_at_ids(client.view)
-	if not work_ids.has(sid):
-		_chat_note("Can't work there right now.")
-		return
-	var label := "Work here"
+	var src := {}
 	for s in client.view.get("sources", []):
 		if s is Dictionary and s.has("id") and int(s["id"]) == sid:
-			label = WorkUI.source_verb(s, source_tbl)
+			src = s
 			break
-	_choose_work_at(sid, label)
+	if not WorkUI.work_at_ids(client.view).has(sid):  # §1.5 #2: why not, in the hover pill's words
+		_chat_note(WorkUI.refusal_line(src, source_tbl, WorkUI.cant_reason(src, client.view)))
+		return
+	_choose_work_at(sid, WorkUI.source_verb(src, source_tbl) if not src.is_empty() else "Work here")
 
 
 func _answer_ask(yes: bool, from := -1) -> void:
