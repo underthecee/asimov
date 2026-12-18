@@ -185,15 +185,15 @@ func _hand_events() -> Array:
 		ev(104, d1 + 31, "receipt", ME, {"action": "give_coin", "ok": true, "why": "gave", "to": 1, "coin": 3}),
 		ev(106, d1 + 36, "contract", 4, {"parties": [ME, 4], "with": ME, "clauses": [
 				{"by": 4, "to": ME, "kind": "come", "what": {}, "due": d1 + 72, "at": d1 + 72, "place": "plaza", "time": "noon", "state": "open"}]}),
-		ev(109, d1 + 56, "deal", 1, {"move": "buy_from", "from": 1, "to": ME, "food": 2, "coin": 6, "ok": true}),
+		ev(109, d1 + 56, "deal", 1, {"move": "wants_to_buy_food", "from": 1, "to": ME, "food": 2, "coin": 6, "ok": true}),
 		ev(110, d1 + 61, "deal", 2, {"move": "offer", "from": 2, "to": ME, "gives": {}, "gets": {"coin": 2}, "ok": true}),
 		ev(111, d1 + 62, "deal", ME, {"move": "offer", "from": ME, "to": 2, "gives": {"food": 1}, "gets": {"coin": 3}, "ok": true}),
 		ev(112, d1 + 63, "deal", ME, {"move": "offer", "from": ME, "to": 2, "gives": {"food": 1}, "gets": {"coin": 9}, "ok": false, "why": "declined"}),
-		ev(113, d1 + 64, "deal", 1, {"move": "ask_food", "from": 1, "to": ME, "food": 1, "ok": true}),
+		ev(113, d1 + 64, "deal", 1, {"move": "asks_food", "from": 1, "to": ME, "food": 1, "ok": true}),
 		ev(121, d1 + 66, "sell", ME, {"food": 3}),
 		ev(122, d1 + 67, "sell_good", ME, {"goods": {"axe": 1}, "coin": 4}),
 		ev(123, d1 + 68, "receipt", ME, {"action": "sell_at_stall", "ok": true, "goods": {"rope": 2}, "coin": 4}),
-		ev(124, d1 + 69, "deal", 2, {"move": "buy_from", "from": ME, "to": 2, "food": 2, "coin": 6, "ok": true}),
+		ev(124, d1 + 69, "deal", 2, {"move": "wants_to_buy_food", "from": ME, "to": 2, "food": 2, "coin": 6, "ok": true}),
 		ev(107, d1 + 73, "breach", 4, {"contract": 106, "clause": 0, "to": ME, "owed": {}}),
 		ev(125, d1 + 76, "produce", ME, {"food": 4}),
 		ev(126, d1 + 77, "produce", ME, {"coin": 3}),
@@ -202,7 +202,7 @@ func _hand_events() -> Array:
 		ev(115, d1 + 87, "recover", 1, {"agent": 1}),
 		ev(116, d1 + 96, "store_out", 3, {"food": 1, "why": "kin", "store": 65}),
 		ev(117, d1 + 97, "store_out", 2, {"food": 1, "why": "alms", "store": 64}),
-		ev(118, d1 + 101, "receipt", 1, {"action": "buy_from", "ok": true, "to": ME, "coin": 6}),
+		ev(118, d1 + 101, "receipt", 1, {"action": "buy_from", "ok": true, "why": "sold", "answered": 1, "to": ME}),
 		ev(119, d1 + 106, "voiced", 2, {"to": 1, "says": "Bane Deka handed Ari the food.", "turn": "pass"}),
 		ev(105, d1 + 108, "kept", ME, {"contract": 100, "clause": 0, "to": 1, "gives": {"food": 2}}),
 		ev(120, d1 + 116, "contract", 2, {"parties": [ME, 2], "with": ME, "clauses": [
@@ -234,7 +234,7 @@ func _test_ranks() -> void:
 			107: [1, "breach", "Kalu Oran never came."],
 			114: [5, "recovered", "Ismi Anan got well."],
 			116: [6, "granary", "Ismi Anan drew 1 food from the village granary."],
-			118: [7, "trade", "Ari Tane bought food from you for 6 coin."],
+			118: [7, "trade", "Ari Tane bought food from you."],
 			119: [3, "sign", "Ande told Ari you kept your word."],
 			105: [1, "kept", "You handed Ari Tane 2 food, as promised."],
 			120: [4, "promise", "You promised Ande Moss 4 coin by noon on Day 3."],
@@ -276,7 +276,7 @@ func _test_ranks() -> void:
 			"the beats: %s" % [beats])
 	var crowd := []
 	for i in 8:
-		crowd.append(ev(400 + i, 60 + i, "deal", 1, {"move": "buy_from", "from": 1, "to": ME, "food": 1, "coin": 3, "ok": true}))
+		crowd.append(ev(400 + i, 60 + i, "deal", 1, {"move": "wants_to_buy_food", "from": 1, "to": ME, "food": 1, "coin": 3, "ok": true}))
 	crowd.append(ev(420, 70, "breach", 1, {"contract": 9, "clause": 0, "to": ME}))
 	var cc: Array = Chron.build(crowd, ME, 48, 71, NAMES, ROLES, null)["chapters"]
 	check(cc.size() == 1 and cc[0]["beats"].size() == Chron.MAX_BEATS and cc[0]["beats"].map(func(b): return int(b["event"])) == [400, 401, 402, 403, 404, 420],
@@ -300,7 +300,7 @@ func _test_ranks() -> void:
 			"your breach's words: %s" % [lines_of(mb["turning_points"])])
 	# Day 2's row
 	var r: Dictionary = day1["day_rows"][0]
-	check(r["made"] == {"food": 4, "axe": 2} and r["sold"] == {"food": 5, "axe": 1, "rope": 2}, "made %s, sold %s" % [r["made"], r["sold"]])
+	check(r["made"] == {"food": 4, "axe": 2} and r["sold"] == {"food": 6, "axe": 1, "rope": 2}, "made %s, sold %s" % [r["made"], r["sold"]])
 	check(int(r["kept"]) == 1 and int(r["broken"]) == 1, "kept %d, broken %d" % [r["kept"], r["broken"]])
 	check(r["heard"].map(func(h): return say(str(h["line"]))) == ["Ande said “Bane Deka handed Ari the food.”", "Ande was told you are a thief."]
 			and r["heard"].map(func(h): return int(h["event"])) == [119, 128], "heard: %s" % [r["heard"]])
@@ -311,6 +311,20 @@ func _test_ranks() -> void:
 			and Chron.names_you("Bane Deka", ME, {0: "Bane Deka", 9: "Bane Oru"}) and not Chron.names_you("anyone", ME, {}), "names_you")
 	check(say(Chron.when_words(2 * PD + 84)) == "Day 3, 14:00" and Chron.when_words(0) == "Day 1, 00:00", "when_words")
 	check(Chron.side_words({"food": 2, "coin": 3}) == "2 food and 3 coin" and Chron.side_words({}) == "" and Chron.side_words(null) == "", "side_words")
+	# real engine deal edge cases: buy x hands (`paid`), `asks_food` given by you, and ghost sign citations
+	var paid_deal := [ev(601, 50, "deal", 1, {"move": "wants_to_buy_food", "from": 1, "to": ME, "food": 1, "coin": 2, "paid": 3, "ok": true})]
+	var paid_c := Chron.build(paid_deal, ME, 0, 100, NAMES, ROLES, null)
+	check(lines_of(paid_c["turning_points"]) == ["You bought 1 food from Ari Tane for 5 coin."],
+			"buy x hands paid+coin: %s" % [lines_of(paid_c["turning_points"])])
+	var gave_deal := [ev(602, 51, "deal", ME, {"move": "asks_food", "from": ME, "to": 1, "food": 1, "ok": true})]
+	var gave_c := Chron.build(gave_deal, ME, 0, 100, NAMES, ROLES, null)
+	check(gave_c["turning_points"].size() == 1 and int(gave_c["turning_points"][0]["rank"]) == 2
+			and gave_c["turning_points"][0]["kind"] == "aid"
+			and lines_of(gave_c["turning_points"]) == ["You gave Ari Tane 1 food when they asked."],
+			"asks_food given by me: %s" % [gave_c["turning_points"]])
+	var ghost := Chron.build([], ME, 0, 100, NAMES, ROLES, null, {}, PD, {},
+			{"signs": [{"family": 2, "house": "the Moss house", "word": "well", "event": 99999, "tick": 20}]})
+	check(ghost["turning_points"].is_empty(), "ghost sign citing absent event dropped: %s" % [ghost["turning_points"]])
 
 
 func _test_glyphs() -> void:

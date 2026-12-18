@@ -90,10 +90,13 @@ static func ranked_events(evs: Array, me_id: int, names: Dictionary, tbl, ctx: D
 	var kin := _kin(ctx, me_id)
 	var clauses := {}  # contract event id -> its clauses
 	var asked := {}    # someone in need -> the tick of their latest ask of you
+	var ev_ids := {}   # real event ids present in evs
 	var out := []
 	for e in evs:
 		var tick := _int(e.get("tick"), -1)
 		var eid := _int(e.get("id"))
+		if eid >= 0:
+			ev_ids[eid] = true
 		var kind := str(e.get("kind", ""))
 		var d: Dictionary = e.get("data") if e.get("data") is Dictionary else {}
 		var actor := _int(e.get("actor"))
@@ -152,7 +155,7 @@ static func ranked_events(evs: Array, me_id: int, names: Dictionary, tbl, ctx: D
 	var signs = ctx.get("signs")
 	if signs is Array:
 		for s in signs:
-			if not s is Dictionary or _int(s.get("event")) < 0:
+			if not s is Dictionary or not ev_ids.has(_int(s.get("event"))):
 				continue
 			var t := _int(s.get("tick"), -1)
 			if t < lo or t > hi:
@@ -259,11 +262,13 @@ static func _deal_line(d: Dictionary, me_id: int, names: Dictionary, tbl) -> Arr
 		return []
 	var other := to if from == me_id else from
 	var move := str(d.get("move", ""))
-	if move == "ask_food":
+	if move == "asks_food":
+		if from == me_id:
+			return ["aid", "You gave %s %d food when they asked." % [_who(names, other), maxi(1, _int(d.get("food"), 1))]]
 		return []  # food you asked for and were given: their aid, not yours
-	if move == "buy_from":
-		var n := _int(d.get("food"), 0)
-		var coin := _int(d.get("coin"), 0)
+	if move == "wants_to_buy_food":
+		var n := maxi(1, _int(d.get("food"), 1))
+		var coin := _int(d.get("coin"), 0) + _int(d.get("paid"), 0)
 		if to == me_id:
 			return ["trade", "You bought %d food from %s for %d coin." % [n, _who(names, other), coin]]
 		return ["trade", "You sold %s %d food for %d coin." % [_who(names, other), n, coin]]
@@ -375,7 +380,7 @@ static func day_rows(span: Array, me_id: int, names: Dictionary, lo: int, hi: in
 		ctx: Dictionary, tbl) -> Array:
 	## A row a village day the span touches, each over its own ticks [from, to]: made {food, <good>: n} (your
 	## `produce` and `made`), sold {food, <good>: n} (your `sell`, `sell_good`, sales at the goods stall, and food you
-	## sold someone in a deal), coin_delta and coin_exact (from ctx.purse; see the head of this file), kept and broken
+	## sold someone in a `wants_to_buy_food` deal or `buy_from` receipt), coin_delta and coin_exact (from ctx.purse; see the head of this file), kept and broken
 	## (as session_arc counts them: `kept` or `mended`, and `breach`, by you or to you), tasks_done (titles, from
 	## `tasks_done[day]`) and tasks_n, and heard (heard(): what was said of you).
 	var purse := {}
@@ -410,8 +415,10 @@ static func day_rows(span: Array, me_id: int, names: Dictionary, lo: int, hi: in
 					"receipt":
 						if bool(d.get("ok", false)) and str(d.get("action", "")) in STALL_SELLS:
 							_add_all(row["sold"], d.get("goods"))
-			if kind == "deal" and bool(d.get("ok", false)) and str(d.get("move", "")) == "buy_from" and _int(d.get("from")) == me_id:
+			if kind == "deal" and bool(d.get("ok", false)) and str(d.get("move", "")) == "wants_to_buy_food" and _int(d.get("from")) == me_id:
 				_add(row["sold"], "food", _int(d.get("food"), 0))
+			elif kind == "receipt" and bool(d.get("ok", false)) and actor != me_id and _int(d.get("to")) == me_id and str(d.get("action", "")) == "buy_from":
+				_add(row["sold"], "food", maxi(1, _int(d.get("food"), 1)))
 			if kind in ["kept", "mended", "breach"] and actor >= 0 and (actor == me_id or _int(d.get("to")) == me_id):
 				row["broken" if kind == "breach" else "kept"] += 1
 		var first := -1

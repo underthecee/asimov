@@ -358,6 +358,9 @@ func _test_card() -> void:
 	card.show_day(6, lines)
 	clock = 400.05
 	(card.find_child("Close", true, false) as Button).pressed.emit()
+	check(is_equal_approx(card.fade_alpha(), 0.25), "fade starts from current fade-in alpha: %s" % card.fade_alpha())
+	clock = 400.15
+	check(is_equal_approx(card.fade_alpha(), 0.125), "fade continues down smoothly: %s" % card.fade_alpha())
 	clock = 400.3
 	card._process(0.0)
 	check(not card.is_open() and closed_why[-1] == [6, "close"], "the × chip put it away: %s" % [closed_why])

@@ -54,6 +54,7 @@ var _ask_up := false
 var _shown_at := -99.0     # when the card (last) came up
 var _left := DWELL_S       # how long it stays up from then
 var _fade_at := -99.0      # when its fade out began
+var _fade_from := 1.0      # opacity when its fade out began (avoids jumping to 1.0 if dismissed mid fade-in)
 var _why := ""
 
 var _col: VBoxContainer
@@ -305,6 +306,7 @@ func dismiss(why := "act") -> void:
 	if _state != "open" or (why != "close" and _now() - _shown_at < GRACE_S):
 		return
 	_why = why
+	_fade_from = fade_alpha()
 	_state = "fading"
 	_fade_at = _now()
 
@@ -317,6 +319,7 @@ func close_now() -> void:
 	_state = "closed"
 	visible = false
 	modulate.a = 1.0
+	_fade_from = 1.0
 	_why = ""
 	closed.emit(_day, why)
 
@@ -344,7 +347,7 @@ func fade_alpha() -> float:
 		"open":
 			return clampf((now - _shown_at) / FADE_S, 0.0, 1.0)
 		"fading":
-			return clampf(1.0 - (now - _fade_at) / FADE_S, 0.0, 1.0)
+			return clampf(_fade_from * (1.0 - (now - _fade_at) / FADE_S), 0.0, 1.0)
 	return 0.0
 
 
@@ -479,6 +482,7 @@ func _line_label(text: String) -> Label:
 func _open_now() -> void:
 	_state = "open"
 	_why = ""
+	_fade_from = 1.0
 	_shown_at = _now()
 	visible = true
 	modulate.a = 0.0
@@ -495,6 +499,7 @@ func _process(_delta: float) -> void:
 			modulate.a = fade_alpha()
 			if _now() - _shown_at >= _left:
 				_why = "time"
+				_fade_from = fade_alpha()
 				_state = "fading"
 				_fade_at = _now()
 		"fading":
