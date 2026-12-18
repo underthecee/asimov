@@ -331,9 +331,13 @@ class ConsolidatedMemory:
                     continue
                 about = bool(r.person and (r.person == speech[1] if speech else r.person in now))
                 # A "nothing is owed" snapshot is the engine's template around a name. Its template words matched every
-                # turn's "# Now" and outranked sales, so only the person's name counts toward overlap (matching a third
-                # party named in speech without matching boilerplate).
-                overlap = len(cue & _terms(r.person if r.polarity == "owe_nothing" else r.text))
+                # turn's "# Now" and outranked sales, and matching a single surname lifted every relative of a person
+                # present or named. Match only the full name as a phrase in the speech (or "# Now" when there is no speech).
+                if r.polarity == "owe_nothing":
+                    hay = speech[2] if speech else now
+                    overlap = len(_terms(r.person)) if r.person and re.search(rf"\b{re.escape(r.person)}\b", hay, re.I) else 0
+                else:
+                    overlap = len(cue & _terms(r.text))
                 rank, tag = _TRUST[r.source]
                 # Relevant evidence before unrelated history. Rumors never
                 # enter that band, even on an exact match to the whole cue.

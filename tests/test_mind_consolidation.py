@@ -269,6 +269,30 @@ def test_owe_nothing_third_party_name_ranks_first():
     assert ranked[0]["person"] == "Rika Dean" and ranked[0]["polarity"] == "owe_nothing"
 
 
+def test_owe_nothing_does_not_lift_shared_surname_or_first_name():
+    m = ConsolidatedMemory()
+    for name in ("Vovode Kasaba", "Neis Rosa", "Rika Moss", "Rika Dean"):
+        m.observe_prompt(0, 40, f"# Now (turn)\nOpen promises between you and {name}: none.", {})
+    m.observe_prompt(0, 50, "# Today\n- 09:00 Ari Tane promised me 1 food at 18:00 on Day 1 and didn't hand it over.", {})
+    # Speech naming relatives/namesakes must not lift unrelated snapshots above relevant witnessed history.
+    prompt = now("Did Rimimi Kasaba, Rosa Kasaba, and Rika Dean bring the food?", CLEAR, "Dara Hill")
+    ranked = m.recall(0, DAY, prompt, 10, focus="Dara Hill")
+    by_person = {h["person"]: h for h in ranked if h["polarity"] == "owe_nothing"}
+    assert by_person["Rika Dean"]["score"] >= 4000 and ranked[0]["person"] == "Rika Dean"
+    for other in ("Vovode Kasaba", "Neis Rosa", "Rika Moss"):
+        assert by_person[other]["score"] < 4000
+    witnessed = next(i for i, h in enumerate(ranked) if h["source"] == "witnessed")
+    for other in ("Vovode Kasaba", "Neis Rosa", "Rika Moss"):
+        assert next(i for i, h in enumerate(ranked) if h["person"] == other and h["polarity"] == "owe_nothing") > witnessed
+    # Speech-free turn presence must not lift a relative via shared surname either.
+    turn_ranked = m.recall(0, DAY, "# Now (turn)\nRimimi Kasaba is here.", 10)
+    vovode = next(h for h in turn_ranked if h["person"] == "Vovode Kasaba" and h["polarity"] == "owe_nothing")
+    assert vovode["score"] < 4000
+    # Lowercase possessive full name still lifts the named person's snapshot to rank first.
+    poss = m.recall(0, DAY, now("Was rika dean's debt settled?", CLEAR, "Dara Hill"), 6, focus="Dara Hill")
+    assert poss[0]["person"] == "Rika Dean" and poss[0]["polarity"] == "owe_nothing"
+
+
 def test_owe_nothing_same_tick_does_not_churn():
     m = ConsolidatedMemory()
     # Two differently worded "nothing now" notes for the same person in the same 10-minute slot.
