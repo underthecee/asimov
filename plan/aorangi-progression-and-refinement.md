@@ -54,8 +54,8 @@ The three E154 blind reports are p1 (Oror Isrine, farmer), p2 (Rode Isvone, trad
 | Bar (01 §8, made exact in Appendix A) | civic | standing | market2 | combined | Registered verdict |
 |---|---|---|---|---|---|
 | **L** own ledgers, every tick, every run | 0 | 0 | 0 | 0 | **pass**: 0 violations in 368 runs, the soaks included. The engine's own Checker reads 0 on all 54 base runs. On the arms it reports their new terms, plus a replay-shadow chain the patches cause (§4.9) |
-| **H** hunger at dawn, within ±2.0 pts of base on every seed | 2 seeds over (both *less* hunger) | pass | 1 seed over (less) | 4 seeds over (3 less, 1 more) | **fail at 25 villagers, pass at 100.** Two equally valid base worlds miss this bar on 3 of 40 seeds (§4.4), so at 25 it is below the noise floor |
-| **G** granary full by Day 4 dawn on ≥ 80% of 25-villager seeds | 68% | – | – | 62% | **fail**, for lack of supply: 9 of 40 worlds offer under one day's rot in nights 1–4 |
+| **H** hunger at dawn, within ±2.0 pts of base on every seed | 2 seeds over (both *less* hunger) | pass | 1 seed over (less) | 4 seeds over (3 less, 1 more) | **fail at 25 villagers, pass at 100.** *(post hoc)* Two equally valid base worlds miss this bar on 3 of 40 seeds (§4.4), so at 25 it is below the noise floor |
+| **G** granary full by Day 4 dawn on ≥ 80% of 25-villager seeds | 68% | – | – | 62% | **fail.** *(post hoc)* Lack of supply: 9 of 40 worlds offer under one day's rot in nights 1–4 |
 | **A** alms affordable (chest − float ≥ 3) from Day 2 on ≥ 80% of seeds | 100% | (0%) | (0%) | 98% | **pass** for the civic arms; base is 0% at 25 villagers, as 01 found |
 | **S** tier band at 25 and 100 villagers | pass / fail | fail / fail | pass / fail | fail / fail | **fail**: 01's cut-offs overshoot at 25 with the key on and are out of reach at 100 |
 | **K** median villager holds ≥ 1 `kept:` belief on ≥ 80% of seeds | 0% | 92% | 0% | 88% | **pass** for both standing arms |
@@ -67,7 +67,7 @@ The lock rules were fixed before any arm ran (Appendix A). Applied as written, n
 
 | Stake | Registered rule | Result | Why it failed |
 |---|---|---|---|
-| Alms float 60 | combined at 60 passes L, A and G with 0 unpaid; else 40 (G-only failure) or 100 (guard or A failure); else none | **none locks** | G fails at 60 and at 40 alike. The float never binds at 25 villagers: 40 and 60 give byte-identical worlds on 40 of 40 seeds. G fails on rot supply, not on the float |
+| Alms float 60 | combined at 60 passes L, A and G with 0 unpaid; else 40 (G-only failure) or 100 (guard or A failure); else none | **none locks** | G fails at 60 and at 40 alike. *(post hoc)* The float never binds at 25 villagers: 40 and 60 give byte-identical worlds on 40 of 40 seeds. G fails on rot supply, not on the float |
 | heard-kept 25, vouch 125%, aid once per pair per day | H and K pass and Respected+ ≤ 15% | **not locked** | H and K pass, but Respected+ is 18% at 25 villagers. The overshoot comes from the tier read's cut-offs, which 01 §4.4 left to this read to set (§4.6) |
 | Commission 2 coin a meal | H passes on every seed, and pooled trader pay ≥ 80% of base | **not locked** | Trader pay is 76% of base over the 7-day window, and H misses on one seed, within noise. Over 24 days on seed 31 the commission reaches 96% of the wage, matching 04 |
 
@@ -108,14 +108,14 @@ The full table is §5.1. In short:
 
 | Fact | Where |
 |---|---|
-| 25 villagers, seed 31, `--core-v2`, per-visitor worlds | `deploy/fly/fly.toml:10, 26, 24` |
+| 25 villagers, seed 31, `--core-v2`, per-visitor worlds | `deploy/fly/fly.toml:10-11, 24, 26` (`--core-v2` is `:11`) |
 | Start tick 48 (Day 1 08:00) | `fly.toml:28` |
 | **0.033 ticks a second** (30.3 s a tick) | `fly.toml:30` |
 | Session cap 2,700 s | `fly.toml:20` |
 | `google/gemma-4-31b-it`, v3 memory, answer hold | `fly.toml:17-18` |
 | Local default: **1 tick a second** | `scripts/web_play.py:3288` |
-| An inhabitant's act (any act but a walk) pulls the next tick forward, at least `PULL_MIN_S = 1.0` s after the last tick started | `asiimov/live.py:60, 230-235, 1063-1064` |
-| A line said is answered in the next tick, which the line pulls | `asiimov/live.py:1085-1089` |
+| An inhabitant's act (any act except a walk or a hail) pulls the next tick forward, at least `PULL_MIN_S = 1.0` s after the last tick started | `asiimov/live.py:60, 230-237, 1063-1064` |
+| A spoken exchange pulls two ticks: the `say` act pulls its tick and the villager's reply pulls the next | `asiimov/live.py:1002-1007, 1085-1089` |
 | A villager answers 40 spoken lines a day | `SPOKEN_CALLS`, `asiimov/sim.py:133` |
 | 144 ticks a day of 10 minutes | `asiimov/sim_base.py:10` |
 | Promises fall due at noon (72) and dusk (108) | `SLOTS`, `asiimov/contracts.py:71` |
@@ -128,13 +128,13 @@ The full table is §5.1. In short:
    - 04 §4.1 flagged this. It holds.
 2. **01 §1.3's "a spoken line costs 40 minutes; about 20 lines a session" conflates two things.**
    - The 40 minutes is the E154 text harness, which advances 3 empty ticks after every `say` (02 F14). E155's "spoken cap 40" is the per-villager answer cap above.
-   - In the engine a `say` costs no tick, and its answer lands in the next tick, which the line pulls forward.
-   - So in hosted play a line costs **one tick** (10 village minutes) plus the answer's model latency. A call's wall time is capped at 60 s (`LIVE_CALL_S`, `live.py:63`); the slowest successful call in the 62 and 67 playtests took 6.2 s.
+   - In the engine a `say` pulls its own tick (`asiimov/live.py:1002-1007`) and the villager's reply pulls the next (`asiimov/live.py:1085-1089`).
+   - So in hosted play a spoken exchange costs **two pulled ticks** (20 village minutes) plus the answer's model latency—still half of the 40-minute text-harness figure (which adds 3 empty ticks after `say`). A call's wall time is capped at 60 s (`LIVE_CALL_S`, `live.py:64`); the slowest successful call in the 62 and 67 playtests took 6.2 s.
    - The number of lines in a session is set by the player's pace and the 40-a-day cap per villager. It is not 20.
 
 ### 1.3 The Day-1 session in five chapters: exact math
 
-These are 01 §7.1's chapters, anchored to clock ticks. Idle pace is the floor. Every act but a walk pulls the next tick forward.
+These are 01 §7.1's chapters, anchored to clock ticks. Idle pace is the floor. Every act except a walk or a hail pulls the next tick forward (`asiimov/live.py:230-237`).
 
 | Chapter | Clock (ticks) | Ticks | Real time at 0.033 tps (idle) | At 0.25 tps (idle) | One act every 15 s (example) |
 |---|---|---|---|---|---|
@@ -168,16 +168,18 @@ These are 01 §7.1's chapters, anchored to clock ticks. Idle pace is the floor. 
 - **What a visitor lives.** Five tithes (ticks 144–720), the granary filling, the harvest rush and the first winter midnight, but as a montage rather than a day.
 
 **B. A harvest-day template, warmed by the LLM** (01 D1).
-- **Warming.** Pre-run the template once, from tick 48 to tick 624 (Day 5 08:00): 576 ticks of the configured mind for 25 villagers (`live.py:1556-1558`). That is paid once per template, never per visitor (`Visitors` copies it, `web_play.py:743, 771`).
+- **Warming.** `deploy/fly/entrypoint.sh:53-62` passes `--per-visitor ... --start-tick "$START_TICK"`, and `warm_template` (`scripts/web_play.py:3177-3196`, keyed by start tick at `:3157-3161`) warms the shared template once from tick 0 to tick 624 (Day 5 08:00) over the socket via `Launcher.warm()` (`:2946-3015`; Fly runs `--mind llm`, so `native=False` at `:3205` — `live.py:1556-1558` is not the Fly warm-up path). `Visitors.spawn` starts every visitor's copy with `start_tick=0` (`:861-863`), so warming is paid **once per template (per `ENGINE_VERSION`)**, never per visitor.
 - **The session.** At 0.033 it runs ticks 624–713, Day 5 08:00–22:50. The visitor lives:
   - the harvest yield of 5;
   - the winter-stocking rush, `_stock_for_winter` (`asiimov/sim_economy.py:927`), which skips only the held body;
   - the chest past its 400 reserve and burning the excess each night (seed 31: 610 at that dawn), or, under `--civic`, the granary full;
   - four days of inherited claims, debts and trust.
 - **Winter.** It begins at tick 720, 3:29 past the cap at idle pace. A player who pulls 7 ticks ahead of the idle pace reaches it.
-- **Traps.**
-  - `ASIIMOV_START_TICK=624` alone would run 576 LLM ticks *per visitor* (04 §4.1).
-  - A StubMind warm-up costs $0, but the inherited four days would be stub-authored (AGENTS.md; 01 B′, 04 §6.7).
+- **Real operational constraints and traps.** (04 §4.1's warning that `ASIIMOV_START_TICK=624` runs 576 LLM ticks *per visitor* does not apply on Fly, because `entrypoint.sh` warms the shared template once.)
+  1. `--warm-wait` defaults to 600 s (`scripts/web_play.py:3294, 2953`) and `entrypoint.sh` does not pass it, so a 576-tick LLM warm-up can time out unless `--warm-wait` is raised.
+  2. `warm_template` finishes before the gateway starts listening (`scripts/web_play.py:3525-3556`), so Fly's `/healthz` check (`deploy/fly/fly.toml:40-45`, 240 s grace) fails if warm-up exceeds grace.
+  3. `StaleTemplate` (`scripts/web_play.py:3164-3165, 3239-3241`) re-warms on every `ENGINE_VERSION` bump — so "once per template" really means once per engine version (E156 and E157 each re-warm).
+  4. A StubMind warm-up costs $0, but the inherited four days would be stub-authored (AGENTS.md; 01 B′, 04 §6.7).
 - **Cost.** Unmeasured. Count calls per tick in an existing real-minds log ($0, 01 §8 Phase 0) and multiply by 576.
 
 **C. Resumable worlds plus a night fast-forward** (01 D8, §7.3).
@@ -203,7 +205,7 @@ These are 01 §7.1's chapters, anchored to clock ticks. Idle pace is the floor. 
 
 | Lane | Branch | Contents (Wave A source) | Log and golden | Gate |
 |---|---|---|---|---|
-| **E156** (Track E1) | `t3/engine-156-refinement-social-memory` | **P0 agency and honesty** (02 §4): P0-1 honest unheld replies (lexical acceptance guard, `held: "unheld"` always); P0-2 every handover settles (`_give` mirrors `_offer_gift`); P0-3 narration guard, and question gifts wait for yes; P0-4 silence lapses, no refusal claim, no supply asks to a resting player; P0-5 work where you stand. **Social memory truth** (05 §5.1): F1 deed weights in `_note`; F3a aim "since then"; F4 "between you" line; F5 `Makers:` line; F6 heard-again provenance. **View-only reads** (no log change): P0-6 tithe forecast (02); `civic`, `household`, `standing` signs (01 §8 1a); `welcome.world.year`, `welcome.world.tithe`, `view.chest` (03 §3.2) | `ENGINE_VERSION` 156; golden bump (the P0 rules and prompt lines change the log; the view reads must not, proved by the golden) | R0 ($0), then the E156 blind read (§6) |
+| **E156** (Track E1) | `t3/engine-156-refinement-social-memory` | **P0 agency and honesty** (02 §4): P0-1 honest unheld replies (lexical acceptance guard, `held: "unheld"` always); P0-2 every handover settles (`_give` mirrors `_offer_gift`); P0-3 narration guard, and question gifts wait for yes; P0-4 silence lapses, no refusal claim, no supply asks to a resting player; P0-5 work where you stand. **Social memory truth** (05 §5.1): F1 deed weights in `_note`; F3a aim "since then"; F4 "between you" line; F5 `Makers:` line; F6 heard-again provenance. **View-only reads** (no log change): static `welcome.world.year` and `welcome.world.tithe` (03 §3.2); personal everywhere-visible `view.tithe` (forecast, P0-6), `view.household`, and `view.standing` signs (01 §8 1a); and plaza-only `view.chest` (chest balance plus last night's tithe/granary reading; `notice_board.gd` accepts `view.chest` or `view.civic`). Every new per-tick `view` key needs a `VIEW_KEYS` entry (`asiimov/inhabitant.py:17`) plus spec lines in `plan/player-body-spec.md:152` and `plan/client-protocol.md` | `ENGINE_VERSION` 156; golden bump (the P0 rules and prompt lines change the log; the view reads must not, proved by the golden) | R0 ($0), then the E156 blind read (§6) |
 | **Mind v3 F2** (Track M1) | `t3/mind-v3-sales-ledger-dedupe` | 05 F2: `_receipt` parses sales and purchases; `_balance` keeps one owe-nothing snapshot per person; drop recall hits whose text is already in the prompt (77% of recall lines duplicate the engine prompt, 05 §0); salt off in prod; new `--v3-no-stance` | None. Mind side; outputs are recorded, so replay never calls v3 | R1 (§6.3) picks the prod flags |
 | **Client PR A** (Track C1) | `t3/client-p0-polish-first-10-min` | 03 §1: P0-1 the swallowed first click; P0-2 the intro reopening over the recap; P0-3 invisible stall completions; P0-4 the controller probe and one sound a beat; §1.5 #1–4, #7, #9 | Client only | One blind AI playtest of the web client at 1024 and 1600 px (03 §0, `scripts/aiplay.py`) before PR C |
 | **Progression modules** (Track C2) | `t3/client-progression-ui-modules` | 03 §3.1's new modules: `almanac.gd`, `dawn_card.gd`, `notice_board.gd`, plus the chronicle core. Assumed to land as pure static cores with headless tests (03 §3.1's pattern), which render nothing when their protocol fields are absent ("no fallback guesses", 03 §2.1) | Client only | Fixture tests against engine-written fixtures (03 §2.1 `make_almanac_fixture.py`) |
@@ -226,9 +228,9 @@ These are 01 §7.1's chapters, anchored to clock ticks. Idle pace is the floor. 
 
 | PR | Contents | Needs |
 |---|---|---|
-| **B: protocol and agency** | Read E156's view fields (`welcome.world.year`, `welcome.world.tithe`, `view.chest`, `tithe`, `civic`, `household`, `standing` signs); ConvoStage yes/no say-back chips and the unheld cue (02 P2-5) | E156 merged |
+| **B: protocol and agency** | Read E156's split view contract: `welcome.world.year` / `welcome.world.tithe` (static), everywhere-visible personal stakes `view.tithe` / `view.household` / `view.standing` signs, and plaza-only `view.chest` (chest balance and last night's reading; `notice_board.gd` accepts `view.chest` or `view.civic`); each new per-tick key registered in `VIEW_KEYS` (`asiimov/inhabitant.py:17`) and documented in `plan/player-body-spec.md:152` and `plan/client-protocol.md`. Plus ConvoStage yes/no say-back chips and the unheld cue (02 P2-5) | E156 merged |
 | **C: stakes you can see** | `almanac.gd`: status-plate season clause from Day 4 and the map strip; tithe forecast from 18:00; ledger cues for your `tithe` and `alms`; **TaskDeck stakes line** (harvest stock, a promise due tomorrow, winter in N days, tithe tonight); `dawn_card.gd` (03 §2.1, §2.5) | PR B |
-| **D: the ledger of you** | Journal word tallies ("Your word: 4 kept · 1 late · 0 broken · 1 made good"); People Met lines; the **Household day-book**; `chronicle.gd` (SessionArc `days`, cited turning points, 01 §7.4); `notice_board.gd` at the plaza (03 §2.2–2.4) | PR B; E157 `--civic` for "Spent at dusk: … on the granary and the watch" |
+| **D: the ledger of you** | Journal word tallies ("Your word: 4 kept · 1 late · 0 broken · 1 made good"); People Met lines; the **Household day-book**; `chronicle.gd` (SessionArc `days`, cited turning points, 01 §7.4); `notice_board.gd` at the plaza (03 §2.2–2.4) | PR B; E157 `--civic` for "Spent at 23:50: … on the granary and the watch" |
 
 ### 2.4 Phase 2 (multi-day and season depth)
 
@@ -270,12 +272,12 @@ Not proposed: role changes, and shared multi-visitor worlds.
 | # | Contradiction | Resolution |
 |---|---|---|
 | 1 | Hosted pace: 03 §0 (1 tps) vs 01 §1.3 and 04 §4.1 (0.033) | **0.033 is the product.** 03's timeline holds for local play only (§1.2) |
-| 2 | Line cost: 01 §1.3 and §7.1 (40 minutes a line; about 20 a session) vs 02 F14 and the engine | **One pulled tick a line.** The 40 minutes is the text harness (§1.2) |
-| 3 | Chest visibility: 01 D9 (public in the view) vs 03 D5 (only at the plaza) | **Both, split by what is shown** (PD4). The balance and the chest's own record are read at the plaza board. Your stakes (tonight's tithe, your tithes, alms and granary meals you got) show everywhere. The tithe surprise (p1) came from the second kind |
+| 2 | Line cost: 01 §1.3 and §7.1 (40 minutes a line; about 20 a session) vs 02 F14 and the engine | **Two pulled ticks (20 village minutes) per spoken exchange** (`say` pulls its tick at `live.py:1002-1007`, the reply pulls the next at `:1085-1089`). The 40 minutes is the text harness (§1.2) |
+| 3 | Chest visibility: 01 D9 (public in the view) vs 03 D5 (only at the plaza) | **Both, split by what is shown** (PD4). Plaza-only `view.chest` carries the chest balance and last night's record (no public `civic.chest` outside the plaza). Everywhere-visible `view.tithe`, `view.household`, and `view.standing` carry your own stakes and signs. Each new per-tick key needs `VIEW_KEYS` (`asiimov/inhabitant.py:17`) plus spec lines in `plan/player-body-spec.md:152` and `plan/client-protocol.md`. The tithe surprise (p1) came from the personal kind |
 | 4 | Standing display: 01 §4.7 (`standing.tier` word from signs) vs 03 D4 (no overall figure) | **Signs and tallies, no tier word** in Phase 1 (PD3). E156 may compute the read for tests, and the client does not show it |
 | 5 | Where `civic` and `standing` land: 01 (E156) vs this plan | **E157**, behind keys, after this read. E156 stays P0, social memory truth and view-only reads (02 §4.0's one-bump rule) |
 | 6 | The watch: 01 §5.3 (Phase 2) vs 04 §6.2 (P1, ship first) | **In `--civic`, E157.** Measured: 0 unpaid wage units in 210 runs. Scale the endowment (§3.1) |
-| 7 | The chest's sink: 01 §5.3 (granary → watch → woodpile → remedy shelf) vs 05 F10 and 04 §6.5 (a project stake: a 900-coin granary raising `MARKET_KEEP_DAYS`) vs 03 D7 (it should buy something visible) | **One ordered purpose list:** float, watch, granary in E157; woodpile and remedy shelf in Phase 2. "Projects" are Phase 2's form of the same list, chosen at the moot. Until a purpose takes the coin, `chest_spent` is labelled `"for": "upkeep"` |
+| 7 | The chest's sink: 01 §5.3 (granary → watch → woodpile → remedy shelf) vs 05 F10 and 04 §6.5 (a project stake: a 900-coin granary raising `MARKET_KEEP_DAYS`) vs 03 D7 (it should buy something visible) | **One ordered purpose list:** watch first (`min(chest, 6)`, may dip below the float), then alms and the granary above the 60-coin float in E157; woodpile and remedy shelf in Phase 2. "Projects" are Phase 2's form of the same list, chosen at the moot. Until a purpose takes the coin, `chest_spent` is labelled `"for": "upkeep"` |
 | 8 | Season reach: 04 D2 (TPS 0.25 first) vs 01 D1 (harvest-day LLM pre-run) vs 04 §6.7 (calendar offset plus a provisioned stall) | **PD1**: B next, C in Phase 2, A only as a probe. A calendar offset is unneeded once B or C exists, and it measured more hunger without provisioning (04 §5.4) |
 | 9 | Tithe forecast: 02 P0-6 (always in the view) vs 03 §2.1 (status plate from 18:00) vs 01 §7.1 (the dusk chapter card) | **Consistent layers.** The view always carries it (E156). The client shows it from 18:00 and in the dusk card. The dawn card reports what was paid |
 | 10 | Trust ≥ 300: 01 §0 and §1.2 ("nobody reaches it") vs this read | **Seed 31 only.** Base reaches it on 33 of 40 worlds at 25 villagers (2.15 pairs a world) and on 10 of 10 at 100 |
@@ -307,9 +309,9 @@ Common rules:
 
 ```python
 stakes["civic"] = {
-    "float": 60,                          # alms and the granary spend only above this
+    "float": 60,                          # alms and the granary spend only above this (watch pays min(chest, 6) without this floor)
     "granary": {"days": 1, "kin": 1, "alms": 1},  # target = days * _day_need(); never stored, derived
-    "watch": 1,                           # guards' bench wage from the chest
+    "watch": 1,                           # guards' bench wage from the chest, ahead of alms and the granary
     "endow": "max(400, 36 * guards)",     # the chest at genesis, as a number written into genesis (proposed form)
     "gift": 1,                            # give_chest at the plaza (player verb)
 }
@@ -335,7 +337,7 @@ state["store"] = {"food": 0}              # the granary; in snapshots
 | Food ledger | `totals()` adds `state["store"]["food"]`, so buying into the granary and drawing from it are moves inside the total |
 | Store ledger | `Δstore = Σ store_in.food + gift.food − Σ store_out.food`, and `0 ≤ store ≤ target` |
 | Per event | `coin == food × price` with `price` in force; `food ≤ rot` and `food ≤ room`; chest ≥ float after; alms leave chest ≥ float |
-| Meal ledger | `MealLedger` (`invariants.py:4632`) counts granary meals (`eat {"granary": 1}`), and commission coin under `--market-commission`, when it judges a hunger release. Phase B's one unconfirmed release (§4.9) is the test case |
+| Meal ledger | `MealLedger.see` (`invariants.py:4644-4688`) must subtract `store_in.food` from `self.stock` (because `store_in` removes `b` food from the stall before `_spoil`, which then logs only `rot − b`, otherwise leaving `self.stock` permanently high by `Σ b` and failing `MealLedger.hungry`'s `d["stall"] == self.stock` check), add `commission` shares to traders' `self.coin` under `--market-commission`, and subtract `chest_gift.coin` from the giver's `self.coin`. Phase B's single unconfirmed hunger release (tick 2118, Day 15) is the regression test case |
 
 ### 3.2 `--standing`
 
@@ -378,7 +380,7 @@ stakes["market"] = {"commission": 2}
 
 - `ENGINE_VERSION = "157"` names every key and seam.
 - Behaviour changes (P1-1, P1-2, P1-4, P1-5) sit behind default-on seams, and a `no_engine_157` fixture keeps the old goldens replaying.
-- The keys are off by default, so the core-v2 golden changes by name only.
+- The three keys are off by default, so turning them on is a separate keyed golden; default-on seams (including P1-5's keyed walks) still change the core-v2 golden in E157.
 - Add a keyed golden: `--core-v2 --civic --standing --market-commission`, seed 31, 25 villagers, 2 days.
 - Before merge:
   - check 1;
@@ -467,7 +469,7 @@ The 4 soaks (100 villagers × 24 days, base and combined) are included. **Pass.*
 
 ### 4.5 G (granary) and A (alms)
 
-**G: the first 06:00 at which the store is at or above its target (1 day of need: 66 at 25 villagers, about 270 at 100).**
+**G: the first 06:00 at which the store is at or above its target (1 day of need: 62–70 by seed at 25 villagers, 66 on seed 31; about 270 at 100).**
 
 | Arm, size | Day 2 | Day 3 | Day 4 | Day 5 | Never in 7 days | By Day 4 (bar ≥ 80%) |
 |---|---|---|---|---|---|---|
@@ -480,7 +482,7 @@ The 4 soaks (100 villagers × 24 days, base and combined) are included. **Pass.*
 **Why it fails: supply at 25 villagers, the chest at 100.**
 - **The worlds that never fill had no rot.** The 9 civic worlds that never fill were offered 0–59 food in rot over nights 1–4: seeds 5, 8, 14, 26 and 32 had none at all.
 - **Farmers decide it.** Those worlds have 5–9 farmers, median 6, against a median of 9 where the store fills.
-- **Rot over nights 1–4, by farmer count** (civic worlds at 25 villagers; the target is 66):
+- **Rot over nights 1–4, by farmer count** (civic worlds at 25 villagers; the target is 62–70 by seed, 66 on seed 31):
   - 5–6 farmers (5 worlds): 0–24, and none fills;
   - 7 farmers (7 worlds): median 105, range 0–220, and 3 never fill;
   - 8–9 farmers (14 worlds): medians 116 and 207.5, and 1 never fills (59 rot);
@@ -503,7 +505,7 @@ The 4 soaks (100 villagers × 24 days, base and combined) are included. **Pass.*
 | combined | 100 | 39 / 40 | 0.998, 0.939 | 202.5, 99 | 8 / 10 | 4 |
 
 - **Chest low** is taken over the whole run. Base and market2 open with an empty chest, so theirs is the 0 at genesis.
-- **combined's one failing world.** The granary spends down to the float, leaving less than a meal's alms until the next tithe.
+- **combined's one failing world.** Because the 23:50 granary buy is followed by the midnight tithe before the next daytime tick (`sim.py:1647-1648, 1766-1768`), a low chest on a daytime tick requires a daytime draw: either the watch paid `min(chest, 6)` (which has no float floor), or alms leaving the chest exactly at the float before the next midnight tithe.
 - **Alms are rarely needed.** Even with the net on, they paid 0.2 grants (0.5 coin) per 25-villager world a week, and 1.1 grants at 100. That matches 04 §2.1's "dead weight": the stub rarely runs short of coin.
 - **The float's main job is unblocking the granary**, not paying alms.
 
@@ -684,7 +686,7 @@ The same 368 runs again, each under `invariants.Checker`, which checks every tic
 | `food ledger` | Granary food is outside the Checker's food totals (`:6358`) | 46 / 52 | – | – | 140 / 158 |
 | `coin ledger` | Commission coin, and the trader wage that is no longer paid (`:6360`) | – | – | 50 / 52 | 152 / 158 |
 | "a feeling trust … the ledger doesn't give"; "its feelings are not what the log gives" | Aid moves (why `aided`) are not in the Checker's trust ledger (`:4976`, `:4997`) | – | 52 / 52 | – | 158 / 158 |
-| "a promise decided as the log doesn't give" | One hunger release (`cause: hungry`) that the Checker's `MealLedger` (`:4632`) does not confirm. It came in one soak run: combined, seed 31, 100 villagers, 24 days, tick 2118 | – | – | – | 1 run |
+| "a promise decided as the log doesn't give" | One hunger release (`cause: hungry`) that the Checker's `MealLedger` (`:4632`) does not confirm. It came in one soak run: combined, seed 31, 100 villagers, 24 days, tick 2118 (not isolated; likely `store_in` removing food from the stall without updating `MealLedger.stock`, plus commission coin) | – | – | – | 1 run |
 | Replay shadow: "a want trigger {reconnect} the log doesn't give"; "direct exchanges or reconnect cooldowns differ from the log" | See below | 48 / 52 | 51 / 52 | 50 / 52 | 158 / 158 |
 | Replay shadow: "cannot recover idle turns" | See below | 39 / 52 | 51 / 52 | 50 / 52 | 158 / 158 |
 
@@ -697,8 +699,8 @@ The same 368 runs again, each under `invariants.Checker`, which checks every tic
 **Reading.**
 - The registration predicted the ledger lines and `feel`, and both appear.
 - It did not predict the replay shadow, or the one meal-ledger release.
-- No class falls outside the arms' new terms and the shadow.
-- The E157 Checker work (§3) is exactly these rows, and E157's L bar needs all of them at 0 with every key on.
+- The tick-2118 hunger release was **not isolated** during the sweep. Its likely cause is `store_in` removing food from the stall before `_spoil` without updating `MealLedger.stock` (`invariants.py:4644-4688`), plus commission coin under `--market-commission`; E157's Checker fix and regression test must verify all classes (including `MealLedger`) at 0.
+- The E157 Checker work (§3) targets these rows, and E157's L bar needs all of them at 0 with every key on.
 
 ### 4.10 What the read changes, and the bars the E157 keyed read must pass
 
@@ -726,7 +728,7 @@ The same 368 runs again, each under `invariants.Checker`, which checks every tic
 | 14-day trader pay (seed 31 only) | – | – | 91% | 96% |
 | Guard pay′ | **fail at 100** (chest low 4, on Day 1) | – | – | **fail at 100** (4) |
 
-The two guard-pay failures and combined's G′ miss share one cause: Day 1's watch pay spends a flat 400 endowment. The scaled endowment targets exactly that.
+The two guard-pay failures stem from Day 1's watch pay draining the flat 400 endowment. `combined`'s G′ miss at 100 villagers has **two co-causes**: `civic` hit the same 4-coin Day-1 low yet still filled 9 of 9, so `market2`'s lower tithe compounds Day 1's watch draw. The scaled endowment targets the Day-1 drain.
 
 Joining `CORE_V2` also needs the LLM twin of seed 31 (04 §9: on-duty coverage is a mind behaviour) and joon's approval.
 
@@ -743,7 +745,7 @@ Joining `CORE_V2` also needs the LLM twin of seed 31 (04 §9: on-duty coverage i
   - Food alms never fired, because the stub's stall never runs dry.
 - **These are patches, not the engine.**
   - Arms are in-process patches. E157's real code may order events differently within a tick, which changes trajectories but not the ledgers.
-  - The engine Checker's replay shadow re-simulates without the patches, so on patched arms it reports a reconnect and idle-turn chain (§4.9). Keys written as engine stakes avoid this. The ledger, `feel` and meal-ledger classes are the Checker work E157 owes.
+  - The engine Checker's replay shadow re-simulates without the patches, so on patched arms it reports a reconnect and idle-turn chain (§4.9). Keys written as engine stakes avoid this. The ledger, `feel`, and `MealLedger` classes (including the unisolated tick-2118 hunger release, likely `store_in` stall-stock drift plus commission coin) are the Checker work E157 owes.
 - **Chaos.** Every arm changes the trajectory, so per-seed deltas include divergence noise. The null twin sizes it; pooled and sign readings are the evidence.
 - **Windows.** 7 days hold one harvest and one winter. The commission and granary verdicts differ between 7 and 24 days (§4.7, §4.8).
 - **What the tier read is.** It is computed from true state at the end of Day 7: a design read for calibration and for the Phase 2 moot gate. It is not what the player sees (signs, 01 §4.7).
@@ -757,20 +759,20 @@ Joining `CORE_V2` also needs the LLM twin of seed 31 (04 §9: on-duty coverage i
 
 | # | Decision | Options | Recommendation | Evidence | Merges |
 |---|---|---|---|---|---|
-| **PD1** | **How a hosted visitor meets the season** | A: TPS 0.25. B: a harvest-day template warmed by the LLM. C: resumable worlds plus a night fast-forward. Or Day 1 as today | **Day 1 for the E156 read; B next; C in Phase 2. A as a probe only** | At 0.033 an idle session ends at 22:50 on Day 1. A puts winter 12 s before the cap and costs about 7.6× the mind turns. B is paid once per template. C gives one village day per visit (§1.4) | 01 D1, D8; 04 D2 |
+| **PD1** | **How a hosted visitor meets the season** | A: TPS 0.25. B: a harvest-day template warmed by the LLM. C: resumable worlds plus a night fast-forward. Or Day 1 as today | **Day 1 for the E156 read; B next; C in Phase 2. A as a probe only** | At 0.033 an idle session ends at 22:50 on Day 1. A puts winter 12 s before the cap and costs about 7.6× the mind turns. B is paid once per `ENGINE_VERSION` (requires raising `--warm-wait` and `/healthz` grace; re-warms on E156/E157 bumps). C gives one village day per visit (§1.4) | 01 D1, D8; 04 D2 |
 | **PD2** | **Does doing good count?** Aid moves trust; help for someone else's work | Yes, keyed, once per pair per day / affinity only. Help as a tag now and a `work` clause later / talk only | **Yes to both.** Aid trust in `--standing`; `work_at for:` in E157 (P1-1); the `work` clause (covering and hiring) in Phase 2 | Aid fired 8.5 times per 25-villager world a week, and the cap almost never bit. It is a living-3 steering change, hence your sign-off | 01 D4; 02 D5; 05 D1 |
 | **PD3** | **How standing is shown** | Signs and tallies only / a tier word / numbers | **Signs (grouped by household), tallies ("Your word: 4 kept · 1 late"), one line per person. No tier word, no numbers, no mastery stats** | The private scope is the product's honesty (01 P3). The tier cut-offs needed recalibrating even as a design read (§4.6) | 01 D2, D10; 03 D4 |
-| **PD4** | **What the tithe buys, and where it is seen** | Burn above the reserve (today) / ordered purposes / a project stake. View: public / plaza only | **Ordered purposes:** float, then the watch, then the granary (E157), then the woodpile and remedy shelf, chosen at the Phase 2 moot. **Balance at the plaza board; your own stakes everywhere** | civic cuts the burn by 39% at 25 villagers and 54% at 100, pays 508 coin a week to the watch, and saves 27–41% of rot. Alms become affordable from Day 2 on 40 of 40 worlds | 01 D5, D9; 03 D5, D7; 05 D4 |
-| **PD5** | **Role economy: traders on commission, guards on the chest** | Commission 2 / wage. Guards: chest / minted. Deterrence later | **Guards on the chest: yes.** **Commission: ship keyed, and decide after the 14-day read and the LLM twin.** Deterrence and fines only after real logs show theft | Guards: 0 unpaid; a thin Day-1 margin at 100. Commission: 76% of base trader pay over 7 days, 96% over 24 (seed 31); nearly doubles traders' own hunger at 100 over 7 days, but lowers village hunger over 24 | 04 D3, D6 |
+| **PD4** | **What the tithe buys, and where it is seen** | Burn above the reserve (today) / ordered purposes / a project stake. View: public / plaza only | **Ordered purposes:** the watch first (`min(chest, 6)`, may dip below the float), then alms and the granary above the 60-coin float (E157), then the woodpile and remedy shelf chosen at the Phase 2 moot. **Balance at the plaza board (`view.chest`); your own stakes everywhere (`view.tithe`, `view.household`, `view.standing`)** | civic cuts the burn by 39% at 25 villagers and 54% at 100, pays 508 coin a week to the watch, and saves 27–41% of rot. Alms become affordable from Day 2 on 40 of 40 worlds | 01 D5, D9; 03 D5, D7; 05 D4 |
+| **PD5** | **Role economy: traders on commission, guards on the chest** | Commission 2 / wage. Guards: chest / minted. Deterrence later | **Guards on the chest: yes.** **Commission: ship keyed, and decide after the 14-day read and the LLM twin.** Deterrence and fines only after real logs show theft | Guards: 0 unpaid; a thin Day-1 margin at 100. Commission: 76% of base trader pay over 7 days, 96% over 24 (seed 31); nearly doubles traders' own hunger at 100 over 7 days, while village hunger fell in the 24-day `combined` soaks (includes `--civic`; commission's own 24-day effect not yet isolated, §4.7) | 04 D3, D6 |
 | **PD6** | **How winter bites** | Hearth wood / cut the carry-over / gentle | **Gentle in Phase 1** (household card plus the granary kin backstop). **Hearth wood and winter sickness with a healer stipend in Phase 2.** Keep the rot subsidy until farmers have a counterweight | Winter is inert at 25 villagers (01 §0, 04 §4.4). combined lowers winter-dawn hunger on seed 31 over 24 days (2.67 → 1.33%) | 01 D6; 04 D4, D5 |
 | **PD7** | **The held body is the player's** | No rule trading for a held body / auto-sell and auto-stock / a setting | **No auto-sell and no auto-stock.** The client prompts instead ("Sell 3 surplus food?", "Lay in winter food: 6 · you hold 4"). Auto-sell stays available as a setting | p1 lost food to auto-sell ("Sold 3 surplus food", unasked, "which left me short later"). The harvest-day card and the granary cover the unstocked household | 01 D7; 02 P1-4; 03 §4 question |
 | **PD8** | **Good news travels; bad news stays louder** | heard-kept 25 with RANK unchanged / 50 / raise kept's RANK | **25, RANK unchanged (4:1 against a heard breach)** | K passes (92% of seeds). At 100 villagers broke claims still outnumber kept roughly 10:1 | 01 D3, P6 |
 
 **Also needs your approval (paid reads, in order):**
 1. R1 (about $0.07, §6.3).
-2. The E156 blind read (3 seats, §6.2).
-3. The LLM twin of seed 31 for the economy keys (04 §9).
-4. If PD1 is B, the harvest-day template warm-up (576 ticks once).
+2. The E156 blind read (3 seats, §6.2; spans roughly 3 × 100–200 ticks — unpriced yet, size calls/tick from an existing real-minds log at $0 before spending).
+3. The LLM twin of seed 31 for the economy keys (04 §9; 7 days = 1,008 ticks × 25 villagers — unpriced yet, size at $0 before spending).
+4. If PD1 is B, the harvest-day template warm-up (576 ticks × 25 villagers once per `ENGINE_VERSION` — requires raising `--warm-wait` and `/healthz` grace; re-warms on E156/E157 bumps; unpriced yet, size at $0 before spending).
 
 ### 5.2 Settled engineering defaults (no decision needed)
 
@@ -806,15 +808,15 @@ Joining `CORE_V2` also needs the LLM twin of seed 31 (04 §9: on-duty coverage i
 |---|---|---|
 | 1 | **R0** (05 §6): unit tests and invariants; check-1 with the new rules (every class 0, `unknown/*` 0); a prompt-rebuild harness over the three E154 logs (counters in §6.4) | $0 |
 | 2 | **R1**, the fixed-prompt re-ask (§6.3) | about $0.07 |
-| 3 | **The E156 blind read** (§6.2) | paid |
+| 3 | **The E156 blind read** (§6.2) | paid (~3 × 100–200 ticks; unpriced, size at $0 first) |
 | 4 | Client: the web-client AI playtest (03 §0) after PR A; PRs B–D | about $0 to small |
 | 5 | **The E157 keyed read** (§4.10 bars) | $0 |
-| 6 | The LLM twin of seed 31 with the keys | paid |
+| 6 | The LLM twin of seed 31 with the keys | paid (1,008 ticks × 25v; unpriced, size at $0 first) |
 
 ### 6.2 The E156 blind playtest protocol
 
 - **Build.** `main` plus E156, plus M1's F2 in R1's winning configuration. No E157 keys.
-- **World.** The Fly template recipe: seed 31, 25 villagers, `core_v2_stakes()`, `gemma-4-31b-it` with `fly.toml:16-18`'s settings, warmed to tick 48. It is identical to E154's except for the engine.
+- **World.** The Fly template recipe: seed 31, 25 villagers, `core_v2_stakes()`, `gemma-4-31b-it` with `fly.toml:16-18`'s settings, warmed to tick 48. It is identical to E154's except for Engine 156 and Mind v3 F2.
 - **Seats.** The same three bodies: p1 Oror Isrine (farmer), p2 Rode Isvone (trader), p3 Anbalu Mika (woodcutter). Each is played by a fresh blind agent with E154's instructions and report template, about 30 commands each (E154: 25–32).
 - **Harness.** E154's text harness, unchanged (02 D8), with one tagged exception: it prints the view's new fields verbatim on the status line (the tithe forecast, and `civic`, `household` and standing signs if E156 ships them). Without that, P0-6 and 01's P bar cannot be read. The exception goes in the run notes.
 - **Registration.** Write §6.4's measures and targets to a dated file before the first seat starts. Any measure added later is labelled post hoc.
