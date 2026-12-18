@@ -148,6 +148,115 @@ def test_balances_both_directions_partial_settlement_and_old_notes():
     assert any("owes you 1 coin" in h["text"] for h in m.recall(0, DAY + 4, ""))
 
 
+# E154 p1 (blind playtest): Vonene sold Oror a hoe on Day 1 at 13:50. Day 2's 08:30 turn about Oror (tick 195, the
+# "sell a hoe" aim) shows no note of it, as the engine's Earlier kept chatter first; that morning's own ledger lines
+# are in its "# Today", and Anbalu and Rika stand by.
+ORO, VONENE, ANBALU, RIKA = "Oror Isrine", "Vonene Talenba", "Anbalu Isba", "Rika Dean"
+SALE = f"sold 1 hoe to {ORO} for 5 coin"
+BOUGHT = f"got 1 hoe from {VONENE} for 5 coin"
+VONENE_ASKED = now("Do you have a hoe?", CLEAR, ORO)
+VONENE_DAY1 = (f"# Today\n- 11:00 {ORO} came to see me at the market\n- 11:20 {RIKA} gave me 1 bread\n"
+               f"- 12:30 talked with {ORO} at the market\n- 13:50 {SALE}\n- 14:30 talked with {ANBALU} at the woods\n\n"
+               f"# Now (turn)\nDay 1, 15:00. You are at the woods. You carry 2 food, 19 coin and 1 axe.\n"
+               f"Here with you: {ANBALU} (woodcutter), {RIKA} (farmer).\n"
+               f"Open promises between you and {ANBALU}: none.\nOpen promises between you and {RIKA}: none.\n"
+               f"Why it is your turn: you see {ANBALU}.")
+VONENE_DAY2 = (f"# Earlier\n- day 1 12:30 talked with {ORO} at the market\n- day 1 14:30 talked with {ANBALU} at the woods\n\n"
+               f"# Today\n- 08:00 {ANBALU} handed me the 2 coin they owed me\n- 08:10 {RIKA} gave me 1 food\n"
+               f"- 08:15 bought 1 bread from {RIKA} for 2 coin\n- 08:20 sold 1 axe to {ANBALU} for 5 coin\n\n"
+               f"# Now (turn)\nDay 2, 08:30. You are at the market. You carry 3 food, 22 coin and 1 bread.\n"
+               f"Here with you: {ANBALU} (woodcutter), {RIKA} (farmer).\n"
+               f"Open promises between you and {ORO}: none.\n"
+               f"Why it is your turn: about {ORO}, you meant to: sell a hoe (set yesterday). "
+               f"{ORO} is not here; you could go and find them.")
+VONENE_TICKS = (76, 90, DAY + 51)  # Day 1 12:40 (Oror's ask) and 15:00, Day 2 08:30
+
+
+def vonene(memory):
+    for tick, prompt in zip(VONENE_TICKS, (VONENE_ASKED, VONENE_DAY1, VONENE_DAY2)):
+        memory.observe_prompt(0, tick, prompt, {})
+    return memory
+
+
+def test_sales_and_purchases_are_ledger_facts():
+    seller, buyer = ConsolidatedMemory(), ConsolidatedMemory()
+    seller.observe_prompt(0, 90, f"# Today\n- 13:50 {SALE}\n\n# Now (turn)\nDay 1, 15:00. You are at the woods.", {})
+    buyer.observe_prompt(1, 90, f"# Today\n- 13:50 {BOUGHT}\n\n# Now (turn)\nDay 1, 15:00. You are at home_2.", {})
+    sale, = seller.recall(0, 90, "", 10)
+    purchase, = buyer.recall(1, 90, "", 10)
+    fields = ("source", "tag", "polarity", "side", "salience", "person", "item", "tick", "text")
+    assert [sale[f] for f in fields] == ["ledger", "[ledger]", "sale", "me", 32, ORO, "hoe", 83, SALE]
+    assert [purchase[f] for f in fields] == ["ledger", "[ledger]", "purchase", "them", 32, VONENE, "hoe", 83, BOUGHT]
+    # The same note shown again on later days, by day number or as yesterday, is the same fact at the same time.
+    for tick, stamp in ((DAY + 51, "day 1 13:50"), (DAY + 60, "yesterday 13:50")):
+        seller.observe_prompt(0, tick, f"# Earlier\n- {stamp} {SALE}", {})
+        again, = seller.recall(0, tick, "", 10)
+        assert [again[f] for f in fields] == [sale[f] for f in fields] and again["tier"] == "landmark"
+    restored = ConsolidatedMemory()
+    restored.restore(json.loads(json.dumps(seller.snapshot())))
+    assert restored.snapshot() == seller.snapshot()
+    # Every engine shape of a sale or a purchase for coin, with or without "I" and with a tail after the price.
+    m = ConsolidatedMemory()
+    m.observe_prompt(0, 100, "# Today\n- 09:00 I sold 2 bread to Dara Hill for 4 coin\n"
+                     "- 09:10 bought 1 food from Mira Vale for 3 coin, 2 of them the coin handed over just before\n"
+                     "- 09:20 got tools from Dara Hill for 3 coin\n- 09:30 bought food at the market", {})
+    assert {(h["polarity"], h["side"], h["person"], h["salience"]) for h in m.recall(0, 100, "", 10)} == {
+        ("sale", "me", "Dara Hill", 32), ("purchase", "them", MIRA, 32), ("purchase", "them", "Dara Hill", 32),
+        ("", "", "", 0)}
+    # Words never move goods: a sale said aloud, or passed on, is neither a ledger fact nor talk to repeat.
+    m = ConsolidatedMemory()
+    m.observe_prompt(0, 10, now(f"I {SALE}.", person=ANBALU)
+                     + f"\n\n# What I've been told\n- {RIKA} told me {ANBALU} {SALE}", {})
+    assert m.recall(0, 10, "", 10) == []
+
+
+def test_sale_outranks_snapshots_and_chatter_and_focus_drops_its_snapshot():
+    m = vonene(ConsolidatedMemory())
+    tick = VONENE_TICKS[-1]
+    hits = m.recall(0, tick, VONENE_DAY2, 20, focus=ORO)
+    at = [h["text"] for h in hits].index(SALE)
+    assert hits[at]["polarity"] == "sale" and hits[at]["tier"] == "landmark"
+    snapshots = [i for i, h in enumerate(hits) if h["polarity"] == "owe_nothing"]
+    chatter = [i for i, h in enumerate(hits) if h["source"] == "witnessed"]
+    trades = [i for i, h in enumerate(hits) if h["polarity"] in ("sale", "purchase")]
+    assert snapshots and chatter and max(trades) < min(snapshots) and at < min(chatter)
+    # "# Now" states Oror's own line, so none of Oror's snapshots is recalled. Without a focus nothing changes:
+    # Oror's latest snapshot (the one Day 2 shows) is recalled, and every other hit keeps its place.
+    assert not any(h["person"] == ORO and h["polarity"] == "owe_nothing" for h in hits)
+    default = m.recall(0, tick, VONENE_DAY2, 20)
+    oror, = [h for h in default if h["person"] == ORO and h["polarity"] == "owe_nothing"]
+    assert oror["tick"] == tick and oror["text"] == f"Open promises between you and {ORO}: none."
+    assert [h for h in default if h is not oror] == hits
+    assert m.recall(0, tick, VONENE_DAY2, 5) == default[:5]
+
+
+def test_owe_nothing_snapshot_keeps_only_the_latest_per_person():
+    m = ConsolidatedMemory()
+    m.observe_prompt(0, 60, f"# Now (turn)\nYou owe {MIRA} nothing. {MIRA} owes you 3 coin by dusk.", {})
+    m.observe_prompt(0, 60, "# Now (turn)\nOpen promises between you and Dara Hill: none.", {})
+
+    def snapshots():
+        return sorted((h["person"], h["tick"], h["text"]) for h in m.recall(0, 200, "", 50) if h["polarity"] == "owe_nothing")
+
+    assert snapshots() == [("Dara Hill", 60, "Open promises between you and Dara Hill: none."),
+                           (MIRA, 60, f"You owe {MIRA} nothing.")]
+    # Their side cleared at 13:10 (aim_on's note): the debt goes, and so does the older snapshot of my side.
+    assert m.observe_prompt(0, 80, f"# Today\n- 13:10 {MIRA} owes me nothing now; I no longer mean to: collect coin", {}) == 2
+    assert snapshots() == [("Dara Hill", 60, "Open promises between you and Dara Hill: none."),
+                           (MIRA, 79, f"{MIRA} owes me nothing now")]
+    assert not any(h["polarity"] == "debt" for h in m.recall(0, 200, "", 50))
+    # An older note shown again stays behind the newer snapshot, whichever way it is worded.
+    m.observe_prompt(0, 90, f"# Earlier\n- day 1 09:00 I owe {MIRA} nothing now; I no longer mean to: bring food", {})
+    assert snapshots()[1] == (MIRA, 79, f"{MIRA} owes me nothing now")
+    m.observe_prompt(0, 100, f"# Now (turn)\nOpen promises between you and {MIRA}: none.", {})
+    assert snapshots() == [("Dara Hill", 60, "Open promises between you and Dara Hill: none."),
+                           (MIRA, 100, f"Open promises between you and {MIRA}: none.")]
+    # A debt opened after it replaces the snapshot, as before; the other person's snapshot is untouched.
+    m.observe_prompt(0, 110, f"# My promises\n- I owe {MIRA} 2 food by noon tomorrow.", {})
+    assert {h["polarity"] for h in m.recall(0, 200, "", 50) if h["person"] == MIRA} == {"debt"}
+    assert snapshots() == [("Dara Hill", 60, "Open promises between you and Dara Hill: none.")]
+
+
 def completion(out):
     return {"choices": [{"message": {"content": json.dumps(out)}, "finish_reason": "stop"}]}
 

@@ -29,6 +29,8 @@ def add_memory_args(ap):
     ap.add_argument("--v3-no-static-prefix", action="store_true", help="omit the shared v3 system message")
     ap.add_argument("--v3-echo-window", type=int, default=12, help="recent spoken lines to compare within 4500 bytes (0 disables)")
     ap.add_argument("--v3-no-salt", action="store_true", help="omit the v3 situation reminder")
+    ap.add_argument("--v3-no-stance", action="store_true",
+                    help="omit the v3 private inner stance (it restates the prompt's feelings)")
 
 
 def check_memory_args(args, reopening):
@@ -68,7 +70,8 @@ def llm_from_args(args) -> tuple[LLMMind, dict | None]:
         cls = MindV3LLMMind
         options = dict(static_prefix=not getattr(args, "v3_no_static_prefix", False),
                        echo_window=getattr(args, "v3_echo_window", 12),
-                       situational_salt=not getattr(args, "v3_no_salt", False))
+                       situational_salt=not getattr(args, "v3_no_salt", False),
+                       include_stance=not getattr(args, "v3_no_stance", False))
         if options["echo_window"] < 0:
             raise SystemExit("--v3-echo-window must be nonnegative")
     mind = cls(url, model, api_key=key, temperature=getattr(args, "temperature", 0.7),

@@ -18,7 +18,8 @@ from asiimov.mind_v3 import SYSTEM_PREFIX, MindV3LLMMind, MindV3Memory
 from asiimov.replay import replay
 from asiimov.sim import TICKS_PER_DAY as DAY
 from test_core_v2_unified import population
-from test_mind_consolidation import CLEAR, DEBT, FLUTE, MIRA, REFUSED, completion, now, request
+from test_mind_consolidation import (ANBALU, CLEAR, DEBT, FLUTE, MIRA, ORO, REFUSED, SALE, VONENE_ASKED, VONENE_DAY1,
+                                     VONENE_DAY2, VONENE_TICKS, completion, now, request)
 from test_routed_fast_stack import ASK, PROMISE, response, servers
 
 
@@ -280,3 +281,113 @@ def test_three_day_core_v2(tmp_path, monkeypatch, cls):
     back = replay(read_jsonl(tmp_path / "1/events.jsonl"))
     write_jsonl(back.events, tmp_path / "back.jsonl")
     assert (tmp_path / "back.jsonl").read_bytes() == serial[0] and back.state_hash() == serial[1]
+
+
+def recall_block(wire, prompt):
+    """The recall lines the sidecar put above the prompt's "# Now"."""
+    before = prompt.rpartition("\n\n# Now (")[0]
+    assert wire.startswith(before + "\n\n# Episodic recall\nPast only.") and wire.endswith(prompt[len(before):])
+    head, note, *lines = wire[len(before) + 2:wire.rindex("\n\n# Now (")].split("\n")
+    return lines
+
+
+def test_prompt_dedupe_refills_recall_with_the_day1_sale():
+    mind, seen = capture(static_prefix=False, situational_salt=False, echo_window=0)
+    asked, day1, day2 = VONENE_TICKS
+    mind.decide(request("answer", VONENE_ASKED, tick=asked))
+    mind.decide(replace(request("turn", VONENE_DAY1, tick=day1), view={"life": {"who_name": ANBALU}}))
+    probe = mind.memory.fork(0)
+    probe.observe_prompt(0, day2, VONENE_DAY2, {})
+    ranked = probe.recall(0, day2, VONENE_DAY2, None, focus=ORO)
+    # Ranked alone, the four strongest hits are that morning's ledger lines, which "# Today" already shows, and
+    # the Day 1 sale, which the prompt doesn't show, comes fifth.
+    assert all(h["text"] in VONENE_DAY2 for h in ranked[:4]) and ranked[4]["text"] == SALE
+    reply = mind.decide(replace(request("turn", VONENE_DAY2, tick=day2), view={"life": {"who_name": ORO}}))
+    lines = recall_block(seen[-1]["messages"][0]["content"], VONENE_DAY2)
+    fresh = [h for h in ranked if h["text"] not in VONENE_DAY2][:4]
+    assert mind.top_k == 6 and len(lines) == len(fresh) == 4 and lines[0] == f"- [ledger] Day 1: {SALE}"
+    assert all(h["text"] in line for h, line in zip(fresh, lines))
+    assert not any(h["text"] in line for h in ranked if h["text"] in VONENE_DAY2 for line in lines)
+    walked = ranked[:ranked.index(fresh[-1]) + 1]
+    info = reply.sampling["mind_v3"]
+    assert info["recall_k"] == 4 and info["dupes"] == len(walked) - 4 >= 4
+
+
+def test_prompt_dedupe_needs_the_same_person():
+    mind, seen = capture(static_prefix=False, situational_salt=False, echo_window=0)
+    mind.decide(request("answer", now("Bring the cart to the mill tomorrow.", CLEAR), tick=30))
+    # Dara's tail holds the same sentence, about Dara: Mira's is another fact, kept under Mira's name. Mira's words,
+    # shown again under "# Lately with Mira Vale", are not repeated.
+    prompt = (f'# Lately with {MIRA}\n- yesterday 05:00 {MIRA}: "Bring the cart to the mill tomorrow."\n\n'
+              + now("Good morning.", CLEAR, "Dara Hill"))
+    reply = mind.decide(request("answer", prompt, tick=DAY + 40))
+    assert recall_block(seen[-1]["messages"][0]["content"], prompt) == [f"- [ledger] Day 1: {MIRA}:{CLEAR}"]
+    assert reply.sampling["mind_v3"]["dupes"] == 1
+
+
+def test_v3_no_stance_drops_only_the_stance_block():
+    prompt = f"# How I feel\nAbout {MIRA}: You like them. You trust them.\n\n" + now("Good morning.")
+    wires = {}
+    for include in (True, False):
+        mind, seen = capture(include_stance=include)
+        reply = mind.decide(request("answer", prompt))
+        system, user = seen[-1]["messages"]
+        assert system["content"] == SYSTEM_PREFIX
+        wires[include] = user["content"]
+        info = reply.sampling["mind_v3"]
+        assert info["inner_stance"] is include and info["stance_count"] == 1
+        assert info["situational_salt"] and info["static_prefix"]
+        # The journal is kept either way; only the block on the wire goes.
+        assert restored(mind.memory).inner_stance[0] == [(MIRA, "You trust them.")]
+    block = "# Inner stance (private)\n" + json.dumps({MIRA: "You trust them."}) + "\n"
+    assert block in wires[True] and "# Inner stance" not in wires[False]
+    assert wires[False] == wires[True].replace(block, "") and "[HERE AND NOW]" in wires[False]
+
+
+def test_v3_no_stance_flag_beside_the_other_switches():
+    base = ["--mind", "llm", "--llm-url", "http://unused", "--llm-model", "fast", "--mind-memory", "v3"]
+    for flags, switches in (((), (True, True, True)), (("--v3-no-stance",), (True, True, False)),
+                            (("--v3-no-salt", "--v3-no-static-prefix"), (False, False, True)),
+                            (("--v3-no-stance", "--v3-no-salt", "--v3-no-static-prefix"), (False, False, False))):
+        mind, _ = run.llm_from_args(run.parser().parse_args([*base, *flags]))
+        assert type(mind) is MindV3LLMMind
+        assert (mind.static_prefix, mind.situational_salt, mind.include_stance) == switches
+
+
+def test_no_stance_world_replays_without_the_model(tmp_path, monkeypatch):
+    monkeypatch.setattr(persist, "generate_population", population)
+    wires = []
+
+    def offline(path, body):
+        kind = body["response_format"]["json_schema"]["name"]
+        prompt = body["messages"][-1]["content"]
+        wires.append(prompt)
+        out = response(kind, prompt)
+        if kind == "turn":
+            people = body["response_format"]["json_schema"]["schema"]["properties"]["say_to"]["enum"]
+            out.update(thought=prompt_hash(prompt), say_to=people[0], say=FLUTE if people[0] != "nobody" else "")
+        if kind == "reflect":
+            out = {"core": [], "summary": "A day."}
+        return completion(out)
+
+    mind = MindV3LLMMind("http://unused", "offline", include_stance=False)
+    mind.post = offline
+    world = persist.start(str(tmp_path / "w"), 5, 16, mind, days=2, **live.core_v2_stakes())  # 16: makers trade by Day 2
+    check = Checker(world.sim)
+    for t in range(2 * DAY):
+        check.before([])
+        world.advance(t + 1)
+        assert check.after() == []
+    world.finish()
+    stats = [e.mind["sampling"]["mind_v3"] for e in world.sim.events if e.mind and "mind_v3" in e.mind["sampling"]]
+    character = [s for s in stats if s["static_prefix"]]
+    assert character and not any(s["inner_stance"] for s in stats) and not any("# Inner stance" in w for w in wires)
+    assert all(s["recall_k"] <= 4 for s in stats) and any(s["recall_k"] for s in character)
+    assert any(s["dupes"] for s in character)
+    # The engine's own trade notes reach the ledger lane and survive a snapshot (polarity is a row's fifth field).
+    rows = [r for agent in restored(mind.memory).snapshot()["agents"].values() for r in agent]
+    assert {"sale", "purchase"} & {r[4] for r in rows}
+    back = replay(read_jsonl(tmp_path / "w/events.jsonl"))
+    write_jsonl(back.events, tmp_path / "back.jsonl")
+    assert (tmp_path / "back.jsonl").read_bytes() == (tmp_path / "w/events.jsonl").read_bytes()
+    assert back.state_hash() == world.sim.state_hash()

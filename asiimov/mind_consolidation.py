@@ -26,6 +26,10 @@ _BREACH = re.compile(r"broke (?:my|their) word|didn't (?:hand|come|go)|not hande
 _SHIFT = re.compile(r"you (?:don't trust|trust them\.|are close to|dislike)", re.I)
 _BALANCES = ("debt", "owe_nothing", "partial")
 _UPDATES = (*_BALANCES, "settled")
+# The engine's own trade notes (sim_economy, sim_choose, sim_talk): the seller's "sold N good to NAME for C coin" and
+# the buyer's "got (or bought) N good from NAME for C coin". Each side is a ledger fact like a gift or a payment.
+_SALE = re.compile(rf"(?:I )?sold (.+?) to ({_NAME}) for (\d+) coin")
+_PURCHASE = re.compile(rf"(?:I )?(?:got|bought) (.+?) from ({_NAME}) for (\d+) coin")
 _STOP = set("the this that your with from have about them here there what when where will today "
             "hello morning evening good again just said people they still please bring".split())
 
@@ -89,6 +93,12 @@ def _balance(tick, line, speaker):
 
 
 def _receipt(tick, line):
+    # Salience 32, as an open debt or a refused offer: above a gift (24) and a "nothing is owed" snapshot (20). Before,
+    # a sale fell through to _witnessed (salience 0) and such snapshots buried it (E154: Vonene re-offered the hoe).
+    if m := _SALE.match(line):
+        return _Trace(tick, "ledger", m[2], line, "sale", "me", 32)
+    if m := _PURCHASE.match(line):
+        return _Trace(tick, "ledger", m[2], line, "purchase", "them", 32)
     if m := re.match(rf"({_NAME}) (?:has just )?(gave|offered|paid|handed) (?:you|me)\b", line):
         who, verb, side = m[1], m[2], "them"
     elif m := re.match(rf"(?:I )?(paid|handed|gave) (?:.*? to )?({_NAME})\b", line):
@@ -273,6 +283,16 @@ class ConsolidatedMemory:
                         if other != key and _supersedes(r, prev):
                             del rows[other]
                             removed += 1
+                if r.polarity == "owe_nothing":
+                    # One "nothing is owed" snapshot a person, the latest, whichever way it was worded: stale
+                    # copies only filled recall slots. What r cleared above stays cleared.
+                    stale = [other for other, prev in rows.items()
+                             if other != key and prev.polarity == "owe_nothing" and prev.person == r.person]
+                    if any(rows[other].tick > r.tick for other in stale):
+                        continue
+                    for other in stale:
+                        del rows[other]
+                        removed += 1
                 if r.source == "talk":
                     words = _terms(r.text)
                     for prev in rows.values():
@@ -291,7 +311,9 @@ class ConsolidatedMemory:
             _prune(rows, tick)
             return removed
 
-    def recall(self, agent_id, tick, prompt, k=6):
+    def recall(self, agent_id, tick, prompt, k=6, focus=None):
+        """The k strongest hits (k None: every candidate, ranked). `focus`: the person the prompt is about, whose
+        "nothing is owed" snapshots are left out because "# Now" states that person's current ledger line."""
         now = prompt.rsplit("\n\n# Now (", 1)[-1]
         visible = "\n".join(s for s in re.split(r"\n\n+", prompt.lstrip("\n")) if s.startswith(("# Today\n", "# Now (")))
         speech = _SPEECH.search(now)
@@ -302,24 +324,29 @@ class ConsolidatedMemory:
                 strength = r.strength(tick)
                 if not strength or r.tick > tick:
                     continue
+                if focus and r.polarity == "owe_nothing" and r.person == focus:
+                    continue
                 needle = r.text.removeprefix("I said: ")
                 if r.source in ("talk", "rumor") and visible and needle and needle in visible:
                     continue
-                focus = bool(r.person and (r.person == speech[1] if speech else r.person in now))
-                overlap = len(cue & _terms(r.text))
+                about = bool(r.person and (r.person == speech[1] if speech else r.person in now))
+                # A "nothing is owed" snapshot is the engine's template around a name. Its words matched the same
+                # template in every turn's "# Now", so it outranked sales and older facts. It ranks by its person alone.
+                overlap = 0 if r.polarity == "owe_nothing" else len(cue & _terms(r.text))
                 rank, tag = _TRUST[r.source]
                 # Relevant evidence before unrelated history. Rumors never
                 # enter that band, even on an exact match to the whole cue.
-                relevant = rank > 0 and (focus or overlap > 0)
-                score = 4000 * relevant + 1000 * rank + 300 * focus + 32 * min(12, overlap) + strength
+                relevant = rank > 0 and (about or overlap > 0)
+                score = 4000 * relevant + 1000 * rank + 300 * about + 32 * min(12, overlap) + strength
                 hits.append({**r._asdict(), "item": r.item(), "tag": tag, "score": score,
                              "tier": "landmark" if r.salience and r.tick // DAY < tick // DAY else "hot"})
-            return sorted(hits, key=lambda h: (-h["score"], -h["tick"]))[:max(k, 0)]
+            ranked = sorted(hits, key=lambda h: (-h["score"], -h["tick"]))
+            return ranked if k is None else ranked[:max(k, 0)]
 
-    def prepare(self, req, k):
+    def prepare(self, req, k, focus=None):
         with self._lock:
             removed = self.observe_prompt(req.agent_id, req.tick, req.prompt, req.view)
-            hits = self.recall(req.agent_id, req.tick, req.prompt, k)
+            hits = self.recall(req.agent_id, req.tick, req.prompt, k, focus=focus)
             rows = self._agents[req.agent_id]
             return hits, {"slots": len(rows), "bytes": _size(rows.values()), "recall_k": len(hits),
                           "unlearned": removed}

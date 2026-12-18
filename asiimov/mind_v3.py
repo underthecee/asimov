@@ -92,6 +92,9 @@ Check that the result answers this moment's request and speaks only for the pers
 
 _CHARACTER = {"answer", "turn", "dawn", "plan", "deliberate"}
 _SPEECH_KINDS = {"answer", "turn", "choose", "pass", "heard", "plea", "plea_back"}
+# Recall lines a call shows at most, refilled past any the prompt already shows (F2, §5.2 of the Aorangi minds read:
+# 77% of E154 recall lines repeated a line of the same prompt).
+RECALL_CAP = 4
 _ATTITUDE = re.compile(
     r"You (?:don't trust them|are not sure you can count on them|trust them(?: a little)?|"
     r"are wary of them|dislike them|like them|are close to them|have no strong feeling about them)\.")
@@ -117,6 +120,31 @@ def _situation(req):
     if _MOOD.fullmatch(mood):
         facts.append(mood)
     return "[HERE AND NOW] " + " ".join(facts)
+
+
+def _shown(hit, lines):
+    """Whether one of the prompt's lines already holds the hit. A hit's text is a note, a sentence or someone's words
+    as filed, never with a bullet or a time, so it is found inside the line whatever bullet and time lead it. Where the
+    text doesn't name its person ("No promise stands between you and them, ...", "Nothing changed hands.", quoted
+    words), the line must name them too: the same sentence about someone else is another fact."""
+    text, who = hit["text"].removeprefix("I said: "), hit["person"]
+    return bool(text) and any(text in line and (not who or who in text or who in line) for line in lines)
+
+
+def _fresh(ranked, prompt, k):
+    """The first k ranked hits the prompt doesn't already show, and how many shown ones were passed over for them.
+    Only an engine prompt (one with its "# Now (kind)" section) is read so; a bare fragment keeps its hits."""
+    if "# Now (" not in prompt:
+        return ranked[:max(k, 0)], 0
+    lines, hits, dupes = prompt.splitlines(), [], 0
+    for hit in ranked:
+        if len(hits) >= k:
+            break
+        if _shown(hit, lines):
+            dupes += 1
+        else:
+            hits.append(hit)
+    return hits, dupes
 
 
 def _ngram_matches(line, history):
@@ -237,30 +265,36 @@ class MindV3Memory(ConsolidatedMemory):
             self._fit(agent_id, tick)
 
     def context(self, req, k):
+        """Up to k recall hits the prompt doesn't already show, refilled from the ranking (none of the focus person's
+        "nothing is owed" snapshots: "# Now" states that line), the private stance, and the call's metrics."""
         with self._lock:
             i = req.agent_id
-            if req.kind in _CHARACTER:
-                hits, metrics = self.prepare(req, k)
-            else:
-                rows = self._agents.get(i, {})
-                hits, metrics = [], dict(slots=len(rows), bytes=_size(rows.values()), recall_k=0, unlearned=0)
-            journal = self.inner_stance.get(i, [])
-            metrics.update(stance_count=len(journal), echo_ngram=self._echo.get(i, 0) if req.kind in _SPEECH_KINDS else 0)
-            metrics["bytes"] += _size(journal) + _size(self._voice(i))
             now = req.prompt.rsplit("# Now (", 1)[-1]
             speech = _SPEECH.search(now)
             focus = speech[1] if speech else (req.view.get("life") or {}).get("who_name")
+            if req.kind in _CHARACTER:
+                ranked, metrics = self.prepare(req, None, focus=focus)
+                hits, dupes = _fresh(ranked, req.prompt, k)
+                metrics.update(recall_k=len(hits), dupes=dupes)
+            else:
+                rows = self._agents.get(i, {})
+                hits, metrics = [], dict(slots=len(rows), bytes=_size(rows.values()), recall_k=0, unlearned=0, dupes=0)
+            journal = self.inner_stance.get(i, [])
+            metrics.update(stance_count=len(journal), echo_ngram=self._echo.get(i, 0) if req.kind in _SPEECH_KINDS else 0)
+            metrics["bytes"] += _size(journal) + _size(self._voice(i))
             stance = {name: note for name, note in journal if name == focus or not focus and name in req.prompt}
             return hits, stance, metrics
 
 
 class MindV3LLMMind(MemoryLLMMind):
     def __init__(self, *args, top_k=6, static_prefix: bool = True, echo_window: int = 12,
-                 situational_salt: bool = True, frequency_penalty: float | None = None,
+                 situational_salt: bool = True, include_stance: bool = True, frequency_penalty: float | None = None,
                  repetition_penalty: float | None = None, **kwargs):
         super().__init__(*args, **kwargs)
         self.memory = MindV3Memory(echo_window)
         self.top_k, self.static_prefix, self.situational_salt = top_k, static_prefix, situational_salt
+        # The stance restates the opening of each "About X:" line of "# How I feel" (--v3-no-stance drops it)
+        self.include_stance = include_stance
         self.penalties = {}
         if frequency_penalty is not None:
             if type(frequency_penalty) not in (int, float) or not -2 <= frequency_penalty <= 2:
@@ -279,12 +313,13 @@ class MindV3LLMMind(MemoryLLMMind):
         body = client.body(req)
         if req.kind in _CHARACTER:
             self._stage_prompt(req)
-        hits, stance, metrics = self.memory.context(req, self.top_k)
+        hits, stance, metrics = self.memory.context(req, min(self.top_k, RECALL_CAP))
         speech = req.kind in _SPEECH_KINDS
         metrics.update(static_prefix=self.static_prefix and req.kind in _CHARACTER,
-                       situational_salt=self.situational_salt and speech)
+                       situational_salt=self.situational_salt and speech,
+                       inner_stance=self.include_stance and req.kind in _CHARACTER)
         block = []
-        if stance and req.kind in _CHARACTER:
+        if stance and metrics["inner_stance"]:
             block.append("# Inner stance (private)\n" + json.dumps(stance))
         if hits:
             block.append("# Episodic recall\nPast only. Talk and rumors are unverified. Use the current ledger for debts.")
