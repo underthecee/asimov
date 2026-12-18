@@ -22,8 +22,9 @@ const LEFT_MIN := 180.0   # never left of this (the keys' plate, check_frame.py'
 const WANT_W := 380.0
 const NARROW := 760.0     # a screen narrower than this: a 10 px right margin and tighter padding
 const SLIDE_ROOM := 200.0 # less room than this right of the keys' plate: the strip slides over its tail
-# the widest the keys' plate at the bottom left gets in the clean view (map_view._draw_game_hud): the strip starts right of it
-const KEY_HINTS := [["Enter", "say your kept line"], ["WASD", "walk"], ["E", "use"], ["M", "map"], ["J", "journal"]]
+# the widest the keys' plate at the bottom left gets in the clean view (map_view._draw_game_hud): the strip starts right of it.
+# §1.5 #4: E's word there is game_rules.e_label's, of which "work" is the widest (tests/test_game.gd measures them)
+const KEY_HINTS := [["Enter", "say your kept line"], ["WASD", "walk"], ["E", "work"], ["M", "map"], ["J", "journal"]]
 
 var ctl = null            # ctl_inhabitant
 var _row: HBoxContainer
@@ -191,7 +192,8 @@ func _process(_delta: float) -> void:
 func show_goods(goods: Dictionary, tbl, wear: Dictionary = {}) -> void:
 	## economy-1: a badge a good you have, after your coin: its picture and count, or for a good with no picture
 	## yet a small pill with its name and count. In a wear world (engine 98+), a tool with durability in `wear`
-	## shows a thin 3px life bar underneath (green -> amber -> red when low). Nothing at all without goods.
+	## shows a thin 3px life bar under its picture alone (green -> amber -> red when low): `wear` is the life left
+	## in the one in hand, the rest of the stack being whole (§1.5 #9), as its tooltip says. Nothing without goods.
 	for c in _goods.get_children():
 		_goods.remove_child(c)
 		c.queue_free()
@@ -199,23 +201,22 @@ func show_goods(goods: Dictionary, tbl, wear: Dictionary = {}) -> void:
 		var gid := str(it["id"])
 		var has_wear := wear.has(gid)
 		var pct := clampi(int(wear.get(gid, 100)), 0, 100)
-		var tip := "%d %s" % [int(it["n"]), str(it["label"])]
-		if has_wear:
-			tip += " · %d%% life left%s" % [pct, " (worn!)" if pct <= WorkUI.LOW_WEAR else ""]
+		var tip := wear_tip(int(it["n"]), str(it["label"]), pct) if has_wear else "%d %s" % [int(it["n"]), str(it["label"])]
 		var host: Control = _goods
-		var col_box: VBoxContainer = null
+		var pip_host: Control = _goods  # where the picture (or the pill) goes: over the bar, for a worn good
 		if has_wear:
-			col_box = VBoxContainer.new()
-			col_box.add_theme_constant_override("separation", 1)
-			col_box.alignment = BoxContainer.ALIGNMENT_CENTER
-			col_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			var inner := HBoxContainer.new()
-			inner.add_theme_constant_override("separation", 4)
-			inner.alignment = BoxContainer.ALIGNMENT_CENTER
-			inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			col_box.add_child(inner)
-			_goods.add_child(col_box)
-			host = inner
+			var badge := HBoxContainer.new()  # one child of the strip a worn good: its pip over the bar, then its count
+			badge.add_theme_constant_override("separation", 4)
+			badge.alignment = BoxContainer.ALIGNMENT_CENTER
+			badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			_goods.add_child(badge)
+			var pip := VBoxContainer.new()
+			pip.add_theme_constant_override("separation", 1)
+			pip.alignment = BoxContainer.ALIGNMENT_CENTER
+			pip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			badge.add_child(pip)
+			host = badge
+			pip_host = pip
 		if it["icon"]:
 			var t := TextureRect.new()
 			t.texture = good_texture(gid)
@@ -223,7 +224,7 @@ func show_goods(goods: Dictionary, tbl, wear: Dictionary = {}) -> void:
 			t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			t.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			t.tooltip_text = tip
-			host.add_child(t)
+			pip_host.add_child(t)
 			var l := _label(str(int(it["n"])))
 			if has_wear and pct <= WorkUI.LOW_WEAR:
 				l.add_theme_color_override("font_color", Look.BAD)
@@ -238,17 +239,23 @@ func show_goods(goods: Dictionary, tbl, wear: Dictionary = {}) -> void:
 			pill.add_theme_stylebox_override("normal", sb)
 			pill.add_theme_font_size_override("font_size", Look.FS_SMALL)
 			pill.tooltip_text = tip
-			host.add_child(pill)
-		if col_box != null:
+			pip_host.add_child(pill)
+		if has_wear:
 			var bar := Control.new()
-			bar.custom_minimum_size = Vector2(26, 3)
+			bar.name = "WearBar"
+			bar.custom_minimum_size = Vector2(18 if it["icon"] else 26, 3)
 			bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			var p_val := pct
 			bar.draw.connect(func():
 				bar.draw_rect(Rect2(Vector2.ZERO, bar.size), Color(0.14, 0.16, 0.22, 0.9))
 				bar.draw_rect(Rect2(Vector2.ZERO, Vector2(bar.size.x * float(p_val) / 100.0, bar.size.y)), WorkUI.wear_color(p_val)))
-			col_box.add_child(bar)
+			pip_host.add_child(bar)
 	_goods.visible = _goods.get_child_count() > 0
+
+
+static func wear_tip(n: int, label: String, pct: int) -> String:
+	## §1.5 #9: a worn good's tooltip: how many, and the life left in the one in use, of 100 (view.wear's scale).
+	return "%d %s · the one in use has %d of 100 left" % [n, label, clampi(pct, 0, 100)]
 
 
 static func emote_texture(name: String) -> Texture2D:

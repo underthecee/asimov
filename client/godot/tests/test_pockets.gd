@@ -109,7 +109,7 @@ func _slice_b() -> void:
 	check(words["name"] == "Tools" and words["stock"] == "Stall: 0" and words["held"] == "You: 1" and words["buy"] == "2 Buy · 4 coin",
 			"a row's words: %s" % [words])
 	check(words["sell"].begins_with("Sell · ") and words["sell"].ends_with(" coin"), "the sell chip: %s" % words["sell"])
-	check(StallUI.row_texts({"label": "remedy", "stock": 1, "held": 0, "price": 5, "pays": 4, "pays_exact": false}, 2)["sell"] == "Sell · up to 4 coin",
+	check(StallUI.row_texts({"label": "remedy", "stock": 1, "held": 0, "price": 5, "pays": 4, "pays_exact": false}, 2)["sell"] == "Sell · 4 coin now",
 			"an inexact pay")
 	var away := at_market.duplicate()
 	away.erase("stall")
@@ -185,6 +185,47 @@ func _slice_b() -> void:
 	check(page.take_view(dearer) == [{"id": "wood", "was": 2, "now": 3}] and page.is_open(), "a price shift: %s" % [page.take_view(dearer)])
 	page.take_view(away)
 	check(not page.is_open() and page.take_view(away).is_empty(), "the page stayed open, or shifted, away from the market")
+	# P0-3: the page's foot says how the last buy or sale went, from the engine's receipt and never the press: what
+	# changed hands and the coin it moved, or why not in plain words (the press's good names a refusal, which names
+	# none); the next receipt replaces it, only an open page takes one, and putting it away clears it
+	var hoes := GoodsTable.from_welcome({"world": {"goods": [
+		{"id": "hoe", "label": "hoe", "plural": "hoes", "price": 4, "maker_role": "crafter", "use": "work"},
+		{"id": "axe", "label": "axe", "plural": "axes", "price": 4, "maker_role": "crafter", "use": "work"}]}})
+	var sold := {"kind": "receipt", "actor": 0, "data": {"action": "sell_at_stall", "ok": true, "why": "sold good",
+			"goods": {"axe": 1}, "coin": 3}}
+	var bought := {"kind": "receipt", "actor": 0, "data": {"action": "buy_at_stall", "ok": true, "why": "bought good",
+			"goods": {"hoe": 1}, "coin": 4}}
+	var none := {"kind": "receipt", "actor": 0, "data": {"action": "buy_at_stall", "ok": false, "why": "none to sell"}}
+	check(StallUI.receipt_words(sold, hoes) == "Sold 1 axe · +3 coin", "a sale's foot: %s" % StallUI.receipt_words(sold, hoes))
+	check(StallUI.receipt_words(bought, hoes) == "Bought 1 hoe · -4 coin", "a buy's foot: %s" % StallUI.receipt_words(bought, hoes))
+	check(StallUI.receipt_words(none, hoes, "hoe") == "The stall has no hoes left.", "none left: %s" % StallUI.receipt_words(none, hoes, "hoe"))
+	check(StallUI.receipt_words(none, hoes) == "The stall has none of that left.", "none left, no press: %s" % StallUI.receipt_words(none, hoes))
+	for pair in [["no coin", "You don't have enough coin for 1 hoe."], ["nothing to sell", "You have no hoes to sell."],
+			["stall full", "The stall holds all the hoes it can."], ["not at market", "You're no longer at the market."],
+			["not offered", "The stall doesn't trade in hoes now."], ["a reason from tomorrow", "That didn't go through."]]:
+		var no := {"kind": "receipt", "actor": 0, "data": {"action": "sell_at_stall", "ok": false, "why": pair[0]}}
+		check(StallUI.receipt_words(no, hoes, "hoe") == pair[1], "%s: %s" % [pair[0], StallUI.receipt_words(no, hoes, "hoe")])
+	check(StallUI.receipt_words({"kind": "receipt", "data": {"action": "sell_at_stall", "ok": true, "why": "sold good"}}, hoes) == "",
+			"a sale that moved nothing has words")
+	ctl.client.view = at_market
+	page.take_receipt(sold)
+	page.open()
+	check(page.foot_text() == "", "a receipt while the page was away is on its foot: %s" % page.foot_text())
+	page.key(key(KEY_3))  # a remedy, pressed: a refusal of it is named by it
+	page.take_receipt(none)
+	check(page.foot_text() == "The stall has no remedy left.", "the press's good: %s" % page.foot_text())
+	page.take_receipt(sold)
+	check(page.foot_text() == "Sold 1 axe · +3 coin" and page._foot.visible, "the next receipt didn't replace it: %s" % page.foot_text())
+	ctl.pending = {"id": "a1"}
+	page.key(key(KEY_1))  # wood, pressed while the last act is still pending: it doesn't go out, so it names nothing
+	page.take_receipt(none)
+	check(page.foot_text() == "The stall has no remedy left.", "a press that didn't go out named the refusal: %s" % page.foot_text())
+	ctl.pending = {}
+	page.close()
+	check(page.foot_text() == "" and not page._foot.visible, "putting the page away kept its foot: %s" % page.foot_text())
+	page.open()
+	check(page.foot_text() == "", "a page opened again kept the last foot: %s" % page.foot_text())
+	page.close()
 	page.free()
 
 	# the crates: filled from the stall's stock at the market, covered and unnamed anywhere else
@@ -199,6 +240,47 @@ func _slice_b() -> void:
 	check(StallUI.props(at_market, {}, [], to_screen, 40.0, Vector2(1280, 800)).is_empty(), "crates without a market")
 	GoodsTable.use(null)
 	check(StallUI.props(at_market, places, [], to_screen, 40.0, Vector2(1280, 800)).is_empty(), "crates in a world without goods")
+
+
+func _wear() -> void:
+	# §1.5 #9: view.wear is the life left in the one in hand, the rest of a stack being whole: the bar sits under the
+	# good's picture alone (its first pip), never under its count, and the tooltip says it is the one in use's
+	check(Pockets.wear_tip(2, "hoes", 59) == "2 hoes · the one in use has 59 of 100 left", "the wear tooltip: %s" % Pockets.wear_tip(2, "hoes", 59))
+	check(Pockets.wear_tip(1, "hoe", 140) == "1 hoe · the one in use has 100 of 100 left", "the tooltip's top: %s" % Pockets.wear_tip(1, "hoe", 140))
+	var tbl := GoodsTable.from_welcome({"world": {"goods": [
+		{"id": "tools", "label": "tools", "plural": "tools", "price": 3, "maker_role": "crafter", "use": "work"},
+		{"id": "hoe", "label": "hoe", "plural": "hoes", "price": 4, "maker_role": "crafter", "use": "work"}]}})
+	var bar = Pockets.new()
+	bar.build()
+	root.add_child(bar)
+	bar.visible = true
+	bar.show_goods({"tools": 2, "hoe": 3}, tbl, {"tools": 59, "hoe": 20})
+	await process_frame
+	await process_frame
+	var kids: Array = bar._goods.get_children()
+	check(kids.size() == 2, "a badge a worn good: %d" % kids.size())
+	var bars: Array = bar.find_children("WearBar", "Control", true, false)
+	check(bars.size() == 2, "a bar a worn good: %d" % bars.size())
+	if kids.size() == 2 and bars.size() == 2:
+		# tools has a picture: the bar under it, as wide as it, and the count beside the two, with the tooltip
+		var pip: Control = bars[0].get_parent()
+		var pic: Control = pip.get_child(0)
+		var count: Control = kids[0].get_child(1)
+		check(pic is TextureRect and pip.get_child_count() == 2 and kids[0].get_child(0) == pip, "the tools pip: %s" % [pip.get_children()])
+		check(count is Label and (count as Label).text == "2" and count.tooltip_text == "2 tools · the one in use has 59 of 100 left"
+				and pic.tooltip_text == count.tooltip_text, "the tools count: %s" % [count])
+		var br: Rect2 = bars[0].get_global_rect()
+		check(br.size.x <= pic.get_global_rect().size.x + 0.5 and br.position.y >= pic.get_global_rect().end.y - 0.5,
+				"the bar isn't under the picture alone: %s / %s" % [br, pic.get_global_rect()])
+		check(count.get_global_rect().position.x >= br.end.x - 0.5, "the bar runs under the count: %s / %s" % [br, count.get_global_rect()])
+		# a hoe has no picture yet: its pill is the pip, the bar under it, the warning red at 20
+		var pill: Control = bars[1].get_parent().get_child(0)
+		check(pill is Label and (pill as Label).text == "hoes 3" and pill.tooltip_text == "3 hoes · the one in use has 20 of 100 left",
+				"the hoe's pill: %s" % [pill])
+	bar.show_goods({"tools": 2}, tbl)
+	check(bar.find_children("WearBar", "Control", true, false).is_empty() and bar._goods.get_child_count() == 2,
+			"an unworn good got a bar, or lost its picture and count")
+	bar.free()
 
 
 func _init() -> void:
@@ -243,10 +325,11 @@ func _init() -> void:
 	check(not Pockets.can_hand(false, false, 4, {"hand": [4]}), "pockets can_hand without open convo")
 
 	_slice_b()
+	await _wear()
 
 	if bad.is_empty():
 		print("pockets: ok (at the foot, right of the keys, clear of the E list's corner at every size; a chip a kind; no chip takes the keys;"
-				+ " sick and need badges; the goods stall's page, its spot, its keys and its crates)")
+				+ " sick and need badges; the goods stall's page, its spot, its keys, its receipt's foot and its crates; wear under the first pip)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)

@@ -13,6 +13,8 @@ const Art := preload("res://scripts/art.gd")
 const LOW_WEAR := 25       # durability % at or below which a tool warns red
 const MID_WEAR := 50       # durability % at or below which a tool turns amber
 
+static var current: Dictionary = {}  # the welcome's source table in play, for words that have none passed (a receipt)
+
 
 static func from_welcome(m: Dictionary) -> Dictionary:
 	## Table of source kinds from `welcome.world.sources`: kind -> row dict ({kind, name, label, doing, room, ...}).
@@ -98,6 +100,72 @@ static func hover_label(s: Dictionary, table: Dictionary, can_work: bool) -> Str
 	if has_stock:
 		return "%s · %d left" % [lead, stock]
 	return lead
+
+
+static func cant_reason(s: Dictionary, v: Dictionary) -> String:
+	## §1.5 #2: why `offer.work_at` leaves source `s` out, by what the view shows, in the engine's own reasons
+	## and order (sim_work._do_work_at): gone, asleep, out of reach (worldmap.REACH: a tile, diagonals too),
+	## empty, full (hover_label's two), else all you can carry of what it gives.
+	if s.is_empty():
+		return "nothing there"
+	if v.get("asleep", false):
+		return "asleep"
+	var at = v.get("pos")
+	var sp = s.get("pos")
+	if at is Array and sp is Array and at.size() >= 2 and sp.size() >= 2 \
+			and maxi(absi(int(sp[0]) - int(at[0])), absi(int(sp[1]) - int(at[1]))) > 1:
+		return "not in reach"
+	if s.has("stock") and int(s["stock"]) <= 0:
+		return "nothing left"
+	if int(s.get("working", 0)) >= maxi(1, int(s.get("room", 1))):
+		return "no room"
+	return "all you can carry"
+
+
+static func refusal_line(s: Dictionary, table: Dictionary, why: String) -> String:
+	## §1.5 #2: a work_at that can't go, in plain words: what you tried, then why (a work_at receipt's reason, or
+	## cant_reason's), e.g. "Can't cut wood: it's full, with no room for another worker."
+	var what := "work there"
+	if not s.is_empty() and str(s.get("kind", "")) != "":
+		var verb := source_verb(s, table)
+		what = verb.left(1).to_lower() + verb.substr(1)
+	var reason := "it can't be worked right now"
+	match why:
+		"nothing there":
+			reason = "it isn't there any more"
+		"asleep":
+			reason = "you're asleep"
+		"not in reach":
+			reason = "it's too far, so walk up beside it first"
+		"nothing left":
+			reason = "it's empty, with nothing left to work"
+		"no room":
+			reason = "it's full, with no room for another worker"
+		"all you can carry":
+			reason = "you already carry all you can of what it gives"
+	return "Can't %s: %s." % [what, reason]
+
+
+static func task_source(v: Dictionary, table: Dictionary, role: String, place: String, me: Vector2) -> Dictionary:
+	## §1.5 #3: the source in sight (`v.sources`) that a work task at `place` means: of the kind your trade works
+	## there (the table's row whose job is `role` and whose place is `place`; none for the market's trade task).
+	## One you can start on now first, then one with stock and room, then the nearest to `me` (then the lower id).
+	var offered := work_at_ids(v)
+	var best := {}
+	var best_key := []
+	for s in v.get("sources", []):
+		if not (s is Dictionary) or not s.has("id") or not (s.get("pos") is Array) or (s["pos"] as Array).size() < 2:
+			continue
+		var row = table.get(str(s.get("kind", "")), {})
+		if not (row is Dictionary) or str(row.get("job", "")) != role or str(row.get("place", "")) != place:
+			continue
+		var open: bool = (not s.has("stock") or int(s["stock"]) > 0) and int(s.get("working", 0)) < maxi(1, int(s.get("room", 1)))
+		var key := [0 if has_id(offered, int(s["id"])) else 1, 0 if open else 1,
+				me.distance_squared_to(Vector2(float(s["pos"][0]), float(s["pos"][1]))), int(s["id"])]
+		if best.is_empty() or key < best_key:
+			best = s
+			best_key = key
+	return best
 
 
 static func offer_items(v: Dictionary, table: Dictionary) -> Array:

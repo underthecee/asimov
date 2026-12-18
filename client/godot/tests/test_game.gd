@@ -10,6 +10,7 @@ const OnboardCard := preload("res://scripts/onboard_card.gd")
 const Keys := preload("res://scripts/walk_keys.gd")
 const MapView := preload("res://scripts/map_view.gd")
 const GoodsTable := preload("res://scripts/goods_table.gd")
+const Pockets := preload("res://scripts/pockets_bar.gd")
 
 var bad := []
 
@@ -415,8 +416,27 @@ func _init() -> void:
 			and "yes/no" in Inhabitant.talk_placeholder(true, true) and "food/coin" in Inhabitant.talk_placeholder(true, true),
 			"talk_placeholder for typed-acts")
 
+	# §1.5 #4: the keys' plate names what E does here, by what the server offers: work a source in reach, the goods
+	# stall at the market, take a thing in reach, else use; the order when several are on offer at once
+	check(Game.e_label({}) == "use" and Game.e_label({"offer": {}}) == "use", "E with nothing on offer: %s" % Game.e_label({}))
+	check(Game.e_label({"offer": {"work_at": [4]}}) == "work", "E beside a source: %s" % Game.e_label({"offer": {"work_at": [4]}}))
+	check(Game.e_label({"offer": {"work_at": []}}) == "use", "E with no source to start on")
+	check(Game.e_label({"stall": {"axe": 2}, "offer": {}}) == "stall", "E at the goods stall")
+	check(Game.e_label({"offer": {"take": [31]}}) == "take" and Game.e_label({"offer": {"take": [], "use": [30]}}) == "use",
+			"E beside a thing: %s" % Game.e_label({"offer": {"take": [31]}}))
+	check(Game.e_label({"stall": {"axe": 2}, "offer": {"work_at": [4], "take": [31]}}) == "work"
+			and Game.e_label({"stall": {"axe": 2}, "offer": {"take": [31]}}) == "stall", "E's order with several on offer")
+	check(Game.e_label({"offer": "not a dictionary", "stall": "nor this"}) == "use", "E with a malformed view")
+	# whatever it says, the plate is never wider than the widest the pockets strip leaves room for
+	var widest: float = Look.keys_width(Pockets.KEY_HINTS)
+	for el in Game.E_LABELS:
+		var hints := [["Enter", "say your kept line"], ["WASD", "walk"], ["E", el], ["M", "map"], ["J", "journal"]]
+		check(Look.keys_width(hints) <= widest + 0.01, "the keys' plate with E %s (%s) is wider than the strip allows (%s)"
+				% [el, Look.keys_width(hints), widest])
+
 	if bad.is_empty():
-		print("game rules: ok (nearest listener, a name directs the line, the chat's lines, the E list, a deal's terms, the status line, the look's contrast)")
+		print("game rules: ok (nearest listener, a name directs the line, the chat's lines, the E list, a deal's terms, the status line, the look's contrast,"
+				+ " what E does here)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)

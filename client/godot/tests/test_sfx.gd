@@ -143,9 +143,35 @@ func _init() -> void:
 	a.set_volume_db(-12.0)
 	check(is_equal_approx(a.get_volume_db(), -12.0), "the volume didn't hold")
 	a.set_muted(was)
+	# one sound a beat (P0-4b): of a batch's sounds the loudest by rank plays; a name off the rank comes last
+	check(Sfx.loudest(["sparkle", "click"]) == "sparkle", "sparkle over click: %s" % Sfx.loudest(["sparkle", "click"]))
+	check(Sfx.loudest(["coin", "stall_bell", "task_done"]) == "task_done", "a sale that completes a task: %s"
+			% Sfx.loudest(["coin", "stall_bell", "task_done"]))
+	check(Sfx.loudest(["kept", "broken"]) == "broken" and Sfx.loudest(["promise", "kept", "coin"]) == "kept", "promise outcomes first")
+	check(Sfx.loudest(["thunder", "click"]) == "click" and Sfx.loudest(["say", "food"]) == "food", "an unranked name came first")
+	check(Sfx.loudest(["say", "reply"]) == "say" and Sfx.loudest(["thunder"]) == "thunder", "unranked alone: the first asked for")
+	check(Sfx.loudest([]) == "" and Sfx.loudest(["", ""]) == "", "nothing asked for")
+	for n in Sfx.RANK:
+		check(Sfx.SOUNDS.has(n), "the rank names a sound nobody made: %s" % n)
+	# the names play() was asked for, the last HISTORY of them, muted or before unlock() too
+	var h = Sfx.new()
+	root.add_child(h)
+	await process_frame
+	check(h.history.is_empty(), "a new player remembers sounds: %s" % [h.history])
+	h.play("coin")  # locked: silent, still remembered
+	h.unlock()
+	h.set("_muted", true)  # muted for this test only (set_muted would save the setting)
+	h.play("step")
+	check(h.history == ["coin", "step"], "history: %s" % [h.history])
+	for i in 10:
+		h.play("click" if i % 2 == 0 else "page")
+	check(h.history.size() == Sfx.HISTORY and h.history[-1] == "page" and h.history[0] == "click",
+			"history keeps the last %d: %s" % [Sfx.HISTORY, h.history])
+	h.free()
 	b.free()
 	if bad.is_empty():
-		print("sfx: ok (%d sounds, steady lengths, silent before unlock and while muted, step grounds, ambience beds and gains)" % NAMES.size())
+		print("sfx: ok (%d sounds, steady lengths, silent before unlock and while muted, step grounds, ambience beds and gains,"
+				% NAMES.size() + " one sound a beat by rank, the names asked for)")
 	else:
 		for x in bad:
 			printerr("FAIL: ", x)

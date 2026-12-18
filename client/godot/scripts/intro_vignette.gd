@@ -653,8 +653,8 @@ func _closed() -> void:
 	_state = "closed"
 	visible = false
 	modulate.a = 1.0
-	mouse_filter = Control.MOUSE_FILTER_STOP
-	_cta.mouse_filter = Control.MOUSE_FILTER_STOP
+	mouse_filter = Control.MOUSE_FILTER_IGNORE  # P0-2: put away, it takes no click (open() takes them again)
+	_cta.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 
 func fade_alpha() -> float:

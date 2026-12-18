@@ -9,6 +9,7 @@ const VerbWords := preload("res://scripts/verb_words.gd")
 const Offer := preload("res://scripts/offer_box.gd")
 const Promises := preload("res://scripts/promise_list.gd")
 const GoodsTable := preload("res://scripts/goods_table.gd")
+const WorkUI := preload("res://scripts/work_ui.gd")
 const VERB := VerbWords.VERB
 const ACTION := VerbWords.ACTION
 const NOW := VerbWords.NOW
@@ -111,6 +112,48 @@ static func goods_line(e: Dictionary, me: Dictionary, names: Dictionary, kinds :
 		return ""
 	var tags := RegEx.create_from_string("\\[/?color[^\\]]*\\]")
 	return tags.sub(describe(e, me, names, kinds), "", true)
+
+
+static func goods_sign(e: Dictionary, me: Dictionary) -> int:
+	## §1.5 #1: which way a change goods_line words went for you: -1 when it only took from you (the tithe, a meal,
+	## a household's coin toward a good, what you gave, handed or put down, what your answer gave away, a theft
+	## from you), else 1 (something came to you, or a trade: something for something).
+	var me_id := int(me.get("id", -1))
+	var d: Dictionary = e.get("data", {})
+	var mine: bool = e.get("actor") != null and int(e["actor"]) == me_id
+	match str(e.get("kind", "")):
+		"tithe", "eat", "purse":
+			return -1
+		"deal":  # the actor gives `gives` and gets `gets`: nothing coming your way is a gift of yours
+			var comes = d.get("gets") if mine else d.get("gives")
+			return 1 if comes is Dictionary and not comes.is_empty() else -1
+		"receipt":
+			var action := str(d.get("action", ""))
+			var why := str(d.get("why", ""))
+			if mine:
+				return -1 if action in ["give", "give_food", "give_coin", "hand", "drop"] else 1
+			if why == "stolen" or (action in ASKS_OF_YOU and why in ["gave", "kin gave food"]):
+				return -1
+	return 1
+
+
+static func carry_sign(was: Dictionary, now: Dictionary) -> int:
+	## §1.5 #1: which way a change in the view's counts went (food, coin, things, each good): 1 when anything
+	## grew, -1 when something only shrank, 0 for no change.
+	var grew := false
+	var shrank := false
+	for k in ["food", "coin", "things"]:
+		var dk := int(now.get(k, 0)) - int(was.get(k, 0))
+		grew = grew or dk > 0
+		shrank = shrank or dk < 0
+	var wg = was.get("goods", {})
+	var ng = now.get("goods", {})
+	if wg is Dictionary and ng is Dictionary:
+		for g in wg.keys() + ng.keys():
+			var dg := int(ng.get(g, 0)) - int(wg.get(g, 0))
+			grew = grew or dg > 0
+			shrank = shrank or dg < 0
+	return 1 if grew else (-1 if shrank else 0)
 
 
 static func goods_diff(was: Dictionary, now: Dictionary, tbl = null) -> String:
@@ -428,6 +471,9 @@ static func _receipt(e: Dictionary, d: Dictionary, mine: bool, a: String, me: Di
 			return ""  # the offer's own line says it, or the gift's deal
 		return "[color=#e07070]Your offer to %s wasn't made: %s.[/color]" % [
 				_who(d["to"], me_id, names) if d.get("to") != null else "them", said]
+	if str(d.get("action", "")) == "work_at" and not d.get("ok", false):  # §1.5 #2: why the work didn't start, plainly
+		var src := {"kind": str(d["kind"])} if d.get("kind") != null else {}
+		return "[color=#e07070]%s[/color]" % WorkUI.refusal_line(src, WorkUI.current, why)
 	if e.get("origin") == "rule" and why in ["heading to market", "started", "waited"] and d.get("ok", false):
 		return ""  # the activity line that follows says it
 	if str(d.get("action", "")) == "say" and not d.get("ok", false):  # aipt1: a lost line is said in the log
