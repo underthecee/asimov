@@ -257,6 +257,28 @@ def test_owe_nothing_snapshot_keeps_only_the_latest_per_person():
     assert snapshots() == [("Dara Hill", 60, "Open promises between you and Dara Hill: none.")]
 
 
+def test_owe_nothing_third_party_name_ranks_first():
+    m = ConsolidatedMemory()
+    m.observe_prompt(0, 40, "# Now (turn)\nOpen promises between you and Rika Dean: none.", {})
+    for i, line in enumerate(("Nice weather by the well.", "Saw you near the timber.", "My baskets are heavy.",
+                              "Heard the wind last night.", "Walking to the square.")):
+        m.observe_prompt(0, 50 + i, f'# Today\n- 08:{10 + i:02d} Dara Hill said to me: "{line}"', {})
+    # Dara is speaking, but her question names Rika Dean: Rika's snapshot must outrank unrelated Dara talk.
+    prompt = now("Did Rika Dean pay you back?", CLEAR, "Dara Hill")
+    ranked = m.recall(0, DAY, prompt, 6, focus="Dara Hill")
+    assert ranked[0]["person"] == "Rika Dean" and ranked[0]["polarity"] == "owe_nothing"
+
+
+def test_owe_nothing_same_tick_does_not_churn():
+    m = ConsolidatedMemory()
+    # Two differently worded "nothing now" notes for the same person in the same 10-minute slot.
+    prompt = (f"# Today\n- 10:00 {MIRA} owes me nothing now; I no longer mean to: collect coin\n"
+              f"- 10:00 I owe {MIRA} nothing now; I no longer mean to: bring food")
+    m.observe_prompt(0, 70, prompt, {})
+    assert m.observe_prompt(0, 71, prompt, {}) == 0
+    assert m.observe_prompt(0, 72, prompt, {}) == 0
+
+
 def completion(out):
     return {"choices": [{"message": {"content": json.dumps(out)}, "finish_reason": "stop"}]}
 

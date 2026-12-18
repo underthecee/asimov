@@ -313,6 +313,22 @@ def test_prompt_dedupe_refills_recall_with_the_day1_sale():
     assert info["recall_k"] == 4 and info["dupes"] == len(walked) - 4 >= 4
 
 
+def test_prompt_dedupe_ignores_quoted_speech_for_ledger_hits():
+    mind, seen = capture(static_prefix=False, situational_salt=False, echo_window=0)
+    mind.decide(request("answer", "# Today\n- 09:00 Dara Hill gave me 1 food\n\n" + now("Good morning.", CLEAR, "Dara Hill"), tick=60))
+    # Quoted chatter repeating the gift must NOT hide the [ledger] recall hit.
+    quoted = '# Earlier\n- day 1 11:00 I said to Rika Dean: "Dara Hill gave me 1 food."\n\n' + now("Busy morning?", CLEAR, "Rika Dean")
+    reply = mind.decide(request("answer", quoted, tick=DAY + 30))
+    lines = recall_block(seen[-1]["messages"][0]["content"], quoted)
+    assert any(l == "- [ledger] Day 1: Dara Hill gave me 1 food" for l in lines)
+    # Unquoted ledger line in # Today IS deduplicated as already shown.
+    unquoted = "# Today\n- 09:00 Dara Hill gave me 1 food\n\n" + now("Busy morning?", CLEAR, "Rika Dean")
+    reply2 = mind.decide(request("answer", unquoted, tick=DAY + 40))
+    wire = seen[-1]["messages"][0]["content"]
+    assert "[ledger] Day 1: Dara Hill gave me 1 food" not in wire
+    assert reply2.sampling["mind_v3"]["dupes"] >= 1
+
+
 def test_prompt_dedupe_needs_the_same_person():
     mind, seen = capture(static_prefix=False, situational_salt=False, echo_window=0)
     mind.decide(request("answer", now("Bring the cart to the mill tomorrow.", CLEAR), tick=30))

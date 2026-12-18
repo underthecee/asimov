@@ -122,13 +122,24 @@ def _situation(req):
     return "[HERE AND NOW] " + " ".join(facts)
 
 
+_QUOTED = re.compile(r'"[^"]*"')
+
+
 def _shown(hit, lines):
     """Whether one of the prompt's lines already holds the hit. A hit's text is a note, a sentence or someone's words
     as filed, never with a bullet or a time, so it is found inside the line whatever bullet and time lead it. Where the
     text doesn't name its person ("No promise stands between you and them, ...", "Nothing changed hands.", quoted
-    words), the line must name them too: the same sentence about someone else is another fact."""
+    words), the line must name them too: the same sentence about someone else is another fact. Non-talk hits ignore
+    quoted speech so chatter repeating a ledger fact never hides the [ledger] recall."""
     text, who = hit["text"].removeprefix("I said: "), hit["person"]
-    return bool(text) and any(text in line and (not who or who in text or who in line) for line in lines)
+    if not text:
+        return False
+    unquoted = hit.get("source") not in ("talk", "rumor")
+    for line in lines:
+        hay = _QUOTED.sub("", line) if unquoted else line
+        if text in hay and (not who or who in text or who in hay):
+            return True
+    return False
 
 
 def _fresh(ranked, prompt, k):

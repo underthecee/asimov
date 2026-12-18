@@ -288,7 +288,7 @@ class ConsolidatedMemory:
                     # copies only filled recall slots. What r cleared above stays cleared.
                     stale = [other for other, prev in rows.items()
                              if other != key and prev.polarity == "owe_nothing" and prev.person == r.person]
-                    if any(rows[other].tick > r.tick for other in stale):
+                    if any(rows[other].tick >= r.tick for other in stale):
                         continue
                     for other in stale:
                         del rows[other]
@@ -330,9 +330,10 @@ class ConsolidatedMemory:
                 if r.source in ("talk", "rumor") and visible and needle and needle in visible:
                     continue
                 about = bool(r.person and (r.person == speech[1] if speech else r.person in now))
-                # A "nothing is owed" snapshot is the engine's template around a name. Its words matched the same
-                # template in every turn's "# Now", so it outranked sales and older facts. It ranks by its person alone.
-                overlap = 0 if r.polarity == "owe_nothing" else len(cue & _terms(r.text))
+                # A "nothing is owed" snapshot is the engine's template around a name. Its template words matched every
+                # turn's "# Now" and outranked sales, so only the person's name counts toward overlap (matching a third
+                # party named in speech without matching boilerplate).
+                overlap = len(cue & _terms(r.person if r.polarity == "owe_nothing" else r.text))
                 rank, tag = _TRUST[r.source]
                 # Relevant evidence before unrelated history. Rumors never
                 # enter that band, even on an exact match to the whole cue.
