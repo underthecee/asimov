@@ -24,6 +24,47 @@ func check(ok: bool, what: String) -> void:
 		bad.append(what)
 
 
+func _signs() -> void:
+	# §1.5 #1: a goods line is green for what came to you (or a trade, something for something) and in the plate's
+	# plain words for what only went: the tithe was painted green as if it were pay
+	var Ctl = load("res://scripts/ctl_inhabitant.gd")
+	var me := {"id": 0, "name": "Anis Kaorri"}
+	var ev := func(kind: String, actor, data: Dictionary) -> Dictionary:
+		return {"id": 1, "tick": 144, "kind": kind, "actor": actor, "origin": "rule", "data": data}
+	var outs := [ev.call("tithe", 0, {"coin": 8}), ev.call("eat", 0, {"left": 2}), ev.call("purse", 0, {"from": 3, "coin": 2}),
+		ev.call("receipt", 0, {"action": "give_coin", "ok": true, "why": "gave", "to": 4, "coin": 2}),
+		ev.call("receipt", 0, {"action": "hand", "ok": true, "why": "handed", "to": 4, "kind": "flower"}),
+		ev.call("receipt", 0, {"action": "drop", "ok": true, "why": "dropped", "kind": "flower"}),
+		ev.call("receipt", 4, {"action": "ask_food", "ok": true, "why": "gave", "to": 0}),
+		ev.call("receipt", 4, {"action": "steal", "ok": true, "why": "stolen", "victim": 0, "target": 0}),
+		ev.call("deal", 0, {"ok": true, "to": 4, "gives": {"coin": 2}, "gets": {}})]
+	for e in outs:
+		check(Words.goods_sign(e, me) == -1, "an outflow read as a gain: %s" % [e])
+	var ins := [ev.call("produce", 0, {"coin": 3}), ev.call("sell", 0, {"food": 1}), ev.call("sell_good", 0, {"goods": {"wood": 1}, "coin": 2}),
+		ev.call("receipt", 4, {"action": "give_food", "ok": true, "why": "gave", "to": 0, "food": 1}),
+		ev.call("receipt", 0, {"action": "ask_kin", "ok": true, "why": "kin gave food", "to": 3}),
+		ev.call("receipt", 0, {"action": "buy_at_stall", "ok": true, "why": "bought good", "goods": {"tools": 1}, "coin": 3}),
+		ev.call("receipt", 0, {"action": "sell_at_stall", "ok": true, "why": "sold good", "goods": {"tools": 1}, "coin": 2}),
+		ev.call("receipt", 0, {"action": "take", "ok": true, "why": "took", "kind": "flower"}),
+		ev.call("deal", 0, {"ok": true, "to": 4, "gives": {"coin": 2}, "gets": {"food": 1}}),
+		ev.call("deal", 4, {"ok": true, "to": 0, "gives": {"coin": 2}, "gets": {}})]
+	for e in ins:
+		check(Words.goods_sign(e, me) == 1, "a gain or a trade read as a loss: %s" % [e])
+	check(Words.goods_sign(ev.call("deal", 4, {"ok": true, "to": 0, "gives": {}, "gets": {"coin": 2}}), me) == -1, "a gift of yours to them")
+	# the view's counts, when no event said it: anything grown is green; only shrinking is plain
+	var was := {"food": 3, "coin": 9, "things": 1, "goods": {"tools": 1}}
+	check(Words.carry_sign(was, {"food": 3, "coin": 1, "things": 1, "goods": {"tools": 1}}) == -1, "the tithe's coin gone")
+	check(Words.carry_sign(was, {"food": 2, "coin": 12, "things": 1, "goods": {"tools": 1}}) == 1, "a sale for coin")
+	check(Words.carry_sign(was, {"food": 3, "coin": 9, "things": 1, "goods": {"tools": 1, "wood": 1}}) == 1, "a good made")
+	check(Words.carry_sign(was, {"food": 3, "coin": 9, "things": 1, "goods": {}}) == -1, "a good used up")
+	check(Words.carry_sign(was, was.duplicate(true)) == 0, "nothing changed")
+	# and the colours the controller paints them in
+	check(Ctl.pin_colour(-1, true) == Look.TEXT.to_html(false) and Ctl.pin_colour(-1, false) == Look.TEXT.to_html(false),
+			"a loss's colour: %s" % Ctl.pin_colour(-1, true))
+	check(Ctl.pin_colour(1, true) == Look.GOOD.to_html(false) and Ctl.pin_colour(1, false) == "80d080" and Ctl.pin_colour(0, true)
+			== Look.GOOD.to_html(false), "a gain's colour: %s" % Ctl.pin_colour(1, true))
+
+
 func _init() -> void:
 	# the table: either encoding, in the welcome's order; empty without goods
 	var listed = GoodsTable.from_welcome({"world": {"goods": [{"id": "wood", "price": 1.0, "maker_role": "farmer"},
@@ -139,9 +180,11 @@ func _init() -> void:
 	arc.free()
 
 	_economy(names)
+	_signs()
 
 	if bad.is_empty():
-		print("goods ui: ok (the table either way, the words, the pockets' badges and pills, the narrow strip, the journal, the stage, the recap; economy-1: the engine's fixture, the stall, its pay, the body's note, receipts, floats, sounds, offers of goods)")
+		print("goods ui: ok (the table either way, the words, the pockets' badges and pills, the narrow strip, the journal, the stage, the recap; economy-1: the engine's fixture, the stall, its pay, the body's note, receipts, floats, sounds, offers of goods;"
+				+ " a loss in plain words, a gain in green)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)
