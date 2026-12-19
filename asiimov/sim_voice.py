@@ -44,6 +44,42 @@ PASS_ASK = (" says is what you say to {who} now, aloud, in one line: tell them t
 HEARD_ASK = " You answer them now. says is what you say back to {who}, aloud, in one line."
 # claims.HEARD_STATES_NOTHING: the turn's true state, stated with the facts before the ask; the reply's first field says it again
 HEARD_NOTHING = " You do nothing more about it now."
+# Engine 156 (F6; plan 05 §2.4: told a claim a second time, Rika answered "Anbalu mentioned that to me as well", a
+# first-hand source the log never held): where the listener had heard what it is told before, its heard turn says
+# from whom and when, beside what it now knows: from the claim it holds where that isn't this telling's (heard_again),
+# else from the first line said aloud to it about the claim before this one (heard_before). A claim told again with
+# fewer hops, or as fresh, takes the place of the one held (R9), so the log is what still knows. A seam: False for 155.
+HEARD_AGAIN = True
+
+
+def heard_when(tick: int, now: int) -> str:
+    """When `tick` was, said at `now`: "at 17:30" today, else the day as the clock names it ("yesterday", "on
+    Monday")."""
+    d, m = now // TICKS_PER_DAY - tick // TICKS_PER_DAY, (tick % TICKS_PER_DAY) * 10
+    return f"at {m // 60:02d}:{m % 60:02d}" if d == 0 else "yesterday" if d == 1 \
+        else f"on {claim_rules.day_name(tick, TICKS_PER_DAY)}"
+
+
+def heard_again(c: dict, telling: int, teller: str, now: int) -> str:
+    """Engine 156 (F6): " You heard this already, from Isba Deis at 17:30." where the claim `c` the listener holds is
+    not the one this telling (the talk or `told` it was passed in, event `telling`) gave it, and came to it from
+    someone (a hop on); else empty. `teller` names the one it came from (c["from"])."""
+    if not HEARD_AGAIN or c["id"] == telling or not c["hops"]:
+        return ""
+    return f" You heard this already, from {teller} {heard_when(c['tick'], now)}."
+
+
+def heard_before(events, listener: int, origin: int, upto: int):
+    """Engine 156 (F6): the first line said aloud to `listener` about the claim that began at event `origin` (a pass's
+    `voiced`, in reach: not `apart`), before event `upto`; or None."""
+    if not HEARD_AGAIN:
+        return None
+    for i in range(origin + 1, min(upto, len(events))):  # nothing before its first cause speaks of it
+        e = events[i]
+        if e.kind == "voiced" and e.data.get("turn") == "pass" and e.data.get("to") == listener \
+                and e.data.get("claim") == origin and not e.data.get("apart"):
+            return e
+    return None
 
 
 def pass_tail(who: str, claim: str, source: str = "", asker: str = "") -> str:
@@ -239,6 +275,14 @@ class Voice:
             said = _quotable(self.events[q["event"]].data["says"], SAY_MAX)
             fact = f" You know {agents[c['by']]['name']}." if c["by"] in self._met_in_person(a) else \
                 f" You have never met {agents[c['by']]['name']}."
+            # Engine 156 (F6): the turn answers the teller's `voiced` line, whose second cause is the talk or `told`
+            # it was passed in (_said_pass), the event a claim this telling gave the listener is keyed by
+            told_in = self.events[q["event"]].parents[1]
+            again = heard_again(c, told_in, agents[c["from"]]["name"], tick)
+            first = heard_before(self.events, a["id"], c["origin"], q["event"]) if not again else None
+            if first is not None:
+                again = f" You heard this already, from {agents[first.actor]['name']} {heard_when(first.tick, tick)}."
+            fact = again + fact
             come = q.get("come")  # relay-3 (R3): what the engine drew at the `told` this turn answers, if it drew
             if come:  # come-held-at-turn: read again at the turn's own tick, which may be ticks after the `told`; a
                 # promise to come kept meanwhile (G2), or a draw that ended at a bedtime, no longer holds

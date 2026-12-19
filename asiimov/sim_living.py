@@ -96,6 +96,7 @@ import re
 from . import calls, claims as claim_rules
 from .goods import bare as goods_bare, carried as goods_carried
 from .memory import _fit_lines, core_section, days_named, name_days, prompt_hash, recall_slot, render_files, shown_relationships, tokens
+from .contracts import GIVE_GOOD, T1_FOOD
 from .facts import Between, broken, comes_owed
 from .minds import MindRequest
 from .rng import Rng
@@ -253,6 +254,152 @@ def when_words(tick: int, now: int, relative: bool = False) -> str:
     m = (tick % TICKS_PER_DAY) * 10
     return (f"today at {m // 60:02d}:{m % 60:02d}" if d == nd else "yesterday" if d == nd - 1
             else f"{nd - d} days ago" if relative else f"on {claim_rules.day_name(tick, TICKS_PER_DAY)}")
+
+
+def clock_words(tick: int) -> str:
+    """The hour of a tick, as the clock names it: "09:40"."""
+    m = (tick % TICKS_PER_DAY) * 10
+    return f"{m // 60:02d}:{m % 60:02d}"
+
+
+# Engine 156 (F3a, F4; plan 05 §5.1 and its wording rules W1-W9): what changed hands between two villagers, read from
+# the ledger's own transfers (handed_between) and said as facts beside what they correct: an aim's "since then"
+# (Living._since_aim: on the aims block, the aim's trigger and an arrival it set out for) and the pair's "between you"
+# sentence before the ledger's own line in an answer and a turn (Living._between_said; the ledger's line itself is
+# never reworded, W7). At most HANDED_SHOWN transfers are named, the latest, then "and N more" (W9). Seams: False for
+# 155 (AIM_SINCE, BETWEEN_SAID).
+AIM_SINCE = True
+BETWEEN_SAID = True
+HANDED_SHOWN = 2
+# Engine 156 (plan 05 §5.4 point 2, the audit of `_life_head` it asks for): a living turn's head has no room to fit
+# (it names the first HERE_SHOWN people here whatever else "# Now" says, and life_prompt never clips "# Now"), so 156's
+# lines leave it as it was; past HERE_SHOWN it now says how many it leaves out, as `Sim._situation`'s "Here:" does, so
+# nobody present is dropped unsaid (155 named twelve and stopped). Seam: False for 155 (HERE_SAID).
+HERE_SHOWN = 12
+HERE_SAID = True
+HANDED_FOOD_ASKS = {"ask_food": "gave", "ask_kin": "kin gave food"}  # a food ask's yes: one food to the asker
+HANDED_BUYS = ("trade", "buy_good", "haggle", "barter", "kin_good")  # a buy from a maker or a supplier
+
+
+def _side_counts(side) -> dict:
+    """A deal side's counts of one or more, and its things (their ids) under "things"."""
+    if not isinstance(side, dict):
+        return {}
+    out = {k: v for k, v in side.items() if k != "things" and type(v) is int and v > 0}
+    if side.get("things"):
+        out["things"] = list(side["things"])
+    return out
+
+
+def handed(events, e) -> tuple | None:
+    """Engine 156 (F3a, F4): the transfer event `e` made between two villagers, as (from, to, what `from` handed `to`,
+    what `to` handed back, how), or None. The ledger's own: a `deal` that moved (an offer, a dialogue deal, a gift, a
+    talk's food and its coin); a `kept` or `mended` that handed goods itself; the ok receipt of a give (give_food,
+    give_coin, paid or gave), of a food ask's yes (ask_food, ask_kin, buy_from), of a buy from a maker or a supplier
+    (HANDED_BUYS) or of a theft; a lend's `plea`; and a household's `purse`. A `settle` or `offer` receipt moves
+    nothing of its own: the words and deal it cites do."""
+    d = e.data
+    if e.kind == "deal":
+        if not d.get("ok") or type(d.get("from")) is not int or type(d.get("to")) is not int:
+            return None
+        if "gives" in d:
+            g, w = _side_counts(d.get("gives")), _side_counts(d.get("gets"))
+        else:  # a talk's deal (Talk._settle_talk): food from `from`, and its coin back on a sale
+            g = {"food": d["food"]} if type(d.get("food")) is int and d["food"] > 0 else {}
+            w = {"coin": d["coin"]} if type(d.get("coin")) is int and d["coin"] > 0 else {}
+        return (d["from"], d["to"], g, w, "deal") if g or w else None
+    if e.kind in ("kept", "mended"):
+        moved = {k: v for k, v in (d.get("gives") or {}).items() if type(v) is int}
+        for r in d.get("payments", ()):  # what gives paid toward it moved in those gives
+            x = events[r].data if type(r) is int and 0 <= r < len(events) else {}
+            g = GIVE_GOOD.get(x.get("action"))
+            if g is not None and type(x.get("pays")) is int:
+                moved[g] = moved.get(g, 0) - x["pays"]
+        moved = {k: v for k, v in moved.items() if v > 0}
+        to = d.get("to")
+        if to is None and type(d.get("breach")) is int and 0 <= d["breach"] < len(events):
+            to = events[d["breach"]].data.get("to")
+        return (e.actor, to, moved, {}, e.kind) if moved and type(to) is int else None
+    if e.kind == "plea":
+        return (d["to"], e.actor, {"food": T1_FOOD}, {}, "lent") \
+            if d.get("yes") and d.get("rule") == "lend" and type(d.get("to")) is int else None
+    if e.kind == "purse":
+        return (d["from"], e.actor, {"coin": d["coin"]}, {}, "gift") \
+            if type(d.get("from")) is int and type(d.get("coin")) is int and d["coin"] > 0 else None
+    if e.kind != "receipt" or not d.get("ok"):
+        return None
+    act, why, to = d.get("action"), d.get("why"), d.get("to")
+    if act == "steal":
+        return (d["victim"], e.actor, {"food": 1}, {}, "stole") if type(d.get("victim")) is int else None
+    if type(to) is not int:
+        return None
+    if act in GIVE_GOOD and why in ("gave", "paid"):
+        g = GIVE_GOOD[act]
+        return (e.actor, to, {g: d[g]}, {}, "gift") if type(d.get(g)) is int and d[g] > 0 else None
+    if HANDED_FOOD_ASKS.get(act) == why:
+        return to, e.actor, {"food": 1}, {}, "gift"
+    if act == "buy_from" and why == "sold":  # its coin is the price in force, not on the receipt
+        return to, e.actor, {"food": 1}, {}, "sold"
+    if act in HANDED_BUYS and why in ("supplied", "bought good", "bought"):
+        goods = _side_counts(d.get("goods"))
+        back = {"coin": d["coin"]} if type(d.get("coin")) is int and d["coin"] > 0 else \
+            {"food": d["food"]} if act == "barter" and type(d.get("food")) is int and d["food"] > 0 else {}
+        if not goods:  # trade-1's supply buy: coin for an input the ledger doesn't count
+            return (e.actor, to, back, {}, "supply") if back else None
+        return to, e.actor, goods, back, "deal"
+    return None
+
+
+def handed_between(events, me: int, other: int, after: int = -1, since: int = 0) -> list:
+    """Engine 156 (F3a, F4): what changed hands between `me` and `other` in the events after id `after` and at tick
+    `since` or later, oldest first: (event id, tick, what `me` handed, what `other` handed, how, whether `me` is the
+    transfer's `from`). A theft `me` suffered unseen is left out: it is no part of what `me` knows."""
+    out = []
+    for i in range(len(events) - 1, after, -1):
+        e = events[i]
+        if e.tick < since:
+            break
+        x = handed(events, e)
+        if x is None or x[0] == x[1] or {x[0], x[1]} != {me, other}:
+            continue
+        frm, _, gives, back, how = x
+        if how == "stole" and frm == me and not e.data.get("noticed"):
+            continue
+        out.append((e.id, e.tick, gives if frm == me else back, back if frm == me else gives, how, frm == me))
+    return out[::-1]
+
+
+def _handed_side(side: dict, kind_of) -> str:
+    words = {k: v for k, v in side.items() if k != "things"}
+    if side.get("things"):
+        words["things"] = [kind_of(i) for i in side["things"]]
+    return offer_side(words)
+
+
+def handed_words(x: tuple, kind_of=lambda i: "thing") -> str:
+    """Engine 156 (F3a, F4): one transfer of handed_between's, as said to its `me`: "they gave you 1 food", "you sold
+    them 1 hoe for 5 coin", "they handed you 2 wood as promised". `kind_of`: a thing's kind, by its id."""
+    _, _, mine, theirs, how, first = x
+    m = _handed_side(mine, kind_of) if mine else ""
+    t = _handed_side(theirs, kind_of) if theirs else ""
+    if how in ("kept", "mended"):
+        tail = " as promised" if how == "kept" else " you owed them" if first else " they owed you"
+        return f"you handed them {m}{tail}" if first else f"they handed you {t}{tail}"
+    if how == "lent":
+        return f"you lent them {m}" if first else f"they lent you {t}"
+    if how == "stole":
+        return f"they took {m} from you" if first else f"you took {t} from them"
+    if how == "sold":
+        return f"you sold them {m}" if first else f"they sold you {t}"
+    if how == "supply":
+        return f"you paid them {m} for supplies" if first else f"they paid you {t} for supplies"
+    if m and t:
+        if set(theirs) == {"coin"}:
+            return f"you sold them {m} for {t}"
+        if set(mine) == {"coin"}:
+            return f"you bought {t} from them for {m}"
+        return f"you traded them {m} for {t}"
+    return f"you gave them {m}" if m else f"they gave you {t}"
 
 
 def new_life(cfg: dict | None = None) -> dict:
@@ -641,10 +788,57 @@ class Living:
                            + f"; I no longer mean to: {aim['do']}")
 
     def _aims_block(self, a: dict) -> str:
-        """ "# What I mean to do": the intentions it holds, each with the one it is about and when it was set."""
+        """ "# What I mean to do": the intentions it holds, each with the one it is about and when it was set, and
+        (Engine 156, F3a) what changed hands between them since."""
         agents, tick = self.state["agents"], self.state["tick"]
         return "\n".join(["# What I mean to do"] + [f"- {agents[x['who']]['name']}: {x['do']} (set {when_words(x['since'], tick)})"
+                                                    + self._since_aim(a, x)
                                                     for x in a["life"]["aims"]]) if a["life"]["aims"] else ""
+
+    def _handed_list(self, moved: list, clock, head: str) -> str:
+        """Engine 156 (F3a, F4): transfers of handed_between's in words, the latest HANDED_SHOWN of them with their
+        time (`clock` of the tick), after `head`; then "and N more". Empty for none."""
+        if not moved:
+            return ""
+        shown = moved[-HANDED_SHOWN:]
+        kind_of = lambda i: (self.thing(i) or {}).get("kind", "thing")  # noqa: E731
+        words = "; ".join(f"{handed_words(x, kind_of)} ({clock(x[1])})" for x in shown)
+        more = len(moved) - len(shown)
+        return head + words + (f", and {more} more" if more else "")
+
+    def _since_aim(self, a: dict, aim: dict) -> str:
+        """Engine 156 (F3a; plan 05 §2.1: Vonene re-offered Oror the hoe Oror had bought, as its aim and its trigger
+        still said "you meant to: sell a hoe"): what changed hands between `a` and the one its aim is about after the
+        `life` event that set it, as a clause for the aim's line: "; since then: you sold them 1 hoe for 5 coin
+        (yesterday)". Empty where nothing did, or with AIM_SINCE off."""
+        if not AIM_SINCE:
+            return ""
+        moved = handed_between(self.events, a["id"], aim["who"], after=aim["event"])
+        return self._handed_list(moved, lambda t: when_words(t, self.state["tick"]), "; since then: ")
+
+    def _since_detail(self, a: dict, who, detail: str) -> str:
+        """Engine 156 (F3a): an arrival's or a moment's "you meant to" detail, where it is an aim `a` holds about `who`:
+        what changed hands between them since it was set (_since_aim)."""
+        aim = next((x for x in (a.get("life") or {}).get("aims", ()) if x["who"] == who and x["do"] == detail), None) \
+            if who is not None and detail else None
+        return self._since_aim(a, aim) if aim is not None else ""
+
+    def _between_said(self, a: dict, o: dict) -> str:
+        """Engine 156 (F4; plan 05 §2.2: Rodelu thanked Rode for covering a field nobody covered): what changed hands
+        between `a` and `o` on the later of today and yesterday that saw anything, from the ledger, as one sentence
+        said before the ledger's own line: "Today between you: they gave you 1 food (09:40); nothing else changed
+        hands." Its negative is over the ledger's transfers alone (W3). Empty where nothing did, or with BETWEEN_SAID
+        off."""
+        if not BETWEEN_SAID:
+            return ""
+        day = self.state["tick"] // TICKS_PER_DAY
+        moved = handed_between(self.events, a["id"], o["id"], since=max(0, day - 1) * TICKS_PER_DAY)
+        if not moved:
+            return ""
+        last = moved[-1][1] // TICKS_PER_DAY
+        moved = [x for x in moved if x[1] // TICKS_PER_DAY == last]
+        head = "Today" if last == day else "Yesterday"
+        return self._handed_list(moved, clock_words, f"{head} between you: ") + "; nothing else changed hands."
 
     # ------------------------------------------------------------------ living-3: what it feels, kept by the ledger
     def _feels(self, a: dict) -> bool:
@@ -956,7 +1150,7 @@ class Living:
                 cands.append((int(not here), -p, key, {
                     "when": "aim", "who": o["id"], "key": key, "cites": aim["event"], "pressure": p, "do": aim["do"],
                     "text": f"about {o['name']}, you meant to: {aim['do']} (set {when_words(aim['since'], tick)})"
-                            + self._where(a, o, occupancy)}))
+                            + self._since_aim(a, aim) + self._where(a, o, occupancy)}))
         occ = a["occasion"]
         if occ and occ["why"] in IMPULSES and occ["who"] not in (None, a["id"]) and tick - occ["tick"] < OCCASION_TICKS:
             o = agents[occ["who"]]
@@ -1209,7 +1403,10 @@ class Living:
             f"You are on your way to the {a['route']['to']}." if a["route"] else "You are out in the open, between places."
         here = ", ".join(f"{agents[p['id']]['name']} ({p['role']}{self._life_kin_tag(p)}"
                          + (", asleep" if agents[p["id"]]["asleep"] else "") + ")"
-                         for p in view["present"][:12])
+                         for p in view["present"][:HERE_SHOWN])
+        more = len(view["present"]) - HERE_SHOWN if HERE_SAID else 0
+        if more > 0:  # Engine 156: the people past the first HERE_SHOWN are said, not dropped
+            here += f" and {more} other" + ("s" if more > 1 else "")
         return (f"{claim_rules.day_name(tick, TICKS_PER_DAY)}, {m // 60:02d}:{m % 60:02d}. {where} "
                 f"Hunger {a['needs']['hunger']}/1000. You carry {carry_words(a['inv']['food'], a['inv']['coin'], goods=self._life_goods(a))}.\n"
                 f"Here with you: {here or 'nobody'}." + self._life_kin_line(view))
@@ -1468,8 +1665,10 @@ class Living:
         when = {"noon": "it is noon", "dusk": "it is dusk", "hungry": "you are hungry", "free": "your work is done",
                 "see": f"{name} is here with you"}
         reason = {"spoken": f'{name} said to you: "{detail}"',
-                  "arrived": f"you set out to find {name}, and you are with them now" + (f" (you meant to: {detail})" if detail else ""),
-                  "trigger": (f"{when[fired['when']]}, a moment you were waiting for" + (f" (you meant to: {detail})" if detail else ""))
+                  "arrived": f"you set out to find {name}, and you are with them now"
+                             + (f" (you meant to: {detail}{self._since_detail(a, who, detail)})" if detail else ""),
+                  "trigger": (f"{when[fired['when']]}, a moment you were waiting for"
+                              + (f" (you meant to: {detail}{self._since_detail(a, who, detail)})" if detail else ""))
                   if fired is not None else "",
                   "step": detail, "tension": detail or "", "want": detail or "", "aim": detail or "",
                   "beat": "time has passed, and it is your turn to decide what to do next"}[cause]
@@ -1489,8 +1688,12 @@ class Living:
         # anyone here who owes it (the re-ask probe, 2026-12-10: without it 10 of 45 free turns handed food over on
         # an invented promise)
         about = dict.fromkeys(i for i in (who, held if held in say_ids else None, *sorted(owing), *owes) if i is not None)
-        ledger = "".join("\n" + " ".join(self._ledger_said(self._facts(a["id"], i), a, agents[i])) for i in about
+        between = self._between_said(a, agents[who]) if who is not None and who != a["id"] else ""  # Engine 156 (F4):
+        ledger = "".join("\n" + " ".join(([between] if i == who and between else [])  # before the ledger's own line
+                                         + self._ledger_said(self._facts(a["id"], i), a, agents[i])) for i in about
                          if self._contract_params() is not None)
+        if between and self._contract_params() is None:
+            ledger = "\n" + between
         situation = (self._life_head(a, view) + f"\nRight now: {doing}. " + self._economy(a).strip()
                      + self._current_concerns(a) + self._life_sick_status(a) + ledger
                      + f"\nWhy it is your turn: {reason}.\nYour action happens now. "

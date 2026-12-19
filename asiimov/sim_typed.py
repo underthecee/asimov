@@ -184,6 +184,37 @@ def hands_gives(read: dict | None) -> tuple[str, str] | None:
     return read["hands"], read["count"]
 
 
+# Engine 156 (P0-3a, plan 02 F10; the prior audit's M5, p3#1918: "That was the 2 wood I promised you" said after the
+# wood was handed over was read `gives` and refused "no wood to give", and the listener's memory said "Nothing changed
+# hands"): a typed give of more than the body holds, of a good it handed this listener within the hour
+# (NARRATION_TICKS: a `kept`, `mended`, `deal` or a `gave` / `paid` receipt, handed_lately), is talk about that handover.
+# Nothing is refused and no note is written: the listener answers it from the ledger. A seam: False for 155.
+NARRATION_GUARD = True
+NARRATION_TICKS = ASK_WAIT_TICKS  # an hour
+
+
+def handed_lately(events, upto: int, giver: int, to: int, what: str, since: int) -> bool:
+    """Engine 156 (P0-3a): whether `giver` handed `to` some `what` in an event before `upto` and at tick `since` or
+    later: a `kept` or `mended` that gives it, a `deal` that moved it from one to the other, or a `gave` or `paid`
+    receipt that names it. Read off the log (newest first), so the checker reads it the same way."""
+    for i in range(min(upto, len(events)) - 1, -1, -1):
+        e = events[i]
+        if e.tick < since:
+            return False
+        d = e.data
+        if e.kind in ("kept", "mended") and e.actor == giver and d.get("to") == to \
+                and (d.get("gives") or {}).get(what, 0) > 0:
+            return True
+        if e.kind == "deal" and d.get("ok") and (
+                (d.get("from") == giver and d.get("to") == to and (d.get("gives") or {}).get(what, 0) > 0)
+                or (d.get("to") == giver and d.get("from") == to and (d.get("gets") or {}).get(what, 0) > 0)):
+            return True
+        if e.kind == "receipt" and e.actor == giver and d.get("ok") and d.get("to") == to \
+                and d.get("why") in ("gave", "paid") and type(d.get(what)) is int and d[what] > 0:
+            return True
+    return False
+
+
 def typed_gift(event) -> tuple[str, str] | None:
     """The one immediate transfer a hands or unified reading can authorize."""
     if event.kind == "mind_hands":
@@ -415,6 +446,12 @@ class Typed:
             return
         self._typed_give(a, t, eid, parents[0], *gives)
 
+    def _narrates(self, a: dict, t: dict, what: str, n: int, have: int) -> bool:
+        """Engine 156 (P0-3a, NARRATION_GUARD): whether a typed give of `n` `what` the body holds only `have` of is
+        talk about a handover to `t` within the hour (handed_lately), not one to refuse."""
+        return NARRATION_GUARD and (n < 1 or n > have) and handed_lately(
+            self.events, len(self.events), a["id"], t["id"], what, self.state["tick"] - NARRATION_TICKS)
+
     def _typed_give_good(self, a: dict, t: dict, eid: int, sid: int, what: str, count: str):
         """Apply a typed gift of any non-food/coin village good (wood, tools, remedy, etc.)."""
         have = a["inv"][what]
@@ -423,6 +460,8 @@ class Typed:
             self._gift_refused(a, t, eid, sid, what, count, "target not here")
         elif t["asleep"]:
             self._gift_refused(a, t, eid, sid, what, count, "target asleep")
+        elif self._narrates(a, t, what, n, have):
+            return  # Engine 156 (P0-3a): talk about the handover; the listener answers it as words
         elif n < 1 or n > have:
             self._gift_refused(a, t, eid, sid, what, count, f"no {what} to give")
         elif self._settle_what(a, t["id"]) == {what: n}:
@@ -438,12 +477,19 @@ class Typed:
             self._gift_refused(a, t, eid, sid, what, count, "target not here")
         elif t["asleep"]:
             self._gift_refused(a, t, eid, sid, what, count, "target asleep")
+        elif self._narrates(a, t, what, n, have):
+            return  # Engine 156 (P0-3a): talk about the handover; the listener answers it as words
         elif n < 1 or n > have:
             self._gift_refused(a, t, eid, sid, what, count, f"no {what} to give")
         elif self._settle_what(a, t["id"]) == {what: n}:  # player symmetry: the give of exactly what settle hands,
             self._settle_act(a, eid, t["id"])                  # the whole debt it picks, is that settle, as before
         else:  # player symmetry (Steering 2026-12-11 16:15Z): a give of a good the body owes them pays toward it
             rid = self._give(a, t, GIVES[what], eid, n, pay=True)
-            gift = n - self.events[rid].data.get("pays", 0)  # buy-words: coin this line has handed its listener as a
+            r = self.events[rid]
+            if r.data["action"] == "settle":  # Engine 156 (P0-2): it settled what it covered; only the deal's surplus
+                gift = sum(self.events[p].data["gives"].get(what, 0) for p in r.parents  # is a gift
+                           if self.events[p].kind == "deal") if r.data["ok"] else 0
+            else:
+                gift = n - r.data.get("pays", 0)  # buy-words: coin this line has handed its listener as a
             if gift > 0:  # gift, past any debt it paid; coin that paid a debt is no payment toward a sale
                 self._buy_paid(t, sid, what, gift, rid)

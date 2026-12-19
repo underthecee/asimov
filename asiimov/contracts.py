@@ -28,6 +28,10 @@ CORE_PROMISE = re.compile(r"\b(owes?|owed|owing|promis\w*|borrow\w*|lent|lend\w*
                           r"debts?)\b", re.I)
 CORE_HEARSAY = re.compile(r"\b(told|tell|tells|heard|said|says)\b", re.I)
 CORE_END = {"kept": "kept", "breach": "broke", "mended": "mended"}
+# Engine 156 (F1, sim.NOTE_WEIGHTS): what a deed's note weighs at bedtime, before any keyword's (Sim._note_weighed):
+# a trade, sale, purchase, loan, borrowing or repayment as a gift does (IMPORTANT_WORDS "gave"), a mended word more.
+DEED_WEIGHT = 4
+MENDED_WEIGHT = 5
 
 DEFAULTS = {
     "keep_base": 900,     # of 1000: an average villager's odds of setting out to keep its word (_keep_limit)
@@ -698,14 +702,17 @@ class Contracts:
         g, w = self._terms(give, want, later, True)
         return f"I ask you for {w}." if not g else f"I promise you {g}." if not w else f"I offer you {g} for {w}."
 
-    def _promise_tail(self, who: str, give: dict, want: dict, later: dict, family: str, choice: str) -> str:
-        """The answer's tail for a keyed offer with a promise in it (offer_tail's manner)."""
+    def _promise_tail(self, who: str, give: dict, want: dict, later: dict, family: str, choice: str,
+                      between: str = "") -> str:
+        """The answer's tail for a keyed offer with a promise in it (offer_tail's manner; Engine 156 (F4): `between`
+        as there)."""
         from . import sim as S
         g, w = self._terms(give, want, later, True, said=True)
         said = f" {who} asks you for {w}." if not g else f" {who} promises you {g}." if not w \
             else f" {who} offers you {g} for {w}."
         to = S.answer_to(who)
-        return said + (f" {who}'s family: {family}." if family else "") + f" You answer {to} now." + choice + S.says_next(to)
+        return (said + (f" {who}'s family: {family}." if family else "") + between + f" You answer {to} now." + choice
+                + S.says_next(to))
 
     def _promise_choice(self, held, why, name: str, give: dict, want: dict, later: dict, given: int,
                         refused: int) -> str:
@@ -1125,8 +1132,10 @@ class Contracts:
                                                            "between": pid}, [tid, pid])
             rec["open"].append({"id": cid, "made": tick, "parties": [x["id"], y["id"]], "clauses": clauses})
             if rule == "lend":
-                self._note(x["id"], f"borrowed {offer_side(food)} from {y['name']}; I owe them {offer_side(coin)} {when}")
-                self._note(y["id"], f"lent {offer_side(food)} to {x['name']}; they owe me {offer_side(coin)} {when}")
+                self._note_weighed(x["id"], f"borrowed {offer_side(food)} from {y['name']}; I owe them {offer_side(coin)} {when}",
+                                   DEED_WEIGHT)  # Engine 156 (F1): a loan weighs as a deed
+                self._note_weighed(y["id"], f"lent {offer_side(food)} to {x['name']}; they owe me {offer_side(coin)} {when}",
+                                   DEED_WEIGHT)
                 self._claim(x, y, "ask_met", pid)
             else:
                 self._note(x["id"], f"{y['name']} promised me {offer_side(food)} {when}")
@@ -1557,8 +1566,10 @@ class Contracts:
             if rec is not None:
                 rec["clauses"][i]["what"] = rest  # an open clause owes what is left
             whole, still = offer_side(terms), offer_side(rest)
-            self._note(a["id"], f"paid {b['name']} {pays} {g} toward the {whole} I owe them; I still owe them {still}")
-            self._note(b["id"], f"{a['name']} paid me {pays} {g} toward the {whole} they owe me; they still owe me {still}")
+            self._note_weighed(a["id"], f"paid {b['name']} {pays} {g} toward the {whole} I owe them; I still owe them {still}",
+                               DEED_WEIGHT)  # Engine 156 (F1): a repayment weighs as a deed
+            self._note_weighed(b["id"], f"{a['name']} paid me {pays} {g} toward the {whole} they owe me; they still owe me"
+                               f" {still}", DEED_WEIGHT)
         elif rec is not None:
             self._perform(rec, i, [rid], by_give=True)
             self._errand_over(a, rec, i)
@@ -1617,10 +1628,11 @@ class Contracts:
         if come:
             w["beliefs"][f"late:{o['id']}"] = f"{o['name']} came round late"
         how = ("paid", "the last of the ") if by_give else ("handed", "the rest of the ") if paid else ("handed", "the ")
-        self._note(o["id"], f"went to find {w['name']} as I had promised, late" if come
-                   else f"{how[0]} {w['name']} {how[1]}{said} I had promised, late")
-        self._note(w["id"], f"{o['name']} came to find me as they had promised, late" if come
-                   else f"{o['name']} {how[0]} me {how[1]}{said} they had promised, late")
+        # Engine 156 (F1): a mended word weighs MENDED_WEIGHT at bedtime (Sim._note_weighed)
+        self._note_weighed(o["id"], f"went to find {w['name']} as I had promised, late" if come
+                           else f"{how[0]} {w['name']} {how[1]}{said} I had promised, late", MENDED_WEIGHT)
+        self._note_weighed(w["id"], f"{o['name']} came to find me as they had promised, late" if come
+                           else f"{o['name']} {how[0]} me {how[1]}{said} they had promised, late", MENDED_WEIGHT)
         self._occasion(w, "came_late" if come else "repaid", 300 + w["traits"]["agreeableness"] // 4, o["id"], mid,
                        "" if come else self._payment_detail(said, paid, left))
         if self._relay() is not None:

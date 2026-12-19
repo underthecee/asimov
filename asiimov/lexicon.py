@@ -279,3 +279,53 @@ def home_carried(whose: str, text, owner: str) -> bool:
             and not _SELF_GOING.search(t) and not any(place_carried(k, text) for k in MAP_WORDS):
         return True
     return bool((_YOURS if whose == "listener" else _MINE).search(t))
+
+
+# Engine 156 (P0-1, honest unheld replies; plan 02 F4, E-b; blind playtest p1#871: "I'll take that. 4 coin and 1 food
+# for the hoe sounds fair." answered a line that held nothing, and the player believed they owned a hoe). On a turn that
+# answers a line that held nothing (TwoWay._tw_unheld_turn), a reply whose own words accept or hand over something is
+# not said: the engine's line is, and the reply carries `guard` "accept" (TwoWay._tw_unheld_says). Only ever a veto of a
+# yes, so the list leans toward catching ordinary acceptances (a missed yes is said verbatim, while a wrong match only
+# swaps an honest line for the engine's honest one), guarded at the clause level against negations unless a contrast
+# pivot ("but", "though", "however", "instead", "yet") follows the last negation.
+_CLAUSE_NEG = re.compile(
+    r"\b(?:not|no|never|hardly|cannot|can't|won't|wouldn't|don't|doesn't|didn't|couldn't|shouldn't|refuse|decline)\b",
+    re.I,
+)
+_CLAUSE_PIVOT = re.compile(r"\b(?:but|though|however|instead|yet)\b", re.I)
+ACCEPTS = re.compile(
+    r"(?<![\w'])(?:"
+    r"i'll\s+(?:gladly\s+|happily\s+|gratefully\s+)?take\s+"
+    r"(?:that|this|these|those|it|them|you\s+up\s+on\s+(?:it|that)|(?:\d+|one|two|three|four|five|six)(?:\s+[a-z]+)?(?![\w'])|(?:a|an|the|your|some)\s+[a-z]+)"
+    r"|i'll\s+(?:gladly\s+|happily\s+|gratefully\s+)?(?:buy|pay(?:\s+you)?|sell(?:\s+you)?)\s+"
+    r"(?:it|that|this|them|for\s+(?:it|that)|(?:\d+|one|two|three|four|five|six)(?:\s+[a-z]+)?(?![\w'])|(?:a|an|the|my|your)\s+[a-z]+)"
+    r"|i(?:'ll|'d)?\s+(?:gladly\s+|happily\s+|gratefully\s+)?(?:accept|agree)(?![\w'])"
+    r"|(?:it|that)(?:'s|\s+is)\s+a\s+deal"
+    r"|(?:we|you)(?:'ve|\s+have)\s+(?:got\s+)?(?:yourself\s+)?a\s+deal"
+    r"|(?:^|(?<=[.!?;:,\u2014\u2013]\s)|(?<=[.!?;:,\u2014\u2013]))\s*(?:deal|done|agreed|sold)\s*(?:[.!,;]|$)"
+    r"|done\s+deal(?![\w'])"
+    r"|you(?:'ve|\s+have)\s+got\s+it\s*(?:[.!,;:\u2014\u2013]|$)"
+    r"|(?:it's|that's|we're|then\s+it's)\s+agreed(?![\w'])"
+    r"|sounds\s+(?:fair|good|fine|great|right|like\s+a\s+(?:fair\s+)?deal)(?![\w'])"
+    r"|(?:that\s+|it\s+)works(?:\s+for\s+me)?(?![\w'])|works\s+for\s+me(?![\w'])"
+    r"|(?:it's|it\s+is|they're|they\s+are|(?:the|this|that)\s+[a-z]+(?:'s|\s+is))\s+(?:all\s+)?yours(?![\w'])"
+    r"|count\s+me\s+in(?![\w'])"
+    r"|let's\s+do\s+(?:it|that)(?![\w'])"
+    r"|here\s+you\s+(?:go|are)(?![\w'])"
+    r"|i'll\s+give\s+you\s+(?!nothing\b|no\b|none\b|neither\b)"
+    r")",
+    re.I,
+)
+
+
+def accepts(text) -> bool:
+    """Engine 156 (P0-1): whether `text` (a reply's words) accepts or hands over something (ACCEPTS), its long forms
+    contracted first ("I will take it" is "I'll take it"), skipping matches negated earlier in the same clause."""
+    norm = unclip(text).strip()
+    for m in ACCEPTS.finditer(norm):
+        before = re.split(r"[.!?;:,]|--|[\u2014\u2013]|\s+-\s+", norm[:m.start()])[-1]
+        negs = list(_CLAUSE_NEG.finditer(before))
+        if negs and not _CLAUSE_PIVOT.search(before[negs[-1].end():]):
+            continue
+        return True
+    return False

@@ -187,6 +187,7 @@ SPEECH_READERS = {
     ("contracts.py", "vow_asked"): "legacy visit request",
     ("contracts.py", "vow_hedged"): "legacy visit hedge",
     ("lexicon.py", "_rx"): "compile slot alternatives",
+    ("lexicon.py", "accepts"): "acceptance words in a reply to a line that held nothing (Engine 156, P0-1)",
     ("lexicon.py", "unclip"): "expand clipped hours",
     ("lexicon.py", "clock_hours"): "clock expressions",
     ("lexicon.py", "day_carried"): "day anchor",
