@@ -286,7 +286,9 @@ class Economy:
         if t and self.state["chest"] > t["reserve"]:
             spent = self.state["chest"] - t["reserve"]
             self.state["chest"] = t["reserve"]
-            self._emit("chest_spent", "rule", None, {"coin": spent, "chest": t["reserve"]})
+            # Engine 157 K1: under civic the chest also pays the watch and buys the granary, so its burn says what it is
+            self._emit("chest_spent", "rule", None, {"coin": spent, "chest": t["reserve"],
+                                                     **({"for": "upkeep"} if self._civic() is not None else {})})
 
     # ------------------------------------------------------------------ trade-1 (DEP-a)
     def _trade_needs(self, a: dict) -> list[str]:
@@ -1053,6 +1055,7 @@ class Economy:
             donor = max((m for m in fam if m != a["id"]), default=None,
                         key=lambda m: (self.state["agents"][m]["inv"]["food"], -m))
             if donor is None or self.state["agents"][donor]["inv"]["food"] <= 1:
+                self._kin_draw(a)  # Engine 157 K1: the village granary feeds it (civic only)
                 return
             d = self.state["agents"][donor]
             d["inv"]["food"] -= 1
@@ -1084,7 +1087,9 @@ class Economy:
             why = "no stock" if self.state["market_food"] <= 0 else "no coin"  # both: the stock is what failed
             if why == "no stock":
                 a["market_seen"] = {"tick": self.state["tick"], "food": 0}
-            self._receipt(a, eid, "buy_food", False, why, parents=self._failed_buy_cause(why))
+            rid = self._receipt(a, eid, "buy_food", False, why, parents=self._failed_buy_cause(why))
+            if why == "no stock" and order is None and want > 0:
+                self._food_alms(a, rid)  # Engine 157 K1: the granary hands it a meal the stall couldn't (civic only)
             return False, why
         if order is not None:  # the harvest day's winter stock (year-1)
             n = min(order["n"], a["inv"]["coin"] // price, self.state["market_food"])
@@ -1097,6 +1102,7 @@ class Economy:
                                 parents=self._price_cause() if n else ())
             if n:
                 self._stall_moved("buys", rid)
+                self._commission(a, rid, n)  # Engine 157 K3 (market only)
             return True, "bought"
         n = min(want, a["inv"]["coin"] // price, self.state["market_food"])
         self.state["market_food"] -= n
@@ -1108,6 +1114,7 @@ class Economy:
                             parents=(self._price_cause() if n else []) + ([alms] if alms is not None else []))
         if n:
             self._stall_moved("buys", rid)
+            self._commission(a, rid, n)  # Engine 157 K3 (market only)
         return True, "bought"
 
     def _buy_want(self, a: dict) -> int:
@@ -1129,13 +1136,131 @@ class Economy:
             return None
         day, got = self.state["tick"] // TICKS_PER_DAY, self.state["alms"].get(str(a["id"]))
         n = got[1] if got and got[0] == day else 0
-        if n >= cfg["per_day"] or self.state["chest"] - self.state["stakes"]["tithe"]["reserve"] < short:
+        civic = self._civic()  # Engine 157 K1: under civic alms keep the chest at its float, not the tithe's reserve
+        floor = civic["float"] if civic is not None else self.state["stakes"]["tithe"]["reserve"]
+        if n >= cfg["per_day"] or self.state["chest"] - floor < short:
             return None
         self.state["alms"][str(a["id"])] = [day, n + 1]
         self.state["chest"] -= short
         a["inv"]["coin"] += short
         self._note(a["id"], f"got {short} coin from the village chest for food")  # no IMPORTANT_WORDS key (L27)
         return self._emit("alms", "rule", a["id"], {"coin": short, "chest": self.state["chest"]}, [eid])
+
+    # ------------------------------------------------------------------ Engine 157: civic (K1) and market (K3)
+    # (plan/aorangi-progression-and-refinement.md §3; their stakes are sim.CIVIC, sim.STANDING and sim.MARKET)
+    def _civic(self) -> dict | None:
+        """K1's stake as genesis recorded it (its endowment resolved), or None: a world started without --civic."""
+        return self.state.get("stakes", {}).get("civic")
+
+    def _standing_stake(self) -> dict | None:
+        """K2's stake, or None: a world started without --standing. (Contracts._standing is another thing: what stands
+        between two, as a prompt says it.)"""
+        return self.state.get("stakes", {}).get("standing")
+
+    def _market(self) -> dict | None:
+        """K3's stake, or None: a world started without --market-commission."""
+        return self.state.get("stakes", {}).get("market")
+
+    def _granary_target(self) -> int:
+        """K1: what the granary fills to, `granary.days` of the village's meals (_day_need). Derived, never stored."""
+        return self._civic()["granary"]["days"] * self._day_need()
+
+    def _wage(self, a: dict):
+        """A unit of non-farm bench work's pay (Sim._act): WORK_WAGE coin, minted. K1: under civic's `watch` a guard's
+        comes out of the chest, as much of it as the chest holds (a `produce` from the chest, citing the plan as the
+        wage does; a unit paid short also writes a failed `watch` receipt saying by how much). K3: under market a trader
+        has none: its pay is the commission on the meals sold while it is on duty (_commission)."""
+        if self._market() is not None and a["role"] == "trader":
+            return
+        civic = self._civic()
+        if civic is not None and civic["watch"] and a["role"] == "guard":
+            k = min(self.state["chest"], WORK_WAGE)
+            self.state["chest"] -= k
+            a["inv"]["coin"] += k
+            pid = self._emit("produce", "rule", a["id"], {"coin": k, "from": "chest"}, [a["plan_event"]])
+            if k < WORK_WAGE:
+                self._receipt(a, pid, "watch", False, "chest short", extra={"short": WORK_WAGE - k})
+            return
+        a["inv"]["coin"] += WORK_WAGE
+        self._emit("produce", "rule", a["id"], {"coin": WORK_WAGE}, [a["plan_event"]])
+
+    def _on_duty(self) -> list[int]:
+        """K3: the traders on duty, by id: awake, standing at the market (no walk under way), at work there and in their
+        own waking hours (_own_hours: a body held free has no bedtime to end its day). Read as a tick opens (Sim._begin),
+        from the state before any of its acts, so the Checker can read it again from a snapshot taken before the step."""
+        return [a["id"] for a in self.state["agents"] if a["role"] == "trader" and not a["asleep"]
+                and a["place"] == "market" and a["route"] is None and a["activity"] == "work" and self._own_hours(a)]
+
+    def _commission(self, a: dict, rid: int, n: int):
+        """K3 (--market-commission): `n` meals sold to `a` (its ok buy receipt `rid`) pay the stake's commission a meal
+        to the traders on duty as the tick opened (Sim._duty), the buyer aside: split evenly, the remainder a coin each to
+        the lowest ids, in one `commission` event that cites the buy. It is minted beside the price, which leaves the
+        economy as before; with nobody on duty the meals were unattended and nothing is paid."""
+        m = self._market()
+        if m is None or n <= 0 or m["commission"] <= 0:
+            return
+        payees = [i for i in self._duty if i != a["id"]]
+        if not payees:
+            return
+        coin = m["commission"] * n
+        base, rem = divmod(coin, len(payees))
+        to = [[i, base + (1 if k < rem else 0)] for k, i in enumerate(payees)]
+        for i, share in to:
+            self.state["agents"][i]["inv"]["coin"] += share
+        self._emit("commission", "rule", None, {"coin": coin, "meals": n, "to": to}, [rid])
+
+    def _granary_buy(self):
+        """K1 (--civic): the day's last tick, before _spoil, on a night it spoils (not a winter day, nor the night before
+        one): the chest buys what would rot (the stall above its cap) into the granary, at the price in force, as much as
+        the granary has room for (_granary_target) and the chest can pay from what it holds above its float. One
+        `store_in` event citing the price step in force. No _stall_moved: it is no villager's buy, and no later price step
+        cites it."""
+        civic = self._civic()
+        if civic is None:
+            return
+        day = self.state["tick"] // TICKS_PER_DAY
+        if self._winter(day) or self._winter(day + 1):
+            return
+        price, store = self._price(), self.state["store"]
+        rot = self.state["market_food"] - self._market_cap()
+        room = self._granary_target() - store["food"]
+        b = min(rot, room, max(0, self.state["chest"] - civic["float"]) // price)
+        if b <= 0:
+            return
+        self.state["chest"] -= b * price
+        self.state["market_food"] -= b
+        store["food"] += b
+        self._emit("store_in", "rule", None, {"food": b, "coin": b * price, "price": price, "rot": rot, "room": room,
+                                              "chest": self.state["chest"], "store": store["food"]}, self._price_cause())
+
+    def _kin_draw(self, a: dict):
+        """K1: a child or elder _eat left unfed (no one of its household holds more than a meal) eats a meal from the
+        village granary, while it holds one: a `store_out` (kin), then its `eat`, which cites it."""
+        civic = self._civic()
+        if civic is None or not civic["granary"]["kin"] or self.state["store"]["food"] < 1:
+            return
+        self.state["store"]["food"] -= 1
+        a["needs"]["hunger"] = _clamp(a["needs"]["hunger"] - 450)
+        sid = self._emit("store_out", "rule", a["id"], {"food": 1, "why": "kin", "store": self.state["store"]["food"]})
+        self._emit("eat", "rule", a["id"], {"granary": 1}, [sid])
+        self._note(a["id"], "ate from the village granary")
+
+    def _food_alms(self, a: dict, rid: int):
+        """K1: a buy the stall couldn't fill (receipt `rid`, "no stock"; never a winter-stock trip, and only one that
+        wanted food) is handed a meal from the granary, while it holds one: a `store_out` (alms) citing the failed buy.
+        It counts with the alms stake's per_day, as coin alms do (state["alms"])."""
+        civic, cfg = self._civic(), self.state.get("stakes", {}).get("alms")
+        if civic is None or not civic["granary"]["alms"] or not cfg or self.state["store"]["food"] < 1:
+            return
+        day, got = self.state["tick"] // TICKS_PER_DAY, self.state["alms"].get(str(a["id"]))
+        n = got[1] if got and got[0] == day else 0
+        if n >= cfg["per_day"]:
+            return
+        self.state["alms"][str(a["id"])] = [day, n + 1]
+        self.state["store"]["food"] -= 1
+        a["inv"]["food"] += 1
+        self._emit("store_out", "rule", a["id"], {"food": 1, "why": "alms", "store": self.state["store"]["food"]}, [rid])
+        self._note(a["id"], "got 1 food from the village granary")
 
     # verbs-1: the handlers the verb table names, each called as handler(body, act event, action, target). One
     # a mind may use returns the step it starts (an override, or an intent's first step), or None.

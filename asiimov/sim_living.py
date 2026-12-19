@@ -493,7 +493,7 @@ def living_check(cfg) -> str | None:
     """Why a `living` stake can't be a world's, or None."""
     full = set(LIVING_DEFAULTS) | set(LIVING_MORE) | set(LIVING_FEEL)
     experiments = {"persistence", "plan_steps", "proactive"}
-    if not isinstance(cfg, dict) or set(cfg) - experiments not in (set(LIVING_DEFAULTS), set(LIVING_DEFAULTS) | set(LIVING_MORE),
+    if not isinstance(cfg, dict) or set(cfg) - experiments - {"aim_trade"} not in (set(LIVING_DEFAULTS), set(LIVING_DEFAULTS) | set(LIVING_MORE),
                                                      full, full | set(LIVING_WANTS),
                                                      full | set(LIVING_WANTS) | set(LIVING_AIM_ON),
                                                      full | set(LIVING_WANTS) | set(LIVING_AIM_ON) | set(LIVING_AIM_COMES)):
@@ -504,6 +504,8 @@ def living_check(cfg) -> str | None:
     for key in sorted(experiments.intersection(cfg)):
         if cfg["triggers"] != WANTS or cfg[key] != 1:
             return f"living: {key} requires wants and a value of 1"
+    if "aim_trade" in cfg and (cfg["aim_trade"] != 1 or "aim_on" not in cfg):  # Engine 157 F3b: a row on aim_on
+        return "living: aim_trade requires aim_on and a value of 1"
     who = cfg["who"]
     if who != "all" and not (isinstance(who, list) and all(_is_int(i) and i >= 0 for i in who)
                              and who == sorted(set(who))):
@@ -522,7 +524,8 @@ def living_check(cfg) -> str | None:
 
 
 def living_stake(pop: dict, seed: int, who=0, triggers: str = "self", feel: bool = True, aim_on: bool = False,
-                 persistence: bool = False, plan_steps: bool = False, proactive: bool = False) -> dict:
+                 persistence: bool = False, plan_steps: bool = False, proactive: bool = False,
+                 aim_trade: bool = False) -> dict:
     """The stake a new world records: the defaults, with `who` a number of villagers (that many working adults, one a
     household, those with the lowest scores on the world's own keyed stream `living:who`; 0 is everyone) or a list
     of ids. `feel` (living-3): with the row that keeps and shows what villagers feel; without it, a living-2 world.
@@ -538,6 +541,8 @@ def living_stake(pop: dict, seed: int, who=0, triggers: str = "self", feel: bool
         cfg["plan_steps"] = 1
     if wants and proactive:
         cfg["proactive"] = 1
+    if wants and aim_on and aim_trade:  # Engine 157 F3b (--living-aim-trade): trade sides end settled (E2B's rows)
+        cfg["aim_trade"] = 1
     if isinstance(who, list):
         cfg["who"] = sorted(set(who))
     elif who:
@@ -929,8 +934,10 @@ class Living:
         cfg = self._life()
         return cfg is not None and bool(cfg.get("feel")) and (cfg["who"] == "all" or a["id"] in cfg["who"])
 
-    def _feel_move(self, a: dict, field: str, who, by: int, why: str, eid: int, detail: str = ""):
-        """One write to what `a` feels, as a `life` event that cites the ledger event behind it."""
+    def _feel_move(self, a: dict, field: str, who, by: int, why: str, eid: int, detail: str = "",
+                   extra: dict | None = None):
+        """One write to what `a` feels, as a `life` event that cites the ledger event behind it. `extra`: more the
+        event says of why (Engine 157's aid: the need it met, _aid)."""
         lf = a["life"]
         if field == "mood":
             new = max(-FEEL_MAX, min(FEEL_MAX, lf["mood"] + by))
@@ -945,7 +952,27 @@ class Living:
             if not cs or cs[-1][2] != eid:
                 cs.append([self.state["tick"], why, eid, detail])
                 del cs[:-(HISTORY_CAUSES if self._persistent() else CAUSES)]
-        self._emit("life", "rule", a["id"], {"feel": field, "who": who, "by": by, "why": why}, [eid] if eid is not None else [])
+        self._emit("life", "rule", a["id"], {"feel": field, "who": who, "by": by, "why": why, **(extra or {})},
+                   [eid] if eid is not None else [])
+
+    def _aid(self, b: dict, giver: int, rid: int):
+        """Engine 157 K2 (--standing): a gift of food (give_food's, or an offer's) or of a remedy that met `b`'s need,
+        its hunger at the stake's aid_need or more or `b` sick, moves `b`'s trust in the giver by one kept word's step
+        (trust_step(+1)): a `life` event, why "aided", citing the gift's receipt `rid` and saying the need (its hunger,
+        or "ill"). Once a giver a day (life["aided"]: the day each giver last moved it, today's kept), and only where `b`'s
+        feelings are kept (_feels). Not one of TRUST_BY_WHY: the gift's own occasion moves only the mood."""
+        st = self._standing_stake()
+        if st is None or giver == b["id"] or not self._feels(b):
+            return
+        hunger, ill = b["needs"]["hunger"], str(b["id"]) in self.state.get("sick", {}).get("ill", {})
+        if hunger < st["aid_need"] and not ill:
+            return
+        day, aided = self.state["tick"] // TICKS_PER_DAY, b["life"].get("aided", {})
+        if aided.get(str(giver)) == day:
+            return
+        b["life"]["aided"] = {k: v for k, v in aided.items() if v == day} | {str(giver): day}
+        self._feel_move(b, "trust", giver, trust_step(b, 1), "aided", rid,
+                        extra={"need": hunger if hunger >= st["aid_need"] else "ill"})
 
     def _feel_occasion(self, a: dict, why: str, who, event, detail: str):
         """Sim._occasion's hook: what happened to `a` moves its mood, and a word kept, made good or broken to it, its
