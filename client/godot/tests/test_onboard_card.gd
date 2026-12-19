@@ -307,6 +307,13 @@ func _init() -> void:
 	var cue_h := (8.0 + rows320.size() * 28.0) if not rows320.is_empty() else 0.0
 	check(14.0 + 36.0 + cue_h + 6.0 <= 184.0, "320x320 brief card overflows room: rows=%d" % rows320.size())
 
+	# Wave E C-EI (C-E1b N1): a say-back asks whether it heard you right: Y confirms it, N says not that
+	var sayback := v.duplicate()
+	sayback["asks"] = [{"from": 4, "name": "Ari Kaor", "action": "sayback", "until": 90, "question": "Do you mean 2 food by noon?"}]
+	var sb_warm: Array = Card.lines(me, fam, sayback, [], names, DAY).filter(func(l): return l[1] == Look.WARM).map(func(l): return str(l[0]))
+	check(not sb_warm.is_empty() and sb_warm[0].ends_with(" Y confirms, N says not that.") and not "gives" in sb_warm[0],
+			"the say-back on the card: %s" % [sb_warm])
+
 	if bad.is_empty():
 		print("onboard card: ok (when it shows, promises and words broken, fires, the lines, their colours)")
 	else:

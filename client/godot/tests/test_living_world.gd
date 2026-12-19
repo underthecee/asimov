@@ -213,6 +213,21 @@ func _init() -> void:
 	check(mv.fx.active_count() == 0, "reset_fx didn't clear fx")
 	mv.free()
 
+	# Wave E C-EI: a say-back's Y and N confirm (C-E1b N1); a place's tag keeps off the chat's and the keys' plates at
+	# 1024x640 (819 x 512 of the layout's units at --ui-scale 1.25; playtest §3.7), and is where it was with none
+	check(MapView.ask_cues(false, false, true) == [["Y", "confirm"], ["N", "not that"]]
+			and MapView.ask_cues(false, true, true) == [["Enter", "say yes/no"], ["Y", "confirm"], ["N", "not that"]]
+			and MapView.ask_cues(true, true, true) == [["Enter", "answer in words"]], "a say-back's ask_cues")
+	var lw_size := Vector2(819.2, 512.0)
+	var lw_th := Look.FS_SMALL + 8.0
+	var lw_chat := Rect2(12, 330, 368, 132)
+	var lw_hints := Rect2(12, 470, 400, 32)
+	check(MapView.tag_top(120.0, 600.0, 60.0, lw_th, lw_size, []) == Vector2(120.0, lw_size.y - 70.0), "a tag with no plates moved")
+	var lw_at := MapView.tag_top(120.0, 600.0, 60.0, lw_th, lw_size, [lw_hints, lw_chat])
+	check(lw_at.y >= 6.0 and lw_at.y + lw_th <= lw_chat.position.y, "a place tag on the chat's plate (§3.7): %s" % [lw_at])
+	check(MapView.tag_top(700.0, 600.0, 60.0, lw_th, lw_size, [lw_hints, lw_chat]) == Vector2(700.0, lw_size.y - 70.0), "a tag clear of the plates moved")
+	check(MapView.tag_top(120.0, 600.0, 60.0, lw_th, lw_size, [Rect2(0, 4, 500, 500)]) == Vector2(-1, -1), "a tag with no room was drawn")
+
 	if bad.is_empty():
 		print("test_living_world: OK")
 		quit(0)

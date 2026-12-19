@@ -190,6 +190,7 @@ var signs_seen := []         # view.standing's signs as each first came into vie
 var _sign_ids := {}          # ... by event id
 var _dawn_prices := {}       # the stall's prices at the last dawn (or the first view that had them): what a card says moved
 var _intro_held := false     # the vignette's populate waited on the menu or the recap: it comes as the menu goes
+var _market_nudged := false  # Engine 157 (C-EI): E led with "Sell your spare food (N)" this market visit (once a visit)
 
 
 func setup(args: Dictionary) -> void:
@@ -252,6 +253,7 @@ func _build_slice_c(args: Dictionary) -> void:
 	stall = StallUI.new()
 	stall.ctl = self
 	stall.build()
+	stall.sell_food.connect(_sell_food)  # Engine 157 (C-EI): the page's food row, sent here as a good's buy is
 	layer.add_child(stall)
 	layer.move_child(stall, convo.get_index())  # with the stage, under the chat line
 	sfx.ground_at = _ground_here
@@ -287,7 +289,11 @@ func _build_slice_c(args: Dictionary) -> void:
 	layer.move_child(dawn, journal.get_index())
 	board = NoticeBoard.new()
 	board.sfx = sfx
+	# Wave E C-EI: the board and the conversation stage are one at a time (convo_stage.open puts the board away,
+	# _read_board the stage), so the board's keys 1 to 4 never take the stage's starters 1 to 3
+	board.digit_keys = true
 	board.build()
+	board.give.connect(_give_chest)  # Engine 157: a give chip or its key, sent here (the board sends nothing)
 	layer.add_child(board)
 	layer.move_child(board, stall.get_index() + 1)
 	for s in [board.opened, board.closed, stall.visibility_changed]:  # hold/wake dawn before updating deck visibility
@@ -1206,8 +1212,10 @@ func _on_inhabit_welcome(m: Dictionary) -> void:
 	_sign_ids = {}
 	_dawn_prices = {}
 	_intro_held = false
+	_market_nudged = false
 	if board != null:
 		board.close()
+		board.forget()  # another body or session: no reading of the board is this one's yet (the dawn card's "read yesterday")
 	if dawn != null:  # a new session: no card for the day it arrives on (the vignette's), none said yet
 		dawn.reset()
 		dawn.arrive(Almanac.day_index(int(m["view"].get("tick", 0)), client.ticks_per_day()))
@@ -1310,15 +1318,19 @@ func _feed(evs: Array) -> void:
 			walk_no = str(e["data"].get("why", ""))
 		var line := Words.describe(e, client.me, names, kinds)
 		var moved := Words.goods_line(e, client.me, names, kinds)
+		var own := own_e157_words(e, int(client.me["id"]), names)
+		if not own.is_empty():  # Engine 157 (C-EI): your own work for someone, sale of food or gift, in its page's words
+			line = str(own["line"])
+			moved = line if bool(own.get("pin", false)) else ""
 		if moved != "":
-			_pin_goods(int(e["tick"]), moved, Words.goods_sign(e, client.me))
+			_pin_goods(int(e["tick"]), moved, Words.goods_sign(e, client.me) if own.is_empty() else int(own.get("sign", 1)))
 		line += _offer_answer(e, evs)
 		if line != "":
 			var at := "[color=#8a93a6]%s[/color]  %s\n" % [Words.clock(int(e["tick"]), client.ticks_per_day()).split(", ")[1], line]
 			_append(ui["feed"], at)
 			# clean view: the chat takes the lines worth reading as they happen (a change to what you carry has
 			# its green line from _pin_goods); the day's backlog stays out of it
-			if game and moved == "" and _fresh(int(e["tick"])) and Game.in_chat(e, int(client.me["id"])):
+			if game and moved == "" and _fresh(int(e["tick"])) and (Game.in_chat(e, int(client.me["id"])) or bool(own.get("chat", false))):
 				if Game.yours(e, int(client.me["id"])):
 					_chat_add(line)
 				elif _within(whose, Game.HEAR_TILES):  # other people's talk, from close by, in a quieter colour
@@ -1402,8 +1414,10 @@ func _slice_c_feed(evs: Array) -> void:
 					floaters.append(fl)
 				var snd := GoodsTable.sound_for(e, me_id)
 				_want_sound(snd)
-				if str(e["kind"]) == "receipt" and mine and stall != null and str(d.get("action", "")) in GoodsTable.STALL_ACTS:
-					stall.take_receipt(e)  # P0-3: the stall page's foot says how it went, from the engine's receipt
+				if str(e["kind"]) == "receipt" and mine and stall != null and StallUI.is_page_receipt(str(d.get("action", ""))):
+					stall.take_receipt(e)  # P0-3: the stall page's foot says how it went, from the engine's receipt (and a food sale's)
+				if str(e["kind"]) == "receipt" and mine and board != null and str(d.get("action", "")) == "give_chest":
+					board.take_receipt(e)  # Engine 157: the board's foot, while it is open (the chat has the line either way)
 				if str(e["kind"]) == "made" and mine:
 					if wmap != null and wmap.has_method("spawn_work_burst"):
 						wmap.spawn_work_burst(-1, str(d.get("good", d.get("what", ""))))
@@ -1479,13 +1493,54 @@ func _choose_good(action: String, good: String, label: String) -> void:
 	_refresh_inhabit()
 
 
-func _choose_work_at(source_id: int, label: String) -> void:
-	## Make-work-real: start timed work at source `source_id` (`{"action": "work_at", "source": id}`).
+func _choose_work_at(source_id: int, label: String, for_id := -1) -> void:
+	## Make-work-real: start timed work at source `source_id` (`{"action": "work_at", "source": id}`). Engine 157 (C-EI):
+	## with `for_id`, the field's work is for that villager (`{"action": "work_at", "source": id, "for": id}`, by
+	## live_client.act_args), only where the server takes `for`: never sent without it, as plain work under its label.
+	if for_id >= 0 and not client.supports_act_field("for"):
+		_chat_note("That can't be done in this world.", Look.BAD)
+		return
 	if not pending.is_empty():
 		_chat_note("Your last act hasn't landed yet. Try again in a moment.")
 		return
 	armed = {}
-	pending = {"id": client.act("work_at", -1, "", "", "", -1, -1, null, null, null, "", source_id), "label": label,
+	var id: String = client.act_args("work_at", {"source": source_id, "for": for_id}) if for_id >= 0 \
+			else client.act("work_at", -1, "", "", "", -1, -1, null, null, null, "", source_id)
+	pending = {"id": id, "label": label, "tick": int(client.view["tick"])}
+	if sfx != null:
+		sfx.play("click")
+	_refresh_inhabit()
+
+
+func _sell_food(count: int) -> void:
+	## Engine 157 (P1-4, C-EI): the stall page's food row (a chip, 0 or Shift+0): sell `count` of the food you can spare
+	## (`{"action": "sell_food", "count": n}`), one act at a time as a good's buy or sale (_choose_good). Only where the
+	## server takes `count`; its receipt's words go in the page's foot.
+	if count <= 0 or not client.supports_act_field("count"):
+		return
+	if not pending.is_empty():
+		_chat_note("Your last act hasn't landed yet. Try again in a moment.")
+		return
+	armed = {}
+	pending = {"id": client.act_args("sell_food", {"count": count}), "label": "Sell %d food at the market" % count,
+			"tick": int(client.view["tick"])}
+	if sfx != null:
+		sfx.play("click")
+	_refresh_inhabit()
+
+
+func _give_chest(what: String, count: int) -> void:
+	## Engine 157 (C-E3, C-EI): a give chip on the notice board, or its key: give the village `count` of `what`, coin into
+	## its chest or food into its granary (`{"action": "give_chest", "what": what, "count": n}`), one act at a time. Only
+	## where the server takes `what` and `count`; the receipt's words go in the board's foot and the chat.
+	if count <= 0 or not what in ["coin", "food"] or not (client.supports_act_field("what") and client.supports_act_field("count")):
+		return
+	if not pending.is_empty():
+		_chat_note("Your last act hasn't landed yet. Try again in a moment.")
+		return
+	armed = {}
+	var label := ("Give %d coin to the village chest" % count) if what == "coin" else "Give %d food to the granary" % count
+	pending = {"id": client.act_args("give_chest", {"what": what, "count": count}), "label": label,
 			"tick": int(client.view["tick"])}
 	if sfx != null:
 		sfx.play("click")
@@ -1557,6 +1612,41 @@ func _check_goods(v: Dictionary) -> void:
 				_want_sound(k)
 	goods_seen = now
 	goods_told = 0
+
+
+static func own_e157_words(e: Dictionary, me_id: int, names: Dictionary) -> Dictionary:
+	## Engine 157 (Wave E C-EI): the words for your own events that only Engine 157 sends, from the pages that word them
+	## (the verb tables name none of these acts before Engine 157's land): {line, pin, sign, chat}, or {} for any other
+	## event, whose describe() words stand. `line` stands for describe()'s; `pin`: it is also the line for what you carry
+	## (goods_line's, signed `sign`); `chat`: the clean view's chat shows it though it went through.
+	## - a field worked for someone: its `produce` {food, source, for} (work_ui.produce_for_feed_line: the food stays in
+	##   your pack, so never "gave"), and its work_at receipt's start ("Started on the field for Rodelu.");
+	## - a sale of food: its receipt (stall_ui.food_receipt_words; a sale that went has the `sell` line too, as ever);
+	## - a gift to the village: its give_chest receipt (notice_board.receipt_line), coin or food that went out.
+	if e.get("actor") == null or int(e["actor"]) != me_id:
+		return {}
+	var d: Dictionary = e.get("data") if e.get("data") is Dictionary else {}
+	match str(e.get("kind", "")):
+		"produce":
+			var worked := WorkUI.produce_for_feed_line(e, names)
+			if worked != "":
+				return {"line": worked, "pin": true, "sign": 1}
+		"receipt":
+			match str(d.get("action", "")):
+				"work_at":
+					var started := WorkUI.work_for_start_line(e, names)
+					if started != "":
+						return {"line": started, "chat": true}
+				"sell_food":
+					var sold := StallUI.food_receipt_words(e)
+					if sold != "":
+						return {"line": sold if bool(d.get("ok", false)) else "[color=#e07070]%s[/color]" % sold}
+				"give_chest":
+					var gave := NoticeBoard.receipt_line(e)
+					if gave != "":
+						var ok := bool(d.get("ok", false))
+						return {"line": gave if ok else "[color=#e07070]%s[/color]" % gave, "pin": ok, "sign": -1}
+	return {}
 
 
 func _offer_answer(e: Dictionary, evs: Array) -> String:
@@ -2306,7 +2396,13 @@ func _e_key() -> void:
 			stall.close()
 		# a deal goes to whoever a typed line would go to now: the nearest in earshot, or the one your line names
 		var to: int = int(aim_now.get("to", -1)) if str(aim_now.get("how", "")) == "say" else near_to
-		e_items = Game.items(client.view, near_to, names, to, roles, goods_tbl, not words_only, source_tbl)
+		e_items = Game.items(client.view, near_to, names, to, roles, goods_tbl, not words_only, source_tbl,
+				client.supports_act_field("for"))
+		var nudge := market_nudge(client.view, goods_tbl, client.supports_act_field("count"), _market_nudged)
+		if nudge != "":  # Engine 157 (C-EI): once a market visit, the food you can spare leads; it opens the stall page
+			_market_nudged = true
+			e_items.push_front({"label": nudge, "action": "stall", "target": -1, "nudge": true})
+			e_items = e_items.slice(0, 9)
 		if not NoticeBoard.civic_of(client.view).is_empty():  # Aorangi Wave B (03 §2.2): the chest's reading, at the plaza
 			e_items = Game.with_board(e_items)
 		if not client.resting and Game.rest_ok(client.view, client.me, client.rest_offer, client.ticks_per_day()):
@@ -2315,6 +2411,16 @@ func _e_key() -> void:
 			_chat_note("Nothing to pick up or use here." if words_only else "Nothing to pick up, hand over or use here.")
 		return
 	e_items = Keys.items(client.view, reach, names, hearers().has(reach))
+
+
+static func market_nudge(v: Dictionary, tbl, takes_count: bool, nudged: bool) -> String:
+	## Engine 157 (P1-4, C-EI): what the E list leads with at the market while you hold food to spare
+	## (stall_ui.market_surplus_nudge: "Sell your spare food (5)"), once a visit (`nudged`: it led already). Only where
+	## the server takes sell_food's `count` and the stall page that sells it can open (view.stall, a goods table):
+	## picking it opens that page, and never sells by itself. "" otherwise.
+	if nudged or not takes_count or not v.get("stall") is Dictionary or tbl == null or tbl.is_empty():
+		return ""
+	return StallUI.market_surplus_nudge(v)
 
 
 func _e_pick(i: int) -> void:
@@ -2333,7 +2439,8 @@ func _e_pick(i: int) -> void:
 	elif it["action"] == "rest_night":
 		client.rest()  # P2-A: the server's status starts it (_on_rest), or its cant_rest says why not
 	elif it["action"] == "work_at":
-		_choose_work_at(int(it.get("source", -1)), str(it.get("label", "Work here")))
+		_choose_work_at(int(it.get("source", -1)), str(it.get("label", "Work here")),
+				int(it["for"]) if typeof(it.get("for")) in [TYPE_INT, TYPE_FLOAT] else -1)
 	else:
 		_choose(it["action"], int(it["target"]), "", it["label"], int(it.get("thing", -1)), str(it.get("good", "")))
 
@@ -2666,7 +2773,9 @@ func _progress_view(v: Dictionary) -> void:
 		purse[tick] = int(v["coin"])
 	var civic := NoticeBoard.civic_of(v)
 	if not civic.is_empty():
-		chest_read = {"chest": NoticeBoard.chest_of(civic), "tick": tick}
+		chest_read = NoticeBoard.reading_of(civic, tick)  # {chest, tick} as ever; Engine 157's granary, float, last_day too
+	if str(v.get("place", "")) != "market":
+		_market_nudged = false  # Engine 157 (C-EI): the next market visit leads with its spare food again
 	var st = v.get("standing")
 	if st is Dictionary and st.get("signs") is Array:
 		for s in st["signs"]:
@@ -2674,7 +2783,7 @@ func _progress_view(v: Dictionary) -> void:
 				_sign_ids[int(s["event"])] = true
 				signs_seen.append(s.duplicate(true))
 	if board != null and board.is_open():
-		board.take_view(v, my_tithes())  # away from the plaza (no reading) it closes
+		board.take_view(board_view(v, _takes_gift()), my_tithes())  # away from the plaza (no reading) it closes
 	if dawn != null:
 		_sync_dawn_hold(v)  # first, so a card put up under an ask or a page waits from the start (no page sound for it)
 		var day: int = dawn.take_view(v, client.ticks_per_day())
@@ -2711,6 +2820,8 @@ func dawn_lines(day: int, v: Dictionary) -> Array:
 	if typeof(v.get("food")) in [TYPE_INT, TYPE_FLOAT]:
 		ctx["food"] = int(v["food"])
 	var prices := {"was": _dawn_prices, "now": v["prices"]} if v.get("prices") is Dictionary and not _dawn_prices.is_empty() else {}
+	if board != null and not board.last_read().is_empty():
+		ctx["board_read"] = board.last_read()  # Engine 157 (C-EI): what you read at the board, for its morning line
 	return DawnCard.lines_for(day, client.seen_events, int(client.me.get("id", -1)), names, clauses, prices, _year(),
 			{"done": tasks_by_day.get(day - 1, [])}, ctx)
 
@@ -2736,13 +2847,35 @@ func chronicle_now() -> Dictionary:
 
 
 func _read_board() -> void:
-	## The E list's "Read the notice board": its page in the stall page's slot, with your tithes this year.
+	## The E list's "Read the notice board": its page in the stall page's slot, with your tithes this year. Wave E
+	## C-EI: one page at a time on the right, the conversation stage put away too (convo_stage.open puts the board
+	## away in turn), so the board's keys 1 to 4 never meet the stage's starters; the view goes along for its tick
+	## (last_read) and Engine 157's give chips.
 	if board == null:
 		return
 	if stall != null and stall.is_open():
 		stall.close()
-	board.open(NoticeBoard.civic_of(client.view), my_tithes())
+	if convo != null and convo.visible:
+		convo.close()
+	board.open(NoticeBoard.civic_of(client.view), my_tithes(), "", board_view(client.view, _takes_gift()))
 	_sync_deck_visibility()
+
+
+func _takes_gift() -> bool:
+	## Engine 157: whether the server takes give_chest's `what` and `count` (its welcome's verbs).
+	return client != null and client.supports_act_field("what") and client.supports_act_field("count")
+
+
+static func board_view(v: Dictionary, takes_gift: bool) -> Dictionary:
+	## The view as the notice board is given it: as it came, but without offer.give_chest where the server doesn't
+	## take give_chest's `what` and `count`, so no chip is shown that _give_chest would never send.
+	if takes_gift or not (v.get("offer") is Dictionary and (v["offer"] as Dictionary).has("give_chest")):
+		return v
+	var out := v.duplicate()
+	var offer: Dictionary = (v["offer"] as Dictionary).duplicate()
+	offer.erase("give_chest")
+	out["offer"] = offer
+	return out
 
 
 func _map_rect(key: String) -> Rect2:
@@ -2930,9 +3063,13 @@ func _click(at: Vector2) -> void:
 		"source":
 			var sid := int(p["id"])
 			var work_ids: Array = WorkUI.work_at_ids(client.view)
+			var src := _source_by_id(client.view, sid)
 			if work_ids.has(sid):
 				nav.cancel()
 				_start_source(sid)
+			elif full_source_reason(src) != "" and not works_at(client.view, sid):  # playtest §3.6: refused at the
+				# click, with no walk there first (never your own work's source, whose count holds you a tick after you step off)
+				_chat_note(WorkUI.refusal_line(src, source_tbl, full_source_reason(src)))
 			elif can_walk():
 				nav.set_goal(p)
 			else:
@@ -2973,6 +3110,26 @@ func _nav_arrived(got: Dictionary) -> void:
 				_stall_walk = int(client.view.get("tick", 0))  # the market's view is on its way
 		"lost":
 			_chat_note("You lost them on the way.")
+
+
+static func full_source_reason(s: Dictionary) -> String:
+	## Playtest §3.6: why a source in sight can't be worked from any tile you walk to, by what the view shows now:
+	## "nothing left" (its stock is 0) or "no room" (all its room is worked), in work_ui.cant_reason's words and order.
+	## "" otherwise, where a walk up to it may still let you work it.
+	if s.is_empty():
+		return ""
+	if s.has("stock") and typeof(s.get("stock")) in [TYPE_INT, TYPE_FLOAT] and int(s["stock"]) <= 0:
+		return "nothing left"
+	if int(s.get("working", 0)) >= maxi(1, int(s.get("room", 1))):
+		return "no room"
+	return ""
+
+
+static func works_at(v: Dictionary, sid: int) -> bool:
+	## Whether the view has your own body on its work at source `sid` (view.work, while its work_at holds the body):
+	## then you are one of those the source's `working` counts, so it is never full to you.
+	var w = v.get("work")
+	return w is Dictionary and typeof((w as Dictionary).get("source")) in [TYPE_INT, TYPE_FLOAT] and int(w["source"]) == sid
 
 
 func _source_by_id(v: Dictionary, sid: int) -> Dictionary:

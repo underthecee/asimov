@@ -159,7 +159,7 @@ static func overheard(lines: Array, spots: Dictionary, me: Vector2, me_id: int) 
 
 
 static func items(v: Dictionary, target: int, names: Dictionary, deal_to := -1, roles := {}, tbl = null,
-		person_buttons := true, source_tbl := {}) -> Array:
+		person_buttons := true, source_tbl := {}, with_work_for := false) -> Array:
 	## The E list: the server's offer, cut to E_PERSON for the one beside you, the things in reach or in your
 	## hands, and E_HERE. Each {label, action, target[, thing]}. Nothing is added to the offer here. `deal_to`:
 	## whom a typed line would go to now (aim), offered a deal where the server lets you trade with them.
@@ -167,15 +167,22 @@ static func items(v: Dictionary, target: int, names: Dictionary, deal_to := -1, 
 	## today's price, a remedy to take while sick, and the goods stall at the market, ahead of things in reach.
 	## When `person_buttons` is false (--words-only 1), person-directed acts (E_PERSON, buy_good, offer, hand) are
 	## omitted while world interactions (remedy, goods stall, take/drop/use things, buy_food, work) stay.
+	## Wave E C-EI: "Give food" isn't listed while the view says you hold none (the engine refuses it, "no food to
+	## give", verbs.py's `needs`). `with_work_for` (the server takes work_at's `for`: live_client.supports_act_field):
+	## the view's "Work the field for NAME" (work_ui.work_for_items) go last, so the things in reach keep their places
+	## on the nine.
 	var t = tbl if tbl != null else GoodsTable.current
 	var offer: Dictionary = v.get("offer", {}) if v.get("offer") is Dictionary else {}
 	var out := []
 	var menu := LiveClient.menu(v)
 	var present := Words.near(v)
+	var no_food: bool = typeof(v.get("food")) in [TYPE_INT, TYPE_FLOAT] and int(v["food"]) <= 0
 	if person_buttons and target >= 0 and present.has(target):
 		var who := str(names.get(target, "them"))
 		for it in menu:
 			if int(it["target"]) == target and it["action"] in E_PERSON:
+				if it["action"] == "give_food" and no_food:
+					continue  # playtest §3.2: nothing to hand over
 				var label := Words.action_label(it["action"], who)
 				if it["action"] == "give_coin":
 					label = "Give %s %d coin" % [who, int(v.get("food_price", 0))]
@@ -204,7 +211,9 @@ static func items(v: Dictionary, target: int, names: Dictionary, deal_to := -1, 
 		out.append({"label": "Take a remedy (%d %s left)" % [days, "day" if days == 1 else "days"], "action": "take_remedy", "target": -1})
 	if t != null and not t.is_empty() and v.get("stall") is Dictionary:
 		out.append({"label": "Goods stall: buy or sell", "action": "stall", "target": -1})
-	var work_items := WorkUI.offer_items(v, source_tbl)
+	var work_items := WorkUI.offer_items(v, source_tbl, with_work_for)
+	var work_for := work_items.filter(func(w): return w.has("for"))  # Engine 157: [] unless with_work_for
+	work_items = work_items.filter(func(w): return not w.has("for"))
 	for wit in work_items:
 		out.append(wit)
 	for it in Words.thing_items(v, names):
@@ -217,6 +226,7 @@ static func items(v: Dictionary, target: int, names: Dictionary, deal_to := -1, 
 			if str(it["action"]) == "work" and not work_items.is_empty():
 				continue
 			out.append({"label": Words.action_label(it["action"], ""), "action": it["action"], "target": -1})
+	out.append_array(work_for)
 	return out.slice(0, 9)
 
 
@@ -261,11 +271,19 @@ static func rest_ok(v: Dictionary, me: Dictionary, offer: Dictionary, tpd := 144
 
 static func with_rest(items: Array) -> Array:
 	## The E list with "Rest until morning" last, out of the way of the place's own picks; once at most, on the nine.
-	if items.any(func(it): return str(it.get("action", "")) == "rest_night"):
-		return items.slice(0, 9)
-	var out := items.slice(0, 8)
+	## Playtest §3.3: while it is offered, the bed's own "Rest in your bed" (the `use` of a bed, an hour's rest) is left
+	## off, so two rests never sit side by side with nothing to say which one passes the night.
+	var kept := items.filter(func(it): return not is_bed_rest(it))
+	if kept.any(func(it): return str(it.get("action", "")) == "rest_night"):
+		return kept.slice(0, 9)
+	var out := kept.slice(0, 8)
 	out.append({"label": REST_ITEM, "action": "rest_night", "target": -1})
 	return out
+
+
+static func is_bed_rest(it: Dictionary) -> bool:
+	## Whether an E item is the bed's "Rest in your bed" (inhabit_ui.thing_items: a `use` of a thing, worded by its kind).
+	return str(it.get("action", "")) == "use" and str(it.get("label", "")) == str(Words.THING_USE.get("bed", ""))
 
 
 static func rest_end_line(why: String, evs: Array, me_id: int) -> String:
@@ -579,8 +597,9 @@ static func status(v: Dictionary, me: Dictionary, per_day: int) -> Array:
 
 
 static func ask_prompt(v: Dictionary) -> Dictionary:
-	## The ask waiting on your yes or no, soonest first: {from, line, text}, or {} with none. Y gives, N doesn't.
-	## `line` is who asked what and their words; `text` is the same with its two keys, in one line.
+	## The ask waiting on your yes or no, soonest first: {from, line, text, action}, or {} with none. Y gives, N doesn't.
+	## `line` is who asked what and their words; `text` is the same with its two keys, in one line; `action` is the ask's
+	## (a say-back's "sayback": Y confirms what you meant, map_view.ask_cues).
 	var best := {}
 	for q in v.get("asks", []):
 		if best.is_empty() or int(q["until"]) < int(best["until"]):
@@ -589,7 +608,8 @@ static func ask_prompt(v: Dictionary) -> Dictionary:
 		return {}
 	var said := str(best.get("says", "")) if best.get("says") != null else ""
 	var line := "%s %s.%s" % [str(best["name"]), Words.ask_phrase(best), " “%s”" % said if said != "" else ""]
-	return {"from": int(best["from"]), "line": line, "text": "%s   Y: %s   N: not now" % [line, Words.ask_verb(best).to_lower()]}
+	return {"from": int(best["from"]), "line": line, "text": "%s   Y: %s   N: not now" % [line, Words.ask_verb(best).to_lower()],
+			"action": str(best.get("action", ""))}
 
 
 static func clear_tiles(v: Dictionary, places: Dictionary, me: Vector2) -> float:

@@ -65,6 +65,7 @@ var _last_tile := {}         # clean view: id -> where they were drawn last fram
 var _wait_since := {}        # Lane 9: id -> since when you wait on their answer (a bubble born after it ends the wait)
 var _hud_bottom := 0.0       # Lane 9: where the top left plate ends this frame (the story line sits under it)
 var _hints_rect := Rect2()   # Lane 9: the keys' plate at the bottom left (the call-out whisper sits beside it)
+var _tag_rects := []         # §3.7 (Wave E C-EI): [label, rect] of each place tag drawn last frame, kept off the plates
 var _hud_rect := Rect2()     # Lane 10A: the top left plate this frame (the edge compass keeps off it)
 var fx := WorldFX.new()      # Track 1+3: work bursts, flying transfers, celebrations
 var _meadow_key := ""        # cached meadow dressing key so static props don't regenerate every frame
@@ -563,11 +564,13 @@ func _draw_game() -> void:
 	frame = {"lo": lo, "k": k, "origin": origin, "feet": feet.merged({me_id: at}), "things": thing_at, "sources": source_at}
 	if stall_rect.size.x > 0.0:
 		frame["goods_stall"] = stall_rect
-	for t in tags:  # a place's name on its top edge, kept on the screen
+	var keep_out := _tag_keep_out()
+	_tag_rects = []
+	for t in tags:  # a place's name on its top edge, kept on the screen and off the plates at its foot (§3.7)
 		var tw := Look.width(t[0], Look.FS_SMALL) + 14.0
-		var top: Vector2 = Vector2(clampf(t[1].get_center().x, tw / 2.0 + 6.0, size.x - tw / 2.0 - 6.0),
-				clampf(t[1].position.y - Look.FS_SMALL - 12.0, 6.0, size.y - 70.0))
-		Look.tag(self, top, t[0], Look.FS_SMALL, Look.MUTED)
+		var top := tag_top(t[1].get_center().x, t[1].position.y - Look.FS_SMALL - 12.0, tw, Look.FS_SMALL + 8.0, size, keep_out)
+		if top.y >= 0.0:
+			_tag_rects.append([t[0], Look.tag(self, top, t[0], Look.FS_SMALL, Look.MUTED)])
 	# Names, over heads: a first name for those beside you, the full name of whom your line goes to. A bubble
 	# hangs from the top of the name, so words and names never share a spot.
 	var tips := {}    # id -> where a bubble's tail ends: over the name if they have one, else over the head
@@ -1110,13 +1113,56 @@ static func orient_pulse(now: float, since: float) -> float:
 	return env * (0.45 + 0.55 * (0.5 + 0.5 * sin(age * 5.0)))
 
 
-static func ask_cues(words_only: bool, typed_answers: bool) -> Array:
+static func ask_cues(words_only: bool, typed_answers: bool, sayback := false) -> Array:
 	## Keys under the top-centre ask banner: teaches answering in words in typed-acts worlds, hides Y/N in words-only.
+	## C-E1b N1 (Wave E C-EI): a say-back asks whether it heard you right, not for something of yours, so its Y and N
+	## confirm or say not that ("[Y] confirm", "[N] not that"); every other ask's keys are as they were.
+	var yes := ["Y", "confirm"] if sayback else ["Y", "give"]
+	var no := ["N", "not that"] if sayback else ["N", "not now"]
 	if words_only and typed_answers:
 		return [["Enter", "answer in words"]]
 	if typed_answers:
-		return [["Enter", "say yes/no"], ["Y", "give"], ["N", "not now"]]
-	return [["Y", "give"], ["N", "not now"]]
+		return [["Enter", "say yes/no"], yes, no]
+	return [yes, no]
+
+
+static func tag_top(centre_x: float, natural_y: float, tw: float, th: float, size: Vector2, keep_out: Array) -> Vector2:
+	## Where a place's name tag goes (its top centre): over its place, kept on the screen as ever (6 from each edge, no
+	## lower than 70 from the bottom), and, since the 1024x640 playtest (§3.7), off what is drawn over the map at the
+	## foot of the screen (`keep_out`, rects in the map's coordinates: the keys' plate, the chat's, the conversation
+	## stage): a tag that would sit on one rises to just above it. Vector2(-1, -1) when no room is left above: it is
+	## left off rather than drawn cut, under a plate or over the keys.
+	var x := clampf(centre_x, tw / 2.0 + 6.0, size.x - tw / 2.0 - 6.0)
+	var y := clampf(natural_y, 6.0, size.y - 70.0)
+	for _pass in range(keep_out.size() + 1):  # a rise can bring it onto another plate: at most once each
+		var moved := false
+		var box := Rect2(Vector2(x - tw / 2.0, y), Vector2(tw, th))
+		for r in keep_out:
+			if r is Rect2 and (r as Rect2).size.x > 0.0 and (r as Rect2).size.y > 0.0 and box.intersects((r as Rect2).grow(2.0)):
+				y = minf(y, (r as Rect2).position.y - th - 4.0)
+				moved = true
+				break
+		if not moved:
+			break
+	return Vector2(x, y) if y >= 6.0 else Vector2(-1.0, -1.0)
+
+
+func _tag_keep_out() -> Array:
+	## Playtest §3.7: what is drawn over the map at the screen's foot that a place's tag must stay off, in the map's
+	## coordinates: the keys' plate (as drawn last frame), the chat's plate while its lines show and its typed line
+	## while open, and the conversation stage while it is up.
+	var out := []
+	if _hints_rect.size.x > 0.0:
+		out.append(_hints_rect)
+	var to_map := get_global_transform_with_canvas().affine_inverse()
+	for k in ["chat_back", "chat_row"]:
+		var c = ui.get(k)
+		if c is Control and (c as Control).is_visible_in_tree() and (c as Control).modulate.a > 0.0 and (c as Control).size.y > 0.0:
+			out.append(to_map * (c as Control).get_global_transform_with_canvas() * Rect2(Vector2.ZERO, (c as Control).size))
+	var convo = player.get("convo") if player != null else null
+	if convo is Control and (convo as Control).visible and (convo as Control).size.y > 0.0:
+		out.append(to_map * (convo as Control).get_global_transform_with_canvas() * Rect2(Vector2.ZERO, (convo as Control).size))
+	return out
 
 
 func _draw_story_thread(now: float, size: Vector2, feet: Dictionary) -> void:
@@ -1295,7 +1341,8 @@ func _draw_game_hud(now: float, v: Dictionary, size: Vector2) -> void:
 		var tp := _ask_para
 		var ts := tp.get_size()
 		_ask_bottom = 14.0 + ts.y + 52.0
-		var pairs := ask_cues(bool(player.get("words_only")), player.has_method("typed_answers") and player.typed_answers())
+		var pairs := ask_cues(bool(player.get("words_only")), player.has_method("typed_answers") and player.typed_answers(),
+				str(ask.get("action", "")) == "sayback")
 		var aw := maxf(ts.x, Look.keys_width(pairs)) + 28.0
 		var abox := Rect2(Vector2((size.x - aw) / 2.0, 14.0 - 14.0 * (1.0 - a)), Vector2(aw, ts.y + 52.0))
 		_ask_rect = Rect2(Vector2(abox.position.x, 14.0), abox.size)
