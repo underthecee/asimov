@@ -6,6 +6,7 @@ import http.server
 import json
 import os
 import shutil
+import subprocess
 import threading
 from decimal import Decimal
 from pathlib import Path
@@ -558,10 +559,22 @@ def test_log_v3_mode_and_legacy_client():
     assert E.log_v3_mode([ev({"slots": 1})]) == "v154"
     assert E.log_v3_mode([ev({"dupes": 0, "situational_salt": True, "inner_stance": True})]) == "f2"
     assert E.log_v3_mode([ev({"dupes": 0, "situational_salt": False, "inner_stance": False})]) == "f2ns"
-    legacy = E.legacy_v3()
-    assert "include_stance" not in E.inspect.signature(legacy.MindV3LLMMind.__init__).parameters
-    client = E.make_client("v154", E.prod_settings())
-    assert client.server == {"reasoning": {"enabled": False}} and client.model == "google/gemma-4-31b-it"
+    head_mod = E.legacy_v3("HEAD")
+    assert hasattr(head_mod, "MindV3LLMMind") and hasattr(head_mod, "MindV3Memory")
+    head_client = E.make_client("v154", E.prod_settings(), legacy_rev="HEAD")
+    assert head_client.server == {"reasoning": {"enabled": False}} and head_client.model == "google/gemma-4-31b-it"
+    has_legacy = subprocess.run(["git", "-C", str(E.ROOT), "cat-file", "-e", f"{E.LEGACY_V3_REV}^{{commit}}"],
+                                capture_output=True).returncode == 0
+    if has_legacy:
+        legacy = E.legacy_v3()
+        assert "include_stance" not in E.inspect.signature(legacy.MindV3LLMMind.__init__).parameters
+        client = E.make_client("v154", E.prod_settings())
+        assert client.server == {"reasoning": {"enabled": False}} and client.model == "google/gemma-4-31b-it"
+    else:
+        with pytest.raises(ValueError, match="can't read"):
+            E.legacy_v3()
+    with pytest.raises(ValueError, match="can't read"):
+        E.legacy_v3("0000000deadbeef")
     with pytest.raises(ValueError):
         E.make_client("nope", E.prod_settings())
 
