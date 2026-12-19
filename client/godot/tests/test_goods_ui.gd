@@ -4,6 +4,9 @@
 # art.gd has one, a labelled pill for a good from tomorrow, nothing at all without goods) and where the strip sits
 # on a narrow screen; the journal's log lines and its People tab's key; the stage's goods lines and E heading;
 # the recap's count of goods made and bought.
+# Engine 157 (P1-4): the goods stall's food row (stall_ui.gd), which sells a held body's spare food: when it shows,
+# its numbers and words, its keys and chips (which emit sell_food and send nothing), its receipts in the foot, the
+# E list's nudge, and a page without the offer (E156) laid out as before.
 extends SceneTree
 
 const GoodsTable := preload("res://scripts/goods_table.gd")
@@ -14,14 +17,47 @@ const ConvoStage := preload("res://scripts/convo_stage.gd")
 const Look := preload("res://scripts/game_look.gd")
 const Offer := preload("res://scripts/offer_box.gd")
 const Words := preload("res://scripts/inhabit_ui.gd")
+const StallUI := preload("res://scripts/stall_ui.gd")
 const FIXTURE := "res://tests/fixtures/economy-1.json"
 
 var bad := []
 
 
+class FakeClient extends RefCounted:
+	var view := {}
+	var welcome := {}
+
+
+class FakeCtl extends RefCounted:
+	## What the stall's page reads of ctl_inhabitant, and the one call it makes (for a good; food goes by its signal).
+	var client := FakeClient.new()
+	var goods_tbl = null
+	var pending := {}
+	var calls := []
+	var e_items := []
+	var e_head := ""
+	var e_sofar := ""
+	var deal := {}
+	var hover := {}
+
+	func _choose_good(action: String, good: String, _label: String) -> void:
+		calls.append([action, good])
+
+
 func check(ok: bool, what: String) -> void:
 	if not ok:
 		bad.append(what)
+
+
+static func _key(code: int, shift := false, physical := false) -> InputEventKey:
+	var ev := InputEventKey.new()
+	if physical:
+		ev.physical_keycode = code
+	else:
+		ev.keycode = code
+	ev.pressed = true
+	ev.shift_pressed = shift
+	return ev
 
 
 func _signs() -> void:
@@ -185,10 +221,12 @@ func _init() -> void:
 
 	_economy(names)
 	_signs()
+	_food_words()
+	await _food_page()
 
 	if bad.is_empty():
 		print("goods ui: ok (the table either way, the words, the pockets' badges and pills, the narrow strip, the journal, the stage, the recap; economy-1: the engine's fixture, the stall, its pay, the body's note, receipts, floats, sounds, offers of goods;"
-				+ " a loss in plain words, a gain in green)")
+				+ " a loss in plain words, a gain in green; Engine 157's food row: its numbers, words, keys, chips, receipts, the nudge, and E156's page as it was)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)
@@ -355,3 +393,213 @@ func _economy(names: Dictionary) -> void:
 	check(Offer.words({"food": 1, "tools": 2, "remedy": 2}, {}, t) == "1 food, 2 tools and 2 remedies", "words: food, then goods in the table's order")
 	check(Offer.words({"tools": 1}, {}) == "1 tools" and Offer.words({"food": 2, "coin": 1}, {}) == "2 food and 1 coin", "words with no table")
 	check(Offer.summary({"coin": 4}, {"tools": 1}, "Ari Kaor", {}) == "Offer Ari Kaor 4 coin for 1 tools.", "the summary")
+
+
+# ---------------------------------------------------------------- Engine 157 (P1-4): the food row
+
+const E156_AT_MARKET := {"tick": 80, "place": "market", "food": 9, "coin": 9, "food_price": 3, "goods": {"tools": 1},
+		"prices": {"wood": 2, "tools": 4, "remedy": 4}, "stall": {"wood": 5, "tools": 0, "remedy": 2},
+		"offer": {"buy_at_stall": ["wood", "remedy"], "sell_at_stall": ["tools"]}}
+
+
+static func _offering(v: Dictionary, extra: Dictionary) -> Dictionary:
+	## The view with these keys added to its offer.
+	var out := v.duplicate(true)
+	out["offer"].merge(extra, true)
+	return out
+
+
+func _food_words() -> void:
+	# The row's numbers: off what Engine 157 sends (the offer's own count, [surplus]; the view's food, so what you keep
+	# is the rest; a coin under the food price, what the market pays a farmer), or off view.food_sell where it comes;
+	# none without the offer, or with nothing to spare. -1: not known
+	var e157 := _offering(E156_AT_MARKET, {"sell_food": [5]})
+	check(StallUI.food_sell_of(E156_AT_MARKET).is_empty(), "E156 has a food row: %s" % [StallUI.food_sell_of(E156_AT_MARKET)])
+	check(StallUI.food_sell_of(e157) == {"have": 9, "keep": 4, "surplus": 5, "price": 2}, "off the offer: %s" % [StallUI.food_sell_of(e157)])
+	var told := _offering(E156_AT_MARKET, {"sell_food": []})
+	told["food_sell"] = {"have": 9, "keep": 4, "surplus": 5, "price": 7}
+	check(StallUI.food_sell_of(told) == {"have": 9, "keep": 4, "surplus": 5, "price": 7}, "view.food_sell comes first: %s" % [StallUI.food_sell_of(told)])
+	var part := e157.duplicate(true)
+	part["food_sell"] = {"surplus": 6}
+	check(StallUI.food_sell_of(part) == {"have": 9, "keep": 3, "surplus": 6, "price": 2}, "a food_sell with only a surplus: %s" % [StallUI.food_sell_of(part)])
+	var unasked := E156_AT_MARKET.duplicate(true)
+	unasked["food_sell"] = {"have": 9, "keep": 4, "surplus": 5, "price": 2}
+	var spent := e157.duplicate(true)
+	spent["food_sell"] = {"surplus": 0}
+	for v in [unasked, _offering(E156_AT_MARKET, {"sell_food": [0]}), spent, _offering(E156_AT_MARKET, {"sell_food": []}),
+			_offering(E156_AT_MARKET, {"sell_food": "5"}), _offering(E156_AT_MARKET, {"sell_food": [null]}), {"offer": "sell_food"}, {}]:
+		check(StallUI.food_sell_of(v).is_empty(), "a food row without the offer or a surplus: %s" % [v])
+	check(StallUI.food_sell_of({"offer": {"sell_food": [5]}}) == {"have": -1, "keep": -1, "surplus": 5, "price": -1}, "what isn't known")
+	var short := _offering(E156_AT_MARKET, {"sell_food": [5]})
+	short["food"] = 3
+	check(StallUI.food_sell_of(short)["keep"] == -1, "a keep off a count over what you hold")
+	var jv: Dictionary = JSON.parse_string(JSON.stringify(e157))
+	var jf := StallUI.food_sell_of(jv)
+	check(jf == {"have": 9, "keep": 4, "surplus": 5, "price": 2} and jf.values().all(func(x): return typeof(x) == TYPE_INT), "off the engine's JSON: %s" % [jf])
+	# the E list's nudge: only with the row
+	check(StallUI.market_surplus_nudge(e157) == "Sell your spare food (5)" and StallUI.market_surplus_nudge(told) == "Sell your spare food (5)",
+			"the nudge: %s" % StallUI.market_surplus_nudge(e157))
+	check(StallUI.market_surplus_nudge(E156_AT_MARKET) == "" and StallUI.market_surplus_nudge(unasked) == "" and StallUI.market_surplus_nudge(spent) == ""
+			and StallUI.market_surplus_nudge(_offering(E156_AT_MARKET, {"sell_food": [0]})) == "" and StallUI.market_surplus_nudge({}) == "", "a nudge with no row")
+
+	# the row's words: what you hold and keep, a chip for 1 and one for the whole surplus (only one with 1 to spare)
+	var w := StallUI.food_texts(StallUI.food_sell_of(e157))
+	check(w["name"] == "Food" and w["held"] == "You hold 9 food · keep 4" and w["one"] == "Sell 1 · +2" and w["all"] == "Sell 5 · +10",
+			"the row's words: %s" % [w])
+	check(w["one_tip"] == "Sell 1 food to the market for 2 coin (0)" and w["all_tip"] == "Sell the 5 food you can spare for 10 coin (Shift+0)",
+			"the chips' tips: %s" % [w])
+	var w1 := StallUI.food_texts(StallUI.food_sell_of(_offering(E156_AT_MARKET, {"sell_food": [1]})))
+	check(w1["one"] == "Sell 1 · +2" and w1["all"] == "" and w1["all_tip"] == "" and w1["held"] == "You hold 9 food · keep 8", "one to spare: %s" % [w1])
+	var wn := StallUI.food_texts({"have": -1, "keep": -1, "surplus": 5, "price": -1})
+	check(wn["held"] == "5 food to spare" and wn["one"] == "Sell 1" and wn["all"] == "Sell 5" and wn["all_tip"] == "Sell the 5 food you can spare (Shift+0)",
+			"words with nothing known but the surplus: %s" % [wn])
+	check(StallUI.food_texts(StallUI.food_sell_of(short))["held"] == "You hold 3 food", "no keep known")
+
+	# its receipts in the foot's words, from the receipt alone (a good last pressed names none of them)
+	var rc := func(ok: bool, why: String, more := {}) -> Dictionary:
+		var d := {"action": "sell_food", "ok": ok, "why": why}
+		d.merge(more)
+		return {"kind": "receipt", "actor": 1, "tick": 90, "data": d}
+	var t := GoodsTable.from_welcome({"world": {"goods": [{"id": "remedy", "label": "remedy", "plural": "remedies", "price": 4}]}})
+	var whys := [[rc.call(true, "sold food", {"food": 5, "coin": 10}), "Sold 5 food · +10 coin"],
+		[rc.call(true, "sold food", {"food": 1, "coin": 2}), "Sold 1 food · +2 coin"],
+		[rc.call(true, "sold food", {"food": 2}), "Sold 2 food"],
+		[rc.call(true, "sold food", {"food": 0, "coin": 0}), ""],
+		[rc.call(false, "not at market"), "You're no longer at the market."],
+		[rc.call(false, "nothing to sell"), "You have no food to sell."],
+		[rc.call(false, "not that much", {"food": 3}), "You only have 3 food to sell."],
+		[rc.call(false, "not that much"), "You don't have that much food to sell."],
+		[rc.call(false, "a reason from tomorrow"), "That didn't go through."],
+		[JSON.parse_string(JSON.stringify(rc.call(true, "sold food", {"food": 5, "coin": 10}))), "Sold 5 food · +10 coin"]]
+	for pair in whys:
+		check(StallUI.receipt_words(pair[0], t, "remedy") == pair[1] and StallUI.food_receipt_words(pair[0]) == pair[1],
+				"%s: %s" % [pair[0]["data"], StallUI.receipt_words(pair[0], t, "remedy")])
+	check(StallUI.receipt_words({"kind": "receipt", "data": {"action": "sell_at_stall", "ok": false, "why": "nothing to sell"}}, t, "remedy")
+			== "You have no remedies to sell.", "a good's refusal isn't worded as before")
+	check(StallUI.is_page_receipt("sell_food") and StallUI.is_page_receipt("buy_at_stall") and StallUI.is_page_receipt("sell_at_stall")
+			and StallUI.is_page_receipt("stall_buy") and not StallUI.is_page_receipt("work_at") and not StallUI.is_page_receipt("give_food"),
+			"the receipts the page's foot takes")
+
+
+func _shape(page) -> Dictionary:
+	## The page as laid out: its rows, its chips' words and states, the rows' box and the page's own size and place.
+	var chips: Array = page.find_children("*", "BaseButton", true, false)
+	return {"kids": page._list.get_child_count(), "chips": chips.map(func(b): return [b.text, b.disabled]),
+			"list": page._list.get_combined_minimum_size(), "scroll": page._scroll.custom_minimum_size, "size": page.size,
+			"min": page.get_combined_minimum_size(), "left": page.offset_left, "top": page.offset_top, "rows": page.rows.size()}
+
+
+func _settled(page) -> Dictionary:
+	## The page's shape once its layout stops moving: a row wraps to the page's width a frame or two after it is built,
+	## and the rows' box follows it (stall_ui._process).
+	var was := {}
+	for i in 30:
+		await process_frame
+		var now := _shape(page)
+		if now == was:
+			return now
+		was = now
+	return was
+
+
+func _food_page() -> void:
+	# The page: a row above the goods only while the view offers sell_food with food to spare; 0 sells 1 and Shift+0
+	# the surplus (Shift+0 sells the 1 when that is all), 1 to 9 stay the goods'; a press emits sell_food(count) and
+	# sends nothing; and without the offer the page is laid out as E156's, after the row has come and gone too
+	var tbl := GoodsTable.from_welcome({"world": {"goods": [
+		{"id": "wood", "price": 2, "maker_role": "farmer", "use": "work", "user_roles": ["crafter"]},
+		{"id": "tools", "price": 3, "maker_role": "crafter", "use": "work", "user_roles": ["farmer"]},
+		{"id": "remedy", "price": 4, "maker_role": "healer", "use": "sick", "user_roles": []}]}})
+	GoodsTable.use(tbl)
+	var ctl := FakeCtl.new()
+	ctl.goods_tbl = tbl
+	ctl.client.welcome = {"world": {"people": [{"id": 1, "role": "farmer"}, {"id": 2, "role": "crafter"}, {"id": 3, "role": "crafter"}]}}
+	var screen := SubViewport.new()  # a laptop's screen: the headless root is too small for the page
+	screen.size = Vector2i(1280, 800)
+	root.add_child(screen)
+	var page = StallUI.new()
+	page.ctl = ctl
+	page.build()
+	screen.add_child(page)
+	var sold := []
+	page.sell_food.connect(func(n: int): sold.append(n))
+	var show := func(v: Dictionary) -> void:
+		ctl.client.view = v  # as the controller has it: the page reads its client's view each frame
+		page.take_view(v)
+	ctl.client.view = E156_AT_MARKET
+	page.open()
+	var base: Dictionary = await _settled(page)
+	check(page.is_open() and page.food.is_empty() and base["kids"] == 3 and base["rows"] == 3 and (base["chips"] as Array).size() == 7
+			and page._list.get_node_or_null("FoodRow") == null, "E156's page: %s" % [base])
+	check(not page.key(_key(KEY_0)) and not page.key(_key(KEY_0, true)) and not page.key(_key(KEY_0, false, true)) and sold.is_empty(),
+			"E156: the page took 0: %s" % [sold])
+	check(page.key(_key(KEY_1)) and ctl.calls == [["buy_at_stall", "wood"]], "E156: 1 buys wood: %s" % [ctl.calls])
+
+	# the offer comes: the row above the goods, the goods' rows and keys as they were
+	var e157 := _offering(E156_AT_MARKET, {"sell_food": [5]})
+	show.call(e157)
+	var shown: Dictionary = await _settled(page)
+	var row = page._list.get_child(0)
+	check(shown["kids"] == 4 and row.name == "FoodRow" and shown["rows"] == 3 and page.food == {"have": 9, "keep": 4, "surplus": 5, "price": 2},
+			"the food row above the goods: %s" % [shown])
+	var row_words: Array = row.find_children("*", "Label", true, false).map(func(l): return l.text)
+	var row_chips: Array = row.find_children("*", "BaseButton", true, false)
+	check(row_words.has("Food") and row_words.has("You hold 9 food · keep 4") and row_chips.map(func(b): return b.text) == ["Sell 1 · +2", "Sell 5 · +10"]
+			and row_chips.all(func(b): return not b.disabled and b.focus_mode == Control.FOCUS_NONE), "the row: %s %s" % [row_words, row_chips.map(func(b): return b.text)])
+	check(row.find_children("*", "TextureRect", true, false).size() == 1, "the row's food picture")
+	check((shown["chips"] as Array).size() == 9 and (shown["chips"] as Array).slice(3) == (base["chips"] as Array).slice(1),
+			"the goods' chips moved or changed: %s" % [shown["chips"]])
+	check((shown["list"] as Vector2).y > (base["list"] as Vector2).y and (shown["size"] as Vector2).y > (base["size"] as Vector2).y,
+			"the row added no height: %s %s" % [shown["list"], base["list"]])
+	check(page.key(_key(KEY_0)) and sold == [1], "0 sells 1: %s" % [sold])
+	check(page.key(_key(KEY_0, true)) and sold == [1, 5], "Shift+0 sells the surplus: %s" % [sold])
+	check(page.key(_key(KEY_0, false, true)) and page.key(_key(KEY_0, true, true)) and sold == [1, 5, 1, 5], "0 by its place on the keyboard: %s" % [sold])
+	var echo := _key(KEY_0)
+	echo.echo = true
+	check(not page.key(echo) and sold.size() == 4, "a held 0 sold again")
+	check(page.key(_key(KEY_1)) and page.key(_key(KEY_2, true)) and not page.key(_key(KEY_M))
+			and ctl.calls == [["buy_at_stall", "wood"], ["buy_at_stall", "wood"], ["sell_at_stall", "tools"]], "1-9 with the row: %s" % [ctl.calls])
+	row_chips[0].pressed.emit()
+	row_chips[1].pressed.emit()
+	check(sold == [1, 5, 1, 5, 1, 5] and ctl.calls.size() == 3, "the chips: %s %s" % [sold, ctl.calls])
+
+	# while an act is pending: its chips are greyed as a good's; a key still goes to the controller, which says why
+	ctl.pending = {"id": "a1"}
+	await process_frame
+	check(page._list.get_child(0).find_children("*", "BaseButton", true, false).all(func(b): return b.disabled), "the food chips while an act is pending")
+	check(page.key(_key(KEY_0)) and sold.size() == 7 and sold[-1] == 1, "0 while pending: %s" % [sold])
+	ctl.pending = {}
+
+	# one to spare: one chip, and Shift+0 sells that 1
+	show.call(_offering(E156_AT_MARKET, {"sell_food": [1]}))
+	await process_frame
+	var one: Array = page._list.get_child(0).find_children("*", "BaseButton", true, false)
+	check(page._list.get_child_count() == 4 and one.map(func(b): return b.text) == ["Sell 1 · +2"] and (_shape(page)["chips"] as Array).size() == 8,
+			"one to spare: %s" % [one.map(func(b): return b.text)])
+	sold.clear()
+	check(page.key(_key(KEY_0, true)) and page.key(_key(KEY_0)) and sold == [1, 1], "with 1 to spare, Shift+0 and 0 each sell 1: %s" % [sold])
+
+	# nothing to spare, or no offer: no row, 0 isn't the page's, and the page is E156's again, to the pixel
+	for v in [E156_AT_MARKET, _offering(E156_AT_MARKET, {"sell_food": [0]}), E156_AT_MARKET.merged({"food_sell": {"have": 9, "keep": 4, "surplus": 5, "price": 2}})]:
+		show.call(e157)
+		await _settled(page)
+		show.call(v)
+		var gone: Dictionary = await _settled(page)
+		check(gone == base, "the page without the row isn't E156's: %s\n vs %s" % [gone, base])
+		sold.clear()
+		check(not page.key(_key(KEY_0)) and not page.key(_key(KEY_0, true)) and sold.is_empty() and page.food.is_empty(), "0 after the row went: %s" % [v])
+
+	# its receipts in the foot; the goods' as before
+	show.call(e157)
+	await process_frame
+	page.take_receipt({"kind": "receipt", "actor": 1, "data": {"action": "sell_food", "ok": true, "why": "sold food", "food": 5, "coin": 10}})
+	check(page.foot_text() == "Sold 5 food · +10 coin", "a sale's foot: %s" % page.foot_text())
+	page.take_receipt({"kind": "receipt", "actor": 1, "data": {"action": "sell_food", "ok": false, "why": "not that much", "food": 3}})
+	check(page.foot_text() == "You only have 3 food to sell.", "a refusal's foot: %s" % page.foot_text())
+	page.take_receipt({"kind": "receipt", "actor": 1, "data": {"action": "sell_at_stall", "ok": true, "why": "sold good", "goods": {"tools": 1}, "coin": 3}})
+	check(page.foot_text() == "Sold 1 tools · +3 coin", "a good's foot after food's: %s" % page.foot_text())
+	check(page.key(_key(KEY_E)) and not page.is_open() and page.foot_text() == "", "E with the row didn't put the page away")
+	sold.clear()
+	check(not page.key(_key(KEY_0)) and sold.is_empty(), "a closed page took 0")
+	screen.free()
+	GoodsTable.use(null)
