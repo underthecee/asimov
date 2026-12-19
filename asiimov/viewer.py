@@ -12,6 +12,12 @@ Internal tooling only: it is not the game client and decides nothing about its f
 A log whose genesis carries a map (asiimov/worldmap.py) is drawn as geography, with walkers between
 places; an older log is drawn as a schematic of named places.
 
+The village feed filters by kind: minds, social, acts, civic (the village chest and granary: the tithe stake's
+tithe, alms and spending, and Engine 157's watch pay from the chest, work done for another, granary buys and meals,
+gifts and the market's commission), world, and routine. A villager's timeline holds what they did and what names
+them: as `with`, `to`, `from`, `target`, the one work was done `for`, a commission's payee, or the body a say-back's
+ask was put to, closed (`sayback_closed`) or not. The page reads all of it from the log, which it never changes.
+
 Where each villager is comes from the log alone: every place change is an emitted event (wake,
 activity, arrive, moved, sleep), so `moves()` is exact for a complete log and needs no replay. Inventory and
 needs are not shown, because the log doesn't carry them; that would need a same-engine replay.
@@ -21,6 +27,7 @@ import gzip
 import json
 import os
 import sys
+import zlib
 from pathlib import Path
 
 from .sim import TICKS_PER_DAY
@@ -30,7 +37,8 @@ TEMPLATE = Path(__file__).with_name("viewer.html")
 
 def read_log(path: str) -> tuple[list[dict], int]:
     """Events from a .jsonl or .jsonl.gz log, or a run directory holding one. A crashed run can end in
-    a half-written line; it is skipped and counted, never repaired."""
+    a half-written line, and a .gz copied while it was written can stop mid-stream: either is skipped
+    and counted, never repaired, and every whole line before it is read."""
     if os.path.isdir(path):
         for name in ("events.jsonl", "events.jsonl.gz"):
             if os.path.exists(os.path.join(path, name)):
@@ -40,14 +48,17 @@ def read_log(path: str) -> tuple[list[dict], int]:
             raise SystemExit(f"no events.jsonl or events.jsonl.gz in {path}")
     opener = gzip.open if path.endswith(".gz") else open
     events, bad = [], 0
-    with opener(path, "rt") as f:
-        for line in f:
-            if not line.strip():
-                continue
-            try:
-                events.append(json.loads(line))
-            except json.JSONDecodeError:
-                bad += 1
+    with opener(path, "rt", encoding="utf-8", errors="replace") as f:
+        try:
+            for line in f:
+                if not line.strip():
+                    continue
+                try:
+                    events.append(json.loads(line))
+                except json.JSONDecodeError:
+                    bad += 1
+        except (EOFError, zlib.error, gzip.BadGzipFile):  # the stream stops short: what it held is read
+            bad += 1
     if not events or events[0]["kind"] != "genesis":
         raise SystemExit(f"{path} does not start with a genesis event")
     return events, bad

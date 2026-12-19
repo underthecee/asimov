@@ -119,6 +119,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;",
 const who = id => (id === null || id === undefined || !A[id]) ? "nobody" : `<a class="p" data-agent="${id}">${esc(A[id].name)} #${id}</a>`;
 const clock = t => { const m = (t % TPD) * 10; return `day ${Math.floor(t / TPD)} ${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
 const evLink = id => `<a class="p" data-ev="${id}">#${id}</a>`;
+const evRef = x => Number.isInteger(x) ? evLink(x) : esc(JSON.stringify(x));  // an event id a log's data names
 
 // ---------------------------------------------------------------- who is where (moves come from the log)
 function posAt(aid, t) {
@@ -129,23 +130,41 @@ function posAt(aid, t) {
 
 // ---------------------------------------------------------------- reading mind outputs and events
 function parseRaw(m) { if (!m || m.raw == null) return null; try { return JSON.parse(m.raw); } catch (_) { return null; } }
+// Who an event is on the timeline of. `for` is whom work was done for (Engine 157: work_at's act, its receipt and its
+// produce); on a relay it names whom the claim is about, which has never put the relay on their timeline. A
+// commission's `to`, and any `payees`, list who was paid, as [id, share] pairs or ids. A say-back's close names no one:
+// it is on the timeline of the body its ask was put to.
+const RELAYS = ["tell", "tell_due", "told", "lapsed"];
+const payeeIds = xs => Array.isArray(xs) ? xs.map(p => Array.isArray(p) ? p[0] : p).filter(Number.isInteger) : [];
+function askedOf(e) {  // the `to` of the ask a sayback_closed cites first (TwoWay._tw_finish), or null
+  const q = Array.isArray(e[6]) ? byId.get(e[6][0]) : undefined;
+  return q && q[2] === "ask" && q[5] && Number.isInteger(q[5].to) ? q[5].to : null;
+}
 function involved(e) {
   const d = e[5] || {}, out = new Set();
   if (e[4] !== null) out.add(e[4]);
   for (const k of ["with", "to", "from", "target"]) if (Number.isInteger(d[k])) out.add(d[k]);
+  if (Number.isInteger(d.for) && !RELAYS.includes(e[2])) out.add(d.for);
+  for (const x of [...payeeIds(d.payees), ...(e[2] === "commission" ? payeeIds(d.to) : [])]) out.add(x);
+  if (e[2] === "sayback_closed" && askedOf(e) !== null) out.add(askedOf(e));
   if (e[2] === "fire" && V.families[d.family]) for (const m of V.families[d.family].members) out.add(m);
   if (e[2] === "talk" && Array.isArray(d.gossip)) for (const g of d.gossip) if (Array.isArray(g)) out.add(g[0]);
   const o = parseRaw(e[7]); if (o && Number.isInteger(o.target)) out.add(o.target);
   return out;
 }
+// civic: the village chest and granary (the tithe stake's, and Engine 157's), with the watch paid from the chest, work
+// done for another and a meal from the granary; it is read before routine, which keeps every other produce and meal
+const CIVIC = ["tithe", "alms", "chest_gift", "chest_spent", "store_in", "store_out", "commission"];
 const CAT = {
-  mind: k => k.startsWith("mind_"),
-  social: k => ["talk", "meet", "snub"].includes(k),
-  acts: k => ["receipt", "displaced", "intent_set", "intent_done", "intent_failed", "intent_dropped", "plan_receipt"].includes(k),
-  world: k => ["fire", "spoil", "genesis", "end", "checkpoint"].includes(k),
-  routine: k => ["activity", "wake", "sleep", "eat", "produce", "sell", "intent_step", "day_rhythm"].includes(k),
+  mind: e => e[2].startsWith("mind_"),
+  social: e => ["talk", "meet", "snub"].includes(e[2]),
+  civic: e => CIVIC.includes(e[2]) || (!!e[5] && ((e[2] === "produce" && (e[5].from === "chest" || Number.isInteger(e[5].for)))
+    || (e[2] === "eat" && !!e[5].granary))),
+  acts: e => ["receipt", "displaced", "intent_set", "intent_done", "intent_failed", "intent_dropped", "plan_receipt"].includes(e[2]),
+  world: e => ["fire", "spoil", "genesis", "end", "checkpoint"].includes(e[2]),
+  routine: e => ["activity", "wake", "sleep", "eat", "produce", "sell", "intent_step", "day_rhythm"].includes(e[2]),
 };
-const catOf = k => Object.keys(CAT).find(c => CAT[c](k)) || "acts";
+const catOf = e => Object.keys(CAT).find(c => CAT[c](e)) || "acts";
 
 // Steps from a mind's then or an intent: "do target" in order. Anything else is shown as escaped JSON.
 const steps = (xs, sep) => Array.isArray(xs) ? xs.map(s => s && typeof s === "object"
@@ -163,9 +182,44 @@ function describe(e) {
     case "sleep": return `${a} went to sleep (${esc(d.promoted)} memory kept${d.rejected ? `, ${esc(d.rejected)} rejected` : ""}${d.unknown_person ? `, ${esc(d.unknown_person)} named a stranger` : ""})`;
     case "moved": return `${a} walked to ${esc(JSON.stringify(d.pos))}${d.place ? ` in ${esc(d.place)}` : ", out in the open"}`;
     case "activity": return `${a}: ${esc(d.activity)} at ${esc(d.place)}`;
-    case "eat": return `${a} ate${Number.isInteger(d.household) ? ` from ${who(d.household)}'s household food` : ""}`;
-    case "produce": return `${a} made ${d.food ? esc(d.food) + " food" : esc(d.coin) + " coin"}`;
+    case "eat": return `${a} ate${d.granary ? " from the village granary" : Number.isInteger(d.household) ? ` from ${who(d.household)}'s household food` : ""}`;
+    case "produce":
+      if (d.from === "chest") return `${a} was paid ${esc(d.coin)} coin from the village chest for the watch`;
+      return `${a} made ${d.food ? esc(d.food) + " food" : esc(d.coin) + " coin"}${Number.isInteger(d.for) ? ` working for ${who(d.for)}` : ""}`;
     case "sell": return `${a} sold ${esc(d.food)} food to the market`;
+    case "tithe": return `${a} paid ${esc(d.coin)} coin to the village chest`;
+    case "alms": return `the village chest gave ${a} ${esc(d.coin)} coin for food (it keeps ${esc(d.chest)})`;
+    case "chest_gift": return d.food ? `${a} gave ${esc(d.food)} food to the village granary (it holds ${esc(d.store)})`
+      : `${a} gave ${esc(d.coin)} coin to the village chest (it holds ${esc(d.chest)})`;
+    case "chest_spent": return `the village chest spent ${esc(d.coin)} coin${d.for ? ` on ${esc(d.for)}` : ""}; it keeps ${esc(d.chest)}`;
+    case "store_in": return `the village granary bought ${esc(d.food)} food that would rot, for ${esc(d.coin)} coin (${esc(d.price)} a meal); ` +
+      `it holds ${esc(d.store)}, the chest ${esc(d.chest)}`;
+    case "store_out": return d.why === "kin" ? `${a} was fed from the village granary (kin); it holds ${esc(d.store)}`
+      : `${a} got ${esc(d.food)} food from the village granary (${esc(d.why)}); it holds ${esc(d.store)}`;
+    case "commission": {
+      const paid = [d.to, d.payees].find(xs => Array.isArray(xs) && xs.length) || [];  // the first that names anyone
+      return `market commission: ${esc(d.coin)} coin on ${esc(d.meals)} meal(s), to ` +
+        (paid.map(p => Array.isArray(p) ? `${who(p[0])} ${esc(p[1])}` : who(p)).join(", ") || "nobody");
+    }
+    case "unheld": {  // the player's line held nothing; `line` is the said it was
+      const ln = Number.isInteger(d.line) ? byId.get(d.line) : undefined;
+      const said = ln && ln[2] === "said" && ln[5] && typeof ln[5].text === "string" ? ` “${esc(ln[5].text)}”` : "";
+      return `${a}'s line${said} to ${who(d.to)} held nothing (<b>${esc(d.why)}</b>)`;
+    }
+    case "sayback_closed": {
+      const q = askedOf(e);
+      return `${a}'s say-back${q !== null ? ` to ${who(q)}` : ""} closed with no promise (<b>${esc(d.why)}</b>)`;
+    }
+    case "missed": {  // its why is the world's: waited alone, the body was held, or the one owing was sick
+      const c = `promise ${evRef(d.contract)}`, to = who(d.to), keep = d.come ? "come for" : "keep";
+      const what = d.why === "alone" ? `waited with what ${c} holds, and ${to} didn't come: owed when the two next meet`
+        : d.why === "held" ? `couldn't ${keep} ${c} to ${to} while held`
+        : d.why === "sick" ? `was sick and couldn't ${keep} ${c} to ${to}`
+        : d.why ? `couldn't ${keep} ${c} to ${to} (${esc(d.why)})` : `couldn't find ${to} to keep ${c}`;
+      const other = d.other && typeof d.other === "object"  // Engine 157 MISSED_OTHER: where the other was at the due tick
+        ? `; ${to} was ${d.other.place ? `at ${esc(d.other.place)}` : "on the way"}${d.other.activity ? ` (${esc(d.other.activity)})` : ""}` : "";
+      return `${a} ${what}${Number.isInteger(d.due) ? `; next due ${clock(d.due)}` : ""}${other}`;
+    }
     case "spoil": return `market spoilage: ${esc(d.market_food_lost)} food lost (cap ${esc(d.cap)})`;
     case "fire": return `fire burns the food of the ${esc(V.families[d.family].surname)} family (${V.families[d.family].members.map(who).join(", ")})`;
     case "talk": return `${a} talked with ${who(d.with)} at ${esc(d.place)}` + ((d.gossip || []).length ? `; gossip: ${d.gossip.map(([x, b]) => `${who(x)} now believes ${esc(b)}`).join("; ")}` : "");
@@ -202,7 +256,7 @@ function safeDescribe(e) {
   try { return describe(e); } catch (_) { return `${esc(e[2])} <span class="sub">(unexpected shape)</span> ${esc(JSON.stringify([e[5], e[7] && e[7].raw]))}`; }
 }
 function evRow(e, hl) {
-  const fail = (e[2] === "receipt" && e[5].ok === false) || e[2] === "intent_failed";
+  const fail = (e[2] === "receipt" && e[5].ok === false) || e[2] === "intent_failed" || e[2] === "unheld";
   return `<div class="ev${e[2].startsWith("mind_") ? " mind" : ""}${fail ? " fail" : ""}${hl ? " now" : ""}" data-open="${e[0]}">` +
     `<span class="t">${clock(e[1])}</span><span class="k">${esc(e[2])}</span>${safeDescribe(e)}</div>`;
 }
@@ -219,7 +273,7 @@ const firstAt = t => { let lo = 0, hi = E.length; while (lo < hi) { const m = (l
 
 // ---------------------------------------------------------------- state
 const S = { t: 0, agent: null, place: null, feedPlace: null, ev: null, tab: "feed", playing: false,
-  feed: { mind: true, social: true, acts: true, world: true, routine: false, q: "", win: 36 },
+  feed: { mind: true, social: true, acts: true, civic: true, world: true, routine: false, q: "", win: 36 },
   showRoutine: false };
 
 // ---------------------------------------------------------------- map
@@ -299,7 +353,7 @@ function paneAgent() {
   const a = A[S.agent], f = famOf(S.agent), [, p, act, , to] = posAt(a.id, S.t);
   const tr = Object.entries(a.traits).map(([k, v]) => `<span>${esc(k)}</span><span class="bar"><b style="width:${v / 10}%"></b></span><span class="sub">${v}</span>`).join("");
   const vals = a.values ? `values: ${(a.values.top || []).map(esc).join(", ")}; least: ${(a.values.bottom || []).map(esc).join(", ")}` : "";
-  const evs = byAgent[a.id].filter(e => S.showRoutine || catOf(e[2]) !== "routine");
+  const evs = byAgent[a.id].filter(e => S.showRoutine || catOf(e) !== "routine");
   let nearest = 0; evs.forEach((e, i) => { if (e[1] <= S.t) nearest = i; });
   let rows = "", day = -1;
   evs.forEach((e, i) => {
@@ -321,14 +375,14 @@ function paneFeed() {
   const rows = [];
   for (let i = i1 - 1; i >= i0 && rows.length < 400; i--) {
     const e = E[i];
-    if (!F[catOf(e[2])]) continue;
+    if (!F[catOf(e)]) continue;
     if (S.feedPlace && !(e[5] && e[5].place === S.feedPlace)) continue;
     const html = evRow(e, e[1] === S.t);
     if (q && !html.replace(/<[^>]+>/g, "").toLowerCase().includes(q)) continue;
     rows.push(html);
   }
   const box = c => `<label><input type="checkbox" data-cat="${c}" ${F[c] ? "checked" : ""}> ${c}</label>`;
-  return `<div class="filters">${["mind", "social", "acts", "world", "routine"].map(box).join("")}
+  return `<div class="filters">${["mind", "social", "acts", "civic", "world", "routine"].map(box).join("")}
     <select id="win"><option value="6">last hour</option><option value="36">last 6 h</option><option value="144">last day</option><option value="${END}">whole run</option></select>
     <input type="search" id="q" placeholder="filter text" value="${esc(F.q)}"></div>
     <div class="sub">${clock(lo)} to ${clock(S.t)}, newest first${S.feedPlace ? `, only events at ${esc(S.feedPlace)} (<a class="p" id="clrplace">clear</a>)` : ""}${rows.length >= 400 ? ", first 400" : ""}</div>
