@@ -1,8 +1,8 @@
 # Headless, no server:  godot --headless --path client/godot --script res://tests/test_ledger_cue.gd
 # P2 words-only ledger cues (ledger_cue.gd, convo_stage.gd): quiet confirmations when a line or act creates,
 # updates or settles a promise or gift (contract, missed, kept, mended, breach, deal, and give/yes-no/settle
-# receipts — including Engine 98 typed-act receipts — and the village chest's tithe and alms). Pure functions over
-# events and viewport rects.
+# receipts — including Engine 98 typed-act receipts — and the village chest's tithe and alms), and never for a line
+# that held nothing (unheld, Wave E C-E1). Pure functions over events and viewport rects.
 extends SceneTree
 
 const LedgerCue := preload("res://scripts/ledger_cue.gd")
@@ -183,6 +183,30 @@ func _init() -> void:
 			and cue([{"id": 46, "tick": DAY, "kind": "alms", "actor": 1, "data": {"coin": "2"}}]).is_empty(), "a tithe or alms of nothing gave a cue")
 	check(LedgerCue.sound_for([tithe, alms], 1) == "", "the chest's cues rang a sound of their own (the purse's change sounds it)")
 
+	# 4c. Wave E C-E1: a line of yours that held nothing (`unheld {to, why, line}`, the body's own, sent since Engine 156)
+	# is honesty, not a debt or a breach: never a cue or a pill, never a sound, never a ledger line on the stage, for
+	# every reason (each key of sim_twoway.UNHELD_SAY, "released", and one this client doesn't know yet).
+	for why in ["", "unsure", "terms", "shape", "mixed", "request", "busy", "duplicate", "repayment", "goods", "place", "day",
+			"past", "late", "asleep", "away", "count", "bring", "released", "a_future_reason"]:
+		var u := {"id": 50, "tick": 60, "kind": "unheld", "origin": "rule", "actor": 1, "data": {"to": 4, "why": why, "line": 49},
+				"parents": [49, 48]}
+		check(cue([u]).is_empty() and LedgerCue.from_event(u, 1, NAMES).is_empty(), "unheld %s gave a ledger cue" % why)
+		check(LedgerCue.sound_for([u], 1) == "", "unheld %s rang a ledger sound" % why)
+		check(LedgerCue.convo_receipt_line(u, 1, NAMES) == "" and ConvoStage.ledger_receipts([u], 1, 4).is_empty(),
+				"unheld %s became a ledger line on the stage" % why)
+	var u_busy := {"id": 51, "tick": 60, "kind": "unheld", "origin": "rule", "actor": 1, "data": {"to": 4, "why": "busy", "line": 49},
+			"parents": [49, 48]}
+	r = cue([c_owe, u_busy])
+	check(r.size() == 1 and r[0]["tone"] == "promise" and "you owe Ari 3 coin" in r[0]["text"], "an unheld beside a contract changed its cue: " + str(r))
+	r = cue([u_busy, g_coin])
+	check(r.size() == 1 and r[0]["text"] == "Gave Ari 2 coin", "an unheld beside a gift changed its cue: " + str(r))
+	check(LedgerCue.sound_for([u_busy, missed], 1) == "promise" and LedgerCue.sound_for([u_busy, agree], 1) == "click",
+			"an unheld hid a ledger sound beside it")
+	check(ConvoStage.ledger_receipts([u_busy, g_coin, agree], 1, 4).map(func(e): return int(e["id"])) == [21, 24],
+			"an unheld among the stage's ledger lines")
+	check(cue([{"id": 52, "tick": 60, "kind": "unheld", "actor": 4, "data": {"to": 1, "why": "busy", "line": 47}}]).is_empty()
+			and cue([{"id": 53, "tick": 60, "kind": "unheld", "actor": 1, "data": null}]).is_empty(), "an unheld naming you, or with no data, gave a cue")
+
 	# 5. ConvoStage.ledger_receipts keeps give/yes-no receipts in thread and skips started + duplicate settle.
 	var conv_evs := [mended, settle_rcpt, g_started_coin, g_coin, agree, no_coin, other_rcpt]
 	var kept_rcpts := ConvoStage.ledger_receipts(conv_evs, 1, 4)
@@ -219,7 +243,7 @@ func _init() -> void:
 		check(drawable(str(x["text"])), "undrawable glyph in cue: " + str(x))
 
 	if bad.is_empty():
-		print("ledger cue: ok (%d cues; contracts, missed, kept, mended, breach, deals, receipts, the tithe and alms, layout)" % seen.size())
+		print("ledger cue: ok (%d cues; contracts, missed, kept, mended, breach, deals, receipts, the tithe and alms, no unheld, layout)" % seen.size())
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)

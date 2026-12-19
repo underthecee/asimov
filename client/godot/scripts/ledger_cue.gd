@@ -3,7 +3,9 @@
 # `breach`, `mended`, `missed`, `deal`, and give/settle/ask receipts — including Engine 98 typed-act receipts,
 # which arrive as the body's own `agree`, `decline`, `give_food`, `give_coin` and `settle` receipts), and the village
 # chest's own two (Aorangi Wave B, 03-client-ux-spec.md §2.2): the midnight `tithe` the body paid in, neutral, and the
-# `alms` the chest paid toward its food, good.
+# `alms` the chest paid toward its food, good. A line of yours that held nothing (`unheld`, Wave E C-E1) is never a cue
+# or a sound here: it is honesty, not a debt or a breach (nothing was booked, moved or broken); the conversation stage
+# tags the line itself (convo_stage.unheld_cues).
 # Pure functions so tests/test_ledger_cue.gd runs headless with no server.
 extends RefCounted
 
@@ -19,6 +21,7 @@ const MAX_LEN := 72        # one quiet line at a glance
 const LEDGER_RECEIPTS := ["give_food", "give_coin", "hand", "agree", "decline", "settle"]
 const REFUSED_GIVE_WHY := ["no food to give", "no coin to give", "nothing to give"]
 const ASK_SETTLE_ACTS := ["ask_food", "ask_kin", "buy_from", "trade"]
+const NOT_LEDGER := ["unheld"]  # what passes between you that the ledger never cues: a line that held nothing
 
 
 static func from_events(evs: Array, me_id: int, names: Dictionary, kinds: Dictionary = {}, per_day: int = 144) -> Array:
@@ -73,6 +76,8 @@ static func from_event(e: Dictionary, me_id: int, names: Dictionary, kinds: Dict
 	if not (d is Dictionary):
 		d = {}
 	var kind := str(e.get("kind", ""))
+	if kind in NOT_LEDGER:
+		return {}  # honesty, not a debt: nothing was booked, moved or broken
 	var tick := int(e.get("tick", 0))
 	var actor := int(e["actor"]) if e.get("actor") != null else -1
 	var mine := actor == me_id
@@ -278,7 +283,7 @@ static func sound_for(evs: Array, me_id: int) -> String:
 			continue
 		var kind := str(e.get("kind", ""))
 		var d = e.get("data", {})
-		if not (d is Dictionary):
+		if not (d is Dictionary) or kind in NOT_LEDGER:
 			continue
 		if kind == "missed" and _involves(e, me_id):
 			return "promise"
