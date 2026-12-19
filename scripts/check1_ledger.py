@@ -1,0 +1,2454 @@
+#!/usr/bin/env python3
+"""Check 1, modern: every line an Engine 156 prompt says, read against the world's own log and state.
+
+Check 1 is the prompt-vs-ledger check: a prompt may say only what the log (and the world's state at the prompt's
+tick) holds. Its sealed tool (docs/handoff/check1-kit/results/tools/c1-ledger/, last read green at Engine 127) no
+longer runs on this engine: its `Interpret._interp_file` wrapper takes the 7 arguments of Engine 127, so Engine 134's
+`tapped` and Engine 146's `record_said` (sim_interpret.py:161, sim_typed.py:403) make a line's interpret filing a
+TypeError that ends the world; its runner probes flags in asiimov/live.py that moved to asiimov/world.py; and
+engines 128 to 156 added lines no rule of its reads. This tool runs the sealed tool's
+rules unchanged (it imports them, read-only and hash-pinned; the kit is never written) and adds what the engine says
+now, so a contradiction is caught and nothing true is reported.
+
+How it reads a prompt ("read, then peel"): every rule of Engine 155 and 156 reads its own line against the ledger and
+then takes it out, so the sealed rules see the shapes they know (as the sealed tool's own `days_back` does for
+remembered days). Each new rule is a method of `Modern` named for the line it reads, and each class it reports is
+listed in RULES below; E157's lines go in the same way: a rule, its peel, its plants (ModernMutator), and its shapes
+in OWNERS (a new line shows first as unknown/now, until a rule and an entry take it).
+
+  F3a  aims/since       "# What I mean to do"'s "- NAME: WORDS (set WHEN); since then: ..." and a turn's "Why it is
+                        your turn: about NAME, you meant to: ... (set WHEN); since then: ...", against what changed
+                        hands between the two after the `life` event that set the aim, in the log
+  F4   between/*        "Today between you: ...; nothing else changed hands." (or Yesterday) in an answer, an
+                        offer's tail and a turn's ledger line, against the pair's transfers on the later of today and
+                        yesterday that saw any; and its absence where the log has some (answers and turns only)
+  F5   makers/*         " Makers: farmers (you, X and 1 more), ...": each trade that makes a village good and the
+                        villagers of that trade in the world's state ("you" for the holder, then affinity, then id),
+                        two a trade and the count of the rest
+       tithe/*          " At midnight the village chest takes R in 100 of the coin you hold over F.": the world's
+                        tithe stake, never to a child or an elder, and missing nowhere it is owed
+  F6   heard/*          " You heard this already, from X WHEN.": X passed this claim to the listener at a time WHEN
+                        names, other than in this telling: aloud before the line answered, or in a talk or told that
+                        gave the listener the claim by the answer's time (not the voiced line's own telling, its
+                        parents[1]); and never missing where an aloud pass came before. The same-tick tie (two
+                        tellers at one time, A5) is counted, not failed: both are true, and the engine names the held
+                        claim's teller (R9: fewer hops, then fresher; first kept at a tie), else the first aloud pass
+       here/*           "Here with you: P+ and N other(s)." (a turn's head, HERE_SAID) and the situation's
+                        "Here: P+ and N others." / "Here: N people.", against who was at the place at the tick
+  E155 notes and tails  the note shapes engines 128 to 156 added (a visit or a talk at a home or in the open, a tool
+                        worn out, a dose and its sickness's status as each of those near have it, a remedy handed
+                        over, the teller's role in a pass note), read by rules of the sealed kind (note/*); Engine
+                        155's "That visit or promise with X holds nothing (WHY)" said to the sealed two-way rule as
+                        it knows it (tw/*); "You answer X now." (feel/*); the kin form of "About X" (feel/*); the
+                        gate's "Nothing changes hands in this talk." where the line answered was said more than
+                        once, each time read as plain talk (feel/gate_missing); the Day-1 reasons of a turn, sick kin
+                        and a good lacking for work (life/*)
+  sealed, tightened     where the sealed tool's own self-test showed a changed line read as true: "about S, whom
+                        I've never met" (a note, a told line) names the claim's doer and is there wherever that one
+                        was never met (note/*, claim/*: the sealed rules held S only to never met); a gift note's
+                        thing handed is its own receipt (note/*: the sealed one took a good's sale for a gift)
+       state/*          the Now's state facts against the world's state at the prompt's tick (as the sealed v4-5
+                        reads hunger): where the holder is, its hunger, what it carries, the food price, the
+                        market's stock and prices, the village goods' prices, its family, the sickness of the
+                        holder, its family and those it heard of, a decide call's two facts of the speaker; each
+                        "People I know" line's affinity, the holder's record of that one (the sealed rule reads the
+                        line's tag and note, never its number); and the two sections the sealed tool never read,
+                        "# Today's plan" (the plan's blocks) and "# My intentions" (the intent's steps)
+       choose/*         the goods choose call (never read by the sealed tool): holdings, price, makers, families
+       unknown/*        the census: every head, Now sentence and How-you-act line by shape against OWNERS, which
+                        names what reads each kind of line ("say" for instructions, "unread" for facts no rule
+                        reads); a line of a kind Engine 156 does not say is unknown/<where>
+  known/*               a genuine Engine 156 fault this tool found (KNOWN), counted apart from the bad total
+
+Sets (run with --set; the sealed runner's three small sets, on the kit's v5 world scripts, which probe the launcher's
+flags through --help instead of grepping asiimov/live.py; capability probes read the engine's own modules):
+
+  paid      check-sandbox-v4-7d-v5.py, living {"who": 0, "triggers": "both"}: small36 (seeds 3-6, fake, fly and
+            block) and mutate34 (seeds 3 4, fake, fly, --mutate 3)
+  wants     check-sandbox-v4-7c-v5.py, living {"who": 0, "triggers": "wants"}: small34 (seeds 3 4, stub hears fake,
+            fly and block) and mutate34 (seeds 3 4, stub fake, fly, --mutate 3); only where sim_living has "wants"
+  aimcomes  check-sandbox-v4-7c-comes-v5.py, living {"who": 0, "triggers": "wants", "aim_on": true}: the same jobs;
+            only where sim_living has aim_comes' row
+
+Usage (from the repo root; $0, StubMind and the kit's local fake model only):
+    python -I scripts/check1_ledger.py --set all --out runs/check1 [--jobs 6] [--json]
+    python -I scripts/check1_ledger.py --set paid --job small36 --seeds 3 --minds fake --arms fly --json
+    python -I scripts/check1_ledger.py --log runs/demo/events.jsonl --json      # an existing world, by replay
+
+Bar: every class 0 (contradictions, unparsed and unknown), every replay identical, 0 invariant breaches, 0 errors,
+and in a self-test (--mutate) every planted contradiction caught.
+"""
+import argparse
+import collections
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from types import SimpleNamespace
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+KIT = os.path.join(ROOT, "docs", "handoff", "check1-kit")
+PLAY = "research/economy1/play"
+BASE_TOOL = "results/tools/c1-ledger/c1_ledger-v4-12-apart-aimon-comes-refgift-today.py"
+# The kit's files this tool reads, by sha256 (KIT-SHA256SUMS): the sealed tool whose rules it runs, the v5 world
+# scripts of its three sets and the fake model they serve. A kit that differs is not the one these rules were
+# written against.
+PINS = {
+    BASE_TOOL: "f3afef7c9b0bc10370f0ae91e3d1170334e96befa21fa364baaaf451edde96be",
+    f"{PLAY}/check-sandbox-v4-7d-v5.py": "0ab64723a2eb5f48b36f218d8216ededc03bda94e5bc8782d76bd690622fbdcb",
+    f"{PLAY}/check-sandbox-v4-7c-v5.py": "8c1776d72b0ebf480d8006f1cc6cfed47faf3cffec66d14c12fc5750e5908e03",
+    f"{PLAY}/check-sandbox-v4-7c-comes-v5.py": "68ee25a09b0328a417a64dac86465ebeaade03b5809c96e8d68a1aa81d2e9edb",
+    f"{PLAY}/fake_model.py": "e2a5960424a184a681d134ef778f6eea49cb8f19646f1089f89d624301e5000d",
+}
+SMALL = {"agents": 25, "days": 6}
+SETS = {
+    "paid": {"world": f"{PLAY}/check-sandbox-v4-7d-v5.py", "living": {"who": 0, "triggers": "both"},
+             "jobs": {"small36": {"seeds": [3, 4, 5, 6], "minds": ["fake"], "arms": ["fly", "block"], "mutate": 0},
+                      "mutate34": {"seeds": [3, 4], "minds": ["fake"], "arms": ["fly"], "mutate": 3}}},
+    "wants": {"world": f"{PLAY}/check-sandbox-v4-7c-v5.py", "living": {"who": 0, "triggers": "wants"},
+              "needs": "wants",
+              "jobs": {"small34": {"seeds": [3, 4], "minds": ["stub", "hears", "fake"], "arms": ["fly", "block"],
+                                   "mutate": 0},
+                       "mutate34": {"seeds": [3, 4], "minds": ["stub", "fake"], "arms": ["fly"], "mutate": 3}}},
+    "aimcomes": {"world": f"{PLAY}/check-sandbox-v4-7c-comes-v5.py",
+                 "living": {"who": 0, "triggers": "wants", "aim_on": True}, "needs": "aim_comes",
+                 "jobs": {"small34": {"seeds": [3, 4], "minds": ["stub", "hears", "fake"], "arms": ["fly", "block"],
+                                      "mutate": 0},
+                          "mutate34": {"seeds": [3, 4], "minds": ["stub", "fake"], "arms": ["fly"], "mutate": 3}}},
+}
+SAMPLES = 6
+TPD = 144
+# This tool's own plants (ModernMutator), each a contradiction by construction: a self-test passes only where
+# every one is caught. The sealed tool's plants run too and are reported with their catch rate: some of theirs
+# can change a line into another true one (a talk an hour earlier that also happened), as they always could.
+PLANTS = ("since/", "between/", "makers/", "tithe/", "heard/", "here/", "choose/", "state/")
+HANDED_SHOWN, HERE_SHOWN, MAKERS_SHOWN = 2, 12, 2  # Engine 156's caps (sim_living, sim_economy), as said
+# Genuine prompt-vs-ledger faults this tool found on Engine 156, counted under `known/<id>` (not in a set's bad
+# total, so a fix shows as the class reaching 0, and anything new still fails): the audit report has each one.
+KNOWN = {
+    "choose_clock": "sim_choose.py:96 (Choose._choose_situation) heads the goods choose call 'Day {tick // "
+                    "TICKS_PER_DAY}, {hour}:00.': the day counted from 0 and the minutes dropped ('Day 0, 03:00.' at "
+                    "Day 1, 03:10), where every other prompt's clock says 'Day 1, 03:10.'",
+    "decide_at_none": "sim_talk.py:663 (Talk._decide_prompt) says 'You are at {t['place']}.' with the raw place, so a "
+                      "villager out in the open or on its way is told 'You are at None.', where _situation says 'You "
+                      "are out in the open, between places.' or 'You are on your way to the X.'",
+}
+
+
+def clock(t):
+    m = (t % TPD) * 10
+    return f"{m // 60:02d}:{m % 60:02d}"
+
+
+def when_words(t, now):
+    """sim_living.when_words (not relative): "today at 09:40", "yesterday", "on Day 3"."""
+    d, nd = t // TPD, now // TPD
+    return f"today at {clock(t)}" if d == nd else "yesterday" if d == nd - 1 else f"on Day {d + 1}"
+
+
+def heard_when(t, now):
+    """sim_voice.heard_when: "at 17:30" today, "yesterday", "on Day 3"."""
+    d = now // TPD - t // TPD
+    return f"at {clock(t)}" if d == 0 else "yesterday" if d == 1 else f"on Day {t // TPD + 1}"
+
+
+def cut_out(text, a, b):
+    """`text` without text[a:b] and one space beside it (a sentence taken out of its line)."""
+    if a > 0 and text[a - 1] == " ":
+        a -= 1
+    elif b < len(text) and text[b] == " ":
+        b += 1
+    return text[:a] + text[b:]
+
+
+def sha256(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def kit_file(rel):
+    """A kit file this tool reads, after its pin: the kit is sealed, so a file that differs is refused."""
+    path = os.path.join(KIT, rel)
+    got = sha256(path)
+    if got != PINS[rel]:
+        raise SystemExit(f"{rel}: sha256 {got[:8]}, but this tool reads {PINS[rel][:8]} (the sealed kit)")
+    return path
+
+
+def load_kit_module(rel, name):
+    """Import a kit file without writing to the kit (no __pycache__ beside it)."""
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location(name, kit_file(rel))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def capable(needs, checkout):
+    """Whether the checkout has what a set needs, read from the engine itself (the sealed runner grepped
+    asiimov/live.py for flags that now live in asiimov/world.py, so `aimon`, `cause` and `days` read as missing)."""
+    if not needs:
+        return True
+    sys.path.insert(0, checkout)
+    from asiimov import sim_living as LV
+    if needs == "wants":
+        return "wants" in LV.TRIGGERS
+    if needs == "aim_comes":
+        return hasattr(LV, "LIVING_AIM_COMES") and bool(getattr(LV, "LIVING_AIM_COMES"))
+    raise ValueError(needs)
+
+
+# --------------------------------------------------------------------------------------------------- the rules
+# Every class this tool adds, with what it holds a line to. `results()` reports each with its lines read.
+RULES = {
+    "since": "an aim's 'since then' (F3a) names the transfers between the two after the aim's life event",
+    "between": "a pair's 'Today/Yesterday between you' (F4) names their transfers on the later of the two days",
+    "makers": "the Makers line (F5) names each making trade's villagers as the state holds them",
+    "tithe": "the tithe sentence (F5) is the world's tithe stake, said to every payer and nobody else",
+    "heard": "'You heard this already, from X WHEN' (F6) names an earlier pass of the claim to the listener",
+    "here": "who is here (HERE_SAID; the situation's Here:) counts everyone at the place at the tick",
+    "choose": "the goods choose call's facts (holdings, price, makers, family holdings) are the state's",
+    "state": "the Now section's state facts (place, hunger, carry, prices, market, family, sickness), People I know's "
+             "affinities, Today's plan and My intentions are the world's",
+    "known": "a genuine fault this tool found, by its KNOWN id (counted apart from the bad total)",
+    "unknown": "a sentence of '# Now', a '# How you act' line, a schema line or a head no rule reads",
+}
+
+
+# Every kind of line Engine 156 says in a prompt, by the shape the sealed census gives it (names N, numbers 9, goods
+# X, people P+, quotes Q), and what reads it: a rule of this tool or the sealed one (by its class), "say" for the
+# engine's own instructions (how to answer, a schema: no fact of the world in them), or "unread" for a fact neither
+# tool reads (the audit lists them as scope). A census shape no entry owns is `unknown/<where>`: a line this engine
+# did not say, and the place an E157 line shows first, until a rule (or "say") and an entry here take it.
+OWNERS = [
+    # heads: each section's reader
+    ("head", r"# Now \([a-z]+\)$", "now"),
+    ("head", r"# (?:Today|Earlier)$", "note"),
+    ("head", r"# Core memories$", "core"),
+    ("head", r"# What I've been told$", "told"),
+    ("head", r"# What I believe$", "belief"),
+    ("head", r"# People I know$", "relnote"),
+    ("head", r"# My promises$", "promise"),
+    ("head", r"# What I am waiting for$", "waiting"),
+    ("head", r"# What I mean to do$", "aims"),
+    ("head", r"# How you act$", "fields"),
+    ("head", r"# How I feel$", "feel"),
+    ("head", r"# Lately with N$", "lately"),
+    ("head", r"# N$|# How you tend to act$", "say"),  # the soul: genesis's traits and values, in fixed words
+    ("head", r"# Today's plan$|# My intentions$", "state"),  # the plan's blocks, the intent's steps
+    # How you act, and the schema lines (For kind=...): the engine's instructions; `fields` reads the answer's
+    ("act", r"For kind=(?:answer|heard): ", "fields"),
+    ("act", r"(?:For kind=[a-z]+: |Reply with JSON only|You are one person living in a village\. |You only know what is "
+            r"written below\. |- (?:say_to and say: |action: |Words move nothing: |If someone here can help with a real "
+            r"concern|aim_who and aim: |aim_on: |wait_for: |waits: )|Share only the main point naturally|Answer naturally "
+            r"in one short conversational line|Keep says brief)", "say"),
+    ("schema", r"For kind=[a-z]+: ", "say"),
+    # Now: the head of a situation
+    ("now", r"Day 9, 9:9\.$", "now"),
+    ("now", r"You are (?:at |on your way to the |out in the open, between places\.$)", "state"),
+    ("now", r"You are sick \(", "state"),
+    ("now", r"Hunger 9/9\.$", "state"),
+    ("now", r"You carry ", "state"),
+    ("now", r"Food costs 9 X and is sold only at the market", "state"),
+    ("now", r"Village goods prices: ", "state"),
+    ("now", r"The market has ", "state"),
+    ("now", r"(?:You heard N(?:, N)* (?:is|are) sick\.|N(?:, N)* in your family (?:is|are) sick \(|Your recovery: |P\+: )",
+     "state"),
+    ("now", r"P\+ is here with you\.$|They carry (?:no )?food\.$|They look hungry\.$", "state"),
+    ("now", r"Makers: ", "makers"),
+    ("now", r"At midnight the village chest takes ", "tithe"),
+    ("now", r"Cutting wood in the ", "living"),
+    ("now", r"Here with you: |Here: ", "here"),
+    ("now", r"(?:Today|Yesterday) between you: ", "between"),
+    ("now", r"You heard this already, from ", "heard"),
+    ("now", r"(?:You hold 9 |One unit of |In your family: |Food in your family: |Who makes [a-z]+:$|- P\+, )", "choose"),
+    # a turn's and a dawn's (Living), a deliberation's occasion
+    ("now", r"(?:Why it is your turn: |Right now: |N is not here; you could go and find them\.$|You just woke\.$|"
+            r"Open promises between you and N: none\.$)", "life"),
+    ("now", r"Your family: ", "state"),
+    ("now", r"Why you stop to think: |You have too little coin to buy food\.$", "occasion"),
+    # an answer's, a heard turn's, a pass's tail
+    ("now", r"(?:N said to you: |N just said to you: |You tell them this, which |You are talking with N\.$|"
+            r"N asked you to pass it on to N\. |You know N\.$|You have never met N\.$|N asks you |N offers you |"
+            r"Today you have given N |You owe N |N owes you |No promise stands between you and them|"
+            r"That promise stands\.$|N promised |You promised |Nothing else changes hands in this talk|"
+            r"Nothing changed hands\. |You can't give food now|You will(?: not go, now or later|: you go and find N when)|"
+            r"You have not yet told N what N asked you to pass on\.$|You told N what N asked you to pass on\.$|"
+            r"That visit or promise with N holds nothing \()", "tail"),
+    # an answer's own facts no rule reads: the decision the engine drew, a give's or a pay's words
+    ("now", r"(?:N is asking you for food, and you have already made up your mind|You have already made up your mind|"
+            r"N is not asking you for food|Your answer is |You hand them 9 X now\.$|The trade happens now: |"
+            r"They owe you |N has just paid you |N paid you the |N handed you |N offered you |"
+            r"Nothing changes hands in this talk\.$|Nothing moved from you to N|You do nothing more about it now\.$)",
+     "unread"),
+    ("now", r"You answer (?:N|them) now\.", "feel"),
+    # the engine's instructions
+    ("now", r"(?:Your action happens now|A new goal replaces|To pursue something|Leave goal empty|A shop block|"
+            r"Plan your whole day|Which moments today|Name a person only|For core, write|Not a value or a trait\.$|"
+            r"Use only what is written|Your day is over\.$|Think first, in your own way\.$|What do you do about it\?|"
+            r"Never copy raw|If you name someone|Do not claim|Do not thank|Do you hand it to them now\?|"
+            r"Tell them no\.$|If they ask)", "say"),
+    # facts neither tool reads: the audit's scope list
+    ("now", r"(?:Working at the |The field will give no more food today\.$|You don't work for pay)", "unread"),  # pay
+    ("now", r"As a [a-z]+, you make ", "unread"),  # a trade's goods and tools (Economy._goods_role_line)
+    ("now", r"Stall pays \(coin each\): |The goods stall ", "unread"),  # what the stall pays, its stock in words
+    ("now", r"You lack [a-z, ]+ for work|Your [a-z]+ is nearly worn out\.$", "unread"),  # Economy._lacks, a tool's wear
+    ("now", r"(?:Without [a-z]+ your work goes at half pace|Without wood you make none\.$|You have no [a-z]+ in hand\.$|"
+            r"You have no wood |You are running low on |You have wood for |A remedy makes a sickness end sooner\.$)",
+     "unread"),  # the choose call's words of a good (sim_choose)
+    ("now", r"(?:You just woke and will be ready for bed|It is your bedtime|You are on a task that will take you|"
+            r"Your schedule calls for|Your plan calls for|You were on your way|You just offered N |You last saw N |"
+            r"When you were at the market at 9:9|N is sick at home and the house has no remedies\.$|"
+            r"At work today you would make|Answering work sends you|N's family: )", "unread"),
+]
+OWNERS_RX = [(w, re.compile(p), o) for w, p, o in OWNERS]
+
+
+def owner_of(where, shape):
+    """What reads a census shape (OWNERS), or None."""
+    return next((o for w, rx, o in OWNERS_RX if w == where and rx.match(shape)), None)
+
+
+def make_classes(B):
+    """The modern checker and its self-test, on the sealed tool's classes `B.Checker` and `B.Mutator`."""
+
+    class Ledger:
+        """What changed hands between two villagers, read from the log as it grows (one pass, by event id): a
+        `deal` that moved goods, a `kept` or `mended` that handed what gives toward it had not, the ok receipt of
+        a give, a food ask's yes, a sale of food, a buy from a maker or supplier, a theft, a lend's `plea` and a
+        household's `purse`. Each transfer: (event id, tick, from, to, what `from` handed, what came back, how,
+        noticed)."""
+
+        GIVES = {"give_food": "food", "give_coin": "coin"}
+        FOOD_ASKS = {"ask_food": "gave", "ask_kin": "kin gave food"}
+        BUYS = ("trade", "buy_good", "haggle", "barter", "kin_good")
+
+        def __init__(self, events):
+            self.ev = events
+            self.n = 0
+            self.pairs = collections.defaultdict(list)
+
+        @staticmethod
+        def counts(side):
+            if not isinstance(side, dict):
+                return {}
+            out = {k: v for k, v in side.items() if k != "things" and type(v) is int and v > 0}
+            if side.get("things"):
+                out["things"] = list(side["things"])
+            return out
+
+        def transfer(self, e):
+            d, k = e.data, e.kind
+            if k == "deal":
+                if not d.get("ok") or type(d.get("from")) is not int or type(d.get("to")) is not int:
+                    return None
+                if "gives" in d:
+                    g, w = self.counts(d.get("gives")), self.counts(d.get("gets"))
+                else:
+                    g = {"food": d["food"]} if type(d.get("food")) is int and d["food"] > 0 else {}
+                    w = {"coin": d["coin"]} if type(d.get("coin")) is int and d["coin"] > 0 else {}
+                return (d["from"], d["to"], g, w, "deal") if g or w else None
+            if k in ("kept", "mended"):
+                moved = {g: n for g, n in (d.get("gives") or {}).items() if type(n) is int}
+                for r in d.get("payments", ()):
+                    x = self.ev[r].data if type(r) is int and 0 <= r < len(self.ev) else {}
+                    g = self.GIVES.get(x.get("action"))
+                    if g is not None and type(x.get("pays")) is int:
+                        moved[g] = moved.get(g, 0) - x["pays"]
+                moved = {g: n for g, n in moved.items() if n > 0}
+                to = d.get("to")
+                if to is None and type(d.get("breach")) is int and 0 <= d["breach"] < len(self.ev):
+                    to = self.ev[d["breach"]].data.get("to")
+                return (e.actor, to, moved, {}, k) if moved and type(to) is int else None
+            if k == "plea":
+                return (d["to"], e.actor, {"food": 1}, {}, "lent") \
+                    if d.get("yes") and d.get("rule") == "lend" and type(d.get("to")) is int else None
+            if k == "purse":
+                return (d["from"], e.actor, {"coin": d["coin"]}, {}, "gift") \
+                    if type(d.get("from")) is int and type(d.get("coin")) is int and d["coin"] > 0 else None
+            if k != "receipt" or not d.get("ok"):
+                return None
+            act, why, to = d.get("action"), d.get("why"), d.get("to")
+            if act == "steal":
+                return (d["victim"], e.actor, {"food": 1}, {}, "stole") if type(d.get("victim")) is int else None
+            if type(to) is not int:
+                return None
+            if act in self.GIVES and why in ("gave", "paid"):
+                g = self.GIVES[act]
+                return (e.actor, to, {g: d[g]}, {}, "gift") if type(d.get(g)) is int and d[g] > 0 else None
+            if self.FOOD_ASKS.get(act) == why:
+                return to, e.actor, {"food": 1}, {}, "gift"
+            if act == "buy_from" and why == "sold":
+                return to, e.actor, {"food": 1}, {}, "sold"
+            if act in self.BUYS and why in ("supplied", "bought good", "bought"):
+                goods = self.counts(d.get("goods"))
+                back = {"coin": d["coin"]} if type(d.get("coin")) is int and d["coin"] > 0 else \
+                    {"food": d["food"]} if act == "barter" and type(d.get("food")) is int and d["food"] > 0 else {}
+                if not goods:
+                    return (e.actor, to, back, {}, "supply") if back else None
+                return to, e.actor, goods, back, "deal"
+            return None
+
+        def sync(self, upto):
+            while self.n < min(upto, len(self.ev)):
+                e = self.ev[self.n]
+                x = self.transfer(e)
+                if x is not None and type(x[0]) is int and type(x[1]) is int and x[0] != x[1]:
+                    self.pairs[frozenset(x[:2])].append((e.id, e.tick, *x, bool(e.data.get("noticed"))))
+                self.n += 1
+
+        def between(self, me, other, before, after=-1, since=0):
+            """The transfers between `me` and `other` with event ids in (after, before) at tick `since` or later,
+            oldest first, as `me` knows them: (id, tick, what me handed, what other handed, how, me is from). A
+            theft `me` suffered unseen is no part of what it knows."""
+            self.sync(before)
+            out = []
+            for eid, tick, frm, to, gives, back, how, noticed in self.pairs.get(frozenset((me, other)), ()):
+                if eid <= after or eid >= before or tick < since:
+                    continue
+                if how == "stole" and frm == me and not noticed:
+                    continue
+                out.append((eid, tick, gives if frm == me else back, back if frm == me else gives, how, frm == me))
+            return out
+
+    class Modern(B.Checker):
+        """The sealed rules, with Engine 155's and 156's lines read and peeled first (see the module's docstring)."""
+
+        def __init__(self, log, cover_names=None):
+            super().__init__(log, cover_names)
+            from asiimov.sim_base import offer_side
+            self.offer_side = offer_side
+            self.ledger = Ledger(log.ev)
+            N = self.NM
+            self.rx = SimpleNamespace(
+                between=re.compile(r"(?P<head>Today|Yesterday) between you: (?P<items>.+?); nothing else changed "
+                                   r"hands\."),
+                heard=re.compile(rf"(?<= )You heard this already, from (?P<x>{N}) (?P<when>at \d\d:\d\d|yesterday|"
+                                 rf"on Day \d+)\."),
+                answer_to=re.compile(rf" You answer (?P<x>{N}) now\."),
+                kin=re.compile(r" They are your family and you share a home(?:; you have talked on (?:(?P<one>one) "
+                               r"day|(?P<n>\d+) days))?\."),
+                makers=re.compile(r"(?:^| )Makers: (?P<parts>[^.]+)\.(?=\s|$)"),
+                tithe=re.compile(r"(?:^| )At midnight the village chest takes (?P<r>\d+) in 100 of the coin you hold "
+                                 r"over (?P<f>\d+)\.(?=\s|$)"),
+                aim_line=re.compile(rf"^- (?P<n>{N}): (?P<do>.*) \(set (?P<when>today at \d\d:\d\d|yesterday|"
+                                    rf"on Day \d+)\)(?P<since>; since then: .*)?$"),
+                since=re.compile(r"; since then: (?P<items>.+?)(?=\)$|, and (?:[A-Z][^,]*?) is here with you\.$|"
+                                 r"\. [A-Z][^.]*? is not here; you could go and find them\.$|\.$|$)"),
+                life_here=re.compile(rf"^Here with you: (?P<list>.*?)(?: and (?P<more>\d+) others?)?\.$"),
+                here=re.compile(r"(?:^| )Here: (?P<list>.*?)\.(?= [A-Z]|$)"),
+                person=re.compile(rf"(?P<n>{N}) \((?P<role>[a-z]+)(?P<tags>(?:, [a-z ]+)*)\)"),
+                speaker=re.compile(rf"(?:^| )(?P<s>{N})(?: said to you: \"| asks you for | offers you )"),
+            )
+            self.notes = [(re.compile("^" + rx + "$"), fn) for rx, fn in self.modern_notes()] + self.notes
+
+        # ------------------------------------------------------------------------------ the prompt
+        def check(self, prompt, agent, kind, tick, idx):
+            dump = os.environ.get("C1_DUMP")
+            if dump:
+                self.dumped = getattr(self, "dumped", collections.Counter())
+                if self.dumped[kind] < 4:
+                    self.dumped[kind] += 1
+                    with open(dump, "a") as f:
+                        f.write(json.dumps({"kind": kind, "agent": agent, "tick": tick, "idx": idx,
+                                            "prompt": prompt}) + "\n")
+            if kind == "choose":
+                prompt = self.choose(prompt, agent, tick, idx)
+            elif getattr(self, "live", None) is not None:
+                self.goals(prompt, agent, {"agent": agent, "kind": kind, "tick": tick, "idx": idx})
+            return super().check(prompt, agent, kind, tick, idx)
+
+        def bad(self, cls, sub, line, ctx, why=""):
+            super().bad(cls, sub, line, ctx, why)
+            if sub == "unparsed" and isinstance(line, str):  # what no rule reads yet, by shape, for the next rule
+                k = (f"unparsed/{cls}", self.shape_of(line[:300]))
+                self.shapes[k] += 1
+                self.shape_sample.setdefault(k, {"agent": ctx.get("agent"), "kind": ctx.get("kind"),
+                                                 "tick": ctx.get("tick"), "idx": ctx.get("idx"), "text": line[:400]})
+
+        # ------------------------------------------------------------------------------ words of the ledger
+        def thing_kind(self, i):
+            live = self.live
+            x = live.thing(i) if live is not None and hasattr(live, "thing") else None
+            return (x or {}).get("kind", "thing")
+
+        def side_said(self, side):
+            words = {k: v for k, v in side.items() if k != "things"}
+            if side.get("things"):
+                words["things"] = [self.thing_kind(i) for i in side["things"]]
+            return self.offer_side(words)
+
+        def handed_said(self, x):
+            """A transfer as said to its `me` (plan 05's W1-W9 words: who handed whom what, and how)."""
+            _, _, mine, theirs, how, first = x
+            m = self.side_said(mine) if mine else ""
+            t = self.side_said(theirs) if theirs else ""
+            if how in ("kept", "mended"):
+                tail = " as promised" if how == "kept" else " you owed them" if first else " they owed you"
+                return f"you handed them {m}{tail}" if first else f"they handed you {t}{tail}"
+            if how == "lent":
+                return f"you lent them {m}" if first else f"they lent you {t}"
+            if how == "stole":
+                return f"they took {m} from you" if first else f"you took {t} from them"
+            if how == "sold":
+                return f"you sold them {m}" if first else f"they sold you {t}"
+            if how == "supply":
+                return f"you paid them {m} for supplies" if first else f"they paid you {t} for supplies"
+            if m and t:
+                if set(theirs) == {"coin"}:
+                    return f"you sold them {m} for {t}"
+                if set(mine) == {"coin"}:
+                    return f"you bought {t} from them for {m}"
+                return f"you traded them {m} for {t}"
+            return f"you gave them {m}" if m else f"they gave you {t}"
+
+        def items_said(self, moved, when):
+            shown = moved[-HANDED_SHOWN:]
+            more = len(moved) - len(shown)
+            return "; ".join(f"{self.handed_said(x)} ({when(x[1])})" for x in shown) + \
+                (f", and {more} more" if more else "")
+
+        # ------------------------------------------------------------------------------ F4: between you
+        def between_want(self, h, o, tick, idx):
+            """The pair's sentence as the log has it: their transfers on the later of today and yesterday that saw
+            any, the latest two with their time, then how many more; or "" for none."""
+            day = tick // TPD
+            moved = self.ledger.between(h, o, idx, since=max(0, day - 1) * TPD)
+            if not moved:
+                return ""
+            last = moved[-1][1] // TPD
+            moved = [x for x in moved if x[1] // TPD == last]
+            return (f"{'Today' if last == day else 'Yesterday'} between you: {self.items_said(moved, clock)}; "
+                    "nothing else changed hands.")
+
+        def between_peel(self, h, o, text, ctx, presence=True):
+            """Read the pair's 'between you' sentence in `text` (or its absence, where `presence`) and take it out."""
+            m = self.rx.between.search(text)
+            want = self.between_want(h, o, ctx["tick"], ctx["idx"]) if o is not None else ""
+            if m is None:
+                if want and presence:
+                    self.bad("between", "missing", text[:200], ctx, f"log: {want}")
+                elif presence and o is not None:
+                    self.ok("between")
+                return text
+            got = m.group(0)
+            self.cov["between/said"] += 1
+            self.cov["between/more"] += ", and " in m.group("items")
+            if o is None:
+                self.bad("between", "about_nobody", got, ctx, "said beside no one it can be about")
+            elif got == want:
+                self.ok("between")
+            elif not want:
+                self.bad("between", "no_transfer", got, ctx, "the log has nothing between them then")
+            elif got.split(" between you:")[0] != want.split(" between you:")[0]:
+                self.bad("between", "day", got, ctx, f"log: {want}")
+            else:
+                self.bad("between", "items", got, ctx, f"log: {want}")
+            return cut_out(text, m.start(), m.end())
+
+        # ------------------------------------------------------------------------------ F3a: since then
+        def since_want(self, h, who, after, tick, before):
+            moved = self.ledger.between(h, who, before, after=after)
+            return ("; since then: " + self.items_said(moved, lambda t: when_words(t, tick))) if moved else ""
+
+        def since_check(self, h, who, said, line, ctx, where, do=None, also_before=None):
+            """An aim's 'since then' against the transfers between the two after the life event that set it."""
+            held = next((x for x in self.log.aims.get(h, []) if x["who"] == who and (do is None or x["do"] == do)),
+                        None) if who is not None else None
+            if held is None:
+                if said:
+                    self.bad("since", "no_aim", line[:240], ctx, f"held: {self.log.aims.get(h, [])}")
+                return
+            self.cov[f"since/{where}"] += 1
+            self.cov[f"since/{where}_said"] += bool(said)
+            want = self.since_want(h, who, held["event"], ctx["tick"], ctx["idx"])
+            if said == want:
+                return self.ok("since")
+            if also_before is not None and said == self.since_want(h, who, held["event"], ctx["tick"], also_before):
+                return self.bad("since", "stale", line[:240], ctx, f"log now: {want or 'nothing'}")
+            self.bad("since", "missing" if not said else "stray" if not want else "differs", line[:240], ctx,
+                     f"log: {want or 'nothing'}")
+
+        def meaning(self, h, kind, body, ctx):
+            """ "# What I mean to do", each aim's 'since then' read and peeled (F3a), then the sealed block rule."""
+            out = []
+            for ln in body.split("\n"):
+                m = self.rx.aim_line.match(ln)
+                if m is None:
+                    out.append(ln)
+                    continue
+                self.since_check(h, self.log.ids[m.group("n")], m.group("since") or "", ln, ctx, "block",
+                                 do=m.group("do"))
+                out.append(ln[:m.start("since")] if m.group("since") else ln)
+            return super().meaning(h, kind, "\n".join(out), ctx)
+
+        # ------------------------------------------------------------------------------ the answer's tail
+        def tail(self, h, kind, body, ctx):
+            body = self.answer_to_peel(h, body, ctx)
+            if kind in ("answer", "decide"):
+                m = self.rx.speaker.search(body)
+                sp = self.log.ids[m.group("s")] if m else None
+                body = self.between_peel(h, sp, body, ctx, presence=kind == "answer" and sp is not None)
+            elif kind != "turn" and self.rx.between.search(body):  # a turn's own are its ledger lines' (life)
+                self.bad("between", "stray", self.rx.between.search(body).group(0), ctx, f"in a {kind} prompt")
+            if kind == "heard":
+                body = self.heard_peel(h, body, ctx)
+            body = self.unheld_peel(body)
+            return super().tail(h, kind, body, ctx)
+
+        def unheld_peel(self, body):
+            """Engine 155's words for a promise that held nothing within the hour (sim_twoway.TW_UNHELD, " That visit or
+            promise with X holds nothing (WHY); do not agree or promise to meet or bring anything."), said as the
+            sealed two-way rule knows them (" What X just promised you holds nothing: WHY."), which reads each against
+            the log's `unheld` and wants every one within the hour said (tw/unheld_not_in_log, tw/unheld_missing)."""
+            def old(m):
+                self.cov["tw/unheld_e155"] += 1
+                return f" What {m.group('x')} just promised you holds nothing: {m.group('why')}."
+            return re.sub(rf" That visit or promise with (?P<x>{self.NM}) holds nothing \((?P<why>[^()]+)\); do not agree "
+                          r"or promise to meet or bring anything\.", old, body)
+
+        def answer_to_peel(self, h, body, ctx):
+            """ "You answer NAME now." (Engine 146 on): the one answered is the one whose line or offer it is."""
+            m = self.rx.answer_to.search(body)
+            if m is None:
+                return body
+            sp = self.rx.speaker.search(body)
+            if sp is not None and sp.group("s") != m.group("x"):
+                self.bad("feel", "answer_who", m.group(0).strip(), ctx, f"the line is {sp.group('s')}'s")
+            return body[:m.start()] + " You answer them now." + body[m.end():]
+
+        def feel_gate(self, h, body, ctx):
+            body = self.answer_to_peel(h, body, ctx)
+            r = super().feel_gate(h, body, ctx)
+            self.gate_repeated(h, body, ctx)
+            return r
+
+        def gate_repeated(self, h, body, ctx):
+            """The gate's "Nothing changes hands in this talk." where the line answered was said more than once in
+            reach: the sealed rule wants the sentence only where one line can be the one answered, and a mind that
+            says one line many times (the fake model's "Here, take 3 coin", up to 11 times) left its absence unread.
+            Where every line it can be was read as plain talk before, the sentence is owed whichever it is
+            (Typed._plain_line), so its absence is feel/gate_missing, as the sealed rule has it for one line."""
+            L, i, t = self.log, ctx["idx"], ctx["tick"]
+            if B.FEEL_NOTHING in body or not L.talk_hands or not (self.feeler(h) or B.plain_all()):
+                return
+            m = re.search(rf"(?:^| )(?P<s>{self.NM}) said to you: \"(?P<q>.*?)\"(?:, and |\.)", body, re.S)
+            if not m:
+                return
+            sp, q = L.ids[m.group("s")], m.group("q")
+            lines = [e for e in (L.ev[j] for j in L.party.get(sp, ()) if j < i) if e.kind == "said"
+                     and e.data.get("with") == h and e.tick >= t - 2 * B.LIFE_OCCASION
+                     and e.data.get("text", "").replace('"', "'")[:len(q)] == q]
+            if len(lines) < 2:
+                return  # one line: the sealed rule's own
+            self.cov["feel/gate_repeated"] += 1
+            if all(any(r.id < i and r.actor == h and (r.data.get("read") or {}).get("act") in B.FEEL_PLAIN
+                       for r in L.hands.get(e.id, ())) for e in lines):
+                self.bad("feel", "gate_missing", m.group(0)[:200], ctx,
+                         f"each of the {len(lines)} lines it can answer was read as plain talk")
+
+        # ------------------------------------------------------------------------------ F6: heard this already
+        def heard_peel(self, h, body, ctx):
+            """ " You heard this already, from X WHEN.": X passed this claim to the listener before this telling,
+            aloud (a voiced pass in reach) or in the talk or told the held claim came in, at a time WHEN names; and
+            where a voiced pass came before, the sentence is there."""
+            L, i, t = self.log, ctx["idx"], ctx["tick"]
+            f = self.heard_facts(h, body, i)
+            m = self.rx.heard.search(body)
+            if f is None:
+                if m:
+                    self.bad("heard", "no_telling", m.group(0).strip(), ctx, "no voiced pass to answer")
+                    return cut_out(body, m.start(), m.end())
+                return body
+            spoken, came = f.spoken, f.came
+            self.cov["heard/after_line"] += f.after_line
+            self.cov["heard/turns"] += 1
+            if m is None:
+                if spoken:
+                    self.bad("heard", "missing", body[:200], ctx, f"spoken before by {sorted({L.names[x] for x, _ in spoken})}")
+                else:
+                    self.ok("heard")
+                return body
+            x, when = L.ids[m.group("x")], m.group("when")
+            ok = [(y, tk) for y, tk in spoken + came if y == x and heard_when(tk, t) == when]
+            self.cov["heard/said"] += 1
+            if ok:
+                self.ok("heard")
+                at = {y for y, tk in spoken + came if heard_when(tk, t) == when}
+                if len(at) > 1:  # A5: two tellers at one time, both true
+                    self.cov["heard/tie"] += 1
+                    self.note_info("heard_tie", m.group(0).strip(), ctx, f"tellers then: {sorted(L.names[y] for y in at)}")
+            elif any(y == x for y, _ in spoken + came):
+                self.bad("heard", "when", m.group(0).strip(), ctx,
+                         f"{m.group('x')} told it {sorted({heard_when(tk, t) for y, tk in spoken + came if y == x})}")
+            else:
+                self.bad("heard", "no_pass", m.group(0).strip(), ctx,
+                         f"told by {sorted({L.names[y] for y, _ in spoken + came})}")
+            return cut_out(body, m.start(), m.end())
+
+        def heard_facts(self, h, body, i):
+            """The tellings a heard turn's "heard this already" may name, or None where it answers no voiced pass:
+            a spoken pass before the line answered (sim_voice.heard_before reads up to it), and a claim the listener
+            holds from a talk or told other than this telling's (the voiced line's parents[1]) by the answer's time
+            (heard_again reads the claim as held then: a later talk of the same two, after the line, is one)."""
+            L = self.log
+            my = re.search(rf" (?P<y>{self.NM}) just said to you: \"", body)
+            vs = [(v, o) for v, o in L.voiced.get((L.ids[my.group("y")], h), []) if v < i] if my else []
+            if not vs:
+                return None
+            v, o = vs[-1]
+            par = L.ev[v].parents
+            told_in = par[1] if len(par) > 1 else None
+            spoken = [(x, L.ev[w].tick) for (x, hh), ws in L.voiced.items() if hh == h
+                      for w, oo in ws if oo == o and w < v and not L.ev[w].data.get("apart")]
+            got = [(eid, y) for (eid, oo, hops, y, relay) in L.recv.get(h, ())
+                   if oo == o and eid < i and eid != told_in and hops]
+            return SimpleNamespace(v=v, o=o, told_in=told_in, spoken=spoken,
+                                   came=[(y, L.ev[eid].tick) for eid, y in got],
+                                   after_line=any(eid > v for eid, _ in got))
+
+        # ------------------------------------------------------------------------------ the claim's quote
+        def cut_ok(self, q, text, hops):
+            """A quote cut at a sentence's end (claims.cut's CLEAN_CUT: a whole sentence within budget, no CUT
+            mark) is the line's own start, as a word-boundary cut with its mark is."""
+            if super().cut_ok(q, text, hops):
+                return True
+            base = text.replace('"', "'")
+            return bool(q) and q[-1] in ".!?" and base.startswith(q) and (len(base) == len(q) or base[len(q)] == " ")
+
+        # ------------------------------------------------------------------------------ the feel section
+        def feel_one(self, h, kind, lines, ctx, secs):
+            """ "About X: ..." of family (Engine 151): "They are your family and you share a home[; you have talked
+            on N days]." for X of the holder's family, and only for them; read, then said as the sealed rule knows."""
+            if lines and lines[0].startswith("About "):
+                L = self.log
+                ab = re.match(rf"^About (?P<x>{self.NM}): ", lines[0])
+                m = self.rx.kin.search(lines[0])
+                if ab is not None:
+                    x = L.ids[ab.group("x")]
+                    fam = L.family_of.get(x) is not None and L.family_of.get(x) == L.family_of.get(h) and x != h
+                    if m is not None:
+                        n = 1 if m.group("one") else int(m.group("n")) if m.group("n") else 0
+                        if not fam:
+                            self.bad("feel", "kin_not_family", lines[0][:200], ctx)
+                        else:
+                            self.ok("feel")
+                        lines = [lines[0][:m.start()] + " " + B.feel_known(n) + lines[0][m.end():]] + list(lines[1:])
+                    elif fam:
+                        self.bad("feel", "kin_missing", lines[0][:200], ctx, "they are of the holder's family")
+            return super().feel_one(h, kind, lines, ctx, secs)
+
+        # ------------------------------------------------------------------------------ make work real
+        def living(self, h, body, ctx):
+            self.economy(h, body, ctx)
+            self.here(h, body, ctx)
+            self.state_facts(h, body, ctx)
+            if ctx.get("kind") == "dawn" and "Food costs " not in body and not B.WORK_RX.search(body):
+                self.cov["work/dawn_no_economy"] += 1  # a dawn call says no economy line, for any trade (E151's
+                return None  # "Your family:" made the sealed presence rule read it as missing)
+            return super().living(h, body, ctx)
+
+        # ------------------------------------------------------------------------------ F5: makers and tithe
+        def economy(self, h, body, ctx):
+            L, live = self.log, self.live
+            if "Food costs " not in body or live is None:
+                return
+            key = (h, ctx["tick"], "economy", body)
+            if key in self.seen:
+                return
+            self.seen.add(key)
+            m = self.rx.makers.search(body)
+            want = self.makers_want(h)
+            if m is None:
+                if want:
+                    self.bad("makers", "missing", body[body.find("Food costs "):][:400], ctx, f"state: {want}")
+            else:
+                self.cov["makers/lines"] += 1
+                got = m.group(0).strip()
+                if got == want:
+                    self.ok("makers")
+                else:
+                    self.bad("makers", self.makers_why(got, want), got, ctx, f"state: {want or 'no makers'}")
+            m = self.rx.tithe.search(body)
+            stake = (L.ev[0].data.get("population", {}).get("stakes") or {}).get("tithe")
+            payer = L.role.get(h) not in ("child", "elder")
+            if m is None:
+                if stake and payer:
+                    self.bad("tithe", "missing", body[body.find("Food costs "):][:400], ctx, f"stake {stake}")
+                return
+            self.cov["tithe/lines"] += 1
+            if not stake:
+                self.bad("tithe", "no_stake", m.group(0).strip(), ctx, "the world has no tithe")
+            elif not payer:
+                self.bad("tithe", "not_a_payer", m.group(0).strip(), ctx, f"a {L.role.get(h)} pays no tithe")
+            elif (int(m.group("r")), int(m.group("f"))) != (stake.get("rate_pct"), stake.get("free")):
+                self.bad("tithe", "rate", m.group(0).strip(), ctx, f"stake {stake}")
+            else:
+                self.ok("tithe")
+
+        def makers_want(self, h):
+            """The Makers line from the world's state: each trade that makes a village good, its villagers now,
+            the holder first as "you", then by its affinity with them (highest first) and id, two a trade."""
+            st = self.live.state
+            goods = (st.get("stakes") or {}).get("goods") or {}
+            items = goods.get("items") if isinstance(goods, dict) else None
+            if not items:
+                g = self.live._goods() if hasattr(self.live, "_goods") else None
+                items = (g or {}).get("items")
+            if not items:
+                return ""
+            rel = st["agents"][h]["relationships"]
+            parts = []
+            for role in sorted({row["maker"] for row in items.values()}):
+                who = sorted((b for b in st["agents"] if b["role"] == role),
+                             key=lambda b: (b["id"] != h, -rel.get(str(b["id"]), {}).get("affinity", 0), b["id"]))
+                if not who:
+                    continue
+                names = ["you" if b["id"] == h else b["name"] for b in who[:MAKERS_SHOWN]]
+                more = len(who) - len(names)
+                listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + (", " if more else " and ") + names[-1]
+                parts.append(f"{role}s ({listed}" + (f" and {more} more" if more else "") + ")")
+            return f"Makers: {', '.join(parts)}." if parts else ""
+
+        def makers_why(self, got, want):
+            L = self.log
+            for part in re.finditer(r"(?P<role>[a-z]+)s \((?P<list>[^)]*)\)", got):
+                role = part.group("role")
+                for n in re.findall(self.NM, part.group("list")):
+                    if L.role.get(L.ids[n]) != role:
+                        return "not_a_maker"
+            return "trades" if re.sub(r" \([^)]*\)", "", got) != re.sub(r" \([^)]*\)", "", want) else \
+                "count" if re.sub(r"\D+", " ", got) != re.sub(r"\D+", " ", want) else "order"
+
+        # ------------------------------------------------------------------------------ who is here
+        def here(self, h, body, ctx):
+            """Who the prompt says is here, against who was at the place at the tick's start (the tick's
+            perception, Sim._occupancy): a turn's head names the first HERE_SHOWN and says how many more (Engine
+            156, HERE_SAID); the situation's Here: names some and says how many it leaves out."""
+            live, L = self.live, self.log
+            if live is None:
+                return
+            key = (h, ctx["tick"], "here", body[:600])
+            if key in self.seen:
+                return
+            self.seen.add(key)
+            a = live.state["agents"][h]
+            occ = getattr(live, "_occupancy", {}) or {}
+            present = [o for o in occ.get(a["place"], []) if o != h] if a["place"] is not None else []
+            first = body.split("\n")
+            life = next((ln for ln in first[:3] if ln.startswith("Here with you: ")), None)
+            if life is not None:
+                m = self.rx.life_here.match(life)
+                listed = [] if m.group("list") == "nobody" else [L.ids[x.group("n")] for x in self.rx.person.finditer(m.group("list"))]
+                more = int(m.group("more") or 0)
+                self.cov["here/life"] += 1
+                self.cov["here/life_more"] += bool(more)
+                if listed != present[:HERE_SHOWN] or more != max(0, len(present) - HERE_SHOWN):
+                    return self.bad("here", "life", life[:240], ctx,
+                                    f"state: {len(present)} here, {[L.names[o] for o in present[:HERE_SHOWN]]}")
+                return self.ok("here")
+            m = self.rx.here.search(first[0])
+            if m is None:
+                return
+            text = m.group("list")
+            self.cov["here/situation"] += 1
+            crowd = re.fullmatch(r"(?P<n>\d+) people", text)
+            if text == "nobody":
+                listed, omitted = [], 0
+            elif crowd:
+                listed, omitted = [], int(crowd.group("n"))
+            else:
+                mm = re.match(r"^(?P<list>.*?)(?: and (?P<n>\d+) others)?$", text)
+                labels = list(self.rx.person.finditer(mm.group("list")))
+                anon = re.findall(r"#(\d+) \(", mm.group("list"))
+                listed = [L.ids[x.group("n")] for x in labels] or [int(x) for x in anon]
+                omitted = int(mm.group("n") or 0)
+            self.cov["here/situation_cut"] += bool(omitted)
+            if any(o not in present for o in listed) or len(listed) + omitted != len(present) \
+                    or listed != sorted(listed):
+                return self.bad("here", "situation", m.group(0).strip()[:240], ctx,
+                                f"state: {len(present)} here: {[L.names[o] for o in present][:14]}")
+            self.ok("here")
+
+        # ------------------------------------------------------------------------------ the Now's state facts
+        def good_of_word(self, w):
+            """food, coin, or the good a count's word names ("hoe", "hoes", "wood", "remedies")."""
+            from asiimov.goods import GOODS
+            if w in ("food", "coin"):
+                return w
+            for g, r in GOODS.items():
+                if w in (g, r["words"]["one"].split(" ", 1)[1], r["words"]["many"].split(" ", 1)[1]):
+                    return g
+            return None
+
+        def state_facts(self, h, body, ctx):
+            """The Now section's facts of the world's state at the prompt's tick (Checker.live, as the sealed tool's
+            v4-5 reads hunger): where the holder is, its hunger and what it carries, the food price, the market's
+            stock and prices and the village goods' prices, and the sickness of the holder, its family and those it
+            heard of (sim.py _situation and _current_concerns; sim_living's head and _life_sick_status)."""
+            live, L = self.live, self.log
+            if live is None:
+                return
+            key = (h, ctx["tick"], ctx["kind"], "state", hash(body))
+            if key in self.seen:
+                return
+            self.seen.add(key)
+            st, a = live.state, live.state["agents"][h]
+            inv = a["inv"]
+
+            def fact(ok, sub, text, why=""):
+                return self.ok("state") if ok else self.bad("state", sub, text.strip()[:240], ctx, why)
+            m = re.search(r"(?:^| )You are at (?P<p>[a-z_0-9]+|None)\.", body)
+            if m and m.group("p") == "None" and a["place"] is None:
+                # sim_talk._decide_prompt: "You are at {t['place']}." with the raw place (KNOWN["decide_at_none"])
+                self.bad("known", "decide_at_none", m.group(0).strip(), ctx,
+                         "out in the open" if not a.get("route") else f"on the way to {a['route'].get('to')}")
+            elif m:
+                fact(a["place"] == m.group("p"), "place", m.group(0), f"state: at {a['place']}")
+            m = re.search(r"(?:^| )You are on your way to the (?P<p>[a-z_0-9]+)\.", body)
+            if m:
+                fact(a["place"] is None and (a.get("route") or {}).get("to") == m.group("p"), "place", m.group(0),
+                     f"state: at {a['place']}, route {a.get('route')}")
+            if "You are out in the open, between places." in body:
+                fact(a["place"] is None and not a.get("route"), "place", "You are out in the open, between places.",
+                     f"state: at {a['place']}")
+            m = re.search(r"(?:^| )Hunger (?P<n>\d+)/1000\.", body)
+            if m:
+                fact(int(m.group("n")) == a["needs"]["hunger"], "hunger", m.group(0),
+                     f"state: {a['needs']['hunger']}")
+            for m in re.finditer(r"(?:^| )You carry (?P<x>[^.\n]+)\.", body):
+                for part in re.split(r", | and ", m.group("x")):
+                    mm = re.fullmatch(r"(?P<n>\d+) (?P<w>[a-z]+)", part)
+                    if mm is None:
+                        continue  # a thing in hand ("a flower"), read by the sealed things rules
+                    g = self.good_of_word(mm.group("w"))
+                    if g is None:
+                        self.bad("state", "unparsed", m.group(0).strip(), ctx)
+                        continue
+                    fact(inv.get(g, 0) == int(mm.group("n")), "carry", m.group(0), f"state: {g} {inv.get(g, 0)}")
+            m = re.search(r"(?:^| )Food costs (?P<p>\d+) coin", body)
+            if m and hasattr(live, "_price"):
+                fact(int(m.group("p")) == live._price(), "price", m.group(0), f"state: {live._price()}")
+            m = re.search(r" The market has (?P<x>[^.]+)\.", body)
+            if m:
+                for part in m.group("x").split(", "):
+                    mm = re.fullmatch(r"(?P<n>\d+) (?P<w>[a-z]+) at (?P<p>\d+) coin", part)
+                    g = self.good_of_word(mm.group("w")) if mm else None
+                    if g is None:
+                        self.bad("state", "unparsed", m.group(0).strip(), ctx)
+                        continue
+                    if g == "food":
+                        got = (st.get("market_food"), live._price())
+                    else:
+                        got = ((st.get("goods_stall") or {}).get(g, {}).get("stock"), live._good_price(g))
+                    fact(got == (int(mm.group("n")), int(mm.group("p"))), "market", part, f"state: {got}")
+            m = re.search(r"(?:^| )Village goods prices: (?P<x>.+?)(?: As a |$|\n| Makers: )", body)
+            if m:
+                for mm in re.finditer(r"(?:^|, )(?P<g>[a-z]+) (?P<p>\d+) coin \(", m.group("x")):
+                    g = mm.group("g")
+                    fact(hasattr(live, "_good_price") and live._good_price(g) == int(mm.group("p")), "goods_price",
+                         mm.group(0).lstrip(", "), f"state: {live._good_price(g) if hasattr(live, '_good_price') else '?'}")
+            m = re.search(rf"(?:^| )(?P<n>{self.NM}) \((?P<role>[a-z]+)(?P<kin>, your family)?\) is here with you\. They "
+                          rf"carry (?P<f>food|no food)\.(?P<hu> They look hungry\.)?", body)
+            if m and hasattr(live, "_talk_params"):  # the decide call's two facts it sees of the speaker (_decide)
+                sp = st["agents"][L.ids[m.group("n")]]
+                kin = sp["id"] in st["families"][a["family"]]["members"]
+                want = (sp["role"], kin, "food" if sp["inv"]["food"] > 0 else "no food",
+                        sp["needs"]["hunger"] >= live._talk_params()["hungry_at"])
+                fact((m.group("role"), bool(m.group("kin")), m.group("f"), bool(m.group("hu"))) == want, "seen",
+                     m.group(0), f"state: {want}")
+            m = re.search(r"(?:^|(?<=\s))Your family: (?P<x>[^.\n]+)\.", body)
+            if m:  # the view's kin: every other member of the family, in its order (Sim._view)
+                fam = [x for x in st["families"][a["family"]]["members"] if x != h]
+                said = []
+                for part in ([] if m.group("x") == "none" else m.group("x").split(", ")):
+                    mm = re.fullmatch(rf"(?P<n>{self.NM})(?: \(#(?P<id>\d+)\))?", part)
+                    if mm is None or mm.group("id") and int(mm.group("id")) != L.ids[mm.group("n")]:
+                        said = None
+                        break
+                    said.append(L.ids[mm.group("n")])
+                fact(said == fam, "family", m.group(0), f"state: {[L.names[x] for x in fam]}")
+            self.sick_facts(h, body, ctx, fact)
+
+        def sick_facts(self, h, body, ctx, fact):
+            """Sickness in the Now: the holder's own, its family's, the news it holds (Sim._current_concerns) and
+            the recovery words of a living turn's head (_life_sick_status)."""
+            live, L = self.live, self.log
+            sk = live.state.get("sick") or {}
+            ill, dosed = sk.get("ill", {}), sk.get("dosed", {})
+            ag = live.state["agents"]
+            m = re.search(r"(?:^| )You are sick \((?P<w>already took a remedy, still recovering|a remedy helps you recover "
+                          r"sooner)\)\.", body)
+            if m:
+                fact(str(h) in ill and (str(h) in dosed) == m.group("w").startswith("already"), "sick_self",
+                     m.group(0), f"state: ill {str(h) in ill}, dosed {str(h) in dosed}")
+            m = re.search(rf"(?:^| )(?P<x>{self.NM}(?:, {self.NM})*) in your family (?:is|are) sick \((?P<w>a remedy helps "
+                          rf"them recover sooner|already took a remedy, still recovering)\)\.", body)
+            if m:
+                fam = [x for x in live.state["families"][ag[h]["family"]]["members"] if x != h and str(x) in ill]
+                said = [L.ids[n] for n in re.findall(self.NM, m.group("x"))]
+                needs = any(str(x) not in dosed for x in fam)
+                fact(said == fam and needs == m.group("w").startswith("a remedy") and str(h) not in ill, "sick_family",
+                     m.group(0), f"state: ill of the family {[L.names[x] for x in fam]}")
+            m = re.search(rf"(?:^| )You heard (?P<x>{self.NM}(?:, {self.NM})*) (?:is|are) sick\.", body)
+            if m:
+                news = (sk.get("news") or {}).get(str(h), {})
+                want = [int(k) for k in sorted(news, key=int) if k in ill and int(k) != h][:2]
+                said = [L.ids[n] for n in re.findall(self.NM, m.group("x"))]
+                fact(said == want, "sick_news", m.group(0), f"state: {[L.names[x] for x in want]}")
+            for m in re.finditer(rf"(?:^| )(?:Your recovery|(?P<x>{self.NM}) \(your family\)): (?P<w>[a-z0-9 ,]+)\.", body):
+                x = L.ids[m.group("x")] if m.group("x") else h
+                words = self.sick_words(x, ctx["idx"] - 1, ctx["tick"])
+                fact(m.group("w") in words - {""}, "sick_status", m.group(0), f"log: {sorted(words)}")
+
+        def goals(self, prompt, h, ctx):
+            """ "# Today's plan" and "# My intentions" (memory.render_files' goals, never read by the sealed tool):
+            the plan's blocks and the intent's steps the holder holds in the world's state."""
+            for sec in re.split(r"\n\n(?=# )", prompt):
+                head, _, body = sec.partition("\n")
+                if head == "# Today's plan":
+                    plan, _, it = body.partition("# My intentions\n")  # a clip (memory._clip) kept no blank line
+                    self.plan_section(h, plan, ctx)
+                    if it:
+                        self.intent_section(h, it, ctx)
+                elif head == "# My intentions":
+                    self.intent_section(h, body, ctx)
+
+        def plan_section(self, h, body, ctx):
+            """Each "- ACTIVITY HH:00-HH:00" is a block of the holder's plan, in order; a goals section over its
+            budget keeps its tail lines (memory._clip), so the lines said are the plan's last ones."""
+            plan = self.live.state["agents"][h]["plan"]
+            want = [f"- {b['activity']} {b['start_h']:02d}:00-{b['end_h']:02d}:00" for b in plan]
+            got = [x for x in body.split("\n") if x]
+            if got == want or got and want[len(want) - len(got):] == got:
+                self.cov["state/plan_clipped"] += got != want
+                return self.ok("state")
+            self.bad("state", "plan", "\n".join(got)[:300], ctx, f"state: {want[:4]}")
+
+        def intent_section(self, h, body, ctx):
+            """ "- GOAL: now STEP[; then STEP, ...]": the holder's intent in the world's state, from its step under
+            way (memory.render_intent), its targets by name, with or without their ids."""
+            it, got, L = self.live.state["agents"][h].get("intent"), body.strip(), self.log
+            if not it or it["i"] >= len(it["steps"]):
+                return self.bad("state", "intent_none", got[:300], ctx, "no intent under way") if got else None
+            wants = []
+            for named in (False, True):
+                desc = [s["do"].replace("_", " ") + (f" {L.names[s['target']]}" + ("" if named else f" (#{s['target']})")
+                                                       if s["target"] is not None else "") for s in it["steps"][it["i"]:]]
+                wants.append(f"- {it['goal']}: now {desc[0]}" + (f"; then {', '.join(desc[1:])}" if desc[1:] else ""))
+            if got in wants:
+                return self.ok("state")
+            self.bad("state", "intent", got[:300], ctx, f"state: {wants[0][:200]}")
+
+        def relnote(self, h, line, ctx):
+            """ "- X: affinity A[, never met][, note]" (# People I know, and a decide call's one line): A is the
+            holder's record of X in the world's state (memory._relationship_lines), and a record of X is held; the
+            sealed rule reads the tag and the note, never the number."""
+            m = re.match(rf"^- (?P<n>{self.NM})(?: \(#\d+\))?: affinity (?P<a>-?\d+)(?:,|$)", line)
+            live = getattr(self, "live", None)
+            if m is not None and live is not None and m.group("n") in self.log.ids:
+                rel = live.state["agents"][h]["relationships"].get(str(self.log.ids[m.group("n")]))
+                if rel is None:
+                    self.bad("state", "affinity_none", line[:200], ctx, "the holder keeps no record of them")
+                elif rel["affinity"] != int(m.group("a")):
+                    self.bad("state", "affinity", line[:200], ctx, f"state: affinity {rel['affinity']}")
+                else:
+                    self.ok("state")
+            return super().relnote(h, line, ctx)
+
+        # ------------------------------------------------------------------------------ a turn's Now
+        def life(self, h, kind, body, ctx):
+            """A turn's Now: each ledger line's 'between you' (F4) and the Why line's 'since then' (F3a) read
+            and peeled, new reasons read (sick kin, a good lacking for work), then the sealed rule."""
+            if kind != "turn":
+                return super().life(h, kind, body, ctx)
+            L, N = self.log, self.NM
+            lines = body.split("\n")
+            a = next((j for j, ln in enumerate(lines) if ln.startswith("Right now: ")), None)
+            b = next((j for j, ln in enumerate(lines) if ln.startswith("Why it is your turn: ")), None)
+            if a is None or b is None or b < a:
+                return super().life(h, kind, body, ctx)
+            why = lines[b]
+            who = self.turn_who(why)
+            seen_between = False
+            for j in range(a + 1, b):
+                ln = lines[j]
+                mb = self.rx.between.match(ln)
+                if mb is None:
+                    continue
+                rest = ln[mb.end():].lstrip(" ")
+                mo = re.search(N, rest)
+                o = L.ids[mo.group(0)] if mo else who
+                if o != who:
+                    self.bad("between", "not_the_turns", ln[:240], ctx, f"the turn is about {L.names.get(who)}")
+                seen_between |= o == who
+                lines[j] = self.between_peel(h, o, ln, ctx, presence=False)
+                if not lines[j]:
+                    lines[j] = None
+            if who is not None and not seen_between:
+                want = self.between_want(h, who, ctx["tick"], ctx["idx"])
+                if want:
+                    self.bad("between", "missing", why[:200], ctx, f"log: {want}")
+                else:
+                    self.ok("between")
+            elif who is not None:
+                self.cov["between/turn"] += 1
+            lines[b] = self.why_peel(h, why, who, ctx)
+            return super().life(h, kind, "\n".join(x for x in lines if x is not None), ctx)
+
+        def want_turn(self, h, why, here, awake, ms, ctx):
+            hook = self.__dict__.pop("_hook", None)  # an Engine 152 reason, said to the sealed rule as a stand-in
+            if hook is None:
+                return super().want_turn(h, why, here, awake, ms, ctx)
+            return self.want_hook(h, *hook, here, awake, ctx)
+
+        def turn_who(self, why):
+            """Whom a turn is about, by its Why line, for the forms that name them first (else None)."""
+            N = self.NM
+            for pat in (rf"^Why it is your turn: (?P<s>{N}) said to you: ",
+                        rf"^Why it is your turn: you set out to find (?P<s>{N}), ",
+                        rf"^Why it is your turn: (?P<s>{N}) is here with you, a moment you were waiting for",
+                        rf"^Why it is your turn: (?P<s>{N}) promised (?:you |to come and find you)",
+                        rf"^Why it is your turn: you owe (?P<s>{N}) ",
+                        rf"^Why it is your turn: about (?P<s>{N}), you meant to: ",
+                        rf"^Why it is your turn: (?P<s>{N}), whom you ",
+                        rf"^Why it is your turn: (?P<s>{N}) of your family is ",
+                        rf"^Why it is your turn: you promised (?:to come and find )?(?P<s>{N})"):
+                m = re.match(pat, why)
+                if m:
+                    return self.log.ids[m.group("s")]
+            for pat in B.FEEL_CAUSE.values():
+                m = re.match(r"^Why it is your turn: " + pat.format(w=rf"(?P<s>{N})"), why)
+                if m:
+                    return self.log.ids[m.group("s")]
+            return None
+
+        def why_peel(self, h, why, who, ctx):
+            """The Why line's 'since then' (an aim's trigger; an arrival's or a moment's 'you meant to'), read and
+            taken out; a reason Engine 152 added (sick kin with no remedy, a good lacking for work) read here,
+            and None returned for it (the sealed rule has no such reason)."""
+            L, i = self.log, ctx["idx"]
+            ma = re.match(rf"^Why it is your turn: about (?P<s>{self.NM}), you meant to: (?P<d>.*) \(set (?:today at "
+                          rf"\d\d:\d\d|yesterday|on Day \d+)\)(?P<rest>.*)$", why)
+            mm = re.search(r"\(you meant to: (?P<d>.*?)(?P<since>; since then: .*)?\)\.$", why) if ma is None else None
+            if ma:  # an aim's trigger (Living's "aim" want): its since then is the trigger's, said whether or not empty
+                rest = ma.group("rest")
+                end = re.search(r"(?:, and [A-Z][^,;]*? is here with you|\. [A-Z][^.;]*? is not here; you could go and "
+                                r"find them)?\.$", rest)
+                said = rest[:end.start()] if end else rest
+                if end is None or said and not said.startswith("; since then: "):
+                    self.bad("since", "unparsed", why[:240], ctx)
+                else:
+                    trig = [e for e in L.evs(ctx["tick"], i, ("trigger",)) if e.actor == h]
+                    self.since_check(h, L.ids[ma.group("s")], said, why, ctx, "why", do=ma.group("d"),
+                                     also_before=trig[-1].id if trig else None)
+                    why = why[:ma.start("rest")] + rest[end.start():]
+            elif mm:  # an arrival's or a moment's "(you meant to: ...)", where it is an aim held about them
+                self.since_check(h, who, mm.group("since") or "", why, ctx, "meant", do=mm.group("d"))
+                if mm.group("since"):
+                    why = why[:mm.start("since")] + why[mm.end("since"):]
+            elif "; since then: " in why:
+                self.bad("since", "unparsed", why[:240], ctx)
+            ms = re.match(rf"^Why it is your turn: (?P<s>{self.NM}) of your family is sick and your household has no "
+                          rf"remedy(?P<w>, and (?P=s) is here with you|\. (?P=s) is not here; you could go and find "
+                          rf"them)\.$", why)
+            ml = re.match(r"^Why it is your turn: you lack (?P<g>[a-z]+) for work and are working at half pace; people "
+                          r"here may help or trade\.$", why)
+            if ms:  # read by want_hook: its where as the sealed rule reads a wanting turn's, its trigger, its state
+                self._hook = (why, ms, None)
+                return f"Why it is your turn: {ms.group('s')} of your family is hungry and has no food{ms.group('w')}."
+            if ml:
+                self._hook = (why, None, ml)
+                return "Why it is your turn: you feel lonely."
+            return why
+
+        def want_where(self, h, who, name, w, here, awake):
+            """A wanting turn's where (", and S is here with you" or ". S is not here; you could go and find them"),
+            which Sim._where says from the tick's perception, read by the sealed rule's own test (Checker.want_turn):
+            here only where S is in the Here-with-you list (or the list is cut, or S is a player's body in reach),
+            not here only where S is not awake in it. None where it holds, else why not."""
+            L, live = self.log, self.live
+            listed = re.search(rf"{re.escape(name)} \(", here) is not None
+            said_here = w.startswith(", and")
+            if who in L.held and live is not None:
+                a_, o_ = live.state["agents"][h], live.state["agents"][who]
+                if said_here != (listed or o_["place"] is not None and o_["place"] == a_["place"] or live._near(a_, o_)):
+                    return f"the body is {'not ' if said_here else ''}in reach"
+            elif who in awake and not said_here or said_here and not (listed or who in L.held or here.count("(") >= 12):
+                return here[:160]
+            return None
+
+        def want_hook(self, h, why, ms, ml, here, awake, ctx):
+            """Engine 152's Day-1 hooks as a wanting turn's reason: the trigger the log filed for it, where the one
+            it is about is (sick kin), and the state it stands on (a sick member of the family not dosed, no remedy
+            in the household; or a good the holder's trade needs, none held). Returns whom the turn is about."""
+            L, live, t, i = self.log, self.live, ctx["tick"], ctx["idx"]
+            trs = [e for e in L.evs(t, i, ("trigger",)) if e.actor == h and e.data.get("when") == "want"]
+            e = trs[-1] if trs else None
+            kind = "sick_kin" if ms else "lack_good"
+            who = L.ids[ms.group("s")] if ms else None
+            self.cov[f"life/want_{kind}"] += 1
+            if e is None:
+                self.bad("life", "want_no_trigger", why[:240], ctx)
+                return who
+            if ms:
+                if e.data.get("who") != who or not str(e.data.get("key", "")).endswith(f":{who}"):
+                    self.bad("life", "want_differs", why[:240], ctx, f"log: {e.data}")
+                    return who
+                where = self.want_where(h, who, ms.group("s"), ms.group("w"), here, awake)
+                if where is not None:
+                    self.bad("life", "want_where", why[:240], ctx, where)
+                    return who
+                if live is not None:
+                    st, ag = live.state, live.state["agents"]
+                    sk = st.get("sick", {})
+                    fam = st["families"][ag[h]["family"]]["members"]
+                    rem = [g for g, r in (live._goods() or {}).get("items", {}).items() if r.get("use") == "sick"]
+                    if who not in fam or str(who) not in sk.get("ill", {}) or str(who) in sk.get("dosed", {}):
+                        self.bad("life", "want_state", why[:240], ctx, f"{L.names[who]} is not sick, undosed kin")
+                        return who
+                    if any(ag[x]["inv"].get(g, 0) > 0 for x in fam for g in rem):
+                        self.bad("life", "want_state", why[:240], ctx, "the household holds a remedy")
+                        return who
+            else:
+                g = self.good_of_bare(ml.group("g"))
+                if e.data.get("who") is not None or not str(e.data.get("key", "")).endswith(":" + g):
+                    self.bad("life", "want_differs", why[:240], ctx, f"log: {e.data}")
+                    return who
+                if live is not None and live.state["agents"][h]["inv"].get(g, 0) > 0:
+                    self.bad("life", "want_state", why[:240], ctx, f"it holds {ml.group('g')}")
+                    return who
+            self.ok("life")
+            return who
+
+        def good_of_bare(self, word):
+            from asiimov.goods import GOODS
+            return next((g for g, r in GOODS.items() if r["words"]["bare"] == word), word)
+
+        # ------------------------------------------------------------------------------ the choose call
+        def choose(self, prompt, h, tick, idx):
+            """The goods `choose` call's Now (never read by the sealed tool, which wrapped no sim_choose prompt):
+            its clock, what the holder holds, the good's price, its makers, the stall, the family's holdings.
+            Returns the prompt with its clock said as every other prompt says it, for the sealed rules."""
+            L, live = self.log, self.live
+            ctx = {"agent": h, "kind": "choose", "tick": tick, "idx": idx}
+            head, sep, rest = prompt.partition("# Now (choose)\n")
+            if not sep:
+                return prompt
+            body = rest.split("\n\n# ", 1)[0]
+            lines = body.split("\n")
+            m = re.match(r"^Day (\d+), (\d\d):(\d\d)\.$", lines[0])
+            right = f"Day {tick // TPD + 1}, {clock(tick)}."
+            if m is None:
+                self.bad("choose", "unparsed", lines[0], ctx)
+            elif lines[0] == right:
+                self.ok("now")
+            elif (int(m.group(1)), int(m.group(2)), m.group(3)) == (tick // TPD, (tick % TPD) * 10 // 60, "00"):
+                # sim_choose._choose_situation: "Day {tick // TICKS_PER_DAY}, {hour}:00." - the day counted from 0
+                # and the minutes dropped, where every other prompt says "Day 1, 03:10." (KNOWN["choose_clock"])
+                self.bad("known", "choose_clock", lines[0], ctx, f"built at {right}")
+            else:
+                self.bad("now", "clock", lines[0], ctx, f"built at {right}")
+            if live is not None:
+                self.choose_facts(h, lines[1:], ctx)
+            return head + sep + right + rest[len(lines[0]):]
+
+        def choose_facts(self, h, lines, ctx):
+            live, L = self.live, self.log
+            st, ag = live.state, live.state["agents"]
+            a = ag[h]
+            for ln in lines:
+                m = re.match(r"^You hold (\d+) coin and (\d+) food\.$", ln)
+                if m:
+                    ok = (int(m.group(1)), int(m.group(2))) == (a["inv"]["coin"], a["inv"]["food"])
+                    self.ok("choose") if ok else self.bad("choose", "holds", ln, ctx,
+                                                          f"state: {a['inv']['coin']} coin, {a['inv']['food']} food")
+                    continue
+                m = re.match(r"^One unit of (?P<g>[a-z]+) costs (?P<p>\d+) coin in the village today\.$", ln)
+                if m:
+                    g = self.good_of_bare(m.group("g"))
+                    p = live._good_price(g) if hasattr(live, "_good_price") else None
+                    self.ok("choose") if p is None or int(m.group("p")) == p else \
+                        self.bad("choose", "price", ln, ctx, f"state: {p}")
+                    continue
+                m = re.match(rf"^- (?P<n>{self.NM}) \((?P<role>[a-z]+)\), ", ln)
+                if m:
+                    o = L.ids[m.group("n")]
+                    if L.role.get(o) != m.group("role") or L.family_of.get(o) == L.family_of.get(h) or o == h:
+                        self.bad("choose", "maker", ln, ctx, f"a {L.role.get(o)}, family {L.family_of.get(o)}")
+                    else:
+                        self.ok("choose")
+                    continue
+                m = re.match(r"^In your family: (?P<x>.+)\.$", ln)
+                if m:
+                    for part in m.group("x").split("; "):
+                        mm = re.match(rf"^(?P<n>{self.NM}) holds (?P<k>\d+) (?P<w>.+)$", part)
+                        g = self.good_of_bare(re.sub(r"s$", "", mm.group("w"))) if mm else None
+                        if mm is None or ag[L.ids[mm.group("n")]]["inv"].get(g, ag[L.ids[mm.group("n")]]["inv"].get(
+                                self.good_of_bare(mm.group("w")), -1)) != int(mm.group("k")):
+                            self.bad("choose", "family_holds", part, ctx)
+                        else:
+                            self.ok("choose")
+                    continue
+                m = re.match(r"^Food in your family: (?P<x>.+)\.$", ln)
+                if m:
+                    for part in m.group("x").split("; "):
+                        mm = re.match(rf"^(?P<n>{self.NM}) has (?P<k>\d+)$", part)
+                        if mm is None or ag[L.ids[mm.group("n")]]["inv"]["food"] != int(mm.group("k")):
+                            self.bad("choose", "family_food", part, ctx)
+                        else:
+                            self.ok("choose")
+
+        # ------------------------------------------------------------------------------ notes, E128 to E156
+        def modern_notes(self):
+            """Note shapes engines 128 to 156 added, each read against its cause in the log."""
+            N = self.NM
+            A, B_ = f"(?P<a>{N})", f"(?P<b>{N})"
+            PL = rf"(?P<pl>at home|at {N}'s home|out in the open)"  # sim_talk._note_place's home and open words
+            ST = r"\((?P<st>[a-z0-9 ,]+)\)"  # sim_sickness._sick_status
+            return [
+                # E151 (sim_claims._note_pass_teller): the teller's own note of a pass, with the listener's role
+                (rf"told (?P<x>{N}) \((?P<role>[a-z]+)\): (?P<c>.+)", self.n_told_pass),
+                # sim_talk._meet and Talk's talk notes at a home or in the open (the sealed rules read "at the X")
+                (rf"went to see {B_} {PL}", self.n_meet_out_at),
+                (rf"{A} came to see me {PL}", self.n_meet_in_at),
+                (rf"talked with {B_} {PL}", self.n_talk_at),
+                # sim_economy._note_tool_spent: a wearing good used up at work
+                (r"my (?P<w>[a-z]+) wore out while working", self.n_worn),
+                # sim_sickness: a dose, as its giver, its household, those near and the sick one have it, with the
+                # sickness's status then; the news of it with its status; a remedy handed over, as those near saw it
+                (rf"gave {B_} my remedy for the sickness {ST}", self.n_dose_gave_st),
+                (rf"{A} took (?:a remedy|(?P<m>{N})'s remedy) {ST}", self.n_dose_kin),
+                (rf"saw {A} take (?:a remedy|(?P<m>{N})'s remedy) {ST}", self.n_dose_seen),
+                (rf"recovering from sickness {ST}", self.n_dose_self),
+                (rf"heard from {A} that {B_} is sick {ST}", self.n_heard_sick_st),
+                (rf"saw {B_} get a remedy from {A} \((?P<r>{N}) (?P<d>[a-z0-9 ,]+)\)", self.n_remedy_seen_trade),
+                (rf"saw {A} give {B_} a remedy \((?P<r>{N}) (?P<d>[a-z0-9 ,]+)\)", self.n_remedy_seen_gift),
+            ]
+
+        # the place words of a note (sim_talk._note_place), from the world's homes
+        def place_said(self, place, viewer, other=None):
+            from asiimov.interpret import PLACE_WORDS
+            if not place:
+                return "out in the open"
+            if place in PLACE_WORDS:
+                return f"at {PLACE_WORDS[place]}"
+            homes = self.homes()
+            if place == homes.get(viewer):
+                return "at home"
+            if other is not None and place == homes.get(other):
+                return f"at {self.log.names[other]}'s home"
+            owner = next((x for x in sorted(homes) if homes[x] == place), None)
+            return f"at {self.log.names[owner]}'s home" if owner is not None else f"at the {place}"
+
+        def homes(self):
+            if self.live is not None:
+                return {a["id"]: a["home"] for a in self.live.state["agents"]}
+            pop = self.log.ev[0].data["population"]
+            return {m: f["home"] for f in pop["families"] for m in f["members"] if "home" in f}
+
+        def n_meet_out_at(self, h, t, i, m):
+            b = self._id(m, "b")
+            return None if self._find(t, i, ("meet",), lambda e: e.actor == h and e.data.get("with") == b
+                                      and self.place_said(e.data.get("place"), h, b) == m.group("pl")) else "no meet"
+
+        def n_meet_in_at(self, h, t, i, m):
+            a = self._id(m, "a")
+            return None if self._find(t, i, ("meet",), lambda e: e.actor == a and e.data.get("with") == h
+                                      and self.place_said(e.data.get("place"), h, a) == m.group("pl")) else "no meet"
+
+        def n_talk_at(self, h, t, i, m):
+            b = self._id(m, "b")
+            return None if self._find(t, i, ("talk",), lambda e: {e.actor, e.data.get("with")} == {h, b}
+                                      and self.place_said(e.data.get("place"), h, b) == m.group("pl")) else "no talk"
+
+        def n_worn(self, h, t, i, m):
+            from asiimov.goods import GOODS
+
+            def ok(e):
+                g = list((e.data.get("goods") or {}).items())
+                return e.actor == h and e.data.get("on") == "worn" and len(g) == 1 and g[0][1] == 1 \
+                    and g[0][0] in GOODS and GOODS[g[0][0]]["words"]["one"][2:] == m.group("w")
+            return None if self._find(t, i, ("spent",), ok) else "no tool worn out"
+
+        # the sickness as the log has it (sim_sickness): ill from a `sick` for the stake's days, a dose's `spent`
+        # making it well cure_days sooner, over at its `recover`
+        def sick_sync(self, upto):
+            L, sk = self.log, self.__dict__.setdefault("sk", SimpleNamespace(n=0, by=collections.defaultdict(list)))
+            while sk.n < min(upto, len(L.ev)):
+                e = L.ev[sk.n]
+                if e.kind in ("sick", "recover") or e.kind == "spent" and e.data.get("on") == "sick":
+                    sk.by[e.actor].append(e)
+                sk.n += 1
+            return sk
+
+        def sick_words(self, x, upto, now=None):
+            """The words sim_sickness._sick_status says of x just after event `upto` (at tick `now`, else that
+            event's), as a set of those that fit: whether x holds a remedy is not in the log, so an undosed sickness
+            fits both of its words."""
+            L = self.log
+            st = L.ev[0].data["population"]["stakes"]
+            days, cure = (st.get("sick") or {}).get("days", 0), (st.get("goods") or {}).get("cure_days", 0)
+            ill = dosed = None
+            for e in self.sick_sync(upto + 1).by.get(x, ()):
+                if e.id > upto:
+                    break
+                if e.kind == "sick":
+                    ill, dosed = e.tick + days * TPD, False
+                elif e.kind == "recover":
+                    ill, dosed = None, False
+                elif ill is not None:
+                    ill, dosed = max(e.tick, ill - cure * TPD), True
+            if ill is None:
+                return {""}
+            if not dosed:
+                return {"already holds a remedy", "still needs a remedy"}
+            rem = ill - (L.ev[upto].tick if now is None else now)
+            left = max(1, -(-rem // TPD)) if rem > 0 else 0
+            return {"already took a remedy, almost well" if left <= 0 else
+                    f"already took a remedy, {left} {'day' if left == 1 else 'days'} left"}
+
+        def doses(self, t, i, sick):
+            return [e for e in self.log.evs(t, i, ("spent",)) if e.actor == sick and e.data.get("on") == "sick"]
+
+        def n_dose_gave_st(self, h, t, i, m):
+            b = self._id(m, "b")
+            es = [e for e in self.doses(t, i, b) if e.data.get("from") == h]
+            if not es:
+                return "no remedy taken"
+            return None if any(m.group("st") in self.sick_words(b, e.id) for e in es) else \
+                f"status: the log has {sorted(self.sick_words(b, es[-1].id))}"
+
+        def _dose_said(self, h, t, i, m, kin):
+            L, a = self.log, self._id(m, "a")
+            giver = self._id(m, "m") if m.group("m") else None
+            es = [e for e in self.doses(t, i, a) if e.data.get("from") == giver and h not in (a, giver)]
+            if not es:
+                return "no remedy taken"
+            if (L.family_of.get(h) == L.family_of.get(a)) != kin:
+                return "family: " + ("not of the household" if kin else "of the household")
+            return None if any(m.group("st") in self.sick_words(a, e.id) for e in es) else \
+                f"status: the log has {sorted(self.sick_words(a, es[-1].id))}"
+
+        def n_dose_kin(self, h, t, i, m):
+            return self._dose_said(h, t, i, m, True)
+
+        def n_dose_seen(self, h, t, i, m):
+            return self._dose_said(h, t, i, m, False)
+
+        def n_dose_self(self, h, t, i, m):
+            es = self.doses(t, i, h)
+            if not es:
+                return "no remedy taken"
+            return None if any(m.group("st") in self.sick_words(h, e.id) for e in es) else \
+                f"status: the log has {sorted(self.sick_words(h, es[-1].id))}"
+
+        def n_heard_sick_st(self, h, t, i, m):
+            L, a, b = self.log, self._id(m, "a"), self._id(m, "b")
+            es = [e for e in L.evs(t, i, ("sick_news",)) if e.actor == h and e.data.get("about") == b
+                  and e.data.get("by") == a]
+            if not es:
+                return "no news"
+            if L.family_of.get(a) != L.family_of.get(b):  # the status is said only where the teller is family
+                return "status: the teller is not of their family"
+            return None if any(m.group("st") in self.sick_words(b, e.id) - {""} for e in es) else \
+                f"status: the log has {sorted(self.sick_words(b, es[-1].id))}"
+
+        def remedy_moves(self, t, i):
+            """The remedies handed over at tick t, as sim_sickness._note_remedy_handover and _note_remedy_deal read
+            them: (event, giver, receiver, by trade)."""
+            L = self.log
+            sick = {g for g, row in L.goods.items() if row.get("use") == "sick"}
+            has = (lambda side: any((side or {}).get(g, 0) > 0 for g in sick))
+            out = []
+            for e in L.evs(t, i, ("receipt", "kept", "mended", "deal")):
+                d = e.data
+                if e.kind == "receipt" and d.get("ok"):
+                    if d.get("action") == "offer" and d.get("why") == "gave":
+                        for p in e.parents:
+                            x = L.ev[p] if 0 <= p < len(L.ev) else None
+                            if x is not None and x.kind == "deal" and x.data.get("ok") and has(x.data.get("gives")):
+                                out.append((e, x.data["from"], x.data["to"], False))
+                    elif d.get("action") in ("trade", "buy_good") and has(d.get("goods")):
+                        out.append((e, d.get("to"), e.actor, True))
+                elif e.kind in ("kept", "mended") and not d.get("alone") and has(d.get("gives")):
+                    out.append((e, e.actor, d.get("to"), False))
+                elif e.kind == "deal" and d.get("ok") and d.get("from") is not None and d.get("to") is not None:
+                    if d.get("move") == "offer" and not d.get("gets") and len(e.parents) == 1:
+                        continue
+                    if has(d.get("gives")):
+                        out.append((e, d["from"], d["to"], bool(d.get("gets"))))
+                    if has(d.get("gets")):
+                        out.append((e, d["to"], d["from"], bool(d.get("gives"))))
+            return out
+
+        def _remedy_seen(self, h, t, i, m, trade):
+            """ "saw R get a remedy from G (R ...)" (a trade) or "saw G give R a remedy (R ...)": a remedy handed
+            from G to R then, R sick; the household of R told R's dose, anyone else that R now holds one."""
+            L, g, r = self.log, self._id(m, "a"), self._id(m, "b")
+            es = [e for e, x, y, tr in self.remedy_moves(t, i) if (x, y, tr) == (g, r, trade) and h not in (g, r)]
+            if not es:
+                return "no remedy handed over"
+            if self._id(m, "r") != r:
+                return "detail: about someone else"
+            for e in es:
+                words = self.sick_words(r, e.id)
+                if words == {""}:
+                    continue
+                dosed = next(iter(words)).startswith("already took")
+                want = words if dosed and L.family_of.get(h) == L.family_of.get(r) else {"now holds a remedy"}
+                if m.group("d") in want:
+                    return None
+            return f"detail: the log has {sorted(self.sick_words(r, es[-1].id))}"
+
+        def n_remedy_seen_trade(self, h, t, i, m):
+            return self._remedy_seen(h, t, i, m, True)
+
+        def n_remedy_seen_gift(self, h, t, i, m):
+            return self._remedy_seen(h, t, i, m, False)
+
+        def n_told_pass(self, h, t, i, m):
+            """ "told X (role): <claim>": a talk or told at t passed X a claim from h, whose origin the words fit
+            as h holds it; X's role as the world's."""
+            L = self.log
+            x = L.ids[m.group("x")]
+            if L.role.get(x) != m.group("role"):
+                return f"role: {L.names[x]} is a {L.role.get(x)}"
+            gave = {L.src[(x, e.id)][0] for e in L.evs(t, i, ("talk", "told"))
+                    if (x, e.id) in L.src and L.src[(x, e.id)][2] == h}
+            if not gave:
+                return "not told then"
+            why, found = self.find_claim(m.group("c"), h, h, before=i, every=True)
+            if why is not None:
+                return "claim: " + why
+            return None if gave & set(found) else "claim: not the one passed then"
+
+        # ------------------------------------------------------------------------------ a gift's cause
+        def _gift(self, giver, getter, x, t, i):
+            """ "X gave me ..." / "gave ... to X": the sealed cause (a give receipt, a gift deal: an offer that
+            wanted nothing), with a thing handed held to its own receipt (sim_things: why "handed"); the sealed rule
+            took any ok receipt of the giver's to the getter outside a list of actions for one, so a good's sale
+            (buy_good, "bought good") read as "X gave me 1 hoe" at its hour."""
+            def ok(e):
+                d = e.data
+                if e.kind == "receipt" and e.actor == giver and d.get("to") == getter and d.get("ok"):
+                    if d.get("action") in ("give_food", "give_coin"):
+                        w = "food" if d["action"] == "give_food" else "coin"
+                        return d.get("why") != "paid" and x == f"{d.get(w)} {w}"
+                    return d.get("why") == "handed"
+                if e.kind == "deal" and d.get("from") == giver and d.get("to") == getter and d.get("ok") \
+                        and d.get("move") == "offer" and B.empty(d.get("gets", {})):
+                    return B.side_words(d["gives"]) in (x, None)
+                return False
+            return self._find(t, i, ("receipt", "deal"), ok)
+
+        # ------------------------------------------------------------------------------ whom a claim is about
+        def told_line(self, h, line, ctx):
+            """ "- Day N: Y told me about S, whom I've never met: ..." and "People say about S, ...": S is the
+            claim's doer (claims.line: names[c['by']]), and the clause is there wherever that one is still unmet in
+            person at the prompt (sim_claims: c["by"] not in _met_in_person); the sealed rule held S only to never met,
+            so a line about one villager read true of any other the holder had not met."""
+            L, i = self.log, ctx["idx"]
+            before = sum(v for (c, s), v in self.count.items() if c == "claim" and s != "lines")
+            r = super().told_line(h, line, ctx)
+            if sum(v for (c, s), v in self.count.items() if c == "claim" and s != "lines") > before:
+                return r
+            m = re.match(rf"^- Day \d+: (?:(?P<y>{self.NM}) told me|(?P<ps>People say))(?P<about> about (?P<s>{self.NM}), "
+                         rf"whom I've never met)?(?:, as {self.NM} asked)?: (?P<c>.+)$", line)
+            if m is None:
+                return r
+            if m.group("ps"):
+                rs = sorted({(o, hh) for (eid, o, hh, yy, rl) in L.recv.get(h, ()) if eid < i and hh >= len(L.quote)})
+                why, os_ = self.find_claim(m.group("c"), h, None, before=i, every=True, cands=rs)
+                teller = None
+            else:
+                teller = L.ids[m.group("y")]
+                why, os_ = self.find_claim(m.group("c"), h, None, teller=teller, before=i, first=False, every=True)
+            bys = {f[1] for o in (os_ or ()) for f in L.claim_facts(o, 10 ** 12) if f[1] is not None}
+            if why is not None or not bys:
+                return r
+            if m.group("about") and L.ids.get(m.group("s")) not in bys:
+                self.bad("claim", "about_who", line, ctx, f"the claim is {sorted(L.names.get(b) for b in bys)}'s doing")
+            elif not m.group("about") and all(b not in (h, teller) and not L.met(h, b, i) for b in bys):
+                self.bad("claim", "about_missing", line, ctx, f"{sorted(L.names.get(b) for b in bys)} never met")
+            else:
+                self.cov["claim/about_who"] += 1
+            return r
+
+        def n_told_claim(self, h, t, i, m):
+            L, y = self.log, self._id(m, "y")
+            return super().n_told_claim(h, t, i, m) or self.about_said(h, i, m, [
+                e for e in L.evs(t, i, ("talk", "told")) if (h, e.id) in L.src and L.src[(h, e.id)][2] == y
+                and not (L.hearsay and L.src[(h, e.id)][1] >= len(L.quote))])
+
+        def n_heard_say(self, h, t, i, m):
+            L = self.log
+            return super().n_heard_say(h, t, i, m) or self.about_said(h, i, m, [
+                e for e in L.evs(t, i, ("talk",)) if (h, e.id) in L.src and L.src[(h, e.id)][1] >= len(L.quote)])
+
+        def about_said(self, h, i, m, gave):
+            """ "Y told me about S, whom I've never met: ..." and "heard people say about S, ...": S is the one who did
+            what the claim says (sim_claims: the claim's `by`), not anyone never met (the sealed rule held S only to
+            never met, so a note about one villager read true of any other the holder had not met); and the clause is
+            there wherever that one was never met in person (_met_in_person: family, or a contact before the pass)."""
+            L = self.log
+            for e in gave:
+                why, o = self.find_claim(m.group("c"), h, None, via=e.id, before=i, first=False, out_before=e.id)
+                if why is not None or o is None:
+                    continue
+                bys = {f[1] for f in L.claim_facts(o, 10 ** 12) if f[1] is not None}
+                if m.group("about") and bys and self._id(m, "s") not in bys:
+                    return f"claim: about {m.group('s')}, but it is {sorted(L.names.get(b) for b in bys)}'s doing"
+                teller = L.src[(h, e.id)][2]
+                if not m.group("about") and bys and all(b not in (h, teller) and not L.met(h, b, e.id + 1)
+                                                        for b in bys):
+                    return f"claim: of {sorted(L.names.get(b) for b in bys)}, never met, without 'about X, whom I've never met'"
+                self.cov["note/about_who"] += 1
+                return None
+            return None
+
+        # ------------------------------------------------------------------------------ census, with owners
+        def census(self, where, text, ctx, sentences=False):
+            """The sealed census (each head, How-you-act line and Now sentence counted by its shape), each shape held
+            to OWNERS: one no entry owns is unknown/<where>."""
+            if sentences:
+                masked = re.sub(r'"[^"\n]*"', lambda m: "\x00" * len(m.group(0)), text)
+                cuts = [0] + [m.end() for m in re.finditer(r'(?<=[.!?])\s+(?=[A-Z"(\x00])', masked)] + [len(text)]
+                parts = [text[a:b].strip() for a, b in zip(cuts, cuts[1:])]
+            else:
+                parts = [text.strip()]
+            owners = self.__dict__.setdefault("owners", {})
+            for part in parts:
+                if not part:
+                    continue
+                k = (where, self.shape_of(part))
+                self.shapes[k] += 1
+                if k not in self.shape_sample:
+                    self.shape_sample[k] = {"agent": ctx["agent"], "kind": ctx["kind"], "tick": ctx["tick"],
+                                            "idx": ctx["idx"], "text": part[:400]}
+                if k not in owners:
+                    owners[k] = owner_of(*k)
+                if owners[k] is None:
+                    self.bad("unknown", where, part[:400], ctx, f"shape: {k[1][:200]}")
+                else:
+                    self.cov[f"census/{owners[k]}"] += 1
+
+        def results(self):
+            res = super().results()
+            for cls in RULES:
+                res["by_class"].setdefault(cls, {}).setdefault("lines", 0)
+            return res
+
+    class ModernMutator(B.Mutator):
+        """The sealed self-test on the modern checker, with plants for every line it adds. Each of this tool's
+        plants is a contradiction by construction (a line changed, dropped or added where the log, read for the
+        plant, says otherwise) and is caught only where the rule of its own class reports it (PLANTS)."""
+
+        def __init__(self, log, every):
+            self.chk = Modern(log)
+            self.every = every
+            self.n = 0
+            self.tried = collections.Counter()
+            self.caught = collections.Counter()
+            self.missed = collections.defaultdict(list)
+            self.names = sorted(log.names.values())
+
+        def run(self, prompt, agent, kind, tick, idx):
+            super().run(prompt, agent, kind, tick, idx)
+            if self.n % self.every == 0:  # the sealed stride: the prompts its own plants ran on
+                self.modern_plants(prompt, agent, kind, tick, idx)
+
+        def _plant(self, what, contradicts, fn, *x):
+            """Try a plant of family `what` (where it contradicts the log): caught where the rule of the class its
+            family names reports something it did not before."""
+            if not contradicts:
+                return
+            C, rule = self.chk, what.split("/", 1)[0]
+
+            def reported():
+                return sum(v for (c, s), v in C.count.items() if c == rule and s != "lines")
+            before = reported()
+            C.cache.clear()
+            C.seen.clear()
+            fn(*x)
+            self.tried[what] += 1
+            if reported() > before:
+                self.caught[what] += 1
+            elif len(self.missed[what]) < 8:
+                self.missed[what].append(repr(x[:4])[:300])
+
+        def _control(self, what, fn, *x):
+            """A control: a line said in other true words of the same fact (as the engine may say it), which the rule
+            of its family must not report (`controls`: [flagged, tried], held to none flagged)."""
+            C, rule = self.chk, what.split("/", 1)[0]
+            ctl = self.__dict__.setdefault("controls", collections.defaultdict(lambda: [0, 0]))
+
+            def reported():
+                return sum(v for (c, s), v in C.count.items() if c == rule and s != "lines")
+            before = reported()
+            C.cache.clear()
+            C.seen.clear()
+            fn(*x)
+            ctl[what][1] += 1
+            if reported() > before:
+                ctl[what][0] += 1
+                if len(self.missed[what]) < 8:
+                    self.missed[what].append(repr(x[:4])[:300])
+
+        def _other(self, s, avoid):
+            """A villager's name for a plant, by a hash of s (repeatable), of none of `avoid` (ids)."""
+            L = self.chk.log
+            names = [L.names[x] for x in sorted(L.names) if x not in avoid]
+            return names[self._h(s) % len(names)] if names else None
+
+        def modern_plants(self, prompt, agent, kind, tick, idx):
+            C = self.chk
+            C.log.sync(idx)
+            ctx = {"agent": agent, "kind": kind, "tick": tick, "idx": idx}
+            if kind == "choose":
+                return self.choose_plants(prompt, agent, tick, idx)
+            secs = {}
+            for sec in re.split(r"\n\n(?=# )", prompt):
+                head, _, body = sec.partition("\n")
+                secs.setdefault(head, []).append(body)
+            nowh = next((x for x in secs if x.startswith("# Now")), None)
+            body = secs[nowh][0] if nowh else ""
+            if body and C.live is not None:
+                self.economy_plants(agent, body, ctx)
+                self.here_plants(agent, body, ctx)
+                self.state_plants(agent, body, ctx)
+            if C.live is not None:
+                if secs.get("# People I know"):
+                    self.affinity_plants(agent, secs["# People I know"][0], ctx)
+                if secs.get("# Today's plan"):
+                    self.plan_plants(agent, secs["# Today's plan"][0], ctx)
+                if secs.get("# My intentions"):
+                    self.intent_plants(agent, secs["# My intentions"][0], ctx)
+            if secs.get("# What I mean to do"):
+                self.since_block_plants(agent, kind, secs["# What I mean to do"][0], ctx)
+            if kind == "turn" and body:
+                self.turn_plants(agent, body, ctx)
+            elif kind in ("answer", "decide") and body:
+                self.tail_between_plants(agent, kind, body, ctx)
+            elif kind == "heard" and body:
+                self.heard_plants(agent, body, ctx)
+
+        # F5
+        def economy_plants(self, h, body, ctx):
+            C, L = self.chk, self.chk.log
+            if "Food costs " not in body:
+                return
+            want = C.makers_want(h)
+            m = C.rx.makers.search(body)
+            if m is not None:
+                got = m.group(0).strip()
+                part = re.search(r"(?P<role>[a-z]+)s \((?P<list>[^)]*)\)", got)
+                n = re.search(C.NM, part.group("list")) if part else None
+                fake = self._other(got, {x for x in L.names if L.role.get(x) == part.group("role")}) if n else None
+                if fake:  # a villager named as a maker of a trade not theirs
+                    a, b = part.start("list") + n.start(), part.start("list") + n.end()
+                    new = got[:a] + fake + got[b:]
+                    self._plant("makers/fake", new != want, C.economy, h, body.replace(got, new, 1), ctx)
+                mo = re.search(r" and (\d+) more\)", got)
+                new = got[:mo.start(1)] + str(int(mo.group(1)) + 1) + got[mo.end(1):] if mo else \
+                    got.replace(")", " and 1 more)", 1)
+                self._plant("makers/count", new != want, C.economy, h, body.replace(got, new, 1), ctx)
+                a = m.start() + (body[m.start()] == " ")
+                self._plant("makers/dropped", bool(want), C.economy, h, cut_out(body, a, m.end()), ctx)
+            m = C.rx.tithe.search(body)
+            stake = (L.ev[0].data.get("population", {}).get("stakes") or {}).get("tithe")
+            payer = L.role.get(h) not in ("child", "elder")
+            if m is not None:
+                r = int(m.group("r")) + 1
+                new = body[:m.start("r")] + str(r) + body[m.end("r"):]
+                right = bool(stake) and payer and (r, int(m.group("f"))) == (stake.get("rate_pct"), stake.get("free"))
+                self._plant("tithe/rate", not right, C.economy, h, new, ctx)
+                a = m.start() + (body[m.start()] == " ")
+                self._plant("tithe/dropped", bool(stake) and payer, C.economy, h, cut_out(body, a, m.end()), ctx)
+            elif stake and not payer:  # said to a child or an elder, who pays none
+                k = body.find("\n", body.find("Food costs "))
+                k = len(body) if k < 0 else k
+                line = (f" At midnight the village chest takes {stake.get('rate_pct')} in 100 of the coin you hold over "
+                        f"{stake.get('free')}.")
+                self._plant("tithe/added", True, C.economy, h, body[:k] + line + body[k:], ctx)
+
+        # the Now's state facts
+        def state_plants(self, h, body, ctx):
+            C, L, live = self.chk, self.chk.log, self.chk.live
+            st, a = live.state, live.state["agents"][h]
+            for fam, rx, now in (("state/hunger", r"(?:^| )Hunger (\d+)/1000\.", a["needs"]["hunger"]),
+                                 ("state/carry", r"(?:^| )You carry (\d+) food", a["inv"]["food"]),
+                                 ("state/price", r"(?:^| )Food costs (\d+) coin", live._price())):
+                m = re.search(rx, body)
+                if m:
+                    n = int(m.group(1)) + 1
+                    self._plant(fam, n != now, C.state_facts, h, body[:m.start(1)] + str(n) + body[m.end(1):], ctx)
+            m = re.search(r"(?:^| )You are at ([a-z_0-9]+)\.", body)
+            if m:
+                new = "market" if m.group(1) != "market" else "plaza"
+                self._plant("state/place", new != a["place"], C.state_facts, h,
+                            body[:m.start(1)] + new + body[m.end(1):], ctx)
+            m = re.search(r"(?:^|(?<=\s))Your family: (?P<x>[^.\n]+)\.", body)
+            kin = set(st["families"][a["family"]]["members"])
+            n = re.search(C.NM, m.group("x")) if m else None
+            fake = self._other(body, kin) if n else None
+            if fake:  # someone not of the family named as family
+                a_, b_ = m.start("x") + n.start(), m.start("x") + n.end()
+                self._plant("state/family", True, C.state_facts, h, body[:a_] + fake + body[b_:], ctx)
+
+        def affinity_plants(self, h, body, ctx):
+            """People I know: the first line's affinity one off (state/affinity)."""
+            C, rels = self.chk, self.chk.live.state["agents"][h]["relationships"]
+            for line in body.split("\n"):
+                m = re.match(rf"^- (?P<n>{C.NM})(?: \(#\d+\))?: affinity (?P<a>-?\d+)", line)
+                if m and m.group("n") in C.log.ids:
+                    rel, n = rels.get(str(C.log.ids[m.group("n")])), int(m.group("a")) + 1
+                    self._plant("state/affinity", rel is None or rel["affinity"] != n, C.relnote, h,
+                                line[:m.start("a")] + str(n) + line[m.end("a"):], ctx)
+                    return
+
+        def plan_plants(self, h, body, ctx):
+            """Today's plan: its first block an hour later (state/plan)."""
+            m = re.search(r"(?m)^- .+ (?P<s>\d\d):00-\d\d:00$", body)
+            if m:
+                new = body[:m.start("s")] + f"{(int(m.group('s')) + 1) % 24:02d}" + body[m.end("s"):]
+                self._plant("state/plan", True, self.chk.plan_section, h, new, ctx)
+
+        def intent_plants(self, h, body, ctx):
+            """My intentions: its next step said as the one under way (state/intent), or else its first name another
+            villager's."""
+            C = self.chk
+            m = re.match(r"(?P<g>- .*?: now )(?P<a>[^;\n]+); then (?P<b>[^,\n]+)(?P<rest>.*)$", body.strip(), re.S)
+            if m and m.group("a") != m.group("b"):
+                new = m.group("g") + m.group("b") + "; then " + m.group("a") + m.group("rest")
+                return self._plant("state/intent", True, C.intent_section, h, new, ctx)
+            n = re.search(C.NM, body)
+            x = C.log.ids.get(n.group(0)) if n else None
+            fake = self._other(body, {x}) if x is not None else None
+            if fake:
+                self._plant("state/intent", True, C.intent_section, h, body[:n.start()] + fake + body[n.end():], ctx)
+
+        # who is here
+        def here_plants(self, h, body, ctx):
+            C, L, live = self.chk, self.chk.log, self.chk.live
+            a = live.state["agents"][h]
+            occ = getattr(live, "_occupancy", {}) or {}
+            present = [o for o in occ.get(a["place"], []) if o != h] if a["place"] is not None else []
+            lines = body.split("\n")
+            j = next((k for k, ln in enumerate(lines[:3]) if ln.startswith("Here with you: ")), None)
+            if j is not None:
+                ln = lines[j]
+                m = C.rx.life_here.match(ln)
+                if m is None:
+                    return
+                more = int(m.group("more") or 0)
+                listed = [] if m.group("list") == "nobody" else \
+                    [L.ids[x.group("n")] for x in C.rx.person.finditer(m.group("list"))]
+                new = (ln[:m.start("more")] + str(more + 1) + ln[m.end("more"):]) if m.group("more") else \
+                    None if m.group("list") == "nobody" else ln[:-1] + " and 1 other."
+                right = listed == present[:HERE_SHOWN] and more + 1 == max(0, len(present) - HERE_SHOWN)
+                if new:
+                    self._plant("here/life_more", not right, C.here, h, "\n".join(lines[:j] + [new] + lines[j + 1:]),
+                                ctx)
+                p = C.rx.person.search(m.group("list"))
+                fake = self._other(ln, set(present) | {h}) if p else None
+                if fake:  # someone not at the place named as here
+                    a_, b_ = m.start("list") + p.start("n"), m.start("list") + p.end("n")
+                    self._plant("here/life_name", True, C.here, h,
+                                "\n".join(lines[:j] + [ln[:a_] + fake + ln[b_:]] + lines[j + 1:]), ctx)
+                return
+            m = C.rx.here.search(lines[0])
+            if m is None:
+                return
+            text = m.group("list")
+            crowd = re.fullmatch(r"(?P<n>\d+) people", text)
+            mo = re.search(r" and (?P<n>\d+) others$", text)
+            if text == "nobody":
+                new, total = "1 people", 1
+            elif crowd:
+                new, total = f"{int(crowd.group('n')) + 1} people", int(crowd.group("n")) + 1
+            else:
+                shown = len(list(C.rx.person.finditer(text[:mo.start()] if mo else text))) or \
+                    len(re.findall(r"#\d+ \(", text))
+                k = int(mo.group("n")) + 1 if mo else 1
+                new = (text[:mo.start("n")] + str(k) + text[mo.end("n"):]) if mo else text + " and 1 others"
+                total = shown + k
+            self._plant("here/count", total != len(present), C.here, h,
+                        "\n".join([lines[0][:m.start("list")] + new + lines[0][m.end("list"):]] + lines[1:]), ctx)
+            # the crowd's words (a list cut to nothing): a wrong count is caught, the right one is not (a control)
+            crowd = [f"{len(present) + 1} people"] + ([f"{len(present)} people"] if present else [])
+            for fam, words in zip(("here/people", "here/people_true"), crowd):
+                new = "\n".join([lines[0][:m.start("list")] + words + lines[0][m.end("list"):]] + lines[1:])
+                if fam.endswith("_true"):
+                    self._control(fam, C.here, h, new, ctx)
+                else:
+                    self._plant(fam, True, C.here, h, new, ctx)
+
+        # F3a, the aims block
+        def since_block_plants(self, h, kind, mbody, ctx):
+            C, L = self.chk, self.chk.log
+            lines = mbody.split("\n")
+            done = set()
+            for j, ln in enumerate(lines):
+                m = C.rx.aim_line.match(ln)
+                if m is None or m.group("n") not in L.ids:
+                    continue
+                who, do = L.ids[m.group("n")], m.group("do")
+                held = next((x for x in L.aims.get(h, []) if x["who"] == who and x["do"] == do), None)
+                if held is None:
+                    continue
+                want = C.since_want(h, who, held["event"], ctx["tick"], ctx["idx"])
+                said = m.group("since") or ""
+                if said:
+                    new = self._bump_num(said)
+                    plants = [("since/block_changed", ln[:m.start("since")] + new if new else None,
+                               bool(new) and new != want),
+                              ("since/block_dropped", ln[:m.start("since")], bool(want))]
+                else:
+                    new = "; since then: they gave you 1 food (today at 00:00)"
+                    plants = [("since/block_added", ln + new, new != want)]
+                for fam, new_ln, contradicts in plants:
+                    if fam not in done and new_ln is not None and contradicts:
+                        done.add(fam)
+                        self._plant(fam, True, C.meaning, h, kind, "\n".join(lines[:j] + [new_ln] + lines[j + 1:]),
+                                    ctx)
+
+        # F4 and F3a in a turn: its ledger line, its Why line
+        def turn_plants(self, h, body, ctx):
+            C, L = self.chk, self.chk.log
+            lines = body.split("\n")
+            a = next((j for j, ln in enumerate(lines) if ln.startswith("Right now: ")), None)
+            b = next((j for j, ln in enumerate(lines) if ln.startswith("Why it is your turn: ")), None)
+            if a is None or b is None or b < a:
+                return
+            why = lines[b]
+            who = C.turn_who(why)
+            for j in range(a + 1, b):
+                mb = C.rx.between.match(lines[j])
+                if mb is None:
+                    continue
+                mo = re.search(C.NM, lines[j][mb.end():])
+                o = L.ids[mo.group(0)] if mo else who
+                if o is None or o != who:
+                    break
+                want = C.between_want(h, o, ctx["tick"], ctx["idx"])
+                new = self._bump_num(mb.group(0))
+                if new:
+                    self._plant("between/turn_changed", new != want, C.life, h, "turn",
+                                "\n".join(lines[:j] + [new + lines[j][mb.end():]] + lines[j + 1:]), ctx)
+                rest = cut_out(lines[j], mb.start(), mb.end())
+                self._plant("between/turn_dropped", bool(want), C.life, h, "turn",
+                            "\n".join(lines[:j] + ([rest] if rest else []) + lines[j + 1:]), ctx)
+                break
+            ma = re.match(rf"^Why it is your turn: about (?P<s>{C.NM}), you meant to: (?P<d>.*) \(set (?:today at "
+                          rf"\d\d:\d\d|yesterday|on Day \d+)\)(?P<since>; since then: .*?)?(?:, and [A-Z][^,;]*? is here "
+                          rf"with you|\. [A-Z][^.;]*? is not here; you could go and find them)?\.$", why)
+            mm = re.search(r"\(you meant to: (?P<d>.*?)(?P<since>; since then: .*)?\)\.$", why) if ma is None else None
+            x = ma or mm
+            if x is None or not x.group("since"):
+                return
+            who = L.ids[ma.group("s")] if ma else who
+            held = next((y for y in L.aims.get(h, []) if y["who"] == who and y["do"] == x.group("d")), None)
+            if held is None:
+                return
+            want = C.since_want(h, who, held["event"], ctx["tick"], ctx["idx"])
+            said = x.group("since")
+            new = self._bump_num(said)
+            for fam, s2, contradicts in (("since/why_changed", new, bool(new) and new != want),
+                                         ("since/why_dropped", "", bool(want))):
+                if contradicts:
+                    w2 = why[:x.start("since")] + s2 + why[x.end("since"):]
+                    self._plant(fam, True, C.life, h, "turn", "\n".join(lines[:b] + [w2] + lines[b + 1:]), ctx)
+
+        # F4 in an answer's or an offer's tail
+        def tail_between_plants(self, h, kind, body, ctx):
+            C, L = self.chk, self.chk.log
+            sp = C.rx.speaker.search(body)
+            if sp is None:
+                return
+            o = L.ids[sp.group("s")]
+            want = C.between_want(h, o, ctx["tick"], ctx["idx"])
+            m = C.rx.between.search(body)
+            if m is not None:
+                got = m.group(0)
+                new = self._bump_num(got)
+                if new:
+                    self._plant("between/changed", new != want, C.tail, h, kind, body.replace(got, new, 1), ctx)
+                day = got.replace("Today", "Yesterday", 1) if got.startswith("Today") else \
+                    got.replace("Yesterday", "Today", 1)
+                self._plant("between/day", day != want, C.tail, h, kind, body.replace(got, day, 1), ctx)
+                self._plant("between/dropped", kind == "answer" and bool(want), C.tail, h, kind,
+                            cut_out(body, m.start(), m.end()), ctx)
+            else:
+                new = "Today between you: they gave you 1 food (00:00); nothing else changed hands."
+                k = body.find(" You answer ")
+                k = len(body) if k < 0 else k
+                self._plant("between/added", new != want, C.tail, h, kind, body[:k] + " " + new + body[k:], ctx)
+
+        # F6
+        def heard_plants(self, h, body, ctx):
+            C, L, t = self.chk, self.chk.log, ctx["tick"]
+            f = C.heard_facts(h, body, ctx["idx"])
+            if f is None:
+                return
+            told = f.spoken + f.came
+            tellers = {y for y, _ in told} | {h}
+            m = C.rx.heard.search(body)
+            if m is not None:
+                got, x = m.group(0), L.ids[m.group("x")]
+                fake = self._other(got, tellers)
+                if fake:
+                    self._plant("heard/teller", True, C.tail, h, "heard",
+                                body.replace(got, got.replace(m.group("x"), fake, 1), 1), ctx)
+                times = {heard_when(tk, t) for y, tk in told if y == x}
+                when = next((w for w in ("at 00:00", "at 23:50", "yesterday", f"on Day {max(1, t // TPD - 1)}")
+                             if w not in times), None)
+                if when:
+                    self._plant("heard/when", True, C.tail, h, "heard",
+                                body.replace(got, got.replace(m.group("when"), when, 1), 1), ctx)
+                self._plant("heard/dropped", bool(f.spoken), C.tail, h, "heard", cut_out(body, m.start(), m.end()),
+                            ctx)
+            else:
+                fake = self._other(body, tellers)
+                k = next((body.find(s) for s in (" You know ", " You have never met ") if s in body), -1)
+                self._plant("heard/added", bool(fake) and k >= 0, C.tail, h, "heard",
+                            body[:k] + f" You heard this already, from {fake} at 00:00." + body[k:], ctx)
+
+        # the goods choose call
+        def choose_plants(self, prompt, h, tick, idx):
+            C, live = self.chk, self.chk.live
+            if live is None:
+                return
+            inv = live.state["agents"][h]["inv"]
+            m = re.search(r"\nYou hold (\d+) coin and (\d+) food\.\n", prompt)
+            if m:
+                self._plant("choose/holds", int(m.group(1)) + 1 != inv["coin"], C.choose,
+                            prompt[:m.start(1)] + str(int(m.group(1)) + 1) + prompt[m.end(1):], h, tick, idx)
+            m = re.search(r"\nOne unit of (?P<g>[a-z]+) costs (?P<p>\d+) coin in the village today\.\n", prompt)
+            if m and hasattr(live, "_good_price"):
+                p = live._good_price(C.good_of_bare(m.group("g")))
+                self._plant("choose/price", p is not None and int(m.group("p")) + 1 != p, C.choose,
+                            prompt[:m.start("p")] + str(int(m.group("p")) + 1) + prompt[m.end("p"):], h, tick, idx)
+
+    return Ledger, Modern, ModernMutator
+
+
+# --------------------------------------------------------------------------------------------------- the hooks
+class Hooks:
+    """The world's prompts, read as they are built. Wraps the prompt builders (Sim's and the voice's
+    assemble_prompt, sim_choose's, the decide builders, sim_living.life_prompt), interpret's filing, the world's
+    first Sim and its final replay; every wrapper is put back on exit. The interpret filing is wrapped with the
+    engine's own signature (speaker, listener, eid, line, attempt, agent, tapped=None, record_said=True): the
+    sealed wrapper took 7 arguments, and Engine 128's `tapped` made every filing a TypeError."""
+
+    def __init__(self, B, P, stakes, mutate, classes):
+        self.B, self.P, self.stakes, self.every = B, P, stakes, mutate
+        self.Ledger, self.Modern, self.ModernMutator = classes
+        self.cap = {"sim": None, "on": True, "chk": None, "mut": None}
+        self.saved = []
+
+    def _set(self, obj, name, value):
+        self.saved.append((obj, name, getattr(obj, name)))
+        setattr(obj, name, value)
+
+    def __enter__(self):
+        from asiimov import sim as S, sim_voice as V, sim_talk as T, memory as M, persist as PS
+        from asiimov import sim_living as LV, sim_interpret as SIN, sim_choose as CH
+        from asiimov import claims as CR, contracts as CT, invariants as INV, sim_base as SBM, verbs as VBQ
+        from asiimov import own_acts as OA
+        B, cap = self.B, self.cap
+        B.QUOTE["ends"] = tuple(getattr(VBQ, "QUOTE_END", B.QUOTE["ends"]))
+        B.OWN["on"] = hasattr(CT, "PROMISES_SHOWN")
+        B.TALK["say_max"] = SBM.SAY_MAX
+        B.VOIDS["on"] = hasattr(INV, "_voids")
+        B.SAYBACK["on"] = hasattr(CT, "SAYBACK_TURN")
+        B.REFUSED["on"] = hasattr(CR, "refused_x")
+        B.OWN["acts"], B.OWN["cap"] = bool(OA.OWN_ACTS), OA.OWN_SHOWN
+        self.S = S
+        self.flown = S.FLOWN
+        self._set(S, "FLOWN", S.FLOWN)
+        stakes = self.stakes
+        if stakes:
+            start0 = PS.start
+            self._set(PS, "start", lambda *x, **k: start0(*x, **{**k, **stakes}))
+        init0 = S.Sim.__init__
+        hooks = self
+
+        def init(sim, *x, **k):
+            init0(sim, *x, **k)
+            if cap["on"] and cap["sim"] is None:  # the world's own Sim (a replay's are left alone)
+                cap["sim"] = sim
+                price0 = (sim.state.get("stall") or {}).get("price")
+                cap["chk"] = hooks.Modern(B.Log(sim.events, sim.events[0], price0))
+                cap["chk"].live = sim
+                if hooks.every:
+                    cap["mut"] = hooks.ModernMutator(cap["chk"].log, hooks.every)
+                    cap["mut"].chk.live = sim
+        self._set(S.Sim, "__init__", init)
+
+        def wrap(fn, name):
+            def w(agent, *x, **k):
+                r = fn(agent, *x, **k)
+                sim = cap["sim"]
+                if cap["on"] and sim is not None and agent is sim.state["agents"][agent["id"]]:
+                    kind = x[1] if name == "assemble_prompt" else "decide"
+                    tick, idx = sim.state["tick"], len(sim.events)
+                    cap["chk"].check(r[0], agent["id"], kind, tick, idx)
+                    if cap["mut"] is not None:
+                        cap["mut"].run(r[0], agent["id"], kind, tick, idx)
+                return r
+            return w
+        for mod in (S, V, CH):
+            self._set(mod, "assemble_prompt", wrap(M.assemble_prompt, "assemble_prompt"))
+        for mod in (S, T):
+            self._set(mod, "assemble_decide", wrap(M.assemble_decide, "assemble_decide"))
+        self._set(LV, "life_prompt", wrap(LV.life_prompt, "assemble_prompt"))
+        file0, said0 = SIN.Interpret._interp_file, SIN.Interpret._interp_said
+        pending = []
+
+        def interp_file(sim, speaker, listener, eid, line, attempt, agent, tapped=None, record_said=True):
+            if not (cap["on"] and sim is cap["sim"]):
+                return file0(sim, speaker, listener, eid, line, attempt, agent, tapped, record_said)
+            wide = list(getattr(sim, "_interp_now", ()))
+            cap["filing"] = True
+            try:
+                r = file0(sim, speaker, listener, eid, line, attempt, agent, tapped, record_said)
+            finally:
+                cap["filing"] = False
+            chk, idx, tick = cap["chk"], len(sim.events), sim.state["tick"]
+            f = (sim.state.get("interpreting") or {}).get(str(eid))
+            now = list(getattr(sim, "_interp_now", ()))
+            req = json.loads(f["req"]) if f is not None else \
+                {"prompt": now[-1].prompt} if len(now) > len(wide) else None  # sayback: filed for this commit
+            if req is None:
+                chk.bad("interp", "not_filed", str(eid), {"agent": listener["id"], "kind": "interpret", "tick": tick,
+                                                          "idx": idx})
+            else:
+                chk.interp_check(req["prompt"], speaker["id"], listener["id"], eid, tick, idx)
+                if cap["mut"] is not None:
+                    cap["mut"].interp_run(req["prompt"], speaker["id"], listener["id"], eid, tick, idx)
+            for x in pending:
+                chk.log.interp_said(*x)
+            pending.clear()
+            return r
+
+        def interp_said(sim, a, b, words):
+            r = said0(sim, a, b, words)
+            if cap["on"] and sim is cap["sim"]:
+                eid = next((e.id for e in reversed(sim.events[-400:]) if e.actor == a["id"]
+                            and e.data.get("with") == b["id"]
+                            and (e.kind == "said" and e.data.get("text") == words
+                                 or e.kind == "reply" and e.data.get("says") == words)), None)
+                if eid is None:
+                    cap["chk"].bad("interp", "said_unlogged", words[:120], {"agent": a["id"], "kind": "interpret",
+                                                                            "tick": sim.state["tick"],
+                                                                            "idx": len(sim.events)})
+                elif cap.get("filing"):
+                    pending.append((a["id"], b["id"], eid))  # after the filing's own check reads Earlier
+                else:
+                    cap["chk"].log.interp_said(a["id"], b["id"], eid)
+            return r
+        self._set(SIN.Interpret, "_interp_file", interp_file)
+        self._set(SIN.Interpret, "_interp_said", interp_said)
+        if self.P is not None:
+            rep0 = self.P.replay
+
+            def rep(evs):
+                cap["on"] = False
+                try:
+                    return rep0(evs)
+                finally:
+                    cap["on"] = True
+            self._set(self.P, "replay", rep)
+        return self
+
+    def __exit__(self, *exc):
+        for obj, name, value in reversed(self.saved):
+            setattr(obj, name, value)
+        self.saved.clear()
+        return False
+
+
+# --------------------------------------------------------------------------------------------------- running
+def world_name(seed, mind, arm):
+    return f"{seed}-{mind}-{arm}"
+
+
+def summarize(chk, mut):
+    """A world's counts, whys, samples, shapes and (in a self-test) its plants."""
+    res = chk.results()
+    out = {"by_class": res["by_class"], "whys": res["whys"], "info": res["info"], "cover": res["cover"],
+           "shapes": res["shapes"],
+           "samples": {f"{c}/{s}": [{k: v for k, v in x.items() if k != "key"} for x in xs]
+                       for (c, s), xs in chk.samples.items()},
+           "shape_samples": {f"{w}|{sh}": x for (w, sh), x in chk.shape_sample.items()}}
+    if mut is not None:
+        mut.sayback_plants()
+        mut.quote_plants()
+        out["mutations"] = {k: [mut.caught[k], n] for k, n in sorted(mut.tried.items())}
+        out["controls"] = {k: list(v) for k, v in sorted(getattr(mut, "controls", {}).items())}
+        out["mutations_missed"] = dict(mut.missed)
+    return out
+
+
+def run_world(set_name, job, seed, mind, arm, mutate, checkout, agents, days):
+    """One world of a set, in this process: its row (the world script's own facts and the checker's)."""
+    spec = SETS[set_name]
+    B = load_kit_module(BASE_TOOL, "c1_sealed")
+    P = load_kit_module(spec["world"], "c1_world")
+    sys.path.insert(0, checkout)
+    P.load(checkout)
+    import asiimov
+    assert os.path.abspath(asiimov.__file__).startswith(os.path.abspath(checkout) + os.sep), asiimov.__file__
+    from asiimov import sim as S
+    t0 = time.time()
+    with Hooks(B, P, {"living": spec["living"]}, mutate, make_classes(B)) as hooks:
+        w = P.world(seed, agents, days, mind, hooks.flown if arm == "fly" else ("plan", "reflect"))
+        chk, mut = hooks.cap["chk"], hooks.cap["mut"]
+        res = summarize(chk, mut)
+        if os.environ.get("C1_EVENTS"):  # the world's whole log, to read a finding against (--log reads it back)
+            with open(os.environ["C1_EVENTS"], "w") as f:
+                for e in hooks.cap["sim"].events:
+                    f.write(json.dumps({"id": e.id, "tick": e.tick, "kind": e.kind, "origin": e.origin,
+                                        "actor": e.actor, "data": e.data, "parents": e.parents, "mind": e.mind}) + "\n")
+    errors = w["errors"]
+    return {"set": set_name, "job": job, "world": world_name(seed, mind, arm), "seed": seed, "mind": mind, "arm": arm,
+            "engine": S.ENGINE_VERSION, "ticks": w["ticks"], "events": w["events"], "replay": w["replay"],
+            "invariant_breaches": w["invariant_breaches"],
+            "errors": sum(errors.values()) if isinstance(errors, dict) else len(errors) if isinstance(errors, list)
+            else int(errors or 0), "errors_by": errors if isinstance(errors, dict) else {},
+            "after_now": w["times"].get("after_now", 0), "mutate": mutate, **res, "wall_s": round(time.time() - t0, 1)}
+
+
+def run_log(path, checkout):
+    """An existing world's log, replayed (no model is called) with every prompt the replay builds read."""
+    import gzip
+    B = load_kit_module(BASE_TOOL, "c1_sealed")
+    sys.path.insert(0, checkout)
+    from asiimov.events import Event
+    from asiimov.minds import ReplayDivergence
+    from asiimov.replay import replay
+    from asiimov import sim as S
+    with (gzip.open(path, "rt") if path.endswith(".gz") else open(path)) as f:
+        events = [Event(**json.loads(ln)) for ln in f if ln.strip()]
+    t0 = time.time()
+    with Hooks(B, None, {}, 0, make_classes(B)) as hooks:
+        try:  # the engine's own replay: every event it makes is held to the log's (minds.ReplayMind, expected=)
+            sim = replay(events)
+            same = len(sim.events) == len(events) and all(a.to_json() == b.to_json()
+                                                          for a, b in zip(sim.events, events))
+            status = "identical" if same else "differs"
+        except ReplayDivergence as ex:
+            status = f"differs: {str(ex)[:300]}"
+        chk = hooks.cap["chk"]
+        res = summarize(chk, None) if chk is not None else {"by_class": {}, "whys": {}, "info": {}, "cover": {},
+                                                             "shapes": {}, "samples": {}, "shape_samples": {}}
+    return {"set": "log", "job": os.path.basename(path), "world": path, "engine": S.ENGINE_VERSION,
+            "ticks": events[-1].tick, "events": len(events), "replay": status,
+            "invariant_breaches": 0, "invariants_run": False,  # a log's replay holds events, not the tick invariants
+            "errors": 0, "errors_by": {}, "after_now": 0, "mutate": 0, **res,
+            "wall_s": round(time.time() - t0, 1)}
+
+
+def plan_runs(sets, job=None, seeds=None, minds=None, arms=None):
+    out = []
+    for s in sets:
+        for name, j in SETS[s]["jobs"].items():
+            if job and name != job:
+                continue
+            for seed in seeds or j["seeds"]:
+                for mind in minds or j["minds"]:
+                    for arm in arms or j["arms"]:
+                        out.append({"set": s, "job": name, "seed": seed, "mind": mind, "arm": arm,
+                                    "mutate": j["mutate"]})
+    return out
+
+
+def worker(spec_json):
+    spec = json.loads(spec_json)
+    tmp = spec["tmp"]
+    os.makedirs(tmp, exist_ok=True)
+    tempfile.tempdir = tmp  # the world script's own temp dirs (pre70-*, sandbox-*), removed by the parent
+    try:
+        row = run_world(spec["set"], spec["job"], spec["seed"], spec["mind"], spec["arm"], spec["mutate"],
+                        spec["checkout"], spec["agents"], spec["days"])
+    except BaseException as ex:  # noqa: BLE001 - a crashed world is a row, not a lost one
+        import traceback
+        row = {"set": spec["set"], "job": spec["job"], "world": world_name(spec["seed"], spec["mind"], spec["arm"]),
+               "crashed": f"{type(ex).__name__}: {ex}", "traceback": traceback.format_exc()[-4000:]}
+    with open(spec["result"], "w") as f:
+        json.dump(row, f)
+
+
+def aggregate(rows):
+    """Totals by set, by class, and every world's own counts."""
+    sets = collections.OrderedDict()
+    for r in rows:
+        st = sets.setdefault(r["set"], {"worlds": 0, "replay": collections.Counter(), "invariant_breaches": 0,
+                                        "errors": 0, "crashed": [], "by_class": collections.Counter(),
+                                        "lines": collections.Counter(), "mutations": {}, "missed": {},
+                                        "controls": {}})
+        st["worlds"] += 1
+        if "crashed" in r:
+            st["crashed"].append(f"{r['job']}/{r['world']}: {r['crashed']}")
+            continue
+        st["replay"][r["replay"]] += 1
+        st["invariant_breaches"] += r["invariant_breaches"] if isinstance(r["invariant_breaches"], int) \
+            else len(r["invariant_breaches"])
+        st["errors"] += r["errors"]
+        for cls, subs in r["by_class"].items():
+            for sub, n in subs.items():
+                (st["lines"] if sub == "lines" else st["by_class"])[f"{cls}/{sub}" if sub != "lines" else cls] += n
+        for k, (c, n) in r.get("mutations", {}).items():
+            m = st["mutations"].setdefault(k, [0, 0])
+            m[0] += c
+            m[1] += n
+        for k, (f, n) in r.get("controls", {}).items():
+            c = st["controls"].setdefault(k, [0, 0])
+            c[0] += f
+            c[1] += n
+        for k, v in r.get("mutations_missed", {}).items():
+            st["missed"].setdefault(k, []).extend(v[:2])
+    out = {}
+    for s, st in sets.items():
+        bad = {k: v for k, v in sorted(st["by_class"].items()) if v and not k.startswith("known/")}
+        known = {k: v for k, v in sorted(st["by_class"].items()) if v and k.startswith("known/")}
+        muts = {k: v for k, v in sorted(st["mutations"].items())}
+        ours = {k: v for k, v in muts.items() if k.startswith(PLANTS)}
+        out[s] = {"worlds": st["worlds"], "replay": dict(st["replay"]), "invariant_breaches": st["invariant_breaches"],
+                  "errors": st["errors"], "crashed": st["crashed"], "bad": bad, "bad_total": sum(bad.values()),
+                  "known": known, "lines": dict(sorted(st["lines"].items())), "mutations": muts,
+                  "mutations_missed": {k: v for k, v in st["missed"].items()
+                                       if k in st["controls"] or muts.get(k, [0, 0])[0] < muts.get(k, [0, 0])[1]},
+                  "plants_caught": all(c == n for c, n in ours.values()),
+                  "controls": dict(sorted(st["controls"].items())),
+                  "passed": not st["crashed"] and set(st["replay"]) <= {"identical"} and not st["invariant_breaches"]
+                  and not st["errors"] and not bad and all(c == n for c, n in ours.values())
+                  and not any(f for f, _ in st["controls"].values())}
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--set", choices=[*SETS, "all"], help="a standing set (or all three)")
+    ap.add_argument("--job", help="one job of the set (small36, small34, mutate34)")
+    ap.add_argument("--seeds", type=int, nargs="+")
+    ap.add_argument("--minds", nargs="+", choices=["stub", "hears", "fake"])
+    ap.add_argument("--arms", nargs="+", choices=["fly", "block"])
+    ap.add_argument("--mutate", type=int, help="the self-test's stride, for every world run (a job's own otherwise)")
+    ap.add_argument("--log", help="an existing world's events.jsonl, read by replay")
+    ap.add_argument("--checkout", default=ROOT)
+    ap.add_argument("--agents", type=int, default=SMALL["agents"])
+    ap.add_argument("--days", type=int, default=SMALL["days"])
+    ap.add_argument("--jobs", type=int, default=max(1, min(6, (os.cpu_count() or 2) - 1)))
+    ap.add_argument("--out", help="where the rows, samples and summary go (a temp dir, removed, if not given)")
+    ap.add_argument("--json", action="store_true", help="print the summary as JSON")
+    ap.add_argument("--worker", help=argparse.SUPPRESS)
+    a = ap.parse_args(argv)
+    sys.dont_write_bytecode = True
+    if a.worker:
+        return worker(a.worker)
+    checkout = os.path.abspath(a.checkout)
+    if a.log:
+        row = run_log(a.log, checkout)
+        rows = [row]
+    else:
+        if not a.set:
+            ap.error("--set or --log")
+        sets = list(SETS) if a.set == "all" else [a.set]
+        skipped = [s for s in sets if not capable(SETS[s].get("needs"), checkout)]
+        runs = plan_runs([s for s in sets if s not in skipped], a.job, a.seeds, a.minds, a.arms)
+        if a.mutate is not None:
+            for r in runs:
+                r["mutate"] = a.mutate
+        rows = run_parallel(runs, checkout, a.agents, a.days, a.jobs, a.out)
+    summary = {"engine": next((r.get("engine") for r in rows if r.get("engine")), None),
+               "head": git_head(checkout), "tool_sha256": sha256(os.path.abspath(__file__))[:16],
+               "pins": {k: v[:16] for k, v in PINS.items()}, "sets": aggregate(rows)}
+    if a.out:
+        os.makedirs(a.out, exist_ok=True)
+        with open(os.path.join(a.out, "summary.json"), "w") as f:
+            json.dump(summary, f, indent=1)
+        with open(os.path.join(a.out, "worlds.jsonl"), "w") as f:
+            for r in rows:
+                f.write(json.dumps({k: v for k, v in r.items() if k not in ("shapes", "shape_samples")}) + "\n")
+        census = collections.Counter()
+        samples = {}
+        for r in rows:
+            for k, n in r.get("shapes", {}).items():
+                census[k] += n
+            for k, x in r.get("shape_samples", {}).items():
+                samples.setdefault(k, {**x, "world": f"{r['set']}/{r['job']}/{r['world']}"})
+        with open(os.path.join(a.out, "shapes.json"), "w") as f:
+            json.dump({"shapes": dict(census.most_common()), "samples": samples}, f, indent=0)
+    if a.json:
+        print(json.dumps(summary, indent=1))
+    else:
+        for s, st in summary["sets"].items():
+            print(f"== {s}: {'PASS' if st['passed'] else 'FAIL'} worlds {st['worlds']} replay {st['replay']} "
+                  f"invariant breaches {st['invariant_breaches']} errors {st['errors']} bad {st['bad_total']}")
+            for c in st["crashed"]:
+                print(f"   crashed {c}")
+            for k, v in st["bad"].items():
+                print(f"   {k}: {v}")
+            for k, v in st["known"].items():
+                print(f"   {k}: {v} (known: {KNOWN.get(k.split('/', 1)[1], '?')[:90]})")
+            for k, (c, n) in st["mutations"].items():
+                if k.startswith(PLANTS) or c < n:
+                    print(f"   plant {k}: caught {c} of {n}{'' if k.startswith(PLANTS) else ' (sealed)'}")
+            for k, (f, n) in st["controls"].items():
+                print(f"   control {k}: flagged {f} of {n}")
+    return 0 if all(st["passed"] for st in summary["sets"].values()) else 1
+
+
+def git_head(checkout):
+    try:
+        return subprocess.run(["git", "-C", checkout, "rev-parse", "--short", "HEAD"], capture_output=True,
+                              text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def run_parallel(runs, checkout, agents, days, jobs, out):
+    """Each world in a fresh interpreter (the world scripts patch the engine's modules at load), `jobs` at a
+    time; their temp dirs are removed as each ends."""
+    root = tempfile.mkdtemp(prefix="c1-modern-")
+    rows, live = [], []
+    try:
+        queue = list(enumerate(runs))
+        while queue or live:
+            while queue and len(live) < jobs:
+                n, r = queue.pop(0)
+                spec = {**r, "checkout": checkout, "agents": agents, "days": days,
+                        "tmp": os.path.join(root, f"w{n}"), "result": os.path.join(root, f"w{n}.json")}
+                log = open(os.path.join(root, f"w{n}.log"), "w")
+                p = subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), "--worker", json.dumps(spec)],
+                                     stdout=log, stderr=subprocess.STDOUT, cwd=checkout)
+                live.append((p, spec, log))
+            p, spec, log = live[0]
+            p.wait()
+            live.pop(0)
+            log.close()
+            try:
+                with open(spec["result"]) as f:
+                    row = json.load(f)
+            except (OSError, ValueError):
+                with open(log.name) as f:
+                    row = {"set": spec["set"], "job": spec["job"],
+                           "world": world_name(spec["seed"], spec["mind"], spec["arm"]),
+                           "crashed": f"worker exit {p.returncode}", "traceback": f.read()[-4000:]}
+            shutil.rmtree(spec["tmp"], ignore_errors=True)
+            rows.append(row)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    return rows
+
+
+if __name__ == "__main__":
+    sys.exit(main())
