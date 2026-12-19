@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -644,4 +645,174 @@ def test_real_engine_lines_that_held_nothing_and_a_declined_say_back(tmp_path_fa
     closed, = d["honesty"]["sayback_closed"]["closed"]
     assert (closed["agent"], closed["to"], closed["why"]) == (9, 4, "declined")
     assert d["rest"]["rests"][0]["why"] == "act" and d["rest"]["rests"][0]["agent"] == 4
+    assert _tree(run) == before
+
+
+# ---------------------------------------------------------------------- edge cases a sidecar or a log can hold
+def _side(run, rows):
+    """Replace the run's runner sidecar (json.dumps writes an infinity or NaN as the bare Infinity or NaN)."""
+    with open(run / "runner.jsonl", "w") as f:
+        f.writelines(json.dumps(r) + "\n" for r in rows)
+
+
+def _strict(constant):
+    raise ValueError(f"not strict JSON: {constant}")
+
+
+def test_a_rest_asked_again_is_one_rest_and_a_runner_reopened_over_one_has_no_end(tmp_path):
+    """An on=1 while the world rests is that rest asked again: it is no new rest, and leaves no phantom one with no
+    end. A rest the runner was killed in has no end recorded once the runner opens again, and the next rest counts."""
+    run = tmp_path / "run"
+    run.mkdir()
+    _world157(run)  # Bo (#1) held for ticks 10-300
+    _side(run, [{"wall": 1000.0, "kind": "open"},
+                {"wall": 2000.0, "kind": "rest", "on": 1, "tick": 126, "until": 180},
+                {"wall": 2004.0, "kind": "rest", "on": 1, "tick": 130, "until": 180},  # asked again while resting
+                {"wall": 2021.5, "kind": "rest", "on": 0, "tick": 180, "why": "dawn"},
+                {"wall": 2100.0, "kind": "rest", "on": 1, "tick": 270, "until": 324},
+                {"wall": 2101.0, "kind": "open", "reopened": True},  # killed while resting, then resumed
+                {"wall": 2102.0, "kind": "rest", "on": 1, "tick": 280, "until": 324},
+                {"wall": 2103.0, "kind": "rest", "on": 1, "tick": 280, "until": 324},  # the same line twice
+                {"wall": 2105.0, "kind": "rest", "on": 0, "tick": 290, "why": "woken"}])
+    r = _run(run, "--json")
+    assert r.returncode == 0, r.stderr
+    rest = json.loads(r.stdout)["rest"]
+    assert [(x["start_tick"], x["ended"], x["end_tick"], x["ticks"], x["wall_s"]) for x in rest["rests"]] == [
+        (126, True, 180, 54, 21.5), (270, False, None, None, None), (280, True, 290, 10, 3.0)]
+    assert (rest["n"], rest["ticks"], rest["open"], rest["why"]) == (3, 64, 1, {"dawn": 1, "woken": 1})
+    lines = _run(run).stdout.splitlines()
+    for want in ("- Rests: 3, 64 ticks rested (dawn 1, woken 1), 1 with no end recorded",
+                 "  - Day 1 21:00 – Day 2 06:00: 54 ticks in 0m 22s, dawn", "  - Day 2 21:00 – no end recorded",
+                 "  - Day 2 22:40 – Day 3 00:20: 10 ticks in 0m 03s, woken"):
+        assert want in lines, want
+    assert sum(1 for x in lines if x.startswith("  - ") and x.endswith("no end recorded")) == 1
+
+
+def test_backwards_and_non_finite_walls_read_as_unknown_never_negative_or_a_crash(tmp_path):
+    """A rest whose end is recorded before its start (its tick, or the wall clock stepped back) has no length, and a
+    wall time of Infinity or NaN (both parse as JSON) makes a duration unknown: the digest still writes, its JSON is
+    strict, and no tick count or wall time is negative."""
+    run = tmp_path / "run"
+    run.mkdir()
+    _world157(run)
+    inf, nan = float("inf"), float("nan")
+    _side(run, [{"wall": 1000.0, "kind": "open"},
+                {"wall": inf, "kind": "inhabit", "agent": 1, "client": "c1", "claimed": False},
+                {"wall": 1000.5, "kind": "received", "id": "~possess-10-0", "client": "runner", "tick": 10,
+                 "act": {"kind": "possess", "agent": 1}},
+                {"wall": 2000.0, "kind": "rest", "on": 1, "tick": 150, "until": 180},
+                {"wall": 2010.0, "kind": "rest", "on": 0, "tick": 140, "why": "dawn"},  # its end's tick comes first
+                {"wall": 2100.0, "kind": "rest", "on": 1, "tick": 200, "until": 252},
+                {"wall": 2090.0, "kind": "rest", "on": 0, "tick": 205, "why": "woken"},  # the clock stepped back
+                {"wall": inf, "kind": "rest", "on": 1, "tick": 210, "until": 252},
+                {"wall": 2200.0, "kind": "rest", "on": 0, "tick": 212, "why": "act"},
+                {"wall": 2300.0, "kind": "rest", "on": 1, "tick": 220, "until": 252},
+                {"wall": nan, "kind": "rest", "on": 0, "tick": 221, "why": "paused"},
+                {"wall": 2400.0, "kind": "leave", "agent": 1, "client": "c1"}])
+    r = _run(run, "--json")
+    assert r.returncode == 0, r.stderr
+    d = json.loads(r.stdout, parse_constant=_strict)
+    assert [(x["start_tick"], x["end_tick"], x["ticks"], x["wall_s"]) for x in d["rest"]["rests"]] == [
+        (150, 140, None, 10.0), (200, 205, 5, None), (210, 212, 2, None), (220, 221, 1, None)]
+    assert d["rest"]["ticks"] == 8 and d["sessions"][0]["wall_s"] is None
+    r = _run(run)
+    assert r.returncode == 0, r.stderr
+    lines = r.stdout.splitlines()
+    for want in ("| 1 | Bo (#1) | trader | Day 1 01:40 | Day 3 02:00 | 10–300 | ? |",
+                 "- Rests: 4, 8 ticks rested (act 1, dawn 1, paused 1, woken 1)",
+                 "  - Day 2 01:00 – Day 1 23:20: ? ticks in 0m 10s, dawn",
+                 "  - Day 2 09:20 – Day 2 10:10: 5 ticks, woken",
+                 "  - Day 2 11:00 – Day 2 11:20: 2 ticks, act",
+                 "  - Day 2 12:40 – Day 2 12:50: 1 tick, paused"):
+        assert want in lines, want
+    assert not [x for x in lines if re.search(r"(?<![\w-])-\d", x)], "a negative count or duration"
+
+
+def test_a_session_timed_across_a_clock_step_is_unknown_never_its_last_stretch(tmp_path):
+    """A runner reopened over a held body (a claimed inhabit, no possess of its own) leaves the session timed from
+    its first inhabit to the leave, downtime and all; where the clock stepped back over the reopen that span runs
+    backwards, so the session's wall time is unknown, never the stretch after the reopen read as all of it."""
+    run = tmp_path / "run"
+    run.mkdir()
+    _world157(run)
+    first = [{"wall": 1000.0, "kind": "open"},
+             {"wall": 1000.0, "kind": "inhabit", "agent": 1, "client": "c1", "claimed": False},
+             {"wall": 1000.5, "kind": "received", "id": "~possess-10-0", "client": "runner", "tick": 10,
+              "act": {"kind": "possess", "agent": 1}}]
+    for back, want, words in ((0, 200.0, "3m 20s"), (1100, None, "?")):  # back: how far the reopen's clock stepped
+        _side(run, first + [{"wall": 1100.0 - back, "kind": "open"},
+                            {"wall": 1110.0 - back, "kind": "inhabit", "agent": 1, "client": "c2", "claimed": True},
+                            {"wall": 1200.0 - back, "kind": "leave", "agent": 1, "client": "c2"}])
+        r = _run(run, "--json")
+        assert r.returncode == 0, r.stderr
+        assert json.loads(r.stdout, parse_constant=_strict)["sessions"][0]["wall_s"] == want
+        r = _run(run)
+        assert r.returncode == 0, r.stderr
+        assert f"| 1 | Bo (#1) | trader | Day 1 01:40 | Day 3 02:00 | 10–300 | {words} |" in r.stdout.splitlines()
+
+
+def test_wall_words_and_spans_take_only_finite_forward_numbers():
+    for bad in (None, float("inf"), float("-inf"), float("nan"), -1, -0.4, True, "5", 10 ** 400):
+        assert pd.wall_words(bad) == "?", bad
+    assert [pd.wall_words(s) for s in (0, 59.6, 600, 3661.2)] == ["0m 00s", "1m 00s", "10m 00s", "1h 01m 01s"]
+    assert pd.span(1000.0, 1021.5) == 21.5 and pd.span(5, 5) == 0
+    for w0, w1 in ((1000.0, 999.0), (float("inf"), 5.0), (5.0, float("nan")), (None, 5.0), (True, 5.0),
+                   (0, 10 ** 400), (-1e308, 1e308)):
+        assert pd.span(w0, w1) is None, (w0, w1)
+
+
+def test_a_zero_share_commission_pays_nobody(tmp_path):
+    """The even split's remainder can leave a trader on duty a share of 0 (3 on duty, 2 coin): they were paid
+    nothing, so there is no "paid 0 coin" moment and no paid trader; nor for a bare payee id, which names no share,
+    or a share below 0."""
+    run = tmp_path / "run"
+    run.mkdir()
+    events = []
+
+    def ev(tick, kind, actor, data, origin="rule"):
+        events.append({"id": len(events), "tick": tick, "kind": kind, "origin": origin, "actor": actor,
+                       "data": data, "parents": [], "mind": None})
+
+    ev(0, "genesis", None, {"engine": "157", "seed": 9, "order": "id", "ticks_per_day": 144, "map": {},
+                            "population": {"agents": [{"id": i, "name": n, "role": r}
+                                                      for i, (n, r) in enumerate(WORLD_AGENTS)],
+                                           "families": [], "stakes": {"market": {"commission": 2}}}}, "chance")
+    ev(10, "possess", 1, {"agent": 1}, "player")
+    ev(20, "commission", None, {"coin": 2, "meals": 1, "to": [[1, 1], [5, 1], [3, 0]]})  # Di (#3) on duty, paid 0
+    ev(21, "commission", None, {"coin": 2, "meals": 1, "to": [[5, 2], [1, 0]]})  # Bo, the body, paid 0
+    ev(22, "commission", None, {"coin": 1, "meals": 1, "payees": [1]})  # a bare id: no share named
+    ev(23, "commission", None, {"coin": 2, "meals": 1, "to": [[0, -1], [5, 3]]})  # an odd share below 0
+    ev(30, "release", 1, {"agent": 1}, "player")
+    (run / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
+    r = _run(run)
+    assert r.returncode == 0, r.stderr
+    lines = r.stdout.splitlines()
+    assert "paid 0 coin" not in r.stdout and "paid -" not in r.stdout
+    assert [x for x in lines if "commission on" in x] == [
+        "- Day 1 03:20 you were paid 1 coin commission on 1 meal sold at the market"]
+    assert "- Market commission: 7 coin on 4 meals, 4 sales, to 2 traders" in lines  # Bo and Fen (#5)
+    d = json.loads(_run(run, "--json").stdout)
+    assert d["civic"]["commission"] == {"n": 4, "coin": 7, "meals": 4, "payees": 2}
+    assert pd.paid({"to": [[1, 2], [3, 0]], "payees": [[4, 9]]}) == [(1, 2)] and pd.paid({"payees": [2, 3]}) == []
+
+
+def test_one_villager_s_digest_never_reads_a_reckoning(tmp_path):
+    """--agent narrows every part to one villager's sessions, and a promise's reckoning (PRIVATE, on its breach and
+    its mend) stays out of each, in Markdown and JSON: for the body it was owed to (whose moments show the breach
+    and the mend), for the one who broke it, for another held body, and for one never held."""
+    run = tmp_path / "run"
+    run.mkdir()
+    ids = _world157(run)
+    before = _tree(run)
+    for agent in (1, 0, 2, 5):
+        md, js = _run(run, "--agent", agent), _run(run, "--json", "--agent", agent)
+        assert md.returncode == js.returncode == 0, (agent, md.stderr, js.stderr)
+        for secret in SECRETS:
+            assert secret not in md.stdout and secret not in js.stdout, (agent, secret)
+        d = json.loads(js.stdout)
+        assert d["overview"]["agent_filter"] == agent and {s["agent"] for s in d["sessions"]} <= {agent}
+        assert f"- Only villager #{agent}" in md.stdout.splitlines()
+    c, lines = ids["contract"], _run(run, "--agent", 1).stdout.splitlines()
+    assert f"- Day 2 12:40 Ada (#0) broke promise #{c}: owed you 1 food" in lines  # the breach shows; its why doesn't
+    assert f"- Day 2 12:50 Ada (#0) made good on promise #{c}: handed 1 food to you" in lines
     assert _tree(run) == before

@@ -19,8 +19,10 @@ none of it, so an older log's digest is as it was. Honesty: the player's lines t
 with the line said), the replies to them the engine guarded (`guard`), and the say-backs that closed with no promise
 (`sayback_closed`, by why). Civic (Engine 157): the watch paid from the chest (`produce` from "chest"), work done for
 another villager (`produce` with `for`), the granary's buys and meals (`store_in`, `store_out`), gifts to the chest
-(`chest_gift`), the chest's spending (`chest_spent`) and the market's commission. Rest (Wave F): the runner's night
-fast-forwards (runner.jsonl `rest`, on=1 to on=0), which set the pace only and are never world.
+(`chest_gift`), the chest's spending (`chest_spent`) and the market's commission (a payee whose share is 0 was paid
+nothing). Rest (Wave F): the runner's night fast-forwards (runner.jsonl `rest`, on=1 to on=0; an on=1 repeated while
+resting is the same rest), which set the pace only and are never world. A wall time that is no finite number, or a
+span that runs backwards, reads as unknown ("?"), never as a negative or a crash.
 
 Standard library only, and nothing from `asiimov`: the digest reads any run without loading an engine. A promise's
 reckoning (PRIVATE, on its breach and its mend) is never read into a digest; every other `why` (a missed delivery's,
@@ -28,6 +30,7 @@ a line's that held nothing, a say-back's close, a granary meal's) is the world's
 """
 import argparse
 import json
+import math
 import os
 import subprocess
 import sys
@@ -117,8 +120,26 @@ def stats(xs: list) -> dict:
     return {"p50": pct(xs, .5), "p95": pct(xs, .95), "n": len(xs)}
 
 
+def finite(x) -> bool:
+    """A real number to do sums with: not a bool, NaN or an infinity (JSON's NaN and Infinity parse), nor an int
+    too large for a float."""
+    if not isinstance(x, (int, float)) or isinstance(x, bool):
+        return False
+    try:
+        return math.isfinite(x)
+    except OverflowError:
+        return False
+
+
+def span(w0, w1):
+    """The wall seconds from `w0` to `w1`, or None where either is not a finite number or the end comes first (the
+    wall clock stepped back): never a negative or non-finite duration."""
+    d = w1 - w0 if finite(w0) and finite(w1) else None
+    return round(d, 3) if finite(d) and d >= 0 else None
+
+
 def wall_words(s) -> str:
-    if s is None:
+    if not finite(s) or s < 0:
         return "?"
     s = int(round(s))
     return f"{s // 3600}h {s % 3600 // 60:02d}m {s % 60:02d}s" if s >= 3600 else f"{s // 60}m {s % 60:02d}s"
@@ -166,6 +187,12 @@ def payees(d: dict) -> list[tuple[int, int]]:
         if is_int(aid):
             out.append((aid, num(share)))
     return out
+
+
+def paid(d: dict) -> list[tuple[int, int]]:
+    """The payees a commission paid coin: one whose share is 0 or less (the even split's remainder can leave a trader
+    on duty 0, and a bare id names no share) was paid nothing, so is no paid trader and no "paid 0 coin" moment."""
+    return [(aid, share) for aid, share in payees(d) if share > 0]
 
 
 class Digest:
@@ -220,8 +247,9 @@ class Digest:
     def _walls(self, sessions: list[dict]):
         """Each session's wall time, from the runner's inhabit for its body to the next leave. An inhabit is
         tied to the session its possess opened (the runner's `received` for it names the tick); a claimed body
-        (reopened while held) is tied to the session already open for it."""
-        side = self.side
+        (reopened while held) is tied to the session already open for it. A session once timed is taken, even where
+        its time is unknown (the clock stepped back): a later inhabit never times it again from a part of it."""
+        side, timed = self.side, set()
         for i, r in enumerate(side):
             if r.get("kind") != "inhabit":
                 continue
@@ -234,10 +262,11 @@ class Digest:
                 if q.get("kind") in ("inhabit", "leave"):
                     break
             leave = next((q for q in side[i + 1:] if q.get("kind") == "leave" and q.get("agent") == aid), None)
-            cands = [s for s in sessions if s["agent"] == aid and s["wall_s"] is None
+            cands = [j for j, s in enumerate(sessions) if j not in timed and s["agent"] == aid
                      and (tick is None or s["start_tick"] == tick)]
             if cands and leave is not None:
-                cands[0]["wall_s"] = round(leave["wall"] - r["wall"], 3)
+                timed.add(cands[0])
+                sessions[cands[0]]["wall_s"] = span(r.get("wall"), leave.get("wall"))
 
     # -------------------------------------------------------------- timing
     def timing(self, sessions: list[dict]) -> dict:
@@ -396,8 +425,8 @@ class Digest:
                 return "you ate a meal from the village granary"
             return f"the village granary gave you {num(d.get('food'))} food ({d.get('why', '?')})"
         if k == "commission":
-            share = sum(s for aid, s in payees(d) if aid == body)
-            if any(aid == body for aid, _ in payees(d)):
+            share = sum(s for aid, s in paid(d) if aid == body)
+            if share:
                 meals = num(d.get("meals"))
                 return f"you were paid {share} coin commission on {plural(meals, 'meal')} sold at the market"
         if k == "fire":
@@ -497,7 +526,7 @@ class Digest:
                     c["chest_spent"]["for"].append(d["for"])
             elif k == "commission":
                 add("commission", coin=d.get("coin"), meals=d.get("meals"))
-                c["commission"]["payees"].update(aid for aid, _ in payees(d))
+                c["commission"]["payees"].update(aid for aid, _ in paid(d))
         if not any(part["n"] for part in c.values()):
             return None
         c["granary_out"]["why"] = tally(c["granary_out"]["why"])
@@ -507,16 +536,21 @@ class Digest:
 
     def rest(self, sessions: list[dict]) -> dict | None:
         """The runner's rests (Wave F night fast-forward: pace only, never world): each `rest` on=1 to the next on=0
-        in the sidecar, in the session whose ticks hold its start. One with no on=0 before the next on=1 or the end of
-        the sidecar has no end recorded (a world still resting, or a kill). None when the sessions hold none."""
+        in the sidecar, in the session whose ticks hold its start. An on=1 while a rest is open is that rest asked
+        again, and changes nothing. One with no on=0 before the runner opens again (its `open`: a kill, then a
+        resume) or the end of the sidecar has no end recorded (a world still resting, or a kill). An end recorded
+        before its start (in ticks, or the wall clock stepped back) gives no length: never a negative one. None when
+        the sessions hold none."""
         rests, cur = [], None
         for r in self.side:
+            if r.get("kind") == "open" and cur is not None:  # a new runner: the rest the last one was in never ended
+                rests.append((cur, None))
+                cur = None
             if r.get("kind") != "rest" or r.get("on") not in (0, 1):
                 continue
             if r["on"] == 1:
-                if cur is not None:
-                    rests.append((cur, None))
-                cur = r
+                if cur is None:  # a repeat keeps the rest's own start
+                    cur = r
             elif cur is not None:
                 rests.append((cur, r))
                 cur = None
@@ -529,12 +563,10 @@ class Digest:
                       and on.get("agent") in (None, s["agent"])), None)
             if s is None:
                 continue
-            walls = [x.get("wall") for x in (on, off or {})]
             out.append({"agent": s["agent"], "start_tick": start, "start_clock": self.clock(start), "until": on.get("until"),
                         "ended": off is not None, "end_tick": end, "end_clock": self.clock(end) if is_int(end) else None,
-                        "why": (off or {}).get("why"), "ticks": end - start if is_int(end) else None,
-                        "wall_s": round(walls[1] - walls[0], 3)
-                        if all(isinstance(w, (int, float)) and not isinstance(w, bool) for w in walls) else None})
+                        "why": (off or {}).get("why"), "ticks": end - start if is_int(end) and end >= start else None,
+                        "wall_s": span(on.get("wall"), (off or {}).get("wall"))})
         if not out:
             return None
         return {"n": len(out), "ticks": sum(x["ticks"] for x in out if x["ticks"] is not None),
