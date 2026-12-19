@@ -8,6 +8,9 @@ import os
 import shutil
 import subprocess
 import threading
+import types
+import urllib.error
+from contextlib import contextmanager
 from decimal import Decimal
 from pathlib import Path
 
@@ -174,18 +177,24 @@ def test_engine_text_strips_only_the_v3_block():
 
 # ------------------------------------------------------------------------------------------------ a synthetic pack
 
-def engine_prompt(scene, arm):
-    makers = "\nMakers: woodcutters (Anbalu Mika)." if arm >= 2 else ""
+MAKERS = "\nMakers: woodcutters (Anbalu Mika)."
+F6 = " You heard this already, from Isba Deis at 17:30."  # sim_voice.heard_again's sentence, where F6 fires
+
+
+def engine_prompt(scene, arm, makers=MAKERS, heard=""):
+    new = makers + heard if arm >= 2 else ""  # the newer engine's prompt lines: arms 2-3
     return (f"# Who\nYou are agent {scene.agent}.\n\n# What I mean to do\n- Oror Isrine: {HELD} (set yesterday)\n\n"
-            f"# Now ({scene.kind})\nOror Isrine said to you: \"{GREETING}\"{makers}")
+            f"# Now ({scene.kind})\nOror Isrine said to you: \"{GREETING}\"{new}")
 
 
-def make_pack(rika_mode="control", arms=(1, 2, 3)):
+def make_pack(rika_mode="control", arms=(1, 2, 3), makers=MAKERS):
+    """A pack as build-r1 writes one; a Rika registered against F6 (f6_single_telling) has F6's line in arms 2-3."""
     rows = []
     for i, scene in enumerate(E.SCENES):
         logged = prompt_hash(engine_prompt(scene, 1))
+        heard = F6 if rika_mode == "f6_single_telling" and scene.id.startswith("rika-") else ""
         for arm in arms:
-            engine = engine_prompt(scene, 1 if arm == 4 else arm)
+            engine = engine_prompt(scene, 1 if arm == 4 else arm, makers, heard)
             content = engine
             if arm != 3:
                 before, sep, after = engine.rpartition("\n\n# Now (")
@@ -237,6 +246,65 @@ def test_a_built_pack_passes_and_every_tamper_is_caught():
     assert "missing" in broken(lambda b: b[0].pop("score"))
 
 
+def recontent(r, content):
+    """Row `r` with its message replaced, and the message's hashes and count redone to match."""
+    r["body"]["messages"][-1]["content"] = content
+    r.update(content_sha256=E.digest(content), body_sha256_without_seed=E.body_digest(r["body"]),
+             content_tokens=tokens(content))
+
+
+def test_an_f6_rika_without_the_f6_line_is_refused_before_spend_or_scoring(tmp_path):
+    """Fix 2 made Rika gating only where F6 fires there: a pack hand-edited to rika_mode f6_single_telling whose arms
+    2-3 carry no F6 line in their engine text fails verify_pack, so preflight, score-r1 --replies and run-r1 (even
+    its dry run) all refuse it."""
+    assert E.verify_pack(make_pack("f6_single_telling")) == []
+    rows = make_pack()  # a control: no F6 line anywhere
+    for r in rows:
+        if r["id"].startswith("rika-"):
+            r["rika_mode"] = "f6_single_telling"
+    want = [f"rika-t109/arm{a}: rika_mode f6_single_telling, but no F6 line ({E.F6_LINE!r}) is in the prompt"
+            for a in E.F6_ARMS]
+    assert E.verify_pack(rows) == want and E.preflight(rows)["problems"] == want
+    in_v3 = copy.deepcopy(rows)  # the sentence in the Mind v3 block is not F6 firing in the engine prompt
+    for r in in_v3:
+        if r["id"].startswith("rika-") and r["arm"] in E.F6_ARMS:
+            c = r["body"]["messages"][-1]["content"]
+            recontent(r, c.replace("[HERE AND NOW] Day 2, 08:30.", f"[HERE AND NOW] {E.F6_LINE}, from Isba Deis."))
+    assert E.verify_pack(in_v3) == want
+    pack, out = tmp_path / "pack.jsonl", tmp_path / "replies.jsonl"
+    E.write_rows(pack, rows)
+    E.write_rows(out, replies(rows))
+    assert E.main(["score-r1", str(pack), "--replies", str(out)]) == 2
+    assert E.main(["run-r1", str(pack), "--out", str(tmp_path / "dry.jsonl"), "--dry-run"]) == 2
+    with pytest.raises(E.Refused, match="no F6 line"):
+        E.run_r1(rows, tmp_path / "sent.jsonl", spend_approved=True, max_usd=1.0, api_key="k", transport=refusing,
+                 log=lambda *a: None)
+    assert not (tmp_path / "sent.jsonl").exists() and not (tmp_path / "dry.jsonl").exists()
+
+
+@pytest.mark.parametrize("bad", [None, 0, -5, True, "260", 2.5])
+def test_max_tokens_must_be_a_positive_integer(tmp_path, bad):
+    """Every body's max_tokens bounds what a sample costs: one missing or not a positive integer fails verify_pack
+    (so run-r1 refuses before any spend) and cost(), never counting as 0."""
+    rows = make_pack()
+    for r in rows:
+        if r["id"].startswith("samiel-t97/"):  # every arm of the scene, its body hash redone: only max_tokens is off
+            if bad is None:
+                r["body"].pop("max_tokens")
+            else:
+                r["body"]["max_tokens"] = bad
+            r["body_sha256_without_seed"] = E.body_digest(r["body"])
+    assert E.verify_pack(rows) == [f"samiel-t97/arm{a}: the body's max_tokens must be a positive integer, not {bad!r}"
+                                   for a in (1, 2, 3)]
+    with pytest.raises(ValueError, match="max_tokens must be a positive integer"):
+        E.cost(rows)
+    for kwargs in (dict(dry_run=True), dict(spend_approved=True, max_usd=1.0, api_key="k")):
+        with pytest.raises(E.Refused, match="max_tokens must be a positive integer"):
+            E.run_r1(rows, tmp_path / "out.jsonl", transport=refusing, log=lambda *a: None, **kwargs)
+    assert not (tmp_path / "out.jsonl").exists()
+    assert E.max_tokens({"max_tokens": 260}) == 260
+
+
 def test_preflight_and_check_against():
     rows = make_pack()
     pf = E.preflight(rows)
@@ -263,15 +331,18 @@ def test_cost_matches_its_rows():
 
 # ------------------------------------------------------------------------------------------------ the decision table
 
-def replies(rows, plan=None, reps=20):
-    """Reply rows for `rows`: arm 1 the E154 outputs, other arms the clean ones, unless `plan` maps (scene, arm) to a
-    list of outputs (a string is sent as it is)."""
+def replies(rows, plan=None, reps=20, finish=None):
+    """Reply rows for `rows`, as run-r1 writes them (each naming its row's prompt and body): arm 1 the E154 outputs,
+    other arms the clean ones, unless `plan` maps (scene, arm) to a list of outputs (a string is sent as it is);
+    `finish` maps (scene, arm) to the finish_reason of its first reply (the rest "stop")."""
     out = []
     for r in rows:
         sid = r["id"].partition("/")[0]
         default = [E154[sid] if r["arm"] == 1 else CLEAN[sid]] * reps
         for rep, o in enumerate((plan or {}).get((sid, r["arm"]), default)):
-            out.append({"id": r["id"], "rep": rep, "content": o if isinstance(o, str) else json.dumps(o),
+            out.append({"id": r["id"], "rep": rep, **{k: r[k] for k in E.REPLY_BINDS},
+                        "content": o if isinstance(o, str) else json.dumps(o),
+                        "finish_reason": (finish or {}).get((sid, r["arm"]), "stop") if rep == 0 else "stop",
                         "seed": E.sample_seed(r["seat"], r["filed_tick"], r["agent"], r["arm"], rep)})
     return out
 
@@ -311,13 +382,66 @@ def test_decision_misses(tmp_path):
     s = score(rows, replies(rows, {("samiel-t97", 2): [echo] * 20}), tmp=tmp_path)
     assert s["echo"][2]["echo"] == 20 and s["echo_arm2_meets"] is False and s["f2_ships"] is False
     s = score(rows, replies(rows, {("rodelu-t59", 2): ["not json"] + [CLEAN["rodelu-t59"]] * 19}), tmp=tmp_path)
-    assert next(c for c in s["cells"] if c["id"] == "rodelu-t59/arm2")["unparsed"] == 1 and s["f2_ships"] is True
+    assert next(c for c in s["cells"] if c["id"] == "rodelu-t59/arm2")["unparsed"] == 1 and s["f2_ships"] is None
+    assert s["undecidable"] == ["rodelu-t59/arm2: 1 not JSON"] and s["f3b_needed"] is None  # fails closed
 
 
 def test_an_incomplete_run_decides_nothing(tmp_path):
     rows = make_pack()
     s = score(rows, replies(rows, {("rodelu-t59", 2): [CLEAN["rodelu-t59"]] * 19}), tmp=tmp_path)
     assert not s["complete"] and s["f2_ships"] is None and s["f3b_needed"] is None
+
+
+def test_the_decision_fails_closed(tmp_path, capsys):
+    """Neither answer is given while a registered scene, or one of its arms 1-3, is missing from the pack, or a cell
+    the answers read (arms 1-3: their measures, and every scene's echo) holds a reply that is not JSON or was cut at
+    max_tokens, or the cells hold other than the 20 replies the bars count out of. Arm 4 informs only."""
+    def decide(rows, reps=20, **kw):
+        return score(rows, replies(rows, reps=reps, **kw), reps=reps, tmp=tmp_path)
+
+    rows = make_pack()
+    s = decide(rows)
+    assert s["undecidable"] == [] and s["f2_ships"] is True and s["f3b_needed"] is False
+    s = decide([r for r in rows if not r["id"].startswith("samiel-t97/")])
+    assert s["undecidable"] == ["samiel-t97: not in the pack"] and s["f2_ships"] is None and s["f3b_needed"] is None
+    s = decide([r for r in rows if r["id"] != "vonene-t198/arm3"])  # a missing arm 3 once let F2 ship unchecked
+    assert s["undecidable"] == ["vonene-t198: no arm 3"] and s["f2_ships"] is None
+    s = decide([r for r in rows if r["id"] != "samiel-t97/arm2"])  # ... and a missing arm 2 decided "no"
+    assert s["undecidable"] == ["samiel-t97: no arm 2"] and s["f2_ships"] is None and s["f3b_needed"] is None
+    s = decide([r for r in rows if r["id"] != "rika-t109/arm1"])  # a control's arm still feeds its arm's echo
+    assert s["undecidable"] == ["rika-t109: no arm 1"] and s["f2_ships"] is None
+    s = decide(rows, finish={("vonene-t214", 3): "length"})  # parsed, but cut at max_tokens
+    assert s["undecidable"] == ["vonene-t214/arm3: 1 cut at max_tokens"] and s["f2_ships"] is None
+    assert {c["id"]: c["truncated"] for c in s["cells"]}["vonene-t214/arm3"] == 1
+    s = decide(rows, plan={("vonene-t195", 1): ["{not json"] + [E154["vonene-t195"]] * 19})  # arm 1: the echo's
+    assert s["undecidable"] == ["vonene-t195/arm1: 1 not JSON"] and s["f2_ships"] is None
+    s = decide(rows, plan={("rika-t109", 3): ['{"says": "cut'] * 20}, finish={("rika-t109", 3): "length"})
+    assert s["undecidable"] == ["rika-t109/arm3: 20 not JSON", "rika-t109/arm3: 1 cut at max_tokens"]
+    s = decide(rows, reps=2)
+    assert s["complete"] and s["undecidable"] == ["the bars count out of 20 replies a cell, not 2"]
+    assert s["f2_ships"] is None and s["f3b_needed"] is None
+    four = make_pack(arms=(1, 2, 3, 4))
+    s = decide(four, plan={("samiel-t97", 4): ["not json"] * 20}, finish={("rodelu-t59", 4): "length"})
+    assert s["undecidable"] == [] and s["f2_ships"] is True
+    cell = {c["id"]: c for c in s["cells"]}
+    assert cell["samiel-t97/arm4"]["unparsed"] == 20 and cell["rodelu-t59/arm4"]["truncated"] == 1
+    assert not cell["samiel-t97/arm4"]["gating"] and cell["samiel-t97/arm2"]["gating"]
+    s = decide([r for r in four if r["id"] != "vonene-t195/arm4"], plan={("vonene-t198", 4): [CLEAN["vonene-t198"]]})
+    assert s["undecidable"] == ["vonene-t198/arm4: 1 of 20 replies"]  # short is short, as it always was
+
+    pack, out = tmp_path / "pack.jsonl", tmp_path / "out.jsonl"
+    E.write_rows(pack, rows)
+    E.write_rows(out, replies(rows, finish={("samiel-t97", 2): "length"}))
+    assert E.main(["score-r1", str(pack), "--replies", str(out)]) == 1
+    text = capsys.readouterr().out
+    assert "undecidable: samiel-t97/arm2: 1 cut at max_tokens" in text and "cut at max_tokens: {'samiel-t97/arm2': 1}" \
+        in text and "not decidable" in text
+    assert E.main(["score-r1", str(pack), "--replies", str(out), "--json"]) == 1
+    got = json.loads(capsys.readouterr().out)["score"]
+    assert got["f2_ships"] is None and got["undecidable"] == ["samiel-t97/arm2: 1 cut at max_tokens"]
+    E.write_rows(out, replies(rows))
+    assert E.main(["score-r1", str(pack), "--replies", str(out)]) == 0
+    assert "undecidable" not in capsys.readouterr().out
 
 
 def test_replies_are_checked(tmp_path):
@@ -329,6 +453,49 @@ def test_replies_are_checked(tmp_path):
         E.write_rows(path, bad)
         with pytest.raises(ValueError):
             E.read_replies(path, rows, 2)
+
+
+REBUILT = "\nMakers: woodcutters (Anbalu Mika), crafters (Vonene Isrine)."  # arms 2-3's prompt line, changed
+
+
+def test_replies_name_the_request_they_answered(tmp_path, capsys):
+    """A reply carries its row's content_sha256 and body_sha256_without_seed, so score-r1 refuses replies to a pack
+    since rebuilt (new prompt lines in arms 2-3, or the same prompts in another body), and ones that carry neither."""
+    rows, rebuilt = make_pack(), make_pack(makers=REBUILT)
+    assert E.verify_pack(rebuilt) == []
+    assert [a["content_sha256"] == b["content_sha256"] for a, b in zip(rows, rebuilt)] == [r["arm"] == 1 for r in rows]
+    path = tmp_path / "r.jsonl"
+    E.write_rows(path, replies(rows))
+    assert sum(map(len, E.read_replies(path, rows).values())) == 20 * len(rows)
+    with pytest.raises(ValueError, match=r"^vonene-t195/arm2 rep 0: the reply answered another request "
+                                         r"\(content_sha256 "):
+        E.read_replies(path, rebuilt)
+    warmer = copy.deepcopy(rows)  # the same prompts, another body: every arm of the scene, its body hash redone
+    for r in warmer:
+        if r["id"].startswith("samiel-t97/"):
+            r["body"]["temperature"] = 0.9
+            r["body_sha256_without_seed"] = E.body_digest(r["body"])
+    assert E.verify_pack(warmer) == []
+    with pytest.raises(ValueError, match=r"^samiel-t97/arm1 rep 0: the reply answered another request "
+                                         r"\(body_sha256_without_seed "):
+        E.read_replies(path, warmer)
+    E.write_rows(path, [{k: v for k, v in x.items() if k not in E.REPLY_BINDS} for x in replies(rows)])
+    with pytest.raises(ValueError, match="the reply has no content_sha256"):
+        E.read_replies(path, rows)
+    E.write_rows(path, [{k: v for k, v in x.items() if k != "body_sha256_without_seed"} for x in replies(rows)])
+    with pytest.raises(ValueError, match="the reply has no body_sha256_without_seed"):
+        E.read_replies(path, rows)
+    for bad in ([7], [{"id": ["vonene-t195/arm1"], "rep": 0}]):
+        E.write_rows(path, bad)
+        with pytest.raises(ValueError):
+            E.read_replies(path, rows)
+    pack = tmp_path / "pack.jsonl"
+    E.write_rows(pack, rebuilt)
+    E.write_rows(path, replies(rows))
+    assert E.main(["score-r1", str(pack), "--replies", str(path)]) == 2
+    assert "answered another request" in capsys.readouterr().err
+    E.write_rows(path, replies(rebuilt))
+    assert E.main(["score-r1", str(pack), "--replies", str(path)]) == 0
 
 
 def test_score_cli(tmp_path, capsys):
@@ -369,6 +536,8 @@ def test_run_r1_dry_run_sends_and_writes_nothing(tmp_path):
     (dict(spend_approved=True, max_usd=-1.0), "positive"),
     (dict(spend_approved=True, max_usd=1.0), "OPENROUTER_API_KEY"),
     (dict(spend_approved=True, max_usd=1.0, api_key=""), "OPENROUTER_API_KEY"),
+    (dict(spend_approved=True, max_usd=1.0, api_key="   "), "OPENROUTER_API_KEY"),
+    (dict(spend_approved=True, max_usd=1.0, api_key=" \t\r\n"), "OPENROUTER_API_KEY"),
     (dict(spend_approved=True, max_usd=0.0001, api_key="k"), "can cost up to"),
     (dict(spend_approved=True, max_usd=1.0, api_key="k", url="https://example.com/v1/chat/completions"), "neither"),
     (dict(spend_approved=True, max_usd=1.0, api_key="k", url="http://10.0.0.1/v1/chat/completions"), "neither"),
@@ -405,6 +574,16 @@ def test_run_r1_cli_refuses_without_the_key(tmp_path, monkeypatch, capsys):
     assert "OPENROUTER_API_KEY" in capsys.readouterr().err and not out.exists()
     assert E.main(["run-r1", str(pack), "--out", str(out)]) == 2
     assert E.main(["run-r1", str(pack), "--out", str(out), "--dry-run"]) == 0 and not out.exists()
+
+
+def test_run_r1_cli_refuses_a_blank_key(tmp_path, monkeypatch, capsys):
+    pack, out = tmp_path / "pack.jsonl", tmp_path / "out.jsonl"
+    E.write_rows(pack, make_pack())
+    for blank in ("", "   ", "\n", " \t "):
+        monkeypatch.setenv("OPENROUTER_API_KEY", blank)
+        assert E.main(["run-r1", str(pack), "--out", str(out), "--spend-approved", "--max-usd", "1"]) == 2
+        assert "OPENROUTER_API_KEY is not set (or is only whitespace)" in capsys.readouterr().err
+    assert not out.exists()
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -489,6 +668,119 @@ def test_run_r1_retries_records_failures_and_stops_at_the_cap(tmp_path):
     assert res["stopped"] and len(tries) == 2 and res["written"] == 0
 
 
+def test_run_r1_strips_the_key_it_sends(tmp_path, server):
+    url = f"http://127.0.0.1:{server.server_address[1]}/v1/chat/completions"
+    rows = [r for r in make_pack() if r["id"] == "samiel-t97/arm2"]
+    res = E.run_r1(rows, tmp_path / "a.jsonl", reps=1, spend_approved=True, max_usd=1.0, api_key="  test-key\n",
+                   url=url, log=lambda *a: None)
+    assert res["written"] == 1 and [auth for auth, _ in server.seen] == ["Bearer test-key"]
+
+
+def test_run_r1_refuses_to_resume_over_replies_to_another_request(tmp_path):
+    """Each reply run-r1 writes names its row's prompt and body; a rerun over a pack rebuilt since (its prompts or
+    bodies changed) refuses before anything is sent or written, as it does over replies that name neither."""
+    ok = dict(spend_approved=True, max_usd=1.0, api_key="k", log=lambda *a: None)
+    rows, out = make_pack(), tmp_path / "replies.jsonl"
+    sent = []
+
+    def fake(body):
+        sent.append(body)
+        return {"choices": [{"message": {"content": json.dumps(CLEAN["samiel-t97"])}, "finish_reason": "stop"}]}
+
+    assert E.run_r1(rows, out, reps=1, limit=4, transport=fake, **ok)["written"] == 4
+    by_id, written = {r["id"]: r for r in rows}, E.read_rows(out)
+    assert [x["id"] for x in written] == [r["id"] for r in rows[:4]]
+    assert all(x[k] == by_id[x["id"]][k] for x in written for k in E.REPLY_BINDS)
+    before = out.read_bytes()
+    for pack in (make_pack(makers=REBUILT), [dict(r, body=dict(r["body"], top_p=0.5)) for r in rows]):
+        for r in pack:
+            r["body_sha256_without_seed"] = E.body_digest(r["body"])
+        assert E.verify_pack(pack) == []
+        for kwargs in (ok, dict(dry_run=True, log=lambda *a: None)):
+            with pytest.raises(E.Refused, match="the reply answered another request.*write this pack's replies to a "
+                                                "new --out"):
+                E.run_r1(pack, out, reps=1, transport=refusing, **kwargs)
+    assert out.read_bytes() == before
+    E.write_rows(out, [{k: v for k, v in x.items() if k not in E.REPLY_BINDS} for x in written])
+    with pytest.raises(E.Refused, match="has no content_sha256"):
+        E.run_r1(rows, out, reps=1, transport=refusing, **ok)
+    E.write_rows(out, written)  # the pack the replies were sent from resumes where it stopped
+    res = E.run_r1(rows, out, reps=1, transport=fake, **ok)
+    assert (res["done"], res["written"], len(sent)) == (4, len(rows) - 4, len(rows))
+    assert sum(map(len, E.read_replies(out, rows, 1).values())) == len(rows)
+
+
+class Sink(http.server.BaseHTTPRequestHandler):
+    """Where a redirect points: it notes each request it gets, with its Authorization header."""
+    def note(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n:
+            self.rfile.read(n)
+        self.server.seen.append((self.command, self.headers.get("Authorization")))
+        data = json.dumps({"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    do_GET = do_POST = note
+
+    def log_message(self, *args):
+        pass
+
+
+class Hop(http.server.BaseHTTPRequestHandler):
+    """Answers each POST with a redirect: status server.code, Location server.to."""
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.server.seen.append((self.command, self.headers.get("Authorization")))
+        self.send_response(self.server.code)
+        self.send_header("Location", self.server.to)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+@contextmanager
+def serving(handler):
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    srv.seen = []
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield srv
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        thread.join(5)
+
+
+@pytest.mark.parametrize("code", [301, 302, 303, 307, 308])
+def test_http_transport_never_follows_a_redirect(code):
+    """urllib's default opener follows a POST's 301-303 as a GET carrying the same Authorization header, to any host:
+    the transport follows none, so the key only ever goes to the URL run-r1 was given."""
+    with serving(Sink) as sink, serving(Hop) as hop:
+        hop.code, hop.to = code, f"http://127.0.0.1:{sink.server_address[1]}/elsewhere"
+        send = E.http_transport(f"http://127.0.0.1:{hop.server_address[1]}/v1/chat/completions", "test-key", 5.0)
+        with pytest.raises(urllib.error.HTTPError) as err:
+            send({"model": "m", "messages": []})
+        assert err.value.code == code
+        assert hop.seen == [("POST", "Bearer test-key")] and sink.seen == []
+
+
+def test_run_r1_records_a_redirect_as_a_failed_call(tmp_path):
+    rows, out = [r for r in make_pack() if r["id"] == "samiel-t97/arm2"], tmp_path / "a.jsonl"
+    with serving(Sink) as sink, serving(Hop) as hop:
+        hop.code, hop.to = 302, f"http://127.0.0.1:{sink.server_address[1]}/v1/chat/completions"
+        res = E.run_r1(rows, out, reps=1, spend_approved=True, max_usd=1.0, api_key="test-key", retries=1,
+                       url=f"http://127.0.0.1:{hop.server_address[1]}/v1/chat/completions", log=lambda *a: None)
+    assert res["written"] == 0 and res["failed"] == [("samiel-t97/arm2", 0, "HTTPError")]
+    assert hop.seen == [("POST", "Bearer test-key")] * 2 and sink.seen == [] and out.read_text() == ""
+
+
 # ------------------------------------------------------------------------------------------------ rebuilds and audits
 
 @pytest.fixture(scope="module")
@@ -534,6 +826,72 @@ def test_rebuild_fails_closed_on_a_changed_log(worlds):
         E.rebuild(bad, "logged")
     with pytest.raises(ValueError):
         E.rebuild(events[1:], "logged")
+
+
+def test_a_crashed_log_is_read_to_its_torn_line_and_an_empty_one_is_refused(worlds, tmp_path, capsys):
+    """A crashed run's log ends in a torn line: it is dropped, as persist.resume and the playtest digest drop it, and
+    the log audits as unfinished. An empty log, a broken line before the last, or a line that is no event, is a
+    clean error (ValueError, exit 2), never an IndexError."""
+    whole = E.read_log(worlds / "stub" / "events.jsonl")
+    lines = (worlds / "stub" / "events.jsonl").read_bytes().split(b"\n")[:-1]
+    keep = len(lines) // 2
+    seat = tmp_path / "crashed" / "p1"
+    seat.mkdir(parents=True)
+    log = seat / "events.jsonl"
+    head = b"".join(x + b"\n" for x in lines[:keep])
+    for torn in (head + lines[keep][:40], head + lines[keep][:40] + b"\n\n"):  # killed mid-write (then blank lines)
+        log.write_bytes(torn)
+        events = E.read_log(log)
+        assert [e.to_json() for e in events] == [e.to_json() for e in whole[:keep]]
+    rb = E.rebuild(events, "logged")
+    assert not rb.finished and rb.calls and rb.last_tick == events[-1].tick
+    assert E.main(["audit-blind", str(seat), "--json"]) == 0
+    a = json.loads(capsys.readouterr().out)
+    assert a["seats"]["p1"]["finished"] is False and a["seats"]["p1"]["requests"] == len(rb.calls)
+    log.write_bytes(head + lines[keep])  # a whole last line, its newline unwritten: an event, kept
+    assert [e.to_json() for e in E.read_log(log)] == [e.to_json() for e in whole[:keep + 1]]
+    log.write_bytes(lines[keep][:40] + b"\n" + head)
+    with pytest.raises(ValueError, match="line 1 is not JSON"):
+        E.read_log(log)
+    for other in (b'{"id": 0}\n', b"[1, 2]\n", b'{"id": 0, "tick": 0, "kind": "genesis", "nope": 1}\n'):
+        log.write_bytes(head + other)
+        with pytest.raises(ValueError, match=f"line {keep + 1} is not an event"):
+            E.read_log(log)
+    pack = tmp_path / "pack.jsonl"
+    E.write_rows(pack, make_pack())
+    for empty in (b"", b"\n\n", lines[0][:30]):  # nothing, blank lines, or a torn genesis alone
+        log.write_bytes(empty)
+        with pytest.raises(ValueError, match="no events"):
+            E.read_log(log)
+        assert E.main(["audit-blind", str(seat)]) == 2
+        assert "no events (an empty log)" in capsys.readouterr().err
+        assert E.main(["score-r1", str(pack), "--preflight", "--logs", str(seat)]) == 2  # check_logs reads it
+        assert "no events (an empty log)" in capsys.readouterr().err
+    with pytest.raises(ValueError, match="empty log"):
+        E.rebuild([], "logged")
+
+
+def test_heard_makers_counts_a_maker_named_with_their_trade_and_family():
+    """The stricter reading (the maker named with the trade) takes "NAME (trade)" and the engine's kin form, "NAME
+    (trade, your family)" (sim_talk, sim_living), and never a name inside a longer word or a plural trade."""
+    assert E.named_with("Anbalu Mika", "woodcutter", "Anbalu Mika (woodcutter, your family) is here with you.")
+    assert E.named_with("Anbalu Mika", "woodcutter", "Here: Anbalu Mika (woodcutter), Isba Deis (farmer).")
+    assert not E.named_with("Anbalu Mika", "woodcutter", "Anbalu Mika (woodcutters' friend) is here.")
+    assert not E.named_with("Ann", "crafter", "MaryAnn (crafter) is here.")
+    assert not E.named_with("Anbalu Mika", "woodcutter", "Anbalu Mika is here. They cut wood as a woodcutter.")
+    names, roles = {0: "Isba Deis", 1: "Anbalu Mika"}, {0: "farmer", 1: "woodcutter"}
+
+    def read(who):
+        text = f'# Who\nYou are Isba Deis.\n{who}\n\n# Now (turn)\nRode Isvone said to you: "Who has wood to sell?"'
+        call = E.Call("p1", 2, "turn", 0, 60, 0, None, text, {}, [], None, [], 0)
+        return E.heard_makers(types.SimpleNamespace(seat="p1", calls=[call]), names, roles)
+
+    kin, plain, bare = (read(w) for w in ("Anbalu Mika (woodcutter, your family) is here with you.",
+                                         "Anbalu Mika (woodcutter) is here.", "Anbalu Mika is here."))
+    assert kin["lines"] == plain["lines"] == bare["lines"] == 1
+    assert kin["missing"] == plain["missing"] == bare["missing"] == 0  # named, so found by the plain reading
+    assert kin["missing_named_with_trade"] == plain["missing_named_with_trade"] == kin["missing_both"] == 0
+    assert bare["missing_named_with_trade"] == bare["missing_both"] == 1
 
 
 def test_engine_profiles_set_back_and_restore():
