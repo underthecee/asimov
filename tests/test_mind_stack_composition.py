@@ -44,10 +44,12 @@ def meet(sim, check):
     while sim.state["tick"] < 57:
         assert check.step() == []
     agents = sim.state["agents"]
+    # less than the 9 food its line will offer, a unit's harvest too: no rule sells a held farmer's (Engine 157, P1-4)
     me, other = next((a, b) for a in agents for b in agents
                      if a is not b and a["role"] in WORKPLACE and b["role"] in WORKPLACE
                      and not a["asleep"] and not b["asleep"] and a["place"] and a["place"] == b["place"]
-                     and a["inv"]["coin"] >= 4 and a["inv"]["food"] < 9)
+                     and a["inv"]["coin"] >= 4
+                     and a["inv"]["food"] + (sim._food_yield(a) if a["role"] == "farmer" else 0) < 9)
     assert check.step([{"kind": "possess", "agent": me["id"]}]) == []
     return me, other
 

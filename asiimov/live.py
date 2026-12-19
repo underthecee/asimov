@@ -45,10 +45,10 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
 from . import inhabitant, narrate, persist
-from .contracts import SLOTS, later_ok
+from .contracts import COUNT_MAX, SLOTS, later_ok
 from .llm import SCHEMAS, role_stats, server_key, validate_server_body
 from .minds import NoisyMind, ScriptMind, StubMind
-from .verbs import BUY_ACTS, STALL_ACTS, WORK_ACTS
+from .verbs import BUY_ACTS, CHEST_ACTS, COUNT_ACTS, STALL_ACTS, WORK_ACTS
 from .sim import (ENGINE_VERSION, ORDERS, GO_ACTS, HAIL_ACTS, HAND_ACTS, OFFER_ACTS, THING_ACTS, PLAYER_ACTIONS, SAY_ACTS, SAY_MAX, SUB, TALK_MOVES, WALK_ACTS,
                   TICKS_PER_DAY, act_cost, offer_empty, offer_side_ok)
 from .world import (CORE_V2, SANDBOX, STRIDE, THING_DEFAULTS, WorldSpec, add_flags, apply_sandbox,
@@ -147,6 +147,9 @@ class LiveRunner:
         self.say_wall: dict = {}  # listener id -> wall time of the player's last line to it (script-voice)
         self.side = open(self.side_path, "a")
         self.inhabitant: dict | None = None  # {"client", "agent"} while an inhabitant is connected
+        # Engine 157 (Wave D G9): what the inhabitant's views have read of the log (inhabitant.progress's cache), so a
+        # multi-day world's view reads only the events since the last one. Not world state: a reopen starts it empty
+        self.progress: dict = {}
         # E4: an inhabitant's act that arrives while a tick runs joins that tick at its fixed point. The server
         # thread queues it here; the tick's thread takes it in _during, and send() hands back the early ack.
         self.late_q: list = []  # (msg, client, scope, send)
@@ -261,10 +264,16 @@ class LiveRunner:
                         # source: the source a work_at names (make-work-real), in a world whose goods have the work key
                         **({"source": [0, len(self.sim.state["sources"]["list"]) - 1]} if "sources" in self.sim.state else {}),
                         # later: an offer's promise (contract-1), in a world that holds them: what each side hands
-                        # over by `due`, a tick at one of the day's slots; counts of food and coin only
-                        **({"later": {"give": ["food", "coin"], "want": ["food", "coin"],
+                        # over by `due`, a tick at one of the day's slots; counts of food and coin, and (Engine 157,
+                        # contracts.LATER_GOODS) of the world's goods
+                        **({"later": {"give": list(self.sim._later_counts()), "want": list(self.sim._later_counts()),
                                       "due": {str(k): v for k, v in sorted(SLOTS.items())}}}
-                           if "contracts" in self.sim.state.get("stakes", {}) else {})}}
+                           if "contracts" in self.sim.state.get("stakes", {}) else {}),
+                        # Engine 157 (Wave D G3, G4, G5, G12; the act's own args, as sim_player reads them): `for`, the
+                        # villager a work_at's yield is for, by id (not the body held); `count`, how much a sell_food
+                        # sells or a give_chest gives; `what`, the good a give_chest gives the village (coin, or food
+                        # into the granary). A client feature-detects these keys here, never by the engine's number
+                        "for": [0, n - 1], "count": [1, COUNT_MAX], "what": ["coin", "food"]}}
 
     def pulls(self, m: dict) -> bool:
         """Whether an inhabitant's act pulls the next tick forward. Every act does but a walk (time-1a): a
@@ -369,10 +378,13 @@ class LiveRunner:
             later = args.get("later")  # contract-1: the promise in an offer, only in a world that holds them
             good = args.get("good")  # economy-1 step 3a: the good an act at the goods stall names, by its id
             source = args.get("source")  # make-work-real: the source a work_at names, by its id
+            fr = args.get("for")  # Engine 157 (P1-1, G3): whom a work_at's yield is for, another villager by id
+            count, what = args.get("count"), args.get("what")  # Engine 157 (G4, G5): how much a sell_food or a
+            # give_chest moves, and which good a give_chest gives (sim_player holds the act to the same rules)
             by_name = args.get("action") in BUY_ACTS \
                 and "split" in self.sim.state.get("stakes", {}).get("goods", {})  # step 3b: a buy from a maker of two goods may name which
             ok = set(args) <= {"action", "target", "place", "text", "move", "price", "to", "thing", "give", "want",
-                               "later", "good", "source"} \
+                               "later", "good", "source", "for", "count", "what"} \
                 and (source is not None) == (args.get("action") in WORK_ACTS) \
                 and (source is None or t is None and type(source) is int and 0 <= source <= ID_MAX) \
                 and (good is not None) == (args.get("action") in STALL_ACTS or good is not None and by_name) \
@@ -380,7 +392,11 @@ class LiveRunner:
                      and good in self.sim.state.get("stakes", {}).get("goods", {}).get("items", {})) \
                 and (give is not None or want is not None) == offer \
                 and (later is None or offer and "contracts" in self.sim.state.get("stakes", {})
-                     and later_ok(later, TICKS_PER_DAY) and later["due"] <= ID_MAX) \
+                     and later_ok(later, TICKS_PER_DAY, self.sim._later_counts()) and later["due"] <= ID_MAX) \
+                and (fr is None or args.get("action") in WORK_ACTS and _is_int(fr) and 0 <= fr < n
+                     and fr != self._held_agent()) \
+                and (count is None or args.get("action") in COUNT_ACTS and _is_int(count) and 1 <= count <= COUNT_MAX) \
+                and (what is None or args.get("action") in CHEST_ACTS and what in ("coin", "food")) \
                 and (not offer or t is not None and offer_side_ok(give, self.sim._counts()[2:])
                      and offer_side_ok(want, self.sim._counts()[2:])
                      and all(i <= ID_MAX for side in (give, want) for i in side.get("things", ()))
@@ -413,6 +429,12 @@ class LiveRunner:
                 act["good"] = good
             if source is not None:
                 act["source"] = source
+            if fr is not None:  # Engine 157: in the order sim_player writes the act's data
+                act["for"] = fr
+            if count is not None:
+                act["count"] = count
+            if what is not None:
+                act["what"] = what
             if offer and ok:
                 act["give"], act["want"] = give, want
                 if later is not None:
@@ -527,7 +549,7 @@ class LiveRunner:
             mine = self.inhabitant is not None and rec.get("client") == self.inhabitant["client"]
             aid = self.inhabitant["agent"] if mine else None
             out.append((iid, self._ack(iid, rec), self._seen(sim.events[n0:], aid),
-                        inhabitant.view(sim, aid) if mine else None))
+                        inhabitant.view(sim, aid, self.progress) if mine else None))
         return out
 
     def queue_late(self, m: dict, client: str, scope: str, send, f: int | None = None, w: int | None = None):
@@ -635,7 +657,7 @@ class LiveRunner:
         rec.update(status="applied", event=eid)
         self._side("applied", id=iid, tick=tick, event=eid, early=True)
         aid = self.inhabitant["agent"] if self.inhabitant else None
-        view = inhabitant.view(sim, aid) if aid is not None else None
+        view = inhabitant.view(sim, aid, self.progress) if aid is not None else None
         return self._ack(iid, rec), self._seen(sim.events[n0:], aid), view
 
     @staticmethod
@@ -724,7 +746,7 @@ class LiveRunner:
         here, near = set(inhabitant.sight_ids(self.sim, aid)), set(inhabitant.near_ids(self.sim, aid))
         return msg("tick", tick=tick, events=[inhabitant.scrub(e, aid, self.sim.events, near) for e in events
                                               if inhabitant.witnessed(e, aid, here, tick, near)],
-                   view=inhabitant.view(self.sim, aid))
+                   view=inhabitant.view(self.sim, aid, self.progress))
 
     def welcome(self, scope: str, paused: bool, tps: float) -> dict:
         if scope == "inhabitant":
@@ -735,7 +757,7 @@ class LiveRunner:
                        # or a typed gift (`hands`) is read as the act; absent in any other world
                        talk={k: v for k, v in self.sim._talk_params().items()
                              if k in ("consent", "typed") or (k in ("answers", "hands") and v)},
-                       view=inhabitant.view(self.sim, aid))
+                       view=inhabitant.view(self.sim, aid, self.progress))
         g = self.sim.events[0].data
         return msg("welcome", scope=scope, view_tick=self.sim.state["tick"], n_events=len(self.sim.events),
                    paused=paused, tps=tps, verbs=self.verbs(),

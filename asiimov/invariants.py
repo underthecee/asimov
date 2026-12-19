@@ -23,6 +23,7 @@ from .sim_living import SAY_CHARS as LIFE_SAY_CHARS, WAITS as LIFE_WAITS, new_li
 from .sim_living import CAUSES, HISTORY_CAUSES, FEEL_MAX, FEEL_TALK, MOOD_BY, TRUST_BY, TRUST_BY_WHY, mood_step, trust_step
 from .sim_living import AIM_CHARS, AIM_END, AIM_ENDS, IMPULSES, KIN, MINE, NEEDS as WANT_NEEDS, TENSE, THEIRS, WANTS, kin_line
 from .sim_living import COME_MINE, COME_SIDES
+from .sim_living import BUY as TRADE_BUY, SELL as TRADE_SELL, handed, trade_side  # Engine 157 (aim_trade)
 from .sim_living import LACK_GOOD, PROMISE, PROMISE_PRESSURE, SICK_KIN
 from .sim import (
     DEFAULT_STEP_TICKS, INSTANT_STEPS, REACH_STEPS,
@@ -30,7 +31,7 @@ from .sim import (
     offer_empty, offer_side_ok,
 )
 from .sim_base import SAY_MAX, _quotable
-from .sim_economy import FARMER_SELL_PRICE, FOOD_PRICE, MARKET_KEEP_DAYS, OPENING_FOOD, food_price, market_cap
+from .sim_economy import FARMER_SELL_PRICE, FOOD_PRICE, MARKET_KEEP_DAYS, OPENING_FOOD, WORK_WAGE, food_price, market_cap
 from .sim_deals import OFFER_ATTEMPTS
 from .sim_talk import DEAL_MOVE, DEAL_QUOTE, DECIDE_ATTEMPT, LINE_ATTEMPTS, NEXT, TALK_DEFAULTS, buy_words, deal_quote_line, is_price_inquiry, is_trade_payment, quote_line
 from .acts import deal_sides, from_interpret, from_move, from_offer
@@ -487,10 +488,14 @@ def _food_event(food, e, events):
             food[i] = 0
     elif k in ("produce", "used"):
         food[a] += d.get("food", 0)
-    elif k == "eat":
+    elif k == "eat" and "granary" not in d:  # Engine 157 (K1): a meal from the granary is none of a villager's
         food[d.get("household", a)] -= 1
     elif k == "sell":
         food[a] -= d["food"]
+    elif k == "store_out" and d.get("why") == "alms":  # Engine 157 (K1): a meal the granary hands a buyer it failed
+        food[a] += d["food"]
+    elif k == "chest_gift":  # Engine 157 (give_chest): food a villager gives the granary
+        food[a] -= d.get("food", 0)
     elif k == "deal" and d["ok"]:
         n = d.get("food", 0) + d.get("gives", {}).get("food", 0) - d.get("gets", {}).get("food", 0)
         food[d["from"]] -= n
@@ -1215,6 +1220,7 @@ def contract_violations(sim: Sim) -> list[str]:
         return ["contracts in a world whose stakes have none"] if "contracts" in st or errands else []
     ends = {"done": ("deal", "kept", "plea"), "broken": ("breach",),  # contract-3: a lend's food moved in its plea
             "void": ("breach",)}  # plans-2a: the player's half of a meeting the villager broke, and only that
+    later = sim._later_counts()  # Engine 157 (P1-2, LATER_GOODS): what a promised part may count, the world's goods too
     for r in recs:
         ev = sim.events[r["id"]] if type(r["id"]) is int and 0 <= r["id"] < len(sim.events) else None
         ok = (ev is not None and ev.kind == "contract" and ev.data["parties"] == r["parties"] and ev.tick == r["made"]
@@ -1226,7 +1232,8 @@ def contract_violations(sim: Sim) -> list[str]:
             if "tw" in c:  # two-way: the player's own word, by its own rule
                 ok = ok and _tw_ok(sim, r, i, ev) and c["state"] in ("open", "done", "broken")
             else:
-                ok = ok and c["kind"] in KINDS and {c["by"], c["to"]} == set(r["parties"]) and offer_side_ok(c["what"]) \
+                ok = ok and c["kind"] in KINDS and {c["by"], c["to"]} == set(r["parties"]) \
+                    and offer_side_ok(c["what"], later[len(COUNTS):]) \
                     and offer_empty(c["what"]) == come and (not come or (cfg.get("vows") == 1 and (
                         len(r["clauses"]) == 1 or _mine_ok(r["clauses"], cfg))))
                 ok = ok and ("mine" not in c or (c is r["clauses"][-1] and _mine_ok(r["clauses"], cfg))) \
@@ -1242,7 +1249,7 @@ def contract_violations(sim: Sim) -> list[str]:
                     and ("place" not in c or (c["place"] in PLAN_PLACES and c["place"] in sim.map["places"]))
             if c["state"] == "open":
                 ok = ok and type(c["due"]) is int and (come or "at" in c or c["due"] % TICKS_PER_DAY in SLOTS) and c["event"] is None \
-                    and (c["due"] >= st["tick"] - 1 or c.get("owed") == 1) and ("tw" in c or counts_ok(c["what"]))
+                    and (c["due"] >= st["tick"] - 1 or c.get("owed") == 1) and ("tw" in c or counts_ok(c["what"], later))
             else:
                 ok = ok and c["state"] in ends and type(c["event"]) is int and 0 <= c["event"] < len(sim.events) \
                     and sim.events[c["event"]].kind in ends[c["state"]]
@@ -3983,13 +3990,19 @@ def state_violations(sim: Sim) -> list[str]:
                 if not (s is a["override"] and s["target"] is None and s["place"] in sim.map["places"]):
                     out.append(f"agent {aid} stay step {s}")
             elif s["do"] == "go":  # the player's go_to (go-to-1): an override on the possessed body, to a place
-                # plans-1: or a villager's, to the place of an open come it owes, until that clause is settled
+                # plans-1: or a villager's, to the place of an open come it owes, until that clause is settled.
+                # Engine 157 (P1-5): or "as" "recipient", to the place of an open clause owed to it, which it meant to
+                # be at (its `meet_will`), until that clause is settled or its hour is over
                 rec = next((r for r in sim.state.get("contracts", {}).get("open", []) if r["id"] == s["vow"][0]),
                            None) if s.get("vow") is not None else None
                 c = rec["clauses"][s["vow"][1]] if rec is not None else None
+                side = ("to", "by") if s.get("as") == "recipient" else ("by", "to")
                 if not (s is a["override"] and s["target"] is None and s["place"] in sim.map["places"]
-                        and (sim.state.get("player", {}).get("agent") == aid if s.get("vow") is None else
-                             c is not None and c["by"] == aid and c["state"] == "open" and c.get("place") == s["place"])):
+                        and s.get("as") in (None, "recipient")
+                        and (sim.state.get("player", {}).get("agent") == aid and "as" not in s if s.get("vow") is None
+                             else c is not None and c[side[0]] == aid and c["state"] == "open"
+                             and c.get("place") == s["place"]
+                             and (s.get("as") is None or c.get("meet_will") == 1 and "at" in c))):
                     out.append(f"agent {aid} go step {s}")
             elif s["do"] == "roam":  # walk-1: the possessed body stands where the player walked it
                 if not (s is a["override"] and s["target"] is None and "at" in a
@@ -4124,9 +4137,10 @@ def living_violations(sim: Sim, start: int = 0) -> list[str]:
         out = [f"agent {a['id']} has a life without the stake" for a in agents if "life" in a]
         return out + [f"event {e.id}: {e.kind} without the living stake" for e in events[start:] if e.kind in LIFE_EVENTS]
     out = []
+    aided = {"aided"} if sim.state.get("stakes", {}).get("standing") is not None else set()  # Engine 157 K2 (Living._aid)
     for a in agents:
         lf = a.get("life")
-        if not isinstance(lf, dict) or set(lf) != set(new_life(cfg)) or len(lf["triggers"]) > cfg["waits"] \
+        if not isinstance(lf, dict) or set(lf) - aided != set(new_life(cfg)) or len(lf["triggers"]) > cfg["waits"] \
                 or any(t["when"] not in LIFE_WAITS or (t["when"] == "see") != (t["who"] is not None) for t in lf["triggers"]):
             out.append(f"agent {a['id']} life {lf}")
     if start >= len(events):
@@ -4454,7 +4468,7 @@ class _PlanSteps:
                 yield f"event {res.id}: abandoned step reservation"
 
 
-def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> list[str]:
+def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None, inv_before: dict | None = None) -> list[str]:
     """mind-wants (Steering 2026-12-11 12:53Z, bars 1 and 2 of plan/three-cores-steering.md): under triggers "wants" a
     villager's intentions are a cache of the log, and each of its own turns has a cause the log holds. Re-derived from
     the log alone: every own turn (a mind_turn of a villager the stake names) cites one `trigger` of its own that the
@@ -4475,6 +4489,12 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
     them; COME_THEIRS: theirs to it), named only while the log holds an open clause to come that way; it ends
     "settled" only once none is open, citing the last `kept` or `breach` of a clause to come that way since it was set
     (for a meeting's other half that fell away with the first's breach, that breach).
+    aim_trade (Engine 157, F3b; its row, with aim_on's): a side may also be a trade with them ("sell:GOOD": it holds
+    some of the good and their trade uses it; "buy:GOOD": their trade makes it and its own uses it), named, and waking
+    its holder, only while it can be had so (Living._trade_open: what the seller holds read from the log, from
+    `inv_before`, the holdings as the tick the Checker reads opened, or from genesis); it ends "settled" only citing
+    the first transfer of that good that way between the two since it was set (sim_living.handed; a theft is none),
+    and one such transfer older than the last tick ends it by then. A trade that can no longer be had stays held.
     The stored intentions and `raised` equal what the log gives. Read from the log's start (or where `carry` left
     off); events from `start` on are reported."""
     cfg = sim.state.get("stakes", {}).get("living") or {}
@@ -4493,6 +4513,10 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
                  contact={}, used=set(), day={}, idle=None, ill_src={})
     on = cfg.get("aim_on") == 1
     comes_on = on and cfg.get("aim_comes") == 1  # aim_comes: its row rides aim_on's
+    trades_on = on and cfg.get("aim_trade") == 1  # aim_trade (Engine 157): its row rides aim_on's too
+    items = (sim.state.get("stakes", {}).get("goods") or {}).get("items", {})
+    walk_from = c["n"]  # the first event this call reads: under the Checker, the tick's first (inv_before its start)
+    moved = c.setdefault("moved", {})  # aim_trade: a trade intention's event -> the first transfer that way since
     debts, closer = c["debts"], c["closer"]  # aim_on: (by, to) -> the debt of goods the log holds; its last closer
     comes, come_closer = c["comes"], c["come_closer"]  # aim_comes: (by, to) -> the open clauses to come; their last end
 
@@ -4501,6 +4525,35 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
 
     def side(me, other, s):  # aim_on: what the log holds on that side between them (empty: clear)
         return (comes if s in COME_SIDES else debts).get(pair(s, me, other), set())
+
+    def trade_open(me, other, s, upto):  # aim_trade: Living._trade_open, as the log gives it just before `upto`
+        how, good = trade_side(s) or ("", "")
+        if not trades_on or good not in items or type(other) is not int or not 0 <= other < len(agents):
+            return False
+        seller, buyer = (me, other) if how == TRADE_SELL else (other, me)
+        if agents[buyer]["role"] not in items[good]["users"]:
+            return False
+        if how == TRADE_BUY:
+            return items[good]["maker"] == agents[seller]["role"]
+        have = _inv_at(inv_before if walk_from else None, events, walk_from, upto, seller, good)
+        return have is None or have >= 1  # a holding the log can't give (a walk begun mid-log, no inv_before) isn't held against it
+
+    def open_side(me, other, s, upto):  # aim_on's side, or aim_trade's trade, open just before event `upto`
+        return trade_open(me, other, s, upto) if trade_side(s) is not None else bool(side(me, other, s))
+
+    def trade_moved(e):  # aim_trade: the held trade intentions transfer `e` is the first to settle
+        x = handed(events, e)
+        if x is None or x[4] == "stole" or x[0] == x[1]:
+            return
+        frm, to, gives, back = x[:4]
+        for me, other in ((frm, to), (to, frm)):
+            aim = c["aims"].get(me, {}).get(other) if isinstance(me, int) else None
+            how, good = trade_side((aim or {}).get("on")) or ("", "")
+            if not how or aim["event"] in moved or aim["event"] >= e.id:
+                continue
+            n = ((gives if me == frm else back) if how == TRADE_SELL else (back if me == frm else gives)).get(good, 0)
+            if type(n) is int and n >= 1:
+                moved[aim["event"]] = e.id
 
     def author(p, e, x):
         if p is None or p.actor != e.actor:
@@ -4535,7 +4588,7 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
         pick = p.data["agenda"].get(label) if isinstance(label, str) else None
         if pick is not None and not (isinstance(pick, list) and len(pick) == 2 and pick[0] == line.actor):
             return False
-        on_side = pick[1] if pick and side(e.actor, line.actor, pick[1]) else None
+        on_side = pick[1] if pick and open_side(e.actor, line.actor, pick[1], e.id) else None
         return x.get("do") == words[:AIM_CHARS].rstrip() and x.get("on") == on_side
 
     def closed(s, me, other):  # what ended that side last: aim_on's kept or mended, aim_comes' kept or breach
@@ -4630,7 +4683,7 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
                 ok = aim is not None and cid == aim["event"] and e.parents == [cid] and key == f"aim:{who}" \
                     and d["pressure"] == 500 + t["conscientiousness"] // 4 and d["do"] == aim["do"] \
                     and e.tick - max(c["raised"].get((a, key), -cfg["press"]), aim["since"]) >= cfg["press"] \
-                    and ("on" not in aim or bool(side(a, who, aim["on"])))  # aim_on: never on a clear side
+                    and ("on" not in aim or open_side(a, who, aim["on"], e.id))  # aim_on: never on a clear side
             elif w == "want" and d.get("kind") == "reconnect":
                 ok = proactive and named(a) and _reconnect_ok(e, events, c)
             elif w == "want" and d.get("kind") in IMPULSES:
@@ -4702,8 +4755,9 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
                 and x["who"] != a and 0 <= x["who"] < len(agents) and isinstance(x.get("do"), str) and x["do"] \
                 and len(x["do"]) <= AIM_CHARS and " ".join(x["do"].split()) == x["do"] and not AIM_END.match(x["do"]) \
                 and x.get("since") == e.tick and x["who"] not in held and (set(x) == {"who", "do", "since"} or (
-                    on and set(x) == {"who", "do", "since", "on"} and x["on"] in (MINE, THEIRS) + (COME_SIDES if comes_on else ())
-                    and bool(side(a, x["who"], x["on"]))))  # aim_on: a side the log holds, as the reply lands
+                    on and set(x) == {"who", "do", "since", "on"} and (
+                        x["on"] in (MINE, THEIRS) + (COME_SIDES if comes_on else ()) or trades_on and trade_side(x["on"]))
+                    and open_side(a, x["who"], x["on"], e.id)))  # aim_on: a side the log holds, as the reply lands
             if not ok:
                 bad = f"an intention {x} no turn of its own set"
             held[x.get("who")] = {"who": x.get("who"), "do": x.get("do"), "since": x.get("since"),
@@ -4721,18 +4775,22 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
                 or why == "crowded" and turn and len(held) == cfg["waits"] + 1
                 and aim["event"] == min(v["event"] for v in held.values())
                 or why == "lapsed" and e.parents == [aim["event"]] and e.tick - aim["since"] > cfg["keep"] * TICKS_PER_DAY
-                or why == "settled" and on and "on" in aim and x.get("on") == aim["on"] and not side(a, x["who"], aim["on"])
-                and e.parents == [closed(aim["on"], a, x["who"])]
-                and closed(aim["on"], a, x["who"]) > aim["event"])
+                or why == "settled" and on and "on" in aim and x.get("on") == aim["on"] and (
+                    e.parents == [moved.get(aim["event"])] if trade_side(aim["on"]) is not None  # aim_trade: its good moved
+                    else not side(a, x["who"], aim["on"]) and e.parents == [closed(aim["on"], a, x["who"])]
+                    and closed(aim["on"], a, x["who"]) > aim["event"]))
             if not ok:
                 bad = f"an intention ended {x} as the log doesn't give" + (
                     " (its side cleared with no kept, mended or breach to cite: a ledger fault)" if why == "settled"
-                    and aim and "on" in aim and closed(aim["on"], a, x.get("who")) < aim["event"] else "")
+                    and aim and "on" in aim and trade_side(aim["on"]) is None
+                    and closed(aim["on"], a, x.get("who")) < aim["event"] else "")
             held.pop(x.get("who"), None)
         elif e.kind == "wake" and named(a) and not d.get("free"):  # (a body a player holds free wakes unwatched)
             stale = [v for v in held.values() if e.tick - v["since"] > cfg["keep"] * TICKS_PER_DAY]
             if stale:
                 bad = f"intentions held past keep at a wake: {stale}"
+        if trades_on:
+            trade_moved(e)
         if bad and rep:
             out.append(f"event {e.id}: {bad}")
     c["n"] = len(events)
@@ -4746,8 +4804,13 @@ def wants_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> lis
         raised = {k: v for (x, k), v in c["raised"].items() if x == ag["id"]}
         if lf["aims"] != want or len(lf["aims"]) > cfg["waits"]:
             out.append(f"agent {ag['id']}: its intentions are not what the log gives")
-        if on and any("on" in x and not side(ag["id"], x["who"], x["on"]) for x in lf["aims"]):
+        if on and any("on" in x and trade_side(x["on"]) is None and not side(ag["id"], x["who"], x["on"])
+                      for x in lf["aims"]):
             out.append(f"agent {ag['id']}: an intention held on a side of the ledger the log has clear")
+        late = [x for x in lf["aims"] if trades_on and trade_side(x.get("on")) is not None and x.get("event") in moved
+                and events[moved[x["event"]]].tick < sim.state["tick"] - 1]  # aim_trade: its scan saw that move by now
+        if late:
+            out.append(f"agent {ag['id']}: a trade intention whose good moved is still held: {late}")
         if proactive:
             aid = ag["id"]
             available = {str(y): eid for y, eid in c["contact"].get(aid, {}).items() if eid not in c["used"]}
@@ -4795,14 +4858,22 @@ class MealLedger:
             self.coin[a] += d["food"] * (self.price - 1 if self.year else FARMER_SELL_PRICE)
         elif k in ("spoil", "blight"):
             self.stock -= d["market_food_lost"]
-        elif k in ("produce", "sell_good", "alms"):
+        elif k == "store_in":  # Engine 157 K1: the granary buys what would rot off the stall, with the chest's coin
+            self.stock -= d["food"]
+        elif k == "commission":  # K3: each payee's share of a meal sold
+            for i, share in d["to"]:
+                self.coin[i] += share
+        elif k == "chest_gift":  # the key civic's gift: coin from the giver into the chest
+            self.coin[a] -= d.get("coin", 0)
+        elif k in ("produce", "sell_good", "alms"):  # (a watch wage from the chest is a produce of coin)
             self.coin[a] += d.get("coin", 0)
         elif k == "tithe":
             self.coin[a] -= d["coin"]
         elif k == "purse":
             self.coin[d["from"]] -= d["coin"]
             self.coin[a] += d["coin"]
-        elif k == "receipt" and d["ok"]:
+        elif k == "receipt" and d["ok"] and d["action"] != "sell_food":  # (Engine 157 P1-4: a held body's sale
+            # of food is its `sell`, read above; its receipt's `coin` is no coin handed anyone)
             if d["action"] == "buy_food":
                 self.stock -= d["food"]
                 self.coin[a] -= d["food"] * self.price
@@ -4830,6 +4901,38 @@ class MealLedger:
             and d["food"] == 0 and self.lines[e.actor] <= d["hunger"] <= 1000 \
             and (d["coin"], d["price"], d["stall"]) == (self.coin[e.actor], self.price, self.stock) \
             and (d["coin"] < d["price"] or d["stall"] == 0)
+
+
+def _recipient_resolved_fault(events: list[Event], e: Event, met: set) -> str | None:
+    """Engine 157 (Steering S1(b); Contracts._meet_due, _meet_cause): in a world where causes decide, whether the one a
+    confirmed hand or come at a place and an hour is owed to means to be there is its rule's, once a clause: a
+    `resolved` "as" "recipient" by the one owed (`to` the one who owes), citing the contract and then its cause's
+    events, kept apart from the decision of the one who owes (which has its own `resolved`). Its cause is "word" (it
+    goes, nothing cited), "clash" (a contract in which it owes a clause of its own holds it elsewhere at that hour,
+    cited and named `with`) or "grudge" (an affinity at or under GRUDGE, citing at most the change behind it); it goes
+    only for "word"."""
+    d = e.data
+    key, cause = (d.get("contract"), d.get("clause")), d.get("cause")
+    con = _e154_event(events, key[0], e.id)
+    cls = (con.data.get("clauses") or []) if con is not None and con.kind == "contract" else []
+    cl = cls[key[1]] if type(key[1]) is int and 0 <= key[1] < len(cls) else None
+    rest = e.parents[1:]
+    ok = cl is not None and "confirmed" in con.data and cl["to"] == e.actor and cl["by"] == d.get("to") \
+        and cl["kind"] in ("hand", "come") and "place" in cl and "at" in cl and not cl.get("mine") \
+        and key not in met and e.origin == "rule" and e.parents[:1] == [key[0]] \
+        and cause in ("word", "clash", "grudge") and d.get("keeps") == int(cause not in LETS_GO) \
+        and set(d) == {"contract", "clause", "to", "as", "keeps", "cause"} | ({"with"} if cause == "clash" else
+                                                                             {"affinity"} if cause == "grudge" else set())
+    if ok and cause == "word":
+        ok = rest == []
+    elif ok and cause == "clash":
+        mine = _e154_event(events, rest[0], e.id) if len(rest) == 1 else None
+        ok = mine is not None and mine.kind == "contract" and d["with"] == mine.id \
+            and any(x.get("by") == e.actor for x in mine.data.get("clauses") or [])
+    elif ok:
+        ok = len(rest) <= 1 and type(d["affinity"]) is int and d["affinity"] <= GRUDGE
+    met.add(key)
+    return None if ok else f"the one owed a meeting decided as the log doesn't give: {d}"
 
 
 def cause_violations(events: list[Event], start: int = 0, carry: dict | None = None) -> list[str]:
@@ -4887,6 +4990,8 @@ def cause_violations(events: list[Event], start: int = 0, carry: dict | None = N
             bad = f"a {e.kind} without the key cause"
         elif e.kind == "weighed" and on:
             bad = "a keep roll in a world where causes decide"
+        elif e.kind == "resolved" and d.get("as") == "recipient":
+            bad = _recipient_resolved_fault(events, e, c.setdefault("met", set()))
         elif e.kind == "breach" and on and "mend_roll" in d:
             bad = "a mend roll in a world where causes decide"
         elif e.kind == "deciding":
@@ -5048,6 +5153,25 @@ def acts_violations(events: list[Event], start: int = 0, carry: dict | None = No
     return out
 
 
+def _aid_gift(events: list[Event], src: Event | None, giver, to: int) -> bool:
+    """Engine 157 K2 (Living._aid): whether `src` is a gift from `giver` to `to` that can meet a need: an ok give_food
+    receipt ("gave", food handed over), or an ok offer receipt "gave" whose deal handed food or a good used for the
+    sick (a remedy)."""
+    if src is None or src.kind != "receipt" or src.actor != giver or src.data.get("to") != to \
+            or not src.data.get("ok") or src.data.get("why") != "gave":
+        return False
+    if src.data["action"] == "give_food":
+        return type(src.data.get("food")) is int and src.data["food"] > 0
+    if src.data["action"] != "offer":
+        return False
+    deal = _e154_event(events, src.parents[1] if len(src.parents) >= 2 else None, src.id)
+    gives = deal.data.get("gives") if deal is not None and deal.kind == "deal" else None
+    if not isinstance(gives, dict):
+        return False
+    rows = ((events[0].data.get("population") or {}).get("stakes") or {}).get("goods", {}).get("items", {})
+    return gives.get("food", 0) > 0 or any(gives.get(g, 0) > 0 for g, row in rows.items() if row.get("use") == "sick")
+
+
 def feel_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> list[str]:
     """living-3 (Steering 2026-12-10 17:58Z, b): what a villager feels is a cache of the log. Re-derived from the
     `life` events that carry `feel`, each held to the ledger event it cites: trust moves only on a kept, mended or
@@ -5065,9 +5189,10 @@ def feel_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> list
     named = lambda i: cfg["who"] == "all" or i in cfg["who"]  # noqa: E731
     c = carry if carry is not None else {}
     if not c:
-        c.update(n=0, trust={}, known={}, met={}, mood={}, causes={}, owed={})
+        c.update(n=0, trust={}, known={}, met={}, mood={}, causes={}, owed={}, aided={})
     out = []
     from .sim_base import TICKS_PER_DAY
+    standing = sim.state.get("stakes", {}).get("standing")
     for e in events[c["n"]:]:
         d = e.data
         rep = e.id >= start
@@ -5087,7 +5212,18 @@ def feel_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> list
         src = _e154_event(events, e.parents[0], e.id) if e.parents else None
         t = agents[a]
         ok = named(a) and isinstance(by, int)
-        if ok and f == "trust":
+        if ok and f == "trust" and why == "aided":  # Engine 157 K2 (--standing; Living._aid): a gift that met a need
+            ok, day = standing is not None and _aid_gift(events, src, who, a), e.tick // TICKS_PER_DAY
+            need = d.get("need")
+            ok = ok and e.parents == [src.id] and set(d) == {"feel", "who", "by", "why", "need"} and (
+                need == "ill" or type(need) is int and standing["aid_need"] <= need <= 1000) \
+                and c["aided"].get(a, {}).get(str(who)) != day  # once a giver a day
+            if ok:
+                old = c["trust"].get((a, who), 0)
+                new = max(-FEEL_MAX, min(FEEL_MAX, old + trust_step(t, 1)))  # one kept word's step
+                ok, c["trust"][(a, who)] = by == new - old, new
+                c["aided"][a] = {k: v for k, v in c["aided"].get(a, {}).items() if v == day} | {str(who): day}
+        elif ok and f == "trust":
             ok = (src is not None and e.parents == [src.id] and src.kind in TRUST_BY and src.actor == who
                   and src.data.get("to") == a and why in TRUST_BY_WHY)
             if ok:
@@ -5138,7 +5274,8 @@ def feel_violations(sim: Sim, start: int = 0, carry: dict | None = None) -> list
         want_k = {str(o): v for (x, o), v in c["known"].items() if x == i}
         want_c = {str(o): [[tk, w, eid] for tk, w, eid in v] for (x, o), v in c["causes"].items() if x == i}
         got_c = {k: [x[:3] for x in v] for k, v in lf["causes"].items()}
-        if lf["trust"] != want_t or lf["known"] != want_k or lf["mood"] != c["mood"].get(i, 0) or got_c != want_c:
+        if lf["trust"] != want_t or lf["known"] != want_k or lf["mood"] != c["mood"].get(i, 0) or got_c != want_c \
+                or lf.get("aided") != c["aided"].get(i):  # Engine 157 K2: the givers whose aid moved it on its last day of aid
             out.append(f"agent {i}: its feelings are not what the log gives")
     return out
 
@@ -5231,6 +5368,15 @@ def claim_violations(sim: Sim, a: dict) -> list[str]:
                     and cause is not None and _ST.told_no(cause, r.actor)):
                 out.append(f"agent {aid} claim {c}: a trade refused that no act or answer of the player's aimed at"
                            f" {r.actor} refused")
+        elif c["k"] == "worked_for":  # Engine 157 (P1-1): the work the one it was for learned of (Work._worked_for_told)
+            r = sim.events[c["origin"]]
+            if not (r.kind == "produce" and r.actor == c["by"] and r.data.get("for") == c["to"]):
+                out.append(f"agent {aid} claim {c}: work for {c['to']} that no produce of {c['by']}'s was for them")
+        elif c["k"] == "gave_chest":  # Engine 157: a gift to the village seen beside the giver (Player._do_give_chest)
+            r = sim.events[c["origin"]]
+            what = "food" if "food" in r.data else "coin"
+            if not (r.kind == "chest_gift" and r.actor == c["by"] and c["x"] == f"{r.data.get(what)} {what}"):
+                out.append(f"agent {aid} claim {c}: a gift to the village that no chest_gift of {c['by']}'s gave")
     if len({c["origin"] for c in cs}) != len(cs):
         out.append(f"agent {aid} holds two claims of one origin")
     held = {r["origin"] for r in rs}
@@ -5295,6 +5441,62 @@ def claim_violations(sim: Sim, a: dict) -> list[str]:
             out.append(f"agent {aid} held draw {d}")
     if len({d["to"] for d in drawn}) != len(drawn) or ("drawn" in a and not drawn):
         out.append(f"agent {aid} holds two draws for one asker, or an empty list of them")
+    return out
+
+
+def recipient_violations(events: list[Event], start: int = 0, places=None) -> list[str]:
+    """Engine 157 (P1-5; Contracts._meet_due, _plan_go, _missed_other), from the log alone: the one owed a confirmed
+    hand or come at a place and an hour decides once whether to be there: a keyed roll (a `weighed` "as" "recipient"
+    on its own stream meet:{a}:{contract}:{clause} at the clause's `at`, recomputable from the seed, kept only under
+    its limit) or, where causes decide, its rule (cause_violations holds that `resolved`); a `deliver_due` "as"
+    "recipient" is its walk there, by the one the clause is owed to, citing the contract and a decision of its own to
+    go (neither ever a body a player held then: where it goes to be owed is the player's); and a `missed` says where the other side was (`other`: its place, None on the way, its doing, and `seen` 1
+    where the one who owes saw them) only with MISSED_OTHER."""
+    from . import contracts as _C
+    from .rng import Rng
+    out, decided = [], {}
+    seed = events[0].data.get("seed") if events and events[0].kind == "genesis" else None
+    held = _body_at(events, start, lambda e: e.kind in ("weighed", "resolved", "deliver_due")
+                    and e.data.get("as") == "recipient")  # a held body's way to a meeting is its player's
+    out += [f"event {i}: the rule weighed or walked a player's body to be owed" for i, body in sorted(held.items())
+            if body == events[i].actor]
+
+    def clause(e):
+        con = _e154_event(events, e.data.get("contract"), e.id)
+        cls = (con.data.get("clauses") or []) if con is not None and con.kind == "contract" else []
+        i = e.data.get("clause")
+        return con, (cls[i] if type(i) is int and 0 <= i < len(cls) else None)
+    for e in events[start:]:
+        d = e.data
+        if e.kind == "weighed" and d.get("as") == "recipient":
+            con, c = clause(e)
+            ok = c is not None and "confirmed" in con.data and c["to"] == e.actor and c["by"] == d.get("to") \
+                and "place" in c and "at" in c and e.origin == "chance" and e.parents == [con.id] \
+                and d.get("stream") == f"meet:{e.actor}:{con.id}:{d['clause']}" and d.get("index") == c["at"] \
+                and type(d.get("roll")) is int and type(d.get("limit")) is int and 0 <= d["limit"] <= 1000 \
+                and d.get("keeps") == int(d["roll"] < d["limit"]) and (con.id, d["clause"]) not in decided \
+                and (seed is None or d["roll"] == Rng(seed).at(d["stream"], d["index"], 0, 999))
+            decided[(d.get("contract"), d.get("clause"))] = e.id
+            if not ok:
+                out.append(f"event {e.id}: the one owed a meeting rolled as the log doesn't give: {d}")
+        elif e.kind == "deliver_due" and "as" in d:
+            con, c = clause(e)
+            why = _e154_event(events, e.parents[1] if len(e.parents) == 2 else None, e.id)
+            ok = d["as"] == "recipient" and c is not None and "confirmed" in con.data and c["to"] == e.actor \
+                and c["by"] == d.get("to") and c["kind"] in ("hand", "come") and d.get("place") == c.get("place") \
+                and "at" in c and e.parents[:1] == [con.id] and why is not None \
+                and why.kind in ("weighed", "resolved") and why.data.get("as") == "recipient" and why.actor == e.actor \
+                and (why.data.get("contract"), why.data.get("clause")) == (con.id, d["clause"]) \
+                and why.data.get("keeps") == 1
+            if not ok:
+                out.append(f"event {e.id}: a walk to be owed {d} that no decision of the one owed gives")
+        elif e.kind == "missed" and "other" in d:
+            o = d["other"]
+            if not _C.MISSED_OTHER or not isinstance(o, dict) or not {"place", "activity"} <= set(o) \
+                    or not set(o) <= {"place", "activity", "seen"} or o.get("seen", 1) != 1 \
+                    or not (o["place"] is None or places is None or o["place"] in places) \
+                    or not isinstance(o["activity"], str):
+                out.append(f"event {e.id}: a missed says where the other was as the log doesn't give: {o}")
     return out
 
 
@@ -6201,7 +6403,9 @@ def source_log_violations(events: list[Event], start: int = 0, stocks: dict | No
     began (the Checker's); without it they are followed from the log's first event. Step 5a, in a world with side
     work: a `took_up` names a source and a `left` the one its body took up last; a `made` or `produce` that names a
     source is by a body whose last `took_up` named it. `took`: the source each body had taken up as `start` began
-    (the Checker's)."""
+    (the Checker's). Engine 157 (P1-1): a `produce` "for" another is the player's work_at that named them, at its
+    source; and a give of food (an ok give_food receipt, "gave") cites, of all produce, exactly the giver's work "for"
+    the receiver that day, oldest first (Talk._give, Work._worked_for_cite)."""
     goods = (events[0].data["population"].get("stakes", {}).get("goods") or {}) if events else {}
     work, side = goods.get("work"), bool(goods.get("side"))
     out = []
@@ -6253,6 +6457,24 @@ def source_log_violations(events: list[Event], start: int = 0, stocks: dict | No
             row = work["sources"].get(kinds.get(d["source"]))
             if row is None or "good" in row or "food" not in d:
                 bad.append(f"event {e.id}: produce {d}")
+            elif "for" in d:  # Engine 157 (P1-1): food worked for another, on the player's work_at that named them
+                act = _e154_event(events, e.parents[0] if len(e.parents) == 1 else None, e.id)
+                if act is None or act.kind != "act" or act.origin != "player" or act.actor != e.actor \
+                        or act.data.get("action") != "work_at" or act.data.get("for") != d["for"] \
+                        or act.data.get("source") != d["source"] or d["for"] == e.actor \
+                        or set(d) != {"food", "source", "for"}:
+                    bad.append(f"event {e.id}: produce {d} for someone that its work_at {e.parents} didn't name")
+        elif e.kind == "receipt" and d.get("action") == "give_food" and d.get("ok") and d.get("why") == "gave" \
+                and e.id >= start:  # Engine 157 (lane I, Talk._give): food handed to the one it was worked for
+            day, due, i = e.tick // TICKS_PER_DAY, [], e.id - 1  # today cites each `produce` of that work, oldest first
+            while i >= 0 and events[i].tick // TICKS_PER_DAY == day:
+                x = events[i]
+                if x.kind == "produce" and x.actor == e.actor and x.data.get("for") == d.get("to"):
+                    due.append(i)
+                i -= 1
+            cited = [i for i in e.parents if type(i) is int and 0 <= i < e.id and events[i].kind == "produce"]
+            if cited != due[::-1]:
+                bad.append(f"event {e.id}: a give of food cites work {cited}, not the day's work for them {due[::-1]}")
         if e.id >= start:
             out += bad
     return out
@@ -6366,6 +6588,35 @@ def goods_log_violations(events: list[Event], start: int = 0, prices: dict | Non
         if e.id >= start:
             out += bad
     out += [f"agent {i}: took {t} for a unit it never made" for i, t in sorted(taken.items())]
+    return out + held_sell_violations(events, start if given else 0)
+
+
+def held_sell_violations(events: list[Event], start: int = 0) -> list[str]:
+    """Engine 157 (P1-4, sim_economy.HELD_NO_AUTOSELL; Sim._farmer_sells, _do_sell_food), from the log alone: food a
+    body a player held as the sale was logged sells only by the player's own word. A `sell` that cites a player's
+    `sell_food` act first is that act's body's, held by the player as it sold, of the count the act named where it
+    named one, and the act's ok receipt carries the same food; with the rule's sale off for a held body, every other
+    `sell` is a body's no player held. (Where the seam is off, the rule sells a held farmer's surplus as before.)"""
+    from . import sim_economy as _SE
+    out = []
+    held = _body_at(events, start, lambda e: e.kind == "sell")
+    sold: dict = {}
+    for e in events[start:]:
+        if e.kind == "sell":
+            act = _e154_event(events, e.parents[0], e.id) if e.parents else None
+            if act is not None and act.kind == "act" and act.data.get("action") == "sell_food":
+                if act.origin != "player" or act.actor != e.actor or held.get(e.id) != e.actor or act.id in sold \
+                        or act.data.get("count", e.data["food"]) != e.data["food"]:
+                    out.append(f"event {e.id}: a sale on {act.id}'s sell_food that isn't that body's own: {e.data}")
+                sold[act.id] = e.data["food"]
+            elif _SE.HELD_NO_AUTOSELL and held.get(e.id) == e.actor:
+                out.append(f"event {e.id}: the rule sold food from a body a player held: {e.data}")
+        elif e.kind == "receipt" and e.data.get("action") == "sell_food" and e.data.get("ok"):
+            act = e.parents[0] if e.parents else None
+            if sold.get(act, -1) != e.data.get("food") and not any(
+                    x.kind == "sell" and x.parents[:1] == [act] and x.data["food"] == e.data.get("food")
+                    for x in events[act + 1 if type(act) is int else e.id:e.id]):
+                out.append(f"event {e.id}: a sell_food receipt with no sale of its food: {e.data}")
     return out
 
 
@@ -6437,8 +6688,208 @@ def _purse_bad(e: Event, events: list[Event], cfg: dict | None, agents: list, pr
 
 
 def totals(sim: Sim) -> tuple[int, int]:
+    """Food (everyone's, the stall's and, Engine 157 K1, the village granary's) and coin (everyone's)."""
     ag = sim.state["agents"]
-    return sum(a["inv"]["food"] for a in ag) + sim.state["market_food"], sum(a["inv"]["coin"] for a in ag)
+    return (sum(a["inv"]["food"] for a in ag) + sim.state["market_food"] + sim.state.get("store", {}).get("food", 0),
+            sum(a["inv"]["coin"] for a in ag))
+
+
+def on_duty(sim: Sim) -> list[int]:
+    """Engine 157 K3 (blueprint §2.9 #6): the traders a meal sold pays, as the plan words it and written out here
+    rather than read from the engine's predicate (Economy._on_duty): role trader, awake, at the market, not walking,
+    at work, in its own hours. Read from the state before the step (Checker.before)."""
+    return [a["id"] for a in sim.state["agents"] if a["role"] == "trader" and not a["asleep"]
+            and a["place"] == "market" and a["route"] is None and a["activity"] == "work" and sim._own_hours(a)]
+
+
+def claim_origin(events: list[Event], eid: int, x: int) -> Event | None:
+    """The event a claim `x` took up in relay event `eid` (a `talk` that passed it, its `claims`; or a `told`) began
+    at, followed back through each hop's relay event to the first-hand claim's own event, from the log alone: what
+    the holder still keeps (at most the relay stake's `keep` claims) is not needed. None where the log doesn't give
+    one."""
+    for _ in range(64):
+        e = _e154_event(events, eid, len(events))
+        if e is None:
+            return None
+        if e.kind == "talk":
+            cid = next((c for who, c in e.data.get("claims", ()) if who == x), None)
+            passer = e.data.get("with") if e.actor == x else e.actor
+        elif e.kind == "told":
+            cid, passer = (e.data.get("claim"), e.actor) if e.data.get("to") == x else (None, None)
+        else:
+            return e  # a first-hand claim's id is its origin
+        if type(cid) is not int or not 0 <= cid < e.id:
+            return None
+        eid, x = cid, passer
+    return None
+
+
+def standing_violations(sim: Sim, n0: int) -> list[str]:
+    """Engine 157 K2 (--standing; Contracts._heard_kept, _vouched, _unkept), from the state and the tick's events: no
+    villager holds both that someone kept their word (kept:p) and that they broke it (broke:p); each kept:p taken this
+    tick has as its cause the relay event that passed it a claim which began at a `kept` by p (followed back through
+    the log: claim_origin); only a world with the stake holds one; and a plea or an offer's decision vouched up
+    (`vouch` 1) was weighed by one who held kept:p and neither broke:p nor late:p, unless one of those came later in
+    the tick."""
+    st, events, out = sim.state, sim.events, []
+    on = st.get("stakes", {}).get("standing") is not None
+    for x in st["agents"]:
+        b, causes = x["beliefs"], x["belief_causes"]
+        for key in b:
+            if not key.startswith("kept:"):
+                continue
+            p = key[5:]
+            if not on:
+                out.append(f"agent {x['id']}: {key} in a world without standing")
+            elif f"broke:{p}" in b:
+                out.append(f"agent {x['id']}: holds both {key} and broke:{p}")
+            elif type(causes.get(key)) is int and causes[key] >= n0:
+                src = _e154_event(events, causes[key], len(events))
+                o = claim_origin(events, src.id, x["id"]) if src is not None and src.kind in ("talk", "told") else None
+                if o is None or o.kind != "kept" or str(o.actor) != p:
+                    out.append(f"agent {x['id']}: {key} from {causes[key]}, which passed no word {p} kept")
+    for e in events[n0:]:
+        if e.data.get("vouch") is None or e.kind not in ("plea", "decided"):
+            continue
+        lender, p = (e.data.get("to"), e.actor) if e.kind == "plea" else (e.actor, e.data.get("with"))
+        y = st["agents"][lender] if type(lender) is int and 0 <= lender < len(st["agents"]) else None
+        b, causes = (y["beliefs"], y["belief_causes"]) if y is not None else ({}, {})
+        later = any(type(causes.get(f"{w}:{p}")) is int and causes[f"{w}:{p}"] >= e.id for w in ("broke", "late"))
+        if not on or e.data["vouch"] != 1 or y is None or not later and not (
+                f"kept:{p}" in b and f"broke:{p}" not in b and f"late:{p}" not in b):
+            out.append(f"event {e.id}: a {e.kind} vouched for {p} by {lender}, who doesn't hold that they keep their word")
+    return out
+
+
+def keyed_violations(sim: Sim, new: list[Event], k: dict) -> list[str]:
+    """Engine 157's three keys, per event (blueprint §2.3, §2.5; the rules tests/keyed_ledger.py held until lane I):
+    `k` is what Checker.before read as the tick opened (tick, price, stall, cap, store, chest, duty). civic (K1): a
+    `store_in` only at the day's last tick on a night the stall rots, buying what would rot, as much as the granary
+    has room for and the chest can pay above its float, at the price in force, the stall, granary and chest moved by
+    it alone; a `store_out` is a child's or an elder's meal ("kin", eaten at once: one `eat` {"granary": 1} citing it)
+    or a failed "no stock" buy's alms ("alms", in the alms stake's count for the day), the granary followed event by
+    event; the watch's wage comes from the chest (`produce` "from" "chest", never over WORK_WAGE, a "chest short"
+    receipt for what it couldn't pay), and no guard's wage is minted beside it; alms never take the chest under its
+    float; the chest's upkeep is spent "for" "upkeep" exactly where civic is on. market (K3): no trader's wage, and
+    each meal sold pays the stake's commission to the traders on duty as the tick opened, the buyer aside, split
+    evenly with the remainder to the lowest ids, in one `commission` citing the buy. The chest gift (give_chest, the
+    key civic's `gift`): the player's act at the plaza, its count of coin into the chest or of food into the granary,
+    its receipt citing it."""
+    st, out = sim.state, []
+    stakes = st.get("stakes", {})
+    civic, market = stakes.get("civic"), stakes.get("market")
+    tick = k["tick"]
+    day = tick // TICKS_PER_DAY
+    stall, store = k["stall"], k["store"]
+    target = sim._granary_target() if civic is not None else 0
+    by_id = {e.id: e for e in new}
+
+    def ev(i):
+        return by_id.get(i) or (sim.events[i] if type(i) is int and 0 <= i < len(sim.events) else None)
+    for e in new:
+        d = e.data
+        if e.kind == "sell":
+            stall += d["food"]
+        elif e.kind in ("spoil", "blight"):
+            stall -= d["market_food_lost"]
+        elif e.kind == "receipt" and d["action"] == "buy_food" and d["ok"]:
+            stall -= d.get("food", 0)
+        if e.kind == "store_in":
+            rot, room = stall - k["cap"], target - store
+            paid_from = d.get("chest", 0) + d.get("coin", 0)
+            if civic is None or tick % TICKS_PER_DAY != TICKS_PER_DAY - 1 or sim._winter(day) or sim._winter(day + 1):
+                out.append(f"event {e.id}: store_in off a night the stall rots, or without civic")
+            elif set(d) != {"food", "coin", "price", "rot", "room", "chest", "store"} or e.actor is not None \
+                    or e.origin != "rule" or d["price"] != k["price"] or d["coin"] != d["food"] * k["price"] \
+                    or (d["rot"], d["room"]) != (rot, room) \
+                    or d["food"] != min(rot, room, max(0, paid_from - civic["float"]) // k["price"]) or d["food"] <= 0 \
+                    or d["chest"] < civic["float"] or d["store"] != store + d["food"]:
+                out.append(f"event {e.id}: store_in {d} (price {k['price']}, rot {rot}, room {room}, float {civic['float']})")
+            stall -= d.get("food", 0)
+            store += d.get("food", 0)
+        elif e.kind == "store_out":
+            store -= d.get("food", 0)
+            if civic is None or d.get("food") != 1 or d.get("store") != store or store < 0:
+                out.append(f"event {e.id}: store_out {d} (granary {store})")
+            elif d["why"] == "kin":
+                nxt = [x for x in new if x.kind == "eat" and x.parents == [e.id]]
+                if st["agents"][e.actor]["role"] not in ("child", "elder") or e.parents or len(nxt) != 1 \
+                        or nxt[0].data != {"granary": 1} or nxt[0].actor != e.actor or not civic["granary"]["kin"]:
+                    out.append(f"event {e.id}: kin draw {d} parents {e.parents}")
+            elif d["why"] == "alms":
+                r = ev(e.parents[0]) if len(e.parents) == 1 else None
+                got = st.get("alms", {}).get(str(e.actor), [None, 0])
+                if r is None or r.kind != "receipt" or r.data["action"] != "buy_food" or r.data["ok"] \
+                        or r.data["why"] != "no stock" or r.actor != e.actor or not civic["granary"]["alms"] \
+                        or got[0] != day or got[1] > stakes.get("alms", {}).get("per_day", 0):
+                    out.append(f"event {e.id}: food alms {d} cites {e.parents} (alms today {got})")
+            else:
+                out.append(f"event {e.id}: store_out why {d.get('why')!r}")
+        elif e.kind == "eat" and "granary" in d and not (
+                d == {"granary": 1} and len(e.parents) == 1 and (src := ev(e.parents[0])) is not None
+                and src.kind == "store_out" and src.data.get("why") == "kin" and src.actor == e.actor):
+            out.append(f"event {e.id}: a meal from the granary that no kin draw gave")
+        elif e.kind == "produce" and "coin" in d:
+            role = st["agents"][e.actor]["role"]
+            if market is not None and role == "trader":
+                out.append(f"event {e.id}: a trader's wage under market")
+            if d.get("from") == "chest":
+                shorts = [x for x in new if x.kind == "receipt" and x.data["action"] == "watch" and x.parents == [e.id]]
+                want = 1 if d["coin"] < WORK_WAGE else 0
+                if civic is None or not civic["watch"] or role != "guard" or not 0 <= d["coin"] <= WORK_WAGE \
+                        or len(shorts) != want or (want and shorts[0].data != {
+                            "action": "watch", "ok": False, "why": "chest short", "short": WORK_WAGE - d["coin"]}):
+                    out.append(f"event {e.id}: watch pay {d} ({role}), short receipts {len(shorts)}")
+            elif civic is not None and civic["watch"] and role == "guard":
+                out.append(f"event {e.id}: a guard's wage minted under civic")
+        elif e.kind == "receipt" and d["action"] == "watch" and not (
+                civic is not None and not d["ok"] and d["why"] == "chest short" and len(e.parents) == 1
+                and (w := ev(e.parents[0])) is not None and w.kind == "produce" and w.data.get("from") == "chest"):
+            out.append(f"event {e.id}: a watch receipt {d} that no short wage gave")
+        elif e.kind == "alms" and civic is not None and d["chest"] < civic["float"]:
+            out.append(f"event {e.id}: alms took the chest under its float ({d})")
+        elif e.kind == "chest_spent" and (d.get("for") == "upkeep") != (civic is not None):
+            out.append(f"event {e.id}: chest_spent {d}")
+        elif e.kind == "commission":
+            r = ev(e.parents[0]) if len(e.parents) == 1 else None
+            to = d.get("to")
+            ok = market is not None and r is not None and r.kind == "receipt" and r.data["action"] == "buy_food" \
+                and r.data["ok"] and isinstance(to, list) and all(isinstance(x, list) and len(x) == 2 for x in to)
+            if ok:
+                ids, shares = [i for i, _ in to], [n for _, n in to]
+                ok = d["meals"] == r.data["food"] > 0 and d["coin"] == market["commission"] * d["meals"] \
+                    and sum(shares) == d["coin"] and max(shares) - min(shares) <= 1 \
+                    and shares == sorted(shares, reverse=True) and ids == sorted(ids) \
+                    and ids == [i for i in k["duty"] if i != r.actor] and e.actor is None and e.origin == "rule"
+            if not ok:
+                out.append(f"event {e.id}: commission {d} on {e.parents} (duty {k['duty']})")
+        elif e.kind == "receipt" and d["action"] == "buy_food" and d["ok"] and d.get("food", 0) > 0 \
+                and market is not None and market["commission"] > 0:
+            paid = [x for x in new if x.kind == "commission" and x.parents == [e.id]]
+            payees = [i for i in k["duty"] if i != e.actor]
+            if len(paid) != (1 if payees else 0):
+                out.append(f"event {e.id}: buy of {d['food']} with payees {payees}, commissions {len(paid)}")
+        elif e.kind == "chest_gift":
+            act = ev(e.parents[0]) if len(e.parents) == 1 else None
+            what = "food" if "food" in d else "coin"
+            n = (act.data.get("count", 1) if act is not None else None)
+            r = [x for x in new if x.kind == "receipt" and x.data["action"] == "give_chest" and e.id in x.parents]
+            if what == "food":
+                store += d["food"]
+            if civic is None or not civic.get("gift") or act is None or act.kind != "act" or act.origin != "player" \
+                    or act.actor != e.actor or act.data.get("action") != "give_chest" \
+                    or act.data.get("what", "coin") != what or e.origin != "rule" or type(n) is not int or n <= 0 \
+                    or set(d) != ({"food", "store"} if what == "food" else {"coin", "chest"}) or d[what] != n \
+                    or (what == "food" and d["store"] != store) or (what == "coin" and d["chest"] < n) \
+                    or len(r) != 1 or r[0].parents != [act.id, e.id] or r[0].data != {
+                        "action": "give_chest", "ok": True, "why": "gave to the village", "what": what, "count": n}:
+                out.append(f"event {e.id}: a gift to the village {d} that its act {e.parents} doesn't give")
+    if civic is not None:  # (a store_in fills it no further than its target, checked above; a gift of food may)
+        if st["store"]["food"] != store or store < 0:
+            out.append(f"store ledger: the granary holds {st['store']['food']}, the log gives {store} (target {target})")
+    elif "store" in st:
+        out.append("a granary in a world without civic")
+    return out
 
 
 _RECORD_TIERS = {"kept": records.LEDGER, "mended": records.LEDGER, "gift": records.LEDGER,
@@ -6546,6 +6997,13 @@ class Checker:
         self._src_took = {a["id"]: a["src"] for a in sim.state["agents"] if a.get("src") is not None}  # step 5a
         self._worn = {(a["id"], g): n for a in sim.state["agents"] for g, n in a.get("wear", {}).items()}
         self._chest = sim.state.get("chest", 0)
+        # Engine 157 (K1, K3): the granary, the stall and its cap, and the traders on duty as the tick opens (a meal sold
+        # pays them: Sim._duty). Read before the tick's first act: call before() before any take() of the tick (the
+        # live runner's order), or the duty read here is the engine's own record of the tick's opening (Sim._duty)
+        self._keyed = {"tick": self._tick, "price": sim._price(), "stall": sim.state["market_food"],
+                       "cap": sim._market_cap(), "store": sim.state.get("store", {}).get("food", 0),
+                       "duty": (on_duty(sim) if sim._window != self._tick else list(sim._duty))
+                       if sim.state.get("stakes", {}).get("market") is not None else []}
         self._inv = {a["id"]: dict(a["inv"]) for a in sim.state["agents"]}
         self._price, self._sell = sim._price(), sim._sell_price()  # in force for the whole step (B5 year-1)
         burned = {act["family"] for act in acts if act["kind"] == "fire"}  # two fires on one family burn once
@@ -6573,15 +7031,26 @@ class Checker:
         tithed = sum(e.data["coin"] for e in new if e.kind == "tithe")
         spent = sum(e.data["coin"] for e in new if e.kind == "chest_spent")
         alms = sum(e.data["coin"] for e in new if e.kind == "alms")  # chest to villager (B5 alms-1)
-        want_coin = coin_made + self._sell * sold - self._price * bought - tithed + alms + stall_paid - stall_took
+        # Engine 157: K3's commission is minted beside a meal's price; K1's watch wage (a `produce` "from" "chest", in
+        # coin_made) and the granary's buys (`store_in`) come out of the chest; a gift to the village (give_chest) moves
+        # coin from the giver into the chest, or food into the granary (which totals counts as the village's food)
+        commission = sum(e.data["coin"] for e in new if e.kind == "commission")
+        watch = sum(e.data["coin"] for e in new if e.kind == "produce" and e.data.get("from") == "chest")
+        granary = sum(e.data["coin"] for e in new if e.kind == "store_in")
+        gift = sum(e.data.get("coin", 0) for e in new if e.kind == "chest_gift")
+        want_coin = coin_made + self._sell * sold - self._price * bought - tithed + alms + stall_paid - stall_took \
+            + commission - gift
         out = []
         if food1 - food0 != want_food:
             out.append(f"food ledger: {food1 - food0} vs {want_food}")
         if coin1 - coin0 != want_coin:
             out.append(f"coin ledger: {coin1 - coin0} vs {want_coin}")
         chest = sim.state.get("chest", 0)
-        if chest - self._chest != tithed - spent - alms or chest < 0:
-            out.append(f"chest ledger: {chest - self._chest} vs {tithed - spent - alms}")
+        want_chest = tithed - spent - alms - watch - granary + gift
+        if chest - self._chest != want_chest or chest < 0:
+            out.append(f"chest ledger: {chest - self._chest} vs {want_chest}")
+        out += keyed_violations(sim, new, self._keyed)
+        out += standing_violations(sim, n0)
         for g, held in goods_totals(sim).items():  # economy-1: a good is made only at work and goes only by use
             want = sum(e.data["goods"].get(g, 0) for e in new if e.kind == "made") \
                 - sum(e.data["goods"].get(g, 0) for e in new if e.kind == "spent")
@@ -6607,6 +7076,7 @@ class Checker:
         out += promise_violations(sim.events, n0)
         out += relay_violations(sim.events, n0)
         out += come_violations(sim.events, n0)
+        out += recipient_violations(sim.events, n0, sim.map["places"])
         out += voice_violations(sim, n0)
         out += sayback_violations(sim.events, n0)
         out += answer_violations(sim.events, n0)
@@ -6616,7 +7086,7 @@ class Checker:
         out += paid_violations(sim, n0, self.debts)
         out += stride_violations(sim.events, n0, self._stride)
         out += feel_violations(sim, n0, self._feel)
-        out += wants_violations(sim, n0, self._wants)
+        out += wants_violations(sim, n0, self._wants, inv_before=self._inv)
         out += cause_violations(sim.events, n0, self._cause)
         if self._cause["on"]:
             out += cause_note_violations(sim, n0)

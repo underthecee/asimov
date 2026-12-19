@@ -29,7 +29,26 @@ def no_engine_143(monkeypatch):
 
 
 @pytest.fixture
-def no_engine_156(monkeypatch):
+def no_engine_157(monkeypatch):
+    """Before 157: a deal's side held one good and coin (acts.DEAL_TWO_GOODS), and a reading no good for a good and
+    some coin (interpret.READ_PLUS); an offer's promised part counted food and coin only (contracts.LATER_GOODS); only
+    the one who owes walked to a meeting at a place and an hour (contracts.RECIPIENT_WALKS), and a `missed` said
+    nothing of where the other side was (contracts.MISSED_OTHER); a promise of goods kept in full left both notes
+    unweighed (contracts.KEPT_WEIGHT, the R0 gate's bug B1); `# Today` listed every note as it came
+    (memory.TODAY_COMPACT); a held farmer's food was sold at the market by rule (sim_economy.HELD_NO_AUTOSELL), and a
+    year world's `_economy` named no season (sim_economy.SEASON_LINE). Engine 157's keys (civic, standing, market
+    commission, living aim_trade) and acts (work_at `for`, sell_food, give_chest) are a world's or a player's to
+    choose, so a world that names none of them is 156's with these seams off."""
+    from asiimov import acts, contracts, interpret, memory, sim_economy as SE
+
+    for mod, seam in ((acts, "DEAL_TWO_GOODS"), (interpret, "READ_PLUS"), (contracts, "LATER_GOODS"),
+                      (contracts, "RECIPIENT_WALKS"), (contracts, "MISSED_OTHER"), (contracts, "KEPT_WEIGHT"),
+                      (memory, "TODAY_COMPACT"), (SE, "HELD_NO_AUTOSELL"), (SE, "SEASON_LINE")):
+        monkeypatch.setattr(mod, seam, False)
+
+
+@pytest.fixture
+def no_engine_156(monkeypatch, no_engine_157):
     """Before 156: an unheld answer's note and the engine's fallback lines told the villager to ask for "one thing at a
     time" (UNHELD_ANSWER, UNHELD_SAY), and a reply in its own words carried no `held` and was said whatever it accepted
     (UNHELD_HONEST); the player's give was a gift beside a promise it covered (GIVE_SETTLES); talk of a handover just

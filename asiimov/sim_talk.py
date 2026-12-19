@@ -972,8 +972,13 @@ class Talk:
                     return rid
         a["inv"][what] -= n
         b["inv"][what] += n
+        # Engine 157 (P1-1, lane I): food handed to the one it was grown for cites the work (`produce` "for" b today,
+        # Work._worked_for_cite), so the gift is known for what it is; none in a world where nobody works for another
+        worked = self._worked_for_cite(a, b) if what == "food" else []
         rid = self._receipt(a, eid, do, True, "gave", extra={"to": b["id"], what: n},
-                            parents=[*cites, *(self._price_cause() if what == "coin" else ())])  # cites: _buy_back's gift
+                            parents=[*cites, *worked, *(self._price_cause() if what == "coin" else ())])  # cites: _buy_back's gift
+        if what == "food":
+            self._aid(b, a["id"], rid)  # Engine 157 K2: food to one in need moves its trust (standing only)
         r = self._met(b, a["id"])
         # one rule for every gift (_gift_warmth): 1 food, or a meal's price in coin, is worth the full 100
         r["affinity"] = min(1000, r["affinity"] + self._gift_warmth(n * self._price() if what == "food" else n))
@@ -982,6 +987,8 @@ class Talk:
         self._note(a["id"], f"gave {n} {what} to {b['name']}")
         self._note(b["id"], f"{a['name']} gave me {n} {what}")
         self._claim(b, a, "gave", rid, f"{n} {what}")
+        for pid in worked:  # Engine 157 (P1-1): and with the food, that it was worked for them (once a produce)
+            self._worked_for_told(a, b, pid)
         if self.events[eid].kind == "act":  # typed-acts: the player's own chip handed it over (Typed._tap)
             self._tap(a, b["id"], [what])
         self._occasion(b, "gift", 400 + b["traits"]["agreeableness"] // 4, a["id"], rid, f"{n} {what}")

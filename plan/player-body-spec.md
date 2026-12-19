@@ -154,7 +154,11 @@ What an inhabitant gets, and nothing more (the server filters; the client is nev
   now; in a world with a tithe), plaza-only `chest` when not en route (the village chest's coin and last midnight's
   tithes), `civic` (the year's calendar, without the chest balance) and `household` (its family's food,
   winter need and sick; both in a world with a year), and `standing` (its kept, broken and made-good words, and its
-  latest signs, only from events it took part in). None is in the log. Positions of other villagers appear only for those at its place (and its
+  latest signs, only from events it took part in). None is in the log. Engine 157 (lane I) adds `food_sell`, a held
+  body's food at the market (what the farmer's rule would keep, the surplus over it and what the stall pays a unit),
+  and, in a world with the key `civic`, widens the plaza's `chest` with `granary` (its food and target), `float` and
+  `last_day` (what the chest took in and spent the day before); `civic` still holds none of the chest. A say-back
+  ask is in `asks` with its `question` (below). Positions of other villagers appear only for those at its place (and its
   family's homes, which are known).
 - Events: only those it would witness. That means events with it as actor or target, events whose
   `data.to` or receipt names it (but not another's receipt that failed as "target not here" or "target
@@ -192,6 +196,10 @@ What an inhabitant gets, and nothing more (the server filters; the client is nev
 - The inhabitant view gains `asks` (each: from, name, action, until) and, while awake, offers `agree` and
   `decline` naming the askers. It lists only asks with `until > tick`: the step at `until` settles the ask
   by the body's nature before any act applies, so the last answerable tick is `until - 1` (review on #53).
+  Engine 157 (lane I, Wave D G1): a say-back, the villager's question whether the body's line was a promise
+  (action `sayback`), is listed too, with `question`, the words it asked; the `agree` and `decline` chips answer
+  it as a typed yes or no would (`agree` makes the promise). Its `ask` event stays unwitnessed: the reply carries
+  the question.
 - A world with no player is unchanged but for the engine field (tests/test_player_ask.py).
 
 A god-scope session is unchanged and keeps `fire`. "Both" is one person holding two connections, an

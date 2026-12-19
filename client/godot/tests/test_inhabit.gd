@@ -12,7 +12,7 @@ const Words := preload("res://scripts/inhabit_ui.gd")
 const Plan := preload("res://scripts/plan_queue.gd")
 const VIEW_KEYS := ["tick", "place", "route", "pos", "activity", "asleep", "hunger", "food", "coin", "plan",
 		"recent", "present", "kin", "market_food", "occasion", "offer", "cooldown_until", "food_price", "intent", "asks", "seen",
-		"tithe", "chest", "civic", "household", "standing"]
+		"tithe", "chest", "civic", "household", "standing", "food_sell"]
 
 var god := LiveClient.new()
 var me := LiveClient.new()

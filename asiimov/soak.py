@@ -23,7 +23,7 @@ import os
 import resource
 import sys
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from . import persist
 from .events import read_jsonl
@@ -33,6 +33,9 @@ from .replay import replay
 from .sim import ENGINE_VERSION, TICKS_PER_DAY, Sim
 
 KEEP = 50
+# Engine 157: the keyed events a day's line counts (civic's granary buys and draws and gifts to the village, market's
+# commissions), so a keyed soak shows its keys at work as well as its ledgers balanced
+KEYED_KINDS = ("store_in", "store_out", "chest_gift", "commission")
 
 
 def max_rss_mb() -> int:
@@ -51,7 +54,15 @@ def health(sim) -> dict:
             "broke_and_foodless": sum(1 for a in ag if a["inv"]["coin"] < 3 and a["inv"]["food"] == 0),
             **({"sick_now": len(sim.state["sick"]["ill"]),
                 "ever_sick": len(sim.state["sick"]["ill"]) + len(sim.state["sick"]["immune"])}
-               if "sick" in sim.state else {})}
+               if "sick" in sim.state else {}),
+            **({"chest": sim.state["chest"], "granary": sim.state["store"]["food"]}  # Engine 157 K1 (civic only)
+               if "store" in sim.state else {})}
+
+
+def keyed(events) -> dict:
+    """Engine 157: a stretch of the log's keyed events by kind (KEYED_KINDS), those it holds; {} in an unkeyed world."""
+    n = Counter(e.kind for e in events if e.kind in KEYED_KINDS)
+    return {k: n[k] for k in KEYED_KINDS if n[k]}
 
 
 def soak(out: str, seed: int, agents: int, days: int, mind_kind: str = "stub", player: dict | None = None,
@@ -76,7 +87,8 @@ def soak(out: str, seed: int, agents: int, days: int, mind_kind: str = "stub", p
                                    "events": len(sim.events) - n0,
                                    "snapshot_kb": os.path.getsize(snap) // 1024 if os.path.exists(snap) else None,
                                    "max_rss_mb": max_rss_mb(),
-                                   **health(sim)})
+                                   **health(sim),
+                                   **({"keyed": k} if (k := keyed(sim.events[n0:])) else {})})
             print(json.dumps(res["per_day"][-1]), flush=True)
         run.finish()
     except Exception as e:  # an unattended run reports its crash rather than losing the report
@@ -165,9 +177,17 @@ def main():
     ap.add_argument("--fire", action="append", default=[], help="a fire as FAMILY@DAY (repeatable)")
     ap.add_argument("--core-v2", action="store_true")
     ap.add_argument("--talk-declare", action="store_true", help="enable declared acts with --core-v2 (already included in --core-v2)")
+    # Engine 157's keys (world.add_flags has their words), on top of --core-v2 or on their own
+    ap.add_argument("--civic", action="store_true", help="K1: the chest's endowment, watch pay and the village granary")
+    ap.add_argument("--standing", action="store_true", help="K2: kept words heard of, vouching and aid")
+    ap.add_argument("--market-commission", action="store_true", help="K3: traders paid a commission a meal, no wage")
+    ap.add_argument("--living-aim-trade", action="store_true", help="F3b, with --core-v2: trade intentions end settled")
     args = ap.parse_args()
     if args.talk_declare and not args.core_v2:
         ap.error("--talk-declare requires --core-v2")
+    if args.living_aim_trade and not args.core_v2:
+        ap.error("--living-aim-trade requires --core-v2 (its living wants and aim_on)")
+    keys = {k: True for k in ("civic", "standing", "market_commission", "living_aim_trade") if getattr(args, k)}
     if args.check:
         res = check(args.check, args.out)
         print(json.dumps({k: v for k, v in res.items() if k != "per_day"}, indent=1))
@@ -181,7 +201,10 @@ def main():
     options = {}
     if args.core_v2:
         from .live import core_v2_stakes
-        options = core_v2_stakes()
+        options = core_v2_stakes(**keys)
+    elif keys:
+        from .world import world_options
+        options = world_options(keys)
     res = soak(args.out, args.seed, args.agents, args.days, args.mind, player, **options)
     print(json.dumps({k: v for k, v in res.items() if k != "per_day"}, indent=1))
     sys.exit(0 if res["ok"] else 1)

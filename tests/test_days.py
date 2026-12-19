@@ -20,7 +20,7 @@ from test_living import Turns, through_json
 from test_relay import stakes as relay_stakes
 
 CLOCK = re.compile(r"# Now \([a-z_]+\)\nDay (\d+), \d\d:\d\d\.")
-NAMED = re.compile(r"- (today|yesterday|Day \d+) (\d\d:\d\d)(?= |$)")
+NAMED = re.compile(r"- (today|yesterday|Day \d+) (\d\d:\d\d(?:–\d\d:\d\d)?)(?= |$)")  # (F7's run of talks: a span)
 TOLD = re.compile(r"- (Today|Yesterday|Day \d+): ")
 OUTCOME = re.compile(r"\b(today|yesterday) at (\d\d:\d\d)\b")
 MEMORY = ("# Core memories", "# Earlier", "# Today", "# What I've been told", "# Lately with")

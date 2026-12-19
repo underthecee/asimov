@@ -345,6 +345,7 @@ GOLDEN = {"1": "fa6d1e9898c97fe570590e1ad322d952375b2941c4828001b5ea933c6e4d369b
           "154": "786b1a1dffbb5e3ccef6066e1f91f3fb133d0cb2b606e4fb54716cd73790d42f",  # sayback window/unheld silence/also-field, stall sell_prices & own-trade source priority, bystander remedy care/Here grounding/sentence cuts, dosed view (name only here)
           "155": "9e6dd483e7ac1ec4649085f764b225ca7687a0aaa2bfca61843c070a917f4c4f",  # unmuzzle unheld dialogue, context relays & come-over, spoken cap 40, sayback agree chips, goods handover settles & free-aid interpret guard (name only here)
           "156": "299f6de989eb5ee8d87c83eef539ff86419c37248dfdfd62e6dc7f2e2dc1508d",  # P0 honest unheld replies, give settles promises, narration/question-gift guards, silence isn't refusal & work where you stand; weighted deed memory, aim since-then, today-between, makers/tithe lines & heard-again: this world differs from 155 by the tithe sentence `_economy` ends with (F5) and its supply sales weighing as deeds at bedtime (F1) (checked: with every 156 seam off, conftest `no_engine_156`, and the name set back it hashes 155's)
+          "157": "f79f573a10ff2720f1c0b252acf58abfd8a3b9a75d4a17729101669482eafbff",  # village chest & granary, standing & market commission keys (off by default); work for another, two-good deals & later goods, held food sold by hand, the owed walk to meetings, give to the chest, trade aims; repayments weigh as deeds: this world differs from 156 by Today's repeated talks shown as one line (F7, TODAY_COMPACT) and the season sentence `_economy` ends with (F8a, SEASON_LINE) (checked: with every 157 seam off, conftest `no_engine_157`, and the name set back it hashes 156's)
           "144": "c438035e3aaa7f3ca23f2e90e058dc95e0bd896d88718a96795a5e93b9716930",  # full-goods typed gifts, untimed co-visits, and zero-blindfold unified answer prompts (name only here)
           "138": "e64d58e27de9638c348f709f62987099e03db9fc26111e8140c4b9d50412dd0f",  # declare off: name only
           "137": "91cb82567c0cfd009bf26cefb1d3430ac3dba9606ff16335fe82a583bb5d4330",  # records off: name only
@@ -635,17 +636,41 @@ GOLDEN_CORE_V2 = {
                                        "9cf5532e599e993458964ba09c8172195837001290775fd81755efb94bf8e29d",
                                        "1eb661b2560f55ecf1ebb721f2326569606c8e4bed59631b2e48b1d5ee41c28c"),
     },
+    "157": {  # (checked: with every 157 seam off, conftest `no_engine_157`, each of these hashes 156's, name set back)
+        "core-v2": ("e7317efa948751d35d3ba26a742639fe67de78d6b23d118f49b5b0212b9f3372",
+                    "b443ad130417de61b1a19f29491821400ac94d8c165fc5d720986dc41318e120",
+                    "e671b0dbd11f58dbc5af57fe88b1264e0434aeb2c14083df40d9e7c6c18824bc"),
+        "core-v2+records": ("aa42d8884703710a040685d1f9cdf2e47093bc32918e5df08585000765de7200",
+                            "e913bfc6fcc74515aeafdd4543e54deed2a2a785432b0b6f60a1f56957b08cd1",
+                            "e9bbfe49a48e6631f6a02feb8ad2d37ded43a71cfcb78f1c629a812030839926"),
+        "core-v2:no-declare": ("e06aabf5f0e696891fdbd4c76b11690e13e8201fbeca9b60087c3acc4f8c2fe0",
+                               "1f6d2570496cdda0b0c7a4d7b43601ff69666eaf96fea65ef809dcf50882ce5b",
+                               "caeb41299970eddb2951bdb1d8444fa4651440999e64aef95a2f142d4c9922bb"),
+        "core-v2+records:no-declare": ("d90a1c4a66850759ae418fe72fd6e25f64856d65184bfc0f7018dabef9ea8379",
+                                       "6a6de716d70f5551154ff3a35d6d1914d9ba2ce35db1ad5517488a38fac5af1a",
+                                       "ea60115804afd416ba9e980cd9ccb162757b3c06e008720d9ed73db800f2ad71"),
+    },
+}
+# Engine 157: the same scripted world with the three keys (civic, standing, market commission) on, as a new world asks
+# for them (persist.start records them in genesis); pinned from 157 on, the keys having no world before it
+GOLDEN_KEYED = {
+    "157": {
+        "core-v2+civic+standing+market": ("bdc382d9f1786cf5eea62530daf9fd6ab538175e59f310ac6d19d1ca1af6a965",
+                                          "5a2fa87e1ede76c94c350eecb842f846a8131cdcf5a9a39f2dfaacc9c37b2ea1",
+                                          "2318c35d58998e02e2592df99104914a8951754f4fbc4b0ec9f6284ca0e49ab5"),
+    },
 }
 FLOORS = dict(contract=4, kept=3, breach=2, mended=1, ask=3, unheld=1, said=9, reply=10, deal=1, fire=1)
 
 
-def scripted_core(path, monkeypatch, records=False, crash=False, workers=1, declare=True):
+def scripted_core(path, monkeypatch, records=False, crash=False, workers=1, declare=True, **keys):
+    """`keys`: Engine 157's world flags (civic, standing, market_commission), as core_v2_stakes takes them."""
     from asiimov import live, persist
     from test_core_v2_unified import Script, population, script
 
     monkeypatch.setattr(persist, "generate_population", population)
     return persist.start(str(path), 1, 25, Script(crash=crash), "id", script(), workers=workers, days=3,
-                         **live.core_v2_stakes(memory_records=records, talk_declare=declare))
+                         **live.core_v2_stakes(memory_records=records, talk_declare=declare, **keys))
 
 
 @pytest.mark.parametrize("name", ["core-v2", "core-v2+records"])
@@ -666,3 +691,32 @@ def test_core_v2_log_changes_bump_the_engine_version(tmp_path, monkeypatch, name
     assert GOLDEN_CORE_V2.get(ENGINE_VERSION, {}).get(key) == got, f"{key} on {ENGINE_VERSION} is now {got}"
     counts = Counter(e.kind for e in events)
     assert all(counts[k] >= n for k, n in FLOORS.items()), counts
+
+
+def test_keyed_core_v2_log_changes_bump_the_engine_version(tmp_path, monkeypatch):
+    """Engine 157: the scripted core-v2 world with the keys civic, standing and market commission, which genesis
+    records: its log, its prompts and its final state are pinned as the unkeyed world's are, the keys are at work in
+    it (the chest's upkeep is spent as upkeep, a word kept is heard of as a `kept:` belief, no trader's wage is
+    minted), its ledgers balance every tick under the Checker (checked when pinned), and its log replays."""
+    from asiimov.events import read_jsonl
+    from asiimov.replay import replay
+    world = scripted_core(tmp_path, monkeypatch, civic=True, standing=True, market_commission=True)
+    world.advance(3 * TICKS_PER_DAY)
+    world.finish()
+    events = world.sim.events
+    stakes = events[0].data["population"]["stakes"]
+    assert {"civic", "standing", "market"} <= set(stakes)
+    log = (tmp_path / "events.jsonl").read_bytes()
+    chain = "\n".join(e.mind["prompt_hash"] for e in events if e.mind).encode()
+    key = "core-v2+civic+standing+market"
+    got = log_digest_as(log, ENGINE_VERSION), hashlib.sha256(chain).hexdigest(), world.sim.state_hash()
+    assert events[0].data["engine"] == ENGINE_VERSION
+    assert GOLDEN_KEYED.get(ENGINE_VERSION, {}).get(key) == got, f"{key} on {ENGINE_VERSION} is now {got}"
+    counts = Counter(e.kind for e in events)
+    assert all(counts[k] >= n for k, n in FLOORS.items()), counts
+    roles = [a["role"] for a in world.sim.state["agents"]]
+    assert any(e.kind == "chest_spent" and e.data.get("for") == "upkeep" for e in events)  # civic (K1)
+    assert any(k.startswith("kept:") for a in world.sim.state["agents"] for k in a["beliefs"])  # standing (K2)
+    assert "trader" in roles and not any(e.kind == "produce" and "coin" in e.data and roles[e.actor] == "trader"
+                                         for e in events)  # market (K3): no trader's wage
+    assert replay(read_jsonl(str(tmp_path / "events.jsonl"))).state_hash() == world.sim.state_hash()

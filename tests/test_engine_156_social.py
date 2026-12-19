@@ -205,11 +205,11 @@ def test_f5_the_tithe_sentence_is_said_to_whoever_pays_it(tmp_path, monkeypatch)
     sim, t = p.sim, p.sim.state["stakes"]["tithe"]
     said = f" At midnight the village chest takes {t['rate_pct']} in 100 of the coin you hold over {t['free']}."
     adult = p.a
-    assert sim._economy(adult).endswith(sim._makers_line(adult) + said)
+    assert sim._economy(adult).endswith(sim._makers_line(adult) + said + sim._season_said(adult))  # (157's F8a after)
     plain = S.Sim(3, 20, StubMind())  # a village with children and elders, whom the tithe passes over
     young = next(b for b in plain.state["agents"] if b["role"] in ("child", "elder"))
     grown = next(b for b in plain.state["agents"] if b["role"] not in ("child", "elder"))
-    assert said not in plain._economy(young) and plain._economy(grown).endswith(said)
+    assert said not in plain._economy(young) and plain._economy(grown).endswith(said + plain._season_said(grown))
     monkeypatch.setattr(SE, "MAKERS_LINE", False)
     assert "Makers:" not in sim._economy(adult) and said not in sim._economy(adult) and sim._makers_said(adult) == ""
 
@@ -251,7 +251,8 @@ def test_f5_a_crowded_market_keeps_the_same_names_with_the_makers_line(monkeypat
         assert now.startswith("Day 1, 10:00.") and sim._makers_said(a) in now
         assert len(now) - len(off[kind][0]) == extra
         if not goods:  # (a goods world's prices line is over the budget too, as in test_engine_149)
-            assert len(now) + len(f"# Now ({kind})\n") <= situation_budget(kind) * 4 + extra
+            # (Engine 157's F8a: and the season's sentence, given its room the same way)
+            assert len(now) + len(f"# Now ({kind})\n") <= situation_budget(kind) * 4 + extra + len(sim._season_said(a))
 
 
 @pytest.mark.parametrize("said", [True, False])
