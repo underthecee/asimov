@@ -18,7 +18,7 @@ import time
 
 import pytest
 
-from asiimov import inhabitant, live
+from asiimov import inhabitant, live, replay
 from asiimov.minds import StubMind
 from asiimov.sim import SUB, TICKS_PER_DAY
 from asiimov.world import core_v2_stakes
@@ -611,10 +611,17 @@ def test_hello_and_leave_before_pending_release_run_cleanly(tmp_path):
     assert "player" not in r.sim.state
     assert [e.kind for e in r.sim.events if e.tick == left and e.origin == "player"] == ["release", "possess", "release"]
     r.close()
-    # Replay matches byte-for-byte on reopen.
-    r_check = live.LiveRunner(out1, StubMind())
-    assert r_check.sim.state["tick"] == left + 2
-    r_check.close()
+    # Replay matches byte-for-byte on reopen and full genesis-to-end replay.
+    def check_replay(path: str):
+        rep_dir = path + "_rep"
+        shutil.copytree(path, rep_dir)
+        rc = live.LiveRunner(rep_dir, StubMind())
+        assert rc.sim.state["tick"] == left + 2
+        rc.sim.finish()
+        replay.replay(rc.sim.events)
+        rc.close()
+
+    check_replay(out1)
 
     # Case 2: hello -> leave -> hello again before `left` runs.
     out2 = str(tmp_path / "hlh")
@@ -631,6 +638,117 @@ def test_hello_and_leave_before_pending_release_run_cleanly(tmp_path):
     assert [e.kind for e in r.sim.events if e.tick == left and e.origin == "player"] == [
         "release", "possess", "release", "possess"]
     r.close()
-    r_check2 = live.LiveRunner(out2, StubMind())
-    assert r_check2.sim.state["tick"] == left + 2
-    r_check2.close()
+    check_replay(out2)
+
+
+def test_late_act_and_submit_wait_for_pending_reopen_possess(tmp_path):
+    """In a reopened world whose old release is still pending at `left`, acts sent via `_take_late()` (while `left-1`
+    computes) or `submit()` (before `left-1` runs) must wait for `left` after `[release, possess]`, apply to the new
+    body, and never get dropped at release."""
+    base = world(tmp_path / "base", 60)
+    other = BODY + 1
+
+    def reopen_pending(path: str):
+        shutil.copytree(base, path)
+        r = live.LiveRunner(path, StubMind())
+        assert r.inhabit(BODY, "first") is None
+        for _ in range(3):
+            r.step()
+        left = r.sim.state["tick"]
+        r.leave("first")
+        r.take_due()
+        r.close()
+        r = live.LiveRunner(path, StubMind())
+        assert r.sim.state["tick"] == left - 1
+        assert r._held_from() == (None, left + 1)
+        return r, left
+
+    def go_msg(iid: str, seen: int) -> dict:
+        return act(iid, seen, action="go_to", place="market")
+
+    def dropped(evs, tick: int) -> list:
+        return [e for e in evs if e.tick == tick and e.kind == "receipt" and e.data.get("why") == "dropped at release"]
+
+    # Subtest A: _take_late on the same body.
+    r, left = reopen_pending(str(tmp_path / "a"))
+    assert r.inhabit(BODY, "same") is None
+    assert r._take_late(go_msg("g_same", left - 1), "same", "inhabitant", f=1) == (None, [], None)
+    assert [a["kind"] for a in r.run.player[left]] == ["release", "possess", "act"]
+    assert r.intents["g_same"]["tick"] == left
+    while r.sim.state["tick"] <= left:
+        r.take_due()
+        r.step()
+    assert not dropped(r.sim.events, left)
+    rcpt = [e for e in r.sim.events if e.tick == left and e.kind == "receipt" and e.data.get("action") == "go_to"]
+    assert len(rcpt) == 1 and rcpt[0].actor == BODY and rcpt[0].data["why"] == "heading there"
+    r.close()
+
+    # Subtest B: _take_late on a different body.
+    r, left = reopen_pending(str(tmp_path / "b"))
+    assert r.inhabit(other, "diff") is None
+    assert r._take_late(go_msg("g_diff", left - 1), "diff", "inhabitant", f=1) == (None, [], None)
+    assert [a["kind"] for a in r.run.player[left]] == ["release", "possess", "act"]
+    assert r.intents["g_diff"]["tick"] == left
+    while r.sim.state["tick"] <= left:
+        r.take_due()
+        r.step()
+    assert not dropped(r.sim.events, left)
+    rcpt = [e for e in r.sim.events if e.tick == left and e.kind == "receipt" and e.data.get("action") == "go_to"]
+    assert len(rcpt) == 1 and rcpt[0].actor == other and rcpt[0].data["why"] == "heading there"
+    r.close()
+
+    # Subtest C: submit on a different body before left - 1 runs.
+    r, left = reopen_pending(str(tmp_path / "c"))
+    assert r.inhabit(other, "diff_s") is None
+    assert r.submit(go_msg("s_diff", left - 1), "diff_s", "inhabitant", f=3) is None
+    assert [a["kind"] for a in r.run.player[left]] == ["release", "possess", "act"]
+    assert r.intents["s_diff"]["tick"] == left
+    assert "f" not in r.intents["s_diff"]["act"]  # reset to 0 for the future tick
+    while r.sim.state["tick"] <= left:
+        r.take_due()
+        r.step()
+    assert not dropped(r.sim.events, left)
+    rcpt = [e for e in r.sim.events if e.tick == left and e.kind == "receipt" and e.data.get("action") == "go_to"]
+    assert len(rcpt) == 1 and rcpt[0].actor == other and rcpt[0].data["why"] == "heading there"
+    r.close()
+
+    # Subtest D: real Hub with --hold-until-inhabit and a slowed re-run tick (left - 1).
+    out_d = str(tmp_path / "d")
+    r0, left = reopen_pending(out_d)
+    r0.close()
+
+    async def main():
+        async with served(out_d, tps=50, rest_tps=400, hold=True) as (runner, hub, port):
+            loop = asyncio.get_running_loop()
+            in_step = asyncio.Event()
+            orig_step = runner.step
+
+            def slow_step():
+                if runner.sim.state["tick"] == left - 1:
+                    loop.call_soon_threadsafe(in_step.set)
+                    time.sleep(0.5)
+                return orig_step()
+
+            runner.step = slow_step
+            me = await Peer.open(port, scope="inhabitant", agent=BODY)
+            await me.wait(kind("welcome"))
+            await asyncio.wait_for(in_step.wait(), timeout=5.0)
+            me.send(go_msg("hub_go", left - 1))
+            ack = await me.wait(lambda m: m.get("type") == "ack" and m.get("id") == "hub_go")
+            assert (ack["status"], ack["tick"]) == ("applied", left), ack
+            tmsg = await me.wait(tick_at(left))
+            seen_evs = [e for m in me.seen(kind("early")) for e in m.get("events", [])] + tmsg["events"]
+            assert not any(
+                e["kind"] == "receipt" and e["data"].get("why") == "dropped at release"
+                for e in seen_evs
+            )
+            assert any(
+                e["kind"] == "receipt" and e["data"].get("action") == "go_to" and e["data"].get("why") == "heading there"
+                for e in seen_evs
+            )
+            assert not dropped(runner.sim.events, left)
+            rcpt = [e for e in runner.sim.events if e.tick == left and e.kind == "receipt" and e.data.get("action") == "go_to"]
+            assert len(rcpt) == 1 and rcpt[0].actor == BODY and rcpt[0].data["why"] == "heading there"
+            me.close()
+
+    asyncio.run(main())

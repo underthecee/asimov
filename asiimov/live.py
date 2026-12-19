@@ -615,9 +615,12 @@ class LiveRunner:
             rec = self.intents[iid] = {"status": "rejected", "reason": reason}
             self._side("rejected", id=iid, client=client, reason=reason, msg=_clip(m))
             return self._ack(iid, rec), [], None
-        late = act["kind"] == "act" and sim.takes_late({**act, "f": SUB - 1})
-        at = tick if late else tick + 1
-        act = self._stamped(act, at, SUB - 1 if late else f, w)
+        _, since = self._held_from()
+        ready = since - 1 <= tick  # wait for any pending release/possess past this tick (reopen re-run)
+        late = act["kind"] == "act" and ready and sim.takes_late({**act, "f": SUB - 1})
+        at = tick if late else (max(tick + 1, since - 1) if act["kind"] in ("act", "possess", "release") else tick + 1)
+        stamp_f = SUB - 1 if late else (f if at == tick + 1 else (0 if f is not None else None))
+        act = self._stamped(act, at, stamp_f, w)
         if late:
             act = {**act, "late": True}
         rec = {"status": "pending", "tick": at, "slot": len(self.run.player.get(at, [])), "act": act, "client": client}
