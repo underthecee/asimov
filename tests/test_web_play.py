@@ -1658,11 +1658,17 @@ def test_per_visitor_timeouts_and_pruning(tmp_path, template_dir):
                 assert len(pings) >= 3, pings
                 c.close()
             gw.visitors.idle_timeout, gw.visitors.max_session_s = 60.0, 1.5
-            c = await play(port, 3, ticks=0)
+            # The limit counts from the hello (reserve), its world's start-up included: so the clock starts before the
+            # hello is sent, and the close is taken wherever it comes (a start-up slower than the limit, on a loaded
+            # machine, ends the session before its first tick, or its welcome).
             t0 = time.monotonic()
-            while True:  # busy: an act every 0.3s
-                c.send({"type": "intent", "id": f"b{time.monotonic()}", "verb": "act", "args": {"action": "wait"},
-                        "seen_tick": 0})
+            c = await Client.open(port, headers=invited())
+            c.send(hello(scope="inhabitant", agent=3))
+            welcomed = False
+            while True:  # busy: an act every 0.3s, from the welcome on
+                if welcomed:
+                    c.send({"type": "intent", "id": f"b{time.monotonic()}", "verb": "act", "args": {"action": "wait"},
+                            "seen_tick": 0})
                 try:
                     op, p = await c.recv_raw(0.3)
                 except asyncio.TimeoutError:
@@ -1670,6 +1676,7 @@ def test_per_visitor_timeouts_and_pruning(tmp_path, template_dir):
                 if op == 8:
                     ends.append((wp.parse_close(p), time.monotonic() - t0))
                     break
+                welcomed = welcomed or (op == 1 and json.loads(p).get("type") == "welcome")
             c.close()
             assert await until(lambda: not gw.visitors.worlds and len(gw.visitors.meta) == 3, 30)
             return ends, dict(gw.visitors.meta)
@@ -2493,3 +2500,130 @@ def test_resumable_failed_reopen_marks_world_stale(tmp_path, template_dir):
             await gw.stop()
 
     asyncio.run(main())
+
+
+def _log_line(i, tick, data=None) -> bytes:
+    return json.dumps({"actor": None, "data": data or {}, "id": i, "kind": "walk", "mind": None, "origin": "rule",
+                       "parents": [], "tick": tick}, sort_keys=True, separators=(",", ":")).encode()
+
+
+def test_last_log_tick_reads_the_last_whole_line_from_the_end(tmp_path, monkeypatch):
+    """T3: the tick of a log's last whole event line, read backwards a block at a time: a torn tail (cut off mid-write,
+    which persist's resume drops) and blank lines are passed over, a tick in the event's data is not its tick, and a
+    log with no readable event and whole-number tick at its end is None, never an error. park_words says both ticks,
+    and each as unknown when it is."""
+    d = tmp_path / "w"
+    d.mkdir()
+
+    def at_end(body: bytes):
+        (d / "events.jsonl").write_bytes(body)
+        return wp.last_log_tick(str(d))
+    lines = [_log_line(0, 0, {"engine": "156"})] + [_log_line(i, i // 3, {"note": "x" * 40}) for i in range(1, 400)]
+    lines.append(_log_line(400, 137, {"tick": 999}))  # sorted keys: the data's "tick" comes first
+    torn = b'{"actor":2,"data":{},"id":401,"kind":"walk","mind":null,"origin":"player","parents":[],"tick":13'
+    assert at_end(b"".join(x + b"\n" for x in lines) + torn) == 137
+    for chunk in (1, 7, 64, 1000):  # however the blocks fall across the lines
+        monkeypatch.setattr(wp, "CHUNK", chunk)
+        assert wp.last_log_tick(str(d)) == 137, chunk
+    monkeypatch.setattr(wp, "CHUNK", 16)
+    monkeypatch.setattr(wp, "LOG_TAIL_MAX", 64)  # no whole line within its last 64 bytes: not looked for further back
+    assert wp.last_log_tick(str(d)) is None
+    monkeypatch.setattr(wp, "LOG_TAIL_MAX", 256)
+    assert wp.last_log_tick(str(d)) == 137
+    monkeypatch.undo()
+    assert at_end(lines[0] + b"\n" + lines[-1] + b"\n\n  \n") == 137  # blank lines at the end
+    assert at_end(lines[-1] + b"\n") == 137  # one line, from the file's start
+    for bad in (b"", torn, b"\n\n", lines[-1] + b"\n{oops\n", lines[-1] + b"\n[1, 2]\n", b"\xff\xfe\x00\n",
+                _log_line(1, "5") + b"\n", _log_line(1, True) + b"\n", _log_line(1, -1) + b"\n",
+                _log_line(1, 1.5) + b"\n", _log_line(1, wp.TICK_MAX + 1) + b"\n", b"{}\n"):
+        assert at_end(bad) is None, bad
+    assert wp.last_log_tick(str(tmp_path / "nowhere")) is None
+    assert wp.park_words(137, 48) == "at tick 137 (snapshot 48)"
+    assert wp.park_words(58, 59) == "at tick 58 (snapshot 59)"
+    assert wp.park_words(137, None) == "at tick 137 (no snapshot)"
+    assert wp.park_words(137, None, False) == "at tick 137 (snapshot unknown)"
+    assert wp.park_words(None, 48) == "at snapshot 48 (log tick unknown)"
+    assert wp.park_words(None, None) == "at an unknown tick (no snapshot)"
+    assert wp.park_words(True, -1, False) == "at an unknown tick (snapshot unknown)"
+
+
+def test_resumable_parking_records_and_logs_the_log_tick_beside_the_snapshot_tick(tmp_path, capsys, monkeypatch):
+    """T3 (03 playtest §4.4): a leave's release is taken ahead of its tick, so the stop's close takes no snapshot and
+    the log runs on past the newest one (the gateway said "parked at tick 48" of a world whose log ended at 137).
+    Parking records and logs both: the registry's `tick` stays the newest snapshot's (where a reopen starts re-running,
+    and the start page's day), `log_tick` is the log's last whole line's (where that reopen picks up: it re-runs the
+    last recorded tick). A clean close (a snapshot at the view tick) leaves the log short of its snapshot; a world a
+    gone gateway left open is parked at start the same way; and a park that can't read the snapshots says unknown."""
+    from asiimov.sim import ENGINE_VERSION
+    from asiimov.world import core_v2_stakes
+    root = tmp_path / "pv"
+
+    def visitors():
+        v = wp.Visitors(str(root / "templates" / "template-x"), str(root / "sessions"), str(root / "digests"),
+                        resumable=True, engine=ENGINE_VERSION)
+        v.load()
+        return v
+
+    def log_end(run_dir):
+        with open(os.path.join(run_dir, "events.jsonl"), "rb") as f:
+            return json.loads(f.read().splitlines()[-1])["tick"]
+
+    def newest_snapshot(run_dir):
+        return int(sorted(os.listdir(os.path.join(run_dir, "snapshots")))[-1][:8])
+    vis = visitors()
+    wid = vis.mint_world()
+    w = wp.World("20261219T101500Z-ab12cd", 2, "Ande", started=time.monotonic(), started_at=wp.utc_now())
+    assert vis._take_world(w, wid, 2) is None and vis.registry[wid]["log_tick"] is None
+    r = live.LiveRunner(w.dir, StubMind(), seed=1, agents=8, mind_kind="stub", **core_v2_stakes())
+    assert r.inhabit(2, "first") is None
+    while r.sim.state["tick"] < 60:
+        r.step()
+    r.leave("first")
+    r.take_due()  # as the hub does at once, between ticks
+    r.close()
+    capsys.readouterr()
+    asyncio.run(vis._park(w))
+    row = dict(vis.registry[wid])
+    assert row["state"] == "parked" and row["sessions"] == [w.sid] and wid not in vis.open_worlds
+    assert row["tick"] == newest_snapshot(w.dir) < row["log_tick"] == log_end(w.dir)  # 0 < 59: the log ran on
+    err = capsys.readouterr().err
+    assert f"web_play: world {wid}: parked at tick {row['log_tick']} (snapshot {row['tick']}), {row['bytes']} bytes" \
+        in err, err
+    assert json.loads((root / "worlds" / "worlds.json").read_text())[wid] == row
+    assert vis.village({"cookie": f"aw_world={wid}"})["day"] == row["tick"] // 144 + 1
+    r = live.LiveRunner(w.dir, StubMind())  # the reopen: from the snapshot, re-running the last recorded tick
+    reopened = r.sim.state["tick"]
+    assert row["tick"] <= reopened == row["log_tick"]
+    r.close()  # a clean close: a snapshot at the view tick, the log holding the ticks before it
+
+    vis.registry[wid]["state"] = "open"  # as a gateway that went while the world was open left it
+    vis._save_registry()
+    capsys.readouterr()
+    vis = visitors()
+    row = dict(vis.registry[wid])
+    assert row["state"] == "parked" and row["tick"] == newest_snapshot(w.dir) == reopened
+    assert row["log_tick"] == log_end(w.dir) < reopened
+    err = capsys.readouterr().err
+    assert (f"web_play: world {wid}: left open by a gateway that is gone; parked at tick {row['log_tick']} "
+            f"(snapshot {row['tick']}), {row['bytes']} bytes") in err, err
+
+    w2 = wp.World("20261219T111500Z-ab12cd", 2, "Ande", wid=wid, dir=w.dir, resumed=True)
+    w2.end_reason = "start_failed"
+    vis.registry[wid]["state"], vis.open_worlds[wid] = "open", w2
+    asyncio.run(vis._park(w2))
+    assert vis.registry[wid]["state"] == "stale"
+    assert (f"web_play: world {wid}: resumed start failed; archived as stale at tick {row['log_tick']} "
+            f"(snapshot {row['tick']}), {row['bytes']} bytes") in capsys.readouterr().err
+
+    def no_snapshots(*a, **k):
+        raise OSError("snapshots unreadable")
+    monkeypatch.setattr(wp, "park_dir", no_snapshots)
+    w3 = wp.World("20261219T121500Z-ab12cd", 2, "Ande", wid=wid, dir=w.dir)
+    vis.registry[wid]["state"], vis.open_worlds[wid] = "open", w3
+    asyncio.run(vis._park(w3))
+    err = capsys.readouterr().err
+    assert f"web_play: world {wid}: not parked cleanly (OSError: snapshots unreadable)" in err, err
+    assert f"web_play: world {wid}: parked at tick {row['log_tick']} (snapshot unknown), size unknown" in err, err
+    got = vis.registry[wid]
+    assert got["state"] == "parked" and (got["tick"], got["log_tick"], got["bytes"]) == (
+        row["tick"], row["log_tick"], row["bytes"])  # what it can't read, it leaves as it was

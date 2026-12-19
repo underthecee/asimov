@@ -14,6 +14,14 @@ and the narrator's dropped and fallback lines, which are narration, not world), 
 and the commands that turn the run into a playback pack and play it. --pack runs that first command too; if it
 fails, the digest is still written and the exit code is 3.
 
+A session's events run from its possess to its release by event id (`start_event`, `end_event`; none while the body
+is still held when the log stops), so where a release and the next possess share a tick (a "Continue as", a server
+reopen) each falls in its own session and no event is in two. What the sidecar names by tick alone (a rest, an intent
+the log never applied) goes to the session whose ticks hold it, the later one at a tick two share: that tick runs
+under the next hold. A moment names its act's object: the work source (its kind, id and tile, from the `sources`
+event), the stall's good, a sale's or a gift's amount, and a family's home as whose it is ("your home", "the Arden
+home"), never a raw place id.
+
 Honesty, civic and rest read the sessions' ticks only, and each part is left out, of the JSON too, when the run has
 none of it, so an older log's digest is as it was. Honesty: the player's lines that held nothing (`unheld`, by why,
 with the line said), the replies to them the engine guarded (`guard`), and the say-backs that closed with no promise
@@ -42,6 +50,7 @@ TICKS_PER_DAY = 144                # asiimov.sim.TICKS_PER_DAY, when genesis doe
 FIRST_DAY = 1                      # asiimov.claims.FIRST_DAY: days count from 1
 PRIVATE = ("why", "paid", "cost", "mend", "short", "back")  # a breach's (and a mend's) reckoning: never in a digest
 RECKONED = ("kept", "breach", "mended")  # the events PRIVATE is dropped from (kept carries none of it today)
+CHEST_GIFT = (1, "coin")  # asiimov.sim_player._do_give_chest (Engine 157): a gift naming no count or what
 
 
 # ------------------------------------------------------------------ reading
@@ -207,6 +216,20 @@ class Digest:
         self.families = {f["id"]: f for f in pop.get("families", [])}
         self.stakes = sorted(self.g.get("stakes") or pop.get("stakes") or {})
         self.by_id = {e["id"]: e for e in self.events}
+        # a family's home by its place id: its `home`, or (a log older than that key) asiimov.params' home_<family id>
+        self.homes = {}
+        for f in self.families.values():
+            home = f.get("home", f"home_{f.get('id')}" if is_int(f.get("id")) else None)
+            if isinstance(home, str):
+                self.homes.setdefault(home, f)
+        self.surnames = tally(f.get("surname") for f in self.families.values())
+        # make-work-real: the world's work sources by id, as the `sources` event after genesis lists them
+        self.sources = {}
+        for e in self.events:
+            if e.get("kind") == "sources":
+                for r in (e.get("data") or {}).get("sources") or ():
+                    if isinstance(r, dict) and is_int(r.get("id")):
+                        self.sources.setdefault(r["id"], r)
 
     def name(self, aid) -> str:
         a = self.agents.get(aid) if is_int(aid) else None  # (an id of another shape, in an odd log, names nobody)
@@ -218,22 +241,64 @@ class Digest:
     def clock(self, tick) -> str:
         return clock(tick, self.tpd)
 
+    def place(self, place, body=None) -> str:
+        """A place as the digest says it: a family's home by whose it is ("your home", the body's own family's; "the
+        Arden home", another's, with its id where two families share the surname), any other by its own name."""
+        f = self.homes.get(place) if isinstance(place, str) else None
+        if f is None:
+            return str(place)
+        mine = (self.agents.get(body) or {}).get("family") if is_int(body) else None
+        if is_int(mine) and mine == f.get("id"):
+            return "your home"
+        surname = f.get("surname")
+        if not isinstance(surname, str) or not surname:
+            return place
+        return f"the {surname} home" + (f" ({place})" if self.surnames.get(surname, 0) > 1 else "")
+
+    def source(self, sid) -> str:
+        """A work source as the digest says it: its kind, id and tile from the `sources` event ("tree #3 at (-6,
+        -42)"), or its id alone where the log lists no such source."""
+        r = self.sources.get(sid) if is_int(sid) else None
+        if r is None:
+            return f"source #{sid}"
+        at = r.get("at")
+        tile = f" at ({at[0]}, {at[1]})" if isinstance(at, list) and len(at) == 2 and all(map(is_int, at)) else ""
+        kind = r.get("kind")
+        return f"{kind if isinstance(kind, str) and kind else 'source'} #{sid}{tile}"
+
+    @staticmethod
+    def amount(action, d: dict) -> str | None:
+        """What a sale of food or a gift to the village names (Engine 157's `count`, and the gift's `what`), with the
+        engine's own reading where it names none: a gift is CHEST_GIFT, a sale sells the body's surplus."""
+        count, what = d.get("count"), d.get("what")
+        if action == "give_chest":
+            return f"{count if is_int(count) else CHEST_GIFT[0]} {what if isinstance(what, str) else CHEST_GIFT[1]}"
+        if action == "sell_food":
+            return f"{count} food" if is_int(count) else "the surplus"
+        if count is not None or what is not None:
+            return " ".join(str(x) for x in (count, what) if x is not None)
+        return None
+
     # -------------------------------------------------------------- sessions
     def sessions(self) -> list[dict]:
+        """Each hold of a body: its possess to its release, in ticks (what the overview shows, and what a sidecar
+        record is placed by) and in event ids (`start_event`, `end_event`: what its events are). A possess while one
+        is held (no release before it, in an odd log) ends that one at the event before it; one still held when the
+        log stops runs to its end, and has no `end_event`."""
         out, cur = [], None
         # the end of the log: its last event, or the last tick the runner stepped (a quiet tick logs nothing)
         last = max([e["tick"] for e in self.events] + [r["tick"] for r in self.side if r.get("kind") == "step"], default=0)
         for e in self.events:
             if e["kind"] == "possess":
                 if cur is not None:
-                    cur["end_tick"] = e["tick"]
+                    cur.update(end_tick=e["tick"], end_event=e["id"] - 1 if is_int(e["id"]) else None)
                     out.append(cur)
                 aid = e["data"].get("agent", e.get("actor"))
                 a = self.agents.get(aid, {})
                 cur = {"agent": aid, "name": a.get("name"), "role": a.get("role"), "start_tick": e["tick"],
-                       "end_tick": None, "released": False, "wall_s": None}
+                       "end_tick": None, "start_event": e["id"], "end_event": None, "released": False, "wall_s": None}
             elif e["kind"] == "release" and cur is not None:
-                cur.update(end_tick=e["tick"], released=True)
+                cur.update(end_tick=e["tick"], end_event=e["id"], released=True)
                 out.append(cur)
                 cur = None
         if cur is not None:
@@ -268,6 +333,25 @@ class Digest:
                 timed.add(cands[0])
                 sessions[cands[0]]["wall_s"] = span(r.get("wall"), leave.get("wall"))
 
+    @staticmethod
+    def _holds(s: dict, e: dict) -> bool:
+        """Whether event `e` is in session `s`: from its possess to its release by event id, so a release and the next
+        possess in one tick each fall in their own session, and no event falls in two."""
+        i = e.get("id")
+        return is_int(i) and is_int(s.get("start_event")) and s["start_event"] <= i and (
+            s.get("end_event") is None or i <= s["end_event"])
+
+    @staticmethod
+    def _at_tick(sessions: list[dict], tick, agent=None) -> dict | None:
+        """The session whose ticks hold `tick` (and whose body is `agent`, when one is named), for what the sidecar
+        names by tick alone: at a tick two sessions share (a release, then the next possess), the later. A tick's
+        player acts apply first, so that tick runs under the next hold."""
+        found = None
+        for s in sessions:
+            if is_int(tick) and s["start_tick"] <= tick <= s["end_tick"] and agent in (None, s["agent"]):
+                found = s
+        return found
+
     # -------------------------------------------------------------- timing
     def timing(self, sessions: list[dict]) -> dict:
         side = self.side
@@ -275,10 +359,11 @@ class Digest:
         for r in side:
             if r.get("kind") == "received" and r["id"] not in got and not str(r["id"]).startswith("~"):
                 got[r["id"]] = r
-        done = {}
+        done, applied = {}, {}
         for r in side:
             if r.get("kind") == "applied" and r["id"] in got and r["id"] not in done:
                 done[r["id"]] = r["wall"] - got[r["id"]]["wall"]
+                applied[r["id"]] = r.get("event")  # the act's own event: whose line it was, exactly
         steps = [r for r in side if r.get("kind") == "step"]
         tick_wall = stats([r["wall_s"] for r in steps if "wall_s" in r])
         tick_wall["max_lat_s"] = round(max((r.get("lat_max_s", 0) for r in steps), default=0), 2) if steps else None
@@ -296,7 +381,7 @@ class Digest:
             t = act.get("target")
             if act.get("action") != "say" or not isinstance(t, int) or isinstance(t, bool):
                 continue
-            body = self._body_at(sessions, r["tick"])
+            body = self._body_at(sessions, r["tick"], applied.get(r["id"]))
             if body is None:
                 continue
             e = next((e for e in replies if e.get("actor") == t and e["data"].get("with") == body
@@ -309,18 +394,21 @@ class Digest:
         return {"act_latency_s": stats(list(done.values())), "tick_wall_s": tick_wall,
                 "click_to_reply_s": stats(clicks)}
 
-    @staticmethod
-    def _body_at(sessions, tick):
-        for s in sessions:
-            if s["start_tick"] <= tick <= s["end_tick"]:
-                return s["agent"]
-        return None
+    def _body_at(self, sessions, tick, event=None):
+        """The body that held `event` (an act's own event, as the runner's `applied` names it), or where the log holds
+        no such event, the body whose session's ticks hold `tick` (_at_tick)."""
+        e = self.by_id.get(event) if is_int(event) else None
+        if e is not None:
+            s = next((s for s in sessions if self._holds(s, e)), None)
+        else:
+            s = self._at_tick(sessions, tick)
+        return s["agent"] if s is not None else None
 
     # -------------------------------------------------------------- moments
     def moments(self, s: dict) -> list[dict]:
         body, out = s["agent"], []
         for e in self.events:
-            if not s["start_tick"] <= e["tick"] <= s["end_tick"]:
+            if not self._holds(s, e):
                 continue
             text = self._moment(e, body)
             if text is None:
@@ -348,17 +436,24 @@ class Digest:
             a = d.get("action", "?")
             if a == "walk":
                 return "walked"
-            bits = [f"you chose {a.replace('_', ' ')}"]
+            bits = [f"you chose {str(a).replace('_', ' ')}"]
             if d.get("target") is not None:
                 bits.append(f"→ {n(d['target'])}")
             if d.get("place"):
-                bits.append(f"to {d['place']}")
+                bits.append(f"to {self.place(d['place'], body)}")
+            if d.get("source") is not None:  # make-work-real: the source a work_at names
+                bits.append(self.source(d["source"]))
+            if d.get("good") is not None:  # the good a stall act names (or a maker's buy, beside its maker)
+                bits.append(f"({d['good']})")
             if d.get("thing") is not None:
                 bits.append(f"(thing #{d['thing']})")
             if d.get("for") is not None:  # Engine 157 P1-1: work_at for another villager
                 bits.append(f"for {n(d['for'])}")
             if "give" in d or "want" in d:
                 bits.append(f"(give {side_words(d.get('give'))}, want {side_words(d.get('want'))})")
+            amount = self.amount(a, d)  # Engine 157: a sale of food's, or a gift to the village's
+            if amount:
+                bits.append(f"({amount})")
             if d.get("text"):
                 bits.append(json.dumps(d["text"], ensure_ascii=False))
             return " ".join(bits)
@@ -433,7 +528,8 @@ class Digest:
             f = self.families.get(d.get("family"))
             return f"fire at the {f['surname']} home (family {d.get('family')})" if f else f"fire (family {d.get('family')})"
         if k == "meet" and body in (actor, d.get("with")):
-            return f"{n(actor)} met {n(d.get('with'))}" + (f" at {d['place']}" if d.get("place") else "")
+            at = f" at {self.place(d['place'], body)}" if d.get("place") else ""
+            return f"{n(actor)} met {n(d.get('with'))}{at}"
         return None
 
     def _clause(self, c: dict) -> str:
@@ -455,11 +551,11 @@ class Digest:
 
     # -------------------------------------------------------------- honesty, civic and rest
     def _in_sessions(self, sessions: list[dict]):
-        """Each event in a session's ticks, once, with that session's body."""
+        """Each event in a session (_holds), once, with that session's body."""
         seen = set()
         for s in sessions:
             for e in self.events:
-                if s["start_tick"] <= e["tick"] <= s["end_tick"] and e["id"] not in seen:
+                if self._holds(s, e) and e["id"] not in seen:
                     seen.add(e["id"])
                     yield e, s["agent"]
 
@@ -536,11 +632,11 @@ class Digest:
 
     def rest(self, sessions: list[dict]) -> dict | None:
         """The runner's rests (Wave F night fast-forward: pace only, never world): each `rest` on=1 to the next on=0
-        in the sidecar, in the session whose ticks hold its start. An on=1 while a rest is open is that rest asked
-        again, and changes nothing. One with no on=0 before the runner opens again (its `open`: a kill, then a
-        resume) or the end of the sidecar has no end recorded (a world still resting, or a kill). An end recorded
-        before its start (in ticks, or the wall clock stepped back) gives no length: never a negative one. None when
-        the sessions hold none."""
+        in the sidecar, in the session whose ticks hold its start (_at_tick: at a tick two share, the later). An on=1
+        while a rest is open is that rest asked again, and changes nothing. One with no on=0 before the runner opens
+        again (its `open`: a kill, then a resume) or the end of the sidecar has no end recorded (a world still
+        resting, or a kill). An end recorded before its start (in ticks, or the wall clock stepped back) gives no
+        length: never a negative one. None when the sessions hold none."""
         rests, cur = [], None
         for r in self.side:
             if r.get("kind") == "open" and cur is not None:  # a new runner: the rest the last one was in never ended
@@ -559,8 +655,7 @@ class Digest:
         out = []
         for on, off in rests:
             start, end = on.get("tick"), (off or {}).get("tick")
-            s = next((s for s in sessions if is_int(start) and s["start_tick"] <= start <= s["end_tick"]
-                      and on.get("agent") in (None, s["agent"])), None)
+            s = self._at_tick(sessions, start, on.get("agent"))
             if s is None:
                 continue
             out.append({"agent": s["agent"], "start_tick": start, "start_clock": self.clock(start), "until": on.get("until"),
@@ -580,7 +675,7 @@ class Digest:
             for e in self.events:
                 d = e.get("data") or {}
                 if e["kind"] == "receipt" and e.get("actor") == s["agent"] and d.get("ok") is False \
-                        and s["start_tick"] <= e["tick"] <= s["end_tick"]:
+                        and self._holds(s, e):
                     receipts.append({"agent": s["agent"], "tick": e["tick"], "clock": self.clock(e["tick"]),
                                      "action": d.get("action"), "why": d.get("why"), "event": e["id"],
                                      **({"to": d["to"]} if d.get("to") is not None else {})})

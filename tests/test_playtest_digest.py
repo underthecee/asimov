@@ -816,3 +816,309 @@ def test_one_villager_s_digest_never_reads_a_reckoning(tmp_path):
     assert f"- Day 2 12:40 Ada (#0) broke promise #{c}: owed you 1 food" in lines  # the breach shows; its why doesn't
     assert f"- Day 2 12:50 Ada (#0) made good on promise #{c}: handed 1 food to you" in lines
     assert _tree(run) == before
+
+
+# ---------------------------------------------------------------------- Wave F: session handovers and moments' objects
+def _handover_world(tmp_path):
+    """Four sessions, two handovers that share a tick (playtest §3.11). Bo (#1) held 10-50, let go at 50 and taken
+    again at 50, as a "Continue as" resume or a server reopen does it, then held to 60; Di (#3) held 70-80, then Fen
+    (#5) taken at 80, the tick Di is let go, and held to 90. Each tick's player acts come first, in slot order, as the
+    engine applies them: the body's own line before its release, then the release, the possess, the new hold's line."""
+    events = []
+
+    def ev(tick, kind, actor, data, origin="rule"):
+        events.append({"id": len(events), "tick": tick, "kind": kind, "origin": origin, "actor": actor,
+                       "data": data, "parents": [], "mind": None})
+        return len(events) - 1
+
+    ev(0, "genesis", None, {"engine": "156", "seed": 9, "order": "id", "ticks_per_day": 144, "map": {},
+                            "population": {"agents": [{"id": i, "name": n, "role": r, "family": 0}
+                                                      for i, (n, r) in enumerate(WORLD_AGENTS)],
+                                           "families": [{"id": 0, "surname": "Arden", "members": list(range(6)),
+                                                         "home": "home_0"}],
+                                           "stakes": {}}}, origin="chance")
+    ids = {"p1": ev(10, "possess", 1, {"agent": 1}, "player")}
+    ev(11, "act", 1, {"action": "say", "target": 0, "text": "hi Ada"}, "player")
+    ev(11, "said", 1, {"with": 0, "text": "hi Ada", "place": "plaza"})
+    ev(12, "reply", 0, {"with": 1, "says": "Hello Bo", "next": "carry_on"})
+    ids["last_line"] = ev(50, "act", 1, {"action": "say", "target": 0, "text": "see you"}, "player")
+    ev(50, "said", 1, {"with": 0, "text": "see you", "place": "plaza"})
+    ids["r1"] = ev(50, "release", 1, {"agent": 1}, "player")
+    ids["p2"] = ev(50, "possess", 1, {"agent": 1}, "player")
+    ev(50, "act", 1, {"action": "say", "target": 2, "text": "back again"}, "player")
+    ids["said_cy"] = ev(50, "said", 1, {"with": 2, "text": "back again", "place": "plaza"})
+    ids["refused"] = ev(50, "receipt", 1, {"action": "say", "ok": False, "why": "target asleep", "to": 2})
+    ev(50, "reply", 0, {"with": 1, "says": "Hello again", "next": "carry_on"})
+    ids["r2"] = ev(60, "release", 1, {"agent": 1}, "player")
+    ids["p3"] = ev(70, "possess", 3, {"agent": 3}, "player")
+    ids["di_line"] = ev(80, "act", 3, {"action": "say", "target": 0, "text": "bye now"}, "player")
+    ev(80, "said", 3, {"with": 0, "text": "bye now", "place": "plaza"})
+    ids["r3"] = ev(80, "release", 3, {"agent": 3}, "player")
+    ids["p4"] = ev(80, "possess", 5, {"agent": 5}, "player")
+    ids["fen_line"] = ev(80, "act", 5, {"action": "say", "target": 2, "text": "Take 2 coins for a remedy."}, "player")
+    fen_said = ev(80, "said", 5, {"with": 2, "text": "Take 2 coins for a remedy.", "place": "plaza"})
+    ids["fen_unheld"] = ev(80, "unheld", 5, {"to": 2, "why": "request", "line": fen_said})
+    ids["reply_di"] = ev(81, "reply", 0, {"with": 3, "says": "Bye, Di", "next": "carry_on"})
+    ids["reply_fen"] = ev(81, "reply", 2, {"with": 5, "says": "Hi Fen", "next": "carry_on"})
+    ids["r4"] = ev(90, "release", 5, {"agent": 5}, "player")
+    with open(tmp_path / "events.jsonl", "w") as f:
+        f.writelines(json.dumps(e) + "\n" for e in events)
+    side = [{"wall": 1000.0, "kind": "open"},
+            {"wall": 1080.0, "kind": "received", "id": "di", "client": "c3", "tick": 80, "slot": 0,
+             "act": {"kind": "act", "action": "say", "target": 0, "text": "bye now"}},
+            {"wall": 1080.5, "kind": "received", "id": "fen", "client": "c5", "tick": 80, "slot": 3,
+             "act": {"kind": "act", "action": "say", "target": 2, "text": "Take 2 coins for a remedy."}},
+            {"wall": 1081.0, "kind": "applied", "id": "di", "tick": 80, "event": ids["di_line"]},
+            {"wall": 1081.0, "kind": "applied", "id": "fen", "tick": 80, "event": ids["fen_line"]},
+            {"wall": 1081.0, "kind": "step", "tick": 80, "wall_s": 0.5, "lat_max_s": 0, "calls": 0},
+            {"wall": 1082.0, "kind": "sent", "reply": ids["reply_di"], "tick": 81},
+            {"wall": 1083.5, "kind": "sent", "reply": ids["reply_fen"], "tick": 81},
+            {"wall": 1090.0, "kind": "rest", "on": 1, "tick": 80, "until": 180},  # names no body: the tick's hold
+            {"wall": 1091.0, "kind": "rest", "on": 0, "tick": 85, "why": "act"}]
+    _side(tmp_path, side)
+    return ids
+
+
+def test_a_same_tick_handover_puts_each_event_in_one_session(tmp_path):
+    """Playtest §3.11: a release and the next possess in one tick (a "Continue as" resume, a server reopen) once listed
+    both handover events, and the rest of that tick, in both sessions: a session's window was its ticks, inclusive at
+    both ends. A session's events now run from its possess to its release by event id, so each handover event is in
+    its own session and nothing is in two: its moments, could-nots and honesty, and the click whose reply it timed."""
+    run = tmp_path / "run"
+    run.mkdir()
+    ids = _handover_world(run)
+    before = _tree(run)
+    md = _run(run).stdout
+    lines = md.splitlines()
+    assert [x for x in lines if x.endswith("Bo (#1)") and ("took over" in x or "let go of" in x)] == [
+        "- Day 1 01:40 took over Bo (#1)", "- Day 1 08:20 let go of Bo (#1)",
+        "- Day 1 08:20 took over Bo (#1)", "- Day 1 10:00 let go of Bo (#1)"]
+    assert md.count("Bo (#1) say: target asleep (to #2)") == 1
+    r = _run(run, "--json")
+    assert r.returncode == 0, r.stderr
+    d = json.loads(r.stdout)
+    seen = [m["event"] for s in d["sessions"] for m in s["moments"]]
+    assert len(seen) == len(set(seen)), "an event is a moment of two sessions"
+    spans = [(s["agent"], s["start_tick"], s["end_tick"], s["start_event"], s["end_event"], s["released"])
+             for s in d["sessions"]]
+    assert spans == [(1, 10, 50, ids["p1"], ids["r1"], True), (1, 50, 60, ids["p2"], ids["r2"], True),
+                     (3, 70, 80, ids["p3"], ids["r3"], True), (5, 80, 90, ids["p4"], ids["r4"], True)]
+    for s in d["sessions"]:
+        assert all(s["start_event"] <= m["event"] <= s["end_event"] for m in s["moments"]), s["moments"]
+    s1, s2, s3, s4 = ([m["text"] for m in s["moments"]] for s in d["sessions"])
+    assert s1[0] == s2[0] == "took over Bo (#1)" and s1[-1] == s2[-1] == "let go of Bo (#1)"
+    assert s1.count("took over Bo (#1)") == s1.count("let go of Bo (#1)") == 1
+    assert s2.count("took over Bo (#1)") == s2.count("let go of Bo (#1)") == 1
+    assert 'you said to Ada (#0): "see you"' in s1 and 'you said to Ada (#0): "see you"' not in s2
+    assert 'you said to Cy (#2): "back again"' in s2 and 'you said to Cy (#2): "back again"' not in s1
+    assert 'Ada (#0) replied: "Hello again"' in s2 and 'Ada (#0) replied: "Hello again"' not in s1
+    assert s3[-1] == "let go of Di (#3)" and "took over Fen (#5)" not in s3
+    assert s4[0] == "took over Fen (#5)" and "let go of Di (#3)" not in s4
+    assert 'Ada (#0) replied: "Bye, Di"' not in s4 and 'Cy (#2) replied: "Hi Fen"' in s4
+    # the could-not at the shared tick is the second hold's, once; the line that held nothing is Fen's, not Di's
+    assert d["could_nots"]["receipts"] == [{"agent": 1, "tick": 50, "clock": "Day 1 08:20", "action": "say",
+                                            "why": "target asleep", "event": ids["refused"], "to": 2}]
+    line, = d["honesty"]["unheld"]["lines"]
+    assert (line["event"], line["agent"], line["why"]) == (ids["fen_unheld"], 5, "request")
+    # each click at the shared tick is its own body's (the act's applied event says whose): both replies are timed
+    assert d["timing"]["click_to_reply_s"] == {"p50": 3.0, "p95": 3.0, "n": 2}
+    # a rest that names no body, begun at the shared tick, is the hold that tick runs under
+    assert [(x["agent"], x["start_tick"], x["ticks"]) for x in d["rest"]["rests"]] == [(5, 80, 5)]
+    one = json.loads(_run(run, "--json", "--agent", 1).stdout)  # one villager's sessions are still disjoint
+    assert [(s["start_event"], s["end_event"]) for s in one["sessions"]] == [
+        (ids["p1"], ids["r1"]), (ids["p2"], ids["r2"])]
+    seen = [m["event"] for s in one["sessions"] for m in s["moments"]]
+    assert len(seen) == len(set(seen))
+    assert _tree(run) == before
+
+
+def test_a_session_still_held_runs_to_the_log_end_and_a_possess_with_no_release_ends_the_last(tmp_path):
+    """The edges of a session's event ids: one still held when the log stops has no end_event and runs to the log's
+    end; a possess while one is held (an odd log: the engine releases first) ends that one at the event before it."""
+    run = tmp_path / "run"
+    run.mkdir()
+    events = []
+
+    def ev(tick, kind, actor, data, origin="rule"):
+        events.append({"id": len(events), "tick": tick, "kind": kind, "origin": origin, "actor": actor,
+                       "data": data, "parents": [], "mind": None})
+        return len(events) - 1
+
+    ev(0, "genesis", None, {"engine": "156", "seed": 9, "order": "id", "ticks_per_day": 144, "map": {},
+                            "population": {"agents": [{"id": i, "name": n, "role": r}
+                                                      for i, (n, r) in enumerate(WORLD_AGENTS)],
+                                           "families": [], "stakes": {}}}, origin="chance")
+    a = ev(10, "possess", 1, {"agent": 1}, "player")
+    ev(20, "reply", 0, {"with": 1, "says": "one", "next": "carry_on"})
+    b = ev(20, "possess", 2, {"agent": 2}, "player")  # no release before it
+    ev(20, "reply", 0, {"with": 2, "says": "two", "next": "carry_on"})
+    last = ev(30, "reply", 0, {"with": 2, "says": "three", "next": "carry_on"})
+    (run / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
+    d = json.loads(_run(run, "--json").stdout)
+    assert [(s["agent"], s["start_event"], s["end_event"], s["released"]) for s in d["sessions"]] == [
+        (1, a, b - 1, False), (2, b, None, False)]
+    assert [m["text"] for m in d["sessions"][0]["moments"]] == ["took over Bo (#1)", 'Ada (#0) replied: "one"']
+    assert [m["event"] for m in d["sessions"][1]["moments"]] == [b, b + 1, last]
+
+
+def test_real_engine_continue_as_lists_the_handover_once(tmp_path_factory):
+    """The playtest's path on the engine ($0, StubMind): a visit leaves between ticks (a release taken ahead of its
+    tick, so the stop's close takes no snapshot), the world is reopened, and the visitor comes back for the same body:
+    the release and the new possess land in one tick. Each is in its own session, and no moment is in two."""
+    from asiimov.live import LiveRunner
+    from asiimov.minds import StubMind
+    from asiimov.world import core_v2_stakes
+    run = str(tmp_path_factory.mktemp("handover"))
+    r = LiveRunner(run, StubMind(), seed=1, agents=8, mind_kind="stub", **core_v2_stakes())
+    assert r.inhabit(2, "first") is None
+    while r.sim.state["tick"] < 60:
+        r.step()
+    left = r.sim.state["tick"]
+    r.leave("first")
+    r.take_due()  # as the hub does at once, between ticks
+    r.close()
+    r = LiveRunner(run, StubMind())  # reopened: the last recorded tick runs again, the release still to come
+    assert r.inhabit(2, "again") is None
+    while r.sim.state["tick"] <= left + 2:
+        r.step()
+    r.close()
+    before = _tree(run)
+    res = _run(run, "--json")
+    assert res.returncode == 0, res.stderr
+    d = json.loads(res.stdout)
+    s1, s2 = d["sessions"]
+    assert s1["agent"] == s2["agent"] == 2 and s1["end_tick"] == s2["start_tick"] == left
+    first, second = ([m["text"] for m in s["moments"]] for s in (s1, s2))
+    seen = [m["event"] for s in (s1, s2) for m in s["moments"]]
+    assert len(seen) == len(set(seen)), "an event is a moment of both sessions"
+    assert first[-1].startswith("let go of") and second[0].startswith("took over")
+    assert sum(x.startswith("let go of") for x in first + second) == 1  # the second hold is still held
+    assert sum(x.startswith("took over") for x in first) == sum(x.startswith("took over") for x in second) == 1
+    with open(os.path.join(run, "events.jsonl")) as f:
+        evs = [json.loads(x) for x in f]
+    assert evs[s1["end_event"]]["kind"] == "release" and evs[s2["start_event"]]["kind"] == "possess"
+    assert evs[s1["end_event"]]["tick"] == evs[s2["start_event"]]["tick"] == left
+    assert _tree(run) == before
+
+
+def _objects_world(tmp_path):
+    """Bo (#1, family 0, home_0) held 10-40: acts that name a work source, a stall's good, a maker's good, a sale's
+    and a gift's amount, and homes; meetings at homes; and a breach with its reckoning, which must never show."""
+    events = []
+
+    def ev(tick, kind, actor, data, origin="rule"):
+        events.append({"id": len(events), "tick": tick, "kind": kind, "origin": origin, "actor": actor,
+                       "data": data, "parents": [], "mind": None})
+        return len(events) - 1
+
+    families = [{"id": 0, "surname": "Arden", "members": [0, 1], "home": "home_0"},
+                {"id": 1, "surname": "Bel", "members": [2, 3], "home": "home_1"},
+                {"id": 2, "surname": "Arden", "members": [4, 5], "home": "home_2"},
+                {"id": 3, "members": [], "home": "home_3"}]
+    ev(0, "genesis", None, {"engine": "157", "seed": 9, "order": "id", "ticks_per_day": 144, "map": {},
+                            "population": {"agents": [{"id": i, "name": n, "role": r, "family": i // 2}
+                                                      for i, (n, r) in enumerate(WORLD_AGENTS)],
+                                           "families": families, "stakes": {"goods": {}}}}, origin="chance")
+    ev(0, "sources", None, {"sources": [{"id": 0, "kind": "tree", "at": [-6, -42]},
+                                        {"id": 1, "kind": "plot", "at": [-3, 32], "stock": 4}]})
+    ev(10, "possess", 1, {"agent": 1}, origin="player")
+
+    def act(tick, **data):
+        return ev(tick, "act", 1, data, "player")
+
+    act(11, action="work_at", source=0)
+    act(12, action="work_at", source=1, **{"for": 0})
+    act(13, action="work_at", source=7)  # not in the sources event
+    act(14, action="buy_at_stall", good="wood")
+    act(15, action="sell_at_stall", good="remedy")
+    act(16, action="buy_good", target=0, good="tool")
+    act(17, action="sell_food", count=3)
+    act(18, action="sell_food")
+    act(19, action="give_chest", count=2, what="food")
+    act(20, action="give_chest")
+    act(21, action="give_chest", count=5)
+    act(22, action="go_to", place="home_0")
+    act(23, action="go_to", place="home_1")
+    act(24, action="go_to", place="plaza")
+    ev(25, "meet", 2, {"with": 1, "place": "home_0"})
+    ev(26, "meet", 1, {"with": 3, "place": "home_2"})
+    ev(27, "meet", 4, {"with": 1, "place": "home_3"})  # a family with no surname: its place id, as it is
+    ev(28, "meet", 5, {"with": 1, "place": "market"})
+    c = ev(29, "contract", 0, {"parties": [0, 1], "with": 1, "clauses": [
+        {"by": 0, "to": 1, "kind": "hand", "what": {"food": 1}, "due": 30, "state": "open", "event": None}]})
+    ev(30, "breach", 0, {"contract": c, "clause": 0, "to": 1, "owed": {"food": 1}, "why": "SECRETWHY", "paid": 43210,
+                         "cost": 98765, "short": {"food": 77777}, "mend": 1})
+    ev(40, "release", 1, {"agent": 1}, "player")
+    with open(tmp_path / "events.jsonl", "w") as f:
+        f.writelines(json.dumps(e) + "\n" for e in events)
+    return c
+
+
+def test_moments_name_their_objects_and_homes(tmp_path):
+    """Playtest §3.12: "you chose work at" had no source and "you chose buy at stall" no good, and "met you at home_6"
+    showed the raw place id. A moment now names its act's work source (kind, id and tile, from the `sources` event),
+    its good, a sale's or a gift's amount (the engine's defaults where it names none), and a family's home as whose it
+    is; a breach's reckoning still never shows."""
+    run = tmp_path / "run"
+    run.mkdir()
+    c = _objects_world(run)
+    before = _tree(run)
+    r = _run(run)
+    assert r.returncode == 0, r.stderr
+    lines = r.stdout.splitlines()
+    for want in ["- Day 1 01:50 you chose work at tree #0 at (-6, -42)",
+                 "- Day 1 02:00 you chose work at plot #1 at (-3, 32) for Ada (#0)",
+                 "- Day 1 02:10 you chose work at source #7",
+                 "- Day 1 02:20 you chose buy at stall (wood)",
+                 "- Day 1 02:30 you chose sell at stall (remedy)",
+                 "- Day 1 02:40 you chose buy good → Ada (#0) (tool)",
+                 "- Day 1 02:50 you chose sell food (3 food)",
+                 "- Day 1 03:00 you chose sell food (the surplus)",
+                 "- Day 1 03:10 you chose give chest (2 food)",
+                 "- Day 1 03:20 you chose give chest (1 coin)",
+                 "- Day 1 03:30 you chose give chest (5 coin)",
+                 "- Day 1 03:40 you chose go to to your home",
+                 "- Day 1 03:50 you chose go to to the Bel home",
+                 "- Day 1 04:00 you chose go to to plaza",
+                 "- Day 1 04:10 Cy (#2) met you at your home",
+                 "- Day 1 04:20 you met Di (#3) at the Arden home (home_2)",
+                 "- Day 1 04:30 Eli (#4) met you at home_3",
+                 "- Day 1 04:40 Fen (#5) met you at market",
+                 f"- Day 1 05:00 Ada (#0) broke promise #{c}: owed you 1 food"]:
+        assert want in lines, want
+    moments = r.stdout.split("## Moments")[1].split("## Could-nots")[0]
+    assert "home_0" not in moments and "home_1" not in moments
+    for secret in SECRETS:
+        assert secret not in r.stdout, secret
+    js = _run(run, "--json").stdout
+    for secret in SECRETS:
+        assert secret not in js, secret
+    assert _tree(run) == before
+
+
+def test_place_source_and_amount_words():
+    run = {"events": [{"id": 0, "tick": 0, "kind": "genesis", "data": {"population": {
+        "agents": [{"id": 0, "name": "Ada", "role": "farmer", "family": 0}, {"id": 1, "name": "Bo", "role": "trader"}],
+        "families": [{"id": 0, "surname": "Arden", "members": [0]}, {"id": 1, "surname": "Bel", "members": [1]}]}}},
+        {"id": 1, "tick": 0, "kind": "sources", "data": {"sources": [{"id": 2, "kind": "tree", "at": [1, 2]},
+                                                                      {"id": 3, "at": "nowhere"}, "junk"]}}],
+           "runner": [], "narration": [], "run": {}}
+    dg = pd.Digest(run, "run")
+    # a log older than the families' `home` key: asiimov.params' home_<family id>
+    assert (dg.place("home_0", 0), dg.place("home_0", 1), dg.place("home_1", 0)) == (
+        "your home", "the Arden home", "the Bel home")
+    assert (dg.place("home_9", 0), dg.place("plaza", 0), dg.place("home_1", None)) == (
+        "home_9", "plaza", "the Bel home")
+    assert (dg.source(2), dg.source(3), dg.source(4), dg.source("x")) == (
+        "tree #2 at (1, 2)", "source #3", "source #4", "source #x")
+    assert pd.Digest.amount("give_chest", {}) == "1 coin"
+    assert pd.Digest.amount("give_chest", {"what": "food"}) == "1 food"
+    assert pd.Digest.amount("sell_food", {"count": True}) == "the surplus"  # a bool is no count
+    assert pd.Digest.amount("say", {}) is None and pd.Digest.amount("other", {"count": 2}) == "2"
+
+
+def test_the_digest_imports_the_standard_library_only():
+    tree = ast.parse(open(SCRIPT).read())
+    names = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    names |= {(n.module or "").split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+    assert names and names <= set(sys.stdlib_module_names), names - set(sys.stdlib_module_names)
