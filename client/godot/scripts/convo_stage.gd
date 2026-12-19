@@ -795,6 +795,9 @@ func open(id: int, focus_input: bool) -> void:
 	var stall = ctl.get("stall")
 	if stall != null and stall.is_open():
 		stall.close()  # slice B: the stall's page and the stage share the right of the screen; one at a time
+	var board = ctl.get("board")
+	if board != null and board.is_open():
+		board.close()  # Wave E C-EI: and the notice board's, whose keys 1 to 4 would otherwise take the starters' 1 to 3
 	target_id = id
 	_gone_at = -1.0
 	if ctl.get("unprompted_by") != null and int(ctl.unprompted_by) == id:
@@ -1141,8 +1144,22 @@ func _thread_lines(them: int) -> Array:
 	if rows.is_empty():
 		return ["[color=#%s][i]Nothing has passed between you yet. Say something.[/i][/color]" % Look.DOCK_DIM.to_html(false)]
 	var per_day: int = ctl.client.ticks_per_day()
+	var now := int(ctl.client.view.get("tick", 0))
 	return rows.map(func(r): return "[color=#%s]%s[/color]  %s" % [Look.DOCK_DIM.to_html(false),
-			Words.clock(int(r[0]), per_day).split(", ")[1], r[2]])
+			row_stamp(int(r[0]), now, per_day), r[2]])
+
+
+static func row_stamp(tick: int, now: int, per_day: int) -> String:
+	## A thread row's time (playtest §3.5): "14:20" for today's, "Yesterday 14:20" for the day before's, "Day 3 14:20"
+	## for any earlier one, so a line from an earlier day never reads as this afternoon's.
+	var pd := maxi(1, per_day)
+	var hm := Words.clock(maxi(0, tick), pd).split(", ")[1]
+	var ago := floori(float(maxi(0, now)) / pd) - floori(float(maxi(0, tick)) / pd)
+	if ago <= 0:
+		return hm
+	if ago == 1:
+		return "Yesterday " + hm
+	return "Day %d %s" % [floori(float(maxi(0, tick)) / pd) + 1, hm]
 
 
 func _asked_room() -> float:

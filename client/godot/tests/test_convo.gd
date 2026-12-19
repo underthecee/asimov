@@ -535,6 +535,10 @@ func _init() -> void:
 	ctl.free()
 	await _c_e1()
 	await _c_e1b()
+	# Wave E C-EI (playtest §3.5): a thread row from an earlier day says its day, today's only its time
+	check(ConvoStage.row_stamp(219, 219, 144) == "12:30" and ConvoStage.row_stamp(86, 219, 144) == "Yesterday 14:20"
+			and ConvoStage.row_stamp(86, 298, 144) == "Day 1 14:20" and ConvoStage.row_stamp(143, 144, 144) == "Yesterday 23:50",
+			"row_stamp: %s / %s" % [ConvoStage.row_stamp(86, 219, 144), ConvoStage.row_stamp(86, 298, 144)])
 
 	if bad.is_empty():
 		print("convo: ok (the promises between you, the thread, the face, the chips the server offers, the stage opens and closes and never takes the keys,"

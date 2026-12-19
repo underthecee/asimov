@@ -8,7 +8,9 @@ const VerbWords := preload("res://scripts/verb_words.gd")
 
 const PROTOCOL := 3
 const GOOD_ACTS := ["buy_at_stall", "sell_at_stall"]  # economy-1 step 3a: these name a good, never a person
-const NON_PERSON_OFFER := ["work_at", "buy_goods"]    # make-work-real: source ids; split goods: {maker_id: [goods]}
+# make-work-real: source ids; split goods: {maker_id: [goods]}. Engine 157: whom a field's work may be for (ids, but an
+# arg of work_at's, not an act on them), the food you can spare at the market ([N], a count), a gift to the village ([])
+const NON_PERSON_OFFER := ["work_at", "buy_goods", "work_for", "sell_food", "give_chest"]
 const WorldModel := preload("res://scripts/world_model.gd")
 
 signal welcomed(msg: Dictionary)
@@ -220,6 +222,30 @@ func act(action: String, target: int = -1, place: String = "", text: String = ""
 	_send({"type": "intent", "id": id, "verb": "act", "args": args, "seen_tick": view_tick})
 	sent.emit("act")
 	return id
+
+
+func act_args(action: String, args: Dictionary) -> String:
+	## Engine 157 (Wave E C-EI): the body's act with its args as given (`for`, `count`, `what`: the ones act() names no
+	## parameter for), along act()'s own path: the step taken on screen first, an id, the intent and `sent`. `action` is
+	## set over any in `args`, and the caller's dictionary is left as it was. Send an arg only where supports_act_field
+	## says the server takes it: an older server refuses the whole intent (bad_args).
+	flush_walk()
+	_seq += 1
+	var id := "i%x%x-%d" % [Time.get_ticks_usec(), randi(), _seq]
+	var a := args.duplicate(true)
+	a["action"] = action
+	_send({"type": "intent", "id": id, "verb": "act", "args": a, "seen_tick": view_tick})
+	sent.emit("act")
+	return id
+
+
+func supports_act_field(field: String) -> bool:
+	## Engine 157 (Wave D G12, plan/client-protocol.md): whether the welcome lists `field` among the args an act may carry
+	## (welcome.verbs.act: Engine 157 adds `for`, `count` and `what`). Wave E's controls that need one show and send only
+	## where it is listed, never by the engine's number. False before a welcome, and against Engine 156.
+	var verbs = welcome.get("verbs")
+	var a = verbs.get("act") if verbs is Dictionary else null
+	return a is Dictionary and (a as Dictionary).has(field)
 
 
 func walk(tile: Vector2i) -> String:
