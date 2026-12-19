@@ -9,7 +9,13 @@
 # P0-3: a foot line under the rows says how the last buy or sale went, from the engine's receipt and never from the
 # press ("Sold 1 axe · +3 coin", "Bought 1 hoe · -4 coin", "The stall has no hoes left."); the next receipt
 # replaces it, and putting the page away clears it.
+# Engine 157 (P1-4, HELD_NO_AUTOSELL): no rule sells the food of a body you hold, so while the view offers `sell_food`
+# with food to spare, a food row stands above the goods: what you hold and keep, a chip that sells 1 (0) and one that
+# sells all you can spare (Shift+0). A press emits `sell_food(count)`, which the controller sends: the page itself
+# sends nothing. Without the offer (E156, or nothing to spare) there is no row, and 0 and Shift+0 are not the page's.
 extends PanelContainer
+
+signal sell_food(count: int)  # a press on the food row: the controller sends sell_food naming this `count`
 
 const Art := preload("res://scripts/art.gd")
 const Look := preload("res://scripts/game_look.gd")
@@ -23,9 +29,11 @@ const FOOT := 60.0       # its least gap to the bottom edge: clear of the pocket
 const ICON := 24.0
 const CRATE := 0.5       # a crate of wares, in tiles across
 const CHROME := 138.0    # the page's height besides its rows: the title, the receipt's and the keys' lines, the margins
+const SELL_FOOD := "sell_food"  # Engine 157 (P1-4): the act the food row asks for, whose receipt the foot words too
 
 var ctl = null           # ctl_inhabitant
 var rows: Array = []     # the rows shown now (goods_table.stall_rows)
+var food := {}           # Engine 157: the food row's numbers now (food_sell_of), {} while there is none
 var _last_prices := {}
 var _list: VBoxContainer
 var _scroll: ScrollContainer
@@ -278,6 +286,8 @@ static func receipt_words(e: Dictionary, tbl, pressed := "") -> String:
 	var d = e.get("data", {})
 	if not d is Dictionary:
 		return ""
+	if str(d.get("action", "")) == SELL_FOOD:
+		return food_receipt_words(e)
 	var g := GoodsTable.goods_of(e)
 	var coin := GoodsTable._n(d.get("coin", 0))
 	if bool(d.get("ok", false)):
@@ -310,6 +320,98 @@ static func receipt_words(e: Dictionary, tbl, pressed := "") -> String:
 	return "That didn't go through."
 
 
+# ---------------------------------------------------------------- Engine 157 (P1-4): your food to spare (pure)
+
+static func _num(x) -> int:
+	## A count as the view or a receipt gives it (an int, or a float after JSON.parse_string), else -1: not known.
+	return int(x) if typeof(x) in [TYPE_INT, TYPE_FLOAT] else -1
+
+
+static func food_sell_of(v: Dictionary) -> Dictionary:
+	## The food row's numbers, {have, keep, surplus, price} (-1 for one not known), or {} when there is no row: only
+	## while the view offers `sell_food` (at the market, to a body you hold) with food to spare (surplus > 0). Each is
+	## `view.food_sell`'s where the view carries one, else read off what Engine 157 sends: the offer's own count
+	## (`offer.sell_food`: [surplus]), the view's `food` (what you keep being the rest), and what the market pays for
+	## it, a coin under `food_price` (sim_economy._sell_price, with the stall or without it).
+	var offer = v.get("offer")
+	if not (offer is Dictionary) or not (offer as Dictionary).has(SELL_FOOD):
+		return {}
+	var fs = v.get("food_sell")
+	var f: Dictionary = fs if fs is Dictionary else {}
+	var surplus := _num(f.get("surplus"))
+	var said = offer[SELL_FOOD]
+	if surplus < 0 and said is Array and not (said as Array).is_empty():
+		surplus = _num(said[0])
+	if surplus <= 0:
+		return {}
+	var have := _num(f.get("have"))
+	if have < 0:
+		have = _num(v.get("food"))
+	var keep := _num(f.get("keep"))
+	if keep < 0 and have >= surplus:
+		keep = have - surplus
+	var price := _num(f.get("price"))
+	if price < 0 and _num(v.get("food_price")) > 0:
+		price = _num(v.get("food_price")) - 1
+	return {"have": have, "keep": keep, "surplus": surplus, "price": price}
+
+
+static func market_surplus_nudge(v: Dictionary) -> String:
+	## What the E list leads with at the market while you hold food to spare, "Sell your spare food (5)": it opens this
+	## page, and never sells by itself. "" when there would be no food row (food_sell_of).
+	var f := food_sell_of(v)
+	return ("Sell your spare food (%d)" % int(f["surplus"])) if not f.is_empty() else ""
+
+
+static func food_texts(f: Dictionary) -> Dictionary:
+	## The food row's words: {name, held, one, all, one_tip, all_tip}, `all` and its tip "" with only 1 to spare (one
+	## chip sells it, and Shift+0 sells the same 1). Without a price, the chips say no coin.
+	var surplus := int(f.get("surplus", 0))
+	var price := int(f.get("price", -1))
+	var have := int(f.get("have", -1))
+	var keep := int(f.get("keep", -1))
+	var held := "%d food to spare" % surplus
+	if have >= 0:
+		held = ("You hold %d food" % have) + ((" · keep %d" % keep) if keep >= 0 else "")
+	var out := {"name": "Food", "held": held, "one": "Sell 1" + ((" · +%d" % price) if price >= 0 else ""),
+			"one_tip": "Sell 1 food to the market%s (0)" % ((" for %d coin" % price) if price >= 0 else ""),
+			"all": "", "all_tip": ""}
+	if surplus > 1:
+		out["all"] = ("Sell %d" % surplus) + ((" · +%d" % (surplus * price)) if price >= 0 else "")
+		out["all_tip"] = "Sell the %d food you can spare%s (Shift+0)" % [surplus,
+				(" for %d coin" % (surplus * price)) if price >= 0 else ""]
+	return out
+
+
+static func food_receipt_words(e: Dictionary) -> String:
+	## A sell_food receipt in the foot's words: "Sold 5 food · +10 coin", or why not ("not that much" says what you
+	## hold, where the receipt does).
+	var d = e.get("data", {})
+	if not d is Dictionary:
+		return ""
+	if bool(d.get("ok", false)):
+		var n := _num(d.get("food"))
+		if n <= 0:
+			return ""
+		var coin := _num(d.get("coin"))
+		return ("Sold %d food · +%d coin" % [n, coin]) if coin >= 0 else ("Sold %d food" % n)
+	match str(d.get("why", "")):
+		"not at market":
+			return "You're no longer at the market."
+		"nothing to sell":
+			return "You have no food to sell."
+		"not that much":
+			var held := _num(d.get("food"))
+			return ("You only have %d food to sell." % held) if held > 0 else "You don't have that much food to sell."
+	return "That didn't go through."
+
+
+static func is_page_receipt(action: String) -> bool:
+	## Whether a receipt of yours for `action` is one this page's foot words (take_receipt): the goods stall's acts,
+	## and a sale of food.
+	return action in GoodsTable.STALL_ACTS or action == SELL_FOOD
+
+
 func is_open() -> bool:
 	return visible
 
@@ -330,12 +432,15 @@ func take_view(v: Dictionary) -> Array:
 
 
 func key(ev: InputEventKey) -> bool:
-	## A key while the page is open: E or Esc puts it away; 1 to 9 buy that row's good, Shift with them sells it.
-	## True for a key the page took.
+	## A key while the page is open: E or Esc puts it away; 1 to 9 buy that row's good, Shift with them sells it;
+	## with a food row (Engine 157), 0 sells 1 food and Shift+0 all you can spare. True for a key the page took.
 	if not is_open() or not ev.pressed or ev.echo:
 		return false
 	if ev.keycode in [KEY_ESCAPE, KEY_E] or ev.physical_keycode == KEY_E:
 		close()
+		return true
+	if not food.is_empty() and (ev.physical_keycode == KEY_0 or ev.keycode == KEY_0):
+		_sell_food_press(int(food["surplus"]) if ev.shift_pressed else 1)
 		return true
 	var n: int = ev.physical_keycode if ev.physical_keycode >= KEY_1 and ev.physical_keycode <= KEY_9 else ev.keycode
 	if n < KEY_1 or n > KEY_9:
@@ -368,6 +473,13 @@ func _press(row: Dictionary) -> void:
 		_pressed = str(row["id"])
 
 
+func _sell_food_press(n: int) -> void:
+	## A press on the food row (a chip, 0 or Shift+0): emitted for the controller to send, which says why not while
+	## an act is pending, as for a good (_choose_good). The page sends nothing itself.
+	if n > 0:
+		sell_food.emit(n)
+
+
 static func row_texts(row: Dictionary, i: int) -> Dictionary:
 	## A row's words: {name, stock, held, buy, sell}.
 	var label := str(row["label"])
@@ -378,17 +490,60 @@ static func row_texts(row: Dictionary, i: int) -> Dictionary:
 
 func _refresh(v: Dictionary) -> void:
 	rows = GoodsTable.stall_rows(v, _people(), _table())
+	food = food_sell_of(v)
 	var busy: bool = ctl != null and not ctl.pending.is_empty()
-	var sig := JSON.stringify([rows, busy])
+	var sig := JSON.stringify([rows, busy] if food.is_empty() else [rows, busy, food])
 	if sig == _key:
 		return
 	_key = sig
 	for c in _list.get_children():
 		_list.remove_child(c)
 		c.queue_free()
+	if not food.is_empty():
+		_list.add_child(_food_row(food, busy))  # Engine 157: above the goods, whose keys stay 1 to 9
 	for i in rows.size():
 		_list.add_child(_row(rows[i], i, busy))
 	relayout()
+
+
+func _food_row(f: Dictionary, busy: bool) -> Control:
+	## Engine 157 (P1-4): the food to spare, as a goods row is drawn: its picture, what you hold and keep, a chip that
+	## sells 1 (0) and one that sells all you can spare (Shift+0), left off with only 1 to spare.
+	var words := food_texts(f)
+	var box := PanelContainer.new()
+	box.name = "FoodRow"
+	var sb := Look.box(Color(Look.PARCHMENT.darkened(0.06)), Color(Look.PARCHMENT_EDGE, 0.4), 6, 1, 0)
+	sb.set_content_margin_all(6)
+	box.add_theme_stylebox_override("panel", sb)
+	var flow := HFlowContainer.new()
+	flow.add_theme_constant_override("h_separation", 10)
+	flow.add_theme_constant_override("v_separation", 6)
+	box.add_child(flow)
+	var pic := Art.tex("icon_food")
+	if pic != null:
+		var t := TextureRect.new()
+		t.texture = pic
+		t.custom_minimum_size = Vector2(ICON, ICON)
+		t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		t.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		t.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		flow.add_child(t)
+	var lbl := _label(str(words["name"]), Look.PARCHMENT_INK, true)
+	lbl.custom_minimum_size.x = 64.0
+	flow.add_child(lbl)
+	flow.add_child(_label(str(words["held"]), Look.PARCHMENT_MUTED))
+	var sell_chips := [[str(words["one"]), str(words["one_tip"]), 1]]
+	if str(words["all"]) != "":
+		sell_chips.append([str(words["all"]), str(words["all_tip"]), int(f["surplus"])])
+	for c in sell_chips:
+		var b := Look.chip(str(c[0]))
+		b.focus_mode = Control.FOCUS_NONE
+		b.disabled = busy
+		b.tooltip_text = str(c[1])
+		b.pressed.connect(_sell_food_press.bind(int(c[2])))
+		flow.add_child(b)
+	return box
 
 
 func _row(row: Dictionary, i: int, busy: bool) -> Control:
