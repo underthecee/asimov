@@ -187,6 +187,7 @@ PROMPT_SEAMS = {
     "155": (),
     "156": (("sim", "NOTE_WEIGHTS"), ("sim_living", "AIM_SINCE"), ("sim_living", "BETWEEN_SAID"),
             ("sim_economy", "MAKERS_LINE"), ("sim_living", "HERE_SAID"), ("sim_voice", "HEARD_AGAIN")),
+    "157": (("contracts", "KEPT_WEIGHT"), ("memory", "TODAY_COMPACT"), ("sim_economy", "SEASON_LINE")),
 }
 
 
@@ -806,7 +807,8 @@ def blunder(scene: str, measures: dict) -> bool:
 
 ARMS = {1: ("logged", "auto"), 2: ("current", "f2"), 3: ("current", "f2ns"), 4: ("logged", "f2")}
 SEAM_LABELS = {"NOTE_WEIGHTS": "F1 NOTE_WEIGHTS", "AIM_SINCE": "F3a AIM_SINCE", "BETWEEN_SAID": "F4 BETWEEN_SAID",
-               "MAKERS_LINE": "F5 MAKERS_LINE", "HEARD_AGAIN": "F6 HEARD_AGAIN"}
+               "MAKERS_LINE": "F5 MAKERS_LINE", "HEARD_AGAIN": "F6 HEARD_AGAIN",
+               "KEPT_WEIGHT": "R0 B1 KEPT_WEIGHT", "TODAY_COMPACT": "F7 TODAY_COMPACT", "SEASON_LINE": "F8a SEASON_LINE"}
 PACK_FIELDS = ("id", "scene", "arm", "arm_is", "seat", "filed_tick", "agent", "attempt", "holder", "kind", "e154_event",
                "e154_landed_tick", "e154_output", "engine_prompt_hash16", "e154_logged_prompt_hash16",
                "engine_prompt_equals_e154", "content_sha256", "body_sha256_without_seed", "engine_prompt_tokens",
