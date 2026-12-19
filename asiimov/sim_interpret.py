@@ -25,6 +25,26 @@ from .sim_typed import GIVES, YESNO_ASKS, typed_gift
 LAND_TICKS = 2  # a shadow reading lands this many ticks after its line: time enough to come back off the path
 ASK_FOOD = ("ask_food", "ask_kin")  # a villager's standing ask of the body for food, as the reading's rows hold one;
 # the others (a wish to buy food, trade-1's supply buy) are said in the words the yes/no reading has for them
+# Engine 156 (P0-3b, F21): a `gives` reading of a line put as a question ("Want my old one?", "Need some food?") is an
+# offer, not a handover. It is put to the listener as a dialogue deal that wants nothing back (the existing ask path):
+# nothing moves until the listener says yes and the speaker hands it over on that yes (Talk._deal_quote_settle). A
+# plain statement ("Here's a food for you.") still gives at once, and so does a give of a good the speaker owes the
+# listener (a repayment asks no one's leave; Talk._give settles it first). A seam: False for 155.
+QUESTION_GIFTS = True
+QUESTION_END = " \t\n\"'\u201d\u2019)]"
+
+
+def put_as_question(text) -> bool:
+    """Engine 156 (P0-3b): whether a line's words end in a question mark, closing quotes and brackets aside."""
+    return isinstance(text, str) and text.rstrip(QUESTION_END).endswith("?")
+
+
+def question_gift_sides(act: dict, have: int) -> tuple[dict, dict] | None:
+    """Engine 156 (P0-3b): a question gift's dialogue deal sides (gives, gets): the gift, and nothing wanted back.
+    None for a count the speaker doesn't hold (talk about a handover, or a give to refuse, as before)."""
+    count, what = act.get("count"), act.get("what")
+    n = have if count == "all" else int(count) if isinstance(count, str) and count.isdigit() else 0
+    return ({what: n}, {}) if 1 <= n <= have else None
 
 
 class Interpret:
@@ -193,6 +213,64 @@ class Interpret:
         if req.attempt == INTERPRET_LINE and self._twoway():
             self._tw_land(v, read, rid, req.tick, sale=price is not None)
 
+    def _question_gift(self, a: dict, t: dict, sid: int, act: dict) -> tuple[dict, dict] | None:
+        """Engine 156 (P0-3b): the dialogue deal a `gives` reading of line `sid` puts to `t` where that line is a
+        question (QUESTION_GIFTS): its sides, or None where the reading gives (or is refused, or is talk) as before."""
+        if not QUESTION_GIFTS or not put_as_question(self.events[sid].data.get("text")):
+            return None
+        what = act.get("what")
+        if what not in self._counts():
+            return None
+        owed = self._settle_what(a, t["id"])
+        if owed is not None and owed.get(what):
+            return None  # a repayment asks no one's leave: the give settles what it owes first (Talk._give)
+        return question_gift_sides(act, a["inv"][what])
+
+    def _interp_deal(self, a: dict, t: dict, rid: int, sid: int, act: dict, give: dict, want: dict):
+        """An interpreted deal (or, Engine 156 P0-3b, a question gift: `want` empty) put to its listener: the
+        listener's own decision, held for the day per exact terms, and its quote only on that yes."""
+        occ = t["occasion"]
+        if not occ or occ.get("event") != sid:
+            return self._tw_unheld(a, t, "busy", sid, rid)
+        if self._asking(t, a["id"]):
+            q = next((x for x in self.state["player"].get("asks", []) if x["asker"] == t["id"]), None)
+            if q is not None and q["action"] in ("trade", SELL_TO, DEAL_QUOTE):
+                self._settle_ask(q, 0, [rid])
+            else:
+                return self._tw_unheld(a, t, "busy", sid, rid)
+        key = canonical({"g": give, "w": want})
+        why = self._offer_limit(a, t, give, want, dialogue=True)
+        book = self._offer_book(t, a["id"])
+        held = book.get(key)
+        occ["interpret"] = rid
+        if why is not None:
+            occ["dialogue_deal"] = {"gives": give, "gets": want, "key": key, "interpret": rid,
+                                    "answer": "no", "decided": None, "withheld": why}
+            return
+        if held is not None and held.get("done") and self._worth(want) > self._worth(give):
+            occ["dialogue_deal"] = {"gives": give, "gets": want, "key": key, "interpret": rid,
+                                    "answer": "no", "decided": None, "withheld": "already traded"}
+            return
+        if held is not None:
+            occ["dialogue_deal"] = {"gives": give, "gets": want, "key": key, "interpret": rid,
+                                    "answer": held["answer"], "decided": held["event"]}
+            return
+        if len(book) >= OFFERS_PER_DAY:
+            occ["dialogue_deal"] = {"gives": give, "gets": want, "key": key, "interpret": rid,
+                                    "answer": "no", "decided": None, "withheld": "too many offers"}
+            return
+        p = self._talk_params()
+        facts = [int(a["inv"]["food"] > 0), int(a["needs"]["hunger"] >= p["hungry_at"])]
+        data = {"with": a["id"], "move": DEAL_MOVE, "gives": give, "gets": want,
+                **({"think": p["think"]} if p["think"] and p["consent"] == "private" else {})}
+        self._hold_offer(t, a["id"], key, None, None)
+        occ["dialogue_deal"] = {"gives": give, "gets": want, "key": key, "interpret": rid,
+                                "answer": None, "decided": None}
+        filed = self._act_decide(t, a, act, [sid, rid], data, facts,
+                                 lambda did, out: self._dialogue_deal_decided(t, a["id"], key, did, out),
+                                 LINE_ATTEMPTS)
+        assert filed, "one line lands on a listener per tick"
+
     def _interp_act(self, a: dict, t: dict, rid: int, sid: int, sale: bool):
         """An immediate act has one path. A request outside the supported terms never shrinks to one food."""
         event, occ = self.events[rid], t["occasion"]
@@ -202,6 +280,8 @@ class Interpret:
             what, count = gift
             if what in event.data.get("tapped", ()):
                 return
+            if (asked := self._question_gift(a, t, sid, act)) is not None:  # Engine 156 (P0-3b): waits for a yes
+                return self._interp_deal(a, t, rid, sid, act, *asked)
             if what in GIVES:
                 return self._typed_give(a, t, rid, sid, what, count)
             if what in self._counts():
@@ -212,48 +292,7 @@ class Interpret:
             counts = set(self._counts())
             if sides is None or not (set(sides[0]) <= counts and set(sides[1]) <= counts):
                 return self._tw_unheld(a, t, "request", sid, rid)
-            if not occ or occ.get("event") != sid:
-                return self._tw_unheld(a, t, "busy", sid, rid)
-            if self._asking(t, a["id"]):
-                q = next((x for x in self.state["player"].get("asks", []) if x["asker"] == t["id"]), None)
-                if q is not None and q["action"] in ("trade", SELL_TO, DEAL_QUOTE):
-                    self._settle_ask(q, 0, [rid])
-                else:
-                    return self._tw_unheld(a, t, "busy", sid, rid)
-            give, want = sides
-            key = canonical({"g": give, "w": want})
-            why = self._offer_limit(a, t, give, want, dialogue=True)
-            book = self._offer_book(t, a["id"])
-            held = book.get(key)
-            occ["interpret"] = rid
-            if why is not None:
-                occ["dialogue_deal"] = {"gives": give, "gets": want, "key": key, "interpret": rid,
-                                        "answer": "no", "decided": None, "withheld": why}
-                return
-            if held is not None and held.get("done") and self._worth(want) > self._worth(give):
-                occ["dialogue_deal"] = {"gives": give, "gets": want, "key": key, "interpret": rid,
-                                        "answer": "no", "decided": None, "withheld": "already traded"}
-                return
-            if held is not None:
-                occ["dialogue_deal"] = {"gives": give, "gets": want, "key": key, "interpret": rid,
-                                        "answer": held["answer"], "decided": held["event"]}
-                return
-            if len(book) >= OFFERS_PER_DAY:
-                occ["dialogue_deal"] = {"gives": give, "gets": want, "key": key, "interpret": rid,
-                                        "answer": "no", "decided": None, "withheld": "too many offers"}
-                return
-            p = self._talk_params()
-            facts = [int(a["inv"]["food"] > 0), int(a["needs"]["hunger"] >= p["hungry_at"])]
-            data = {"with": a["id"], "move": DEAL_MOVE, "gives": give, "gets": want,
-                    **({"think": p["think"]} if p["think"] and p["consent"] == "private" else {})}
-            self._hold_offer(t, a["id"], key, None, None)
-            occ["dialogue_deal"] = {"gives": give, "gets": want, "key": key, "interpret": rid,
-                                    "answer": None, "decided": None}
-            filed = self._act_decide(t, a, act, [sid, rid], data, facts,
-                                     lambda did, out: self._dialogue_deal_decided(t, a["id"], key, did, out),
-                                     LINE_ATTEMPTS)
-            assert filed, "one line lands on a listener per tick"
-            return
+            return self._interp_deal(a, t, rid, sid, act, *sides)
         buy = act.get("act") == "offers_buy"
         move, price = (BUY_MOVE, self._price()) if buy else (TYPED_MOVE, None)
         expected = acts.from_move(move, price)

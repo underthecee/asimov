@@ -57,6 +57,8 @@ def _row(who, handler, *, takes=None, among=None, needs=(), cost=1, kind="now", 
 BOTH = ("mind", "player")
 BODY = ("awake", "free")  # what every act with a cost needs of the player's body
 ASKED_NOW = ("target not here", "target asleep", "already asked")  # an ask, where the target stands
+# Engine 156 (P0-4, sim_talk.LAPSE): an ask of the player's body that nobody answered lapses, and says so
+NO_ANSWER = ("no answer",)
 # The narrator's lines for what happened (words.told): how much it stands out, the line, and for a line that
 # names {who}, the line when the receipt names nobody (without one, such a receipt gets no line).
 KIN_NONE = ("standout", "{a} asked {who} for food and got none", "{a} asked their family for food and got none")
@@ -78,20 +80,21 @@ VERBS = {
                       menu="go_market takes you to the market, where you can buy food if you carry enough coin and it has some",
                       label="Go to the market", doing="go to the market"),
     "ask_kin": _row(BOTH, "_do_person", takes="person", among="kin_here", kind="ask", needs=BODY + ("cooldown", "reach", "kin"),
-                    step=11, reasons=ASKED_NOW + ("not kin", "kin has nothing to spare", "kin gave food", "kin refused"),
+                    step=11, reasons=ASKED_NOW + ("not kin", "kin has nothing to spare", "kin gave food", "kin refused")
+                    + NO_ANSWER,
                     menu="ask_kin asks a family member here for 1 food",  # "here" since the map's place check
                     label="Ask %s (family) for food", short="ask family for food", doing="ask family for food", whom="ask %s for food",
                     asking="You asked %s for food", asked="asked you for food",
                     told={"kin gave food": ("standout", "{who} in {a}'s family gave them food", "{a}'s family gave them food"),
                           "kin refused": KIN_NONE, "kin has nothing to spare": KIN_NONE}),
     "ask_food": _row(BOTH, "_do_person", takes="person", among="present", kind="ask", needs=BODY + ("cooldown", "reach"),
-                     step=12, reasons=ASKED_NOW + ("nothing to spare", "gave", "refused"),
+                     step=12, reasons=ASKED_NOW + ("nothing to spare", "gave", "refused") + NO_ANSWER,
                      menu="ask_food asks a person here for 1 food; they may say no",
                      label="Ask %s for food", short="ask for food", doing="ask for food", whom="ask %s for food",
                      asking="You asked %s for food", asked="asked you for food",
                      told={"gave": GAVE_ASKED, "refused": TURNED_DOWN, "nothing to spare": TURNED_DOWN}),
     "buy_from": _row(BOTH, "_do_person", takes="person", among="present", kind="ask", needs=BODY + ("cooldown", "reach", "coin"),
-                     step=13, reasons=ASKED_NOW + ("nothing to spare", "no coin", "sold", "refused"),
+                     step=13, reasons=ASKED_NOW + ("nothing to spare", "no coin", "sold", "refused") + NO_ANSWER,
                      menu="buy_from offers a person here {price} coin for 1 food; they may say no",
                      label="Buy food from %s", short="buy food", doing="buy food", whom="buy food from %s",
                      asking="You tried to buy food from %s", asked="wanted to buy food from you",
@@ -236,7 +239,7 @@ VERBS = {
                           "time ran out", "hearsay")),
     # Only a rule starts these.
     "trade": _row(("rule",), "_trade", takes="person", needs=("reach", "coin"), kind="reach",
-                  reasons=("supplied", "no coin", "refused", "time ran out", "none to sell"),  # none to sell: economy-1
+                  reasons=("supplied", "no coin", "refused", "time ran out", "none to sell") + NO_ANSWER,  # none to sell: economy-1
                   asked="wanted to buy supplies from you",
                   told={"supplied": ("routine", "{a} got {goods} from {who}, the {role}")}),
     # economy-1 step 3a: a villager whose maker had none to sell goes on to the market and buys at the goods stall
@@ -315,6 +318,7 @@ REASONS = {
     "nothing to spare": {"you": "they have nothing to spare", "to_you": "you had nothing to spare",
                          "by_them": "%s had nothing to spare."},
     "refused": {"you": "they refused", "to_you": "you said no", "by_them": "%s said no."},
+    "no answer": {"you": "they didn't answer", "to_you": "you didn't answer them"},  # Engine 156 (P0-4): no "no"
     "sold": {"you": "they sold it to you", "to_you": "you sold them 1 food"},
     "gave": {"you": "done", "to_you": "you gave them 1 food"},
     # part B (Steering 2026-12-11 15:35Z): a villager's give of a good it owes the one it hands it to pays that debt

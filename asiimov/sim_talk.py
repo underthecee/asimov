@@ -11,7 +11,7 @@ from collections import defaultdict
 
 from . import acts as act_rec, declare
 from .claims import COME_ASK, asks_come, day_name
-from .contracts import OWE_NOTHING
+from .contracts import DEED_WEIGHT, OWE_NOTHING
 from .events import canonical
 from .facts import Between, asks_by, comes_owed
 from .goods import bare, count_words
@@ -20,7 +20,7 @@ from .memory import assemble_decide, prompt_hash
 from .minds import MindRequest
 from .sim_base import (
     ASK_WAIT_TICKS, LISTEN_TICKS, OCCASION_TICKS, SAY_MAX, SHARE_BASE, SHARE_KIN, SHARE_MAX, SUB, TALK_MOVES,
-    TICKS_PER_DAY, TRADE_INPUT, _clamp, _is_int, _quotable, offer_side,
+    TICKS_PER_DAY, TRADE_INPUT, _clamp, _is_int, _quotable, offer_empty, offer_side,
 )
 from .sim_deals import OFFER_WARMS
 from .verbs import PLAYER_STEPS, WALK_ACTS
@@ -139,10 +139,38 @@ def coin_named(line: str) -> list[int]:
 SELL_TO = "sell_to"
 DEAL_MOVE = "dialogue_deal"
 DEAL_QUOTE = "deal_quote"
+# Engine 156 (P0-2, plan 02 F7, probe P-C): the player's Give-food or Give-coin chip, or a typed give that isn't exactly
+# what settle hands, settles a promise it covers (a two-way or `at` clause too, which part B's _pay_pick leaves to its
+# own rule) as an `offer` of the same goods does, and gifts only the rest (Talk._gives_settle). A seam: False for 155
+# (such a give was a gift, and the promise later broke).
+GIVE_SETTLES = True
+# Engine 156 (P0-4, plan 02 F12: "turned down your trade terms" while the player slept, or the moment it gave someone
+# else a gift): an ask aimed at the player's body that nobody answered lapses (LAPSE, a settle value of its own: None is
+# the idle body's nature answering). Its receipt says "no answer"; no claim, note, occasion or affinity follows from it,
+# for neither of them was told no. Only an act aimed at the asker (an answer, any act naming it, a line said to it)
+# declines (Player._weigh, Talk._settle_ask); the hour running out, or walking off, is no answer. A seam: False for
+# 155 (sim_player.ASKS_LAPSE, read where the asks are settled).
+LAPSE = -1
+NO_ANSWER = "no answer"
+LAPSING = ("trade", "ask_food", "buy_from", "ask_kin")  # the villagers' asks that lapse; a quote or a say-back ends as before
+
+
+def told_no(ev, asker: int) -> bool:
+    """Engine 156 (P0-4): whether `ev`, the cause of a "no" to `asker`'s ask, was aimed at the asker: the player's act
+    naming it, the receipt of an answer to it, or the reading of a line said to it. Anything else (the hour running
+    out, a walk off, an act at someone else, the body's own nature moving it) is no answer."""
+    if ev.kind == "act":
+        return ev.origin == "player" and ev.data.get("target") == asker
+    if ev.kind == "receipt":
+        return ev.data.get("to") == asker
+    return ev.kind in ("mind_interpret", "mind_yesno", "mind_hands") and ev.actor == asker
 
 
 def deal_quote_line(give: dict, want: dict) -> str:
-    """The villager's quote on an interpreted deal, with `give` on the player's side."""
+    """The villager's quote on an interpreted deal, with `give` on the player's side. Engine 156 (P0-3b): a gift put as
+    a question (nothing wanted) is taken only when the player hands it over on this yes."""
+    if offer_empty(want):
+        return f"I'd take {offer_side(give)} from you. Do you want to hand it over?"
     if list(give) == ["coin"]:
         return f"I can sell you {offer_side(want)} for {give['coin']} coin. Do you want it?"
     if list(want) == ["coin"]:
@@ -260,7 +288,8 @@ DECIDE_ATTEMPT = 2  # a decide call's key beside the listener's own request that
 LINE_ATTEMPTS = (DECIDE_ATTEMPT, 16)
 # acts: the decision's question, after the act's words: what a yes is, in the engine's words, with no advice (L50)
 ACT_QUESTION = {"asks": " Do you hand it over?", "offers_buy": " Do you sell it to them?",
-                "offers_sale": " Do you buy it from them?", "offers_trade": " Do you make the trade?"}
+                "offers_sale": " Do you buy it from them?", "offers_trade": " Do you make the trade?",
+                "gives": " Do you take it?"}  # Engine 156 (P0-3b): a gift put as a question (sim_interpret.QUESTION_GIFTS)
 
 
 def talk_record_line(name: str, given: int, refused: int, standing: str = OWE_NOTHING) -> str:
@@ -438,8 +467,9 @@ class Talk:
             a["inv"]["coin"] -= price
             t["inv"]["coin"] += price
             before = f", {paid} of them the coin handed over just before" if paid else ""
-            self._note(a["id"], f"bought 1 food from {t['name']} for {price + paid} coin{before}")
-            self._note(t["id"], f"sold 1 food to {a['name']} for {price + paid} coin{before}")
+            self._note_weighed(a["id"], f"bought 1 food from {t['name']} for {price + paid} coin{before}",
+                               DEED_WEIGHT)  # Engine 156 (F1): a sale weighs as a deed, for both
+            self._note_weighed(t["id"], f"sold 1 food to {a['name']} for {price + paid} coin{before}", DEED_WEIGHT)
         else:
             self._note(a["id"], f"{t['name']} gave me {n} food when I asked")
             self._note(t["id"], f"gave {n} food to {a['name']}, who asked")
@@ -876,11 +906,18 @@ class Talk:
         held = self._offer_book(x, t["id"]).get(canonical({"g": give, "w": want}))
         if held is not None and held["event"] == q["decided"]:
             held["done"] = 1
+        if offer_empty(want):  # Engine 156 (P0-3b): a gift put as a question, handed over on the listener's yes: taken
+            did = self._emit("deal", "rule", t["id"], {**data, "ok": True}, parents)  # as any gift is (warmth, notes,
+            self._note_remedy_deal(self.events[did])  # the claim it gave)
+            self._gift_received(t, x, give, did)
+            return did
         r = self._met(t, x["id"])
         self._met(x, t["id"])
         r["affinity"] = min(1000, r["affinity"] + OFFER_WARMS)
-        self._note(t["id"], f"traded with {x['name']}: gave {offer_side(give)}, got {offer_side(want)}")
-        self._note(x["id"], f"traded with {t['name']}: gave {offer_side(want)}, got {offer_side(give)}")
+        self._note_weighed(t["id"], f"traded with {x['name']}: gave {offer_side(give)}, got {offer_side(want)}",
+                           DEED_WEIGHT)  # Engine 156 (F1): a trade weighs as a deed, for both
+        self._note_weighed(x["id"], f"traded with {t['name']}: gave {offer_side(want)}, got {offer_side(give)}",
+                           DEED_WEIGHT)
         did = self._emit("deal", "rule", t["id"], {**data, "ok": True}, parents)
         self._note_remedy_deal(self.events[did])
         self._offer_claim(x, t, {"gives": give, "gets": want, "words": [give, want]}, "yes", did)
@@ -925,6 +962,14 @@ class Talk:
         debt = self._pay_pick(a, b["id"], what) if pay else None
         if debt is not None:
             return self._pay(a, b, do, n, eid, debt, cites)
+        if pay and self._gives_settle(eid):  # Engine 156 (P0-2): a promise _pay_pick leaves to its own rule (two-way,
+            first = self._settle_what(a, b["id"])  # `at`) is settled by the player's give as by an `offer` (_offer_gift)
+            if first == {what: n}:
+                return self._settle_act(a, eid, b["id"])
+            if first is not None:
+                rid = self._settle_act(a, eid, b["id"], give={what: n})  # what it covers settles, the rest is a gift
+                if rid is not None:
+                    return rid
         a["inv"][what] -= n
         b["inv"][what] += n
         rid = self._receipt(a, eid, do, True, "gave", extra={"to": b["id"], what: n},
@@ -942,6 +987,17 @@ class Talk:
         self._occasion(b, "gift", 400 + b["traits"]["agreeableness"] // 4, a["id"], rid, f"{n} {what}")
         self._close_contact(a, b, rid)
         return rid
+
+    def _gives_settle(self, eid: int) -> bool:
+        """Engine 156 (P0-2, probe P-C: a two-way promise of 1 food handed over with the Give-food chip was a gift, then
+        a breach): whether a give whose cause is event `eid` settles what the giver owes the receiver first, as an
+        `offer` of the same goods does (sim_deals.OFFER_GIFT_SETTLES): the player's own, by its chip (an `act`) or its
+        typed words (a `mind_interpret` reading of its line). A villager's give is paid toward its debts by part B
+        alone (_pay_pick), as before. A seam: GIVE_SETTLES False for 155."""
+        from . import sim_deals
+        ev = self.events[eid]
+        return GIVE_SETTLES and sim_deals.OFFER_GIFT_SETTLES and (
+            (ev.kind == "act" and ev.origin == "player") or ev.kind == "mind_interpret")
 
     def _steal(self, a: dict, t: dict, eid: int):
         stream = f"steal:{a['id']}"
@@ -1365,10 +1421,14 @@ class Talk:
                     self._deal_quote(a, occ, eid, deal)
                 elif not self._apart(a, self.state["agents"][occ["who"]]) and deal.get("withheld") is None:
                     sp = self.state["agents"][occ["who"]]
-                    self._note(sp["id"],
-                               f"{a['name']} turned down my offer of {offer_side(deal['gives'])} for {offer_side(deal['gets'])}")
-                    self._offer_claim(a, sp, {"gives": deal["gives"], "gets": deal["gets"],
-                                              "words": [deal["gives"], deal["gets"]]}, "no", eid)
+                    if offer_empty(deal["gets"]):  # Engine 156 (P0-3b): a gift put as a question, and its no
+                        self._note(sp["id"], f"{a['name']} didn't take my offer of {offer_side(deal['gives'])}")
+                        self._claim(a, sp, "offer_no", eid, offer_side(deal["gives"]))
+                    else:
+                        self._note(sp["id"], f"{a['name']} turned down my offer of {offer_side(deal['gives'])}"
+                                             f" for {offer_side(deal['gets'])}")
+                        self._offer_claim(a, sp, {"gives": deal["gives"], "gets": deal["gets"],
+                                                  "words": [deal["gives"], deal["gets"]]}, "no", eid)
             elif typed is not None and answer == "yes":  # two-step buy: the seller's yes is its quote, and only
                 self._quote(a, occ, eid, deal)  # the player's yes to that moves coin and food (_quote_settle)
             elif typed is not None:  # buy-words: a typed line read as a buy (Sim._commit put its sale on the answer)
@@ -1511,16 +1571,20 @@ class Talk:
             del p["asks"]
         x, t, action = self.state["agents"][q["asker"]], self.state["agents"][p["agent"]], q["action"]
         cite, to = [q["event"]] + list(parents), {"to": t["id"]}
+        if yes == 0 and self._lapses(q, parents):  # Engine 156 (P0-4): no answer is no "no"
+            yes = LAPSE
         if action == "sayback":
             return self._tw_finish(q, cite)
         if action == SELL_TO:  # two-step buy: the seller's quote, answered
-            return self._quote_settle(x, t, q, yes, cite)
+            return self._quote_settle(x, t, q, 0 if yes == LAPSE else yes, cite)
         if action == DEAL_QUOTE:
-            return self._deal_quote_settle(x, t, q, yes, cite)
+            return self._deal_quote_settle(x, t, q, 0 if yes == LAPSE else yes, cite)
         if not self._near(x, t):
             rid = self._receipt(x, q["src"], action, False, "target not here", extra=to, parents=cite)
         elif t["asleep"]:
             rid = self._receipt(x, q["src"], action, False, "target asleep", extra=to, parents=cite)
+        elif yes == LAPSE:  # Engine 156 (P0-4): it lapsed unanswered; nothing moves, and nobody was refused
+            rid = self._receipt(x, q["src"], action, False, NO_ANSWER, extra=to, parents=cite)
         elif action == "trade":  # trade-1: a supply buy; the body's own nature sells
             rid = (self._trade(x, t, q["src"], cite) if yes != 0
                    else self._receipt(x, q["src"], action, False, "refused", extra=to, parents=cite))
@@ -1543,6 +1607,15 @@ class Talk:
                 self._end_step(x, author, self.events[rid].data["ok"], self.events[rid].data["why"])
                 break
         return rid
+
+    def _lapses(self, q: dict, parents=()) -> bool:
+        """Engine 156 (P0-4): whether a "no" (`yes` 0) for ask `q` is no answer at all: the ask's hour ran out (no cause
+        in `parents`), or its cause wasn't aimed at the asker (told_no). Only a villager's ask of a trade or of food
+        lapses (LAPSING): a quote or a say-back ends as before."""
+        from . import sim_player
+        if not sim_player.ASKS_LAPSE or q["action"] not in LAPSING:
+            return False
+        return not parents or not told_no(self.events[parents[0]], q["asker"])
 
     def _answer(self, a: dict, eid: int, action: str, target) -> int:
         """The player answers an ask aimed at its body: agree gives (or sells), decline refuses."""

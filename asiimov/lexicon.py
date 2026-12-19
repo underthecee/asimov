@@ -279,3 +279,34 @@ def home_carried(whose: str, text, owner: str) -> bool:
             and not _SELF_GOING.search(t) and not any(place_carried(k, text) for k in MAP_WORDS):
         return True
     return bool((_YOURS if whose == "listener" else _MINE).search(t))
+
+
+# Engine 156 (P0-1, honest unheld replies; plan 02 F4, E-b; blind playtest p1#871: "I'll take that. 4 coin and 1 food
+# for the hoe sounds fair." answered a line that held nothing, and the player believed they owned a hoe). On a turn that
+# answers a line that held nothing (TwoWay._tw_unheld_turn), a reply whose own words accept or hand over something is
+# not said: the engine's line is, and the reply carries `guard` "accept" (TwoWay._tw_unheld_says). Only ever a veto of a
+# yes, so the list leans narrow: a missed yes is said as the villager's words were before 156, while a wrong match only
+# swaps an honest line for the engine's honest one. A negation just before ("I can't take that", "no deal", "not a
+# deal") never matches: each pattern is either fixed to a form a negation can't precede ("I'll take", "it's a deal") or
+# guarded by look-behinds in interpret._FREE_NEGATE_RE's style.
+_ACCEPT_NEG = r"(?<!\bnot\s)(?<!\bno\s)(?<!n't\s)(?<!\bnever\s)(?<!\bhardly\s)"
+ACCEPTS = re.compile(
+    r"(?<![\w'])(?:"
+    r"i'll\s+(?:gladly\s+|happily\s+|gratefully\s+)?take\s+(?:that|it|them|you\s+up\s+on\s+it)"
+    r"|(?:it|that)(?:'s|\s+is)\s+a\s+deal"
+    r"|(?:^|(?<=[.!?;:,]\s)|(?<=[.!?;:,]))\s*" + _ACCEPT_NEG + r"deal\s*(?:[.!,;]|$)"
+    r"|you(?:'ve|\s+have)\s+(?:got\s+)?(?:yourself\s+)?a\s+deal"
+    r"|" + _ACCEPT_NEG + r"sounds\s+(?:fair|good\s+to\s+me|like\s+a\s+(?:fair\s+)?deal)"
+    r"|(?:^|(?<=[.!?;:,]\s)|(?<=[.!?;:,]))\s*agreed(?![\w'])"
+    r"|(?:it's|that's|we're|then\s+it's)\s+agreed(?![\w'])"
+    r"|here\s+you\s+(?:go|are)(?![\w'])"
+    r"|i'll\s+give\s+you(?![\w'])"
+    r")",
+    re.I,
+)
+
+
+def accepts(text) -> bool:
+    """Engine 156 (P0-1): whether `text` (a reply's words) accepts or hands over something (ACCEPTS), its long forms
+    contracted first ("I will take it" is "I'll take it")."""
+    return bool(ACCEPTS.search(unclip(text).strip()))

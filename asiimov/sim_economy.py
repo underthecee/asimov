@@ -6,6 +6,7 @@ methods were moved here whole from sim.py on 2026-12-03; the log and every promp
 from . import agenda
 from .goods import EFFORT, GOODS, bare, count_words, stall_cap, stall_pays, stall_price
 from .sim_base import DEFAULT_STEP_TICKS, TICKS_PER_DAY, TRADE_FAILS, TRADE_INPUT, WORKPLACE, _clamp
+from .contracts import DEED_WEIGHT
 from .sim_choose import KIN_ACTS
 
 OPENING_FOOD = 10
@@ -23,6 +24,19 @@ MARKET_KEEP_DAYS = 2  # market stock above this many days of village need spoils
 GIFT_COIN = FOOD_PRICE      # give_coin hands over one meal's price: Sim._gift_coin, which reads the live price
 
 DEAR_PULL = 60  # _dear_pull: a wealth weight of 60 answers a good one coin dear
+# Engine 156 (P0-4c/d, plan 02 F12, F13; seams, patchable back to 155 in conftest's `no_engine_156`). SUPPLY_WAITS:
+# nobody comes to the player's body to buy supplies while it rests, or outside its own waking hours (a free body is
+# never `asleep`, so 155's asleep test never held it back: two asks at 04:50 lapsed into refusals); a run already on
+# its way waits there as for one asleep (Economy._supply_rests). And no villager comes to buy a good the one it would
+# buy from already owes it in an open promise (Economy._owed_good: Deanba, owed 2 wood, asked to buy wood).
+SUPPLY_WAITS = True
+# Engine 156 (F5; plan 05 §2.3: asked who cuts wood, the elder could name none in a village with one woodcutter, as its
+# prompt named trades, never people): who makes each good, by name (MAKERS_SHOWN a trade at most, by the holder's
+# affinity then id, then "and N more"; the holder itself as "you"), and (P0-6's fact, for the minds) what the chest
+# takes at midnight, said in `_economy` after the goods' roles. Sim._situation gives "Here:" their length back, so the
+# people listed keep their room. A seam: False for 155 (MAKERS_LINE).
+MAKERS_LINE = True
+MAKERS_SHOWN = 2
 STALL_PARENTS = 8  # a price step or failed buy cites at most this many of the latest stall buys (or sells)
 
 
@@ -131,7 +145,39 @@ class Economy:
             s = f"Working at the {where} pays {WORK_WAGE} coin about every {hours} hours."
         # "open at all hours": at engine 6, 4B answered "wait" to 0.195 of deliberations, some citing a
         # closed market, which never exists (T1j).
-        return s + f" Food costs {self._price()} coin and is sold only at the market, which is open at all hours." + self._goods_prices_line(a)
+        return s + f" Food costs {self._price()} coin and is sold only at the market, which is open at all hours." \
+            + self._goods_prices_line(a) + self._makers_said(a)
+
+    def _makers_said(self, a: dict) -> str:
+        """Engine 156 (F5): the Makers line and the tithe sentence `_economy` ends with; empty with MAKERS_LINE off."""
+        return self._makers_line(a) + self._tithe_line(a) if MAKERS_LINE else ""
+
+    def _makers_line(self, a: dict) -> str:
+        """Engine 156 (F5): " Makers: crafters (you, Oror Isrine and 1 more), woodcutters (Anbalu Mika)." Each trade
+        that makes a village good, by its role's name as the goods line says it, with the villagers of that trade now:
+        `a` first as "you", then by `a`'s affinity with them (highest first) and id, MAKERS_SHOWN at most."""
+        g = self._goods()
+        if not g:
+            return ""
+        rel, parts = a["relationships"], []
+        for role in sorted({row["maker"] for row in g["items"].values()}):
+            who = sorted((b for b in self.state["agents"] if b["role"] == role),
+                         key=lambda b: (b["id"] != a["id"], -rel.get(str(b["id"]), {}).get("affinity", 0), b["id"]))
+            if not who:
+                continue
+            names = ["you" if b["id"] == a["id"] else b["name"] for b in who[:MAKERS_SHOWN]]
+            more = len(who) - len(names)
+            listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + (", " if more else " and ") + names[-1]
+            parts.append(f"{role}s ({listed}" + (f" and {more} more" if more else "") + ")")
+        return f" Makers: {', '.join(parts)}." if parts else ""
+
+    def _tithe_line(self, a: dict) -> str:
+        """Engine 156 (F5, P0-6's fact): what the village chest takes of `a`'s coin at midnight (Economy._tithe), for
+        one who pays it (not a child or an elder)."""
+        t = self.state.get("stakes", {}).get("tithe")
+        if not t or a["role"] in ("child", "elder"):
+            return ""
+        return f" At midnight the village chest takes {t['rate_pct']} in 100 of the coin you hold over {t['free']}."
 
     # ------------------------------------------------------------------ work and its yield
     def _harvest(self, a: dict) -> int:
@@ -363,7 +409,8 @@ class Economy:
         stall["stock"] -= n
         a["inv"]["coin"] -= n * price
         a["inv"][good] += n
-        self._note(a["id"], f"bought {count_words(good, n)} at the market for {n * price} coin")
+        self._note_weighed(a["id"], f"bought {count_words(good, n)} at the market for {n * price} coin",
+                           DEED_WEIGHT)  # Engine 156 (F1): a purchase weighs as a deed
         rid = self._receipt(a, eid, action, True, "bought" if units is None else "bought good",
                             extra={"goods": {good: n}, "coin": n * price},
                             parents=self._good_price_cause(good) + ([gift] if gift is not None else []))
@@ -652,7 +699,7 @@ class Economy:
                 if how in ("wait", "skip"):
                     continue
             b = self._supplier(a, need)
-            if b is None or b["asleep"]:
+            if b is None or b["asleep"] or self._supply_rests(b) or self._owed_good(b, a, self._good_of(need)):
                 continue
             if (grant := self._agenda_take(a, "supply")) is None:
                 return
@@ -755,8 +802,9 @@ class Economy:
         for x, y in ((a, b), (b, a)):
             r = self._met(x, y["id"])
             r["affinity"] = min(1000, r["affinity"] + 20)
-        self._note(a["id"], f"got {count_words(good, n)} from {b['name']} for {coin} coin")
-        self._note(b["id"], f"sold {count_words(good, n)} to {a['name']} for {coin} coin")
+        self._note_weighed(a["id"], f"got {count_words(good, n)} from {b['name']} for {coin} coin",
+                           DEED_WEIGHT)  # Engine 156 (F1): a sale weighs as a deed, for both
+        self._note_weighed(b["id"], f"sold {count_words(good, n)} to {a['name']} for {coin} coin", DEED_WEIGHT)
         a["beliefs"][f"supplier:{need}"] = f"I get my {bare(good)} from {b['name']}"
         a["belief_causes"][f"supplier:{need}"] = rid
         self._close_contact(a, b, rid)
@@ -817,7 +865,7 @@ class Economy:
             if a.get("supplied", {}).get(need) == day or tried.get(need) == day:
                 continue
             b = self._supplier(a, need)
-            if b is None or b["asleep"]:
+            if b is None or b["asleep"] or self._supply_rests(b):
                 continue
             eid = self._emit("trade_due", "rule", a["id"], {"to": b["id"], "need": need},
                              [a["plan_event"]] if a.get("plan_event") is not None else [])
@@ -825,6 +873,17 @@ class Economy:
             # resumes when the run ends (steering on #66, for minds' coherence)
             self._agenda_put(a, grant, {"do": "trade", "target": b["id"], "left": tr["step_ticks"], "event": eid, "need": need})
             return
+
+    def _supply_rests(self, b: dict) -> bool:
+        """Engine 156 (P0-4c, SUPPLY_WAITS): whether supplier `b` is the player's body at rest, or outside its own waking
+        hours (Player._own_hours): nobody comes to it for supplies then, and a run that reaches it waits."""
+        return SUPPLY_WAITS and self._possessed(b) and (b["activity"] == "rest" or not self._own_hours(b))
+
+    def _owed_good(self, b: dict, a: dict, good: str | None) -> bool:
+        """Engine 156 (P0-4d, SUPPLY_WAITS): whether `b` owes `a` some of `good` in an open promise, so `a` doesn't
+        come to buy it from `b` as well."""
+        return SUPPLY_WAITS and good is not None and any(
+            (r["clauses"][i].get("what") or {}).get(good, 0) > 0 for r, i in self._owed(b["id"], a["id"]))
 
     def _trade_ended(self, a: dict, need: str, ok: bool, why: str):
         """A supply run ended: the day's try is used up, and only the supplier's own failure (no time to reach it,
@@ -851,8 +910,8 @@ class Economy:
             r = self._met(x, y["id"])
             r["affinity"] = min(1000, r["affinity"] + 20)
         what = TRADE_INPUT[need]
-        self._note(a["id"], f"got {what} from {b['name']} for {price} coin")
-        self._note(b["id"], f"sold {what} to {a['name']} for {price} coin")
+        self._note_weighed(a["id"], f"got {what} from {b['name']} for {price} coin", DEED_WEIGHT)  # Engine 156 (F1)
+        self._note_weighed(b["id"], f"sold {what} to {a['name']} for {price} coin", DEED_WEIGHT)
         a["beliefs"][f"supplier:{need}"] = f"I get my {what} from {b['name']}"
         a["belief_causes"][f"supplier:{need}"] = rid
         self._close_contact(a, b, rid)

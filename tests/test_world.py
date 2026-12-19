@@ -344,6 +344,7 @@ GOLDEN = {"1": "fa6d1e9898c97fe570590e1ad322d952375b2941c4828001b5ea933c6e4d369b
           "153": "22e291aac34d7a7a2caa8b6432415a4b04dbd60994bb7e4ebb64ae9afa882512",  # Day-2 free-body promise slots, player source work & stay-here socialize, trade-quote aim guard & truthful gift/deed grounding (name only here)
           "154": "786b1a1dffbb5e3ccef6066e1f91f3fb133d0cb2b606e4fb54716cd73790d42f",  # sayback window/unheld silence/also-field, stall sell_prices & own-trade source priority, bystander remedy care/Here grounding/sentence cuts, dosed view (name only here)
           "155": "9e6dd483e7ac1ec4649085f764b225ca7687a0aaa2bfca61843c070a917f4c4f",  # unmuzzle unheld dialogue, context relays & come-over, spoken cap 40, sayback agree chips, goods handover settles & free-aid interpret guard (name only here)
+          "156": "299f6de989eb5ee8d87c83eef539ff86419c37248dfdfd62e6dc7f2e2dc1508d",  # P0 honest unheld replies, give settles promises, narration/question-gift guards, silence isn't refusal & work where you stand; weighted deed memory, aim since-then, today-between, makers/tithe lines & heard-again: this world differs from 155 by the tithe sentence `_economy` ends with (F5) and its supply sales weighing as deeds at bedtime (F1) (checked: with every 156 seam off, conftest `no_engine_156`, and the name set back it hashes 155's)
           "144": "c438035e3aaa7f3ca23f2e90e058dc95e0bd896d88718a96795a5e93b9716930",  # full-goods typed gifts, untimed co-visits, and zero-blindfold unified answer prompts (name only here)
           "138": "e64d58e27de9638c348f709f62987099e03db9fc26111e8140c4b9d50412dd0f",  # declare off: name only
           "137": "91cb82567c0cfd009bf26cefb1d3430ac3dba9606ff16335fe82a583bb5d4330",  # records off: name only
@@ -619,6 +620,20 @@ GOLDEN_CORE_V2 = {
         "core-v2+records:no-declare": ("e437ab9ecae927bbf9a270d87b4c8df6c2e2eeffa9cb743e0e465ed6a2dbbfb0",
                                        "e1d9a92e59a56129d8cb5fbef68ac2559ca4ce583642c207289086ea4f64c15c",
                                        "8caddc1ac8904d6cdd9597e527263b4548c7b52f1a2842a98be18516652a552d"),
+    },
+    "156": {  # (checked: with every 156 seam off, conftest `no_engine_156`, each of these hashes 155's, name set back)
+        "core-v2": ("db58fb4de4040189e184732bdec379b0ff2ab8db4d91939ce8d0a197868790b1",
+                    "e7c0bdf131b19a7657ac5b84f6f213b219fb1816e820f3c0aaf769457216087a",
+                    "9e13056cc2219b8b3cf4bb20475f26cd4b961f3bc80bebd7752a0eb46d170063"),
+        "core-v2+records": ("d7f7cc7d6dd3b23bc177ae543210e97f7eb6b0835c413cde41e2d63ee9eb8bc5",
+                            "b8c5973f2d9eee3eafc6f610cc7a33c54b5f9c59cd2a8fe63f422102db3bb149",
+                            "35e93c3e8616dd0f2ab0c4290f19d7c0bdb89437ff7e8dfc26c60896242a8fb8"),
+        "core-v2:no-declare": ("604479a42ab8cbfe17a1c4ef4cf04f80aaee84c8fed5d3e16acd97c70c2ffb65",
+                               "aa93e25b9c680e8a4c314311fd0b3c0984c0d4a0d9b67cccf4a4688bdf4bd8d7",
+                               "dd29d4cf2faf162cbf75acd636cb9e8dacaa70c0c032661572e99f893bb857db"),
+        "core-v2+records:no-declare": ("d99509b7101b6e72eea77ddf4d3b25e2a655928b18ac129573cfd32bf071718c",
+                                       "9cf5532e599e993458964ba09c8172195837001290775fd81755efb94bf8e29d",
+                                       "1eb661b2560f55ecf1ebb721f2326569606c8e4bed59631b2e48b1d5ee41c28c"),
     },
 }
 FLOORS = dict(contract=4, kept=3, breach=2, mended=1, ask=3, unheld=1, said=9, reply=10, deal=1, fire=1)

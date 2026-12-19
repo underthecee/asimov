@@ -149,7 +149,11 @@ What an inhabitant gets, and nothing more (the server filters; the client is nev
   (the actions `_offer` allows now, with the people each may name), `cooldown_until`, `asks` (player-ask-1, below), `food_price` (the
   price in force, which every villager's prompt already states) and `intent` (its own villager's current
   intent: goal, steps as do and target, and the step it is on; null when it has none). Any field
-  added later needs a spec line. Bar 5 checks the keys against this list. Positions of other villagers appear only for those at its place (and its
+  added later needs a spec line. Bar 5 checks the keys against this list. Engine 156 adds four view-only reads
+  (plan/client-protocol.md has their shapes): `tithe` (the next midnight and what the chest would take of its coin
+  now; in a world with a tithe), `civic` (the chest and the year's calendar) and `household` (its family's food,
+  winter need and sick; both in a world with a year), and `standing` (its kept, broken and made-good words, and its
+  latest signs, only from events it took part in). None is in the log. Positions of other villagers appear only for those at its place (and its
   family's homes, which are known).
 - Events: only those it would witness. That means events with it as actor or target, events whose
   `data.to` or receipt names it (but not another's receipt that failed as "target not here" or "target

@@ -43,8 +43,8 @@ from dataclasses import asdict, replace
 
 from . import agenda, calls, claims as claim_rules
 from .claims import ASKS_HEAR, COME_STATE, RELAY, asks_come, come_state, SHOWN_ANSWER, SHOWN_DAY, cut as cut_quote, line as claim_line, said as claim_said, words as claim_words
-from .contracts import (HAND_NOW, HELD_NO, HELD_NO_OWING, KEPT_LINES, OWE_CLAIMED, OWE_LINES, OWE_NOTHING,
-                        PLAN_PLACES, Contracts, later_ok, paid_ahead)
+from .contracts import (DEED_WEIGHT, HAND_NOW, HELD_NO, HELD_NO_OWING, KEPT_LINES, MENDED_WEIGHT, OWE_CLAIMED,
+                        OWE_LINES, OWE_NOTHING, PLAN_PLACES, Contracts, later_ok, paid_ahead)
 from .facts import goods_owed
 from .events import Event, canonical
 from .goods import DEFAULTS as GOODS_DEFAULTS, EFFORT, GOODS, assign_jobs, bare as goods_bare, carried as goods_carried, check as goods_check, count_words as goods_count_words, ordered as goods_ordered
@@ -278,13 +278,15 @@ def carry_words(food: int, coin: int, things=(), goods=()) -> str:
 OFFER_CLOSE = " Nothing else changes hands in this talk, and nothing later."
 
 
-def offer_tail(who: str, give: dict, want: dict, family: str = "", choice: str = "") -> str:
+def offer_tail(who: str, give: dict, want: dict, family: str = "", choice: str = "", between: str = "") -> str:
     """The answer's tail for a keyed offer: there is no line said, so nothing is quoted. The listener's answer is
-    already made (`choice`), and the words only speak it."""
+    already made (`choice`), and the words only speak it. Engine 156 (F4): `between`, what changed hands between the
+    two (Sim._between_said), where an answer's `known` stands."""
     said = (f" {who} asks you for {offer_side(want, yours=True)}." if offer_empty(give)
             else f" {who} offers you {offer_side(give)} for {offer_side(want, yours=True)}.")
     to = answer_to(who)
-    return said + (f" {who}'s family: {family}." if family else "") + f" You answer {to} now." + choice + says_next(to)
+    return (said + (f" {who}'s family: {family}." if family else "") + between + f" You answer {to} now." + choice
+            + says_next(to))
 
 
 def offer_choice(held: str | None, why: str | None, name: str, give: dict, want: dict, given: int, refused: int,
@@ -292,12 +294,16 @@ def offer_choice(held: str | None, why: str | None, name: str, give: dict, want:
     """What the listener's words go with: the answer its nature already gave this offer (`held`), or why nothing can
     change hands (`why`, in TALK_WHY's manner). The words choose nothing."""
     ask = offer_empty(give)
+    gift = not ask and offer_empty(want)  # Engine 156 (P0-3b): a gift put as a question, waiting on this answer
     if why is not None:
-        text = (f" You can't give {name} that, as {why}." if ask else f" You can't make this trade, as {why}.") \
-            + " Tell them no."
+        text = (f" You can't give {name} that, as {why}." if ask else f" You can't take this, as {why}." if gift
+                else f" You can't make this trade, as {why}.") + " Tell them no."
     elif held == "yes":
         if ask:
             text = f" You have already made up your mind: you hand them {offer_side(want)} now."
+        elif gift:
+            text = (f" You have already made up your mind: you would take {offer_side(give)}. Nothing changes hands"
+                    f" until {name} hands it over.")
         elif quote:
             text = (f" You have already made up your mind: you accept these terms and offer them to {name} to"
                     f" confirm. Nothing changes hands until {name} says yes.")
@@ -308,7 +314,8 @@ def offer_choice(held: str | None, why: str | None, name: str, give: dict, want:
         text = (" You have already made up your mind: you won't. Tell them no." if ask else
                 " You have already made up your mind: you turn it down. Tell them no.")
     else:
-        text = (f" You can't give {name} that now." if ask else " You can't make this trade now.") + " Tell them no."
+        text = (f" You can't give {name} that now." if ask else " You can't take this now." if gift
+                else " You can't make this trade now.") + " Tell them no."
     return text + talk_record_line(name, given, refused, standing=standing) + OFFER_CLOSE
 
 
@@ -357,7 +364,8 @@ GIFT_ONE_WAY = " Nothing moved from you to {who}; do not claim you handed them a
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "155"  # Unmuzzle unheld dialogue, context relays & come-over, spoken cap 40, sayback agree chips, goods handover settles & free-aid interpret guard
+ENGINE_VERSION = "156"  # P0 honest unheld replies, give settles promises, narration/question-gift guards, silence isn't refusal & work where you stand; weighted deed memory, aim since-then, today-between, makers/tithe lines & heard-again provenance
+# 155 = Unmuzzle unheld dialogue, context relays & come-over, spoken cap 40, sayback agree chips, goods handover settles & free-aid interpret guard
 # 154 = Playtest-grounded sayback/promise integrity, stall sell_prices & player work priority, sickness care & gossip naturalness
 # 152 = make-work-real in CORE_V2, Day-1 sickness/shortage hooks, compound offer guard & tool-spent memory
 # 150 = trade-payment safety, one-way gift grounding & natural gossip pass
@@ -511,6 +519,13 @@ DEFAULT_STAKES = {
 TALK_KEEP = 6  # lines said between two that each keeps in its talk with the other, from before today and of today (Sim._said_to)
 LATELY_BUDGET = 150  # tokens of "# Lately with NAME" in an answer or a living turn (Sim._lately)
 IMPORTANT_WORDS = {"stole": 8, "robbed": 9, "caught": 8, "fire": 9, "refused": 5, "gave": 4, ': "': 3, "bought": 2}
+# Engine 156 (F1, social memory truth; plan 05 F1): a deed's note carries its own weight, kept beside it in
+# `recent_weights` (as `recent_ticks`), and bedtime files it at that weight before any keyword's: a trade, sale, purchase,
+# loan, borrowing or repayment weighs DEED_WEIGHT, a mended word MENDED_WEIGHT, so "sold 1 hoe to Oror Isrine for 5
+# coin" (no key's word) no longer files at 1 beside talk at 3 and falls out of "# Earlier" first. Only those notes carry one
+# (Sim._note_weighed); the list is written only once one does, so a world that writes none keeps 155's state. A seam:
+# False for 155 (no weight is kept, and bedtime reads keywords alone).
+NOTE_WEIGHTS = True  # (the weights: contracts.DEED_WEIGHT, MENDED_WEIGHT)
 CORE_TIME = re.compile(r"(\d{1,2}):(\d\d)\b")  # core-day (70): a core line led by a bare time
 CORE_LEAD = re.compile(r"(today|yesterday|[Dd]ay (\d+)) (\d{1,2}):(\d\d)\b")  # remembered days: a lead a prompt showed
 
@@ -729,14 +744,35 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         blob = canonical({"state": self.state, "rng": self.rng.counters})
         return hashlib.sha256(blob.encode()).hexdigest()
 
-    def _note(self, aid: int, text: str):
+    def _note(self, aid: int, text: str, weight: int | None = None):
         """A note in the villager's day ("# Today"), with its time. Its tick is kept beside it (`recent_ticks`), so the
-        day it is filed under at bedtime is its own (day-label, engine 69)."""
+        day it is filed under at bedtime is its own (day-label, engine 69). Engine 156 (F1): `weight`, the deed's own
+        weight at bedtime (NOTE_WEIGHTS; _weigh_last)."""
         t = self.state["tick"]
         m = (t % TICKS_PER_DAY) * 10
         a = self.state["agents"][aid]
         a["recent"].append(f"{m // 60:02d}:{m % 60:02d} {text}")
         a.setdefault("recent_ticks", []).append(t)
+        if weight is not None:
+            self._weigh_last(aid, weight)
+
+    def _note_weighed(self, aid: int, text: str, weight: int):
+        """Engine 156 (F1): a deed's note (a trade, sale, purchase, loan, borrowing, repayment or mended word) and its
+        weight. Through _note as every note is (a test or an older engine's fixture may stand in for it), then the
+        weight beside it."""
+        self._note(aid, text)
+        self._weigh_last(aid, weight)
+
+    def _weigh_last(self, aid: int, weight: int):
+        """Engine 156 (F1): the weight of the villager's latest note, in `recent_weights` beside `recent` (0: none, the
+        keywords' as before). The list is written only once a note carries a weight, and padded with 0 to the notes
+        before it. Nothing with the seam off (NOTE_WEIGHTS)."""
+        if not NOTE_WEIGHTS:
+            return
+        a = self.state["agents"][aid]
+        w = a.setdefault("recent_weights", [])
+        w.extend([0] * max(0, len(a["recent"]) - 1 - len(w)))
+        w.append(weight)
 
     def _said_to(self, speaker: int, listener: int, quoted: str):
         """A line said aloud between two: each keeps it in its talk with the other (`talks`, keyed by the other's id),
@@ -819,6 +855,11 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             sp = agents[occ["who"]]
             f = self._facts(a["id"], sp["id"])
             st, unheld = self._standing(f, a, sp)
+            # Engine 156 (F4): what changed hands between the two, one sentence with the engine's facts after the line
+            # said (W6: beside what it corrects), so it stands before the ledger's own words (the record line and the
+            # standing, or _ledger_said's lines), which stay as they were (W7)
+            between = self._between_said(a, sp)
+            between = " " + between if between else ""
             owing = f.contracts and bool(goods_owed(f, a["id"], sp["id"]))
             slot = ledger_in = False  # set by branches that include a record line or the ledger
             mk_tail = mk_told = None
@@ -842,7 +883,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             known += self._pending_ask_fact(f, a, sp)
             known += self._movement_context(a, sp)
             seen_note = "" if off else self._seen_facts(a, sp, occ["detail"], view)
-            known += seen_note
+            known += seen_note + between  # (a keyed offer's tail has no `known`: its own says it, below)
             free = len(known) + len(asks) + self._answer_goods_free(a)
             if self._declaring() and "move" not in occ and "dialogue_deal" not in occ and not off and parents:
                 view["declare"] = self._declare_view(a, sp, occ, parents[0], {}, f)
@@ -860,14 +901,14 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 if off.get("later"):  # contract-1: the same answer, worded with what is handed over now and owed after
                     choice = self._promise_choice(None if why is not None else off["answer"], why, sp["name"], give,
                                                   want, off["later"], rec["yes"], rec["no"])
-                    tail = self._promise_tail(sp["name"], give, want, off["later"], fam, choice)
+                    tail = self._promise_tail(sp["name"], give, want, off["later"], fam, choice, between)
                     if paid_ahead(off["answer"], why, give, want):  # its answer opens with what it hands over now
                         states = view["hands"] = [list(HAND_NOW)]
                 else:
                     slot = True
                     choice = offer_choice(None if why is not None else off["answer"], OFFER_WHY.get(why), sp["name"],
                                           give, want, rec["yes"], rec["no"], standing=st)
-                    tail = offer_tail(sp["name"], give, want, fam, choice)
+                    tail = offer_tail(sp["name"], give, want, fam, choice, between)
             elif "come_asked" in occ:
                 ledger_in = True
                 choice = "".join(" " + x for x in self._ledger_said(f, a, sp))
@@ -946,6 +987,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 interp_rd = self.events[dd["interpret"]].data.get("read", {}) if dd.get("interpret") is not None else {}
                 if interp_rd.get("act") == "offers_buy" and interp_rd.get("price") == NO_PLACE:
                     ask = f"is asking to buy {offer_side(dd['gets'], yours=True)} (at the stall's price of {offer_side(dd['gives'])})"
+                elif offer_empty(dd["gets"]):  # Engine 156 (P0-3b): a gift put as a question
+                    ask = f"is offering you {offer_side(dd['gives'])}"
                 else:
                     ask = f"is offering {offer_side(dd['gives'])} for {offer_side(dd['gets'], yours=True)}"
                 choice = offer_choice(None if why is not None else dd["answer"], why_words, sp["name"],
@@ -1564,7 +1607,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         # relay-1: `free` characters of the tail (the tell field's sentence and the line's people) are over and above
         # the budget, so the people listed here are the ones an answer without them lists
         room = (situation_budget(kind) * 4 - len(f"# Now ({kind})\n") - len(head) - len(rest) - len(tail) - 2
-                + free + stall_extra + len(concerns))
+                + free + stall_extra + len(concerns) + len(self._makers_said(a)))  # Engine 156 (F5): as concerns
         # The speaker (an answer's), then kin, then the strongest feelings, then id: the people one would notice in a
         # crowd.
         rel = a["relationships"]
@@ -1923,13 +1966,16 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         ticks = a.get("recent_ticks", [])
         if len(ticks) != len(a["recent"]):  # a state from before 69: its notes' days weren't kept
             ticks = [tick] * len(a["recent"])
-        for r, at in zip(a["recent"], ticks):
-            imp = max([w for k, w in IMPORTANT_WORDS.items() if k in r] or [1])
+        weights = a.get("recent_weights", [])  # Engine 156 (F1): a deed's own weight, before any keyword's
+        weights = weights + [0] * (len(a["recent"]) - len(weights)) if len(weights) <= len(a["recent"]) else []
+        for r, at, own in zip(a["recent"], ticks, weights or [0] * len(a["recent"])):
+            imp = own if own > 0 else max([w for k, w in IMPORTANT_WORDS.items() if k in r] or [1])
             a["episodes"].append({"tick": at, "importance": imp, "text": f"day {at // TICKS_PER_DAY + claim_rules.FIRST_DAY} {r}"})
         keep = 80 - a["cognition"]["forgetting"] // 20
         a["episodes"] = sorted(a["episodes"], key=lambda e: (-e["importance"], -e["tick"]))[:keep]
         a["episodes"].sort(key=lambda e: e["tick"])
         a["recent"], a["recent_ticks"] = [], []
+        a.pop("recent_weights", None)
         # Today's plan ends with today: left in place, the next wake prompt showed it as "Today's plan"
         # and 86% of 4B plans copied it (engine 3).
         a["plan"] = []
@@ -2343,6 +2389,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         if do in REACH_STEPS:
             b = self.state["agents"][t]
             if self._near(a, b) and not b["asleep"] and not (do == "tell" and self._body_between(a, b)) \
+                    and not (do == "trade" and self._supply_rests(b)) \
                     and not (do == "deliver" and self._errand_waits(a, holder)) \
                     and not (do == "seek" and self._come_waits(a, holder)):  # contract-1, relay-3: left to the player
                 if self._reserve_step(a, author, step, holder):
