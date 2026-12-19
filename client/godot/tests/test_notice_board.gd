@@ -275,6 +275,7 @@ func _test_chips() -> void:
 			[Board.give_chips(ff), "4 give food · E / Esc close"]]
 	for h in hints:
 		check(said([Board.hint_for(h[0])]) == [h[1]], "the keys line: %s" % Board.hint_for(h[0]))
+	check(Board.hint_for(chips, false) == Board.HINT, "hint_for without digits: %s" % Board.hint_for(chips, false))
 
 
 func _test_receipts() -> void:
@@ -419,6 +420,23 @@ func _test_gives() -> void:
 	check(chip_texts(board) == ["Give 1 coin", "Give 5 coin", "Give 10 coin", "Give 1 food to the granary"] and gives.visible
 			and gives.get_children().map(func(b): return str(b.name)) == ["Give1", "Give2", "Give3", "Give4"],
 			"the chips: %s, named %s, shown %s" % [chip_texts(board), gives.get_children().map(func(b): return str(b.name)), gives.visible])
+	# default digit_keys == false: chips work by click, keys 1-4 pass through (never steal convo starters), tooltips/hint honest
+	check(not board.digit_keys and hint.text == Board.HINT and hint.autowrap_mode == TextServer.AUTOWRAP_OFF,
+			"default digit_keys off: %s, '%s'" % [board.digit_keys, hint.text])
+	for b in gives.get_children():
+		for tag in ["(1)", "(2)", "(3)", "(4)"]:
+			check(not (b as Button).tooltip_text.contains(tag), "tooltip leaks key with digit_keys off: %s" % (b as Button).tooltip_text)
+	for k in [KEY_1, KEY_2, KEY_3, KEY_4]:
+		check(not board.key(key_ev(k)) and not board.key(key_ev(k, true)) and board.is_open(),
+				"digit_keys off: key %d taken by the board" % (k - KEY_0))
+	check(gave.is_empty(), "digit_keys off: a key gave %s" % [gave])
+	(board.find_child("Give2", true, false) as Button).pressed.emit()
+	check(gave == [["coin", 5]] and board.is_open(), "digit_keys off: chip click gave %s" % [gave])
+	gave.clear()
+	# opt in (once ctl keeps board and convo one-at-a-time): keys 1-4 show in hint/tooltips and fire the chips
+	board.digit_keys = true
+	board.take_view(v, 23)
+	await process_frame
 	check(shown_lines(board) == ["Village chest: 312 coin", "Float kept: 60 coin", "Tithes last night: 41 coin", "Granary: 54 of 66 food",
 			"Your tithes this year: 23 coin", SPENT], "E157's lines: %s" % [shown_lines(board)])
 	check(hint.text == "1-3 give coin · 4 give food · E / Esc close", "the keys line: %s" % hint.text)
@@ -479,7 +497,9 @@ func _test_gives() -> void:
 	var none := v.duplicate(true)
 	(none["offer"] as Dictionary).erase("give_chest")
 	board.take_view(none)
-	check(board.chips_now().is_empty() and not gives.visible and hint.text == Board.HINT and not board.key(key_ev(KEY_1)), "no offer, chips up")
+	check(board.chips_now().is_empty() and not gives.visible and hint.text == Board.HINT, "no offer, chips up")
+	for k in [KEY_1, KEY_2, KEY_3, KEY_4]:
+		check(not board.key(key_ev(k)) and not board.key(key_ev(k, true)), "no offer with digit_keys on: key %d taken" % (k - KEY_0))
 	# walking off the plaza: the page closes; forget() for another body
 	board.take_view({"tick": 703, "place": "market", "coin": 12, "offer": {"give_chest": []}})
 	check(not board.is_open() and not board.last_read().is_empty(), "left the plaza")
