@@ -3,7 +3,7 @@ import json
 from dataclasses import dataclass, fields
 
 from .goods import stake as goods_stake
-from .sim import CONSENTS, STRIDE, TALK_DEFAULTS
+from .sim import CIVIC, CONSENTS, MARKET, STANDING, STRIDE, TALK_DEFAULTS
 from .things import DEFAULTS as THING_DEFAULTS
 
 
@@ -69,7 +69,8 @@ def world_options(flags: dict) -> dict:
     living = None
     if get("living"):
         living = {"who": get("living_who", 0), "triggers": get("living_triggers", "wants")}
-        living.update({k: True for k in ("aim_on", "persistence", "plan_steps", "proactive") if get("living_" + k)})
+        living.update({k: True for k in ("aim_on", "persistence", "plan_steps", "proactive", "aim_trade")
+                       if get("living_" + k)})
     return dict(talk=talk_params(get("consent"), get("typed"), get("think", 0), get("typed_answers"),
                                  get("typed_hands"), get("typed_buy"), get("interpret"), get("twoway"),
                                  acts=get("talk_acts"), sayback=get("sayback"), declare=get("talk_declare")),
@@ -83,7 +84,12 @@ def world_options(flags: dict) -> dict:
                                   get("goods_side", False)) if get("goods") else None,
                 free=get("hold_free"), stride=get("hold_stride", 0), living=living,
                 cause=get("contracts_cause"), memory_days=get("memory_days", False), memory_today=get("memory_today"),
-                memory_records=get("memory_records", False))
+                memory_records=get("memory_records", False),
+                # Engine 157's keys, off unless asked for (never in CORE_V2 or SANDBOX); persist.start resolves the
+                # civic endowment on the generated population
+                civic=json.loads(json.dumps(CIVIC)) if get("civic") else None,
+                standing=dict(STANDING) if get("standing") else None,
+                market=dict(MARKET) if get("market_commission") else None)
 
 
 def core_v2_stakes(living_who: int = 0, **flags) -> dict:
@@ -163,6 +169,10 @@ class WorldSpec:
     memory_days: bool = False
     memory_today: bool = False
     memory_records: bool = False
+    civic: bool = False              # Engine 157 K1
+    standing: bool = False           # Engine 157 K2
+    market_commission: bool = False  # Engine 157 K3 (the stake is `market`)
+    living_aim_trade: bool = False   # Engine 157 F3b (a living row: aim_trade)
 
     @classmethod
     def from_flags(cls, m):
@@ -247,6 +257,8 @@ class WorldSpec:
         experiments = self._experiments()
         if experiments and (not self.living or self.living_triggers != "wants"):
             problems.append(f"--living-{experiments[0].replace('_', '-')} requires --living --living-triggers wants")
+        if self.living_aim_trade and not (self.living and self.living_triggers == "wants" and self.living_aim_on):
+            problems.append("--living-aim-trade requires --living --living-triggers wants --living-aim-on")
         return problems
 
     def reopen_problems(self, sim, out, preset_name=None) -> list[str]:
@@ -318,6 +330,12 @@ class WorldSpec:
             problems.append(f"{out} was started without --memory-records; it applies to a new world")
         if self.contracts_between and not sim.state.get("stakes", {}).get("contracts", {}).get("between"):
             problems.append(f"{out} was started without --contracts-between; it applies to a new world{preset}")
+        for flag, key, name in ((self.civic, "civic", "civic"), (self.standing, "standing", "standing"),
+                                (self.market_commission, "market", "market-commission")):  # Engine 157
+            if flag and key not in sim.state.get("stakes", {}):
+                problems.append(f"{out} was started without --{name}; it applies to a new world")
+        if self.living_aim_trade and not (sim._life() or {}).get("aim_trade"):
+            problems.append(f"{out} was started without --living-aim-trade; it applies to a new world")
         params = sim._talk_params()
         consent = params["consent"]
         if self.consent and self.consent != consent:
@@ -468,6 +486,10 @@ def add_flags(ap):
                          "it is about (what I owe them, what they owe me), and ends once nothing is owed on that side; "
                          "or a promise to come between the two (mine to them, theirs to me), and ends once it is over, "
                          "kept or broken (the row aim_comes, on the same flag). Not part of --sandbox")
+    ap.add_argument("--living-aim-trade", action="store_true",
+                    help="Engine 157 F3b, a new world only, with --living-aim-on: an intention about a trade with "
+                         "someone (selling them a good, buying one from them) ends settled once that good changes hands "
+                         "between the two (the living row aim_trade). Not part of --sandbox or --core-v2")
     ap.add_argument("--goods-work", action="store_true",
                     help="make-work-real step 2, a new world only, with --goods: work is a timed act on a thing in the "
                          "world. Woodcutters (a new trade) cut wood from trees that regrow, farmers work field plots, "
@@ -519,6 +541,18 @@ def add_flags(ap):
     ap.add_argument("--sayback", action="store_true",
                     help="with --twoway and --typed-answers, read player lines on the reply path and require "
                          "a typed yes before booking a promise, meeting or visit. Off by default")
+    ap.add_argument("--civic", action="store_true",
+                    help="Engine 157 K1, a new world only: the village chest opens with an endowment (max(400, 36 a "
+                         "guard)) and pays the guards' wage; at night it buys the stall's rot into a village granary up "
+                         "to a day of meals, keeping a float, and the granary feeds an unfed child or elder and a buyer "
+                         "the empty stall turned away. Not part of --sandbox or --core-v2")
+    ap.add_argument("--standing", action="store_true",
+                    help="Engine 157 K2, a new world only: a kept word heard of is believed and warms the hearer, a "
+                         "lender trusts one it has heard kept their word with more credit, and food or a remedy given "
+                         "to someone hungry or sick moves their trust in the giver. Not part of --sandbox or --core-v2")
+    ap.add_argument("--market-commission", action="store_true",
+                    help="Engine 157 K3, a new world only: traders get no bench wage; each meal sold at the market pays "
+                         "a commission (2 coin) to the traders at work there. Not part of --sandbox or --core-v2")
     ap.add_argument("--core-v2", action="store_true",
                     help="sandbox plus living wants, persistent aims, plan steps, reconnects, promise causes, "
                          "today's memory, ledger decisions and typed confirmation of promises")

@@ -223,6 +223,18 @@ VERBS = {
                     reasons=("started", "nothing there", "not in reach", "nothing left", "no room", "all you can carry",
                              "not offered"),
                     label="Work here", doing="work here"),
+    # Engine 157 (P1-4, plan 02 F24): no rule sells the food of a body a player holds (sim_economy.HELD_NO_AUTOSELL),
+    # so the player sells it here, at the market, as the farmer's rule sells a surplus: the act's `count` of it (with
+    # none, the surplus over what the rule keeps), never more than the body holds, at what the stall pays a farmer.
+    "sell_food": _row(("player",), "_do_sell_food", needs=BODY + ("market", "food"),
+                      reasons=("sold food", "not at market", "nothing to sell", "not that much"),
+                      label="Sell food at the market", doing="sell food"),
+    # Engine 157 (blueprint §2.1, the key `civic`'s gift): at the plaza the player's body gives the village the act's
+    # `count` (1 by default) of coin, into the village chest, or (`what` "food") of food, into the village store.
+    "give_chest": _row(("player",), "_do_give_chest", needs=BODY,
+                       reasons=("gave to the village", "not at plaza", "no coin to give", "no food to give",
+                                "not offered"),
+                       label="Give to the village chest", doing="give to the village chest"),
     # A plan's block or an intent's step, never an action on the menu (go_market is).
     "shop": _row(("mind",), "_do_step", needs=("coin",), kind="activity", step=6,
                  reasons=("heading to market", "bought", "had enough", "no coin", "no stock", "time ran out"),
@@ -249,6 +261,10 @@ VERBS = {
     # contract-1: a villager walks to the one it owes and hands over what a clause names (Sim._deliver_due).
     "deliver": _row(("rule",), "_deliver", takes="person", needs=("reach",), kind="reach",
                     reasons=("kept", "nothing owed", "nothing to give", "time ran out")),
+    # Engine 157 K1 (--civic): a guard's bench wage the village chest paid short, as much as it held (Economy._wage's
+    # failed `watch` receipt, citing the unit's `produce` from the chest). No menu line and no step: only the wage's
+    # rule writes it, and only when the chest is short.
+    "watch": _row(("rule",), "_wage", reasons=("chest short",)),
     "visit": _row(("rule",), "_neighbor_resolve", takes="person", reasons=("going to see them",)),
     "help": _row(("rule",), "_neighbor_resolve", takes="person", reasons=("taking them something",)),
     "keep_away": _row(("rule",), "_neighbor_resolve", takes="person", reasons=("keeping away",)),
@@ -398,6 +414,13 @@ REASONS = {
     "already promised": {"you": "a promise between you two is still open"},
     "broke word": {"you": "they won't take your word again"},
     "too much to promise": {"you": "that is more than can be promised"},
+    # Engine 157: sell_food (P1-4) and give_chest (the key `civic`'s gift)
+    "sold food": {"you": "you sell the food"},
+    "not that much": {"you": "you don't hold that much food"},
+    "gave to the village": {"you": "the village has it now"},
+    "not at plaza": {"you": "you aren't at the plaza"},
+    # Engine 157 K1 (--civic): a guard's watch the chest paid short (Economy._wage's failed `watch` receipt)
+    "chest short": {"you": "the village chest couldn't pay all of your wage"},
 }
 
 
@@ -440,7 +463,11 @@ BUY_ACTS = _names(lambda r: r["handler"] == "_do_buy_good")               # step
 # The steps only a player's act starts on its body (go_to's, walk's, work_at's): none outlives the player
 # (Talk._release drops it), so a freed villager never goes on by the player's order.
 PLAYER_STEPS = ("go", "roam") + WORK_ACTS
-GOODS_ACTS = _names(lambda r: r["handler"] in ("_do_buy_good", "_do_take_remedy")) + STALL_ACTS + WORK_ACTS  # economy-1: the player's own buy and dose, and its acts at the goods stall
+SELL_FOOD_ACTS = _names(lambda r: r["handler"] == "_do_sell_food")      # Engine 157 (P1-4): a held body's sale of food
+CHEST_ACTS = _names(lambda r: r["handler"] == "_do_give_chest")          # Engine 157: a gift to the village chest
+COUNT_ACTS = SELL_FOOD_ACTS + CHEST_ACTS                                 # an act that may name how many (`count`)
+GOODS_ACTS = _names(lambda r: r["handler"] in ("_do_buy_good", "_do_take_remedy")) + STALL_ACTS + WORK_ACTS \
+    + COUNT_ACTS  # economy-1: the player's own buy and dose, its acts at the goods stall; Engine 157's sale and gift
 NO_TARGET = [name for name in DELIBERATE_ACTIONS if VERBS[name]["takes"] is None]   # the reply schema's lists
 PERSON_ACTIONS = tuple((name, VERBS[name]["among"]) for name in DELIBERATE_ACTIONS if VERBS[name]["takes"] == "person")
 MENU = {name: VERBS[name]["words"]["menu"] for name in DELIBERATE_ACTIONS}

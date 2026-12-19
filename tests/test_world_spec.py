@@ -49,7 +49,7 @@ def test_world_arguments(launcher, agents):
     shared = argparse.ArgumentParser(add_help=False)
     world.add_flags(shared)
     defaults = {**DEFAULTS, "sandbox": False, "core_v2": False}
-    assert len(DEFAULTS) == 46 and vars(shared.parse_args([])) == defaults
+    assert len(DEFAULTS) == 50 and vars(shared.parse_args([])) == defaults  # Engine 157: civic, standing, market, aim_trade
     parser = launcher.parser()
     actions = {a.dest: a for a in parser._actions}
     for name, default in defaults.items():
@@ -100,7 +100,8 @@ def world_options(flags: dict) -> dict:
     living = None
     if get("living"):
         living = {"who": get("living_who", 0), "triggers": get("living_triggers", "wants")}
-        living.update({k: True for k in ("aim_on", "persistence", "plan_steps", "proactive") if get("living_" + k)})
+        living.update({k: True for k in ("aim_on", "persistence", "plan_steps", "proactive", "aim_trade")
+                       if get("living_" + k)})
     return dict(talk=talk_params(get("consent"), get("typed"), get("think", 0), get("typed_answers"),
                                  get("typed_hands"), get("typed_buy"), get("interpret"), get("twoway"),
                                  acts=get("talk_acts"), sayback=get("sayback"), declare=get("talk_declare")),
@@ -114,7 +115,12 @@ def world_options(flags: dict) -> dict:
                                   get("goods_side", False)) if get("goods") else None,
                 free=get("hold_free"), stride=get("hold_stride", 0), living=living,
                 cause=get("contracts_cause"), memory_days=get("memory_days", False), memory_today=get("memory_today"),
-                memory_records=get("memory_records", False))
+                memory_records=get("memory_records", False),
+                # Engine 157's keys, written out here as the plan states them (§3), not read from the engine
+                civic={"float": 60, "granary": {"days": 1, "kin": 1, "alms": 1}, "watch": 1, "gift": 1}
+                if get("civic") else None,
+                standing={"kept_heard": 25, "vouch_credit": 125, "aid_need": 600} if get("standing") else None,
+                market={"commission": 2} if get("market_commission") else None)
 
 
 @given(st.fixed_dictionaries({}, optional={
@@ -162,6 +168,8 @@ def test_start_kwargs_match_the_old_launcher(flags):
     ("--living-persistence", "--living-persistence requires --living --living-triggers wants"),
     ("--living --living-triggers clock --living-plan-steps", "--living-plan-steps requires --living --living-triggers wants"),
     ("--living-proactive", "--living-proactive requires --living --living-triggers wants"),
+    ("--living-aim-trade", "--living-aim-trade requires --living --living-triggers wants --living-aim-on"),
+    ("--living --living-aim-trade", "--living-aim-trade requires --living --living-triggers wants --living-aim-on"),
     ("--memory-records --mind-memory fastweight", "--memory-records replaces --mind-memory: use --mind-memory off"),
 ])
 def test_dependencies(flags, message):
@@ -194,7 +202,8 @@ def test_reopen_messages(tmp_path):
                  "relay-come", "contracts-propose", "relay-hearsay", "meet-work", "contracts-vows",
                  "contracts-plans", "contracts-plans-mine", "contracts-plans-bring", "contracts-cause",
                  "memory-days", "memory-today", "memory-records", "contracts-between", "typed", "typed-answers",
-                 "typed-hands", "typed-buy", "interpret", "sayback", "twoway", "talk-declare", "talk-acts"):
+                 "typed-hands", "typed-buy", "interpret", "sayback", "twoway", "talk-declare", "talk-acts",
+                 "civic", "standing", "market-commission", "living-aim-trade"):  # Engine 157's keys
         spec = WorldSpec.from_flags({flag.replace("-", "_"): True})
         assert spec.reopen_problems(sim, out) == [f"{out} was started without --{flag}; it applies to a new world"]
     for part in ("stall", "purse", "choose", "work", "wear", "split", "side"):

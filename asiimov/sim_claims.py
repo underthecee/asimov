@@ -198,7 +198,10 @@ class Claims:
                     if i not in about and (len(group) == 1 or i in known) and len(about) < 5:
                         about.append(i)
         return self._hold_claim(w, {"id": eid, "origin": eid, "by": by["id"], "to": w["id"], "k": k, "x": x,
-                                    "quote": quote, "about": about, "from": by["id"], "tick": self.state["tick"],
+                                    "quote": quote, "about": about, "from": by["id"],
+                                    # invariants.py:5355 requires sim.events[c["id"]].tick == c["tick"]; differs from
+                                    # state["tick"] when _worked_for_told fires at a later food hand-over.
+                                    "tick": self.events[eid].tick,
                                     "hops": 0, "what": claim_words(k, x, by["name"], w["name"], 0)})
 
     def _hold_claim(self, a: dict, c: dict) -> bool:
@@ -268,6 +271,8 @@ class Claims:
         if took and c["k"] in ("broke", "late", "broke_come", "late_come"):  # contract-1 (R4 left this to (e)): a
             self._heard_word(x, new, eid)  # broken word heard of counts with the hearer, and so does hearing it was
             # made good; G2's promise to come is a word like any other (Review of #154)
+        elif took and c["k"] in ("kept", "kept_come") and self._standing_stake() is not None:
+            self._heard_kept(x, new, eid)  # Engine 157 K2: and so does a word kept, under standing
         if not hearsay:  # relay-4: hearsay passes in silence (no teller to voice it, no turn for the listener)
             self._voice_queue(y, x, c, eid)  # relay-2b: the pass is made; saying it aloud comes after, gates nothing
         return took
@@ -312,7 +317,12 @@ class Claims:
         an event's number. The tick it began in, who did it to whom and its kind, then its place among the events
         of that tick that are like its first one (the same kind of event by the same actor; 0 for the first), so
         two claims never share a draw. An event's number moves whenever an event of any new kind is logged before
-        it, and a stake that only adds events would then pass other claims than the world without it."""
+        it, and a stake that only adds events would then pass other claims than the world without it. Only the
+        origin's own facts are cached (its tick and that place, which the log behind it fixes); who did it to whom and
+        its kind are each claim's own. One event can be the origin of several first-hand claims, each with its own
+        `to` (Engine 157's give_chest: one for each villager who saw it), and a key cached whole by origin would give
+        every one of them the `to` of whichever was asked first, which a resumed run (an empty cache) asks in another
+        order: its draws, and so its bytes, would differ (E2B review B3)."""
         keys = self.__dict__.setdefault("_claim_keys", {})  # by origin: the log behind an event never changes
         if c["origin"] not in keys:
             first = self.events[c["origin"]]
@@ -320,8 +330,9 @@ class Claims:
             while i >= 0 and self.events[i].tick == first.tick:
                 n += self.events[i].kind == first.kind and self.events[i].actor == first.actor
                 i -= 1
-            keys[c["origin"]] = f"{first.tick}.{c['by']}.{c['to']}.{c['k']}.{n}"
-        return keys[c["origin"]]
+            keys[c["origin"]] = (first.tick, n)
+        t, n = keys[c["origin"]]
+        return f"{t}.{c['by']}.{c['to']}.{c['k']}.{n}"
 
     def _tell_no(self, a: dict, whom, c: dict | None, shown=(), named: bool = False) -> str | None:
         """relay-1 (R5, R10): why `a` can't take on telling `whom` its claim `c`, or None. The target exists, isn't

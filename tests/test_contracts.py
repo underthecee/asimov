@@ -125,6 +125,30 @@ def receipt(evs, action="offer"):
     return next(e for e in evs if e.kind == "receipt" and e.data["action"] == action)
 
 
+def bare_missed(m):
+    """A `missed`'s data but for where the other side was as its hour passed (Engine 157, P1-5's `other`: the place and
+    activity of the one the clause is owed to, test_recipient_walks), which the data holds with MISSED_OTHER on."""
+    d = dict(m.data)
+    other = d.pop("other", None)
+    assert (other is not None) is contracts.MISSED_OTHER and (other is None or set(other) == {"place", "activity"})
+    return d
+
+
+def own_food(sim, a, since):
+    """What `a`'s own day did to the food it holds from event `since` on: its harvest, less what it sold and what it
+    ate of its own. Engine 157 (P1-4): no rule sells a held body's harvest now, so a held farmer's food grows as it
+    works, where 156's rule sold it back down to what it keeps as it was made."""
+    n = 0
+    for e in sim.events[since:]:
+        if e.actor == a["id"] and e.kind == "produce":
+            n += e.data.get("food", 0)
+        elif e.actor == a["id"] and e.kind == "sell":
+            n -= e.data["food"]
+        elif e.actor == a["id"] and e.kind == "eat" and "household" not in e.data:
+            n -= 1
+    return n
+
+
 def record(sim):
     (r,) = sim.state["contracts"]["open"]
     return r
@@ -492,8 +516,10 @@ def test_a_short_fetch_then_holding_it_all_breaks_late():
     t["override"] = None
     c, held_at, evs = sim._contract(con.id)["clauses"][1], None, []
     while sim.state["tick"] < DUSK + 300 and c["state"] == "open":
-        if not c.get("fetched"):
-            sim.state["market_food"] = 1  # the stall holds 1 of the 2 owed
+        if not c.get("fetched"):  # the stall holds the 2 owed as the fetch sets out, and 1 of them once it's on its way
+            # (156's held farmer sold its harvest into the stall the tick the fetch set out; no rule sells it now,
+            # Engine 157's P1-4)
+            sim.state["market_food"] = 1 if of(evs, "fetch_due") else 2
         elif held_at is None and c.get("fetch_short"):
             t["inv"]["food"], held_at = 2, sim.state["tick"]
         elif held_at is not None and sim.state["tick"] == held_at + 2:
@@ -590,7 +616,7 @@ def test_a_villager_sick_at_its_due_time_owes_it_at_the_next_slot_and_breaks_no_
     assert sim._make_sick(t, [con.id])  # ill through the window and past the due time
     evs = run(sim, DUSK + 2, free=[t])
     (m,) = of(evs, "missed")
-    assert m.data == {"contract": con.id, "clause": 1, "to": me["id"], "due": TICKS_PER_DAY + NOON, "why": "sick"}
+    assert bare_missed(m) == {"contract": con.id, "clause": 1, "to": me["id"], "due": TICKS_PER_DAY + NOON, "why": "sick"}
     assert m.tick == DUSK + 1 and not of(evs, "weighed", "breach") and record(sim)["clauses"][1]["due"] == TICKS_PER_DAY + NOON
     assert "misses" not in record(sim)["clauses"][1]  # and it is no step toward the end of its errands
     sim2, me2, t2, _ = pair()  # one that had decided against it is no better for being ill
@@ -881,7 +907,8 @@ def test_a_delivery_under_way_when_a_player_takes_the_body_waits_an_hour_for_the
     if how == "stays":
         (miss,) = of(evs, "missed")
         assert miss.tick == DUSK + 1 and miss.actor == t["id"] and not of(evs, "kept")
-        assert miss.data == {"contract": con.id, "clause": 1, "to": me["id"], "due": TICKS_PER_DAY + NOON, "why": "held"}
+        assert bare_missed(miss) == {"contract": con.id, "clause": 1, "to": me["id"], "due": TICKS_PER_DAY + NOON,
+                                     "why": "held"}
         now = record(sim)["clauses"][1]
         assert (now["state"], now["due"], now.get("misses", 0)) == ("open", TICKS_PER_DAY + NOON, 0)
         return
@@ -945,7 +972,9 @@ def test_the_one_it_was_owed_sees_the_breach_and_never_why():
 def session(seed, check=True, switch=False):
     """A day and a half of play in a world that holds promises: prepaid and on-credit offers at whoever is in reach,
     about half of what the body owes paid, lines and gifts between, under every invariant. `switch`: the player
-    also changes body now and then, to one in reach that owes something where there is one."""
+    also changes body now and then, to one in reach that owes something where there is one. A farmer's harvest is
+    the player's to sell (Engine 157, P1-4: no rule sells a held body's): carrying 8 more than the rule would keep,
+    it goes to the market and sells it (156's rule had sold it down as it was made, so 156 never did)."""
     pop = generate_population(seed, 30)
     pop["stakes"] = stakes()
     sim = Sim(seed, 30, StubMind(), genesis=pop)
@@ -973,6 +1002,10 @@ def session(seed, check=True, switch=False):
                                 promise(ag[t], want={"food": 1}, mine={"coin": rng.randint(3, 9)}, due=rng.choice(slots)),
                                 promise(ag[t], mine={"food": 1}, theirs={"coin": 3}, due=rng.choice(slots)),
                                 promise(ag[t], mine={"coin": 2}, due=rng.choice(slots))))]
+        elif i % 3 == 2 and me["role"] == "farmer" and (inhabitant.view(sim, b)["offer"].get("sell_food")
+                                                       or me["inv"]["food"] > sim._food_keep(me) + 8):
+            acts = [{"kind": "act", "action": "sell_food"} if me["place"] == "market" else
+                    {"kind": "act", "action": "go_to", "place": "market"}] if me["route"] is None else []
         elif near and i % 3 == 1:
             owed = [o for o in near if sim._owed(b, o) or sim._broken_to(ag[o], b) is not None]
             acts = [{"kind": "act", "action": "settle", "target": rng.choice(owed)}] if owed and rng.random() < 0.5 else \

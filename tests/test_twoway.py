@@ -266,7 +266,7 @@ def test_a_promise_to_bring_to_a_place_waited_out_there_alone_is_owed_and_handed
     evs = run_to(sim, at + HOUR + 2, {at - 12: [{"kind": "act", "action": "go_to", "place": place}]})  # every invariant
     (m,) = of(evs, "missed")
     assert m.actor == me["id"] and m.tick == at + HOUR + 1 and not of(evs, "kept") and not of(evs, "breach")
-    assert m.data == {"contract": rec["id"], "clause": 0, "to": t["id"], "due": None, "why": "alone"}
+    assert C.bare_missed(m) == {"contract": rec["id"], "clause": 0, "to": t["id"], "due": None, "why": "alone"}
     assert c["state"] == "open" and c["owed"] == 1 and "met" not in c
     assert sim._owed_said(sim._facts(me["id"], t["id"]), me["id"], t["id"]) == ["1 food when you next meet"]
     assert f"waited for {t['name']} {sim._plan_x(c)} with the 1 food I promised, and {t['name']} didn't come; I'll hand" \

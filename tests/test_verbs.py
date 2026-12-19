@@ -210,6 +210,23 @@ def test_each_receipt_carries_a_reason_its_verbs_row_lists():
     assert len({a for a, _, _ in seen} & set(VERBS)) >= 22 and len({w for _, w, _ in seen}) >= 30, len(seen)
 
 
+def test_a_civic_worlds_receipts_carry_reasons_their_rows_list(tmp_path):
+    """Engine 157 K1 (E2A review): under the key `civic` the chest pays a guard's bench wage as far as it holds, and a
+    unit it paid short writes a failed `watch` receipt, "chest short", which the watch row lists and the client words
+    (WHY). Every receipt of a keyed world is held to its row as above. The chest is emptied to make it short."""
+    from keyed_ledger import keyed_world
+    sim = keyed_world(tmp_path, civic=True, standing=True, market_commission=True)
+    sim.state["chest"] = 0
+    while sim.state["tick"] < TICKS_PER_DAY and ("watch", "chest short", "mind") not in _receipts(sim):
+        sim.step([])
+    seen = collections.Counter(_receipts(sim))
+    assert seen[("watch", "chest short", "mind")] >= 1  # (a rule's receipt: its parent is the wage's `produce`)
+    for (action, why, who), n in seen.items():
+        if action in VERBS:
+            assert why in verbs.reasons(action, who), (action, why, who, n)
+    assert "chest short" in verbs.client_words()["WHY"]
+
+
 # ------------------------------------------------------------------ what the table declares, the engine does
 def _body(seed=5):
     sim = Sim(seed, 24, StubMind())
