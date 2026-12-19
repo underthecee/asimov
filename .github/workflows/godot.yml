@@ -123,6 +123,11 @@ jobs:
           python scripts/s16b.py op ws://127.0.0.1:8779/ "" step --until 60
           xvfb-run -a -s "-screen 0 1600x900x24" godot --path client/godot -- --url ws://127.0.0.1:8779/ --inhabit 29 --deal loan --screenshot "$RUNNER_TEMP/sandbox-loan.png"
           python client/godot/tests/check_frame.py "$RUNNER_TEMP/sandbox-loan.png" --clean --deal
+      - name: Rest until morning in the real client, at home past midnight in a world held until the hello (P2-A; its rules first, no server)
+        run: |
+          python -m asiimov.live --out "$RUNNER_TEMP/rest" --agents 25 --core-v2 --tps 1 --rest-tps 8 --hold-until-inhabit --port 8781 &
+          for i in $(seq 50); do (echo > /dev/tcp/127.0.0.1/8781) 2>/dev/null && break; sleep 0.2; done
+          godot --headless --path client/godot --script res://tests/test_rest.gd -- --url ws://127.0.0.1:8781/ --inhabit 3
       - name: The player walks with the keys; the engine holds the tile and the E list is the server's offer (walk-1)
         run: |
           python -m asiimov.live --out "$RUNNER_TEMP/walk" --agents 25 --paused --port 8772 &

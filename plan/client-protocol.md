@@ -331,6 +331,31 @@ sent twice and none skipped.
 `control` (god scope only): `{"type": "control", "op": "pause" | "run" | "step" | "speed", "tps": 2.0}`.
 `step` runs one tick while paused; `speed` takes `tps` between 0.01 (100 s a tick, for a person playing) and 1000.
 
+`control` from an inhabitant, "Rest until morning" (P2-A; only when its `welcome` has `rest`):
+`{"type": "control", "op": "rest"}` and `{"type": "control", "op": "wake"}`. Every other op stays god-only
+(`bad_control`). It is pace only: the world runs at `welcome.rest.tps` until the next 06:00 tick
+(`rest.to` of the day, 36), and nothing of it reaches `events.jsonl`, `run.json` or the state hash. A night
+rested through writes the log a night waited through writes, byte for byte. A held body never sleeps (it
+stays awake at home), so a client never says it slept.
+- `rest` is refused with the error `cant_rest` and a `why`, checked in this order: `paused` (the world is),
+  `no_body` (this connection holds none), `route` (the body is walking somewhere), `away` (not at its own
+  home), `day` (the view tick's time of day is outside 21:00 to 06:00, `rest.from` to `rest.to`), `ask` (the
+  view holds an open ask), `pending` (an intent of this connection waits for its tick). A `rest` while
+  resting answers the same status again.
+- The rest ends at dawn (the view reaches `until`), at any intent the inhabitant sends (ended before the intent
+  is queued, which then lands as any act does; its `f` is stamped on the night's pace, the pace of the wait
+  under way, and that wait then goes on at the world's own pace), at `wake`, when the body witnesses
+  something come to it (a fire, its own `sick`, or someone's `said`, `reply`, `ask`, `offered`, `came`, `deal`,
+  `talk`, `halt` or `meet` naming it), at a god's `pause`, or when the inhabitant disconnects.
+- A `wake` with no rest under way says nothing.
+- The sidecar records each rest as `rest` lines (`on: 1` with `until`, then `on: 0` with `why`). A reopened
+  world never resumes a rest.
+
+Two runner flags go with it: `--rest-tps N` (default 12; the night's pace is the faster of it and the world's
+`tps`; 0 offers no rest, and the welcome then has no `rest`) and `--hold-until-inhabit` (the world starts paused
+and runs from the first inhabitant hello it takes, for a hosted world reopened for its visitor; a god's
+`pause` or `run` decides the clock from then on).
+
 ## Server to client
 
 `welcome`, once, answering `hello`:
@@ -391,6 +416,15 @@ speaks. The words are never part of the world: no event, no replay, no memory. T
 `narration.jsonl` with the narrator and the facts it was given.
 
 `status`, broadcast after a control: `{"type": "status", "paused": true, "tps": 1.0, "view_tick": 212}`.
+An inhabitant's welcome carries `"rest": {"from": 126, "to": 36, "tps": 12.0}` when its world offers "Rest
+until morning" (above); a client shows the option only then. A rest's start is a status with
+`"rest": {"until": 180}` and the night's `tps`, sent to the resting inhabitant and to the gods; its end is a
+status with `"rest": null`, the world's own `tps` and `"why"`: `dawn`, `act`, `woken`, `disturbed`, `paused` or
+`left`. A client that knows nothing of rest just sees a faster clock. A world held until its first inhabitant
+(`--hold-until-inhabit`) sends a status with `paused: false` when that hello starts it.
+
+`error` without a close: `bad_control` (a control the connection can't send) and `cant_rest` (with its `why`,
+above). The connection stays open.
 
 `error`, then the server closes: a first message that isn't a valid `hello`, an unknown protocol, an
 unknown scope (`bad_scope`), an inhabitant hello with a bad `agent` (`bad_agent`) or for a body it can't

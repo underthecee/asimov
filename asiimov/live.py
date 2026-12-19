@@ -22,6 +22,11 @@ environment as ASIIMOV_LIVE_TOKEN (--token, then --token-file, then the environm
 new world to tick N before it is served (48 is 08:00 of day 1); those ticks run and are logged as any others.
 Each tick's wall time and mind-call latencies go to the sidecar (`step`), next to each intent's received
 and applied times, so a session's reply latency is measured from runner.jsonl alone.
+
+P2-A (Wave D 02 §3.1): --hold-until-inhabit starts a world paused and runs it from the first inhabitant's hello, so a
+reopened hosted world ticks nothing unattended; an inhabitant at home between 21:00 and 06:00 may ask to "rest until
+morning" (control op `rest`), and the night then passes at --rest-tps until dawn, an act, a key (`wake`) or something
+that comes to the body. Both are pace only: the log is the one the world writes without them.
 """
 import argparse
 import asyncio
@@ -63,6 +68,16 @@ BACKLOG_CHUNK = 500        # events per backlog message
 SEND_QUEUE = 4096          # messages a slow client may fall behind before it is dropped
 LIVE_CALL_S = 60.0         # 73 (Steering 2026-12-06): a live model call's whole wall time, 2 tries, drip included;
                            # about 3x the slowest successful call of the 62 and 67 playtests (6.2 s), floored at 60
+# P2-A (Wave D 02 §3.1.6): "Rest until morning". A held body never sleeps (C1), so a night passes for the player only
+# as pace: at home, from 21:00 to 06:00, the world runs at REST_TPS (or its own pace, if faster) until dawn, an act, a
+# key or something that comes to it. No event is written and nothing reaches run.json; the sidecar says when it ran.
+REST_TPS = 12.0
+REST_FROM = 21 * TICKS_PER_DAY // 24   # 126: the first tick of the day a rest may start at (21:00)
+REST_TO = 6 * TICKS_PER_DAY // 24      # 36: the tick of the day it ends at (06:00), and the last before it may start
+# What ends a rest as "disturbed": another's line, answer, ask, offer, visit, deal or talk that names the body, any fire,
+# or its own falling sick, among the events its tick message carries (what it witnessed)
+REST_WAKE = ("said", "reply", "ask", "offered", "came", "deal", "talk", "halt", "meet")
+REST_NAMES = ("with", "to", "target", "household", "from")
 
 
 def _atomic_write(path: str, text: str):
@@ -76,6 +91,26 @@ def _atomic_write(path: str, text: str):
 
 def _is_int(v) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
+
+
+def rest_until(tick: int) -> int | None:
+    """The view tick a rest begun at `tick` lasts to: the next 06:00. None outside the night (21:00 to 06:00)."""
+    day, t = divmod(tick, TICKS_PER_DAY)
+    if t >= REST_FROM:
+        return (day + 1) * TICKS_PER_DAY + REST_TO
+    if t < REST_TO:
+        return day * TICKS_PER_DAY + REST_TO
+    return None
+
+
+def disturbs(e: dict, aid: int) -> bool:
+    """Whether an event the resting inhabitant `aid` witnessed (as its tick message carries it) ends the rest."""
+    if e.get("kind") == "fire":
+        return True
+    if e.get("actor") == aid:
+        return e.get("kind") == "sick"
+    data = e.get("data") if isinstance(e.get("data"), dict) else {}
+    return e.get("kind") in REST_WAKE and any(data.get(k) == aid for k in REST_NAMES)
 
 
 class LiveRunner:
@@ -100,6 +135,9 @@ class LiveRunner:
         self.sim = self.run.sim
         self.intents: dict[str, dict] = {}  # intent id -> {status, tick, slot, act, event | reason}
         self.side_path = os.path.join(out, "runner.jsonl")
+        # The tick's thread and the server's both write the sidecar (a refused hello, a rest's end as an act arrives
+        # mid-tick): one line at a time
+        self.side_lock = threading.Lock()
         lines = []
         if os.path.exists(self.side_path):
             with open(self.side_path, "rb") as f:
@@ -147,14 +185,15 @@ class LiveRunner:
             self._side("calls", tick=tick, calls=out, by_role=role_stats(out))
 
     def _side(self, kind: str, sync: bool = False, **data):
-        wall = round(time.time(), 3)
-        act = data.get("act") or {}
-        if kind == "received" and act.get("action") == "say":  # script-voice: the click a held reply counts from
-            self.say_wall[act.get("target")] = wall
-        self.side.write(json.dumps({"wall": wall, "kind": kind, **data}, sort_keys=True) + "\n")
-        self.side.flush()
-        if sync:
-            os.fsync(self.side.fileno())
+        with self.side_lock:
+            wall = round(time.time(), 3)
+            act = data.get("act") or {}
+            if kind == "received" and act.get("action") == "say":  # script-voice: the click a held reply counts from
+                self.say_wall[act.get("target")] = wall
+            self.side.write(json.dumps({"wall": wall, "kind": kind, **data}, sort_keys=True) + "\n")
+            self.side.flush()
+            if sync:
+                os.fsync(self.side.fileno())
 
     def _reconcile(self, lines: list[bytes]):
         """Rebuild intent outcomes from the sidecar, and finish what a kill interrupted: an intent the
@@ -255,14 +294,16 @@ class LiveRunner:
     def _held(self) -> bool:
         return self._held_agent() is not None
 
-    def _internal(self, act: dict) -> None:
+    def _internal(self, act: dict, tick: int | None = None) -> None:
         """A player action the runner itself sends (an inhabitant's possess or release, an orphan's release),
-        through the same durable path as a client's intent. Its id starts with "~", which clients can't use."""
-        tick = self.sim.state["tick"]
+        through the same durable path as a client's intent. Its id starts with "~", which clients can't use.
+        `tick`: when it applies, the coming tick unless later (a possess after a release still to come)."""
+        now = self.sim.state["tick"]
+        tick = now if tick is None else tick
         iid = f"~{act['kind']}-{tick}-{len(self.run.player.get(tick, []))}"
         rec = {"status": "pending", "tick": tick, "slot": len(self.run.player.get(tick, [])), "act": act}
         self._side("received", sync=True, id=iid, client="runner", tick=tick, slot=rec["slot"], act=act,
-                   seen_tick=tick)
+                   seen_tick=now)
         self.intents[iid] = rec
         self._schedule(rec)
 
@@ -271,12 +312,14 @@ class LiveRunner:
         Returns why not, or None."""
         if not _is_int(agent) or not 0 <= agent < len(self.sim.state["agents"]):
             return "bad_agent"
-        held = self._held_agent()
+        held, since = self._held_from()
         if self.inhabitant is not None or (held is not None and (held != agent or self.orphan_at is None)):
             return "body_taken"
         self._side("inhabit", sync=True, client=client, agent=agent, claimed=held is not None)  # before the possess
         if held is None:
-            self._internal({"kind": "possess", "agent": agent})
+            # A release still to come (a leave whose tick a reopen re-runs: P2-A's resumed worlds) frees the body
+            # at its tick; the possess follows it there, never ahead of it while a body is still held.
+            self._internal({"kind": "possess", "agent": agent}, max(self.sim.state["tick"], since - 1))
         self.orphan_at = None
         self.inhabitant = {"client": client, "agent": agent}
         return None
@@ -855,8 +898,18 @@ class Hub:
     in the tick loop; a tick itself runs in a worker thread so the server keeps reading while it does."""
 
     def __init__(self, runner: LiveRunner, tps: float = 1.0, paused: bool = False, token: str | None = None,
-                 pull_min: float | None = PULL_MIN_S, narrator=None):
+                 pull_min: float | None = PULL_MIN_S, narrator=None, rest_tps: float | None = REST_TPS,
+                 hold: bool = False):
         self.runner, self.tps, self.paused, self.token = runner, tps, paused, token
+        # P2-A §3.1.6: the pace a night passes at while the inhabitant rests (None or 0: no rest, and the welcome
+        # offers none); the rest under way, {conn, agent, until, since}; and the pace of the coming tick's wait,
+        # which stamp() measures an act's time inside the tick by
+        self.rest_tps = rest_tps if rest_tps else None
+        self.rest: dict | None = None
+        self.pace = tps
+        # P2-A §3.1.2: --hold-until-inhabit. A paused world starts its clock at the first inhabitant it takes, and
+        # never holds again on its own (a reopened world ticks nobody's night unattended before the visitor's hello)
+        self.hold = hold and paused
         # E3 (plan/readable-world-spec.md): an inhabitant's act pulls the next tick forward, at least
         # pull_min seconds after the last one started, instead of waiting out the pace. None: never.
         self.pull_min, self.pull = pull_min, False
@@ -909,13 +962,16 @@ class Hub:
                         conn.close(err)
                         break
                     conn.scope = m.get("scope", "god")
-                elif m is None or m.get("type") not in ("intent", "control"):
-                    conn.send(msg("ack", id=None, status="rejected", reason="bad_message"))
-                    continue
-                elif self.stepping and conn.scope == "inhabitant" and conn.ready and m["type"] == "intent" \
-                        and m.get("verb") == "act":
-                    self._late(conn, m)
-                    continue
+                else:
+                    if m is None or m.get("type") not in ("intent", "control"):
+                        conn.send(msg("ack", id=None, status="rejected", reason="bad_message"))
+                        continue
+                    if m["type"] == "intent" and self.rest is not None and self.rest["conn"] is conn:
+                        self._rest_end("act")  # any act ends a rest, a late one too, before it is stamped
+                    if self.stepping and conn.scope == "inhabitant" and conn.ready and m["type"] == "intent" \
+                            and m.get("verb") == "act":
+                        self._late(conn, m)
+                        continue
                 self.inbox.append((conn, m))
                 self.wake.set()
         except (WSError, asyncio.IncompleteReadError, ConnectionError, OSError) as e:
@@ -923,6 +979,8 @@ class Hub:
         finally:
             conn.close()
             self.conns.discard(conn)
+            if self.rest is not None and self.rest["conn"] is conn:
+                self._rest_end("left")
             if conn.scope == "inhabitant":  # its body is released between ticks, like any intent
                 self.inbox.append((conn, {"type": "leave"}))
                 self.wake.set()
@@ -948,10 +1006,11 @@ class Hub:
         """time-1a (B2.1): f for an act arriving now, in SUBths of a tick: the real time since the last tick
         started over the pace, clamped below 1 (Steering 2026-11-23 19:03Z). An act for the coming tick
         arrives while the last one computes or in the wait after it, so f starts at the compute time over the
-        pace. 0 in a paused world, and before the first tick."""
+        pace. 0 in a paused world, and before the first tick. The pace is the one the coming tick's wait was
+        measured at (P2-A): an act that ends a rest is stamped on the rest's own pace."""
         if self.paused or self.last is None or self.loop is None:
             return 0
-        return max(0, min(int((self.loop.time() - self.last) * self.tps * SUB), SUB - 1))
+        return max(0, min(int((self.loop.time() - self.last) * self.pace * SUB), SUB - 1))
 
     def _early_scheduled(self, iid: str, ack: dict, evs: list):
         """From the tick's thread: an intent scheduled before the tick applied at its fixed point."""
@@ -994,6 +1053,8 @@ class Hub:
                         conn.close(why)
                         continue
                     conn.agent = m["agent"]
+                    if self.hold:
+                        self._unhold(conn)
                 self._welcome(conn, m.get("since", 0))
             elif t == "leave":
                 self.runner.leave(conn.name)
@@ -1015,7 +1076,12 @@ class Hub:
         if since > len(events):
             conn.close("bad_since")
             return
-        conn.send(self.runner.welcome(conn.scope, self.paused, self.tps))
+        w = self.runner.welcome(conn.scope, self.paused, self._pace())
+        if conn.scope == "inhabitant" and self.rest_tps is not None:
+            # P2-A §3.1.6: the rest op, offered: from 21:00 (`from`, a tick of the day) to 06:00 (`to`) at home, at
+            # `tps`. A client shows "Rest until morning" only where this is (an older server sends none)
+            w["rest"] = {"from": REST_FROM, "to": REST_TO, "tps": max(self.tps, self.rest_tps)}
+        conn.send(w)
         if conn.scope == "inhabitant":  # its own, the ones naming it and public ones; no co-presence history
             mine = [inhabitant.scrub(e, conn.agent, events) for e in event_dicts(events[since:])
                     if inhabitant.witnessed(e, conn.agent, set(), -1)]
@@ -1029,23 +1095,108 @@ class Hub:
 
     def _control(self, conn: Conn, m: dict):
         op, tps = m.get("op"), m.get("tps")
+        if op in ("rest", "wake") and conn.scope == "inhabitant" and self.rest_tps is not None:
+            self._rest_op(conn, op)  # P2-A: the inhabitant's one control; every other stays god-only
+            return
         if conn.scope != "god" or op not in ("pause", "run", "step", "speed") or \
                 (op == "speed" and not (isinstance(tps, (int, float)) and not isinstance(tps, bool) and 0.01 <= tps <= 1000)):
             conn.send(msg("error", reason="bad_control"))
             return
         if op == "pause":
             self.paused = True
+            self._rest_end("paused", gods=False)  # the status below tells the gods
         elif op == "run":
             self.paused = False
         elif op == "step":
             self.step_once = True
         else:
             self.tps = float(tps)
+        if op in ("pause", "run"):
+            self.hold = False  # a god's pause or run decides the clock from here; a speed or a step doesn't
         self.runner._side("control", client=conn.name, op=op, tps=self.tps)
-        status = json.dumps(msg("status", paused=self.paused, tps=self.tps, view_tick=self.runner.sim.state["tick"]))
+        status = json.dumps(self._status())
         for c in self.conns:
             if c.ready:
                 c.send(status)
+
+    def _pace(self) -> float:
+        """The ticks a second the world runs at now: its own, or a resting inhabitant's night pace if faster."""
+        return max(self.tps, self.rest_tps) if self.rest is not None else self.tps
+
+    def _status(self, **extra) -> dict:
+        return msg("status", paused=self.paused, tps=self._pace(), view_tick=self.runner.sim.state["tick"], **extra)
+
+    def _unhold(self, conn: Conn):
+        """--hold-until-inhabit: the first inhabitant the world takes starts its clock."""
+        self.hold, self.paused, self.last = False, False, None
+        self.runner._side("control", client=conn.name, op="run", tps=self.tps, why="inhabit")
+        status = json.dumps(self._status())
+        for c in self.conns:
+            if c.ready:
+                c.send(status)
+
+    def _rest_refusal(self, conn: Conn) -> str | None:
+        """Why the inhabitant on `conn` can't rest now (§3.1.6, in this order), or None."""
+        runner = self.runner
+        if self.paused:
+            return "paused"
+        if runner.inhabitant is None or runner.inhabitant["client"] != conn.name \
+                or runner._held_agent() != conn.agent:
+            return "no_body"
+        sim = runner.sim
+        a = sim.state["agents"][conn.agent]
+        if a["route"] is not None:
+            return "route"
+        if a["place"] != a["home"]:
+            return "away"
+        if rest_until(sim.state["tick"]) is None:
+            return "day"
+        if inhabitant.view(sim, conn.agent)["asks"]:
+            return "ask"
+        if any(c is conn for c in self.waiters.values()):
+            return "pending"
+        return None
+
+    def _rest_op(self, conn: Conn, op: str):
+        """P2-A §3.1.6: `rest` passes the night at the rest pace while the body stays at home, until 06:00 or
+        something ends it; `wake` ends it now. Pace only: no event and nothing in run.json, so a night rested
+        through writes the log a night waited through writes. The sidecar says when it began and ended."""
+        if op == "wake":
+            if self.rest is not None and self.rest["conn"] is conn:
+                self._rest_end("woken")
+            return  # nothing to wake from (a dawn already on its way): nothing to say
+        if self.rest is not None and self.rest["conn"] is conn:
+            conn.send(self._status(rest={"until": self.rest["until"]}))
+            return
+        why = self._rest_refusal(conn)
+        if why:
+            conn.send(msg("error", reason="cant_rest", why=why))
+            return
+        tick = self.runner.sim.state["tick"]
+        until = rest_until(tick)
+        self.rest = {"conn": conn, "agent": conn.agent, "until": until, "since": tick}
+        self.runner._side("rest", on=1, client=conn.name, agent=conn.agent, tick=tick, until=until,
+                          tps=self._pace())
+        status = json.dumps(self._status(rest={"until": until}))
+        for c in self.conns:
+            if c.ready and (c is conn or c.scope == "god"):
+                c.send(status)
+        self.wake.set()  # the coming tick's wait shortens to the night's pace at once
+
+    def _rest_end(self, why: str, gods: bool = True):
+        """The rest is over: dawn, an act (`handle`, before the act is stamped or joins a tick), a key (`wake`),
+        something that came to the body, a god's pause, or the inhabitant gone. The pace of the wait under way
+        stays as it was (stamp()); the next tick's is the world's own."""
+        if self.rest is None:
+            return
+        rest, self.rest = self.rest, None
+        self.runner._side("rest", on=0, client=rest["conn"].name, agent=rest["agent"],
+                          tick=self.runner.sim.state["tick"], why=why)
+        status = json.dumps(self._status(rest=None, why=why))
+        for c in self.conns:
+            if c.ready and (c is rest["conn"] or (gods and c.scope == "god")):
+                c.send(status)
+        self.wake.set()
 
     async def tick_loop(self):
         loop = self.loop = asyncio.get_running_loop()
@@ -1059,7 +1210,8 @@ class Hub:
                 self.last = None
                 continue
             last = self.last
-            wait = 0 if self.step_once or last is None else last + 1 / self.tps - loop.time()
+            self.pace = pace = self._pace()  # P2-A: a resting inhabitant's night passes at the rest pace
+            wait = 0 if self.step_once or last is None else last + 1 / pace - loop.time()
             if self.pull and self.pull_min is not None and last is not None:  # the player acted: don't wait out the pace
                 wait = min(wait, last + self.pull_min - loop.time())
             if wait > 0:  # a message is drained and the wait resumes, at the tps it now has: only time steps
@@ -1099,12 +1251,21 @@ class Hub:
             early, self.early = self.early, {}
             dicts = event_dicts(events)
             text = json.dumps(msg("tick", tick=tick, events=dicts, view=self.runner.view()))
+            disturbed = False
             for c in self.conns:
                 if c.ready and c.scope == "inhabitant":
                     sent = early.get(c, ())
-                    c.send(self.runner.inhabitant_tick(tick, [e for e in dicts if e["id"] not in sent], c.agent))
+                    out = self.runner.inhabitant_tick(tick, [e for e in dicts if e["id"] not in sent], c.agent)
+                    c.send(out)
+                    if self.rest is not None and self.rest["conn"] is c:
+                        disturbed = any(disturbs(e, c.agent) for e in out["events"])
                 elif c.ready:
                     c.send(text)
+            if self.rest is not None:  # after the tick message, so the client has what woke it first
+                if disturbed:
+                    self._rest_end("disturbed")
+                elif self.runner.sim.state["tick"] >= self.rest["until"]:
+                    self._rest_end("dawn")
             for ack in acks:
                 c = self.waiters.pop(ack["id"], None)
                 if c:
@@ -1196,9 +1357,11 @@ class ReplyHold:
 
 async def serve(runner: LiveRunner, host: str = "127.0.0.1", port: int = 8765, tps: float = 1.0,
                 paused: bool = False, started=None, token: str | None = None, pull_min: float | None = PULL_MIN_S,
-                narrator=None, reply_hold=None):
-    """Run the hub until cancelled. `started(port, hub)` is called once the socket listens."""
-    hub = Hub(runner, tps, paused, token, pull_min, narrator)
+                narrator=None, reply_hold=None, rest_tps: float | None = REST_TPS, hold: bool = False):
+    """Run the hub until cancelled. `started(port, hub)` is called once the socket listens. `hold`: start paused
+    and run from the first inhabitant's hello (--hold-until-inhabit); `rest_tps`: the night's pace for an
+    inhabitant who rests (None: no rest op)."""
+    hub = Hub(runner, tps, paused or hold, token, pull_min, narrator, rest_tps=rest_tps, hold=hold and not paused)
     hub.reply_hold = reply_hold
     server = await asyncio.start_server(hub.handle, host, port, limit=1 << 16)
     if started:
@@ -1399,6 +1562,12 @@ def parser():
                          "refused for a world that already exists")
     ap.add_argument("--tps", type=float, default=1.0, help="ticks per wall-clock second")
     ap.add_argument("--paused", action="store_true")
+    ap.add_argument("--hold-until-inhabit", action="store_true",
+                    help="start paused and run from the first inhabitant's hello, never pausing again on its own "
+                         "(a reopened hosted world ticks nothing unattended). Pace only: the log is the same")
+    ap.add_argument("--rest-tps", type=float, default=REST_TPS,
+                    help="the ticks a second a night passes at while the inhabitant rests at home, 21:00 to 06:00 "
+                         "(\"Rest until morning\"; the world's own --tps if faster). 0: no rest. Pace only")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--script-voice", action="store_true",
@@ -1433,6 +1602,8 @@ def main(argv=None):
     args.token = token_from(args.token, args.token_file)
     if args.start_tick is not None and args.start_tick < 0:
         raise SystemExit("--start-tick is a tick from 0 on")
+    if not 0 <= args.rest_tps <= 1000:  # nan too
+        raise SystemExit("--rest-tps is 0 (no rest) or a pace up to 1000 ticks a second")
     if args.start_tick is not None and os.path.exists(os.path.join(args.out, "events.jsonl")):
         raise SystemExit(f"{args.out} already holds a world; --start-tick applies to a new world")
     if args.token is None and args.host not in ("127.0.0.1", "localhost", "::1"):
@@ -1559,7 +1730,7 @@ def main(argv=None):
             print(f"stepped to tick {runner.sim.state['tick']}", file=sys.stderr, flush=True)
         asyncio.run(serve(runner, args.host, args.port, args.tps, args.paused, token=args.token,
                           pull_min=None if args.pull_min < 0 else args.pull_min, narrator=narrator,
-                          reply_hold=hold))
+                          reply_hold=hold, rest_tps=args.rest_tps or None, hold=args.hold_until_inhabit))
     except KeyboardInterrupt:
         pass
     finally:
