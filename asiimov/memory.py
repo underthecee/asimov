@@ -143,6 +143,8 @@ def schema_text(actions=None, answer: bool = False, move: bool = False, gives: b
                      'or replace it, "done" or "drop: why" to end it.')
             if agenda:
                 line += " Use aim_on only for a listed obligation. The aim ends when that side clears."
+                if any(x.startswith(("selling ", "buying ")) for x in agenda):  # sim_living.trade_said's templates
+                    line += " A listed trade ends once that good has changed hands between you that way."  # Engine 157 (F3b)
         first = "".join(f'"{k}":"{v}",' for k, v in states)
         return SCHEMA.replace(DELIBERATE_LINE, line.replace("{", "{" + first, 1) + meaning, 1) + ANSWER_NOTE
     if actions is None:
@@ -339,7 +341,8 @@ def recall_slot(agent, state, events, kind, view):
 # meeting the prompt showed three ways or telling today's acts as yesterday's. And "# Earlier" is shown in time order:
 # its lines are chosen as before (the most important and newest that fit), then listed oldest first.
 MEMORY_DAYS = {"days": 1}  # the stake as a world started with it records it (persist.start's `days`)
-STAMP = re.compile(r"- day (\d+) (\d\d:\d\d)(?= |$)")  # a remembered line's lead, "day N HH:MM" (own_acts.stamp)
+STAMP = re.compile(r"- day (\d+) (\d\d:\d\d(?:–\d\d:\d\d)?)(?= |$)")  # a remembered line's lead, "day N HH:MM"
+# (own_acts.stamp), or Engine 157's (F7) compacted talks', "day N HH:MM–HH:MM"
 TOLD_DAY = re.compile(r"- Day (\d+): ")  # a "# What I've been told" line's lead (claims.line)
 
 
@@ -378,10 +381,8 @@ def place_own(agent: dict, state: dict, own) -> tuple:
     known by its tick, and another note of that tick goes with it."""
     from .own_acts import OWN_SHOWN
     today = state["tick"] // TICKS_PER_DAY
-    notes = _today(agent, state)
-    ticks = list(agent.get("recent_ticks", []))
-    if len(ticks) != len(notes):  # a state from before 69: no note's tick is known
-        ticks = [None] * len(notes)
+    rows = _today_rows(agent, state)  # (a state from before 69: no note's tick is known, each None)
+    notes, ticks = [r for r, _ in rows], [t for _, t in rows]
     shown = _clip("# Today\n" + "\n".join(f"- {r}" for r in notes), SECTION_BUDGETS["recent"])
     body = shown.partition("\n")[2]
     m, kept = 0, ""
@@ -620,13 +621,55 @@ def render_intent(agent: dict, state: dict, named: bool = False) -> str:
 def _today(agent: dict, state: dict) -> list[str]:
     """The "# Today" notes. 69: a note made on another day than now (before midnight, read before the bedtime fold)
     leads with its day, "day N HH:MM ...", as Earlier's lines do; a bare HH:MM there read as later today (Steering
-    2026-12-05 18:45Z). A state from before 69 (no `recent_ticks`) shows its notes as they were."""
+    2026-12-05 18:45Z). A state from before 69 (no `recent_ticks`) shows its notes as they were. Engine 157 (F7):
+    a run of one talk's notes is one line (_today_rows)."""
+    return [r for r, _ in _today_rows(agent, state)]
+
+
+# Engine 157 (F7; plan 05 §1: repeated "HH:MM talked with X at P" notes were 32% of "# Today"'s tokens, 21 p50 and
+# 103 p95 of them freed by this): a run of consecutive notes of one day that say the same talk, as the engine wrote
+# them (Talk's "talked with NAME at PLACE"), is shown as one line, "HH:MM–HH:MM talked with NAME at PLACE (N times)",
+# from the first note's time to the last's. Render time only: agent["recent"], its ticks and the bedtime fold are
+# untouched, and a run of one is its note as it was. False is Engine 156's Today.
+TODAY_COMPACT = True
+TALKED = re.compile(r"(\d\d:\d\d) (talked with \S.*)$")  # the talk note's own lead and words (sim_talk.Talk._talk)
+
+
+def _today_rows(agent: dict, state: dict) -> list[tuple]:
+    """The "# Today" notes with the tick of each (None in a state from before 69, whose notes show as they were):
+    69's day leads, and Engine 157's (F7) runs of one talk compacted to one row, at the run's first tick."""
     ticks = agent.get("recent_ticks", [])
     if len(ticks) != len(agent["recent"]) or "tick" not in state:
-        return list(agent["recent"])
+        return [(r, None) for r in agent["recent"]]
+    rows = _compact_talks(list(zip(agent["recent"], ticks))) if TODAY_COMPACT else list(zip(agent["recent"], ticks))
     today = state["tick"] // TICKS_PER_DAY
-    return [r if at // TICKS_PER_DAY == today else f"day {at // TICKS_PER_DAY + claim_rules.FIRST_DAY} {r}"
-            for r, at in zip(agent["recent"], ticks)]
+    return [(r if at // TICKS_PER_DAY == today else f"day {at // TICKS_PER_DAY + claim_rules.FIRST_DAY} {r}", at)
+            for r, at in rows]
+
+
+def _compact_talks(rows: list) -> list:
+    """F7: (note, tick) rows with each run of consecutive same-day notes of one talk (TALKED, the same words after
+    the time) as one row, "HH:MM–HH:MM <words> (N times)", at the run's first tick. Every other note is as it was."""
+    out, run = [], []
+
+    def flush():
+        if len(run) == 1:
+            out.append(run[0][:2])
+        elif run:
+            out.append((f"{run[0][2]}–{run[-1][2]} {run[0][3]} ({len(run)} times)", run[0][1]))
+        run.clear()
+
+    for note, at in rows:
+        m = TALKED.match(note)  # lint: allow speech -- the engine's own talk note, regrouped for display only (F7)
+        if m is None:
+            flush()
+            out.append((note, at))
+            continue
+        if run and (run[-1][3] != m.group(2) or run[-1][1] // TICKS_PER_DAY != at // TICKS_PER_DAY):
+            flush()
+        run.append((note, at, m.group(1), m.group(2)))
+    flush()
+    return out
 
 
 CORE_HEADING = "# Core memories"

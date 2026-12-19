@@ -308,12 +308,13 @@ def test_worn_tool_memory_note_only_on_wear_not_daily_use(tmp_path):
     assert leg_farmer["recent"] == before_notes
 
 
-def test_compound_offer_guard_answer_note_budget_and_turn_hook_note(tmp_path):
-    p = I.interpret_prompt(
-        "Bane", "Rode", "Deal idea: my 3 wood for 1 hoe plus 3 coin. Fair?",
-        [], [], "Day 1, 08:00", ["plaza"], 8, deals=True,
-    )
-    assert 'use offers_sale or offers_trade with what="something else"' in p
+def test_compound_offer_guard_answer_note_budget_and_turn_hook_note(tmp_path, monkeypatch):
+    args = ("Bane", "Rode", "Deal idea: my 3 wood for 1 hoe plus 3 coin. Fair?", [], [], "Day 1, 08:00", ["plaza"], 8)
+    monkeypatch.setattr(I, "READ_PLUS", False)  # 152's guard, as 156 says it
+    assert 'use offers_sale or offers_trade with what="something else"' in I.interpret_prompt(*args, deals=True)
+    monkeypatch.setattr(I, "READ_PLUS", True)  # Engine 157 (P1-2, test_two_goods): a good for a good and some coin is
+    p = I.interpret_prompt(*args, deals=True)  # held, the coin as the trade's price
+    assert 'use offers_trade with that coin as price' in p and 'offers_trade with what="something else"' not in p
 
     for forbidden in ("tell", "gives", '"action"'):
         assert forbidden not in M.ANSWER_NOTE

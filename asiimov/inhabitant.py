@@ -10,6 +10,7 @@ from .sim import ANSWER_ACTS, OCCASION_TICKS, PERSON_STEPS, SUB, TALK_WHY, TICKS
 from .goods import EFFORT, GOODS, SOURCE_WORDS
 from .things import THINGS
 from .sim_base import WORKPLACE
+from . import sim_economy as _economy  # Engine 157's seam HELD_NO_AUTOSELL, read where it is used
 from .worldmap import REACH, SEE, near, place_at
 from .sim_living import shown as living_shown
 
@@ -301,6 +302,22 @@ def view(sim, aid: int) -> dict:
                    and sim._source_available(r, a, sim.working_at(r))]
             if can:
                 out["offer"]["work_at"] = can
+                # Engine 157 (P1-1): at a field plot (a source that gives no good), whom its work may be for (the
+                # act's `for`): its family and those it has met face to face (Claims._met_in_person: not someone it
+                # only knows of by hearsay), by id ("Work here, for NAME")
+                if any("good" not in rows[st["sources"]["list"][s]["kind"]] for s in can):
+                    whom = sorted(sim._met_in_person(a) - {aid})
+                    if whom:
+                        out["offer"]["work_for"] = whom
+    if not a["asleep"]:
+        # Engine 157 (P1-4): at the market, food over what the farmer's rule keeps (Economy._food_keep), which no rule
+        # sells for a held body: `[N]`, that surplus, which `sell_food` with no `count` sells ("Sell N surplus food?")
+        if _economy.HELD_NO_AUTOSELL and a["place"] == "market" and a["inv"]["food"] > sim._food_keep(a):
+            out["offer"]["sell_food"] = [a["inv"]["food"] - sim._food_keep(a)]
+        civic = st.get("stakes", {}).get("civic") or {}  # Engine 157: the key `civic`'s gift, at the plaza
+        if civic.get("gift") and a["place"] == "plaza" and (a["inv"]["coin"] > 0
+                                                            or "store" in st and a["inv"]["food"] > 0):
+            out["offer"]["give_chest"] = []
     if not a["asleep"]:  # deal-1: whom it can put an offer to: anyone awake in reach (the engine's limits say the rest)
         to = [o for o in near_ids(sim, aid) if not agents[o]["asleep"]]
         if to:

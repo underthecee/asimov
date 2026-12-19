@@ -273,7 +273,8 @@ def test_economy_grounds_goods_makers_roles_and_fits_budgets(tmp_path):
         v = sim._view(a, occ)
         v["offer"] = sim._offer(a, v)
         _, counts = assemble_prompt(a, sim.state, "deliberate", sim._situation(a, v, "deliberate"))
-        assert counts["situation"] <= SECTION_BUDGETS["situation_deliberate"] + 1
+        # Engine 157 (F8a): the season's sentence is past the budget by its size (Sim._situation gives it room)
+        assert counts["situation"] <= SECTION_BUDGETS["situation_deliberate"] + 1 + tokens(sim._season_said(a))
 
     # Also check split + work world (`woodcutter`, `hoe`/`axe`)
     pop = generate_population(1, 20)
@@ -386,7 +387,9 @@ def test_real_answer_prompt_carries_answer_note_within_budget(tmp_path):
     schema_sec = req.prompt.split("\n\n", 1)[0]
     now_sec = req.prompt[req.prompt.index("# Now (answer)"):]
     assert ANSWER_NOTE in schema_sec
-    assert len(now_sec) <= situation_budget("answer") * 4 + len(sim._goods_prices_line(other)) + 250  # free goods/relay/movement room
+    # free goods/relay/movement room, and (Engine 157, F8a) the season's sentence's
+    assert len(now_sec) <= situation_budget("answer") * 4 + len(sim._goods_prices_line(other)) + 250 \
+        + len(sim._season_said(other))
 
 
 # ---------------------------------------------------------------------------

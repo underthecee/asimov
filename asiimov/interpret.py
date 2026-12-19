@@ -60,6 +60,25 @@ def _also(legacy: bool) -> tuple:
     return () if legacy or ALSO is None else (ALSO_FIELD,)
 
 
+# Engine 157 (P1-2, plan 02 F22: "Would you take 4 coin and 1 food for it?" went unheld, since a deal reading held one
+# good a side; seam READ_PLUS, False for 156): a deal reading (deal mode, never a legacy one) also says a second good
+# of the speaker's own that the speaker hands over in the same deal (`plus_what`, `plus_count`), and on offers_trade
+# its `price` is the coin the listener adds besides `back_what` ("my 3 wood for 1 tool plus 3 coin"); "something else"
+# is kept for a deal the fields can't hold (three or more goods, or 150's purchase of two goods, whose sentence stays as
+# it was). A reading without the two fields (an older log, a stub) reads as none: interpret_read leaves them out of
+# the reading, as it does `also`.
+READ_PLUS = True
+PLUS_FIELDS = ("plus_what", "plus_count")
+PLUS_WHAT = (*(g for g in GOODS if g != "coin"), NO_PLACE)
+PLUS_COUNT = (*LEGACY_COUNT[:-1], NO_PLACE)
+
+
+def _plus(legacy: bool, deals: bool) -> tuple:
+    """The reading's two plus fields where this reading has them (READ_PLUS, read at call time): a deal-mode reading
+    only, never a legacy one."""
+    return PLUS_FIELDS if READ_PLUS and deals and not legacy else ()
+
+
 # the map's named places a line may name, in the words the prompt lists them by (contracts.PLAN_PLACES' keys)
 PLACE_WORDS = {"market": "the market", "plaza": "the plaza", "woods": "the woods", "field": "the field",
                "workshop": "the workshop"}
@@ -164,7 +183,8 @@ def interpret_prompt(speaker: str, listener: str, line: str, before: list, stand
                f'"Can I buy 1 tool?", "I\'ll give you 4 coin for 2 food", "2 coins for 1 wood?"); '
                f"offers_sale where {s} offers to sell food or a good of {s}'s own to {li} now "
                f'("Sell you 2 wood for 4 coin", "I\'ll sell you 1 remedy for 3 coin"); '
-               f"offers_trade where {s} offers to trade one good of {s}'s own for a different good of {li}'s now, with no coin "
+               f"offers_trade where {s} offers to trade one good of {s}'s own for a different good of {li}'s now, with no coin"
+               + (f" from {s} " if _plus(legacy, deal_mode) else " ") +
                f'("Trade 2 wood for 1 tool?", "I\'ll swap 1 apple for 1 remedy"). '
                f"Use asks only when {s} asks for something for nothing (no coin or trade good offered in return)."
                f' Asking for a price or what someone sells without naming a coin price or asking to buy right now'
@@ -175,8 +195,14 @@ def interpret_prompt(speaker: str, listener: str, line: str, before: list, stand
                f' (even if {s} says "Here is 6 coin" or "Take 4 coin for 1 food"): if {s} offers coin for one item now,'
                f' use offers_buy; if {s} names two or more different items in one purchase'
                f' ("4 coin for 1 food and 2 coin for 1 wood"), use offers_buy with what="something else";'
-               f' if {s} offers or asks for a mix of coin plus a good or two different goods in one deal'
-               f' ("my 3 wood for 1 tool plus 3 coin"), use offers_sale or offers_trade with what="something else".')
+               + (f' if {s} adds a second good of {s}\'s own to the same deal ("4 coin and 1 food for the hoe",'
+                  f' "my 2 wood and 1 food for 5 coin", "my 3 wood and 1 apple for 1 tool"), give it as plus_what and'
+                  f' plus_count; if {s} trades a good for a good of {li}\'s and some coin of {li}\'s too'
+                  f' ("my 3 wood for 1 tool plus 3 coin"), use offers_trade with that coin as price; use'
+                  f' what="something else" only for a deal these fields can\'t hold (three or more different goods).'
+                  if _plus(legacy, deal_mode) else
+                  f' if {s} offers or asks for a mix of coin plus a good or two different goods in one deal'
+                  f' ("my 3 wood for 1 tool plus 3 coin"), use offers_sale or offers_trade with what="something else".'))
         if INTERPRET_GIFT_GUARD:
             buy += (' Offering food or a good with nothing expected in return ("I have a remedy with me. Do you want it?",'
                     ' "Need some food?") is chat, or gives if handing it over now ("Here, have some bread"),'
@@ -219,6 +245,8 @@ def interpret_prompt(speaker: str, listener: str, line: str, before: list, stand
     also_tail = ALSO_RULE if _also(legacy) else ""
     deal_head = (f',"price":"{"|".join(DEAL_PRICE)}","back_what":"{"|".join(DEAL_BACK_WHAT)}",'
                  f'"back_count":"{"|".join(DEAL_BACK_COUNT)}"') if deal_mode else ""
+    plus = _plus(legacy, deal_mode)  # Engine 157 (P1-2): the two plus fields, after the deal's
+    deal_head += "".join(f',"{k}":"{"|".join(v)}"' for k, v in zip(plus, (PLUS_WHAT, PLUS_COUNT)))
     head = ('Reply with JSON only: {"quote":"<the words of the line that carry what it does>",'
             f'"act":"{"|".join(acts)}","by":"{"|".join(BY)}","what":"{"|".join(WHAT)}","count":"{"|".join(counts)}",'
             f'"where":"{"|".join(where)}","day":"{"|".join(DAY)}","hour":"0|1|...|23|not said",'
@@ -227,13 +255,21 @@ def interpret_prompt(speaker: str, listener: str, line: str, before: list, stand
     stands = "\n".join(f"- {s}" for s in standing) or "- Nothing."
     deal_by = (f" For offers_buy, {li} (the seller); for offers_sale and offers_trade, {s} (who hands over `what`)."
                if deal_mode else "")
-    deal_tail = (f"\nprice: for offers_buy or offers_sale only, the TOTAL coin offered or asked (1 to {MAX_COUNT}); "
+    deal_tail = ((f"\nprice: for offers_buy or offers_sale, the TOTAL coin offered or asked (1 to {MAX_COUNT}); for"
+                  f" offers_trade, the coin {li} adds besides back_what, {NO_PLACE} where {li} adds none; "
+                  if plus else
+                  f"\nprice: for offers_buy or offers_sale only, the TOTAL coin offered or asked (1 to {MAX_COUNT}); ") +
                  f'if {s} names a per-unit price ("2 coin each for 2 wood"), multiply by count to give the total; '
                  f'if no coin price is named ("can I buy a tool?"), use {NO_PLACE} — never copy the item count into price. '
                  f"{NO_PLACE} for every other act.\n"
                  f"back_what: for offers_trade only, the good {s} wants back from {li}; {NO_PLACE} for every other act.\n"
                  f"back_count: for offers_trade only, how many units of back_what {s} wants back (1 to 9); "
-                 f"{NO_PLACE} for every other act.\n"
+                 f"{NO_PLACE} for every other act.\n" +
+                 (f"plus_what: for offers_buy, offers_sale or offers_trade, a second good of {s}'s own that {s} hands"
+                  f" over in the same deal besides what (and besides the coin of offers_buy), never coin and never"
+                  f" what; {NO_PLACE} where there is none, and for every other act.\n"
+                  f"plus_count: how many units of plus_what {s} hands over (1 to 9); {NO_PLACE} where plus_what is"
+                  f" {NO_PLACE}.\n" if plus else "") +
                  f'In trade talk: use "answers" ONLY when "What stands between them now" lists an unanswered ask or quote; '
                  f"if nothing stands and {s} agrees to or proposes concrete buy, sale, or barter terms, use offers_buy, offers_sale, or offers_trade. "
                  f'Referring to something already handed over in the past ("I gave you 9 coin", "you already got 3") is tells or chat, never gives.') if deal_mode else ""
@@ -284,6 +320,7 @@ def _enums(where, legacy, deals=False):
             "answer": ANSWER, "sure": SURE}
     if deals and not legacy:
         base.update(price=DEAL_PRICE, back_what=DEAL_BACK_WHAT, back_count=DEAL_BACK_COUNT)
+    base.update(zip(_plus(legacy, deals), (PLUS_WHAT, PLUS_COUNT)))  # Engine 157 (P1-2)
     base.update({k: ALSO for k in _also(legacy)})
     return base
 
@@ -291,7 +328,7 @@ def _enums(where, legacy, deals=False):
 def interpret_schema(where: list[str], *, legacy=False, deals=False) -> dict:
     """The strict schema the reading is asked under: every field, in FIELDS' order, each a listed value."""
     enum = _enums(where, legacy, deals=deals)
-    fields = (*((*FIELDS, *DEAL_FIELDS) if deals and not legacy else FIELDS), *_also(legacy))
+    fields = (*((*FIELDS, *DEAL_FIELDS) if deals and not legacy else FIELDS), *_plus(legacy, deals), *_also(legacy))
     props = {k: ({"type": "string"} if k == "quote" else {"type": "string", "enum": list(enum[k])}) for k in fields}
     return {"type": "object", "properties": props, "required": list(fields), "additionalProperties": False}
 
@@ -370,7 +407,10 @@ def interpret_read(out, where: list[str], *, legacy=False, deals=False, line: st
         deals = False
     enum = _enums(where, legacy, deals=deals)
     fields = (*FIELDS, *DEAL_FIELDS) if deals and not legacy else FIELDS
-    fields = (*fields, *(k for k in _also(legacy) if k in out))  # Engine 154: a missing `also` reads as "nothing"
+    plus = tuple(k for k in _plus(legacy, deals) if k in out)  # Engine 157 (P1-2): missing plus fields read as none,
+    if plus not in ((), PLUS_FIELDS):  # but never one without the other
+        return None
+    fields = (*fields, *plus, *(k for k in _also(legacy) if k in out))  # Engine 154: a missing `also` reads as "nothing"
     if set(out) != set(fields):
         return None
     if any(not isinstance(out.get(k), str) for k in fields) or any(out[k] not in v for k, v in enum.items() if k in out):
@@ -381,7 +421,7 @@ def interpret_read(out, where: list[str], *, legacy=False, deals=False, line: st
     if INTERPRET_GIFT_GUARD and deals and not legacy and line is not None and read["act"] == "offers_sale" \
             and read["sure"] == "clear" and read.get(ALSO_FIELD) != "more" \
             and not _sale_cue(line):
-        read.update(act="chat", what="nothing", price=NO_PLACE)
+        read.update(act="chat", what="nothing", price=NO_PLACE, **{k: NO_PLACE for k in PLUS_FIELDS if k in read})
     return read
 
 

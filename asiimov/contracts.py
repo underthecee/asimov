@@ -78,6 +78,18 @@ LAST_HOUR = 6          # ticks before a clause falls due from which its errand o
 COUNTS = ("food", "coin")
 GIVE_GOOD = {"give_food": "food", "give_coin": "coin"}  # part B: the good a give hands over
 COUNT_MAX = 999
+# Engine 157 (seams, each patchable back to 156 in conftest's `no_engine_157`). LATER_GOODS (P1-2, plan 02 F22: "coin
+# now, wood later" had no reading): an offer's promised part (`later`) may hold the world's goods too (later_ok's
+# `goods`, the world's counts: Deals._counts), as a two-way side may. RECIPIENT_WALKS (P1-5, plan 02 F30: the player
+# waited at the plaza at 16:00 with the hoe and Ande never came, since only the one who owes walks): the one owed a
+# confirmed hand or come at a place and an hour means to be there by one keyed roll on its nature (_meet_due: a
+# `weighed` "as" "recipient", stream meet:), and if it does sets out as the one who owes does (_plan_go) and waits
+# its hour there; a body a player holds is never walked to be owed. MISSED_OTHER: a `missed` of a clause whose hour
+# has passed ("alone", "held", "sick") says where the other side was then and what it was doing (`other`). False for
+# 156.
+LATER_GOODS = True
+RECIPIENT_WALKS = True
+MISSED_OTHER = True
 # Phase 4 step 1 (key `cause`): what a `resolved` event may give as the cause of a villager's keeping or letting go
 # of a promise. "chose": its own turn's `keep`; by its rule (_keep_cause) "word" (it keeps it), "clash" (an earlier
 # promise of its own holds it elsewhere at that hour), "hungry" (it owes food, has none, is hungry, and it
@@ -204,12 +216,14 @@ def counts_ok(side, goods=COUNTS) -> bool:
         _is_int(v) and 1 <= v <= COUNT_MAX for v in side.values())
 
 
-def later_ok(later, ticks_per_day: int) -> bool:
+def later_ok(later, ticks_per_day: int, goods=COUNTS) -> bool:
     """Whether `later` is the promised part of an offer as an act may carry it: {"give": side, "want": side,
-    "due": tick}, the sides counts only and not both empty, the due time one of a day's SLOTS."""
+    "due": tick}, the sides counts only (of `goods`: food and coin, or Engine 157's (P1-2, LATER_GOODS) the world's
+    counts) and not both empty, the due time one of a day's SLOTS."""
     return (isinstance(later, dict) and set(later) == {"give", "want", "due"} and _is_int(later["due"])
             and later["due"] >= 0 and later["due"] % ticks_per_day in SLOTS
-            and counts_ok(later["give"]) and counts_ok(later["want"]) and bool(later["give"] or later["want"]))
+            and counts_ok(later["give"], goods) and counts_ok(later["want"], goods)
+            and bool(later["give"] or later["want"]))
 
 
 def due_words(due: int, ticks_per_day: int) -> str:
@@ -1843,7 +1857,7 @@ class Contracts:
                     del c["there"]
                     c["owed"] = 1
                     self._emit("missed", "rule", o["id"], {"contract": rec["id"], "clause": i, "to": c["to"],
-                                                           "due": None, "why": "alone"},
+                                                           "due": None, "why": "alone", **self._missed_other(c)},
                                [rec["id"]] + ([c["weighed"]] if "weighed" in c else []))
                     w = agents[c["to"]]
                     self._note(o["id"], f"waited for {w['name']} {x} with the {offer_side(c['what'])} I promised, and"
@@ -1868,7 +1882,8 @@ class Contracts:
                         c["at"] += TICKS_PER_DAY
                     self._emit("missed", "rule", o["id"], {"contract": rec["id"], "clause": i, "to": c["to"],
                                                            "due": c["due"], "why": why,
-                                                           **({"come": 1} if c["kind"] == "come" else {})}, [rec["id"]])
+                                                           **({"come": 1} if c["kind"] == "come" else {}),
+                                                           **self._missed_other(c)}, [rec["id"]])
                     continue
                 self._breach(rec, i)
 
@@ -2418,6 +2433,8 @@ class Contracts:
             self._agenda_put(a, grant, {"do": "seek", "target": b["id"], "left": min(rl["step_ticks"], max(1, c["due"] - tick)),
                                         "event": eid, "vow": [rec["id"], i]})
             return
+        if RECIPIENT_WALKS and self._meet_due(a):
+            return  # Engine 157 (P1-5): it sets out to be where it is owed something, at its hour
         if not cfg["vows"] or (grant := self._agenda_take(a, "mend_walk")) is None:
             return  # relay's mend walks need a relay stake and do not preempt a running override
         for m in self.state.get("contracts", {}).get("mending", []):
@@ -2431,29 +2448,75 @@ class Contracts:
             self._agenda_put(a, grant, {"do": "seek", "target": w["id"], "left": rl["step_ticks"], "event": eid, "mend": b.id})
             return
 
-    def _plan_go(self, a: dict, b: dict, rec: dict, i: int):
+    def _plan_go(self, a: dict, b: dict, rec: dict, i: int, recipient: bool = False) -> bool:
         """plans-1: `a` means to keep a come with a time. A tick before it has to leave to be there at `at`, it sets
         out: to the clause's place, where it stays until the clause is settled (a `go` step; Sim._progress meets
         the body there, _contracts_due settles an hour's wait alone), or, with no place, to wherever the body is (a
-        `seek`, as 67's). Its work and its day wait."""
+        `seek`, as 67's). Its work and its day wait. Engine 157 (P1-5, `recipient`): `a` is the one clause `i` is owed
+        to (`b` owes it) and means to be at its place at its hour (_meet_due): it sets out the same way, its
+        `deliver_due` and step "as" "recipient", the step citing its own roll, and waits there until the clause is
+        settled or its hour is over (_plan_met). Returns whether it set out."""
         from .worldmap import travel_ticks
         c, tick, places = rec["clauses"][i], self.state["tick"], self.map["places"]
         to = c.get("place") or self._dest(b)
         if tick < c["at"] - (travel_ticks(self._pos(a), places[to]["anchor"]) if to else 0) - 1:
-            return
+            return False
         if "place" not in c and (b["asleep"] or to is None):
-            return
+            return False
         grant = self._agenda_take(a, "vow_go") if "place" in c else self._agenda_take(a, "vow_walk")
         if grant is None:
-            return
+            return False
+        mark = {"as": "recipient"} if recipient else {}
         eid = self._emit("deliver_due", "rule", a["id"], {"to": b["id"], "contract": rec["id"], "clause": i,
-                                                         **({"place": c["place"]} if "place" in c else {})},
-                         [rec["id"], c["weighed"]])
+                                                         **({"place": c["place"]} if "place" in c else {}), **mark},
+                         [rec["id"], c["meet_weighed"] if recipient else c["weighed"]])
         left = max(1, c["due"] - tick + 2)
         step = ({"do": "go", "target": None, "place": c["place"], "arrived": 1, "event": eid, "left": left,
-                 "vow": [rec["id"], i]} if "place" in c else
+                 "vow": [rec["id"], i], **mark} if "place" in c else
                 {"do": "seek", "target": b["id"], "left": left, "event": eid, "vow": [rec["id"], i]})
         self._agenda_put(a, grant, step)
+        return True
+
+    def _meet_due(self, a: dict) -> bool:
+        """Engine 157 (P1-5, plan 02 F30; RECIPIENT_WALKS): the other side of a meeting. For each open `hand` or `come`
+        clause owed to `a` that names a place and an hour (`at`), in a contract the two confirmed (two-way's say-back:
+        `confirmed`), not yet past its due time, not owed with no due time, and not the player's half of a meeting
+        (`mine`: `a`'s own clause takes it there), whether `a` means to be there is one keyed roll on its nature, as
+        contract-1's keep roll is (_will, _keep_limit toward the one who owes), drawn the first tick this asks: a
+        `weighed` "as" "recipient" (stream meet:{a}:{contract}:{clause}, index the clause's `at`), held on the clause
+        (`meet_will`, `meet_weighed`). If it means to, it sets out a tick before it must leave to be there at `at`
+        (_plan_go). Returns whether it set out. A body a player holds, idle or not, is never walked here: where it
+        goes to be owed is its player's, as the player's half of a meeting is (plans-2a), so the rule never weighs it."""
+        if self._possessed(a):
+            return False
+        agents, tick = self.state["agents"], self.state["tick"]
+        for rec in self._contracts():
+            if "confirmed" not in self.events[rec["id"]].data:
+                continue
+            for i, c in enumerate(rec["clauses"]):
+                if c["to"] != a["id"] or c["state"] != "open" or c["kind"] not in ("hand", "come") \
+                        or "place" not in c or "at" not in c or c.get("mine") or c.get("owed") or tick > c["due"]:
+                    continue
+                b = agents[c["by"]]
+                if "meet_will" not in c:
+                    stream = f"meet:{a['id']}:{rec['id']}:{i}"
+                    roll, limit = self.rng.at(stream, c["at"], 0, 999), self._keep_limit(a, b)
+                    c["meet_will"] = 1 if roll < limit else 0
+                    c["meet_weighed"] = self._emit("weighed", "chance", a["id"], {
+                        "contract": rec["id"], "clause": i, "to": b["id"], "as": "recipient", "keeps": c["meet_will"],
+                        "stream": stream, "index": c["at"], "roll": roll, "limit": limit}, [rec["id"]])
+                if c["meet_will"] and self._plan_go(a, b, rec, i, recipient=True):
+                    return True
+        return False
+
+    def _missed_other(self, c: dict) -> dict:
+        """Engine 157 (P1-5, MISSED_OTHER): for a `missed`, where the other side of clause `c` (the one it is owed to)
+        was as its hour passed, and what it was doing: {"other": {"place", "activity"}}, the place None on the way
+        between places. Empty with MISSED_OTHER off."""
+        if not MISSED_OTHER:
+            return {}
+        w = self.state["agents"][c["to"]]
+        return {"other": {"place": w["place"], "activity": w["activity"]}}
 
     def _plan_met(self, a: dict, holder: dict) -> bool:
         """plans-1: `a` stands at its clause's place on its `go` step. With the one it promised there too and awake,
@@ -2463,6 +2526,8 @@ class Contracts:
         if c is None or c["state"] != "open":
             self._agenda_clear(a, "plan met")
             return True
+        if holder.get("as") == "recipient":  # Engine 157 (P1-5): the one owed waits out its hour there; the meeting
+            return False                      # is the one who owes it's (_contracts_due), and the clause's end ends this
         b = self.state["agents"][c["to"]]
         if a["place"] != c["place"] or b["asleep"] or not self._near(a, b):
             return False
@@ -2502,6 +2567,8 @@ class Contracts:
     def _vow_walk_failed(self, a: dict, holder: dict):
         """G2: a walk that ran out without reaching the body: a come's is tried again tomorrow; a mend's is spent."""
         from .sim import TICKS_PER_DAY
+        if holder.get("as") == "recipient":  # Engine 157 (P1-5): a wait for what it is owed marks nothing of the one
+            return                            # who owes it
         if holder.get("vow") is not None:
             rec = self._contract(holder["vow"][0])
             if rec is not None:

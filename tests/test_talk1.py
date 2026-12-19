@@ -459,7 +459,8 @@ def test_crowded_plaza_keeps_the_head():
         m = head.match(now)
         assert m and m.group(1) == r.kind, now[:200]
         assert (int(m.group(3)), int(m.group(4))) == (r.view["food"], r.view["coin"])
-        assert len(now) <= situation_budget(r.kind) * 4, (r.kind, len(now))
+        # Engine 157 (F8a): the season's sentence is past the budget by its size (Sim._situation gives it room)
+        assert len(now) <= situation_budget(r.kind) * 4 + len(sim._season_said(ag[r.agent_id])), (r.kind, len(now))
     ans = [r for r in reqs if r.kind == "answer" and r.agent_id == to]
     assert ans, "no answer request"
     now = ans[0].prompt[ans[0].prompt.index("# Now ("):]

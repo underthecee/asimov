@@ -135,7 +135,8 @@ It gets:
   "buy_good", "target": id}` buys one unit of their own good at its posted price, with no answer to wait for) and
   `take_remedy` (present, with `[]`, when the body is sick, has taken none this sickness and holds one). An `offer`
   act's `give` and `want` may count goods beside food and coin (`{"tools": 2}`): nothing wanted is a gift, anything
-  else is weighed by the villager's nature with a good at its posted price. `later` sides stay food and coin.
+  else is weighed by the villager's nature with a good at its posted price. `later` sides stay food and coin (until
+  Engine 157, below).
   Step 3a, only in a world whose goods have a stall (`--goods --goods-stall`): `prices` is what a unit of each good
   costs today, from its maker or at the stall, `{"wood": 1, "tools": 3, "remedy": 3}` (it moves with the stall's
   stock, up to 3 above the posted `price` in `welcome.world.goods`; `buy_good` and a good's worth in an offer use it);
@@ -203,6 +204,19 @@ It gets:
   8 signs, `[{event, tick, kind, word, with, family}]` (`kind` one of `kept`, `breach`, `mended`, `give_food`,
   `give_coin`; `word` `well` or `ill`; `with` the villager and `family` theirs), only from events the body took part
   in, never another's hidden regard.
+  Engine 157 (E2B; plan 02 F2, F24; blueprint §2.2), the player's own acts on its body. At a field plot `offer` gains
+  `work_for`, the ids of the body's family and of those it has met: `{"action": "work_at", "source": id, "for": id}`
+  works the plot for that villager ("Work here, for NAME"). Its receipt carries `for`, each unit is a `produce`
+  `{food, source, for}` that stays in the body's hands, and the one it is for, there and awake, notes it. No rule sells
+  a held body's food (the farmer's rule did): at the market, while it holds more than that rule keeps, `offer.sell_food`
+  is `[N]`, the surplus, and `{"action": "sell_food", "count": n}` sells n of it (no `count`: the N) at what the stall
+  pays a farmer, a `sell` `{food}` and a `receipt` `{food, coin}` (why "sold food", or "not at market", "nothing to
+  sell", "not that much"). In a world with the key `civic` and its gift, at the plaza `offer.give_chest` is `[]` while
+  the body holds coin (or food, where there is a village store): `{"action": "give_chest", "count": n, "what":
+  "coin"}` (1 coin by default; `"food"` for the store) is a `chest_gift` `{coin, chest}` or `{food, store}` and a
+  `receipt` `{what, count}` (why "gave to the village", or "not at plaza", "no coin to give", "no food to give", "not
+  offered"). `for` goes on `work_at` only, `count` on these two acts and `what` on `give_chest`. An offer's `later`
+  side may count the world's goods too (`{"wood": 1}`), beside food and coin.
   With deal-1: `offer.offer` lists who an offer can be put to (anyone awake and in reach), and, in a world
   that has things, each `present` entry and each `seen` entry in reach carries `carries`, what is in that
   villager's hands, `[{id, kind}]` (what an offer may ask them for).

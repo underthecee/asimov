@@ -301,7 +301,7 @@ def test_what_a_free_body_owed_before_it_was_taken_waits_for_the_player_past_the
     """contract-1: a delivery under way when the player takes the body waits for the player. With an hour, an idle
     body's own day hands it over once the hour is up; held free it never does, and at the due time it is owed at
     the next slot (`missed`, why "held"), which is no fault of the body's."""
-    from test_contracts import DUSK, NOON, check, of, pair, promise, put, record
+    from test_contracts import DUSK, NOON, bare_missed, check, of, pair, promise, put, record
     monkeypatch.setitem(S.HOLD, "free", 1)
     sim, me, t, _ = pair()
     con = of(put(sim, promise(t, give={"coin": 3}, theirs={"food": 1})), "contract")[0]
@@ -317,8 +317,8 @@ def test_what_a_free_body_owed_before_it_was_taken_waits_for_the_player_past_the
     evs = sim.events[n:]
     assert took is not None and DUSK - took > IDLE_TICKS and not of(evs, "breach", "kept", "handback")
     (miss,) = of(evs, "missed")
-    assert miss.actor == t["id"] and miss.data == {"contract": con.id, "clause": 1, "to": me["id"],
-                                                    "due": TICKS_PER_DAY + NOON, "why": "held"}
+    assert miss.actor == t["id"] and bare_missed(miss) == {"contract": con.id, "clause": 1, "to": me["id"],
+                                                            "due": TICKS_PER_DAY + NOON, "why": "held"}
     assert record(sim)["clauses"][1].get("misses", 0) == 0
 
 
