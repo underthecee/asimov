@@ -102,6 +102,8 @@ BREACH_HEARD = 100     # what a broken word costs its breaker with someone who h
 # their word (people say)" beside "Y paid me late" read to 32B as a wrong to the holder
 HEARD_BROKE = "{name} broke their word to {to} ({heard})"
 HEARD_LATE = "{name} broke their word to {to} and paid late ({heard})"
+# Engine 157 K2 (--standing): a kept word heard of (Contracts._heard_kept), named as a broken one is
+HEARD_KEPT = "{name} kept their word to {to} ({heard})"
 KINDS = {"hand": {"breach": "didn't hand over"},  # the clause kinds the engine understands
          "come": {"breach": "didn't come"}}  # G2: a villager's spoken promise to come to the player's body later
 # G2 (engine 67; Steering 2026-12-05 15:03Z, 15:14Z and 15:27Z, plan/contract-1-spec.md "G2"; read
@@ -945,7 +947,23 @@ class Contracts:
         cfg, affinity = self._contract_params(), t["relationships"].get(str(a["id"]), {}).get("affinity", 0)
         credit = _clamp(cfg["credit_base"] + affinity // 10, 10, 100)
         marked = f"broke:{a['id']}" in t["beliefs"] or f"late:{a['id']}" in t["beliefs"]
+        if not marked and self._vouched(t, a["id"]):  # Engine 157 K2: one `t` has heard kept its word
+            return min(100, credit * self._standing_stake()["vouch_credit"] // 100)
         return credit * cfg["heard_credit"] // 100 if marked else credit
+
+    def _vouched(self, t: dict, by: int) -> bool:
+        """Engine 157 K2 (--standing): whether `t` vouches for `by`: it holds that `by` kept its word (kept:, heard of:
+        _heard_kept) and neither that it broke one nor that it paid late. Then `by`'s credit with `t` (_credit) and its
+        plea's odds (_between_limit) are the stake's vouch_credit percent of what they were, capped."""
+        b = t["beliefs"]
+        return self._standing_stake() is not None and f"kept:{by}" in b and f"broke:{by}" not in b \
+            and f"late:{by}" not in b
+
+    def _unkept(self, x: dict, by: int):
+        """Engine 157 K2: `x` now holds that `by` broke its word, so no longer that `by` keeps it: kept: goes with its
+        cause wherever broke: is written (a heard breach, a first-hand one, a mend that leaves another standing)."""
+        x["beliefs"].pop(f"kept:{by}", None)
+        x["belief_causes"].pop(f"kept:{by}", None)
 
     def _contract_open(self, sp: dict, t: dict, off: dict, parents: list, did: int) -> int:
         """A yes to an offer with a promise in it: the record. Its now sides have just moved in `deal` `did`; what
@@ -1066,6 +1084,8 @@ class Contracts:
         limit = _clamp(cfg["between_base"] + y["traits"]["agreeableness"] // 2
                        + y["relationships"].get(str(x["id"]), {}).get("affinity", 0) // 4)
         marked = f"broke:{x['id']}" in y["beliefs"] or f"late:{x['id']}" in y["beliefs"]
+        if not marked and self._vouched(y, x["id"]):  # Engine 157 K2: one `y` has heard kept its word
+            return min(1000, limit * self._standing_stake()["vouch_credit"] // 100)
         return limit * cfg["heard_credit"] // 100 if marked else limit
 
     def _between_talk(self, a: dict, b: dict, tid: int):
@@ -1109,7 +1129,8 @@ class Contracts:
         else:
             stream = f"between:{y['id']}:{x['id']}"
             roll, limit = self.rng.at(stream, tick, 0, 999), self._between_limit(y, x)
-            data |= {"yes": int(roll < limit), "stream": stream, "index": tick, "roll": roll, "limit": limit}
+            data |= {"yes": int(roll < limit), "stream": stream, "index": tick, "roll": roll, "limit": limit,
+                     **({"vouch": 1} if self._vouched(y, x["id"]) else {})}  # Engine 157 K2: the limit was vouched up
         if data["yes"] and rule == "lend":
             y["inv"]["food"] -= T1_FOOD
             x["inv"]["food"] += T1_FOOD
@@ -1618,6 +1639,7 @@ class Contracts:
         if rest:  # the belief stands, on the latest of them
             w["beliefs"][f"broke:{o['id']}"] = f"{o['name']} broke their word to me"
             w["belief_causes"][f"broke:{o['id']}"] = rest[-1]
+            self._unkept(w, o["id"])  # Engine 157 K2: never both
         else:
             w["beliefs"].pop(f"broke:{o['id']}", None), w["belief_causes"].pop(f"broke:{o['id']}", None)
         w["beliefs"][f"late:{o['id']}"] = f"{o['name']} paid me late"
@@ -1920,6 +1942,7 @@ class Contracts:
         key = f"broke:{o['id']}"
         w["beliefs"][key] = f"{o['name']} broke their word to me"
         w["belief_causes"][key] = bid
+        self._unkept(w, o["id"])  # Engine 157 K2: a first-hand breach ends a heard kept word too (blueprint §2.9 #2)
         what = VOW_WHAT if come else offer_side(terms)
         part = not come and left != {k: v for k, v in terms.items() if v}  # part B: gives paid part of it; what was left is said
         self._note(w["id"], f"{o['name']} promised to {self._plan_verb(c, 'me')} {due} and didn't"
@@ -2000,6 +2023,7 @@ class Contracts:
                 return
             x["beliefs"][key] = HEARD_BROKE.format(name=name, to=to, heard=heard)
             x["belief_causes"][key] = eid
+            self._unkept(x, by)  # Engine 157 K2: never both
             rr["affinity"], rr["cause"] = max(-1000, rr["affinity"] - BREACH_HEARD), eid
             return
         known = {h["origin"] for h in held if self.events[h["origin"]].kind == "breach"}
@@ -2009,6 +2033,27 @@ class Contracts:
         x["beliefs"][late] = HEARD_LATE.format(name=name, to=to, heard=heard)
         x["belief_causes"][late] = eid
         rr["affinity"], rr["cause"] = min(1000, rr["affinity"] + BREACH_HEARD // 2), eid
+
+    def _heard_kept(self, x: dict, c: dict, eid: int):
+        """Engine 157 K2 (--standing): `x` has just taken up claim `c`, that someone kept their word (kind kept or
+        kept_come), in event `eid` (a talk, or a `told`): relay-1's uptake (Sim._pass), as _heard_word is for a broken
+        one. Only a claim whose origin is a `kept` event counts, never the keeper hearing of itself, and once a keeper:
+        not while `x` holds that they kept it (kept:) or that they broke one (broke:; a breach heard or suffered later
+        takes kept: away, _unkept). `x` then holds that they keep their word (HEARD_KEPT, worded as HEARD_BROKE is), with
+        the hearing as its cause, and warms to them by the stake's kept_heard. No event of its own: the relay is it."""
+        st = self._standing_stake()
+        if st is None or self._contract_params() is None or c["by"] == x["id"] or self.events[c["origin"]].kind != "kept":
+            return
+        by, agents = c["by"], self.state["agents"]
+        key = f"kept:{by}"
+        if key in x["beliefs"] or f"broke:{by}" in x["beliefs"]:
+            return
+        heard = "people say" if c.get("hearsay") else f"heard from {agents[c['from']]['name']}"  # relay-4: no teller
+        to = "me" if c["to"] == x["id"] else agents[c["to"]]["name"] if c["hops"] <= 1 else "someone"
+        x["beliefs"][key] = HEARD_KEPT.format(name=agents[by]["name"], to=to, heard=heard)
+        x["belief_causes"][key] = eid
+        rr = self._rel(x, by)
+        rr["affinity"], rr["cause"] = min(1000, rr["affinity"] + st["kept_heard"]), eid
 
     # ------------------------------------------------------------------ G2: a promise to come, said face to face
     def _vows(self) -> bool:

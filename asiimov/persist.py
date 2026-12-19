@@ -22,7 +22,7 @@ from .events import Event, write_jsonl
 from .memory import MEMORY_DAYS, MEMORY_RECORDS, MEMORY_TODAY
 from .minds import ReplayMind
 from .params import generate_population
-from .sim import DEFAULT_STAKES, HOLD, MEET, TICKS_PER_DAY, Sim
+from .sim import CIVIC_ENDOW, DEFAULT_STAKES, HOLD, MEET, TICKS_PER_DAY, Sim
 from .sim_living import living_stake
 
 
@@ -102,6 +102,15 @@ def config(out: str) -> dict:
         return json.load(f)
 
 
+def civic_stake(pop: dict, civic: dict) -> dict:
+    """Engine 157 K1: the civic stake a new world records, its endowment a number: the one given, else
+    max(CIVIC_ENDOW floor, CIVIC_ENDOW a guard x the guards of the generated population). Genesis holds that number,
+    never the rule, so replay, twins and the Checker's shadow rebuild the same chest."""
+    floor, per = CIVIC_ENDOW
+    guards = sum(1 for p in pop["agents"] if p["role"] == "guard")
+    return {**json.loads(json.dumps(civic)), "endow": civic["endow"] if "endow" in civic else max(floor, per * guards)}
+
+
 def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dict | None = None,
           workers: int = 1, snapshot_every: int = TICKS_PER_DAY, days: int | None = None,
           mind_kind: str | None = None, talk: dict | None = None, things: dict | None = None,
@@ -110,7 +119,8 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
           hearsay: bool = False, between: bool = False, plans: bool = False,
           plans_mine: bool = False, plans_bring: bool = False, goods: dict | None = None,
           free: bool = False, stride: int = 0, living: dict | None = None, cause: bool = False,
-          memory_days: bool = False, memory_today: bool = False, memory_records: bool = False) -> Run:
+          memory_days: bool = False, memory_today: bool = False, memory_records: bool = False,
+          civic: dict | None = None, standing: dict | None = None, market: dict | None = None) -> Run:
     """Start a new world in `out`. Refuses a directory that already holds a log. `talk`: talk-1's parameters
     (sim.TALK_DEFAULTS) where they differ, recorded in genesis; a world without them is a default world.
     `things`: things-1's parameters (things.DEFAULTS), recorded in genesis; a world without them has no things.
@@ -148,7 +158,10 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
     (memory.place_own); a world without it is as before.
     `living`: living-1's stake, recorded in genesis: {"who": a number of villagers (0: everyone) or a
     list of ids, "triggers": "self" or "clock"} (sim_living.living_stake); villagers with turns of their own. A world
-    without it has none."""
+    without it has none.
+    Engine 157's keys, each recorded in genesis only when given (a world without them is as before): `civic` (K1,
+    sim.CIVIC; its `endow` resolved here on the generated population, civic_stake), `standing` (K2, sim.STANDING) and
+    `market` (K3, sim.MARKET); and `living`'s `aim_trade` (F3b), with its aim_on."""
     if free and not hold:
         raise ValueError("free is a part of the hold stake: start the world with hold too")
     if stride and not hold:
@@ -194,10 +207,13 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
            **({"things": things} if things else {}), **({"hold": hstake} if hold else {}),
            **({"relay": stake} if relay else {}), **({"contracts": cstake} if contracts else {}),
            **({"meet": MEET} if meet else {}), **({"goods": goods} if goods else {}),
-           **({"living": living} if living is not None else {}), **({"memory": mstake} if mstake else {})}
+           **({"living": living} if living is not None else {}), **({"memory": mstake} if mstake else {}),
+           **({"civic": civic} if civic is not None else {}), **({"standing": standing} if standing is not None else {}),
+           **({"market": market} if market is not None else {})}
     _atomic_write(os.path.join(out, "run.json"), json.dumps(cfg, indent=1))
     pop = None
-    if talk or things or hold or relay or contracts or meet or goods or living is not None or mstake:
+    keyed = civic is not None or standing is not None or market is not None  # Engine 157
+    if talk or things or hold or relay or contracts or meet or goods or living is not None or mstake or keyed:
         pop = generate_population(seed, agents)
         pop["stakes"] = {**json.loads(json.dumps(DEFAULT_STAKES)), **({"talk": dict(talk)} if talk else {}),
                          **({"things": json.loads(json.dumps(things))} if things else {}),
@@ -209,9 +225,13 @@ def start(out: str, seed: int, agents: int, mind, order: str = "id", player: dic
                          **({"living": living_stake(pop, seed, living.get("who", 0), living.get("triggers", "self"), living.get("feel", True),
                                                        bool(living.get("aim_on")), bool(living.get("persistence")),
                                                        plan_steps=bool(living.get("plan_steps")),
-                                                       proactive=bool(living.get("proactive")))}
+                                                       proactive=bool(living.get("proactive")),
+                                                       aim_trade=bool(living.get("aim_trade")))}
                             if living is not None else {}),
-                         **({"memory": dict(mstake)} if mstake else {})}
+                         **({"memory": dict(mstake)} if mstake else {}),
+                         **({"civic": civic_stake(pop, civic)} if civic is not None else {}),
+                         **({"standing": dict(standing)} if standing is not None else {}),
+                         **({"market": dict(market)} if market is not None else {})}
     run = Run(out, Sim(seed, agents, mind, genesis=pop, order=order, workers=workers), player, 0, 0, snapshot_every,
               days)
     run._append()

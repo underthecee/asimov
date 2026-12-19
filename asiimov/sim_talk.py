@@ -974,6 +974,8 @@ class Talk:
         b["inv"][what] += n
         rid = self._receipt(a, eid, do, True, "gave", extra={"to": b["id"], what: n},
                             parents=[*cites, *(self._price_cause() if what == "coin" else ())])  # cites: _buy_back's gift
+        if what == "food":
+            self._aid(b, a["id"], rid)  # Engine 157 K2: food to one in need moves its trust (standing only)
         r = self._met(b, a["id"])
         # one rule for every gift (_gift_warmth): 1 food, or a meal's price in coin, is worth the full 100
         r["affinity"] = min(1000, r["affinity"] + self._gift_warmth(n * self._price() if what == "food" else n))

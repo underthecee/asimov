@@ -268,6 +268,8 @@ class Claims:
         if took and c["k"] in ("broke", "late", "broke_come", "late_come"):  # contract-1 (R4 left this to (e)): a
             self._heard_word(x, new, eid)  # broken word heard of counts with the hearer, and so does hearing it was
             # made good; G2's promise to come is a word like any other (Review of #154)
+        elif took and c["k"] in ("kept", "kept_come") and self._standing_stake() is not None:
+            self._heard_kept(x, new, eid)  # Engine 157 K2: and so does a word kept, under standing
         if not hearsay:  # relay-4: hearsay passes in silence (no teller to voice it, no turn for the listener)
             self._voice_queue(y, x, c, eid)  # relay-2b: the pass is made; saying it aloud comes after, gates nothing
         return took

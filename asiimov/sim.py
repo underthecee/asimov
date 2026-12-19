@@ -461,6 +461,45 @@ ORDERS = ("id", "shuffle")  # id: low ids go first (the original behavior); shuf
 # meet-1 (Steering 2026-12-08 00:03Z): the `meet` stake, recorded in genesis only when a world is started with it.
 # work: a villager at work in a place that isn't its home may be drawn for talk (Sim._meet_work).
 MEET = {"work": 1}
+# Engine 157 (plan/aorangi-progression-and-refinement.md §3): three keyed stakes, each recorded in genesis only when a
+# world is started with it (as `meet` is), with resolved integers only, and off in CORE_V2 and SANDBOX.
+# civic (K1): the chest opens at `endow` (CIVIC_ENDOW: max(400, 36 a guard of the generated population), resolved by
+# persist.start and written into genesis as a number) and pays the guards' bench wage (`watch`, Economy._wage); alms
+# and the granary spend only what it holds above `float`; the granary (state["store"]) buys the night's rot off the
+# stall up to `granary.days` of the village's meals, and feeds an unfed child or elder (`kin`) and a buyer the stall
+# can't (`alms`, within the alms stake's per_day); `gift`: the player's give_chest at the plaza (E2B).
+CIVIC = {"float": 60, "granary": {"days": 1, "kin": 1, "alms": 1}, "watch": 1, "gift": 1}
+CIVIC_ENDOW = (400, 36)  # (floor, coin a guard)
+# standing (K2): a kept word heard of (Contracts._heard_kept) warms its hearer by `kept_heard`; a lender that holds it
+# (kept:, and neither broke: nor late:) gives `vouch_credit` percent of the credit (_credit, _between_limit); a gift of
+# food or a remedy to one at hunger `aid_need` or more, or sick, moves its trust once a giver a day (Living._aid).
+STANDING = {"kept_heard": 25, "vouch_credit": 125, "aid_need": 600}
+# market (K3): a trader's bench wage is gone; each meal sold pays `commission` coin to the traders on duty at the
+# tick's start (Economy._commission).
+MARKET = {"commission": 2}
+
+
+def keyed_check(stakes: dict) -> str | None:
+    """Why a world's civic, standing or market stake (Engine 157) can't be its own, or None."""
+    def whole(v, hi=None):
+        return _is_int(v) and v >= 0 and (hi is None or v <= hi)
+    c = stakes.get("civic")
+    if c is not None and not (
+            isinstance(c, dict) and set(c) == {*CIVIC, "endow"} and isinstance(c["granary"], dict)
+            and set(c["granary"]) == set(CIVIC["granary"]) and whole(c["float"]) and whole(c["endow"])
+            and whole(c["watch"], 1) and whole(c["gift"], 1) and whole(c["granary"]["days"])
+            and whole(c["granary"]["kin"], 1) and whole(c["granary"]["alms"], 1)):
+        return ("civic: float, endow and granary days are whole numbers; watch, gift and granary kin and alms 0 or 1 "
+                f"(keys {sorted({*CIVIC, 'endow'})}, granary {sorted(CIVIC['granary'])})")
+    s = stakes.get("standing")
+    if s is not None and not (isinstance(s, dict) and set(s) == set(STANDING) and all(whole(v) for v in s.values())):
+        return f"standing: {sorted(STANDING)} are whole numbers"
+    m = stakes.get("market")
+    if m is not None and not (isinstance(m, dict) and set(m) == set(MARKET) and whole(m["commission"])):
+        return "market: commission is a whole number of coin a meal"
+    return None
+
+
 DEFAULT_STAKES = {
     # tithe-1: at midnight every adult gives the village chest TITHE_RATE% of the coin it carries above
     # TITHE_FREE; at the day's end the chest spends what it holds above CHEST_RESERVE on the village, and that
@@ -571,7 +610,12 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         pop = assign_jobs(pop, self.rng.at)  # make-work-real: the work key's new trades, by their own keyed draws
         self.state = {"tick": 0, "market_food": OPENING_FOOD, "families": pop["families"], "agents": []}
         if pop["stakes"]:  # a world with every stake off keeps engine 17's state, hashes included
-            self.state.update({"stakes": json.loads(json.dumps(pop["stakes"])), "chest": 0})
+            if why := keyed_check(pop["stakes"]):
+                raise ValueError(why)
+            civic = pop["stakes"].get("civic")  # Engine 157 K1: the chest opens at its endowment, the granary empty
+            self.state.update({"stakes": json.loads(json.dumps(pop["stakes"])), "chest": civic["endow"] if civic else 0})
+            if civic is not None:
+                self.state["store"] = {"food": 0}
         talk = self._talk_params()
         if talk["consent"] not in CONSENTS or not (_is_int(talk["typed"]) and talk["typed"] in (0, 1)) \
                 or not _is_int(talk["hungry_at"]) or (talk["consent"] == "mind" and talk["typed"]):
@@ -685,6 +729,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         self._acted: set = set()  # this tick: bodies whose one act is taken
         self._occupancy: dict = {}  # this tick's arrivals by place, for a late act's view (E4)
         self._window = None  # time-1a: the tick whose scratch above is open for player actions (see _begin)
+        self._duty: list = []  # Engine 157 K3: the traders on duty as the open tick began (_begin; Economy._on_duty)
         self._taken: list = []  # the tick's player actions applied before its step ran (take)
         self._f = 0  # the latest f among the tick's player acts: they apply in order of t (B2.1)
         self._late = False  # time-1b: whether the act being applied joined a running tick at its fixed point
@@ -1661,6 +1706,9 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                 fold_records(self.state, self.events, self.state["tick"])
             self._window, self._taken, self._f = self.state["tick"], [], 0
             self._acts, self._branch, self._acted, self._spoken = {}, {}, set(), {}
+            # Engine 157 K3: who a meal sold this tick pays, as the tick stood before any of its acts (a take's or the
+            # step's), so the Checker recomputes it from the state before the step (blueprint §2.9 #6). Scratch, never kept
+            self._duty = self._on_duty() if self._market() is not None else []
 
     def step(self, player_actions=(), during=None):
         """One tick. A player act marked `late` (E4) arrived while the tick ran: it applies at the tick's
@@ -1807,6 +1855,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
             if not a["asleep"]:
                 self.metrics["activity"][(tick // TICKS_PER_DAY, self._hour())][a["activity"]] += 1
         if tick % TICKS_PER_DAY == TICKS_PER_DAY - 1:
+            self._granary_buy()  # Engine 157 K1: the chest buys the night's rot into the granary first (civic only)
             self._spoil()
             self._spend_chest()
             self._prune_sightings(tick)
@@ -2345,8 +2394,7 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
                         # worked until bed, so 30-40 of about 100 a day reached the market.
                         self._farmer_sells(a)
                 else:
-                    a["inv"]["coin"] += WORK_WAGE
-                    self._emit("produce", "rule", a["id"], {"coin": WORK_WAGE}, [a["plan_event"]])
+                    self._wage(a)  # the bench wage; Engine 157: the chest pays a guard's (civic), a trader has none (market)
         if step is not None:
             self._progress(a, author, step, holder)
 
