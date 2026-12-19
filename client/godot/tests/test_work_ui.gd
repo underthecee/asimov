@@ -329,8 +329,10 @@ func _work_for(gt) -> void:
 	var main_items := [{"label": "Cut wood from this tree (3 left)", "action": "work_at", "target": -1, "source": 7},
 			{"label": "Work this plot", "action": "work_at", "target": -1, "source": 3},
 			{"label": "Work this plot", "action": "work_at", "target": -1, "source": 4}]
-	check(e156 == main_items, "offer_items without work_for isn't main's: %s" % [e156])
-	check(WorkUI.offer_items(field.merged({"offer": {"work_at": [7, 3, 4], "work_for": []}}, true), tbl) == main_items,
+	check(e156 == main_items and WorkUI.offer_items(field, tbl, true) == main_items,
+			"offer_items without work_for isn't main's: %s" % [e156])
+	check(WorkUI.offer_items(field.merged({"offer": {"work_at": [7, 3, 4], "work_for": []}}, true), tbl) == main_items
+			and WorkUI.offer_items(field.merged({"offer": {"work_at": [7, 3, 4], "work_for": []}}, true), tbl, true) == main_items,
 			"an empty work_for added items")
 	check(WorkUI.work_for_items(field, tbl).is_empty() and WorkUI.work_for_people(field).is_empty() and WorkUI.work_for_ids(field).is_empty(),
 			"E156: work for someone without the offer")
@@ -341,7 +343,9 @@ func _work_for(gt) -> void:
 	var who := WorkUI.work_for_people(v)
 	check(who.map(func(p): return p["id"]) == [9, 5, 6], "kin first, then the nearest, three at most: %s" % [who])
 	check(who.map(func(p): return p["name"]) == ["Ana Kaor", "Rodelu Kaor", "Hemi Ora"], "the names: %s" % [who])
-	var items := WorkUI.offer_items(v, tbl)
+	check(WorkUI.offer_items(v, tbl) == main_items,
+			"default include_for=false keeps main's list even with offer.work_for: %s" % [WorkUI.offer_items(v, tbl)])
+	var items := WorkUI.offer_items(v, tbl, true)
 	check(items.size() == 6 and items.slice(0, 3) == main_items, "the E list's own items moved: %s" % [items])
 	var want := [{"label": "Work the field for Ana Kaor", "action": "work_at", "target": -1, "source": 3, "for": 9},
 			{"label": "Work the field for Rodelu Kaor", "action": "work_at", "target": -1, "source": 3, "for": 5},
@@ -370,34 +374,34 @@ func _work_for(gt) -> void:
 			"present": [{"id": 6, "name": "Hemi Ora", "pos": [11, 10]}, {"id": 6, "name": "Hemi Ora", "pos": [11, 10]},
 				{"id": 5, "name": "Rodelu Kaor", "pos": [10, 11]}, {"id": 30}],
 			"offer": {"work_at": [3], "work_for": [6, 5, 5, 8, 11, 30, "x", -1, null]}}, true)
-	var once := WorkUI.offer_items(twice, tbl)
+	var once := WorkUI.offer_items(twice, tbl, true)
 	check(once.map(func(it): return it.get("for", -1)) == [-1, 5, 6], "each once, only those named: %s" % [once])
 	check(WorkUI.work_for_ids(twice) == [6, 5, 8, 11, 30], "work_for_ids: %s" % [WorkUI.work_for_ids(twice)])
 
 	# only a source that yields food: a tree (its row names wood) gets none; a kind the table doesn't know gets none;
 	# no work_at offered at all: no items (the engine offers work_for only with one)
 	var trees := v.merged({"offer": {"work_at": [7], "work_for": [5, 6]}}, true)
-	check(WorkUI.offer_items(trees, tbl).map(func(it): return it.has("for")) == [false], "a tree got work-for items: %s" % [WorkUI.offer_items(trees, tbl)])
+	check(WorkUI.offer_items(trees, tbl, true).map(func(it): return it.has("for")) == [false], "a tree got work-for items: %s" % [WorkUI.offer_items(trees, tbl, true)])
 	check(not WorkUI.gives_food(tree, tbl) and WorkUI.gives_food(plot, tbl) and not WorkUI.gives_food({"kind": "quarry"}, tbl)
 			and not WorkUI.gives_food(plot, {}) and not WorkUI.gives_food({}, tbl), "gives_food")
-	check(WorkUI.offer_items(v, {}).filter(func(it): return it.has("for")).is_empty(), "work-for items without a table to say what a source gives")
-	check(WorkUI.offer_items(v.merged({"offer": {"work_for": [5, 6]}}, true), tbl).is_empty(), "work-for items with no work_at")
+	check(WorkUI.offer_items(v, {}, true).filter(func(it): return it.has("for")).is_empty(), "work-for items without a table to say what a source gives")
+	check(WorkUI.offer_items(v.merged({"offer": {"work_for": [5, 6]}}, true), tbl, true).is_empty(), "work-for items with no work_at")
 	var later := v.merged({"offer": {"work_at": [7, 4, 3], "work_for": [5]}}, true)
 	check(WorkUI.work_for_items(later, tbl).map(func(it): return int(it["source"])) == [4], "not the first field plot in the offer's order")
 
 	# the engine's JSON: float ids and positions, int out
 	var jv: Dictionary = JSON.parse_string(JSON.stringify(v))
 	check(typeof(jv["offer"]["work_for"][0]) == TYPE_FLOAT, "JSON.parse_string should yield float ids")
-	var jitems := WorkUI.offer_items(jv, tbl)
+	var jitems := WorkUI.offer_items(jv, tbl, true)
 	check(jitems.slice(3) == want and jitems.slice(3).all(func(it): return typeof(it["for"]) == TYPE_INT and typeof(it["source"]) == TYPE_INT),
 			"work-for items from the engine's JSON: %s" % [jitems.slice(3)])
 
-	# the E list (Game.items): its work_at items, then the work-for ones, and no generic "work" beside them; the ids of
-	# work_for (and Engine 157's sell_food count) are never read as a person to act on
+	# the E list (Game.items): keeps work-for items off until C-EI routes `for` and opts in, and drops generic "work"
+	# beside work_at; the ids of work_for (and Engine 157's sell_food count) are never read as a person to act on
 	var e_list := Game.items(v.merged({"offer": {"work_at": [7, 3, 4], "work_for": [2, 5, 6, 9, 12, 30], "work": [], "sell_food": [5]}}, true),
 			6, {6: "Hemi Ora", 5: "Rodelu Kaor"}, -1, {}, gt, true, tbl)
 	var e_work := e_list.filter(func(x): return str(x["action"]) == "work_at")
-	check(e_work == main_items + want, "the E list's work items: %s" % [e_work])
+	check(e_work == main_items, "the E list showed work-for items before C-EI opted in: %s" % [e_work])
 	check(not e_list.any(func(x): return str(x["action"]) in ["work", "work_for", "sell_food"]),
 			"the E list kept generic work beside work_at, or made an act of work_for or sell_food: %s" % [e_list])
 

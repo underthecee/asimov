@@ -172,8 +172,10 @@ static func task_source(v: Dictionary, table: Dictionary, role: String, place: S
 	return best
 
 
-static func offer_items(v: Dictionary, table: Dictionary) -> Array:
+static func offer_items(v: Dictionary, table: Dictionary, include_for: bool = false) -> Array:
 	## E-list items for `view.offer.work_at`: [{label, action: "work_at", target: -1, source: sid}], in offer order.
+	## `include_for` defaults to false so work-for items stay off the E list until C-EI routes `for` through
+	## `act_args("work_at", ...)` and opts in.
 	var offer = v.get("offer", {})
 	if not (offer is Dictionary):
 		return []
@@ -192,7 +194,8 @@ static func offer_items(v: Dictionary, table: Dictionary) -> Array:
 		if s.has("stock"):
 			label += " (%d left)" % int(s["stock"])
 		out.append({"label": label, "action": "work_at", "target": -1, "source": sid})
-	out.append_array(work_for_items(v, table))  # Engine 157 (P1-1): after these, so none of them moves; [] on E156
+	if include_for:
+		out.append_array(work_for_items(v, table))  # Engine 157 (P1-1): after these, so none of them moves; [] on E156
 	return out
 
 
