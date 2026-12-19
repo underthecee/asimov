@@ -239,6 +239,78 @@ static func with_board(items: Array) -> Array:
 	return out.slice(0, 9)
 
 
+const REST_ITEM := "Rest until morning"  # P2-A (Wave D 02 §3.1.6): pace only; a held body stays awake at home through it
+const REST_LINE := "The night passes… (any key to stop)"
+const REST_DIM := 0.4  # the map drawn at 60% while the night passes
+
+
+static func rest_ok(v: Dictionary, me: Dictionary, offer: Dictionary, tpd := 144) -> bool:
+	## Whether E offers "Rest until morning": the world offers it (`offer`, welcome.rest; an older server sends none, so
+	## there is never a dead pick) and the body stands at its own home, on its way nowhere, between rest.from and rest.to
+	## (21:00 to 06:00), with no ask waiting on it. The server checks again, an act of yours still to land too, and says
+	## why not (cant_rest).
+	if offer.is_empty() or v.is_empty() or me.is_empty():
+		return false
+	if v.get("route") != null or str(v.get("place", "")) != str(me.get("home", "")):
+		return false
+	if v.get("asks") is Array and not (v["asks"] as Array).is_empty():
+		return false
+	var t := int(v.get("tick", 0)) % tpd
+	return t >= int(offer.get("from", 126)) or t < int(offer.get("to", 36))
+
+
+static func with_rest(items: Array) -> Array:
+	## The E list with "Rest until morning" last, out of the way of the place's own picks; once at most, on the nine.
+	if items.any(func(it): return str(it.get("action", "")) == "rest_night"):
+		return items.slice(0, 9)
+	var out := items.slice(0, 8)
+	out.append({"label": REST_ITEM, "action": "rest_night", "target": -1})
+	return out
+
+
+static func rest_end_line(why: String, evs: Array, me_id: int) -> String:
+	## The one line a rest's end gets (`evs`: the tick that ended it). Never "slept": the body was awake at home.
+	## Someone at the door when what came named you; a fire or your own sickness says itself in the chat already.
+	match why:
+		"dawn":
+			return "You rest until morning."
+		"disturbed":
+			for e in evs:
+				if str(e.get("kind", "")) == "fire" or (str(e.get("kind", "")) == "sick" and e.get("actor") != null and int(e["actor"]) == me_id):
+					return "You get up."
+			return "Someone is at your door."
+		"paused":
+			return "The world is paused."
+		"left":
+			return ""
+	return "You get up."  # woken (a key), act (something you did)
+
+
+static func rest_refusal_line(why: String) -> String:
+	## The server's cant_rest, in words.
+	match why:
+		"day":
+			return "You can rest from 21:00 until 06:00."
+		"away":
+			return "You can rest only at home."
+		"route":
+			return "Not while you're on your way somewhere."
+		"ask":
+			return "Someone is waiting on your answer."
+		"pending":
+			return "Wait for what you just did first."
+		"paused":
+			return "The world is paused."
+	return "You can't rest now."
+
+
+static func rest_key(ev: InputEvent) -> bool:
+	## A press that ends a rest: any key but a modifier alone (Cmd+Tab away is not getting up), or a click.
+	if ev is InputEventKey:
+		return ev.pressed and not ev.echo and not (ev.keycode in [KEY_SHIFT, KEY_CTRL, KEY_ALT, KEY_META, KEY_CAPSLOCK])
+	return ev is InputEventMouseButton and ev.pressed and ev.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]
+
+
 static func e_label(v: Dictionary) -> String:
 	## §1.5 #4: the keys' plate's word for E, by what the server offers here: "work" with a source in reach to work
 	## (offer.work_at), "stall" at the goods stall (view.stall), "take" with a thing in reach to pick up
