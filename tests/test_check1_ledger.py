@@ -1,19 +1,27 @@
-"""scripts/check1_ledger.py: check 1 (prompt vs ledger) on Engine 156, the sealed kit's rules plus E155/E156's.
+"""scripts/check1_ledger.py: check 1 (prompt vs ledger) on Engine 157, the sealed kit's rules plus E155 to E157's.
 
 The world tests run the tool as its users do: one world a subprocess, the kit's local fake model server ($0, no
 network beyond loopback), the sealed kit read and never written. One self-test world of each standing set must read
 0 contradictions, 0 unparsed and 0 unknown lines, replay identical, breach no invariant, and catch every
 contradiction it plants in real prompts: an aim's "since then" lied about, a fake maker, a bogus "between you", a
-"heard this already" from someone who never told it, a wrong "Here: N people". An existing world's log is read by
-replay too. The rest are fast: the kit is untouched, the tool's words of time are the engine's, the census owns every
-kind of line Engine 156 says and nothing new, and the hooks keep the engine's interpret signature and put every
-wrapper back.
+"heard this already" from someone who never told it, a wrong "Here: N people", a compacted talk row with a talk too
+many, a season a day off, a keep field in a turn about no promise. An existing world's log is read by replay too, and
+a world with Engine 157's keys (core-v2, civic, standing, market commission) is read by replay with a plant in every
+prompt: its kept words heard of, its commission, its lifetime lines and a promise turn's keep field. So are two
+worlds with a trade aim's row (aim_trade), a stand-in mind that names trade sides in its aims and a held body's civic
+acts: the trade sides a turn owes and an aim's end once its good moved, the reconnect turn, the feel blocks' days ago
+and four causes, a gift to the village and work for someone as notes and as the claims of those who saw or got it,
+the market's sale of food and the granary's meals. The rest are fast: the kit is untouched, the tool's words of time
+are the engine's, the census owns every kind of line Engine 157 says and nothing new, the season is owed from Engine
+157 on (a 156 log reads as it did), and the hooks keep the engine's interpret signature and put every wrapper back.
 """
+import collections
 import hashlib
 import importlib.util
 import inspect
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -46,8 +54,16 @@ def _sha(path):
 
 def _run(args, tmp, timeout=900):
     env = {**os.environ, "TMPDIR": str(tmp)}
-    return subprocess.run([sys.executable, "-I", str(TOOL), *args], cwd=ROOT, env=env, capture_output=True,
+    return subprocess.run([sys.executable, "-I", "-B", str(TOOL), *args], cwd=ROOT, env=env, capture_output=True,
                           text=True, timeout=timeout)
+
+
+def _sealed(T, name):
+    old = sys.dont_write_bytecode
+    try:
+        return T.load_kit_module(T.BASE_TOOL, name)
+    finally:
+        sys.dont_write_bytecode = old
 
 
 # ------------------------------------------------------------------------------------------------ the kit
@@ -98,7 +114,7 @@ def test_cut_out_takes_a_sentence_and_the_space_beside_it():
     assert T.cut_out("Only this. Then.", 0, len("Only this.")) == "Then."
 
 
-def test_the_census_owns_engine_156s_lines_and_nothing_new():
+def test_the_census_owns_engine_157s_lines_and_nothing_new():
     T = _tool()
     own = T.owner_of
     assert own("now", "Hunger 9/9.") == "state"
@@ -116,10 +132,46 @@ def test_the_census_owns_engine_156s_lines_and_nothing_new():
     assert own("head", "# What I mean to do") == "aims"
     assert own("head", "# Today's plan") == own("head", "# My intentions") == "state"  # read by this tool alone
     assert own("head", "# People I know") == "relnote"  # its affinities by state/, its tags and notes sealed
-    # an Engine 157 line, a section or an instruction no rule has taken: unknown until an entry takes it
+    # Engine 157's lines, and the E156-era ones first read with it, each owned by the rule that reads it
+    assert own("now", "Season: day 9 of 9 in the year; the harvest is in 9 days, then 9 days of winter (fields yield "
+                      "nothing); your share of the household's winter meals is 9.") == "season"
+    assert own("now", "Season: day 9 of 9 in the year.") == "season"
+    assert own("now", "At the market you get 9 X for each meal sold while you are at work there; there is no "
+                      "wage.") == "commission"
+    assert own("now", "N is here.") == "here"
+    assert own("now", "N, N are sick at home and the house has no remedies.") == "choose"
+    assert own("now", "That promise stands. says is what you say back to N, aloud, in one line.") == "tail"
+    assert own("act", "- keep: yes if you will keep the promise this turn is about, no if you will not.") == "keep"
+    assert own("act", T.TRADE_LINE) == own("act", T.TRADE_LINE + T.TRADE_TAIL) == "trade"  # F3b's trade-only line
+    assert own("act", "- aim_on: if that aim is about one of these, which one it is about; else none.") == "say"
+    assert own("now", "Why it is your turn: you last spoke with N at least a day ago.") == "life"  # reconnect
+    # a line, a section or an instruction no rule has taken: unknown until an entry takes it
     assert own("now", "Your goat is hungry.") is None
+    assert own("now", "Season of goats: day 9.") is None
     assert own("head", "# My goats") is None
     assert own("act", "- goat_who: the goat you feed now.") is None
+
+
+def test_the_season_is_read_against_the_year_and_owed_from_engine_157_on():
+    """F8a's sentence as the engine says it reads true and a day off is season/day; an Engine 157 economy line
+    without it is season/missing, and an older engine's owes none (a 156 log reads as it always did)."""
+    from asiimov.minds import StubMind
+    from asiimov.sim import Sim
+    T = _tool()
+    B = _sealed(T, "c1_sealed_season")
+    _, Modern, _ = T.make_classes(B)
+    sim = Sim(1, 2, StubMind())
+    body = sim._economy(sim.state["agents"][0])
+    m = re.search(r" Season: day 1 of [^.]*\.", body)
+    assert m, body
+    ctx = {"agent": 0, "kind": "turn", "tick": sim.state["tick"], "idx": len(sim.events)}
+    for engine, text, want in ((157, body, {}), (157, body[:m.start()] + body[m.end():], {"missing": 1}),
+                               (156, body[:m.start()] + body[m.end():], {}),
+                               (157, body.replace("Season: day 1 of", "Season: day 2 of"), {"day": 1})):
+        chk = Modern(B.Log(sim.events, sim.events[0], None))
+        chk.live, chk.engine = sim, engine
+        chk.season_check(0, text, ctx)
+        assert {s: n for (c, s), n in chk.count.items() if c == "season" and s != "lines"} == want, (engine, text)
 
 
 def test_the_hooks_keep_the_engines_interpret_signature_and_put_everything_back():
@@ -127,11 +179,7 @@ def test_the_hooks_keep_the_engines_interpret_signature_and_put_everything_back(
     from asiimov import memory as M, sim as S, sim_choose as CH, sim_interpret as SIN, sim_living as LV
     from asiimov import sim_talk as TK, sim_voice as V
     T = _tool()
-    old = sys.dont_write_bytecode
-    try:
-        B = T.load_kit_module(T.BASE_TOOL, "c1_sealed_under_test")
-    finally:
-        sys.dont_write_bytecode = old
+    B = _sealed(T, "c1_sealed_under_test")
     names = [(SIN.Interpret, "_interp_file"), (SIN.Interpret, "_interp_said"), (S.Sim, "__init__"),
              (S, "assemble_prompt"), (V, "assemble_prompt"), (CH, "assemble_prompt"), (S, "assemble_decide"),
              (TK, "assemble_decide"), (LV, "life_prompt")]
@@ -181,7 +229,8 @@ def test_the_rules_read_lines(selftest):
     """Each rule read real lines: a check that read nothing would pass on any engine."""
     for s in SETS:
         lines = selftest[0]["sets"][s]["lines"]
-        for cls in ("between", "makers", "tithe", "here", "heard", "state", "choose", "now", "note"):
+        for cls in ("between", "makers", "tithe", "here", "heard", "state", "choose", "now", "note",
+                    "compact", "season", "keep"):  # the last three: Engine 157's F7, F8a and every turn's keep field
             assert lines.get(cls, 0) > 0, (s, cls)
     for s in ("wants", "aimcomes"):  # the sets whose worlds hold aims
         assert selftest[0]["sets"][s]["lines"]["since"] > 0
@@ -212,7 +261,12 @@ def test_every_planted_contradiction_is_caught(selftest):
         "a wrong tithe": ("tithe/rate", "tithe/added", "tithe/dropped"),
         "a wrong state fact": ("state/hunger", "state/carry", "state/place", "state/family", "state/price"),
         "a wrong affinity, plan or intention": ("state/affinity", "state/plan", "state/intent"),
-        "a wrong choose fact": ("choose/holds", "choose/price"),
+        "a wrong choose fact": ("choose/holds", "choose/price", "choose/sick_names"),
+        "a compacted talk row lied about": ("compact/count", "compact/partner", "compact/last", "compact/day"),
+        "a wrong season": ("season/day", "season/share", "season/harvest", "season/dropped"),
+        "a keep field in a turn about no promise": ("keep/added",),
+        "a lifetime line where the world keeps none": ("lifetime/added",),
+        "an N is here. of one met face to face": ("here/fact_met",),
     }
     for what, fams in named.items():
         assert all(tried.get(f, 0) > 0 for f in fams), (what, {f: tried.get(f, 0) for f in fams})
@@ -222,7 +276,7 @@ def test_an_existing_world_is_read_by_replay(tmp_path):
     """--log: a log asiimov.run wrote, replayed with every prompt read (no model); a log cut short fails."""
     world = tmp_path / "world"
     env = {**os.environ, "TMPDIR": str(tmp_path)}
-    run = subprocess.run([sys.executable, "-m", "asiimov.run", "--agents", "12", "--days", "2", "--seed", "2",
+    run = subprocess.run([sys.executable, "-B", "-m", "asiimov.run", "--agents", "12", "--days", "2", "--seed", "2",
                           "--goods", "--goods-stall", "--living", "--living-triggers", "wants", "--contracts",
                           "--contracts-between", "--typed", "--sandbox", "--out", str(world)],
                          cwd=ROOT, env=env, capture_output=True, text=True, timeout=600)
@@ -238,17 +292,147 @@ def test_an_existing_world_is_read_by_replay(tmp_path):
     assert r.returncode == 1 and not st["passed"] and list(st["replay"])[0].startswith("differs")
 
 
+def test_a_world_with_engine_157s_keys_reads_clean_and_catches_every_plant(tmp_path):
+    """--log --mutate 1 on a world with Engine 157's keys (--core-v2 --civic --standing --market-commission), which
+    no standing set's world has: its kept words heard of (K2), a trader's commission (K3), the feel blocks' lifetime
+    lines (persistence) and a promise turn's keep field are read with the season and the compacted talk rows, none is
+    reported, and every contradiction planted in them, in every prompt, is caught."""
+    world = tmp_path / "world"
+    env = {**os.environ, "TMPDIR": str(tmp_path)}
+    run = subprocess.run([sys.executable, "-B", "-m", "asiimov.run", "--agents", "12", "--days", "3", "--seed", "31",
+                          "--core-v2", "--civic", "--standing", "--market-commission", "--out", str(world)],
+                         cwd=ROOT, env=env, capture_output=True, text=True, timeout=600)
+    assert run.returncode == 0, run.stderr[-2000:]
+    r = _run(["--log", str(world / "events.jsonl"), "--mutate", "1", "--json"], tmp_path)
+    st = json.loads(r.stdout)["sets"]["log"]
+    assert st["replay"] == {"identical": 1} and st["bad"] == {} and st["known"] == {}, st["bad"]
+    assert r.returncode == 0 and st["passed"]
+    for cls in ("kept", "commission", "lifetime", "keep", "season", "compact", "between", "since", "state"):
+        assert st["lines"].get(cls, 0) > 0, cls
+    T = _tool()
+    ours = {k: v for k, v in st["mutations"].items() if k.startswith(T.PLANTS)}
+    assert all(c == n for c, n in ours.values()), {k: (v, st["mutations_missed"].get(k)) for k, v in ours.items()
+                                                    if v[0] < v[1]}
+    for fam in ("kept/teller", "kept/victim", "kept/who", "kept/both", "commission/rate", "commission/dropped",
+                "commission/added", "lifetime/count", "lifetime/dropped", "lifetime/added", "keep/added",
+                "keep/dropped", "season/day", "season/share", "season/harvest", "season/dropped", "compact/count",
+                "compact/partner", "compact/last"):
+        assert ours.get(fam, (0, 0))[1] > 0, fam
+    assert all(f == 0 for f, _ in st["controls"].values()), st["controls"]
+
+
+# A $0 world for Engine 157's own lines (argv: out seed agents body days for, `for` -1 for one beside the body): a
+# stand-in mind that names a trade side in its aims, which StubMind never does, in a world with aim_trade; a held
+# body that gives the village chest 2 coin, then the store 1 food, works the field plot for a villager of another
+# household, hands them its food, sells food at the market and lets the body go.
+WORLD_157 = r'''
+import json, re, sys
+from asiimov import persist
+from asiimov.inhabitant import view
+from asiimov.minds import MindReply, StubMind
+from asiimov.world import core_v2_stakes
+
+
+class TradeMind(StubMind):
+    def decide(self, req):
+        r = super().decide(req)
+        side = req.kind == "turn" and next((x for x in req.view["life"].get("aim_on", ())
+                                            if x.startswith(("selling ", "buying "))), None)
+        out = json.loads(r.raw_output) if side else {}
+        if not side or out.get("aim_who", "nobody") != "nobody":
+            return r
+        m = re.match(r"^selling (.+?) ([a-z]+)$", side) or re.match(r"^buying [a-z]+ from (.+)$", side)
+        out.update(aim_who=m.group(1), aim="trade with them", aim_on=side)
+        return MindReply(json.dumps(out), r.model, r.sampling, r.finish_reason)
+
+
+out, (seed, agents, body, days, other) = sys.argv[1], map(int, sys.argv[2:7])
+run = persist.start(out, seed, agents, TradeMind(), "id", days=days,
+                    **core_v2_stakes(living_who=0, civic=True, standing=True, market_commission=True,
+                                     living_aim_trade=True))
+sim, step, t_work = run.sim, "possess", 0
+me = sim.state["agents"][body]
+fam = sim.state["families"][me["family"]]["members"]
+run.advance(48)
+while sim.state["tick"] < days * 144:
+    t, acts = sim.state["tick"], []
+    if step == "possess":
+        acts, step = [{"kind": "possess", "agent": body}], "plaza"
+    elif step == "plaza" and me["route"] is None:
+        if me["place"] == "plaza":
+            acts, step = [{"kind": "act", "action": "give_chest", "count": 2}], "food"
+        else:
+            acts = [{"kind": "act", "action": "go_to", "place": "plaza"}]
+    elif step == "food":
+        acts, step = [{"kind": "act", "action": "give_chest", "count": 1, "what": "food"}], "plot"
+    elif step == "plot":
+        plot = next(r for r in sim.state["sources"]["list"] if r["kind"] == "plot")
+        if plot["id"] in view(sim, body)["offer"].get("work_at", []):
+            if other < 0:
+                other = next((a["id"] for a in sim.state["agents"] if a["id"] not in fam and not a["asleep"]
+                              and sim._near(me, a)), next(a["id"] for a in sim.state["agents"] if a["id"] not in fam))
+            acts, step, t_work = [{"kind": "act", "action": "work_at", "source": plot["id"], "for": other}], "work", t
+        elif me["route"] is None:
+            acts = [{"kind": "act", "action": "walk", "to": plot["at"]}]
+    elif step == "work":
+        if sum(e.kind == "produce" and "for" in e.data for e in sim.events) >= 2 or t - t_work > 120:
+            acts, step = [{"kind": "act", "action": "give_food", "target": other}], "market"
+    elif step == "market" and me["route"] is None:
+        if me["place"] == "market":
+            acts, step = [{"kind": "act", "action": "sell_food", "count": 1}], "release"
+        else:
+            acts = [{"kind": "act", "action": "go_to", "place": "market"}]
+    elif step == "release":
+        acts, step = [{"kind": "release"}], "free"
+    run.player[t] = acts
+    run.advance(t + 1)
+run.finish()
+'''
+
+
+def test_engine_157s_own_lines_read_clean_and_every_plant_in_them_is_caught(tmp_path):
+    """--log --mutate 1 on two WORLD_157 worlds (between them, every line below is said): none of their lines is
+    reported, and every contradiction planted in them, in every prompt, is caught. Read: a turn's trade sides
+    (F3b) and an aim's end once its good moved (its note), the reconnect turn, a feel block's days ago and its four
+    causes (persistence), a gift to the village and work done for someone (the notes of who did it, the claims of
+    who saw or got it), the market's sale of food and a meal from the village granary (E2B, K1)."""
+    T = _tool()
+    env = {**os.environ, "TMPDIR": str(tmp_path)}
+    cover, tried = collections.Counter(), collections.Counter()
+    for seed, agents, days, other in ((6, 16, 6, -1), (4, 20, 5, 8)):
+        world, out = tmp_path / f"world{seed}", tmp_path / f"out{seed}"
+        run = subprocess.run([sys.executable, "-B", "-c", WORLD_157, str(world), str(seed), str(agents), "3",
+                              str(days), str(other)], cwd=ROOT, env=env, capture_output=True, text=True, timeout=600)
+        assert run.returncode == 0, run.stderr[-2000:]
+        r = _run(["--log", str(world / "events.jsonl"), "--mutate", "1", "--out", str(out), "--json"], tmp_path)
+        st = json.loads(r.stdout)["sets"]["log"]
+        assert st["replay"] == {"identical": 1} and st["bad"] == {} and st["known"] == {}, (seed, st["bad"])
+        assert r.returncode == 0 and st["passed"], seed
+        ours = {k: v for k, v in st["mutations"].items() if k.startswith(T.PLANTS)}
+        assert all(c == n for c, n in ours.values()), {k: (v, st["mutations_missed"].get(k)) for k, v in ours.items()
+                                                        if v[0] < v[1]}
+        assert all(f == 0 for f, _ in st["controls"].values()), st["controls"]
+        tried.update({k: n for k, (_, n) in ours.items()})
+        cover.update(json.loads((out / "worlds.jsonl").read_text().splitlines()[0])["cover"])
+    for k in ("trade/offered", "note/trade_settled", "note/trade_sold", "note/trade_bought", "life/want_reconnect",
+              "feel/days_ago", "feel/history", "claim/gave_chest", "claim/worked_for", "note/chest_gave",
+              "note/sold_food", "note/granary_kin", "note/worked_out", "note/worked_in"):
+        assert cover[k] > 0, k  # a rule that read nothing would pass on any engine
+    for fam in ("trade/turned", "trade/good", "trade/who", "trade/dropped", "trade/dropped_all", "trade/added",
+                "trade/tail", "trade/line", "note/trade_count", "note/trade_verb", "note/trade_who",
+                "life/reconnect_who", "feel/days_ago", "feel/history_dropped", "feel/history_when",
+                "note/civic_gift_count", "note/civic_gift_into", "note/civic_sold", "note/civic_worked_for",
+                "note/civic_worked_at", "note/civic_worked_by", "note/civic_granary", "claim/civic_seen",
+                "claim/civic_where"):
+        assert tried[fam] > 0, fam
+
+
 def test_decide_at_none_only_applies_to_decide_prompts():
     """known/decide_at_none only covers the decide prompt builder; non-decide 'You are at None.' fails state/place."""
     from asiimov.minds import StubMind
     from asiimov.sim import Sim
     T = _tool()
-    old = sys.dont_write_bytecode
-    sys.dont_write_bytecode = True
-    try:
-        B = T.load_kit_module(T.BASE_TOOL, "c1_sealed_decide_none")
-    finally:
-        sys.dont_write_bytecode = old
+    B = _sealed(T, "c1_sealed_decide_none")
     _, Modern, _ = T.make_classes(B)
     sim = Sim(1, 2, StubMind())
     sim.state["agents"][0]["place"] = None
