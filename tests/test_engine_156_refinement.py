@@ -141,6 +141,28 @@ def test_p0_1_vonenes_hoe_is_answered_honestly(tmp_path, says, held):
     "Alright, let's do it.",
     "That's fair, I'll pay it.",
     "No problem, we have a deal.",
+    "I will accept your offer.",
+    "I'll accept.",
+    "I'll gladly accept.",
+    "I'd accept that.",
+    "I would accept that.",
+    "No problem — we have a deal.",
+    "No problem: we have a deal.",
+    "No worries — I'll take it.",
+    "Never mind the price — it's a deal.",
+    "No problem - we have a deal.",
+    "Sounds good.",
+    "I agree.",
+    "Sold!",
+    "Done deal.",
+    "You've got it.",
+    "That works.",
+    "I'll take this.",
+    "I'll take 2.",
+    "I'll pay you 4 coin.",
+    "It's all yours.",
+    "The hoe's yours.",
+    "I'll sell you the hoe for 4 coin.",
 ])
 def test_p0_1_accepts_catches_ordinary_acceptances(says):
     assert L.accepts(says), says
@@ -154,9 +176,33 @@ def test_p0_1_accepts_catches_ordinary_acceptances(says):
     "Agreed? Not yet.",
     "No deal.",
     "I don't accept your offer.",
+    "I sell the hoe for 5 coin.",
+    "I won't accept your offer.",
+    "I can't accept that.",
+    "I don't agree.",
+    "I already sold it yesterday.",
+    "You've got it wrong.",
+    "It's not a done deal.",
+    "That never works.",
+    "He works at the field.",
+    "The hoe's not yours.",
 ])
 def test_p0_1_accepts_skips_negated_refusals(says):
     assert not L.accepts(says), says
+
+
+@pytest.mark.parametrize("says", [
+    "I will accept your offer.",
+    "No problem — we have a deal.",
+    "Sounds good.",
+])
+def test_p0_1_newly_caught_acceptances_are_guarded_on_unheld_turn(tmp_path, says):
+    line = PLAYTEST[0][0]
+    sim, me, other, ans, events, unheld, reply, m = _unheld_turn(tmp_path, line, {"says": says, "next": "stay"})
+    assert reply.data["held"] == "unheld" and reply.data.get("guard") == "accept"
+    assert reply.data["says"] == UNHELD_SAY["shape"]
+    assert not answer_violations(sim.events) and _engine_154_violations(sim.events) == []
+    _end_clean(sim)
 
 
 @pytest.mark.parametrize("line,says", PLAYTEST)

@@ -296,19 +296,19 @@ _CLAUSE_PIVOT = re.compile(r"\b(?:but|though|however|instead|yet)\b", re.I)
 ACCEPTS = re.compile(
     r"(?<![\w'])(?:"
     r"i'll\s+(?:gladly\s+|happily\s+|gratefully\s+)?take\s+"
-    r"(?:that|it|them|you\s+up\s+on\s+(?:it|that)|(?:\d+|one|two|three|four|five|six|a|an|the|your|some)\s+[a-z]+)"
-    r"|i'll\s+(?:gladly\s+|happily\s+|gratefully\s+)?(?:buy|pay)\s+"
-    r"(?:it|that|them|for\s+(?:it|that)|(?:\d+|one|two|three|four|five|six|a|an|the|your)\s+[a-z]+)"
-    r"|i\s+(?:gladly\s+|happily\s+|gratefully\s+)?accept(?![\w'])"
+    r"(?:that|this|these|those|it|them|you\s+up\s+on\s+(?:it|that)|(?:\d+|one|two|three|four|five|six)(?:\s+[a-z]+)?(?![\w'])|(?:a|an|the|your|some)\s+[a-z]+)"
+    r"|i'll\s+(?:gladly\s+|happily\s+|gratefully\s+)?(?:buy|pay(?:\s+you)?|sell(?:\s+you)?)\s+"
+    r"(?:it|that|this|them|for\s+(?:it|that)|(?:\d+|one|two|three|four|five|six)(?:\s+[a-z]+)?(?![\w'])|(?:a|an|the|my|your)\s+[a-z]+)"
+    r"|i(?:'ll|'d)?\s+(?:gladly\s+|happily\s+|gratefully\s+)?(?:accept|agree)(?![\w'])"
     r"|(?:it|that)(?:'s|\s+is)\s+a\s+deal"
     r"|(?:we|you)(?:'ve|\s+have)\s+(?:got\s+)?(?:yourself\s+)?a\s+deal"
-    r"|(?:^|(?<=[.!?;:,]\s)|(?<=[.!?;:,]))\s*deal\s*(?:[.!,;]|$)"
-    r"|(?:^|(?<=[.!?;:,]\s)|(?<=[.!?;:,]))\s*done\s*(?:[.!,;]|$)"
-    r"|(?:^|(?<=[.!?;:,]\s)|(?<=[.!?;:,]))\s*agreed\s*(?:[.!,;]|$)"
+    r"|(?:^|(?<=[.!?;:,\u2014\u2013]\s)|(?<=[.!?;:,\u2014\u2013]))\s*(?:deal|done|agreed|sold)\s*(?:[.!,;]|$)"
+    r"|done\s+deal(?![\w'])"
+    r"|you(?:'ve|\s+have)\s+got\s+it\s*(?:[.!,;:\u2014\u2013]|$)"
     r"|(?:it's|that's|we're|then\s+it's)\s+agreed(?![\w'])"
-    r"|sounds\s+(?:fair|good\s+to\s+me|like\s+a\s+(?:fair\s+)?deal)"
-    r"|(?:that\s+|it\s+)?works\s+for\s+me(?![\w'])"
-    r"|(?:it's|it\s+is|they're|they\s+are|(?:the|this|that)\s+[a-z]+\s+is)\s+yours(?![\w'])"
+    r"|sounds\s+(?:fair|good|fine|great|right|like\s+a\s+(?:fair\s+)?deal)(?![\w'])"
+    r"|(?:that\s+|it\s+)works(?:\s+for\s+me)?(?![\w'])|works\s+for\s+me(?![\w'])"
+    r"|(?:it's|it\s+is|they're|they\s+are|(?:the|this|that)\s+[a-z]+(?:'s|\s+is))\s+(?:all\s+)?yours(?![\w'])"
     r"|count\s+me\s+in(?![\w'])"
     r"|let's\s+do\s+(?:it|that)(?![\w'])"
     r"|here\s+you\s+(?:go|are)(?![\w'])"
@@ -323,7 +323,7 @@ def accepts(text) -> bool:
     contracted first ("I will take it" is "I'll take it"), skipping matches negated earlier in the same clause."""
     norm = unclip(text).strip()
     for m in ACCEPTS.finditer(norm):
-        before = re.split(r"[.!?;,]", norm[:m.start()])[-1]
+        before = re.split(r"[.!?;:,]|--|[\u2014\u2013]|\s+-\s+", norm[:m.start()])[-1]
         negs = list(_CLAUSE_NEG.finditer(before))
         if negs and not _CLAUSE_PIVOT.search(before[negs[-1].end():]):
             continue

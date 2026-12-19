@@ -339,7 +339,7 @@ def progress(sim, aid: int) -> dict:
         out["tithe"] = {"at": at, "coin": coin}
     if "chest" in st and a["place"] == "plaza" and a.get("route") is None:
         chest = {"coin": st["chest"]}
-        last_mid = (tick // TICKS_PER_DAY) * TICKS_PER_DAY
+        last_mid = ((tick - 1) // TICKS_PER_DAY) * TICKS_PER_DAY if tick > 0 else 0
         if last_mid > 0:
             tithed = 0
             for e in reversed(sim.events):

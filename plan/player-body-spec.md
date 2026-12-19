@@ -149,7 +149,7 @@ What an inhabitant gets, and nothing more (the server filters; the client is nev
   (the actions `_offer` allows now, with the people each may name), `cooldown_until`, `asks` (player-ask-1, below), `food_price` (the
   price in force, which every villager's prompt already states) and `intent` (its own villager's current
   intent: goal, steps as do and target, and the step it is on; null when it has none). Any field
-  added later needs a spec line. Bar 5 checks the keys against this list. Engine 156 adds four view-only reads
+  added later needs a spec line. Bar 5 checks the keys against this list. Engine 156 adds five view-only reads
   (plan/client-protocol.md has their shapes): `tithe` (the next midnight and what the chest would take of its coin
   now; in a world with a tithe), plaza-only `chest` when not en route (the village chest's coin and last midnight's
   tithes), `civic` (the year's calendar, without the chest balance) and `household` (its family's food,

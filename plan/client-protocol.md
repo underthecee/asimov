@@ -195,7 +195,7 @@ It gets:
   `max(0, coin - free) * rate_pct // 100`, 0 for a child or an elder), in a world with a tithe; plaza-only `chest`
   when standing at the plaza and not en route, `{coin, tithe_last?}` (the village chest's coin and, once a midnight
   has passed, last midnight's tithes); and, in a world with a year, `civic`, `{day_of_year, year_days, winter,
-  days_to_winter, harvest_day}` (no chest balance outside the plaza; the day of the year from 1; whether today is a
+  days_to_winter, harvest_day}` (the day of the year from 1; whether today is a
   winter day; the days to the next one, 0 on one; whether today is the harvest day, the last with a yield before
   winter) and `household`, `{food, winter_need, sick}` (the family's
   food, 3 meals a day for each member over the year's winter days, and the ids of the family's sick). Every view

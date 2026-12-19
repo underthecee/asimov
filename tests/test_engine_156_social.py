@@ -356,11 +356,28 @@ def test_the_view_reads_the_chest_the_calendar_the_household_and_the_standing(tm
     plaza_v = view(sim, 11)
     assert "chest" in plaza_v and plaza_v["chest"] == {"coin": st["chest"]} and "chest" not in plaza_v["civic"]
     a["place"], a["route"] = saved_place, saved_route
-    sim.run_until(TICKS_PER_DAY + 2)
+    # Midnight boundary: a view at tick X is built before tick X runs, so tithe_last sums only already-passed midnights.
+    sim.run_until(TICKS_PER_DAY)
     a["place"], a["route"] = "plaza", None
-    after_mid = view(sim, 11)
-    want_tithed = sum(e.data["coin"] for e in sim.events if e.tick == TICKS_PER_DAY and e.kind == "tithe")
-    assert after_mid["chest"] == {"coin": st["chest"], "tithe_last": want_tithed}
+    at_mid1 = view(sim, 11)
+    assert at_mid1["tithe"]["at"] == TICKS_PER_DAY and at_mid1["chest"] == {"coin": st["chest"]}
+    a["place"], a["route"] = saved_place, saved_route
+    sim.run_until(TICKS_PER_DAY + 1)
+    a["place"], a["route"] = "plaza", None
+    want_tithed_144 = sum(e.data["coin"] for e in sim.events if e.tick == TICKS_PER_DAY and e.kind == "tithe")
+    assert view(sim, 11)["chest"] == {"coin": st["chest"], "tithe_last": want_tithed_144}
+    a["place"], a["route"] = saved_place, saved_route
+    sim.run_until(2 * TICKS_PER_DAY)
+    a["place"], a["route"] = "plaza", None
+    at_mid2 = view(sim, 11)
+    assert at_mid2["tithe"]["at"] == 2 * TICKS_PER_DAY
+    assert at_mid2["chest"] == {"coin": st["chest"], "tithe_last": want_tithed_144}
+    a["place"], a["route"] = saved_place, saved_route
+    sim.run_until(2 * TICKS_PER_DAY + 1)
+    a["place"], a["route"] = "plaza", None
+    want_tithed_288 = sum(e.data["coin"] for e in sim.events if e.tick == 2 * TICKS_PER_DAY and e.kind == "tithe")
+    assert view(sim, 11)["chest"] == {"coin": st["chest"], "tithe_last": want_tithed_288}
+    a["place"], a["route"] = saved_place, saved_route
     plain = S.Sim(3, 20, StubMind())  # the rule passes over a child or an elder, whatever it carries
     young = next(b for b in plain.state["agents"] if b["role"] in ("child", "elder"))
     young["inv"]["coin"] = 50  # (a test's shortcut: the view reads it as it stands)
