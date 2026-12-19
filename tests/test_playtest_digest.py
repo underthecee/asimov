@@ -283,3 +283,365 @@ def test_refuses_case_variant_output_inside_run_dir(tmp_path):
         assert ev.read_text(encoding="utf-8") == orig
     assert pd._inside(str(run / "sub" / "x.md"), str(run))
     assert not pd._inside(str(tmp_path / "rundir-other" / "x.md"), str(run))
+
+
+def test_an_older_log_has_no_honesty_civic_or_rest_section(tmp_path):
+    """The legacy session above has none of the new events (its breach and mend are older than them), so its digest
+    carries no honesty, civic or rest part, in Markdown or in JSON, and the JSON keeps its keys in their order."""
+    run = tmp_path / "run"
+    run.mkdir()
+    _world(run)
+    r = _run(run)
+    assert r.returncode == 0, r.stderr
+    assert "Honesty" not in r.stdout and "### Civic" not in r.stdout and "### Rest" not in r.stdout
+    assert [x for x in r.stdout.splitlines() if x.startswith("## ")] == [
+        "## Session overview", "## Timing", "## Moments", "## Could-nots", "## Replay & clip"]
+    d = json.loads(_run(run, "--json").stdout)
+    assert list(d) == ["run_dir", "overview", "sessions", "timing", "could_nots", "commands"]
+
+
+# ---------------------------------------------------------------------- Engines 155-157 and Wave F
+SECRETS = ("SECRETWHY", "SECRETNOTE", "43210", "98765", "77777", "49382")  # a breach's and a mend's reckoning
+WORLD_AGENTS = [("Ada", "farmer"), ("Bo", "trader"), ("Cy", "guard"), ("Di", "healer"), ("Eli", "child"),
+                ("Fen", "trader")]
+
+
+def _world157(tmp_path):
+    """Bo (#1) held for ticks 10-300, then Cy (#2) from 310 until the log stops (a crash: no release, no end, a torn
+    last line). Lines that held nothing, an engine-guarded reply, a say-back that ran out, work done for another,
+    the watch paid from the chest (twice below the wage), granary buys and meals, gifts, the chest's upkeep, a
+    commission, a promise missed for each why and then broken and made good (with its reckoning, which must never
+    show), and the runner's rests, each way one can end, with one still open."""
+    events = []
+
+    def ev(tick, kind, actor, data, parents=(), origin="rule"):
+        events.append({"id": len(events), "tick": tick, "kind": kind, "origin": origin, "actor": actor,
+                       "data": data, "parents": list(parents), "mind": None})
+        return len(events) - 1
+
+    ev(0, "genesis", None, {"engine": "157", "seed": 9, "order": "id", "ticks_per_day": 144, "map": {},
+                            "population": {"agents": [{"id": i, "name": n, "role": r}
+                                                      for i, (n, r) in enumerate(WORLD_AGENTS)],
+                                           "families": [{"id": 0, "surname": "Arden", "members": [0, 1, 2, 3, 4, 5]}],
+                                           "stakes": {"civic": {"float": 60}, "market": {"commission": 2}}}},
+       origin="chance")
+    hold = ev(10, "possess", 1, {"agent": 1}, origin="player")
+    ids = {}
+
+    def line(tick, text, why=None):
+        act = ev(tick, "act", 1, {"action": "say", "target": 0, "text": text}, [hold], "player")
+        said = ev(tick, "said", 1, {"with": 0, "text": text, "place": "field"}, [act])
+        read = ev(tick, "mind_interpret", 0, {"act": {}}, [said])
+        return said, (ev(tick, "unheld", 1, {"to": 0, "why": why, "line": said}, [said, read]) if why else None)
+
+    ids["said_req"], ids["unheld_req"] = line(11, "Take 2 coins for a remedy.", "request")
+    ev(12, "reply", 0, {"with": 1, "says": "I don't follow.", "next": "carry_on", "held": "unheld", "guard": "accept"})
+    ids["said_busy"], _ = line(13, "I'll come see you tomorrow", "busy")
+    ev(13, "reply", 0, {"with": 1, "says": "Not now.", "next": "carry_on", "held": "unheld"})
+    said, _ = line(14, "I'll bring you 1 food tomorrow at 12")
+    ev(14, "reply", 0, {"with": 1, "says": "Do you mean you'll bring me 1 food at 12:00 tomorrow?", "next": "carry_on"})
+    ask = ids["ask"] = ev(14, "ask", 0, {"action": "sayback", "to": 1, "question": "Do you mean you'll bring me 1 food at 12:00 "
+                                                                       "tomorrow?", "until": 26}, [said])
+    c = ids["contract"] = ev(15, "contract", 0, {"parties": [0, 1], "with": 1, "clauses": [
+        {"by": 0, "to": 1, "kind": "hand", "what": {"food": 1}, "due": 216, "state": "open", "event": None},
+        {"by": 1, "to": 0, "kind": "hand", "what": {"coin": 1}, "due": 216, "state": "open", "event": None}]})
+    work = ev(20, "act", 1, {"action": "work_at", "place": "field", "for": 0}, [hold], "player")
+    ev(20, "receipt", 1, {"action": "work_at", "ok": True, "why": "worked", "for": 0}, [work])
+    ev(20, "produce", 1, {"food": 2, "source": 3, "for": 0}, [work])
+    ev(21, "produce", 3, {"food": 1, "source": 4, "for": 1})
+    ev(21, "produce", 0, {"food": 5, "source": 1})  # ordinary work: no moment, nothing civic
+    ids["closed"] = ev(26, "sayback_closed", 0, {"why": "expired"}, [ask])
+    ev(27, "sayback_closed", 0, {"why": "dropped"})  # cites no ask: put to nobody known
+    ev(28, "sayback_closed", 0, {"why": "dropped"}, [said])  # cites a line, not an ask
+    ev(29, "unheld", 1, {"to": 0, "why": "mixed", "line": 99999})  # its line isn't in the log
+    pay = ev(30, "produce", 2, {"coin": 6, "from": "chest"})
+    ev(31, "produce", 2, {"coin": 4, "from": "chest"}, [pay])
+    ev(31, "receipt", 2, {"action": "watch", "ok": False, "why": "chest short", "short": 2}, [pay + 1])
+    ev(40, "chest_gift", 1, {"coin": 5, "chest": 125}, [hold])
+    ev(41, "chest_gift", 1, {"food": 2, "store": 6}, [hold])
+    ev(72, "missed", 0, {"contract": c, "clause": 0, "to": 1, "due": 216, "why": "sick"}, [c])
+    ev(108, "missed", 1, {"contract": c, "clause": 1, "to": 0, "due": 252, "why": "held"}, [c])
+    ev(143, "store_in", None, {"food": 3, "coin": 6, "price": 2, "rot": 5, "room": 4, "chest": 119, "store": 9})
+    ev(143, "chest_spent", None, {"coin": 40, "chest": 60, "for": "upkeep"})
+    kin = ev(150, "store_out", 4, {"food": 1, "why": "kin", "store": 8})
+    ev(150, "eat", 4, {"granary": 1}, [kin])
+    buy = ev(151, "receipt", 1, {"action": "buy_food", "ok": False, "why": "no stock"})
+    ev(151, "store_out", 1, {"food": 1, "why": "alms", "store": 7}, [buy])
+    sold = ev(160, "receipt", 0, {"action": "buy_food", "ok": True, "why": "bought", "food": 2})
+    ev(160, "commission", None, {"coin": 4, "meals": 2, "to": [[1, 2], [5, 2]]}, [sold])
+    ev(161, "commission", None, {"coin": 2, "meals": 1, "to": [[5, 2]]}, [sold])
+    ev(162, "commission", None, {"coin": 3, "meals": 1, "payees": [[1, 3]]}, [sold])
+    c2 = ids["contract2"] = ev(170, "contract", 0, {"parties": [0, 1], "with": 1, "clauses": [
+        {"by": 0, "to": 1, "kind": "come", "what": {}, "due": 216, "state": "open", "event": None}]})
+    ev(216, "missed", 0, {"contract": c, "clause": 0, "to": 1, "due": None, "why": "alone"}, [c])
+    ev(217, "missed", 0, {"contract": c2, "clause": 0, "to": 1, "due": 360, "why": "held", "come": 1}, [c2])
+    ev(218, "missed", 0, {"contract": c, "clause": 0, "to": 1, "due": 288}, [c])
+    ev(219, "missed", 0, {"contract": c, "clause": 0, "to": 1, "due": 396, "why": "sick",
+                          "other": {"place": "plaza", "activity": "visit"}}, [c])
+    b = ev(220, "breach", 0, {"contract": c, "clause": 0, "to": 1, "owed": {"food": 1}, "why": "SECRETWHY",
+                              "paid": 43210, "cost": 98765, "short": {"food": 77777}, "mend": 1,
+                              "actor_note": "SECRETNOTE"}, [c])
+    ev(221, "mended", 0, {"contract": c, "clause": 0, "to": 1, "gives": {"food": 1}, "breach": b, "back": 49382}, [b])
+    ev(222, "kept", 0, {"contract": c2, "clause": 0, "to": 1, "gives": {}}, [c2])
+    ev(300, "release", 1, {"agent": 1}, [hold], "player")
+    ev(305, "said", 3, {"with": 0, "text": "between them", "place": "plaza"})
+    ev(305, "produce", 2, {"coin": 6, "from": "chest"})  # between the sessions: in neither
+    hold2 = ev(310, "possess", 2, {"agent": 2}, origin="player")
+    ev(320, "produce", 2, {"coin": 6, "from": "chest"}, [hold2])
+    ev(321, "produce", 2, {"coin": 3, "from": "chest"}, [hold2])
+    ev(321, "receipt", 2, {"action": "watch", "ok": False, "why": "chest short", "short": 3}, [len(events) - 1])
+    ev(420, "wake", 0, {"place": "home"})
+    with open(tmp_path / "events.jsonl", "w") as f:
+        f.writelines(json.dumps(e) + "\n" for e in events)
+        f.write('{"id": 999, "tick": 421, "ki')  # torn: the world was killed
+    side = [{"wall": 1000.0, "kind": "open"},
+            {"wall": 1001.0, "kind": "rest", "on": 1, "tick": 5, "until": 36},  # before any session
+            {"wall": 1002.0, "kind": "rest", "on": 0, "tick": 6, "why": "dawn"},
+            {"wall": 2000.0, "kind": "rest", "on": 1, "tick": 126, "until": 180},
+            {"wall": 2021.5, "kind": "rest", "on": 0, "tick": 180, "why": "dawn"},
+            {"wall": 2100.0, "kind": "rest", "on": 1, "tick": 270, "until": 324},
+            {"wall": 2103.0, "kind": "rest", "on": 0, "tick": 277, "why": "woken"},
+            {"wall": 2104.0, "kind": "rest", "on": 1, "tick": 280, "until": 324},
+            {"wall": 2104.5, "kind": "rest", "on": 0, "tick": 281, "why": "act"},
+            {"wall": 2105.0, "kind": "rest", "on": 1, "tick": 282, "until": 324},
+            {"wall": 2105.5, "kind": "rest", "on": 0, "tick": 283, "why": "disturbed"},
+            {"wall": 2106.0, "kind": "rest", "on": 1, "tick": 284, "until": 324},
+            {"wall": 2106.5, "kind": "rest", "on": 0, "tick": 285, "why": "paused"},
+            {"wall": 2107.0, "kind": "rest", "on": 1, "tick": 286, "until": 324},
+            {"wall": 2110.0, "kind": "rest", "on": 0, "tick": 300, "why": "left"},
+            {"wall": 2111.0, "kind": "rest", "on": 0, "tick": 301, "why": "dawn"},  # an end with no start: nothing
+            {"wall": 2112.0, "kind": "rest", "on": "yes", "tick": 302},  # not a rest line it can read
+            {"wall": 2200.0, "kind": "rest", "on": 1, "tick": 290, "agent": 3},  # another body's: not this session's
+            {"wall": 2201.0, "kind": "rest", "on": 0, "tick": 291, "why": "dawn", "agent": 3},
+            {"wall": 2300.0, "kind": "rest", "on": 1, "tick": 400, "until": 468}]  # still resting when it stopped
+    with open(tmp_path / "runner.jsonl", "w") as f:
+        f.writelines(json.dumps(r) + "\n" for r in side)
+        f.write('{"wall": 2301.0, "kind": "rest", "on"')  # torn
+    return ids
+
+
+def test_honesty_civic_and_rest_from_engines_155_to_157_and_wave_f(tmp_path):
+    run = tmp_path / "run"
+    run.mkdir()
+    ids = _world157(run)
+    before = _tree(run)
+    r = _run(run)
+    assert r.returncode == 0, r.stderr
+    md, c, c2 = r.stdout, ids["contract"], ids["contract2"]
+    lines = md.splitlines()
+    s1 = md.split("### Session 1")[1].split("### Session 2")[0]
+    s2 = md.split("### Session 2")[1].split("## Could-nots")[0]
+    for want in [
+        # moments: the lines that held nothing, the guarded reply, the say-back and its close
+        "- Day 1 01:50 your line to Ada (#0) held nothing (request)",
+        '- Day 1 02:00 Ada (#0) replied: "I don\'t follow." (the engine\'s words, in place of a yes)',
+        '- Day 1 02:10 Ada (#0) replied: "Not now."',
+        "- Day 1 02:10 your line to Ada (#0) held nothing (busy)",
+        '- Day 1 02:20 Ada (#0) asked you to confirm: "Do you mean you\'ll bring me 1 food at 12:00 tomorrow?"',
+        "- Day 1 04:20 Ada (#0)'s say-back closed with no promise (expired)",
+        "- Day 1 04:50 your line to Ada (#0) held nothing (mixed)",
+        # work for another, both ways, and the act that chose it
+        "- Day 1 03:20 you chose work at to field for Ada (#0)",
+        "- Day 1 03:20 you worked for Ada (#0): 2 food",
+        "- Day 1 03:30 Di (#3) worked for you: 1 food",
+        # the chest and the granary as the body met them
+        "- Day 1 06:40 you gave 5 coin to the village chest (it holds 125)",
+        "- Day 1 06:50 you gave 2 food to the village granary (it holds 6)",
+        "- Day 2 01:10 the village granary gave you 1 food (alms)",
+        "- Day 2 02:40 you were paid 2 coin commission on 2 meals sold at the market",
+        "- Day 2 03:00 you were paid 3 coin commission on 1 meal sold at the market",
+        # a missed delivery says why, in the world's words
+        f"- Day 1 12:00 Ada (#0) was sick and couldn't keep promise #{c}, next try by noon on Day 2",
+        f"- Day 1 18:00 you couldn't keep promise #{c} while held, next try by dusk on Day 2",
+        f"- Day 2 12:00 Ada (#0) waited with what promise #{c} holds, and you didn't come: owed when the two next meet",
+        f"- Day 2 12:10 Ada (#0) couldn't come for promise #{c2} while held, next try by noon on Day 3",
+        f"- Day 2 12:20 Ada (#0) couldn't find you to keep promise #{c}, next try by bedtime on Day 3",
+        f"- Day 2 12:30 Ada (#0) was sick and couldn't keep promise #{c}, next try by dusk on Day 3",
+        f"- Day 2 12:40 Ada (#0) broke promise #{c}: owed you 1 food",
+        f"- Day 2 12:50 Ada (#0) made good on promise #{c}: handed 1 food to you",
+        # Cy's session: the watch paid from the chest, once below the wage
+        "- Day 3 05:20 the village chest paid you 6 coin for the watch",
+        "- Day 3 05:30 the village chest paid you 3 coin for the watch",
+        "- Day 3 05:30 Cy (#2) watch: chest short",
+        # the section
+        "## Honesty, civic & rest",
+        "- Lines that held nothing: 3 (busy 1, mixed 1, request 1)",
+        '  - Day 1 01:50 to Ada (#0), request: "Take 2 coins for a remedy."',
+        '  - Day 1 02:10 to Ada (#0), busy: "I\'ll come see you tomorrow"',
+        "  - Day 1 04:50 to Ada (#0), mixed",
+        "- Replies the engine guarded: 1 (accept 1)",
+        "- Say-backs closed with no promise: 1 (expired 1)",
+        '  - Day 1 04:20 Ada (#0) asked "Do you mean you\'ll bring me 1 food at 12:00 tomorrow?": expired',
+        "- Watch pay from the village chest: 4 payments, 19 coin (2 below the wage: the chest ran low)",
+        "- Work done for another villager: 2 times, 3 food",
+        "- Granary bought in: 3 food for 6 coin (1 night)",
+        "- Granary handed out: 2 food (alms 1, kin 1)",
+        "- Gifts to the village chest and granary: 2 (2 food, 5 coin)",
+        "- Chest spent: 40 coin, 1 time (upkeep 1)",
+        "- Market commission: 9 coin on 4 meals, 3 sales, to 2 traders",
+        "- Rests: 7, 78 ticks rested (act 1, dawn 1, disturbed 1, left 1, paused 1, woken 1), 1 with no end recorded",
+        "  - Day 1 21:00 – Day 2 06:00: 54 ticks in 0m 22s, dawn",
+        "  - Day 2 21:00 – Day 2 22:10: 7 ticks in 0m 03s, woken",
+        "  - Day 2 22:40 – Day 2 22:50: 1 tick in 0m 00s, act",
+        "  - Day 2 23:00 – Day 2 23:10: 1 tick in 0m 00s, disturbed",
+        "  - Day 2 23:20 – Day 2 23:30: 1 tick in 0m 00s, paused",
+        "  - Day 2 23:40 – Day 3 02:00: 14 ticks in 0m 03s, left",
+        "  - Day 3 18:40 – no end recorded",
+    ]:
+        assert want in lines, want
+    assert md.index("## Could-nots") < md.index("## Honesty, civic & rest") < md.index("## Replay & clip")
+    assert "worked for" not in s2 and "watch" not in s1  # Cy's watch pay isn't Bo's to meet, nor Bo's work Cy's
+    assert "5 food" not in s1  # ordinary work is no moment
+    assert "between them" not in md and "say-back closed with no promise (dropped)" not in md
+    for secret in SECRETS:
+        assert secret not in md, secret
+    assert _tree(run) == before
+
+    d = json.loads(_run(run, "--json").stdout)
+    assert list(d) == ["run_dir", "overview", "sessions", "timing", "could_nots", "honesty", "civic", "rest",
+                       "commands"]
+    h = d["honesty"]
+    assert h["unheld"]["n"] == 3 and h["unheld"]["why"] == {"busy": 1, "mixed": 1, "request": 1}
+    assert h["unheld"]["lines"][0] == {
+        "tick": 11, "clock": "Day 1 01:50", "event": ids["unheld_req"], "agent": 1, "to": 0, "why": "request",
+        "line": ids["said_req"], "said": "Take 2 coins for a remedy.",
+        "text": 'to Ada (#0), request: "Take 2 coins for a remedy."'}
+    assert "said" not in h["unheld"]["lines"][2] and h["unheld"]["lines"][2]["line"] == 99999
+    assert h["guarded"] == {"n": 1, "guard": {"accept": 1}}
+    assert h["sayback_closed"]["n"] == 1 and h["sayback_closed"]["why"] == {"expired": 1}
+    closed, = h["sayback_closed"]["closed"]
+    assert (closed["event"], closed["agent"], closed["to"], closed["why"], closed["ask"]) == \
+        (ids["closed"], 0, 1, "expired", ids["ask"])
+    assert d["civic"] == {
+        "watch_pay": {"n": 4, "coin": 19, "below_wage": 2}, "worked_for": {"n": 2, "food": 3, "coin": 0},
+        "granary_in": {"n": 1, "food": 3, "coin": 6}, "granary_out": {"n": 2, "food": 2, "why": {"alms": 1, "kin": 1}},
+        "chest_gifts": {"n": 2, "coin": 5, "food": 2}, "chest_spent": {"n": 1, "coin": 40, "for": {"upkeep": 1}},
+        "commission": {"n": 3, "coin": 9, "meals": 4, "payees": 2}}
+    rest = d["rest"]
+    assert (rest["n"], rest["ticks"], rest["open"]) == (7, 78, 1)
+    assert rest["why"] == {"act": 1, "dawn": 1, "disturbed": 1, "left": 1, "paused": 1, "woken": 1}
+    assert rest["rests"][0] == {"agent": 1, "start_tick": 126, "start_clock": "Day 1 21:00", "until": 180,
+                                "ended": True, "end_tick": 180, "end_clock": "Day 2 06:00", "why": "dawn",
+                                "ticks": 54, "wall_s": 21.5}
+    assert rest["rests"][-1] == {"agent": 2, "start_tick": 400, "start_clock": "Day 3 18:40", "until": 468,
+                                 "ended": False, "end_tick": None, "end_clock": None, "why": None, "ticks": None,
+                                 "wall_s": None}
+    text = json.dumps(d)
+    for secret in SECRETS:
+        assert secret not in text, secret
+    assert d["sessions"][1]["released"] is False and d["sessions"][1]["end_tick"] == 420  # the crash's last tick
+
+    # one villager's sessions: each part reads only their ticks, and a part they have none of is left out
+    d1 = json.loads(_run(run, "--json", "--agent", 1).stdout)
+    assert d1["civic"]["watch_pay"] == {"n": 2, "coin": 10, "below_wage": 1}
+    assert (d1["rest"]["n"], d1["rest"]["open"], d1["honesty"]["unheld"]["n"]) == (6, 0, 3)
+    d2 = json.loads(_run(run, "--json", "--agent", 2).stdout)
+    assert "honesty" not in d2 and d2["civic"]["watch_pay"] == {"n": 2, "coin": 9, "below_wage": 1}
+    assert {k for k, v in d2["civic"].items() if v["n"]} == {"watch_pay"}
+    assert (d2["rest"]["n"], d2["rest"]["open"], d2["rest"]["ticks"]) == (1, 1, 0)
+    md2 = _run(run, "--agent", 2).stdout
+    assert "### Honesty" not in md2 and "- Rests: 1, 0 ticks rested, 1 with no end recorded" in md2
+    assert _tree(run) == before
+
+    # copied while written: a gzipped log cut off mid-stream still reads up to where it stops
+    gz = tmp_path / "gz"
+    gz.mkdir()
+    (gz / "events.jsonl.gz").write_bytes(gzip.compress((run / "events.jsonl").read_bytes())[:-40])
+    (gz / "runner.jsonl").write_bytes((run / "runner.jsonl").read_bytes())
+    r = _run(gz, "--json")
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout)["honesty"]["unheld"]["n"] == 3
+
+
+def test_private_reckoning_is_dropped_from_breach_and_mend_only():
+    """PRIVATE is the reckoning of a promise's breach and its mend; every other event's `why` is the world's word."""
+    breach = {"kind": "breach", "data": {"contract": 3, "to": 1, "owed": {"food": 1}, "why": "wouldn't", "paid": 4,
+                                         "cost": 9, "short": {"food": 1}, "mend": 1}}
+    mended = {"kind": "mended", "data": {"contract": 3, "to": 1, "gives": {"food": 1}, "breach": 7, "back": 4}}
+    assert pd.public(breach) == {"contract": 3, "to": 1, "owed": {"food": 1}}
+    assert pd.public(mended) == {"contract": 3, "to": 1, "gives": {"food": 1}, "breach": 7}
+    assert set(pd.PRIVATE) == {"why", "paid", "cost", "mend", "short", "back"}
+    for kind, data in (("missed", {"why": "held", "due": 3}), ("unheld", {"why": "request", "line": 2}),
+                       ("sayback_closed", {"why": "declined"}), ("store_out", {"why": "alms", "food": 1}),
+                       ("receipt", {"why": "chest short", "short": 2}), ("deal", {"why": "no food"})):
+        assert pd.public({"kind": kind, "data": data}) == data, kind
+    assert pd.public({"kind": "breach"}) == {} and pd.public({"kind": "breach", "data": None}) == {}
+
+
+class _YesMind:
+    """DealMind (tests/test_dialogue_deals.py) whose spoken answers say yes, so an answer to a line that held
+    nothing is guarded (Engine 156: its yes is never said). Built on first use: it imports the engine."""
+    @staticmethod
+    def make(**kw):
+        from asiimov.minds import MindReply
+        from test_dialogue_deals import DealMind
+
+        class YesMind(DealMind):
+            def decide(self, req):
+                rep = super().decide(req)
+                if req.kind != "answer":
+                    return rep
+                out = json.loads(rep.raw_output)
+                out["says"] = "It's a deal, I'll take it."
+                return MindReply(json.dumps(out, sort_keys=True), rep.model, rep.sampling, rep.finish_reason)
+        return YesMind(**kw)
+
+
+REQUEST, PROMISE = "Take 2 coins for a remedy.", "I'll bring you 1 food tomorrow at 12"
+
+
+def real_talk_run(run) -> dict:
+    """A live core-v2 run of the engine (StubMind-based, $0): the healer #4 is held at tick 60 and asks the guard #9
+    to take coin for a remedy (it holds nothing: "request"; the guard's yes is guarded), promises food (a say-back),
+    and says no (declined); the hold rests by the runner's own sidecar (on, then off for an act) and leaves."""
+    from asiimov.live import LiveRunner
+    from asiimov.world import core_v2_stakes
+    from test_dialogue_deals import _deal_read
+    mind = _YesMind.make(interprets={REQUEST: _deal_read("gives", what="coin", count="2", quote=REQUEST),
+                                     PROMISE: dict(_deal_read("promises", what="food", day="tomorrow", hour="12",
+                                                              quote=PROMISE), also="nothing")},
+                         yesnos={"No.": "no"})
+    r = LiveRunner(str(run), mind, seed=4, agents=12, **core_v2_stakes(living_who=3))
+    while r.sim.state["tick"] < 60:
+        r.step()
+    assert r.inhabit(4, "t") is None
+    r.step()
+    r._side("rest", on=1, tick=r.sim.state["tick"], until=180)  # as the hub's rest op writes it (Wave F)
+    for i, text in enumerate((REQUEST, PROMISE, "No.")):
+        assert r.submit({"id": f"s{i}", "verb": "act", "seen_tick": r.sim.state["tick"],
+                         "args": {"action": "say", "target": 9, "text": text}}, client="t", scope="inhabitant") is None
+        if i == 0:
+            r._side("rest", on=0, tick=r.sim.state["tick"], why="act")
+        for _ in range(3):
+            r.step()
+    r.leave("t")
+    r.step()
+    r.step()
+    r.close()
+    return {"body": 4, "listener": 9}
+
+
+def test_real_engine_lines_that_held_nothing_and_a_declined_say_back(tmp_path_factory):
+    run = tmp_path_factory.mktemp("talk")
+    real_talk_run(run)
+    before = _tree(run)
+    r = _run(run)
+    assert r.returncode == 0, r.stderr
+    md = r.stdout
+    name = next(x for x in md.splitlines() if x.startswith("| 1 |")).split("|")[2].strip()  # "Name (#4)"
+    other = md.split("your line to ")[1].split(" held nothing")[0]
+    assert name.endswith("(#4)") and other.endswith("(#9)")
+    for want in (f"your line to {other} held nothing (request)", "(the engine's words, in place of a yes)",
+                 f"{other} asked you to confirm: \"", f"{other}'s say-back closed with no promise (declined)",
+                 "- Lines that held nothing: 1 (request 1)", f'  - Day 1 10:10 to {other}, request: "{REQUEST}"',
+                 "- Replies the engine guarded: 1 (accept 1)", "- Say-backs closed with no promise: 1 (declined 1)",
+                 "- Rests: 1, 0 ticks rested (act 1)"):
+        assert want in md, want
+    assert "### Civic" not in md  # a core-v2 world without --civic
+    d = json.loads(_run(run, "--json").stdout)
+    line, = d["honesty"]["unheld"]["lines"]
+    assert (line["agent"], line["to"], line["why"], line["said"]) == (4, 9, "request", REQUEST)
+    closed, = d["honesty"]["sayback_closed"]["closed"]
+    assert (closed["agent"], closed["to"], closed["why"]) == (9, 4, "declined")
+    assert d["rest"]["rests"][0]["why"] == "act" and d["rest"]["rests"][0]["agent"] == 4
+    assert _tree(run) == before
