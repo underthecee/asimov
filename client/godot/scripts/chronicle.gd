@@ -16,6 +16,10 @@
 # force), so coin_delta comes from purse readings, ctx.purse {view tick: view.coin}. A view's tick is one past the
 # last tick it has seen, so a row's change is purse[its last tick + 1] - purse[its first tick]; coin_exact says the
 # readings bracket the row's ticks exactly, and with fewer than two readings in it coin_delta is null, never a guess.
+# Wave E C-E3 (Engine 157): chest_day reads a day of the village chest's as the notice board posts it (view.chest's
+# last_day), and civic_recap says it in one line with no number in it, for the dawn card the morning after you read the
+# board ("The chest paid the watch and stocked the granary."). The board's spend line reads the day through chest_day
+# too, so the recap never names a part the board didn't post. Engine 156 sends no last_day: nothing is said.
 # Pure and static: tests/test_chronicle.gd reads it headless against the engine's own days (fixtures/days.json).
 extends RefCounted
 
@@ -581,6 +585,62 @@ static func _add_all(bag: Dictionary, goods) -> void:
 	if goods is Dictionary:
 		for k in goods:
 			_add(bag, str(k), _int(goods[k], 0))
+
+
+# ---------------------------------------------------------------- the village chest's day (Engine 157)
+
+static func chest_day(last) -> Dictionary:
+	## A day of the village chest's as the engine summed it (view.chest.last_day, Engine 157 G6: {day, tithed, watch,
+	## granary {food, coin}, alms {coin, food}, upkeep, gifts {coin, food}}), each part a whole count of zero or more:
+	## {tithed, watch, granary_food, granary_coin, alms_coin, alms_food, upkeep, gift_coin, gift_food}. A part it
+	## lacks, or one that isn't a count, is 0; so is every part of no day at all (Engine 156 sends none).
+	var d: Dictionary = last if last is Dictionary else {}
+	var g: Dictionary = d.get("granary") if d.get("granary") is Dictionary else {}
+	var a: Dictionary = d.get("alms") if d.get("alms") is Dictionary else {}
+	var f: Dictionary = d.get("gifts") if d.get("gifts") is Dictionary else {}
+	return {"tithed": _count0(d.get("tithed")), "watch": _count0(d.get("watch")),
+			"granary_food": _count0(g.get("food")), "granary_coin": _count0(g.get("coin")),
+			"alms_coin": _count0(a.get("coin")), "alms_food": _count0(a.get("food")), "upkeep": _count0(d.get("upkeep")),
+			"gift_coin": _count0(f.get("coin")), "gift_food": _count0(f.get("food"))}
+
+
+static func civic_recap(last) -> String:
+	## A day of the village chest's (chest_day) in one line with no number in it, as the dawn card says what the board
+	## posted: "The chest paid the watch and stocked the granary." What it paid out, in the board's order (the watch,
+	## the granary, alms, upkeep), then the gifts it took in; the tithes it took in only when it did nothing else, as
+	## it takes them every night. "" when no part is above zero, or with no day at all (Engine 156).
+	var c := chest_day(last)
+	var parts := []
+	if c["watch"] > 0:
+		parts.append("paid the watch")
+	if c["granary_food"] > 0:
+		parts.append("stocked the granary")
+	elif c["granary_coin"] > 0:
+		parts.append("spent on the granary")
+	if c["alms_coin"] > 0 or c["alms_food"] > 0:
+		parts.append("gave alms")
+	if c["upkeep"] > 0:
+		parts.append("paid for upkeep")
+	var took := []
+	if c["tithed"] > 0 and parts.is_empty():
+		took.append("tithes")
+	if c["gift_coin"] > 0 or c["gift_food"] > 0:
+		took.append("gifts")
+	if not took.is_empty():
+		parts.append("took in " + _and(took))
+	return ("The chest %s." % _and(parts)) if not parts.is_empty() else ""
+
+
+static func _and(parts: Array) -> String:
+	## "a", "a and b", "a, b and c".
+	if parts.size() <= 1:
+		return str(parts[0]) if not parts.is_empty() else ""
+	return ", ".join(parts.slice(0, parts.size() - 1)) + " and " + str(parts[-1])
+
+
+static func _count0(x) -> int:
+	## A whole count from JSON (its numbers are floats), else 0: never a string's number, never below zero.
+	return maxi(0, int(x)) if typeof(x) in [TYPE_INT, TYPE_FLOAT] else 0
 
 
 # ---------------------------------------------------------------- what was said of you

@@ -8,11 +8,17 @@
 # the engine wrote. Then the card itself: the deck's slot, nothing that takes the keys, the pointer through all
 # but its × chip, its fade in, its 7 s, an act or a step or the chip putting it away, waiting under an ask, a day
 # never carded twice, the lines fitted above MAX_BOTTOM, one soft "page" and every word in the font's glyphs.
+# Wave E C-E3 (Engine 157): the civic line, the morning after you read the notice board, from the reading you read
+# (ctx.board_read): said only when it was read yesterday (by its tick, or without one the day after the last whole day
+# it posts) and its last_day has a part above zero; no number in it, and no part the board's spend line didn't post;
+# nothing for Engine 156 (no last_day) or no reading; after the tithe, and the first to go past five lines or the slot;
+# up on the card and kept for the Journal's day.
 extends SceneTree
 
 const Dawn := preload("res://scripts/dawn_card.gd")
 const Look := preload("res://scripts/game_look.gd")
 const GoodsTable := preload("res://scripts/goods_table.gd")
+const Board := preload("res://scripts/notice_board.gd")
 const FONT_HAS := "·…—–“”−’›×•"   # tests/test_client_glyphs.py
 const PD := 144
 const ME := 0
@@ -62,9 +68,11 @@ func _init() -> void:
 	_test_stall()
 	_test_winter()
 	_test_yesterday_and_five()
+	_test_civic()
 	_test_engine_days()
 	await _test_card()
 	await _test_fit()
+	await _test_civic_card()
 	_test_glyphs()
 	_finish()
 
@@ -73,7 +81,9 @@ func _finish() -> void:
 	if bad.is_empty():
 		print("dawn_card: ok (tithe, due, heard, stall, winter and harvest's custom, yesterday, five at most; four engine " +
 				"days carded at their first awake views with the engine's tithes and order; the slot, no focus, the pointer " +
-				"through, fade, 7 s, act, step, ×, the ask, once a day, the fit, one page sound, glyphs)")
+				"through, fade, 7 s, act, step, ×, the ask, once a day, the fit, one page sound, glyphs; E157: the civic line " +
+				"only the morning after the board was read, no number, only what the board posted, none for E156, its place, " +
+				"first to go, on the card and kept)")
 	else:
 		for x in bad.slice(0, 40):
 			printerr("FAIL: ", x)
@@ -217,6 +227,110 @@ func _test_yesterday_and_five() -> void:
 	var ids := evs.map(func(e): return int(e["id"]))
 	check(lines.all(func(l): return not l.has("event") or ids.has(int(l["event"]))), "every cited event is real")
 	check(lines.all(func(l): return str(l["text"]).length() <= Dawn.LINE_MAX), "a line's length")
+
+
+# ---------------------------------------------------------------- the chest's day, as read at the board (Engine 157)
+
+func _has_digit(s: String) -> bool:
+	for i in s.length():
+		if s[i] >= "0" and s[i] <= "9":
+			return true
+	return false
+
+
+func _read(tick: int, last) -> Dictionary:
+	## A reading as notice_board.last_read() keeps it (reading_of, with its view's tick).
+	var out := {"chest": 312, "tick": tick, "granary": {"food": 54, "target": 66}, "float": 60}
+	if last != null:
+		out["last_day"] = last
+	return out
+
+
+func _civic(d: int, read, more: Dictionary = {}) -> Array:
+	## Day `d`'s card with nothing else to say, from the board's reading `read` (ctx.board_read) and `more` ctx.
+	var ctx := {"board_read": read}
+	ctx.merge(more, true)
+	return Dawn.lines_for(d, [], ME, NAMES, [], {}, {}, {}, ctx)
+
+
+func _test_civic() -> void:
+	var day := 3
+	var last := {"day": 1, "tithed": 41, "watch": 30, "granary": {"food": 12, "coin": 36}, "alms": {"coin": 0, "food": 0},
+			"upkeep": 0, "gifts": {"coin": 0, "food": 0}}
+	# read yesterday (Day 3, 11:40): the card for Day 4 says what the chest did, in words, citing no one event
+	var lines: Array = _civic(day, _read(2 * PD + 70, last))
+	check(texts(lines) == ["The chest paid the watch and stocked the granary."] and keys(lines) == ["civic"] and not lines[0].has("event"),
+			"the civic line: %s" % [lines])
+	# no number in it, and nothing the board's spend line didn't post
+	var posted := Board.spent_line_for(last)
+	check(not _has_digit(texts(lines)[0]) and "paid the watch 30" in posted and "granary" in posted and not "alms" in posted
+			and not "upkeep" in posted and not "gifts" in posted and not "alms" in texts(lines)[0], "said beyond the board: %s / %s" % [texts(lines), posted])
+	# read the day before yesterday, or today, or a day not yet come: only the morning after says it
+	for t in [PD + 70, 3 * PD + 1, 4 * PD + 5]:
+		check(_civic(day, _read(t, last)).is_empty(), "read at tick %d, said on Day %d" % [t, day + 1])
+	check(_civic(day + 1, _read(2 * PD + 70, last)).is_empty() and _civic(day - 1, _read(2 * PD + 70, last)).is_empty(),
+			"said another morning")
+	check(texts(_civic(day, _read(2 * PD, last))) == texts(lines) and texts(_civic(day, _read(3 * PD - 1, last))) == texts(lines),
+			"read at yesterday's first or last tick")
+	# kept before any view came (no tick): read the day after the last whole day it posts
+	check(texts(_civic(day, _read(-1, last))) == texts(lines) and _civic(day + 1, _read(-1, last)).is_empty(), "a reading without its tick")
+	var dayless := last.duplicate(true)
+	dayless.erase("day")
+	check(_civic(day, _read(-1, dayless)).is_empty() and _civic(0, _read(-1, dayless)).is_empty()
+			and _civic(0, _read(-1, {"day": -1, "watch": 4})).is_empty() and _civic(1, _read(-1, {"day": -1, "watch": 4})).is_empty()
+			and _civic(1, _read(-1, {"day": "0", "watch": 4})).is_empty(), "a reading with neither tick nor a day it posts")
+	check(texts(_civic(2, _read(-1, {"day": 0, "watch": 4}))) == ["The chest paid the watch."] and _civic(1, _read(-1, {"day": 0, "watch": 4})).is_empty(),
+			"Day 1's posted, read on Day 2, said on Day 3")
+	check(texts(_civic(day, _read(2 * PD + 70, dayless))) == texts(lines), "a tick without a day")
+	# Engine 156: a reading with no last_day; no reading at all; a last_day with nothing in it
+	var e156 := {"chest": 312, "tick": 2 * PD + 70}
+	var zero := {"day": 1, "tithed": 0, "watch": 0, "granary": {"food": 0, "coin": 0}, "alms": {"coin": 0, "food": 0}, "upkeep": 0,
+			"gifts": {"coin": 0, "food": 0}}
+	check(_civic(day, e156).is_empty() and _civic(day, _read(2 * PD + 70, null)).is_empty() and _civic(day, null).is_empty()
+			and _civic(day, {}).is_empty() and _civic(day, _read(2 * PD + 70, zero)).is_empty()
+			and _civic(day, _read(2 * PD + 70, "41")).is_empty() and Dawn.lines_for(day, [], ME, NAMES, [], {}, {}).is_empty(),
+			"a line from nothing read")
+	# tailored to what was above zero; never a number
+	var full := {"day": 1, "tithed": 41, "watch": 30, "granary": {"food": 12, "coin": 36}, "alms": {"coin": 3, "food": 2},
+			"upkeep": 58, "gifts": {"coin": 5, "food": 1}}
+	check(texts(_civic(day, _read(2 * PD + 70, full))) == ["The chest paid the watch, stocked the granary, gave alms, paid for upkeep and took in gifts."]
+			and texts(_civic(day, _read(2 * PD + 70, {"day": 1, "tithed": 41}))) == ["The chest took in tithes."]
+			and texts(_civic(day, _read(2 * PD + 70, {"day": 1, "upkeep": 9, "gifts": {"food": 1}}))) == ["The chest paid for upkeep and took in gifts."],
+			"each day's words")
+	check(not _has_digit(texts(_civic(day, _read(2 * PD + 70, full)))[0]) and texts(_civic(day, _read(2 * PD + 70, full)))[0].length() <= Dawn.LINE_MAX,
+			"a number or too long")
+	# another day's length: read on day 2 of a 100-tick day, said on day 3
+	check(texts(_civic(day, _read(2 * 100 + 5, last), {"per_day": 100})) == texts(lines)
+			and _civic(day, _read(2 * PD + 70, last), {"per_day": 100}).is_empty(), "a 100-tick day")
+	# its place: after your tithe, before what falls due
+	var evs := [ev(950, day * PD, "tithe", ME, {"coin": 7}),
+			ev(951, PD, "contract", 1, {"parties": [ME, 1], "clauses": [{"by": ME, "to": 1, "kind": "hand", "what": {"food": 2}, "due": day * PD + 108, "state": "open"}]})]
+	var two := Dawn.lines_for(day, evs, ME, NAMES, [], {}, {}, {}, {"board_read": _read(2 * PD + 70, last)})
+	check(keys(two) == ["tithe", "civic", "due"] and texts(two)[1] == texts(lines)[0], "its place: %s" % [keys(two)])
+	# past five lines it goes first, then the stall's: harvest day with all seven
+	var h := 4
+	var all7 := [ev(960, h * PD, "tithe", ME, {"coin": 7}),
+			ev(961, PD, "contract", 1, {"parties": [ME, 1], "clauses": [{"by": ME, "to": 1, "kind": "hand", "what": {"food": 2}, "due": h * PD + 108, "state": "open"}]}),
+			ev(962, h * PD + 2, "voiced", 2, {"to": 1, "says": "Bane Deka kept their word."})]
+	var tbl := GoodsTable.from_welcome({"world": {"goods": [{"id": "axe", "label": "axe", "plural": "axes", "price": 3}]}})
+	var ctx7 := {"tbl": tbl, "family": [{"id": 1, "role": "farmer"}], "food": 2, "me_role": "farmer", "board_read": _read(3 * PD + 40, last)}
+	var seven := Dawn.lines_for(h, all7, ME, NAMES, [], {"was": {"axe": 3}, "now": {"axe": 4}}, YEAR, {"done": 3, "of": 4}, ctx7)
+	check(keys(seven) == ["tithe", "due", "heard", "winter", "yesterday"], "seven, the civic and the stall's dropped: %s" % [keys(seven)])
+	ctx7.erase("tbl")
+	var six := Dawn.lines_for(h, all7, ME, NAMES, [], {}, YEAR, {"done": 3, "of": 4}, ctx7)
+	check(keys(six) == ["tithe", "due", "heard", "winter", "yesterday"], "six, the civic dropped: %s" % [keys(six)])
+	var five := Dawn.lines_for(h, all7, ME, NAMES, [], {}, YEAR, {}, ctx7)
+	check(keys(five) == ["tithe", "civic", "due", "heard", "winter"] and five.all(func(l): return str(l["text"]).length() <= Dawn.LINE_MAX),
+			"five, the civic kept: %s" % [keys(five)])
+	ctx7["tbl"] = tbl
+	var with_stall := Dawn.lines_for(h, all7, ME, NAMES, [], {"was": {"axe": 3}, "now": {"axe": 4}}, YEAR, {}, ctx7)
+	check(keys(with_stall) == ["tithe", "due", "heard", "stall", "winter"], "six with the stall's, the civic goes before it: %s" % [keys(with_stall)])
+	# without a reading, the card is what it was: the same lines with ctx.board_read absent, empty or Engine 156's
+	var bare := Dawn.lines_for(h, all7, ME, NAMES, [], {}, YEAR, {"done": 3, "of": 4}, {"family": [{"id": 1, "role": "farmer"}], "food": 2, "me_role": "farmer"})
+	for r in [{}, e156, _read(3 * PD + 40, null)]:
+		var with_r := Dawn.lines_for(h, all7, ME, NAMES, [], {}, YEAR, {"done": 3, "of": 4},
+				{"family": [{"id": 1, "role": "farmer"}], "food": 2, "me_role": "farmer", "board_read": r})
+		check(JSON.stringify(with_r) == JSON.stringify(bare), "E156's card changed by %s: %s" % [r, texts(with_r)])
 
 
 # ---------------------------------------------------------------- the engine's days
@@ -431,6 +545,40 @@ func _test_fit() -> void:
 	check(card.lines_now().size() == 5 and card.get_rect().end.y <= Dawn.MAX_BOTTOM + 0.5,
 			"five short lines fit: %d, ending at %s" % [card.lines_now().size(), card.get_rect().end.y])
 	check(absf(card.size.y - card.card_height(short)) <= 1.0, "measured %s, laid out %s" % [card.card_height(short), card.size.y])
+	host.free()
+
+
+func _test_civic_card() -> void:
+	# the civic line up on the card in its place, kept for the Journal's day; and the first to go when lines run long
+	var host := Control.new()
+	host.size = Vector2(1024, 768)
+	root.add_child(host)
+	var card := Dawn.new()
+	card.now_fn = func(): return clock
+	host.add_child(card)
+	card.arrive(0)
+	var last := {"day": 1, "watch": 30, "granary": {"food": 12, "coin": 36}}
+	var lines := Dawn.lines_for(3, [ev(970, 3 * PD, "tithe", ME, {"coin": 7})], ME, NAMES, [], {}, YEAR, {}, {"board_read": _read(2 * PD + 70, last)})
+	clock = 1100.0
+	check(card.show_day(3, lines), "the civic card")
+	await process_frame
+	await process_frame
+	var shown := (card.find_child("Lines", true, false) as Control).get_children().map(func(l): return (l as Label).text)
+	check(shown == ["Overnight you paid 7 coin to the village chest.", "The chest paid the watch and stocked the granary.", "Winter in 2 days."],
+			"the card's lines: %s" % [shown])
+	check(card.cards[3].map(func(l): return str(l["key"])) == ["tithe", "civic", "winter"], "the card kept for Day 4: %s" % [card.cards[3]])
+	check(card.get_rect().end.y <= Dawn.MAX_BOTTOM + 0.5, "the card ends at %s" % card.get_rect().end.y)
+	var long := "carried the wood up the hill and back down again before the noon bell rang twice over"
+	var many := []
+	for k in ["tithe", "civic", "due", "heard", "winter"]:
+		many.append({"key": k, "text": "%s: %s." % [k.capitalize(), long]})
+	clock = 1200.0
+	check(card.show_day(4, many), "the long civic card")
+	await process_frame
+	await process_frame
+	var kept: Array = card.lines_now()
+	check(kept.size() < 5 and not "civic" in keys(kept), "the civic line kept past the slot: %s" % [keys(kept)])
+	check(card.get_rect().end.y <= Dawn.MAX_BOTTOM + 0.5, "the long card ends at %s" % card.get_rect().end.y)
 	host.free()
 
 

@@ -3,6 +3,9 @@
 # slot, top right and 276 px wide, says in at most five lines what the night left and the day holds, each a fact
 # from what the client already holds: the tithe you paid at midnight, what falls due today, a word heard about you,
 # a goods price the stall moved, winter's countdown (with the village's custom on harvest day), and yesterday's tasks.
+# Wave E C-E3 (Engine 157): the morning after you read the notice board, what its spend line said the chest did, in
+# words with no number in them ("The chest paid the watch and stocked the granary.", chronicle.civic_recap), from the
+# reading you read (ctx.board_read, notice_board.last_read). Not read yesterday, or no last_day (Engine 156): no line.
 # It never stands in the way: the card and its words let the pointer through (only its × chip takes a click),
 # nothing in it takes the keys, it fades after DWELL_S or at your first act or step, it waits while an ask banner is
 # up (the banner is centred and, on a narrow screen, reaches this slot), and it asks for no more than a soft "page"
@@ -37,8 +40,8 @@ const PAD_TOP := 8.0
 const PAD_BOTTOM := 10.0
 const COL_SEP := 4
 const ROW_SEP := 3
-const KEYS := ["tithe", "due", "heard", "stall", "winter", "yesterday"]        # the order lines are said in
-const DROP_FIRST := ["stall", "heard", "yesterday", "winter", "tithe", "due"]  # past MAX_LINES (or the slot), these go first
+const KEYS := ["tithe", "civic", "due", "heard", "stall", "winter", "yesterday"]        # the order lines are said in
+const DROP_FIRST := ["civic", "stall", "heard", "yesterday", "winter", "tithe", "due"]  # past MAX_LINES (or the slot), these go first
 
 var now_fn: Callable = Callable()  # seconds; tests set it, else the wall clock
 var sfx = null                     # an Sfx with play(name): "page" as the card opens (nothing louder)
@@ -71,6 +74,9 @@ static func lines_for(day: int, evs: Array, me_id: int, names: Dictionary, promi
 	## The card for village day `day` (the engine's day, tick // ticks_per_day: 0 for Day 1): at most MAX_LINES lines,
 	## each {key, text} and, where one event is its source, its `event` id. In order, each only when it has a fact:
 	##   tithe      "Overnight you paid 7 coin to the village chest." (your `tithe` events at day's midnight)
+	##   civic      "The chest paid the watch and stocked the granary." (Engine 157: ctx.board_read, the notice board's
+	##              last reading you read, notice_board.last_read(); only when you read it yesterday and its last_day
+	##              has a part above zero, said by chronicle.civic_recap with no number in it)
 	##   due        "Due today: 2 food to Ari by dusk." / "Due today: Ari owes you 3 coin by noon." (open promises
 	##              that fall due today, as promise_list words them: `promises` are clauses as onboard_card.stakes or
 	##              promise_list's book holds them, {by, to, kind, what, due, state, ...}; none given, read off `evs`)
@@ -79,12 +85,13 @@ static func lines_for(day: int, evs: Array, me_id: int, names: Dictionary, promi
 	##   winter     "Winter in 2 days." (almanac.status_clause); on harvest day, given ctx.family and ctx.food, the
 	##              village's custom: "Harvest day · neighbours lay in 6 food for winter · you hold 4."
 	##   yesterday  "Yesterday: 3 of 4 tasks done." (`tasks_summary` {done: a count or the titles, of: tasks dealt})
-	## Past MAX_LINES the stall line goes first, then heard, yesterday and winter (DROP_FIRST). `ctx`, all optional:
-	## per_day (144), tick (the view's: a promise already past due today isn't due), me (welcome.world.me: place
-	## words, and its role for the custom), family (welcome.world.family), me_role, food (view.food), tbl (a goods
-	## table; else goods_table's table in play).
+	## Past MAX_LINES the civic line goes first, then the stall's, heard, yesterday and winter (DROP_FIRST). `ctx`, all
+	## optional: per_day (144), tick (the view's: a promise already past due today isn't due), me (welcome.world.me:
+	## place words, and its role for the custom), family (welcome.world.family), me_role, food (view.food), tbl (a goods
+	## table; else goods_table's table in play), board_read (notice_board.last_read(): {tick, last_day, ...}).
 	var pd := maxi(1, _int(ctx.get("per_day"), DAY))
-	var found := {"tithe": _tithe_line(day, evs, me_id, pd), "due": _due_line(day, evs, me_id, names, promises, pd, ctx),
+	var found := {"tithe": _tithe_line(day, evs, me_id, pd), "civic": _civic_line(day, ctx, pd),
+			"due": _due_line(day, evs, me_id, names, promises, pd, ctx),
 			"heard": _heard_line(day, evs, me_id, names, pd, ctx), "stall": _stall_line(prices, ctx.get("tbl")),
 			"winter": _winter_line(day, me_id, year, ctx), "yesterday": _yesterday_line(tasks_summary)}
 	var out := {}
@@ -126,6 +133,27 @@ static func _tithe_line(day: int, evs: Array, me_id: int, pd: int) -> Dictionary
 	if k <= 0:
 		return {}
 	return _line("tithe", "Overnight you paid %d coin to the village chest." % k, eid)
+
+
+static func _civic_line(day: int, ctx: Dictionary, pd: int) -> Dictionary:
+	## What the chest did, as you read it at the notice board yesterday (ctx.board_read): its tick says when you read
+	## it; a reading kept without one (read before any view came) was read the day after the last whole day it posts.
+	## Read another day, or a day with nothing in it: {}. The words name no number (chronicle.civic_recap), so the card
+	## says nothing the board didn't post.
+	var r = ctx.get("board_read")
+	if not r is Dictionary or not (r as Dictionary).get("last_day") is Dictionary:
+		return {}
+	var last: Dictionary = r["last_day"]
+	var at := _int(r.get("tick"), -1)
+	var read_day := -1
+	if at >= 0:
+		read_day = Almanac.day_index(at, pd)
+	elif typeof(last.get("day")) in [TYPE_INT, TYPE_FLOAT] and int(last["day"]) >= 0:
+		read_day = int(last["day"]) + 1
+	if read_day < 0 or read_day != day - 1:
+		return {}
+	var text := Chronicle.civic_recap(last)
+	return _line("civic", text, -1) if text != "" else {}
 
 
 static func _due_line(day: int, evs: Array, me_id: int, names: Dictionary, promises: Array, pd: int, ctx: Dictionary) -> Dictionary:

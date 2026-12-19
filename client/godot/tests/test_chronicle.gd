@@ -11,11 +11,17 @@
 # hand (buy x hands), its hand-back and a debt paid never counted as aid; a sign of a kind with no words (and no line
 # of its own) left out, one with no kind (an older fixture's) still worded; a day row in words; and every word in the
 # font's glyphs.
+# Wave E C-E3 (Engine 157): a day of the village chest's (view.chest.last_day) read as whole counts, and its dawn
+# recap: what the chest paid out, then the gifts it took in, its tithes only when it did nothing else; no number ever;
+# nothing said for Engine 156 (no last_day) or a day with nothing in it; and over every day there could be, a part
+# named only when the notice board's spend line posts it, each recap short enough for a dawn card's line.
 extends SceneTree
 
 const Chron := preload("res://scripts/chronicle.gd")
 const Almanac := preload("res://scripts/almanac.gd")
 const GoodsTable := preload("res://scripts/goods_table.gd")
+const Board := preload("res://scripts/notice_board.gd")
+const Dawn := preload("res://scripts/dawn_card.gd")
 const FONT_HAS := "·…—–“”−’›×•"   # tests/test_client_glyphs.py
 const PD := 144
 const ME := 0
@@ -50,6 +56,7 @@ func ev(id: int, tick: int, kind: String, actor, data: Dictionary) -> Dictionary
 func _init() -> void:
 	_test_engine_days()
 	_test_ranks()
+	_test_civic()
 	_test_glyphs()
 	_finish()
 
@@ -58,7 +65,8 @@ func _finish() -> void:
 	if bad.is_empty():
 		print("chronicle: ok (four engine days: made, sold and the purse's change equal the engine's, exact, sparse and " +
 				"unread; the winter thread's order; every rank and its words, five turning points by rank, tick and id, each " +
-				"citing its event; chapters and beats; open threads; rows; order and repeats; glyphs)")
+				"citing its event; chapters and beats; open threads; rows; order and repeats; glyphs; E157: the chest's day " +
+				"as counts, its recap's words, no number, nothing for E156, every day's recap naming only what the board posts)")
 	else:
 		for x in bad.slice(0, 40):
 			printerr("FAIL: ", x)
@@ -413,6 +421,77 @@ func _test_ranks() -> void:
 	var dl := say(Chron.day_line(day1["day_rows"][0], tbl))
 	check(day1["day_rows"].size() == 1 and dl.begins_with("made 4 food and 2 axes · sold 6 food") and dl.ends_with(" · 1 promise kept · 1 broken")
 			and not "coin" in dl, "Day 2's row in words (no purse read, no coin said): %s" % dl)
+
+
+# ---------------------------------------------------------------- the village chest's day (Engine 157)
+
+func _has_digit(s: String) -> bool:
+	for i in s.length():
+		if s[i] >= "0" and s[i] <= "9":
+			return true
+	return false
+
+
+func _test_civic() -> void:
+	var full := {"day": 1, "tithed": 41, "watch": 30, "granary": {"food": 12, "coin": 36}, "alms": {"coin": 3, "food": 2},
+			"upkeep": 58, "gifts": {"coin": 5, "food": 1}}
+	var zeros := {"tithed": 0, "watch": 0, "granary_food": 0, "granary_coin": 0, "alms_coin": 0, "alms_food": 0, "upkeep": 0,
+			"gift_coin": 0, "gift_food": 0}
+	check(Chron.chest_day(full) == {"tithed": 41, "watch": 30, "granary_food": 12, "granary_coin": 36, "alms_coin": 3,
+			"alms_food": 2, "upkeep": 58, "gift_coin": 5, "gift_food": 1}, "the chest's day: %s" % [Chron.chest_day(full)])
+	check(Chron.chest_day({}) == zeros and Chron.chest_day(null) == zeros and Chron.chest_day("41") == zeros and Chron.chest_day([41]) == zeros,
+			"no day: %s" % [Chron.chest_day(null)])
+	var odd := Chron.chest_day({"tithed": 41.0, "watch": -3, "granary": {"food": "12", "coin": 36.0}, "alms": 3, "upkeep": null,
+			"gifts": {"coin": 5.0}})
+	check(odd == {"tithed": 41, "watch": 0, "granary_food": 0, "granary_coin": 36, "alms_coin": 0, "alms_food": 0, "upkeep": 0,
+			"gift_coin": 5, "gift_food": 0} and typeof(odd["tithed"]) == TYPE_INT, "JSON's floats, and parts that aren't counts: %s" % [odd])
+	# the recap: what the chest paid out, in the board's order, then the gifts it took in; never a number
+	var cases := [
+		[{"watch": 30}, "The chest paid the watch."],
+		[{"tithed": 41, "watch": 30, "granary": {"food": 12, "coin": 36}}, "The chest paid the watch and stocked the granary."],
+		[full, "The chest paid the watch, stocked the granary, gave alms, paid for upkeep and took in gifts."],
+		[{"tithed": 41}, "The chest took in tithes."],
+		[{"tithed": 41, "gifts": {"coin": 0, "food": 1}}, "The chest took in tithes and gifts."],
+		[{"gifts": {"coin": 5}}, "The chest took in gifts."],
+		[{"alms": {"coin": 0, "food": 2}}, "The chest gave alms."],
+		[{"granary": {"food": 4, "coin": 0}}, "The chest stocked the granary."],
+		[{"granary": {"food": 0, "coin": 9}}, "The chest spent on the granary."],
+		[{"upkeep": 58, "gifts": {"coin": 5, "food": 0}}, "The chest paid for upkeep and took in gifts."],
+		[{"tithed": 41, "alms": {"coin": 3}, "upkeep": 58}, "The chest gave alms and paid for upkeep."],
+	]
+	for c in cases:
+		check(say(Chron.civic_recap(c[0])) == c[1], "%s: '%s'" % [c[0], Chron.civic_recap(c[0])])
+	# Engine 156 sends no last_day; a day with nothing in it says nothing
+	check(Chron.civic_recap({}) == "" and Chron.civic_recap(null) == "" and Chron.civic_recap({"day": 4}) == ""
+			and Chron.civic_recap({"day": 1, "tithed": 0, "watch": 0, "granary": {"food": 0, "coin": 0}, "alms": {"coin": 0, "food": 0},
+			"upkeep": 0, "gifts": {"coin": 0, "food": 0}}) == "" and Chron.civic_recap({"tithed": "41", "watch": -2}) == "", "nothing to say")
+	# every day there could be: a part above zero or not, nine of them. The recap names a part exactly when the board's
+	# spend line posts it (the tithes only beside nothing else), says no number, and fits a dawn card's line
+	var fields := [["tithed"], ["watch"], ["granary", "food"], ["granary", "coin"], ["alms", "coin"], ["alms", "food"], ["upkeep"],
+			["gifts", "coin"], ["gifts", "food"]]
+	var longest := 0
+	for mask in range(1 << fields.size()):
+		var last := {}
+		for i in fields.size():
+			var n: int = (i + 2) * 7 if (mask & (1 << i)) != 0 else 0
+			var f: Array = fields[i]
+			if f.size() == 1:
+				last[f[0]] = n
+			else:
+				if not last.has(f[0]):
+					last[f[0]] = {}
+				last[f[0]][f[1]] = n
+		var recap := Chron.civic_recap(last)
+		var posted := Board.spent_line_for(last)
+		longest = maxi(longest, recap.length())
+		var why := "day %s: '%s' / '%s'" % [last, recap, posted]
+		check((recap == "") == (posted == ""), "said or posted alone, " + why)
+		check(not _has_digit(recap) and recap.length() <= Dawn.LINE_MAX, "a number, or too long, " + why)
+		check(("paid the watch" in recap) == ("paid the watch " in posted) and ("granary" in recap) == ("granary" in posted)
+				and ("alms" in recap) == ("alms " in posted) and ("upkeep" in recap) == ("upkeep " in posted)
+				and ("gifts" in recap) == ("gifts " in posted), "a part named that the board didn't post, " + why)
+		check(not "tithes" in recap or " in tithes" in posted, "tithes named that the board didn't post, " + why)
+	check(longest > 0 and longest <= Dawn.LINE_MAX, "the longest recap: %d letters" % longest)
 
 
 func _test_glyphs() -> void:
