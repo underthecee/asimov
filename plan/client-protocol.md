@@ -187,6 +187,22 @@ It gets:
   `trade_due` event's `need` and a villager's `supplier:` belief are keyed by the good's id there ("hoe"), where a
   world without the key keys them by the maker's trade ("crafter"). A client that reads goods from the welcome's
   table needs no change.
+  Engine 156, the view-only progression reads (plan 01 §4.7, §5.4, §6.3; plan 03 §3.2): read from the state and the
+  log as they stand, written nowhere, never in the log (a view is never hashed, and replay builds none).
+  `welcome.world.year` is the year's table, `{yields, prices}` (in a world with a year), and `welcome.world.tithe`
+  what the chest takes at midnight, `{rate_pct, free}` (in a world with a tithe; its `reserve` is left out). A view
+  gains `tithe`, `{at, coin}` (the tick of the next midnight, and what the chest would take of the body's coin now:
+  `max(0, coin - free) * rate_pct // 100`, 0 for a child or an elder), in a world with a tithe; plaza-only `chest`
+  when standing at the plaza and not en route, `{coin, tithe_last?}` (the village chest's coin and, once a midnight
+  has passed, last midnight's tithes); and, in a world with a year, `civic`, `{day_of_year, year_days, winter,
+  days_to_winter, harvest_day}` (the day of the year from 1; whether today is a
+  winter day; the days to the next one, 0 on one; whether today is the harvest day, the last with a yield before
+  winter) and `household`, `{food, winter_need, sick}` (the family's
+  food, 3 meals a day for each member over the year's winter days, and the ids of the family's sick). Every view
+  carries `standing`, `{kept, broken, mended, signs}`: the words the body kept, broke and made good, and its latest
+  8 signs, `[{event, tick, kind, word, with, family}]` (`kind` one of `kept`, `breach`, `mended`, `give_food`,
+  `give_coin`; `word` `well` or `ill`; `with` the villager and `family` theirs), only from events the body took part
+  in, never another's hidden regard.
   With deal-1: `offer.offer` lists who an offer can be put to (anyone awake and in reach), and, in a world
   that has things, each `present` entry and each `seen` entry in reach carries `carries`, what is in that
   villager's hands, `[{id, kind}]` (what an offer may ask them for).

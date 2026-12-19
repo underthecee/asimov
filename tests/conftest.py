@@ -3,8 +3,8 @@ import pytest
 
 @pytest.fixture
 def days_from_0(monkeypatch, days_at_landing, tail_clip, met_by_record, no_record_lines, no_lately,
-                no_playtest_v3, no_displaced, no_engine_143, no_engine_155, no_engine_154, no_engine_153, no_engine_152, no_engine_151,
-                no_engine_150, no_engine_149, no_engine_148, no_engine_147, no_engine_146):
+                no_playtest_v3, no_displaced, no_engine_143, no_engine_156, no_engine_155, no_engine_154, no_engine_153,
+                no_engine_152, no_engine_151, no_engine_150, no_engine_149, no_engine_148, no_engine_147, no_engine_146):
     """Until contract-1b the engine's words named the world's first day "Day 0"; from it on, "Day 1"
     (claims.FIRST_DAY). That moved every prompt and so every log. A test that pins an earlier engine's bytes asks
     for the old count, and so shows that nothing else has moved since. Every such engine also filed notes under the
@@ -29,7 +29,99 @@ def no_engine_143(monkeypatch):
 
 
 @pytest.fixture
-def no_engine_155(monkeypatch):
+def no_engine_156(monkeypatch):
+    """Before 156: an unheld answer's note and the engine's fallback lines told the villager to ask for "one thing at a
+    time" (UNHELD_ANSWER, UNHELD_SAY), and a reply in its own words carried no `held` and was said whatever it accepted
+    (UNHELD_HONEST); the player's give was a gift beside a promise it covered (GIVE_SETTLES); talk of a handover just
+    made was a give refused (NARRATION_GUARD); a gift put as a question moved at once (QUESTION_GIFTS); any act
+    declined every standing ask, and one left unanswered was refused (ASKS_LAPSE); supply asks reached a resting body,
+    or one already owing the good (SUPPLY_WAITS); `work` beside a source walked to the workplace (WORK_HERE); notes
+    kept no weight of their own (NOTE_WEIGHTS); aims, turns and answers said nothing of what changed hands since or
+    today (AIM_SINCE, BETWEEN_SAID); `_economy` named trades, never their makers, nor the tithe (MAKERS_LINE); a
+    living turn's head named twelve of the people here and stopped (HERE_SAID); and a claim heard again didn't say so
+    (HEARD_AGAIN). The words are set back on the very dicts, item by item, so a test module that imported them reads
+    what is in force."""
+    from asiimov import (
+        sim as S,
+        sim_economy as SE,
+        sim_interpret as SIN,
+        sim_living as SL,
+        sim_player as SP,
+        sim_talk as ST,
+        sim_twoway as SW,
+        sim_typed as STY,
+        sim_voice as SV,
+    )
+    nothing_handed = (" That request or trade cannot be settled from those words alone; nothing changes hands and no"
+                      " deal or promise was made. You did NOT hand over any food, coin, or goods (regardless of anything"
+                      " said earlier): say plainly that nothing changed hands, and do not claim a trade or handover"
+                      " happened, or say you are handing anything over, lending, or agreeing to a deal.")
+    monkeypatch.setitem(SW.UNHELD_ANSWER, "request", nothing_handed + " If they asked to buy, sell, or trade more than"
+                        " one kind of item at once, tell them to settle one item at a time.")
+    monkeypatch.setitem(SW.UNHELD_ANSWER, "mixed", (
+        " That line asked for, offered or promised two different things in one breath; nothing was booked or recorded"
+        " from it, neither of them, and nothing changed hands for it: you did NOT hand over, sell, buy or trade"
+        " anything, and no deal was made. Tell them plainly nothing is set yet and nothing has changed hands: do not"
+        " agree to either, quote a price, thank them for anything, or say you will expect it; ask them to say one"
+        " thing at a time."))
+    for k, v in {
+        "": "Nothing's set between us from that. If you mean something, say it plainly, one thing at a time.",
+        "unsure": "I'm not sure what you mean, so nothing's set between us. Say it plainly, one thing at a time.",
+        "mixed": ("Nothing's set between us from that, and nothing has changed hands for it; I can't take two things"
+                  " from one line. Ask me one thing at a time."),
+        "request": "Nothing has changed hands and no deal is made. Ask me for one thing at a time, plainly.",
+        "bring": "I'm not promising anything from that, and nothing has changed hands. Ask me plainly, one thing at a time.",
+    }.items():
+        monkeypatch.setitem(SW.UNHELD_SAY, k, v)
+    for mod, seam in ((SW, "UNHELD_HONEST"), (ST, "GIVE_SETTLES"), (STY, "NARRATION_GUARD"), (SIN, "QUESTION_GIFTS"),
+                      (SP, "ASKS_LAPSE"), (SE, "SUPPLY_WAITS"), (SP, "WORK_HERE"), (S, "NOTE_WEIGHTS"),
+                      (SL, "AIM_SINCE"), (SL, "BETWEEN_SAID"), (SE, "MAKERS_LINE"), (SL, "HERE_SAID"),
+                      (SV, "HEARD_AGAIN")):
+        monkeypatch.setattr(mod, seam, False)
+
+
+# Engine 156: tests that pin a 155 behaviour that 156 changes by spec. Each keeps checking 155's rule with the 156
+# seams off, as a test that asks for `no_engine_156` does, and a 156 test checks the same property of 156's rule. By
+# file, the test's own name (every case of a parametrized one). Each is here for one reason:
+ENGINE_156_PINS = {
+    # P0-1 (plan 02 §4 P0-1, steps 1, 3 and 4): no note or fallback asks for "one thing at a time" or to "settle one
+    # item at a time", and a reply in the villager's own words on an unheld turn carries `held` too
+    # (test_engine_156_refinement: test_p0_1_*)
+    "test_engine_154_promises.py": ("test_unheld_notes_say_nothing_was_booked_and_keep_every_asserted_phrase",
+                                    "test_unheld_say_covers_every_said_reason_in_short_truthful_lines"),
+    "test_engine_155_fluency.py": ("test_an_unheld_turn_speaks_the_villagers_own_words_and_keeps_every_guard",
+                                   "test_own_words_on_an_unheld_turn_are_cleaned_as_any_reply_and_take_nothing_on",
+                                   "test_checker_holds_an_unheld_reply_to_the_minds_own_words"),
+    "test_engine_150.py": ("test_sim_vetoes_misread_gives_on_bundle_purchase_without_moving_coin",),
+    # P0-3a (plan 02 §4 P0-3a): a typed give of more than is held, just after handing that good to the same listener,
+    # is talk about the handover, with no "no X to give" receipt (test_p0_3a_*)
+    "test_typed_acts.py": ("test_only_the_last_act_toward_them_and_only_one_that_handed_the_good_over_marks_the_words",),
+    "test_unified_talk_foundation.py": ("test_full_goods_typed_gift_refusal_and_debt_settle",),
+    # P0-4 (plan 02 §4 P0-4): only an act aimed at the asker declines its ask, and an ask nobody answered lapses "no
+    # answer" (test_p0_4_*). An ask so left stands its hour, so a villager's own act asking the body again meanwhile
+    # is refused "already asked" as it was when the player idled
+    "test_player_ask.py": ("test_acting_otherwise_declines_and_letting_go_lets_the_bodys_nature_answer_at_once",
+                           "test_a_step_that_asks_the_body_again_waits_for_the_first_ask_rather_than_failing"),
+    "test_talk1.py": ("test_an_active_player_who_lets_an_ask_lapse_has_declined",
+                      # F5 (plan 05 §5.4 point 2): the Makers line and the tithe sentence add their length back to
+                      # the "Here:" room, as concerns do, so "# Now" grows by their size past the section's budget
+                      # (test_engine_156_social: test_f5_*)
+                      "test_crowded_plaza_keeps_the_head"),
+    "test_engine_149.py": ("test_real_answer_prompt_surfaces_sighting_and_keeps_here_people",),
+    "test_prompt_contract.py": ("test_a_crowd_is_cut_to_fit_and_the_schema_offers_only_the_people_shown",),
+}
+
+
+@pytest.fixture(autouse=True)
+def engine_156_pins(request):
+    """The tests ENGINE_156_PINS names run with `no_engine_156`; every other test is left as it is."""
+    name = getattr(request.node, "originalname", request.node.name)
+    if name in ENGINE_156_PINS.get(request.node.path.name, ()):
+        request.getfixturevalue("no_engine_156")
+
+
+@pytest.fixture
+def no_engine_155(monkeypatch, no_engine_156):
     """Before 155: unheld answers always spoke static UNHELD_SAY with `held`, SPOKEN_CALLS was 8, 'come over' didn't
     carry speaker's home, pronoun context relays and sayback agree/decline chips were off, one-way handovers didn't
     settle matching debts, and unpriced aid could become offers_sale."""
@@ -404,6 +496,7 @@ def before_139(request):
     if request.param:
         request.getfixturevalue("no_displaced")
         request.getfixturevalue("no_engine_143")
+        request.getfixturevalue("no_engine_156")
         request.getfixturevalue("no_engine_155")
         request.getfixturevalue("no_engine_154")
         request.getfixturevalue("no_engine_153")

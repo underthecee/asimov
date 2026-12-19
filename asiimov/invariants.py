@@ -47,6 +47,9 @@ from . import sim as _S  # Engine 155: SPOKEN_CALLS, read through the module whe
 # a number set here (tests/test_answer_stays.py) overrides it for the checker alone.
 SPOKEN_CALLS = None
 from .sim_talk import ID_REF, clip_reply  # Engine 155: an unheld turn's own words, cleaned as Talk._reply cleans them
+from . import lexicon as _L, sim_player as _SP, sim_talk as _ST, sim_typed as _STY, sim_interpret as _SIN  # Engine 156's
+# seams (sim_twoway.UNHELD_HONEST, sim_talk.GIVE_SETTLES, sim_typed.NARRATION_GUARD, sim_interpret.QUESTION_GIFTS,
+# sim_player.ASKS_LAPSE and WORK_HERE), read through the modules where no_engine_156 patches them
 from .things import FIXTURES, GROWN, THINGS
 from .worldmap import REACH, SEE, near, on_map, own_tiles, place_at, slot, tile_at, travel_ticks
 
@@ -688,7 +691,8 @@ def deal_violations(events: list[Event], start: int = 0, possessed=None) -> list
                       and reading is not None and reading.kind == "mind_interpret"
                       and reading.parents == [said.id] and reading.actor == e.actor
                       and reading.id == sale.get("interpret")
-                      and deal_sides(reading.data.get("act")) == (sale.get("gives"), sale.get("gets"))
+                      and _e156_sides(reading.data.get("act"), said, sale.get("gives")) == (sale.get("gives"),
+                                                                                           sale.get("gets"))
                       and any(x.kind == "reply" and x.parents == [mind.id] and x.actor == e.actor
                               and x.data.get("says") == sale["quote"] for x in events[mind.id + 1:e.id]))
             if mind is None or mind.kind != "mind_answer" or mind.actor != e.actor or not quoted \
@@ -863,11 +867,35 @@ def _e155_covers(give, moved: dict | None) -> bool:
         and all(type(give.get(k, 0)) is int and give.get(k, 0) >= n for k, n in moved.items())
 
 
+def _e156_chip_give(events: list[Event], by: Event) -> dict | None:
+    """Engine 156 (P0-2, Talk._gives_settle): what the player's own Give-food or Give-coin chip `by` hands: 1 food, or a
+    meal's price in coin (Economy._gift_coin: the stall's price in force with a year, else GIFT_COIN, FOOD_PRICE, which
+    is that price with no year). None for any other event, or with the seam off (sim_talk.GIVE_SETTLES,
+    sim_deals.OFFER_GIFT_SETTLES)."""
+    if not (_ST.GIVE_SETTLES and _SD.OFFER_GIFT_SETTLES and by.kind == "act" and by.origin == "player"
+            and by.data.get("action") in ("give_food", "give_coin")):
+        return None
+    return {"food": 1} if by.data["action"] == "give_food" else {"coin": food_price_at(events, by.id)}
+
+
+def _e156_started(src: Event, r: Event) -> bool:
+    """Engine 156 (P0-2): a chip's own step receipt ("started": it set off to hand it over, Sim._do_person), which is no
+    part of the handover it then makes."""
+    return _ST.GIVE_SETTLES and _SD.OFFER_GIFT_SETTLES and src.kind == "act" and src.origin == "player" \
+        and src.data.get("action") in ("give_food", "give_coin") \
+        and r.data == {"action": src.data["action"], "ok": True, "why": "started"}
+
+
 def _e155_handover(events: list[Event], by: Event, word: Event) -> bool:
     """Engine 155 (Deals._offer_gift): a `kept` or `mended` its debtor's handover settled: the player's own `offer` act
     to the one it was owed, wanting nothing, promising nothing and handing no thing, whose counts cover what the word
-    moved. Quiet (False) with sim_deals.OFFER_GIFT_SETTLES off."""
+    moved. Quiet (False) with sim_deals.OFFER_GIFT_SETTLES off. Engine 156 (P0-2): or the player's own Give-food or
+    Give-coin chip to the one it was owed (_e156_chip_give), landed then or later (a step to reach them first)."""
     d = by.data
+    chip = _e156_chip_give(events, by)
+    if chip is not None:
+        return by.actor == word.actor and d.get("target") == word.data.get("to") and by.tick <= word.tick \
+            and _e155_covers(chip, _e155_moved(events, word))
     return bool(_SD.OFFER_GIFT_SETTLES and by.kind == "act" and by.origin == "player" and by.actor == word.actor
                 and d.get("action") == "offer" and d.get("target") == word.data.get("to") and d.get("want") == {}
                 and "later" not in d and isinstance(d.get("give"), dict) and not d["give"].get("things")
@@ -887,7 +915,9 @@ def _e155_surplus(events: list[Event], e: Event) -> bool:
             and e.parents[1:] == sorted(set(e.parents[1:]))):
         return False
     src, words = events[e.parents[0]], [events[i] for i in e.parents[1:]]
-    if src.tick != e.tick or any(x.kind == "deal" and x.id != e.id and src.id in x.parents for x in events[src.id + 1:]):
+    chip = _e156_chip_give(events, src)  # Engine 156 (P0-2): a chip lands then, or after a step to reach them
+    if (src.tick > e.tick if chip is not None else src.tick != e.tick) \
+            or any(x.kind == "deal" and x.id != e.id and src.id in x.parents for x in events[src.id + 1:]):
         return False
     all_words = [x for x in events[src.id + 1:] if x.kind in ("kept", "mended") and x.parents and x.parents[-1] == src.id]
     if words != all_words:
@@ -902,11 +932,13 @@ def _e155_surplus(events: list[Event], e: Event) -> bool:
     if src.kind == "act":
         if not all(_e155_handover(events, src, word) for word in words):
             return False
-        give = src.data["give"]
+        give = src.data["give"] if chip is None else chip
     else:
         read = typed_gift(src) if src.kind == "mind_interpret" else None
         goods = tuple((events[0].data["population"].get("stakes", {}).get("goods") or {}).get("items", ()))
-        if read is None or read[0] in ("food", "coin") or read[0] not in goods \
+        if _ST.GIVE_SETTLES:  # Engine 156 (P0-2): a typed give of food or coin settles first too (Typed._typed_give)
+            goods = goods + ("food", "coin")
+        if read is None or (read[0] in ("food", "coin") and not _ST.GIVE_SETTLES) or read[0] not in goods \
                 or read[0] in src.data.get("tapped", ()) or src.data.get("speaker") != d["from"] \
                 or src.data.get("listener") != d["to"] or not moved or set(moved) != {read[0]} \
                 or list(d["gives"]) != [read[0]]:
@@ -947,11 +979,15 @@ def _e155_handover_violations(events: list[Event], start: int = 0) -> list[str]:
     for e in events[start:]:
         if e.kind in ("kept", "mended") and e.parents and type(e.parents[-1]) is int and 0 <= e.parents[-1] < e.id:
             s = events[e.parents[-1]]
-            if (s.kind == "act" and s.data.get("action") == "offer") or s.kind in ("mind_interpret", "mind_hands"):
+            if (s.kind == "act" and s.data.get("action") == "offer") or s.kind in ("mind_interpret", "mind_hands") \
+                    or _e156_chip_give(events, s) is not None:  # Engine 156 (P0-2): the player's Give-food/-coin chip
                 srcs.add(s.id)
         elif e.kind == "receipt" and e.parents and type(e.parents[0]) is int and 0 <= e.parents[0] < e.id:
             s = events[e.parents[0]]
-            if (s.kind == "act" and s.data.get("action") == "offer") or s.kind in ("mind_interpret", "mind_hands"):
+            if _e156_chip_give(events, s) is not None:  # a chip's receipts are its handover's only where it settled
+                if e.data.get("action") == "settle":
+                    srcs.add(s.id)
+            elif (s.kind == "act" and s.data.get("action") == "offer") or s.kind in ("mind_interpret", "mind_hands"):
                 if e.data.get("action") == "settle" or any(
                         x.kind in ("kept", "mended") and x.parents and x.parents[-1] == s.id
                         for x in events[s.id + 1:]):
@@ -959,14 +995,18 @@ def _e155_handover_violations(events: list[Event], start: int = 0) -> list[str]:
         elif e.kind == "deal" and e.data.get("move") == "offer" and e.data.get("ok") \
                 and len(e.parents) >= 2 and type(e.parents[0]) is int and 0 <= e.parents[0] < e.id:
             s = events[e.parents[0]]
-            if (s.kind == "act" and s.data.get("action") == "offer") or s.kind in ("mind_interpret", "mind_hands"):
+            if (s.kind == "act" and s.data.get("action") == "offer") or s.kind in ("mind_interpret", "mind_hands") \
+                    or _e156_chip_give(events, s) is not None:
                 srcs.add(s.id)
     out = []
     for sid in sorted(srcs):
         src = events[sid]
         words = [x for x in events[sid + 1:] if x.kind in ("kept", "mended") and x.parents and x.parents[-1] == sid]
         deals = [x for x in events[sid + 1:] if x.kind == "deal" and sid in x.parents]
-        receipts = [x for x in events[sid + 1:] if x.kind == "receipt" and x.parents and x.parents[0] == sid]
+        receipts = [x for x in events[sid + 1:] if x.kind == "receipt" and x.parents and x.parents[0] == sid
+                    and not _e156_started(src, x)]
+        chip = _e156_chip_give(events, src)  # Engine 156 (P0-2): a chip's handover lands when it reaches them
+        when = words[0].tick if chip is not None and words and words[0].tick >= src.tick else src.tick
         group_ids = [sid, *(x.id for x in words), *(x.id for x in deals), *(x.id for x in receipts)]
         if max(group_ids) < start:
             continue
@@ -979,7 +1019,7 @@ def _e155_handover_violations(events: list[Event], start: int = 0) -> list[str]:
         moved, bad_word = {}, False
         for w in words:
             m = _e155_moved(events, w)
-            if not m or w.actor != actor or w.data.get("to") != to or w.tick != src.tick:
+            if not m or w.actor != actor or w.data.get("to") != to or w.tick != when:
                 bad_word = True
                 break
             moved = {k: moved.get(k, 0) + m.get(k, 0) for k in {*moved, *m}}
@@ -990,7 +1030,7 @@ def _e155_handover_violations(events: list[Event], start: int = 0) -> list[str]:
             if not _e155_handover(events, src, words[0]):
                 out.append(f"event {at}: handover offer {sid} is not a player gift offer covering its settled words")
                 continue
-            give, all_mode = src.data["give"], False
+            give, all_mode = src.data["give"] if chip is None else chip, False
         else:
             tg = typed_gift(src)
             if tg is None or tg[0] in src.data.get("tapped", ()) or type(actor) is not int or type(to) is not int:
@@ -1018,7 +1058,7 @@ def _e155_handover_violations(events: list[Event], start: int = 0) -> list[str]:
                 if not _SD.OFFER_GIFT_SETTLES:
                     out.append(f"event {at}: handover {sid} left surplus {surplus} with OFFER_GIFT_SETTLES off")
                     continue
-                if len(deals) != 1 or deals[0].tick != src.tick or deals[0].parents != [sid, *(w.id for w in words)] \
+                if len(deals) != 1 or deals[0].tick != when or deals[0].parents != [sid, *(w.id for w in words)] \
                         or deals[0].data.get("gives") != surplus or not _e155_surplus(events, deals[0]):
                     out.append(f"event {at}: handover {sid} surplus deal {[d.id for d in deals]} != {surplus}")
                     continue
@@ -1031,7 +1071,7 @@ def _e155_handover_violations(events: list[Event], start: int = 0) -> list[str]:
         extra_ok = True if r is None else (
             all(type(p) is int and 0 <= p < r.id and events[p].kind in ("price", "good_price")
                 for p in r.parents[len(want_prefix):]) if deals else len(r.parents) == len(want_prefix))
-        if r is None or r.actor != actor or r.tick != src.tick or r.data != {"action": "settle", "ok": True,
+        if r is None or r.actor != actor or r.tick != when or r.data != {"action": "settle", "ok": True,
                                                                             "why": why, "to": to} \
                 or r.parents[:len(want_prefix)] != want_prefix or not extra_ok:
             out.append(f"event {at}: handover {sid} missing or invalid settle receipt {[x.id for x in receipts]}")
@@ -1127,8 +1167,10 @@ def _dialogue_deal_violations(events: list[Event], e: Event, possessed=None) -> 
         return [f"event {e.id}: deal malformed parents {e.parents}"]
     cited = [events[p] for p in e.parents]
     goods = tuple((events[0].data["population"].get("stakes", {}).get("goods") or {}).get("items", ()))
+    gift = (_SIN.QUESTION_GIFTS and d.get("gets") == {}  # Engine 156 (P0-3b): a gift put as a question (its decision's
+            and any(c.kind == "mind_decide" and (c.data.get("act") or {}).get("act") == "gives" for c in cited))  # act)
     sides_ok = (offer_side_ok(d.get("gives"), goods) and offer_side_ok(d.get("gets"), goods)
-                and not offer_empty(d["gives"]) and not offer_empty(d["gets"]))
+                and not offer_empty(d["gives"]) and (gift or not offer_empty(d["gets"])))
     if not sides_ok or e.actor != d.get("from") or d.get("to") == possessed or d.get("from") == d.get("to"):
         return [f"event {e.id}: deal {d}"]
     said = next((c for c in cited if c.kind == "said"), None)
@@ -1919,6 +1961,9 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
                 if by.kind == "act" and by.data.get("action") == "offer":
                     if len(e.parents) != 2 or not _e155_handover(events, by, e) or by.tick != e.tick:
                         out.append(f"event {e.id}: kept cites an offer {by.id} that doesn't cover it")
+                elif by.kind == "act" and by.data.get("action") in ("give_food", "give_coin"):  # Engine 156 (P0-2)
+                    if len(e.parents) != 2 or not _e155_handover(events, by, e):
+                        out.append(f"event {e.id}: kept cites a give {by.id} that doesn't cover it")
                 elif by.kind == "act" and by.data.get("action") == "settle":
                     if len(e.parents) != 2 or by.origin != "player" or by.actor != e.actor or by.tick != e.tick \
                             or type(by.data.get("target")) is not int or by.data["target"] != d["to"]:
@@ -1986,6 +2031,9 @@ def promise_violations(events: list[Event], start: int = 0) -> list[str]:
                 if by.kind == "act" and by.data.get("action") == "offer":
                     if len(e.parents) != 2 or not _e155_handover(events, by, e) or by.tick != e.tick:
                         out.append(f"event {e.id}: mended cites an offer {by.id} that doesn't cover it")
+                elif by.kind == "act" and by.data.get("action") in ("give_food", "give_coin"):  # Engine 156 (P0-2)
+                    if len(e.parents) != 2 or not _e155_handover(events, by, e):
+                        out.append(f"event {e.id}: mended cites a give {by.id} that doesn't cover it")
                 elif by.kind == "act" and by.data.get("action") == "settle":
                     if len(e.parents) != 2 or by.origin != "player" or by.actor != e.actor or by.tick != e.tick \
                             or type(by.data.get("target")) is not int or by.data["target"] != d["to"]:
@@ -3254,6 +3302,88 @@ def _e155_dup_clause(events: list[Event], upto: int, o_id: int, w_id: int, claus
     return any(all(c.get(k) == new.get(k) for k in keys) for c in live.values() for new in clauses)
 
 
+def _e156_sides(act, said, gives) -> tuple | None:
+    """Engine 156 (P0-3b): the dialogue deal sides an interpreted act stands for: deal_sides' for a deal act; and, where
+    sim_interpret.QUESTION_GIFTS is on, a clear `gives`-now reading of a line put as a question
+    (sim_interpret.put_as_question) stands for its gift with nothing wanted back: its count as read, or for "all" what
+    the speaker held (any count of one or more)."""
+    sides = deal_sides(act)
+    if sides is not None or not _SIN.QUESTION_GIFTS or said is None or said.kind != "said" \
+            or not _SIN.put_as_question(said.data.get("text")) or not isinstance(act, dict) \
+            or act.get("act") != "gives" or act.get("when") != "now" or act.get("by") != "speaker" \
+            or act.get("sure") != "clear" or not isinstance(gives, dict) or list(gives) != [act.get("what")]:
+        return sides
+    n, count = gives[act["what"]], act.get("count")
+    if type(n) is not int or n < 1 or not (count == "all" or (isinstance(count, str) and count.isdigit()
+                                                               and int(count) == n)):
+        return sides
+    return dict(gives), {}
+
+
+def _e156_player_give(events: list[Event], e: Event) -> bool:
+    """Engine 156 (P0-2): whether give receipt `e` is the player's own give (Talk._gives_settle): its cause the player's
+    chip (an `act` of the player's) or the reading of its typed words (a `mind_interpret`)."""
+    src = _e154_event(events, e.parents[0] if e.parents else None, e.id)
+    return src is not None and ((src.kind == "act" and src.origin == "player") or src.kind == "mind_interpret")
+
+
+def _e156_owes(debts, by: int, to: int, good: str) -> bool:
+    """Engine 156 (P0-3b): whether what `settle` would hand `to` from `by` as the log stands (Debts.settle's pick, for
+    any good: Contracts._settle_what) holds some `good`."""
+    due = sorted((x["due"], k[0], k[1]) for k, x in debts.open.items() if x["by"] == by and x["to"] == to)
+    if due:
+        x = debts.open[due[0][1:]]
+    else:
+        bids = [b for b, y in debts.broken.items() if y["by"] == by and y["to"] == to and not y["mine"]]
+        x = debts.broken[max(bids)] if bids else None
+    return x is not None and x["left"].get(good, 0) > 0
+
+
+def _e156_question_gift_read(events: list[Event], e: Event) -> tuple | None:
+    """Engine 156 (P0-3b): where `e` moved a gift at once (a give receipt why "gave", or a deal of an offer that wants
+    nothing and cites only its source) on a `gives` reading of a line put as a question: (giver, receiver, good)."""
+    d = e.data
+    if e.kind == "receipt" and d.get("action") in PAID_GOOD and d.get("ok") and d.get("why") == "gave":
+        good = PAID_GOOD[d["action"]]
+    elif e.kind == "deal" and d.get("move") == "offer" and d.get("ok") and d.get("gets") == {} and len(e.parents) == 1 \
+            and isinstance(d.get("gives"), dict) and len(d["gives"]) == 1:
+        good = next(iter(d["gives"]))
+    else:
+        return None
+    m = _e154_event(events, e.parents[0] if e.parents else None, e.id)
+    line = _e154_event(events, m.parents[0] if m is not None and m.kind == "mind_interpret" and m.parents else None,
+                       m.id if m is not None else 0)
+    if line is None or line.kind != "said" or typed_gift(m) is None or typed_gift(m)[0] != good \
+            or not _SIN.put_as_question(line.data.get("text")):
+        return None
+    return e.actor, d.get("to"), good
+
+
+def _e156_good_price(events: list[Event], upto: int, good: str) -> int | None:
+    """Engine 156 (P0-1): the price of a unit of `good` in force for event `upto` (Economy._good_price): the last
+    `good_price` step for it before then, else its posted price (genesis' goods stake). None in a world without it."""
+    step = next((p for p in reversed(events[:upto]) if p.kind == "good_price" and p.data.get("good") == good), None)
+    if step is not None:
+        return step.data.get("price")
+    row = ((events[0].data["population"].get("stakes", {}).get("goods") or {}).get("items") or {}).get(good)
+    return row.get("price") if row else None
+
+
+def _e156_unheld_line(events: list[Event], m: Event, u: Event, upto: int) -> str:
+    """Engine 156 (P0-1): the engine's line for the answer `m` to the line that held nothing `u`, said as reply `upto`
+    (TwoWay._tw_unheld_line): for a request or a mixed line, the one good its reading names that the answering
+    villager's trade makes (genesis' roles and goods), at its price in force then; else tw_unheld_say's line."""
+    pop = events[0].data["population"]
+    goods = (pop.get("stakes", {}).get("goods") or {}).get("items") or {}
+    r = _e154_event(events, u.parents[1], u.id) if len(u.parents) == 2 else None
+    rd = r.data if r is not None else {}
+    why = "bring" if _e154_bring(rd) else _e154_why(u.data)
+    role = pop["agents"][m.actor]["role"] if type(m.actor) is int and 0 <= m.actor < len(pop["agents"]) else None
+    made = [g for g, row in goods.items() if row.get("maker") == role]
+    good = _SW.unheld_sells(rd.get("read") if isinstance(rd, dict) else None, made) if goods else None
+    return _SW.tw_unheld_line(why, good, _e156_good_price(events, upto, good) if good is not None else None)
+
+
 def _engine_154_violations(events: list[Event], start: int = 0) -> list[str]:
     """Engine 154 (reviews of rounds 1 to 8). The closed worlds (A) and (B) and the one outcome (C) over every player
     line's chain (_e154_closed, the scope block above), then what their guarded events carry: an unheld turn's answer is
@@ -3272,9 +3402,10 @@ def _engine_154_violations(events: list[Event], start: int = 0) -> list[str]:
     names = [x["name"] for x in events[0].data["population"]["agents"]]
     out = []
 
-    def engine_reply(m, u):
+    def engine_reply(m, u, upto):
         """The reply data the engine writes for the answer `m` to the line that held nothing `u`, but `apart`: never an
-        `answer` or `gives` (the branch that answers such a turn offers neither), never a relay."""
+        `answer` or `gives` (the branch that answers such a turn offers neither), never a relay. `upto`: the reply's id
+        (Engine 156: the price its line may name is the one in force for it)."""
         try:
             o = json.loads(m.mind["raw_output"])
         except (ValueError, TypeError, KeyError, RecursionError):
@@ -3284,12 +3415,18 @@ def _engine_154_violations(events: list[Event], start: int = 0) -> list[str]:
         rd = r.data if r is not None else {}
         nxt = o["next"] if o.get("next") in NEXT else "carry_on"
         failed = (m.mind or {}).get("finish_reason") in ("error", "late", "length")
+        why = "bring" if _e154_bring(rd) else _e154_why(u.data)
         own = _e155_says(o.get("says"), names) if (_SW.UNHELD_USE_MIND_SAYS and not failed) else ""
-        if own:  # Engine 155: the villager's own words where it said any, with no `held`
-            return {"with": u.actor, "says": own, "next": nxt}
-        return {"with": u.actor,
-                "says": _SW.tw_unheld_say("bring" if _e154_bring(rd) else _e154_why(u.data)),
-                "next": nxt, "held": "unheld"}
+        if not _SW.UNHELD_HONEST:
+            if own:  # Engine 155: the villager's own words where it said any, with no `held`
+                return {"with": u.actor, "says": own, "next": nxt}, False
+            return {"with": u.actor, "says": _SW.tw_unheld_say(why), "next": nxt, "held": "unheld"}, True
+        # Engine 156 (P0-1): `held` on every such reply; own words that accept are the engine's line, with `guard`; that
+        # line names the one good of a request or a mixed line the listener makes, at its price then (_e156_good_price)
+        if own and not _L.accepts(own):
+            return {"with": u.actor, "says": own, "next": nxt, "held": "unheld"}, False
+        line = _e156_unheld_line(events, m, u, upto)
+        return {"with": u.actor, "says": line, "next": nxt, "held": "unheld", **({"guard": "accept"} if own else {})}, True
 
     turns = {}
     out += _e154_relay_violations(events, start)  # (review of round 12: in every world, say-back or not)
@@ -3316,12 +3453,12 @@ def _engine_154_violations(events: list[Event], start: int = 0) -> list[str]:
             for r in turn["P"]:
                 if r.parents != [m.id]:
                     continue
-                want = engine_reply(m, u)
-                if "held" in want:  # (Engine 155: a reply in the villager's own words carries no `held`)
+                want, engine = engine_reply(m, u, r.id)
+                if "held" in want:  # (Engine 155: a reply in the villager's own words carries no `held`; 156: it does)
                     held.add(r.id)
                 if r.id >= start and ({k: v for k, v in r.data.items() if k != "apart"} != want
                                       or r.data.get("apart", True) is not True or r.actor != m.actor):
-                    words = "the engine's words" if "held" in want else "its own words"
+                    words = "the engine's words" if engine else "its own words"
                     out.append(f"event {r.id}: a reply to a line that held nothing (event {u.id}) not said in"
                                f" {words} {want['says']!r}{' with `held`' if 'held' in want else ''}, to its speaker,"
                                f" taking nothing on: {r.data.get('says')!r}")
@@ -3655,6 +3792,10 @@ def paid_violations(sim: Sim, start: int = 0, debts: Debts | None = None) -> lis
         debts.see(e)
     for e in events[start:]:
         d = e.data
+        if _SIN.QUESTION_GIFTS and (q := _e156_question_gift_read(events, e)) is not None \
+                and not _e156_owes(debts, *q):  # Engine 156 (P0-3b): a gift put as a question waits for a yes
+            out.append(f"event {e.id}: a gift of {q[2]} to {q[1]} read from a line put as a question moved before they"
+                       " said yes")
         if e.kind == "receipt" and d.get("action") in PAID_GOOD and d["ok"] and d["why"] in ("gave", "paid"):
             g = PAID_GOOD[d["action"]]
             n, want = d.get(g), debts.pick(e.actor, d["to"], g)
@@ -3663,6 +3804,10 @@ def paid_violations(sim: Sim, start: int = 0, debts: Debts | None = None) -> lis
                                   if type(p) is int and 0 <= p < e.id)
                 if want is not None and not handed_back:
                     out.append(f"event {e.id}: a give of {g} toward nothing, from one who owes {d['to']} {g} ({want})")
+                elif _ST.GIVE_SETTLES and _SD.OFFER_GIFT_SETTLES and not handed_back and type(n) is int \
+                        and _e156_player_give(events, e) and debts.covers(e.actor, d["to"], {g: n}):
+                    out.append(f"event {e.id}: the player's give of {n} {g} to {d['to']} was a gift, though it covered"
+                               " what it owed them: it settles that first (Engine 156, P0-2)")
             else:
                 left = debts.left(tuple(d.get("toward", ()))) if want is not None else None
                 src_p = _e154_event(events, e.parents[0] if e.parents else None, e.id)
@@ -4875,7 +5020,7 @@ def acts_violations(events: list[Event], start: int = 0, carry: dict | None = No
                         or "move" in src.data or src.actor != d.get("with") or src.data.get("with") != e.actor
                         or src2 is None or src2.kind != "mind_interpret" or src2.parents != [src.id]
                         or src2.actor != e.actor or src2.tick != src.tick or src2.data.get("act") != d["act"]
-                        or deal_sides(d["act"]) != (d.get("gives"), d.get("gets"))):
+                        or _e156_sides(d["act"], src, d.get("gives")) != (d.get("gives"), d.get("gets"))):
                     bad = "a dialogue deal decision without its interpreted act"
             elif d.get("attempt") not in LINE_ATTEMPTS or not (
                     d["act"] == from_move(d.get("move"), d.get("price"))
@@ -5078,6 +5223,14 @@ def claim_violations(sim: Sim, a: dict) -> list[str]:
               and c.get("relay", 1) == 1)
         if not ok:
             out.append(f"agent {aid} claim {c}")
+        elif c["k"] == "trade_refused" and _SP.ASKS_LAPSE:  # Engine 156 (P0-4): a no the player said to the asker
+            r = sim.events[c["origin"]]
+            cause = sim.events[r.parents[2]] if r.kind == "receipt" and len(r.parents) >= 3 \
+                and type(r.parents[2]) is int and 0 <= r.parents[2] < r.id else None
+            if not (r.kind == "receipt" and r.data.get("action") == "trade" and r.data.get("why") == "refused"
+                    and cause is not None and _ST.told_no(cause, r.actor)):
+                out.append(f"agent {aid} claim {c}: a trade refused that no act or answer of the player's aimed at"
+                           f" {r.actor} refused")
     if len({c["origin"] for c in cs}) != len(cs):
         out.append(f"agent {aid} holds two claims of one origin")
     held = {r["origin"] for r in rs}
@@ -5473,6 +5626,38 @@ def answer_violations(events: list[Event], start: int = 0) -> list[str]:
             out.append(f"event {r.id}: an answer said out of reach, and the one who gave it had set off "
                        f"(event {e.id}) before answering event {line.id}")
             break
+    if _SW.UNHELD_HONEST and events and _e154():  # Engine 156 (P0-1); 153 had no unheld turn to mark (_e154)
+        out += _e156_unheld_reply_violations(events, start)
+    return out
+
+
+def _e156_unheld_reply_violations(events: list[Event], start: int = 0) -> list[str]:
+    """Engine 156 (P0-1, honest unheld replies), from the log alone: every reply to an answer that cites an `unheld`
+    event (a turn that answers a line that held nothing) carries `held` "unheld", the villager's own words too; a reply
+    with `guard` is one of those, its guard is "accept", the answer's own words (its raw output's `says`, cleaned as
+    Talk._reply cleans them) accept something (lexicon.ACCEPTS), and it says the engine's line instead
+    (_e156_unheld_line). No `guard` anywhere else."""
+    names = [x["name"] for x in events[0].data["population"]["agents"]]
+    out = []
+    for r in events[start:]:
+        if r.kind != "reply":
+            continue
+        m = _e154_event(events, r.parents[0], r.id) if r.parents else None
+        u = next((events[p] for p in (m.parents if m is not None and m.kind == "mind_answer" else ())
+                  if _e154_event(events, p, m.id) is not None and events[p].kind == "unheld"), None)
+        if u is not None and r.data.get("held") != "unheld":
+            out.append(f"event {r.id}: a reply to a line that held nothing (event {u.id}) without `held`")
+        if "guard" not in r.data:
+            continue
+        try:
+            o = json.loads((m.mind or {})["raw_output"]) if m is not None else None
+        except (ValueError, TypeError, KeyError, RecursionError):
+            o = None
+        own = _e155_says(o.get("says"), names) if isinstance(o, dict) else ""
+        if u is None or r.data["guard"] != "accept" or not own or not _L.accepts(own) \
+                or r.data.get("says") != _e156_unheld_line(events, m, u, r.id):
+            out.append(f"event {r.id}: a reply guarded {r.data['guard']!r} that isn't the engine's line for a yes said"
+                       f" on a turn that held nothing: {r.data.get('says')!r}")
     return out
 
 
@@ -5691,6 +5876,27 @@ def _inv_at(inv_before: dict | None, events: list[Event], start: int, upto: int,
     return have
 
 
+def _e156_gift_unsent(events: list[Event], gm: Event, inv_before, start: int, price_before) -> bool:
+    """Engine 156: a typed gift reading that sends no give by rule. P0-3b (sim_interpret.QUESTION_GIFTS): a unified
+    reading of a line put as a question, which is put to its listener as a dialogue deal (acts_violations and the
+    dialogue deal's own checks hold it). P0-3a (sim_typed.NARRATION_GUARD): talk about a handover of that good to that
+    listener within the hour, of a count the body doesn't hold."""
+    tg = typed_gift(gm)
+    if tg is None:
+        return False
+    line = _e154_event(events, gm.parents[0] if gm.parents else None, gm.id)
+    if _SIN.QUESTION_GIFTS and gm.kind == "mind_interpret" and line is not None and line.kind == "said" \
+            and _SIN.put_as_question(line.data.get("text")):
+        return True
+    body, (what, count) = gm.data.get("with", gm.data.get("speaker")), tg
+    if not _STY.NARRATION_GUARD or type(body) is not int or not _STY.handed_lately(
+            events, gm.id, body, gm.actor, what, gm.tick - _STY.NARRATION_TICKS):
+        return False
+    have = _inv_at(inv_before, events, start, gm.id, body, what, price_before=price_before)
+    n = have if count == "all" else int(count) if isinstance(count, str) and count.isdigit() else 0
+    return have is None or n is None or n < 1 or n > have
+
+
 def typed_violations(sim: Sim, start: int = 0, taps: Taps | None = None, inv_before: dict | None = None,
                      price_before: int | None = None) -> list[str]:
     """typed-acts (engine 100), from the log: a reading (`mind_yesno`, `mind_hands`) is of a line the player's body
@@ -5754,6 +5960,14 @@ def typed_violations(sim: Sim, start: int = 0, taps: Taps | None = None, inv_bef
                                           if (w := _e154_event(events, p, e.id)) is not None)
                             if type(handed_g) is not int or moved_g + handed_g != have_g:
                                 out.append(f"event {e.id}: count='all' surplus deal {moved_g}+{handed_g!r} != {have_g}")
+        if _STY.NARRATION_GUARD and e.kind == "receipt" and d.get("ok") is False and isinstance(d.get("why"), str) \
+                and d["why"].startswith("no ") and d["why"].endswith(" to give") and type(d.get("to")) is int:
+            src_n = _e154_event(events, e.parents[0] if e.parents else None, e.id)  # Engine 156 (P0-3a): talk about a
+            what_n = d["why"][3:-8]  # handover just made is no give to refuse
+            if src_n is not None and src_n.kind in ("mind_hands", "mind_interpret") and _STY.handed_lately(
+                    events, e.id, e.actor, d["to"], what_n, e.tick - _STY.NARRATION_TICKS):
+                out.append(f"event {e.id}: a typed give of {what_n} refused just after handing {d['to']} some: talk"
+                           " about the handover, not a give")
         if e.kind == "receipt" and d.get("action") in ("give_food", "give_coin", "offer"):
             p0 = _e154_event(events, e.parents[0] if e.parents else None, e.id)
             if p0 is not None and p0.kind == "act" and p0.data.get("action") != d["action"]:
@@ -5878,7 +6092,8 @@ def typed_violations(sim: Sim, start: int = 0, taps: Taps | None = None, inv_bef
         unheld_srcs = {p for x in events[start:] if x.kind == "unheld"
                        for p in x.parents if type(p) is int}
         for gm in gift_readings:
-            if gm.id not in receipt_srcs and gm.id not in unheld_srcs:
+            if gm.id not in receipt_srcs and gm.id not in unheld_srcs and not _e156_gift_unsent(
+                    events, gm, inv_before, start, price_before):
                 out.append(f"event {gm.id}: typed gift reading has no receipt or unheld")
     deals_on = bool(talk["acts"] and talk["sayback"] and talk["buy"])
     for line, rs in lines.items():
@@ -6011,6 +6226,12 @@ def source_log_violations(events: list[Event], start: int = 0, stocks: dict | No
                 bad.append(f"event {e.id}: left {d}, not the source it took up")
         if side and e.kind in ("made", "produce") and "source" in d and took.get(e.actor) != d["source"]:
             bad.append(f"event {e.id}: {e.kind} at source {d['source']} by {e.actor}, who took up {took.get(e.actor)}")
+        if e.kind == "receipt" and d.get("as") == "work_at":  # Engine 156 (P0-5): the player's `work` beside a source
+            act = events[e.parents[0]] if e.parents and type(e.parents[0]) is int and 0 <= e.parents[0] < e.id else None
+            if not _SP.WORK_HERE or act is None or act.kind != "act" or act.origin != "player" or act.actor != e.actor \
+                    or act.data.get("action") != "work" or d.get("action") != "work" or d.get("source") not in kinds \
+                    or d.get("kind") != kinds[d["source"]] or (d.get("ok") and d.get("why") != "started"):
+                bad.append(f"event {e.id}: a `work` resolved as work_at that isn't the player's work beside a source")
         if e.kind == "sources":
             bad.append(f"event {e.id}: a second sources event")
         elif e.kind == "regrew":

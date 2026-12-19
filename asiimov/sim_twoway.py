@@ -35,7 +35,7 @@ from .contracts import COUNTS, Contracts, PLAN_PLACES, PLAN_WAIT, due_said, due_
 from .facts import Between, comes_owed, unheld_within
 from .interpret import (DEAL_ACTS, GOODS as TW_GOODS, NO_PLACE, OFF_LIST, PLACE_WORDS, home, reciprocal_meeting,
                         resolve_day)
-from .lexicon import day_carried, home_carried, hours_carried, named_day_rel, place_carried
+from .lexicon import accepts, day_carried, home_carried, hours_carried, named_day_rel, place_carried
 from .claims import day_number
 from .sim_base import ASK_WAIT_TICKS, TICKS_PER_DAY
 from .sim_talk import LINE_ATTEMPTS, is_price_inquiry, is_trade_payment
@@ -67,8 +67,14 @@ _UNHELD_SLOT = (" No promise or meeting holds from that line; tell them plainly 
 _NOT_BOOKED = (" Nothing was booked or recorded: never say you will expect it, look forward to it, or count on it,"
                " and do not say you will think it over or decide later; if they want a promise or deal, they must"
                " say it plainly again.")
+# Engine 156 (P0-1; plan 02 F4: the minds said "Please, say one thing at a time." because the note told them to, and the
+# fallbacks said it too): a note scripts no words. "request" and "mixed" end by asking the villager to say, in its own
+# words, what it would need to go ahead; nothing in them is a line to repeat. conftest's `no_engine_156` sets 155's
+# words back, item by item, on these very dicts (UNHELD_ANSWER, UNHELD_SAY), so a test holding them reads what is in force.
+UNHELD_ASK = (" Say in your own words what you'd need to know to go ahead (which thing, what price, when). Don't accept,"
+              " thank, or promise anything for it.")
 UNHELD_ANSWER = {
-    "request": " That request or trade cannot be settled from those words alone; nothing changes hands and no deal or promise was made. You did NOT hand over any food, coin, or goods (regardless of anything said earlier): say plainly that nothing changed hands, and do not claim a trade or handover happened, or say you are handing anything over, lending, or agreeing to a deal. If they asked to buy, sell, or trade more than one kind of item at once, tell them to settle one item at a time.",
+    "request": " That request or trade cannot be settled from those words alone; nothing changes hands and no deal or promise was made. You did NOT hand over any food, coin, or goods (regardless of anything said earlier): say plainly that nothing changed hands, and do not claim a trade or handover happened, or say you are handing anything over, lending, or agreeing to a deal." + UNHELD_ASK,
     "goods": " No promise for that item was recorded; nothing changes hands and do not promise to bring it.",
     "terms": " No visit or meeting was scheduled from that line; do not agree to meet, promise to come, or claim a meeting is set.",
     "unsure": " Nothing binding was recorded from that line; nothing changes hands and no deal or new promise was made. You did NOT hand over any food, coin, or goods: tell them nothing is set yet, and do not accept a promise, say you will wait for it, or say you are handing anything over, lending, or agreeing to a deal." + _NOT_BOOKED,
@@ -83,9 +89,8 @@ UNHELD_ANSWER = {
         " That line asked for, offered or promised two different things in one breath; nothing was booked or recorded"
         " from it, neither of them, and nothing changed hands for it: you did NOT hand over, sell, buy or trade"
         " anything, and no deal was made. Tell them plainly nothing is set yet and nothing has changed hands: do not"
-        " agree to either, quote a price, thank them for anything, or say you will expect it; ask them to say one"
-        " thing at a time."
-    ),
+        " agree to either, quote a price, thank them for anything, or say you will expect it."
+    ) + UNHELD_ASK,
     "busy": " Nothing could be booked or agreed right now; nothing changes hands and no deal or new promise was made. Do not agree to a trade, accept a future promise, say you will wait for it, or say you are handing anything over.",
     "repayment": " No new promise was recorded from that line; nothing changed hands. Do not claim a debt was paid, or agree to a new deal or promise.",
     "duplicate": " That promise already stands between you; no new promise was added.",
@@ -141,6 +146,13 @@ CONTEXT_RELAY = True
 # SAYBACK_CHIP_OK: a standing say-back ask may be answered with the `agree` / `decline` chip as well as in words
 # (Talk._answer, TwoWay._tw_finish); with it off, a chip is refused "answer in words" (154).
 SAYBACK_CHIP_OK = True
+# Engine 156 (P0-1, honest unheld replies; blind playtest p1#871 "I'll take that. 4 coin and 1 food for the hoe sounds
+# fair." on a line that held nothing): every reply on a turn that answers such a line carries `held` "unheld", its own
+# words too, so a client can say nothing was agreed; a reply whose own words accept or hand over something
+# (lexicon.ACCEPTS) is said in the engine's line instead, with `guard` "accept"; and that line names the one good a
+# request or a mixed line asked of the listener, at its price (UNHELD_SELLS). A seam: False for 155 (own words with no
+# `held`, said as they are; the engine's lines without a price). Invariants read it through this module.
+UNHELD_HONEST = True
 TW_RELAY_WHAT = ("visit", "meeting")  # what a relay request to come reads as (CONTEXT_RELAY)
 
 
@@ -184,14 +196,14 @@ REVERSE_ASK = re.compile(r"^\s*(?:(?:can|could|will|would)\s+(?:you|u)\s+)?(?:pl
 #
 # Review of round 5: "mixed" is said for a sale, buy, trade, ask or gift too, so it says nothing changed hands for that
 # line (none of its halves is dispatched; a chip's earlier gift is no part of it) and claims no meeting either way.
+UNHELD_FOLLOW = "I don't follow. What are you offering, and for what?"  # Engine 156 (P0-1): in character, no script
 UNHELD_SAY = {
-    "": "Nothing's set between us from that. If you mean something, say it plainly, one thing at a time.",
-    "unsure": "I'm not sure what you mean, so nothing's set between us. Say it plainly, one thing at a time.",
+    "": UNHELD_FOLLOW,
+    "unsure": UNHELD_FOLLOW,
     "terms": "Nothing's set between us from that. Name the day, the hour and the place plainly.",
     "shape": "Nothing's set between us from that. Tell me plainly what you'll bring or where we'll meet, and when.",
-    "mixed": ("Nothing's set between us from that, and nothing has changed hands for it; I can't take two things"
-              " from one line. Ask me one thing at a time."),
-    "request": "Nothing has changed hands and no deal is made. Ask me for one thing at a time, plainly.",
+    "mixed": UNHELD_FOLLOW,
+    "request": UNHELD_FOLLOW,
     "busy": "I can't settle anything new just now, so nothing's set from that.",
     "duplicate": "That's already promised between us; nothing new is set.",
     "repayment": "No new promise is set from that, and nothing has changed hands.",
@@ -203,8 +215,12 @@ UNHELD_SAY = {
     "asleep": "Nothing's set between us from that; it can't be set for that time.",
     "away": "Nothing's set between us from that; it can't be set for that time.",
     "count": "Nothing's set between us from that; it needs a plain number, no more than can be promised.",
-    "bring": "I'm not promising anything from that, and nothing has changed hands. Ask me plainly, one thing at a time.",
+    "bring": "I'm not promising anything from that, and nothing has changed hands.",
 }
+# Engine 156 (P0-1): a request or a mixed line that names one good the listener makes is answered with what the ledger
+# says of it, its price now (Economy._good_price): "I sell the hoe for 5 coin." (tw_unheld_line, unheld_sells)
+UNHELD_SELLS = "I sell the {good} for {price} coin."
+UNHELD_PRICED = ("request", TW_MIXED_WHY)
 
 
 def sayback_until(due: int, now: int) -> int:
@@ -229,6 +245,25 @@ def tw_unheld_say(why: str) -> str:
     """The engine's words for an answer to a line that held nothing (UNHELD_SAY), by what the villager was told: "bring"
     for a request for a delivery that held nothing (tw_unheld_bring), else the `unheld` event's reason."""
     return UNHELD_SAY.get(why, UNHELD_SAY[""])
+
+
+def unheld_sells(read, made) -> str | None:
+    """Engine 156 (P0-1): the one good a reading (`read`, a `mind_interpret`'s `read`) names that the listener makes
+    (`made`, the goods of its trade), in its `what` or `back_what`; None for none or for two."""
+    if not isinstance(read, dict):
+        return None
+    named = {g for g in (read.get("what"), read.get("back_what")) if isinstance(g, str) and g in made}
+    return min(named) if len(named) == 1 else None
+
+
+def tw_unheld_line(why: str, good: str | None = None, price: int | None = None) -> str:
+    """Engine 156 (P0-1): the engine's line for an answer to a line that held nothing: tw_unheld_say's, but for a request
+    or a mixed line naming one good the listener makes (`good`, unheld_sells), what it sells it for (UNHELD_SELLS, at
+    `price`). tw_unheld_say's alone with the seam off (UNHELD_HONEST)."""
+    if UNHELD_HONEST and good is not None and price is not None and why in UNHELD_PRICED:
+        from .goods import GOODS
+        return UNHELD_SELLS.format(good=GOODS[good]["words"]["one"][2:], price=price)
+    return tw_unheld_say(why)
 
 
 def tw_unheld_bring(reading: dict) -> bool:
@@ -726,9 +761,25 @@ class TwoWay:
         if ev.kind != "mind_answer" or not self._tw_unheld_turn({"occasion": occ}):
             return says, {}
         failed = (ev.mind or {}).get("finish_reason") in ("error", "late", "length")
+        told = "bring" if occ.get("bring") == "unheld" else occ["unheld"]  # what it was told (not a receipt's why)
         if UNHELD_USE_MIND_SAYS and says and not failed:  # Engine 155: the villager's own words, cleaned (Talk._reply);
-            return says, {}  # the turn's guards (no aim, agenda, vow, bring reading or relay) hold all the same
-        return tw_unheld_say("bring" if occ.get("bring") == "unheld" else occ["unheld"]), {"held": "unheld"}
+            if not UNHELD_HONEST:  # the turn's guards (no aim, agenda, vow, bring reading or relay) hold all the same
+                return says, {}
+            if not accepts(says):  # Engine 156 (P0-1): marked all the same; a yes isn't said (lexicon.ACCEPTS)
+                return says, {"held": "unheld"}
+            return self._tw_unheld_line(ev.actor, occ, told), {"held": "unheld", "guard": "accept"}
+        return self._tw_unheld_line(ev.actor, occ, told), {"held": "unheld"}
+
+    def _tw_unheld_line(self, aid: int, occ: dict, why: str) -> str:
+        """Engine 156 (P0-1): the engine's line for villager `aid`'s answer to a line that held nothing (tw_unheld_line):
+        for a request or a mixed line, the one good its reading names that `aid` makes, at its price now. The reading is
+        the `unheld` event's second parent (TwoWay._tw_unheld)."""
+        uid = occ.get("unheld_event") if why != "bring" else occ.get("decision")
+        u = self.events[uid] if type(uid) is int and 0 <= uid < len(self.events) else None
+        read = (self.events[u.parents[1]].data.get("read") if u is not None and u.kind == "unheld"
+                and len(u.parents) == 2 else None)
+        good = unheld_sells(read, self._goods_made(self.state["agents"][aid]["role"])) if self._goods() else None
+        return tw_unheld_line(why, good, self._good_price(good) if good is not None else None)
 
     def _tw_unheld_aim(self, occ: dict, text):
         """Engine 154 (review of round 2): the aim an answer may write. On a turn that answers a line that held nothing,
