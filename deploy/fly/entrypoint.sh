@@ -52,6 +52,8 @@ fi
 
 # ASIIMOV_PER_VISITOR=1: each visitor gets a world of their own, copied from a template warmed once (nothing
 # runs while nobody plays); else one shared world, at ASIIMOV_UPSTREAM or launched here.
+# ASIIMOV_WARM_WAIT (default 600): the wall seconds a warm-up to START_TICK may take. A per-visitor gateway listens
+# while its template warms (/healthz says ok, every page 503 until it is warm), and exits 3 if it runs out.
 if [ "${ASIIMOV_PER_VISITOR:-0}" = "1" ]; then
   set -- "$@" --per-visitor --out "$OUT_DIR" \
     --sessions-dir "${ASIIMOV_SESSIONS_DIR:-${DATA_DIR}/sessions}" \
@@ -59,7 +61,8 @@ if [ "${ASIIMOV_PER_VISITOR:-0}" = "1" ]; then
     --template-dir "${ASIIMOV_TEMPLATE_DIR:-${DATA_DIR}/templates}" \
     --max-worlds "${ASIIMOV_MAX_WORLDS:-4}" --idle-timeout "${ASIIMOV_IDLE_TIMEOUT:-600}" \
     --max-session-s "${ASIIMOV_MAX_SESSION_S:-2700}" --keep-sessions "${ASIIMOV_KEEP_SESSIONS:-15}" \
-    --start-tick "$START_TICK" --agents "$AGENTS" --seed "$SEED" --tps "$TPS" "$PRESET_FLAG"
+    --start-tick "$START_TICK" --warm-wait "${ASIIMOV_WARM_WAIT:-600}" \
+    --agents "$AGENTS" --seed "$SEED" --tps "$TPS" "$PRESET_FLAG"
   LAUNCHES=1
 elif [ -n "${ASIIMOV_UPSTREAM:-}" ]; then
   set -- "$@" --upstream "$ASIIMOV_UPSTREAM"
@@ -72,8 +75,8 @@ elif [ -n "${ASIIMOV_UPSTREAM:-}" ]; then
   fi
   LAUNCHES=0
 else
-  set -- "$@" --launch --out "$OUT_DIR" --start-tick "$START_TICK" --digest "$DIGEST_PATH" \
-    --agents "$AGENTS" --seed "$SEED" --tps "$TPS" "$PRESET_FLAG"
+  set -- "$@" --launch --out "$OUT_DIR" --start-tick "$START_TICK" --warm-wait "${ASIIMOV_WARM_WAIT:-600}" \
+    --digest "$DIGEST_PATH" --agents "$AGENTS" --seed "$SEED" --tps "$TPS" "$PRESET_FLAG"
   LAUNCHES=1
 fi
 
