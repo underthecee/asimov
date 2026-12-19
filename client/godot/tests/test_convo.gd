@@ -6,10 +6,13 @@
 # the chat line (their own, or a provider's), 1 to 3 saying them (an E list's picks first), whom Enter opens on
 # after someone spoke to you first, and whom you have talked with. Wave E C-E1 (_c_e1): a say-back's chips and the
 # question over them, and the tag on a line of yours that held nothing (every reason, your own unheld, G2's marked
-# reply, one a turn, never on any other line), picked up by the stage as its events come.
+# reply, one a turn, never on any other line), picked up by the stage as its events come. C-E1b (_c_e1b): unheld turns
+# take none of the thread's THREAD_MAX rows, a new welcome's reset narrows the column a say-back's question widened,
+# the stage's own starters ask nothing of a say-back, and the reasons are the feed's.
 extends SceneTree
 
 const ConvoStage := preload("res://scripts/convo_stage.gd")
+const Words := preload("res://scripts/inhabit_ui.gd")
 const Look := preload("res://scripts/game_look.gd")
 const GoodsTable := preload("res://scripts/goods_table.gd")
 const Inhabitant := preload("res://scripts/ctl_inhabitant.gd")
@@ -531,10 +534,12 @@ func _init() -> void:
 	layer.free()
 	ctl.free()
 	await _c_e1()
+	await _c_e1b()
 
 	if bad.is_empty():
 		print("convo: ok (the promises between you, the thread, the face, the chips the server offers, the stage opens and closes and never takes the keys,"
-				+ " the starters and their keys, whom Enter opens on, a say-back's chips and question, the unheld tag)")
+				+ " the starters and their keys, whom Enter opens on, a say-back's chips and question, the unheld tag,"
+				+ " unheld turns keep the thread's rows, a reset narrows the column, no starter asks about a say-back)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)
@@ -816,6 +821,138 @@ func _c_e1() -> void:
 	stage._refresh()
 	check(stage._chips.get_child_count() == 0, "words-only showed a say-back's question or chips: %d" % stage._chips.get_child_count())
 	ctl.words_only = false
+	stage.close()
+	sv.free()
+
+
+func _c_e1b() -> void:
+	## Wave E C-E1b (Aorangi Wave D 02 §2.2), the polish on C-E1: the thread's rows are lines that show, so unheld turns
+	## never crowd them out; a new welcome's reset narrows the verbs column a say-back's question widened; the stage's
+	## own starters say nothing a standing say-back would take as its answer; the reasons are inhabit_ui.gd's, the feed's.
+	var me := {"id": 1, "name": "Mimi Sasa"}
+	var names := {1: "Mimi Sasa", 4: "Ari Kaor", 5: "Bo Lumi"}
+	var label_of := func(xs: Array) -> Array: return xs.map(func(x): return x["label"])
+
+	# -- one table of reasons: the stage's are the feed's, key for key
+	check(ConvoStage.UNHELD_WHY == Words.UNHELD_WHY and ConvoStage.UNHELD_ELSE == Words.UNHELD_ELSE, "the stage's reasons aren't the feed's")
+	for k in UNHELD_KEYS + ["a_future_reason"]:
+		check(ConvoStage.unheld_reason(k) == Words.unheld_reason(k) and ConvoStage.unheld_tag(k) == "not taken as a promise: " + Words.unheld_reason(k),
+				"the stage and the feed word %s apart" % k)
+
+	# -- THREAD_MAX rows of lines: an unheld only tags the line it names, so it takes none of them
+	var turns := func(n: int) -> Array:  # n turns with Ari: your line, its unheld, their answer
+		var out := []
+		for i in n:
+			var sid := 2000 + i * 3
+			out.append({"id": sid, "tick": 40 + i, "kind": "said", "actor": 1, "data": {"with": 4, "text": "Turn %d: I'll bring you wood." % i}})
+			out.append({"id": sid + 1, "tick": 40 + i, "kind": "unheld", "actor": 1, "data": {"to": 4, "why": "terms", "line": sid}})
+			out.append({"id": sid + 2, "tick": 40 + i, "kind": "reply", "actor": 4, "data": {"with": 1, "says": "Answer %d." % i}})
+		return out
+	var forty: Array = turns.call(40)
+	var evs40 := ConvoStage.filter_events(forty, 1, 4)
+	var shown40 := ConvoStage.shown_events(evs40, me, names, {}, ConvoStage.unheld_cues(evs40, 1, 4))
+	check(evs40.size() == 120 and ConvoStage.THREAD_MAX == 80, "the 40 turns' events: %d" % evs40.size())
+	check(shown40.size() == ConvoStage.THREAD_MAX and shown40.all(func(x): return str(x[0]["kind"]) != "unheld" and str(x[1]) != ""),
+			"40 unheld turns left %d of the thread's %d rows" % [shown40.size(), ConvoStage.THREAD_MAX])
+	if shown40.size() == ConvoStage.THREAD_MAX:
+		check(int(shown40[0][0]["id"]) == 2000 and int(shown40[-1][0]["id"]) == 2000 + 39 * 3 + 2,
+				"the window isn't the 40 turns, oldest first: %s .. %s" % [shown40[0][0]["id"], shown40[-1][0]["id"]])
+	check(shown40.filter(func(x): return "not taken as a promise" in str(x[1])).size() == 40, "a turn in the window lost its tag")
+	var evs41 := ConvoStage.filter_events(turns.call(41), 1, 4)
+	var shown41 := ConvoStage.shown_events(evs41, me, names, {}, ConvoStage.unheld_cues(evs41, 1, 4))
+	check(shown41.size() == ConvoStage.THREAD_MAX and int(shown41[0][0]["id"]) == 2003 and int(shown41[-1][0]["id"]) == 2000 + 40 * 3 + 2
+			and shown41.filter(func(x): return "not taken as a promise" in str(x[1])).size() == 40,
+			"41 turns: the oldest didn't make way: %d rows" % shown41.size())
+	# a yes to a bare promise moved nothing and draws no line: it takes no row either
+	var bare := []
+	for i in 90:
+		bare.append({"id": 3000 + i * 2, "tick": 50 + i, "kind": "said", "actor": 1, "data": {"with": 4, "text": "Line %d." % i}})
+		bare.append({"id": 3001 + i * 2, "tick": 50 + i, "kind": "deal", "actor": 4,
+				"data": {"move": "offer", "from": 4, "to": 1, "gives": {}, "gets": {}, "ok": true}})
+	var shown_bare := ConvoStage.shown_events(ConvoStage.filter_events(bare, 1, 4), me, names, {}, {})
+	check(ConvoStage.thread_line(bare[1], me, names) == "" and shown_bare.size() == ConvoStage.THREAD_MAX
+			and shown_bare.all(func(x): return str(x[0]["kind"]) == "said") and int(shown_bare[-1][0]["id"]) == 3000 + 89 * 2,
+			"lines that draw nothing took the thread's rows: %d" % shown_bare.size())
+	check(ConvoStage.shown_events([], me, names, {}, {}).is_empty() and ConvoStage.shown_events(forty.slice(0, 3), me, names, {}, {}).size() == 2,
+			"a short thread's rows")
+
+	# -- on the stage (a 1280x800 screen): the 40 turns fill the thread, a line a row, each of yours tagged once
+	var sv := SubViewport.new()
+	sv.size = Vector2i(1280, 800)
+	root.add_child(sv)
+	var ctl := FakeCtl.new()
+	sv.add_child(ctl)
+	var layer := CanvasLayer.new()
+	sv.add_child(layer)
+	var chat := VBoxContainer.new()
+	var back := PanelContainer.new()
+	chat.add_child(back)
+	var line := LineEdit.new()
+	chat.add_child(line)
+	layer.add_child(chat)
+	ctl.ui = {"chat": chat, "chat_back": back, "talk_line": line}
+	ctl.client.view = {"tick": 80, "asleep": false, "offer": {}, "carried": [], "asks": [], "present": []}
+	ctl.client.seen_events = forty
+	var stage = ConvoStage.new()
+	stage.ctl = ctl
+	stage.build()
+	layer.add_child(stage)
+	stage.open(4, false)
+	var rows: Array = Array(stage._thread.text.split("\n"))
+	check(rows.size() == ConvoStage.THREAD_MAX and stage._thread.text.count("not taken as a promise") == 40
+			and "Turn 0: I'll bring you wood." in str(rows[0]) and "Answer 39." in str(rows[-1]), "40 unheld turns on the stage: %d rows" % rows.size())
+
+	# -- a new welcome's reset: the column a say-back's question widened goes back to 152
+	var q := "Do you mean you'll bring me 2 food by noon tomorrow?"
+	var sb_view := {"tick": 81, "asleep": false, "offer": {"agree": [4], "decline": [4]}, "carried": [], "present": [],
+			"asks": [{"from": 4, "name": "Ari Kaor", "action": "sayback", "until": 90, "question": q}]}
+	var plain_view := {"tick": 3, "asleep": false, "offer": {}, "carried": [], "asks": [], "present": []}  # the new welcome's
+	ctl.client.seen_events = []
+	ctl.client.view = sb_view
+	stage._refresh()
+	var wide: float = stage._right.custom_minimum_size.x
+	check(stage._asked_wide and wide > 152.0 and stage._chips.get_node_or_null("Asked") != null, "the say-back didn't widen the column: %s" % wide)
+	ctl.client.view = plain_view
+	stage.reset()
+	check(stage.is_open() and not stage._asked_wide and stage._right.custom_minimum_size.x == 152.0 and stage._chips.get_node_or_null("Asked") == null,
+			"a new welcome left the verbs column at %s" % stage._right.custom_minimum_size.x)
+	await process_frame
+	await process_frame
+	check(stage._right.size.x <= 152.5, "the verbs column laid out at %s after the reset" % stage._right.size.x)
+	# a new welcome whose view still holds their say-back: wide again, with its question over its chips
+	ctl.client.view = sb_view
+	stage._refresh()
+	stage.reset()
+	check(stage._asked_wide and stage._right.custom_minimum_size.x == wide and stage._chips.get_node_or_null("Asked") != null,
+			"a reset hid a say-back that still stands: %s" % stage._right.custom_minimum_size.x)
+	# a reset before the new welcome's first view, with nothing to refresh: narrowed all the same
+	ctl.client.view = {}
+	stage.reset()
+	check(not stage._asked_wide and stage._right.custom_minimum_size.x == 152.0, "a reset with no view left the column at %s" % stage._right.custom_minimum_size.x)
+	# hidden, a reset has nothing to lay out, and the next open lays the column out narrow
+	ctl.client.view = sb_view
+	stage._refresh()
+	stage.close()
+	ctl.client.view = plain_view
+	stage.reset()
+	stage.open(4, false)
+	check(not stage._asked_wide and stage._right.custom_minimum_size.x == 152.0, "a reset while hidden left the column at %s" % stage._right.custom_minimum_size.x)
+
+	# -- the stage's own starters (no provider): their say-back standing, nothing asks about it (any line answers it)
+	var sb_asks: Array = sb_view["asks"]
+	var ds := ConvoStage.default_starters({}, sb_asks, {}, 4, 1)
+	check(label_of.call(ds) == ["Check in", "What's new?"] and not ds.any(func(s): return "what you need" in str(s["text"])),
+			"the default starters with a say-back: %s" % [ds])
+	check(label_of.call(ConvoStage.default_starters({}, [{"from": 4, "action": "ask_food"}], {}, 4, 1)).has("Ask for details"),
+			"a plain ask lost its default starter")
+	ctl.client.view = sb_view
+	stage._refresh()
+	check(not stage.starters.is_empty() and not label_of.call(stage.starters).has("Ask for details") and _texts(stage._chips).has("Yes, that's it"),
+			"the stage's starters with a say-back standing: %s" % [stage.starters])
+	ctl.client.view = {"tick": 82, "asleep": false, "offer": {"agree": [4], "decline": [4]}, "carried": [], "present": [],
+			"asks": [{"from": 4, "name": "Ari Kaor", "action": "ask_food", "until": 90}]}
+	stage._refresh()
+	check(label_of.call(stage.starters).has("Ask for details"), "a plain ask lost its starter on the stage: %s" % [stage.starters])
 	stage.close()
 	sv.free()
 

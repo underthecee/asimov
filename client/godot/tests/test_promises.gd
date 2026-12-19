@@ -4,11 +4,14 @@
 # with a promise in it and for what happens to a promise (inhabit_ui.gd), with no server; then a live round with
 # whoever the server says is in reach: an offer that pays now for food later is put to the villager with its
 # `later`, and a yes makes a contract the list shows. Exits 1 on any failure or timeout.
+# Wave E C-E1b (_c_e1b, no server): the feed's line for a line of yours that held nothing, and a say-back's words.
 extends SceneTree
 
 const LiveClient := preload("res://scripts/live_client.gd")
 const Words := preload("res://scripts/inhabit_ui.gd")
 const Promises := preload("res://scripts/promise_list.gd")
+const Game := preload("res://scripts/game_rules.gd")
+const FONT_HAS := "·…—–“”−’›×•"  # tests/test_client_glyphs.py: what the fallback font draws beyond ASCII
 
 var god := LiveClient.new()
 var me := LiveClient.new()
@@ -287,7 +290,109 @@ func _words() -> String:
 		return "the list reads %s for a broken promise to come" % [Promises.lines(vb, 3, names, 275)]
 	if Promises.due_soon(vb, 4, names, 264, {}) != []:
 		return "a broken promise to come is still said to be due soon"
+	return _c_e1b(who, names, ev)
+
+
+func _c_e1b(body: Dictionary, names: Dictionary, ev: Callable) -> String:
+	## Wave E C-E1b (Aorangi Wave D 02 §2.2): a line of yours that held nothing (your own `unheld {to, why, line}`,
+	## Engine 156) has a quiet feed line, its why in the conversation stage's own words, and moves no goods; anyone
+	## else's, or one naming nobody, has none. Their say-back (G1 puts it in view.asks with its `question`; Engine 156
+	## never does) asks you to confirm what you meant: never "asked you something", never a give, and no answer sets
+	## nothing. "" or what reads wrong.
+	for k in Words.UNHELD_WHY:
+		var held_not: Dictionary = ev.call(90, "unheld", 3, 120, {"to": 4, "why": k, "line": 89})
+		var plain := "Ari didn't take that as a promise: %s." % Words.UNHELD_WHY[k]
+		var fl := Words.describe(held_not, body, names)
+		if fl != "[color=#8a93a6]%s[/color]" % plain or Words.unheld_line(held_not, 3, names) != plain:
+			return "the unheld line for why \"%s\" reads \"%s\"" % [k, fl]
+		if not _drawable(plain) or plain.length() > 110 or Words.goods_line(held_not, body, names) != "":
+			return "the unheld line for why \"%s\" can't be drawn, runs long or moved goods: %s" % [k, plain]
+	if Words.UNHELD_WHY.size() != 19 or not Words.UNHELD_WHY.has("released") or not Words.UNHELD_WHY.has(""):
+		return "the unheld reasons: %s" % [Words.UNHELD_WHY.keys()]
+	var odd := [
+		ev.call(91, "unheld", 3, 120, {"to": 4, "why": "a_future_reason", "line": 89}),  # a reason this client doesn't know yet
+		ev.call(92, "unheld", 3, 120, {"to": 4, "why": null, "line": 89}),               # no why: UNHELD_SAY's own fallback
+		ev.call(93, "unheld", 3, 120, {"to": 4, "line": 89}),
+		{"id": 94, "kind": "unheld", "actor": 3.0, "tick": 120, "data": {"to": 7.0, "why": "busy", "line": 89}},  # ids as JSON floats
+		ev.call(95, "unheld", 3, 120, {"to": 9, "why": "terms", "line": 89})]            # someone the body has no name for
+	var osaid: Array = odd.map(func(e): return Words.unheld_line(e, 3, names))
+	var oshould := ["Ari didn't take that as a promise: nothing was set from it.",
+			"Ari didn't take that as a promise: they couldn't tell what you meant.",
+			"Ari didn't take that as a promise: they couldn't tell what you meant.",
+			"Bo didn't take that as a promise: they couldn't settle anything new just then.",
+			"Someone didn't take that as a promise: it needs a plain day, hour and place."]
+	if osaid != oshould:
+		return "the unheld lines read %s" % [osaid]
+	if odd.any(func(e): return Words.describe(e, body, names) != "[color=#8a93a6]%s[/color]" % Words.unheld_line(e, 3, names)):
+		return "an unheld's feed line isn't its words, muted"
+	# nobody's line but yours: Ari's unheld to you or to Bo, one of yours to nobody or to yourself, or with no actor
+	var none := [
+		ev.call(96, "unheld", 4, 120, {"to": 3, "why": "terms", "line": 89}),
+		ev.call(97, "unheld", 4, 120, {"to": 7, "why": "terms", "line": 89}),
+		ev.call(98, "unheld", 3, 120, {"why": "terms", "line": 89}),
+		ev.call(99, "unheld", 3, 120, {"to": 3, "why": "terms", "line": 89}),
+		{"id": 100, "kind": "unheld", "actor": null, "tick": 120, "data": {"to": 4, "why": "terms"}}]
+	for e in none:
+		if Words.describe(e, body, names) != "" or Words.unheld_line(e, 3, names) != "":
+			return "an unheld not of yours to someone has a line: %s" % [e]
+	if Words.unheld_line(odd[0], -1, names) != "" or Words.unheld_line({"kind": "unheld", "actor": 3, "data": "terms"}, 3, names) != "":
+		return "an unheld with no body, or no data, has a line"
+	var named: String = Words.unheld_line(ev.call(101, "unheld", 3, 120, {"to": 4, "why": "request", "line": 89}), 3, {4: "Ande Tui"})
+	if named != "Ande Tui didn't take that as a promise: words alone can't settle a request or trade.":
+		return "the unheld line names them as %s" % named
+
+	# their say-back: what it read back, on one line, and a yes or no to it; with no answer, nothing is set
+	var q := "Do you mean you'll bring me 2 food\n by noon  tomorrow?"
+	var sb := {"from": 4, "name": "Ari", "action": "sayback", "until": 90, "says": null, "question": q}
+	if Words.ask_phrase(sb) != "asked you to confirm what you meant" or Words.ask_verb(sb) != "Confirm" \
+			or Words.sayback_question(sb) != "Do you mean you'll bring me 2 food by noon tomorrow?":
+		return "a say-back reads %s / %s / %s" % [Words.ask_phrase(sb), Words.ask_verb(sb), Words.sayback_question(sb)]
+	var hud := Words.asks({"tick": 84, "asks": [sb]}, names, 2.0)
+	var hud_should := "[color=#f0c060][b]Ari asked you to confirm what you meant.[/b]\n    [i]“Do you mean you'll bring me 2 food by noon tomorrow?”[/i]\n" \
+			+ "Yes, that's it, or no, not that? You have 6 ticks (about 12s); with no answer, nothing is set.[/color]"
+	if hud != hud_should or "something" in hud or "Give" in hud or "not now" in hud or not _drawable(hud):
+		return "the say-back's HUD reads %s" % hud
+	var bare: String = Words.asks({"tick": 89, "asks": [sb.merged({"question": null}, true)]}, names, 2.0)
+	if bare != "[color=#f0c060][b]Ari asked you to confirm what you meant.[/b]\nYes, that's it, or no, not that? You have 1 tick (about 2s); with no answer, nothing is set.[/color]":
+		return "a say-back with no question reads %s" % bare
+	var hack: String = Words.asks({"tick": 84, "asks": [sb.merged({"question": "Do you mean [b]this[/b]?"}, true)]}, names, 2.0)
+	if not "“Do you mean [lb]b]this[lb]/b]?”" in hack:
+		return "a say-back's question drew as markup: %s" % hack
+	var prompt: Dictionary = Game.ask_prompt({"tick": 84, "asks": [sb]})
+	if str(prompt.get("text", "")) != "Ari asked you to confirm what you meant.   Y: confirm   N: not now" or int(prompt.get("from", -1)) != 4 \
+			or "give" in str(prompt["text"]) or "something" in str(prompt["text"]):
+		return "the say-back's keys read %s" % [prompt]
+	# what a witnessed say-back ask would say (Engine 156 hides it; G1's reply says the question), to you only
+	var sb_ev: Dictionary = ev.call(102, "ask", 4, 84, {"to": 3, "action": "sayback", "question": "Do you mean you'll bring me 2 food by noon tomorrow?"})
+	var sb_said := [Words.describe(sb_ev, body, names),
+			Words.describe(ev.call(103, "ask", 4, 84, {"to": 3, "action": "sayback"}), body, names),
+			Words.describe(ev.call(104, "ask", 4, 84, {"to": 7, "action": "sayback", "question": "Do you mean it?"}), body, names)]
+	if sb_said != ["Ari asked you to confirm what you meant: “Do you mean you'll bring me 2 food by noon tomorrow?”",
+			"Ari asked you to confirm what you meant.", ""]:
+		return "a say-back's ask reads %s" % [sb_said]
+	# any other ask (Engine 156's only kinds): as before
+	var food := {"from": 7, "name": "Bo", "action": "ask_food", "until": 86, "says": "Spare a bite?"}
+	var food_hud := Words.asks({"tick": 84, "asks": [food]}, names, 2.0)
+	if Words.ask_phrase(food) != "asked you for food" or Words.ask_verb(food) != "Give" or Words.sayback_question(food) != "" \
+			or food_hud != "[color=#f0c060][b]Bo asked you for food.[/b]\n    [i]\"Spare a bite?\"[/i]\nGive, or not now? You have 2 ticks (about 4s); no answer counts as not now.[/color]":
+		return "a plain ask reads %s" % food_hud
+	if Words.ask_phrase({"action": "a_new_ask"}) != "asked you something" or Words.ask_verb({"action": "a_new_ask"}) != "Give":
+		return "an ask this client doesn't know reads %s" % Words.ask_phrase({"action": "a_new_ask"})
+	var both: Dictionary = Game.ask_prompt({"tick": 84, "asks": [sb, food]})  # the one that lapses first
+	if str(both.get("text", "")) != "Bo asked you for food. “Spare a bite?”   Y: give   N: not now":
+		return "the soonest ask's keys read %s" % [both]
+	if Words.describe(ev.call(105, "ask", 7, 84, {"to": 3, "action": "ask_food", "says": "Spare a bite?"}), body, names) \
+			!= "Bo asked you for food. Give, or not now?\n    [i]\"Spare a bite?\"[/i]":
+		return "a plain ask's line reads %s" % Words.describe(ev.call(105, "ask", 7, 84, {"to": 3, "action": "ask_food", "says": "Spare a bite?"}), body, names)
 	return ""
+
+
+static func _drawable(s: String) -> bool:
+	## What the fallback font draws (tests/test_client_glyphs.py): ASCII and FONT_HAS.
+	for i in s.length():
+		if s.unicode_at(i) > 127 and not FONT_HAS.contains(s[i]):
+			return false
+	return true
 
 
 func _on_welcome(m: Dictionary) -> void:

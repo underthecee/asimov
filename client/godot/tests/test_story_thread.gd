@@ -348,6 +348,57 @@ func _init() -> void:
 	# words-only + typed-acts starters: natural yes/no for standing asks, exact-count gift for owed debts
 	var ta_ask := Story.starters({}, 4, "Ari Kaor", {}, [{"from": 4}], {}, base, 1, true, true, false)
 	check(ta_ask.map(func(x): return x["label"]) == ["Say yes", "Not now", "Ask for details"], "typed answers ask starters: " + str(ta_ask))
+	# Wave E C-E1b: their say-back standing (G1 puts it in view.asks; Engine 156 never does). The engine reads any line
+	# to them as its answer (sim_typed._typed_file: the first ask from them), so no starter asks them about it, and a
+	# typed answer says yes or no to what they read back (a yes books it), never "you can have it".
+	var labels_of := func(xs: Array) -> Array: return xs.map(func(x): return x["label"])
+	var sb_q := {"from": 4, "name": "Ari Kaor", "action": "sayback", "until": 40, "question": "Do you mean you'll bring me 2 food by noon tomorrow?"}
+	var food_q := {"from": 4, "name": "Ari Kaor", "action": "ask_food", "until": 40}
+	var sb_sets := []
+	for wo in [false, true]:
+		for ta in [false, true]:
+			var sb_s := Story.starters({}, 4, "Ari Kaor", {}, [sb_q], {}, base, 1, wo, ta, false)
+			sb_sets.append(sb_s)
+			check(labels_of.call(sb_s) == (["Say yes", "Say no", "Check in"] if ta else ["Check in", "What's new?"]),
+					"a say-back's starters (words only %s, typed answers %s): %s" % [wo, ta, sb_s])
+			var as_goods := func(x): return x["label"] in ["Ask for details", "Not now"] or "what you need" in x["text"] or "have it" in x["text"] or "spare" in x["text"]
+			check(not sb_s.any(as_goods), "a starter answers a say-back as an ask for goods: " + str(sb_s))
+			if ta:
+				check(sb_s[0]["text"] == "Yes, that's what I meant." and sb_s[1]["text"] == "No, that's not what I meant.",
+						"a say-back's typed yes and no: " + str(sb_s))
+			# the same world with a plain ask from them (Engine 156's only kind): as before
+			var food_s := Story.starters({}, 4, "Ari Kaor", {}, [food_q], {}, base, 1, wo, ta, false)
+			check(labels_of.call(food_s) == (["Say yes", "Not now", "Ask for details"] if ta and wo
+					else (["Ask for details", "Say yes", "Not now"] if ta else ["Ask for details", "Check in", "What's new?"])),
+					"a plain ask's starters changed (words only %s, typed answers %s): %s" % [wo, ta, food_s])
+	check(sb_q.get("question") is String and Story.starters({}, 4, "Ari Kaor", {}, [sb_q.merged({"question": ""}, true)], {}, base, 1)
+			.all(func(x): return x["label"] != "Ask for details"), "a say-back with no question: an ask for details")
+	# the first ask from them is the one a line answers: a plain ask first keeps its starters, a say-back first takes them
+	var food_first := Story.starters({}, 4, "Ari Kaor", {}, [food_q, sb_q], {}, base, 1, false, true, false)
+	check(labels_of.call(food_first) == ["Ask for details", "Say yes", "Not now"] and food_first[1]["text"] == "Yes, you can have it.",
+			"a plain ask first, a say-back after: " + str(food_first))
+	var sb_first := Story.starters({}, 4, "Ari Kaor", {}, [sb_q, food_q], {}, base, 1, false, true, false)
+	check(labels_of.call(sb_first) == ["Say yes", "Say no", "Check in"] and sb_first[0]["text"] == "Yes, that's what I meant.",
+			"a say-back first, a plain ask after: " + str(sb_first))
+	# someone else's say-back is no ask of Ari's; Ari's own plain ask still is
+	var cal_sb := sb_q.merged({"from": 6, "name": "Cal Vota"}, true)
+	check(labels_of.call(Story.starters({}, 4, "Ari Kaor", {}, [cal_sb], {}, base, 1, false, true, false)) == ["Check in", "What's new?"],
+			"someone else's say-back reached Ari's starters")
+	check(labels_of.call(Story.starters({}, 4, "Ari Kaor", {}, [cal_sb, food_q], {}, base, 1)) == ["Ask for details", "Check in", "What's new?"],
+			"someone else's say-back hid Ari's plain ask")
+	check(labels_of.call(Story.starters({}, 6, "Cal Vota", {}, [food_q, cal_sb], {}, base, 1)) == ["Check in", "What's new?"],
+			"Cal's say-back, behind Ari's plain ask: an ask for details")
+	# what stands between you still comes first after the yes and no
+	var sb_owed := Story.starters({}, 4, "Ari Kaor", sub, [sb_q], {"offer": [4]}, base, 1, false, true, false)
+	check(labels_of.call(sb_owed) == ["Say yes", "Say no", "About the debt"], "a say-back and a debt, typed: " + str(sb_owed))
+	var sb_owed_w := Story.starters({}, 4, "Ari Kaor", sub, [sb_q], {"offer": [4]}, base, 1)
+	check(labels_of.call(sb_owed_w) == ["About the debt", "About what I owe", "Make it right"], "a say-back and a debt: " + str(sb_owed_w))
+	sb_sets.append_array([food_first, sb_first, sb_owed, sb_owed_w])
+	for set in sb_sets:
+		check(set.size() >= 2 and set.size() <= 3, "say-back starters not 2 to 3: " + str(set))
+		for x in set:
+			check(x["label"].length() <= 28 and x["text"].length() <= 90 and drawable(x["label"]) and drawable(x["text"]),
+					"a say-back starter too long or undrawable: " + str(x))
 	var ta_owe := Story.starters({}, 4, "Ari Kaor", {10: [{"by": 1, "to": 4, "kind": "hand", "what": {"coin": 3}, "due": 108, "state": "open"}]}, [], {}, base, 1, true, false, true)
 	check(ta_owe[0]["label"] == "Give 3 coin" and ta_owe[0]["text"] == "Here, take 3 coin.", "typed hands debt starter: " + str(ta_owe))
 	# F1 (#226): Give chip only appears when soonest-due open debt to them is a single food/coin count <= 9
