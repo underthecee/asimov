@@ -2055,3 +2055,441 @@ def test_place_and_hour_words_mirror_the_engine():
               {"at": 2 * 144 + 30, "place": "market", "time": "morning", "due": 2 * 144 + 36},
               {"at": 144 + 72, "time": "noon", "due": 144 + 78}):
         assert wp._clause_when(c, 48) == contracts.plan_x(c, 48, said=True)
+
+
+# ---------------------------------------------------------------------- --resumable (P2-A, Wave D 02 §3.1)
+def cookie_jar(sid=None, wid=None) -> dict:
+    """An invited visitor's cookies, with their aw_sid and aw_world as given."""
+    c = f"{wp.COOKIE}={wp.Policy(invite=INVITE).invite_cookie_value()}"
+    c += f"; {wp.SID_COOKIE}={sid}" if sid else ""
+    c += f"; {wp.WORLD_COOKIE}={wid}" if wid else ""
+    return {"Cookie": c}
+
+
+async def http_cookies(port, path, headers=None) -> tuple[int, list]:
+    """GET `path`: its status and every Set-Cookie it sends, in order."""
+    r, w = await asyncio.open_connection("127.0.0.1", port)
+    h = "".join(f"{k}: {v}\r\n" for k, v in (headers or {}).items())
+    w.write(f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{h}\r\n".encode("latin-1"))
+    await w.drain()
+    data = await asyncio.wait_for(r.read(), 10)
+    w.close()
+    lines = data.partition(b"\r\n\r\n")[0].decode("latin-1").split("\r\n")
+    return int(lines[0].split(" ")[1]), [l.partition(":")[2].strip() for l in lines[1:]
+                                          if l.partition(":")[0].strip().lower() == "set-cookie"]
+
+
+async def enter_w(port, agent=2, wid=None) -> tuple:
+    """GET /play/?inhabit=N as an invited visitor of a --resumable gateway: the aw_sid and the aw_world it sets."""
+    s, cs = await http_cookies(port, f"/play/?inhabit={agent}", cookie_jar(wid=wid))
+    assert s == 200 and len(cs) == 2, cs
+    m1 = re.fullmatch(r"aw_sid=([^;]+); HttpOnly; SameSite=Lax; Path=/; Max-Age=86400", cs[0])
+    m2 = re.fullmatch(r"aw_world=(w-[0-9a-f]{16}); HttpOnly; SameSite=Lax; Path=/; Max-Age=604800", cs[1])
+    assert m1 and m2 and wp.SID_RE.fullmatch(m1.group(1)), cs
+    return m1.group(1), m2.group(1)
+
+
+async def visit(port, sid, wid, agent=2, ticks=2):
+    """A visit to the world `wid` names: welcomed as `agent`, one act, `ticks` ticks. (client, welcome)."""
+    c = await Client.open(port, headers=cookie_jar(sid, wid))
+    c.send(hello(scope="inhabitant", agent=agent))
+    w = await c.recv(60)
+    assert isinstance(w, dict) and w["type"] == "welcome", w
+    c.send({"type": "intent", "id": f"a{agent}-{w['view_tick']}", "verb": "act", "args": {"action": "wait"},
+            "seen_tick": w["view_tick"]})
+    while True:
+        m = await c.recv(30)
+        assert isinstance(m, dict), m
+        if m.get("type") == "tick" and m["tick"] >= w["view_tick"] + ticks:
+            return c, w
+
+
+async def parked(gw, wid, timeout=30):
+    vis = gw.visitors
+    return await until(lambda: (vis.registry.get(wid) or {}).get("state") == "parked" and wid not in vis.open_worlds
+                       and not vis.worlds, timeout)
+
+
+def stamp(t: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+
+
+def test_resumable_argument_checks_and_the_held_launch(tmp_path):
+    base = ["--per-visitor", "--out", str(tmp_path / "o")]
+    for argv in (["--launch", "--out", "x", "--resumable"], ["--upstream", "ws://x/", "--resumable"],
+                 base + ["--worlds-dir", "w"], base + ["--worlds-max", "3"], base + ["--world-ttl-days", "2"],
+                 base + ["--worlds-max-bytes", "9"], base + ["--resumable", "--worlds-max", "0"],
+                 base + ["--resumable", "--worlds-max-bytes", "0"], base + ["--resumable", "--world-ttl-days", "0"],
+                 base + ["--resumable", "--world-ttl-days", "nan"],
+                 ["--per-visitor", "--sessions-dir", "s", "--digests-dir", "d", "--template-dir", "t", "--resumable"]):
+        with pytest.raises(SystemExit):
+            wp.parse_args(argv)
+    a = wp.parse_args(base + ["--resumable"])
+    assert (a.worlds_dir, a.worlds_max_bytes, a.worlds_max, a.world_ttl_days) == (
+        str(tmp_path / "o" / "worlds"), 600 << 20, 100, 7.0)
+    a = wp.parse_args(base)
+    assert not a.resumable and a.worlds_dir is None
+    held = wp.Launcher(str(tmp_path / "w"), start_tick=0, hold=True).command()
+    assert "--hold-until-inhabit" in held and "--paused" not in held
+    assert "--hold-until-inhabit" not in wp.Launcher(str(tmp_path / "w"), start_tick=0).command()
+
+
+def test_resumable_cookie_reuse_resumes_the_same_world(tmp_path, template_dir):
+    """§3.1.1-3.1.3: /play/ sets aw_world beside aw_sid; the world it names is made at the first hello, held until it
+    (not a tick unwatched), parked when the visitor goes (no process; its newest two snapshots; its tick, size and
+    session in the registry), and the next visit with the cookie reopens that same directory where it was left."""
+    async def main():
+        gw, port = await pv_gateway(pv_args(tmp_path, template_dir, "--resumable"))
+        vis = gw.visitors
+        try:
+            sid, wid = await enter_w(port, 2)
+            assert wid not in vis.registry and not os.path.exists(vis._world_dir(wid))  # a page makes no world
+            assert "village" not in await vstatus(port, cookie_jar(wid=wid))  # a newcomer's start page
+            c, w1 = await visit(port, sid, wid)
+            assert w1["view_tick"] == 48  # the template's tick: held until the hello
+            pid = vis.worlds[sid].launcher.proc.pid
+            assert vis.registry[wid]["state"] == "open" and vis.open_worlds[wid].sid == sid
+            assert (await vstatus(port, cookie_jar(wid=wid)))["village"]["state"] == "open"
+            c.close()
+            assert await parked(gw, wid)
+            assert not running(pid)
+            row = dict(vis.registry[wid])
+            wdir = vis._world_dir(wid)
+            assert row["sessions"] == [sid] and row["agent"] == 2 and row["bytes"] > 0 and row["tick"] >= 48
+            st = await vstatus(port, cookie_jar(wid=wid))
+            assert st["village"] == {"state": "parked", "agent": 2, "agent_name": gw.observer.name(2),
+                                     "day": row["tick"] // 144 + 1}
+            assert "village" not in await vstatus(port, cookie_jar(wid="w-" + "0" * 16))  # nobody else's
+            with open(os.path.join(wdir, "events.jsonl"), "rb") as f:
+                before = f.read()
+            closed_at = [r for r in side(wdir) if r["kind"] == "close"][-1]["view_tick"]
+            sid2, again = await enter_w(port, 2, wid)
+            assert again == wid
+            c, w2 = await visit(port, sid2, wid)
+            # Frozen while away: back where it stopped, or a tick before (a leave taken ahead of its tick leaves the
+            # close no snapshot, so the reopen re-runs the last recorded tick, to the same bytes: test_live_rest).
+            assert row["tick"] <= w2["view_tick"] <= closed_at
+            recs = side(wdir)
+            opened = max(i for i, r in enumerate(recs) if r["kind"] == "open")
+            held = next(i for i, r in enumerate(recs) if i > opened and r["kind"] == "control" and r.get("why") == "inhabit")
+            assert not [r for r in recs[opened:held] if r["kind"] == "step"]  # and held until the hello
+            assert vis.open_worlds[wid].resumed
+            c.close()
+            assert await parked(gw, wid)
+            assert vis.registry[wid]["sessions"] == [sid, sid2]
+            return sid, sid2, wid, wdir, before
+        finally:
+            await gw.stop()
+    sid, sid2, wid, wdir, before = asyncio.run(main())
+    with open(os.path.join(wdir, "events.jsonl"), "rb") as f:
+        after = f.read()
+    assert after.startswith(before) and len(after) > len(before)  # the same world, on from where it was
+    assert possessed(wdir) == {2}
+    assert len(os.listdir(os.path.join(wdir, "snapshots"))) <= wp.SNAPSHOTS_KEPT
+    assert [r.get("why") for r in side(wdir) if r["kind"] == "control"].count("inhabit") == 2
+    pv = tmp_path / "pv"
+    assert not [n for n in os.listdir(pv / "sessions") if wp.SID_RE.fullmatch(n)]  # no session copy of it
+    reg = json.loads((pv / "worlds" / "worlds.json").read_text())
+    assert reg[wid]["state"] == "parked" and reg[wid]["key"] == "template-s1-a8-t48-stub"
+    m1, m2 = (json.loads((pv / "digests" / f"{s}.meta.json").read_text()) for s in (sid, sid2))
+    assert (m1["world"], m1["resumed"], m2["world"], m2["resumed"]) == (wid, False, wid, True)
+    assert (pv / "digests" / f"{sid2}.md").read_text().startswith("# ")
+
+
+def test_resumable_a_world_opens_in_one_tab_and_for_its_own_seat(tmp_path, template_dir):
+    """§3.1.2: a second tab with the same aw_world is refused world_open while the first plays; so is any hello while
+    another process holds the world's flock; another seat in a parked world is body_taken, the same one comes back."""
+    async def main():
+        gw, port = await pv_gateway(pv_args(tmp_path, template_dir, "--resumable"))
+        vis = gw.visitors
+        try:
+            sid, wid = await enter_w(port, 2)
+            c, _ = await visit(port, sid, wid)
+            sid_b, wid_b = await enter_w(port, 2, wid)  # the second tab's page: the same world
+            assert wid_b == wid
+            t = await Client.open(port, headers=cookie_jar(sid_b, wid))
+            t.send(hello(scope="inhabitant", agent=2))
+            err, cl = await refused_with(t)
+            assert err["reason"] == "world_open" and cl == ("close", 4000, "world_open")
+            assert len(vis.worlds) == 1
+            c.close()
+            assert await parked(gw, wid)
+            lock = wp.world_lock(os.path.join(vis._world_dir(wid), ".lock"))  # as another gateway would hold it
+            assert lock is not None and wp.world_lock(os.path.join(vis._world_dir(wid), ".lock")) is None
+            try:
+                t = await Client.open(port, headers=cookie_jar(sid_b, wid))
+                t.send(hello(scope="inhabitant", agent=2))
+                assert (await refused_with(t))[0]["reason"] == "world_open"
+                assert vis.registry[wid]["state"] == "parked" and not vis.worlds and not vis.open_worlds
+            finally:
+                lock.close()
+            t = await Client.open(port, headers=cookie_jar(sid_b, wid))
+            t.send(hello(scope="inhabitant", agent=3))
+            assert (await refused_with(t))[0]["reason"] == "body_taken"
+            c, w = await visit(port, sid_b, wid)  # its own seat: back in
+            c.close()
+            assert await parked(gw, wid)
+            assert vis.registry[wid]["sessions"] == [sid, sid_b]
+        finally:
+            await gw.stop()
+    asyncio.run(main())
+
+
+def test_resumable_an_engine_update_keeps_the_old_world_to_look_at_and_starts_a_new_one(tmp_path, template_dir):
+    """§3.1.5: at start, a parked world another engine wrote is marked stale and never launched (Sim.restore would refuse
+    it), its directory left as it was. The visitor's start page says so; a hello with the old cookie (a page loaded
+    before the update) gets a new world the old row points to (`next`), and /play/ hands out the new one from then."""
+    args = pv_args(tmp_path, template_dir, "--resumable")
+
+    async def first():
+        gw, port = await pv_gateway(args)
+        try:
+            sid, wid = await enter_w(port, 2)
+            c, _ = await visit(port, sid, wid)
+            c.close()
+            assert await parked(gw, wid)
+            return wid, gw.visitors._world_dir(wid)
+        finally:
+            await gw.stop()
+    wid, wdir = asyncio.run(first())
+    log_path = os.path.join(wdir, "events.jsonl")
+    with open(log_path, "rb") as f:
+        lines = f.read().split(b"\n")
+    g = json.loads(lines[0])
+    assert g["kind"] == "genesis"
+    g["data"]["engine"] = "155"  # as if this engine came after the one that wrote it
+    lines[0] = json.dumps(g).encode()
+    with open(log_path, "wb") as f:
+        f.write(b"\n".join(lines))
+    kept = {n: open(os.path.join(wdir, n), "rb").read() for n in ("events.jsonl", "run.json", "runner.jsonl")}
+
+    async def second():
+        gw, port = await pv_gateway(args)
+        vis = gw.visitors
+        try:
+            assert vis.registry[wid]["state"] == "stale" and vis.registry[wid]["engine"] == "155"
+            assert (await vstatus(port, cookie_jar(wid=wid)))["village"]["state"] == "stale"
+            c, w = await visit(port, None, wid)
+            new = vis.registry[wid]["next"]
+            assert new != wid and wp.WORLD_RE.fullmatch(new) and new in vis.open_worlds and w["view_tick"] == 48
+            c.close()
+            assert await parked(gw, new)
+            v = (await vstatus(port, cookie_jar(wid=wid)))["village"]  # the old cookie finds the new world
+            assert v["state"] == "parked" and v["agent"] == 2
+            _, again = await enter_w(port, 2, wid)
+            assert again == new
+            assert vis.registry[wid]["state"] == "stale"  # kept to look at until evicted
+        finally:
+            await gw.stop()
+    asyncio.run(second())
+    for n, b in kept.items():
+        assert open(os.path.join(wdir, n), "rb").read() == b, n  # never launched
+
+
+def test_resumable_eviction_ttl_then_oldest_first_under_a_2mb_budget(tmp_path):
+    """§3.1.4, at start and after each teardown: a world past the TTL goes first; then, over a 2 MB budget, the
+    parked world seen longest ago, until the rest fit (a stale one counts and can go too). Never one open in a session
+    or locked by another. An evicted row stays 30 days (a returning cookie is told, and gets a new world), then goes.
+    Session digests are never touched."""
+    root = tmp_path / "pv"
+    reg, now = {}, time.time()
+
+    def world(wid, days_ago, size=900_000, state="parked"):
+        d = root / "worlds" / wid
+        (d / "snapshots").mkdir(parents=True)
+        (d / "events.jsonl").write_text(json.dumps({"kind": "genesis", "data": {"engine": "156"}}) + "\n")
+        (d / "pad.bin").write_bytes(b"x" * size)
+        reg[wid] = {"dir": wid, "key": "template-x", "engine": "156", "agent": 2, "agent_name": "Ande",
+                    "created_at": stamp(now - 9 * 86400), "last_seen_at": stamp(now - days_ago * 86400), "tick": 300,
+                    "bytes": wp.dir_bytes(str(d)), "state": state, "sessions": ["20261210T101500Z-ab12cd"]}
+    w = {k: "w-" + k * 16 for k in "0123456789"}
+    world(w["0"], 8)                            # past the 7-day TTL
+    world(w["1"], 3)                            # the oldest of three that don't fit 2 MB together
+    world(w["2"], 2)
+    world(w["3"], 1)
+    world(w["4"], 0.5, size=50_000, state="stale")
+    reg[w["5"]] = {"state": "evicted", "evicted_at": stamp(now - 31 * 86400), "last_seen_at": stamp(now - 40 * 86400)}
+    reg[w["6"]] = {"state": "evicted", "evicted_at": stamp(now - 2 * 86400), "last_seen_at": stamp(now - 9 * 86400),
+                   "agent": 2, "agent_name": "Ande", "tick": 300}
+    (root / "worlds" / "worlds.json").write_text(json.dumps(reg))
+    (root / "digests").mkdir(parents=True)
+    (root / "digests" / "20261210T101500Z-ab12cd.md").write_text("# kept\n")
+    vis = wp.Visitors(str(root / "templates" / "template-x"), str(root / "sessions"), str(root / "digests"),
+                      resumable=True, worlds_max_bytes=2_000_000, engine="156")
+    vis.load()
+    states = {k: (vis.registry.get(x) or {}).get("state") for k, x in w.items()}
+    assert states == {"0": "evicted", "1": "evicted", "2": "parked", "3": "parked", "4": "stale", "5": None,
+                      "6": "evicted", "7": None, "8": None, "9": None}
+    assert vis.registry[w["0"]]["evicted_why"] == "ttl" and vis.registry[w["1"]]["evicted_why"] == "budget"
+    for k in "01":
+        assert not (root / "worlds" / w[k]).exists()
+    for k in "234":
+        assert (root / "worlds" / w[k] / "pad.bin").exists()
+    assert json.loads((root / "worlds" / "worlds.json").read_text()) == vis.registry
+    assert vis.village({"cookie": f"aw_world={w['1']}"})["state"] == "evicted"
+    assert vis.world_for(w["1"]) not in (w["1"], w["2"])  # told once, then a new world
+    assert (root / "digests" / "20261210T101500Z-ab12cd.md").read_text() == "# kept\n"
+
+    vis.open_worlds[w["2"]] = wp.World("20261218T101500Z-ab12cd", 2, wid=w["2"])  # in a session: never evicted
+    held = wp.world_lock(str(root / "worlds" / w["3"] / ".lock"))  # locked by another process: never evicted
+    try:
+        vis.worlds_max_bytes = 1
+        assert vis._evictions() == [w["4"]]
+        assert states_of(vis, w, "23") == ["parked", "parked"]
+    finally:
+        held.close()
+    del vis.open_worlds[w["2"]]
+    vis.worlds_max_bytes, vis.worlds_max = 2_000_000, 1
+    assert vis._evictions() == [w["2"]]  # by count: the oldest of the two parked
+    assert vis._evictions(now=now + 31 * 86400) == [w["3"]] and w["6"] not in vis.registry  # TTL; 30 days on: gone
+
+
+def states_of(vis, w, keys):
+    return [vis.registry[w[k]]["state"] for k in keys]
+
+
+def test_resumable_prunable_never_lists_worlds(tmp_path):
+    """§3.1.1: pruning keeps --keep-sessions raw session runs; it reads only session ids in sessions_dir, so a parked
+    world (worlds_dir/w-…, or one misplaced among the sessions) is never on its list."""
+    root = tmp_path / "pv"
+    sids = [f"20261218T1000{i:02d}Z-ab12cd" for i in range(3)]
+    for s in sids:
+        (root / "sessions" / s).mkdir(parents=True)
+    for wid in ("w-0123456789abcdef", "w-fedcba9876543210"):
+        (root / "worlds" / wid).mkdir(parents=True)
+    (root / "sessions" / "w-00000000000000aa").mkdir()
+    vis = wp.Visitors(str(root / "templates" / "t"), str(root / "sessions"), str(root / "digests"), keep_sessions=1,
+                      resumable=True, engine="156")
+    assert vis.prunable() == [str(root / "sessions" / s) for s in sids[:2]]
+    vis.load()  # what load prunes, too
+    assert sorted(os.listdir(root / "sessions")) == [sids[2], "w-00000000000000aa"]
+    assert sorted(os.listdir(root / "worlds")) == ["w-0123456789abcdef", "w-fedcba9876543210", "worlds.json"]
+
+
+def test_resumable_forget_my_village(tmp_path, template_dir):
+    """PC-9: POST /api/forget deletes the caller's own world and its registry row and clears aw_world: same-origin,
+    invited and JSON only, as the exit note is; never while the world is open; a stranger's cookie touches nothing of
+    anyone else's. The session digests stay."""
+    async def main():
+        gw, port = await pv_gateway(pv_args(tmp_path, template_dir, "--resumable"))
+        vis = gw.visitors
+        try:
+            sid, wid = await enter_w(port, 2)
+            c, _ = await visit(port, sid, wid)
+            s, _, body = await post(port, "/api/forget", b"{}", cookie_jar(wid=wid))
+            assert s == 409 and json.loads(body) == {"ok": False, "error": "world_open"}
+            c.close()
+            assert await parked(gw, wid)
+            for headers, origin, code in (
+                    (cookie_jar(wid=wid), False, 403),
+                    ({**cookie_jar(wid=wid), "Origin": "http://evil.example"}, False, 403),
+                    ({"Cookie": f"aw_world={wid}"}, True, 403),
+                    ({**cookie_jar(wid=wid), "Content-Type": "text/plain"}, True, 415)):
+                assert (await post(port, "/api/forget", b"{}", headers, origin=origin))[0] == code, headers
+            assert (await post(port, "/api/forget", b"{" + b" " * 80 + b"}", cookie_jar(wid=wid)))[0] == 413
+            s, h, _ = await post(port, "/api/forget", b"{}", cookie_jar(wid="w-" + "0" * 16))
+            assert s == 200 and vis.registry[wid]["state"] == "parked"  # a stranger's: nothing of ours
+            s, h, body = await post(port, "/api/forget", b"{}", cookie_jar(wid=wid))
+            assert s == 200 and json.loads(body) == {"ok": True}
+            assert h["set-cookie"] == "aw_world=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"
+            assert wid not in vis.registry and not os.path.exists(vis._world_dir(wid))
+            assert "village" not in await vstatus(port, cookie_jar(wid=wid))
+            return sid, wid
+        finally:
+            await gw.stop()
+    sid, wid = asyncio.run(main())
+    pv = tmp_path / "pv"
+    assert wid not in json.loads((pv / "worlds" / "worlds.json").read_text())
+    assert (pv / "digests" / f"{sid}.md").exists() and (pv / "digests" / f"{sid}.meta.json").exists()
+
+
+def test_resumable_is_off_unless_asked(tmp_path, template_dir):
+    """Without --resumable a visit is what it always was: aw_sid alone, a session copy, no registry, no /api/forget."""
+    async def main():
+        gw, port = await pv_gateway(pv_args(tmp_path, template_dir))
+        try:
+            s, cs = await http_cookies(port, "/play/?inhabit=2", cookie_jar())
+            assert s == 200 and len(cs) == 1 and cs[0].startswith("aw_sid=")
+            assert "village" not in await vstatus(port, cookie_jar(wid="w-" + "1" * 16))
+            assert (await post(port, "/api/forget", b"{}", cookie_jar()))[0] == 405
+            assert not gw.visitors.resumable and not gw.visitors.registry
+        finally:
+            await gw.stop()
+    asyncio.run(main())
+    assert not (tmp_path / "pv" / "worlds").exists()
+
+
+def test_fly_entrypoint_passes_resumable_worlds_from_its_environment(tmp_path):
+    ep = os.path.join(ROOT, "deploy", "fly", "entrypoint.sh")
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    for name, body in (("python3", 'printf "%s\\n" "$@"'), ("setpriv", 'printf "%s\\n" "$@"'), ("chown", "exit 0")):
+        (fake / name).write_text(f"#!/bin/sh\n{body}\n")
+        (fake / name).chmod(0o755)
+
+    def argv(**env):
+        e = {"PATH": f"{fake}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}",
+             "ASIIMOV_DATA_DIR": str(tmp_path / "data"), "ASIIMOV_ALLOW_NO_INVITE": "1", "ASIIMOV_MIND": "llm", **env}
+        p = subprocess.run(["sh", ep], env=e, capture_output=True, text=True, timeout=30)
+        assert p.returncode == 0, p.stderr
+        out = p.stdout.splitlines()
+        return out[out.index("/app/scripts/web_play.py") + 1:]
+    a = argv(ASIIMOV_PER_VISITOR="1")
+    assert "--resumable" not in a and not wp.parse_args(a).resumable  # off unless asked
+    a = argv(ASIIMOV_PER_VISITOR="1", ASIIMOV_RESUMABLE="1")
+    assert a.index("--resumable") < a.index("--") and a[a.index("--") + 1:] == ["--mind", "llm"]
+    got = wp.parse_args(a)
+    assert (got.resumable, got.worlds_dir, got.worlds_max_bytes, got.worlds_max, got.world_ttl_days) == (
+        True, str(tmp_path / "data" / "worlds"), 600 << 20, 100, 7.0)
+    a = argv(ASIIMOV_PER_VISITOR="1", ASIIMOV_RESUMABLE="1", ASIIMOV_WORLDS_MAX_BYTES="2000000", ASIIMOV_WORLDS_MAX="5",
+             ASIIMOV_WORLD_TTL_DAYS="3", ASIIMOV_WORLDS_DIR=str(tmp_path / "w"))
+    got = wp.parse_args(a)
+    assert (got.worlds_dir, got.worlds_max_bytes, got.worlds_max, got.world_ttl_days) == (
+        str(tmp_path / "w"), 2_000_000, 5, 3.0)
+    assert "--resumable" not in argv(ASIIMOV_RESUMABLE="1")  # a shared world has no visitors' worlds
+
+
+def test_visitors_close_does_not_spin_on_finished_teardowns(tmp_path):
+    """A teardown that completed in the current loop pass still sits in `teardowns` until its queued discard runs;
+    Visitors.close() must discard finished tasks / yield instead of spinning forever on already-done gather()."""
+    vis = wp.Visitors(str(tmp_path / "t"), str(tmp_path / "s"), str(tmp_path / "d"))
+    vis.load()
+
+    async def main():
+        w = vis.reserve(None, 2, "x")
+        vis.end(w, "browser_gone")
+        await asyncio.sleep(0)  # teardown finishes; its discard callback is queued for the next turn
+        assert vis.teardowns and all(t.done() for t in vis.teardowns)
+        await asyncio.wait_for(vis.close(), timeout=1.0)
+        assert not vis.teardowns
+
+    asyncio.run(main())
+
+
+def test_resumable_failed_reopen_marks_world_stale(tmp_path, template_dir):
+    """A resumed world whose teardown ended with start_failed is archived as stale instead of re-parking into a loop."""
+    async def main():
+        gw, port = await pv_gateway(pv_args(tmp_path, template_dir, "--resumable"))
+        vis = gw.visitors
+        try:
+            sid, wid = await enter_w(port, 2)
+            c, _ = await visit(port, sid, wid)
+            c.close()
+            assert await parked(gw, wid)
+            w = vis.reserve(sid, 2, gw.observer.name(2), wid)
+            assert isinstance(w, wp.World) and w.resumed
+            w.end_reason = "start_failed"
+            vis.worlds.pop(w.sid, None)
+            await vis._park(w)
+            assert vis.registry[wid]["state"] == "stale"
+            assert (await vstatus(port, cookie_jar(wid=wid)))["village"]["state"] == "stale"
+            # Next visit mints a fresh world cleanly rather than reopening the broken one.
+            c2, w2 = await visit(port, None, wid)
+            new_wid = vis.registry[wid]["next"]
+            assert new_wid != wid and new_wid in vis.open_worlds and w2["view_tick"] == 48
+            c2.close()
+            assert await parked(gw, new_wid)
+        finally:
+            await gw.stop()
+
+    asyncio.run(main())
