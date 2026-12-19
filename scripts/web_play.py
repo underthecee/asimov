@@ -48,6 +48,7 @@ HEAD_S = 10.0
 HELLO_MAX = 64 << 10
 CHUNK = 1 << 20
 CLOSE_WAIT_S = 2.0
+WARM_RETRY_S = 5          # --per-visitor while its template warms: every page's Retry-After, and the 503 page's refresh
 VERSION = 1
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GAME_TITLE = "AORANGI"  # a working title until the real one is chosen: the start page reads it from here only
@@ -2006,6 +2007,20 @@ class Gateway:
         self.gz_pending: dict = {}
         self.server = None
         self.conns: set = set()
+        # --per-visitor, listening while its template warms: {"tick", "target"} (tick None until Launcher.warm says);
+        # every path but /healthz is a 503 (_warming) until serve_visitors clears it. Never set again after that.
+        self.warming: dict | None = None
+
+    def warm_progress(self, tick: int, target: int):
+        """Launcher.warm's word on how far the template has got, for the 503 page while it warms."""
+        if self.warming is not None:
+            self.warming = {"tick": tick, "target": target}
+
+    def serve_visitors(self, visitors: Visitors, baseline: Observer):
+        """--per-visitor's template is warm: from the next request on, the start page reads `baseline` and each hello
+        starts a world from the template. One step with no await in it, so no request sees visitors without their
+        baseline, or a gateway still warming with either."""
+        self.visitors, self.observer, self.warming = visitors, baseline, None
 
     async def start(self, host: str = "127.0.0.1", port: int = 8080) -> int:
         self.listen_host = host
@@ -2134,6 +2149,9 @@ class Gateway:
         except ValueError:
             await self._respond(writer, 400, body=b"bad request\n")
             return
+        if self.warming is not None and req.path != "/healthz":  # read after the head: one check, no await before it
+            await self._warming(writer, req)
+            return
         if req.method == "POST" and req.path == "/api/feedback" and self.visitors is not None:
             await self._feedback(reader, writer, req)
             return
@@ -2178,6 +2196,27 @@ class Gateway:
         if body and not head_only and status != 304:
             writer.write(body)
         await writer.drain()
+
+    async def _warming(self, writer, req: Request):
+        """While --per-visitor's template warms, every path but /healthz: a 503 that says how far it has got and when
+        to ask again (Retry-After; the page reloads itself then). /ws gets no upgrade, so no socket reaches a
+        world that is still warming; /api/status gets the same words as text."""
+        w = self.warming or {}
+        tick, target = w.get("tick"), w.get("target")
+        what = (f"Warming village: tick {tick} of {target}" if safe_tick(tick) and safe_tick(target) and target > 0
+                else "Warming village template...")
+        h = {"Retry-After": str(WARM_RETRY_S), "Cache-Control": "no-store"}
+        head_only = req.method == "HEAD"
+        if req.method in ("GET", "HEAD") and req.path in ("/", "/play", "/play/"):
+            nonce = secrets.token_urlsafe(16)
+            body = WARMING_PAGE.replace("{{NONCE}}", nonce).replace("{{GAME_TITLE}}", GAME_TITLE).replace(
+                "{{RETRY}}", str(WARM_RETRY_S)).replace("{{STATUS}}", what).encode()
+            await self._respond(writer, 503, {**h, "Content-Type": "text/html; charset=utf-8",
+                                              "Content-Security-Policy": f"default-src 'none'; style-src 'nonce-{nonce}'"},
+                                body, head_only)
+        else:
+            await self._respond(writer, 503, {**h, "Content-Type": "text/plain; charset=utf-8"},
+                                (what + "\n").encode(), head_only)
 
     def _secure(self, req: Request) -> bool:
         """Whether this request came over HTTPS (a proxy's word, or a public https url's Host): cookies get Secure."""
@@ -2858,6 +2897,29 @@ setInterval(poll, 3000);
 </script></body></html>
 """
 
+# --per-visitor while its template warms: what / and /play/ say (a 503), no script, and it asks again by itself
+WARMING_PAGE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="{{RETRY}}">
+<title>{{GAME_TITLE}}</title>
+<style nonce="{{NONCE}}">
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{background:#4b86c4;color:#ffffff;font:15px/1.45 "Avenir Next","Helvetica Neue","Segoe UI",system-ui,sans-serif;
+-webkit-font-smoothing:antialiased}
+main{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;min-height:100dvh;
+padding:24px 16px;text-align:center}
+h1{margin:0 0 18px;padding-left:.38em;font-weight:400;font-size:clamp(32px,6vw,56px);line-height:1.05;letter-spacing:.38em}
+p{margin:6px 0;max-width:36em}
+.dim{color:rgba(255,255,255,.72)}
+</style></head>
+<body><main><h1>{{GAME_TITLE}}</h1>
+<p id="warming">{{STATUS}}</p>
+<p class="dim">The village is waking up. This page checks again every {{RETRY}} seconds.</p>
+</main></body></html>
+"""
+
 
 # ---------------------------------------------------------------------- --launch
 def free_port() -> int:
@@ -2943,11 +3005,12 @@ class Launcher:
                     await asyncio.sleep(0.2)
         return False
 
-    async def warm(self, stop: asyncio.Event | None = None) -> dict | None:
+    async def warm(self, stop: asyncio.Event | None = None, progress=None) -> dict | None:
         """Step a paused world one tick at a time to --start-tick (a reopened world already there steps none),
         then let it run unless --paused. Returns {"from", "to", "view"}, or None when stopped or nothing to do.
         After asiimov.live stepped a new world to start_tick - 1 itself (native_to), this is the one step that
-        brings back a view for Observer.seed()."""
+        brings back a view for Observer.seed(). `progress(tick, start_tick)`, when given, hears the world's tick
+        on the welcome and after every step (--per-visitor's 503 page while its template warms)."""
         if self.start_tick <= 0:
             return None
         deadline = time.monotonic() + self.warm_wait
@@ -2988,6 +3051,8 @@ class Launcher:
                     break
             t0 = t = int(m["view_tick"])
             last_view = None
+            if progress is not None:
+                progress(t, self.start_tick)
             while t < self.start_tick:
                 if (stop is not None and stop.is_set()) or self.proc.poll() is not None:
                     return None
@@ -3001,6 +3066,8 @@ class Launcher:
                     if m.get("type") == "tick":
                         break
                 t, last_view = int(m["view"]["tick"]), m["view"]
+                if progress is not None:
+                    progress(t, self.start_tick)
                 if t % 12 == 0:
                     log(f"warming: tick {t}/{self.start_tick}")
             if not self.paused:
@@ -3174,15 +3241,15 @@ def _genesis_engine(run_dir: str):
         return None
 
 
-async def warm_template(args, stop: asyncio.Event) -> tuple["Observer | None", int]:
+async def warm_template(args, stop: asyncio.Event, progress=None) -> tuple["Observer | None", int]:
     """The template world, warmed once to --start-tick (or reopened as it was left), read for the start page and
     stopped: (its baseline, 0), or (None, the exit code) when it fails or `stop` is set. No asiimov.live is left
-    running. A template an older engine wrote is warmed anew."""
+    running. A template an older engine wrote is warmed anew. `progress` goes to Launcher.warm."""
     key = template_key(args.seed, args.agents, args.start_tick, _extra_mind(args.extra), args.sandbox, args.core_v2)
     tdir = os.path.join(args.template_dir, key)
     for attempt in (0, 1):
         try:
-            return await _template_once(args, tdir, stop)
+            return await _template_once(args, tdir, stop, progress)
         except StaleTemplate as e:
             if attempt:
                 log(f"template {key}: {e}, again after warming it anew")
@@ -3196,7 +3263,7 @@ async def warm_template(args, stop: asyncio.Event) -> tuple["Observer | None", i
     return None, 3
 
 
-async def _template_once(args, tdir: str, stop: asyncio.Event) -> tuple["Observer | None", int]:
+async def _template_once(args, tdir: str, stop: asyncio.Event, progress=None) -> tuple["Observer | None", int]:
     key = os.path.basename(tdir)
     base_file = tdir + ".baseline.json"
     existed = os.path.exists(os.path.join(tdir, "events.jsonl"))
@@ -3214,10 +3281,13 @@ async def _template_once(args, tdir: str, stop: asyncio.Event) -> tuple["Observe
                 return None, 0
             if existed:
                 raise StaleTemplate(f"asiimov.live could not reopen it (see {L.live_log})")
-            log(f"template {key}: asiimov.live did not come up in {budget:g}s (see {L.live_log})")
+            if L.proc.poll() is not None:
+                log(f"template {key}: asiimov.live exited ({L.proc.returncode}) before it came up (see {L.live_log})")
+            else:
+                log(f"template {key}: asiimov.live did not come up in {budget:g}s (see {L.live_log})")
             return None, 3
         try:
-            warmed = await L.warm(stop)
+            warmed = await L.warm(stop, progress)
             if stop.is_set():
                 return None, 0
             view = warmed.get("view") if warmed else None
@@ -3291,7 +3361,8 @@ def parse_args(argv):
     ap.add_argument("--live-wait", type=float, default=120.0, help="launch: seconds to wait for asiimov.live")
     ap.add_argument("--start-tick", type=int, default=None,
                     help="launch: step the world to this tick before serving (default 48, Day 1 08:00; 0: don't)")
-    ap.add_argument("--warm-wait", type=float, default=600.0, help="launch: wall seconds the warm-up may take")
+    ap.add_argument("--warm-wait", type=float, default=600.0,
+                    help="launch and per-visitor: wall seconds the warm-up may take (Fly: ASIIMOV_WARM_WAIT)")
     ap.add_argument("--digest", nargs="?", const="", default=None, metavar="FILE.md",
                     help="launch: on stop, write the playtest digest here (bare: OUT.digest.md beside --out)")
     ap.add_argument("--sessions-dir", help="per-visitor: each visitor's raw run (default OUT/sessions)")
@@ -3311,6 +3382,8 @@ def parse_args(argv):
         ap.error("--digest is for --launch")
     if args.start_tick is not None and args.start_tick < 0:
         ap.error("--start-tick must be 0 or more")
+    if not args.warm_wait > 0:  # nan too: a deadline already past fails (per-visitor) or skips (launch) every warm-up
+        ap.error("--warm-wait must be more than 0")
     if args.start_tick is not None and args.upstream:
         ap.error("--start-tick is for --launch: a world it didn't start is not the gateway's to step")
     if (args.launch or args.per_visitor) and args.start_tick is None:
@@ -3522,12 +3595,19 @@ async def _run(args, token, invite) -> int:
             log("stopped")
 
 
-async def open_visitors(args, invite, stop: asyncio.Event) -> tuple["Gateway | None", int]:
-    """--per-visitor's gateway, not yet listening, over a template warmed (or reopened) and stopped again; or
-    (None, the exit code)."""
-    baseline, code = await warm_template(args, stop)
-    if baseline is None:
-        return None, code
+def _visitors_gateway(args, invite) -> Gateway:
+    """--per-visitor's gateway before its template is warm: no visitors and no baseline yet, so every path but
+    /healthz is a 503 that says how far the warm-up has got (Gateway._warming), until serve_visitors."""
+    policy = Policy(allow_god=False, agent=args.agent, invite=invite, token=None, max_sessions=args.max_sessions)
+    default = args.default_agent if args.default_agent is not None else 29
+    gw = Gateway("", policy, args.build, default_agent=default, public_urls=args.public_url, observer=False,
+                 gzip_on=not args.no_gzip, debug_status=args.debug_status)
+    gw.warming = {"tick": None, "target": args.start_tick}
+    return gw
+
+
+async def _load_visitors(args) -> Visitors:
+    """The warm template's Visitors, with the ended sessions a previous gateway left read back (off the loop)."""
     key = template_key(args.seed, args.agents, args.start_tick, _extra_mind(args.extra), args.sandbox, args.core_v2)
     vis = Visitors(os.path.join(args.template_dir, key), args.sessions_dir, args.digests_dir, agents=args.agents,
                    seed=args.seed, sandbox=args.sandbox, tps=args.tps, paused=args.paused, extra=args.extra,
@@ -3535,23 +3615,30 @@ async def open_visitors(args, invite, stop: asyncio.Event) -> tuple["Gateway | N
                    max_session_s=args.max_session_s, keep_sessions=args.keep_sessions, live_wait=args.live_wait,
                    core_v2=args.core_v2)
     await asyncio.to_thread(vis.load)
-    policy = Policy(allow_god=False, agent=args.agent, invite=invite, token=None, max_sessions=args.max_sessions)
-    default = args.default_agent if args.default_agent is not None else 29
-    gw = Gateway("", policy, args.build, default_agent=default, public_urls=args.public_url, observer=False,
-                 gzip_on=not args.no_gzip, debug_status=args.debug_status, visitors=vis)
-    gw.observer = baseline
+    return vis
+
+
+async def open_visitors(args, invite, stop: asyncio.Event) -> tuple["Gateway | None", int]:
+    """--per-visitor's gateway, not yet listening, over a template warmed (or reopened) and stopped again; or
+    (None, the exit code). _run_visitors does the same with the gateway already listening while it warms."""
+    gw = _visitors_gateway(args, invite)
+    baseline, code = await warm_template(args, stop, gw.warm_progress)
+    if baseline is None:
+        return None, code
+    gw.serve_visitors(await _load_visitors(args), baseline)
     return gw, 0
 
 
-async def _run_visitors(args, invite, stop: asyncio.Event) -> int:
-    """--per-visitor: warm (or reopen) the template, stop it, then serve; each inhabitant's world starts with their
-    hello and stops when they go. Nothing of asiimov.live runs while nobody plays."""
-    gw = None
+async def _run_visitors(args, invite, stop: asyncio.Event, started=None) -> int:
+    """--per-visitor: listen, warm (or reopen) the template and stop it, then serve; each inhabitant's world starts
+    with their hello and stops when they go. Nothing of asiimov.live runs while nobody plays.
+
+    Listening comes first, so a host's health check passes through a long warm-up: until the template is warm,
+    /healthz says ok and every other path a 503 with how far it has got (no socket is upgraded, no world starts).
+    A template that fails to warm stops the gateway with its exit code: nobody is served a world half warmed. The
+    ready file and the share link come only once it serves. `started(gw, port)` hears the port it listens on."""
+    gw = _visitors_gateway(args, invite)
     try:
-        gw, code = await open_visitors(args, invite, stop)
-        if gw is None:
-            return code
-        vis = gw.visitors
         try:
             port = await gw.start(args.host, args.port)
         except OSError as e:
@@ -3559,6 +3646,18 @@ async def _run_visitors(args, invite, stop: asyncio.Event) -> int:
             return 2
         hostpart = f"[{args.host}]" if ":" in args.host else args.host
         url = f"http://{hostpart}:{port}/"
+        log(f"listening on {url} while the template warms (/healthz ok, every page 503 until it is warm)")
+        if started is not None:
+            started(gw, port)
+        baseline, code = await warm_template(args, stop, gw.warm_progress)
+        if baseline is None:
+            if code:
+                log(f"the template did not warm (exit {code}): stopping without serving it")
+            return code
+        vis = await _load_visitors(args)
+        if stop.is_set():
+            return 0
+        gw.serve_visitors(vis, baseline)
         log(f"serving {url}: a world for each visitor (at most {args.max_worlds}) from {vis.template} "
             f"(build {args.build})")
         if invite is not None and args.invite == "auto":
@@ -3571,8 +3670,7 @@ async def _run_visitors(args, invite, stop: asyncio.Event) -> int:
         await stop.wait()
         return 0
     finally:
-        if gw is not None:
-            await gw.stop()
+        await gw.stop()
         log("stopped")
 
 
