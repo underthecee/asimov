@@ -2,7 +2,8 @@
 # The player's one live thread (story_thread.gd; Lane 9 slice A): which of the body's stakes it follows, most
 # pressing first (an ask, a promise owed you, one you owe, a fire today, a fever, else a quiet day), its three
 # beats as the body finds, reaches and talks with the one it is about, how a thread handed back as `prior` is kept
-# until it closes and then shows settled for an hour, and the conversation starters drawn from the same stakes.
+# until it closes and then shows settled for an hour (its line never heading with the stake as still standing: no
+# "Out of food · Food in hand"), and the conversation starters drawn from the same stakes.
 extends SceneTree
 
 const Story := preload("res://scripts/story_thread.gd")
@@ -232,7 +233,9 @@ func _init() -> void:
 	t = thread(me, v, [], {})
 	check(t["beat_text"] == "Bring remedy to Bo" and t["target_id"] == 5, "a neighbour's fever, remedy in hand: " + str(t))
 	v["present"] = [{"id": 5, "name": "Bo Lumi"}]
-	check(thread(me, v, [], {}, t)["beat_text"] == "Fever easing", "a neighbour's fever, passed")
+	var eased := thread(me, v, [], {}, t)
+	check(eased["done"] and eased["beat_text"] == "Fever easing" and eased["headline"] == "Bo was feverish",
+			"a neighbour's fever, passed (no \"Bo is feverish\" beside its easing): " + str(eased))
 	v["present"] = []
 	check(thread(me, v, [], {}, t)["kind"] == "quiet_morning", "a neighbour gone from sight, yet still their fever")
 	v["present"] = [{"id": 5, "name": "Bo Lumi", "sick": true, "asleep": true}]
@@ -285,6 +288,24 @@ func _init() -> void:
 	fed["food"] = 1
 	done = thread(me, fed, [], {}, t)
 	check(done["done"] and done["beat_text"] == "Food in hand", "out of food settled: " + str(done))
+	# Wave E playtest §3.8: the settled line (map_view: headline · beat) said "Out of food · Food in hand"; it says what
+	# the thread was, over, beside what settled it
+	check(done["headline"] == "Ran out of food" and line_of(done) == "Ran out of food  ·  Food in hand"
+			and not line_of(done).contains("Out of food"), "out of food settled, both at once: " + line_of(done))
+	# it holds the hour as settled, food still in hand; after the hour, out of food again is a fresh thread, open
+	var still_fed := fed.duplicate()
+	still_fed["tick"] = 30 + Story._hold(DAY) - 1
+	check(thread(me, still_fed, [], {}, done) == done, "the settled food thread didn't hold for the hour")
+	var empty_again := no_food.duplicate()
+	empty_again["tick"] = 30 + Story._hold(DAY)
+	t = thread(me, empty_again, [], {}, done)
+	check(t["id"] == "shortage:food" and not t["done"] and t["headline"] == "Out of food" and t["beat"] == 1,
+			"out of food again after the hour: " + str(t))
+	# settled from its second beat (at the stall, bought there) it reads the same
+	var at_stall := thread(me, no_food.merged({"place": "market"}, true), [], {})
+	check(at_stall["beat"] == 2 and at_stall["beat_text"] == "Buy food at the stall", "out of food at the market: " + str(at_stall))
+	done = thread(me, no_food.merged({"place": "market", "food": 2}, true), [], {}, at_stall)
+	check(done["done"] and line_of(done) == "Ran out of food  ·  Food in hand", "out of food settled at the stall: " + str(done))
 	var broke_hungry := base.duplicate()
 	broke_hungry["food"] = 0
 	broke_hungry["coin"] = 0
@@ -302,6 +323,8 @@ func _init() -> void:
 	stocked["need"] = []
 	done = thread(me, stocked, [], {}, t)
 	check(done["done"] and done["beat_text"] == "Stocked up", "shortage good settled: " + str(done))
+	check(done["headline"] == "Ran short of tools" and line_of(done) == "Ran short of tools  ·  Stocked up",
+			"short of a good settled, both at once: " + line_of(done))
 	# shortage gives way to higher stakes (fire / sick)
 	var sick_and_short := need_tools.duplicate()
 	sick_and_short["sick"] = 1
@@ -514,6 +537,11 @@ func _init() -> void:
 		check(th["headline"].length() <= 52 and th["headline"] != "" and th["beat_text"] != "", "a thread's words: " + str(th))
 		check(drawable(th["headline"]) and drawable(th["beat_text"]), "a thread the font can't draw: " + str(th))
 		check(th["done"] == (th["since"] >= 0), "since set off a settled thread: " + str(th))
+		# a settled thread never heads its line with the stake as still standing (§3.8)
+		if th["done"]:
+			var head := str(th["headline"])
+			check(head != "Out of food" and not head.begins_with("Short of ") and not head.ends_with(" is feverish")
+					and not head.ends_with(" is waiting on you"), "a settled thread's headline says it still stands: " + line_of(th))
 
 	if bad.is_empty():
 		print("story thread: ok (%d threads; priority, beats, a thread in hand, settled for an hour, starters)" % seen_threads.size())
@@ -521,6 +549,12 @@ func _init() -> void:
 		for b in bad:
 			printerr("FAIL: ", b)
 	quit(0 if bad.is_empty() else 1)
+
+
+func line_of(th: Dictionary) -> String:
+	## The thread's one line as map_view._draw_story_thread draws it: "headline  ·  beat".
+	var beat := str(th.get("beat_text", ""))
+	return "%s  ·  %s" % [th["headline"], beat] if beat != "" else str(th["headline"])
 
 
 func drawable(s: String) -> bool:

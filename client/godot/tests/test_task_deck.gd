@@ -1,11 +1,13 @@
 # Headless, no server:  godot --headless --path client/godot --script res://tests/test_task_deck.gd
 # The objectives deck (task_deck.gd; Client Track 2): three tasks read off the engine's own view and events (the
 # pressing stake, the trade's work, the village's word), each completed only by what happens after it was dealt
-# (never by the backlog it arrived with), the "Completed:" line and task_completed, the slot moving on after the
-# hold, the header's count and collapse, a row's click asking for a waypoint; its place on screen clear of
-# check_frame.py's regions at two sizes, its words fitting the rows at 7:1 and 4.5:1 on the plate (through the
-# completion flash), no Control in it that takes the keys, and no trouble with no parent or a CanvasLayer. Wave B
-# (03 §2.5): the stakes line over the tasks, at its longest still ending above MAX_BOTTOM with a toast under it.
+# (never by the backlog it arrived with), the "Completed:" line and task_completed, a ticked task's detail saying
+# what was done and never its open one (no "Out of food · 3 coin at the market" beside the tick: Wave E playtest
+# §3.8), the slot moving on after the hold, the header's count and collapse, a row's click asking for a waypoint;
+# its place on screen clear of check_frame.py's regions at two sizes, its words fitting the rows at 7:1 and 4.5:1 on
+# the plate (through the completion flash), no Control in it that takes the keys, and no trouble with no parent or a
+# CanvasLayer. Wave B (03 §2.5): the stakes line over the tasks, at its longest still ending above MAX_BOTTOM with a
+# toast under it.
 extends SceneTree
 
 const Deck := preload("res://scripts/task_deck.gd")
@@ -83,8 +85,19 @@ func task(slot: String, deck = null) -> Dictionary:
 				titles.append(str(t["title"]))
 			if not str(t["detail"]) in details:
 				details.append(str(t["detail"]))
+			# Wave E playtest §3.8: a ticked task never keeps its open detail ("Out of food · 3 coin at the market")
+			check(not t["done"] or str(t["detail"]) in done_lines(), "a ticked task kept its open detail: %s" % t)
 			return t
 	return {}
+
+
+func done_lines() -> Array:
+	## Every detail a ticked task may show (task_deck DONE_DETAIL, DONE_BY and the fallback).
+	var out := ["Done"]
+	out.append_array(Deck.DONE_DETAIL.values())
+	for k in Deck.DONE_BY:
+		out.append_array((Deck.DONE_BY[k] as Dictionary).values())
+	return out
 
 
 func later(s := Deck.HOLD_S + 0.1) -> void:
@@ -165,6 +178,7 @@ func _test_quiet_start() -> void:
 	d.update_from_snap(snap("farmer", {"tick": 62, "hunger": 200}), 0)
 	st = task("stake")
 	check(st["done"] and completed == [["stake:hunger", "Eat or buy food"]], "eating didn't complete it: %s %s" % [st, completed])
+	check(st["detail"] == "You ate", "fed, the tick beside its open detail: %s" % st)
 	check(foot() == "Completed: Eat or buy food" and header() == "OBJECTIVES · 1/3 v" and d.met_today() == 1,
 			"after eating: %s / %s" % [foot(), header()])
 	later(1.0)
@@ -190,12 +204,65 @@ func _test_stakes() -> void:
 			"a meal before the task completed it: %s" % [completed])
 	d.update_from_snap(snap("farmer", {"tick": 63, "hunger": 600}, [ev(900, 50, "eat", 0)]), 0, [ev(901, 63, "eat", 0)])
 	check(completed == [["stake:hunger", "Eat or buy food"]], "a meal after it: %s" % [completed])
+	check(task("stake")["detail"] == "You ate", "a meal's tick: %s" % task("stake"))
 	# out of food: the market and its price
 	fresh()
 	d.update_from_snap(snap("farmer", {"food": 0}), 0)
 	var st := task("stake")
 	check(st["title"] == "Eat or buy food" and st["detail"] == "Out of food · 5 coin at the market" and st["target"] == {"place": "market"},
 			"out of food: %s" % st)
+	# Wave E playtest §3.8: bought, the tick says so, never "Out of food · 5 coin at the market" beside it
+	d.update_from_snap(snap("farmer", {"tick": 61, "food": 2, "coin": 4}), 0,
+			[ev(904, 61, "receipt", 0, {"action": "buy_food", "ok": true, "food": 2, "coin": 5})])
+	st = task("stake")
+	check(st["done"] and st["detail"] == "You bought food" and st["title"] == "Eat or buy food" and completed.size() == 1,
+			"bought food: %s %s" % [st, completed])
+	check(not st["detail"].contains("Out of food") and not d.find_child("Task0", true, false).tooltip_text.contains("Out of food"),
+			"the tick beside \"Out of food\": %s / %s" % [st, d.find_child("Task0", true, false).tooltip_text])
+	check((d.find_child("Task0", true, false).find_child("Detail", true, false) as Label).text == "You bought food",
+			"the row shows another detail than the snapshot: %s" % (d.find_child("Task0", true, false).find_child("Detail", true, false) as Label).text)
+	# §3.8's s3 world: out of food and starving at dawn, the deck out of sight under the dawn card; kin's gift (food 0 to
+	# 1, their receipt) ticks it, and the body eats that food before the deck is seen: the row, seen, says what happened
+	fresh()
+	d.update_from_snap(snap("farmer", {"tick": 320, "food": 0, "hunger": 937, "food_price": 3, "coin": 23}), 0)
+	check(task("stake")["detail"] == "Out of food · 3 coin at the market", "s3, out of food: %s" % task("stake"))
+	d.visible = false
+	d.update_from_snap(snap("farmer", {"tick": 325, "food": 1, "hunger": 1000, "food_price": 3, "coin": 23}), 0,
+			[ev(3371, 325, "receipt", 24, {"action": "give_food", "ok": true, "to": 0, "why": "gave"})])
+	check(task("stake")["done"] and d.unseen() == [0] and completed == [["stake:hunger", "Eat or buy food"]],
+			"s3, the gift didn't tick it out of sight: %s %s" % [task("stake"), completed])
+	d.update_from_snap(snap("farmer", {"tick": 326, "food": 0, "hunger": 550, "food_price": 3, "coin": 23}), 0,
+			[ev(3377, 326, "eat", 0, {"left": 0})])
+	d.visible = true
+	st = task("stake")
+	check(st["done"] and st["detail"] == "You got food" and foot() == "Completed: Eat or buy food" and completed.size() == 1,
+			"s3, seen after the meal: %s / %s" % [st, foot()])
+	later()
+	check(not task("stake")["done"], "s3, the ticked task never moved on: %s" % task("stake"))
+	# a fever, yours: passing in the view, then a kin's ended by their recovering
+	fresh()
+	d.update_from_snap(snap("farmer", {"sick": 2}), 0)
+	check(task("stake")["title"] == "Find a remedy", "a fever: %s" % task("stake"))
+	d.update_from_snap(snap("farmer", {"tick": 61, "sick": 0}), 0)
+	check(task("stake")["done"] and task("stake")["detail"] == "Fever easing", "a fever passed: %s" % task("stake"))
+	fresh()
+	d.update_from_snap(snap("farmer", {"present": [person(9, true, {"sick": true})]}), 0)
+	check(task("stake")["title"] == "Check on Rodelu", "feverish kin: %s" % task("stake"))
+	d.update_from_snap(snap("farmer", {"tick": 64, "present": [person(9, true, {"sick": false})]}), 0, [ev(545, 64, "recover", 9)])
+	check(task("stake")["done"] and task("stake")["detail"] == "Their fever passed", "kin over the fever: %s" % task("stake"))
+	# the done line for every kind a pick deals, and by what completed it where that says more
+	for k in ["owed", "owe", "broke", "broken_by", "kin_sick", "kin_food", "self_sick", "hunger", "word", "help", "work", "trade",
+			"walk", "ask", "talk", "deal", "mingle"]:
+		check(Deck.DONE_DETAIL.has(k) and Deck.done_detail(k) == Deck.DONE_DETAIL[k], "no done line for %s" % k)
+	check(Deck.done_detail("hunger", "eat") == "You ate" and Deck.done_detail("hunger", "fed") == "You ate"
+			and Deck.done_detail("hunger", "receipt:buy_food") == "You bought food" and Deck.done_detail("hunger", "food") == "You got food",
+			"hunger's done lines")
+	check(Deck.done_detail("ask", "receipt:decline") == "You said no" and Deck.done_detail("word", "mended") == "Made good"
+			and Deck.done_detail("word", "kept") == "Promise kept" and Deck.done_detail("unknown", "eat") == "Done", "the done lines by cause")
+	for x in done_lines():
+		check(not str(x).contains("Out of") and not str(x).contains("Hungry") and str(x).length() <= 24, "a done line: %s" % x)
+		if not str(x) in details:
+			details.append(str(x))  # each one measured against the rows (_test_layout)
 	# a promise owed to you, then the one you owe: paid in part, kept, the next
 	fresh()
 	var owed := contract(500, 40, 5, 0, {"coin": 6})
@@ -214,6 +281,7 @@ func _test_stakes() -> void:
 	st = task("stake")
 	check(st["done"] and st["progress"] == 1.0 and completed == [["stake:owed:5", "Collect 4 coin from Nebane"]],
 			"kept: %s %s" % [st, completed])
+	check(st["detail"] == "Promise kept", "kept, its full bar beside \"2 of 6 paid\": %s" % st)
 	check(foot() == "Completed: Collect 4 coin from Nebane" and header() == "OBJECTIVES · 1/3 v", "kept: %s / %s" % [foot(), header()])
 	d.update_from_snap(snap("farmer", {"tick": 71}, [owed, owe, part, kept]), 0, [kept])
 	check(completed.size() == 1, "the same event counted twice: %s" % [completed])
@@ -223,6 +291,7 @@ func _test_stakes() -> void:
 	d.update_from_snap(snap("farmer", {"tick": 75}, [owed, owe, part, kept]), 0,
 			[ev(503, 75, "kept", 0, {"contract": 510, "clause": 0, "to": 8, "gives": {"coin": 3}})])
 	check(completed.size() == 2 and completed[1] == ["stake:owe:8", "Repay 3 coin to Mianro"], "repaid: %s" % [completed])
+	check(task("stake")["done"] and task("stake")["detail"] == "Promise kept", "repaid: %s" % task("stake"))
 	check(header() == "OBJECTIVES · 1/3 v", "a slot met twice counted twice: %s" % header())
 	# a word broken, made good
 	fresh()
@@ -234,6 +303,7 @@ func _test_stakes() -> void:
 	d.update_from_snap(snap("farmer", {"tick": 66}, [c2, breach]), 0,
 			[ev(522, 66, "mended", 0, {"contract": 520, "clause": 0, "to": 8, "breach": 521, "gives": {"food": 1}})])
 	check(completed == [["stake:broke:8", "Make good with Mianro"]], "made good: %s" % [completed])
+	check(task("stake")["detail"] == "Made good", "made good, beside \"You broke your word\": %s" % task("stake"))
 	# kin out of food, beside you: bring them some
 	fresh()
 	d.update_from_snap(snap("farmer", {"present": [person(9, true, {"has_food": false})]}), 0)
@@ -242,6 +312,7 @@ func _test_stakes() -> void:
 	d.update_from_snap(snap("farmer", {"tick": 64, "present": [person(9, true, {"has_food": false})]}), 0,
 			[ev(530, 64, "receipt", 0, {"action": "give_food", "ok": true, "to": 9, "food": 1})])
 	check(completed.size() == 1 and completed[0][0] == "stake:kin_food:9", "food brought: %s" % [completed])
+	check(task("stake")["detail"] == "Food brought", "food brought, beside \"no food left\": %s" % task("stake"))
 	# kin with a fever; your own fever, with and without a remedy
 	var ctx := Deck.context(snap("farmer", {"present": [person(9, true, {"sick": true})]}), 0)
 	st = Deck.pick_stake(ctx)
@@ -259,11 +330,13 @@ func _test_stakes() -> void:
 	d.update_from_snap(snap("farmer"), 0)
 	d.update_from_snap(snap("farmer", {"tick": 64}), 0, [ev(540, 64, "kept", 0, {"contract": 999, "clause": 0, "to": 8})])
 	check(completed == [["stake:word", "Make a promise, then keep it"]], "a promise kept: %s" % [completed])
+	check(task("stake")["detail"] == "Promise kept", "a promise kept: %s" % task("stake"))
 	later()
 	st = task("stake")
 	check(st["title"] == "Lend a neighbour a hand" and st["detail"] == "Give someone food or coin", "after a promise kept: %s" % st)
 	d.update_from_snap(snap("farmer", {"tick": 66}), 0, [ev(541, 66, "receipt", 0, {"action": "give_coin", "ok": true, "to": 8, "coin": 1})])
 	check(completed.size() == 2 and completed[1][0] == "stake:help", "a hand lent: %s" % [completed])
+	check(task("stake")["detail"] == "A hand lent", "a hand lent: %s" % task("stake"))
 
 
 func _seen(t: Dictionary) -> void:
@@ -288,6 +361,7 @@ func _test_work() -> void:
 	wk = task("work")
 	check(wk["done"] and wk["progress"] == 1.0 and completed == [["work:shift:farmer", "Work the plots in the field"]],
 			"a unit of work: %s %s" % [wk, completed])
+	check(wk["detail"] == "Work done", "a unit of work, its full bar beside \"Working the plot · 50%%\": %s" % wk)
 	check(foot() == "Completed: Work the plots in the field", "the work's line: %s" % foot())
 	later()
 	wk = task("work")
@@ -297,6 +371,7 @@ func _test_work() -> void:
 	check(task("work")["detail"] == "Sell at the stall or strike a deal", "at the market: %s" % task("work"))
 	d.update_from_snap(snap("farmer", {"tick": 71, "place": "market"}), 0, [ev(601, 71, "sell", 0, {"food": 1})])
 	check(completed.size() == 2 and completed[1] == ["work:trade:farmer", "Trade or use your craft"], "a sale: %s" % [completed])
+	check(task("work")["detail"] == "Trade made", "a sale: %s" % task("work"))
 	later()
 	check(task("work")["title"] == "Work the plots in the field" and not task("work")["done"], "back to work: %s" % task("work"))
 	# a unit done shows in the bar wrapping round at the same source, with no event yet
@@ -304,6 +379,7 @@ func _test_work() -> void:
 	d.update_from_snap(snap("farmer", {"place": "field", "activity": "work", "work": {"source": 3, "progress": 3, "of": 4, "kind": "plot"}}), 0)
 	d.update_from_snap(snap("farmer", {"tick": 61, "place": "field", "activity": "work", "work": {"source": 3, "progress": 1, "of": 4, "kind": "plot"}}), 0)
 	check(completed.size() == 1 and completed[0][0] == "work:shift:farmer", "the bar wrapped: %s" % [completed])
+	check(task("work")["detail"] == "Work done" and task("work")["progress"] == 1.0, "the bar wrapped: %s" % task("work"))
 	# a shift already worked today: the deck starts at the market
 	fresh()
 	d.update_from_snap(snap("crafter", {}, [ev(610, 30, "produce", 0, {"coin": 2})]), 0)
@@ -343,6 +419,7 @@ func _test_work() -> void:
 	d.update_from_snap(snap("elder"), 0)
 	d.update_from_snap(snap("elder", {"tick": 61, "place": "plaza"}), 0)
 	check(completed.size() == 1 and completed[0][0] == "work:walk:plaza", "an elder's walk: %s" % [completed])
+	check(task("work")["detail"] == "Arrived", "an elder's walk, beside \"Head to the plaza\": %s" % task("work"))
 
 
 func _test_social() -> void:
@@ -357,6 +434,7 @@ func _test_social() -> void:
 	d.update_from_snap(snap("farmer", {"tick": 63, "asks": [ask], "present": [person(6)]}), 0,
 			[ev(700, 63, "receipt", 0, {"action": "agree", "ok": true, "to": 6})])
 	check(completed == [["social:ask:6", "Answer Saro"]], "answered: %s" % [completed])
+	check(task("social")["detail"] == "You said yes", "answered, beside \"Y or N\": %s" % task("social"))
 	# kin beside you: talk with them; a line to them completes it
 	fresh()
 	d.update_from_snap(snap("farmer", {"place": "plaza", "present": [person(3, true)]}), 0)
@@ -369,6 +447,7 @@ func _test_social() -> void:
 	d.update_from_snap(snap("farmer", {"tick": 63, "place": "plaza", "present": [person(3, true)]}), 0,
 			[ev(702, 63, "said", 0, {"with": 3, "text": "Morning, Roellen."})])
 	check(completed == [["social:talk:3", "Talk with Roellen"]], "talked: %s" % [completed])
+	check(task("social")["detail"] == "You talked", "talked, beside \"Enter to talk\": %s" % task("social"))
 	# a neighbour to greet; someone in reach to deal with; nobody at the plaza
 	var hi := Deck.pick_social(Deck.context(snap("farmer", {"place": "plaza", "present": [person(6)]}), 0))
 	check(hi["title"] == "Say hello to Saro" and hi["detail"] == "Here with you · Enter to talk", "a neighbour: %s" % hi)
@@ -380,6 +459,7 @@ func _test_social() -> void:
 	d.update_from_snap(snap("farmer", {"tick": 64, "offer": {"offer": [7]}}), 0,
 			[ev(703, 64, "deal", 0, {"move": "offer", "ok": true, "from": 0, "to": 7, "gives": {"coin": 2}})])
 	check(completed == [["social:deal:7", "Strike a deal with Tariel"]], "a deal struck: %s" % [completed])
+	check(task("social")["detail"] == "Deal struck", "a deal struck, beside \"E to offer a deal\": %s" % task("social"))
 	var alone := Deck.pick_social(Deck.context(snap("farmer", {"place": "plaza"}), 0))
 	check(alone["title"] == "Find someone to talk to" and alone["detail"] == "Walk up to anyone and press Enter"
 			and alone["target"].is_empty(), "alone at the plaza: %s" % alone)
@@ -432,6 +512,7 @@ func _test_unseen() -> void:
 	d.update_from_snap(snap("crafter", at.merged({"tick": 71}, true), [ev(610, 30, "produce", 0, {"coin": 2})]), 0, [sale])
 	var wk := task("work")
 	check(wk["done"] and completed == [["work:trade:crafter", "Trade or use your craft"]], "a sale out of sight: %s %s" % [wk, completed])
+	check(wk["detail"] == "Trade made", "a sale out of sight, its detail: %s" % wk)
 	check(d.unseen().size() == 1 and foot() == Deck.HINT, "the sale's moment ran unseen: %s / %s" % [d.unseen(), foot()])
 	later(10.0)
 	check(task("work")["done"] and task("work")["title"] == "Trade or use your craft", "the slot moved on unseen: %s" % task("work"))

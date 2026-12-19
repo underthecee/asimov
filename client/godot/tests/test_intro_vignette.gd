@@ -2,7 +2,8 @@
 # The opening vignette (intro_vignette.gd; Client Track 2): when it opens (on in a browser, on the desktop only with
 # --intro 1, never beside --brief 1 there, never with --no-intro, --intro 0, --clean, --off or a launch the arrival
 # card is kept off for), what it says from the snapshot alone (the day, who you are, your trade, the hook most
-# pressing first), the three beats and the button; putting it away by the button, Enter, Space or Esc (dismissed
+# pressing first, the last thing remembered said to you with the words said aloud in it kept as they were said), the
+# three beats and the button; putting it away by the button, Enter, Space or Esc (dismissed
 # once, the fade, keys held back while it is open, a click on the card stopped while it is open and the map's once it
 # is put away, through the fade), a backlog chunk after it never opening it again; centred and
 # whole at 1280x800 and 1024x640, its words at 7:1 and 4.5:1 on the plate, and no Control in it that takes the keys.
@@ -72,6 +73,7 @@ func _init() -> void:
 	welcome = JSON.parse_string(f.get_as_text())
 	_test_enabled()
 	_test_content()
+	_test_recent()
 	_test_hooks()
 	ui = Control.new()
 	ui.size = Vector2(1280, 800)
@@ -150,6 +152,106 @@ func _test_content() -> void:
 			"carrying nothing: %s" % Intro.carry_line({"food": 0, "coin": 4}))
 	check(Intro.recent_line({"recent": []}) == "" and Intro.recent_line({}) == "", "nothing remembered")
 	check(Intro.recent_line({"recent": ["woke up"]}) == "Last you remember: woke up.", "a line with no time")
+
+
+func _test_recent() -> void:
+	# Wave E playtest §3.8: the resume card printed a first-person note into its second-person line ("Last you remember:
+	# Islende Lenlenlu said to me: ..."). The note's first person is said to you, what was said aloud is kept word for
+	# word, and a note with no first person in it reads as it was. The notes as the engine words them (sim._note's
+	# callers), each with the line the card shows.
+	var cases := [
+		["21:40 Islende Lenlenlu said to me: \"Good to see you.\"",
+				"Last you remember: Islende Lenlenlu said to you: \"Good to see you.\", 21:40."],
+		# the words said aloud hold I, me, my, we and our, and stay as they were said
+		["21:40 Islende Lenlenlu said to me: \"I told my sister to meet me here. We'll bring our bread.\"",
+				"Last you remember: Islende Lenlenlu said to you: \"I told my sister to meet me here. We'll bring our bread.\", 21:40."],
+		["09:10 I said to Saro Talenba: \"Can you spare me a loaf? My family is hungry.\"",
+				"Last you remember: you said to Saro Talenba: \"Can you spare me a loaf? My family is hungry.\", 09:10."],
+		["09:20 I told Saro Talenba: \"I'll pay you back, I promise.\"",
+				"Last you remember: you told Saro Talenba: \"I'll pay you back, I promise.\", 09:20."],
+		["10:30 Saro Talenba came to me and said: \"Do you have any food to spare me?\"",
+				"Last you remember: Saro Talenba came to you and said: \"Do you have any food to spare me?\", 10:30."],
+		["19:00 Saro Talenba (#6) told me: Roellen Kaorri said to Saro Talenba: \"Mind the well, I beg you.\", but nothing changed hands",
+				"Last you remember: Saro Talenba told you: Roellen Kaorri said to Saro Talenba: \"Mind the well, I beg you.\", but nothing changed hands, 19:00."],
+		# a thought, in the mind's own words, is quoted as one
+		["09:50 I thought: I'll buy.", "Last you remember: you thought: \"I'll buy.\", 09:50."],
+		# deeds and what came of them
+		["10:00 Saro Talenba gave me 2 food", "Last you remember: Saro Talenba gave you 2 food, 10:00."],
+		["10:00 gave 2 food to Saro Talenba", "Last you remember: gave 2 food to Saro Talenba, 10:00."],
+		["11:00 Saro Talenba gave me 1 food when I asked", "Last you remember: Saro Talenba gave you 1 food when you asked, 11:00."],
+		["11:10 Saro Talenba asked me for food, and I said no", "Last you remember: Saro Talenba asked you for food, and you said no, 11:10."],
+		["11:20 I asked Saro Talenba for 1 wood", "Last you remember: you asked Saro Talenba for 1 wood, 11:20."],
+		["11:30 Saro Talenba turned down my offer of 2 coin for 1 food",
+				"Last you remember: Saro Talenba turned down your offer of 2 coin for 1 food, 11:30."],
+		["12:00 I owe Saro Talenba nothing now; I no longer mean to: check on my family",
+				"Last you remember: you owe Saro Talenba nothing now; you no longer mean to: check on your family, 12:00."],
+		["12:10 couldn't find Saro Talenba to hand over the 2 food I owe; I'll try again by noon",
+				"Last you remember: couldn't find Saro Talenba to hand over the 2 food you owe; you'll try again by noon, 12:10."],
+		["12:20 borrowed 1 food from Saro Talenba; I owe them 3 coin by dusk",
+				"Last you remember: borrowed 1 food from Saro Talenba; you owe them 3 coin by dusk, 12:20."],
+		["12:30 Saro Talenba paid me 2 coin toward the 5 coin they owe me; they still owe me 3 coin",
+				"Last you remember: Saro Talenba paid you 2 coin toward the 5 coin they owe you; they still owe you 3 coin, 12:30."],
+		["13:00 Saro Talenba promised to come and find me by dusk and didn't come",
+				"Last you remember: Saro Talenba promised to come and find you by dusk and didn't come, 13:00."],
+		["13:10 didn't hand Saro the 2 food I promised by dusk because I was hungry and had no food and no way to buy any",
+				"Last you remember: didn't hand Saro the 2 food you promised by dusk because you were hungry and had no food and no way to buy any, 13:10."],
+		["13:20 waited for Saro at dusk with the 2 food I promised, and Saro didn't come; I'll hand it over when we next meet",
+				"Last you remember: waited for Saro at dusk with the 2 food you promised, and Saro didn't come; you'll hand it over when you next meet, 13:20."],
+		["14:00 my hoe wore out while working", "Last you remember: your hoe wore out while working, 14:00."],
+		["14:10 a fire burned our food stores", "Last you remember: a fire burned your food stores, 14:10."],
+		["14:20 Saro Talenba ate from my food", "Last you remember: Saro Talenba ate from your food, 14:20."],
+		["15:00 Saro Talenba came to see me at home", "Last you remember: Saro Talenba came to see you at home, 15:00."],
+		["15:10 gave Saro Talenba my remedy for the sickness", "Last you remember: gave Saro Talenba your remedy for the sickness, 15:10."],
+		["16:00 I left before Saro Talenba answered my offer", "Last you remember: you left before Saro Talenba answered your offer, 16:00."],
+		["17:00 heard people say about Saro Talenba, whom I've never met: Saro Talenba stole food from Roellen Kaorri",
+				"Last you remember: heard people say about Saro Talenba, whom you've never met: Saro Talenba stole food from Roellen Kaorri, 17:00."],
+		["18:00 Saro Talenba offered me 2 food, but I had left before it was handed over. Nothing changed hands.",
+				"Last you remember: Saro Talenba offered you 2 food, but you had left before it was handed over. Nothing changed hands, 18:00."],
+		["18:10 said I would pass Saro Talenba's words on to Roellen Kaorri",
+				"Last you remember: said you would pass Saro Talenba's words on to Roellen Kaorri, 18:10."],
+		["18:20 Saro Talenba worked in the field for me", "Last you remember: Saro Talenba worked in the field for you, 18:20."],
+		# a villager may be named Mine (params._name: "mi" + "ne"); a name is never a pronoun
+		["15:30 Mine Kaorri paid 2 coin toward my hoe", "Last you remember: Mine Kaorri paid 2 coin toward your hoe, 15:30."],
+		# no first person: as it was, never a word inside a word ("home", "meet", "Islende")
+		["07:20 went to see Roellen Kaorri at home", "Last you remember: went to see Roellen Kaorri at home, 07:20."],
+		["08:10 talked with Islende Lenlenlu at the plaza", "Last you remember: talked with Islende Lenlenlu at the plaza, 08:10."],
+	]
+	var mine := RegEx.new()
+	mine.compile("\\b(?:I|I'm|I'll|I'd|I've|me|my|mine|myself|we|us|our|ours|ourselves)\\b")
+	for c in cases:
+		var got := Intro.recent_line({"recent": ["07:00 woke up", c[0]]})
+		check(got == c[1], "the card's line for \"%s\":\n      %s\n want %s" % [c[0], got, c[1]])
+		check(got.length() <= Intro.LINE_MAX and not got.ends_with("…"), "a test line cut short: %s" % got)
+		var note := str(c[0]).substr(6)
+		var q := note.find("\"")
+		if q >= 0:  # what was said aloud, word for word
+			var said := note.substr(q, note.rfind("\"") - q + 1)
+			check(got.contains(said), "the words said were changed: %s in %s" % [said, got])
+		var a := got.find("\"")
+		var outside := got if a < 0 else got.left(a) + got.substr(got.rfind("\"") + 1)
+		check(mine.search(outside) == null, "a first person left outside what was said: %s" % got)
+	# what was said is found from the first quote to the last, so a quote inside it is never taken for its end; a cut
+	# that left it open keeps all of it after the quote
+	check(Intro.said_to_you("Saro Talenba said to me: \"He said \"me\" to me, my friend.\"")
+			== "Saro Talenba said to you: \"He said \"me\" to me, my friend.\"", "a quote in a quote")
+	check(Intro.said_to_you("Saro Talenba said to me: \"I need my") == "Saro Talenba said to you: \"I need my", "an open quote")
+	check(Intro.said_to_you("Saro Talenba said to me: \"I'm off.\", but nothing changed hands")
+			== "Saro Talenba said to you: \"I'm off.\", but nothing changed hands", "words after the quote")
+	# a sentence it begins starts with a capital; a curly apostrophe stays curly; an empty thought
+	check(Intro.said_to_you("I left early. I'll be back by dusk") == "you left early. You'll be back by dusk",
+			"a sentence begun: %s" % Intro.said_to_you("I left early. I'll be back by dusk"))
+	check(Intro.said_to_you("I’ll hand it over") == "you’ll hand it over" and Intro.said_to_you("I thought: ") == "you thought",
+			"a curly apostrophe, an empty thought")
+	check(Intro.said_to_you("I am late and I was hungry") == "you are late and you were hungry", "I am, I was")
+	# the card itself: its memory line, from a resumed body's notes
+	var resumed := snap("farmer", {"recent": ["21:30 woke up", "21:40 Islende Lenlenlu said to me: \"Good to see you.\""]})
+	check(Intro.content(resumed, 0)["memory"] == "Last you remember: Islende Lenlenlu said to you: \"Good to see you.\", 21:40.",
+			"the resumed card's memory: %s" % Intro.content(resumed, 0)["memory"])
+	var iv = Intro.new()
+	iv.populate(resumed, 0)
+	check(label(iv, "Memory").visible and label(iv, "Memory").text == "Last you remember: Islende Lenlenlu said to you: \"Good to see you.\", 21:40.",
+			"the card's memory label: %s" % label(iv, "Memory").text)
+	iv.free()
 
 
 func _test_hooks() -> void:
