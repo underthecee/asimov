@@ -198,7 +198,10 @@ class Claims:
                     if i not in about and (len(group) == 1 or i in known) and len(about) < 5:
                         about.append(i)
         return self._hold_claim(w, {"id": eid, "origin": eid, "by": by["id"], "to": w["id"], "k": k, "x": x,
-                                    "quote": quote, "about": about, "from": by["id"], "tick": self.state["tick"],
+                                    "quote": quote, "about": about, "from": by["id"],
+                                    # invariants.py:5355 requires sim.events[c["id"]].tick == c["tick"]; differs from
+                                    # state["tick"] when _worked_for_told fires at a later food hand-over.
+                                    "tick": self.events[eid].tick,
                                     "hops": 0, "what": claim_words(k, x, by["name"], w["name"], 0)})
 
     def _hold_claim(self, a: dict, c: dict) -> bool:

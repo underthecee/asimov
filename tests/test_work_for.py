@@ -186,3 +186,45 @@ def test_a_give_with_no_work_that_day_cites_none(tmp_path):
     rs = [e for e in sim.events[n1:] if e.kind == "receipt" and e.actor == me["id"] and e.data["action"] == "give_food"]
     assert rs and not any(sim.events[i].kind == "produce" for r in rs for i in r.parents)
     assert source_log_violations(sim.events) == []
+
+
+def test_a_give_tells_recipient_who_missed_the_work_cleanly(tmp_path):
+    """Engine 157: when the recipient missed the work (away or asleep) and learns at food hand-over, the claim's tick
+    matches the produce event's tick (invariants.py:5355), so Checker stays clean and replay matches."""
+    run, sim, check, me, plot = _at_the_plot(tmp_path / "run")
+    fam = sim.state["families"][me["family"]]["members"]
+    target = next(a["id"] for a in sim.state["agents"] if a["id"] not in fam and not sim._near(me, a))
+    b = sim.state["agents"][target]
+    n0 = len(sim.events)
+    assert check.step([{"kind": "act", "action": "work_at", "source": plot["id"], "for": target}]) == []
+    p = _work_until_a_unit(sim, check, n0, ticks=80)
+    assert p.data["for"] == target
+    assert b.get("worked_for_me", []) == []
+    for _ in range(140):
+        if target in view(sim, BODY)["offer"].get("give_food", []):
+            break
+        acts = []
+        if me["route"] is None:
+            acts = [{"kind": "act", "action": "go_to", "place": b["place"]}] if b.get("place") else \
+                [{"kind": "act", "action": "walk", "to": b["pos"]}]
+        assert check.step(acts) == []
+    assert target in view(sim, BODY)["offer"].get("give_food", [])
+    n1 = len(sim.events)
+    assert check.step([{"kind": "act", "action": "give_food", "target": target}]) == []
+    r = None
+    for _ in range(120):
+        found = [e for e in sim.events[n1:] if e.kind == "receipt" and e.actor == BODY
+                 and e.data.get("action") == "give_food" and e.data.get("why") != "started"]
+        if found:
+            r = found[0]
+            break
+        assert check.step() == []
+    assert r is not None and r.data["ok"] and r.data["why"] == "gave" and r.tick > p.tick
+    assert b["worked_for_me"] == [p.id]
+    cs = [c for c in b.get("claims", []) if c["k"] == "worked_for" and c["origin"] == p.id]
+    assert len(cs) == 1
+    assert cs[0]["id"] == p.id and cs[0]["origin"] == p.id and cs[0]["tick"] == p.tick and cs[0]["hops"] == 0
+    for _ in range(5):
+        assert check.step() == []
+    sim.finish()
+    assert replay(sim.events).state_hash() == sim.state_hash()
