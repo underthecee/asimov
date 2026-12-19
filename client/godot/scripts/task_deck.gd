@@ -18,6 +18,10 @@
 # the task points ({"agent_id": id} and/or {"place": name}) for a waypoint. Collapsible from its header button or
 # toggle_collapsed() (ctl_inhabitant binds O, never Tab: Tab is the journal's). Where the ask banner at the top centre
 # would meet it (a narrow screen, a long ask), the card starts below the banner (dodge(); the banner wins).
+# Aorangi Wave B (03-client-ux-spec.md §2.5): over the tasks, one quiet stakes line when the controller gives one
+# (set_stakes: the village's custom as winter nears, almanac.custom_line); while it shows, the foot line goes and a
+# completion's toast says itself in the stakes line's room instead, so the card still ends above MAX_BOTTOM. No line,
+# no change: an E155 world's deck.
 # Drawn with game_look.gd's Twilight Brackets kit: the plate, pale-gold corner brackets, cream words at 7:1 and
 # sky-slate at 4.5:1 on it, the arrows and checks drawn as shapes (the web export's font has no arrow or check
 # glyphs), and no Control that ever takes the keys. tests/test_task_deck.gd runs it all headless.
@@ -87,9 +91,12 @@ var _hover := -1
 var _foot_toast := false       # the foot line shows a completion now, not the hint
 var _last_snap := {}
 var _unseen: Array = []        # slots whose task was completed while the deck was hidden, in the order completed
+var _stake_line := ""          # the stakes line over the tasks (set_stakes), "" for none
+var _stake_toast := false      # the stakes line's room says a completion now (a toast while a stakes line is up)
 
 var _col: VBoxContainer
 var _head: Button
+var _stakes_l: Label
 var _rows_box: VBoxContainer
 var _rows: Array = []          # [{panel, style, mark, title, detail, bar}]
 var _foot: Label
@@ -157,6 +164,15 @@ func build() -> void:
 	_head.pressed.connect(toggle_collapsed)
 	_head.draw.connect(_draw_head)
 	_col.add_child(_head)
+	_stakes_l = Label.new()
+	_stakes_l.name = "StakesLine"
+	_quiet(_stakes_l)
+	_stakes_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_stakes_l.custom_minimum_size = Vector2(WIDTH - 20.0, 0)  # the plate's inner width: wrapped there from the start
+	_stakes_l.add_theme_font_size_override("font_size", Look.FS_SMALL)
+	_stakes_l.add_theme_color_override("font_color", Look.WARM)
+	_stakes_l.visible = false
+	_col.add_child(_stakes_l)
 	_rows_box = VBoxContainer.new()
 	_rows_box.name = "Tasks"
 	_rows_box.add_theme_constant_override("separation", 2)
@@ -206,6 +222,21 @@ func update_from_snap(snap: Dictionary, my_id: int, recent_events: Array = []) -
 	_render()
 
 
+func set_stakes(text: String) -> void:
+	## The stakes line over the tasks (03 §2.5), or "" for none: while it shows, the foot line goes, and a completion's
+	## toast takes the stakes line's room (at its height) until the toast is over.
+	build()
+	var t := text.strip_edges()
+	if t == _stake_line:
+		return
+	_stake_line = t
+	_render()
+
+
+func stakes_line() -> String:
+	return _stake_line
+
+
 func tasks_snapshot() -> Array:
 	## The three tasks as they stand: [{id, slot, title, detail, done, progress (-1: no bar, else 0..1),
 	## target ({"agent_id": id} and/or {"place": name}, or {})}], in slot order; [] before the first update.
@@ -231,8 +262,7 @@ func set_collapsed(b: bool) -> void:
 		return
 	_collapsed = b
 	_rows_box.visible = not b
-	_foot.visible = not b
-	_render()
+	_render()  # the foot line and the stakes line follow
 	collapsed_changed.emit(b)
 
 
@@ -270,6 +300,7 @@ func reset() -> void:
 	_toast_at = -99.0
 	_unseen = []
 	_me_id = -1
+	_stake_line = ""
 	if _built:
 		_render()
 
@@ -1042,6 +1073,18 @@ func _render() -> void:
 	if toast_on != _foot_toast:
 		_foot_toast = toast_on
 		_foot.add_theme_color_override("font_color", Look.GOOD if toast_on else Look.MUTED)
+	# with a stakes line up the foot stays away (03 §2.5: the stakes line takes the hint's room), and a completion's
+	# toast says itself in the stakes line's room, held at that line's height so the rows stay put: the card is never
+	# taller for a toast, so it never runs past MAX_BOTTOM
+	var stake_up := _stake_line != "" and not _collapsed
+	var here := stake_up and toast_on
+	if here != _stake_toast:
+		_stake_toast = here
+		_stakes_l.custom_minimum_size.y = _stakes_l.size.y if here else 0.0
+		_stakes_l.add_theme_color_override("font_color", Look.GOOD if here else Look.WARM)
+	_stakes_l.text = _toast if here else _stake_line
+	_stakes_l.visible = stake_up
+	_foot.visible = not _collapsed and _stake_line == ""
 	_animate()
 
 
@@ -1061,7 +1104,9 @@ func _animate() -> void:
 		(r["panel"] as Control).queue_redraw()
 		(r["mark"] as Control).queue_redraw()
 		(r["bar"] as Control).queue_redraw()
-	_foot.modulate.a = (0.35 + 0.65 * clampf((TOAST_S - (now - _toast_at)) / 0.6, 0.0, 1.0)) if _foot_toast else 1.0
+	var fade := 0.35 + 0.65 * clampf((TOAST_S - (now - _toast_at)) / 0.6, 0.0, 1.0)
+	_foot.modulate.a = fade if _foot_toast else 1.0
+	_stakes_l.modulate.a = fade if _stake_toast else 1.0
 	queue_redraw()
 
 

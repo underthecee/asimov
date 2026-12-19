@@ -1,11 +1,14 @@
 # Headless, no server:  godot --headless --path client/godot --script res://tests/test_session_arc.gd
 # A session's beginning and end (session_arc.gd; Lane 4 slice C): when the arrival beat shows (where the arrival
 # card may), the recap's counts from this session's events only (each counted once), the people a line named
-# beyond whom it was said to, its words; and the menu and recap, whose buttons never take the keys.
+# beyond whom it was said to, its words; and the menu and recap, whose buttons never take the keys. Wave B (01 §7.4,
+# 03 §2.5): the recap's chronicle (what turned, your days, what stands open) within its room, the menu's Your days,
+# and the menu saying once that it went.
 extends SceneTree
 
 const Arc := preload("res://scripts/session_arc.gd")
 const Card := preload("res://scripts/onboard_card.gd")
+const Chronicle := preload("res://scripts/chronicle.gd")
 const Sfx := preload("res://scripts/sfx.gd")
 const MapView := preload("res://scripts/map_view.gd")
 
@@ -89,6 +92,49 @@ func _init() -> void:
 	check(Arc.recap_lines(Arc.empty_stats(), names)[4] == "People you spoke of: nobody", "an empty recap")
 	arc.free()
 
+	# Wave B (01 §7.4, 03 §2.5): the recap's chronicle under the counts: what turned (its day and hour), your days (the
+	# latest RECAP_DAYS, a line each and a beat a chapter not told already) and what stands open, within its room
+	var ch := {
+		"turning_points": [{"event": 20, "tick": 160, "when": "Day 2, 02:40", "kind": "kept", "rank": 1, "line": "You handed Ari Kaor 2 food, as promised."}],
+		"chapters": [
+			{"day": 0, "label": "Morning", "beats": [{"event": 11, "line": "You promised Ari Kaor 2 food by dusk on Day 2."}]},
+			{"day": 1, "label": "Small hours", "beats": [{"event": 20, "line": "You handed Ari Kaor 2 food, as promised."},
+					{"event": 21, "line": "Bo Lumi bought food from you."}]},
+			{"day": 1, "label": "Evening", "beats": [{"event": 25, "line": "You gave [Cal] food when they asked."}]},
+			{"day": 2, "label": "Morning", "beats": [{"event": 30, "line": "Cal Vota got well."}]},
+			{"day": 3, "label": "Noon", "beats": [{"event": 40, "line": "You drew 1 food from the village granary."}]}],
+		"open_threads": [{"kind": "owed", "line": "Bo Lumi owes you 3 coin by dusk on Day 4."}],
+		"day_rows": [
+			{"day": 0, "made": {"food": 3}, "sold": {}, "coin_delta": 4, "kept": 0, "broken": 0, "tasks_n": 1},
+			{"day": 1, "made": {}, "sold": {"food": 1}, "coin_delta": null, "kept": 1, "broken": 0, "tasks_n": 0},
+			{"day": 2, "made": {}, "sold": {}, "coin_delta": null, "kept": 0, "broken": 0, "tasks_n": 0},
+			{"day": 3, "made": {"food": 2}, "sold": {}, "coin_delta": -1, "kept": 0, "broken": 0, "tasks_n": 2}]}
+	var told := Arc.chronicle_lines(ch)
+	check(told == ["[b]What turned[/b]", "Day 2, 02:40 · You handed Ari Kaor 2 food, as promised.",
+			"[b]Your days[/b]", "Day 2 · sold 1 food · 1 promise kept", "   Small hours: Bo Lumi bought food from you.",
+			"   Evening: You gave [lb]Cal] food when they asked.", "Day 3", "   Morning: Cal Vota got well.",
+			"Day 4 · made 2 food · coin −1 · 2 tasks done", "   Noon: You drew 1 food from the village granary.",
+			"[b]Still open[/b]", "Bo Lumi owes you 3 coin by dusk on Day 4."], "the recap's chronicle: %s" % [told])
+	# a small room: the oldest day's beats go first, a day left with nothing goes, then the oldest days
+	var tight := Arc.chronicle_lines(ch, null, 6)
+	check(tight == ["[b]What turned[/b]", "Day 2, 02:40 · You handed Ari Kaor 2 food, as promised.", "[b]Your days[/b]",
+			"Day 2 · sold 1 food · 1 promise kept", "Day 4 · made 2 food · coin −1 · 2 tasks done", "   Noon: You drew 1 food from the village granary.",
+			"[b]Still open[/b]", "Bo Lumi owes you 3 coin by dusk on Day 4."], "the chronicle in a small room: %s" % [tight])
+	check(Arc.chronicle_lines(ch, null, 2) == ["[b]What turned[/b]", "Day 2, 02:40 · You handed Ari Kaor 2 food, as promised.",
+			"[b]Still open[/b]", "Bo Lumi owes you 3 coin by dusk on Day 4."], "no room for days: %s" % [Arc.chronicle_lines(ch, null, 2)])
+	check(Arc.chronicle_lines({}).is_empty() and Arc.chronicle_lines({"turning_points": [], "day_rows": [ch["day_rows"][2]]}).is_empty(),
+			"an empty chronicle said something")
+	# ...and from the chronicle itself (chronicle.build), every line its own
+	var built := Chronicle.build([
+		{"id": 50, "tick": 30, "kind": "contract", "actor": 4, "data": {"parties": [4, 1], "clauses": [
+			{"by": 1, "to": 4, "kind": "hand", "what": {"food": 2}, "due": 108, "state": "open"}]}},
+		{"id": 51, "tick": 40, "kind": "produce", "actor": 1, "data": {"food": 3}},
+		{"id": 52, "tick": 90, "kind": "kept", "actor": 1, "data": {"contract": 50, "clause": 0, "to": 4, "gives": {"food": 2}}}],
+		1, 0, 143, names, {1: "farmer", 4: "farmer"}, null, {}, 144, {}, {"purse": {0: 5, 144: 9}})
+	var bl := Arc.chronicle_lines(built)
+	check(bl.size() >= 5 and bl[0] == "[b]What turned[/b]" and bl.has("[b]Your days[/b]") and bl.has("Day 1 · made 3 food · coin +4 · 1 promise kept")
+			and bl.any(func(l): return str(l).ends_with("· You handed Ari Kaor 2 food, as promised.")), "the built chronicle's lines: %s" % [bl])
+
 	# the menu and the recap: their buttons never take the keys
 	var ui = Arc.new()
 	ui.build()
@@ -99,7 +145,20 @@ func _init() -> void:
 	ui.toggle_menu()
 	check(not ui.menu_open(), "Esc again didn't close it")
 	var buttons: Array = ui.find_children("*", "BaseButton", true, false)
-	check(buttons.size() >= 6 and buttons.all(func(b): return b.focus_mode == Control.FOCUS_NONE), "a menu button takes the keys")
+	check(buttons.size() >= 7 and buttons.all(func(b): return b.focus_mode == Control.FOCUS_NONE), "a menu button takes the keys")
+	check(buttons.any(func(b): return b is Button and b.text == "Your days"), "no Your days in the menu")
+	# the menu going says so, once a close (ctl_inhabitant brings up a vignette it held back)
+	var gone := [0]
+	ui.menu_closed.connect(func(): gone[0] += 1)
+	ui.close_menu()
+	check(gone[0] == 0, "a closed menu closed again")
+	ui.toggle_menu()
+	ui.toggle_menu()
+	check(gone[0] == 1, "Esc over the menu: %d" % gone[0])
+	ui.toggle_menu()
+	ui.close_menu()
+	ui.close_menu()
+	check(gone[0] == 2 and not ui.menu_open(), "a close, then another: %d" % gone[0])
 	var sliders: Array = ui.find_children("*", "Range", true, false)
 	check(sliders.all(func(b): return b.focus_mode == Control.FOCUS_NONE), "the volume takes the keys")
 	# Lane 7 slice C: the menu's Ambience row follows the sounds and sets them

@@ -3,18 +3,27 @@
 # that saves a frame, opens a deal or the panels). Esc opens a menu on paper: the sound, the keys, the map, the
 # journal, another body, stepping out. Stepping out (or the connection ending) shows "Your time as <Name>": whom
 # you met and spoke with, the promises made, kept and broken, the goods that changed hands, and the people you
-# spoke of, all counted from the events this body was sent since the session began.
+# spoke of, all counted from the events this body was sent since the session began. Aorangi Wave B (01 §7.4, 03
+# §2.5): under the counts, the session's chronicle (chronicle.gd, built by ctl_inhabitant.chronicle_now): what turned,
+# your days with their chapters' beats, and what stands open, each line citing its event; the menu's "Your days" opens
+# the Journal's day-book.
 extends Control
+
+signal menu_closed  # the menu went (Esc, a pick, M or J over it): ctl_inhabitant brings up a vignette it held back
 
 const Look := preload("res://scripts/game_look.gd")
 const Words := preload("res://scripts/inhabit_ui.gd")
 const TalkBox := preload("res://scripts/talk_box.gd")
 const Card := preload("res://scripts/onboard_card.gd")
 const GoodsTable := preload("res://scripts/goods_table.gd")
+const Chronicle := preload("res://scripts/chronicle.gd")
 
 const GAME_TITLE := "AORANGI"  # scripts/web_play.py's GAME_TITLE: a working title until the real one is chosen
 const PREMISE := "Aorangi. Everyone here keeps their own day, their own word and their own memory."
 const BEAT_S := 3.0
+const RECAP_ROOM := 14  # the chronicle's most lines in the recap, under its headings (the Journal's day-book has it all)
+const RECAP_DAYS := 3   # ... of which the latest days at most
+const RECAP_OPEN := 4   # ... and what stands open, at most
 
 var ctl = null               # ctl_inhabitant
 var beat_on := false         # the arrival beat may show in this launch
@@ -172,6 +181,60 @@ static func recap_lines(s: Dictionary, names: Dictionary) -> Array:
 	return out
 
 
+static func chronicle_lines(ch: Dictionary, tbl = null, room := RECAP_ROOM) -> Array:
+	## The recap's chronicle (`ch` from chronicle.build) in BBCode lines: "What turned", the turning points with their
+	## day and hour; "Your days", a line a day (chronicle.day_line), the latest RECAP_DAYS, each followed by its
+	## chapters' beats that aren't turning points already, one a chapter; "Still open", the open threads. Every line
+	## is the chronicle's own and cites its event. At most `room` lines under the headings: the oldest day's beats go
+	## first, then the oldest days. [] for an empty chronicle.
+	var esc := func(x) -> String: return str(x).replace("[", "[lb]")
+	var turning := []
+	var cited := {}
+	for x in ch.get("turning_points", []):
+		cited[int(x["event"])] = true
+		turning.append("%s · %s" % [str(x["when"]), esc.call(x["line"])])
+	var open := []
+	for t in (ch.get("open_threads", []) as Array).slice(0, RECAP_OPEN):
+		open.append(esc.call(t["line"]))
+	var rows: Array = ch.get("day_rows", [])
+	var days := []
+	for r in rows.slice(maxi(0, rows.size() - RECAP_DAYS)):
+		var d := int(r["day"])
+		var facts := Chronicle.day_line(r, tbl)
+		var beats := []
+		for c in ch.get("chapters", []):
+			if int(c["day"]) != d:
+				continue
+			for b in c["beats"]:
+				if not cited.has(int(b["event"])):
+					beats.append("   %s: %s" % [str(c["label"]), esc.call(b["line"])])
+					break
+		if facts != "" or not beats.is_empty():
+			days.append({"head": "Day %d%s" % [d + 1, (" · " + esc.call(facts)) if facts != "" else ""], "facts": facts != "",
+					"beats": beats})
+	var budget := maxi(0, room - turning.size() - open.size())
+	var count := func(xs: Array) -> int: return xs.reduce(func(n, x): return n + 1 + (x["beats"] as Array).size(), 0)
+	for x in days:
+		while count.call(days) > budget and not (x["beats"] as Array).is_empty():
+			(x["beats"] as Array).pop_back()
+	days = days.filter(func(x): return x["facts"] or not (x["beats"] as Array).is_empty())  # no bare "Day 3"
+	while count.call(days) > budget and not days.is_empty():
+		days.pop_front()
+	var out := []
+	if not turning.is_empty():
+		out.append("[b]What turned[/b]")
+		out.append_array(turning)
+	if not days.is_empty():
+		out.append("[b]Your days[/b]")
+		for x in days:
+			out.append(x["head"])
+			out.append_array(x["beats"])
+	if not open.is_empty():
+		out.append("[b]Still open[/b]")
+		out.append_array(open)
+	return out
+
+
 # ---------------------------------------------------------------- the screens
 
 func build() -> void:
@@ -198,7 +261,8 @@ func build() -> void:
 	row.add_theme_constant_override("h_separation", 8)
 	row.add_theme_constant_override("v_separation", 8)
 	mcol.add_child(row)
-	for pair in [["Map (M)", "map"], ["Journal (J)", "journal"], ["Switch body", "switch"], ["Step out", "out"], ["Resume", "resume"]]:
+	for pair in [["Map (M)", "map"], ["Journal (J)", "journal"], ["Your days", "days"], ["Switch body", "switch"], ["Step out", "out"],
+			["Resume", "resume"]]:
 		var b := Look.verb_button(pair[0], pair[1] == "resume", HORIZONTAL_ALIGNMENT_LEFT)
 		b.pressed.connect(_menu_pick.bind(pair[1]))
 		row.add_child(b)
@@ -429,7 +493,10 @@ func toggle_menu() -> void:
 
 
 func close_menu() -> void:
+	var was := _menu.visible
 	_menu.visible = false
+	if was:
+		menu_closed.emit()
 
 
 func _menu_pick(what: String) -> void:
@@ -439,6 +506,8 @@ func _menu_pick(what: String) -> void:
 			ctl.vmap.open()
 		"journal":
 			ctl.journal.open_page("promises")
+		"days":
+			ctl.journal.open_page("household")  # Aorangi Wave B (03 §2.5): one parchment entry a day
 		"switch":
 			_leave()
 		"out":
@@ -466,8 +535,10 @@ func show_recap(down: bool) -> void:
 	var head: Label = _recap.get_child(0).get_child(0)
 	head.text = "Your time as %s" % str(me.get("name", "a villager"))
 	var lines := recap_lines(stats if not stats.is_empty() else empty_stats(), ctl.names)
+	var ch: Dictionary = ctl.chronicle_now() if ctl.has_method("chronicle_now") else {}
+	var told := chronicle_lines(ch, ctl.get("goods_tbl"))
 	_recap_text.text = ("[color=#%s]The connection to the village ended.[/color]\n" % Look.BAD.to_html(false) if down else "") \
-			+ "\n".join(lines)
+			+ "\n".join(lines) + ("\n\n" + "\n".join(told) if not told.is_empty() else "")
 	for c in _recap_buttons.get_children():
 		_recap_buttons.remove_child(c)
 		c.queue_free()

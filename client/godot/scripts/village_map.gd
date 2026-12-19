@@ -5,15 +5,20 @@
 # is near in time and somewhere else, so a promise to meet can be kept without opening the map.
 # Lane 7 slice B: what you owe soonest, said on the status plate (due_line), and a warm ring pulsing on the ground
 # at a meeting's place as its hour comes near, the place you stand at too (draw_place_pulse).
+# Aorangi Wave B (03-client-ux-spec.md §2.1): in a world whose welcome sends the year (E156), the almanac strip in the
+# parchment's margin under the title (almanac.draw_strip: the year's days, today ringed, and narrate's words); with
+# none (E155), no strip, and the meadow keeps the whole page.
 extends Control
 
 const Art := preload("res://scripts/art.gd")
 const Look := preload("res://scripts/game_look.gd")
 const Promises := preload("res://scripts/promise_list.gd")
+const Almanac := preload("res://scripts/almanac.gd")
 
 const LANDMARKS := ["plaza", "market", "workshop", "field", "woods"]
 const HINT_TICKS := 24   # a meeting within four hours gets a chevron at the edge of the clean view
 const EDGE := 46.0       # how far in from the screen's edge the chevron sits
+const STRIP_H := 52.0    # the almanac strip's band over the meadow
 
 var ctl = null           # ctl_inhabitant
 var _opened := 0.0
@@ -252,6 +257,21 @@ func _process(_delta: float) -> void:
 		queue_redraw()
 
 
+static func strip_rect(paper: Rect2, day: int, year) -> Rect2:
+	## The almanac strip's band on the page (03 §2.1): in the margin under the title, centred, as wide as its caption
+	## needs (220 px at least). Rect2() with no year: nothing is drawn, and the meadow keeps its room.
+	if Almanac.year_length(year) == 0:
+		return Rect2()
+	var w := clampf(Look.width(Almanac.strip_caption(day, year), Look.FS_SMALL) + 8.0, 220.0, maxf(220.0, paper.size.x - 56.0))
+	return Rect2(Vector2(paper.position.x + (paper.size.x - w) / 2.0, paper.position.y + 50.0), Vector2(w, STRIP_H))
+
+
+static func area_rect(paper: Rect2, strip: Rect2 = Rect2()) -> Rect2:
+	## The meadow the places are drawn on: the page less its margins, and less the strip's band where there is one.
+	var top := 58.0 + maxf(0.0, strip.size.y)
+	return Rect2(paper.position + Vector2(28, top), paper.size - Vector2(56, 28.0 + top))
+
+
 func paper_rect(view: Vector2) -> Rect2:
 	var w := minf(view.x - 48.0, 980.0)
 	var h := minf(view.y - 80.0, 680.0)
@@ -276,7 +296,13 @@ func _draw() -> void:
 	var hint := "M or Esc to close"
 	draw_string(ThemeDB.fallback_font, Vector2(paper.end.x - 24 - Look.width(hint, Look.FS_SMALL), paper.position.y + 38), hint,
 			HORIZONTAL_ALIGNMENT_LEFT, -1, Look.FS_SMALL, Look.PARCHMENT_MUTED)
-	var area := Rect2(paper.position + Vector2(28, 58), paper.size - Vector2(56, 86))
+	var wd = ctl.client.welcome.get("world")
+	var year = wd.get("year") if wd is Dictionary else null
+	var day := Almanac.day_index(now, ctl.client.ticks_per_day())
+	var strip := strip_rect(paper, day, year)
+	if strip.size.x > 0.0:
+		Almanac.draw_strip(self, strip, day, year)
+	var area := area_rect(paper, strip)
 	draw_rect(area, Color(0.62, 0.74, 0.46, 0.35))  # the meadow
 	draw_rect(area, Color(Look.PARCHMENT_EDGE, 0.35), false, 2.0)
 	var f := fit(places, area.grow(-12.0))

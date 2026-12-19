@@ -3,7 +3,8 @@
 # --intro 1, never beside --brief 1 there, never with --no-intro, --intro 0, --clean, --off or a launch the arrival
 # card is kept off for), what it says from the snapshot alone (the day, who you are, your trade, the hook most
 # pressing first), the three beats and the button; putting it away by the button, Enter, Space or Esc (dismissed
-# once, the fade, keys held back while it is open), a backlog chunk after it never opening it again; centred and
+# once, the fade, keys held back while it is open, a click on the card stopped while it is open and the map's once it
+# is put away, through the fade), a backlog chunk after it never opening it again; centred and
 # whole at 1280x800 and 1024x640, its words at 7:1 and 4.5:1 on the plate, and no Control in it that takes the keys.
 extends SceneTree
 
@@ -53,6 +54,17 @@ func key(code: Key, echo := false, ctrl := false) -> InputEventKey:
 
 func label(iv, n: String) -> Label:
 	return iv.find_child(n, true, false) as Label
+
+
+func click_at(at: Vector2) -> void:
+	## A left click at `at` (screen pixels) as the window would send it: down, then up (so no Control keeps the pointer).
+	for down in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.pressed = down
+		e.position = at
+		e.global_position = at
+		root.push_input(e)
 
 
 func _init() -> void:
@@ -300,9 +312,28 @@ func _test_dismiss() -> void:
 	check(iv.handle_key(key(KEY_W)) and iv.is_open() and gone.is_empty(), "W while open")
 	check(not iv.handle_key(key(KEY_EQUAL, false, true)) and not iv.handle_key(key(KEY_F11)), "a chord or an F-key was taken")
 	check(iv.handle_key(key(KEY_ENTER, true)) and iv.is_open(), "a held Enter's echo put it away")
+	# the pointer: a click on the open card stops at it (the map under it never hears it)
+	var caught := []
+	var catcher := func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and ev.pressed:
+			caught.append(ev.position)
+	ui.gui_input.connect(catcher)
+	await process_frame
+	iv._process(0.0)
+	var mid: Vector2 = (iv.find_child("Card", true, false) as Control).get_global_rect().get_center()
+	check(Rect2(Vector2.ZERO, ui.size).has_point(mid) and iv.is_open(), "the open card at %s" % mid)
+	click_at(mid)
+	check(caught.is_empty() and iv.is_open() and gone.is_empty(), "a click on the open card went through it: %s" % [caught])
 	# Enter: dismissed once, the pointer back at once, the fade, then gone
 	check(iv.handle_key(key(KEY_ENTER)) and not iv.is_open() and gone.size() == 1, "Enter")
 	check(iv.visible and iv.mouse_filter == Control.MOUSE_FILTER_IGNORE, "the fade, the pointer let go")
+	# ...and none of it holds the pointer through the fade: a click on the fading card is the map's
+	var takers: Array = iv.find_children("*", "Control", true, false).filter(func(x): return x.mouse_filter != Control.MOUSE_FILTER_IGNORE)
+	check(takers.is_empty(), "a Control in the fading vignette takes the pointer: %s" % [takers.map(func(x): return str(x.name))])
+	click_at(mid)
+	check(caught.size() == 1 and (caught[0] as Vector2).distance_to(mid) < 1.0 and iv.visible,
+			"a click on the fading card didn't reach the map under it: %s" % [caught])
+	ui.gui_input.disconnect(catcher)
 	iv._process(Intro.FADE_S / 2.0)
 	check(iv.visible and iv.fade_alpha() > 0.0 and iv.fade_alpha() < 1.0, "half faded: %s" % iv.fade_alpha())
 	iv._process(Intro.FADE_S)

@@ -581,6 +581,7 @@ func open() -> void:
 	visible = true
 	modulate.a = 0.0
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	_card.mouse_filter = Control.MOUSE_FILTER_STOP
 	_cta.mouse_filter = Control.MOUSE_FILTER_STOP
 	if is_inside_tree() and get_viewport() != null:
 		get_viewport().gui_release_focus()
@@ -594,6 +595,7 @@ func dismiss() -> void:
 	_state = "closing"
 	_t = 0.0
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_card.mouse_filter = Control.MOUSE_FILTER_IGNORE  # a click on the fading card is the map's, not swallowed
 	_cta.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	dismissed.emit()
 	if not is_inside_tree():
@@ -654,6 +656,7 @@ func _closed() -> void:
 	visible = false
 	modulate.a = 1.0
 	mouse_filter = Control.MOUSE_FILTER_IGNORE  # P0-2: put away, it takes no click (open() takes them again)
+	_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_cta.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 

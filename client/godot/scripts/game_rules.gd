@@ -220,6 +220,25 @@ static func items(v: Dictionary, target: int, names: Dictionary, deal_to := -1, 
 	return out.slice(0, 9)
 
 
+const BOARD_ITEM := "Read the notice board"  # Aorangi Wave B (03-client-ux-spec.md §2.2)
+
+
+static func with_board(items: Array) -> Array:
+	## The E list with the plaza's notice board among the place's own picks: after what names a person (a give, a
+	## deal), ahead of the rest, so it stays on the list's nine. ctl_inhabitant adds it where the view carries the
+	## chest's reading (notice_board.civic_of), which the engine sends only at the plaza; once at most.
+	if items.any(func(it): return str(it.get("action", "")) == "notice_board"):
+		return items.slice(0, 9)
+	var at := items.size()
+	for i in items.size():
+		if int(items[i].get("target", -1)) < 0:
+			at = i
+			break
+	var out := items.duplicate()
+	out.insert(at, {"label": BOARD_ITEM, "action": "notice_board", "target": -1})
+	return out.slice(0, 9)
+
+
 static func e_label(v: Dictionary) -> String:
 	## §1.5 #4: the keys' plate's word for E, by what the server offers here: "work" with a source in reach to work
 	## (offer.work_at), "stall" at the goods stall (view.stall), "take" with a thing in reach to pick up

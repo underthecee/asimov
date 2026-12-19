@@ -37,6 +37,8 @@ func _signs() -> void:
 		ev.call("receipt", 0, {"action": "drop", "ok": true, "why": "dropped", "kind": "flower"}),
 		ev.call("receipt", 4, {"action": "ask_food", "ok": true, "why": "gave", "to": 0}),
 		ev.call("receipt", 4, {"action": "steal", "ok": true, "why": "stolen", "victim": 0, "target": 0}),
+		# kin asked you for a good and you gave it (sim_choose: the asker's receipt, `to` you): it left your hands
+		ev.call("receipt", 4, {"action": "kin_good", "ok": true, "why": "supplied", "to": 0, "goods": {"tools": 1}, "roll": 120, "limit": 600}),
 		ev.call("deal", 0, {"ok": true, "to": 4, "gives": {"coin": 2}, "gets": {}})]
 	for e in outs:
 		check(Words.goods_sign(e, me) == -1, "an outflow read as a gain: %s" % [e])
@@ -46,6 +48,8 @@ func _signs() -> void:
 		ev.call("receipt", 0, {"action": "buy_at_stall", "ok": true, "why": "bought good", "goods": {"tools": 1}, "coin": 3}),
 		ev.call("receipt", 0, {"action": "sell_at_stall", "ok": true, "why": "sold good", "goods": {"tools": 1}, "coin": 2}),
 		ev.call("receipt", 0, {"action": "take", "ok": true, "why": "took", "kind": "flower"}),
+		ev.call("receipt", 0, {"action": "kin_good", "ok": true, "why": "supplied", "to": 4, "goods": {"tools": 1}}),  # your kin gave you one
+		ev.call("receipt", 4, {"action": "trade", "ok": true, "why": "supplied", "to": 0, "coin": 3, "goods": {"tools": 1}}),  # a sale: a trade
 		ev.call("deal", 0, {"ok": true, "to": 4, "gives": {"coin": 2}, "gets": {"food": 1}}),
 		ev.call("deal", 4, {"ok": true, "to": 0, "gives": {"coin": 2}, "gets": {}})]
 	for e in ins:

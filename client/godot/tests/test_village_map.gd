@@ -1,10 +1,13 @@
 # Headless, no server:  godot --headless --path client/godot --script res://tests/test_village_map.gd
 # The village map (village_map.gd; Lane 4 slice C): the meetings your promises hold (a pin each, with its hour),
 # how the places fit the paper, where the edge's chevron sits, and that the map is drawn from the welcome's places
-# and your own body only: its drawing never reads where anyone else stands.
+# and your own body only: its drawing never reads where anyone else stands. Wave B (03 §2.1): the almanac strip in the
+# page's margin with a year (E156), none and the meadow as before without (E155).
 extends SceneTree
 
 const VillageMap := preload("res://scripts/village_map.gd")
+const Almanac := preload("res://scripts/almanac.gd")
+const Look := preload("res://scripts/game_look.gd")
 
 const DAY := 144
 
@@ -69,6 +72,39 @@ func _init() -> void:
 		var a := VillageMap.at(f, Vector2(r[0], r[1]))
 		var b := VillageMap.at(f, Vector2(r[0] + r[2], r[1] + r[3]))
 		check(area.grow(0.5).has_point(a) and area.grow(0.5).has_point(b), "%s is off the paper: %s %s" % [name, a, b])
+
+	# Wave B (03 §2.1): the almanac strip in the page's margin under the title, with a year (E156); with none (E155),
+	# no strip and the meadow keeps the whole page as before
+	var year := {"yields": [4, 4, 4, 4, 5, 0, 0], "prices": [3, 4, 5, 6]}
+	for paper in [Rect2(150, 60, 980, 680), Rect2(24, 40, 976, 560), Rect2(0, 0, 300, 400)]:
+		var whole := Rect2(paper.position + Vector2(28, 58), paper.size - Vector2(56, 86))
+		check(VillageMap.strip_rect(paper, 2, null) == Rect2() and VillageMap.strip_rect(paper, 2, {}) == Rect2()
+				and VillageMap.strip_rect(paper, 2, {"prices": [3]}) == Rect2(), "%s: a strip with no year" % paper)
+		check(VillageMap.area_rect(paper) == whole and VillageMap.area_rect(paper, Rect2()) == whole, "%s: the meadow with no strip moved" % paper)
+		var strip := VillageMap.strip_rect(paper, 2, year)
+		var meadow := VillageMap.area_rect(paper, strip)
+		check(paper.encloses(strip) and strip.size.y == VillageMap.STRIP_H and strip.position.y >= paper.position.y + 44.0
+				and absf(strip.get_center().x - paper.get_center().x) <= 0.5 and strip.size.x >= 220.0, "the strip %s on the page %s" % [strip, paper])
+		check(meadow.position.y >= strip.end.y and is_equal_approx(meadow.size.y, whole.size.y - VillageMap.STRIP_H)
+				and meadow.position.x == whole.position.x and meadow.size.x == whole.size.x and is_equal_approx(meadow.end.y, whole.end.y),
+				"%s: the meadow %s under the strip %s" % [paper, meadow, strip])
+		var ops: Array = Almanac.strip_ops(strip, 2, year)
+		var discs: Array = ops.filter(func(o): return o[0] == "circle" and float(o[2]) >= 5.0)  # a disc a day (the sheaf's dots are small)
+		var rings: Array = ops.filter(func(o): return o[0] == "arc" and discs.size() == 7 and float(o[2]) > float(discs[2][2]) + 0.5)
+		check(discs.size() == 7 and ops.any(func(o): return o[0] == "text" and o[2] == "Day 3 of 7 · the growing season"),
+				"%s: the strip's days and words: %d discs in %d strokes" % [paper, discs.size(), ops.size()])
+		check(not rings.is_empty() and rings.all(func(o): return (o[1] as Vector2).distance_to(discs[2][1]) < 0.5), "%s: today's ring isn't on Day 3" % paper)
+		for o in ops:
+			match str(o[0]):
+				"circle", "arc":
+					check(strip.grow(1.0).encloses(Rect2(o[1] - Vector2(o[2], o[2]), Vector2(o[2], o[2]) * 2.0)), "%s: a disc off the strip: %s" % [paper, o])
+				"line":
+					check(strip.grow(1.0).has_point(o[1]) and strip.grow(1.0).has_point(o[2]), "%s: a stroke off the strip: %s" % [paper, o])
+				"text":
+					check(strip.grow(1.0).has_point(o[1]) and o[1].x + Look.width(str(o[2]), int(o[3])) <= strip.end.x + 1.0,
+							"%s: the strip's words run off it: %s" % [paper, o])
+	check(VillageMap.strip_rect(Rect2(150, 60, 980, 680), 5, year) != Rect2() and Almanac.strip_caption(5, year) == "Day 6 of 7 · winter",
+			"the strip in winter: %s" % Almanac.strip_caption(5, year))
 
 	# the chevron: on the screen's edge, toward the place, from your body
 	var size := Vector2(1000, 600)
