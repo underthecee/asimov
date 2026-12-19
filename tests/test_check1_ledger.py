@@ -110,6 +110,9 @@ def test_the_census_owns_engine_156s_lines_and_nothing_new():
     assert own("now", "Why it is your turn: about N, you meant to: G (set yesterday); since then: x.") == "life"
     assert own("now", "Your action happens now. work goes to your work.") == "say"
     assert own("now", "Your hoe is nearly worn out.") == "unread"
+    assert own("now", "You just offered N X.") == "unread"
+    assert own("now", "You just offered to sell 9 X.") == "unread"
+    assert own("now", "You just offered to trade 9 X.") == "unread"
     assert own("head", "# What I mean to do") == "aims"
     assert own("head", "# Today's plan") == own("head", "# My intentions") == "state"  # read by this tool alone
     assert own("head", "# People I know") == "relnote"  # its affinities by state/, its tags and notes sealed
@@ -120,7 +123,7 @@ def test_the_census_owns_engine_156s_lines_and_nothing_new():
 
 
 def test_the_hooks_keep_the_engines_interpret_signature_and_put_everything_back():
-    """Engine 128's `tapped` made the sealed 7-argument wrapper a TypeError on every interpret filing."""
+    """Engine 134's `tapped` made the sealed 7-argument wrapper a TypeError on every interpret filing."""
     from asiimov import memory as M, sim as S, sim_choose as CH, sim_interpret as SIN, sim_living as LV
     from asiimov import sim_talk as TK, sim_voice as V
     T = _tool()
@@ -154,8 +157,9 @@ def selftest(tmp_path_factory):
 
 
 def test_each_standing_set_reads_clean(selftest):
+    from asiimov.sim import ENGINE_VERSION
     summary, code, out = selftest
-    assert summary["engine"] == "156"
+    assert summary["engine"] == str(ENGINE_VERSION)
     for s in SETS:
         st = summary["sets"][s]
         assert st["crashed"] == [] and st["worlds"] == 1, st["crashed"]
@@ -232,3 +236,36 @@ def test_an_existing_world_is_read_by_replay(tmp_path):
     r = _run(["--log", str(cut), "--json"], tmp_path)
     st = json.loads(r.stdout)["sets"]["log"]
     assert r.returncode == 1 and not st["passed"] and list(st["replay"])[0].startswith("differs")
+
+
+def test_decide_at_none_only_applies_to_decide_prompts():
+    """known/decide_at_none only covers the decide prompt builder; non-decide 'You are at None.' fails state/place."""
+    from asiimov.minds import StubMind
+    from asiimov.sim import Sim
+    T = _tool()
+    old = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        B = T.load_kit_module(T.BASE_TOOL, "c1_sealed_decide_none")
+    finally:
+        sys.dont_write_bytecode = old
+    _, Modern, _ = T.make_classes(B)
+    sim = Sim(1, 2, StubMind())
+    sim.state["agents"][0]["place"] = None
+    sim.state["agents"][0]["route"] = None
+    chk = Modern(B.Log(sim.events, sim.events[0], None))
+    chk.live = sim
+    for i, kind in enumerate(("turn", "deliberate", "decide")):
+        chk.state_facts(0, "You are at None.", {"agent": 0, "kind": kind, "tick": i + 1, "idx": i + 1})
+    res = chk.results()["by_class"]
+    assert res.get("state", {}).get("place", 0) == 2
+    assert res.get("known", {}).get("decide_at_none", 0) == 1
+
+
+def test_empty_run_and_typo_job_fail_closed(tmp_path):
+    """A run matching zero jobs (e.g., typoed --job) reports skipped and exits non-zero."""
+    r = _run(["--set", "paid", "--job", "smal36", "--json"], tmp_path)
+    data = json.loads(r.stdout)
+    assert r.returncode == 1
+    assert data["sets"] == {}
+    assert data["skipped"] == []

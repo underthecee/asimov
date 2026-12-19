@@ -303,7 +303,7 @@ OWNERS = [
             r"You have no wood |You are running low on |You have wood for |A remedy makes a sickness end sooner\.$)",
      "unread"),  # the choose call's words of a good (sim_choose)
     ("now", r"(?:You just woke and will be ready for bed|It is your bedtime|You are on a task that will take you|"
-            r"Your schedule calls for|Your plan calls for|You were on your way|You just offered N |You last saw N |"
+            r"Your schedule calls for|Your plan calls for|You were on your way|You just offered (?:N |to (?:sell|trade) )|You last saw N |"
             r"When you were at the market at 9:9|N is sick at home and the house has no remedies\.$|"
             r"At work today you would make|Answering work sends you|N's family: )", "unread"),
 ]
@@ -905,7 +905,7 @@ def make_classes(B):
             def fact(ok, sub, text, why=""):
                 return self.ok("state") if ok else self.bad("state", sub, text.strip()[:240], ctx, why)
             m = re.search(r"(?:^| )You are at (?P<p>[a-z_0-9]+|None)\.", body)
-            if m and m.group("p") == "None" and a["place"] is None:
+            if m and m.group("p") == "None" and a["place"] is None and ctx.get("kind") == "decide":
                 # sim_talk._decide_prompt: "You are at {t['place']}." with the raw place (KNOWN["decide_at_none"])
                 self.bad("known", "decide_at_none", m.group(0).strip(), ctx,
                          "out in the open" if not a.get("route") else f"on the way to {a['route'].get('to')}")
@@ -2045,7 +2045,7 @@ class Hooks:
     assemble_prompt, sim_choose's, the decide builders, sim_living.life_prompt), interpret's filing, the world's
     first Sim and its final replay; every wrapper is put back on exit. The interpret filing is wrapped with the
     engine's own signature (speaker, listener, eid, line, attempt, agent, tapped=None, record_said=True): the
-    sealed wrapper took 7 arguments, and Engine 128's `tapped` made every filing a TypeError."""
+    sealed wrapper took 7 arguments, and Engine 134's `tapped` made every filing a TypeError."""
 
     def __init__(self, B, P, stakes, mutate, classes):
         self.B, self.P, self.stakes, self.every = B, P, stakes, mutate
@@ -2355,6 +2355,7 @@ def main(argv=None):
     if a.worker:
         return worker(a.worker)
     checkout = os.path.abspath(a.checkout)
+    skipped = []
     if a.log:
         row = run_log(a.log, checkout)
         rows = [row]
@@ -2370,7 +2371,7 @@ def main(argv=None):
         rows = run_parallel(runs, checkout, a.agents, a.days, a.jobs, a.out)
     summary = {"engine": next((r.get("engine") for r in rows if r.get("engine")), None),
                "head": git_head(checkout), "tool_sha256": sha256(os.path.abspath(__file__))[:16],
-               "pins": {k: v[:16] for k, v in PINS.items()}, "sets": aggregate(rows)}
+               "pins": {k: v[:16] for k, v in PINS.items()}, "skipped": skipped, "sets": aggregate(rows)}
     if a.out:
         os.makedirs(a.out, exist_ok=True)
         with open(os.path.join(a.out, "summary.json"), "w") as f:
@@ -2390,6 +2391,8 @@ def main(argv=None):
     if a.json:
         print(json.dumps(summary, indent=1))
     else:
+        if skipped:
+            print(f"skipped (not capable): {', '.join(skipped)}")
         for s, st in summary["sets"].items():
             print(f"== {s}: {'PASS' if st['passed'] else 'FAIL'} worlds {st['worlds']} replay {st['replay']} "
                   f"invariant breaches {st['invariant_breaches']} errors {st['errors']} bad {st['bad_total']}")
@@ -2404,7 +2407,7 @@ def main(argv=None):
                     print(f"   plant {k}: caught {c} of {n}{'' if k.startswith(PLANTS) else ' (sealed)'}")
             for k, (f, n) in st["controls"].items():
                 print(f"   control {k}: flagged {f} of {n}")
-    return 0 if all(st["passed"] for st in summary["sets"].values()) else 1
+    return 0 if rows and not skipped and all(st["passed"] for st in summary["sets"].values()) else 1
 
 
 def git_head(checkout):
