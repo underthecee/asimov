@@ -38,6 +38,14 @@ SUPPLY_WAITS = True
 MAKERS_LINE = True
 MAKERS_SHOWN = 2
 STALL_PARENTS = 8  # a price step or failed buy cites at most this many of the latest stall buys (or sells)
+# Engine 157 (seams, each patchable back to 156 in conftest's `no_engine_157`). HELD_NO_AUTOSELL (P1-4, plan 02 F24:
+# a held farmer's surplus was sold for it as it worked): the farmer's rule sells no food of a body a player holds
+# (_farmer_sells); the player sells it with `sell_food` (Economy._do_sell_food), offered at the market once the body
+# holds more than the rule would keep. SEASON_LINE (F8a, plan 05 §3.2: no prompt said the season): in a year world,
+# _economy ends with one sentence of the season and the villager's share of the winter's meals (_season_said), and
+# Sim._situation gives "Here:" its length back, as it does F5's. False for 156.
+HELD_NO_AUTOSELL = True
+SEASON_LINE = True
 
 
 def market_cap(agents: list) -> int:
@@ -141,12 +149,48 @@ class Economy:
             s = "You don't work for pay; when you have no food you eat from your family's."
         elif self._work() and not self._paid(a):  # make-work-real: a trade that lives by what its source gives
             s = self._work_words(a, rate)
+        elif a["role"] == "trader" and (market := self.state.get("stakes", {}).get("market")):
+            # Engine 157 (blueprint §2.9 #4): under the key `market` a trader is paid a commission on the meals sold
+            # while it is on duty, and no wage (Economy._commission), so the wage sentence would be false
+            s = (f"At the market you get {market['commission']} coin for each meal sold while you are at work there;"
+                 " there is no wage.")
         else:
             s = f"Working at the {where} pays {WORK_WAGE} coin about every {hours} hours."
         # "open at all hours": at engine 6, 4B answered "wait" to 0.195 of deliberations, some citing a
         # closed market, which never exists (T1j).
         return s + f" Food costs {self._price()} coin and is sold only at the market, which is open at all hours." \
-            + self._goods_prices_line(a) + self._makers_said(a)
+            + self._goods_prices_line(a) + self._makers_said(a) + self._season_said(a)
+
+    def _season_said(self, a: dict) -> str:
+        """Engine 157 (F8a, plan 05 §3.2): in a year world, one sentence of the season: the day of the year; the days to
+        the harvest (the last day with a yield before the fields yield nothing) and the winter after it, or in winter
+        the days of it left, today's too; and for a working adult its share of the household's meals for that winter,
+        as the harvest day's rule lays them in (_stock_for_winter: 3 a day for itself and its share of the family's
+        children and elders, _stock_share). A year with no winter, or all winter, says only the day. Empty with
+        SEASON_LINE off or without the year."""
+        y = self._year()
+        if not SEASON_LINE or not y:
+            return ""
+        n, day = len(y["yields"]), self.state["tick"] // TICKS_PER_DAY
+        head = f" Season: day {day % n + 1} of {n} in the year"
+        winters = sum(1 for k in range(n) if self._winter(day + k))
+        if winters in (0, n):
+            return head + "."
+        if self._winter(day):
+            left = next(k for k in range(1, n + 1) if not self._winter(day + k))  # today and the winter days after it
+            s = head + ("; winter: the fields yield nothing today" if left == 1 else
+                        f"; winter: the fields yield nothing today and for {left - 1} more day{'s' if left > 2 else ''}")
+            share = "; your share of the household's meals for the rest of the winter is {}."
+        else:
+            h = next(k for k in range(n) if self._winter(day + k + 1))  # days to the harvest day
+            left = next(k for k in range(1, n + 1) if not self._winter(day + h + k)) - 1
+            when = "today" if h == 0 else "tomorrow" if h == 1 else f"in {h} days"
+            s = head + (f"; the harvest is {when}, then {left} day{'s' if left != 1 else ''} of winter"
+                        " (fields yield nothing)")
+            share = "; your share of the household's winter meals is {}."
+        if a["role"] in ("child", "elder"):
+            return s + "."
+        return s + share.format(3 * left * self._stock_share(a))
 
     def _makers_said(self, a: dict) -> str:
         """Engine 156 (F5): the Makers line and the tithe sentence `_economy` ends with; empty with MAKERS_LINE off."""
@@ -220,7 +264,9 @@ class Economy:
         return over > 0 and a["need_weights"]["wealth"] * over >= DEAR_PULL
 
     def _farmer_sells(self, a: dict):
-        keep = 3 + a["cognition"]["planning_horizon_days"] // 2
+        if HELD_NO_AUTOSELL and self._possessed(a):  # Engine 157 (P1-4): what a held body sells is the player's to
+            return                                    # sell (_do_sell_food)
+        keep = self._food_keep(a)
         surplus = a["inv"]["food"] - keep
         if surplus > 0:
             a["inv"]["food"] -= surplus
@@ -229,6 +275,37 @@ class Economy:
             sid = self._emit("sell", "rule", a["id"], {"food": surplus},
                              [p for p in [a["plan_event"]] + self._price_cause() if p is not None])
             self._stall_moved("sells", sid)
+
+    @staticmethod
+    def _food_keep(a: dict) -> int:
+        """The food the farmer's rule keeps back from a sale (_farmer_sells): 3, and half a day more for each day the
+        villager plans ahead. Engine 157 (P1-4): a held body holding more is offered the rest to sell (sell_food)."""
+        return 3 + a["cognition"]["planning_horizon_days"] // 2
+
+    def _do_sell_food(self, a: dict, eid: int, action: str, target):
+        """Engine 157 (P1-4, plan 02 F24; blueprint §2.9 #3: with the rule's sale off, a held farmer's surplus had no
+        way out): the player's body sells food it holds at the market, as the farmer's rule sells a surplus
+        (_farmer_sells): the act's `count` of it, never more than it holds. The stall takes it
+        at what it pays a farmer (_sell_price), and the coin is new. The sale is a `sell` as the rule's, citing the
+        act and the price in force (so every ledger reads it as any sale), then the act's receipt; the stall's
+        price reads the sale (_stall_moved). With no `count` it sells the surplus over what the farmer's rule keeps
+        (_food_keep: what the view offers, "Sell N surplus food?"), or 1 where it holds no more than that."""
+        n = self.events[eid].data.get("count", max(1, a["inv"]["food"] - self._food_keep(a)))
+        if a["place"] != "market":
+            return self._receipt(a, eid, action, False, "not at market")
+        if a["inv"]["food"] <= 0:
+            return self._receipt(a, eid, action, False, "nothing to sell")
+        if n > a["inv"]["food"]:
+            return self._receipt(a, eid, action, False, "not that much", extra={"food": a["inv"]["food"]})
+        coin = n * self._sell_price()
+        a["inv"]["food"] -= n
+        a["inv"]["coin"] += coin
+        self.state["market_food"] += n
+        sid = self._emit("sell", "rule", a["id"], {"food": n}, [eid] + self._price_cause())
+        rid = self._receipt(a, eid, action, True, "sold food", extra={"food": n, "coin": coin})
+        self._stall_moved("sells", sid)
+        self._note(a["id"], f"sold {n} food at the market for {coin} coin")
+        return rid
 
     def _market_cap(self) -> int:
         return market_cap(self.state["agents"])

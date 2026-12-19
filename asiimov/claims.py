@@ -152,6 +152,11 @@ WORDS = {
     "broke_come": "{p} promised to come to {w} {x} and didn't come",
     "kept_come": "{p} promised to come to {w} {x} and came",
     "late_come": "{p} promised to come to {w} {x} and came late",
+    # Engine 157 (P1-1): a unit of work done for another (`produce` with `for`); and a gift to the village chest or
+    # store (`chest_gift`), held by those who saw it: a gift to nobody in particular, so its sentence names the one
+    # who saw it, as every claim's names its holder ("me" first-hand, "someone" two hops out)
+    "worked_for": "{p} worked {x} for {w}",
+    "gave_chest": "{p} gave {x} to the village in front of {w}",
 }
 
 # relay-2a (S2, S3; Steering 2026-12-03 08:00Z): what is news first. A theft, then a refusal of an ask, then a gift,
@@ -163,7 +168,8 @@ RANK = {"stole": 0, "rob_tried": 0, "broke": 0, "broke_come": 0, "kept_come": 2,
         "asked_no": 1, "ask_refused": 1, "ask_none": 1, "want_no": 1,
         "said": 2, "gave": 2, "asked_yes": 2, "asked_yes_n": 2, "ask_met": 2, "want_yes": 2, "kept": 2, "late": 2,
         "offer_yes": 3, "offer_no": 3, "offer_gone": 3, "want_gone": 3, "bought_yes": 3, "bought_no": 3,
-        "buy_met": 3, "buy_refused": 3, "buy_none": 3, "trade_met": 3, "trade_refused": 3}
+        "buy_met": 3, "buy_refused": 3, "buy_none": 3, "trade_met": 3, "trade_refused": 3,
+        "worked_for": 2, "gave_chest": 2}  # Engine 157: with a gift
 assert set(RANK) == set(WORDS)
 # record-lines (b): the kinds that say a word was broken. To the one it was broken to, they say "me" at any hop
 BROKEN = ("broke", "broke_come", "late", "late_come")

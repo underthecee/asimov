@@ -1652,7 +1652,8 @@ class Sim(Movement, Economy, Sickness, Talk, Claims, Player, Things, Deals, Voic
         # relay-1: `free` characters of the tail (the tell field's sentence and the line's people) are over and above
         # the budget, so the people listed here are the ones an answer without them lists
         room = (situation_budget(kind) * 4 - len(f"# Now ({kind})\n") - len(head) - len(rest) - len(tail) - 2
-                + free + stall_extra + len(concerns) + len(self._makers_said(a)))  # Engine 156 (F5): as concerns
+                + free + stall_extra + len(concerns) + len(self._makers_said(a))  # Engine 156 (F5): as concerns
+                + len(self._season_said(a)))  # Engine 157 (F8a): and the season's sentence, as F5's
         # The speaker (an answer's), then kin, then the strongest feelings, then id: the people one would notice in a
         # crowd.
         rel = a["relationships"]

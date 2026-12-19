@@ -95,7 +95,7 @@ import re
 from bisect import bisect_left
 
 from . import calls, claims as claim_rules
-from .goods import bare as goods_bare, carried as goods_carried
+from .goods import bare as goods_bare, carried as goods_carried, count_words
 from .memory import _fit_lines, core_section, days_named, name_days, prompt_hash, recall_slot, render_files, shown_relationships, tokens
 from .contracts import GIVE_GOOD, T1_FOOD
 from .facts import Between, broken, comes_owed
@@ -139,6 +139,14 @@ LIVING_AIM_ON = {
 LIVING_AIM_COMES = {
     "aim_comes": 1,     # with aim_on: an intention may name a promise to come between the two, and ends once it is over
 }
+# Engine 157 (F3b; plan 02 P1-3d: a villager pitched the player the same hoe three times, since an intention to sell had
+# no end the ledger could see): aim_trade's row. It rides aim_on's key, and only with aim_on: a world made before it
+# holds none and reads as before, no trade named
+LIVING_AIM_TRADE = {
+    "aim_trade": 1,     # with aim_on: an intention may name a trade of a good with someone here, and ends once it moved
+}
+SELL, BUY = "sell", "buy"  # aim_trade: a side "sell:GOOD" (it means to sell them that good) or "buy:GOOD" (to buy it)
+TRADE_SIDES = 6  # aim_trade: the most trades a turn offers, the people here by id and the goods in the table's order
 MINE, THEIRS = "mine", "theirs"  # aim_on: an intention about what it owes them, or about what they owe it
 COME_MINE, COME_THEIRS = "come_mine", "come_theirs"  # aim_comes: about its promise to come to them, or theirs to it
 COME_SIDES = (COME_MINE, COME_THEIRS)
@@ -493,7 +501,8 @@ def living_check(cfg) -> str | None:
     """Why a `living` stake can't be a world's, or None."""
     full = set(LIVING_DEFAULTS) | set(LIVING_MORE) | set(LIVING_FEEL)
     experiments = {"persistence", "plan_steps", "proactive"}
-    if not isinstance(cfg, dict) or set(cfg) - experiments - {"aim_trade"} not in (set(LIVING_DEFAULTS), set(LIVING_DEFAULTS) | set(LIVING_MORE),
+    rides = set(LIVING_AIM_TRADE)  # Engine 157 (F3b): with aim_on only (checked below)
+    if not isinstance(cfg, dict) or set(cfg) - experiments - rides not in (set(LIVING_DEFAULTS), set(LIVING_DEFAULTS) | set(LIVING_MORE),
                                                      full, full | set(LIVING_WANTS),
                                                      full | set(LIVING_WANTS) | set(LIVING_AIM_ON),
                                                      full | set(LIVING_WANTS) | set(LIVING_AIM_ON) | set(LIVING_AIM_COMES)):
@@ -504,8 +513,9 @@ def living_check(cfg) -> str | None:
     for key in sorted(experiments.intersection(cfg)):
         if cfg["triggers"] != WANTS or cfg[key] != 1:
             return f"living: {key} requires wants and a value of 1"
-    if "aim_trade" in cfg and (cfg["aim_trade"] != 1 or "aim_on" not in cfg):  # Engine 157 F3b: a row on aim_on
-        return "living: aim_trade requires aim_on and a value of 1"
+    for key in sorted(rides.intersection(cfg)):
+        if cfg.get("aim_on") != 1 or cfg[key] != 1:
+            return f"living: {key} requires aim_on and a value of 1"
     who = cfg["who"]
     if who != "all" and not (isinstance(who, list) and all(_is_int(i) and i >= 0 for i in who)
                              and who == sorted(set(who))):
@@ -530,19 +540,18 @@ def living_stake(pop: dict, seed: int, who=0, triggers: str = "self", feel: bool
     household, those with the lowest scores on the world's own keyed stream `living:who`; 0 is everyone) or a list
     of ids. `feel` (living-3): with the row that keeps and shows what villagers feel; without it, a living-2 world.
     triggers "wants" (mind-wants) brings its own row, and feel with it; `aim_on` its own row too, only with wants, and
-    aim_comes' with it (the same key). With wants, persistence lets answers update the speaker's entry and
-    shows the lifetime record with that person."""
+    aim_comes' with it (the same key); `aim_trade` (Engine 157, F3b) its row too, only with aim_on. With wants,
+    persistence lets answers update the speaker's entry and shows the lifetime record with that person."""
     wants = triggers == WANTS
     cfg = {**LIVING_DEFAULTS, **LIVING_MORE, **(LIVING_FEEL if feel or wants else {}), **(LIVING_WANTS if wants else {}),
-           **({**LIVING_AIM_ON, **LIVING_AIM_COMES} if wants and aim_on else {}), "triggers": triggers}
+           **({**LIVING_AIM_ON, **LIVING_AIM_COMES} if wants and aim_on else {}),
+           **(LIVING_AIM_TRADE if wants and aim_on and aim_trade else {}), "triggers": triggers}
     if wants and persistence:  # answers write intentions and both calls show the pair's history
         cfg["persistence"] = 1
     if wants and plan_steps:
         cfg["plan_steps"] = 1
     if wants and proactive:
         cfg["proactive"] = 1
-    if wants and aim_on and aim_trade:  # Engine 157 F3b (--living-aim-trade): trade sides end settled (E2B's rows)
-        cfg["aim_trade"] = 1
     if isinstance(who, list):
         cfg["who"] = sorted(set(who))
     elif who:
@@ -562,20 +571,38 @@ def come_said(side: str, name: str) -> str:
     return f"my promise to come to {name}" if side == COME_MINE else f"{name}'s promise to come to me"
 
 
+def trade_said(side: str, name: str) -> str:
+    """aim_trade (Engine 157, F3b): how a turn offers a trade with NAME: "selling NAME hoes", "buying wood from NAME"."""
+    how, _, good = side.partition(":")
+    return f"selling {name} {goods_bare(good)}" if how == SELL else f"buying {goods_bare(good)} from {name}"
+
+
+def trade_side(side) -> tuple | None:
+    """aim_trade: a side's (how, good) where it names a trade ("sell:hoe" is ("sell", "hoe")), or None."""
+    how, _, good = side.partition(":") if isinstance(side, str) else ("", "", "")
+    return (how, good) if how in (SELL, BUY) and good else None
+
+
+TRADE_TAIL = " Once that good has changed hands between you that way, an aim about a trade ends."
+
+
 def aim_on_line(on) -> str:
     """aim_on's line in "How you act", as the sides offered are (`on`, as said): of goods (aim_on's own line, as it
-    was), promises to come (aim_comes), or both."""
+    was), promises to come (aim_comes), or both; and Engine 157's trades (aim_trade, F3b), with a tail of their own."""
     comes = any(x.startswith("my promise to come to ") or x.endswith("'s promise to come to me") for x in on)  # lint: allow prose -- A4 owns aim-side templates
     goods = any(x.startswith("what I owe ") or x.endswith(" owes me") for x in on)  # lint: allow prose -- A4 owns aim-side templates
+    trade = TRADE_TAIL if any(x.startswith(("selling ", "buying ")) for x in on) else ""  # trade_said's templates
+    if trade and not comes and not goods:
+        return "- aim_on: if that aim is about a trade with them listed here, which one it is about; else none." + trade
     if not comes:
         return ("- aim_on: if that aim is about what is owed between you and them, which side it is about; else none. "
-                "Once nothing is owed on that side, the aim ends.")
+                "Once nothing is owed on that side, the aim ends." + trade)
     if not goods:
         return ("- aim_on: if that aim is about a promise to come between you and them, which one it is about; else "
-                "none. Once that promise is over, kept or broken, the aim ends.")
+                "none. Once that promise is over, kept or broken, the aim ends." + trade)
     return ("- aim_on: if that aim is about what is owed between you and them, or about a promise to come between you, "
             "which one it is about; else none. Once nothing is owed on that side, or that promise is over, kept or "
-            "broken, the aim ends.")
+            "broken, the aim ends." + trade)
 
 
 def how(kind: str, wait: bool, aims: bool = False, keep: bool = False, on=(), count=None) -> str:
@@ -799,10 +826,33 @@ class Living:
         cfg = self._life()
         return self._aim_on() and cfg.get("aim_comes") == 1
 
+    def _aim_trade(self) -> bool:
+        """aim_trade (Engine 157, F3b): whether an intention may name a trade (the row rides aim_on's key)."""
+        cfg = self._life()
+        return self._aim_on() and cfg.get("aim_trade") == 1
+
+    def _trade_open(self, me: int, other: int, side: str) -> list:
+        """aim_trade: [`other`] where the trade `side` can be had between `me` and `other` as things stand: to sell
+        ("sell:GOOD"), `me` holds some of the good and `other`'s trade uses it; to buy ("buy:GOOD"), `other`'s trade
+        makes it and `me`'s uses it. [] otherwise, and in a world without the row or the good."""
+        how, good = trade_side(side) or ("", "")
+        items = (self._goods() or {}).get("items", {})
+        if not self._aim_trade() or good not in items:
+            return []
+        a, o = self.state["agents"][me], self.state["agents"][other]
+        seller, buyer = (a, o) if how == SELL else (o, a)
+        if buyer["role"] not in items[good]["users"]:
+            return []
+        ok = seller["inv"].get(good, 0) >= 1 if how == SELL else good in self._goods_made(seller["role"])
+        return [other] if ok else []
+
     def _side_open(self, me: int, other: int, side: str) -> list:
         """aim_on: what the ledger holds on one side between `me` and `other`, as event ids: on MINE what `me` owes
         `other`, on THEIRS what `other` owes `me`; each the contract of an open clause of goods, and each word of goods
-        broken and not made good. [] when the side is clear (or in a world without promises)."""
+        broken and not made good. [] when the side is clear (or in a world without promises). A trade (Engine 157,
+        aim_trade) is open while it can be had (_trade_open), promises or none."""
+        if trade_side(side) is not None:
+            return self._trade_open(me, other, side)
         if self._contract_params() is None:
             return []
         if side in COME_SIDES:  # aim_comes: each contract with an open promise to come that way
@@ -822,6 +872,18 @@ class Living:
                                    *(((s, come_said(s, name)) for s in COME_SIDES) if comes else ())):
                     if self._side_open(a["id"], i, side):
                         out[said] = [i, side]
+        if self._aim_trade():  # Engine 157 (F3b): the trades it could make with someone here and awake, a few at most
+            agents, n = self.state["agents"], 0
+            for name, i in sorted(people.items(), key=lambda x: x[1]):
+                o = agents[i]
+                if i == a["id"] or o["asleep"] or not self._near(a, o):
+                    continue
+                for good in (self._goods() or {}).get("items", {}):
+                    for how in (SELL, BUY):
+                        side = f"{how}:{good}"
+                        if n < TRADE_SIDES and self._trade_open(a["id"], i, side):
+                            out[trade_said(side, name)] = [i, side]
+                            n += 1
         return out
 
     def _side_cleared(self, me: int, other: int, side: str, since: int):
@@ -857,6 +919,9 @@ class Living:
         agents = self.state["agents"]
         for a in agents:
             for aim in [x for x in (a.get("life") or {}).get("aims", ()) if "on" in x]:
+                if trade_side(aim["on"]) is not None:  # Engine 157 (F3b): a trade ends on its good's moving only
+                    self._trade_scan(a, aim)
+                    continue
                 if self._side_open(a["id"], aim["who"], aim["on"]):
                     continue
                 cite = self._side_cleared(a["id"], aim["who"], aim["on"], aim["event"])
@@ -866,6 +931,25 @@ class Living:
                                      COME_MINE: f"my promise to come to {n} is over",  # aim_comes
                                      COME_THEIRS: f"{n}'s promise to come to me is over"}[aim["on"]]
                            + f"; I no longer mean to: {aim['do']}")
+
+    def _trade_scan(self, a: dict, aim: dict):
+        """aim_trade (Engine 157, F3b): an intention naming a trade ends "settled" once that good has moved that way
+        between the two since it was set: the first such transfer of handed_between's (a theft is none), in this
+        tick or the last (the scan runs every tick's end, and a transfer may follow it in its tick), cited, with a
+        note in the holder's day. A trade that can't be had any more ends only as any intention does. Read from the
+        HandedIndex kept beside the log (_handed_between), whose answers are handed_between's."""
+        how, good = trade_side(aim["on"])
+        for eid, _, mine, theirs, kind, _ in self._handed_between(a["id"], aim["who"], after=aim["event"],
+                                                                  since=self.state["tick"] - 1):  # PR #300's index
+            moved = (mine if how == SELL else theirs).get(good, 0)
+            if kind == "stole" or type(moved) is not int or moved < 1:
+                continue
+            self._aim_end(a, aim, "settled", [eid])
+            n, words = self.state["agents"][aim["who"]]["name"], count_words(good, moved)
+            said = ((f"I sold {n} {words}" if theirs else f"I gave {n} {words}") if how == SELL
+                    else f"I bought {words} from {n}" if mine else f"{n} gave me {words}")
+            self._note(a["id"], f"{said}; I no longer mean to: {aim['do']}")
+            return
 
     def _aims_block(self, a: dict) -> str:
         """ "# What I mean to do": the intentions it holds, each with the one it is about and when it was set, and

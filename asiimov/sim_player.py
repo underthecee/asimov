@@ -10,9 +10,11 @@ from collections import defaultdict
 from .verbs import (
     ANSWER_ACTS, GIFTS, GO_ACTS, HAIL_ACTS, HAND_ACTS, INSTANT_STEPS, OFFER_ACTS, PERSON_STEPS, PLAYER_ACTIONS,
     BUY_ACTS, GOODS_ACTS, RATED_ACTS, SAY_ACTS, SETTLE_ACTS, STALL_ACTS, THING_ACTS, VERBS, WALK_ACTS, WORK_ACTS, cost as verb_cost,
+    CHEST_ACTS, COUNT_ACTS,
 )
 from .worldmap import on_map
-from .contracts import later_ok
+from . import contracts as _contracts  # Engine 157's seam LATER_GOODS, read where it is used (no_engine_157 patches it)
+from .contracts import COUNT_MAX, COUNTS, later_ok
 from .sim_typed import typed_gift
 from .sim_base import IDLE_TICKS, SAY_MAX, SUB, TALK_MOVES, TICKS_PER_DAY, _is_int, offer_empty, offer_side_ok
 
@@ -280,10 +282,11 @@ class Player:
                                  f"({thing!r}, {target!r})")
             give, want = act.get("give"), act.get("want")  # deal-1: the two sides of an offer
             later = act.get("later")  # contract-1: what each side promises for later, and when it falls due
-            if later is not None and not (action in OFFER_ACTS and later_ok(later, TICKS_PER_DAY)
-                                          and self._contract_params() is not None):
+            if later is not None and not (action in OFFER_ACTS and self._contract_params() is not None
+                                          and later_ok(later, TICKS_PER_DAY, self._later_counts())):
                 raise ValueError("act: later goes only on an offer, in a world whose stakes hold contracts: "
-                                 f"{{give, want, due}}, counts of food and coin, due at noon or dusk ({later!r})")
+                                 f"{{give, want, due}}, counts of food and coin (Engine 157: and of the world's goods), "
+                                 f"due at noon or dusk ({later!r})")
             if (action in OFFER_ACTS) != (give is not None or want is not None) or action in OFFER_ACTS and not (
                     _is_int(target) and offer_side_ok(give, self._counts()[2:]) and offer_side_ok(want, self._counts()[2:])
                     and not (offer_empty(give) and offer_empty(want) and later is None)):
@@ -304,6 +307,16 @@ class Player:
             if (action in WORK_ACTS) != (source is not None) or action in WORK_ACTS and not (
                     target is None and _is_int(source) and source >= 0):
                 raise ValueError(f"act: {action!r} names a source by its id and nothing else does ({source!r}, {target!r})")
+            fr = act.get("for")  # Engine 157 (P1-1): the villager a work_at's yield is for, by id (Work._work_source)
+            if fr is not None and not (action in WORK_ACTS and _is_int(fr) and 0 <= fr < len(self.state["agents"])
+                                       and fr != self.state["player"]["agent"]):
+                raise ValueError(f"act: for goes only on work_at, and names another villager by id ({action!r}, {fr!r})")
+            count, what = act.get("count"), act.get("what")  # Engine 157: how much a sale of food or a gift to the
+            if count is not None and not (action in COUNT_ACTS and _is_int(count) and 1 <= count <= COUNT_MAX):  # village is
+                raise ValueError(f"act: count goes only on {list(COUNT_ACTS)}, a whole number from 1 to {COUNT_MAX} "
+                                 f"({action!r}, {count!r})")
+            if what is not None and not (action in CHEST_ACTS and what in ("coin", "food")):
+                raise ValueError(f"act: what goes only on {list(CHEST_ACTS)}, coin or food ({action!r}, {what!r})")
             to = act.get("to")
             if (action in WALK_ACTS) != (to is not None) or action in WALK_ACTS and not (
                     target is None and on_map(self.map, to)):
@@ -333,6 +346,12 @@ class Player:
                 data["good"], target = good, good  # a stall act carries its good where a person act's target is
             if source is not None:
                 data["source"], target = source, source  # as a stall act's good
+            if fr is not None:
+                data["for"] = fr
+            if count is not None:
+                data["count"] = count
+            if what is not None:
+                data["what"] = what
             if give is not None:
                 data["give"], data["want"] = give, want
             if later is not None:
@@ -372,6 +391,11 @@ class Player:
             return eid
         raise ValueError(f"unknown player action {act['kind']}")
 
+    def _later_counts(self) -> tuple:
+        """What a promised part of an offer (`later`) may count: food and coin, and with Engine 157's LATER_GOODS (P1-2)
+        each of the world's goods (Deals._counts)."""
+        return self._counts() if _contracts.LATER_GOODS else COUNTS
+
     def _work_here(self, a: dict) -> dict | None:
         """Engine 156 (P0-5): the source the player's body would work if its `work` means work here: the first by id it
         stands beside that it can work now, by the test the view offers `work_at` by (inhabitant.view: within reach,
@@ -381,6 +405,39 @@ class Player:
         return next((r for r in self.state["sources"]["list"]
                      if self._beside_source(a, r) and not self._pack_full_for(a, r["kind"])
                      and self._source_available(r, a, self.working_at(r))), None)
+
+    def _do_give_chest(self, a: dict, eid: int, action: str, target):
+        """Engine 157 (blueprint §2.1, the key `civic`'s `gift`; §2.9 #5): at the plaza the player's body gives the
+        village the act's `count` (1 where it names none) of coin, into the village chest (state["chest"]), or with
+        `what` "food" of food, into the village store (state["store"], which only a civic world holds). The gift is a
+        `chest_gift` (`{coin, chest}` or `{food, store}`, the chest or the store as it now stands), the rule's as every
+        receipt's is (the act is the player's), citing the act; then the act's receipt, citing it, which says what
+        and how much (`what`, `count`: no `coin` key, which the ledgers would read as coin handed someone). Those awake beside
+        the giver hold it as a claim (`gave_chest`), which moves no trust. Not offered in a world whose civic stake
+        has no gift, or (food) no store."""
+        d = self.events[eid].data
+        what, n = d.get("what", "coin"), d.get("count", 1)
+        civic = self.state.get("stakes", {}).get("civic") or {}
+        if not civic.get("gift") or (what == "food" and "store" not in self.state):
+            return self._receipt(a, eid, action, False, "not offered")
+        if a["place"] != "plaza":
+            return self._receipt(a, eid, action, False, "not at plaza")
+        if a["inv"][what] < n:
+            return self._receipt(a, eid, action, False, f"no {what} to give")
+        a["inv"][what] -= n
+        if what == "coin":
+            self.state["chest"] = self.state.get("chest", 0) + n
+            data, into = {"coin": n, "chest": self.state["chest"]}, "chest"
+        else:
+            self.state["store"]["food"] += n
+            data, into = {"food": n, "store": self.state["store"]["food"]}, "store"
+        gid = self._emit("chest_gift", "rule", a["id"], data, [eid])
+        rid = self._receipt(a, eid, action, True, "gave to the village", extra={"what": what, "count": n}, parents=[gid])
+        self._note(a["id"], f"gave {n} {what} to the village {into}")
+        for w in self.state["agents"]:
+            if w["id"] != a["id"] and not w["asleep"] and self._near(a, w):
+                self._claim(w, a, "gave_chest", gid, f"{n} {what}")
+        return rid
 
     def _unable(self, a: dict) -> str | None:
         """Why the body takes no act as it stands, between ticks: what the tick's own turn would find."""

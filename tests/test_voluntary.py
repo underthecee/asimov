@@ -22,7 +22,7 @@ from asiimov.params import generate_population
 from asiimov.replay import replay
 from asiimov.sim import TICKS_PER_DAY, WORKPLACE, Sim
 from test_contract2 import ASK, Gives, broken, short
-from test_contracts import DUSK, NOON, broke, check, of, pair, promise, put, receipt, run, stakes
+from test_contracts import DUSK, NOON, broke, check, of, own_food, pair, promise, put, receipt, run, stakes
 from test_relay import others, say
 from test_talk1 import hold
 
@@ -184,11 +184,11 @@ def promised(food=0, coin=40):
 def test_t1_partial_give_nothing_moves_and_it_is_broken_once_and_meant_to_be_made_good():
     sim, me, t = promised()
     rec, i, c = clause(sim, t, me)
-    food = me["inv"]["food"]
+    food, n0 = me["inv"]["food"], len(sim.events)
     run(sim, c["due"] - 1)  # kept where it stands (the test's hold)
     t["inv"]["food"], t["inv"]["coin"] = 0, 0  # with less than owed, and no price for it, as it falls due
     evs = run(sim, c["due"] + 2)
-    assert not of(evs, "kept") and me["inv"]["food"] == food
+    assert not of(evs, "kept") and me["inv"]["food"] == food + own_food(sim, me, n0)  # (its own day's, Engine 157)
     (b,) = of(evs, "breach")
     # 71: it held the food in its window (the test's hold), so "late" is the true why when it meant to keep it
     assert b.data["owed"] == {"food": 1} and b.data["why"] in ("late", "wouldn't")

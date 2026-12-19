@@ -4,7 +4,7 @@ from hashlib import sha256
 
 import pytest
 
-from asiimov import interpret, persist, sim_deals
+from asiimov import contracts, interpret, persist, sim_deals
 from asiimov.events import Event
 from asiimov.interpret import NO_PLACE
 from asiimov.invariants import (Checker, come_violations, contract_violations, deal_violations, feel_violations,
@@ -140,7 +140,10 @@ def test_late_surplus_skips_a_newer_unrelated_breach(delivery):
     assert gift.data["gives"] == {"wood": 1}
 
 
-def test_gifts_do_not_pay_for_visits(delivery):
+def test_gifts_do_not_pay_for_visits(delivery, monkeypatch):
+    # the one owed the visit stays where it is, to be given to after: its walk to the market at the hour (Engine 157,
+    # P1-5) is test_recipient_walks'
+    monkeypatch.setattr(contracts, "RECIPIENT_WALKS", False)
     delivery.say("I'll come to the market today at 11",
                  _deal_read("promises", what="visit", where="the market", day="today", hour="11"))
     visit, = of(delivery.step(action="say", text="yes"), "contract")
@@ -263,7 +266,9 @@ def test_guard_off_preserves_the_154_prompt_and_quote(healer, monkeypatch):
     legacy = interpret.interpret_prompt(*args, legacy=True, deals=True)
     monkeypatch.setattr(interpret, "INTERPRET_GIFT_GUARD", False)
     assert interpret.interpret_prompt(*args, legacy=True, deals=True) == legacy
-    prompt = interpret.interpret_prompt(*args, deals=True)
+    with monkeypatch.context() as m:
+        m.setattr(interpret, "READ_PLUS", False)  # Engine 157 (P1-2): nor had 154 the two-goods reading
+        prompt = interpret.interpret_prompt(*args, deals=True)
     assert sha256(prompt.encode()).hexdigest() == "444ea61c508f31fc5914ed5bef322db8e5d1a83f1857f05a26bd6778821d9f3a"
     raw = _deal_read(what="remedy", quote=AID)
     reading, = of(healer.say(AID, raw), "mind_interpret")

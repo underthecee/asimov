@@ -275,13 +275,60 @@ class Work:
             self._make_good(a, r)
         else:
             food = self._harvest(a)
-            if food:
+            step = a["override"] or {}
+            if food and step.get("do") == "work_at" and step.get("for") is not None and step["source"] == r["id"]:
+                self._worked_for(a, r, food, step)  # Engine 157 (P1-1): a unit worked for someone else
+            elif food:
                 a["inv"]["food"] += food
                 self._emit("produce", "rule", a["id"], {"food": food, "source": r["id"]}, [a["plan_event"]])
                 if a["role"] == "farmer" or a.get("side") == r["kind"]:  # step 5a: a side worker sells as a farmer does
                     self._farmer_sells(a)
         self._wear_unit(a, row["effort"], r)  # step 3a: the unit wears the tools it was done with
         return None
+
+    # ------------------------------------------------------------------ Engine 157 (P1-1): work for someone else
+    def _worked_for(self, a: dict, r: dict, food: int, step: dict):
+        """Engine 157 (P1-1, plan 02 F2, §3.1: Rodelu thanked the player for covering a field nobody covered, as no
+        object said who had worked for whom): a unit of food worked at source `r` on a work_at that named whom it
+        is for (`for`). The food lands in the worker's hands, as all work's does (carrying is real), as a `produce`
+        that names its source and `for`, citing the work_at act; no rule sells it (the worker hands it on, or
+        not). The worker notes it; the one it is for, there and awake, notes it too and holds it as a claim
+        (`worked_for`), which the relay passes on as any; and a give of food by the worker to them that day cites
+        it (_worked_for_cite)."""
+        b = self.state["agents"][step["for"]]
+        a["inv"]["food"] += food
+        pid = self._emit("produce", "rule", a["id"], {"food": food, "source": r["id"], "for": b["id"]}, [step["event"]])
+        where = SOURCE_WORDS[r["kind"]]["name"]
+        self._note(a["id"], f"worked {where} for {b['name']}: {food} food")
+        if not b["asleep"] and self._near(a, b):
+            self._worked_for_told(a, b, pid)
+
+    def _worked_for_told(self, a: dict, b: dict, pid: int):
+        """Engine 157 (P1-1): `b` learns that `a` worked for it (the `produce` `pid`): there as it was made, or (lane
+        I's hand-over, Talk._give) handed its food. Once a `produce` (`worked_for_me`, the ones it knows of): its note,
+        and a `worked_for` claim about `a` (relay-2a's first-hand claim, which moves no trust)."""
+        known = b.setdefault("worked_for_me", [])
+        if pid in known:
+            return
+        known.append(pid)
+        where = SOURCE_WORDS[self.source(self.events[pid].data["source"])["kind"]]["name"]
+        self._note(b["id"], f"{a['name']} worked {where} for me")
+        self._claim(b, a, "worked_for", pid, where)
+
+    def _worked_for_cite(self, a: dict, b: dict) -> list[int]:
+        """Engine 157 (P1-1): the `produce` events of today in which `a` worked for `b` (`for`), oldest first: what a
+        give of food from `a` to `b` cites, so the food handed on is known for what it is (lane I wires it at the top
+        of Talk._give). Read from an index over the log, built forward from the last event read; not world state."""
+        from .sim_base import TICKS_PER_DAY
+        ix = self.__dict__.get("_worked_for_ix")
+        if ix is None or ix[0] is not self.events or ix[1] > len(self.events):
+            ix = self.__dict__["_worked_for_ix"] = [self.events, 0, {}]
+        for e in self.events[ix[1]:]:
+            if e.kind == "produce" and "for" in e.data:
+                ix[2].setdefault((e.actor, e.data["for"]), []).append(e.id)
+        ix[1] = len(self.events)
+        day = self.state["tick"] // TICKS_PER_DAY
+        return [i for i in ix[2].get((a["id"], b["id"]), ()) if self.events[i].tick // TICKS_PER_DAY == day]
 
     def _can_make(self, a: dict, good: str) -> bool:
         """Whether a unit of `good` has somewhere to go: a's own stock under the good's `hold`, or (a villager's)
@@ -321,11 +368,14 @@ class Work:
                "all you can carry" if "good" in row and not self._can_make(a, row["good"]) else None)
         if why:
             return self._receipt(a, eid, action, False, why, extra=ex)
+        fr = self.events[eid].data.get("for")  # Engine 157 (P1-1): whom its yield is for (only a work_at names one)
         grant = self._agenda_take(a, "work_at")
         self._agenda_put(a, grant, {"do": "work_at", "target": None, "source": sid, "event": eid,
-                                    "left": STEP_TICKS.get("work", DEFAULT_STEP_TICKS)})
+                                    "left": STEP_TICKS.get("work", DEFAULT_STEP_TICKS),
+                                    **({"for": fr} if fr is not None else {})})
         a["activity"] = "work"
-        return self._receipt(a, eid, action, True, "started", extra={**ex, "effort": row["effort"]})
+        return self._receipt(a, eid, action, True, "started",
+                             extra={**ex, "effort": row["effort"], **({"for": fr} if fr is not None else {})})
 
     def _work_view(self, a: dict) -> dict | str | None:
         """Active source progress, a waiting reason at the workplace, or neither."""
