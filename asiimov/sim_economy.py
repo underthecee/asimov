@@ -1165,7 +1165,8 @@ class Economy:
             if why == "no stock":
                 a["market_seen"] = {"tick": self.state["tick"], "food": 0}
             rid = self._receipt(a, eid, "buy_food", False, why, parents=self._failed_buy_cause(why))
-            if why == "no stock" and order is None and want > 0:
+            if why == "no stock" and order is None and need > 0:  # (need, not want: a fed body's explicit buy_food
+                # wants its minimum of 1 and needs none, and must not draw the granary's meals; E2A review)
                 self._food_alms(a, rid)  # Engine 157 K1: the granary hands it a meal the stall couldn't (civic only)
             return False, why
         if order is not None:  # the harvest day's winter stock (year-1)
@@ -1324,7 +1325,8 @@ class Economy:
 
     def _food_alms(self, a: dict, rid: int):
         """K1: a buy the stall couldn't fill (receipt `rid`, "no stock"; never a winter-stock trip, and only one that
-        wanted food) is handed a meal from the granary, while it holds one: a `store_out` (alms) citing the failed buy.
+        needed food: _buy_want's meals or what it owes, never an explicit buy's minimum alone) is handed a meal from the
+        granary, while it holds one: a `store_out` (alms) citing the failed buy.
         It counts with the alms stake's per_day, as coin alms do (state["alms"])."""
         civic, cfg = self._civic(), self.state.get("stakes", {}).get("alms")
         if civic is None or not civic["granary"]["alms"] or not cfg or self.state["store"]["food"] < 1:

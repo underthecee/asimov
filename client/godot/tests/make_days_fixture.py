@@ -40,7 +40,7 @@ DROP = ("activity", "arrive", "meet", "eat", "sleep", "wake", "halt")  # of othe
 def main():
     path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "fixtures", "days.json")
     sim = Sim(SEED, AGENTS, StubMind())
-    runner = SimpleNamespace(sim=sim)  # LiveRunner.inhabitant_tick reads only its sim
+    runner = SimpleNamespace(sim=sim, progress={})  # LiveRunner.inhabitant_tick reads only its sim and view cache
     world = {k: v for k, v in inhabitant.welcome_world(sim, ME).items() if k != "map"}
     world["year"] = dict(sim.state["stakes"]["year"])  # as 03 §3.2 proposes the welcome sends them
     world["tithe"] = {k: sim.state["stakes"]["tithe"][k] for k in ("rate_pct", "free")}

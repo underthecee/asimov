@@ -7,6 +7,8 @@ it), and the worker notes it; the one it is for, there and awake, notes it too a
 A give of that food the same day can cite it (`_worked_for_cite`, which lane I wires into Talk._give). No seam: an
 input that names no `for` is Engine 156's.
 """
+import dataclasses
+
 import pytest
 
 from asiimov import persist
@@ -15,6 +17,7 @@ from asiimov.inhabitant import view
 from asiimov.invariants import Checker, source_log_violations, source_violations
 from asiimov.minds import StubMind
 from asiimov.replay import replay
+from asiimov.sim_base import TICKS_PER_DAY
 from asiimov.world import core_v2_stakes
 
 SEED, AGENTS, BODY, FOR, KIN = 4, 12, 3, 8, 5  # Volenne (farmer, family 1) at the field; Bademi (farmer, family 2)
@@ -145,3 +148,41 @@ def test_work_for_resumes_byte_identical(tmp_path):
     resumed.finish()
     assert (tmp_path / "full" / "events.jsonl").read_bytes() == (tmp_path / "split" / "events.jsonl").read_bytes()
     assert resumed.sim.state_hash() == sim.state_hash()
+
+
+def test_a_give_of_the_food_cites_the_work_it_was_for(tmp_path):
+    """Lane I (Talk._give): food the worker hands the one it worked for the same day cites that `produce`, and the
+    Checker takes those parents on the give's receipt; the one it was for, who knew of it already, holds it once."""
+    run, sim, check, me, plot = _at_the_plot(tmp_path)
+    b = sim.state["agents"][FOR]
+    n0 = len(sim.events)
+    assert check.step([{"kind": "act", "action": "work_at", "source": plot["id"], "for": FOR}]) == []
+    p = _work_until_a_unit(sim, check, n0)
+    assert b["worked_for_me"] == [p.id] and sim._near(me, b) and not b["asleep"]
+    n1 = len(sim.events)
+    assert check.step([{"kind": "act", "action": "give_food", "target": FOR}]) == []
+    r, = [e for e in sim.events[n1:] if e.kind == "receipt" and e.actor == me["id"] and e.data["action"] == "give_food"
+          and e.data["why"] != "started"]  # the chip's walk over starts it first
+    worked = [e.id for e in sim.events[:r.id] if e.kind == "produce" and e.actor == me["id"] and e.data.get("for") == FOR
+              and e.tick // TICKS_PER_DAY == r.tick // TICKS_PER_DAY]
+    assert r.data["ok"] and r.data["why"] == "gave" and r.data["to"] == FOR and p.id in worked
+    assert [i for i in r.parents if sim.events[i].kind == "produce"] == worked
+    assert source_log_violations(sim.events) == []
+    bad = [dataclasses.replace(e, parents=[i for i in e.parents if i != p.id]) if e.id == r.id else e for e in sim.events]
+    assert any(f"event {r.id}: a give of food cites work" in v for v in source_log_violations(bad))
+    assert b["worked_for_me"] == [p.id]  # told once a produce: no second note or claim
+    assert len([c for c in b.get("claims", []) if c["k"] == "worked_for" and c["origin"] == p.id]) <= 1
+    for _ in range(3):
+        assert check.step() == []
+    sim.finish()
+    assert replay(sim.events).state_hash() == sim.state_hash()
+
+
+def test_a_give_with_no_work_that_day_cites_none(tmp_path):
+    """The same give from a body that worked for nobody cites no produce."""
+    run, sim, check, me, plot = _at_the_plot(tmp_path)
+    n1 = len(sim.events)
+    assert check.step([{"kind": "act", "action": "give_food", "target": FOR}]) == []
+    rs = [e for e in sim.events[n1:] if e.kind == "receipt" and e.actor == me["id"] and e.data["action"] == "give_food"]
+    assert rs and not any(sim.events[i].kind == "produce" for r in rs for i in r.parents)
+    assert source_log_violations(sim.events) == []

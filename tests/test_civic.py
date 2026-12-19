@@ -125,6 +125,8 @@ BAD = [
     {"standing": {**STANDING, "kept_heard": -25}},
     {"standing": {"kept_heard": 25, "vouch_credit": 125}},
     {"standing": {**STANDING, "aid_need": 600.0}},
+    {"standing": {**STANDING, "vouch_credit": 99}},  # a vouch raises credit and a plea's odds, never lowers them
+    {"standing": {**STANDING, "vouch_credit": 0}},   # (E2A review: at 0 a vouched-for borrower's credit would be 0)
     {"standing": 25},
     {"market": {"commission": -2}},
     {"market": {"commission": 2, "wage": 0}},
@@ -146,7 +148,9 @@ def test_a_keyed_stake_as_genesis_holds_it_is_its_own():
     assert keyed_check({}) is None and keyed_check(DEFAULT_STAKES) is None
     assert keyed_check({"civic": {**CIVIC, "endow": 400}, "standing": dict(STANDING), "market": dict(MARKET)}) is None
     nothing = {"float": 0, "endow": 0, "watch": 0, "gift": 0, "granary": {"days": 0, "kin": 0, "alms": 0}}
-    assert keyed_check({"civic": nothing, "standing": dict.fromkeys(STANDING, 0), "market": {"commission": 0}}) is None
+    # standing's least: a heard kept word warms by nothing, any need is met, and a vouch leaves credit as it was (100%)
+    least = {**dict.fromkeys(STANDING, 0), "vouch_credit": 100}
+    assert keyed_check({"civic": nothing, "standing": least, "market": {"commission": 0}}) is None
 
 
 # ------------------------------------------------------------------ the watch: a guard's wage out of the chest
@@ -374,6 +378,27 @@ def test_no_food_alms_from_an_empty_granary_with_alms_off_or_for_a_buy_that_want
         r, out = buy(sim, a)
         assert not out and a["inv"]["food"] == food and sim.state.get("store", {}).get("food") == store, name
         assert r.data["why"] == ("no coin" if name == "no coin" else "no stock"), name
+
+
+def test_a_fed_buyers_explicit_buy_draws_no_granary_meal(tmp_path):
+    """E2A review: the player's buy_food (_do_buy, `minimum` 1) by a body that needs no food wants its one and needs
+    none, so the empty stall turns it away with no meal from the granary: the gate is the buy's need, not its want.
+    A hungry body's same explicit buy is handed one."""
+    sim = keyed_world(tmp_path / "fed", civic=True)
+    a = at_the_stall(sim, food=20)
+    sim.state["store"]["food"] = 3
+    n = len(sim.events)
+    checked(sim, sim._buy, a, 0, 0, 1)  # (a, act, owes, minimum): an explicit buy of at least 1
+    (r,) = [e for e in sim.events[n:] if e.kind == "receipt"]
+    assert r.data["why"] == "no stock" and not [e for e in sim.events[n:] if e.kind == "store_out"]
+    assert a["inv"]["food"] == 20 and sim.state["store"]["food"] == 3 and str(a["id"]) not in sim.state["alms"]
+    sim = keyed_world(tmp_path / "hungry", civic=True)
+    a = at_the_stall(sim)
+    sim.state["store"]["food"] = 3
+    n = len(sim.events)
+    checked(sim, sim._buy, a, 0, 0, 1)
+    (s,) = [e for e in sim.events[n:] if e.kind == "store_out"]
+    assert s.data == {"food": 1, "why": "alms", "store": 2} and a["inv"]["food"] == 1
 
 
 def test_no_food_alms_on_a_trip_for_the_winter_stock(tmp_path):

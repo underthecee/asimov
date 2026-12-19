@@ -90,6 +90,12 @@ COUNT_MAX = 999
 LATER_GOODS = True
 RECIPIENT_WALKS = True
 MISSED_OTHER = True
+# Engine 157 (R0 gate bug B1, on Engine 156's F1): a promise of goods kept in full ("handed X the 6 coin I owed", "X
+# handed me the 6 coin they owed me", and a give that paid the last of it) is a repayment, and its two notes weigh
+# DEED_WEIGHT as a loan's and a part payment's do (Sim._note_weighed), so a lender's next day keeps the repayment beside
+# the loan instead of losing it to talk. A promise to come or to meet is no deed of goods and keeps its keywords'
+# weight. A seam: False for 156 (the notes as plain notes).
+KEPT_WEIGHT = True
 # Phase 4 step 1 (key `cause`): what a `resolved` event may give as the cause of a villager's keeping or letting go
 # of a promise. "chose": its own turn's `keep`; by its rule (_keep_cause) "word" (it keeps it), "clash" (an earlier
 # promise of its own holds it elsewhere at that hour), "hungry" (it owes food, has none, is hungry, and it
@@ -1714,11 +1720,15 @@ class Contracts:
         place = PLAN_PLACES.get(c.get("place")) if come else None  # plans-1: a promise to meet at a place is kept by meeting there
         # part B: a give paid the last of it, or this handed over the rest of what gives had paid part of
         how = ("paid", "the last of the ") if by_give else ("handed", "the rest of the ") if paid else ("handed", "the ")
-        self._note(o["id"], f"met {w['name']} {place}, as I promised" if place
-                   else f"went to find {w['name']}, as I promised" if come else f"{how[0]} {w['name']} {how[1]}{what} I owed")
-        self._note(w["id"], f"{o['name']} met me {place}, as they promised" if place
-                   else f"{o['name']} came to find me, as they promised" if come
-                   else f"{o['name']} {how[0]} me {how[1]}{what} they owed me")
+        if KEPT_WEIGHT and not come:  # Engine 157 (R0 B1): goods handed over in full weigh as the loan did
+            self._note_weighed(o["id"], f"{how[0]} {w['name']} {how[1]}{what} I owed", DEED_WEIGHT)
+            self._note_weighed(w["id"], f"{o['name']} {how[0]} me {how[1]}{what} they owed me", DEED_WEIGHT)
+        else:
+            self._note(o["id"], f"met {w['name']} {place}, as I promised" if place
+                       else f"went to find {w['name']}, as I promised" if come else f"{how[0]} {w['name']} {how[1]}{what} I owed")
+            self._note(w["id"], f"{o['name']} met me {place}, as they promised" if place
+                       else f"{o['name']} came to find me, as they promised" if come
+                       else f"{o['name']} {how[0]} me {how[1]}{what} they owed me")
         self._occasion(w, "came" if come else "repaid", 300 + w["traits"]["agreeableness"] // 4, o["id"], kid,
                        "" if come else self._payment_detail(what, paid, moved))
         # news as any act is (relay-1): what the one it was kept to holds, and may pass on. Never a body a player
@@ -2529,9 +2539,11 @@ class Contracts:
         (`mine`: `a`'s own clause takes it there), whether `a` means to be there is one keyed roll on its nature, as
         contract-1's keep roll is (_will, _keep_limit toward the one who owes), drawn the first tick this asks: a
         `weighed` "as" "recipient" (stream meet:{a}:{contract}:{clause}, index the clause's `at`), held on the clause
-        (`meet_will`, `meet_weighed`). If it means to, it sets out a tick before it must leave to be there at `at`
-        (_plan_go). Returns whether it set out. A body a player holds, idle or not, is never walked here: where it
-        goes to be owed is its player's, as the player's half of a meeting is (plans-2a), so the rule never weighs it."""
+        (`meet_will`, `meet_weighed`). In a world where causes decide (Phase 4 step 1, key `cause`; Steering S1(b)) it
+        is no roll but its rule (_meet_cause), a `resolved` "as" "recipient", and nothing is drawn. If it means to, it
+        sets out a tick before it must leave to be there at `at` (_plan_go). Returns whether it set out. A body a
+        player holds, idle or not, is never walked here: where it goes to be owed is its player's, as the player's
+        half of a meeting is (plans-2a), so the rule never weighs it."""
         if self._possessed(a):
             return False
         agents, tick = self.state["agents"], self.state["tick"]
@@ -2543,7 +2555,13 @@ class Contracts:
                         or "place" not in c or "at" not in c or c.get("mine") or c.get("owed") or tick > c["due"]:
                     continue
                 b = agents[c["by"]]
-                if "meet_will" not in c:
+                if "meet_will" not in c and self._contract_params().get("cause"):
+                    cause, cites, detail = self._meet_cause(a, b, rec, i)
+                    c["meet_will"] = int(cause not in LETS_GO)
+                    c["meet_weighed"] = self._emit("resolved", "rule", a["id"], {
+                        "contract": rec["id"], "clause": i, "to": b["id"], "as": "recipient", "keeps": c["meet_will"],
+                        "cause": cause, **detail}, [rec["id"], *cites])
+                elif "meet_will" not in c:
                     stream = f"meet:{a['id']}:{rec['id']}:{i}"
                     roll, limit = self.rng.at(stream, c["at"], 0, 999), self._keep_limit(a, b)
                     c["meet_will"] = 1 if roll < limit else 0
@@ -2554,14 +2572,35 @@ class Contracts:
                     return True
         return False
 
+    def _meet_cause(self, a: dict, b: dict, rec: dict, i: int) -> tuple[str, list, dict]:
+        """Engine 157 (Steering S1(b)): in a world where causes decide, whether `a`, owed clause `i` by `b`, means to be
+        at its place at its hour is its rule, as the one who owes decides its side (_keep_cause), never a roll: a
+        promise of its own whose hour is within the hour of this one, somewhere else or to someone else, and that it
+        has not given up, holds it there ("clash", that contract; a meeting is two people at one place, so its own
+        half of this same meeting does not); a grudge against `b` keeps it away ("grudge", citing the last change in
+        its feeling toward them); otherwise it goes ("word"). Nobody is hungry for being owed something, so there is
+        no "hungry". Returns (cause, cited events, detail), as _keep_cause does."""
+        c = rec["clauses"][i]
+        for r, j in self._owed(a["id"]):
+            x = r["clauses"][j]
+            if "at" in x and abs(x["at"] - c["at"]) < LAST_HOUR and x.get("will", 1) \
+                    and (x.get("place"), x["to"]) != (c["place"], c["by"]):
+                return "clash", [r["id"]], {"with": r["id"]}
+        rel = a["relationships"].get(str(b["id"]), {})
+        if rel.get("affinity", 0) <= GRUDGE:
+            return "grudge", [rel["cause"]] if isinstance(rel.get("cause"), int) else [], {"affinity": rel["affinity"]}
+        return "word", [], {}
+
     def _missed_other(self, c: dict) -> dict:
         """Engine 157 (P1-5, MISSED_OTHER): for a `missed`, where the other side of clause `c` (the one it is owed to)
         was as its hour passed, and what it was doing: {"other": {"place", "activity"}}, the place None on the way
-        between places. Empty with MISSED_OTHER off."""
+        between places, and `seen` 1 where the one who owes it saw them then (Movement.sees: at one place, or in sight
+        across open ground). A client is sent `other` only with `seen` (inhabitant.scrub, Wave D G7): an out-of-sight
+        villager's place and doing are no part of what the player's body knows. Empty with MISSED_OTHER off."""
         if not MISSED_OTHER:
             return {}
-        w = self.state["agents"][c["to"]]
-        return {"other": {"place": w["place"], "activity": w["activity"]}}
+        o, w = self.state["agents"][c["by"]], self.state["agents"][c["to"]]
+        return {"other": {"place": w["place"], "activity": w["activity"], **({"seen": 1} if self.sees(o, w) else {})}}
 
     def _plan_met(self, a: dict, holder: dict) -> bool:
         """plans-1: `a` stands at its clause's place on its `go` step. With the one it promised there too and awake,

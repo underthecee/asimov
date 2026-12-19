@@ -7,6 +7,7 @@ the listener adds (acts.DEAL_TWO_GOODS), so deal_sides gives two-key sides and t
 one `deal`. An offer's promised part may count the world's goods (contracts.LATER_GOODS). Each seam set back to False
 is Engine 156 again: the same line unheld, the reading out of form, a later half of wood refused.
 """
+import dataclasses
 import json
 
 import pytest
@@ -15,7 +16,7 @@ from asiimov import acts, contracts, interpret, persist
 from asiimov.acts import act_words, deal_sides, from_interpret
 from asiimov.contracts import COUNTS, later_ok
 from asiimov.interpret import NO_PLACE, interpret_prompt, interpret_read, interpret_schema
-from asiimov.invariants import Checker, deal_violations, goods_violations, state_violations
+from asiimov.invariants import Checker, deal_violations, goods_violations, state_violations, wants_violations
 from asiimov.minds import MindReply, MindRequest
 from asiimov.replay import replay
 from asiimov.sim_base import TICKS_PER_DAY
@@ -258,8 +259,7 @@ def test_two_good_deal_replays_and_resumes_byte_identical(tmp_path):
 def test_offer_act_with_a_later_half_of_wood(tmp_path, monkeypatch):
     """The keyed offer (the client's Trade panel) may promise a good for later: a tool now for 1 wood by dusk is
     put, answered and booked as contract-1 books any promise, a `hand` clause of wood. 156 refused the act outright.
-    (Stepped without the Checker: its contract-state check at invariants.py:1245 still reads a non-two-way open
-    clause as food and coin only, which lane I widens with LATER_GOODS.)"""
+    Every tick is Checker-clean: its contract-state check reads an open clause's counts as LATER_GOODS has them."""
     mind = DealMind()
     run, sim, check, me, roles = _start_world(tmp_path, monkeypatch, mind)
     t = roles["crafter"]
@@ -272,8 +272,8 @@ def test_offer_act_with_a_later_half_of_wood(tmp_path, monkeypatch):
         sim._player(dict(act))
     monkeypatch.setattr(contracts, "LATER_GOODS", True)
     n = len(sim.events)
-    sim.step([act])
-    sim.step()
+    assert check.step([act]) == []
+    assert check.step() == []
     offered, = [e for e in sim.events[n:] if e.kind == "offered"]
     assert offered.data["later"] == later
     booked, = [e for e in sim.events[n:] if e.kind == "contract"]  # its yes: the wood is the player's word, by dusk
@@ -282,7 +282,8 @@ def test_offer_act_with_a_later_half_of_wood(tmp_path, monkeypatch):
                       "state": "open", "event": None}
     assert not deal_violations(sim.events) and not goods_violations(sim)
     wood, n = (me["inv"]["wood"], t["inv"]["wood"]), len(sim.events)
-    sim.step([{"kind": "act", "action": "offer", "target": t["id"], "give": {"wood": 1}, "want": {}}])  # handed over
+    assert check.step([{"kind": "act", "action": "offer", "target": t["id"], "give": {"wood": 1}, "want": {}}]) == []
+    # (handed over)
     kept, = [e for e in sim.events[n:] if e.kind == "kept"]  # 155's covered handover keeps a good's word too
     assert kept.data == {"contract": booked.id, "clause": 0, "to": t["id"], "gives": {"wood": 1}}
     assert (me["inv"]["wood"], t["inv"]["wood"]) == (wood[0] - 1, wood[1] + 1) and sim._contract(booked.id) is None
@@ -353,16 +354,16 @@ def test_a_sale_ends_the_intention_to_sell(tmp_path, monkeypatch):
     read = _plus_read("offers_buy", what="hoe", count="1", price="5", quote=line)
     mind = AimMind(interprets={line: read}, yesnos={yes: "yes"})
     run, sim, check, me, crafter = _trade_world(tmp_path, monkeypatch, mind)
-    sim.step([{"kind": "act", "action": "say", "target": crafter["id"], "text": "Good morning."}])
+    assert check.step([{"kind": "act", "action": "say", "target": crafter["id"], "text": "Good morning."}]) == []
     for _ in range(3):
-        sim.step()
+        assert check.step() == []  # lane I: the Checker re-derives the trade side from the log (wants_violations)
     said = f"selling {me['name']} hoes"
     assert mind.set_on == said and any(said in ag for ag in mind.agendas)
     aim, = [x for x in crafter["life"]["aims"] if x["who"] == me["id"]]
     assert aim["on"] == "sell:hoe" and aim["do"] == "sell them a hoe"
-    sim.step([{"kind": "act", "action": "say", "target": crafter["id"], "text": line}])
-    sim.step()
-    sim.step([{"kind": "act", "action": "say", "target": crafter["id"], "text": yes}])
+    assert check.step([{"kind": "act", "action": "say", "target": crafter["id"], "text": line}]) == []
+    assert check.step() == []
+    assert check.step([{"kind": "act", "action": "say", "target": crafter["id"], "text": yes}]) == []
     deal, = [e for e in sim.events if e.kind == "deal" and e.data.get("ok") and e.data.get("move") == DEAL_MOVE]
     assert deal.data["gets"] == {"hoe": 1}
     end, = [e for e in sim.events if e.kind == "life" and "aim_end" in e.data and e.actor == crafter["id"]]
@@ -371,7 +372,12 @@ def test_a_sale_ends_the_intention_to_sell(tmp_path, monkeypatch):
     assert f"I sold {me['name']} 1 hoe; I no longer mean to: sell them a hoe" in " ".join(crafter["recent"])
     assert not [x for x in crafter["life"]["aims"] if x["who"] == me["id"]]
     for _ in range(2):
-        sim.step()
+        assert check.step() == []
+    assert wants_violations(sim) == []  # and read from the log's start
+    cut = sim.events.copy()  # an end that cites no move of the good is no settling the log gives
+    sim.events[end.id] = dataclasses.replace(end, parents=[aim["event"]])
+    assert any(f"event {end.id}: an intention ended" in v for v in wants_violations(sim))
+    sim.events[:] = cut
     sim.finish()
     assert replay(sim.events).state_hash() == sim.state_hash()
 

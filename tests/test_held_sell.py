@@ -8,11 +8,13 @@ sale, then the act's receipt. F8a (plan 05 §3.2; sim_economy.SEASON_LINE): a ye
 the year, the days to the harvest and the winter, and the villager's share of the winter's meals. The keys `market`
 and `civic` are E2A's: this lane reads their stakes from state, so these tests set them there.
 """
+import dataclasses
+
 import pytest
 
 from asiimov import persist, sim_economy as SE
 from asiimov.inhabitant import view
-from asiimov.invariants import Checker, goods_violations, state_violations
+from asiimov.invariants import Checker, goods_violations, held_sell_violations, state_violations
 from asiimov.minds import StubMind
 from asiimov.replay import replay
 from asiimov.sim import Sim
@@ -77,14 +79,18 @@ def test_sell_food_at_the_market(tmp_path):
     run, sim, check, me = _held(tmp_path)
     _plot_work(sim, check, me)
     assert "sell_food" not in view(sim, me["id"])["offer"]  # at the field
+    assert "food_sell" not in view(sim, me["id"])
     _to(sim, check, me, "market")
     keep, food = sim._food_keep(me), me["inv"]["food"]
     assert food > keep and view(sim, me["id"])["offer"]["sell_food"] == [food - keep]  # "Sell N surplus food?"
     price, coin, stall = sim._sell_price(), me["inv"]["coin"], sim.state["market_food"]
+    # Wave D G4: the numbers the sale needs, the held body's at the market only (never another villager's there)
+    assert view(sim, me["id"])["food_sell"] == {"keep": keep, "surplus": food - keep, "price": price}
+    assert not [w["id"] for w in sim.state["agents"] if w["id"] != me["id"] and w["place"] == "market"
+                and "food_sell" in view(sim, w["id"])]
     n0 = len(sim.events)
-    sim.step([{"kind": "act", "action": "sell_food"}])  # no count: the surplus over the keep. (Stepped without the
-    # Checker from here: its MealLedger.see, invariants.py:4813, reads an ok receipt with `coin` as coin handed `to`;
-    # lane I reads sell_food's coin from its `sell`, as blueprint §2.5 says.)
+    assert check.step([{"kind": "act", "action": "sell_food"}]) == []  # no count: the surplus over the keep (the
+    # Checker's MealLedger reads the sale's coin from its `sell`, as blueprint §2.5 says, never from the receipt)
     act, = [e for e in sim.events[n0:] if e.kind == "act" and e.origin == "player"]
     sale, = [e for e in sim.events[n0:] if e.kind == "sell"]
     r, = [e for e in sim.events[n0:] if e.kind == "receipt" and e.data["action"] == "sell_food"]
@@ -97,8 +103,11 @@ def test_sell_food_at_the_market(tmp_path):
     assert any(f"sold {n} food at the market for {n * price} coin" in x for x in me["recent"])
     assert "sell_food" not in view(sim, me["id"])["offer"]  # what is left is the keep
     for _ in range(3):
-        sim.step()
-    assert not goods_violations(sim) and not state_violations(sim)
+        assert check.step() == []
+    assert not goods_violations(sim) and not state_violations(sim) and held_sell_violations(sim.events) == []
+    forged = [dataclasses.replace(e, parents=e.parents[1:]) if e.id == sale.id else e for e in sim.events]
+    assert any(f"event {sale.id}: the rule sold food from a body a player held" in v  # lane I: the log alone says it
+               for v in held_sell_violations(forged))
     sim.finish()
     assert replay(sim.events).state_hash() == sim.state_hash()
 
@@ -198,8 +207,10 @@ def test_the_trader_line_under_market_says_commission_not_a_wage():
 
 
 def _civic(sim, store=True):
-    """The key `civic` as E2A's genesis records it (blueprint §2.1 K1), and its store, set in state for this lane."""
-    sim.state["stakes"]["civic"] = {"float": 60, "granary": {"days": 1, "kin": 1, "alms": 1}, "watch": 1,
+    """The key `civic` as E2A's genesis records it (blueprint §2.1 K1), and its store, set in state for this lane. The
+    watch is off: E2A's watch pay takes a guard's wage out of the chest in the very tick of a gift, so the chest after it
+    would be the gift less the watch's pay (test_civic holds the watch)."""
+    sim.state["stakes"]["civic"] = {"float": 60, "granary": {"days": 1, "kin": 1, "alms": 1}, "watch": 0,
                                     "endow": 400, "gift": 1}
     sim.state["chest"] = sim.state.get("chest", 0) + 400
     if store:

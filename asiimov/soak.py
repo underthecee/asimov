@@ -23,7 +23,7 @@ import os
 import resource
 import sys
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from . import persist
 from .events import read_jsonl
@@ -33,6 +33,9 @@ from .replay import replay
 from .sim import ENGINE_VERSION, TICKS_PER_DAY, Sim
 
 KEEP = 50
+# Engine 157: the keyed events a day's line counts (civic's granary buys and draws and gifts to the village, market's
+# commissions), so a keyed soak shows its keys at work as well as its ledgers balanced
+KEYED_KINDS = ("store_in", "store_out", "chest_gift", "commission")
 
 
 def max_rss_mb() -> int:
@@ -54,6 +57,12 @@ def health(sim) -> dict:
                if "sick" in sim.state else {}),
             **({"chest": sim.state["chest"], "granary": sim.state["store"]["food"]}  # Engine 157 K1 (civic only)
                if "store" in sim.state else {})}
+
+
+def keyed(events) -> dict:
+    """Engine 157: a stretch of the log's keyed events by kind (KEYED_KINDS), those it holds; {} in an unkeyed world."""
+    n = Counter(e.kind for e in events if e.kind in KEYED_KINDS)
+    return {k: n[k] for k in KEYED_KINDS if n[k]}
 
 
 def soak(out: str, seed: int, agents: int, days: int, mind_kind: str = "stub", player: dict | None = None,
@@ -78,7 +87,8 @@ def soak(out: str, seed: int, agents: int, days: int, mind_kind: str = "stub", p
                                    "events": len(sim.events) - n0,
                                    "snapshot_kb": os.path.getsize(snap) // 1024 if os.path.exists(snap) else None,
                                    "max_rss_mb": max_rss_mb(),
-                                   **health(sim)})
+                                   **health(sim),
+                                   **({"keyed": k} if (k := keyed(sim.events[n0:])) else {})})
             print(json.dumps(res["per_day"][-1]), flush=True)
         run.finish()
     except Exception as e:  # an unattended run reports its crash rather than losing the report

@@ -364,7 +364,8 @@ GIFT_ONE_WAY = " Nothing moved from you to {who}; do not claim you handed them a
 
 # Bump on any change that alters the log for the same inputs: old logs then refuse to replay
 # with a clear message instead of diverging. tests/test_world.py pins a golden log hash per version.
-ENGINE_VERSION = "156"  # P0 honest unheld replies, give settles promises, narration/question-gift guards, silence isn't refusal & work where you stand; weighted deed memory, aim since-then, today-between, makers/tithe lines & heard-again provenance
+ENGINE_VERSION = "157"  # village chest & granary, standing & market commission keys; work for another, two-good deals & later goods, held food sold by hand, the owed walk to meetings (by rule where causes decide), give to the chest, trade aims; repayments weigh as deeds
+# 156 = P0 honest unheld replies, give settles promises, narration/question-gift guards, silence isn't refusal & work where you stand; weighted deed memory, aim since-then, today-between, makers/tithe lines & heard-again provenance
 # 155 = Unmuzzle unheld dialogue, context relays & come-over, spoken cap 40, sayback agree chips, goods handover settles & free-aid interpret guard
 # 154 = Playtest-grounded sayback/promise integrity, stall sell_prices & player work priority, sickness care & gossip naturalness
 # 152 = make-work-real in CORE_V2, Day-1 sickness/shortage hooks, compound offer guard & tool-spent memory
@@ -492,8 +493,9 @@ def keyed_check(stakes: dict) -> str | None:
         return ("civic: float, endow and granary days are whole numbers; watch, gift and granary kin and alms 0 or 1 "
                 f"(keys {sorted({*CIVIC, 'endow'})}, granary {sorted(CIVIC['granary'])})")
     s = stakes.get("standing")
-    if s is not None and not (isinstance(s, dict) and set(s) == set(STANDING) and all(whole(v) for v in s.values())):
-        return f"standing: {sorted(STANDING)} are whole numbers"
+    if s is not None and not (isinstance(s, dict) and set(s) == set(STANDING) and all(whole(v) for v in s.values())
+                              and s["vouch_credit"] >= 100):  # a vouch raises credit and plea odds, never lowers them
+        return f"standing: {sorted(STANDING)} are whole numbers, vouch_credit at least 100"
     m = stakes.get("market")
     if m is not None and not (isinstance(m, dict) and set(m) == set(MARKET) and whole(m["commission"])):
         return "market: commission is a whole number of coin a meal"

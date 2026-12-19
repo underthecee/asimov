@@ -217,6 +217,25 @@ It gets:
   `receipt` `{what, count}` (why "gave to the village", or "not at plaza", "no coin to give", "no food to give", "not
   offered"). `for` goes on `work_at` only, `count` on these two acts and `what` on `give_chest`. An offer's `later`
   side may count the world's goods too (`{"wood": 1}`), beside food and coin.
+  Engine 157 (lane I; plan 05 Wave D G1 to G9) gives the client what those acts need. `verbs.act` gains `for`
+  (`[0, n - 1]`, a villager's id; the body held is refused `bad_args`), `count` (`[1, 999]`) and `what` (`["coin",
+  "food"]`), the args by the names above and on no other act, and `verbs.act.later.give` and `.want` list what a
+  promised side may count (food, coin and the world's goods). A client feature-detects these keys, never the engine
+  number. A say-back (`asks` entry with `action` `sayback`: the villager read the body's line as a promise and asks
+  it to confirm) is listed too and carries `question`, the words it asked in; `offer.agree` and `offer.decline` name
+  the asker, and the chips answer it as a typed yes or no would (`agree` makes the promise). Its `ask` event stays
+  unwitnessed (the `reply` carries the question). Another villager's `reply` carries `held: "unheld"` where it did not take the line as a
+  promise, and never the engine's `guard`. A held body at the market gets `food_sell`, `{keep, surplus, price}`: what
+  the farmer's rule would keep back, the food over it, and what the stall pays a unit (a sale of `count` brings
+  count x price coin); no other body gets it. In a world with the key `civic`, the plaza's `chest` adds `granary`
+  (`{food, target}`: the village store's food and what the night's buy fills it to), `float` (the coin the chest
+  keeps back) and, once a day has ended, `last_day`, `{day, tithed, watch, granary: {food, coin}, alms: {coin, food},
+  upkeep, gifts: {coin, food}}`: what the chest took in and spent the day before (its midnight's tithes, the guards'
+  wage it paid, the granary's buy, coin and food alms, the night's upkeep, gifts to the village), none of which is
+  witnessed. `civic`, the calendar, never holds any of the chest. A guard's wage the chest paid short writes the
+  guard's own failed `receipt` `{action: "watch", why: "chest short", short}`. A body's own `missed` carries
+  `other` (where the one owed was as the hour passed, and what it was doing) only with `other.seen` 1, when the
+  body saw them then; otherwise `other` is left out.
   With deal-1: `offer.offer` lists who an offer can be put to (anyone awake and in reach), and, in a world
   that has things, each `present` entry and each `seen` entry in reach carries `carries`, what is in that
   villager's hands, `[{id, kind}]` (what an offer may ask them for).

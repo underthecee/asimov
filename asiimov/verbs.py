@@ -261,6 +261,10 @@ VERBS = {
     # contract-1: a villager walks to the one it owes and hands over what a clause names (Sim._deliver_due).
     "deliver": _row(("rule",), "_deliver", takes="person", needs=("reach",), kind="reach",
                     reasons=("kept", "nothing owed", "nothing to give", "time ran out")),
+    # Engine 157 K1 (--civic): a guard's bench wage the village chest paid short, as much as it held (Economy._wage's
+    # failed `watch` receipt, citing the unit's `produce` from the chest). No menu line and no step: only the wage's
+    # rule writes it, and only when the chest is short.
+    "watch": _row(("rule",), "_wage", reasons=("chest short",)),
     "visit": _row(("rule",), "_neighbor_resolve", takes="person", reasons=("going to see them",)),
     "help": _row(("rule",), "_neighbor_resolve", takes="person", reasons=("taking them something",)),
     "keep_away": _row(("rule",), "_neighbor_resolve", takes="person", reasons=("keeping away",)),
@@ -415,6 +419,8 @@ REASONS = {
     "not that much": {"you": "you don't hold that much food"},
     "gave to the village": {"you": "the village has it now"},
     "not at plaza": {"you": "you aren't at the plaza"},
+    # Engine 157 K1 (--civic): a guard's watch the chest paid short (Economy._wage's failed `watch` receipt)
+    "chest short": {"you": "the village chest couldn't pay all of your wage"},
 }
 
 

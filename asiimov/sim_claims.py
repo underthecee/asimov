@@ -314,7 +314,12 @@ class Claims:
         an event's number. The tick it began in, who did it to whom and its kind, then its place among the events
         of that tick that are like its first one (the same kind of event by the same actor; 0 for the first), so
         two claims never share a draw. An event's number moves whenever an event of any new kind is logged before
-        it, and a stake that only adds events would then pass other claims than the world without it."""
+        it, and a stake that only adds events would then pass other claims than the world without it. Only the
+        origin's own facts are cached (its tick and that place, which the log behind it fixes); who did it to whom and
+        its kind are each claim's own. One event can be the origin of several first-hand claims, each with its own
+        `to` (Engine 157's give_chest: one for each villager who saw it), and a key cached whole by origin would give
+        every one of them the `to` of whichever was asked first, which a resumed run (an empty cache) asks in another
+        order: its draws, and so its bytes, would differ (E2B review B3)."""
         keys = self.__dict__.setdefault("_claim_keys", {})  # by origin: the log behind an event never changes
         if c["origin"] not in keys:
             first = self.events[c["origin"]]
@@ -322,8 +327,9 @@ class Claims:
             while i >= 0 and self.events[i].tick == first.tick:
                 n += self.events[i].kind == first.kind and self.events[i].actor == first.actor
                 i -= 1
-            keys[c["origin"]] = f"{first.tick}.{c['by']}.{c['to']}.{c['k']}.{n}"
-        return keys[c["origin"]]
+            keys[c["origin"]] = (first.tick, n)
+        t, n = keys[c["origin"]]
+        return f"{t}.{c['by']}.{c['to']}.{c['k']}.{n}"
 
     def _tell_no(self, a: dict, whom, c: dict | None, shown=(), named: bool = False) -> str | None:
         """relay-1 (R5, R10): why `a` can't take on telling `whom` its claim `c`, or None. The target exists, isn't

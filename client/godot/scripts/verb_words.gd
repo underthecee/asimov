@@ -255,7 +255,8 @@ const WHY := {
 		"sold food": "you sell the food",
 		"not that much": "you don't hold that much food",
 		"gave to the village": "the village has it now",
-		"not at plaza": "you aren't at the plaza"}
+		"not at plaza": "you aren't at the plaza",
+		"chest short": "the village chest couldn't pay all of your wage"}
 const TO_YOU := {
 		"supplied": "you sold them what they came for",
 		"target not here": "you weren't there any more",
