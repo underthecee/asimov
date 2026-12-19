@@ -2,8 +2,9 @@
 # that stand (promise_list.gd's own lines, meetings with their place and hour), the people your body has met (seen
 # awake beside it, or spoken with: where you last saw them and how many words passed), and the last words heard
 # (a ring of HEARD_MAX lines, with their time; in a --goods world also what you made, used and bought, and a seller
-# who had none, goods_table.gd's words). Everything in it came to this body: the views, the events and the
-# words the server sent it. The data half is plain functions over those, so tests/test_journal.gd runs headless.
+# who had none, goods_table.gd's words; and a line of yours that held nothing, the feed's words, C-E1b). Everything
+# in it came to this body: the views, the events and the words the server sent it. The data half is plain functions
+# over those, so tests/test_journal.gd runs headless.
 # Aorangi Wave B (03-client-ux-spec.md §2.3, §2.4; PD3): the Promises tab opens on your word as a ledger, the
 # tallies of your own kept, late, broken and made-good promises (and the word kept and broken to you), then the
 # households' signs (view.standing.signs, E156), a line a household, worded here from the sign's kind, its `with` and
@@ -24,7 +25,10 @@ const NoticeBoard := preload("res://scripts/notice_board.gd")
 
 const TABS := ["promises", "people", "log", "household"]
 const TAB_NAME := {"promises": "Promises", "people": "People Met", "log": "Heard Log", "household": "Household"}
-const WORD_KINDS := {"kept": "kept", "missed": "late", "breach": "broken", "mended": "mended"}  # your promise events
+# Your promise events, by what the Promises tab's tally counts them as. Wave E C-E1b (Aorangi Wave D 02 §2.2): an
+# `unheld` (a line of yours that held nothing) is "talk": honesty about what your words did, written in the Heard Log
+# beside the line, never a count in the ledger (no debt, no fault, no word kept or broken).
+const WORD_KINDS := {"kept": "kept", "missed": "late", "breach": "broken", "mended": "mended", "unheld": "talk"}
 const HEARD_A_DAY := 2   # the day-book's heard lines a day at most
 const HEARD_MAX := 200
 const TALK := ["said", "reply", "talk"]
@@ -88,6 +92,11 @@ func take_events(evs: Array, me_id: int, names: Dictionary, roles: Dictionary = 
 		var goods := GoodsTable.describe_event(e, me_id, names, tbl)
 		if goods != "":
 			_log(int(e.get("tick", 0)), "[i]%s[/i]" % goods.replace("[", "[lb]"))
+			continue
+		if WORD_KINDS.get(kind, "") == "talk":  # C-E1b: your line that held nothing, in the feed's words (no exchange)
+			var held_not := Words.unheld_line(e, me_id, names)
+			if held_not != "":
+				_log(int(e.get("tick", 0)), "[i]%s[/i]" % held_not.replace("[", "[lb]"))
 			continue
 		if not kind in TALK and kind != "voiced":
 			continue
@@ -184,15 +193,19 @@ func log_rows(per_day: int) -> Array:
 static func word_tally(evs: Array, me_id: int) -> Dictionary:
 	## Your word as a ledger (03 §2.3), from the engine's own promise events, each once: your `kept`, `missed` (late),
 	## `breach` (broken) and `mended` (made good), where you are the actor; and owed to you, the `kept` and `breach`
-	## where you were the one promised (`to`). {kept, late, broken, mended, owed_kept, owed_broken}. A `missed` is late
-	## only with no `why`: one you waited for alone, were too sick for, or held the body through is no fault of yours.
+	## where you were the one promised (`to`). {kept, late, broken, mended, owed_kept, owed_broken}. A "talk" kind
+	## (`unheld`) is never counted. A `missed` counts as late only with no `why` (Wave D 02 §2.2's rule): the only one
+	## the engine sends is a delivery whose time ran out with nobody found to hand it to (contracts._deliver_ended), due
+	## again at the next slot, or when the two next meet. One with a `why` (you waited alone with the goods, were too
+	## sick, or were holding the body) says why its time moved, and isn't counted. "Late" is no verdict of fault: the
+	## engine calls the no-why miss no fault of the one who owes, as it does the others.
 	var t := {"kept": 0, "late": 0, "broken": 0, "mended": 0, "owed_kept": 0, "owed_broken": 0}
 	if me_id < 0:
 		return t
 	var seen := {}
 	for e in evs:
-		if not e is Dictionary or not WORD_KINDS.has(str(e.get("kind", ""))):
-			continue
+		if not e is Dictionary or not t.has(WORD_KINDS.get(str(e.get("kind", "")), "")):
+			continue  # the ledger's kinds only: a "talk" one (unheld) is no count of your word
 		if typeof(e.get("id")) in [TYPE_INT, TYPE_FLOAT]:
 			if seen.has(int(e["id"])):
 				continue
@@ -203,7 +216,7 @@ static func word_tally(evs: Array, me_id: int) -> Dictionary:
 		var to := int(d["to"]) if d is Dictionary and typeof(d.get("to")) in [TYPE_INT, TYPE_FLOAT] else -1
 		if actor == me_id:
 			if kind == "missed" and d is Dictionary and d.get("why") != null and str(d["why"]) != "":
-				continue  # E156-now (Wave D blueprint §2.2): alone, sick or held moved your word with no fault
+				continue  # E156-now (Wave D blueprint §2.2): its why (alone, sick, held) says why the time moved; not counted late
 			t[WORD_KINDS[kind]] += 1
 		elif to == me_id and kind in ["kept", "breach"]:
 			t["owed_kept" if kind == "kept" else "owed_broken"] += 1
