@@ -4,13 +4,20 @@
 # chip suggests; and the stage itself on a stand-in controller: it opens and closes with its console lines, moves
 # the chat line into its foot and back, and no button on it ever takes the keys. Lane 9 slice C: the starters over
 # the chat line (their own, or a provider's), 1 to 3 saying them (an E list's picks first), whom Enter opens on
-# after someone spoke to you first, and whom you have talked with.
+# after someone spoke to you first, and whom you have talked with. Wave E C-E1 (_c_e1): a say-back's chips and the
+# question over them, and the tag on a line of yours that held nothing (every reason, your own unheld, G2's marked
+# reply, one a turn, never on any other line), picked up by the stage as its events come.
 extends SceneTree
 
 const ConvoStage := preload("res://scripts/convo_stage.gd")
 const Look := preload("res://scripts/game_look.gd")
 const GoodsTable := preload("res://scripts/goods_table.gd")
 const Inhabitant := preload("res://scripts/ctl_inhabitant.gd")
+
+const FONT_HAS := "·…—–“”−’›×•"  # tests/test_client_glyphs.py: what the fallback font draws beyond ASCII
+# sim_twoway.UNHELD_SAY's keys (sim_twoway.py:200-219), and "released" (TW_WHY's, logged and never said)
+const UNHELD_KEYS := ["", "unsure", "terms", "shape", "mixed", "request", "busy", "duplicate", "repayment", "goods", "place",
+		"day", "past", "late", "asleep", "away", "count", "bring", "released"]
 
 var bad := []
 
@@ -523,14 +530,310 @@ func _init() -> void:
 	stage.free()
 	layer.free()
 	ctl.free()
+	await _c_e1()
 
 	if bad.is_empty():
 		print("convo: ok (the promises between you, the thread, the face, the chips the server offers, the stage opens and closes and never takes the keys,"
-				+ " the starters and their keys, whom Enter opens on)")
+				+ " the starters and their keys, whom Enter opens on, a say-back's chips and question, the unheld tag)")
 	else:
 		for b in bad:
 			printerr("FAIL: ", b)
 	quit(0 if bad.is_empty() else 1)
+
+
+func _c_e1() -> void:
+	## Wave E C-E1 (Aorangi Wave D 02 §0 C5-C7, §2.2): say-back chips, and the unheld cue in the thread.
+	var me := {"id": 1, "name": "Mimi Sasa"}
+	var names := {1: "Mimi Sasa", 4: "Ari Kaor", 5: "Bo Lumi"}
+	var label_of := func(xs: Array) -> Array: return xs.map(func(x): return x["label"])
+
+	# -- the reasons: one for every key of UNHELD_SAY and "released", true, brief and drawable; a fallback for the rest
+	var have: Array = ConvoStage.UNHELD_WHY.keys()
+	have.sort()
+	var want: Array = UNHELD_KEYS.duplicate()
+	want.sort()
+	check(have == want, "the unheld reasons drifted from UNHELD_SAY's keys and released: %s" % [have])
+	for k in UNHELD_KEYS:
+		var r := ConvoStage.unheld_reason(k)
+		check(r != "" and r != ConvoStage.UNHELD_ELSE and r == r.strip_edges() and r.length() <= 56 and r.left(1) == r.left(1).to_lower()
+				and not r.ends_with(".") and not "[" in r and drawable(r), "the reason for %s: %s" % [k, r])
+		check(ConvoStage.unheld_tag(k) == "not taken as a promise: " + r and drawable(ConvoStage.unheld_tag(k)),
+				"the tag for %s: %s" % [k, ConvoStage.unheld_tag(k)])
+	check(ConvoStage.unheld_reason("") == ConvoStage.unheld_reason("unsure"), "UNHELD_SAY's fallback isn't unsure's words")
+	check(ConvoStage.unheld_reason("asleep") == ConvoStage.unheld_reason("away") and not "asleep" in ConvoStage.unheld_reason("asleep"),
+			"asleep or away claims someone is asleep: %s" % ConvoStage.unheld_reason("asleep"))
+	check("nothing changed hands" in ConvoStage.unheld_reason("repayment") and "neither" in ConvoStage.unheld_reason("mixed"),
+			"repayment or mixed implies something moved: %s / %s" % [ConvoStage.unheld_reason("repayment"), ConvoStage.unheld_reason("mixed")])
+	check(ConvoStage.unheld_reason("busy") == "they couldn't settle anything new just then"
+			and ConvoStage.unheld_reason("duplicate") == "that's already promised between you"
+			and ConvoStage.unheld_reason("released") == "you had let go before they took it in", "the reasons' words")
+	check(ConvoStage.unheld_reason("a_future_reason") == ConvoStage.UNHELD_ELSE
+			and ConvoStage.unheld_tag("a_future_reason") == "not taken as a promise: nothing was set from it", "an unknown reason's words")
+
+	# -- the cue: your own unheld (Engine 156 sends it) tags the said line it names, and nothing else
+	var said_wood := {"id": 100, "tick": 70, "kind": "said", "origin": "player", "actor": 1,
+			"data": {"with": 4, "text": "I'll bring you 2 wood sometime."}, "parents": []}
+	var unheld_wood := {"id": 101, "tick": 71, "kind": "unheld", "origin": "rule", "actor": 1,
+			"data": {"to": 4, "why": "terms", "line": 100}, "parents": [100, 99]}
+	var reply_wood := {"id": 102, "tick": 71, "kind": "reply", "origin": "rule", "actor": 4,
+			"data": {"with": 1, "says": "Nothing's set between us from that. Name the day, the hour and the place plainly."}, "parents": [98]}
+	var said_ok := {"id": 103, "tick": 72, "kind": "said", "actor": 1, "data": {"with": 4, "text": "Lovely weather."}}
+	var reply_ok := {"id": 104, "tick": 72, "kind": "reply", "actor": 4, "data": {"with": 1, "says": "It is."}}
+	var talk := [said_wood, unheld_wood, reply_wood, said_ok, reply_ok]
+	check(ConvoStage.filter_events(talk, 1, 4).map(func(e): return int(e["id"])) == [100, 101, 102, 103, 104],
+			"the thread's events left out your unheld: %s" % [ConvoStage.filter_events(talk, 1, 4).map(func(e): return e["id"])])
+	var cues := ConvoStage.unheld_cues(talk, 1, 4)
+	var terms := "not taken as a promise: it needs a plain day, hour and place"
+	check(cues == {100: terms}, "your own unheld's cue: %s" % [cues])
+	var l_wood := ConvoStage.thread_line(said_wood, me, names, {}, cues)
+	check("I'll bring you 2 wood sometime." in l_wood and terms in l_wood and l_wood.find(terms) > l_wood.find("sometime.")
+			and "[i]\u00b7 " + terms + "[/i]" in l_wood, "the tag on your line: %s" % l_wood)
+	check("#%s" % Look.DOCK_MUTED.to_html(false) in l_wood.substr(l_wood.find("sometime.")), "the tag isn't muted: %s" % l_wood)
+	for e in [reply_wood, said_ok, reply_ok]:
+		var l := ConvoStage.thread_line(e, me, names, {}, cues)
+		check(l != "" and not "not taken" in l and not ConvoStage.UNHELD_REPLY_TAG in l, "an untagged line got a tag: %s" % l)
+	check(ConvoStage.thread_line(unheld_wood, me, names, {}, cues) == "" and ConvoStage.thread_line(unheld_wood, me, names) == "",
+			"an unheld became a line of its own")
+	check(not "not taken" in ConvoStage.thread_line(said_wood, me, names) and not "not taken" in ConvoStage.thread_line(said_wood, me, names, {}, {}),
+			"a line was tagged with no cues")
+	check(ConvoStage.unheld_cues([said_ok, reply_ok, {"id": 105, "tick": 73, "kind": "voiced", "actor": 4, "data": {"to": 1, "says": "Hm."}}], 1, 4).is_empty(),
+			"an ordinary turn got a cue")
+	for k in UNHELD_KEYS + ["a_future_reason"]:  # every reason (released too) on the line it names, in its own words
+		var c := ConvoStage.unheld_cues([said_wood, {"id": 101, "tick": 71, "kind": "unheld", "actor": 1, "data": {"to": 4, "why": k, "line": 100}}], 1, 4)
+		check(c.keys() == [100] and str(c[100]) == ConvoStage.unheld_tag(k)
+				and ConvoStage.unheld_tag(k) in ConvoStage.thread_line(said_wood, me, names, {}, c), "the cue for %s: %s" % [k, c])
+	var no_why := ConvoStage.unheld_cues([said_wood, {"id": 101, "kind": "unheld", "actor": 1, "data": {"to": 4, "line": 100}}], 1, 4)
+	var null_why := ConvoStage.unheld_cues([said_wood, {"id": 101, "kind": "unheld", "actor": 1, "data": {"to": 4, "why": null, "line": 100}}], 1, 4)
+	check(no_why == {100: ConvoStage.unheld_tag("")} and null_why == {100: ConvoStage.unheld_tag("")}, "an unheld with no why: %s %s" % [no_why, null_why])
+	# a turn has one cue: a second unheld naming the same line adds none, and the first one's reason stands
+	var twice := ConvoStage.unheld_cues([said_wood, unheld_wood, {"id": 106, "kind": "unheld", "actor": 1, "data": {"to": 4, "why": "mixed", "line": 100}}], 1, 4)
+	check(twice == {100: terms}, "two unheld on one line: %s" % [twice])
+	# the live client's numbers are floats (JSON): the same cue on the same line
+	var f_said := {"id": 200.0, "tick": 80.0, "kind": "said", "actor": 1.0, "data": {"with": 4.0, "text": "Two food by noon."}}
+	var f_unheld := {"id": 201.0, "tick": 81.0, "kind": "unheld", "actor": 1.0, "data": {"to": 4.0, "why": "busy", "line": 200.0}}
+	var fc := ConvoStage.unheld_cues([f_said, f_unheld], 1, 4)
+	check(fc == {200: ConvoStage.unheld_tag("busy")} and "they couldn't settle anything new just then" in ConvoStage.thread_line(f_said, me, names, {}, fc),
+			"a JSON log's unheld: %s" % [fc])
+	# never: another's unheld, yours to someone else, a line that is no event id, a reply to someone else or not marked
+	# unheld, someone else's reply on Ari's stage, words said aloud, or nothing like an event
+	var noise := [said_wood,
+			{"id": 401, "kind": "unheld", "actor": 5, "data": {"to": 4, "why": "busy", "line": 100}},
+			{"id": 402, "kind": "unheld", "actor": 1, "data": {"to": 5, "why": "busy", "line": 100}},
+			{"id": 403, "kind": "unheld", "actor": 1, "data": {"to": 4, "why": "busy", "line": "100"}},
+			{"id": 404, "kind": "unheld", "actor": 1, "data": {"to": 4, "why": "busy"}},
+			{"id": 405, "kind": "reply", "actor": 4, "data": {"with": 5, "says": "Not you.", "held": "unheld"}},
+			{"id": 406, "kind": "reply", "actor": 4, "data": {"with": 1, "says": "Fine.", "held": "yes"}},
+			{"id": 407, "kind": "reply", "actor": 5, "data": {"with": 1, "says": "Bo here.", "held": "unheld"}},
+			{"id": 408, "kind": "voiced", "actor": 4, "data": {"to": 1, "says": "Hm.", "held": "unheld"}},
+			"not an event", {"id": 409, "kind": "unheld", "actor": 1, "data": null}]
+	check(ConvoStage.unheld_cues(noise, 1, 4).is_empty(), "a cue from what tags nothing: %s" % [ConvoStage.unheld_cues(noise, 1, 4)])
+	check(ConvoStage.unheld_cues(talk, -1, 4).is_empty() and ConvoStage.unheld_cues(talk, 1, 5).is_empty(), "a cue with no body, or on Bo's stage")
+
+	# -- G2: their reply marked held "unheld" adds no second cue to a tagged turn (one a turn, by its line)
+	var g2_reply := {"id": 102, "tick": 71, "kind": "reply", "actor": 4, "data": {"with": 1, "says": "Let's sort it out first.", "held": "unheld"}}
+	check(ConvoStage.unheld_cues([said_wood, unheld_wood, g2_reply, said_ok, reply_ok], 1, 4) == {100: terms},
+			"a G2 reply on a tagged turn was tagged again: %s" % [ConvoStage.unheld_cues([said_wood, unheld_wood, g2_reply, said_ok, reply_ok], 1, 4)])
+	var slow := {"id": 107, "tick": 73, "kind": "reply", "actor": 4, "data": {"with": 1, "says": "Hm, maybe.", "held": "unheld"}}
+	check(ConvoStage.unheld_cues([said_wood, unheld_wood, said_ok, slow], 1, 4) == {100: terms},
+			"a slow G2 answer tagged your next line or itself: %s" % [ConvoStage.unheld_cues([said_wood, unheld_wood, said_ok, slow], 1, 4)])
+	# G2 alone (the turn's unheld not in sight): the marked reply is tagged, once a turn, and never your line
+	var s3 := {"id": 300, "tick": 89, "kind": "said", "actor": 1, "data": {"with": 4, "text": "Deal?"}}
+	var r1 := {"id": 301, "tick": 90, "kind": "reply", "actor": 4, "data": {"with": 1, "says": "Sure, sounds good.", "held": "unheld"}}
+	var r2 := {"id": 302, "tick": 90, "kind": "reply", "actor": 4, "data": {"with": 1, "says": "Anyway.", "held": "unheld"}}
+	var alone := ConvoStage.unheld_cues([s3, r1, r2], 1, 4)
+	check(alone == {301: ConvoStage.UNHELD_REPLY_TAG}, "G2 alone: %s" % [alone])
+	check(ConvoStage.UNHELD_REPLY_TAG in ConvoStage.thread_line(r1, me, names, {}, alone) and not ConvoStage.UNHELD_REPLY_TAG in ConvoStage.thread_line(r2, me, names, {}, alone)
+			and not "not taken" in ConvoStage.thread_line(s3, me, names, {}, alone), "G2's tag on the wrong line")
+	check(ConvoStage.unheld_cues([r1], 1, 4) == {301: ConvoStage.UNHELD_REPLY_TAG}, "a G2 reply with no line of yours in sight")
+
+	# -- the say-back's chips: worded, still agree and decline; every other ask keeps Yes and No
+	var q := "Do you mean you'll bring me 2 food by noon tomorrow?"
+	var sb := [{"from": 4, "name": "Ari Kaor", "action": "sayback", "until": 90, "question": q}]
+	var sb_chips := ConvoStage.chips_for({"agree": [4], "decline": [4]}, [], sb, {}, 4, 1)
+	check(sb_chips == [{"label": "Yes, that's it", "act": "agree"}, {"label": "No, not that", "act": "decline"}, {"label": "Suggest meeting", "act": "suggest"}],
+			"a say-back's chips: %s" % [sb_chips])
+	for act in ["ask_food", "ask_kin", "trade", "sell_to", "deal_quote", "buy_from"]:
+		check(label_of.call(ConvoStage.chips_for({}, [], [{"from": 4, "action": act}], {}, 4, 1)).slice(0, 2) == ["Yes", "No"]
+				and ConvoStage.asked_line([{"from": 4, "action": act, "question": q}], 4) == "", "a %s ask lost its plain Yes and No" % act)
+	var both := [{"from": 4, "action": "ask_food"}, {"from": 4, "action": "sayback", "question": q}]
+	check(label_of.call(ConvoStage.chips_for({}, [], both, {}, 4, 1)).slice(0, 2) == ["Yes", "No"] and ConvoStage.asked_line(both, 4) == "",
+			"the chips didn't follow the first ask from them (the one a yes answers)")
+	var others := [{"from": 5, "action": "sayback", "question": q}, {"from": 4, "action": "trade"}]
+	check(label_of.call(ConvoStage.chips_for({}, [], others, {}, 4, 1)).slice(0, 2) == ["Yes", "No"]
+			and label_of.call(ConvoStage.chips_for({}, [], others, {}, 5, 1)).slice(0, 2) == ["Yes, that's it", "No, not that"]
+			and ConvoStage.asked_line(others, 4) == "" and ConvoStage.asked_line(others, 5) != "", "someone else's say-back worded Ari's chips")
+	check(ConvoStage.chips_for({}, [], sb, {}, 4, 1, true, "", false).is_empty(), "words-only kept a say-back's chips")
+	check(ConvoStage.chips_for({}, [], sb, {}, 5, 1) == [{"label": "Suggest meeting", "act": "suggest"}], "Ari's say-back gave Bo chips")
+	# the question over them: Asked: “…”, whole while it fits; none on Engine 156 (no say-back), nor for an empty one
+	check(ConvoStage.asked_line(sb, 4) == "Asked: \u201c%s\u201d" % q and ConvoStage.asked_line(sb, 4, 2000.0) == "Asked: \u201c%s\u201d" % q,
+			"the question line: %s" % ConvoStage.asked_line(sb, 4))
+	check(ConvoStage.asked_line([{"from": 4}], 4) == "" and ConvoStage.asked_line([], 4) == "", "a question line with no say-back")
+	for blank in [{"question": ""}, {"question": "   \n "}, {}, {"question": null}, {"question": 7}]:
+		var e := {"from": 4, "action": "sayback", "until": 90}
+		e.merge(blank, true)
+		check(ConvoStage.asked_line([e], 4) == "" and ConvoStage.asked_question([e], 4) == ""
+				and label_of.call(ConvoStage.chips_for({}, [], [e], {}, 4, 1)).slice(0, 2) == ["Yes, that's it", "No, not that"],
+				"an empty say-back: %s" % [e])
+	check(ConvoStage.asked_question([{"from": 4, "action": "sayback", "question": "  Do you mean\nwe should   meet at the well?  "}], 4)
+			== "Do you mean we should meet at the well?", "the question isn't one line")
+	# a long one is cut between words, its … inside the closing quote, to two rows of the column, or ASKED_MAX characters
+	var long_q := "Do you mean we should meet at the well by the old oak, at 14:00 tomorrow, and you'll bring me 2 food?"
+	var sb_long := [{"from": 4, "action": "sayback", "question": long_q}]
+	var cut := ConvoStage.asked_line(sb_long, 4)
+	check(cut.begins_with("Asked: \u201cDo you mean") and cut.ends_with("\u2026\u201d") and cut.length() <= ConvoStage.ASKED_MAX
+			and long_q.begins_with(cut.trim_prefix("Asked: \u201c").trim_suffix("\u2026\u201d")), "the long question, by characters: %s" % cut)
+	for room in range(60, 420, 15):
+		var at := ConvoStage.asked_line(sb_long, 4, float(room))
+		var inner := at.trim_prefix("Asked: \u201c").trim_suffix("\u201d").trim_suffix("\u2026")
+		check(at.begins_with("Asked: \u201c") and at.ends_with("\u201d") and long_q.begins_with(inner) and not ",\u2026" in at and drawable(at)
+				and (at.ends_with("\u2026\u201d") or at == "Asked: \u201c%s\u201d" % long_q), "the long question at %d: %s" % [room, at])
+		check(room < 90 or ConvoStage.wrap_rows(at, float(room), ConvoStage.ASKED_FS).size() <= ConvoStage.ASKED_LINES,
+				"the long question takes more than two rows at %d: %s" % [room, ConvoStage.wrap_rows(at, float(room), ConvoStage.ASKED_FS)])
+	check(ConvoStage.asked_line(sb_long, 4, 4000.0) == "Asked: \u201c%s\u201d" % long_q, "a wide column cut the question")
+	check(ConvoStage.wrap_rows("one two three", 4000.0, 13) == ["one two three"] and ConvoStage.wrap_rows("", 100.0, 13).is_empty()
+			and ConvoStage.wrap_rows("a b", 1.0, 13) == ["a", "b"], "wrap_rows")
+	# the verbs column: as before without a say-back's question; with one, a quarter of the dock, 250 at most, never less
+	for vp in [Vector2(1280, 800), Vector2(1024, 640), Vector2(800, 600), Vector2(640, 480)]:
+		var dw: float = ConvoStage.dock_rect(vp).size.x
+		var small: bool = vp.x < 720.0
+		var plain: float = ConvoStage.verbs_width(dw, small)
+		var wide: float = ConvoStage.verbs_width(dw, small, false, true)
+		check(plain == (116.0 if small else 152.0) and wide >= plain and wide <= ConvoStage.ASKED_COL and ConvoStage.verbs_width(dw, small, true, true) == 36.0
+				and (small or dw - wide - 132.0 - 56.0 - 68.0 >= 200.0), "the verbs column at %s: %s / %s" % [vp, plain, wide])
+	check(ConvoStage.verbs_width(1036.8, false, false, true) == ConvoStage.ASKED_COL and ConvoStage.verbs_width(300.0, false, false, true) == 152.0,
+			"the verbs column's bounds")
+	# at the widths the stage gives it, a usual say-back's question reads whole on a wide screen
+	var r1280 := ConvoStage.verbs_width(ConvoStage.dock_rect(Vector2(1280, 800)).size.x, false, false, true) - ConvoStage.ASKED_PAD
+	check(ConvoStage.asked_line(sb, 4, r1280) == "Asked: \u201c%s\u201d" % q, "a usual question was cut at 1280: %s" % ConvoStage.asked_line(sb, 4, r1280))
+
+	# -- on the stage (a 1280x800 screen): the cue comes in with its event; the say-back's question and chips, its
+	# answer, its close
+	var sv := SubViewport.new()
+	sv.size = Vector2i(1280, 800)
+	root.add_child(sv)
+	var ctl := FakeCtl.new()
+	sv.add_child(ctl)
+	var layer := CanvasLayer.new()
+	sv.add_child(layer)
+	var chat := VBoxContainer.new()
+	var back := PanelContainer.new()
+	chat.add_child(back)
+	var line := LineEdit.new()
+	chat.add_child(line)
+	layer.add_child(chat)
+	ctl.ui = {"chat": chat, "chat_back": back, "talk_line": line}
+	ctl.client.view = {"tick": 72, "asleep": false, "offer": {}, "carried": [], "asks": [], "present": []}
+	ctl.client.seen_events = [said_wood, reply_wood, said_ok, reply_ok]  # the line's unheld not in yet
+	var stage = ConvoStage.new()
+	stage.ctl = ctl
+	stage.build()
+	layer.add_child(stage)
+	stage.open(4, false)
+	check("I'll bring you 2 wood sometime." in stage._thread.text and not "not taken" in stage._thread.text, "a tag before its unheld: %s" % stage._thread.text)
+	stage._sig = stage._signature()  # a frame where only the events moved on: the unheld reaches the thread
+	stage._sig_view = ctl.client.view
+	stage._sig_at = Time.get_ticks_msec() / 1000.0
+	ctl.client.seen_events = ctl.client.seen_events + [unheld_wood]
+	stage._process(0.016)
+	var rows: Array = Array(stage._thread.text.split("\n"))
+	var tagged := rows.filter(func(r): return "not taken as a promise" in r)
+	check(rows.size() == 4 and tagged.size() == 1 and "I'll bring you 2 wood sometime." in tagged[0] and terms in tagged[0],
+			"the unheld didn't tag your line on the stage, once: %s" % stage._thread.text)
+	ctl.client.seen_events = [said_wood, unheld_wood, g2_reply, said_ok, reply_ok]  # G2: the same turn's marked reply
+	stage._thread_key = ""
+	stage._refresh()
+	check(stage._thread.text.count("not taken as a promise") == 1 and not ConvoStage.UNHELD_REPLY_TAG in stage._thread.text
+			and "Let's sort it out first." in stage._thread.text, "G2 on the stage: %s" % stage._thread.text)
+	ctl.client.seen_events = [s3, r1, said_ok, reply_ok]
+	stage._thread_key = ""
+	stage._refresh()
+	check(stage._thread.text.count(ConvoStage.UNHELD_REPLY_TAG) == 1 and not "not taken" in stage._thread.text, "G2 alone on the stage: %s" % stage._thread.text)
+	ctl.client.seen_events = [said_ok, reply_ok]
+	stage._thread_key = ""
+	stage._refresh()
+	check(not "not taken" in stage._thread.text and not ConvoStage.UNHELD_REPLY_TAG in stage._thread.text, "an ordinary talk got a tag: %s" % stage._thread.text)
+	# the say-back stands: its question, muted, over "Yes, that's it" and "No, not that"
+	var q_plaza := "Do you mean you'll bring me 2 food by noon tomorrow at the plaza?"
+	ctl.client.view = {"tick": 73, "asleep": false, "offer": {"agree": [4], "decline": [4]}, "carried": [], "present": [],
+			"asks": [{"from": 4, "name": "Ari Kaor", "action": "sayback", "until": 85, "question": q_plaza}]}
+	stage._refresh()
+	var head = stage._chips.get_child(0)
+	check(head is Label and head.name == "Asked" and not (head is BaseButton), "no question over the say-back's chips: %s" % [head])
+	if head is Label:
+		var shown: String = head.text.replace("\n", " ")
+		check(shown == ConvoStage.asked_line(ctl.client.view["asks"], 4, stage._asked_room()) and shown.begins_with("Asked: \u201cDo you mean you'll bring me 2 food")
+				and shown.ends_with("\u201d") and head.text.split("\n").size() <= ConvoStage.ASKED_LINES, "the question over the chips: %s" % head.text)
+		check(head.tooltip_text == q_plaza and head.get_theme_color("font_color") == Look.DOCK_MUTED and head.max_lines_visible == ConvoStage.ASKED_LINES,
+				"the question's tooltip, colour or rows: %s" % head.tooltip_text)
+	# the verbs column widens for the question (two rows of 152 hold only "Do you mean you'll…") and keeps to the dock
+	check(stage._asked_wide and stage._right.custom_minimum_size.x > 152.0 and stage._right.custom_minimum_size.x <= ConvoStage.ASKED_COL
+			and is_equal_approx(stage._asked_room(), stage._right.custom_minimum_size.x - ConvoStage.ASKED_PAD),
+			"the verbs column while the question shows: %s, room %s" % [stage._right.custom_minimum_size, stage._asked_room()])
+	await process_frame
+	await process_frame
+	var laid = stage._chips.get_node_or_null("Asked")  # laid out: inside its column, two rows, the dock on the screen
+	check(laid is Label, "the question went in a frame")
+	if laid is Label:
+		var col: Rect2 = stage._right.get_global_rect()
+		var hr: Rect2 = laid.get_global_rect()
+		var dock: Rect2 = stage.get_global_rect()
+		check(hr.size.x <= col.size.x + 0.5 and hr.position.x >= col.position.x - 0.5 and hr.end.x <= col.end.x + 0.5
+				and laid.get_line_count() <= ConvoStage.ASKED_LINES and dock.end.x <= 1280.5 and dock.end.y <= 800.5 and dock.position.y >= 40.0,
+				"the question ran out of its column or the dock off the screen: %s in %s, dock %s, %d rows" % [hr, col, dock, laid.get_line_count()])
+	check(_texts(stage._chips).slice(1, 3) == ["Yes, that's it", "No, not that"], "the say-back's chips on the stage: %s" % [_texts(stage._chips)])
+	check(_buttons(stage).all(func(b): return b.focus_mode == Control.FOCUS_NONE), "a say-back chip takes the keys")
+	ctl.answered = []
+	stage._chips.get_child(1).pressed.emit()
+	stage._chips.get_child(2).pressed.emit()
+	check(ctl.answered == [[true, 4], [false, 4]], "the say-back's chips didn't answer Ari: %s" % [ctl.answered])
+	ctl.pending = {"id": "a1", "action": "agree", "target": 4}  # on its way: both wait for the ack
+	stage._refresh()
+	check(stage._chips.get_child(1).disabled and stage._chips.get_child(2).disabled and stage._chips.get_node_or_null("Asked") != null,
+			"the say-back's chips stayed live while its answer was on its way")
+	ctl.pending = {}
+	stage._refresh()
+	check(not stage._chips.get_child(1).disabled and not stage._chips.get_child(2).disabled, "the say-back's chips stayed off after the ack")
+	# C7: its entry leaves view.asks (answered, timed out, or the two parted): the prompt goes on the next view
+	ctl.client.view = {"tick": 74, "asleep": false, "offer": {}, "carried": [], "asks": [], "present": []}
+	stage._process(0.016)
+	check(stage._chips.get_node_or_null("Asked") == null and not _texts(stage._chips).has("Yes, that's it") and not _texts(stage._chips).has("No, not that")
+			and not _texts(stage._chips).has("Yes"), "the say-back's prompt outlived its ask: %s" % [_texts(stage._chips)])
+	check(not stage._asked_wide and stage._right.custom_minimum_size.x == 152.0, "the verbs column stayed wide: %s" % [stage._right.custom_minimum_size])
+	# an empty question: the worded chips, and no quotes at all
+	ctl.client.view = {"tick": 75, "asleep": false, "offer": {"agree": [4], "decline": [4]}, "carried": [], "present": [],
+			"asks": [{"from": 4, "action": "sayback", "until": 90, "question": ""}]}
+	stage._refresh()
+	check(stage._chips.get_node_or_null("Asked") == null and _texts(stage._chips).slice(0, 2) == ["Yes, that's it", "No, not that"]
+			and not _texts(stage._chips).any(func(t): return "Asked" in t or "\u201c" in t), "an empty say-back's prompt: %s" % [_texts(stage._chips)])
+	# any other ask (and Engine 156's view, which has no say-back): Yes and No, nothing over them
+	ctl.client.view = {"tick": 76, "asleep": false, "offer": {"agree": [4], "decline": [4]}, "carried": [], "present": [],
+			"asks": [{"from": 4, "action": "ask_food", "until": 90, "says": "Spare some food?"}]}
+	stage._refresh()
+	check(stage._chips.get_node_or_null("Asked") == null and _texts(stage._chips).slice(0, 2) == ["Yes", "No"], "a plain ask's chips: %s" % [_texts(stage._chips)])
+	# words-only: no chips, so no question over them either
+	ctl.words_only = true
+	ctl.client.view = {"tick": 77, "asleep": false, "offer": {"agree": [4], "decline": [4]}, "carried": [], "present": [], "asks": sb}
+	stage._refresh()
+	check(stage._chips.get_child_count() == 0, "words-only showed a say-back's question or chips: %d" % stage._chips.get_child_count())
+	ctl.words_only = false
+	stage.close()
+	sv.free()
+
+
+func drawable(s: String) -> bool:
+	for i in s.length():
+		if s.unicode_at(i) > 127 and not FONT_HAS.contains(s[i]):
+			return false
+	return true
+
+
+func _texts(n: Node) -> Array:
+	## The words on `n`'s own children, labels and buttons, in order.
+	var out := []
+	for c in n.get_children():
+		if c is Label or c is Button:
+			out.append(c.text)
+	return out
 
 
 func _key(code: int, shift := false, echo := false) -> InputEventKey:

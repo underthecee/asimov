@@ -234,6 +234,35 @@ func _words() -> String:
 	Promises.take(bb2, ev.call(71, "missed", 4, 115, {"contract": 70, "clause": 0, "to": 3, "due": null, "why": "alone"}), 3)
 	if Promises.lines(bb2, 3, names, 116) != ["Ari owes you 1 food when you next meet."]:
 		return "the list reads %s for food brought and not collected" % [Promises.lines(bb2, 3, names, 116)]
+	# E156-now (Wave D blueprint §2.2, catch C12): a missed word in the feed by its `why`, worded on your own events only
+	# (the view keeps `why` only there): waited for alone, the body held, too sick; with no `why` and no due time
+	# left, the one who owes couldn't find the other, and hands it over when the two next meet
+	var miss := [
+		ev.call(80, "missed", 3, 115, {"contract": 70, "clause": 0, "to": 4, "due": null, "why": "alone"}),
+		ev.call(81, "missed", 3, 108, {"contract": 70, "clause": 0, "to": 4, "due": 252, "why": "held"}),
+		ev.call(82, "missed", 3, 130, {"contract": 40, "clause": 0, "to": 4, "due": 274, "why": "held", "come": 1}),
+		ev.call(83, "missed", 3, 72, {"contract": 70, "clause": 0, "to": 4, "due": 216, "why": "sick"}),
+		ev.call(84, "missed", 3, 130, {"contract": 40, "clause": 0, "to": 4, "due": 274, "why": "sick", "come": 1}),
+		ev.call(85, "missed", 3, 115, {"contract": 70, "clause": 0, "to": 4, "due": null}),
+		ev.call(86, "missed", 4, 115, {"contract": 70, "clause": 0, "to": 3, "due": null}),
+		ev.call(87, "missed", 4, 115, {"contract": 70, "clause": 0, "to": 3, "due": null, "why": "alone"}),
+		ev.call(88, "missed", 4, 115, {"contract": 70, "clause": 0, "to": 7, "due": null}),
+		ev.call(89, "missed", 4, 72, {"contract": 70, "clause": 0, "to": 3, "due": 216, "why": "sick"})]
+	var msaid: Array = miss.map(func(e): return Words.describe(e, who, names))
+	var mshould := [
+		"You waited for Ari with what you promised, and Ari didn't come: you'll hand it over when you next meet.",
+		"Your promise to Ari moved, as you were holding the body when it fell due: it is now owed by dusk tomorrow.",
+		"Your promise to come to Ari moved, as you were holding the body when it fell due: it is now due by bedtime tomorrow.",
+		"You were too sick to hand Ari what you promised: it is now owed by noon tomorrow.",
+		"You were too sick to come to Ari as you promised: it is now due by bedtime tomorrow.",
+		"You couldn't find Ari to hand over what you promised: you'll hand it over when you next meet.",
+		"Ari couldn't find you to hand over what they promised: they'll hand it over when you next meet.",
+		"Ari couldn't find you to hand over what they promised: they'll hand it over when you next meet.",
+		"Ari couldn't find Bo to hand over what they promised: they'll hand it over when they next meet.",
+		"Ari couldn't hand you what they promised: it is now owed by noon tomorrow."]
+	for i in mshould.size():
+		if msaid[i] != mshould[i]:
+			return "missed line %d reads \"%s\", not \"%s\"" % [i, msaid[i], mshould[i]]
 	Promises.take(bb2, ev.call(72, "kept", 4, 120, {"contract": 70, "clause": 0, "to": 3, "gives": {"food": 1}, "place": "plaza"}), 3)
 	if Promises.lines(bb2, 3, names, 121) != ["[color=#80d080]Ari handed you 1 food at 20:00, as promised.[/color]"]:
 		return "the list reads %s for food handed over at the next meeting" % [Promises.lines(bb2, 3, names, 121)]

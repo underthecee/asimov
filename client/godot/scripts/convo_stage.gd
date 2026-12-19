@@ -9,6 +9,12 @@
 # Lane 9 slice C: over the chat line, two or three quiet starters, a line to begin with (about their ask, what one
 # of you owes, a broken word, a trade, or just how their day goes); a click or 1 to 3 (the line empty, no E list
 # open) says it to them at once, through the controller's own say (say_to_target).
+# Wave E C-E1 (Aorangi Wave D 02 §2.2): a say-back (their ask that reads your line back to you, "Do you mean you'll
+# bring me 2 food by noon tomorrow?") words its chips "Yes, that's it" and "No, not that" under a muted
+# Asked: “<their question>” (still agree and decline, through the same pending path), and the prompt closes as its
+# entry leaves view.asks (C7: no close event names you). A line of yours that held nothing is tagged in the thread
+# "not taken as a promise", with why in words: your own `unheld {to, why, line}` (sent since Engine 156), or, with G2,
+# their reply marked `held` "unheld"; one tag a turn, and never on a line without one of the two.
 # What is shown came to this body: the view, the events and the words the server sent it.
 extends PanelContainer
 
@@ -20,7 +26,8 @@ const GoodsTable := preload("res://scripts/goods_table.gd")
 const StoryThread := preload("res://scripts/story_thread.gd")
 const LedgerCue := preload("res://scripts/ledger_cue.gd")
 
-const TALK_KINDS := ["said", "reply", "voiced", "ask", "offered", "deal", "contract", "kept", "breach", "missed", "mended"]
+const TALK_KINDS := ["said", "reply", "voiced", "ask", "offered", "deal", "contract", "kept", "breach", "missed", "mended",
+		"unheld"]  # unheld: never a line of its own; it tags the line it names (unheld_cues)
 const STRIP_MAX := 3          # promise lines on the stage; the rest are in the journal
 const GONE_S := 2.0           # they are out of earshot this long: the stage closes
 const HAPPY_TICKS := 18       # a word kept or a gift within three hours of village time: they look happy
@@ -38,6 +45,42 @@ const NARROW := 760.0          # a screen narrower than this: kept for width_for
 const ECHO_TICKS := 3          # your own line shows early for at most this many ticks while its tick is on the way
 const FULL_S := 0.5            # with nothing seen to change, the stage still looks again this often
 const STARTERS_MAX := 3        # starter lines over the chat line, and the keys 1 to 3 that say them
+const SAYBACK := "sayback"     # C-E1: the ask that reads your own line back to you (G1 sends it; Engine 156 never does)
+const SAYBACK_YES := "Yes, that's it"
+const SAYBACK_NO := "No, not that"
+const ASKED_LINES := 2         # the say-back's question over its chips: at most this many lines
+const ASKED_FS := Look.FS_SMALL - 1
+const ASKED_MAX := 64          # ...or this many characters, where no width is known
+const ASKED_PAD := 14.0        # room the verbs column keeps beside it (its scroll bar)
+const ASKED_COL := 250.0       # the verbs column's widest while the question shows (two rows of 152 hold "Do you mean you'll…")
+const ASKED_SHARE := 0.25      # ...as a share of the dock's width, so a small screen keeps its thread
+const UNHELD_TAG := "not taken as a promise"    # your line that held nothing, tagged in the thread
+const UNHELD_REPLY_TAG := "nothing was agreed"  # G2: their reply marked `held` "unheld", where no line of yours is tagged
+# Why a line held nothing, by its `unheld` event's `why`: every key of sim_twoway.UNHELD_SAY and "released", each true
+# for every cause the engine has for it (sim_twoway.py, the reviews of rounds 3 to 5): "asleep" and "away" never say
+# anyone is asleep; "mixed" and "repayment" say nothing changed hands; "" is UNHELD_SAY's own fallback, "unsure"'s.
+const UNHELD_WHY := {
+	"": "they couldn't tell what you meant",
+	"unsure": "they couldn't tell what you meant",
+	"terms": "it needs a plain day, hour and place",
+	"shape": "say what you'll bring or where you'll meet, and when",
+	"mixed": "two things at once, so neither counts",
+	"request": "words alone can't settle a request or trade",
+	"busy": "they couldn't settle anything new just then",
+	"duplicate": "that's already promised between you",
+	"repayment": "heard as repaying what's owed; nothing changed hands",
+	"goods": "that isn't something anyone can be held to",
+	"place": "it needs a place in the village you both know",
+	"day": "it can't be set for that day",
+	"past": "that hour has already passed",
+	"late": "it's too late in the day for it",
+	"asleep": "it can't be set for that time",
+	"away": "it can't be set for that time",
+	"count": "it needs a plain number, no more than can be promised",
+	"bring": "they didn't promise to bring anything",
+	"released": "you had let go before they took it in",
+}
+const UNHELD_ELSE := "nothing was set from it"  # a reason this client doesn't know yet
 
 var ctl = null                 # ctl_inhabitant
 var target_id := -1
@@ -79,6 +122,7 @@ var _sig_view = null
 var _sig_at := -1.0
 var _face_key := ""
 var _had_e := false
+var _asked_wide := false      # C-E1: the verbs column is widened for a say-back's question over its chips
 
 
 # ---------------------------------------------------------------- what the stage shows (pure, tests/test_convo.gd)
@@ -167,11 +211,14 @@ static func _failed_agrees(events: Array, me: int, them: int) -> Dictionary:
 	return out
 
 
-static func thread_line(e: Dictionary, me: Dictionary, names: Dictionary, kinds := {}) -> String:
+static func thread_line(e: Dictionary, me: Dictionary, names: Dictionary, kinds := {}, cues := {}) -> String:
 	## One event as a line of the thread, in ink for paper: words said as the speaker and their words, the rest
-	## as the feed says it (inhabit_ui.describe), quieter. "" for nothing to show.
+	## as the feed says it (inhabit_ui.describe), quieter. "" for nothing to show. `cues` (unheld_cues): a line's
+	## tag by its event id, said after its words, muted.
 	var d: Dictionary = e.get("data", {})
 	var kind := str(e.get("kind", ""))
+	if kind == "unheld":
+		return ""  # never a line of its own: the line it names carries its tag
 	var me_id := int(me.get("id", -1))
 	var words := ""
 	if kind == "said":
@@ -181,13 +228,67 @@ static func thread_line(e: Dictionary, me: Dictionary, names: Dictionary, kinds 
 	if words != "":
 		var mine: bool = e.get("actor") != null and int(e["actor"]) == me_id
 		var who := "You" if mine else str(names.get(int(e["actor"]) if e.get("actor") != null else -1, "Someone"))
-		return "[color=#%s][b]%s[/b][/color]  \u201c%s\u201d" % [(Look.DOCK_BRACKET if mine else Look.DOCK_TEXT).to_html(false),
+		var out := "[color=#%s][b]%s[/b][/color]  \u201c%s\u201d" % [(Look.DOCK_BRACKET if mine else Look.DOCK_TEXT).to_html(false),
 				who.replace("[", "[lb]"), words.replace("[", "[lb]")]
+		var tag := str(cues.get(int(e["id"]), "")) if typeof(e.get("id")) in [TYPE_INT, TYPE_FLOAT] else ""
+		if tag != "":
+			out += "  [color=#%s][i]\u00b7 %s[/i][/color]" % [Look.DOCK_MUTED.to_html(false), tag.replace("[", "[lb]")]
+		return out
 	var line := Words.describe(e, me, names, kinds).strip_edges()
 	if line == "":
 		return ""
 	var tags := RegEx.create_from_string("\\[/?(color|i|b)[^\\]]*\\]")
 	return "[color=#%s][i]%s[/i][/color]" % [Look.DOCK_MUTED.to_html(false), tags.sub(line, "", true).replace("\n    ", " ")]
+
+
+static func unheld_reason(why: String) -> String:
+	## Why a line of yours held nothing, in a few words, by its `unheld` event's `why` (UNHELD_WHY; UNHELD_ELSE for a
+	## reason this client doesn't know).
+	return str(UNHELD_WHY.get(why, UNHELD_ELSE))
+
+
+static func unheld_tag(why: String) -> String:
+	## The tag on a line of yours that held nothing: "not taken as a promise: they couldn't settle anything new just then".
+	return "%s: %s" % [UNHELD_TAG, unheld_reason(why)]
+
+
+static func _id_of(v) -> int:
+	return int(v) if typeof(v) in [TYPE_INT, TYPE_FLOAT] else -1
+
+
+static func unheld_cues(events: Array, me: int, them: int) -> Dictionary:
+	## The lines between you and `them` tagged as not taken as a promise, {event id: tag}, one a turn (a turn is your
+	## said line, by the event id the engine names as its `line`). Your own `unheld {to, why, line}` tags the said line
+	## it names, with why (Engine 156 sends it). With G2 their reply may carry `held` "unheld": the turn it answers is
+	## the one your latest unheld to them named, else your latest line to them; it is tagged only where that turn has
+	## no tag yet (the line's own unheld not in sight), and then the reply, as the said line has no unheld of its own.
+	## Nothing else is ever tagged: not a line with neither, nor another's unheld, nor a reply to someone else.
+	var out := {}
+	var turns := {}           # the turns already tagged, by their line
+	var last_line := -1       # your latest line to them so far
+	var last_unheld := -1     # the line your latest unheld to them named
+	for e in events:
+		if not (e is Dictionary) or not (e.get("data") is Dictionary):
+			continue
+		var d: Dictionary = e["data"]
+		var kind := str(e.get("kind", ""))
+		var actor := _id_of(e.get("actor"))
+		if kind == "said" and actor == me and me >= 0 and _id_of(d.get("with")) == them:
+			last_line = _id_of(e.get("id"))
+		elif kind == "unheld" and actor == me and me >= 0 and _id_of(d.get("to")) == them and _id_of(d.get("line")) >= 0:
+			var line := _id_of(d["line"])
+			last_unheld = line
+			if not turns.has(line):
+				turns[line] = true
+				out[line] = unheld_tag(str(d.get("why", "")) if d.get("why") is String else "")
+		elif kind == "reply" and actor == them and them >= 0 and _id_of(d.get("with")) == me and str(d.get("held", "")) == "unheld":
+			var rid := _id_of(e.get("id"))
+			var turn := last_unheld if last_unheld >= 0 else last_line
+			if rid < 0 or (turn >= 0 and turns.has(turn)):
+				continue
+			turns[turn if turn >= 0 else -1 - rid] = true
+			out[rid] = UNHELD_REPLY_TAG
+	return out
 
 
 static func words_to(events: Array, heard_lines: Array, them: int, me: int) -> int:
@@ -241,19 +342,74 @@ static func _offers(offer: Dictionary, act: String, them: int) -> bool:
 	return to is Array and to.any(func(x): return int(x) == them)
 
 
+static func ask_from(asks: Array, them: int) -> Dictionary:
+	## Their ask waiting on your answer: the first from `them` in the view's asks, the one a yes or no answers (the
+	## engine settles the first, Talk._answer), or {}.
+	for q in asks:
+		if q is Dictionary and _id_of(q.get("from")) == them and them >= 0:
+			return q
+	return {}
+
+
+static func asked_question(asks: Array, them: int) -> String:
+	## The question their say-back asks, on one line ("" for none, or for an ask that isn't a say-back).
+	var q := ask_from(asks, them)
+	if str(q.get("action", "")) != SAYBACK or not (q.get("question") is String):
+		return ""
+	return RegEx.create_from_string("\\s+").sub(str(q["question"]), " ", true).strip_edges()
+
+
+static func wrap_rows(text: String, room: float, fs: int, font: Font = null) -> Array:
+	## `text` broken between words into rows no wider than `room` at size `fs` (a word wider than that alone is a row).
+	var f := font if font != null else ThemeDB.fallback_font
+	var rows := []
+	var row := ""
+	for w in text.split(" ", false):
+		var next: String = w if row == "" else row + " " + w
+		if row != "" and f.get_string_size(next, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > room:
+			rows.append(row)
+			row = w
+		else:
+			row = next
+	if row != "":
+		rows.append(row)
+	return rows
+
+
+static func asked_line(asks: Array, them: int, room := 0.0, fs := ASKED_FS, font: Font = null) -> String:
+	## The muted line over a say-back's chips: Asked: “<their question>”, cut between words, its … inside the closing
+	## quote, to fit ASKED_LINES rows `room` wide (no room: ASKED_MAX characters). "" when their ask isn't a say-back
+	## or has no question: never a pair of empty quotes.
+	var question := asked_question(asks, them)
+	if question == "":
+		return ""
+	var fits := func(s: String) -> bool:
+		return s.length() <= ASKED_MAX if room <= 0.0 else wrap_rows(s, room, fs, font).size() <= ASKED_LINES
+	var line := "Asked: \u201c%s\u201d" % question
+	var words := question.split(" ", false)
+	var n := words.size()
+	while n > 1 and not fits.call(line):
+		n -= 1
+		line = "Asked: \u201c%s\u2026\u201d" % " ".join(words.slice(0, n)).rstrip(",;:-")
+	return line
+
+
 static func chips_for(offer: Dictionary, carried: Array, asks: Array, sub: Dictionary, them: int, me: int, hearing := true,
 		buy_label := "", person_buttons := true) -> Array:
 	## The chips under the thread: {label, act[, thing]}, only what the server offers with `them` now. Yes and No
-	## to their ask; a thing in your hands; food or coin; buying a unit of what they make (economy-1, `buy_label`
-	## its words, where the server offers it); making good a word you broke to them; a deal; and, while they can
-	## hear you, suggesting a meeting (it fills the chat line, and sends nothing). When `person_buttons` is false
-	## (--words-only 1), no action chips are shown; quiet starter lines stay because they are words.
+	## to their ask ("Yes, that's it" and "No, not that" to a say-back, C-E1: the same agree and decline); a thing in
+	## your hands; food or coin; buying a unit of what they make (economy-1, `buy_label` its words, where the server
+	## offers it); making good a word you broke to them; a deal; and, while they can hear you, suggesting a meeting
+	## (it fills the chat line, and sends nothing). When `person_buttons` is false (--words-only 1), no action chips
+	## are shown; quiet starter lines stay because they are words.
 	if not person_buttons:
 		return []
 	var out := []
-	if asks.any(func(q): return int(q.get("from", -1)) == them):
-		out.append({"label": "Yes", "act": "agree"})
-		out.append({"label": "No", "act": "decline"})
+	var q := ask_from(asks, them)
+	if not q.is_empty():
+		var back := str(q.get("action", "")) == SAYBACK
+		out.append({"label": SAYBACK_YES if back else "Yes", "act": "agree"})
+		out.append({"label": SAYBACK_NO if back else "No", "act": "decline"})
 	if _offers(offer, "hand", them):
 		var had := {}
 		for c in carried:
@@ -586,6 +742,15 @@ static func dock_rect(view: Vector2) -> Rect2:
 	return Rect2(Vector2(x, y), Vector2(w, h))
 
 
+static func verbs_width(dock_w: float, compact: bool, words_only := false, asked := false) -> float:
+	## The verbs column's width: bare for --words-only 1; else 152 (116 on a narrow screen); and while a say-back's
+	## question stands over its chips (C-E1), ASKED_SHARE of the dock up to ASKED_COL, never narrower than without it.
+	if words_only:
+		return 36.0
+	var w := 116.0 if compact else 152.0
+	return clampf(dock_w * ASKED_SHARE, w, maxf(w, ASKED_COL)) if asked else w
+
+
 static func width_for(view_w: float) -> float:
 	## Legacy side-sheet width helper (kept for callers & tests).
 	if view_w < NARROW:
@@ -626,7 +791,7 @@ func relayout() -> void:
 		_face.position = Vector2((lw - fbox) / 2.0, -pad_y - PORTRAIT_LIFT)
 	if _right != null:
 		var words_only := ctl != null and bool(ctl.get("words_only"))
-		_right.custom_minimum_size = Vector2(36.0 if words_only else (116.0 if compact else 152.0), 0.0)
+		_right.custom_minimum_size = Vector2(verbs_width(r.size.x, compact, words_only, _asked_wide), 0.0)
 	anchor_left = 0.0
 	anchor_right = 0.0
 	anchor_top = 0.0
@@ -701,6 +866,7 @@ func reset() -> void:
 	_their_n = -1
 	starters = []
 	_gone_at = -1.0
+	_asked_wide = false
 	if _thread != null:
 		_thread.text = ""
 	if _strip != null:
@@ -876,14 +1042,17 @@ func _refresh() -> void:
 	var buy := buy_label_for(v, str(ctl.roles.get(them, "")), ctl.get("goods_tbl"))
 	var chips := chips_for(v.get("offer", {}), v.get("carried", []), v.get("asks", []), sub, them, me_id, ctl.hearers().has(them),
 			buy, not bool(ctl.get("words_only")))
+	# C-E1: a say-back's question over its chips, while its entry stands in view.asks (C7: its leaving closes it)
+	var room := _asked_room()
+	var asked := asked_line(v.get("asks", []), them, room) if chips.any(func(c): return str(c["act"]) == "agree") else ""
 	var has_e: bool = not ctl.e_items.is_empty()
 	starters = starters_for(v, sub, me_id) if ctl.hearers().has(them) and not waiting and ctl.pending.is_empty() and not has_e else []
 	var typing := bool(ctl.get("chat_open"))
 	var ckey := JSON.stringify([chips, has_e, ctl.e_items.map(func(x): return str(x["label"])) if has_e else [],
-			ctl.e_head, ctl.e_sofar, ctl.armed, ctl.pending.is_empty(), starters, typing])
+			ctl.e_head, ctl.e_sofar, ctl.armed, ctl.pending.is_empty(), starters, typing, asked, room])
 	if ckey != _chip_key:
 		_chip_key = ckey
-		_build_chips(chips, has_e)
+		_build_chips(chips, has_e, asked)
 
 
 func starters_for(v: Dictionary, sub: Dictionary, me_id: int) -> Array:
@@ -937,8 +1106,9 @@ func _thread_lines(them: int) -> Array:
 	var rows := []
 	var said := {}
 	var evs := filter_events(ctl.client.seen_events, me_id, them)
+	var cues := unheld_cues(evs, me_id, them)  # C-E1: your lines that held nothing (and G2's marked replies), one a turn
 	for e in evs.slice(maxi(0, evs.size() - THREAD_MAX)):
-		var line := thread_line(e, me, ctl.names, ctl.kinds)
+		var line := thread_line(e, me, ctl.names, ctl.kinds, cues)
 		if line == "":
 			continue
 		rows.append([int(e.get("tick", 0)), rows.size(), line])
@@ -977,11 +1147,34 @@ func _thread_lines(them: int) -> Array:
 			Words.clock(int(r[0]), per_day).split(", ")[1], r[2]])
 
 
-func _build_chips(chips: Array, has_e: bool) -> void:
+func _asked_room() -> float:
+	## How wide the say-back's question may run: the verbs column as it is while the question shows, less its scroll bar.
+	var vp := get_viewport_rect().size if is_inside_tree() else Vector2.ZERO
+	var w := verbs_width(dock_rect(vp).size.x, vp.x < 720.0, false, true) if vp.x > 0.0 and vp.y > 0.0 else ASKED_COL
+	return maxf(48.0, w - ASKED_PAD)
+
+
+func _build_chips(chips: Array, has_e: bool, asked := "") -> void:
 	for box in [_chips, _deal_chips]:
 		for c in box.get_children():
 			box.remove_child(c)
 			c.queue_free()
+	if (asked != "") != _asked_wide:  # C-E1: the verbs column widens for the question, and narrows again as it goes
+		_asked_wide = asked != ""
+		if visible:
+			relayout()
+	if asked != "":  # C-E1: muted, over the say-back's Yes and No, in at most ASKED_LINES rows (asked_line cut it)
+		var head := Label.new()
+		head.name = "Asked"
+		head.text = "\n".join(wrap_rows(asked, _asked_room(), ASKED_FS))
+		head.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		head.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS  # a row the column can't hold ends in …, never widens it
+		head.max_lines_visible = ASKED_LINES
+		head.add_theme_color_override("font_color", Look.DOCK_MUTED)
+		head.add_theme_font_size_override("font_size", ASKED_FS)
+		head.tooltip_text = asked_question(ctl.client.view.get("asks", []), target_id)
+		head.mouse_filter = Control.MOUSE_FILTER_PASS  # its tooltip; it takes no keys
+		_chips.add_child(head)
 	_deal_head.visible = has_e
 	_deal_scroll.visible = has_e
 	_deal_chips.visible = has_e

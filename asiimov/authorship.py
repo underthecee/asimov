@@ -10,7 +10,9 @@ log of this engine. Authors (test 7, plan/variety-scorecard-v2.md):
   habit       neither: `Sim._habit`, the no-LLM needs-and-traits layer        code
   forced      the wake tick, which the world sets to "home" before any choice, and  world
               a bedtime walk home (the map: an agent away from home at bedtime), and a one-off step
-              a rule set (the sick-neighbor channel's answer, trade-1's supply run)
+              a rule set (the sick-neighbor channel's answer, trade-1's supply run), and a tick a rule
+              holds the agent where it is (Sim._act: an answer it owes, a reply it awaits, its own
+              living turn landing that tick, a seeker's step it waits for: rare, but any core-v2 world has some)
 
 Raw mind share counts every mind-authored tick. Whole-day plans (PR #8) push it to about 1 even when a
 plan only restates the habits, so the instrument also records, on every tick, the activity the habit
@@ -67,6 +69,7 @@ class AuthorshipSim(ProbeSim):
     def _act(self, a):
         tick, hour = self.state["tick"], self._hour()
         # Precedence, read off state independently of Sim._running: override, intent step, plan, habit.
+        holder = a["override"] or a["intent"]
         step = (a["override"] if a["override"] else
                 a["intent"]["steps"][a["intent"]["i"]] if a["intent"] else None)
         # What the habit layer picks this tick, by _act's own rule, without touching state.
@@ -75,11 +78,28 @@ class AuthorshipSim(ProbeSim):
         for b in a["plan"]:  # the last covering block wins, as in _act
             if b["start_h"] <= hour < b["end_h"]:
                 block = b
-        expected = (self._step_activity(a, step)[0] if step else block["activity"] if block else habit)
         author = ("deliberate" if a["override"] else "intent") if step else "plan" if block else "habit"
         if a["override"] and self.events[a["override"]["event"]].origin == "rule":
             author = "forced"  # a rule's one-off step (the neighbor channel, trade-1), not a mind's
+        if not step:  # where _act puts it, as _act reads it: step 5a's source is _side_kind's pick, read without its event
+            expected = block["activity"] if block else habit
+            place = self._place(a, expected)
+            if self._side() and "sources" in self.state:
+                side = self._side_pick(a, expected, place, a.get("side"))
+                place = self._work()["sources"][side]["place"] if side else place
+        elif "reserved" in holder and (step["do"] != "seek" or "step_turn" in holder):
+            expected, place = a["activity"], self._dest(a)  # a reserved step waits where it is for its turn
+        else:
+            expected, place = self._step_activity(a, step)
+        # _act's holds: an agent that would set off stays where it is, doing what it was, while it owes an answer to a
+        # line put to it or awaits one, while its own living turn lands this tick, or for a seeker whose step lands on
+        # it; the last is the one hold that writes an event (`step_wait`), so it is read from the events it adds.
+        held = place != self._dest(a) and (a["id"] in self._spoken or self._owes_answer(a) or self._awaits_reply(a)
+                                            or not step and self._turn_pending(a))
+        stay, n = a["activity"], len(self.events)
         super()._act(a)
+        if held or any(e.kind == "step_wait" and e.actor == a["id"] for e in self.events[n:]):
+            expected, author = stay, "forced"
         if a["activity"] != expected or (not step and a["habit"] != habit):
             raise AssertionError(f"authorship disagrees with _act at tick {tick}, agent {a['id']}")
         self.effect[(tick, a["id"])] = ((self._dest(a), a["activity"] == "work"), (self._place(a, habit), habit == "work"))
