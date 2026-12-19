@@ -114,6 +114,9 @@ static func from_event(e: Dictionary, me_id: int, names: Dictionary, kinds: Dict
 				return {}
 			var other := _other(e, me_id)
 			var when := Promises.when(d.get("due"), tick)
+			if mine and str(d.get("why", "")) == "alone" and d.get("come", 0) != 1:
+				# plans-2b: you stood at the place with the goods and they didn't come: owed, not moved (inhabit_ui.missed_line)
+				return _cue("Waited for %s · owed when you next meet" % _first(names, other), "promise", other)
 			var text := ("Promise with %s moved · %s" % [_first(names, other), when]) if other >= 0 else ("Promise moved · %s" % when)
 			return _cue(text, "promise", other)
 		"kept":

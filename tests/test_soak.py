@@ -94,3 +94,34 @@ def test_soak_core_v2_enables_declared_acts_by_default(tmp_path, monkeypatch):
         soak_mod.main()
     assert exc.value.code == 0
     assert seen["options"]["talk"]["declare"] == 1
+
+
+# ------------------------------------------------------------------ peak memory's unit (the E156 R0 gate's A2)
+def fake_platform(monkeypatch, platform, maxrss):
+    """soak's own `sys` and `resource`, as one platform's process would see them: getrusage gives ru_maxrss in bytes
+    on macOS and in KiB on Linux. Patched on the module alone, so nothing else in the run reads another platform."""
+    import resource
+    from types import SimpleNamespace
+    from asiimov import soak as soak_mod
+
+    def getrusage(who):
+        assert who == resource.RUSAGE_SELF
+        return SimpleNamespace(ru_maxrss=maxrss)
+
+    monkeypatch.setattr(soak_mod, "sys", SimpleNamespace(platform=platform))
+    monkeypatch.setattr(soak_mod, "resource", SimpleNamespace(getrusage=getrusage, RUSAGE_SELF=resource.RUSAGE_SELF))
+
+
+def test_peak_memory_is_read_in_each_platforms_own_unit(monkeypatch):
+    """The R0 gate's soak said max_rss_mb 378864 on macOS for a peak of about 370 MiB: KiB read as MiB. One peak, 369
+    MiB and some, in each platform's unit reads 369 on both."""
+    from asiimov.soak import max_rss_mb
+    for platform, maxrss in (("darwin", 387_956_736), ("linux", 378_864)):
+        fake_platform(monkeypatch, platform, maxrss)
+        assert max_rss_mb() == 369, platform
+
+
+def test_a_soak_day_reports_its_peak_memory_in_mib(tmp_path, monkeypatch):
+    fake_platform(monkeypatch, "darwin", 387_956_736)
+    res = soak(str(tmp_path), seed=4, agents=6, days=1)
+    assert res["ok"] and [d["max_rss_mb"] for d in res["per_day"]] == [369]

@@ -8,7 +8,8 @@
 # words, at most five turning points by rank then tick then id, each citing a real event; the chapters and their
 # beats; the open threads (owed each way, a broken word, sick kin, the winter gap); the rows' counts and what was
 # heard; the same chronicle from the same events in any order and with repeats; coin paid ahead for food bought by
-# hand (buy x hands), its hand-back and a debt paid never counted as aid; a day row in words; and every word in the
+# hand (buy x hands), its hand-back and a debt paid never counted as aid; a sign of a kind with no words (and no line
+# of its own) left out, one with no kind (an older fixture's) still worded; a day row in words; and every word in the
 # font's glyphs.
 extends SceneTree
 
@@ -310,6 +311,30 @@ func _test_ranks() -> void:
 	], "real E156 sign chronicle lines: %s" % [r_ranked])
 	for x in r_ranked:
 		check(not "A first sign from a household" in str(x["line"]), "chronicle fell back on real sign: %s" % [x])
+	# PR #299's note 1: a sign of a kind sign_line has no words for and no `line` of its own is left out, as the Journal
+	# leaves it, and the household's next sign stands in; one with its own `line` says it; one with no `kind` (an
+	# older fixture's) still says its house and its word
+	var u_evs := r_evs + [ev(602, PD + 30, "receipt", ME, {"action": "lend", "ok": true, "to": 3, "coin": 2}),
+			ev(603, PD + 40, "receipt", ME, {"action": "give_coin", "ok": true, "why": "gave", "to": 3, "coin": 1}),
+			ev(604, PD + 50, "receipt", 4, {"action": "lend", "ok": true, "to": ME, "coin": 2}),
+			ev(605, PD + 60, "receipt", 2, {"action": "lend", "ok": true, "to": ME, "coin": 1})]
+	var u_signs := [
+		{"event": 602, "tick": PD + 30, "kind": "lent", "word": "well", "with": 3, "family": 7},
+		{"event": 603, "tick": PD + 40, "kind": "give_coin", "word": "well", "with": 3, "family": 7},
+		{"event": 604, "tick": PD + 50, "kind": "lent", "word": "well", "with": 4, "family": 5},
+		{"event": 605, "tick": PD + 60, "kind": "lent", "word": "well", "with": 2, "family": 8, "line": "Ande lent you a coin."},
+		{"event": 601, "tick": PD + 25, "house": "the Moss house", "word": "well", "family": 2},
+	]
+	var u_ctx := {"family": FAMILY, "me": {"id": ME, "role": "farmer"}, "signs": u_signs, "sick_kin": [], "food": 2}
+	var u_ranked := Chron.ranked_events(u_evs, ME, NAMES, tbl, u_ctx, 0, 2 * PD, PD)
+	check(u_ranked.map(func(x): return [int(x["event"]), str(x["kind"]), say(str(x["line"]))]) == [
+		[601, "sign", "A first sign from the Moss house: well."],
+		[603, "sign", "You gave Ismi 1 coin."],
+		[605, "sign", "Ande lent you a coin."],
+	], "signs of a kind with no words: %s" % [u_ranked])
+	var u_tp: Array = Chron.build(u_evs, ME, 0, 2 * PD, NAMES, ROLES, tbl, YEAR, PD, {}, u_ctx)["turning_points"]
+	check(not u_tp.any(func(x): return int(x["event"]) in [602, 604] or ": well." in str(x["line"]) and int(x["event"]) != 601),
+			"a sign of a kind with no words turned a point: %s" % [u_tp])
 	var mine_broken := [ev(500, 10, "contract", ME, {"parties": [ME, 1], "clauses": [{"by": ME, "to": 1, "kind": "hand", "what": {"food": 2}, "due": 72, "state": "open"}]}),
 			ev(501, 73, "breach", ME, {"contract": 500, "clause": 0, "to": 1, "owed": {"food": 2}})]
 	var mb := Chron.build(mine_broken, ME, 0, 100, NAMES, ROLES, null)

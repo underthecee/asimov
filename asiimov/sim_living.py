@@ -92,6 +92,7 @@ number. A turn is filed only for a villager with no request of its own that tick
 """
 import json
 import re
+from bisect import bisect_left
 
 from . import calls, claims as claim_rules
 from .goods import bare as goods_bare, carried as goods_carried
@@ -353,20 +354,94 @@ def handed(events, e) -> tuple | None:
 def handed_between(events, me: int, other: int, after: int = -1, since: int = 0) -> list:
     """Engine 156 (F3a, F4): what changed hands between `me` and `other` in the events after id `after` and at tick
     `since` or later, oldest first: (event id, tick, what `me` handed, what `other` handed, how, whether `me` is the
-    transfer's `from`). A theft `me` suffered unseen is left out: it is no part of what `me` knows."""
+    transfer's `from`). A theft `me` suffered unseen is left out: it is no part of what `me` knows. It reads every
+    event back to `after` or `since`; a world asks its HandedIndex instead (Living._handed_between), whose answers
+    are this scan's."""
     out = []
     for i in range(len(events) - 1, after, -1):
         e = events[i]
         if e.tick < since:
             break
-        x = handed(events, e)
-        if x is None or x[0] == x[1] or {x[0], x[1]} != {me, other}:
-            continue
-        frm, _, gives, back, how = x
-        if how == "stole" and frm == me and not e.data.get("noticed"):
-            continue
-        out.append((e.id, e.tick, gives if frm == me else back, back if frm == me else gives, how, frm == me))
+        x = _handed_to(events, e, me, other)
+        if x is not None:
+            out.append(x)
     return out[::-1]
+
+
+def _handed_to(events, e, me: int, other: int) -> tuple | None:
+    """One event's part of handed_between: the transfer `e` made between `me` and `other`, as said to `me`, or None."""
+    x = handed(events, e)
+    if x is None or x[0] == x[1] or {x[0], x[1]} != {me, other}:
+        return None
+    frm, _, gives, back, how = x
+    if how == "stole" and frm == me and not e.data.get("noticed"):
+        return None
+    return e.id, e.tick, gives if frm == me else back, back if frm == me else gives, how, frm == me
+
+
+class HandedIndex:
+    """handed_between's answers from an index of the log's transfers by pair (the E156 R0 gate's A7: F3a's and F4's
+    scans back to an aim or to yesterday called `handed` on about 6,000 events each and doubled the engine's time a
+    day at 100 villagers). The Sim keeps it beside its log (Living._handed_between), as Contracts._unmended's index
+    is kept; it is not world state, so no snapshot, hash or event holds it and a world restored, replayed or resumed
+    builds its own from its log. It is built forward from the last event read: each event is read once by `handed`,
+    and a transfer is filed under its two ids. It starts again from the first event when the list it read is
+    replaced, is shorter, or no longer holds the last event it read at that place (a test that cuts the log and
+    appends to it again). An answer takes the scan's window (after `after`, and from the first event of tick `since`)
+    and reads each transfer of the pair in it live, as the scan does, with every `kept` and `mended` that reads other
+    events (the gives that paid toward it, or the party of the breach it mends), so it is the scan's answer element
+    for element. A log whose ticks ever fall, and an argument the scan reads its own way (`after` below -1, an id or
+    tick that isn't an int), are answered by the scan itself. The log is append-only: of an event edited in place
+    inside a list already read, the index sees the edit only when the event was a transfer of the pair asked about."""
+
+    def __init__(self):
+        self._start(None)
+
+    def _start(self, events):
+        self.events = events  # the list read
+        self.last = None  # the last event read: events[len(ticks) - 1] while the list is the one read
+        self.ticks = []  # the tick of each event read, by its place in the list
+        self.rising = True  # whether those ticks never fall, so that `since` is a bisect
+        self.pairs = {}  # (lower id, higher id) -> the places of the transfers between the two, oldest first
+        self.loose = []  # places read on every answer: a kept or mended that reads other events, or ends not both ints
+
+    def _read(self, events):
+        n = len(self.ticks)
+        if events is not self.events or len(events) < n or (n and events[n - 1] is not self.last):
+            self._start(events)
+            n = 0
+        for i in range(n, len(events)):
+            e = events[i]
+            if self.rising and (type(e.tick) is not int or (self.ticks and e.tick < self.ticks[-1])):
+                self.rising = False
+            self.ticks.append(e.tick)
+            if e.kind in ("kept", "mended") and (e.data.get("payments") or e.data.get("to") is None):
+                self.loose.append(i)
+                continue
+            x = handed(events, e)
+            if x is None:
+                continue
+            if type(x[0]) is not int or type(x[1]) is not int:
+                self.loose.append(i)
+            elif x[0] != x[1]:
+                self.pairs.setdefault((min(x[0], x[1]), max(x[0], x[1])), []).append(i)
+        if len(events) > n:
+            self.last = events[-1]
+
+    def between(self, events, me: int, other: int, after: int = -1, since: int = 0) -> list:
+        """handed_between(events, me, other, after, since), from the index."""
+        self._read(events)
+        if not (self.rising and type(me) is int and type(other) is int and type(after) is int and after >= -1
+                and type(since) is int):
+            return handed_between(events, me, other, after, since)
+        lo = max(after + 1, bisect_left(self.ticks, since))
+        mine = self.pairs.get((min(me, other), max(me, other)), [])
+        out = []
+        for i in sorted(mine[bisect_left(mine, lo):] + self.loose[bisect_left(self.loose, lo):], reverse=True):
+            x = _handed_to(events, events[i], me, other)
+            if x is not None:
+                out.append(x)
+        return out[::-1]
 
 
 def _handed_side(side: dict, kind_of) -> str:
@@ -806,6 +881,13 @@ class Living:
         more = len(moved) - len(shown)
         return head + words + (f", and {more} more" if more else "")
 
+    def _handed_between(self, me: int, other: int, after: int = -1, since: int = 0) -> list:
+        """handed_between over this world's log, from the HandedIndex kept beside it (not world state)."""
+        ix = self.__dict__.get("_handed_ix")
+        if ix is None:
+            ix = self.__dict__["_handed_ix"] = HandedIndex()
+        return ix.between(self.events, me, other, after, since)
+
     def _since_aim(self, a: dict, aim: dict) -> str:
         """Engine 156 (F3a; plan 05 §2.1: Vonene re-offered Oror the hoe Oror had bought, as its aim and its trigger
         still said "you meant to: sell a hoe"): what changed hands between `a` and the one its aim is about after the
@@ -813,7 +895,7 @@ class Living:
         (yesterday)". Empty where nothing did, or with AIM_SINCE off."""
         if not AIM_SINCE:
             return ""
-        moved = handed_between(self.events, a["id"], aim["who"], after=aim["event"])
+        moved = self._handed_between(a["id"], aim["who"], after=aim["event"])
         return self._handed_list(moved, lambda t: when_words(t, self.state["tick"]), "; since then: ")
 
     def _since_detail(self, a: dict, who, detail: str) -> str:
@@ -832,7 +914,7 @@ class Living:
         if not BETWEEN_SAID:
             return ""
         day = self.state["tick"] // TICKS_PER_DAY
-        moved = handed_between(self.events, a["id"], o["id"], since=max(0, day - 1) * TICKS_PER_DAY)
+        moved = self._handed_between(a["id"], o["id"], since=max(0, day - 1) * TICKS_PER_DAY)
         if not moved:
             return ""
         last = moved[-1][1] // TICKS_PER_DAY
