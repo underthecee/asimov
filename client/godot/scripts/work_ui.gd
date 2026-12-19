@@ -4,6 +4,9 @@
 # hardcoded source kinds or tool names. Pure functions so tests/test_work_ui.gd runs headless.
 # Client Track 1: each source is drawn as its sources.png picture (Art.draw_source_sprite, picked by the words in
 # its kind, name or place), its stock as pixel pips at its foot.
+# Engine 157 (P1-1, work_at `for`): where the view offers whom a field's work may be for (`offer.work_for`), the E list
+# gets "Work the field for NAME" items after its own (work_for_items); the feed's words for that work's `produce` and
+# for its receipt are produce_for_feed_line and work_for_start_line. The food stays in your pack: nothing says "gave".
 extends RefCounted
 
 const Look := preload("res://scripts/game_look.gd")
@@ -12,6 +15,7 @@ const Art := preload("res://scripts/art.gd")
 
 const LOW_WEAR := 25       # durability % at or below which a tool warns red
 const MID_WEAR := 50       # durability % at or below which a tool turns amber
+const WORK_FOR_MAX := 3    # Engine 157 (P1-1): the most "Work the field for NAME" items the E list gets
 
 static var current: Dictionary = {}  # the welcome's source table in play, for words that have none passed (a receipt)
 
@@ -168,8 +172,10 @@ static func task_source(v: Dictionary, table: Dictionary, role: String, place: S
 	return best
 
 
-static func offer_items(v: Dictionary, table: Dictionary) -> Array:
+static func offer_items(v: Dictionary, table: Dictionary, include_for: bool = false) -> Array:
 	## E-list items for `view.offer.work_at`: [{label, action: "work_at", target: -1, source: sid}], in offer order.
+	## `include_for` defaults to false so work-for items stay off the E list until C-EI routes `for` through
+	## `act_args("work_at", ...)` and opts in.
 	var offer = v.get("offer", {})
 	if not (offer is Dictionary):
 		return []
@@ -188,7 +194,148 @@ static func offer_items(v: Dictionary, table: Dictionary) -> Array:
 		if s.has("stock"):
 			label += " (%d left)" % int(s["stock"])
 		out.append({"label": label, "action": "work_at", "target": -1, "source": sid})
+	if include_for:
+		out.append_array(work_for_items(v, table))  # Engine 157 (P1-1): after these, so none of them moves; [] on E156
 	return out
+
+
+# ---------------------------------------------------------------- Engine 157 (P1-1): work the field for someone
+
+static func _id_of(x) -> int:
+	## An id as the view gives it (an int, or a float after JSON.parse_string), else -1.
+	return int(x) if typeof(x) in [TYPE_INT, TYPE_FLOAT] and int(x) >= 0 else -1
+
+
+static func _name_in(d: Dictionary) -> String:
+	## The name a view's `kin` or `present` entry carries, else "".
+	var n = d.get("name")
+	return str(n) if (n is String or n is StringName) else ""
+
+
+static func _named(id: int, names: Dictionary) -> String:
+	## A villager's name from `names` (id -> name, as the controller keeps them; string ids too), else "someone",
+	## inhabit_ui._who's word for one it can't name.
+	if names.has(id):
+		return str(names[id])
+	if names.has(str(id)):
+		return str(names[str(id)])
+	return "someone"
+
+
+static func _tiles_sq(at, pos) -> float:
+	## The squared distance between two tiles as the view gives them ([x, y]); INF when either isn't one.
+	if not (at is Array and pos is Array) or (at as Array).size() < 2 or (pos as Array).size() < 2:
+		return INF
+	for x in [at[0], at[1], pos[0], pos[1]]:
+		if not (typeof(x) in [TYPE_INT, TYPE_FLOAT]):
+			return INF
+	return Vector2(float(pos[0]) - float(at[0]), float(pos[1]) - float(at[1])).length_squared()
+
+
+static func gives_food(s: Dictionary, table: Dictionary) -> bool:
+	## Whether working source `s` yields food (a field plot) and not a good (a tree's wood): its kind's row in the
+	## welcome's table names no `good`, the engine's own test for offering `offer.work_for` (inhabitant.view). False for
+	## a kind the table doesn't know.
+	var row = table.get(str(s.get("kind", "")), null)
+	return row is Dictionary and not (row as Dictionary).is_empty() and not (row as Dictionary).has("good")
+
+
+static func work_for_ids(v: Dictionary) -> Array:
+	## Whom the view says a field's work may be for (`view.offer.work_for`: your family and those you have met face to
+	## face), as integer ids in the offer's order, each once. [] without it (E156), or with anything but a list.
+	var offer = v.get("offer", {})
+	if not (offer is Dictionary) or not (offer as Dictionary).has("work_for"):
+		return []
+	var raw = offer["work_for"]
+	if not (raw is Array):
+		return []
+	var out := []
+	for x in raw:
+		var id := _id_of(x)
+		if id >= 0 and not out.has(id):
+			out.append(id)
+	return out
+
+
+static func work_for_people(v: Dictionary) -> Array:
+	## Whom the E list offers to work the field for: [{id, name}], of `offer.work_for` only those the view names (in
+	## `kin` or `present`; an id it gives no name for is left out), your kin first in `view.kin`'s order, then those
+	## here nearest you first (then the lower id), each once, at most WORK_FOR_MAX.
+	var want := work_for_ids(v)
+	if want.is_empty():
+		return []
+	var out := []
+	var taken := {}
+	var kin = v.get("kin", [])
+	for m in (kin if kin is Array else []):
+		var id := _id_of(m.get("id")) if m is Dictionary else -1
+		var nm := _name_in(m) if m is Dictionary else ""
+		if id < 0 or nm == "" or taken.has(id) or not want.has(id):
+			continue
+		taken[id] = true
+		out.append({"id": id, "name": nm})
+	var here := []
+	var present = v.get("present", [])
+	for p in (present if present is Array else []):
+		var id := _id_of(p.get("id")) if p is Dictionary else -1
+		var nm := _name_in(p) if p is Dictionary else ""
+		if id < 0 or nm == "" or taken.has(id) or not want.has(id):
+			continue
+		taken[id] = true
+		here.append({"id": id, "name": nm, "d": _tiles_sq(v.get("pos"), p.get("pos"))})
+	here.sort_custom(func(a, b): return a["d"] < b["d"] or (a["d"] == b["d"] and a["id"] < b["id"]))
+	for h in here:
+		out.append({"id": h["id"], "name": h["name"]})
+	return out.slice(0, WORK_FOR_MAX)
+
+
+static func work_for_items(v: Dictionary, table: Dictionary) -> Array:
+	## The E list's "Work the field for NAME" items, which offer_items puts after its own: [{label, action: "work_at",
+	## target: -1, source: sid, for: id}], one for each of work_for_people, on the first source in `offer.work_at`
+	## whose work yields food (gives_food). [] without `offer.work_for` (E156) or without such a source.
+	var people := work_for_people(v)
+	if people.is_empty():
+		return []
+	var by_id := {}
+	var srcs = v.get("sources", [])
+	for s in (srcs if srcs is Array else []):
+		if s is Dictionary and _id_of(s.get("id")) >= 0:
+			by_id[_id_of(s["id"])] = s
+	for sid in work_at_ids(v):
+		if gives_food(by_id.get(sid, {}), table):
+			return people.map(func(p): return {"label": "Work the field for %s" % p["name"], "action": "work_at",
+					"target": -1, "source": sid, "for": p["id"]})
+	return []
+
+
+static func produce_for_feed_line(ev: Dictionary, names: Dictionary) -> String:
+	## A `produce` that names whom the field was worked for ({food, source, for}), in the feed's words: "Worked the
+	## field for Rodelu: 3 food", or "Worked the field for Rodelu" with no food. The food lands in your own pack (the
+	## engine hands nothing on), so the line never says you gave it. "" for any other event, or one without `for`.
+	## The caller passes your own: the one it was for keeps a note of its own.
+	if str(ev.get("kind", "")) != "produce":
+		return ""
+	var d = ev.get("data", {})
+	if not (d is Dictionary):
+		return ""
+	var fr := _id_of(d.get("for"))
+	if fr < 0:
+		return ""
+	var food := int(d["food"]) if typeof(d.get("food")) in [TYPE_INT, TYPE_FLOAT] else 0
+	var who := _named(fr, names)
+	return ("Worked the field for %s: %d food" % [who, food]) if food > 0 else ("Worked the field for %s" % who)
+
+
+static func work_for_start_line(receipt: Dictionary, names: Dictionary) -> String:
+	## A work_at receipt that went through and names whom the work is for ("started", with `for`), in the feed's words:
+	## "Started on the field for Rodelu." "" for a refusal, another act's receipt, or one without `for`.
+	if str(receipt.get("kind", "")) != "receipt":
+		return ""
+	var d = receipt.get("data", {})
+	if not (d is Dictionary) or str(d.get("action", "")) != "work_at" or not bool(d.get("ok", false)):
+		return ""
+	var fr := _id_of(d.get("for"))
+	return ("Started on the field for %s." % _named(fr, names)) if fr >= 0 else ""
 
 
 static func _at_work(v: Dictionary) -> bool:
