@@ -1418,6 +1418,8 @@ def test_per_visitor_argument_checks(tmp_path):
                  ["--per-visitor", "--out", "x", "--idle-timeout", "0"],
                  ["--per-visitor", "--out", "x", "--max-session-s", "-1"],
                  ["--per-visitor", "--out", "x", "--keep-sessions", "-1"],
+                 ["--per-visitor", "--out", "x", "--warm-wait", "0"],
+                 ["--launch", "--out", "x", "--warm-wait", "nan"],
                  ["--per-visitor", "--out", "x", "--allow-god"],
                  ["--per-visitor", "--out", "x", "--upstream-token", "t"],
                  ["--per-visitor", "--out", "x", "--digest"],
@@ -1695,6 +1697,181 @@ def test_per_visitor_start_page_markup():
     assert 'id="fbnote"' in p and 'id="fbsend"' in p and 'id="fbskip"' in p and "Thanks — noted." in p
     assert 'fetch("/api/feedback", { method: "POST"' in p and "s.worlds && s.worlds.full" in p
     assert "All villages are busy right now — try again in a few minutes" in p
+
+
+WARMING_TEXT = re.compile(rb"Warming village: tick \d+ of 48\n")
+
+
+async def pv_listening(args, stop):
+    """_run_visitors as main runs it, as a task: (the task, its gateway, its port) once it listens."""
+    got = asyncio.get_running_loop().create_future()
+    run = asyncio.ensure_future(wp._run_visitors(args, INVITE, stop, lambda gw, port: got.set_result((gw, port))))
+    done, _ = await asyncio.wait([run, got], timeout=30, return_when=asyncio.FIRST_COMPLETED)
+    assert got in done, run.result() if run in done else "not listening in 30 s"
+    return (run, *got.result())
+
+
+def test_per_visitor_listens_while_the_template_warms_then_serves(tmp_path, template_dir, monkeypatch):
+    """Listen first: while the template warms, /healthz is 200 (so Fly's check passes a warming machine), the page
+    is a 503 that says how far it has got with Retry-After 5, every other path is a 503 too, /ws is refused before
+    any upgrade, and nothing starts. Once warm, the same port serves the start page and a visitor's own world, and
+    no answer across the switch sees the visitors without their baseline."""
+    real, ready = wp.warm_template, tmp_path / "ready.json"
+
+    async def main():
+        on, release, stop = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        async def held(args, stop_, progress=None):  # the real warm-up, held where the test can look at it
+            await on.wait()
+            progress(12, args.start_tick)
+            await release.wait()
+            if stop_.is_set():  # a check failed before the release: end, don't warm
+                return None, 0
+            return await real(args, stop_, progress)
+        monkeypatch.setattr(wp, "warm_template", held)
+        args = pv_args(tmp_path, template_dir, "--port", "0", "--ready-file", str(ready))
+        run, gw, port = await pv_listening(args, stop)
+        watcher = None
+        try:
+            s, _, body = await http(port, "/healthz")
+            assert (s, body) == (200, b"ok")
+            s, h, body = await http(port, "/")
+            assert s == 503 and h["retry-after"] == "5" and h["cache-control"] == "no-store", (s, h)
+            assert h["content-type"] == "text/html; charset=utf-8"
+            assert h["content-security-policy"].startswith("default-src 'none'; style-src 'nonce-")
+            assert b"<p id=\"warming\">Warming village template...</p>" in body
+            assert b'<meta http-equiv="refresh" content="5">' in body and b"<script" not in body
+            on.set()
+            assert await until(lambda: gw.warming["tick"] == 12)
+            for path in ("/", "/?invite=" + INVITE, "/play", "/play/?inhabit=2"):
+                s, h, body = await http(port, path, headers=invited())
+                assert s == 503 and h["retry-after"] == "5" and "set-cookie" not in h, path  # no invite, no aw_sid yet
+                assert b"<p id=\"warming\">Warming village: tick 12 of 48</p>" in body, path
+            s, h, body = await http(port, "/", "HEAD")
+            assert (s, body, h["retry-after"]) == (503, b"", "5")
+            for path in ("/api/status", "/play/index.html", "/art/hill_vista.jpg", "/nowhere"):
+                s, h, body = await http(port, path, headers=invited())
+                assert (s, h["retry-after"], h["content-type"]) == (503, "5", "text/plain; charset=utf-8"), path
+                assert body == b"Warming village: tick 12 of 48\n", path
+            with pytest.raises(wp.WSHandshakeError, match="503"):
+                await wp.ws_connect(f"ws://127.0.0.1:{port}/ws", 5, headers=invited())
+            assert gw.visitors is None and gw.observer is None and not ready.exists()
+            assert not os.path.exists(args.sessions_dir)  # no world, nor the visitors' folders, before it is warm
+            seen = []
+
+            async def watch():  # an invited /api/status, over and over, while the gateway switches over
+                while True:
+                    s, _, body = await http(port, "/api/status", headers=invited())
+                    seen.append((s, body))
+                    await asyncio.sleep(0.005)
+            watcher = asyncio.ensure_future(watch())
+            assert await until(lambda: seen)  # one answer while still held, so seen[0] is the 503 by construction
+            release.set()
+            assert await until(lambda: any(s == 200 for s, _ in seen), 60), seen[-1:]
+            watcher.cancel()
+            assert gw.warming is None and gw.visitors is not None and seen[0][0] == 503
+            for s, body in seen:
+                if s == 503:
+                    assert WARMING_TEXT.fullmatch(body), body
+                else:
+                    st = json.loads(body)
+                    assert s == 200 and st["world"]["view_tick"] == 48 and len(st["world"]["villagers"]) == 8, st
+                    assert st["worlds"] == {"active": 0, "max": 4, "full": False}
+            s, h, body = await http(port, "/", headers=invited())
+            assert s == 200 and b"Enter Village" in body and "retry-after" not in h
+            assert (await http(port, "/healthz"))[2] == b"ok"
+            assert json.loads(ready.read_text())["port"] == port
+            c = await play(port, 2)  # a visitor's own world, started from the warm template
+            assert len(gw.visitors.worlds) == 1
+            c.close()
+            assert await until(lambda: not gw.visitors.worlds, 30)
+            stop.set()
+            assert await asyncio.wait_for(run, 60) == 0
+        finally:
+            if watcher is not None:
+                watcher.cancel()
+            stop.set()
+            on.set()
+            release.set()  # never leave the warm-up held, or a failed check above would hang here
+            await asyncio.wait_for(asyncio.gather(run, return_exceptions=True), 60)
+    asyncio.run(main())
+
+
+def test_per_visitor_a_template_that_fails_to_warm_stops_the_gateway(tmp_path, monkeypatch):
+    """Fail closed: a warm-up that fails ends the gateway with its exit code. It answered /healthz while it warmed,
+    and then stops listening, writes no ready file and never serves the half-warmed template."""
+    ready = tmp_path / "ready.json"
+
+    async def main():
+        release, stop = asyncio.Event(), asyncio.Event()
+
+        async def failing(args, stop_, progress=None):
+            progress(30, args.start_tick)
+            await release.wait()
+            return None, 3
+        monkeypatch.setattr(wp, "warm_template", failing)
+        args = pv_args(tmp_path, str(tmp_path / "templates"), "--port", "0", "--ready-file", str(ready))
+        run, gw, port = await pv_listening(args, stop)
+        try:
+            assert (await http(port, "/healthz"))[:3:2] == (200, b"ok")
+            s, _, body = await http(port, "/")
+            assert s == 503 and b"Warming village: tick 30 of 48" in body
+            release.set()
+            assert await asyncio.wait_for(run, 30) == 3
+            with pytest.raises(OSError):  # nothing listens any more
+                _, w = await asyncio.open_connection("127.0.0.1", port)
+                w.close()
+            return gw
+        finally:
+            stop.set()
+            release.set()
+            await asyncio.wait_for(asyncio.gather(run, return_exceptions=True), 30)
+    gw = asyncio.run(main())
+    assert gw.visitors is None and gw.observer is None and gw.warming is not None and not ready.exists()
+
+
+def test_per_visitor_exits_nonzero_when_its_template_cannot_warm(tmp_path):
+    """The whole process: when asiimov.live can't start the template (here, a mind it doesn't know), the gateway,
+    which listened meanwhile, exits 3 without writing its ready file or leaving a child behind."""
+    ready = tmp_path / "ready.json"
+    p = subprocess.run([sys.executable, SCRIPT, "--per-visitor", "--out", str(tmp_path / "pv"), "--agents", "8",
+                        "--port", "0", "--ready-file", str(ready), "--build", str(tmp_path / "nobuild"),
+                        "--", "--mind", "nonesuch"], cwd=ROOT, capture_output=True, text=True, timeout=120)
+    assert p.returncode == 3, p.stderr
+    assert "while the template warms" in p.stderr and "exited (2) before it came up" in p.stderr, p.stderr
+    assert "the template did not warm (exit 3): stopping without serving it" in p.stderr
+    assert p.stderr.rstrip().endswith("web_play: stopped") and not ready.exists()
+
+
+def test_fly_entrypoint_passes_the_warm_wait_from_its_environment(tmp_path):
+    """deploy/fly/entrypoint.sh is valid shell and hands web_play.py --warm-wait "${ASIIMOV_WARM_WAIT:-600}" in both
+    modes that warm a world, before the -- (the gateway's flag, not asiimov.live's): 600 unless the env raises it."""
+    ep = os.path.join(ROOT, "deploy", "fly", "entrypoint.sh")
+    with open(ep) as f:
+        assert f.read().count('--warm-wait "${ASIIMOV_WARM_WAIT:-600}"') == 2
+    for shell in ("bash", "sh"):
+        assert subprocess.run([shell, "-n", ep]).returncode == 0, shell
+    fake = tmp_path / "bin"  # what the entrypoint execs, as it would run as root or not: each prints its argv
+    fake.mkdir()
+    for name, body in (("python3", 'printf "%s\\n" "$@"'), ("setpriv", 'printf "%s\\n" "$@"'), ("chown", "exit 0")):
+        (fake / name).write_text(f"#!/bin/sh\n{body}\n")
+        (fake / name).chmod(0o755)
+
+    def argv(**env):
+        e = {"PATH": f"{fake}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}",
+             "ASIIMOV_DATA_DIR": str(tmp_path / "data"), "ASIIMOV_ALLOW_NO_INVITE": "1", "ASIIMOV_MIND": "llm", **env}
+        p = subprocess.run(["sh", ep], env=e, capture_output=True, text=True, timeout=30)
+        assert p.returncode == 0, p.stderr
+        out = p.stdout.splitlines()
+        return out[out.index("/app/scripts/web_play.py") + 1:]
+    for mode in ({"ASIIMOV_PER_VISITOR": "1"}, {}):  # per-visitor, then --launch
+        for env, want in (({}, "600"), ({"ASIIMOV_WARM_WAIT": "2400"}, "2400")):
+            a = argv(**mode, **env)
+            i = a.index("--warm-wait")
+            assert a[i + 1] == want and i < a.index("--") and a[a.index("--") + 1:] == ["--mind", "llm"], a
+            assert a[0:7] == ["--build", "/app/build/web-live", "--host", "0.0.0.0", "--port", "8080",
+                              "--per-visitor" if mode else "--launch"], a
+            assert wp.parse_args(a).warm_wait == float(want)
 
 
 def _engine_observer(sim, upto=None):
