@@ -15,6 +15,8 @@
 # entry leaves view.asks (C7: no close event names you). A line of yours that held nothing is tagged in the thread
 # "not taken as a promise", with why in words: your own `unheld {to, why, line}` (sent since Engine 156), or, with G2,
 # their reply marked `held` "unheld"; one tag a turn, and never on a line without one of the two.
+# C-E1b: the thread's last THREAD_MAX rows are lines that show (an unheld, which only tags, takes none of them); a new
+# welcome's reset narrows the verbs column the question widened; the reasons are inhabit_ui.gd's (the feed says them too).
 # What is shown came to this body: the view, the events and the words the server sent it.
 extends PanelContainer
 
@@ -56,31 +58,10 @@ const ASKED_COL := 250.0       # the verbs column's widest while the question sh
 const ASKED_SHARE := 0.25      # ...as a share of the dock's width, so a small screen keeps its thread
 const UNHELD_TAG := "not taken as a promise"    # your line that held nothing, tagged in the thread
 const UNHELD_REPLY_TAG := "nothing was agreed"  # G2: their reply marked `held` "unheld", where no line of yours is tagged
-# Why a line held nothing, by its `unheld` event's `why`: every key of sim_twoway.UNHELD_SAY and "released", each true
-# for every cause the engine has for it (sim_twoway.py, the reviews of rounds 3 to 5): "asleep" and "away" never say
-# anyone is asleep; "mixed" and "repayment" say nothing changed hands; "" is UNHELD_SAY's own fallback, "unsure"'s.
-const UNHELD_WHY := {
-	"": "they couldn't tell what you meant",
-	"unsure": "they couldn't tell what you meant",
-	"terms": "it needs a plain day, hour and place",
-	"shape": "say what you'll bring or where you'll meet, and when",
-	"mixed": "two things at once, so neither counts",
-	"request": "words alone can't settle a request or trade",
-	"busy": "they couldn't settle anything new just then",
-	"duplicate": "that's already promised between you",
-	"repayment": "heard as repaying what's owed; nothing changed hands",
-	"goods": "that isn't something anyone can be held to",
-	"place": "it needs a place in the village you both know",
-	"day": "it can't be set for that day",
-	"past": "that hour has already passed",
-	"late": "it's too late in the day for it",
-	"asleep": "it can't be set for that time",
-	"away": "it can't be set for that time",
-	"count": "it needs a plain number, no more than can be promised",
-	"bring": "they didn't promise to bring anything",
-	"released": "you had let go before they took it in",
-}
-const UNHELD_ELSE := "nothing was set from it"  # a reason this client doesn't know yet
+# Why a line held nothing, by its `unheld` event's `why` (every key of sim_twoway.UNHELD_SAY and "released"): the
+# feed's words too, so they are kept in inhabit_ui.gd (C-E1b) and named here as the stage has always named them.
+const UNHELD_WHY := Words.UNHELD_WHY
+const UNHELD_ELSE := Words.UNHELD_ELSE  # a reason this client doesn't know yet
 
 var ctl = null                 # ctl_inhabitant
 var target_id := -1
@@ -243,8 +224,8 @@ static func thread_line(e: Dictionary, me: Dictionary, names: Dictionary, kinds 
 
 static func unheld_reason(why: String) -> String:
 	## Why a line of yours held nothing, in a few words, by its `unheld` event's `why` (UNHELD_WHY; UNHELD_ELSE for a
-	## reason this client doesn't know).
-	return str(UNHELD_WHY.get(why, UNHELD_ELSE))
+	## reason this client doesn't know): inhabit_ui.unheld_reason's, the feed's words.
+	return Words.unheld_reason(why)
 
 
 static func unheld_tag(why: String) -> String:
@@ -352,11 +333,9 @@ static func ask_from(asks: Array, them: int) -> Dictionary:
 
 
 static func asked_question(asks: Array, them: int) -> String:
-	## The question their say-back asks, on one line ("" for none, or for an ask that isn't a say-back).
-	var q := ask_from(asks, them)
-	if str(q.get("action", "")) != SAYBACK or not (q.get("question") is String):
-		return ""
-	return RegEx.create_from_string("\\s+").sub(str(q["question"]), " ", true).strip_edges()
+	## The question their say-back asks, on one line ("" for none, or for an ask that isn't a say-back): the first ask
+	## from them, read as the HUD reads it (inhabit_ui.sayback_question).
+	return Words.sayback_question(ask_from(asks, them))
 
 
 static func wrap_rows(text: String, room: float, fs: int, font: Font = null) -> Array:
@@ -866,7 +845,10 @@ func reset() -> void:
 	_their_n = -1
 	starters = []
 	_gone_at = -1.0
+	var was_wide := _asked_wide
 	_asked_wide = false
+	if was_wide and visible:
+		relayout()  # C-E1b: the verbs column narrows with the question (else _build_chips, seeing it narrow, never does)
 	if _thread != null:
 		_thread.text = ""
 	if _strip != null:
@@ -1098,6 +1080,24 @@ func starter_key(ev: InputEvent, line_text: String) -> bool:
 	return starter(i)
 
 
+static func shown_events(evs: Array, me: Dictionary, names: Dictionary, kinds: Dictionary, cues: Dictionary) -> Array:
+	## C-E1b: the last THREAD_MAX of `evs` (filter_events') that draw a line in the thread, oldest first, each
+	## [event, line]. One that draws none takes no row from those that do: an unheld (it only tags the line it names,
+	## so 40 unheld turns still leave THREAD_MAX lines) or a yes to a bare promise, which moved nothing.
+	var kept := []
+	for i in range(evs.size() - 1, -1, -1):
+		if kept.size() >= THREAD_MAX:
+			break
+		var e = evs[i]
+		if not (e is Dictionary) or str(e.get("kind", "")) == "unheld":
+			continue  # never a line of its own (thread_line): no need to draw it to know
+		var line := thread_line(e, me, names, kinds, cues)
+		if line != "":
+			kept.append([e, line])
+	kept.reverse()
+	return kept
+
+
 func _thread_lines(them: int) -> Array:
 	## The thread: the events between you and the words heard from or to them, by tick, a heard line that
 	## repeats an event's words left out.
@@ -1107,11 +1107,9 @@ func _thread_lines(them: int) -> Array:
 	var said := {}
 	var evs := filter_events(ctl.client.seen_events, me_id, them)
 	var cues := unheld_cues(evs, me_id, them)  # C-E1: your lines that held nothing (and G2's marked replies), one a turn
-	for e in evs.slice(maxi(0, evs.size() - THREAD_MAX)):
-		var line := thread_line(e, me, ctl.names, ctl.kinds, cues)
-		if line == "":
-			continue
-		rows.append([int(e.get("tick", 0)), rows.size(), line])
+	for x in shown_events(evs, me, ctl.names, ctl.kinds, cues):  # C-E1b: cues from every event, then rows only for lines
+		var e: Dictionary = x[0]
+		rows.append([int(e.get("tick", 0)), rows.size(), x[1]])
 		var d: Dictionary = e.get("data", {})
 		said[str(d.get("text" if str(e["kind"]) == "said" else "says", ""))] = true
 	for e in goods_events(ctl.client.seen_events, me_id, them):  # economy-1: a buy from them, or none to sell
